@@ -2299,4 +2299,50 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - Product code changed: no
 - Not done: Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened. No commit on `harness/integration`.
 
+## [Phase 9] — Linux shell launch, main not merged
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `83fa57d9b20dc5b4f9c9feb5f71719c31601416d` — `integrate: launch SingleAppShell against harnessd`
+- **Parent:** `ce47b7089634cc5c801a5f006994cf4788de9f37` (`integrate: wire linux case-repair broken index`). C75–C79 were not redone. `origin/harness/integration` was still that parent at fetch.
+- **Findings Fixed:** Phase 9 Linux launch only. The renderer builds a browser bundle from `apps/renderer/src/app-entry.tsx` (`apps/renderer/dist/app/index.html`, `app.js`, `app.css`) with zero `node:` imports. The default desktop launch starts or connects to a detached `harnessd` and opens `SingleAppShell`. The m1 viewer stays on `EF_HARNESS_SURFACE=m1`.
+- **C80 / main merge included:** no.
+
+### What Was Done
+- `apps/renderer` bundles `SingleAppShell` with the live preload MessagePort bridge. Mounted surfaces: Discovery, Canvas, Board Cockpit, Worker Inspector, Calm Inbox, Office View, App Preview, Connections, Diagnostics.
+- `apps/desktop/src/bootstrap/electron-entry.ts` defaults the surface to `shell`. Root `start` is `desktop:start`, which builds the daemon, desktop, and renderer, runs `scripts/copy-build-assets.mjs`, then starts Electron.
+- `NamedPipeServer` was not edited. Non-win32 listen still `chmod` `0o600`. Win32 still calls `restrictNamedPipeToCurrentUser`. NSIS, DPAPI, and Job Object sources were not stubbed or deleted.
+- Did not merge `main`.
+
+### Verification Run & Results
+- `pnpm typecheck` (`tsc -b --pretty false`): exit `0`.
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — `0` errors, `4` warnings in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs` (pre-existing unused eslint-disable directives).
+- `node schema/schema-test.js`: exit `0` — `67/67 passed · SQLite 3.53.4`.
+- `EF_HARNESS_MAINTAINER=1 node scripts/verify-harmony.mjs --pre-commit`: exit `0` — `harmony ok`. The product commit did not use `--no-verify`.
+- First `xvfb-run -a node scripts/phase9-shell-launch.mjs`: exit `1`. `harnessd did not become ready` because `packages/dictation/dist/vocabulary/gpt2.tiktoken` was missing until `scripts/copy-build-assets.mjs` ran. `desktop:start` now runs that copy.
+- Second smoke, before the wait fix: the shell HTML was present and the pipe log contained `rpc session.hello`, `rpc events.subscribe`, and `rpc snapshot.get`, but the script treated a function-expression string as already true and read `snapshot` while it was still `pending`. Chromium also logged one console error because `frame-ancestors` was in the meta CSP. The meta policy no longer includes `frame-ancestors`; the response header still does.
+- `xvfb-run -a node scripts/phase9-shell-launch.mjs` (profile `/tmp/ef-phase9-BbISKv`, pipe `/tmp/ef-phase9-BbISKv/harnessd.sock`): exit `0`.
+  - `proof.shell` true. `proof.snapshot` `ok`. `proof.subscribe` `live`. `proof.rpcSent` `events.subscribe snapshot.get`.
+  - Surfaces present: discovery, canvas, board-cockpit, worker-inspector, calm-inbox, office-view, app-preview, connections, diagnostics.
+  - `logHasHello`, `logHasSnapshot`, `logHasSubscribe` true. `nodeImport` false. `fatal` empty.
+  - Pipe log: `rpc session.hello`, `rpc events.subscribe`, `rpc snapshot.get`.
+  - Daemon log: `harnessd listening`, then `harnessd stopped` with reason `signal`. `harnessd.ready.json` removed. `harnessd.shutdown.json` reason `signal`, `readersClosed` 2, `global.db` and `state.db` closed. No leftover `harnessd` or Electron process.
+- These four checks actually ran on this host: `session.hello`, `snapshot.get`, `events.subscribe`, and `SingleAppShell`.
+
+### Windows-only checks that remain
+Not executed on this Linux host, and not stubbed:
+- Live NSIS launch (`apps/desktop/build/electron-builder.yml` NSIS target unchanged).
+- DPAPI `CryptProtectData` (`WindowsDpapiSecretsVault` still win32-only).
+- Win32 Job Objects:
+  - `spikes/test-services-windows/tests/job-object.test.ts` `kills an assigned child when the last job handle closes`
+  - same file `leaves zero stand-in service processes after the orchestrator is hard-killed`
+  - `spikes/execution-capacity/lib/win32.mjs:160` `kills a grandchild when the job handle closes`
+- `powershell.exe` spikes:
+  - `spikes/execution-capacity/tests/execution-capacity.test.ts:219` `runs collectors, threshold output, and cleanup` (`spawn powershell.exe ENOENT`)
+  - `spikes/execution-capacity/tests/execution-capacity.test.ts:238` `cleans scratch and the sleeper after simulated SIGINT`
+  - `spikes/tests/windows-sandbox.test.ts:75` (`spawn .../powershell.exe ENOENT`)
+- Foreign-runtime pid kill: `spikes/foreign-runtimes/tests/foreign-runtimes.test.ts:234`.
+- A real Windows Electron desktop. This proof used `xvfb-run -a` on Linux.
+- Win32 named-pipe SDDL (`restrictNamedPipeToCurrentUser`) was not executed. The non-win32 `chmod 0o600` path was left in place.
+- Full `pnpm test` was not re-run. Those seven spike failures were not skipped. `main` was not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` were not merged. No pull request opened.
+
 
