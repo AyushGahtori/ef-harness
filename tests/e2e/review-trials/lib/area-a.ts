@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
+import { splitSearchText } from "@ef-harness/shared-contracts";
 import { readRepo, type TrialContext } from "./runtime.js";
-import { namedQuery, PolicyDatabase } from "./sqlite.js";
+import { HarnessDatabase, namedQuery } from "./sqlite.js";
 
 export const AREA_A_EVIDENCE = [
   "four-file-split",
@@ -19,13 +20,17 @@ export const AREA_A_EVIDENCE = [
   "last-budget-single-winner",
 ] as const;
 
-function tableNames(fileSql: string, label: string): Set<string> {
-  const db = new PolicyDatabase(":memory:");
+function tableNames(fileSql: string, role: "state" | "global" | "telemetry" | "code-index"): Set<string> {
+  const db = new HarnessDatabase(":memory:", role);
   try {
-    if (label === "state") {
-      db.function("ef_search_text", (value: unknown) => (typeof value === "string" ? value : ""));
-    }
     db.exec(fileSql);
+    if (role === "state") {
+      const row = db.get("SELECT ef_search_text(?) AS text", ["XMLHttpRequest"]);
+      const text = String(row?.text ?? "");
+      if (text !== splitSearchText("XMLHttpRequest") || text === "XMLHttpRequest") {
+        throw new Error("ef_search_text is not the canonical splitter");
+      }
+    }
     return new Set(db.all("SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => String(row.name)));
   } finally {
     db.close();
@@ -82,7 +87,7 @@ async function proveSecondWriter(dir: string): Promise<void> {
   }
 }
 
-function groupCommit(db: PolicyDatabase): void {
+function groupCommit(db: HarnessDatabase): void {
   db.exec("CREATE TABLE batch (id TEXT PRIMARY KEY)");
   db.beginImmediate();
   const applied: string[] = [];
@@ -135,14 +140,14 @@ function recover(dir: string): void {
   fs.mkdirSync(backups);
   fs.writeFileSync(path.join(backups, "2.db"), "corrupt-backup");
   const healthy = path.join(backups, "1.db");
-  const good = new PolicyDatabase(healthy);
+  const good = new HarnessDatabase(healthy, "telemetry");
   good.exec("CREATE TABLE meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
   good.exec("CREATE TABLE operations (op_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, result TEXT NOT NULL)");
   good.run("INSERT INTO meta (k, v) VALUES ('stream_epoch', 4)");
   good.run("INSERT INTO meta (k, v) VALUES ('rev', 10)");
   good.close();
   const salvage = path.join(dir, "salvage.db");
-  const partial = new PolicyDatabase(salvage);
+  const partial = new HarnessDatabase(salvage, "telemetry");
   partial.exec("CREATE TABLE partial (id INTEGER)");
   partial.close();
   if (!quickOk(state)) {
@@ -151,7 +156,7 @@ function recover(dir: string): void {
     throw new Error("corrupt state.db was readable");
   }
   if (quickOk(salvage)) {
-    const salvageDb = new PolicyDatabase(salvage);
+    const salvageDb = new HarnessDatabase(salvage, "telemetry");
     const hasOperations = salvageDb.all("SELECT name FROM sqlite_master WHERE name = 'operations'");
     salvageDb.close();
     if (hasOperations.length !== 0) throw new Error("salvage fixture should fail the operations invariant");
@@ -168,7 +173,7 @@ function recover(dir: string): void {
   fs.renameSync(shm, path.join(quarantine, "state.db-shm"));
   fs.renameSync(state, path.join(quarantine, "state.db"));
   fs.copyFileSync(healthy, state);
-  const restored = new PolicyDatabase(state);
+  const restored = new HarnessDatabase(state, "telemetry");
   restored.run("UPDATE meta SET v = v + 1 WHERE k = 'stream_epoch'");
   restored.run("INSERT INTO operations (op_id, request_hash, result) VALUES ('replay-1', 'h', 'replayed')");
   const epoch = restored.get("SELECT v FROM meta WHERE k = 'stream_epoch'");
@@ -185,14 +190,14 @@ function rebuildTelemetry(dir: string): void {
   const file = path.join(dir, "telemetry.db");
   fs.writeFileSync(file, "corrupt");
   fs.rmSync(file);
-  const fresh = new PolicyDatabase(file);
+  const fresh = new HarnessDatabase(file, "telemetry");
   fresh.exec(readRepo("schema/telemetry.sql"));
   const tables = fresh.all("SELECT name FROM sqlite_master WHERE name = 'telemetry'");
   fresh.close();
   if (tables.length !== 1) throw new Error("telemetry.db was not recreated");
 }
 
-function operationsIdempotent(db: PolicyDatabase): void {
+function operationsIdempotent(db: HarnessDatabase): void {
   db.exec("CREATE TABLE operations (op_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL)");
   let calls = 0;
   const apply = (opId: string, hash: string): { result: string; replayed: boolean } => {
@@ -220,7 +225,7 @@ function operationsIdempotent(db: PolicyDatabase): void {
   if (!conflict) throw new Error("conflicting replay was accepted");
 }
 
-function outboxGuard(db: PolicyDatabase): void {
+function outboxGuard(db: HarnessDatabase): void {
   db.exec("CREATE TABLE outbox (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)");
   db.exec("CREATE TABLE outbox_deliveries (event_id TEXT NOT NULL, consumer TEXT NOT NULL, delivered_at INTEGER)");
   db.run("INSERT INTO outbox (id, created_at) VALUES ('e1', 50)");
@@ -238,7 +243,7 @@ function outboxGuard(db: PolicyDatabase): void {
   }
 }
 
-function lastBudget(db: PolicyDatabase): void {
+function lastBudget(db: HarnessDatabase): void {
   db.exec("CREATE TABLE budgets (id TEXT PRIMARY KEY, remaining INTEGER NOT NULL)");
   db.run("INSERT INTO budgets (id, remaining) VALUES ('project', 1)");
   const reserve = (): boolean => {
@@ -261,7 +266,7 @@ export async function runAreaA(ctx: TrialContext): Promise<string[]> {
   const evidence: string[] = [];
   assertSplit();
   evidence.push("four-file-split", "schema-has-no-attach");
-  const db = new PolicyDatabase(":memory:");
+  const db = new HarnessDatabase(":memory:", "telemetry");
   try {
     let rejected = false;
     try {

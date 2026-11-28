@@ -4,7 +4,7 @@ import { withTrial } from "./lib/runtime.js";
 
 describe("Area H provider plans, terms and conformance", () => {
   it("keeps console-only Claude, Gemini off, and paid fallback explicit", async () => {
-    const evidence = await withTrial((ctx) => runAreaH(ctx));
+    const evidence = await withTrial(() => runAreaH());
     expect([...evidence].sort()).toEqual([...AREA_H_EVIDENCE].sort());
   });
 });

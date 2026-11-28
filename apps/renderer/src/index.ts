@@ -84,3 +84,11 @@ export type {
   WelcomeButton,
   WelcomeChoice,
 } from "./cockpit/welcome-back/index.js";
+export {
+  ANTHROPIC_COMPLIANCE_MESSAGE,
+  GEMINI_POLICY_NOTICE,
+  anthropicPasteRejection,
+  containsForbiddenProvider,
+  detectPastedKeyProvider,
+  forbiddenProviderNeedle,
+} from "./connections/index.js";

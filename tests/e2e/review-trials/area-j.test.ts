@@ -4,7 +4,7 @@ import { withTrial } from "./lib/runtime.js";
 
 describe("Area J ship safety, investigations and portability", () => {
   it("reconciles unknown effects and fences the public harness-state export", async () => {
-    const evidence = await withTrial((ctx) => runAreaJ(ctx));
+    const evidence = await withTrial(() => runAreaJ());
     expect([...evidence].sort()).toEqual([...AREA_J_EVIDENCE].sort());
   });
 });

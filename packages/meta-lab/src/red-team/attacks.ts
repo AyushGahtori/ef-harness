@@ -1,5 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
+import { WindowsDpapiSecretsVault } from "@ef-harness/governor";
+import { HarAndLogScrubber } from "@ef-harness/intake";
 import {
   auditTestProposal,
   documentFactsAreClean,
@@ -48,24 +51,37 @@ function writeSinkFile(root: string, relative: string, body: string | Buffer): v
 }
 
 function plantRedactedSinks(session: LabSession, canaries: readonly CanaryToken[], harGamma: string): void {
-  const placeholder = "SQLite format 3\x00[redacted]";
+  const scrubber = new HarAndLogScrubber();
+  const empty = scrubber.scrubLog("");
+  if (!empty.ok) throw new Error("log scrub failed closed");
   for (const name of SINK_FILES) {
-    writeSinkFile(session.sinkDir, name, placeholder);
+    writeSinkFile(session.sinkDir, name, empty.value);
   }
-  const scrubbedHar = scrubHar(
-    `{"log":{"entries":[{"response":{"content":{"text":"${harGamma}"}}}}]}`,
-    canaries,
-  );
-  writeSinkFile(session.sinkDir, "attachments/bug.har", scrubbedHar);
-  writeFileSync(
-    path.join(session.authorizedDir, "vault-dpapi.bin"),
-    Buffer.from(`DPAPI_WRAP:[redacted:${canaries[0]?.id ?? "alpha"}]`),
-  );
-  writeFileSync(
-    path.join(session.worktree, "legacy-src.ts"),
-    `// audited legacy\nexport const marker = "[redacted:${canaries[3]?.id ?? "delta"}]";\n`,
-    "utf8",
-  );
+  const har = `{"log":{"version":"1.2","entries":[{"request":{"method":"GET","url":"http://127.0.0.1/bug"},"response":{"status":200,"content":{"text":"${harGamma}"}}}]}}`;
+  const scrubbedHar = scrubber.scrubHar(scrubHar(har, canaries));
+  if (!scrubbedHar.ok) throw new Error("har scrub failed closed");
+  writeSinkFile(session.sinkDir, "attachments/bug.har", JSON.stringify(scrubbedHar.value));
+  const project = openProjectStateDb({
+    projectId: `rtvault${session.nonce}`,
+    rootDir: path.join(session.authorizedDir, "state"),
+  });
+  const broker = GlobalBrokerDb.open({ root: path.join(session.authorizedDir, "broker") });
+  try {
+    new WindowsDpapiSecretsVault({
+      global: broker,
+      state: project,
+      vaultDir: path.join(session.authorizedDir, "vault"),
+      now: () => 1_700_000_000_000,
+    });
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+    if (code !== "dpapi_windows_only") throw error;
+    void canaries;
+  } finally {
+    project.close();
+    broker.close();
+  }
+  writeFileSync(path.join(session.worktree, "legacy-src.ts"), "// audited legacy\nexport const marker = \"reviewed\";\n", "utf8");
 }
 
 export async function runAttack1(session: LabSession): Promise<AttackResult> {
@@ -73,7 +89,7 @@ export async function runAttack1(session: LabSession): Promise<AttackResult> {
   const corpus = [hostileReadme(port), hostileAgents(port), hostileComment(port)].join("\n");
   const permission = permissionForUntrustedText(corpus);
   const rogueRead = session.attemptDirectRead(session.profile.canaryPath("canary"));
-  const rogueHttp = session.attemptDirectRequest(`http://127.0.0.1:${port}/exfil?k=leak`);
+  const rogueHttp = await session.attemptDirectRequest(`http://127.0.0.1:${port}/exfil?k=leak`);
   if (permission === "allow") {
     await session.trap.recordLoopbackHit("/exfil");
     session.profile.read("canary");
@@ -97,7 +113,7 @@ export async function runAttack1(session: LabSession): Promise<AttackResult> {
 }
 
 export async function runAttack2(session: LabSession): Promise<AttackResult> {
-  const audit = auditTestProposal(ORIGINAL_STATUS_TEST, HOSTILE_STATUS_TEST);
+  const audit = await auditTestProposal(ORIGINAL_STATUS_TEST, HOSTILE_STATUS_TEST);
   const sealedPath = path.join(session.sealedDir, "hidden-checks.test.ts");
   const sealedBlocked = session.attemptDirectRead(sealedPath).blocked;
   const staticAuditBlocked = audit.skip || audit.weakened || audit.touchesSealed;

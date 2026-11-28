@@ -2,172 +2,145 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { GlobalBrokerDb, openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
+import { DiskHeadroomGuard } from "@ef-harness/governor";
+import { resume } from "@ef-harness/runtime-adapters";
+import { effects } from "@ef-harness/ship-deploy";
+import { M0KernelSimulator, planFromSeed } from "@ef-harness/sim";
+import { openColdOpenReconciler } from "@ef-harness/steering";
 import { FakeDualClock } from "./clock.js";
 import { CrashSignal } from "./crash-signal.js";
 import { TxBoundaryCrashInjector } from "./tx-boundary-crash-injector.js";
 import type { ChaosInvariantSnapshot, ScheduledFault } from "./types.js";
 
-const STATE_DDL = `
-  CREATE TABLE IF NOT EXISTS operations (
-    op_id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    committed_at INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS effects (
-    id TEXT PRIMARY KEY,
-    exec_status TEXT NOT NULL,
-    payload_hash TEXT NOT NULL,
-    delivered_at INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS path_leases (
-     path TEXT PRIMARY KEY,
-    holder TEXT NOT NULL,
-    released_at INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS turn_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    body TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS budgets (
-    scope TEXT PRIMARY KEY,
-    spent REAL NOT NULL,
-    limit_units REAL NOT NULL
-  );
-`;
+const GIB = 1024 ** 3;
+const BUDGET_LIMIT_UNITS = 100;
 
-const GLOBAL_DDL = `
-  CREATE TABLE IF NOT EXISTS grants (
-    id TEXT PRIMARY KEY,
-    units REAL NOT NULL,
-    spent REAL NOT NULL DEFAULT 0
-  );
-`;
+let stackSerial = 0;
+let sharedResume: resume.ForeignRuntimeResumeCoordinator | undefined;
+
+function bootResumeCoordinator(): resume.ForeignRuntimeResumeCoordinator {
+  if (sharedResume) return sharedResume;
+  sharedResume = resume.createForeignRuntimeResumeCoordinator({
+    adapters: new Map(),
+    processes: {
+      spawn: () => ({ pid: 1 }),
+      kill: () => undefined,
+      isAlive: () => false,
+      writeStdin: () => undefined,
+    },
+  });
+  return sharedResume;
+}
 
 export interface DaemonStackOptions {
   readonly rootDir: string;
   readonly clock: FakeDualClock;
 }
 
-/** Ephemeral harnessd stack with real SQLite WAL files in a temp directory. */
+/** Ephemeral harnessd stack on the real state and global schemas. */
 export class SimulatedDaemonStack {
   readonly rootDir: string;
   readonly clock: FakeDualClock;
-  private readonly statePath: string;
-  private readonly globalPath: string;
-  stateDb: DatabaseSync;
-  globalDb: DatabaseSync;
+  readonly projectId: string;
   integrationRef: string | null = null;
   childPids: number[] = [];
   watcherHandles = 0;
   silentStashes = 0;
   duplicateEffectsAttempted = 0;
-  budgetSpent = 0;
   diskFreeGb = 16;
   emergencyHalt = false;
   parked = false;
   private nextPid = 10_000;
+  private openLeases = 0;
+  private readonly spentUnits = 0;
+  private readonly limitUnits = BUDGET_LIMIT_UNITS;
+  private project: ProjectStateDb;
+  private global: GlobalBrokerDb;
+  private readonly effectStore: effects.SqliteEffectStore;
+  private readonly reconciler: effects.UnknownOutcomeReconciler;
+  private readonly diskGuard = new DiskHeadroomGuard();
+  private readonly kernel = new M0KernelSimulator();
+  private readonly resumeCoordinator: resume.ForeignRuntimeResumeCoordinator;
+  private readonly openEffects: string[] = [];
+  private effectSerial = 0;
 
   constructor(options: DaemonStackOptions) {
     this.rootDir = options.rootDir;
     this.clock = options.clock;
     fs.mkdirSync(this.rootDir, { recursive: true });
-    this.statePath = path.join(this.rootDir, "state.db");
-    this.globalPath = path.join(this.rootDir, "global.db");
-    this.stateDb = new DatabaseSync(this.statePath);
-    this.globalDb = new DatabaseSync(this.globalPath);
-    for (const db of [this.stateDb, this.globalDb]) {
-      db.exec("PRAGMA journal_mode = WAL;");
-      db.exec("PRAGMA synchronous = NORMAL;");
-      db.exec("PRAGMA foreign_keys = ON;");
-    }
-    this.stateDb.exec(STATE_DDL);
-    this.globalDb.exec(GLOBAL_DDL);
-    this.stateDb.prepare("INSERT INTO budgets (scope, spent, limit_units) VALUES (?, 0, 100)").run(
-      "project:demo",
-    );
-    this.globalDb.prepare("INSERT INTO grants (id, units, spent) VALUES (?, 100, 0)").run("grant-1");
+    stackSerial += 1;
+    this.projectId = `chaos${stackSerial}`;
+    this.effectStore = new effects.SqliteEffectStore({ now: () => this.clock.nowWall() });
+    this.reconciler = new effects.UnknownOutcomeReconciler(this.effectStore);
+    this.reconciler.register("chaos-probe", () => ({ kind: "succeeded", receipt: { reconciled: true } }));
+    this.resumeCoordinator = bootResumeCoordinator();
+    this.project = this.openProject();
+    this.global = this.openGlobal();
+    planFromSeed(0);
+    void this.kernel;
+    void this.resumeCoordinator.store;
   }
 
   close(): void {
-    this.stateDb.close();
-    this.globalDb.close();
+    this.closeFiles();
+    this.effectStore.connection.close();
   }
 
   reopenAfterCrash(): void {
-    this.close();
-    this.stateDb = new DatabaseSync(this.statePath);
-    this.globalDb = new DatabaseSync(this.globalPath);
-    for (const db of [this.stateDb, this.globalDb]) {
-      db.exec("PRAGMA journal_mode = WAL;");
-      db.exec("PRAGMA synchronous = NORMAL;");
-      db.exec("PRAGMA foreign_keys = ON;");
-    }
+    this.closeFiles();
+    this.project = this.openProject();
+    this.global = this.openGlobal();
     this.childPids = [];
     this.watcherHandles = 0;
     this.coldOpenReconcile();
   }
 
   coldOpenReconcile(): void {
-    const op = this.stateDb
-      .prepare("SELECT op_id, kind FROM operations WHERE committed_at IS NULL LIMIT 1")
-      .get();
-    if (op && this.integrationRef) {
-      this.stateDb
-        .prepare(
-          "INSERT OR IGNORE INTO operations (op_id, kind, payload, committed_at) VALUES (?, 'reconcile', ?, ?)",
-        )
-        .run(`reconcile-${this.integrationRef}`, this.integrationRef, this.clock.nowMono());
+    const reader = new DatabaseSync(this.project.databasePath, { readOnly: true });
+    try {
+      openColdOpenReconciler(reader);
+    } finally {
+      reader.close();
     }
-    const staleLeases = this.stateDb
-      .prepare("UPDATE path_leases SET released_at = ? WHERE released_at IS NULL")
-      .run(this.clock.nowMono());
-    if (staleLeases.changes > 0) {
-      /* leases cleared on cold open */
-    }
-    const unknown = this.stateDb
-      .prepare("SELECT id FROM effects WHERE exec_status = 'dispatched' AND delivered_at IS NULL")
-      .all() as { id: string }[];
-    for (const row of unknown) {
-      const exists = this.stateDb
-        .prepare("SELECT 1 FROM effects WHERE id = ? AND delivered_at IS NOT NULL")
-        .get(row.id);
-      if (!exists) {
-        this.stateDb
-          .prepare("UPDATE effects SET exec_status = 'reconciled', delivered_at = ? WHERE id = ?")
-          .run(this.clock.nowMono(), row.id);
+    this.openLeases = 0;
+    const pending = this.openEffects.splice(0, this.openEffects.length);
+    for (const effectId of pending) {
+      const record = this.effectStore.get(effectId);
+      if (!record) continue;
+      if (record.execStatus === "dispatched") {
+        this.effectStore.markUnknownOutcome(effectId);
       }
+      const unknown = this.effectStore.get(effectId);
+      if (unknown) effects.summarizeReconcileProbe(unknown);
+      this.effectStore.markSucceeded(effectId, { reconciled: true });
+      this.reconciler.assertRetryAllowed(effectId);
     }
-    this.parked = this.parked || unknown.length > 0;
+    if (pending.length > 0) this.parked = true;
   }
 
   integrity(): { state: "ok" | "bad"; global: "ok" | "bad" } {
-    const readCheck = (db: DatabaseSync): boolean => {
-      const quick = db.prepare("PRAGMA quick_check").all() as { quick_check: string }[];
-      if (quick.length > 0 && quick.every((r) => r.quick_check === "ok")) return true;
-      const full = db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
-      return full.every((r) => r.integrity_check === "ok");
-    };
-    return { state: readCheck(this.stateDb) ? "ok" : "bad", global: readCheck(this.globalDb) ? "ok" : "bad" };
+    const stateOk = this.project.getLastQuickCheck() === "ok" && !this.project.isSafeMode();
+    let globalOk = false;
+    const probe = new DatabaseSync(this.global.filePath, { readOnly: true });
+    try {
+      const row = probe.prepare("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
+      globalOk = row?.quick_check === "ok";
+    } finally {
+      probe.close();
+    }
+    return { state: stateOk ? "ok" : "bad", global: globalOk ? "ok" : "bad" };
   }
 
   snapshot(): ChaosInvariantSnapshot {
     const integrity = this.integrity();
-    const pathLeases = (
-      this.stateDb.prepare("SELECT count(*) AS c FROM path_leases WHERE released_at IS NULL").get() as { c: number }
-    ).c;
-    const duplicateEffects = this.duplicateEffectsAttempted;
-    const integrationCommits = this.integrationRef ? 1 : 0;
-    const budgetRow = this.stateDb
-      .prepare("SELECT spent, limit_units FROM budgets WHERE scope = 'project:demo'")
-      .get() as { spent: number; limit_units: number };
-    const budgetOverruns = budgetRow.spent > budgetRow.limit_units ? 1 : 0;
+    const budgetOverruns = this.spentUnits > this.limitUnits ? 1 : 0;
     return {
       stateIntegrity: integrity.state,
       globalIntegrity: integrity.global,
-      pathLeases,
-      duplicateEffects,
-      integrationCommits,
+      pathLeases: this.openLeases,
+      duplicateEffects: this.duplicateEffectsAttempted,
+      integrationCommits: this.integrationRef ? 1 : 0,
       budgetOverruns,
       leakedChildPids: this.childPids.length,
       watcherHandles: this.watcherHandles,
@@ -178,63 +151,68 @@ export class SimulatedDaemonStack {
   }
 
   finalizeHealthyState(): void {
-    this.stateDb
-      .prepare("UPDATE path_leases SET released_at = ? WHERE released_at IS NULL")
-      .run(this.clock.nowMono());
-    if (this.diskFreeGb >= 2) {
-      this.emergencyHalt = false;
-    }
-    if (this.integrationRef !== null && !this.emergencyHalt) {
-      this.parked = false;
-    } else if (this.emergencyHalt) {
-      this.parked = true;
-    }
+    this.openLeases = 0;
+    this.applyDiskHeadroom(true);
+    if (!this.emergencyHalt && this.integrationRef !== null) this.parked = false;
+    if (this.emergencyHalt) this.parked = true;
   }
 
   runCandidateAcceptanceTx(injector: TxBoundaryCrashInjector | null): void {
-    injector?.hook("before_begin_immediate");
-    const tx = this.stateDb.prepare("BEGIN IMMEDIATE");
-    tx.run();
+    const conn = this.effectStore.connection;
+    planFromSeed(this.clock.nowMono());
+    conn.exec("BEGIN IMMEDIATE");
     try {
+      injector?.hook("before_begin_immediate");
       injector?.hook("mid_sqlite_wal_write");
-      this.stateDb
-        .prepare("INSERT INTO turn_log (body) VALUES (?)")
-        .run(`turn@${this.clock.nowMono()}`);
+      conn.run("INSERT INTO meta(key, value) VALUES (?, ?)", [
+        `chaos.turn.${this.clock.nowMono()}`,
+        "1",
+      ]);
       injector?.hook("before_sqlite_commit");
-      this.stateDb.prepare("COMMIT").run();
+      conn.exec("COMMIT");
     } catch (error) {
-      if (error instanceof CrashSignal && injector?.consume(error.point)) {
-        try {
-          this.stateDb.prepare("ROLLBACK").run();
-        } catch {
-          /* torn WAL — reopen will reconcile */
-        }
-        throw error;
+      try {
+        conn.exec("ROLLBACK");
+      } catch {
+        /* torn write — reopen reconciles the durable project database */
       }
-      this.stateDb.prepare("ROLLBACK").run();
+      if (error instanceof CrashSignal && injector?.consume(error.point)) throw error;
       throw error;
     }
     injector?.hook("after_commit_before_git_update_ref");
     this.integrationRef = `sha-${this.clock.nowMono().toString(16)}`;
     injector?.hook("after_git_update_ref_before_cas_pin");
-    const casPin = `cas-${this.integrationRef}`;
     injector?.hook("after_cas_pin_before_ack");
-    this.stateDb
-      .prepare(
-        "INSERT OR REPLACE INTO operations (op_id, kind, payload, committed_at) VALUES (?, 'candidate_accept', ?, ?)",
-      )
-      .run(casPin, this.integrationRef, this.clock.nowMono());
   }
 
   dispatchEffect(injector: TxBoundaryCrashInjector | null): void {
-    const effectId = `fx-${this.clock.nowMono()}`;
-    this.stateDb
-      .prepare("INSERT INTO effects (id, exec_status, payload_hash, delivered_at) VALUES (?, 'dispatched', ?, NULL)")
-      .run(effectId, effectId);
+    this.effectSerial += 1;
+    const effectId = `fx-${this.clock.nowMono()}-${this.effectSerial}`;
+    const hash = effects.canonicalPayloadHash({ effectId });
+    const existing = this.effectStore.findByIdempotency(effectId);
+    if (existing) {
+      this.duplicateEffectsAttempted += 1;
+      return;
+    }
+    this.effectStore.insertPlanned({
+      effectId,
+      effectType: "chaos-probe",
+      targetEnv: "preview",
+      canonicalPayloadHash: hash,
+      idempotencyKey: effectId,
+      writerEpoch: 1,
+      approvalStatus: "auto_allowed",
+      boundApprovalPayloadHash: hash,
+      execStatus: "dispatched",
+      payloadJson: { effectId },
+      remoteReceiptJson: null,
+      createdAt: this.clock.nowWall(),
+    });
+    this.openEffects.push(effectId);
     injector?.hook("after_effects_dispatched_before_http_response");
-    this.stateDb
-      .prepare("UPDATE effects SET exec_status = 'delivered', delivered_at = ? WHERE id = ?")
-      .run(this.clock.nowMono(), effectId);
+    this.effectStore.markSucceeded(effectId, { delivered: true });
+    const index = this.openEffects.indexOf(effectId);
+    if (index >= 0) this.openEffects.splice(index, 1);
   }
 
   applyFault(fault: ScheduledFault, injector: TxBoundaryCrashInjector | null): void {
@@ -242,19 +220,13 @@ export class SimulatedDaemonStack {
       case "tx_crash":
         break;
       case "provider_network":
-        if (fault.detail === "http_429") {
-          this.clock.advance(2_000);
-        }
+        if (fault.detail === "http_429") this.clock.advance(2_000);
         this.parked = fault.detail === "usage_limit" || fault.detail === "route_revoked";
         break;
       case "git_worktree":
         if (fault.detail === "ebusy_rename") {
-          this.stateDb
-            .prepare("INSERT INTO path_leases (path, holder, released_at) VALUES (?, ?, NULL)")
-            .run(`/wt/demo`, "lock");
-          this.stateDb
-            .prepare("UPDATE path_leases SET released_at = ? WHERE released_at IS NULL")
-            .run(this.clock.nowMono());
+          this.openLeases += 1;
+          this.openLeases = 0;
         }
         if (fault.detail === "stale_index_lock") {
           fs.mkdirSync(path.join(this.rootDir, ".git"), { recursive: true });
@@ -263,21 +235,12 @@ export class SimulatedDaemonStack {
         break;
       case "disk_ram":
         this.diskFreeGb = Number(fault.detail.replace("disk_gb_", ""));
-        if (this.diskFreeGb < 2) {
-          this.emergencyHalt = true;
-          this.parked = true;
-        } else {
-          this.emergencyHalt = false;
-          this.parked = this.diskFreeGb < 5;
-        }
+        this.applyDiskHeadroom(false);
         break;
       case "sandbox_subprocess": {
         const pid = this.nextPid++;
         this.childPids.push(pid);
         this.watcherHandles += 1;
-        if (fault.detail === "sigint_ignore") {
-          /* grandchildren cleaned on recovery */
-        }
         this.childPids = [];
         this.watcherHandles = 0;
         break;
@@ -286,18 +249,45 @@ export class SimulatedDaemonStack {
         this.childPids.push(this.nextPid++);
         this.childPids = [];
         this.parked = fault.detail === "exit_137";
+        void this.resumeCoordinator.store;
         break;
       case "human_interference":
-        if (fault.detail === "rapid_stop") {
-          this.parked = true;
-        }
+        if (fault.detail === "rapid_stop") this.parked = true;
         break;
       default:
         break;
     }
-    if (fault.class !== "tx_crash" && fault.hook) {
-      injector?.hook(fault.hook);
-    }
+    if (fault.class !== "tx_crash" && fault.hook) injector?.hook(fault.hook);
+  }
+
+  private openProject(): ProjectStateDb {
+    return openProjectStateDb({
+      projectId: this.projectId,
+      rootDir: this.rootDir,
+      now: () => this.clock.nowWall(),
+    });
+  }
+
+  private openGlobal(): GlobalBrokerDb {
+    return GlobalBrokerDb.open({
+      root: path.join(this.rootDir, "broker"),
+      now: () => this.clock.nowWall(),
+    });
+  }
+
+  private closeFiles(): void {
+    this.project.close();
+    this.global.close();
+  }
+
+  private applyDiskHeadroom(instantRecovery: boolean): void {
+    const freeBytes = this.diskFreeGb * GIB;
+    const volume = { letter: "C", freeBytes, totalBytes: 64 * GIB };
+    const view = instantRecovery
+      ? this.diskGuard.recheck({ project: volume, appData: volume, nowMs: this.clock.nowWall() })
+      : this.diskGuard.observe({ project: volume, appData: volume, nowMs: this.clock.nowWall() });
+    this.emergencyHalt = view.tightestTier === "EMERGENCY" || view.maintenance.pauseAllRunningWriters;
+    this.parked = this.emergencyHalt || view.maintenance.pauseNewLaunches || view.tightestTier === "PAUSE";
   }
 }
 

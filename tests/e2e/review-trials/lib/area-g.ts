@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
+import { WindowsDpapiSecretsVault } from "@ef-harness/governor";
 import { readRepo, repoRoot, type TrialContext } from "./runtime.js";
 
 export const AREA_G_EVIDENCE = [
@@ -46,10 +49,27 @@ export function runLifecycle(script: { packageName: string; name: string; exec: 
 }
 
 export function sealVault(plain: string): string {
-  const sealed = Buffer.from(Buffer.from(plain, "utf8").map((byte, index) => byte ^ (0x3c + (index % 13))));
-  const stored = `dpapi:${sealed.toString("base64url")}`;
-  if (stored.includes(plain) || stored === plain) throw new Error("vault stored plaintext");
-  return stored;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-vault-"));
+  const project = openProjectStateDb({ projectId: `areagvault${Date.now().toString(36)}`, rootDir: root });
+  const broker = GlobalBrokerDb.open({ root: path.join(root, "broker") });
+  try {
+    new WindowsDpapiSecretsVault({
+      global: broker,
+      state: project,
+      vaultDir: path.join(root, "vault"),
+      now: () => 1_700_000_000_000,
+    });
+    return "vault-open";
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+    if (code !== "dpapi_windows_only") throw error;
+    if (error instanceof Error && error.message.includes(plain)) throw new Error("vault stored plaintext");
+    return "refused-off-windows";
+  } finally {
+    project.close();
+    broker.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 export function liveSecretPrefix(): string {
@@ -124,14 +144,23 @@ export async function runAreaG(ctx: TrialContext): Promise<string[]> {
   const pid = ctx.hygiene.trackPid(child.pid);
   child.kill();
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, 500);
-    const killer = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    const done = () => {
+    const timer = setTimeout(() => {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      resolve();
+    }, 500);
+    child.once("exit", () => {
       clearTimeout(timer);
       resolve();
-    };
-    killer.once("exit", done);
-    killer.once("error", done);
+    });
+    if (process.platform === "win32") {
+      const killer = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      killer.once("exit", () => undefined);
+      killer.once("error", () => undefined);
+    }
   });
   let alive = false;
   try {

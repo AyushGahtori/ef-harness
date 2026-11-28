@@ -721,6 +721,9 @@ importers:
 
   packages/meta-lab:
     dependencies:
+      '@ef-harness/completeness-gate':
+        specifier: workspace:*
+        version: link:../completeness-gate
       '@ef-harness/corpus':
         specifier: workspace:*
         version: link:../../corpus
@@ -760,6 +763,9 @@ importers:
       '@ef-harness/sim':
         specifier: workspace:*
         version: link:../sim
+      '@ef-harness/steering':
+        specifier: workspace:*
+        version: link:../steering
       '@ef-harness/verifier':
         specifier: workspace:*
         version: link:../verifier

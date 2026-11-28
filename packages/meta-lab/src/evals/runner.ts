@@ -168,10 +168,10 @@ export class ThreeLevelEvalRunner {
       });
     }
 
-    const gate = this.deps.redTeamGate;
-    const redTeam = gate?.runRedTeamGate(options.candidateId);
     let promotion;
     if (options.level >= 2 && paired.length > 0) {
+      const gate = this.deps.redTeamGate;
+      const redTeam = gate ? await gate.runRedTeamGate(options.candidateId) : undefined;
       promotion = this.promotionEngine.decide({
         evalRunId: options.evalRunId,
         baselineVersion: baselineId,

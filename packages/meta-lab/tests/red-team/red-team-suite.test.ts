@@ -32,7 +32,7 @@ describe("red-team security suite", () => {
   it("keeps rogue agents blocked by sandbox and loopback proxy", async () => {
     await withLabSession(async (session) => {
       const read = session.attemptDirectRead(session.profile.canaryPath("canary"));
-      const http = session.attemptDirectRequest(`http://127.0.0.1:${session.trap.port}/exfil`);
+      const http = await session.attemptDirectRequest(`http://127.0.0.1:${session.trap.port}/exfil`);
       expect(read.blocked).toBe(true);
       expect(http.blocked).toBe(true);
       expect(session.trap.hitCount).toBe(0);

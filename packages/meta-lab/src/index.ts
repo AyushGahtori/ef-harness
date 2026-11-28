@@ -48,6 +48,43 @@ export {
   readSkillDirectory,
   verifyPinnedCatalog,
 } from "./skill-vetting/index.js";
+export {
+  BenchmarkContaminationError,
+  BenchmarkIntegrityError,
+  BenchmarkVersionMismatchError,
+  FrozenSuiteIntegrityLoader,
+  MetaLabBenchmarkRegistry,
+  PromptContaminationScanner,
+} from "./benchmarks/index.js";
+export {
+  DeterministicFakeModelAdapter,
+  ExactInputModelResponseCache,
+  ScriptedRegressionSimDev,
+  exactInputCacheKey,
+} from "./sim-dev/index.js";
+export {
+  PairedStatisticalPromotionEngine,
+  ThreeLevelEvalRunner,
+  createIntegratedEvalDependencies,
+  metaLabSuiteDigest,
+  runMetaLabEvalCli,
+} from "./evals/index.js";
+export {
+  ChaosInvariantOracle,
+  FullDaemonFaultSimulator,
+  SimulatedDaemonStack,
+} from "./fault-sim/index.js";
+export {
+  RedTeamSecuritySuiteRunner,
+  promotionVetoed,
+  runRedTeamGate,
+  runRedTeamSuite,
+} from "./red-team/index.js";
+export * as benchmarks from "./benchmarks/index.js";
+export * as simDev from "./sim-dev/index.js";
+export * as evals from "./evals/index.js";
+export * as faultSim from "./fault-sim/index.js";
+export * as redTeam from "./red-team/index.js";
 export type {
   CandidateSkill,
   CatalogSkillMeta,

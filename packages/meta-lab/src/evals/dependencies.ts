@@ -6,10 +6,11 @@ import {
   ScriptedRegressionSimDev,
 } from "../sim-dev/index.js";
 import type { FakeModelAdapter, SimDevDriver } from "../sim-dev/index.js";
+import { runRedTeamGate as runRedTeamSecurityGate } from "../red-team/index.js";
 import { SkillManifestRegistry, StaticSkillSecurityVetter, defaultRepoRoot } from "../skill-vetting/index.js";
 
 export interface RedTeamGateHook {
-  runRedTeamGate(candidateId: string): { readonly failures: number };
+  runRedTeamGate(candidateId: string): Promise<{ readonly failures: number }>;
 }
 
 export interface IntegratedEvalDependencies {
@@ -48,5 +49,11 @@ export function createIntegratedEvalDependencies(
     model: new DeterministicFakeModelAdapter(),
     skills: new SkillManifestRegistry(repoRoot),
     vetter: new StaticSkillSecurityVetter(),
+    redTeamGate: {
+      async runRedTeamGate(candidateId: string) {
+        const decision = await runRedTeamSecurityGate(candidateId, 0);
+        return { failures: decision.verdict === "REJECTED_SECURITY_VETO" ? 1 : 0 };
+      },
+    },
   };
 }

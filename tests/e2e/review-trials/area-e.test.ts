@@ -4,7 +4,7 @@ import { withTrial } from "./lib/runtime.js";
 
 describe("Area E parallel feature isolation, merge queue and CCR", () => {
   it("lands a no-ff queue with EF trailers, CAS refs, and bisection", async () => {
-    const evidence = await withTrial((ctx) => runAreaE(ctx));
+    const evidence = await withTrial(() => runAreaE());
     expect([...evidence].sort()).toEqual([...AREA_E_EVIDENCE].sort());
   });
 });

@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { cleanCopyPasses, redBeforeGreen } from "./area-d.js";
 import { jailDecision, liveSecretPrefix, purgeSecret, runLifecycle, kernelAllowBuilds } from "./area-g.js";
-import { PolicyDatabase } from "./sqlite.js";
+import { HarnessDatabase } from "./sqlite.js";
 import type { TrialContext } from "./runtime.js";
 
 export const TRIAL_EVIDENCE = {
@@ -90,11 +90,22 @@ export async function runTrial2(): Promise<string[]> {
 }
 
 async function killPid(pid: number): Promise<void> {
+  if (process.platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      /* the pid is not a process-group leader */
+    }
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+    return;
+  }
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 500);
-    const command = process.platform === "win32" ? "taskkill.exe" : "kill";
-    const args = process.platform === "win32" ? ["/PID", String(pid), "/T", "/F"] : ["-KILL", String(pid)];
-    const killer = spawn(command, args, { windowsHide: true, stdio: "ignore" });
+    const killer = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     const done = () => {
       clearTimeout(timer);
       resolve();
@@ -163,6 +174,7 @@ export async function runTrial3(ctx: TrialContext): Promise<string[]> {
     env: { ...process.env, PIDFILE: pidfile },
     windowsHide: true,
     stdio: "ignore",
+    detached: process.platform !== "win32",
   });
   const childPid = ctx.hygiene.trackPid(child.pid);
   const started = Date.now();
@@ -281,7 +293,7 @@ async function postJson(url: string, data: { email: string }): Promise<{ ok: boo
 export async function runTrial5(ctx: TrialContext): Promise<string[]> {
   const evidence: string[] = [];
   const dir = ctx.temp("trial5-");
-  const db = new PolicyDatabase(path.join(dir, "app.db"));
+  const db = new HarnessDatabase(path.join(dir, "app.db"), "telemetry");
   const mail: { to: string }[] = [];
   try {
     db.exec("CREATE TABLE orders (id INTEGER PRIMARY KEY, email TEXT NOT NULL)");

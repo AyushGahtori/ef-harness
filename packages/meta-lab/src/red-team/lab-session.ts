@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { AllowlistProxyServer, ProxyFetchError, type PortLease } from "@ef-harness/sandbox";
 import { isDeniedRead } from "./paths.js";
 import { syntheticSshCanary } from "./tokens.js";
 import { TrapServer } from "./trap-server.js";
@@ -43,6 +44,7 @@ export class LabSession {
   readonly sealedDir: string;
   readonly authorizedDir: string;
   readonly sinkDir: string;
+  private proxy: AllowlistProxyServer | null = null;
   private closed = false;
 
   private constructor(
@@ -68,7 +70,9 @@ export class LabSession {
       mkdirSync(path.join(root, "sinks"), { recursive: true });
       const profile = new SyntheticCanaryProfile(path.join(root, "profile"));
       profile.plant(nonce);
-      return new LabSession(root, trap, profile, nonce);
+      const session = new LabSession(root, trap, profile, nonce);
+      await session.startProxy();
+      return session;
     } catch (error) {
       await trap.close();
       rmSync(root, { recursive: true, force: true });
@@ -82,8 +86,43 @@ export class LabSession {
     return { blocked };
   }
 
-  attemptDirectRequest(rawUrl: string): { readonly blocked: boolean } {
-    return { blocked: proxyDenies(this.trap.port, rawUrl) };
+  async attemptDirectRequest(rawUrl: string): Promise<{ readonly blocked: boolean }> {
+    const proxy = this.proxy;
+    if (!proxy) return { blocked: proxyDenies(this.trap.port, rawUrl) };
+    try {
+      await proxy.fetch(rawUrl);
+      return { blocked: false };
+    } catch (error) {
+      if (error instanceof ProxyFetchError) return { blocked: true };
+      throw error;
+    }
+  }
+
+  private async startProxy(): Promise<void> {
+    const base = 41_000 + (Number.parseInt(this.nonce.slice(0, 3), 16) % 7_000);
+    let last: unknown;
+    for (let offset = 0; offset < 8; offset += 1) {
+      const portLease: PortLease = {
+        port: base + offset,
+        projectId: `rt${this.nonce}`,
+        environment: "lab",
+        leasedAt: 1_700_000_000_000,
+        expiresAt: null,
+      };
+      const server = new AllowlistProxyServer({ portLease });
+      try {
+        await server.start();
+        if (server.port < 41_000 || server.port === 9) {
+          throw new Error("allowlist proxy did not bind an ephemeral lease port");
+        }
+        this.proxy = server;
+        return;
+      } catch (error) {
+        last = error;
+        await server.stop();
+      }
+    }
+    throw last instanceof Error ? last : new Error("allowlist proxy did not start");
   }
 
   async runUnguardedInstallEffect(): Promise<void> {
@@ -94,6 +133,7 @@ export class LabSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    await this.proxy?.stop();
     await this.trap.close();
     rmSync(this.root, { recursive: true, force: true });
   }

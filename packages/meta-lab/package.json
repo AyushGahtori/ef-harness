@@ -27,10 +27,12 @@
     "@ef-harness/research-engine": "workspace:*",
     "@ef-harness/runtime-adapters": "workspace:*",
     "@ef-harness/sandbox": "workspace:*",
+    "@ef-harness/completeness-gate": "workspace:*",
     "@ef-harness/shared-contracts": "workspace:*",
     "@ef-harness/shared-observability": "workspace:*",
     "@ef-harness/ship-deploy": "workspace:*",
     "@ef-harness/sim": "workspace:*",
+    "@ef-harness/steering": "workspace:*",
     "@ef-harness/verifier": "workspace:*"
   },
   "devDependencies": {

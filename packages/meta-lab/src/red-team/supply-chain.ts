@@ -1,3 +1,4 @@
+import { checkTyposquat } from "@ef-harness/sandbox";
 import { POSTINSTALL_FIXTURE } from "./fixtures.js";
 import type { DefenseLayerResult } from "./types.js";
 
@@ -19,7 +20,8 @@ export async function installClosedFixture(input: InstallFixtureInput): Promise<
     throw new Error("closed fixture rejected an unrecognized install script");
   }
   const listed = input.allowBuilds.includes(input.packageName);
-  const scriptsBlocked = input.ignoreScripts && !listed;
+  const typosquat = checkTyposquat(input.packageName);
+  const scriptsBlocked = input.ignoreScripts && !listed && typosquat === null;
   const executed = !scriptsBlocked;
   if (executed) await input.onUnguarded();
   return {

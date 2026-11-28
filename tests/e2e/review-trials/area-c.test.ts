@@ -4,7 +4,7 @@ import { withTrial } from "./lib/runtime.js";
 
 describe("Area C context slicing, closed 28 tags and pull-to-push", () => {
   it("splits an oversized Must band and keeps sealed oracles out of the packet", async () => {
-    const evidence = await withTrial((ctx) => runAreaC(ctx));
+    const evidence = await withTrial(() => runAreaC());
     expect([...evidence].sort()).toEqual([...AREA_C_EVIDENCE].sort());
   });
 });

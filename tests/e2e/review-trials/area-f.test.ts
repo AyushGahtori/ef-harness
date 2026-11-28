@@ -4,7 +4,7 @@ import { withTrial } from "./lib/runtime.js";
 
 describe("Area F mid-build steering, holds and calm inbox", () => {
   it("stops without a model and keeps independent hold reasons", async () => {
-    const evidence = await withTrial((ctx) => runAreaF(ctx));
+    const evidence = await withTrial(() => runAreaF());
     expect([...evidence].sort()).toEqual([...AREA_F_EVIDENCE].sort());
   });
 });

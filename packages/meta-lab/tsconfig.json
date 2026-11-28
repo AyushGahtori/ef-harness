@@ -9,8 +9,15 @@
     "src/**/*.ts"
   ],
   "references": [
-    {
-      "path": "../shared-contracts"
-    }
+    { "path": "../completeness-gate" },
+    { "path": "../db" },
+    { "path": "../governor" },
+    { "path": "../intake" },
+    { "path": "../runtime-adapters" },
+    { "path": "../sandbox" },
+    { "path": "../shared-contracts" },
+    { "path": "../ship-deploy" },
+    { "path": "../sim" },
+    { "path": "../steering" }
   ]
 }

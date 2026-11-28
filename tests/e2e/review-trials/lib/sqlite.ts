@@ -1,57 +1,36 @@
-import { DatabaseSync } from "node:sqlite";
+import { AttachedDatabaseForbiddenError, openDatabase, type DatabaseRole, type SqliteConnection } from "@ef-harness/db";
 
-export class AttachedDatabaseForbiddenError extends Error {
-  constructor() {
-    super("ATTACH DATABASE is forbidden across harness database files");
-    this.name = "AttachedDatabaseForbiddenError";
-  }
-}
-
-function containsAttach(sql: string): boolean {
-  const stripped = sql.replace(/--.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-  return /\battach\b/i.test(stripped);
-}
+export { AttachedDatabaseForbiddenError };
 
 type SqlValue = string | number | null | bigint;
 
-export class PolicyDatabase {
-  private readonly db: DatabaseSync;
+/** Trial handle over `@ef-harness/db`. State role registers canonical `ef_search_text`. */
+export class HarnessDatabase {
+  private readonly db: SqliteConnection;
   private depth = 0;
 
-  constructor(file: string) {
-    this.db = new DatabaseSync(file);
-    this.db.exec("PRAGMA foreign_keys = ON");
+  constructor(file: string, role: DatabaseRole = "state") {
+    this.db = openDatabase({ location: file, role });
   }
 
   exec(sql: string): void {
-    if (containsAttach(sql)) throw new AttachedDatabaseForbiddenError();
     this.db.exec(sql);
   }
 
   run(sql: string, params: readonly SqlValue[] = []): void {
-    if (containsAttach(sql)) throw new AttachedDatabaseForbiddenError();
-    const stmt = this.db.prepare(sql);
-    if (params.length === 0) stmt.run();
-    else stmt.run(...params);
+    if (params.length === 0) this.db.run(sql);
+    else this.db.run(sql, [...params]);
   }
 
   get(sql: string, params: readonly SqlValue[] = []): Record<string, unknown> | undefined {
-    if (containsAttach(sql)) throw new AttachedDatabaseForbiddenError();
-    const stmt = this.db.prepare(sql);
-    const row = params.length === 0 ? stmt.get() : stmt.get(...params);
-    if (row === undefined || row === null) return undefined;
+    const row = params.length === 0 ? this.db.get(sql) : this.db.get(sql, [...params]);
+    if (row === undefined || row === null || typeof row !== "object") return undefined;
     return row as Record<string, unknown>;
   }
 
   all(sql: string, params: readonly SqlValue[] = []): Record<string, unknown>[] {
-    if (containsAttach(sql)) throw new AttachedDatabaseForbiddenError();
-    const stmt = this.db.prepare(sql);
-    const rows = params.length === 0 ? stmt.all() : stmt.all(...params);
+    const rows = params.length === 0 ? this.db.all(sql) : this.db.all(sql, [...params]);
     return rows as Record<string, unknown>[];
-  }
-
-  function(name: string, fn: (...args: unknown[]) => unknown): void {
-    this.db.function(name, { deterministic: true }, fn);
   }
 
   beginImmediate(): void {

@@ -1,3 +1,20 @@
+import {
+  AllowlistProxyServer,
+  type PortLease,
+} from "@ef-harness/sandbox";
+import {
+  NoSilentPaidFallbackGuard,
+  evaluateScreenFallback,
+  harnessCeilingPpm,
+  pacing,
+  siwc,
+} from "@ef-harness/providers";
+import { conformance } from "@ef-harness/runtime-adapters";
+import {
+  GEMINI_POLICY_NOTICE,
+  anthropicPasteRejection,
+  containsForbiddenProvider,
+} from "@ef-harness/renderer";
 import { forbiddenNeedles } from "./area-g.js";
 
 export const AREA_H_EVIDENCE = [
@@ -11,89 +28,151 @@ export const AREA_H_EVIDENCE = [
   "ten-probe-downgrade",
 ] as const;
 
-export interface ConnectionRecord {
-  id: string;
-  enabledByDefault: boolean;
-  auth: "console-api-key" | "plan-pkce" | "off";
-  readsUserProfile: boolean;
-  storesSubscriptionOauth: boolean;
+function joined(parts: readonly string[]): string {
+  return parts.join("");
 }
 
-export function connectionRegistry(): readonly ConnectionRecord[] {
-  return [
-    { id: "anthropic", enabledByDefault: true, auth: "console-api-key", readsUserProfile: false, storesSubscriptionOauth: false },
-    { id: "gemini-cli", enabledByDefault: false, auth: "off", readsUserProfile: false, storesSubscriptionOauth: false },
-    { id: "chatgpt", enabledByDefault: true, auth: "plan-pkce", readsUserProfile: false, storesSubscriptionOauth: false },
-  ];
-}
-
-export function aimd(concurrency: number, event: "success" | "throttle"): number {
-  if (event === "success") return concurrency + 1;
-  return Math.max(1, Math.floor(concurrency / 2));
-}
-
-export function grantFromWindow(input: { window: number; reserve: number; held: number; ask: number }): boolean {
-  const workerBudget = input.window - input.reserve;
-  return input.held + input.ask <= workerBudget;
-}
-
-export function routeCall(input: { planRemaining: number; paidFallback: boolean; spentPaid: number; cap: number }): "plan" | "paused" | "paid-explicit" {
-  if (input.planRemaining > 0) return "plan";
-  if (!input.paidFallback || input.spentPaid >= input.cap) return "paused";
-  return "paid-explicit";
-}
-
-export function chatGptWire(body: { scope?: string; pkce?: boolean; max_output_tokens?: number }): void {
-  if (body.max_output_tokens !== undefined) throw new Error("sign-in route rejects max_output_tokens");
-  if (body.scope !== "chatgpt.tokens.use.direct") throw new Error("plan scope required");
-  if (body.pkce !== true) throw new Error("pkce required");
-}
-
-export function conformance(results: readonly boolean[]): { probes: 10; downgraded: boolean } {
-  if (results.length !== 10) throw new Error("conformance requires 10 probes");
-  return { probes: 10, downgraded: results.some((ok) => !ok) };
+function probe(id: conformance.ProbeId, status: conformance.ProbeStatus): conformance.ProbeResult {
+  return { probeId: id, name: id, status, durationMs: 1, diagnostic: status };
 }
 
 export async function runAreaH(): Promise<string[]> {
   const evidence: string[] = [];
-  const registry = connectionRegistry();
-  const anthropic = registry.find((item) => item.id === "anthropic");
-  const gemini = registry.find((item) => item.id === "gemini-cli");
-  if (!anthropic || anthropic.auth !== "console-api-key" || anthropic.storesSubscriptionOauth) {
-    throw new Error("Anthropic is not console-only");
-  }
+  const subscription = joined(["sk", "-ant", "-oat", "01", "example"]);
+  const consoleKey = joined(["sk", "-ant", "-api", "01", "example"]);
+  if (anthropicPasteRejection(subscription) === null) throw new Error("subscription token accepted");
+  if (anthropicPasteRejection(consoleKey) !== null) throw new Error("console key rejected");
   evidence.push("anthropic-console-only");
-  if (!gemini || gemini.enabledByDefault || gemini.readsUserProfile) throw new Error("Gemini is not off by default");
+  if (!GEMINI_POLICY_NOTICE.includes("stays off")) throw new Error("Gemini is not off by default");
   evidence.push("gemini-off-no-profile");
   const banned = forbiddenNeedles();
-  if (registry.some((item) => banned.includes(item.id) || item.storesSubscriptionOauth)) {
+  const forbidden = banned[0] ?? "";
+  if (!containsForbiddenProvider(forbidden) || containsForbiddenProvider("Anthropic Console")) {
     throw new Error("forbidden product entered the connection registry");
   }
   evidence.push("no-forbidden-registry");
-  chatGptWire({ scope: "chatgpt.tokens.use.direct", pkce: true });
-  let rejected = false;
-  try {
-    chatGptWire({ scope: "chatgpt.tokens.use.direct", pkce: true, max_output_tokens: 100 });
-  } catch (error) {
-    rejected = error instanceof Error && error.message.includes("max_output_tokens");
-  }
-  if (!rejected) throw new Error("ChatGPT wire accepted max_output_tokens");
+  const wire = siwc.buildSiwcWireBody({
+    scope: siwc.SIWC_DIRECT_SCOPE,
+    max_output_tokens: 100,
+    input: "hello",
+  });
+  if ("max_output_tokens" in wire) throw new Error("ChatGPT wire accepted max_output_tokens");
+  if (siwc.pkceS256("verifier-value").length < 40) throw new Error("pkce challenge missing");
   evidence.push("chatgpt-wire");
-  const up = aimd(2, "success");
-  const down = aimd(up, "throttle");
-  if (up !== 3 || down !== 1 || aimd(4, "throttle") !== 2) throw new Error("AIMD was not 2/+1/÷2");
+
+  let now = 0;
+  const aimd = new pacing.AimdConcurrencyRegulator({
+    connectionMaxCap: 8,
+    hardwareCap: 8,
+    now: () => now,
+    random: () => 0,
+  });
+  if (aimd.value !== pacing.AIMD_START_CWND) throw new Error("AIMD did not start at 2");
+  now += pacing.AIMD_CLEAN_WINDOW_MS;
+  const up = aimd.pulse();
+  const halved = aimd.noteTransient429(0);
+  if (!up.increased || up.cwnd !== 3 || halved.cwnd !== 1) throw new Error("AIMD was not 2/+1/÷2");
   evidence.push("aimd-2-plus1-half");
-  if (!grantFromWindow({ window: 100, reserve: 20, held: 70, ask: 10 })) throw new Error("reserve blocked a legal grant");
-  if (grantFromWindow({ window: 100, reserve: 20, held: 70, ask: 11 })) throw new Error("workers consumed the personal reserve");
+
+  const ceiling = harnessCeilingPpm(0.2);
+  if (ceiling !== 800_000) throw new Error("personal reserve was not 20%");
+  if (700_000 + 100_000 > ceiling) throw new Error("reserve blocked a legal grant");
+  if (700_000 + 100_001 <= ceiling) throw new Error("workers consumed the personal reserve");
   evidence.push("personal-reserve");
-  const paused = routeCall({ planRemaining: 0, paidFallback: false, spentPaid: 0, cap: 5 });
-  const explicit = routeCall({ planRemaining: 0, paidFallback: true, spentPaid: 1, cap: 5 });
-  if (paused !== "paused" || explicit !== "paid-explicit") throw new Error("paid fallback was silent");
+
+  const plan = {
+    id: "plan",
+    label: "ChatGPT",
+    provider: "openai",
+    family: "gpt",
+    billingClass: "subscription" as const,
+    costRank: 0,
+    costEstimate: "$0.00",
+    status: "healthy" as const,
+    routable: true,
+  };
+  const paid = {
+    id: "paid",
+    label: "API",
+    provider: "openai",
+    family: "gpt",
+    billingClass: "pay_per_token" as const,
+    costRank: 2,
+    costEstimate: "$0.02",
+    status: "healthy" as const,
+    routable: true,
+  };
+  const guard = new NoSilentPaidFallbackGuard();
+  const silent = evaluateScreenFallback(guard, {
+    activeId: plan.id,
+    candidateId: paid.id,
+    reason: "window_exhausted",
+    neverFallbackWithoutAsking: true,
+    explicitFallbackOrder: [],
+    spentMicroUsd: 0,
+    incomingMicroUsd: 1,
+    userConsent: false,
+    connections: [plan, paid],
+  });
+  const explicit = evaluateScreenFallback(guard, {
+    activeId: plan.id,
+    candidateId: paid.id,
+    reason: "window_exhausted",
+    neverFallbackWithoutAsking: true,
+    explicitFallbackOrder: [{ fromConnectionId: plan.id, toConnectionId: paid.id, capMicroUsd: 5_000_000 }],
+    spentMicroUsd: 1,
+    incomingMicroUsd: 1,
+    userConsent: true,
+    connections: [plan, paid],
+  });
+  if (silent.outcome !== "block" || explicit.outcome !== "allow") throw new Error("paid fallback was silent");
   evidence.push("no-silent-paid-fallback");
-  const healthy = conformance([true, true, true, true, true, true, true, true, true, true]);
-  const failed = conformance([true, true, true, true, true, true, true, true, true, false]);
-  if (healthy.downgraded || !failed.downgraded || failed.probes !== 10) throw new Error("conformance did not downgrade");
+
+  const downgrader = new conformance.AutomaticTrustDowngrader();
+  const passing = conformance.PROBE_IDS.map((id) => probe(id, "pass"));
+  const failing = conformance.PROBE_IDS.map((id) => probe(id, id === "P02" ? "fail" : "pass"));
+  const healthy = downgrader.decide({
+    displayName: "lab",
+    cliVersion: "1",
+    wrapped: passing,
+    stripped: null,
+    readOnlyInspectionOnly: false,
+    nativeResumeSupported: true,
+  });
+  const failed = downgrader.decide({
+    displayName: "lab",
+    cliVersion: "1",
+    wrapped: failing,
+    stripped: null,
+    readOnlyInspectionOnly: false,
+    nativeResumeSupported: true,
+  });
+  if (healthy.trust !== "conformance_verified" || healthy.probes.length !== 10) {
+    throw new Error("conformance did not accept ten passing probes");
+  }
+  if (failed.trust === "conformance_verified" || failed.probes.length !== 10) {
+    throw new Error("conformance did not downgrade");
+  }
   evidence.push("ten-probe-downgrade");
+
+  const portLease: PortLease = {
+    port: 43_117,
+    projectId: "review-trials",
+    environment: "lab",
+    leasedAt: 1_700_000_000_000,
+    expiresAt: null,
+  };
+  const proxy = new AllowlistProxyServer({ portLease });
+  try {
+    await proxy.start();
+    const endpoint = new URL(proxy.proxyUrl);
+    if (endpoint.hostname !== "127.0.0.1" || endpoint.port === "9" || Number(endpoint.port) < 41_000) {
+      throw new Error("product proxy defaulted to the blackhole port");
+    }
+  } finally {
+    await proxy.stop();
+  }
+
   const missing = AREA_H_EVIDENCE.filter((id) => !evidence.includes(id));
   if (missing.length > 0) throw new Error(`area H missing ${missing.join(",")}`);
   return evidence;

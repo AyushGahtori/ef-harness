@@ -12,7 +12,8 @@
     "m3-exit-gate/**/*.ts",
     "m4-exit-gate/**/*.ts",
     "m5-exit-gate/**/*.ts",
-    "tests/m5-exit-gate.test.ts"
+    "tests/m5-exit-gate.test.ts",
+    "review-trials/**/*.ts"
   ],
   "references": [
     {
@@ -71,6 +72,15 @@
     },
     {
       "path": "../../apps/renderer"
+    },
+    {
+      "path": "../../packages/sandbox"
+    },
+    {
+      "path": "../../packages/completeness-gate"
+    },
+    {
+      "path": "../../packages/meta-lab"
     }
   ]
 }

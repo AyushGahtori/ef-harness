@@ -4,7 +4,7 @@ import { withTrial } from "./lib/runtime.js";
 
 describe("Area I interactive UX, brownfield and editor coexistence", () => {
   it("rescues windows, pins drags, and lands without a silent stash", async () => {
-    const evidence = await withTrial((ctx) => runAreaI(ctx));
+    const evidence = await withTrial(() => runAreaI());
     expect([...evidence].sort()).toEqual([...AREA_I_EVIDENCE].sort());
   });
 });
