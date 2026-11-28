@@ -76,7 +76,8 @@ async function twoStepGitMv(repo: string, from: string, to: string): Promise<voi
 
 function brokenFilesystemRename(repo: string, from: string, to: string): void {
   fs.renameSync(path.join(repo, from), path.join(repo, to));
-  git(["add", "-A"], repo);
+  // On a case-sensitive filesystem, `git add -A` records the new case.
+  // The broken index is the committed path, which this rename does not update.
 }
 
 async function indexCaseScenario(parent: string, strategy: "two-step" | "filesystem" | "git-mv"): Promise<string> {
