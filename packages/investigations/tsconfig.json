@@ -13,6 +13,9 @@
     { "path": "../db" },
     { "path": "../git-engine" },
     { "path": "../intake" },
+    { "path": "../integrator" },
+    { "path": "../planner" },
+    { "path": "../sandbox" },
     { "path": "../shared-contracts" },
     { "path": "../shared-observability" }
   ]

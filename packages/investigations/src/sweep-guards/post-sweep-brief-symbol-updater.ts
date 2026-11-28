@@ -1,3 +1,10 @@
+import type { ProjectStateDb } from "@ef-harness/db";
+import {
+  KnowledgePacketSlicer,
+  type ProjectPrefix,
+  type SliceGraph,
+} from "@ef-harness/planner";
+import { SweepSymbolMapStore } from "./symbol-map-store.js";
 import type { QueuedTaskRecord, SweepSymbolMapEntry } from "./types.js";
 
 const MAX_SYMBOL_MAP_HEADER_TOKENS = 300;
@@ -15,11 +22,26 @@ function rewriteScopePath(path: string, pathMappings: Readonly<Record<string, st
   return path;
 }
 
+export type PostSweepBriefSymbolUpdaterOptions = {
+  readonly state?: ProjectStateDb;
+  readonly now?: () => number;
+};
+
+const BRIEF_STATES = new Set(["READY", "BLOCKED"]);
+
 export class PostSweepBriefSymbolUpdater {
   private readonly symbolMaps = new Map<string, SweepSymbolMapEntry>();
+  private readonly store: SweepSymbolMapStore | null;
+  private readonly now: () => number;
+
+  constructor(options: PostSweepBriefSymbolUpdaterOptions = {}) {
+    this.now = options.now ?? (() => Date.now());
+    this.store = options.state ? new SweepSymbolMapStore(options.state, this.now) : null;
+  }
 
   persistSymbolMap(entry: SweepSymbolMapEntry): void {
     this.symbolMaps.set(entry.sweepId, entry);
+    this.store?.persist(entry);
   }
 
   getSymbolMap(sweepId: string): SweepSymbolMapEntry | undefined {
@@ -53,7 +75,7 @@ export class PostSweepBriefSymbolUpdater {
     const header = this.buildCompactHeader(entry);
     let count = 0;
     const updated = tasks.map((task) => {
-      if (task.status !== "queued" && task.status !== "paused") {
+      if (!BRIEF_STATES.has(task.status)) {
         return task;
       }
       const newScope = task.writeScope.map((p) => rewriteScopePath(p, entry.pathMappings));
@@ -68,6 +90,27 @@ export class PostSweepBriefSymbolUpdater {
     });
     return { updated, count };
   }
+
+  applyToReadyAndBlocked(entry: SweepSymbolMapEntry): { readonly updated: number } {
+    this.persistSymbolMap(entry);
+    if (!this.store) return { updated: 0 };
+    return this.store.applyReadyAndBlocked(entry, this.buildCompactHeader(entry));
+  }
+}
+
+export function compileBriefWithSweepMap(input: {
+  readonly slicer: KnowledgePacketSlicer;
+  readonly graph: SliceGraph;
+  readonly project: ProjectPrefix;
+  readonly header: string;
+}): string {
+  const compiled = input.slicer.compileTaskBrief({
+    graph: input.graph,
+    project: input.project,
+    recentSweepSymbolMap: input.header,
+  });
+  if ("text" in compiled) return compiled.text;
+  return input.header;
 }
 
 export { MAX_SYMBOL_MAP_HEADER_TOKENS };

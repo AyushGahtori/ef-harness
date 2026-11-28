@@ -1,3 +1,8 @@
+import * as localizationNamespace from "./localization/index.js";
+import * as pipelineNamespace from "./pipeline/index.js";
+import * as sweepGuardsNamespace from "./sweep-guards/index.js";
+import * as sweepsNamespace from "./sweeps/index.js";
+
 export const packageName = "@ef-harness/investigations" as const;
 export const layer = 4 as const;
 
@@ -8,8 +13,19 @@ export function packageIdentity(): {
   return { name: packageName, layer };
 }
 
-export * as pipeline from "./pipeline/index.js";
-export * as localization from "./localization/index.js";
+export {
+  pipelineNamespace as pipeline,
+  localizationNamespace as localization,
+  sweepsNamespace as sweeps,
+  sweepGuardsNamespace as sweepGuards,
+};
+
+export const investigationModules = {
+  pipeline: pipelineNamespace,
+  localization: localizationNamespace,
+  sweeps: sweepsNamespace,
+  "sweep-guards": sweepGuardsNamespace,
+} as const;
 
 export {
   MysteryBugInvestigationPipeline,

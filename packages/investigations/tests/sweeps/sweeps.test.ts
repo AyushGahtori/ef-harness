@@ -21,7 +21,7 @@ import {
   createOrchestratorPorts,
   overlaps,
 } from "./harness.js";
-import { createTsMorphCodemodBackend } from "./ts-morph-backend.js";
+import { createProductionCodemodBackend } from "../../src/sweeps/codemod-backends.js";
 
 describe("SweepLeaseCoordinator", () => {
   it("blocks overlapping new claims at intent while allowing disjoint claims", () => {
@@ -193,10 +193,7 @@ describe("DeterministicCodemodRunner + ts-morph", () => {
   it(
     "renames across a 50-file fixture without touching decoy property names",
     async () => {
-    const backend = createTsMorphCodemodBackend();
-    if (!backend) {
-      expect.fail("ts-morph must be available from the workspace root for Task 184");
-    }
+    const backend = createProductionCodemodBackend();
     const oldName = "getUser";
     const newName = "getAccount";
     const root = seedFiftyFileProject(oldName);

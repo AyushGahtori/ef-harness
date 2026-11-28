@@ -58,7 +58,7 @@ export type QueuedTaskRecord = {
   readonly taskId: string;
   readonly writeScope: string[];
   readonly compiledBrief: string;
-  readonly status: "queued" | "paused" | "active";
+  readonly status: string;
 };
 
 export type SweepAuditScorecard = {

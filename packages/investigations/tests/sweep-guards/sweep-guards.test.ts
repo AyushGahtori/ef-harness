@@ -152,7 +152,7 @@ export type Stale = OrderItem;
     expect(result.passed).toBe(false);
   });
 
-  it("updates queued tasks write_scope and injects compact symbol map header", () => {
+  it("updates READY tasks write_scope and injects compact symbol map header", () => {
     const updater = new PostSweepBriefSymbolUpdater();
     const entry = {
       sweepId: "sweep-meal-order",
@@ -175,7 +175,7 @@ export type Stale = OrderItem;
         taskId: "Task-201",
         writeScope: ["src/components/OrderCard.tsx"],
         compiledBrief: "MUST: edit OrderCard",
-        status: "queued" as const,
+        status: "READY",
       },
       {
         taskId: "Task-202",

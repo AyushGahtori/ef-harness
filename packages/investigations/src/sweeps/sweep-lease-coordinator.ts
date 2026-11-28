@@ -19,7 +19,7 @@ export class SweepLeaseCoordinator {
     this.assertRepoWideSingleton(input.scope, input.leaseId);
     const globs = scopeToGlobs(input.scope);
     const prefixes = normalizePrefixes(globs);
-  if (prefixes.length === 0) {
+    if (prefixes.length === 0) {
       throw new Error("sweep intent requires at least one path prefix");
     }
     const sortedGlobs = Object.freeze(
@@ -33,8 +33,19 @@ export class SweepLeaseCoordinator {
     });
   }
 
+  acquirePathLease(input: SweepLeaseAcquireInput): SweepIntentRecord {
+    return this.acquireIntent(input);
+  }
+
   tryGrant(leaseId: string): SweepGrantRecord {
     return this.leases.grantSweepLease(leaseId);
+  }
+
+  /**
+   * Promote an intent lease. The database stores `granted`, never `exclusive`.
+   */
+  promoteSweepIntentToExclusive(leaseId: string): SweepGrantRecord {
+    return this.tryGrant(leaseId);
   }
 
   release(leaseId: string): { readonly released: boolean } {

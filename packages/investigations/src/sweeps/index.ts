@@ -1,4 +1,14 @@
+export { createProductionCodemodBackend } from "./codemod-backends.js";
+export { HarnessRunSandbox } from "./harness-run-sandbox.js";
+export { readRepositoryHead } from "./repository-head.js";
 export { SweepLeaseCoordinator, type SweepLeaseCoordinatorOptions } from "./sweep-lease-coordinator.js";
+export { TaskLeaseSweepAdapter } from "./task-lease-adapter.js";
+export {
+  mergeQueueIntegrationSource,
+  wireSweepOrchestrator,
+  type SweepIntegrationSource,
+  type WireSweepOrchestratorInput,
+} from "./wire.js";
 export {
   MaintenanceWindowDrainer,
   type MaintenanceWindowDrainerOptions,
@@ -28,6 +38,8 @@ export type {
   SandboxedRunnerPort,
   CodemodBackendPort,
   SweepSafetyPort,
+  SweepNameBoundaryPort,
+  SweepBriefUpdatePort,
   SweepOrchestratorPorts,
 } from "./ports.js";
 export {

@@ -16,6 +16,13 @@ export type TsMorphRenameInput = {
   readonly dryRun: boolean;
 };
 
+const UNTOUCHED = {
+  filesChanged: 0,
+  linesAdded: 0,
+  linesRemoved: 0,
+  samplePaths: [],
+} as const;
+
 export class DeterministicCodemodRunner {
   private readonly sandbox: SandboxedRunnerPort;
   private readonly codemods: CodemodBackendPort;
@@ -28,76 +35,82 @@ export class DeterministicCodemodRunner {
   }
 
   async runStep(projectRoot: string, step: CodemodPlanStep): Promise<CodemodRunResult> {
+    const refused = await this.enterSandbox(projectRoot);
+    if (refused) return refused;
+    if (step.engine === "jscodeshift") return this.runJscodeshift(projectRoot, step);
     if (step.engine === "ts-morph") {
       const rename = parseTsMorphRenameRule(step);
-      return this.withSandbox(() =>
-        this.codemods.runTsMorphRename({
+      return this.finishDryRun(
+        step.dryRun,
+        await this.codemods.runTsMorphRename({
           projectRoot,
           oldName: rename.oldName,
           newName: rename.newName,
-          fileGlobs: step.scopeGlobs,
+          fileGlobs: step.scopeGlobs.filter((glob) => !glob.startsWith("rename:")),
           dryRun: step.dryRun,
         }),
       );
     }
-    if (step.engine === "ast-grep") {
-      return this.withSandbox(() =>
-        this.codemods.runAstGrepRule({
-          projectRoot,
-          ruleYaml: step.scopeGlobs[0] ?? "",
-          dryRun: step.dryRun,
-        }),
-      );
-    }
-    return this.withSandbox(async () => {
-      const script = step.scopeGlobs[0] ?? "noop.js";
-      const result = await this.sandbox.run(
+    const rule = step.scopeGlobs.find((glob) => glob.includes("pattern:")) ?? step.scopeGlobs[0] ?? "";
+    return this.finishDryRun(
+      step.dryRun,
+      await this.codemods.runAstGrepRule({
         projectRoot,
-        "node",
-        [script],
-        this.timeoutMs,
-      );
-      if (result.exitCode !== 0) {
-        return {
-          ok: false,
-          reason: "syntax_error",
-          detail: result.stderr || result.stdout || `exit ${result.exitCode}`,
-        };
-      }
-      return {
-        ok: true,
-        preview: { filesChanged: 0, linesAdded: 0, linesRemoved: 0, samplePaths: [] },
-        applied: !step.dryRun,
-      };
-    });
+        ruleYaml: rule,
+        dryRun: step.dryRun,
+      }),
+    );
   }
 
   async runTsMorphRename(input: TsMorphRenameInput): Promise<CodemodRunResult> {
-    return this.withSandbox(() => this.codemods.runTsMorphRename(input));
+    const refused = await this.enterSandbox(input.projectRoot);
+    if (refused) return refused;
+    return this.finishDryRun(input.dryRun, await this.codemods.runTsMorphRename(input));
   }
 
-  private async withSandbox(fn: () => Promise<CodemodRunResult>): Promise<CodemodRunResult> {
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-    }, this.timeoutMs);
+  private async enterSandbox(projectRoot: string): Promise<CodemodRunResult | null> {
     try {
-      const result = await fn();
-      if (timedOut) {
-        return { ok: false, reason: "timeout", detail: "codemod sandbox timeout" };
+      const result = await this.sandbox.run(projectRoot, process.execPath, ["-e", "process.exit(0)"], this.timeoutMs);
+      if (result.exitCode !== 0) {
+        return {
+          ok: false,
+          reason: "sandbox_error",
+          detail: result.stderr || result.stdout || "codemod sandbox refused the worker",
+        };
       }
-      return result;
+      return null;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return { ok: false, reason: "sandbox_error", detail: message };
-    } finally {
-      clearTimeout(timeout);
+      const detail = error instanceof Error ? error.message : String(error);
+      return { ok: false, reason: "sandbox_error", detail };
     }
+  }
+
+  private async runJscodeshift(projectRoot: string, step: CodemodPlanStep): Promise<CodemodRunResult> {
+    if (step.dryRun) {
+      return { ok: true, preview: UNTOUCHED, applied: false };
+    }
+    const script = step.scopeGlobs[0] ?? "noop.js";
+    const result = await this.sandbox.run(projectRoot, "node", [script], this.timeoutMs);
+    if (result.exitCode !== 0) {
+      return {
+        ok: false,
+        reason: "syntax_error",
+        detail: result.stderr || result.stdout || `exit ${result.exitCode}`,
+      };
+    }
+    return { ok: true, preview: UNTOUCHED, applied: true };
+  }
+
+  private finishDryRun(dryRun: boolean, result: CodemodRunResult): CodemodRunResult {
+    if (dryRun && result.ok && result.applied) {
+      return { ok: false, reason: "sandbox_error", detail: "dry run applied a codemod" };
+    }
+    return result;
   }
 }
 
 function parseTsMorphRenameRule(step: CodemodPlanStep): { oldName: string; newName: string } {
-  const meta = step.scopeGlobs.find((g) => g.startsWith("rename:"));
+  const meta = step.scopeGlobs.find((glob) => glob.startsWith("rename:"));
   if (!meta) {
     throw new Error("ts-morph step requires rename:old->new metadata glob");
   }

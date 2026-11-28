@@ -49,7 +49,7 @@ export class InMemorySweepLeasePort implements SweepLeasePort {
       prefixes,
       createdAt: input.now,
     });
-    return { leaseId: input.leaseId, mode: "intent", prefixes };
+    return { leaseId: input.leaseId, sweepTask: input.sweepTask, mode: "intent", prefixes };
   }
 
   grantSweepLease(leaseId: string): SweepGrantRecord {

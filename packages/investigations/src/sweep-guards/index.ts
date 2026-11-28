@@ -11,7 +11,13 @@ export { RiskyAstTransformDetector } from "./risky-ast-transform-detector.js";
 export type { AstDiffInput, AstDiffScanOptions } from "./risky-ast-transform-detector.js";
 export { SweepLeftoverScanner } from "./sweep-leftover-scanner.js";
 export type { LeftoverScanOptions, LeftoverScanResult } from "./sweep-leftover-scanner.js";
-export { PostSweepBriefSymbolUpdater, MAX_SYMBOL_MAP_HEADER_TOKENS } from "./post-sweep-brief-symbol-updater.js";
+export {
+  PostSweepBriefSymbolUpdater,
+  compileBriefWithSweepMap,
+  MAX_SYMBOL_MAP_HEADER_TOKENS,
+  type PostSweepBriefSymbolUpdaterOptions,
+} from "./post-sweep-brief-symbol-updater.js";
+export { SweepSymbolMapStore } from "./symbol-map-store.js";
 export { PreSweepCharacterizationGuard } from "./characterization-guard.js";
 export type {
   CharacterizationSafetyNetPort,

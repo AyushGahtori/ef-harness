@@ -69,6 +69,19 @@ export type SweepSafetyPort = {
   readonly runRegressionGate?: (branch: string) => Promise<{ readonly ok: boolean }>;
 };
 
+export type SweepNameBoundaryPort = {
+  readonly preservedPersistedNames: (kept: readonly string[]) => readonly string[];
+};
+
+export type SweepBriefUpdatePort = {
+  readonly applySymbolMap: (input: {
+    readonly sweepId: string;
+    readonly pathMappings: Readonly<Record<string, string>>;
+    readonly symbolMappings: Readonly<Record<string, string>>;
+    readonly persistedExclusions: readonly string[];
+  }) => { readonly updated: number };
+};
+
 export type SweepOrchestratorPorts = {
   readonly leases: SweepLeasePort;
   readonly tasks: TaskRuntimePort;
@@ -77,6 +90,8 @@ export type SweepOrchestratorPorts = {
   readonly sandbox: SandboxedRunnerPort;
   readonly codemods: CodemodBackendPort;
   readonly safety?: SweepSafetyPort;
+  readonly names?: SweepNameBoundaryPort;
+  readonly briefs?: SweepBriefUpdatePort;
 };
 
 export type ScopeToGlobs = (scope: SweepPathScope) => readonly string[];

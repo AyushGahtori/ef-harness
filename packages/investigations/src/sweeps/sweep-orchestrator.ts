@@ -5,7 +5,7 @@ import { normalizePrefixes, scopeToGlobs } from "./path-prefix.js";
 import type { SweepOrchestratorPorts } from "./ports.js";
 import { SweepLeaseCoordinator } from "./sweep-lease-coordinator.js";
 import { partitionTailShards } from "./tail-shards.js";
-import type { SweepOrchestratorInput, SweepOrchestratorResult } from "./types.js";
+import type { CodemodPlanStep, SweepOrchestratorInput, SweepOrchestratorResult } from "./types.js";
 import { SWEEP_BRANCH_PREFIX } from "./types.js";
 
 export type SweepOrchestratorOptions = {
@@ -101,6 +101,14 @@ export class SweepOrchestrator {
       }
 
       const shards = partitionTailShards(input.plan.tailPaths);
+      const exclusions =
+        this.ports.names?.preservedPersistedNames(input.plan.persistedNamesKept) ?? input.plan.persistedNamesKept;
+      this.ports.briefs?.applySymbolMap({
+        sweepId: input.sweepId,
+        pathMappings: {},
+        symbolMappings: symbolMappingsFromSteps(input.plan.mechanicalSteps),
+        persistedExclusions: exclusions,
+      });
       const regression = await this.ports.safety?.runRegressionGate?.(branch);
       if (regression && !regression.ok) {
         this.abortCleanup(leaseId, input.slug);
@@ -135,4 +143,19 @@ export class SweepOrchestrator {
     this.coordinator.release(leaseId);
     void this.ports.worktrees.discardSweepBranch(slug);
   }
+}
+
+function symbolMappingsFromSteps(steps: readonly CodemodPlanStep[]): Readonly<Record<string, string>> {
+  const symbols: Record<string, string> = {};
+  for (const step of steps) {
+    const meta = step.scopeGlobs.find((glob) => glob.startsWith("rename:"));
+    if (!meta) continue;
+    const body = meta.slice("rename:".length);
+    const arrow = body.indexOf("->");
+    if (arrow < 0) continue;
+    const oldName = body.slice(0, arrow);
+    const newName = body.slice(arrow + 2);
+    if (oldName.length > 0 && newName.length > 0) symbols[oldName] = newName;
+  }
+  return symbols;
 }
