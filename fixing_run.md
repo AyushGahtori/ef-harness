@@ -2226,4 +2226,33 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - Not executed on this host: live NSIS launch, DPAPI `CryptProtectData`, Win32 Job Objects, win32 named-pipe SDDL. Named-pipe non-win32 chmod `0o600` was left as wired in C78.
 - Not done: full `pnpm test` and the rest of `pnpm --filter @ef-harness/e2e test` were not run after this stop, because the m6 gate cannot go GO on this host. Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
 
+## [C79] — linux case-repair index and Node 24 sqlite rerun
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `ce47b7089634cc5c801a5f006994cf4788de9f37` — `integrate: wire linux case-repair broken index`
+- **Findings Fixed:** F-086 case-repair remainder. `brokenFilesystemRename` no longer runs `git add -A`, so a case-only rename on case-sensitive ext4 leaves the git index at `src/Header.tsx`. The real two-step `git mv` still records `src/header.tsx`. `core.ignorecase` was not flipped. Casefold was not mounted. The expected string in `cert-linux-ci-case-repair.test.ts` stayed `src/Header.tsx`.
+- **C80 / Phase 9 included:** no.
+
+### What Was Done
+- Kept `6e4f672f` and added `ce47b708` on `harness/integration`. Did not reset that parent. Did not merge `main`. Did not start Phase 9. Did not change the Windows Job Object, powershell.exe, foreign-runtime, or windows-sandbox spike tests.
+- Reran only `spikes/tests/node-sqlite-electron.test.ts` on Node 24.16.0, the system Node version named in `spikes/node-sqlite-electron/REPORT.md`. Node v22.23.4 had failed `named-parameter-prefixes` and `bigint`.
+
+### What It Fixed
+- `tests/e2e/m6-exit-gate/cert-linux-ci-case-repair.test.ts:24` now observes `src/Header.tsx`, and `brokenRenameAccepted` is false. The m6 file is 13/13. The seven suite gates stay `productExecuted: true` and `evidenceClass: executed-local`.
+
+### Verification Run & Results
+- Node 24.16.0 `spikes/tests/node-sqlite-electron.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 1 passed (1)`. System Node 24.16.0 (SQLite 3.53.0): `named-parameter-prefixes` pass, `bigint` pass. Electron 45.3.4 (Node 24.22.3) pass. Decision `go`. Regenerated `REPORT.md` and `report.json` restored with `git checkout --`.
+- `pnpm --filter @ef-harness/e2e exec vitest run tests/m6-exit-gate.test.ts`: exit `0` — 13 passed.
+- `xvfb-run -a pnpm --filter @ef-harness/e2e test`: exit `0` — 19 files, 82 tests, 0 skipped.
+- `pnpm build`, `pnpm typecheck`, lint with a 4GB heap (0 errors, 4 pre-existing warnings), schema `67/67`, `pnpm verify:diagrams` (31 merged, 1219 lines), and `node scripts/verify-docs-diagrams.mjs` exited `0` on this tree before the ledger update.
+- Full `pnpm test` still exits `1`. `@ef-harness/spikes` on Node v22.23.4: 8 failed, 36 passed, then `pnpm -r` stopped. The sqlite failure is cleared on Node 24.16.0. The other seven stay, and those tests were not weakened or skipped:
+  - `spikes/test-services-windows/tests/job-object.test.ts` `kills an assigned child when the last job handle closes` — `job-object.ts:62` `SpikeError` `unsupported_platform`, `Windows Job Objects are only available on win32.`
+  - same file `leaves zero stand-in service processes after the orchestrator is hard-killed` — orchestrator exited 1, same `SpikeError` at `job-object.ts:62`.
+  - `spikes/execution-capacity/tests/execution-capacity.test.ts:219` `expect(code, stderr).toBe(0)` received 1 — `spawn powershell.exe ENOENT`.
+  - `spikes/execution-capacity/lib/win32.mjs:160` `kills a grandchild when the job handle closes` — `job holder timed out`.
+  - `spikes/execution-capacity/tests/execution-capacity.test.ts:238` `cleans scratch and the sleeper after simulated SIGINT` — `no ready line`.
+  - `spikes/foreign-runtimes/tests/foreign-runtimes.test.ts:234` `expect(pids.every((pid) => !alive(pid))).toBe(true)` received false.
+  - `spikes/tests/windows-sandbox.test.ts:75` `expect(result.code).toBe(0)` received 1 — `windows-sandbox.test.mjs:105` `spawn C:\Windows/System32/WindowsPowerShell/v1.0/powershell.exe ENOENT`.
+- Not done: Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
 
