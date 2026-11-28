@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { liveSecretPrefix } from "../markers.ts";
-import { fixturesDir } from "../paths.ts";
+import { liveSecretPrefix } from "../markers.js";
+import { fixturesDir } from "../paths.js";
 
 /** Local ports for Tasks 133, 172, 179, 186 privacy & deploy hygiene. */
 

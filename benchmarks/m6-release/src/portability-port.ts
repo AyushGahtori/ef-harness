@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { canonicalJson, sha256Text } from "./canonical.ts";
-import { git, gitAllowFail } from "./git-util.ts";
-import { generateSealedKey, openSealedText, sealText, type SealedKey } from "./sealed-cipher.ts";
-import type { PortabilityTrace } from "./types.ts";
+import { canonicalJson, sha256Text } from "./canonical.js";
+import { git, gitAllowFail } from "./git-util.js";
+import { generateSealedKey, openSealedText, sealText, type SealedKey } from "./sealed-cipher.js";
+import type { PortabilityTrace } from "./types.js";
 
 interface Entity {
   readonly id: string;

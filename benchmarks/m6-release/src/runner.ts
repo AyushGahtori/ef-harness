@@ -1,19 +1,20 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { sha256Bytes } from "./canonical.ts";
-import { certifyLinuxCaseRepair } from "./case-repair.ts";
-import { certifyChaos } from "./chaos-oracle.ts";
-import { runFoundationChecks } from "./foundation-checks.ts";
-import { buildGates, milestoneVerdicts, suiteRollups } from "./gates.ts";
-import { removeTree } from "./git-util.ts";
-import { scanIntegration } from "./integration-closure.ts";
-import { certifyPortability } from "./portability-port.ts";
-import { certifyBroker } from "./broker.ts";
-import { applyReplayInject, baseReplayMatrix } from "./replay-matrix.ts";
-import { decide, renderScorecardMarkdown, serializeScorecard, withIntegrity } from "./scorecard.ts";
-import { certifyShipPort } from "./ship-port.ts";
-import type { CertificationProfile, V1ReleaseScorecard } from "./types.ts";
+import { sha256Bytes } from "./canonical.js";
+import { certifyLinuxCaseRepair } from "./case-repair.js";
+import { executeFrozenProductSuites } from "./product-suites.js";
+import { certifyChaos } from "./chaos-oracle.js";
+import { runFoundationChecks } from "./foundation-checks.js";
+import { buildGates, milestoneVerdicts, suiteRollups } from "./gates.js";
+import { removeTree } from "./git-util.js";
+import { scanIntegration } from "./integration-closure.js";
+import { certifyPortability } from "./portability-port.js";
+import { certifyBroker } from "./broker.js";
+import { applyReplayInject, baseReplayMatrix } from "./replay-matrix.js";
+import { decide, renderScorecardMarkdown, serializeScorecard, withIntegrity } from "./scorecard.js";
+import { certifyShipPort } from "./ship-port.js";
+import type { CertificationProfile, V1ReleaseScorecard } from "./types.js";
 
 export interface CertificationRequest {
   readonly profile: CertificationProfile;
@@ -44,14 +45,15 @@ function walk(dir: string, files: string[]): void {
   }
 }
 
-export function runCertification(request: CertificationRequest): V1ReleaseScorecard {
+export async function runCertification(request: CertificationRequest): Promise<V1ReleaseScorecard> {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ef-m6-"));
   const stray = path.join(os.tmpdir(), `ef-m6-stray-${path.basename(temp)}`);
   const unexpectedLeftovers = request.inject.includes("stray-temp") ? 1 : 0;
   if (unexpectedLeftovers === 1) fs.writeFileSync(stray, "stray");
   try {
     const matrix = applyReplayInject(baseReplayMatrix(), request.inject);
-    const linux = certifyLinuxCaseRepair(path.join(temp, "case"), request.inject);
+    const linux = await certifyLinuxCaseRepair(path.join(temp, "case"), request.inject);
+    const product = await executeFrozenProductSuites(request.inject);
     const ship = certifyShipPort();
     const portability = certifyPortability(path.join(temp, "port"));
     const broker = certifyBroker();
@@ -74,6 +76,7 @@ export function runCertification(request: CertificationRequest): V1ReleaseScorec
       integration,
       profile: request.profile,
       unsignedDev: request.unsignedDev,
+      product,
       hygiene,
     });
     const finalDecision = decide(request.profile, gates);
@@ -137,7 +140,7 @@ export class V1ReleaseCertificationRunner {
     this.request = request;
   }
 
-  run(): V1ReleaseScorecard {
+  run(): Promise<V1ReleaseScorecard> {
     return runCertification(this.request);
   }
 }

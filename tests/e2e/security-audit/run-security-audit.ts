@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runSecurityAudit, writeCertificationArtifacts } from "./runner.ts";
+import { runSecurityAudit, writeCertificationArtifacts } from "./runner.js";
 
 const dir =
   process.argv.includes("--write")

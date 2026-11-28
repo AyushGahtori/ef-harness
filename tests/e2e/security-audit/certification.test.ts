@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { runSecurityAudit } from "./runner.ts";
+import { runSecurityAudit } from "./runner.js";
 
 it("passes the offline five-pillar security certification audit", async () => {
   const report = await runSecurityAudit();

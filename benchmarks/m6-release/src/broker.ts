@@ -1,4 +1,4 @@
-import type { BrokerTrace } from "./types.ts";
+import type { BrokerTrace } from "./types.js";
 
 const WEIGHTS = {
   interactive: 8,

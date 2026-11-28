@@ -11,6 +11,9 @@
   "references": [
     {
       "path": "../packages/shared-contracts"
+    },
+    {
+      "path": "./m6-release"
     }
   ]
 }

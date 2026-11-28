@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runGate } from "./run-gate.ts";
+import { runGate } from "./run-gate.js";
 
 describe("ci-replay release scorecard", () => {
   const first = runGate(["--profile", "ci-replay"]);
@@ -33,8 +33,8 @@ describe("ci-replay release scorecard", () => {
     ]);
     for (const suite of first.scorecard.suites) {
       expect(suite.verdict).toBe("PASS");
-      expect(suite.productExecuted).toBe(false);
-      expect(suite.evidenceClass).toBe("local-port-fixture");
+      expect(suite.productExecuted).toBe(true);
+      expect(suite.evidenceClass).toBe("executed-local");
     }
     const manifest = first.scorecard.gates
       .find((gate) => gate.id === "suite:resume-changer-brownfield");

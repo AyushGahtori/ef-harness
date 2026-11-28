@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fixturesDir, repoRoot } from "../paths.ts";
+import { fixturesDir, repoRoot } from "../paths.js";
 
 /** Local ports for Task 048 KernelPackageInstaller and Task 078 skill vetting. */
 

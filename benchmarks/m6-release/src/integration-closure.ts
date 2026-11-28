@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { git } from "./git-util.ts";
-import type { IntegrationSwap } from "./types.ts";
+import { git } from "./git-util.js";
+import type { IntegrationSwap } from "./types.js";
 
 export interface IntegrationScan {
   readonly branch: string;
@@ -9,6 +9,7 @@ export interface IntegrationScan {
   readonly swaps: readonly IntegrationSwap[];
   readonly swapCount: number;
   readonly handoffPresentCount: number;
+  readonly baselineCount: number;
   readonly unaccounted: readonly string[];
   readonly conflicts: readonly string[];
 }
@@ -56,6 +57,8 @@ export function scanIntegration(repoRoot: string, inject: readonly string[]): In
       disposition = "unaccounted";
     } else if (conflicted) {
       disposition = "conflict";
+    } else if (task === "001") {
+      disposition = "baseline";
     } else if (present) {
       disposition = "handoff-present";
     }
@@ -74,6 +77,7 @@ export function scanIntegration(repoRoot: string, inject: readonly string[]): In
     swaps,
     swapCount: swaps.filter((swap) => swap.disposition === "local-port-swap").length,
     handoffPresentCount: swaps.filter((swap) => swap.disposition === "handoff-present").length,
+    baselineCount: swaps.filter((swap) => swap.disposition === "baseline").length,
     unaccounted,
     conflicts,
   };

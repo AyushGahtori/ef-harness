@@ -281,9 +281,18 @@ importers:
 
   benchmarks:
     dependencies:
+      '@ef-harness/investigations':
+        specifier: workspace:*
+        version: link:../packages/investigations
+      '@ef-harness/meta-lab':
+        specifier: workspace:*
+        version: link:../packages/meta-lab
       '@ef-harness/shared-contracts':
         specifier: workspace:*
         version: link:../packages/shared-contracts
+      '@ef-harness/ship-deploy':
+        specifier: workspace:*
+        version: link:../packages/ship-deploy
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -1347,6 +1356,9 @@ importers:
       '@ef-harness/mcp-server':
         specifier: workspace:*
         version: link:../../packages/mcp-server
+      '@ef-harness/meta-lab':
+        specifier: workspace:*
+        version: link:../../packages/meta-lab
       '@ef-harness/planner':
         specifier: workspace:*
         version: link:../../packages/planner

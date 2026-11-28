@@ -103,6 +103,7 @@ export {
   ANTHROPIC_COMPLIANCE_MESSAGE,
   GEMINI_POLICY_NOTICE,
   anthropicPasteRejection,
+  ConnectionsManagementScreen,
   containsForbiddenProvider,
   detectPastedKeyProvider,
   forbiddenProviderNeedle,

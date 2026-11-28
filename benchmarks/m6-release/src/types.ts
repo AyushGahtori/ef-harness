@@ -23,7 +23,7 @@ export interface GateResult {
   readonly id: string;
   readonly verdict: GateVerdict;
   readonly evidenceClass: EvidenceClass;
-  readonly productExecuted: false;
+  readonly productExecuted: boolean;
   readonly requiredForCiReplay: boolean;
   readonly requiredForLiveSignOff: boolean;
   readonly veto: boolean;
@@ -42,13 +42,13 @@ export interface SuiteRollup {
   readonly id: string;
   readonly verdict: GateVerdict;
   readonly evidenceClass: EvidenceClass;
-  readonly productExecuted: false;
+  readonly productExecuted: boolean;
   readonly summary: string;
 }
 
 export interface IntegrationSwap {
   readonly task: string;
-  readonly disposition: "local-port-swap" | "handoff-present" | "unaccounted" | "conflict";
+  readonly disposition: "local-port-swap" | "handoff-present" | "unaccounted" | "conflict" | "baseline";
   readonly port: string;
   readonly exports: readonly string[];
 }

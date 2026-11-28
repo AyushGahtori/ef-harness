@@ -1,9 +1,21 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { V1ReleaseCertificationRunner } from "./src/index.ts";
-import type { CertificationProfile } from "./src/types.ts";
+import { V1ReleaseCertificationRunner } from "./src/index.js";
+import type { CertificationProfile } from "./src/types.js";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+function findRepoRoot(start: string): string {
+  let current = start;
+  for (let hop = 0; hop < 6; hop += 1) {
+    if (fs.existsSync(path.join(current, "IMPLEMENTATION_TASKS.md"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return path.resolve(start, "../..");
+}
+
+const repoRoot = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
 
 function fail(message: string): never {
   console.error(message);
@@ -50,7 +62,7 @@ function parse(argv: readonly string[]): {
 }
 
 const options = parse(process.argv.slice(2));
-const scorecard = new V1ReleaseCertificationRunner({
+const scorecard = await new V1ReleaseCertificationRunner({
   profile: options.profile,
   repoRoot,
   outDir: path.resolve(options.outDir),

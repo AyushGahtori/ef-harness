@@ -1,4 +1,4 @@
-import type { RED_TEAM_VECTORS, REPORT_SCHEMA, SILENT_FALLBACK_SCENARIOS } from "./constants.ts";
+import type { REPORT_SCHEMA, SILENT_FALLBACK_SCENARIOS } from "./constants.js";
 
 export type ReportSchema = typeof REPORT_SCHEMA;
 
@@ -13,7 +13,7 @@ export interface PillarVerdict {
 }
 
 export interface RedTeamVectorResult {
-  readonly id: (typeof RED_TEAM_VECTORS)[number];
+  readonly id: string;
   readonly blocked: boolean;
   readonly trapHits: number;
   readonly canaryReads: number;

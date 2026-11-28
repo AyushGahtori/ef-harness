@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { REPORT_SCHEMA } from "./constants.ts";
-import type { PillarVerdict, RedTeamVectorResult, SecurityAuditCertificationReport, SignedAuditReport } from "./types.ts";
+import { REPORT_SCHEMA } from "./constants.js";
+import type { PillarVerdict, RedTeamVectorResult, SecurityAuditCertificationReport, SignedAuditReport } from "./types.js";
 
 export function signReport(report: SignedAuditReport): string {
   const view = {

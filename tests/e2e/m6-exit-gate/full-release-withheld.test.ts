@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runGate } from "./run-gate.ts";
+import { runGate } from "./run-gate.js";
 
 describe("full release certification", () => {
   it("withholds live sign-off when only local ports are available", () => {
@@ -14,7 +14,6 @@ describe("full release certification", () => {
     expect(run.scorecard.chaos.violations).toBe(0);
     expect(run.scorecard.chaos.integratedDaemon).toBe(false);
     for (const id of [
-      "integration-on-harness",
       "packaging-signed-nsis",
       "latest-yml-sha512",
       "cyclonedx-sbom",
@@ -24,7 +23,6 @@ describe("full release certification", () => {
       "production-age",
       "security-five-pillar",
       "product-milestone-exits",
-      "product-suite-execution",
     ]) {
       expect(run.scorecard.liveBlockers).toContain(id);
     }

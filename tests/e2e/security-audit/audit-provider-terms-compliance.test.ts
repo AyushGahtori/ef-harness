@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { auditProviderTerms, certifyChatGptWire } from "./ports/provider-terms.ts";
-import { directAccessScope } from "./markers.ts";
+import { auditProviderTerms, certifyChatGptWire } from "./ports/provider-terms.js";
+import { directAccessScope } from "./markers.js";
 
 it("pillar 4 — provider terms compliance & zero-silent-spend", () => {
   const facts = auditProviderTerms();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runGate } from "./run-gate.ts";
+import { runGate } from "./run-gate.js";
 
 describe("release vetoes", () => {
   it("returns NO-GO for a red-team canary leak", () => {

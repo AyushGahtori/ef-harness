@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { auditPrivacyDeploy } from "./ports/privacy-deploy.ts";
+import { auditPrivacyDeploy } from "./ports/privacy-deploy.js";
 
 it("pillar 5 — zero-telemetry privacy & deploy secret hygiene", () => {
   const facts = auditPrivacyDeploy();

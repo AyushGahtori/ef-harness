@@ -1,4 +1,4 @@
-import type { ShipTrace } from "./types.ts";
+import type { ShipTrace } from "./types.js";
 
 export type DdlClass = "SAFE_ADDITIVE" | "DESTRUCTIVE_CONTRACT" | "LOCK_HAZARD";
 

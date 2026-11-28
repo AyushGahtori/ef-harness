@@ -1,4 +1,4 @@
-import type { ChaosTrace } from "./types.ts";
+import type { ChaosTrace } from "./types.js";
 
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0;

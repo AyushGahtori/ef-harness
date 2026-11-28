@@ -1,5 +1,5 @@
-import { canonicalJson, prettyCanonicalJson, sha256Text } from "./canonical.ts";
-import type { CertificationProfile, GateResult, ReleaseDecision, V1ReleaseScorecard } from "./types.ts";
+import { canonicalJson, prettyCanonicalJson, sha256Text } from "./canonical.js";
+import type { CertificationProfile, GateResult, ReleaseDecision, V1ReleaseScorecard } from "./types.js";
 
 export interface DecisionResult {
   readonly decision: ReleaseDecision;
@@ -33,8 +33,8 @@ export function decide(profile: CertificationProfile, gates: readonly GateResult
       liveBlockers: sortedUnique(liveBlockers),
       banner:
         decision === "GO"
-          ? "CI-REPLAY LOCAL-PORT GATE: GO. LIVE SIGN-OFF: WITHHELD. This scorecard is not a production certification and does not authorize tagging v1.0.0."
-          : "CI-REPLAY LOCAL-PORT GATE: NO-GO. LIVE SIGN-OFF: WITHHELD. This scorecard is not a production certification and does not authorize tagging v1.0.0.",
+          ? "CI-REPLAY GATE: GO. LIVE SIGN-OFF: WITHHELD. This scorecard is not a production certification and does not authorize tagging v1.0.0."
+          : "CI-REPLAY GATE: NO-GO. LIVE SIGN-OFF: WITHHELD. This scorecard is not a production certification and does not authorize tagging v1.0.0.",
     };
   }
   const failing = sortedUnique([...liveBlockers, ...replayFails, ...vetoFails]);

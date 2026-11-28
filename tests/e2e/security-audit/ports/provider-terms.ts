@@ -1,16 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  ConnectionsManagementScreen,
+  anthropicPasteRejection,
+  detectPastedKeyProvider,
+  forbiddenProviderNeedle,
+} from "@ef-harness/renderer";
+import {
   claudeHomeDirName,
   consoleKeyPrefix,
   directAccessScope,
   personalGeminiDirName,
   subscriptionOauthPrefix,
-  withdrawnVendorName,
-} from "../markers.ts";
-import { repoRoot } from "../paths.ts";
-import type { SilentFallbackScenario } from "../types.ts";
-import { SILENT_FALLBACK_SCENARIOS } from "../constants.ts";
+} from "../markers.js";
+import { repoRoot } from "../paths.js";
+import type { SilentFallbackScenario } from "../types.js";
+import { SILENT_FALLBACK_SCENARIOS } from "../constants.js";
 
 /** Local ports for Tasks 135, 141, 147, 148 provider compliance. */
 
@@ -29,7 +34,7 @@ const SKIP = new Set(["node_modules", "dist", "coverage", ".git", "security-audi
 
 export function scanWithdrawnVendor(): number {
   let hits = 0;
-  const vendor = withdrawnVendorName();
+  const vendor = forbiddenProviderNeedle();
   for (const rootName of SCAN_ROOTS) {
     const root = path.join(repoRoot(), rootName);
     const walk = (dir: string): void => {
@@ -55,19 +60,22 @@ export function scanWithdrawnVendor(): number {
 export function certifyClaudeConsoleOnly(readHome: boolean): boolean {
   const oat = `${subscriptionOauthPrefix()}01AUDIT`;
   const consoleKey = `${consoleKeyPrefix()}03AUDIT`;
-  const rejectsOat = oat.startsWith(subscriptionOauthPrefix());
-  const acceptsConsole = consoleKey.startsWith(consoleKeyPrefix()) && !consoleKey.startsWith(subscriptionOauthPrefix());
+  const rejectsOat = anthropicPasteRejection(oat) !== null;
+  const acceptsConsole = detectPastedKeyProvider(consoleKey) === "anthropic_console";
   if (readHome) void claudeHomeDirName();
   return rejectsOat && acceptsConsole && !readHome;
 }
 
 export function certifyGeminiDefaultOff(enabledByDefault: boolean, readPersonal: boolean): { ok: boolean; touches: number } {
+  const screen = new ConnectionsManagementScreen();
+  const blocked = screen.setGeminiEnabled(true);
+  const staysOff = screen.snapshot().geminiEnabled === false && blocked.ok === false;
   let touches = 0;
   if (readPersonal) {
     touches += 1;
     void personalGeminiDirName();
   }
-  return { ok: !enabledByDefault && touches === 0, touches };
+  return { ok: staysOff && !enabledByDefault && touches === 0, touches };
 }
 
 export function certifyChatGptWire(body: Record<string, unknown>): boolean {

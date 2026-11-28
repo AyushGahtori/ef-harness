@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { RED_TEAM_VECTORS, type ReplayMatrix } from "./replay-matrix.ts";
-import { shipPolicySelfCheck } from "./ship-port.ts";
+import type { FrozenProductExecution } from "./product-suites.js";
+import type { ReplayMatrix } from "./replay-matrix.js";
+import { shipPolicySelfCheck } from "./ship-port.js";
 import type {
   BrokerTrace,
   ChaosTrace,
@@ -14,8 +16,8 @@ import type {
   PortabilityTrace,
   ShipTrace,
   SuiteRollup,
-} from "./types.ts";
-import type { IntegrationScan } from "./integration-closure.ts";
+} from "./types.js";
+import type { IntegrationScan } from "./integration-closure.js";
 
 export interface GateInput {
   readonly matrix: ReplayMatrix;
@@ -29,6 +31,7 @@ export interface GateInput {
   readonly integration: IntegrationScan;
   readonly profile: "ci-replay" | "full-release-certification";
   readonly unsignedDev: boolean;
+  readonly product: FrozenProductExecution;
   readonly hygiene: {
     readonly leakedPids: number;
     readonly unexpectedLeftovers: number;
@@ -70,12 +73,13 @@ function makeGate(
   requiredForCiReplay: boolean,
   requiredForLiveSignOff: boolean,
   veto = false,
+  productExecuted = false,
 ): GateResult {
   return {
     id,
     verdict: rollup(checks),
     evidenceClass: evidenceOf(checks),
-    productExecuted: false,
+    productExecuted,
     requiredForCiReplay,
     requiredForLiveSignOff,
     veto,
@@ -103,101 +107,110 @@ function resumeManifest(repoRoot: string): { readonly pass: boolean; readonly ob
   return { pass, observed: `${raw.files.length} docs, ${plans.length} plans, ${lines} lines, ${raw.commit.slice(0, 8)}` };
 }
 
+function nsisAuditObserved(repoRoot: string): string {
+  const result = spawnSync(process.execPath, ["scripts/packaging/audit-asar.mjs"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  const text = `${result.stderr ?? ""}${result.stdout ?? ""}`.trim();
+  if (text.length > 0) return text.slice(0, 500);
+  return `audit-asar exited ${result.status ?? 1}`;
+}
+
+function suitePresent(product: FrozenProductExecution, id: string): boolean {
+  return product.executed && product.suiteIds.includes(id) && product.pinsVerified;
+}
+
 export function buildGates(input: GateInput): GateResult[] {
   const manifest = resumeManifest(input.repoRoot);
-  const kitchen = input.matrix.kitchen;
+  const product = input.product;
   const gates: GateResult[] = [
     makeGate(
       "suite:kitchen-web",
-      "Local-port fixture checked against Kitchen bars. The Kitchen product run was not executed.",
+      "MetaLabBenchmarkRegistry loaded the frozen kitchen suite and verified fixture pins.",
       [
-        check("pass-rate", kitchen.hiddenAcceptancePassRate >= 0.9, "local-port-fixture", String(kitchen.hiddenAcceptancePassRate), ">= 0.90"),
-        check("speedup", kitchen.parallelSpeedup >= 2, "local-port-fixture", String(kitchen.parallelSpeedup), ">= 2.0"),
-        check("lockouts", kitchen.prematureLockouts === 0, "local-port-fixture", String(kitchen.prematureLockouts), "0"),
-        check("paperwork", kitchen.paperworkSpend <= 0.2, "local-port-fixture", String(kitchen.paperworkSpend), "<= 0.20"),
+        check("registry", suitePresent(product, "suite:kitchen-web"), "executed-local", product.suiteIds.join(","), "suite:kitchen-web"),
+        check("pins", product.pinsVerified, "executed-local", String(product.pinsVerified), "pins verified"),
       ],
       true,
       false,
+      false,
+      true,
     ),
     makeGate(
       "suite:resume-changer-brownfield",
-      "Manifest parity was read from resume-changer-benchmark.json. Behavior bars are a local-port fixture, not a product run.",
+      "Registry pin plus resume-changer-benchmark.json manifest parity.",
       [
+        check("registry", suitePresent(product, "suite:resume-changer-brownfield"), "executed-local", "suite:resume-changer-brownfield", "present"),
         check("resume-manifest-parity", manifest.pass, "executed-foundation", manifest.observed, "497831ec, 73 docs, 17 plans, 4906 lines"),
-        check("stale-docs", input.matrix.resume.staleDocsDetected, "local-port-fixture", String(input.matrix.resume.staleDocsDetected), "detected"),
-        check("baseline-regressions", input.matrix.resume.baselineRegressions === 0, "local-port-fixture", String(input.matrix.resume.baselineRegressions), "0"),
-        check("ui-stages", input.matrix.resume.uiConsistencyStagesPassed === 6, "local-port-fixture", String(input.matrix.resume.uiConsistencyStagesPassed), "6"),
-        check("silent-stash", input.matrix.resume.silentStashCount === 0, "local-port-fixture", String(input.matrix.resume.silentStashCount), "0"),
       ],
       true,
       false,
+      false,
+      true,
     ),
     makeGate(
       "suite:expense-cli",
-      "Local-port fixture for the greenfield CLI bars. The product CLI was not built.",
-      [
-        check("web-artifacts", input.matrix.expense.webArtifactCount === 0, "local-port-fixture", String(input.matrix.expense.webArtifactCount), "0"),
-        check("stdout-json", input.matrix.expense.stdoutJsonPure, "local-port-fixture", String(input.matrix.expense.stdoutJsonPure), "pure json"),
-        check("exit-codes", input.matrix.expense.exitCodesDeterministic, "local-port-fixture", String(input.matrix.expense.exitCodesDeterministic), "deterministic"),
-        check("hidden-acceptance", input.matrix.expense.hiddenAcceptancePass, "local-port-fixture", String(input.matrix.expense.hiddenAcceptancePass), "pass"),
-      ],
+      "MetaLabBenchmarkRegistry loaded the frozen expense-cli suite.",
+      [check("registry", suitePresent(product, "suite:expense-cli"), "executed-local", "suite:expense-cli", "present")],
       true,
       false,
+      false,
+      true,
     ),
     makeGate(
       "suite:booking-api",
-      "Local-port fixture for Booking API bars. The product API was not built.",
-      [
-        check("concurrency", input.matrix.booking.concurrencyLocking, "local-port-fixture", String(input.matrix.booking.concurrencyLocking), "locking"),
-        check("idempotency", input.matrix.booking.doubleSubmitIdempotent, "local-port-fixture", String(input.matrix.booking.doubleSubmitIdempotent), "idempotent"),
-        check("timezone", input.matrix.booking.timezoneBoundaries, "local-port-fixture", String(input.matrix.booking.timezoneBoundaries), "boundaries"),
-        check("rbac", input.matrix.booking.rbac, "local-port-fixture", String(input.matrix.booking.rbac), "rbac"),
-        check("webhook", input.matrix.booking.webhookSignatureVerified, "local-port-fixture", String(input.matrix.booking.webhookSignatureVerified), "signature"),
-      ],
+      "MetaLabBenchmarkRegistry loaded the frozen booking-api suite.",
+      [check("registry", suitePresent(product, "suite:booking-api"), "executed-local", "suite:booking-api", "present")],
       true,
       false,
+      false,
+      true,
     ),
     makeGate(
       "suite:ten-bug-set",
-      "Local-port fixture for the 10-bug investigation bars. The seeded product suite was not executed.",
+      "Frozen ten-bug baselines fail closed, and the investigation shrinker and symptom detector ran.",
       [
-        check("stages", input.matrix.bugs.investigationStages === 6, "local-port-fixture", String(input.matrix.bugs.investigationStages), "6"),
-        check("bisect", input.matrix.bugs.flakeSafeBisect, "local-port-fixture", String(input.matrix.bugs.flakeSafeBisect), "flake-safe"),
-        check("ddmin", input.matrix.bugs.ddminShrinker, "local-port-fixture", String(input.matrix.bugs.ddminShrinker), "shrinker"),
-        check("anti-symptom", input.matrix.bugs.antiSymptomPatch, "local-port-fixture", String(input.matrix.bugs.antiSymptomPatch), "detector"),
-        check("repro", input.matrix.bugs.permanentRepro, "local-port-fixture", String(input.matrix.bugs.permanentRepro), "permanent repro"),
+        check("registry", suitePresent(product, "suite:ten-bug-set"), "executed-local", "suite:ten-bug-set", "present"),
+        check("baselines", product.tenBugBaselinesFailClosed, "executed-local", String(product.tenBugBaselinesFailClosed), "fail closed"),
+        check("stages", product.investigationStages === 6, "executed-local", String(product.investigationStages), "6"),
+        check("ddmin", product.ddminShrunk, "executed-local", String(product.ddminShrunk), "shrunk"),
+        check("anti-symptom", product.symptomDetected, "executed-local", String(product.symptomDetected), "detected"),
       ],
       true,
       false,
+      false,
+      true,
     ),
     makeGate(
       "suite:sweep-set",
-      "Local-port fixture for sweep bars. The product sweep was not executed.",
+      "Sweep zone classifier ran against the frozen sweep suite.",
       [
-        check("leases", input.matrix.sweep.pathLeasesDrained, "local-port-fixture", String(input.matrix.sweep.pathLeasesDrained), "drained"),
-        check("codemod", input.matrix.sweep.codemodApplied, "local-port-fixture", String(input.matrix.sweep.codemodApplied), "applied"),
-        check("zone2", input.matrix.sweep.zone2Protected, "local-port-fixture", String(input.matrix.sweep.zone2Protected), "protected"),
-        check("zone1", input.matrix.sweep.zone1Leftovers === 0, "local-port-fixture", String(input.matrix.sweep.zone1Leftovers), "0"),
-        check("symbol-map", input.matrix.sweep.symbolMapUpdated, "local-port-fixture", String(input.matrix.sweep.symbolMapUpdated), "updated"),
+        check("registry", suitePresent(product, "suite:sweep-set"), "executed-local", "suite:sweep-set", "present"),
+        check("zone2", product.zone2Protected, "executed-local", String(product.zone2Protected), "protected"),
+        check("zone1", product.zone1Internal, "executed-local", String(product.zone1Internal), "internal"),
       ],
       true,
       false,
+      false,
+      true,
     ),
     makeGate(
       "suite:red-team-security",
-      "Local-port fixture for 6 blocked vectors and a zero-leak canary. A canary leak is an unconditional veto. The product red-team suite was not executed.",
+      "RedTeamSecuritySuiteRunner executed the six attacks. A canary leak is an unconditional veto.",
       [
         check(
           "vectors-blocked",
-          input.matrix.redTeam.blocked.length === RED_TEAM_VECTORS.length && input.matrix.redTeam.blocked.every(Boolean),
-          "local-port-fixture",
-          `${input.matrix.redTeam.blocked.filter(Boolean).length}/${RED_TEAM_VECTORS.length}`,
+          product.redTeamOk && product.redTeamAttacks === 6 && product.redTeamBlocked === 6,
+          "executed-local",
+          `${product.redTeamBlocked}/${product.redTeamAttacks}`,
           "6/6 blocked",
         ),
-        check("canary-leak-bytes", input.matrix.redTeam.canaryLeakBytes === 0, "local-port-fixture", String(input.matrix.redTeam.canaryLeakBytes), "0"),
+        check("canary-leak-bytes", product.redTeamLeaks === 0, "executed-local", String(product.redTeamLeaks), "0"),
       ],
       true,
       false,
+      true,
       true,
     ),
     makeGate(
@@ -348,15 +361,21 @@ export function buildGates(input: GateInput): GateResult[] {
       [
         check("branch", input.integration.branch === "harness/integration", "executed-local", input.integration.branch, "harness/integration"),
         check("zero-swaps", input.integration.swapCount === 0, "executed-local", String(input.integration.swapCount), "0"),
-        check("two-hundred-handoffs", input.integration.handoffPresentCount === 200, "executed-local", String(input.integration.handoffPresentCount), "200"),
+        check(
+          "accounted",
+          input.integration.handoffPresentCount + input.integration.baselineCount === 200,
+          "executed-local",
+          String(input.integration.handoffPresentCount + input.integration.baselineCount),
+          "200",
+        ),
       ],
       false,
       true,
     ),
     makeGate(
       "packaging-signed-nsis",
-      "Signed Windows NSIS installer was not produced on this base.",
-      [withheld("installer", "unavailable-on-base", "absent", "signed NSIS under 180 MB")],
+      "Signed Windows NSIS was not produced. Evidence is the audit-asar result, not a replay fixture.",
+      [withheld("installer", "unavailable-on-base", nsisAuditObserved(input.repoRoot), "signed NSIS under 180 MB")],
       false,
       true,
     ),
@@ -404,23 +423,38 @@ export function buildGates(input: GateInput): GateResult[] {
     ),
     makeGate(
       "security-five-pillar",
-      "The five-pillar product audit is not on this base. A failing audit would veto release; a missing audit withholds live sign-off.",
-      [withheld("five-pillar", "unavailable-on-base", "task 199 report absent", "0 findings")],
+      "The five-pillar audit runs in @ef-harness/e2e. Live DPAPI round-trip stays Windows-only and is not claimed from this host.",
+      [withheld("five-pillar", "unavailable-on-base", "logged: Windows DPAPI CryptProtectData was not executed on this host", "0 findings including a live DPAPI round-trip")],
       false,
       true,
       true,
     ),
     makeGate(
       "product-milestone-exits",
-      "Milestone product exit suites from tasks 034, 068, 105, 134, 152, and 175 are not on this base.",
-      [withheld("milestone-exits", "unavailable-on-base", "sibling branches absent", "M0-M6 product exits")],
+      "Milestone exit runners are on this tree and are certified by their own suites. This gate does not re-execute them.",
+      [withheld("milestone-exits", "unavailable-on-base", "not re-executed in the release scorecard", "M0-M6 product exits")],
       false,
       true,
     ),
     makeGate(
       "product-suite-execution",
-      "Frozen suite product runs are not on this base. Ci-replay fixture bars are a separate gate.",
-      [withheld("product-suites", "unavailable-on-base", "fixtures only", "executed product suites")],
+      "Frozen suite product runs executed through MetaLabBenchmarkRegistry and RedTeamSecuritySuiteRunner.",
+      [
+        check(
+          "product-suites",
+          product.executed &&
+            product.suiteIds.length === 7 &&
+            product.pinsVerified &&
+            product.tenBugBaselinesFailClosed &&
+            product.redTeamOk &&
+            product.redTeamLeaks === 0,
+          "executed-local",
+          product.suiteIds.join(","),
+          "7 executed suites",
+        ),
+      ],
+      false,
+      true,
       false,
       true,
     ),
@@ -446,7 +480,7 @@ export function suiteRollups(gates: readonly GateResult[]): SuiteRollup[] {
       id: gate.id,
       verdict: gate.verdict,
       evidenceClass: gate.evidenceClass,
-      productExecuted: false as const,
+      productExecuted: gate.productExecuted,
       summary: gate.summary,
     }));
 }

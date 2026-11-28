@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { runCommand } from "./git-util.ts";
-import type { CheckResult } from "./types.ts";
+import { runCommand } from "./git-util.js";
+import type { CheckResult } from "./types.js";
 
 function check(
   id: string,

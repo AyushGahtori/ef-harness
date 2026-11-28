@@ -8,7 +8,7 @@ import {
   randomBytes,
   type KeyObject,
 } from "node:crypto";
-import { LOCAL_PORT_CIPHER } from "./types.ts";
+import { LOCAL_PORT_CIPHER } from "./types.js";
 
 type Jwk = Record<string, string>;
 

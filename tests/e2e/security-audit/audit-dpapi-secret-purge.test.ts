@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { runSecurityAudit } from "./runner.ts";
+import { runSecurityAudit } from "./runner.js";
 
 it("pillar 1 — DPAPI vault isolation & 8-step secret purge raw-byte proof", async () => {
   const report = await runSecurityAudit();

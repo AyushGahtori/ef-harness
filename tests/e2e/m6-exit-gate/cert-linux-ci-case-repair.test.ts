@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runGate } from "./run-gate.ts";
+import { runGate } from "./run-gate.js";
 
 describe("linux CI case-sensitivity auto-repair", () => {
   const run = runGate(["--profile", "ci-replay"]);

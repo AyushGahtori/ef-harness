@@ -104,6 +104,9 @@
       "path": "benchmarks"
     },
     {
+      "path": "benchmarks/m6-release"
+    },
+    {
       "path": "tests/e2e"
     }
   ]

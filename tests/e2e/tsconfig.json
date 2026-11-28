@@ -17,7 +17,9 @@
     "full-lifecycle/**/*.ts",
     "perf-scale/**/*.ts",
     "packaging/**/*.ts",
-    "docs-parity/**/*.ts"
+    "docs-parity/**/*.ts",
+    "security-audit/**/*.ts",
+    "m6-exit-gate/**/*.ts"
   ],
   "references": [
     {

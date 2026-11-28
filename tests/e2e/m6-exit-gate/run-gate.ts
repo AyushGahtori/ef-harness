@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const cli = path.join(repoRoot, "benchmarks", "m6-release", "cli.ts");
+const cli = path.join(repoRoot, "benchmarks", "m6-release", "dist", "cli.js");
 
 export interface GateRun {
   readonly status: number;

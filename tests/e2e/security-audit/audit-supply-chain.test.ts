@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { KernelPackageInstaller, loadSkillManifest, readAllowBuilds, verifySkillPins, verifySignedComponentManifest } from "./ports/supply-chain.ts";
+import { KernelPackageInstaller, loadSkillManifest, readAllowBuilds, verifySkillPins, verifySignedComponentManifest } from "./ports/supply-chain.js";
 
 it("pillar 3 — supply-chain & pnpm allowBuilds enforcement", () => {
   const allowBuilds = readAllowBuilds();

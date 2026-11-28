@@ -1,4 +1,6 @@
-/** Static Electron hardening expectations for Tasks 122–123 preview surfaces. */
+import { ELECTRON_RENDERER_SECURITY, securityPolicyFindings } from "@ef-harness/renderer";
+
+/** Electron hardening read from the renderer shell policy (Tasks 122–123). */
 
 export interface WindowSecurityProfile {
   readonly label: string;
@@ -46,22 +48,33 @@ export function auditElectronProfiles(faults?: { weakCsp?: boolean; privilegedPr
   readonly profiles: readonly WindowSecurityProfile[];
   readonly ok: boolean;
 } {
+  const policy = ELECTRON_RENDERER_SECURITY;
+  const findings = securityPolicyFindings();
   const profiles = expectedProfiles().map((row) => {
+    const base = {
+      ...row,
+      nodeIntegration: policy.nodeIntegration,
+      contextIsolation: policy.contextIsolation,
+      sandbox: policy.sandbox,
+      csp: policy.contentSecurityPolicy,
+    };
     if (row.label === "preview-webview" && faults?.privilegedPreload) {
-      return { ...row, preloadApis: 1 };
+      return { ...base, preloadApis: 1 };
     }
     if (faults?.weakCsp) {
-      return { ...row, csp: "default-src *" };
+      return { ...base, csp: "default-src *" };
     }
-    return row;
+    return base;
   });
-  const ok = profiles.every(
-    (row) =>
-      !row.nodeIntegration &&
-      row.contextIsolation &&
-      row.sandbox &&
-      row.csp === STRICT_CSP &&
-      row.preloadApis === 0,
-  );
+  const ok =
+    findings.length === 0 &&
+    profiles.every(
+      (row) =>
+        !row.nodeIntegration &&
+        row.contextIsolation &&
+        row.sandbox &&
+        row.csp === STRICT_CSP &&
+        row.preloadApis === 0,
+    );
   return { profiles, ok };
 }
