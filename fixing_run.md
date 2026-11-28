@@ -2031,3 +2031,37 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
 - `pnpm --filter @ef-harness/investigations test`: exit `0` — `Test Files 8 passed (8)`, `Tests 49 passed (49)`, 0 skipped
 - Not done: C74 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
+## [C74] — orphan-branch-portability, rehydrate-zip-lease, global-resource-broker
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `3a8bc4eeedd3435924fa8a8c6b98ed492586c3e5` — `integrate: wire portability/broker + daemon`
+- **Merge commits:** `47eea058e0b3640f9515c78f00b52ecc4509f463` (`integrate: Task 186 orphan-branch-portability`); `66bd4fac16743b3707112d4439fb3cc9b2daad82` (`integrate: Task 187 rehydrate-zip-lease`); `e6195aff00865113d83d4d0def056d25d4e9bb16` (`integrate: Task 188 global-resource-broker`)
+- **Branches Merged:** `origin/task/186-orphan-branch-portability` @ `1a426984d6ca6e94cad9a650dea7597c30ae1048`; `origin/task/187-rehydrate-zip-lease` @ `2e76f37bdfb8d8e7d74a6a5656352a8341119837`; `origin/task/188-global-resource-broker` @ `82f90b9fdbd21d083db789a77f17f70b7486195b`
+- **Findings Fixed:** F-080 (every sealed check for a feature is one age file; rehydration builds an on-disk `schema/state.sql` database with canonical `sha256:` content hashes and `writer_epoch`; Orange restores the baseline slot cap) and F-081 (`age-encryption` is a direct dependency; YAML, age, and secret helpers are shared; grants and port leases go through `GlobalBrokerDb` and `BrokerGrantIssuer`; the daemon barrel exposes exporter, rehydration, and broker).
+- **C75 included:** no. Three-dot lists of tasks 186–188 and 189–191 against `548c0c57` share no paths. C75 was not started.
+
+### What Was Done
+- Compared C74 three-dot lists (`548c0c57...origin/task/186-orphan-branch-portability`, `...187-rehydrate-zip-lease`, `...188-global-resource-broker`) with C75 (`...189-metalab-benchmark-registry`, `...190-metalab-simulated-developers`, `...191-metalab-eval-promotion`). C74 paths are `.agent-handoffs/task-186.md`, `packages/portability/src/exporter/**`, `packages/portability/tests/exporter/**`, `.agent-handoffs/task-187.md`, `packages/portability/src/rehydration/**`, `packages/portability/tests/rehydration/**`, `.agent-handoffs/task-188.md`, `packages/portability/src/broker/**`, `packages/portability/tests/broker/**`. C75 paths are `.agent-handoffs/task-189.md`, `packages/meta-lab/src/benchmarks/**`, `packages/meta-lab/tests/benchmarks/**`, `.agent-handoffs/task-190.md`, `packages/meta-lab/src/sim-dev/**`, `packages/meta-lab/tests/sim-dev/**`, `.agent-handoffs/task-191.md`, `packages/meta-lab/src/evals/**`, `packages/meta-lab/tests/evals/**`. `comm -12` of the two sorted unions was empty. Neither side edits the same product file. A shared package manifest name did not appear. C75 was not started.
+- Merged 186, then 187, then 188 with `--no-ff` onto `harness/integration` from `548c0c57a2b19153d8946b35358dee4b2d5a18ee`. No conflicts. No dirty-worktree patch exists for 186, 187, or 188. C73 was not redone. `schema/**` was not edited. `path_leases.mode` stays `'intent' | 'granted'`.
+- `AgeSealedChecksEncryptor` imports `age-encryption` directly. `packages/portability/package.json` depends on `age-encryption` plus `@ef-harness/shared-observability`, `db`, `git-engine`, `planner`, `steering`, `governor`, `providers`, and `ship-deploy`. One `checks-sealed/<featureId>.age` holds every sealed check for that feature. Rehydration imports the exporter YAML, age, hash, and secret helpers and deletes its copies.
+- `rebuildStateDatabase` writes a real `state.db` through `openKnowledgeGraph` and `KnowledgeGraphRepo`. Content hashes are `sha256:` plus 64 hex digits. `meta.writer_epoch` is stored. `kb_words` is contentless FTS filled by the schema triggers. `task_runtime` keeps `rollup_feature_tasks`.
+- `MachineWideSlotCoordinator` keeps a readonly baseline. `setGovernorOrange(false)` restores `pool2WarmSlots`. Production grants use `SqliteGlobalGrantStore` over `GlobalBrokerDb` and `BrokerGrantIssuer.issueGrantNow`. Ports use `GlobalPortLeaseAdapter`. In-memory stores remain test doubles. `setPoolRemaining` does not rewrite the window, so the issuer is the only writer of estimated units.
+- `packages/portability/src/index.ts` exports `exporter`, `rehydration`, and `broker`. `apps/daemon` dispatches `portability.modules`, `portability.orangeSlots`, `portability.grant`, and `portability.rehydrate`. The Windows DPAPI vault is not constructed on Linux. Node stayed on the default runtime. The node:sqlite spike was not rerun. Windows Job Objects, DPAPI, named pipes, and NSIS were not stubbed.
+
+### What It Fixed
+- A feature with two sealed checks exports only `checks-sealed/F-Orders.age`, and the decrypted plaintext contains both check ids.
+- Rehydration of the Print dialog fixture is an on-disk database, not `:memory:`. The feature content hash matches `sha256:` plus 64 hex digits and is not `sha256:F-12:2`. `writer_epoch` is 4. Search still finds Print dialog after close and reopen. The task rollup count is 1.
+- `setGovernorOrange(true)` sets `pool2WarmSlots` to 1. `setGovernorOrange(false)` restores 2.
+- A 2_000_000 micro-usd grant from a 2_500_000 pool leaves 500_000 after `GlobalBrokerDb` close and reopen, and one port lease remains. The daemon lists the three portability modules.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` at bootstrap (Node v22.23.4, pnpm 10.34.9). `pnpm-lock.yaml` records the portability dependency links.
+- `pnpm build`: exit `0`
+- `pnpm typecheck`: exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
+- `pnpm --filter @ef-harness/portability test`: exit `0` — `Test Files 11 passed (11)`, `Tests 30 passed (30)`, 0 skipped
+- `pnpm --filter @ef-harness/daemon test`: exit `0` — `Test Files 23 passed (23)`, `Tests 101 passed (101)`, 0 skipped
+- `pnpm --filter @ef-harness/db exec vitest run tests/grants/grant-protocol.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 15 passed (15)`, 0 skipped
+- Not done: C75 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
