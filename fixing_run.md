@@ -2194,4 +2194,33 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - Linux named-pipe listen chmod `0o600` ran inside `NamedPipeServer`. Not executed on this host: win32 named-pipe SDDL, Windows Job Objects, DPAPI, and NSIS. No spike `REPORT.md` / `report.json` rewrite.
 - Not done: C79 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
 
+## [C79] — security-privacy-audit, release-certification-gate
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `6e4f672f595449b5ed54a512c67f9dc40a7a7c9f` — `integrate: Task 199/200 + v1.0 release certification`
+- **Merge commits:** `1dce8cc637c03dbdae9bb934e1b3d6ce866a7a95` (`integrate: Task 199 security-privacy-audit`); `385dc23d4a0bf1eb6b25ac7ea55ada01ed4da5a2` (`integrate: Task 200 release-certification-gate`)
+- **Branches Merged:** `origin/task/199-security-privacy-audit` @ `f56f166eeb5b1669944cd18e4307be5a416cabea`; `origin/task/200-release-certification-gate` @ `500e7bd7c82844eb8f942e66f1be7fd238bb2be8`
+- **Findings Fixed:** F-086 remainder is partial. `WindowsDpapiSecretsVault`, `SecretPurgeEngine`, and `RedTeamSecuritySuiteRunner` are the workspace implementations. DPAPI was not turned into a UTF-8 `state.db`. All 7 frozen suites report `productExecuted: true` and `evidenceClass: executed-local`. `certifyLinuxCaseRepair` calls `LinuxCaseSensitivityAutoRepair` (nested `./Components/header`) and `twoStepCaseRename`. The case-only filesystem rename check does not pass on this host.
+- **C80 / Phase 9 included:** no.
+
+### What Was Done
+- Merged 199, then 200 with `--no-ff` onto `harness/integration` from `bee08333fde2cbde6817a64077a6bdd384f92a70`. Parents remain the frozen baseline `649773097c387ae534b686ea5825f449f843aa7c`. No content conflicts. Tasks 195 and 198 were not merged again. `packages/meta-lab/src/index.ts` and `packages/meta-lab/package.json` were not rewritten. Review-trials, packaging, docs-parity, full-lifecycle, and perf-scale stay in the e2e tsconfig and Vitest include. `tests/e2e/src/index.ts` was not changed. `schema/**` was not edited.
+- Security pillar 1 opens a real SQLite WAL `state.db` from `schema/state.sql`, runs `SecretPurgeEngine.executeSecretPurge` (8 steps, residual scan 0), then constructs `WindowsDpapiSecretsVault`. On this host the material store throws `dpapi_windows_only`. That refusal is logged and is not a finding. Pillar 2 runs `RedTeamSecuritySuiteRunner` (6 attacks, 0 leaks). Provider terms call the renderer connections screen. Electron checks use `ELECTRON_RENDERER_SECURITY`.
+- The release scorecard executes `MetaLabBenchmarkRegistry`, `FrozenSuiteIntegrityLoader` (pins and ten-bug baselines fail closed), the investigation shrinker, symptom detector, and zone classifier, and `RedTeamSecuritySuiteRunner`. Task 001 with no handoff is `baseline`, not a local-port swap. Accounted handoffs are 200. `integration-on-harness` and `product-suite-execution` pass. Live sign-off stays `WITHHELD`. Signed NSIS stays withheld; the observed text is `scripts/packaging/audit-asar.mjs`. `scripts/copy-build-assets.mjs` copies meta-lab fixtures next to the compiled benchmark loader. The CLI that the e2e gate spawns is `benchmarks/m6-release/dist/cli.js` because Node 22.23.4 does not resolve a `.js` specifier to a sibling `.ts` file.
+
+### What It Fixed
+- The seven suite gates no longer stamp `productExecuted: false` from the replay matrix. Kitchen, resume, expense, booking, ten-bug, sweep, and red-team each executed and passed.
+- The five-pillar audit no longer uses a text-file vault or a local red-team port.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` (Node v22.23.4, pnpm 10.34.9).
+- `pnpm build`: exit `0`. `pnpm typecheck` is the same `tsc -b` and exit `0`.
+- `node scripts/verify-harmony.mjs --pre-commit`: `harmony ok` (schema `67/67`, diagram check included).
+- `pnpm --filter @ef-harness/e2e exec vitest run tests/security-audit.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 7 passed (7)`, 0 skipped.
+- `pnpm --filter @ef-harness/e2e exec vitest run tests/m6-exit-gate.test.ts`: exit `1` — `Tests 6 failed | 7 passed (13)`.
+- Stopped on `tests/e2e/m6-exit-gate/cert-linux-ci-case-repair.test.ts` line 24: `expect(repair.brokenIndexCase).toBe("src/Header.tsx")`. Observed `src/header.tsx`. `brokenRenameAccepted` is `true`. A case-only `fs.rename` plus `git add -A` on this case-sensitive filesystem updates the index. `core.ignorecase=true` drops the path from the index instead of leaving `src/Header.tsx`. `mkfs.ext4 -O casefold` cannot mount: kernel log `Filesystem with casefold feature cannot be mounted without CONFIG_UNICODE`. The index was not rewritten to force the assertion, and `productExecuted` was not set by skipping it.
+- The same index result makes `release-veto.test.ts` expect `failingGateIds` of exactly one injected id, and expect `ciStatus` `CI_RED` for `--inject single-step-rename`, and makes `v1-release-scorecard.test.ts` `expect(first.status).toBe(0)` see exit `1` (`failingGateIds` includes `linux-ci-case-repair`).
+- Not executed on this host: live NSIS launch, DPAPI `CryptProtectData`, Win32 Job Objects, win32 named-pipe SDDL. Named-pipe non-win32 chmod `0o600` was left as wired in C78.
+- Not done: full `pnpm lint`, `pnpm verify:diagrams`, `node scripts/verify-docs-diagrams.mjs`, and full `pnpm test` / full e2e were not re-run after the stop. Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
 
