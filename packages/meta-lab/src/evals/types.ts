@@ -83,6 +83,7 @@ export interface EvalRunnerOptions {
   readonly evalRunId: string;
   readonly suiteDigest: string;
   readonly split: "held_out" | "dev";
+  readonly candidateText?: string;
 }
 
 export interface EvalRunnerResult {
@@ -91,6 +92,11 @@ export interface EvalRunnerResult {
   readonly abortReason?: string;
   readonly baselinePassRate: number;
   readonly candidatePassRate: number;
+  readonly paperworkPct: number;
+  readonly schemaViolations: number;
+  readonly baselineTokenCost: number;
+  readonly candidateTokenCost: number;
+  readonly cacheKeys: readonly string[];
   readonly report: EvalReport;
 }
 

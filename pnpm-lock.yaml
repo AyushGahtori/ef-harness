@@ -721,9 +721,48 @@ importers:
 
   packages/meta-lab:
     dependencies:
+      '@ef-harness/corpus':
+        specifier: workspace:*
+        version: link:../../corpus
+      '@ef-harness/db':
+        specifier: workspace:*
+        version: link:../db
+      '@ef-harness/governor':
+        specifier: workspace:*
+        version: link:../governor
+      '@ef-harness/intake':
+        specifier: workspace:*
+        version: link:../intake
+      '@ef-harness/investigations':
+        specifier: workspace:*
+        version: link:../investigations
+      '@ef-harness/portability':
+        specifier: workspace:*
+        version: link:../portability
+      '@ef-harness/research-engine':
+        specifier: workspace:*
+        version: link:../research-engine
+      '@ef-harness/runtime-adapters':
+        specifier: workspace:*
+        version: link:../runtime-adapters
+      '@ef-harness/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@ef-harness/shared-contracts':
         specifier: workspace:*
         version: link:../shared-contracts
+      '@ef-harness/shared-observability':
+        specifier: workspace:*
+        version: link:../shared-observability
+      '@ef-harness/ship-deploy':
+        specifier: workspace:*
+        version: link:../ship-deploy
+      '@ef-harness/sim':
+        specifier: workspace:*
+        version: link:../sim
+      '@ef-harness/verifier':
+        specifier: workspace:*
+        version: link:../verifier
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

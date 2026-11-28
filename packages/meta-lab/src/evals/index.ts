@@ -16,13 +16,16 @@ export { buildPromotionScorecard } from "./scorecard.js";
 export { runMetaLabEvalCli, parseMetaLabEvalArgv } from "./cli.js";
 export type { MetaLabEvalCliOptions, MetaLabEvalCliResult } from "./cli.js";
 export {
-  createMockEvalDependencies,
-  type MetaLabBenchmarkRegistryPort,
-  type PromptContaminationScannerPort,
-  type ExactInputModelResponseCachePort,
-  type SimDevDriverPort,
-  type GradeResult,
-  type MockEvalDependencies,
+  createIntegratedEvalDependencies,
+  metaLabSuiteDigest,
+} from "./dependencies.js";
+export type { IntegratedEvalDependencies, RedTeamGateHook } from "./dependencies.js";
+export type {
+  MetaLabBenchmarkRegistryPort,
+  PromptContaminationScannerPort,
+  ExactInputModelResponseCachePort,
+  SimDevDriverPort,
+  GradeResult,
 } from "./ports.js";
 export { seedFromSha256 } from "./prng.js";
 export type {

@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-
-/** Local Task 007 port: RFC 8785-style stable JSON + SHA-256 for cache keys. */
+import { canonicalJson, digestSha256, normalizeNfc } from "@ef-harness/shared-contracts";
 
 export interface CanonicalHash {
   normalizeNfc(text: string): string;
@@ -53,15 +52,14 @@ export function exactInputCacheKey(input: {
   seed: number;
   responseFormatSchema: string;
 }): string {
-  const hasher = createCanonicalHash();
-  const payload = stableJson({
-    messagesJson: hasher.normalizeNfc(input.messagesJson),
+  const payload = canonicalJson({
+    messagesJson: normalizeNfc(input.messagesJson),
     modelId: input.modelId,
-    responseFormatSchema: hasher.normalizeNfc(input.responseFormatSchema),
+    responseFormatSchema: normalizeNfc(input.responseFormatSchema),
     seed: input.seed,
-    systemPrompt: hasher.normalizeNfc(input.systemPrompt),
+    systemPrompt: normalizeNfc(input.systemPrompt),
     temperature: input.temperature,
-    toolsSchemaJson: hasher.normalizeNfc(input.toolsSchemaJson),
+    toolsSchemaJson: normalizeNfc(input.toolsSchemaJson),
   });
-  return hasher.sha256Utf8(payload);
+  return digestSha256(payload);
 }
