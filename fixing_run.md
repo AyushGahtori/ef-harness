@@ -2215,12 +2215,15 @@ Each entry is appended by the executing subagent upon completing and verifying i
 ### Verification Run & Results
 - `pnpm install`: exit `0` (Node v22.23.4, pnpm 10.34.9).
 - `pnpm build`: exit `0`. `pnpm typecheck` is the same `tsc -b` and exit `0`.
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`).
 - `node scripts/verify-harmony.mjs --pre-commit`: `harmony ok` (schema `67/67`, diagram check included).
+- `pnpm verify:diagrams`: exit `0` — merged 31 diagrams, 1219 lines. `ef-harness-complete.mmd` stayed clean.
+- `node scripts/verify-docs-diagrams.mjs`: exit `0` — `docs-diagram-schema parity ok (0.52s)`.
 - `pnpm --filter @ef-harness/e2e exec vitest run tests/security-audit.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 7 passed (7)`, 0 skipped.
 - `pnpm --filter @ef-harness/e2e exec vitest run tests/m6-exit-gate.test.ts`: exit `1` — `Tests 6 failed | 7 passed (13)`.
 - Stopped on `tests/e2e/m6-exit-gate/cert-linux-ci-case-repair.test.ts` line 24: `expect(repair.brokenIndexCase).toBe("src/Header.tsx")`. Observed `src/header.tsx`. `brokenRenameAccepted` is `true`. A case-only `fs.rename` plus `git add -A` on this case-sensitive filesystem updates the index. `core.ignorecase=true` drops the path from the index instead of leaving `src/Header.tsx`. `mkfs.ext4 -O casefold` cannot mount: kernel log `Filesystem with casefold feature cannot be mounted without CONFIG_UNICODE`. The index was not rewritten to force the assertion, and `productExecuted` was not set by skipping it.
 - The same index result makes `release-veto.test.ts` expect `failingGateIds` of exactly one injected id, and expect `ciStatus` `CI_RED` for `--inject single-step-rename`, and makes `v1-release-scorecard.test.ts` `expect(first.status).toBe(0)` see exit `1` (`failingGateIds` includes `linux-ci-case-repair`).
 - Not executed on this host: live NSIS launch, DPAPI `CryptProtectData`, Win32 Job Objects, win32 named-pipe SDDL. Named-pipe non-win32 chmod `0o600` was left as wired in C78.
-- Not done: full `pnpm lint`, `pnpm verify:diagrams`, `node scripts/verify-docs-diagrams.mjs`, and full `pnpm test` / full e2e were not re-run after the stop. Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+- Not done: full `pnpm test` and the rest of `pnpm --filter @ef-harness/e2e test` were not run after this stop, because the m6 gate cannot go GO on this host. Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
 
 
