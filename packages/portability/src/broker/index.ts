@@ -7,6 +7,9 @@ export {
 } from "./machine-wide-slot-coordinator.js";
 export { ReservedInteractiveLanePerConnection } from "./reserved-interactive-lane.js";
 export { InMemoryGlobalGrantStore } from "./in-memory-global-grant-store.js";
+export { SqliteGlobalGrantStore } from "./sqlite-global-grant-store.js";
+export { GlobalPortLeaseAdapter } from "./global-port-lease-adapter.js";
+export { InMemoryPortLeaseBook } from "./port-lease-book.js";
 export {
   BrokerError,
   InsufficientGrantPoolError,
@@ -33,6 +36,7 @@ export {
   type GrantState,
   type MachineCapacityLimits,
   type PacingCwndPort,
+  type PortLeaseBook,
   type PortLeaseRow,
   type PriorityClass,
   type WfqServiceSample,

@@ -5,9 +5,13 @@ import type { CanonicalHashPort } from "./types.js";
 export function createCanonicalHashPort(): CanonicalHashPort {
   return {
     sha256Hex(bytes: Uint8Array): string {
-      return createHash("sha256").update(bytes).digest("hex");
+      return sha256Hex(bytes);
     },
   };
+}
+
+export function sha256Hex(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 export function stableSortedJson(value: unknown): string {

@@ -6,6 +6,7 @@ import {
   OrphanBranchRehydrator,
   PortableZipArchiveManager,
   computeCanonicalGraphSha256,
+  openRehydratedDatabase,
 } from "../../src/rehydration/index.js";
 import { createHarnessFixture } from "./fixtures.js";
 
@@ -26,6 +27,20 @@ describe("rehydration round-trip", () => {
     expect(result.database.search("print")).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: "F-12", title: "Print dialog" })]),
     );
+    const feature = result.database.node("F-12");
+    expect(feature?.contentHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(feature?.contentHash).not.toBe("sha256:F-12:2");
+    expect(result.database.writerEpoch()).toBe(4);
+    expect(result.database.path).not.toBe(":memory:");
+    expect(result.database.taskRollup("F-12")).toBe(1);
+    const filePath = result.database.path;
+    result.database.close();
+    const reopened = openRehydratedDatabase(filePath);
+    expect(reopened.node("F-12")?.title).toBe("Print dialog");
+    expect(reopened.search("print")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "F-12", title: "Print dialog" })]),
+    );
+    reopened.close();
   }, fixtureTimeoutMs);
 
   it("preserves canonicalGraphSha256 across export -> zip -> import", async () => {

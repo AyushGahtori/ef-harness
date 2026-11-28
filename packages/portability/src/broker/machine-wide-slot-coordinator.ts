@@ -1,15 +1,13 @@
-import {
-  MachineCapacityExceededError,
-  PortLeaseCollisionError,
-  PortOutOfRangeError,
-} from "./errors.js";
+import { MachineCapacityExceededError, PortOutOfRangeError } from "./errors.js";
 import type {
   ExecutionRole,
   ExecutionSlotRequest,
   MachineCapacityLimits,
+  PortLeaseBook,
   PortLeaseRow,
 } from "./types.js";
 import { PORT_LEASE_MAX, PORT_LEASE_MIN } from "./types.js";
+import { InMemoryPortLeaseBook } from "./port-lease-book.js";
 
 const ROLE_RANK: Record<ExecutionRole, number> = {
   verifier: 0,
@@ -36,23 +34,24 @@ export interface SlotToken {
 }
 
 export class MachineWideSlotCoordinator {
+  private readonly baselineLimits: MachineCapacityLimits;
   private limits: MachineCapacityLimits;
   private readonly activePool2: ActiveSlot[] = [];
   private readonly activeHeavy: ActiveSlot[] = [];
   private readonly waiters: Waiter[] = [];
-  private readonly portLeases = new Map<number, PortLeaseRow>();
+  private readonly portLeases: PortLeaseBook;
   private tokenSeq = 0;
 
-  constructor(limits: MachineCapacityLimits) {
+  constructor(limits: MachineCapacityLimits, ports?: PortLeaseBook) {
+    this.baselineLimits = { ...limits };
     this.limits = { ...limits };
+    this.portLeases = ports ?? new InMemoryPortLeaseBook();
   }
 
   setGovernorOrange(singleSlot: boolean): void {
-    this.limits = {
-      ...this.limits,
-      pool2WarmSlots: singleSlot ? 1 : this.limits.pool2WarmSlots,
-      heavyLanePermits: singleSlot ? 1 : this.limits.heavyLanePermits,
-    };
+    this.limits = singleSlot
+      ? { ...this.baselineLimits, pool2WarmSlots: 1, heavyLanePermits: 1 }
+      : { ...this.baselineLimits };
   }
 
   async acquireExecutionSlot(request: ExecutionSlotRequest): Promise<SlotToken> {
@@ -76,38 +75,25 @@ export class MachineWideSlotCoordinator {
     if (port < PORT_LEASE_MIN || port > PORT_LEASE_MAX) {
       throw new PortOutOfRangeError(port);
     }
-    const existing = this.portLeases.get(port);
-    if (existing && existing.projectId !== projectId) {
-      throw new PortLeaseCollisionError(port, existing.projectId);
-    }
-    const row: PortLeaseRow = {
-      port,
-      projectId,
-      environment,
-      leasedAtMs: nowMs,
-      expiresAtMs,
-    };
-    this.portLeases.set(port, row);
-    return row;
+    return this.portLeases.leasePort(port, projectId, environment, nowMs, expiresAtMs);
   }
 
   releasePort(port: number, projectId: string): void {
-    const existing = this.portLeases.get(port);
-    if (existing?.projectId === projectId) {
-      this.portLeases.delete(port);
-    }
+    this.portLeases.releasePort(port, projectId);
   }
 
   snapshot(): {
     pool2InUse: number;
     heavyInUse: number;
     portLeases: number;
+    pool2WarmSlots: number;
     slotOwners: string[];
   } {
     return {
       pool2InUse: this.activePool2.length,
       heavyInUse: this.activeHeavy.length,
-      portLeases: this.portLeases.size,
+      portLeases: this.portLeases.size(),
+      pool2WarmSlots: this.limits.pool2WarmSlots,
       slotOwners: this.activePool2.map((s) => `${s.projectId} ${s.executionRole}`),
     };
   }

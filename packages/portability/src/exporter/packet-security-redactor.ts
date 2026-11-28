@@ -1,3 +1,5 @@
+import { redactSecrets } from "@ef-harness/shared-observability";
+
 import type { PacketSecurityRedactorPort } from "./types.js";
 import { exportSecretPatterns } from "./secret-patterns.js";
 
@@ -12,7 +14,7 @@ export class PacketSecurityRedactor implements PacketSecurityRedactorPort {
         const idx = match.index;
         const start = Math.max(0, idx - 12);
         const end = Math.min(text.length, idx + match[0].length + 12);
-        return { clean: false, preview: text.slice(start, end).replace(/\s+/g, " ").trim() };
+        return { clean: false, preview: redactSecrets(text.slice(start, end)).replace(/\s+/g, " ").trim() };
       }
     }
     return { clean: true, preview: "" };

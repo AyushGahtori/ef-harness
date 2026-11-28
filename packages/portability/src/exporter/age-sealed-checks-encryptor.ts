@@ -1,23 +1,6 @@
-import { createRequire } from "node:module";
-import path from "node:path";
+import { Encrypter, armor, generateX25519Identity, identityToRecipient } from "age-encryption";
 
 import type { SealedHiddenCheck } from "./types.js";
-import { repositoryRoot } from "./repository-root.js";
-
-type AgeModule = {
-  armor: { encode: (file: Uint8Array) => string };
-  Encrypter: new () => {
-    addRecipient: (recipient: string) => void;
-    encrypt: (file: Uint8Array | string) => Promise<Uint8Array>;
-  };
-  generateX25519Identity: () => Promise<string>;
-  identityToRecipient: (identity: string) => Promise<string>;
-};
-
-function loadAgeModule(): AgeModule {
-  const requireFrom = createRequire(path.join(repositoryRoot(), "package.json"));
-  return requireFrom("age-encryption") as AgeModule;
-}
 
 export interface AgeRecipientKeys {
   readonly publicKey: string;
@@ -25,21 +8,35 @@ export interface AgeRecipientKeys {
 }
 
 export async function generateAgeRecipientKeys(): Promise<AgeRecipientKeys> {
-  const age = loadAgeModule();
-  const identitySecret = await age.generateX25519Identity();
-  const publicKey = await age.identityToRecipient(identitySecret);
+  const identitySecret = await generateX25519Identity();
+  const publicKey = await identityToRecipient(identitySecret);
   return { publicKey, identitySecret };
+}
+
+export async function encryptAgePayload(recipient: string, plaintext: string): Promise<string> {
+  const encrypter = new Encrypter();
+  encrypter.addRecipient(recipient);
+  const ciphertext = await encrypter.encrypt(plaintext);
+  return armor.encode(ciphertext);
 }
 
 export class AgeSealedChecksEncryptor {
   constructor(private readonly recipientPublicKey: string) {}
 
+  async encryptChecks(checks: readonly SealedHiddenCheck[]): Promise<string> {
+    const body = JSON.stringify(
+      checks.map((check) => ({
+        id: check.id,
+        featureId: check.featureId,
+        requirementId: check.requirementId,
+        contentJson: check.contentJson,
+      })),
+    );
+    return encryptAgePayload(this.recipientPublicKey, body);
+  }
+
   async encryptCheck(check: SealedHiddenCheck): Promise<string> {
-    const age = loadAgeModule();
-    const encrypter = new age.Encrypter();
-    encrypter.addRecipient(this.recipientPublicKey);
-    const ciphertext = await encrypter.encrypt(check.contentJson);
-    return age.armor.encode(ciphertext);
+    return this.encryptChecks([check]);
   }
 
   checksSealedPath(featureId: string): string {

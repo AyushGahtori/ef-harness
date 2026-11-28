@@ -97,5 +97,19 @@ describe("MachineWideSlotCoordinator", () => {
     await Promise.resolve();
     expect(second).toBe(false);
     expect(coord.snapshot().pool2InUse).toBe(1);
+    expect(coord.snapshot().pool2WarmSlots).toBe(1);
+  });
+
+  it("restores the baseline slot cap when Orange clears", () => {
+    const coord = new MachineWideSlotCoordinator({
+      pool2WarmSlots: 2,
+      heavyLanePermits: 1,
+      sessionProcessCap: 4,
+    });
+    coord.setGovernorOrange(true);
+    expect(coord.snapshot().pool2WarmSlots).toBe(1);
+    coord.setGovernorOrange(false);
+    expect(coord.snapshot().pool2WarmSlots).toBe(2);
+    expect(coord.snapshot().heavyInUse).toBe(0);
   });
 });

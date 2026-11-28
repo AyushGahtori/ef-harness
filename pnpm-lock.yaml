@@ -164,6 +164,9 @@ importers:
       '@ef-harness/planner':
         specifier: workspace:*
         version: link:../../packages/planner
+      '@ef-harness/portability':
+        specifier: workspace:*
+        version: link:../../packages/portability
       '@ef-harness/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -780,9 +783,36 @@ importers:
 
   packages/portability:
     dependencies:
+      '@ef-harness/db':
+        specifier: workspace:*
+        version: link:../db
+      '@ef-harness/git-engine':
+        specifier: workspace:*
+        version: link:../git-engine
+      '@ef-harness/governor':
+        specifier: workspace:*
+        version: link:../governor
+      '@ef-harness/planner':
+        specifier: workspace:*
+        version: link:../planner
+      '@ef-harness/providers':
+        specifier: workspace:*
+        version: link:../providers
       '@ef-harness/shared-contracts':
         specifier: workspace:*
         version: link:../shared-contracts
+      '@ef-harness/shared-observability':
+        specifier: workspace:*
+        version: link:../shared-observability
+      '@ef-harness/ship-deploy':
+        specifier: workspace:*
+        version: link:../ship-deploy
+      '@ef-harness/steering':
+        specifier: workspace:*
+        version: link:../steering
+      age-encryption:
+        specifier: ^0.3.1
+        version: 0.3.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

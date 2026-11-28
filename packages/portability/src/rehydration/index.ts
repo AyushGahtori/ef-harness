@@ -11,6 +11,13 @@ export {
 } from "./cross-device-lease-manager.js";
 export { LostKeyOracleRegenerator, type LostKeyRegenerationCard } from "./lost-key-oracle-regenerator.js";
 export { AgeSealedChecksDecryptor } from "./age-sealed-checks-decryptor.js";
+export {
+  openRehydratedDatabase,
+  parseSealedCheckBundle,
+  rebuildStateDatabase,
+  type RehydratedCheck,
+  type RehydratedDatabase,
+} from "./rehydration-schema.js";
 export { ensureDeviceId, InMemoryGlobalDeviceIdentityStore } from "./device-identity.js";
 export { computeCanonicalGraphSha256, sha256Hex, stableSortedJson } from "./canonical-graph.js";
 export { HarnessStateReader } from "./harness-state-reader.js";

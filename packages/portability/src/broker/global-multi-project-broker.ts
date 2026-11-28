@@ -8,6 +8,7 @@ import {
   type GrantIssueResult,
   type MachineCapacityLimits,
   type PacingCwndPort,
+  type PortLeaseBook,
   type PriorityClass,
 } from "./types.js";
 import { MachineWideSlotCoordinator } from "./machine-wide-slot-coordinator.js";
@@ -27,12 +28,15 @@ export class GlobalMultiProjectBroker {
   private foregroundProjectId: string | null = null;
   private readonly projectHints = new Map<string, PriorityClass>();
   private readonly connectionLabels = new Map<string, string>();
-  private readonly machineLimits: MachineCapacityLimits;
 
-  constructor(store: GlobalDbGrantStore, pacing: PacingCwndPort, machineLimits: MachineCapacityLimits) {
-    this.machineLimits = { ...machineLimits };
+  constructor(
+    store: GlobalDbGrantStore,
+    pacing: PacingCwndPort,
+    machineLimits: MachineCapacityLimits,
+    ports?: PortLeaseBook,
+  ) {
     this.grants = new CrossProjectGrantLeaseManager(store);
-    this.slots = new MachineWideSlotCoordinator(machineLimits);
+    this.slots = new MachineWideSlotCoordinator(machineLimits, ports);
     this.interactiveLane = new ReservedInteractiveLanePerConnection(pacing);
   }
 
@@ -118,7 +122,7 @@ export class GlobalMultiProjectBroker {
       connectionId,
       summary: label,
     }));
-    const machineRunSlots = `${slotSnap.pool2InUse}/${this.machineLimits.pool2WarmSlots} (${slotSnap.slotOwners.join(", ") || "idle"})`;
+    const machineRunSlots = `${slotSnap.pool2InUse}/${slotSnap.pool2WarmSlots} (${slotSnap.slotOwners.join(", ") || "idle"})`;
     return {
       foregroundProjectId: this.foregroundProjectId,
       connectionLines,

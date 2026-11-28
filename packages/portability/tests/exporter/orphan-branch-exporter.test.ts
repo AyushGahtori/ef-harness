@@ -10,7 +10,9 @@ import {
   listTreePaths,
   readBlobAtPath,
 } from "../../src/exporter/index.js";
+import { AgeSealedChecksDecryptor } from "../../src/rehydration/age-sealed-checks-decryptor.js";
 import {
+  TEST_AGE_KEYS,
   ageKeys,
   buildExporter,
   decisionEntity,
@@ -82,6 +84,39 @@ describe("OrphanBranchPortabilityExporter", { timeout: 30_000 }, () => {
       { cwd: repo, encoding: "utf8", windowsHide: true },
     );
     expect((cat.stdout ?? "").includes("expect(orderTotal)")).toBe(false);
+  });
+
+  it("keeps every sealed check for a feature in one age file", async () => {
+    const repo = initBareRepo();
+    repos.push(repo);
+    const graph = new InMemoryKnowledgeGraphRepo("proj-1", "device-aaaabbbbcccc", 3);
+    graph.upsertEntity(featureEntity("F-Orders", 1));
+    const hidden = new TestHiddenCheckPool([
+      {
+        featureId: "F-Orders",
+        requirementId: "REQ-1",
+        id: "CHK-07",
+        contentJson: JSON.stringify({ assertion: "expect(orderTotal).toBe(42)" }),
+      },
+      {
+        featureId: "F-Orders",
+        requirementId: "REQ-2",
+        id: "CHK-08",
+        contentJson: JSON.stringify({ assertion: "expect(orderTax).toBe(3)" }),
+      },
+    ]);
+    const exporter = buildExporter(repo, graph, hidden, TEST_AGE_KEYS.publicKey);
+    await exporter.runExport();
+    const tree = listTreePaths(repo, "refs/heads/harness-state");
+    expect(tree.filter((entry) => entry.startsWith("checks-sealed/"))).toEqual(["checks-sealed/F-Orders.age"]);
+    const sealed = readBlobAtPath(repo, "refs/heads/harness-state", "checks-sealed/F-Orders.age") ?? "";
+    expect(sealed.includes("orderTax")).toBe(false);
+    const plaintext = await new AgeSealedChecksDecryptor(TEST_AGE_KEYS.identitySecret).decryptFile(
+      sealed,
+      "checks-sealed/F-Orders.age",
+    );
+    expect(plaintext).toContain("CHK-07");
+    expect(plaintext).toContain("CHK-08");
   });
 
   it("aborts export when a secret pattern is detected", async () => {

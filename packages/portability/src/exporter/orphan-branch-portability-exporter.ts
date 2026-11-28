@@ -1,4 +1,4 @@
-import type { HiddenCheckPoolPort, KnowledgeGraphRepoPort } from "./types.js";
+import type { HiddenCheckPoolPort, KnowledgeGraphRepoPort, SealedHiddenCheck } from "./types.js";
 import {
   EXPORT_QUIET_DEBOUNCE_MS,
   HISTORY_SEGMENT_MAX_BYTES,
@@ -123,12 +123,15 @@ export class OrphanBranchPortabilityExporter {
 
     const featureIds = [...new Set(dirty.filter((e) => e.kind === "feature").map((e) => e.id))];
     const sealedChecks = this.options.hiddenChecks.listSealedForFeatures(featureIds);
-    const seenFeatureFiles = new Set<string>();
+    const checksByFeature = new Map<string, SealedHiddenCheck[]>();
     for (const check of sealedChecks) {
-      const path = this.options.ageEncryptor.checksSealedPath(check.featureId);
-      if (seenFeatureFiles.has(path)) continue;
-      seenFeatureFiles.add(path);
-      const encrypted = await this.options.ageEncryptor.encryptCheck(check);
+      const group = checksByFeature.get(check.featureId) ?? [];
+      group.push(check);
+      checksByFeature.set(check.featureId, group);
+    }
+    for (const [featureId, checks] of checksByFeature) {
+      const path = this.options.ageEncryptor.checksSealedPath(featureId);
+      const encrypted = await this.options.ageEncryptor.encryptChecks(checks);
       buffers.push({ path, content: encrypted });
       ops.push({ path, mode: "modify", content: encrypted });
     }

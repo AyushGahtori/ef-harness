@@ -7,3 +7,10 @@ export function packageIdentity(): {
 } {
   return { name: packageName, layer };
 }
+
+export const portabilityModules = ["exporter", "rehydration", "broker"] as const;
+
+export { portabilityDependencySeams } from "./seams.js";
+export * as exporter from "./exporter/index.js";
+export * as rehydration from "./rehydration/index.js";
+export * as broker from "./broker/index.js";

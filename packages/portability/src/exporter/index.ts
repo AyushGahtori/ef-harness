@@ -4,6 +4,7 @@ export { PacketSecurityRedactor } from "./packet-security-redactor.js";
 export { ExportSecretGate } from "./export-secret-gate.js";
 export {
   AgeSealedChecksEncryptor,
+  encryptAgePayload,
   generateAgeRecipientKeys,
   type AgeRecipientKeys,
 } from "./age-sealed-checks-encryptor.js";

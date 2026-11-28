@@ -54,6 +54,18 @@ export interface PortLeaseRow {
   readonly expiresAtMs: number | null;
 }
 
+export interface PortLeaseBook {
+  leasePort(
+    port: number,
+    projectId: string,
+    environment: string,
+    nowMs: number,
+    expiresAtMs: number | null,
+  ): PortLeaseRow;
+  releasePort(port: number, projectId: string): void;
+  size(): number;
+}
+
 export interface MachineCapacityLimits {
   readonly pool2WarmSlots: number;
   readonly heavyLanePermits: number;

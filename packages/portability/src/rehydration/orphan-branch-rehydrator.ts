@@ -2,7 +2,7 @@ import type { ExportEntity, RehydratedGraph } from "./types.js";
 import { computeCanonicalGraphSha256 } from "./canonical-graph.js";
 import { HarnessStateReader } from "./harness-state-reader.js";
 import { RehydrationError } from "./errors.js";
-import { rebuildStateDatabase, type RehydratedDatabase } from "./rehydration-schema.js";
+import { parseSealedCheckBundle, rebuildStateDatabase, type RehydratedDatabase } from "./rehydration-schema.js";
 import { upcastManifest } from "./schema-upcaster.js";
 import { AgeSealedChecksDecryptor } from "./age-sealed-checks-decryptor.js";
 
@@ -54,6 +54,7 @@ export class OrphanBranchRehydrator {
       deviceId: manifest.deviceId,
     };
 
+    const checks = Object.values(decryptedChecks).flatMap((plaintext) => [...parseSealedCheckBundle(plaintext)]);
     const database = rebuildStateDatabase({
       projectId: manifest.projectId,
       writerEpoch: manifest.writerEpoch,
@@ -61,6 +62,7 @@ export class OrphanBranchRehydrator {
       canonicalGraphSha256: manifest.canonicalGraphSha256,
       entities: tree.entities,
       history: tree.history,
+      checks,
     });
 
     return { graph, database, decryptedChecks, undecryptableCheckPaths };

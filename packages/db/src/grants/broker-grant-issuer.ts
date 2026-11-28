@@ -73,8 +73,12 @@ export class BrokerGrantIssuer {
     return this.global.filePath;
   }
 
+  issueGrantNow(input: IssueGrantInput): GrantIssuedMessage {
+    return this.global.runImmediate(() => this.insertGrant(input));
+  }
+
   async issueGrant(input: IssueGrantInput): Promise<GrantIssuedMessage> {
-    const message = this.global.runImmediate(() => this.insertGrant(input));
+    const message = this.issueGrantNow(input);
     await this.deliver(message);
     return message;
   }

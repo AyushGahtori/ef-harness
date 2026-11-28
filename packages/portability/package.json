@@ -18,7 +18,16 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@ef-harness/shared-contracts": "workspace:*"
+    "@ef-harness/db": "workspace:*",
+    "@ef-harness/git-engine": "workspace:*",
+    "@ef-harness/governor": "workspace:*",
+    "@ef-harness/planner": "workspace:*",
+    "@ef-harness/providers": "workspace:*",
+    "@ef-harness/shared-contracts": "workspace:*",
+    "@ef-harness/shared-observability": "workspace:*",
+    "@ef-harness/ship-deploy": "workspace:*",
+    "@ef-harness/steering": "workspace:*",
+    "age-encryption": "^0.3.1"
   },
   "devDependencies": {
     "@types/node": "catalog:",

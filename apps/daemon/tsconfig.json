@@ -28,6 +28,9 @@
       "path": "../../packages/planner"
     },
     {
+      "path": "../../packages/portability"
+    },
+    {
       "path": "../../packages/providers"
     },
     {

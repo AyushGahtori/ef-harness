@@ -27,6 +27,7 @@
     "@ef-harness/ipc": "workspace:*",
     "@ef-harness/test-env": "workspace:*",
     "@ef-harness/planner": "workspace:*",
+    "@ef-harness/portability": "workspace:*",
     "@ef-harness/providers": "workspace:*",
     "@ef-harness/shared-contracts": "workspace:*",
     "@ef-harness/ship-deploy": "workspace:*",

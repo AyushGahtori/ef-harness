@@ -9,8 +9,14 @@
     "src/**/*.ts"
   ],
   "references": [
-    {
-      "path": "../shared-contracts"
-    }
+    { "path": "../db" },
+    { "path": "../git-engine" },
+    { "path": "../governor" },
+    { "path": "../planner" },
+    { "path": "../providers" },
+    { "path": "../shared-contracts" },
+    { "path": "../shared-observability" },
+    { "path": "../ship-deploy" },
+    { "path": "../steering" }
   ]
 }

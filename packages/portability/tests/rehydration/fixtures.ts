@@ -13,7 +13,7 @@ import {
   type LeaseDocument,
 } from "../../src/rehydration/index.js";
 
-import { encryptAgePayload } from "../../src/rehydration/age-sealed-checks-encryptor.js";
+import { encryptAgePayload } from "../../src/exporter/age-sealed-checks-encryptor.js";
 
 export interface HarnessFixture {
   readonly bareRepoPath: string;
