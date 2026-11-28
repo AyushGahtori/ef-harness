@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { certifySlo4Migration } from "./ports/migration-200mb.ts";
+import { certifySlo4Migration } from "./ports/migration-200mb.js";
 
 describe("SLO 4 — 200 MB state.db migration", () => {
   it(

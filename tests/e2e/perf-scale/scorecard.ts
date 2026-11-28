@@ -1,6 +1,6 @@
-import { hardwareMetadata } from "./stats.ts";
-import type { CertificationResult, ScaleBenchmarkScorecard, SloMetric } from "./types.ts";
-import { SCALE_BENCHMARK_SCORECARD_SCHEMA } from "./types.ts";
+import { hardwareMetadata } from "./stats.js";
+import type { CertificationResult, ScaleBenchmarkScorecard, SloMetric } from "./types.js";
+import { SCALE_BENCHMARK_SCORECARD_SCHEMA } from "./types.js";
 
 function fixed(value: number): string {
   if (!Number.isFinite(value)) return "inf";

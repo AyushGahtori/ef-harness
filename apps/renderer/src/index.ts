@@ -24,6 +24,21 @@ export type {
 export * from "./presets/index.js";
 export * from "./shell/index.js";
 export { BoardCockpitView } from "./cockpit/board/index.js";
+export {
+  InteractiveArchitectureCanvas,
+  type InteractiveArchitectureCanvasOptions,
+} from "./canvas/graph/interactive-architecture-canvas.js";
+export { MemoryGraphEventStream, MemoryKnowledgeGraphRepo } from "./canvas/graph/local-ports.js";
+export { SavedNodePositionStore } from "./canvas/graph/saved-node-position-store.js";
+export type { CanvasLayoutPersistencePort, ShellLayoutContextPort } from "./canvas/graph/ports.js";
+export type {
+  CanonicalGraphEdge,
+  CanonicalGraphNode,
+  CanvasFilterState,
+  ImpactEdgeType,
+  SavedLayoutPosition,
+  ShellLayoutCanvasSlice,
+} from "./canvas/graph/types.js";
 export type {
   BoardHealthSignalPort,
   BoardQuickActionPort,

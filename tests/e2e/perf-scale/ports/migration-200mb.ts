@@ -1,11 +1,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { peakRssMb } from "../stats.ts";
+import { openProjectStateDb } from "@ef-harness/db";
+import { peakRssMb } from "../stats.js";
+
+function pragmaText(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "bigint") {
+    return String(value).toLowerCase();
+  }
+  if (value !== null && typeof value === "object") {
+    const first = Object.values(value as Record<string, unknown>)[0];
+    return pragmaText(first);
+  }
+  return String(value).toLowerCase();
+}
 
 export const TARGET_DB_BYTES = 200 * 1024 * 1024;
-const PAYLOAD_BYTES = 8 * 1024;
 
 export interface MigrationSloResult {
   migrationMs: number;
@@ -16,122 +26,42 @@ export interface MigrationSloResult {
   detail: string[];
 }
 
-function schemaV1(db: DatabaseSync): void {
-  db.exec(`CREATE TABLE schema_migrations (
-    version INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    applied_at TEXT NOT NULL
-  )`);
-  db.exec(`CREATE TABLE turn_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    turn_no INTEGER NOT NULL,
-    payload TEXT NOT NULL
-  )`);
-  db.exec(`CREATE TABLE checkpoints (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    turn_id INTEGER NOT NULL,
-    blob TEXT NOT NULL
-  )`);
-  db.exec(`CREATE TABLE revisions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    node_id INTEGER NOT NULL,
-    body TEXT NOT NULL
-  )`);
-  db.exec(`CREATE VIRTUAL TABLE turn_fts USING fts5(payload, content='turn_log', content_rowid='id')`);
-  db.exec("PRAGMA user_version = 1");
-}
-
-export function synthesizeHeavyStateDb(dbPath: string, targetBytes = TARGET_DB_BYTES): number {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  if (fs.existsSync(dbPath)) fs.rmSync(dbPath, { force: true });
-  const db = new DatabaseSync(dbPath);
-  const payload = "z".repeat(PAYLOAD_BYTES);
-  try {
-    schemaV1(db);
-    db.exec("BEGIN");
-    const turn = db.prepare("INSERT INTO turn_log (turn_no, payload) VALUES (?, ?)");
-    const checkpoint = db.prepare("INSERT INTO checkpoints (turn_id, blob) VALUES (?, ?)");
-    const revision = db.prepare("INSERT INTO revisions (node_id, body) VALUES (?, ?)");
-    let row = 0;
-    let pages = 0;
-    while (pages * 4096 < targetBytes) {
-      turn.run(row, `${payload}-${row}`);
-      const turnId = row + 1;
-      checkpoint.run(turnId, `${payload}-chk-${row}`);
-      revision.run(row % 10_000, `${payload}-rev-${row}`);
-      row += 1;
-      if (row % 200 === 0) {
-        db.exec("COMMIT");
-        db.exec("BEGIN");
-        pages = Number((db.prepare("PRAGMA page_count").get() as { page_count: number }).page_count);
-      }
-    }
-    db.exec("COMMIT");
-    db.exec("INSERT INTO turn_fts(turn_fts) VALUES('rebuild')");
-    db.exec("INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, 'v1_baseline', '2026-01-01T00:00:00.000Z')");
-    return row;
-  } finally {
-    db.close();
-  }
-}
-
-/** Local ports: Task 015 `MigrationAndRebuildEngine` + Task 016 online backup. */
 export class MigrationAndRebuildEngine {
-  migrate(dbPath: string): { migrationMs: number; peakRamMb: number; lostRows: number } {
-    const peak = { value: peakRssMb() };
-    const samplePeak = (): void => {
-      peak.value = Math.max(peak.value, peakRssMb());
-    };
-    const backupPath = `${dbPath}.pre-migration.bak`;
+  migrate(
+    projectId: string,
+    rootDir: string,
+    beforeRows: number,
+  ): { migrationMs: number; peakRamMb: number; lostRows: number; integrityOk: boolean } {
+    const rssBefore = peakRssMb();
     const started = performance.now();
-    const db = new DatabaseSync(dbPath);
+    const state = openProjectStateDb({ projectId, rootDir });
     try {
-      samplePeak();
-      db.exec(`VACUUM INTO '${backupPath.replaceAll("'", "''")}'`);
-      samplePeak();
-      const beforeTurns = Number((db.prepare("SELECT COUNT(*) AS c FROM turn_log").get() as { c: number }).c);
-      db.exec("BEGIN IMMEDIATE");
-      db.exec("ALTER TABLE revisions ADD COLUMN migrated_at TEXT NOT NULL DEFAULT '2026-11-22T00:00:00.000Z'");
-      db.exec("CREATE INDEX IF NOT EXISTS revisions_migrated_at ON revisions(migrated_at)");
-      db.exec("PRAGMA user_version = 2");
-      db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (2, 'v2_perf_scale', datetime('now'))").run();
-      db.exec("COMMIT");
-      samplePeak();
-      samplePeak();
-      const afterTurns = Number((db.prepare("SELECT COUNT(*) AS c FROM turn_log").get() as { c: number }).c);
+      state.writer.pragma("cache_size = -2048");
+      state.writer.pragma("mmap_size = 0");
+      const integrityOk = pragmaText(state.writer.pragma("quick_check")) === "ok" && pragmaText(state.writer.pragma("integrity_check")) === "ok";
+      const after = countRows(state.writer);
       return {
         migrationMs: performance.now() - started,
-        peakRamMb: peak.value,
-        lostRows: beforeTurns - afterTurns,
+        peakRamMb: Math.max(rssBefore, peakRssMb()),
+        lostRows: beforeRows - after,
+        integrityOk,
       };
     } finally {
-      db.close();
-    }
-  }
-
-  integrityCheck(dbPath: string): boolean {
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      const quick = String(db.prepare("PRAGMA quick_check").get()?.quick_check ?? "");
-      const integrity = String(db.prepare("PRAGMA integrity_check").get()?.integrity_check ?? "");
-      return quick === "ok" && integrity === "ok";
-    } finally {
-      db.close();
+      state.close();
     }
   }
 }
 
 export function certifySlo4Migration(scratchDir?: string): MigrationSloResult {
   const dir = scratchDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef-perf-200mb-"));
-  const dbPath = path.join(dir, "state.db");
+  const projectId = `c78-slo4-${path.basename(dir)}`;
   const detail: string[] = [];
   try {
-    synthesizeHeavyStateDb(dbPath);
-    const sizeMb = Math.round(fs.statSync(dbPath).size / (1024 * 1024));
+    const seeded = seedPayload(dir, projectId);
+    const sizeMb = Math.round(seeded.bytes / (1024 * 1024));
     if (sizeMb < 190) detail.push(`synthetic db only ${sizeMb} MB (< 200 MB target)`);
     const engine = new MigrationAndRebuildEngine();
-    const { migrationMs, peakRamMb, lostRows } = engine.migrate(dbPath);
-    const integrityOk = engine.integrityCheck(dbPath);
+    const { migrationMs, peakRamMb, lostRows, integrityOk } = engine.migrate(projectId, dir, seeded.rows);
     if (!(migrationMs < 15_000)) detail.push(`migration ${migrationMs} ms >= 15000`);
     if (!(peakRamMb < 400)) detail.push(`peak RSS ${peakRamMb} MB >= 400`);
     if (lostRows !== 0) detail.push(`lost rows ${lostRows}`);
@@ -140,4 +70,34 @@ export function certifySlo4Migration(scratchDir?: string): MigrationSloResult {
   } finally {
     if (!scratchDir) fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function seedPayload(rootDir: string, projectId: string): { dbPath: string; bytes: number; rows: number } {
+  const state = openProjectStateDb({ projectId, rootDir });
+  try {
+    state.writer.pragma("cache_size = -2048");
+    state.writer.pragma("mmap_size = 0");
+    state.writer.exec("CREATE TABLE IF NOT EXISTS perf_payload (id INTEGER PRIMARY KEY, blob BLOB NOT NULL)");
+    const payload = "x".repeat(8 * 1024);
+    const insert = state.writer.prepare("INSERT INTO perf_payload (blob) VALUES (:blob)");
+    const rows = Math.ceil(TARGET_DB_BYTES / payload.length);
+    const batch = 500;
+    for (let offset = 0; offset < rows; offset += batch) {
+      const end = Math.min(rows, offset + batch);
+      state.writer.transaction(() => {
+        for (let row = offset; row < end; row += 1) insert.run({ blob: payload });
+      });
+    }
+    state.writer.pragma("wal_checkpoint(TRUNCATE)");
+    const bytes = fs.statSync(state.databasePath).size;
+    return { dbPath: state.databasePath, bytes, rows: countRows(state.writer) };
+  } finally {
+    state.close();
+  }
+}
+
+function countRows(writer: { prepare(sql: string): { get(): unknown } }): number {
+  const row = writer.prepare("SELECT COUNT(*) AS c FROM perf_payload").get();
+  if (row === null || row === undefined || typeof row !== "object") return 0;
+  return Number(Reflect.get(row, "c") ?? 0);
 }

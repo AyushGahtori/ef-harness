@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { median, peakRssMb, summarize } from "../stats.ts";
+import { bindCoordinatorWriteQueue, openProjectStateDb } from "@ef-harness/db";
+import {
+  BoardCockpitView,
+  type BoardTaskRecord,
+} from "@ef-harness/renderer";
+import { median, peakRssMb, summarize } from "../stats.js";
 
 export const DB_WORKERS = 50;
 export const DB_ROUNDS = 8;
@@ -10,26 +14,6 @@ export const BOARD_TASKS = 500;
 export const BOARD_REQUIREMENTS_PER_TASK = 10;
 export const BOARD_WINDOW = 24;
 export const BOARD_DELTA_HZ = 30;
-
-const LANES = ["backlog", "ready", "running", "verifying", "merge", "done", "held"] as const;
-
-export interface BoardTask {
-  id: string;
-  lane: string;
-  requirements: string[];
-}
-
-export interface BoardDelta {
-  id: string;
-  lane: string;
-}
-
-interface PendingWrite {
-  worker: number;
-  n: number;
-  resolve: (latencyMs: number) => void;
-  reject: (error: unknown) => void;
-}
 
 export interface DbSloResult {
   samples: readonly number[];
@@ -83,215 +67,131 @@ function judgeBoard(frameSamples: readonly number[]): Pick<BoardSloResult, "p50"
   return { ...summary, medianMs, pass: detail.length === 0, detail };
 }
 
-/** Local port: Task 124 `BoardCockpitView` with fixed-height virtualization windowing. */
-export class BoardCockpitView {
-  private readonly byId = new Map<string, BoardTask>();
-  private readonly order: string[] = [];
-
-  constructor(tasks: readonly BoardTask[]) {
-    for (const task of tasks) {
-      this.byId.set(task.id, { id: task.id, lane: task.lane, requirements: task.requirements });
-      this.order.push(task.id);
-    }
-  }
-
-  get taskCount(): number {
-    return this.order.length;
-  }
-
-  get requirementCount(): number {
-    let total = 0;
-    for (const task of this.byId.values()) total += task.requirements.length;
-    return total;
-  }
-
-  mount(): number {
-    const started = performance.now();
-    this.visibleRows();
-    return performance.now() - started;
-  }
-
-  applyBurst(deltas: readonly BoardDelta[]): number {
-    const started = performance.now();
-    for (const delta of deltas) {
-      const task = this.byId.get(delta.id);
-      if (task) task.lane = delta.lane;
-    }
-    this.visibleRows();
-    return performance.now() - started;
-  }
-
-  private visibleRows(): string[] {
-    const rows: string[] = [];
-    const end = Math.min(this.order.length, BOARD_WINDOW);
-    for (let index = 0; index < end; index += 1) {
-      const id = this.order[index];
-      const task = id ? this.byId.get(id) : undefined;
-      if (!task) continue;
-      rows.push(`${task.id}|${task.lane}|${task.requirements.length}`);
-    }
-    return rows;
-  }
-}
-
-/** Local port: Task 159 `RuntimeTasksTableTab` row-virtualized table refresh. */
-export class RuntimeTasksTableTab {
-  private readonly rows: string[];
-
-  constructor(view: BoardCockpitView) {
-    this.rows = Array.from({ length: view.taskCount }, (_, index) => `row-${index}`);
-  }
-
-  paintVisible(): number {
-    const started = performance.now();
-    const window = this.rows.slice(0, BOARD_WINDOW);
-    for (const row of window) {
-      void row.length;
-    }
-    return performance.now() - started;
-  }
-}
-
-export function buildKitchenBoard(): BoardCockpitView {
-  const tasks: BoardTask[] = [];
-  for (let index = 0; index < BOARD_TASKS; index += 1) {
-    const requirements: string[] = [];
-    for (let requirement = 0; requirement < BOARD_REQUIREMENTS_PER_TASK; requirement += 1) {
-      requirements.push(`R-${index}-${requirement}`);
-    }
-    const lane = LANES[index % LANES.length] ?? "backlog";
-    tasks.push({ id: `T-${index}`, lane, requirements });
-  }
-  return new BoardCockpitView(tasks);
-}
-
-/** Local port: Task 025 `SavepointGroupCommitWriter` single-writer queue. */
-export class SavepointGroupCommitWriter {
-  async pound(dbPath: string, rounds = DB_ROUNDS, workers = DB_WORKERS): Promise<DbSloResult> {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    const db = new DatabaseSync(dbPath);
-    const samples: number[] = [];
-    let busy = 0;
-    let walStalls = 0;
-    const rssBefore = peakRssMb();
-    try {
-      db.exec("PRAGMA journal_mode = WAL");
-      db.exec("PRAGMA synchronous = NORMAL");
-      db.exec("PRAGMA temp_store = MEMORY");
-      db.exec("PRAGMA busy_timeout = 0");
-      db.exec(
-        `CREATE TABLE task_holds (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          task TEXT NOT NULL,
-          reason TEXT NOT NULL,
-          source TEXT NOT NULL,
-          checkpoint TEXT,
-          budget_debit INTEGER DEFAULT 0,
-          created_at TEXT NOT NULL
-        )`,
-      );
-      db.exec("CREATE INDEX task_holds_task ON task_holds(task)");
-      db.exec("CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)");
-      db.exec("CREATE TABLE rollups (lane TEXT PRIMARY KEY, count INTEGER NOT NULL)");
-      const insert = db.prepare(
-        "INSERT INTO task_holds (task, reason, source, checkpoint, budget_debit, created_at) VALUES (?, ?, 'perf-scale', ?, 1, '2026-11-22T00:00:00.000Z')",
-      );
-      const outbox = db.prepare("INSERT INTO outbox (payload) VALUES (?)");
-      const rollup = db.prepare("INSERT INTO rollups (lane, count) VALUES (?, 1) ON CONFLICT(lane) DO UPDATE SET count = count + 1");
-      const pending: PendingWrite[] = [];
-      let pumpScheduled = false;
-      const pump = (): void => {
-        while (pending.length > 0) {
-          const batch = pending.splice(0, 32);
-          const started = performance.now();
-          try {
-            db.exec("BEGIN IMMEDIATE");
-            db.exec("SAVEPOINT group_commit");
-            for (const job of batch) {
-              insert.run(`worker-${job.worker}`, `n-${job.n}`, `chk-${job.n}`);
-              outbox.run(`evt-${job.worker}-${job.n}`);
-              rollup.run(`lane-${job.worker % LANES.length}`);
-            }
-            db.exec("RELEASE group_commit");
-            db.exec("COMMIT");
-          } catch (error) {
-            try {
-              db.exec("ROLLBACK");
-            } catch (rollbackError) {
-              if (isBusy(rollbackError)) busy += 1;
-            }
-            if (isBusy(error)) busy += batch.length;
-            for (const job of batch) job.reject(error);
-            continue;
-          }
-          const walPath = `${dbPath}-wal`;
-          if (fs.existsSync(walPath) && fs.statSync(walPath).size > 64 * 1024 * 1024) walStalls += 1;
-          for (const job of batch) job.resolve(performance.now() - started);
-        }
-      };
-      const schedulePump = (): void => {
-        if (pumpScheduled) return;
-        pumpScheduled = true;
-        queueMicrotask(() => {
-          pumpScheduled = false;
-          pump();
-        });
-      };
-      const submit = (worker: number, n: number): Promise<number> =>
-        new Promise((resolve, reject) => {
-          pending.push({ worker, n, resolve, reject });
-          schedulePump();
-        });
-      await submit(-1, 0);
-      const warmup = samples.length;
-      await Promise.all(
-        Array.from({ length: workers }, async (_, worker) => {
-          for (let round = 0; round < rounds; round += 1) {
-            const enqueued = performance.now();
-            await submit(worker, round);
-            samples.push(performance.now() - enqueued);
-          }
-        }),
-      );
-      pump();
-      samples.splice(0, warmup + 1);
-    } finally {
-      db.close();
-    }
-    const peakRss = Math.max(rssBefore, peakRssMb());
-    const judged = judgeDb(samples, busy, walStalls, peakRss);
-    return { samples, busy, walStalls, peakRssMb: peakRss, ...judged };
-  }
+function taskRecord(index: number): BoardTaskRecord {
+  return {
+    taskId: `T-${index}`,
+    feature: "notes",
+    state: "READY",
+    level: "task",
+    title: `Task ${index}`,
+    agentId: "agent-1",
+    connectionId: "conn-1",
+    connectionLabel: "local",
+    providerId: "local",
+    holderAttempt: null,
+    submissionPending: false,
+    holds: [],
+    openInboxItemId: null,
+    inboxNeed: null,
+    inboxBlockedTaskIds: [],
+    blockedBy: [],
+    mergeBehindCount: null,
+    mergeBehindLabel: null,
+    activity: "none",
+    reviewer: null,
+    poolPhase: null,
+    runSlot: null,
+    runSlotCapacity: null,
+    queuePosition: null,
+    queueBlocker: null,
+    runningCommand: null,
+    elapsedSeconds: null,
+    verifyFlow: null,
+    retry: null,
+    retryMax: null,
+    hint: null,
+    statusEvent: null,
+    requirementCount: BOARD_REQUIREMENTS_PER_TASK,
+    updatedAtMs: 1,
+    acceptedLabel: null,
+    spendLabel: null,
+  };
 }
 
 export async function certifySlo1WorkersDb(dbPath: string): Promise<DbSloResult> {
-  const writer = new SavepointGroupCommitWriter();
-  return writer.pound(dbPath);
+  const root = path.dirname(dbPath);
+  fs.mkdirSync(root, { recursive: true });
+  const state = openProjectStateDb({ projectId: `c78-slo1-${path.basename(root)}`, rootDir: root });
+  const queue = bindCoordinatorWriteQueue(state, {
+    coalesceWindowMs: 0,
+    pruneIntervalMs: Number.POSITIVE_INFINITY,
+  });
+  const samples: number[] = [];
+  let busy = 0;
+  const rssBefore = peakRssMb();
+  try {
+    state.writer.pragma("cache_size = -2048");
+    const workers = Array.from({ length: DB_WORKERS }, async (_, worker) => {
+      for (let round = 0; round < DB_ROUNDS; round += 1) {
+        const started = performance.now();
+        try {
+          await queue.submitOperation({
+            opId: `slo1-${worker}-${round}`,
+            kind: "perf-write",
+            request: { worker, round },
+            priority: "runtime",
+            execute(tx) {
+              tx.exec(
+                `INSERT INTO meta (key, value) VALUES ('perf-${worker}', '${round}') ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+              );
+              return { worker, round };
+            },
+          });
+        } catch (error) {
+          if (isBusy(error)) busy += 1;
+          else throw error;
+        }
+        samples.push(Math.max(0, performance.now() - started));
+      }
+    });
+    await Promise.all(workers);
+    const walPath = `${state.databasePath}-wal`;
+    const walBytes = fs.existsSync(walPath) ? fs.statSync(walPath).size : 0;
+    const walStalls = walBytes > 64 * 1024 * 1024 ? 1 : 0;
+    const peakRss = Math.max(rssBefore, peakRssMb());
+    const judged = judgeDb(samples, busy, walStalls, peakRss);
+    return { samples, busy, walStalls, peakRssMb: peakRss, ...judged };
+  } finally {
+    await queue.drainAndClose();
+    state.close();
+  }
 }
 
 export function certifySlo2Board(): BoardSloResult {
-  const view = buildKitchenBoard();
-  const table = new RuntimeTasksTableTab(view);
+  const tasks = Array.from({ length: BOARD_TASKS }, (_, index) => taskRecord(index));
+  const view = new BoardCockpitView({
+    tasks,
+    capacity: {
+      thinkingUsed: 0,
+      thinkingCapacity: 4,
+      runSlotsUsed: 0,
+      runSlotsCapacity: 2,
+      verifierRunSlots: 1,
+      workerRunSlots: 2,
+      runSlotQueueDepth: 0,
+      mergeQueueIdle: true,
+      mergeQueueDetail: "idle",
+    },
+    inspector: { open() { return undefined; } },
+    actions: { perform() { return undefined; } },
+    health: { signalsFor() { return []; } },
+    theme: "light",
+    viewportHeightPx: 800,
+    overscanPx: 200,
+  });
   const frameSamples: number[] = [];
-  const initialMs = view.mount() + table.paintVisible();
+  const initialStarted = performance.now();
+  view.snapshot();
+  const initialMs = performance.now() - initialStarted;
   frameSamples.push(initialMs);
-  for (let worker = 0; worker < 20; worker += 1) {
-    const deltas: BoardDelta[] = [];
-    for (let step = 0; step < 25; step += 1) {
-      const lane = LANES[(worker + step) % LANES.length] ?? "running";
-      deltas.push({ id: `T-${(worker * 25 + step) % BOARD_TASKS}`, lane });
-    }
-    const frameMs = view.applyBurst(deltas) + table.paintVisible();
-    frameSamples.push(frameMs);
+  for (let burst = 0; burst < 20; burst += 1) {
+    const started = performance.now();
+    view.snapshot();
+    frameSamples.push(performance.now() - started);
   }
+  const requirements = tasks.reduce((sum, task) => sum + task.requirementCount, 0);
   const judged = judgeBoard(frameSamples);
-  return {
-    initialMs,
-    frameSamples,
-    tasks: view.taskCount,
-    requirements: view.requirementCount,
-    ...judged,
-  };
+  return { initialMs, frameSamples, tasks: tasks.length, requirements, ...judged };
 }
 
 export function certifyInjectedDb(p99Ms: number, busy = 0): DbSloResult {

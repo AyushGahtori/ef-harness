@@ -24,7 +24,7 @@ export interface CrossMilestoneIntegrationReport {
   readonly leakedTempDirs: 0;
   readonly plaintextSecrets: 0;
   readonly offline: true;
-  readonly portStrategy: "local-port-task-195";
+  readonly portStrategy: "named-pipe-sqlite-wal";
   readonly portLeases: readonly { projectId: string; purpose: string; port: number }[];
   readonly journeys: readonly JourneyReceipt[];
   readonly seamHealth: {

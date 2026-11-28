@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { PerformanceAndScaleCertifier } from "./certifier.ts";
-import { SCALE_BENCHMARK_SCORECARD_SCHEMA } from "./types.ts";
-import { certifyInjectedBoard, certifyInjectedDb } from "./ports/db-board.ts";
+import { PerformanceAndScaleCertifier } from "./certifier.js";
+import { SCALE_BENCHMARK_SCORECARD_SCHEMA } from "./types.js";
+import { certifyInjectedBoard, certifyInjectedDb } from "./ports/db-board.js";
 
 describe("PerformanceAndScaleCertifier", () => {
   it("emits ScaleBenchmarkScorecard JSON with every SLO", async () => {

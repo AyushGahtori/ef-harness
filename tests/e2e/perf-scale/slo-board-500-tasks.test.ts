@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { certifyInjectedBoard, certifySlo2Board } from "./ports/db-board.ts";
+import { certifyInjectedBoard, certifySlo2Board } from "./ports/db-board.js";
 
 describe("SLO 2 — 500 tasks / 5,000 requirements board", () => {
   it("slo-board-500-tasks.test.ts keeps median & p95 frame updates < 10 ms", () => {

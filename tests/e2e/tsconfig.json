@@ -13,7 +13,11 @@
     "m4-exit-gate/**/*.ts",
     "m5-exit-gate/**/*.ts",
     "tests/m5-exit-gate.test.ts",
-    "review-trials/**/*.ts"
+    "review-trials/**/*.ts",
+    "full-lifecycle/**/*.ts",
+    "perf-scale/**/*.ts",
+    "packaging/**/*.ts",
+    "docs-parity/**/*.ts"
   ],
   "references": [
     {
@@ -74,7 +78,31 @@
       "path": "../../apps/renderer"
     },
     {
+      "path": "../../packages/ipc"
+    },
+    {
       "path": "../../packages/sandbox"
+    },
+    {
+      "path": "../../packages/verifier"
+    },
+    {
+      "path": "../../packages/governor"
+    },
+    {
+      "path": "../../packages/providers"
+    },
+    {
+      "path": "../../packages/ship-deploy"
+    },
+    {
+      "path": "../../packages/investigations"
+    },
+    {
+      "path": "../../packages/portability"
+    },
+    {
+      "path": "../../apps/desktop"
     },
     {
       "path": "../../packages/completeness-gate"

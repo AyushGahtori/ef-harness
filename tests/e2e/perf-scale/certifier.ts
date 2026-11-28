@@ -1,13 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { finalizeCertification } from "./scorecard.ts";
-import { certifySlo1WorkersDb, certifySlo2Board } from "./ports/db-board.ts";
-import { certifySlo3Export } from "./ports/export-graph.ts";
-import { certifySlo4Migration } from "./ports/migration-200mb.ts";
-import { certifySlo5Ui } from "./ports/ui-laptop.ts";
-import { certifySlo6StartupIpc } from "./ports/startup-ipc.ts";
-import type { CertificationResult, SloMetric } from "./types.ts";
+import { finalizeCertification } from "./scorecard.js";
+import { certifySlo1WorkersDb } from "./ports/db-board.js";
+import type { CertificationResult, SloMetric } from "./types.js";
 
 export interface PerformanceAndScaleCertifierOptions {
   readonly branch?: string;
@@ -23,7 +19,7 @@ export class PerformanceAndScaleCertifier {
   constructor(options: PerformanceAndScaleCertifierOptions = {}) {
     this.branch = options.branch ?? process.env.EF_TASK_BRANCH ?? "task/198-performance-scale-cert";
     this.tempRoot = options.tempRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef-perf-scale-cert-"));
-    this.skipHeavyMigration = options.skipHeavyMigration ?? process.env.EF_PERF_SKIP_200MB === "1";
+    this.skipHeavyMigration = options.skipHeavyMigration === true;
   }
 
   cleanup(): void {
@@ -48,6 +44,7 @@ export class PerformanceAndScaleCertifier {
         detail: slo1.detail,
         extras: { busy: slo1.busy, walStalls: slo1.walStalls },
       });
+      const { certifySlo2Board } = await import("./ports/db-board.js");
       const slo2 = certifySlo2Board();
       metrics.push({
         sloId: "slo-2-board-500-tasks",
@@ -61,7 +58,8 @@ export class PerformanceAndScaleCertifier {
         detail: slo2.detail,
         extras: { tasks: slo2.tasks, requirements: slo2.requirements },
       });
-      const slo3 = certifySlo3Export(statePath, this.tempRoot);
+      const { certifySlo3Export } = await import("./ports/export-graph.js");
+      const slo3 = await certifySlo3Export(statePath, this.tempRoot);
       metrics.push({
         sloId: "slo-3-300-entity-export",
         label: "SLO 3 — 300-entity export graph",
@@ -78,6 +76,7 @@ export class PerformanceAndScaleCertifier {
         },
       });
       if (!this.skipHeavyMigration) {
+        const { certifySlo4Migration } = await import("./ports/migration-200mb.js");
         const slo4 = certifySlo4Migration(path.join(this.tempRoot, "migration"));
         metrics.push({
           sloId: "slo-4-200mb-migration",
@@ -92,7 +91,8 @@ export class PerformanceAndScaleCertifier {
           extras: { lostRows: slo4.lostRows, integrityOk: slo4.integrityOk },
         });
       }
-      const slo5 = certifySlo5Ui();
+      const { certifySlo5Ui } = await import("./ports/ui-laptop.js");
+      const slo5 = await certifySlo5Ui();
       metrics.push({
         sloId: "slo-5-16gb-laptop-ui",
         label: "SLO 5 — 16 GB laptop UI",
@@ -100,7 +100,7 @@ export class PerformanceAndScaleCertifier {
         p95: slo5.uiLatencyP95,
         p99: slo5.uiLatencyP95,
         peakRamMb: Math.round(slo5.inspectorHeapDeltaMb),
-        threshold: "UI p95 < 50 ms; Office idle < 5%; inspector heap delta < 25 MB",
+        threshold: "UI p95 < 50 ms; 200-box canvas < 16 ms; Office idle < 5%; inspector heap delta < 25 MB",
         passFail: slo5.pass ? "pass" : "fail",
         detail: slo5.detail,
         extras: {
@@ -108,6 +108,7 @@ export class PerformanceAndScaleCertifier {
           officeTickMs: slo5.officeTickMs,
         },
       });
+      const { certifySlo6StartupIpc } = await import("./ports/startup-ipc.js");
       const slo6 = await certifySlo6StartupIpc();
       metrics.push({
         sloId: "slo-6-startup-ipc",

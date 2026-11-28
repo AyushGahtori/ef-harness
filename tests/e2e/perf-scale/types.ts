@@ -1,4 +1,4 @@
-import type { SampleSummary } from "./stats.ts";
+import type { SampleSummary } from "./stats.js";
 
 export const SCALE_BENCHMARK_SCORECARD_SCHEMA = "scale-benchmark-scorecard@1" as const;
 

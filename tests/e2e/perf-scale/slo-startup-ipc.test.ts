@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { certifySlo6StartupIpc } from "./ports/startup-ipc.ts";
+import { certifySlo6StartupIpc } from "./ports/startup-ipc.js";
 
 describe("SLO 6 — cold start & IPC throughput", () => {
   it("slo-startup-ipc.test.ts meets boot, pipe, and stream SLOs", async () => {

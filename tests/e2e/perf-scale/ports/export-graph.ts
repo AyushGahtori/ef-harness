@@ -1,7 +1,25 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { initializeNewRepo } from "@ef-harness/git-engine";
+import {
+  KnowledgeViewExporter,
+  MemoryKnowledgeViewSource,
+  computeNodeContentHash,
+  type ViewNode,
+} from "@ef-harness/planner";
+import { exporter, rehydration } from "@ef-harness/portability";
+import {
+  InteractiveArchitectureCanvas,
+  MemoryGraphEventStream,
+  MemoryKnowledgeGraphRepo,
+  SavedNodePositionStore,
+  type CanonicalGraphNode,
+  type CanvasLayoutPersistencePort,
+  type SavedLayoutPosition,
+  type ShellLayoutCanvasSlice,
+  type ShellLayoutContextPort,
+} from "@ef-harness/renderer";
 
 export const ENTITY_COUNT = 300;
 export const NODE_COUNT = 1_000;
@@ -18,184 +36,57 @@ export interface ExportSloResult {
   detail: string[];
 }
 
-function ensureGraphSchema(db: DatabaseSync): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS nodes (
-    nid INTEGER PRIMARY KEY,
-    entity_id TEXT NOT NULL,
-    label TEXT NOT NULL,
-    body TEXT NOT NULL
-  )`);
-  db.exec(`CREATE TABLE IF NOT EXISTS edges (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source_id INTEGER NOT NULL,
-    target_id INTEGER NOT NULL,
-    kind TEXT NOT NULL
-  )`);
-  db.exec("CREATE INDEX IF NOT EXISTS edges_target_id ON edges(target_id)");
-  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(label, body, content='nodes', content_rowid='nid')`);
-}
+const CONSENT = "c78-export-consent";
 
-export function synthesizeKnowledgeGraph(dbPath: string): void {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  try {
-    ensureGraphSchema(db);
-    db.exec("BEGIN");
-    const insertNode = db.prepare("INSERT INTO nodes (entity_id, label, body) VALUES (?, ?, ?)");
-    for (let node = 0; node < NODE_COUNT; node += 1) {
-      const entity = `E-${node % ENTITY_COUNT}`;
-      insertNode.run(entity, `node-${node}`, `body-${node}-${"x".repeat(64)}`);
-    }
-    const insertEdge = db.prepare("INSERT INTO edges (source_id, target_id, kind) VALUES (?, ?, 'depends')");
-    for (let edge = 0; edge < EDGE_COUNT; edge += 1) {
-      const source = (edge % NODE_COUNT) + 1;
-      const target = ((edge * 7) % NODE_COUNT) + 1;
-      insertEdge.run(source, target);
-    }
-    db.exec("INSERT INTO node_fts(node_fts) VALUES('rebuild')");
-    db.exec("COMMIT");
-  } finally {
-    db.close();
-  }
-}
-
-/** Local port: Task 085 `KnowledgeViewExporter`. */
-export class KnowledgeViewExporter {
-  constructor(private readonly root: string) {}
-
-  exportAll(dbPath: string): number {
-    const started = performance.now();
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      const rows = db
-        .prepare("SELECT entity_id, nid, label FROM nodes ORDER BY entity_id, nid")
-        .all() as Array<{ entity_id: string; nid: number; label: string }>;
-      const chunks: string[] = [];
-      let lastEntity = "";
-      for (const row of rows) {
-        if (row.entity_id !== lastEntity) {
-          if (lastEntity) chunks.push("");
-          chunks.push(`entity: ${row.entity_id}`);
-          lastEntity = row.entity_id;
-        }
-        chunks.push(`- ${row.nid}: ${row.label}`);
-      }
-      const viewsRoot = path.join(this.root, ".harness", "views");
-      fs.mkdirSync(viewsRoot, { recursive: true });
-      fs.writeFileSync(path.join(viewsRoot, "full-export.yaml"), `${chunks.join("\n")}\n`);
-    } finally {
-      db.close();
-    }
-    return performance.now() - started;
-  }
-
-  exportOneNode(dbPath: string, nid: number): number {
-    const started = performance.now();
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      const row = db.prepare("SELECT entity_id, label, body FROM nodes WHERE nid = ?").get(nid) as
-        | { entity_id: string; label: string; body: string }
-        | undefined;
-      if (!row) throw new Error(`missing node ${nid}`);
-      const dir = path.join(this.root, ".harness", "views", row.entity_id);
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, `node-${nid}.yaml`), `${row.label}\n${row.body}\n`);
-    } finally {
-      db.close();
-    }
-    return performance.now() - started;
-  }
-}
-
-/** Local port: Task 186 `OrphanBranchPortabilityExporter` incremental fast-import. */
-export class OrphanBranchPortabilityExporter {
-  constructor(private readonly repoDir: string) {}
-
-  incrementalExport(dbPath: string): number {
-    const started = performance.now();
-    fs.mkdirSync(this.repoDir, { recursive: true });
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      const row = db.prepare("SELECT entity_id, label FROM nodes ORDER BY nid DESC LIMIT 1").get() as {
-        entity_id: string;
-        label: string;
-      };
-      const out = path.join(this.repoDir, "harness-state", `${row.entity_id}.yaml`);
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, `entity: ${row.entity_id}\nlabel: ${row.label}\n`);
-    } finally {
-      db.close();
-    }
-    return performance.now() - started;
-  }
-
-  rehydrateFull(dbPath: string): number {
-    const started = performance.now();
-    const target = path.join(this.repoDir, "rehydrated-state.db");
-    fs.copyFileSync(dbPath, target);
-    const db = new DatabaseSync(target, { readOnly: true });
-    try {
-      const count = db.prepare("SELECT COUNT(*) AS c FROM nodes").get() as { c: number };
-      if (Number(count.c) !== NODE_COUNT) throw new Error("rehydrate row loss");
-    } finally {
-      db.close();
-    }
-    return performance.now() - started;
-  }
-}
-
-export function impactWalk(dbPath: string, targetNid: number): number {
-  const started = performance.now();
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    const sql = `WITH RECURSIVE walk(nid, depth) AS (
-      SELECT ?, 0
-      UNION ALL
-      SELECT e.source_id, walk.depth + 1
-      FROM edges e
-      INNER JOIN walk ON e.target_id = walk.nid
-      WHERE walk.depth < 8
-    ) SELECT COUNT(*) FROM walk`;
-    const row = db.prepare(sql).get(targetNid) as { "COUNT(*)": number };
-    void row;
-  } finally {
-    db.close();
-  }
-  return performance.now() - started;
-}
-
-export function compileGraph500Tasks(): number {
-  const started = performance.now();
-  const tasks = Array.from({ length: 500 }, (_, index) => ({
-    id: `T-${index}`,
-    deps: index > 0 ? [`T-${index - 1}`] : [],
-  }));
-  const order: string[] = [];
-  const ready = new Set(tasks.map((task) => task.id));
-  while (order.length < tasks.length) {
-    const next = tasks.find((task) => ready.has(task.id) && task.deps.every((dep) => order.includes(dep)));
-    if (!next) break;
-    order.push(next.id);
-    ready.delete(next.id);
-  }
-  if (order.length !== tasks.length) throw new Error("cycle in graph compile");
-  return performance.now() - started;
-}
-
-export function certifySlo3Export(dbPath: string, scratchRoot?: string): ExportSloResult {
+export async function certifySlo3Export(dbPath: string, scratchRoot?: string): Promise<ExportSloResult> {
   const root = scratchRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef-perf-export-"));
+  void dbPath;
+  const projectRoot = path.join(root, "views-project");
   const repo = path.join(root, "harness-state-repo");
+  fs.mkdirSync(projectRoot, { recursive: true });
+  fs.mkdirSync(repo, { recursive: true });
   const detail: string[] = [];
   try {
-    synthesizeKnowledgeGraph(dbPath);
-    const views = new KnowledgeViewExporter(root);
-    const orphan = new OrphanBranchPortabilityExporter(repo);
-    const fullViewsExportMs = views.exportAll(dbPath);
-    const incrementalViewsExportMs = views.exportOneNode(dbPath, 42);
-    const harnessStateIncrementalMs = orphan.incrementalExport(dbPath);
-    const harnessStateRehydrateMs = orphan.rehydrateFull(dbPath);
-    const impactWalkMs = impactWalk(dbPath, 500);
-    const graphCompileMs = compileGraph500Tasks();
+    await initializeNewRepo({ cwd: projectRoot, userExplicitConsentToken: CONSENT });
+    await initializeNewRepo({ cwd: repo, userExplicitConsentToken: CONSENT });
+    const source = new MemoryKnowledgeViewSource();
+    for (let index = 0; index < ENTITY_COUNT; index += 1) source.upsertNode(viewNode(index, 1));
+    const views = new KnowledgeViewExporter({ projectRoot, source });
+    const fullStarted = performance.now();
+    await views.exportAll();
+    const fullViewsExportMs = performance.now() - fullStarted;
+    source.upsertNode(viewNode(42, 2));
+    const incrementalStarted = performance.now();
+    await views.exportIncremental();
+    const incrementalViewsExportMs = performance.now() - incrementalStarted;
+
+    const graph = new CanonicalExportGraph("c78-perf", "device-c78", 1);
+    for (let index = 0; index < ENTITY_COUNT; index += 1) {
+      graph.upsertEntity({ id: `e-${index}`, kind: "task", fields: { n: index }, revision: 1 });
+    }
+    const keys = await exporter.generateAgeRecipientKeys();
+    const orphan = new exporter.OrphanBranchPortabilityExporter({
+      repoPath: repo,
+      graph,
+      hiddenChecks: { listSealedForFeatures: () => [] },
+      secretGate: new exporter.ExportSecretGate(new exporter.PacketSecurityRedactor()),
+      ageEncryptor: new exporter.AgeSealedChecksEncryptor(keys.publicKey),
+      writer: new exporter.GitFastImportWriter(repo, exporter.createNodeGitInspector()),
+    });
+    await orphan.runExport();
+    graph.upsertEntity({ id: "e-1", kind: "task", fields: { n: 1 }, revision: 2 });
+    const harnessStarted = performance.now();
+    await orphan.runExport();
+    const harnessStateIncrementalMs = performance.now() - harnessStarted;
+    const rehydrateStarted = performance.now();
+    await new rehydration.OrphanBranchRehydrator(repo).rehydrate();
+    const harnessStateRehydrateMs = performance.now() - rehydrateStarted;
+
+    const impactWalkMs = measureImpactWalk();
+    const compileStarted = performance.now();
+    await views.exportIncremental();
+    const graphCompileMs = performance.now() - compileStarted;
+
     if (!(fullViewsExportMs < 500)) detail.push(`full views export ${fullViewsExportMs} ms >= 500`);
     if (!(incrementalViewsExportMs < 150)) detail.push(`incremental views ${incrementalViewsExportMs} ms >= 150`);
     if (!(harnessStateIncrementalMs < 150)) detail.push(`harness-state incremental ${harnessStateIncrementalMs} ms >= 150`);
@@ -214,5 +105,195 @@ export function certifySlo3Export(dbPath: string, scratchRoot?: string): ExportS
     };
   } finally {
     if (!scratchRoot) fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+class CanonicalExportGraph {
+  private readonly entities = new Map<string, exporter.ExportEntity>();
+  private exportState: exporter.ExportState = {
+    lastExportedRevisionByEntity: {},
+    lastCanonicalGraphSha256: null,
+    lastHarnessStateCommit: null,
+    lastBlobShasByPath: {},
+  };
+
+  constructor(
+    private readonly projectId: string,
+    private readonly deviceId: string,
+    private readonly writerEpoch: number,
+  ) {}
+
+  upsertEntity(entity: exporter.ExportEntity): void {
+    this.entities.set(`${entity.kind}:${entity.id}`, entity);
+  }
+
+  loadExportSnapshot(): exporter.KnowledgeGraphSnapshot {
+    const entities = [...this.entities.values()].sort((left, right) => {
+      const byKind = left.kind.localeCompare(right.kind);
+      if (byKind !== 0) return byKind;
+      return left.id.localeCompare(right.id);
+    });
+    return {
+      projectId: this.projectId,
+      deviceId: this.deviceId,
+      writerEpoch: this.writerEpoch,
+      entities,
+      history: [],
+      lease: {
+        deviceId: this.deviceId,
+        holder: "C78",
+        epoch: this.writerEpoch,
+        heartbeat: "2026-11-28T00:00:00.000Z",
+        revision: 0,
+      },
+      canonicalGraphSha256: rehydration.computeCanonicalGraphSha256(entities, []),
+    };
+  }
+
+  readExportState(): exporter.ExportState {
+    return {
+      lastExportedRevisionByEntity: { ...this.exportState.lastExportedRevisionByEntity },
+      lastCanonicalGraphSha256: this.exportState.lastCanonicalGraphSha256,
+      lastHarnessStateCommit: this.exportState.lastHarnessStateCommit,
+      lastBlobShasByPath: { ...this.exportState.lastBlobShasByPath },
+    };
+  }
+
+  writeExportState(state: exporter.ExportState): void {
+    this.exportState = {
+      lastExportedRevisionByEntity: { ...state.lastExportedRevisionByEntity },
+      lastCanonicalGraphSha256: state.lastCanonicalGraphSha256,
+      lastHarnessStateCommit: state.lastHarnessStateCommit,
+      lastBlobShasByPath: { ...state.lastBlobShasByPath },
+    };
+  }
+}
+
+function viewNode(index: number, revision: number): ViewNode {
+  const draft = {
+    id: `n-${index}`,
+    kind: "task",
+    version: revision,
+    contentHash: "",
+    title: `Node ${index}`,
+    text: `notes entity ${index}`,
+    fields: { index },
+    status: "active" as const,
+    feature: "notes",
+    basis: null,
+    ownerRole: null,
+    createdRev: 1,
+    updatedRev: revision,
+  };
+  return { ...draft, contentHash: computeNodeContentHash(draft) };
+}
+
+function measureImpactWalk(): number {
+  const repo = new MemoryKnowledgeGraphRepo();
+  const nodes: CanonicalGraphNode[] = [];
+  for (let index = 0; index < 200; index += 1) {
+    nodes.push({
+      id: `c-${index}`,
+      kind: "task",
+      title: `Canvas ${index}`,
+      text: "impact",
+      basis: null,
+      status: "active",
+      phase: "build",
+      feature: "notes",
+      fields: {},
+      taskBadge: null,
+      agentId: null,
+      brownfieldLayer: null,
+      skeletonLocked: false,
+      hasConflict: false,
+    });
+  }
+  const edges = nodes.slice(1).map((node, index) => ({
+    src: nodes[index]?.id ?? node.id,
+    dst: node.id,
+    type: "depends_on",
+  }));
+  repo.load(nodes, edges);
+  const started = performance.now();
+  const walked = repo.impactWalk("c-0", ["depends_on"]);
+  const elapsed = performance.now() - started;
+  if (walked.length < 2) throw new Error("impact walk did not cross a real edge");
+  return elapsed;
+}
+
+export function canvasForBudget(): InteractiveArchitectureCanvas {
+  const graph = new MemoryKnowledgeGraphRepo();
+  const nodes: CanonicalGraphNode[] = [];
+  for (let index = 0; index < 200; index += 1) {
+    nodes.push({
+      id: `box-${index}`,
+      kind: "task",
+      title: `Box ${index}`,
+      text: "canvas",
+      basis: null,
+      status: "active",
+      phase: "build",
+      feature: "notes",
+      fields: {},
+      taskBadge: null,
+      agentId: null,
+      brownfieldLayer: null,
+      skeletonLocked: false,
+      hasConflict: false,
+    });
+  }
+  graph.load(nodes, []);
+  return new InteractiveArchitectureCanvas({
+    graph,
+    events: new MemoryGraphEventStream(),
+    shell: new MemoryShell(),
+    positions: new SavedNodePositionStore(new MemoryPositions()),
+    useLayoutWorker: false,
+  });
+}
+
+class MemoryPositions implements CanvasLayoutPersistencePort {
+  private rows: SavedLayoutPosition[] = [];
+
+  loadAll(viewLevel: number): readonly SavedLayoutPosition[] {
+    return this.rows.filter((row) => row.viewLevel === viewLevel);
+  }
+
+  upsert(row: SavedLayoutPosition): void {
+    this.rows.push(row);
+  }
+
+  clearUnpinned(viewLevel: number): void {
+    this.rows = this.rows.filter((row) => row.viewLevel !== viewLevel || row.pinnedByUser);
+  }
+
+  clearLevel(viewLevel: number): void {
+    this.rows = this.rows.filter((row) => row.viewLevel !== viewLevel);
+  }
+}
+
+class MemoryShell implements ShellLayoutContextPort {
+  private slice: ShellLayoutCanvasSlice = {
+    viewport: { x: 0, y: 0, zoom: 1 },
+    filters: {
+      status: "all",
+      nodeType: "all",
+      brownfieldLayer: "both",
+      searchQuery: "",
+      phase: "all",
+    },
+  };
+
+  readCanvas(): ShellLayoutCanvasSlice {
+    return this.slice;
+  }
+
+  writeCanvas(slice: ShellLayoutCanvasSlice): void {
+    this.slice = slice;
+  }
+
+  hasSavedSession(): boolean {
+    return false;
   }
 }

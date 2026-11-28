@@ -1,4 +1,4 @@
-import { PerformanceAndScaleCertifier } from "./certifier.ts";
+import { PerformanceAndScaleCertifier } from "./certifier.js";
 
 async function main(): Promise<void> {
   const certifier = new PerformanceAndScaleCertifier();

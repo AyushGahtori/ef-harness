@@ -1317,6 +1317,9 @@ importers:
       '@ef-harness/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@ef-harness/desktop':
+        specifier: workspace:*
+        version: link:../../apps/desktop
       '@ef-harness/dictation':
         specifier: workspace:*
         version: link:../../packages/dictation
@@ -1335,6 +1338,9 @@ importers:
       '@ef-harness/integrator':
         specifier: workspace:*
         version: link:../../packages/integrator
+      '@ef-harness/investigations':
+        specifier: workspace:*
+        version: link:../../packages/investigations
       '@ef-harness/ipc':
         specifier: workspace:*
         version: link:../../packages/ipc
@@ -1344,6 +1350,9 @@ importers:
       '@ef-harness/planner':
         specifier: workspace:*
         version: link:../../packages/planner
+      '@ef-harness/portability':
+        specifier: workspace:*
+        version: link:../../packages/portability
       '@ef-harness/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -1365,6 +1374,9 @@ importers:
       '@ef-harness/shared-observability':
         specifier: workspace:*
         version: link:../../packages/shared-observability
+      '@ef-harness/ship-deploy':
+        specifier: workspace:*
+        version: link:../../packages/ship-deploy
       '@ef-harness/spec-expansion':
         specifier: workspace:*
         version: link:../../packages/spec-expansion

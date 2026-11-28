@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { broker } from "@ef-harness/portability";
 import { runCliAndApiJourney } from "./journey-cli-api.js";
 import { runGreenfieldJourney } from "./journey-greenfield.js";
 import { runMultiProjectJourney } from "./journey-multi-project.js";
-import { NamedPipeIpcSimulator } from "./ipc.js";
-import { MachinePortLeasePool } from "./port-pool.js";
+import { HarnessNamedPipe } from "./ipc.js";
+import { PRODUCT_PACKAGES } from "./product-seam.js";
 import { type CrossMilestoneIntegrationReport, type JourneyReceipt, writeReport } from "./report.js";
-import { createContext, fullLifecycleDir } from "./runtime.js";
+import { createContext, fullLifecycleDir, repoRoot } from "./runtime.js";
 import { scanDirectory } from "./skip-scan.js";
 
 const JOURNEYS = [
@@ -51,39 +52,15 @@ function receipt(
   };
 }
 
-const WORKSPACE_PACKAGES = [
-  "shared-contracts",
-  "db",
-  "kernel",
-  "sandbox",
-  "verifier",
-  "discovery",
-  "spec-expansion",
-  "research-engine",
-  "planner",
-  "integrator",
-  "intake",
-  "steering",
-  "governor",
-  "providers",
-  "runtime-adapters",
-  "dictation",
-  "brownfield",
-  "ship-deploy",
-  "investigations",
-  "portability",
-  "meta-lab",
-  "daemon",
-  "desktop",
-  "renderer",
-] as const;
-
 function assertPackageSeams(): number {
-  const packagesDir = path.join(fullLifecycleDir(), "../../../packages");
+  const root = repoRoot();
   let present = 0;
-  for (const name of WORKSPACE_PACKAGES) {
-    const pkgJson = path.join(packagesDir, name, "package.json");
-    if (fs.existsSync(pkgJson)) present += 1;
+  for (const name of PRODUCT_PACKAGES) {
+    const folder = name === "daemon" || name === "desktop" || name === "renderer" ? "apps" : "packages";
+    if (fs.existsSync(path.join(root, folder, name, "package.json"))) present += 1;
+  }
+  if (present !== PRODUCT_PACKAGES.length) {
+    throw new Error(`workspace package seams ${present}/${PRODUCT_PACKAGES.length}`);
   }
   return present;
 }
@@ -97,19 +74,14 @@ export class FullLifecycleMultiProjectE2eSuite {
     }
 
     const ctx = createContext();
-    const ipc = new NamedPipeIpcSimulator();
-    const ports = new MachinePortLeasePool();
     const started = performance.now();
     const journeys: JourneyReceipt[] = [];
-
     try {
       for (const item of JOURNEYS) {
         const itemStarted = performance.now();
         const result = await item.run(ctx);
         if (Array.isArray(result)) {
-          journeys.push(
-            receipt(item, result, Math.max(0, Math.round(performance.now() - itemStarted))),
-          );
+          journeys.push(receipt(item, result, Math.max(0, Math.round(performance.now() - itemStarted))));
         } else {
           journeys.push(
             receipt(item, result.evidence, Math.max(0, Math.round(performance.now() - itemStarted)), {
@@ -120,13 +92,28 @@ export class FullLifecycleMultiProjectE2eSuite {
         }
       }
 
-      ipc.emit("harnessd.connected");
-      ipc.reconnect();
-      ipc.emit("harnessd.resync");
-      ipc.assertGapFree();
-      const boardUpdateMs = ipc.lastBoardEmitMs();
+      const ipc = await HarnessNamedPipe.open();
+      let boardUpdateMs = Number.POSITIVE_INFINITY;
+      try {
+        await ipc.emit("harnessd.connected");
+        await ipc.reconnect();
+        await ipc.emit("harnessd.resync");
+        ipc.assertGapFree();
+        for (let sample = 0; sample < 5; sample += 1) {
+          boardUpdateMs = Math.min(boardUpdateMs, await ipc.roundTripMs("board.patch"));
+        }
+      } finally {
+        await ipc.close();
+      }
 
-      const portLeases = ports.snapshot();
+      const now = Date.now();
+      const slots = new broker.MachineWideSlotCoordinator({
+        pool2WarmSlots: 2,
+        heavyLanePermits: 1,
+        sessionProcessCap: 4,
+      });
+      const previewA = slots.leasePort(41_000, "proj-a", "live-preview", now, now + 60_000);
+      const previewB = slots.leasePort(41_001, "proj-b", "live-preview", now, now + 60_000);
       const durationMs = Math.max(0, Math.round(performance.now() - started));
       if (durationMs >= 150_000) throw new Error(`suite took ${durationMs}ms`);
       if (journeys.length !== 3) throw new Error("expected 3 journeys");
@@ -142,8 +129,11 @@ export class FullLifecycleMultiProjectE2eSuite {
         leakedTempDirs: 0,
         plaintextSecrets: 0,
         offline: true,
-        portStrategy: "local-port-task-195",
-        portLeases,
+        portStrategy: "named-pipe-sqlite-wal",
+        portLeases: [
+          { projectId: previewA.projectId, purpose: previewA.environment, port: previewA.port },
+          { projectId: previewB.projectId, purpose: previewB.environment, port: previewB.port },
+        ],
         journeys,
         seamHealth: {
           packagesChecked: assertPackageSeams(),
