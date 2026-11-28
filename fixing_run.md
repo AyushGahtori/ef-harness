@@ -2065,3 +2065,38 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - `pnpm --filter @ef-harness/daemon test`: exit `0` — `Test Files 23 passed (23)`, `Tests 101 passed (101)`, 0 skipped
 - `pnpm --filter @ef-harness/db exec vitest run tests/grants/grant-protocol.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 15 passed (15)`, 0 skipped
 - Not done: C75 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
+---
+
+## [C75] — metalab-benchmark-registry, metalab-simulated-developers, metalab-eval-promotion
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `8828d12bae4e00eb2a6600e4ef84803a938e9d12` — `integrate: wire meta-lab benchmarks/sim-dev/evals`
+- **Merge commits:** `9ec49ffdbbff8ccc7dbb59cc0739fb456493b5c9` (`integrate: Task 189 metalab-benchmark-registry`); `90f42f9cd65f8fb3feaf2f9abd905d676490d3c3` (`integrate: Task 190 metalab-simulated-developers`); `59dd5e02d8e7749bfd196196a1a3ac2f2ef90e82` (`integrate: Task 191 metalab-eval-promotion`)
+- **Branches Merged:** `origin/task/189-metalab-benchmark-registry` @ `e5e794e36e0f3c0cb3dad72383495cbeeda3437d`; `origin/task/190-metalab-simulated-developers` @ `b950b62ed41b95930e31d8c6d975300ced0de935`; `origin/task/191-metalab-eval-promotion` @ `6bfc3f71cfd89163097d0e7c61e27293a08b285d`
+- **Findings Fixed:** F-082 C75 slice (`ThreeLevelEvalRunner` loads `MetaLabBenchmarkRegistry` and `PromptContaminationScanner`, runs `SimDevDriver` through RFC 8785 `ExactInputModelResponseCache`, measures token and paperwork from those calls, and enforces `getPromptContract` / `parseContractOutput` plus `SkillManifestRegistry` / `StaticSkillSecurityVetter`). Red-team veto, fault-sim, and the meta-lab barrel stay for C76.
+- **C76 included:** no.
+
+### What Was Done
+- Merged 189, then 190, then 191 with `--no-ff` onto `harness/integration` from `3a8bc4eeedd3435924fa8a8c6b98ed492586c3e5`. No conflicts. Skill-vetting exports on `packages/meta-lab/src/index.ts` stayed. `schema/**` was not edited.
+- `packages/meta-lab/package.json` depends on `@ef-harness/shared-contracts`, `shared-observability`, `db`, `sim`, `sandbox`, `verifier`, `corpus`, `research-engine`, `intake`, `governor`, `runtime-adapters`, `ship-deploy`, `investigations`, and `portability`. `pnpm-lock.yaml` records those workspace links.
+- `exactInputCacheKey` hashes RFC 8785 `canonicalJson` with `digestSha256` (`sha256:` plus 64 hex). The runner no longer stores `${caseId}:${candidateId}`, `LEVEL_1_CASES`, a `-futility` suffix check, `tokenCostBaseline: durationMs`, or `paperworkPct: 0.12`.
+- Level 1 aborts when real dev-split grader pass rate drops more than 5%, or when a prompt-contract candidate fails `parseContractOutput`. Paperwork is persona tokens over persona plus model tokens. `redTeamGate` is an optional hook and is not called yet.
+- `infer-or-ask` is loaded from `SkillManifestRegistry` and scanned by `PromptContaminationScanner` before any grade. Held-out n-grams in that skill (`kitchen`, `list`, `after`, `user`) fail the scan closed, so that candidate does not grade. A clean candidate id still runs the held-out graders.
+
+### What It Fixed
+- A candidate id ending in `-futility` no longer aborts when the frozen fixtures grade the same for baseline and candidate. Token cost is 20 per dev case (12 input + 8 output), not grader `durationMs`.
+- A candidate build of `{"bugFixed":false}` drops the dev-split pass rate by more than 5% and aborts at level 1.
+- A sim transcript with 6 persona tokens and 20 model tokens measures paperwork `6/26` and the promotion engine records `PaperworkBudgetBreach`.
+- `batch-resolve@1` with a non-JSON model reply aborts level 1 for schema validation.
+- Held-out text `11:00 AM kitchen cutoff` throws `BenchmarkContaminationError` with zero cache misses. Cache keys match `sha256:` plus 64 hex, and a second run hits `ExactInputModelResponseCache`.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` (Node v22.23.4, pnpm 10.34.9)
+- `pnpm build`: exit `0`
+- `pnpm typecheck`: exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
+- `pnpm --filter @ef-harness/meta-lab test -- benchmarks sim-dev evals`: exit `0` — `Test Files 12 passed (12)`, `Tests 52 passed (52)`, 0 skipped. Extra args did not narrow; this is the full meta-lab package, including skill-vetting.
+- `pnpm --filter @ef-harness/spikes exec vitest run tests/node-sqlite-electron.test.ts`: exit `1` on Node v22.23.4 (`named-parameter-prefixes`, `bigint`). Same Node 22 spike result recorded at the Wave 6 gate. Electron 45.3.4 was installed for the run. `spikes/node-sqlite-electron/REPORT.md` and `report.json` restored with `git checkout`.
+- Not done: C76 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
