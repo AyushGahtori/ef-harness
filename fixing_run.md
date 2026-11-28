@@ -2131,3 +2131,37 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - `pnpm --filter @ef-harness/meta-lab test`: exit `0` — `Test Files 17 passed (17)`, `Tests 60 passed (60)`, 0 skipped
 - `pnpm --filter @ef-harness/e2e exec vitest run --config vitest.config.ts tests/review-trials.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 17 passed (17)`, 0 skipped
 - Not done: C77 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
+## [C77] — windows-packaging-nsis, docs-diagram-consistency
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `c1cb68ab4002546b7544672b1aa7a7752eb62140` — `integrate: wire real packaging + docs parity`
+- **Merge commits:** `62f03cc202451f95befb04d1a16352a98e5ac483` (`integrate: Task 196 windows-packaging-nsis`); `7bd8a526ec158b57d47a3849213c486094111517` (`integrate: Task 197 docs-diagram-consistency`)
+- **Branches Merged:** `origin/task/196-windows-packaging-nsis` @ `d9af2d634b5e46e9248db352e1f8b1f6acbbc484`; `origin/task/197-docs-diagram-consistency` @ `5bf94b0db5ca0724e6377d625bd08efe0012c7cb`
+- **Findings Fixed:** F-084 (staging no longer ships `writeLaunchStub` / `MZEFHARNESS`, `createProductionAsar` `module.exports = {}`, or `simulateNsisInstaller`; electron-builder packs compiled desktop and renderer output plus real corpus, Office art, WASM, and the signed provider policy). F-085 (`verify-docs-diagrams.mjs` checks real non-empty `packages/db/src/migrations`, `packages/shared-contracts` prompts, packets, and touches, and `corpus/skills/m2/infer-or-ask/SKILL.md`; diagram merge runs in a temp dir and does not rewrite tracked `ef-harness-complete.mmd`).
+- **C78 included:** no.
+
+### What Was Done
+- Merged 196, then 197 with `--no-ff` onto `harness/integration` from `5503031d9610ce2a099b922856d0af668cd1a744`. No conflicts. `packages/meta-lab/src/index.ts` and `packages/meta-lab/package.json` were not rewritten. `schema/**` was not edited. `tests/e2e/tsconfig.json` still includes `review-trials/**/*.ts`. Vitest include stays `tests/**/*.test.ts` and also loads `packaging/**/*.test.mjs` and `docs-parity/**/*.test.mjs`.
+- Deleted `apps/desktop/build/fixtures/**` (`MZEFHARNESS`, `MZGITLEAKS`, `WASMSTUB`, mingit `git.cmd`, dummy policy and atlas). `apps/desktop/package.json` declares `electron` `45.3.4` and `electron-builder` `26.18.0`. `pnpm-lock.yaml` records those links.
+- `scripts/packaging/lib/staging.mjs` copies real `corpus/{packs,elaborations,rules-seams,policies,skills}`, `apps/renderer/assets/office`, brownfield tree-sitter WASM, `web-tree-sitter` `tree-sitter.wasm`, `z3-solver` `z3-built.wasm` (magic `00 61 73 6d`), the signed `provider-policy.json`, compiled daemon `dist` to `resources/bin/harnessd`, and the host `git` binary to `resources/bin/mingit/cmd/git`. It then runs `electron-builder`. On Linux, `--unsigned-dev` without a Windows host uses `--win --x64 --dir`. The NSIS target in `apps/desktop/build/electron-builder.yml` is unchanged. Staged resources sit under `node_modules/.cache/ef-harness-packaging` so eslint does not scan generated daemon JS.
+- `scripts/verify-docs-diagrams.mjs` fails closed when the migration directory, `PRODUCTION_SCHEMA_VERSION = 1`, prompt registry, packet rpc, or touches vocabulary is missing or empty. It does not column-compare `schema/state.sql` to later migration `CREATE TABLE` statements. Prompt ids come from registry keys. Secret needles are matched case-sensitively so detector identifiers are not treated as key material. The provider ban stays case-insensitive.
+- `tests/e2e/run-vitest.mjs` strips a lone `--` before vitest so `pnpm --filter @ef-harness/e2e test -- packaging docs-parity` selects those files. pnpm 10 forwards that `--`, and vitest does not treat tokens after `--` as file filters.
+
+### What It Fixed
+- The production package path is electron-builder plus compiled `apps/desktop/dist` and `apps/renderer/dist` inside `app.asar`, not a text stub or an empty `module.exports`. `audit-asar` checks those compiled paths, the infer-or-ask skill, Office png and floorplan, WASM magic, and the signed policy.
+- `verify-docs-diagrams.mjs` no longer looks at `packages/kernel`, `packages/contracts`, or an in-place `ef-harness-complete.mmd` stand-in. A successful run left that diagram file clean in `git status`.
+- The clean-machine smoke checks a real PE (`MZ` and size at least 1 MiB). On Linux it does not launch `EF Harness.exe`. DPAPI still runs only on win32. Bundled git `init` and `status` use the copied host git binary.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` (Node v22.23.4, pnpm 10.34.9)
+- `pnpm build`: exit `0`
+- `pnpm typecheck`: exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
+- `node scripts/verify-docs-diagrams.mjs`: exit `0` — `docs-diagram-schema parity ok (0.41s)`. `ef-harness-complete.mmd` stayed clean.
+- `node scripts/packaging/build-win-nsis.mjs --unsigned-dev --output /tmp/ef-pack-c77-full`: exit `0`. `unpackedBytes` `424977486`. `installer` null. Notes: Windows MinGit `git.exe` was not bundled (host git staged at `resources/bin/mingit/cmd/git`); gitleaks was not on PATH and no stand-in binary was written; Windows NSIS was not launched because the host is not win32 (`electron-builder --win --x64 --dir`; the NSIS target in the yml was not replaced).
+- `node scripts/packaging/audit-asar.mjs --target /tmp/ef-pack-c77-full/win-unpacked`: exit `0` — `audit-asar ok`
+- `pnpm --filter @ef-harness/e2e test -- packaging docs-parity`: exit `0` — `Test Files 2 passed (2)`, `Tests 9 passed (9)`, 0 skipped. Duration 6.43s. An earlier run of the same command, before `run-vitest.mjs`, did not narrow and also executed m2/m3/m5 exit gates (playwright chromium missing). Those gates are not the C77 filter.
+- Not done: C78 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
