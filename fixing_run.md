@@ -2255,4 +2255,48 @@ Each entry is appended by the executing subagent upon completing and verifying i
   - `spikes/tests/windows-sandbox.test.ts:75` `expect(result.code).toBe(0)` received 1 — `windows-sandbox.test.mjs:105` `spawn C:\Windows/System32/WindowsPowerShell/v1.0/powershell.exe ENOENT`.
 - Not done: Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
 
+## [Wave 7 Proof Gate] — C70–C79 pass, Windows-host spike limit
+
+- **Subagent Role & Model:** gate-auditor, grok-4.7
+- **Commit on `harness/integration`:** `ce47b7089634cc5c801a5f006994cf4788de9f37` (`integrate: wire linux case-repair broken index`)
+- **Product fix SHA:** none
+- **Result:** pass. Windows-host spike limit. No product patch. C79 was not redone. The ledger parent stayed `82d12ce0`.
+
+### What Was Done
+- Verified `origin/harness/integration` at `ce47b7089634cc5c801a5f006994cf4788de9f37`. Did not merge `main`. Did not start Phase 9. Did not edit product code. Did not stub or skip tests. Did not commit on `harness/integration`.
+- Mounted `harness/audit-and-handoff` at `82d12ce0` (`log: record C79 progress`). Did not reset C01–C79.
+- `pnpm exec playwright install chromium` exited 0 and downloaded Chrome for Testing 159.0.8154.6 (Playwright Chromium v1255) to `/home/ubuntu/.cache/ms-playwright/chromium-1255`, plus ffmpeg v1013 and Chrome Headless Shell 159.0.8154.6. No product file changed. The first `pnpm --filter @ef-harness/e2e test` had exited 1 before that install (`HumanStepRequired('install_playwright_chromium')` on the two M5 cases, plus M2 and M3 kitchen gates that launch Chromium).
+- The host `DISPLAY=:1` socket did not accept connections (`xdpyinfo` could not open it). Electron then exited with `Missing X server or $DISPLAY`. The recorded e2e command is the same wrapper C79 used: `xvfb-run -a pnpm --filter @ef-harness/e2e test`.
+- That xvfb command first exited 1 on one check, `H-M2-15 print totals`, with every other e2e test passing (81/82). The same command was run again with no product change and exited 0 (19 files, 82/82). The miss did not reproduce. Tests were not weakened.
+- `pnpm test` (`node scripts/run-tests.mjs`, which is `pnpm -r --filter !ef-harness test`) exited 1 and stopped at `@ef-harness/spikes`. Eight failed tests: the seven Windows-host spikes, plus `tests/node-sqlite-electron.test.ts` on Node v22.23.4 (`named-parameter-prefixes` and `bigint`). Installed Node 24.16.0 with nvm and reran only that file. It exited 0. Restored `spikes/node-sqlite-electron/REPORT.md` and `report.json` with `git checkout --`. They were not committed.
+- Packages that finished before the recursive stop all exited 0. Packages later in the pnpm order were not started. No failure outside the spike list was observed.
+
+### Verification Run & Results
+- `git rev-parse HEAD` on `harness/integration`: `ce47b7089634cc5c801a5f006994cf4788de9f37`
+- `node -v` for the workspace commands: `v22.23.4`. pnpm `10.34.9`.
+- `pnpm install`: exit `0`
+- `pnpm build` (`tsc -b --pretty false` plus the asset copy): exit `0`
+- `pnpm typecheck` (`tsc -b --pretty false`): exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint` (`eslint .`): exit `0` — `0` errors, `4` warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: exit `0` — `67/67 passed · SQLite 3.53.4`
+- `pnpm verify:diagrams`: exit `0` — `Merged 31 diagrams into ef-harness-complete.mmd (1219 lines)`. `ef-harness-complete.mmd` stayed clean.
+- `node scripts/verify-docs-diagrams.mjs`: exit `0` — `docs-diagram-schema parity ok (0.49s)`
+- `pnpm exec playwright install chromium`: exit `0`
+- `pnpm --filter @ef-harness/e2e test` before Chromium: exit `1` — `Test Files 3 failed | 16 passed (19)`, `Tests 5 failed | 77 passed (82)`
+- `xvfb-run -a pnpm --filter @ef-harness/e2e test` first xvfb run: exit `1` — `Test Files 1 failed | 18 passed (19)`, `Tests 1 failed | 81 passed (82)`. Only `H-M2-15 print totals`.
+- `xvfb-run -a pnpm --filter @ef-harness/e2e test` confirmation: exit `0` — `Test Files 19 passed (19)`, `Tests 82 passed (82)`, 0 skipped
+- `pnpm test`: exit `1`. `ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL` `@ef-harness/spikes@0.0.0 test`. Spike result: `Test Files 5 failed | 4 passed (9)`, `Tests 8 failed | 36 passed (44)`, `Errors 1`. Finished before that stop, all exit 0: shared-contracts 30 files 171/171; shared-observability 1 file 3/3; corpus 2 files 7/7; sandbox 30 passed | 2 skipped (32 files), 169 passed | 14 skipped (183); db 68 files 377/377.
+- Windows-host spike failures (recorded, tests not changed):
+  - `spikes/test-services-windows/tests/job-object.test.ts` `kills an assigned child when the last job handle closes` — `job-object.ts:62` `SpikeError` `unsupported_platform`, `Windows Job Objects are only available on win32.`
+  - same file `leaves zero stand-in service processes after the orchestrator is hard-killed` — orchestrator exited 1, same `SpikeError` at `job-object.ts:62`.
+  - `spikes/execution-capacity/tests/execution-capacity.test.ts:219` `runs collectors, threshold output, and cleanup` — `expect(code, stderr).toBe(0)` received 1, `spawn powershell.exe ENOENT`.
+  - `spikes/execution-capacity/lib/win32.mjs:160` `kills a grandchild when the job handle closes` — `job holder timed out`. Unhandled `spawn powershell.exe ENOENT` from `win32.ps1` `-Action job-hold` is the same host limit.
+  - `spikes/execution-capacity/tests/execution-capacity.test.ts:238` `cleans scratch and the sleeper after simulated SIGINT` — `no ready line`.
+  - `spikes/foreign-runtimes/tests/foreign-runtimes.test.ts:234` `expect(pids.every((pid) => !alive(pid))).toBe(true)` received false.
+  - `spikes/tests/windows-sandbox.test.ts:75` `expect(result.code).toBe(0)` received 1 — `windows-sandbox.test.mjs:105` `spawn C:\Windows/System32/WindowsPowerShell/v1.0/powershell.exe ENOENT`.
+- Node 24.16.0 sqlite rerun: `/home/ubuntu/.nvm/versions/node/v24.16.0/bin/node` on `spikes/tests/node-sqlite-electron.test.ts` exit `0` — `Test Files 1 passed (1)`, `Tests 1 passed (1)`. System Node 24.16.0 (SQLite 3.53.0): `named-parameter-prefixes` pass, `bigint` pass. Electron 45.3.4 (Node 24.22.3) pass. Decision `go`. Reports restored with `git checkout --`.
+- `git status --short` on `harness/integration`: clean after the restore.
+- Product code changed: no
+- Not done: Phase 9 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened. No commit on `harness/integration`.
+
 
