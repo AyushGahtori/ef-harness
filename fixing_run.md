@@ -1999,3 +1999,35 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - `pnpm --filter @ef-harness/db test`: exit `0` — `Test Files 68 passed (68)`, `Tests 377 passed (377)`, 0 skipped
 - `pnpm --filter @ef-harness/investigations test -- pipeline localization`: exit `0` — `Test Files 5 passed (5)`, `Tests 27 passed (27)`, 0 skipped (extra arguments did not narrow)
 - Not done: C73 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
+## [C73] — sweep-ownership-engine, sweep-safety-guards
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `548c0c57a2b19153d8946b35358dee4b2d5a18ee` — `integrate: wire investigations sweeps/guards + barrel`
+- **Merge commits:** `8383b25227bbb5bd8c469e032ff4c72f689cfd3b` (`integrate: Task 184 sweep-ownership-engine`); `4db29fd386fa440f493c9840225420e96b76dfd2` (`integrate: Task 185 sweep-safety-guards`)
+- **Branches Merged:** `origin/task/184-sweep-ownership-engine` @ `b2e1a1d1ca25f06b4fe1f3b1eaf8baa160232d0f`; `origin/task/185-sweep-safety-guards` @ `afa760f5486fb3f425efdaa0d86e8042f303e931`
+- **Findings Fixed:** F-078 (C73 slice: production `ts-morph` and `@ast-grep/napi` codemods, `HarnessRunEngine` gate, `jscodeshift` dry-run does not spawn the transform) and F-079 (C73 slice: `path_leases` `'intent'` then `'granted'`, `'READY'`/`'BLOCKED'` briefs, `sweep_symbol_maps`, barrel exports `sweeps` and `sweep-guards`). The C72 bisector and investigation-store slices were not redone.
+- **C74 included:** no. Compared three-dot file lists of tasks 184–185 with tasks 186–188 against `a24b547a`. Intersection was empty, so only C73 was integrated.
+
+### What Was Done
+- Compared C73 three-dot lists (`a24b547a...origin/task/184-sweep-ownership-engine`, `...185-sweep-safety-guards`) with C74 (`...186-orphan-branch-portability`, `...187-rehydrate-zip-lease`, `...188-global-resource-broker`). C73 paths are `.agent-handoffs/task-184.md`, `packages/investigations/src/sweeps/**`, `packages/investigations/tests/sweeps/**`, `.agent-handoffs/task-185.md`, `packages/investigations/src/sweep-guards/**`, `packages/investigations/tests/sweep-guards/**`. C74 paths are `.agent-handoffs/task-186.md`, `packages/portability/src/exporter/**`, `packages/portability/tests/exporter/**`, `.agent-handoffs/task-187.md`, `packages/portability/src/rehydration/**`, `packages/portability/tests/rehydration/**`, `.agent-handoffs/task-188.md`, `packages/portability/src/broker/**`, `packages/portability/tests/broker/**`. `comm -12` of the two sorted unions was empty. Neither task branch edits `pnpm-lock.yaml` or a package.json. C74 was not started.
+- Merged 184 then 185 with `--no-ff` onto `harness/integration` from `a24b547a5d515ccfc318507eb79d39db02624872`. No conflicts. No dirty-worktree patch exists for 184 or 185. C72 was not redone.
+- `DeterministicCodemodRunner` enters `HarnessRunEngine` before a codemod step. `ts-morph` and `@ast-grep/napi` live in `src/sweeps/codemod-backends.ts` and are declared on `@ef-harness/investigations`. A `jscodeshift` step with `dryRun: true` does not spawn the transform script. A ts-morph dry run restores the buffer and does not save.
+- `promoteSweepIntentToExclusive` calls `TaskLeaseManager.grantSweepLease`. `pathLeaseModeForDatabase` maps an exclusive label to `granted`. `schema/state.sql` CHECK `(mode IN ('intent','granted'))` was not edited. `queries.sql` still promotes intent to granted.
+- `PostSweepBriefSymbolUpdater` updates tasks whose status is `READY` or `BLOCKED`. `SweepSymbolMapStore` writes `sweep_symbol_maps` and rewrites `task_scopes` plus the task node text for `task_runtime.state = 'READY'` and for tasks whose feature is `BLOCKED`. `compileBriefWithSweepMap` passes the header to `KnowledgePacketSlicer`. `wireSweepOrchestrator` binds `TaskLeaseManager`, `NameRegistryService`, `HarnessRunEngine`, and the sweep guards. The barrel exports `pipeline`, `localization`, `sweeps`, and `sweep-guards`.
+- tsconfig references now include `planner`, `sandbox`, and `integrator`. Node stayed on the default runtime. The node:sqlite spike was not rerun. Windows Job Object failures were not stubbed.
+
+### What It Fixed
+- A sandboxed ts-morph dry run leaves `export function getUser()` unchanged, and a dry-run jscodeshift step never receives `transform.js`.
+- After `promoteSweepIntentToExclusive`, `path_leases.mode` is `granted`. No row is outside `('intent','granted')`.
+- A `READY` task and a task on a `BLOCKED` feature receive the renamed scope and `[RECENT SWEEP SYMBOL MAP]`. A `CODING` task on an open feature does not. The symbol row is still `MealOrderCard` after `ProjectStateDb` close and reopen. `KnowledgePacketSlicer` text contains the same header.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` after `pnpm --filter @ef-harness/investigations add` of `ts-morph@^28.0.0`, `@ast-grep/napi@^0.40.5`, and `jscodeshift@^17.4.0`. `pnpm-lock.yaml` only gained rows.
+- `node --input-type=module` import of `@ast-grep/napi`: exit `0` (one TypeScript pattern match). Native bindings loaded.
+- `pnpm build`: exit `0`
+- `pnpm typecheck`: exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
+- `pnpm --filter @ef-harness/investigations test`: exit `0` — `Test Files 8 passed (8)`, `Tests 49 passed (49)`, 0 skipped
+- Not done: C74 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
