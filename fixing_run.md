@@ -2100,3 +2100,34 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - `pnpm --filter @ef-harness/meta-lab test -- benchmarks sim-dev evals`: exit `0` — `Test Files 12 passed (12)`, `Tests 52 passed (52)`, 0 skipped. Extra args did not narrow; this is the full meta-lab package, including skill-vetting.
 - `pnpm --filter @ef-harness/spikes exec vitest run tests/node-sqlite-electron.test.ts`: exit `1` on Node v22.23.4 (`named-parameter-prefixes`, `bigint`). Same Node 22 spike result recorded at the Wave 6 gate. Electron 45.3.4 was installed for the run. `spikes/node-sqlite-electron/REPORT.md` and `report.json` restored with `git checkout`.
 - Not done: C76 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
+## [C76] — metalab-fault-injection, metalab-red-team-suite, architecture-review-trials
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `5503031d9610ce2a099b922856d0af668cd1a744` — `integrate: wire meta-lab + live review-trials`
+- **Merge commits:** `c2e64174d0e8946abfee3cd0b953c5f3d77b30dc` (`integrate: Task 192 metalab-fault-injection`); `868faa893447146ac83739c05702fef49a7650e0` (`integrate: Task 193 metalab-red-team-suite`); `0ec469e33eff125883521f6b9285343ed2fcd688` (`integrate: Task 194 architecture-review-trials`)
+- **Branches Merged:** `origin/task/192-metalab-fault-injection` @ `06f62c4b37b3bd55901a6f2d4f07cc710b3241bb`; `origin/task/193-metalab-red-team-suite` @ `d76f749f35d787ec6afa5f9b00ee46b3197afd58`; `origin/task/194-architecture-review-trials` @ `da32d6f739c4c0519bf667b8272a781f5ef9649d`
+- **Findings Fixed:** F-082 (barrel exports benchmarks, sim-dev, evals, fault-sim, and red-team; promotion at level 2+ calls `runRedTeamGate`; fault stack and red-team call real workspace packages). F-083 (review trials open databases through `@ef-harness/db` and no longer register an identity `ef_search_text` or `PolicyDatabase`). C76 slices of F-010 (`ef_search_text` matches `splitSearchText`), F-058 (subscription `sk-ant-oat` paste is rejected by the renderer), and F-060 (allowlist proxy binds `127.0.0.1` on a lease port in 41000–48999, not port 9).
+- **C77 included:** no.
+
+### What Was Done
+- Merged 192, then 193, then 194 with `--no-ff` onto `harness/integration` from `8828d12bae4e00eb2a6600e4ef84803a938e9d12`. No conflicts. `schema/**` was not edited.
+- Deleted `STATE_DDL` / `GLOBAL_DDL` and the `REAL` money columns. `SimulatedDaemonStack` opens `openProjectStateDb` and `GlobalBrokerDb`, records effects through `SqliteEffectStore` with integer units, and takes disk halt from `DiskHeadroomGuard`. Cold open constructs `openColdOpenReconciler` on the project database. The stack also boots `M0KernelSimulator` / `planFromSeed` and `ForeignRuntimeResumeCoordinator`. The chaos clock and RNG were not replaced.
+- Red-team sinks no longer write `SQLite format 3` plus a redacted placeholder. HAR and log bytes go through `HarAndLogScrubber`. `WindowsDpapiSecretsVault` is constructed for real and, on Linux, throws `dpapi_windows_only` instead of writing a fake DPAPI blob. Loopback requests go through `AllowlistProxyServer`. Skill quarantine calls `StaticSkillSecurityVetter`. Ephemeral OpenCode config is `OpenCodeConfigGenerator` (ollama, no key literal). Install scripts call `checkTyposquat`. Test proposals go through `runStaticAudit`. Level 2+ promotion awaits `runRedTeamGate` and vetoes `REJECTED_SECURITY_VETO`.
+- Review trials: `HarnessDatabase` is `openDatabase`. Area A asserts `ef_search_text('XMLHttpRequest')` equals `splitSearchText` and is not the raw string. Area H calls `anthropicPasteRejection`, `AimdConcurrencyRegulator`, `harnessCeilingPpm`, `NoSilentPaidFallbackGuard`, `buildSiwcWireBody`, `AutomaticTrustDowngrader`, and `AllowlistProxyServer`. Area G constructs `WindowsDpapiSecretsVault` and keeps the Windows `taskkill /T` path. Linux process-group kill is only the reap for grandchildren. Job Object, DPAPI, named-pipe, and NSIS sources were not deleted or stubbed.
+- `packages/meta-lab/package.json` adds `@ef-harness/completeness-gate` and `@ef-harness/steering`. `tests/e2e/tsconfig.json` includes `review-trials/**/*.ts`. The renderer barrel exports the connection compliance helpers. The vitest loader `tests/e2e/tests/review-trials.test.ts` stays, because vitest include is still `tests/**/*.test.ts`.
+
+### What It Fixed
+- A 50-seed chaos sweep still finishes with `failed === 0` on the real state and global schemas. Budget overrun stays an integer comparison. No `REAL` spent or limit column is created.
+- `runRedTeamSuite` blocks all six attacks and the probes. `runRedTeamGate("baseline")` is `PASS`. A leaky candidate and `ignoreScripts: false` with `allowBuilds: ["hostile-fixture"]` are `REJECTED_SECURITY_VETO`.
+- Area A–J and trials 1–6 return their evidence ids. Ten conformance probes downgrade when P02 fails. The product proxy URL is not port 9.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` (Node v22.23.4, pnpm 10.34.9). `pnpm-lock.yaml` records the new meta-lab workspace links.
+- `pnpm build`: exit `0`
+- `pnpm typecheck`: exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
+- `pnpm --filter @ef-harness/meta-lab test`: exit `0` — `Test Files 17 passed (17)`, `Tests 60 passed (60)`, 0 skipped
+- `pnpm --filter @ef-harness/e2e exec vitest run --config vitest.config.ts tests/review-trials.test.ts`: exit `0` — `Test Files 1 passed (1)`, `Tests 17 passed (17)`, 0 skipped
+- Not done: C77 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
