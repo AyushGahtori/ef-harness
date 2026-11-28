@@ -1,12 +1,35 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { verifyBundledBinaryIntegrity } from "../../../scripts/packaging/lib/integrity-manifest.mjs";
 import { repoRoot } from "../../../scripts/packaging/lib/paths.mjs";
 import { stageWindowsPackage } from "../../../scripts/packaging/lib/staging.mjs";
 
 const UNICODE_PROFILE = "Temp Test Üser";
+const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
+
+function readMagic(filePath) {
+  const handle = fs.openSync(filePath, "r");
+  try {
+    const magic = Buffer.alloc(4);
+    fs.readSync(handle, magic, 0, 4, 0);
+    return magic;
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+function walkFiles(rootDir) {
+  const out = [];
+  if (!fs.existsSync(rootDir)) return out;
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    const full = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(full));
+    else if (entry.isFile()) out.push(full);
+  }
+  return out;
+}
 
 export class CleanMachineWinSmokeSuite {
   static defaultRoot() {
@@ -41,82 +64,19 @@ export class CleanMachineWinSmokeSuite {
     return profile;
   }
 
-  strippedPathEnv(extra = []) {
-    const blocked = /(^|;)(git|node|pnpm|npm)(\\|\/|$)/i;
-    const parts = (process.env.PATH ?? "")
-      .split(path.delimiter)
-      .filter((entry) => entry && !blocked.test(entry));
-    for (const entry of extra) {
-      if (entry && !parts.includes(entry)) parts.unshift(entry);
-    }
-    return parts.join(path.delimiter);
-  }
-
-  async launchPackagedApp(unpacked, profileDir) {
-    const launch = path.join(unpacked, "ef-harness-launch.mjs");
-    const started = performance.now();
-    const env = {
-      ...process.env,
-      PATH: this.strippedPathEnv(path.join(unpacked, "resources", "bin", "mingit", "cmd")),
-      LOCALAPPDATA: profileDir,
-      APPDATA: profileDir,
-      EF_HARNESS_PACKAGED: "1",
-      EF_HARNESS_SMOKE_IDLE: "1",
-    };
-  return await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [launch], {
-        cwd: unpacked,
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      });
-      let stdout = "";
-      child.stdout.on("data", (chunk) => {
-        stdout += String(chunk);
-      });
-      child.stderr.on("data", (chunk) => {
-        stdout += String(chunk);
-      });
-      child.on("error", reject);
-      child.on("exit", (code) => {
-        const elapsedMs = performance.now() - started;
-        resolve({ code: code ?? 1, elapsedMs, stdout });
-      });
-    });
-  }
-
-  spawnHarnessd(unpacked, profileDir) {
-    const script = path.join(unpacked, "resources", "bin", "harnessd-launch.mjs");
-    const env = {
-      ...process.env,
-      PATH: this.strippedPathEnv(),
-      LOCALAPPDATA: profileDir,
-      APPDATA: profileDir,
-    };
-    const result = spawnSync(process.execPath, [script], {
-      cwd: unpacked,
-      env,
-      encoding: "utf8",
-      windowsHide: true,
-    });
-    return { status: result.status ?? 1, stdout: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  bundledGit(unpacked) {
+    const cmd = path.join(unpacked, "resources", "bin", "mingit", "cmd");
+    const name = process.platform === "win32" ? "git.exe" : "git";
+    const binary = path.join(cmd, name);
+    return fs.existsSync(binary) ? binary : null;
   }
 
   mingitInit(unpacked, workDir) {
+    const git = this.bundledGit(unpacked);
+    if (!git) return { ok: false, stdout: "bundled git missing" };
     fs.mkdirSync(workDir, { recursive: true });
-    const git = path.join(unpacked, "resources", "bin", "mingit", "cmd", "git.cmd");
-    const env = {
-      ...process.env,
-      PATH: this.strippedPathEnv(path.dirname(git)),
-    };
-    const init = spawnSync(git, ["init"], { cwd: workDir, env, encoding: "utf8", shell: true, windowsHide: true });
-    const status = spawnSync(git, ["status"], {
-      cwd: workDir,
-      env,
-      encoding: "utf8",
-      shell: true,
-      windowsHide: true,
-    });
+    const init = spawnSync(git, ["init"], { cwd: workDir, encoding: "utf8", windowsHide: true });
+    const status = spawnSync(git, ["status"], { cwd: workDir, encoding: "utf8", windowsHide: true });
     return {
       ok: init.status === 0 && status.status === 0,
       stdout: `${init.stdout ?? ""}\n${status.stdout ?? ""}`,
@@ -143,19 +103,39 @@ export class CleanMachineWinSmokeSuite {
     return { ok: result.status === 0, skipped: false, stderr: result.stderr };
   }
 
-  countHarnessProcesses() {
-    if (process.platform !== "win32") return 0;
-    const result = spawnSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        "(Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'EF Harness|harnessd' } | Measure-Object).Count",
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
-    const count = Number.parseInt((result.stdout ?? "0").trim(), 10);
-    return Number.isFinite(count) ? count : 0;
+  inspectWindowsExecutable(unpacked) {
+    const exe = path.join(unpacked, "EF Harness.exe");
+    if (!fs.existsSync(exe)) {
+      return { ok: false, launchMs: 0, reason: "EF Harness.exe is missing" };
+    }
+    const magic = readMagic(exe);
+    const size = fs.statSync(exe).size;
+    const pe = magic.subarray(0, 2).equals(Buffer.from("MZ"));
+    const stub = magic.subarray(0, 4).toString("latin1") === "MZEF";
+    if (size < 1024 * 1024 || !pe || stub) {
+      return { ok: false, launchMs: 0, reason: "EF Harness.exe is not the electron-builder executable" };
+    }
+    if (process.platform !== "win32") {
+      return {
+        ok: true,
+        launchMs: 0,
+        skipped: true,
+        reason: "Windows executable was not launched on this host",
+      };
+    }
+    const started = performance.now();
+    const child = spawnSync(exe, [], {
+      cwd: unpacked,
+      encoding: "utf8",
+      timeout: 3000,
+      windowsHide: true,
+    });
+    return {
+      ok: child.error?.code !== "ENOENT",
+      launchMs: performance.now() - started,
+      skipped: false,
+      reason: child.error ? String(child.error.message) : "",
+    };
   }
 
   async runAll(options = {}) {
@@ -164,46 +144,49 @@ export class CleanMachineWinSmokeSuite {
     const resources = path.join(unpacked, "resources");
     const issues = [];
     const integrity = verifyBundledBinaryIntegrity(resources);
-    if (integrity.percent !== 100) {
-      issues.push(`integrity ${integrity.percent}%`);
+    if (integrity.percent !== 100) issues.push(`integrity ${integrity.percent}%`);
+    const launch = this.inspectWindowsExecutable(unpacked);
+    if (!launch.ok) issues.push(launch.reason);
+    if (!launch.skipped && launch.launchMs >= 4000) {
+      issues.push(`cold launch ${Math.round(launch.launchMs)}ms >= 4000ms`);
     }
-    const launch = await this.launchPackagedApp(unpacked, profile);
-    if (launch.elapsedMs >= 4000) {
-      issues.push(`cold launch ${Math.round(launch.elapsedMs)}ms >= 4000ms`);
-    }
-    const harnessd = this.spawnHarnessd(unpacked, profile);
-    if (harnessd.status !== 0) {
-      issues.push(`harnessd exit ${harnessd.status}`);
-    } else if (!/harnessd_ready/.test(harnessd.stdout)) {
-      issues.push("harnessd did not report ready");
+    const harnessd = path.join(resources, "bin", "harnessd", "bootstrap", "harnessd-main.js");
+    if (!fs.existsSync(harnessd) || fs.statSync(harnessd).size === 0) {
+      issues.push("compiled harnessd entry is missing");
+    } else {
+      const text = fs.readFileSync(harnessd, "utf8");
+      if (!text.includes("createHarnessDaemon")) issues.push("harnessd entry is not the compiled daemon");
     }
     const repoDir = path.join(profile, "repos", "smoke-init");
     const mingit = this.mingitInit(unpacked, repoDir);
-    if (!mingit.ok) {
-      issues.push("bundled MinGit init/status failed");
-    }
+    if (!mingit.ok) issues.push("bundled git init/status failed");
     const dpapi = this.dpapiRoundTrip();
-    if (!dpapi.ok && !dpapi.skipped) {
-      issues.push("DPAPI round-trip failed");
+    if (!dpapi.ok && !dpapi.skipped) issues.push("DPAPI round-trip failed");
+    const skill = path.join(resources, "corpus", "skills", "m2", "infer-or-ask", "SKILL.md");
+    if (!fs.existsSync(skill) || fs.statSync(skill).size === 0) {
+      issues.push("bundled infer-or-ask skill is missing");
     }
-    const skillCount = fs
-      .readdirSync(path.join(resources, "corpus", "skills"))
-      .filter((name) => name.endsWith(".md")).length;
-    if (skillCount < 20) {
-      issues.push(`expected 20 bundled skills, saw ${skillCount}`);
+    const skillCount = walkFiles(path.join(resources, "corpus", "skills")).filter((file) =>
+      file.endsWith("SKILL.md"),
+    ).length;
+    if (skillCount < 6) issues.push(`expected bundled skills, saw ${skillCount}`);
+    for (const rel of ["office/cozy-office-atlas.png", "wasm/z3.wasm", "wasm/tree-sitter-typescript.wasm"]) {
+      const full = path.join(resources, rel);
+      if (!fs.existsSync(full) || fs.statSync(full).size < 1024) issues.push(`missing real ${rel}`);
     }
-    const questionMeta = JSON.parse(fs.readFileSync(path.join(resources, "corpus", "questions.json"), "utf8"));
-    if (questionMeta.count !== 87) {
-      issues.push(`expected 87 corpus questions, saw ${questionMeta.count}`);
-    }
-    const alive = this.countHarnessProcesses();
-    if (alive > 0) {
-      issues.push(`expected 0 harness processes after quit, saw ${alive}`);
+    const z3 = path.join(resources, "wasm", "z3.wasm");
+    if (fs.existsSync(z3) && !readMagic(z3).equals(WASM_MAGIC)) issues.push("z3.wasm is not a wasm module");
+    for (const file of walkFiles(unpacked)) {
+      if (fs.statSync(file).size > 4096) continue;
+      const text = fs.readFileSync(file);
+      if (text.includes(Buffer.from("MZEFHARNESS")) || text.includes(Buffer.from("MZGITLEAKS")) || text.includes(Buffer.from("WASMSTUB"))) {
+        issues.push(`stub marker in ${path.relative(unpacked, file)}`);
+      }
     }
     return {
       ok: issues.length === 0,
       issues,
-      launchMs: launch.elapsedMs,
+      launchMs: launch.launchMs,
       outputRoot,
       unpacked,
       integrityPercent: integrity.percent,

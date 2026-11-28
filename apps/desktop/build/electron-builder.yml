@@ -7,23 +7,29 @@ directories:
   buildResources: build
 
 asar: true
+npmRebuild: false
+nodeGypRebuild: false
 asarUnpack:
   - "**/*.node"
 
 files:
   - "dist/**/*"
   - "package.json"
-  - "!**/*.map"
-  - "!**/{tests,fixtures}/**"
-  - "!**/.env*"
-
-extraResources:
-  - from: build/fixtures/resources/bin
-    to: bin
+  - from: "../renderer/dist"
+    to: renderer
     filter:
       - "**/*"
-  - from: build/fixtures/resources/wasm
-    to: wasm
+      - "!**/*.map"
+      - "!**/*.tsbuildinfo"
+  - "!**/*.map"
+  - "!**/*.tsbuildinfo"
+  - "!**/{tests,fixtures}/**"
+  - "!**/.env*"
+  - "!node_modules/**"
+
+extraResources:
+  - from: ../../node_modules/.cache/ef-harness-packaging/staged-resources
+    to: "."
     filter:
       - "**/*"
 
@@ -37,9 +43,10 @@ win:
         - arm64
   executableName: EF Harness
   requestedExecutionLevel: asInvoker
-  signingHashAlgorithms:
-    - sha256
   verifyUpdateCodeSignature: true
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
 
 nsis:
   oneClick: false
@@ -51,11 +58,10 @@ nsis:
   deleteAppDataOnUninstall: false
   uninstallDisplayName: EF Harness
   include: build/nsis/uninstall-preserve-repos.nsh
-  installerSidebar: build/nsis/installer-sidebar.bmp
-  uninstallerSidebar: build/nsis/installer-sidebar.bmp
 
 publish:
   provider: generic
+  url: https://updates.ef-harness.invalid/win
   useMultipleRangeRequest: true
 
 electronDownload:

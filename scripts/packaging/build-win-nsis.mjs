@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
-import { auditAsarFile, resolveAsarPath } from "./lib/asar-audit.mjs";
+import { auditPackagedOutput } from "./lib/asar-audit.mjs";
 import { MissingCodeSigningCredentialsError } from "./lib/integrity-manifest.mjs";
 import { defaultOutputRoot } from "./lib/paths.mjs";
 import { assertReleaseSigningCredentials, signPeFiles } from "./lib/signing.mjs";
@@ -32,8 +32,10 @@ async function main() {
       dirOnly,
       outputRoot: outputRoot ?? defaultOutputRoot(),
     });
-    const asarPath = resolveAsarPath(staged.unpacked);
-    const audit = auditAsarFile(asarPath);
+    for (const note of staged.notes ?? []) {
+      console.error(`build-win-nsis: ${note}`);
+    }
+    const audit = auditPackagedOutput(staged.unpacked);
     if (!audit.ok) {
       for (const issue of audit.issues) {
         console.error(`build-win-nsis: ${issue}`);
@@ -41,11 +43,7 @@ async function main() {
       process.exit(1);
     }
     if (mode === "release") {
-      const files = [
-        path.join(staged.unpacked, "EF Harness.exe"),
-        path.join(staged.unpacked, "resources", "bin", "harnessd.exe"),
-        path.join(staged.unpacked, "resources", "bin", "gitleaks.exe"),
-      ];
+      const files = [path.join(staged.unpacked, "EF Harness.exe")];
       if (staged.installer?.path) files.push(staged.installer.path);
       signPeFiles(files);
     }
@@ -57,6 +55,7 @@ async function main() {
           unpacked: staged.unpacked,
           unpackedBytes: staged.unpackedBytes,
           installer: staged.installer ?? null,
+          notes: staged.notes ?? [],
         },
         null,
         0,

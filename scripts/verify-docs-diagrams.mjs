@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { checkoutRoot, forbiddenSnippets, secretNeedles } from "./harmony-lib.mjs";
@@ -44,36 +45,88 @@ function mermaidSyntaxError(content) {
 }
 
 /**
+ * @param {string} dir
+ * @param {(full: string) => boolean} predicate
+ * @returns {string[]}
+ */
+function listFiles(dir, predicate) {
+  /** @type {string[]} */
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listFiles(full, predicate));
+    else if (entry.isFile() && predicate(full)) out.push(full);
+  }
+  return out;
+}
+
+/**
  * @param {string} root
  * @returns {{ ok: boolean, issues: ParityIssue[] }}
  */
 export function verifyDiagramSync(root = defaultRoot()) {
   const issues = /** @type {ParityIssue[]} */ ([]);
   const merged = path.join(root, "ef-harness-complete.mmd");
-  const mergedBefore = fs.readFileSync(merged);
-
-  const merge = spawnSync(process.execPath, ["tools/merge-diagrams.js"], {
-    cwd: root,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  if (merge.status !== 0) {
-    issues.push({
-      file: "tools/merge-diagrams.js",
-      line: 1,
-      message: (merge.stderr || merge.stdout || "merge-diagrams.js failed").trim(),
-    });
-    return { ok: false, issues };
-  }
-
-  const mergedAfter = fs.readFileSync(merged);
-  if (!mergedBefore.equals(mergedAfter)) {
-    fs.writeFileSync(merged, mergedBefore);
+  if (!fs.existsSync(merged) || fs.statSync(merged).size === 0) {
     issues.push({
       file: "ef-harness-complete.mmd",
       line: 1,
-      message: "ef-harness-complete.mmd is out of date — run node tools/merge-diagrams.js",
+      message: "missing or empty ef-harness-complete.mmd",
     });
+    return { ok: false, issues };
+  }
+  const mergedBefore = fs.readFileSync(merged);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ef-diagram-sync-"));
+  try {
+    fs.mkdirSync(path.join(temp, "tools"), { recursive: true });
+    fs.copyFileSync(path.join(root, "tools", "merge-diagrams.js"), path.join(temp, "tools", "merge-diagrams.js"));
+    for (const name of fs.readdirSync(root)) {
+      if (!name.endsWith(".mmd") || name === "ef-harness-complete.mmd") continue;
+      const source = path.join(root, name);
+      if (!fs.statSync(source).isFile() || fs.statSync(source).size === 0) {
+        issues.push({ file: name, line: 1, message: "diagram source is missing or empty" });
+        continue;
+      }
+      fs.copyFileSync(source, path.join(temp, name));
+    }
+    const merge = spawnSync(process.execPath, ["tools/merge-diagrams.js"], {
+      cwd: temp,
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (merge.status !== 0) {
+      issues.push({
+        file: "tools/merge-diagrams.js",
+        line: 1,
+        message: (merge.stderr || merge.stdout || "merge-diagrams.js failed").trim(),
+      });
+    } else {
+      const generatedPath = path.join(temp, "ef-harness-complete.mmd");
+      if (!fs.existsSync(generatedPath) || fs.statSync(generatedPath).size === 0) {
+        issues.push({
+          file: "ef-harness-complete.mmd",
+          line: 1,
+          message: "merge-diagrams.js did not write a non-empty diagram",
+        });
+      } else if (!mergedBefore.equals(fs.readFileSync(generatedPath))) {
+        issues.push({
+          file: "ef-harness-complete.mmd",
+          line: 1,
+          message: "ef-harness-complete.mmd is out of date — run node tools/merge-diagrams.js",
+        });
+      }
+    }
+  } finally {
+    if (!mergedBefore.equals(fs.readFileSync(merged))) {
+      fs.writeFileSync(merged, mergedBefore);
+      issues.push({
+        file: "ef-harness-complete.mmd",
+        line: 1,
+        message: "verifyDiagramSync mutated the tracked diagram and restored it",
+      });
+    }
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 
   const svgMaster = path.join(root, "ef-harness-complete.svg");
@@ -253,37 +306,51 @@ export function verifySchemaParity(root = defaultRoot()) {
       schemaTables.set(table, cols);
     }
   }
+  if (schemaTables.size === 0) {
+    issues.push({ file: "schema", line: 1, message: "schema SQL did not declare any tables" });
+  }
 
-  const migrationRoot = path.join(root, "packages", "kernel", "src", "migrations");
-  if (fs.existsSync(migrationRoot)) {
-    /** @type {Map<string, Set<string>>} */
-    const migrationTables = new Map();
-    for (const name of fs.readdirSync(migrationRoot)) {
-      if (!name.endsWith(".sql")) continue;
-      const full = path.join(migrationRoot, name);
-      for (const [table, cols] of ddlObjects(fs.readFileSync(full, "utf8"))) {
-        migrationTables.set(table, cols);
+  const migrationRoot = path.join(root, "packages", "db", "src", "migrations");
+  if (!fs.existsSync(migrationRoot) || !fs.statSync(migrationRoot).isDirectory()) {
+    issues.push({
+      file: "packages/db/src/migrations",
+      line: 1,
+      message: "missing runtime migrations directory packages/db/src/migrations",
+    });
+  } else {
+    const sources = listFiles(migrationRoot, (full) => full.endsWith(".ts") || full.endsWith(".sql"));
+    if (sources.length === 0 || sources.every((full) => fs.statSync(full).size === 0)) {
+      issues.push({
+        file: "packages/db/src/migrations",
+        line: 1,
+        message: "runtime migrations directory has no non-empty sources",
+      });
+    }
+    const production = path.join(migrationRoot, "production.ts");
+    if (!fs.existsSync(production) || fs.statSync(production).size === 0) {
+      issues.push({
+        file: "packages/db/src/migrations/production.ts",
+        line: 1,
+        message: "missing production migration registry",
+      });
+    } else {
+      const text = fs.readFileSync(production, "utf8");
+      if (!/export const PRODUCTION_SCHEMA_VERSION = 1\b/.test(text)) {
+        issues.push({
+          file: "packages/db/src/migrations/production.ts",
+          line: 1,
+          message: "production schema version must pin schema/*.sql at version 1",
+        });
       }
     }
-    for (const [table, cols] of schemaTables) {
-      const migCols = migrationTables.get(table);
-      if (!migCols) {
-        issues.push({
-          file: `schema/*.sql`,
-          line: 1,
-          message: `table "${table}" in schema SQL has no matching CREATE in packages/kernel/src/migrations`,
-        });
-        continue;
-      }
-      for (const col of cols) {
-        if (!migCols.has(col)) {
-          issues.push({
-            file: `packages/kernel/src/migrations`,
-            line: 1,
-            message: `column "${table}.${col}" missing from runtime migrations`,
-          });
-        }
-      }
+    const dbSources = listFiles(path.join(root, "packages", "db", "src"), (full) => full.endsWith(".ts"));
+    const loadsStateSchema = dbSources.some((full) => fs.readFileSync(full, "utf8").includes("state.sql"));
+    if (!loadsStateSchema) {
+      issues.push({
+        file: "packages/db/src",
+        line: 1,
+        message: "packages/db does not load schema/state.sql",
+      });
     }
   }
 
@@ -320,49 +387,45 @@ export function verifyContractParity(root = defaultRoot()) {
     });
   }
 
-  const promptsDir = path.join(root, "packages", "contracts", "src", "prompts");
-  if (fs.existsSync(promptsDir)) {
-    const runtime = fs
-      .readdirSync(promptsDir)
-      .filter((f) => f.endsWith(".json") || f.endsWith(".ts"))
-      .map((f) => f.replace(/\.(json|ts)$/, "").replace(/\.v1$/, "@1").replace(/-/g, (m, i) => (i > 0 ? "-" : m)))
-      .sort();
-    const normalized = fs.readdirSync(promptsDir).map((file) => {
-      if (file.endsWith("@1.json")) return file.slice(0, -".json".length);
-      if (file.endsWith(".v1.json")) return `${file.slice(0, -".v1.json".length)}@1`;
-      if (file.endsWith(".ts")) return null;
-      return file;
-    }).filter(Boolean);
-    const runtimeSet = new Set(
-      fs
-        .readdirSync(promptsDir)
-        .filter((f) => f.endsWith(".json"))
-        .map((f) => (f.endsWith(".v1.json") ? `${f.slice(0, -".v1.json".length)}@1` : f.replace(/\.json$/, ""))),
+  const promptsDir = path.join(root, "packages", "shared-contracts", "src", "prompts");
+  const registryPath = path.join(promptsDir, "registry.ts");
+  if (!fs.existsSync(promptsDir) || !fs.statSync(promptsDir).isDirectory() || !fs.existsSync(registryPath) || fs.statSync(registryPath).size === 0) {
+    issues.push({
+      file: "packages/shared-contracts/src/prompts/registry.ts",
+      line: 1,
+      message: "missing runtime prompt contract registry",
+    });
+  } else {
+    const runtimeIds = [...fs.readFileSync(registryPath, "utf8").matchAll(/^\s+"([a-z0-9-]+@1)":\s*\{/gm)].map(
+      (match) => match[1] ?? "",
     );
     for (const name of docContracts) {
-      const stem = name.replace("@1", "");
-      const candidates = [`${name}.json`, `${stem}.v1.json`, `${stem}@1.json`];
-      if (!candidates.some((c) => fs.existsSync(path.join(promptsDir, c))) && !runtimeSet.has(name)) {
+      if (!runtimeIds.includes(name)) {
         issues.push({
-          file: "packages/contracts/src/prompts",
+          file: "packages/shared-contracts/src/prompts/registry.ts",
           line: 1,
           message: `missing runtime prompt contract file for ${name}`,
         });
       }
     }
-    for (const file of fs.readdirSync(promptsDir)) {
-      if (!file.endsWith(".json")) continue;
-      const id = file.endsWith(".v1.json") ? `${file.slice(0, -".v1.json".length)}@1` : file.replace(/\.json$/, "");
-      if (!docContracts.includes(id) && !id.endsWith("@1")) {
+    for (const id of runtimeIds) {
+      if (!docContracts.includes(id)) {
         issues.push({
-          file: `packages/contracts/src/prompts/${file}`,
+          file: "packages/shared-contracts/src/prompts/registry.ts",
           line: 1,
           message: `runtime prompt ${id} is not documented in prompt-contracts.md`,
         });
       }
     }
-    void runtime;
-    void normalized;
+  }
+  const packetsDir = path.join(root, "packages", "shared-contracts", "src", "packets");
+  const rpcPath = path.join(packetsDir, "rpc.ts");
+  if (!fs.existsSync(packetsDir) || !fs.statSync(packetsDir).isDirectory() || !fs.existsSync(rpcPath) || fs.statSync(rpcPath).size === 0) {
+    issues.push({
+      file: "packages/shared-contracts/src/packets/rpc.ts",
+      line: 1,
+      message: "missing runtime packet contracts",
+    });
   }
 
   const corpusPath = path.join(root, "v1-knowledge-corpus.md");
@@ -406,34 +469,54 @@ export function verifyContractParity(root = defaultRoot()) {
     });
   }
 
-  const vocabDir = path.join(root, "packages", "contracts", "src", "vocab");
-  if (fs.existsSync(vocabDir)) {
-    const readJson = (name) => {
-      const full = path.join(vocabDir, name);
-      return fs.existsSync(full) ? JSON.parse(fs.readFileSync(full, "utf8")) : null;
-    };
-    const touchesJson = readJson("touches.json");
-    if (touchesJson && Array.isArray(touchesJson.tags) && touchesJson.tags.length !== 28) {
+  const touchesPath = path.join(root, "packages", "shared-contracts", "src", "vocabularies", "touches.ts");
+  if (!fs.existsSync(touchesPath) || fs.statSync(touchesPath).size === 0) {
+    issues.push({
+      file: "packages/shared-contracts/src/vocabularies/touches.ts",
+      line: 1,
+      message: "missing runtime touches vocabulary",
+    });
+  } else {
+    const block = fs.readFileSync(touchesPath, "utf8").match(/export const TOUCHES_TAGS = \[([\s\S]*?)\] as const/);
+    const tags = block ? [...block[1].matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1] ?? "") : [];
+    if (tags.length !== 28) {
       issues.push({
-        file: "packages/contracts/src/vocab/touches.json",
+        file: "packages/shared-contracts/src/vocabularies/touches.ts",
         line: 1,
-        message: `expected 28 touches tags in runtime vocab, found ${touchesJson.tags.length}`,
+        message: `expected 28 touches tags in runtime vocab, found ${tags.length}`,
       });
+    }
+    for (const tag of listedTouches) {
+      if (!tags.includes(tag)) {
+        issues.push({
+          file: "packages/shared-contracts/src/vocabularies/touches.ts",
+          line: 1,
+          message: `runtime touches vocabulary missing ${tag}`,
+        });
+      }
     }
   }
 
   const canonicalSkill = path.join(root, "skills", "infer-or-ask", "SKILL.md");
   const bundledSkill = path.join(root, "corpus", "skills", "m2", "infer-or-ask", "SKILL.md");
-  if (fs.existsSync(bundledSkill)) {
-    const left = fs.readFileSync(canonicalSkill);
-    const right = fs.readFileSync(bundledSkill);
-    if (!left.equals(right)) {
-      issues.push({
-        file: "corpus/skills/m2/infer-or-ask/SKILL.md",
-        line: 1,
-        message: "bundled infer-or-ask skill is not byte-identical to skills/infer-or-ask/SKILL.md",
-      });
-    }
+  if (!fs.existsSync(bundledSkill) || fs.statSync(bundledSkill).size === 0) {
+    issues.push({
+      file: "corpus/skills/m2/infer-or-ask/SKILL.md",
+      line: 1,
+      message: "missing bundled infer-or-ask skill",
+    });
+  } else if (!fs.existsSync(canonicalSkill) || fs.statSync(canonicalSkill).size === 0) {
+    issues.push({
+      file: "skills/infer-or-ask/SKILL.md",
+      line: 1,
+      message: "missing canonical infer-or-ask skill",
+    });
+  } else if (!fs.readFileSync(canonicalSkill).equals(fs.readFileSync(bundledSkill))) {
+    issues.push({
+      file: "corpus/skills/m2/infer-or-ask/SKILL.md",
+      line: 1,
+      message: "bundled infer-or-ask skill is not byte-identical to skills/infer-or-ask/SKILL.md",
+    });
   }
 
   return { ok: issues.length === 0, issues };
@@ -500,9 +583,13 @@ export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
         const rel = path.relative(root, full).replaceAll("\\", "/");
         const text = fs.readFileSync(full, "utf8");
         for (const needle of needles) {
-          if (needle === bannedProvider && !/packages|apps/.test(rel)) continue;
-          if (text.toLowerCase().includes(needle.toLowerCase())) {
-            const line = text.split(/\r?\n/).findIndex((l) => l.toLowerCase().includes(needle.toLowerCase())) + 1;
+          const providerBan = needle === bannedProvider;
+          if (providerBan && !/packages|apps/.test(rel)) continue;
+          const probe = providerBan ? needle.toLowerCase() : needle;
+          const haystack = providerBan ? text.toLowerCase() : text;
+          if (haystack.includes(probe)) {
+            const lines = text.split(/\r?\n/);
+            const line = lines.findIndex((entry) => (providerBan ? entry.toLowerCase() : entry).includes(probe)) + 1;
             issues.push({
               file: rel,
               line: Math.max(line, 1),

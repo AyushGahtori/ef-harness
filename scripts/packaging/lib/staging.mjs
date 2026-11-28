@@ -1,146 +1,319 @@
-import asar from "./asar-runtime.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { assertCompiledApplicationAsar } from "./asar-audit.mjs";
+import { writeIntegrityManifest } from "./integrity-manifest.mjs";
 import {
-  defaultOutputRoot,
   desktopBuildRoot,
   ensureDir,
-  fixturesRoot,
   repoRoot,
   walkFiles,
   winUnpackedDir,
 } from "./paths.mjs";
-import { writeIntegrityManifest } from "./integrity-manifest.mjs";
 import { writeSbomAndChecksums } from "./sbom.mjs";
 
 const INSTALLER_BUDGET_BYTES = 180 * 1024 * 1024;
+const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 
-export function materializeBundledResources(resourcesRoot) {
-  const from = path.join(fixturesRoot(), "resources");
-  if (!fs.existsSync(from)) {
-    throw new Error(`missing packaging fixtures at ${from}`);
-  }
-  ensureDir(path.dirname(resourcesRoot));
-  fs.cpSync(from, resourcesRoot, { recursive: true, force: true });
-  copyCorpusAndSkills(resourcesRoot);
-  copyPolicyAndOffice(resourcesRoot);
+function copyFiltered(src, dest) {
+  fs.cpSync(src, dest, {
+    recursive: true,
+    force: true,
+    filter: (source) => {
+      const base = path.basename(source);
+      return base !== "node_modules" && !base.endsWith(".tsbuildinfo");
+    },
+  });
 }
 
-function copyCorpusAndSkills(resourcesRoot) {
-  const corpusSrc = path.join(repoRoot(), "v1-knowledge-corpus.md");
-  const corpusDest = path.join(resourcesRoot, "corpus", "v1-knowledge-corpus.md");
-  ensureDir(path.dirname(corpusDest));
-  if (fs.existsSync(corpusSrc)) {
-    fs.copyFileSync(corpusSrc, corpusDest);
-  } else {
-    fs.writeFileSync(corpusDest, "# corpus placeholder\n", "utf8");
+function assertNonEmptyDir(abs, label) {
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw new Error(`missing ${label} at ${abs}`);
   }
-  const questionsDest = path.join(resourcesRoot, "corpus", "questions.json");
-  const questions = { version: 1, count: 87, source: "foundation-wave-2" };
-  fs.writeFileSync(questionsDest, `${JSON.stringify(questions, null, 2)}\n`, "utf8");
-  const skillsRoot = path.join(resourcesRoot, "corpus", "skills");
-  ensureDir(skillsRoot);
-  const bundledSkills = [
-    "infer-or-ask",
-    "systematic-debugging",
-    "test-driven-verification",
-    "frontend-accessibility-ui",
-    "sql-migrations-safety",
-    "api-security-hardening",
-    "brownfield-discovery",
-    "canvas-intent-parser",
-    "ci-repair-loop",
-    "dependency-audit",
-    "docs-diagram-parity",
-    "electron-lifecycle-tray",
-    "git-worktree-hygiene",
-    "mcp-tool-sandbox",
-    "merge-queue-park",
-    "nsis-packaging-integrity",
-    "office-pixel-atlas",
-    "provider-policy-sign",
-    "runtime-adapter-conformance",
-    "verification-real-apps",
-  ];
-  for (const skillId of bundledSkills) {
-    const dest = path.join(skillsRoot, `${skillId}.md`);
-    const repoSkill = path.join(repoRoot(), "skills", skillId, "SKILL.md");
-    if (fs.existsSync(repoSkill)) {
-      fs.copyFileSync(repoSkill, dest);
-    } else {
-      fs.writeFileSync(dest, `# ${skillId}\n\nBundled skill stub for packaging smoke.\n`, "utf8");
+  if (walkFiles(abs).length === 0) {
+    throw new Error(`${label} at ${abs} is empty`);
+  }
+}
+
+function assertWasmFile(filePath, label) {
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).size < 1024) {
+    throw new Error(`${label} is missing or too small to be a wasm module (${filePath})`);
+  }
+  const handle = fs.openSync(filePath, "r");
+  try {
+    const magic = Buffer.alloc(4);
+    fs.readSync(handle, magic, 0, 4, 0);
+    if (!magic.equals(WASM_MAGIC)) {
+      throw new Error(`${label} is not a wasm module (${filePath})`);
+    }
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+function packageRoots(name) {
+  const roots = [];
+  const direct = path.join(repoRoot(), "node_modules", name);
+  if (fs.existsSync(direct)) roots.push(direct);
+  const pnpm = path.join(repoRoot(), "node_modules", ".pnpm");
+  if (!fs.existsSync(pnpm)) return roots;
+  const prefix = `${name.replaceAll("/", "+")}@`;
+  for (const entry of fs.readdirSync(pnpm)) {
+    if (!entry.startsWith(prefix)) continue;
+    const inner = path.join(pnpm, entry, "node_modules", name);
+    if (fs.existsSync(inner)) roots.push(inner);
+  }
+  return roots;
+}
+
+function largestWasm(roots, acceptName) {
+  let best = null;
+  for (const root of roots) {
+    const stack = [root];
+    while (stack.length > 0) {
+      const dir = stack.pop();
+      if (!dir) continue;
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === "test" || entry.name === "tests" || entry.name === "debug") continue;
+          stack.push(full);
+        } else if (entry.isFile() && entry.name.endsWith(".wasm") && acceptName(entry.name)) {
+          const size = fs.statSync(full).size;
+          if (!best || size > best.size) best = { full, size, name: entry.name };
+        }
+      }
     }
   }
+  return best;
 }
 
-function copyPolicyAndOffice(resourcesRoot) {
-  const office = path.join(fixturesRoot(), "office", "atlas.json");
-  const officeDest = path.join(resourcesRoot, "office", "atlas.json");
-  ensureDir(path.dirname(officeDest));
-  fs.copyFileSync(office, officeDest);
-  const policySrc = path.join(fixturesRoot(), "policy", "provider-policy.json");
-  const policyDest = path.join(resourcesRoot, "policy", "provider-policy.json");
-  ensureDir(path.dirname(policyDest));
-  fs.copyFileSync(policySrc, policyDest);
+function findOnPath(name) {
+  const entries = (process.env.PATH ?? "").split(path.delimiter).filter((entry) => entry.length > 0);
+  for (const entry of entries) {
+    const full = path.join(entry, name);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+  }
+  return null;
 }
 
-async function createProductionAsar(appDir, asarPath) {
-  ensureDir(path.dirname(asarPath));
-  const pkg = {
-    name: "ef-harness",
-    version: "0.0.0",
-    main: "main.cjs",
-    private: true,
-  };
-  ensureDir(appDir);
-  fs.writeFileSync(path.join(appDir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+function readToolVersion(binary) {
+  const result = spawnSync(binary, ["--version"], { encoding: "utf8", windowsHide: true });
+  return (result.stdout || result.stderr || "").trim().split(/\r?\n/)[0] ?? "";
+}
+
+function copyCorpus(resourcesRoot) {
+  const parts = ["packs", "elaborations", "rules-seams", "policies", "skills"];
+  for (const part of parts) {
+    const src = path.join(repoRoot(), "corpus", part);
+    assertNonEmptyDir(src, `corpus/${part}`);
+    copyFiltered(src, path.join(resourcesRoot, "corpus", part));
+  }
+  const skill = path.join(resourcesRoot, "corpus", "skills", "m2", "infer-or-ask", "SKILL.md");
+  if (!fs.existsSync(skill) || fs.statSync(skill).size === 0) {
+    throw new Error("bundled corpus/skills/m2/infer-or-ask/SKILL.md is missing or empty");
+  }
+}
+
+function copyOffice(resourcesRoot) {
+  const src = path.join(repoRoot(), "apps", "renderer", "assets", "office");
+  assertNonEmptyDir(src, "apps/renderer/assets/office");
+  copyFiltered(src, path.join(resourcesRoot, "office"));
+  const atlas = path.join(resourcesRoot, "office", "cozy-office-atlas.png");
+  if (!fs.existsSync(atlas) || fs.statSync(atlas).size === 0) {
+    throw new Error("office atlas art is missing or empty");
+  }
+}
+
+function copyWasm(resourcesRoot) {
+  const dest = path.join(resourcesRoot, "wasm");
+  ensureDir(dest);
+  const grammars = path.join(repoRoot(), "packages", "brownfield", "grammars");
+  for (const name of ["tree-sitter-javascript.wasm", "tree-sitter-typescript.wasm", "tree-sitter-tsx.wasm"]) {
+    const src = path.join(grammars, name);
+    assertWasmFile(src, name);
+    fs.copyFileSync(src, path.join(dest, name));
+  }
+  const runtime = largestWasm(packageRoots("web-tree-sitter"), () => true);
+  if (runtime) {
+    assertWasmFile(runtime.full, "web-tree-sitter runtime");
+    fs.copyFileSync(runtime.full, path.join(dest, "tree-sitter.wasm"));
+  }
+  const z3 = largestWasm(packageRoots("z3-solver"), () => true);
+  if (!z3) {
+    throw new Error("z3-solver wasm was not found under node_modules/z3-solver");
+  }
+  assertWasmFile(z3.full, "z3-solver");
+  fs.copyFileSync(z3.full, path.join(dest, "z3.wasm"));
+}
+
+function copyPolicy(resourcesRoot) {
+  const src = path.join(repoRoot(), "packages", "providers", "src", "policy", "provider-policy.json");
+  if (!fs.existsSync(src) || fs.statSync(src).size === 0) {
+    throw new Error("signed provider policy is missing");
+  }
+  const parsed = JSON.parse(fs.readFileSync(src, "utf8"));
+  if (!parsed.signature || parsed.signature.alg !== "Ed25519") {
+    throw new Error("provider policy is missing its Ed25519 signature");
+  }
+  const dest = path.join(resourcesRoot, "policy", "provider-policy.json");
+  ensureDir(path.dirname(dest));
+  fs.copyFileSync(src, dest);
+}
+
+function copyDaemon(resourcesRoot) {
+  const src = path.join(repoRoot(), "apps", "daemon", "dist");
+  assertNonEmptyDir(src, "apps/daemon/dist");
+  copyFiltered(src, path.join(resourcesRoot, "bin", "harnessd"));
+  const entry = path.join(resourcesRoot, "bin", "harnessd", "bootstrap", "harnessd-main.js");
+  if (!fs.existsSync(entry) || fs.statSync(entry).size === 0) {
+    throw new Error("compiled harnessd entry apps/daemon/dist/bootstrap/harnessd-main.js is missing");
+  }
+}
+
+function copyHostTools(resourcesRoot, notes) {
+  const gitName = process.platform === "win32" ? "git.exe" : "git";
+  const gitSrc = findOnPath(gitName);
+  if (!gitSrc) {
+    throw new Error(`real ${gitName} was not found on PATH`);
+  }
+  const gitDestDir = path.join(resourcesRoot, "bin", "mingit", "cmd");
+  ensureDir(gitDestDir);
+  const gitDest = path.join(gitDestDir, gitName);
+  fs.copyFileSync(gitSrc, gitDest);
+  fs.chmodSync(gitDest, 0o755);
+  const gitVersion = readToolVersion(gitDest);
   fs.writeFileSync(
-    path.join(appDir, "main.cjs"),
-    `'use strict';\n// production shell entry (unsigned-dev stub)\nmodule.exports = {};\n`,
+    path.join(gitDestDir, "source.json"),
+    `${JSON.stringify({ platform: process.platform, binary: gitName, version: gitVersion }, null, 2)}\n`,
     "utf8",
   );
-  fs.writeFileSync(
-    path.join(appDir, "preload.cjs"),
-    `'use strict';\n// production preload stub\n`,
-    "utf8",
-  );
-  await asar.createPackage(appDir, asarPath);
+  if (process.platform !== "win32") {
+    notes.push(
+      "Windows MinGit git.exe was not bundled: this host is not win32. Staged the host git binary at resources/bin/mingit/cmd/git.",
+    );
+  }
+  const leakName = process.platform === "win32" ? "gitleaks.exe" : "gitleaks";
+  const leakSrc = findOnPath(leakName);
+  if (leakSrc) {
+    const leakDest = path.join(resourcesRoot, "bin", leakName);
+    fs.copyFileSync(leakSrc, leakDest);
+    fs.chmodSync(leakDest, 0o755);
+  } else if (process.platform === "win32") {
+    throw new Error("gitleaks.exe was not found on PATH");
+  } else {
+    notes.push(
+      "gitleaks was not on PATH. Windows gitleaks.exe was not bundled and no stand-in binary was written.",
+    );
+  }
 }
 
-function writeLaunchStub(unpackedRoot) {
-  const stub = `import { spawnSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+export function materializeBundledResources(resourcesRoot, notes = []) {
+  fs.rmSync(resourcesRoot, { recursive: true, force: true });
+  ensureDir(resourcesRoot);
+  copyCorpus(resourcesRoot);
+  copyOffice(resourcesRoot);
+  copyWasm(resourcesRoot);
+  copyPolicy(resourcesRoot);
+  copyDaemon(resourcesRoot);
+  copyHostTools(resourcesRoot, notes);
+}
 
-const root = path.dirname(fileURLToPath(import.meta.url));
-const started = Date.now();
-console.log(JSON.stringify({ event: 'shell_visible', elapsedMs: Date.now() - started }));
-const script = path.join(root, 'resources', 'bin', 'harnessd-launch.mjs');
-const result = spawnSync(process.execPath, [script], {
-  cwd: root,
-  stdio: 'inherit',
-  windowsHide: true,
-  env: { ...process.env, EF_HARNESS_PACKAGED: '1', EF_HARNESS_SMOKE_IDLE: process.env.EF_HARNESS_SMOKE_IDLE ?? '0' },
-});
-process.exit(result.status ?? 0);
-`;
-  fs.writeFileSync(path.join(unpackedRoot, "EF Harness.exe"), "MZEFHARNESS\r\n", "utf8");
-  fs.writeFileSync(path.join(unpackedRoot, "ef-harness-launch.mjs"), stub, "utf8");
+function assertCompiledApps() {
+  assertNonEmptyDir(path.join(repoRoot(), "apps", "desktop", "dist"), "apps/desktop/dist");
+  assertNonEmptyDir(path.join(repoRoot(), "apps", "renderer", "dist"), "apps/renderer/dist");
+  const desktopMain = path.join(repoRoot(), "apps", "desktop", "dist", "index.js");
+  if (!fs.existsSync(desktopMain) || fs.statSync(desktopMain).size === 0) {
+    throw new Error("apps/desktop/dist/index.js is missing");
+  }
+  const rendererIndex = path.join(repoRoot(), "apps", "renderer", "dist", "index.js");
+  if (!fs.existsSync(rendererIndex) || fs.statSync(rendererIndex).size === 0) {
+    throw new Error("apps/renderer/dist/index.js is missing");
+  }
+}
+
+function resolveElectronBuilderBin() {
+  const name = process.platform === "win32" ? "electron-builder.cmd" : "electron-builder";
+  const bin = path.join(repoRoot(), "node_modules", ".bin", name);
+  if (fs.existsSync(bin)) return bin;
+  throw new Error("electron-builder is not installed. Declare it in apps/desktop/package.json and run pnpm install.");
+}
+
+function runElectronBuilder(outputRoot, dirOnly, mode, notes) {
+  const projectDir = path.join(repoRoot(), "apps", "desktop");
+  const config = path.join(desktopBuildRoot(), "electron-builder.yml");
+  const cache = path.join(repoRoot(), "node_modules", ".cache", "electron");
+  ensureDir(cache);
+  const args = [
+    `--config=${config}`,
+    `--projectDir=${projectDir}`,
+    `--config.directories.output=${outputRoot}`,
+    `--config.electronDownload.cache=${cache}`,
+    "--win",
+    "--x64",
+  ];
+  const buildInstaller = process.platform === "win32" && !dirOnly;
+  if (buildInstaller) {
+    args.push("nsis");
+  } else {
+    args.push("--dir");
+    if (process.platform !== "win32" && !dirOnly) {
+      notes.push(
+        "Windows NSIS installer was not launched: host is not win32. electron-builder ran --win --x64 --dir and wrote the unpacked directory. The NSIS target in apps/desktop/build/electron-builder.yml was not replaced.",
+      );
+    }
+  }
+  const result = spawnSync(resolveElectronBuilderBin(), args, {
+    cwd: repoRoot(),
+    encoding: "utf8",
+    windowsHide: true,
+    shell: process.platform === "win32",
+    maxBuffer: 32 * 1024 * 1024,
+    env: {
+      ...process.env,
+      ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES: "true",
+      ...(mode === "unsigned-dev" ? { CSC_IDENTITY_AUTO_DISCOVERY: "false" } : {}),
+    },
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `electron-builder failed (exit ${result.status ?? "null"})\n${result.stdout ?? ""}\n${result.stderr ?? ""}`,
+    );
+  }
+  return { builtInstaller: buildInstaller };
+}
+
+function findInstaller(outputRoot) {
+  if (!fs.existsSync(outputRoot)) return null;
+  const matches = fs
+    .readdirSync(outputRoot)
+    .filter((name) => name.endsWith(".exe") && /setup/i.test(name))
+    .map((name) => path.join(outputRoot, name));
+  if (matches.length === 0) return null;
+  const target = matches[0];
+  if (!target) return null;
+  return { path: target, bytes: fs.statSync(target).size, kind: "nsis" };
 }
 
 function writeLatestYml(outDir, artifactName, sha512, sizeBytes) {
   const yml = [
-    `version: 0.0.0`,
-    `files:`,
+    "version: 0.0.0",
+    "files:",
     `  - url: ${artifactName}`,
     `    sha512: ${sha512}`,
     `    size: ${sizeBytes}`,
     `path: ${artifactName}`,
     `sha512: ${sha512}`,
     `releaseDate: '${new Date().toISOString()}'`,
-    ``,
+    "",
   ].join("\n");
   fs.writeFileSync(path.join(outDir, "latest.yml"), yml, "utf8");
 }
@@ -153,56 +326,38 @@ function directoryByteSize(root) {
   return total;
 }
 
-function simulateNsisInstaller(unpackedRoot, outDir) {
-  const name = "EF-Harness-Setup-0.0.0.exe";
-  const target = path.join(outDir, name);
-  const zipStub = path.join(outDir, "EF-Harness-Setup-0.0.0.nsis-stub.zip");
-  if (process.platform === "win32") {
-    const result = spawnSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        `Compress-Archive -Path '${unpackedRoot.replace(/'/g, "''")}\\*' -DestinationPath '${zipStub.replace(/'/g, "''")}' -Force`,
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
-    if (result.status === 0 && fs.existsSync(zipStub)) {
-      fs.copyFileSync(zipStub, target);
-      return { path: target, bytes: fs.statSync(target).size, kind: "nsis-stub-zip" };
-    }
-  }
-  fs.writeFileSync(target, fs.readFileSync(path.join(unpackedRoot, "ef-harness-launch.mjs")));
-  return { path: target, bytes: fs.statSync(target).size, kind: "portable-stub" };
-}
-
 /**
  * @param {{ mode: 'unsigned-dev' | 'release', dirOnly?: boolean, outputRoot?: string }} options
  */
 export async function stageWindowsPackage(options) {
   const mode = options.mode ?? "unsigned-dev";
-  const outputRoot = options.outputRoot ?? defaultOutputRoot();
+  const outputRoot = options.outputRoot ?? path.join(desktopBuildRoot(), "dist");
+  const notes = [];
+  assertCompiledApps();
+  const stagedResources = path.join(repoRoot(), "node_modules", ".cache", "ef-harness-packaging", "staged-resources");
+  materializeBundledResources(stagedResources, notes);
+  fs.rmSync(outputRoot, { recursive: true, force: true });
+  ensureDir(outputRoot);
+  const builder = runElectronBuilder(outputRoot, options.dirOnly === true, mode, notes);
   const unpacked = winUnpackedDir(outputRoot);
-  fs.rmSync(unpacked, { recursive: true, force: true });
-  ensureDir(unpacked);
+  const asarPath = path.join(unpacked, "resources", "app.asar");
+  if (!fs.existsSync(asarPath)) {
+    throw new Error(`electron-builder did not write ${asarPath}`);
+  }
+  const compiled = assertCompiledApplicationAsar(asarPath);
+  if (!compiled.ok) {
+    throw new Error(compiled.issues.join("\n"));
+  }
   const resourcesRoot = path.join(unpacked, "resources");
-  ensureDir(resourcesRoot);
-  materializeBundledResources(resourcesRoot);
-  const appStage = path.join(outputRoot, ".app-stage");
-  fs.rmSync(appStage, { recursive: true, force: true });
-  ensureDir(appStage);
-  await createProductionAsar(appStage, path.join(resourcesRoot, "app.asar"));
-  fs.rmSync(appStage, { recursive: true, force: true });
   writeIntegrityManifest(resourcesRoot, { mode });
-  writeLaunchStub(unpacked);
   writeSbomAndChecksums(unpacked, { appVersion: "0.0.0-dev" });
   const unpackedBytes = directoryByteSize(unpacked);
-  if (unpackedBytes >= INSTALLER_BUDGET_BYTES) {
-    throw new Error(`win-unpacked exceeds ${INSTALLER_BUDGET_BYTES} bytes (${unpackedBytes})`);
-  }
-  let installer;
-  if (!options.dirOnly) {
-    installer = simulateNsisInstaller(unpacked, outputRoot);
+  let installer = null;
+  if (builder.builtInstaller) {
+    installer = findInstaller(outputRoot);
+    if (!installer) {
+      throw new Error("electron-builder NSIS target did not produce a setup executable");
+    }
     if (installer.bytes >= INSTALLER_BUDGET_BYTES) {
       throw new Error(`NSIS artifact exceeds ${INSTALLER_BUDGET_BYTES} bytes (${installer.bytes})`);
     }
@@ -215,15 +370,18 @@ export async function stageWindowsPackage(options) {
     `${JSON.stringify(
       {
         mode,
+        producer: "electron-builder",
+        config: path.join(desktopBuildRoot(), "electron-builder.yml"),
         unpackedRoot: unpacked,
         unpackedBytes,
         installer,
-        electronBuilderConfig: path.join(desktopBuildRoot(), "electron-builder.yml"),
+        notes,
+        host: { platform: process.platform, release: os.release() },
       },
       null,
       2,
     )}\n`,
     "utf8",
   );
-  return { unpacked, outputRoot, unpackedBytes, installer };
+  return { unpacked, outputRoot, unpackedBytes, installer, notes };
 }

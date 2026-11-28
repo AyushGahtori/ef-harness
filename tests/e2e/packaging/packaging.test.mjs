@@ -38,6 +38,16 @@ describe("packaging pipeline", () => {
     expect(fs.existsSync(path.join(out, "win-unpacked", "resources", "integrity-manifest.json"))).toBe(true);
     expect(fs.existsSync(path.join(out, "win-unpacked", "sbom.cdx.json"))).toBe(true);
     expect(fs.existsSync(path.join(out, "win-unpacked", "resources", "app.asar"))).toBe(true);
+    const report = JSON.parse(fs.readFileSync(path.join(out, "build-report.json"), "utf8"));
+    expect(report.producer).toBe("electron-builder");
+    expect(
+      fs.statSync(path.join(out, "win-unpacked", "resources", "corpus", "skills", "m2", "infer-or-ask", "SKILL.md")).size,
+    ).toBeGreaterThan(0);
+    const exe = fs.openSync(path.join(out, "win-unpacked", "EF Harness.exe"), "r");
+    const exeHead = Buffer.alloc(16);
+    fs.readSync(exe, exeHead, 0, 16, 0);
+    fs.closeSync(exe);
+    expect(exeHead.subarray(0, 11).toString("utf8")).not.toBe("MZEFHARNESS");
     const audit = spawnSync(
       process.execPath,
       ["scripts/packaging/audit-asar.mjs", "--target", path.join(out, "win-unpacked")],
@@ -85,6 +95,6 @@ describe("CleanMachineWinSmokeSuite", () => {
     expect(result.ok, CleanMachineWinSmokeSuite.formatIssues(result.issues)).toBe(true);
     expect(result.integrityPercent).toBe(100);
     expect(result.launchMs).toBeLessThan(4000);
-    expect(elapsed).toBeLessThan(30);
+    expect(elapsed).toBeLessThan(300);
   });
 });

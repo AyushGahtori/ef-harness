@@ -220,6 +220,12 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
+      electron:
+        specifier: 45.3.4
+        version: 45.3.4
+      electron-builder:
+        specifier: 26.18.0
+        version: 26.18.0(electron-builder-squirrel-windows@26.18.0)
       eslint:
         specifier: 'catalog:'
         version: 9.39.5(jiti@2.7.0)
