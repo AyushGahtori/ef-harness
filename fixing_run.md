@@ -2165,3 +2165,33 @@ Each entry is appended by the executing subagent upon completing and verifying i
 - `pnpm --filter @ef-harness/e2e test -- packaging docs-parity`: exit `0` — `Test Files 2 passed (2)`, `Tests 9 passed (9)`, 0 skipped. Duration 6.43s. An earlier run of the same command, before `run-vitest.mjs`, did not narrow and also executed m2/m3/m5 exit gates (playwright chromium missing). Those gates are not the C77 filter.
 - Not done: C78 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
 
+## [C78] — e2e-cross-milestone-suite, performance-scale-cert
+
+- **Subagent Role & Model:** integrator, grok-4.7
+- **Commit SHA & Subject:** `bee08333fde2cbde6817a64077a6bdd384f92a70` — `integrate: wire full-lifecycle + perf-scale e2e`
+- **Merge commits:** `18335892be9162c4c606ab8b76bfb428d75e48db` (`integrate: Task 195 e2e-cross-milestone-suite`); `1cc81a7ebe426fd0051bf6bd756182ee124c5d9f` (`integrate: Task 198 performance-scale-cert`)
+- **Branches Merged:** `origin/task/195-e2e-cross-milestone-suite` @ `73526dc42ee8fd5e85adce46ac01f406ecb56e5e`; `origin/task/198-performance-scale-cert` @ `dff302b0c5180a18ac0d9157367cb65a8e3bff20`
+- **Findings Fixed:** F-086 for tasks 195 and 198 only. `FullLifecycleMultiProjectE2eSuite` and `PerformanceAndScaleCertifier` run real M0–M6 packages over `NamedPipeServer` (non-win32 chmod `0o600`; win32 SDDL left in the product class), SQLite WAL via `openDatabase` / `openProjectStateDb`, and MinGit via `initializeNewRepo` / `execGit`. `NamedPipeIpcSimulator`, the `journey_stage` `PolicyDatabase`, and the local perf-scale port classes are gone. `LinuxCaseSensitivityAutoRepair.planTwoStepCaseRename` keeps the nested `src/components/` path and the two `git mv` steps run on that repo. Budgets stayed p99 < 50 ms, board median and p95 < 10 ms, and 200-box canvas < 16 ms. `EF_PERF_SKIP_200MB` is ignored.
+- **C79 included:** no.
+
+### What Was Done
+- Merged 195, then 198 with `--no-ff` onto `harness/integration` from `c1cb68ab4002546b7544672b1aa7a7752eb62140`. Both merges were clean. Parents remain the frozen baseline `649773097c387ae534b686ea5825f449f843aa7c`. `packages/meta-lab/src/index.ts` and `packages/meta-lab/package.json` were not rewritten. `tests/e2e/src/index.ts` was not changed. `schema/**` was not edited. Review-trials stay in `tests/e2e/tsconfig.json`. Vitest still includes `tests/**/*.test.ts`, `packaging/**/*.test.mjs`, and `docs-parity/**/*.test.mjs`, and now also `perf-scale/**/*.test.ts`. Full-lifecycle tests stay loaded through `tests/e2e/tests/full-lifecycle.test.ts` with `.js` specifiers.
+- e2e workspace deps added: `@ef-harness/desktop`, `@ef-harness/investigations`, `@ef-harness/portability`, `@ef-harness/ship-deploy`. Renderer barrel now exports the canvas types the suite uses (`InteractiveArchitectureCanvas`, memory graph ports, `SavedNodePositionStore`).
+- Journeys call discovery, spec-expansion, research, intake, brownfield, dictation, planner, integrator, steering, governor, providers, runtime-adapters, investigations, daemon frames, desktop security defaults, ship-deploy case repair, and MinGit. The multi-project journey uses `portability.broker` (`GlobalMultiProjectBroker`, `MachineWideSlotCoordinator`, `InMemoryPortLeaseBook`). The webhook secret is `crypto.randomBytes`, not a literal.
+- Perf ports call `bindCoordinatorWriteQueue`, `BoardCockpitView`, `KnowledgeViewExporter`, `OrphanBranchPortabilityExporter` plus `OrphanBranchRehydrator`, `openProjectStateDb` for the 200 MB file, `TruthfulAnimationDirector` / `OfficeFrameBudgetMonitor` / `InteractiveArchitectureCanvas.reproject`, `telemetry.UiLatencyHeartbeatMonitor`, `openWindowsResourceTelemetryCollector`, and `NamedPipeServer` JSON plus binary echo.
+
+### What It Fixed
+- Task 195 no longer writes 15 labels into a one-table `journey_stage` or an in-memory pipe simulator.
+- Task 198 no longer benchmarks local loops in `perf-scale/ports/*` and no longer imports `.ts` specifiers. The 200-box canvas frame is asserted under 16 ms. The 200 MB migration is not skipped.
+
+### Verification Run & Results
+- `pnpm install`: exit `0` (Node v22.23.4, pnpm 10.34.9). Lockfile updated for the four e2e workspace deps.
+- `pnpm build`: exit `0`
+- `pnpm typecheck`: exit `0`
+- `NODE_OPTIONS=--max-old-space-size=4096 pnpm lint`: exit `0` — 0 errors, 4 warnings (pre-existing unused eslint-disable directives in `packages/planner/src/system-arch/vendor/mermaid-parse.mjs`)
+- `node schema/schema-test.js`: `67/67 passed · SQLite 3.53.4`
+- `pnpm --filter @ef-harness/e2e test -- full-lifecycle perf-scale`: exit `0` — `Test Files 8 passed (8)`, `Tests 14 passed (14)`, 0 skipped. Duration 7.57s.
+- Linux named-pipe listen chmod `0o600` ran inside `NamedPipeServer`. Not executed on this host: win32 named-pipe SDDL, Windows Job Objects, DPAPI, and NSIS. No spike `REPORT.md` / `report.json` rewrite.
+- Not done: C79 not started. `main` not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` not merged. No pull request opened.
+
+
