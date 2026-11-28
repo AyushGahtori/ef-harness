@@ -1,0 +1,253 @@
+import { createDaemonSnapshot } from "../shell/daemon-store.js";
+import type { PreloadMessagePort, ShellPortMessage } from "../shell/ports.js";
+import type { DaemonEvent, DaemonSnapshot, RunMode } from "../shell/types.js";
+
+export interface FramePort {
+  start(): void;
+  postMessage(message: unknown): void;
+  addEventListener(type: "message", listener: (event: { data?: unknown }) => void): void;
+}
+
+const LIVE_PROJECT = { id: "m1", name: "EF Harness", branch: "harness/integration" } as const;
+
+/**
+ * Browser MessagePort adapter. The desktop utility speaks length-prefixed frames;
+ * SingleAppShell speaks JSON-RPC documents. Bytes stay queued until session
+ * setup marks the pipe connected, so the first subscribe is not dropped.
+ */
+export class LivePreloadPort implements PreloadMessagePort {
+  sentMethods: string[] = [];
+  snapshotApplied = false;
+  subscribeStatus = "pending";
+  onActivity: (() => void) | null = null;
+
+  private connected = false;
+  private port: FramePort | null = null;
+  private pending: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+  private outbound: ShellPortMessage[] = [];
+  private methods = new Map<number, string>();
+  private listeners = new Set<(message: ShellPortMessage) => void>();
+  private epoch = "1";
+
+  attach(port: FramePort): void {
+    this.port = port;
+    port.start();
+    port.addEventListener("message", (event) => {
+      this.onPortMessage(event.data);
+    });
+  }
+
+  postMessage(message: ShellPortMessage): void {
+    this.outbound.push(message);
+    this.flush();
+  }
+
+  onMessage(listener: (message: ShellPortMessage) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private flush(): void {
+    const port = this.port;
+    if (!this.connected || !port || this.outbound.length === 0) return;
+    const queued = this.outbound;
+    this.outbound = [];
+    for (const message of queued) {
+      const request = requestId(message);
+      if (request) {
+        this.methods.set(request.id, request.method);
+        this.sentMethods.push(request.method);
+      }
+      const body = new TextEncoder().encode(JSON.stringify(message));
+      port.postMessage(`bytes:${encodeBase64(encodeJsonFrame(body))}`);
+    }
+    this.onActivity?.();
+  }
+
+  private onPortMessage(data: unknown): void {
+    if (isRecord(data) && data.type === "status") {
+      this.connected = data.status === "connected";
+      if (this.connected) this.flush();
+      return;
+    }
+    const bytes = readBytes(data);
+    if (!bytes) return;
+    for (const frame of this.pushFrames(bytes)) {
+      this.handleJson(new TextDecoder().decode(frame));
+    }
+  }
+
+  private handleJson(text: string): void {
+    let message: unknown;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!isRecord(message)) return;
+    if (message.method === "events.batch") {
+      const params = isRecord(message.params) ? message.params : {};
+      const epoch = typeof params.stream_epoch === "string" ? params.stream_epoch : this.epoch;
+      this.epoch = epoch;
+      this.emit({
+        jsonrpc: "2.0",
+        method: "events.batch",
+        params: { stream_epoch: epoch, events: asEvents(params.events, epoch) },
+      });
+      this.onActivity?.();
+      return;
+    }
+    if (typeof message.id !== "number") return;
+    const method = this.methods.get(message.id);
+    if (method === "snapshot.get" && "result" in message) {
+      const snapshot = toSnapshot(message.result);
+      if (snapshot) {
+        this.epoch = snapshot.streamEpoch;
+        this.snapshotApplied = true;
+        this.emit({ jsonrpc: "2.0", method: "snapshot", params: { snapshot } });
+      }
+    }
+    if (method === "events.subscribe" && isRecord(message.result)) {
+      const status = message.result.status;
+      if (status === "live") this.subscribeStatus = "live";
+      if (status === "resync_required") {
+        this.subscribeStatus = "resync_required";
+        const latest = typeof message.result.latest_seq === "number" ? message.result.latest_seq : 0;
+        const epochRaw = message.result.current_stream_epoch;
+        const epoch = typeof epochRaw === "number" || typeof epochRaw === "string" ? String(epochRaw) : this.epoch;
+        this.epoch = epoch;
+        this.emit({
+          jsonrpc: "2.0",
+          method: "resync_required",
+          params: { stream_epoch: epoch, latest_seq: latest },
+        });
+      }
+    }
+    this.onActivity?.();
+  }
+
+  private emit(message: ShellPortMessage): void {
+    for (const listener of this.listeners) listener(message);
+  }
+
+  private pushFrames(chunk: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike>[] {
+    this.pending = this.pending.byteLength === 0 ? chunk.slice() : concat(this.pending, chunk);
+    const frames: Uint8Array<ArrayBufferLike>[] = [];
+    while (this.pending.byteLength >= 5) {
+      const view = new DataView(this.pending.buffer, this.pending.byteOffset, this.pending.byteLength);
+      const declared = view.getUint32(0, false);
+      if (declared > 1_048_576) {
+        this.pending = new Uint8Array(0);
+        break;
+      }
+      const channel = view.getUint8(4);
+      if (channel === 0) {
+        const total = 5 + declared;
+        if (this.pending.byteLength < total) break;
+        frames.push(this.pending.slice(5, total));
+        this.pending = this.pending.slice(total);
+        continue;
+      }
+      if (channel === 1) {
+        const total = 9 + declared;
+        if (this.pending.byteLength < total) break;
+        this.pending = this.pending.slice(total);
+        continue;
+      }
+      this.pending = new Uint8Array(0);
+      break;
+    }
+    return frames;
+  }
+}
+
+function requestId(message: ShellPortMessage): { id: number; method: string } | null {
+  if (!("id" in message) || typeof message.id !== "number") return null;
+  if (!("method" in message) || typeof message.method !== "string") return null;
+  return { id: message.id, method: message.method };
+}
+
+function toSnapshot(result: unknown): DaemonSnapshot | null {
+  if (!isRecord(result)) return null;
+  const seq = typeof result.as_of_seq === "number" ? result.as_of_seq : 0;
+  const epochRaw = result.stream_epoch;
+  const streamEpoch = typeof epochRaw === "number" || typeof epochRaw === "string" ? String(epochRaw) : "1";
+  const sections = isRecord(result.sections) ? result.sections : {};
+  const view = isRecord(sections.m1) ? sections.m1 : {};
+  const state = typeof view.state === "string" ? view.state : "";
+  return createDaemonSnapshot({
+    asOfSeq: seq,
+    streamEpoch,
+    project: LIVE_PROJECT,
+    run: runMode(state, view.live === true),
+  });
+}
+
+function runMode(state: string, live: boolean): RunMode {
+  if (!live || state.length === 0 || state === "IDLE" || state === "ACCEPTED" || state === "PARKED") return "idle";
+  return "running";
+}
+
+function asEvents(value: unknown, streamEpoch: string): DaemonEvent[] {
+  if (!Array.isArray(value)) return [];
+  const events: DaemonEvent[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.seq !== "number" || typeof item.type !== "string") continue;
+    events.push({
+      seq: item.seq,
+      streamEpoch: typeof item.streamEpoch === "string" ? item.streamEpoch : streamEpoch,
+      topic: typeof item.topic === "string" ? item.topic : "run",
+      type: item.type,
+      payload: item.payload ?? {},
+    });
+  }
+  return events;
+}
+
+function readBytes(data: unknown): Uint8Array | null {
+  if (typeof data === "string" && data.startsWith("bytes:")) return decodeBase64(data.slice("bytes:".length));
+  if (!isRecord(data) || data.type !== "bytes" || data.encoding !== "base64" || typeof data.payload !== "string") {
+    return null;
+  }
+  return decodeBase64(data.payload);
+}
+
+function encodeJsonFrame(payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(5 + payload.byteLength);
+  new DataView(out.buffer).setUint32(0, payload.byteLength, false);
+  out[4] = 0;
+  out.set(payload, 5);
+  return out;
+}
+
+function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
+  const out = new Uint8Array(left.byteLength + right.byteLength);
+  out.set(left, 0);
+  out.set(right, left.byteLength);
+  return out;
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let index = 0; index < bytes.byteLength; index += 1) {
+    binary += String.fromCharCode(bytes[index] ?? 0);
+  }
+  const encode = (globalThis as { btoa?: (value: string) => string }).btoa;
+  if (!encode) throw new Error("base64 encoder is unavailable");
+  return encode(binary);
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const decode = (globalThis as { atob?: (value: string) => string }).atob;
+  if (!decode) throw new Error("base64 decoder is unavailable");
+  const binary = decode(value);
+  const out = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+  return out;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}

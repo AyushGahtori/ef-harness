@@ -9,7 +9,12 @@ import { mountDesktopLifecycle, type MountedDesktopLifecycle } from "../main.js"
 import { ensureHarnessd, launchDetached } from "./launch.js";
 import { callDaemon, probeDaemon } from "./probe.js";
 import { M1_PRELOAD_CONTRACT, PRELOAD_CJS } from "./preload.js";
-import { ELECTRON_SECURITY_DEFAULTS, M1_CONTENT_SECURITY_POLICY, PRELOAD_EXPOSES } from "./security.js";
+import {
+  ELECTRON_SECURITY_DEFAULTS,
+  M1_CONTENT_SECURITY_POLICY,
+  PRELOAD_EXPOSES,
+  SHELL_CONTENT_SECURITY_POLICY,
+} from "./security.js";
 
 export interface DesktopOptions {
   readonly appVersion: string;
@@ -24,6 +29,7 @@ export interface DesktopOptions {
   readonly sandboxTier: string;
   readonly diffNote: string;
   readonly simTask: boolean;
+  readonly surface: "shell" | "m1";
 }
 
 interface WebContentsLike {
@@ -109,6 +115,7 @@ export interface DesktopRuntime {
 }
 
 const VIEWER_FILES = new Set(["index.html", "viewer.css", "viewer-client.js"]);
+const SHELL_FILES = new Set(["index.html", "app.js", "app.css"]);
 
 export async function startDesktopMain(host: ElectronHost, options: DesktopOptions): Promise<DesktopRuntime> {
   host.protocol.registerSchemesAsPrivileged([
@@ -171,7 +178,7 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
     fs.appendFileSync(file, `${Date.now()} app render-process-gone\n`);
   });
   await host.app.whenReady();
-  host.protocol.handle("ef-m1", (request) => serveViewer(options.viewerRoot, request.url));
+  host.protocol.handle("ef-m1", (request) => serveViewer(options, request.url));
   const preloadPath = writePreload(options.profileDir);
   const tokenFile = path.join(options.profileDir, "session.token");
   const restart = () => ensureRunning(options, tokenFile);
@@ -289,7 +296,7 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
   const security = {
     ...ELECTRON_SECURITY_DEFAULTS,
     preload: preloadPath,
-    csp: M1_CONTENT_SECURITY_POLICY,
+    csp: options.surface === "shell" ? SHELL_CONTENT_SECURITY_POLICY : M1_CONTENT_SECURITY_POLICY,
     preloadExposes: PRELOAD_EXPOSES,
     preloadContract: M1_PRELOAD_CONTRACT,
   };
@@ -381,15 +388,17 @@ function writePreload(profileDir: string): string {
   return file;
 }
 
-function serveViewer(viewerRoot: string, requestUrl: string): Response {
+function serveViewer(options: DesktopOptions, requestUrl: string): Response {
+  const allowed = options.surface === "shell" ? SHELL_FILES : VIEWER_FILES;
   const name = path.basename(new URL(requestUrl).pathname);
-  if (!VIEWER_FILES.has(name)) return new Response("not found", { status: 404 });
-  const file = path.join(viewerRoot, name);
+  if (!allowed.has(name)) return new Response("not found", { status: 404 });
+  const file = path.join(options.viewerRoot, name);
   const type = name.endsWith(".css") ? "text/css" : name.endsWith(".js") ? "text/javascript" : "text/html; charset=utf-8";
+  const policy = options.surface === "shell" ? SHELL_CONTENT_SECURITY_POLICY : M1_CONTENT_SECURITY_POLICY;
   return new Response(fs.readFileSync(file), {
     headers: {
       "content-type": type,
-      "content-security-policy": M1_CONTENT_SECURITY_POLICY,
+      "content-security-policy": policy,
     },
   });
 }

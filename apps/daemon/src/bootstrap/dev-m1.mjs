@@ -27,7 +27,11 @@ const child = spawn(electron, [entry], {
   cwd: root,
   stdio: "inherit",
   windowsHide: true,
-  env: { ...process.env, EF_HARNESS_SIM_TASK: process.env.EF_HARNESS_SIM_TASK ?? "1" },
+  env: {
+    ...process.env,
+    EF_HARNESS_SIM_TASK: process.env.EF_HARNESS_SIM_TASK ?? "1",
+    EF_HARNESS_SURFACE: process.env.EF_HARNESS_SURFACE ?? "m1",
+  },
 });
 child.on("exit", (code) => {
   process.exit(code ?? 0);

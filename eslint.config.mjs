@@ -6,6 +6,7 @@ import { DAG_RANK } from "./scripts/layers.mjs";
 const SOURCE_GLOBS = [
   "packages/**/*.ts",
   "apps/**/*.ts",
+  "apps/**/*.tsx",
   "spikes/**/*.ts",
   "corpus/**/*.ts",
   "benchmarks/**/*.ts",

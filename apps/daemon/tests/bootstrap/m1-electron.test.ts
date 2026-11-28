@@ -196,6 +196,7 @@ function viewerEnv(profile: string, pipe: string, input: { simStepMs: string; di
     EF_HARNESS_IDLE_MS: "120000",
     EF_HARNESS_SANDBOX_TIER: "C",
     EF_HARNESS_DIFF_NOTE: input.diffNote,
+    EF_HARNESS_SURFACE: "m1",
   };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_OPTIONS;

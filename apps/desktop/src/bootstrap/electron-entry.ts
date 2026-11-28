@@ -38,13 +38,19 @@ function numberEnv(value: string | undefined, fallback: number): number {
 const root = repositoryRoot(path.dirname(fileURLToPath(import.meta.url)));
 const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
 const user = os.userInfo().username.replace(/[^A-Za-z0-9._-]/g, "_") || "user";
+const surface = process.env.EF_HARNESS_SURFACE === "m1" ? "m1" : "shell";
+const viewerRoot =
+  surface === "m1"
+    ? path.join(root, "apps", "renderer", "src", "m1-viewer")
+    : path.join(root, "apps", "renderer", "dist", "app");
 
 void startDesktopMain(loadHost(), {
   appVersion: text(process.env.EF_HARNESS_APP_VERSION, "0.0.0"),
   appName: text(process.env.EF_HARNESS_APP_NAME, "EF Harness"),
   profileDir: text(process.env.EF_HARNESS_PROFILE, path.join(local, "EFHarness")),
   pipePath: text(process.env.EF_HARNESS_PIPE, `\\\\.\\pipe\\efharness-${user}`),
-  viewerRoot: path.join(root, "apps", "renderer", "src", "m1-viewer"),
+  viewerRoot,
+  surface,
   daemonScript: path.join(root, "apps", "daemon", "dist", "bootstrap", "harnessd-main.js"),
   execPath: process.execPath,
   idleMs: numberEnv(process.env.EF_HARNESS_IDLE_MS, 60_000),

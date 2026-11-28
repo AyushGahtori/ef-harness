@@ -68,6 +68,10 @@ export class PipeClientBridge {
         return;
       }
       const bytes = Buffer.from(payload);
+      const method = framedMethod(bytes);
+      if (method === "snapshot.get" || method === "events.subscribe") {
+        log(this.options.profileDir, `rpc ${method}`);
+      }
       if (bytes.byteLength > 0) this.socket.write(bytes);
     });
     if (this.authed) {
@@ -141,6 +145,7 @@ export class PipeClientBridge {
         if (message?.id === 1 && message.result) {
           this.authed = true;
           this.connecting = false;
+          log(this.options.profileDir, "rpc session.hello");
           this.postStatus("connected");
         }
         continue;
@@ -191,6 +196,19 @@ export class PipeClientBridge {
     const candidate = (process as unknown as { parentPort?: ParentLike }).parentPort;
     if (!candidate) throw new Error("pipe client must run inside an Electron utility process");
     return candidate;
+  }
+}
+
+function framedMethod(bytes: Uint8Array): string | null {
+  if (bytes.byteLength < 5) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const declared = view.getUint32(0, false);
+  if (view.getUint8(4) !== 0 || bytes.byteLength < 5 + declared) return null;
+  try {
+    const message = JSON.parse(Buffer.from(bytes.subarray(5, 5 + declared)).toString("utf8")) as { method?: unknown };
+    return typeof message.method === "string" ? message.method : null;
+  } catch {
+    return null;
   }
 }
 
