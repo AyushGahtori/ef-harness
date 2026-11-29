@@ -812,8 +812,15 @@ class StateDbKnowledgeGraph implements KnowledgeGraphRepo {
   listDecisions(): GraphStoredNode[] {
     return this.conn
       .all(
+        // Spec expansion materialises matrix *axis* nodes (`role.owner`, `entity.primaryrecord`, ...)
+        // with kind `decision` but no criterion. They are architecture inputs, not interview
+        // decisions, and discovery's decision parsing requires `fields.criterion`.
         `SELECT id, kind, version, title, text, fields, change_set, created_rev, updated_rev
-           FROM nodes WHERE kind = 'decision' AND status = 'active' ORDER BY id`,
+           FROM nodes
+          WHERE kind = 'decision'
+            AND status = 'active'
+            AND (fields ->> '$.criterion') IS NOT NULL
+          ORDER BY id`,
       )
       .map((row) => mapStoredNode(asRow(row)));
   }

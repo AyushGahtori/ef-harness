@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import type { TelemetryDb } from "@ef-harness/db";
+import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import {
+  BuildResumeParamsSchema,
   ChatSendParamsSchema,
+  ConnectionsRuntimeProbeParamsSchema,
   ConnectionsSaveKeyParamsSchema,
   ConnectionsUsageParamsSchema,
   DiscoveryAcceptRecommendedParamsSchema,
@@ -12,6 +14,8 @@ import {
   DiscoveryAutopilotParamsSchema,
   DiscoveryRephraseParamsSchema,
   DiscoverySkipOrDeferParamsSchema,
+  PlanApproveStartParamsSchema,
+  PlanGetParamsSchema,
   ProjectCreateParamsSchema,
   ProjectOpenParamsSchema,
   type UsageReceiptInput,
@@ -78,7 +82,11 @@ import {
 } from "../discovery/discovery-controller.js";
 import { insertUsageReceipts, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
-import { ProjectRuntimeManager } from "../project/project-runtime.js";
+import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
+import { ApprovalGateStore } from "../pipeline/approval-gate.js";
+import { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
+import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/project-runtime.js";
+import { SteeringHandler } from "../steering/steering-handler.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
@@ -97,6 +105,10 @@ export interface HarnessdOptions {
   readonly modelGateway?: ModelGateway;
   readonly transport?: ChatTransport;
   readonly defaultProjectsRoot?: string;
+  readonly openCodeBinaryPath?: string;
+  readonly probeOnStartup?: boolean;
+  readonly autoTriggerPipeline?: boolean;
+  readonly buildRunOptions?: BuildRunOptions;
 }
 
 export interface ShutdownReceipt {
@@ -157,6 +169,10 @@ export class HarnessDaemon {
   private modelGateway: ModelGateway | null = null;
   private projectRuntime: ProjectRuntimeManager | null = null;
   private discoveryController: DiscoveryController | null = null;
+  private pipelineOrchestrator: PipelineOrchestrator | null = null;
+  private buildCoordinator: BuildCoordinator | null = null;
+  private steeringHandler: SteeringHandler | null = null;
+  private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -196,6 +212,30 @@ export class HarnessDaemon {
       defaultProjectsRoot,
       onEvents: (events) => this.publishDiscoveryEvents(events),
     });
+    this.pipelineOrchestrator = new PipelineOrchestrator({
+      projectRuntime: this.projectRuntime,
+      modelGateway: this.modelGateway,
+      canvasSessionFor: (runtime) => this.canvasSessionForProject(runtime),
+      onEvents: (events) => this.publishBusEvents(events),
+    });
+    this.buildCoordinator = new BuildCoordinator({
+      projectRuntime: this.projectRuntime,
+      modelGateway: this.modelGateway,
+      pipelineOrchestrator: this.pipelineOrchestrator,
+      profileDir: this.opts.profileDir,
+      getBroker: () => this.bundle?.broker ?? null,
+      ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
+      onEvents: (events) => this.publishBusEvents(events),
+    });
+    this.steeringHandler = new SteeringHandler({
+      projectRuntime: this.projectRuntime,
+      modelGateway: this.modelGateway,
+      buildCoordinator: this.buildCoordinator,
+      onEvents: (events) => this.publishBusEvents(events),
+    });
+    if (!this.opts.simTask && this.opts.probeOnStartup !== false) {
+      await this.buildCoordinator.probeRuntime();
+    }
     opened.globalDb
       .prepare(
         "INSERT INTO meta(key, value) VALUES ('owner_pid', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -232,6 +272,19 @@ export class HarnessDaemon {
       this.insertEvent("task.parked");
     }
     for (const conn of [...this.clients]) this.drop(conn);
+    if (this.pipelineOrchestrator) {
+      await this.pipelineOrchestrator.abortAndAwait();
+    }
+    if (this.buildCoordinator) {
+      await this.buildCoordinator.stop(null, "daemon_shutdown");
+    }
+    if (this.steeringHandler) {
+      this.steeringHandler.close();
+    }
+    for (const session of this.projectCanvasSessions.values()) {
+      await session.close();
+    }
+    this.projectCanvasSessions.clear();
     if (this.canvasSessionValue) {
       await this.canvasSessionValue.close();
       this.canvasSessionValue = null;
@@ -248,6 +301,9 @@ export class HarnessDaemon {
       this.projectRuntime.close();
       this.projectRuntime = null;
     }
+    this.steeringHandler = null;
+    this.buildCoordinator = null;
+    this.pipelineOrchestrator = null;
     this.discoveryController = null;
     this.modelGateway = null;
     if (bundle) {
@@ -441,7 +497,7 @@ export class HarnessDaemon {
     this.touchIdle();
   }
 
-  private dispatch(conn: Conn, method: string, params: unknown, id: unknown): unknown {
+  private async dispatch(conn: Conn, method: string, params: unknown, id: unknown): Promise<unknown> {
     const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
     if (MUTATING.has(method)) {
       const op = typeof record.op_id === "string" ? record.op_id : "";
@@ -455,7 +511,7 @@ export class HarnessDaemon {
       const detach = method === "daemon.shutdown" && record.mode === "detach_ui_keep_running";
       const result = detach
         ? { accepted: true, pid: process.pid, daemonKeptRunning: true, mode: "detach_ui_keep_running" }
-        : this.mutate(method);
+        : await this.mutate(method, record);
       this.writeOp(op, method, hash, result);
       if ((method === "daemon.parkAndExit" || method === "daemon.shutdown") && !detach) {
         this.reply(conn, id, result);
@@ -502,28 +558,59 @@ export class HarnessDaemon {
     if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
     if (method === "discovery.skipOrDefer") return this.discoverySkipOrDeferRpc(record);
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
+    if (method === "plan.get") return this.planGetRpc(record);
+    if (method === "plan.approveStart") return this.planApproveStartRpc(record);
+    if (method === "build.resume") return this.buildResumeRpc(record);
+    if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "chat.send") return this.sendChat(record);
     if (method === "connections.usage") return this.usageReceipts(record);
     if (method === "runProbe") return runProbe(this.inspectorContext(), record);
     throw new RpcError(RPC_METHOD_NOT_FOUND, `method not found: ${method}`);
   }
 
-  private mutate(method: string): unknown {
+  private async mutate(method: string, params: Record<string, unknown>): Promise<unknown> {
     if (method === "build.stop") {
-      const stopped = this.task.stop();
-      if (stopped) this.publish("task.state");
-      return { stopped, state: this.task.view(this.windowCount()).state };
+      if (this.opts.simTask) {
+        const stopped = this.task.stop();
+        if (stopped) this.publish("task.state");
+        return { stopped, state: this.task.view(this.windowCount()).state };
+      }
+      await this.requireBuildCoordinator().stop(this.projectRuntime?.activeProject() ?? null, "rpc:build.stop");
+      return { stopped: true, state: "STOPPED" };
     }
     if (method === "build.start") {
-      if (this.task.current() !== "ACCEPTED" && !this.task.isActive()) {
-        this.task.begin(this.opts.simStepMs, () => this.publish("task.state"));
+      if (this.opts.simTask) {
+        if (this.task.current() !== "ACCEPTED" && !this.task.isActive()) {
+          this.task.begin(this.opts.simStepMs, () => this.publish("task.state"));
+        }
+        return { started: true, state: this.task.view(this.windowCount()).state };
       }
-      return { started: true, state: this.task.view(this.windowCount()).state };
+      const runtime = await this.requireDiscoveryController().ensureProject();
+      this.requireSteeringHandler().assertCanStartBuild(runtime);
+      const gate = new ApprovalGateStore(runtime.stateDb);
+      const decision = gate.canStartBuild();
+      if (!decision.allowed) {
+        throw new RpcError(RPC_INVALID_REQUEST, decision.reason);
+      }
+      const coordinator = this.requireBuildCoordinator();
+      if (params.wait === true) {
+        return coordinator.startBuild(runtime, this.opts.buildRunOptions);
+      }
+      void coordinator.startBuild(runtime, this.opts.buildRunOptions).catch((err) => {
+        this.log("error", "build coordinator run failed", {
+          cause: err instanceof Error ? err.message : "unknown",
+        });
+      });
+      return { started: true, state: "building" };
     }
     if (method === "build.pauseAll") {
-      const paused = this.task.pause();
-      if (paused) this.publish("task.state");
-      return { paused, state: this.task.view(this.windowCount()).state };
+      if (this.opts.simTask) {
+        const paused = this.task.pause();
+        if (paused) this.publish("task.state");
+        return { paused, state: this.task.view(this.windowCount()).state };
+      }
+      await this.requireBuildCoordinator().pauseAll(this.projectRuntime?.activeProject() ?? null, "rpc:build.pauseAll");
+      return { paused: true, state: "PAUSED" };
     }
     if (method === "daemon.parkAndExit" || method === "daemon.shutdown") {
       return { accepted: true, pid: process.pid };
@@ -579,6 +666,17 @@ export class HarnessDaemon {
     };
   }
 
+  private canvasSessionForProject(runtime: ActiveProjectRuntime): CanvasDaemonSession {
+    const existing = this.projectCanvasSessions.get(runtime.projectId);
+    if (existing) return existing;
+    const session = openCanvasDaemonSession({
+      state: runtime.stateDb,
+      profileDir: this.opts.profileDir,
+    });
+    this.projectCanvasSessions.set(runtime.projectId, session);
+    return session;
+  }
+
   private async snapshot(): Promise<unknown> {
     const view = this.task.view(this.windowCount());
     if (Buffer.byteLength(JSON.stringify(view), "utf8") > SNAPSHOT_SECTION_MAX_BYTES) {
@@ -587,14 +685,18 @@ export class HarnessDaemon {
     const controller = this.requireDiscoveryController();
     const projectRuntime = this.requireProjectRuntime();
     const modelGateway = this.requireModelGateway();
-    await controller.ensureProject();
+    const orchestrator = this.requirePipelineOrchestrator();
+    const coordinator = this.requireBuildCoordinator();
+    const steering = this.requireSteeringHandler();
+    const runtime = await controller.ensureProject();
     const activeProject = projectRuntime.activeProjectSummary();
+    const boardDb: SqlDb = this.opts.simTask ? this.requireState() : asSqlDb(runtime.stateDb);
     return {
       as_of_seq: this.latestSeq(),
       stream_epoch: this.epoch,
       sections: {
         m1: view,
-        board: readBoardProjection(this.requireState()),
+        board: readBoardProjection(boardDb),
         chat: { messages: controller.listChatMessages() },
         project: activeProject
           ? {
@@ -610,6 +712,12 @@ export class HarnessDaemon {
           : null,
         discovery: controller.snapshotSectionSync(),
         models: modelGateway.routingSummary(),
+        plan: orchestrator.planSnapshotSection(runtime),
+        planPreview: orchestrator.planPreviewSnapshotSection(runtime),
+        runtime: coordinator.runtimeSnapshotSection(runtime),
+        steering: steering.steeringSnapshotSection(runtime),
+        welcomeBack: steering.welcomeBackSnapshotSection(runtime),
+        architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
       },
       nextCursor: null,
     };
@@ -618,6 +726,7 @@ export class HarnessDaemon {
   private async openProjectRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = ProjectOpenParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireProjectRuntime().openProject(parsed);
+    const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
     return {
@@ -629,6 +738,7 @@ export class HarnessDaemon {
         phase: runtime.phase,
       },
       discovery: controller.snapshotSectionSync(),
+      welcomeBack,
     };
   }
 
@@ -639,6 +749,7 @@ export class HarnessDaemon {
       title: parsed.title,
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
     });
+    const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
     return {
@@ -650,32 +761,67 @@ export class HarnessDaemon {
         phase: runtime.phase,
       },
       discovery: controller.snapshotSectionSync(),
+      welcomeBack,
     };
   }
 
-  private discoveryAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
+  private async discoveryAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAnswerParamsSchema.parse(withoutOperation(params));
-    return this.requireDiscoveryController().answer(parsed);
+    const res = await this.requireDiscoveryController().answer(parsed);
+    this.maybeTriggerPipelineAfterDiscovery();
+    return res;
   }
 
-  private discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
+  private async discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAcceptRecommendedParamsSchema.parse(withoutOperation(params));
-    return this.requireDiscoveryController().acceptRecommended(parsed);
+    const res = await this.requireDiscoveryController().acceptRecommended(parsed);
+    this.maybeTriggerPipelineAfterDiscovery();
+    return res;
   }
 
-  private discoveryAutopilotRpc(params: Record<string, unknown>): Promise<unknown> {
+  private async discoveryAutopilotRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAutopilotParamsSchema.parse(withoutOperation(params));
-    return this.requireDiscoveryController().autopilot(parsed);
+    const res = await this.requireDiscoveryController().autopilot(parsed);
+    this.maybeTriggerPipelineAfterDiscovery();
+    return res;
   }
 
-  private discoverySkipOrDeferRpc(params: Record<string, unknown>): Promise<unknown> {
+  private async discoverySkipOrDeferRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoverySkipOrDeferParamsSchema.parse(withoutOperation(params));
-    return this.requireDiscoveryController().skipOrDefer(parsed);
+    const res = await this.requireDiscoveryController().skipOrDefer(parsed);
+    this.maybeTriggerPipelineAfterDiscovery();
+    return res;
   }
 
   private discoveryRephraseRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryRephraseParamsSchema.parse(withoutOperation(params));
     return this.requireDiscoveryController().rephrase(parsed);
+  }
+
+  private async planGetRpc(params: Record<string, unknown>): Promise<unknown> {
+    PlanGetParamsSchema.parse(withoutOperation(params));
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const orchestrator = this.requirePipelineOrchestrator();
+    return orchestrator.getPlanDetails(runtime);
+  }
+
+  private async planApproveStartRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = PlanApproveStartParamsSchema.parse(withoutOperation(params));
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const orchestrator = this.requirePipelineOrchestrator();
+    return orchestrator.approveStart(runtime, parsed);
+  }
+
+  private async buildResumeRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = BuildResumeParamsSchema.parse(withoutOperation(params));
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return this.requireSteeringHandler().resumeBuild(runtime, parsed);
+  }
+
+  private async connectionsRuntimeProbeRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = ConnectionsRuntimeProbeParamsSchema.parse(withoutOperation(params));
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return this.requireBuildCoordinator().probeRuntime(parsed.binaryPath, runtime);
   }
 
   private explain(params: Record<string, unknown>): unknown {
@@ -716,7 +862,9 @@ export class HarnessDaemon {
 
     if (runtime.phase === "discovering") {
       try {
-        return await controller.handleUserMessage(text, target, opId);
+        const res = await controller.handleUserMessage(text, target, opId);
+        this.maybeTriggerPipelineAfterDiscovery();
+        return res;
       } catch (error) {
         const safe = safeChatFailure(error);
         this.log("error", "discovery turn failed", {
@@ -726,6 +874,22 @@ export class HarnessDaemon {
         projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
         return { accepted: true, messages: controller.listChatMessages(), reply: null };
       }
+    }
+
+    if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") {
+      const steeringResult = await this.requireSteeringHandler().handleChatMessage(
+        runtime,
+        text,
+        target ?? undefined,
+        opId,
+      );
+      return {
+        accepted: true,
+        routed: steeringResult.routed,
+        messages: controller.listChatMessages(),
+        reply: steeringResult.reply,
+        steering: steeringResult,
+      };
     }
 
     projectRuntime.appendTurn({ role: "user", text, target });
@@ -907,6 +1071,22 @@ export class HarnessDaemon {
   private publish(type: string): void {
     const event = this.insertEvent(type);
     this.broadcastEvents([event]);
+  }
+
+  private maybeTriggerPipelineAfterDiscovery(): void {
+    if (this.opts.autoTriggerPipeline === false || this.stopped) return;
+    const controller = this.discoveryController;
+    const orchestrator = this.pipelineOrchestrator;
+    const runtime = this.projectRuntime?.activeProject();
+    if (!controller || !orchestrator || !runtime || runtime.phase !== "discovering") return;
+    const readiness = controller.snapshotSectionSync().readiness;
+    if (readiness && readiness.canStart.ready) {
+      orchestrator.triggerAutoIfReady(readiness);
+    }
+  }
+
+  private publishBusEvents(events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[]): void {
+    this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
   }
 
   private publishDiscoveryEvents(events: readonly DiscoveryBusEvent[]): void {
@@ -1169,6 +1349,21 @@ export class HarnessDaemon {
     return this.discoveryController;
   }
 
+  private requirePipelineOrchestrator(): PipelineOrchestrator {
+    if (!this.pipelineOrchestrator) throw new RpcError(RPC_INTERNAL_ERROR, "pipeline orchestrator is closed");
+    return this.pipelineOrchestrator;
+  }
+
+  private requireBuildCoordinator(): BuildCoordinator {
+    if (!this.buildCoordinator) throw new RpcError(RPC_INTERNAL_ERROR, "build coordinator is closed");
+    return this.buildCoordinator;
+  }
+
+  private requireSteeringHandler(): SteeringHandler {
+    if (!this.steeringHandler) throw new RpcError(RPC_INTERNAL_ERROR, "steering handler is closed");
+    return this.steeringHandler;
+  }
+
   private drop(conn: Conn): void {
     if (conn.dead) return;
     conn.dead = true;
@@ -1273,6 +1468,28 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function asSqlDb(projectDb: ProjectStateDb): SqlDb {
+  return {
+    prepare(sql: string) {
+      const stmt = projectDb.writer.prepare(sql);
+      return {
+        all(...args: unknown[]) {
+          return stmt.all(args as SqlValue[]);
+        },
+        get(...args: unknown[]) {
+          return stmt.get(args as SqlValue[]);
+        },
+        run(...args: unknown[]) {
+          return stmt.run(args as SqlValue[]);
+        },
+      };
+    },
+    exec(sql: string) {
+      projectDb.writer.exec(sql);
+    },
+  };
 }
 
 export function createHarnessDaemon(options: HarnessdOptions): HarnessDaemon {

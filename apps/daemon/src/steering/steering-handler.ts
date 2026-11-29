@@ -1,0 +1,941 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
+import type {
+  BuildResumeParams,
+  SteeringHoldSummary,
+  SteeringRouteSummary,
+  SteeringSnapshotSection,
+  WelcomeBackSnapshotSection,
+} from "@ef-harness/shared-contracts";
+import {
+  reentry,
+  router as steeringRouter,
+} from "@ef-harness/steering";
+import type { BuildCoordinator } from "../execution/build-coordinator.js";
+import type { ModelGateway } from "../models/model-gateway.js";
+import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
+
+const META_WELCOME_BACK = "welcome_back_gate_state";
+const META_STEERING_ROUTES = "steering_recent_routes";
+
+export interface SteeringEvent {
+  readonly type:
+    | "steering.routed"
+    | "steering.paused"
+    | "steering.stopped"
+    | "steering.scope_updated"
+    | "steering.welcome_back";
+  readonly payload: Record<string, unknown>;
+}
+
+export interface SteeringChatResult {
+  readonly routed: true;
+  readonly messageId: string;
+  readonly msgSeq: number;
+  readonly fastPath: boolean;
+  readonly status: string;
+  readonly intents: readonly string[];
+  readonly targetIds: readonly string[];
+  readonly reply: string;
+  readonly paused: boolean;
+  readonly stopped: boolean;
+}
+
+export interface SteeringHandlerOptions {
+  readonly projectRuntime: ProjectRuntimeManager;
+  readonly modelGateway: ModelGateway;
+  readonly buildCoordinator: BuildCoordinator;
+  readonly now?: () => number;
+  readonly onEvents?: (events: readonly SteeringEvent[]) => void;
+}
+
+function sqlAll(db: ProjectStateDb, sql: string, params: readonly SqlValue[] = []): Array<Record<string, unknown>> {
+  return db.writer.prepare(sql).all(params) as Array<Record<string, unknown>>;
+}
+
+function sqlGet(db: ProjectStateDb, sql: string, params: readonly SqlValue[] = []): Record<string, unknown> | undefined {
+  return db.writer.prepare(sql).get(params) as Record<string, unknown> | undefined;
+}
+
+function sqlRun(db: ProjectStateDb, sql: string, params: readonly SqlValue[] = []): void {
+  db.writer.prepare(sql).run(params);
+}
+
+/**
+ * Coordinates mid-build chat steering via `@ef-harness/steering` and enforces
+ * cold-open reconciliation behind `NoRunUntilResumeGate` until explicit `build.resume`.
+ */
+export class SteeringHandler {
+  private readonly now: () => number;
+  private readonly gateByProject = new Map<string, reentry.NoRunUntilResumeGate>();
+  private readonly welcomeByProject = new Map<string, WelcomeBackSnapshotSection>();
+  private readonly pausedBySteering = new Map<string, boolean>();
+  private readonly stoppedBySteering = new Map<string, boolean>();
+
+  constructor(private readonly opts: SteeringHandlerOptions) {
+    this.now = opts.now ?? (() => Date.now());
+  }
+
+  /**
+   * Reconciles a reopened project on open. If the project has active or interrupted
+   * build work, engages `NoRunUntilResumeGate` in `REENTRY_AWAITING_RESUME` and
+   * produces the reconciled welcome-back summary without dispatching workers.
+   */
+  reconcileOnOpen(runtime: ActiveProjectRuntime): WelcomeBackSnapshotSection {
+    const gate = new reentry.NoRunUntilResumeGate();
+    const snapshot = this.inspectReentryState(runtime);
+
+    const hasInterruptedOrActive =
+      snapshot.interruptedTaskIds.length > 0 ||
+      runtime.phase === "building" ||
+      runtime.phase === "verifying" ||
+      runtime.phase === "paused";
+
+    if (!hasInterruptedOrActive) {
+      gate.open({
+        reopen: "first_open",
+        untouchedNewIdleProject: true,
+        buildWasInProgress: false,
+        sleepMinutes: null,
+        repoChanged: false,
+        networkChanged: false,
+        offline: false,
+        forceHold: false,
+      });
+      this.gateByProject.set(runtime.projectId, gate);
+      const cleanModel: WelcomeBackSnapshotSection = {
+        showWelcome: false,
+        blockedUntilResume: false,
+        gatePhase: gate.phase,
+        projectName: runtime.title,
+        lastActiveLabel: "just now",
+        whereWeLeftOff: [],
+        whatChanged: [],
+        readyLines: [],
+        folderMissing: !fs.existsSync(runtime.workspaceDir),
+        interruptedTaskIds: [],
+        activeBuildWork: false,
+        resumedAt: null,
+      };
+      this.welcomeByProject.set(runtime.projectId, cleanModel);
+      this.saveWelcomeBack(runtime.stateDb, cleanModel);
+      return cleanModel;
+    }
+
+    gate.open({
+      reopen: "app_restart",
+      untouchedNewIdleProject: false,
+      buildWasInProgress: true,
+      sleepMinutes: null,
+      repoChanged: false,
+      networkChanged: false,
+      offline: false,
+      forceHold: true,
+    });
+    gate.markReconciliationFinished();
+    gate.grantResumeClearance();
+    this.gateByProject.set(runtime.projectId, gate);
+
+    const coldInput: reentry.ColdOpenInput = {
+      reopen: "app_restart",
+      nowIso: new Date(this.now()).toISOString(),
+      buildWasInProgress: true,
+      sleepMinutes: null,
+      offline: false,
+      repoChanged: false,
+      networkChanged: false,
+      forceHold: true,
+      lastActiveLabel: "just now",
+      gate,
+      ledger: reentry.createSpendLedger(),
+      snapshot: snapshot.stateDbSnapshot,
+    };
+
+    const ports = reentry.createReconcilePorts(snapshot.stateDbSnapshot, {
+      questions: {
+        listOpen: () => [...snapshot.stateDbSnapshot.questions],
+      },
+      views: {
+        scan: () => [],
+      },
+    });
+    const reconciler = new reentry.ColdOpenReconciler(ports);
+    const report = reconciler.reconcile(coldInput);
+    const model = reentry.toWelcomeBackModel(report, coldInput);
+
+    const persisted: WelcomeBackSnapshotSection = {
+      showWelcome: true,
+      blockedUntilResume: model.blockedUntilResume,
+      gatePhase: model.gatePhase,
+      projectName: model.projectName,
+      lastActiveLabel: model.lastActiveLabel,
+      whereWeLeftOff:
+        model.whereWeLeftOff.length > 0
+          ? [...model.whereWeLeftOff]
+          : [`${snapshot.interruptedTaskIds.length} active/interrupted task(s) awaiting Resume.`],
+      whatChanged: [...model.whatChanged],
+      readyLines: [...model.readyLines],
+      folderMissing: model.folderMissing,
+      interruptedTaskIds: [...snapshot.interruptedTaskIds],
+      activeBuildWork: true,
+      resumedAt: null,
+    };
+
+    this.welcomeByProject.set(runtime.projectId, persisted);
+    this.saveWelcomeBack(runtime.stateDb, persisted);
+    this.emit([{ type: "steering.welcome_back", payload: { projectId: runtime.projectId, ...persisted } }]);
+    return persisted;
+  }
+
+  assertCanStartBuild(runtime: ActiveProjectRuntime): void {
+    const gate = this.ensureGate(runtime);
+    gate.assertCan("start_worker");
+  }
+
+  async resumeBuild(
+    runtime: ActiveProjectRuntime,
+    params: BuildResumeParams,
+  ): Promise<{
+    readonly welcomeBack: WelcomeBackSnapshotSection;
+    readonly gatePhase: WelcomeBackSnapshotSection["gatePhase"];
+    readonly blockedUntilResume: boolean;
+    readonly resumedBuildStatus: string | null;
+  }> {
+    const gate = this.ensureGate(runtime);
+    if (gate.phase === reentry.REENTRY_AWAITING_RESUME || gate.phase === "REVIEWING_DRIFT" || gate.phase === "STAY_PAUSED") {
+      gate.markReconciliationFinished();
+      gate.grantResumeClearance();
+    }
+    const nextPhase = gate.click(params.action);
+    const blocked = nextPhase !== "OPEN" && nextPhase !== "RESUMED";
+
+    const current = this.welcomeBackSnapshotSection(runtime);
+    const nextWelcome: WelcomeBackSnapshotSection = {
+      ...current,
+      whereWeLeftOff: [...current.whereWeLeftOff],
+      whatChanged: [...current.whatChanged],
+      readyLines: [...current.readyLines],
+      interruptedTaskIds: [...current.interruptedTaskIds],
+      showWelcome: blocked,
+      blockedUntilResume: blocked,
+      gatePhase: nextPhase,
+      resumedAt: blocked ? null : this.now(),
+    };
+    this.welcomeByProject.set(runtime.projectId, nextWelcome);
+    this.saveWelcomeBack(runtime.stateDb, nextWelcome);
+
+    if (!blocked) {
+      this.pausedBySteering.set(runtime.projectId, false);
+      sqlRun(runtime.stateDb, "DELETE FROM task_holds WHERE reason = 'user_pause' AND source LIKE 'reentry%'");
+      if (runtime.phase === "paused") {
+        this.opts.projectRuntime.setPhase("building");
+      }
+    }
+
+    let resumedBuildStatus: string | null = null;
+    if (!blocked && params.action === "Resume") {
+      const countRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_runtime WHERE state <> 'ACCEPTED'");
+      const hasPending = Number(countRow?.n ?? 0) > 0;
+      if (hasPending && !this.opts.buildCoordinator.isRunning) {
+        const res = await this.opts.buildCoordinator.resumeBuild(runtime);
+        resumedBuildStatus = res.status;
+      }
+    }
+
+    return {
+      welcomeBack: nextWelcome,
+      gatePhase: nextPhase,
+      blockedUntilResume: blocked,
+      resumedBuildStatus,
+    };
+  }
+
+  async handleChatMessage(
+    runtime: ActiveProjectRuntime,
+    text: string,
+    target?: string,
+    messageId?: string,
+  ): Promise<SteeringChatResult> {
+    const trimmed = text.trim();
+    const msgId = messageId ?? `steer-${this.now()}-${crypto.randomBytes(3).toString("hex")}`;
+    const shortTasks = this.loadTaskCatalog(runtime.stateDb);
+    const normalizedLower = trimmed.toLowerCase();
+
+    let pausedNow = false;
+    let stoppedNow = false;
+    const replies: string[] = [];
+    const targetIds: string[] = [];
+    if (target) targetIds.push(target);
+
+    const resolveTargets = (clauseTargets: readonly string[]): string[] => {
+      const explicit = clauseTargets.filter((t) => shortTasks.some((task) => task.taskId === t));
+      if (explicit.length > 0) return explicit;
+      if (target && shortTasks.some((task) => task.taskId === target)) return [target];
+      return shortTasks
+        .filter((task) => {
+          const idMatch = normalizedLower.includes(task.taskId.toLowerCase());
+          const featureMatch = normalizedLower.includes(task.featureId.toLowerCase());
+          const titleTokens = task.title
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((tok) => tok.length >= 4);
+          const titleMatch = titleTokens.some((tok) => normalizedLower.includes(tok));
+          return idMatch || featureMatch || titleMatch;
+        })
+        .map((task) => task.taskId);
+    };
+
+    const kernelPort: steeringRouter.KernelControlPort = {
+      stop: (req) => {
+        stoppedNow = true;
+        this.stoppedBySteering.set(runtime.projectId, true);
+        void this.opts.buildCoordinator.stop(runtime, `steering:${req.messageId}`);
+        this.placeGlobalHold(runtime.stateDb, "user_pause", req.messageId);
+        replies.push("Build stop requested immediately; active workers terminated and WIP preserved.");
+        return { ok: true, detail: "stopped" };
+      },
+      pause: (req) => {
+        pausedNow = true;
+        this.pausedBySteering.set(runtime.projectId, true);
+        void this.opts.buildCoordinator.pauseAll(runtime, `steering:${req.messageId}`);
+        this.placeGlobalHold(runtime.stateDb, "user_pause", req.messageId);
+        replies.push("Build paused immediately; running workers parked cleanly.");
+        return { ok: true, detail: "paused" };
+      },
+    };
+
+    const dispatchPort: steeringRouter.ClauseDispatchPort = {
+      readOnlyQuery: () => {
+        const answer = this.answerReadOnlyStatus(runtime);
+        replies.push(answer);
+        return { ok: true, detail: answer };
+      },
+      answerQuestion: (clause) => {
+        const resolved = this.resolveInboxQuestion(runtime.stateDb, clause.clauseText, trimmed);
+        replies.push(resolved);
+        return { ok: true, detail: resolved };
+      },
+      editExisting: (clause) => {
+        const affected = resolveTargets(clause.targetCandidateIds);
+        for (const taskId of affected) {
+          if (!targetIds.includes(taskId)) targetIds.push(taskId);
+          this.placeTaskHold(runtime.stateDb, taskId, "requirement_change", msgId);
+        }
+        const msg =
+          affected.length > 0
+            ? `Held affected task(s) (${affected.join(", ")}) at safe boundary for requirement update; unaffected tasks continue.`
+            : "No active task matched the change request cleanly; recorded steering note without disrupting running tasks.";
+        replies.push(msg);
+        return { ok: true, detail: msg };
+      },
+      undoFeature: (clause) => {
+        const affected = resolveTargets(clause.targetCandidateIds);
+        for (const taskId of affected) {
+          if (!targetIds.includes(taskId)) targetIds.push(taskId);
+          this.placeTaskHold(runtime.stateDb, taskId, "requirement_change", msgId);
+        }
+        const msg =
+          affected.length > 0
+            ? `Held affected task(s) (${affected.join(", ")}) for feature undo.`
+            : "No active task matched feature undo target.";
+        replies.push(msg);
+        return { ok: true, detail: msg };
+      },
+      addNewFeature: (clause) => {
+        const created = this.addFeatureToScope(runtime.stateDb, clause.clauseText || trimmed);
+        if (!targetIds.includes(created.taskId)) targetIds.push(created.taskId);
+        const msg = `Added new feature "${created.featureId}" (${created.taskId}) to queued scope without holding active tasks.`;
+        replies.push(msg);
+        this.emit([{ type: "steering.scope_updated", payload: { ...created } }]);
+        return { ok: true, detail: msg };
+      },
+      reserveFeature: (clause) => {
+        const affected = resolveTargets(clause.targetCandidateIds);
+        for (const taskId of affected) {
+          if (!targetIds.includes(taskId)) targetIds.push(taskId);
+          this.placeTaskHold(runtime.stateDb, taskId, "user_pause", msgId);
+        }
+        const msg = `Reserved feature hold on ${affected.join(", ") || "matching scope"}.`;
+        replies.push(msg);
+        return { ok: true, detail: msg };
+      },
+      approve: () => {
+        const msg = "Recorded approval confirmation.";
+        replies.push(msg);
+        return { ok: true, detail: msg };
+      },
+      reject: () => {
+        const msg = "Recorded rejection confirmation.";
+        replies.push(msg);
+        return { ok: true, detail: msg };
+      },
+    };
+
+    this.opts.projectRuntime.appendTurn({
+      role: "user",
+      text: trimmed,
+      ...(target ? { target } : {}),
+    });
+
+    const routedReceipt = await this.submitThroughRouter(runtime, {
+      messageId: msgId,
+      text: trimmed,
+      kernelPort,
+      dispatchPort,
+      shortTasks,
+    });
+
+    if (stoppedNow) {
+      await this.opts.buildCoordinator.stop(runtime, `steering:${msgId}`);
+      this.emit([{ type: "steering.stopped", payload: { messageId: msgId } }]);
+    } else if (pausedNow) {
+      await this.opts.buildCoordinator.pauseAll(runtime, `steering:${msgId}`);
+      this.emit([{ type: "steering.paused", payload: { messageId: msgId } }]);
+    }
+
+    const replyText = replies.join(" ").trim() || "Steering update recorded.";
+    const intents = routedReceipt.clauses.map((c) => c.intentType);
+    this.appendRouteHistory(runtime.stateDb, {
+      messageId: routedReceipt.messageId,
+      msgSeq: routedReceipt.msgSeq,
+      text: trimmed,
+      status: routedReceipt.status,
+      fastPath: routedReceipt.fastPath,
+      intents,
+      targetIds,
+      reply: replyText,
+      createdAt: this.now(),
+    });
+
+    this.opts.projectRuntime.appendTurn({
+      role: "assistant",
+      text: replyText,
+      ...(target ? { target } : {}),
+    });
+
+    this.emit([
+      {
+        type: "steering.routed",
+        payload: {
+          messageId: routedReceipt.messageId,
+          msgSeq: routedReceipt.msgSeq,
+          fastPath: routedReceipt.fastPath,
+          intents,
+          targetIds,
+          paused: pausedNow,
+          stopped: stoppedNow,
+        },
+      },
+    ]);
+
+    return {
+      routed: true,
+      messageId: routedReceipt.messageId,
+      msgSeq: routedReceipt.msgSeq,
+      fastPath: routedReceipt.fastPath,
+      status: routedReceipt.status,
+      intents,
+      targetIds,
+      reply: replyText,
+      paused: pausedNow,
+      stopped: stoppedNow,
+    };
+  }
+
+  steeringSnapshotSection(runtime: ActiveProjectRuntime | null): SteeringSnapshotSection {
+    if (!runtime) {
+      return {
+        activeHolds: [],
+        pendingClarifications: [],
+        recentRoutes: [],
+        pausedBySteering: false,
+        stoppedBySteering: false,
+      };
+    }
+
+    const holdRows = sqlAll(
+      runtime.stateDb,
+      "SELECT task, reason, source, created_at FROM task_holds ORDER BY created_at DESC, task ASC",
+    );
+
+    const activeHolds: SteeringHoldSummary[] = holdRows
+      .filter((row) => typeof row.task === "string" && typeof row.reason === "string")
+      .map((row) => {
+        const reason = String(row.reason);
+        const source = typeof row.source === "string" ? row.source : "steering";
+        return {
+          taskId: String(row.task),
+          reason,
+          source,
+          summary: `${reason} (${source})`,
+        };
+      });
+
+    const recentRoutes = this.readRouteHistory(runtime.stateDb);
+    return {
+      activeHolds,
+      pendingClarifications: [],
+      recentRoutes,
+      pausedBySteering: this.pausedBySteering.get(runtime.projectId) ?? this.opts.buildCoordinator.isPaused,
+      stoppedBySteering: this.stoppedBySteering.get(runtime.projectId) ?? this.opts.buildCoordinator.isStopped,
+    };
+  }
+
+  welcomeBackSnapshotSection(runtime: ActiveProjectRuntime | null): WelcomeBackSnapshotSection {
+    if (!runtime) {
+      return {
+        showWelcome: false,
+        blockedUntilResume: false,
+        gatePhase: "OPEN",
+        projectName: "",
+        lastActiveLabel: "never",
+        whereWeLeftOff: [],
+        whatChanged: [],
+        readyLines: [],
+        folderMissing: false,
+        interruptedTaskIds: [],
+        activeBuildWork: false,
+        resumedAt: null,
+      };
+    }
+    const cached = this.welcomeByProject.get(runtime.projectId);
+    if (cached) return cached;
+    const raw = runtime.stateDb.getMeta(META_WELCOME_BACK);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as WelcomeBackSnapshotSection;
+        this.welcomeByProject.set(runtime.projectId, parsed);
+        return parsed;
+      } catch {
+        // Fall through to clean reconciliation.
+      }
+    }
+    return this.reconcileOnOpen(runtime);
+  }
+
+  close(): void {
+    this.gateByProject.clear();
+    this.welcomeByProject.clear();
+  }
+
+  private async submitThroughRouter(
+    runtime: ActiveProjectRuntime,
+    input: {
+      readonly messageId: string;
+      readonly text: string;
+      readonly kernelPort: steeringRouter.KernelControlPort;
+      readonly dispatchPort: steeringRouter.ClauseDispatchPort;
+      readonly shortTasks: readonly { readonly taskId: string; readonly featureId: string; readonly title: string }[];
+    },
+  ): Promise<steeringRouter.MessageReceipt> {
+    const stateDbPath = path.join(path.dirname(runtime.stateDbPath), "steering-router.db");
+    const graphNodes: steeringRouter.GraphNodeView[] = input.shortTasks.map((t) => ({
+      id: t.taskId,
+      kind: "task",
+      title: t.title,
+      text: t.title,
+      status: "active",
+      featureId: t.featureId,
+      aliases: [],
+      working: true,
+      ownerRole: null,
+    }));
+
+    const router = steeringRouter.openSteeringRouter({
+      stateDbPath,
+      now: this.now,
+      kernel: input.kernelPort,
+      dispatch: input.dispatchPort,
+      budget: {
+        spentMicroUsd: () => this.opts.modelGateway.spentMicroUsd(),
+      },
+      graph: {
+        getNode: (id: string) => graphNodes.find((n) => n.id === id) ?? null,
+        listActiveNodes: () => graphNodes,
+      },
+      model: {
+        usesProvider: false,
+        complete: (prompt) => this.classifyHeuristicRouterV1(prompt.messageText, input.shortTasks),
+      },
+    });
+    try {
+      return await router.submit({
+        messageId: input.messageId,
+        origin: "chat_composer",
+        text: input.text,
+        receivedAt: this.now(),
+      });
+    } finally {
+      router.close();
+    }
+  }
+
+  private classifyHeuristicRouterV1(
+    text: string,
+    tasks: readonly { readonly taskId: string; readonly featureId: string; readonly title: string }[],
+  ): steeringRouter.RouterV1 {
+    const lower = text.toLowerCase();
+    const matchedTargets = tasks
+      .filter(
+        (t) =>
+          lower.includes(t.taskId.toLowerCase()) ||
+          lower.includes(t.featureId.toLowerCase()) ||
+          t.title
+            .toLowerCase()
+            .split(/\s+/)
+            .some((w) => w.length >= 4 && lower.includes(w)),
+      )
+      .map((t) => t.taskId);
+
+    const targetId = matchedTargets[0] ?? null;
+    const span: steeringRouter.TextSpan = { start: 0, end: text.length };
+
+    const isQuestion =
+      lower.includes("?") ||
+      /^(what|how|which|where|why|status|progress|spend|cost|show|list)\b/.test(lower);
+    if (isQuestion) {
+      return {
+        clauses: [
+          {
+            span,
+            intent: "question",
+            target_id: targetId,
+            confidence: 0.95,
+            needs_clarification: false,
+          },
+        ],
+      };
+    }
+
+    if (/\b(add|new feature|also build|create feature|include)\b/.test(lower)) {
+      return {
+        clauses: [
+          {
+            span,
+            intent: "new_feature",
+            target_id: targetId,
+            confidence: 0.9,
+            needs_clarification: false,
+          },
+        ],
+      };
+    }
+
+    if (/\b(remove|undo|drop|cancel feature)\b/.test(lower)) {
+      return {
+        clauses: [
+          {
+            span,
+            intent: "remove",
+            target_id: targetId,
+            confidence: 0.9,
+            needs_clarification: false,
+          },
+        ],
+      };
+    }
+
+    if (/\b(change|update|modify|fix|switch|rename|adjust|instead)\b/.test(lower)) {
+      return {
+        clauses: [
+          {
+            span,
+            intent: "change",
+            target_id: targetId,
+            confidence: 0.9,
+            needs_clarification: false,
+          },
+        ],
+      };
+    }
+
+    return {
+      clauses: [
+        {
+          span,
+          intent: "question",
+          target_id: targetId,
+          confidence: 0.85,
+          needs_clarification: false,
+        },
+      ],
+    };
+  }
+
+  private answerReadOnlyStatus(runtime: ActiveProjectRuntime): string {
+    const rows = sqlAll(
+      runtime.stateDb,
+      "SELECT state, COUNT(*) AS n FROM task_runtime GROUP BY state ORDER BY state ASC",
+    );
+    const summaryParts = rows
+      .filter((r) => typeof r.state === "string")
+      .map((r) => `${String(r.state)}=${String(Number(r.n ?? 0))}`);
+    const holdsRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_holds");
+    const holdsCount = Number(holdsRow?.n ?? 0);
+    const spentMicro = this.opts.modelGateway.spentMicroUsd();
+    const spentDollars = (spentMicro / 1_000_000).toFixed(4);
+    const runtimeMode = this.opts.buildCoordinator.latestProbe?.activeRuntime ?? "none";
+    return `Build phase=${runtime.phase}; runtime=${runtimeMode}; tasks(${summaryParts.join(", ") || "none"}); holds=${holdsCount}; spend=$${spentDollars}.`;
+  }
+
+  private resolveInboxQuestion(db: ProjectStateDb, span: string, fallbackText: string): string {
+    const open = sqlGet(
+      db,
+      "SELECT id, subject FROM inbox_items WHERE status = 'open' ORDER BY created_at DESC LIMIT 1",
+    );
+    if (!open || typeof open.id !== "string") {
+      return `Recorded note: ${span || fallbackText}`;
+    }
+    sqlRun(db, "UPDATE inbox_items SET status = 'answered', resolved_at = ? WHERE id = ?", [this.now(), open.id]);
+    return `Answered inbox item ${open.id} (${typeof open.subject === "string" ? open.subject : "question"}).`;
+  }
+
+  private addFeatureToScope(
+    db: ProjectStateDb,
+    description: string,
+  ): { readonly featureId: string; readonly taskId: string } {
+    const suffix = randomSuffix();
+    const featureId = `feat-steer-${suffix}`;
+    const taskId = `task-steer-${suffix}`;
+    const csId = `cs-steer-${suffix}`;
+    const maxRevRow = sqlGet(db, "SELECT COALESCE(MAX(rev), 0) AS n FROM change_sets");
+    const rev = Number(maxRevRow?.n ?? 0) + 1;
+    const now = this.now();
+
+    sqlRun(
+      db,
+      "INSERT OR IGNORE INTO change_sets(id, rev, origin, author, created_at, summary) VALUES (?, ?, 'chat', 'steering', ?, ?)",
+      [csId, rev, now, `Add feature scope: ${description.slice(0, 120)}`],
+    );
+
+    const featureFields = JSON.stringify({ feature: featureId, description, source: "mid_build_steering" });
+    sqlRun(
+      db,
+      `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+       VALUES (?, 'feature', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      [
+        featureId,
+        crypto.createHash("sha256").update(featureFields).digest("hex"),
+        description.slice(0, 80),
+        description,
+        featureFields,
+        csId,
+        rev,
+        rev,
+      ],
+    );
+
+    const taskFields = JSON.stringify({ feature: featureId, write_scope: [`src/${featureId}/**`], band: "wave1" });
+    sqlRun(
+      db,
+      `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+       VALUES (?, 'task', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      [
+        taskId,
+        crypto.createHash("sha256").update(taskFields).digest("hex"),
+        description.slice(0, 80),
+        description,
+        taskFields,
+        csId,
+        rev,
+        rev,
+      ],
+    );
+
+    sqlRun(
+      db,
+      `INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev)
+       VALUES (?, ?, 'READY', 'L1', 1, 0, ?)`,
+      [taskId, featureId, rev],
+    );
+
+    return { featureId, taskId };
+  }
+
+  private placeTaskHold(db: ProjectStateDb, taskId: string, reason: string, source: string): void {
+    sqlRun(
+      db,
+      `INSERT OR REPLACE INTO task_holds(task, reason, source, created_at)
+       VALUES (?, ?, ?, ?)`,
+      [taskId, reason, source, this.now()],
+    );
+  }
+
+  private placeGlobalHold(db: ProjectStateDb, reason: string, source: string): void {
+    const rows = sqlAll(db, "SELECT task FROM task_runtime WHERE state <> 'ACCEPTED'");
+    for (const row of rows) {
+      if (typeof row.task === "string") {
+        this.placeTaskHold(db, row.task, reason, source);
+      }
+    }
+  }
+
+  private inspectReentryState(runtime: ActiveProjectRuntime): {
+    readonly stateDbSnapshot: reentry.StateDbSnapshot;
+    readonly interruptedTaskIds: readonly string[];
+  } {
+    const taskRows = sqlAll(
+      runtime.stateDb,
+      `SELECT tr.task, tr.state, n.title
+         FROM task_runtime tr
+         LEFT JOIN nodes n ON n.id = tr.task
+        WHERE tr.state <> 'ACCEPTED'
+        ORDER BY tr.task ASC`,
+    );
+
+    const attemptRows = sqlAll(
+      runtime.stateDb,
+      `SELECT id, task, state
+         FROM attempts
+        WHERE state IN ('running', 'parked', 'fenced')
+        ORDER BY started_at DESC`,
+    );
+
+    const inboxRows = sqlAll(
+      runtime.stateDb,
+      `SELECT id, subject, created_at
+         FROM inbox_items
+        WHERE status = 'open'
+        ORDER BY created_at DESC`,
+    );
+
+    const interruptedIds = new Set<string>();
+    for (const row of taskRows) {
+      if (
+        typeof row.task === "string" &&
+        (row.state === "CODING" || row.state === "LEASED" || row.state === "STATIC_AUDIT" || row.state === "CLEAN_VERIFY")
+      ) {
+        interruptedIds.add(row.task);
+      }
+    }
+    for (const row of attemptRows) {
+      if (typeof row.task === "string") {
+        interruptedIds.add(row.task);
+      }
+    }
+
+    const activeAttempts: reentry.AttemptRecord[] = attemptRows
+      .filter((r) => typeof r.id === "string" && typeof r.task === "string")
+      .map((r) => ({
+        id: String(r.id),
+        taskId: String(r.task),
+        status: r.state === "running" ? "WORKING" : "parked",
+        pid: null,
+        checkpointRef: null,
+        wipDiffPreserved: true,
+      }));
+
+    const remainingTasks = taskRows
+      .filter((r) => typeof r.task === "string")
+      .map((r) => ({
+        id: String(r.task),
+        title: typeof r.title === "string" ? r.title : String(r.task),
+      }));
+
+    const questions: reentry.OpenQuestionRecord[] = inboxRows
+      .filter((r) => typeof r.id === "string")
+      .map((r) => ({
+        id: String(r.id),
+        prompt: typeof r.subject === "string" ? r.subject : String(r.id),
+        openedAt: new Date(Number(r.created_at ?? this.now())).toISOString(),
+        targetFiles: [],
+        decisionContext: null,
+        neededByTaskId: null,
+        effectHint: null,
+        revalidation: "still_relevant",
+        sinceLabel: null,
+      }));
+
+    const stateDbSnapshot: reentry.StateDbSnapshot = {
+      projectId: runtime.projectId,
+      snapshotId: `reentry-${runtime.projectId}`,
+      projectName: runtime.title,
+      projectRoot: runtime.workspaceDir,
+      lastActiveAt: new Date(this.now()).toISOString(),
+      phaseLabel: runtime.phase,
+      whyStopped: "app_restart",
+      expectedIntegrationHead: "",
+      recordedBranch: "harness/integration",
+      recordedHead: "",
+      recordedOriginMain: null,
+      walOk: true,
+      walDetail: "ok",
+      attempts: activeAttempts,
+      remainingTasks,
+      parkedTasks: [],
+      finishedFeatures: [],
+      costEstimate: "$0.00",
+      windowLabel: "reopen",
+      lockHashes: { packageJson: null, pnpmLock: null },
+      viewHashes: [],
+      worktrees: [],
+      failedTasks: [],
+      connections: [],
+      cliVersions: [],
+      humanSteps: [],
+      questions,
+    };
+
+    return {
+      stateDbSnapshot,
+      interruptedTaskIds: [...interruptedIds],
+    };
+  }
+
+  private ensureGate(runtime: ActiveProjectRuntime): reentry.NoRunUntilResumeGate {
+    const existing = this.gateByProject.get(runtime.projectId);
+    if (existing) return existing;
+    this.reconcileOnOpen(runtime);
+    return this.gateByProject.get(runtime.projectId) ?? new reentry.NoRunUntilResumeGate();
+  }
+
+  private loadTaskCatalog(
+    db: ProjectStateDb,
+  ): Array<{ readonly taskId: string; readonly featureId: string; readonly title: string }> {
+    const rows = sqlAll(
+      db,
+      `SELECT tr.task AS task_id, tr.feature AS feature_id, COALESCE(n.title, tr.task) AS title
+         FROM task_runtime tr
+         LEFT JOIN nodes n ON n.id = tr.task
+        ORDER BY tr.task ASC`,
+    );
+    return rows
+      .filter((r) => typeof r.task_id === "string")
+      .map((r) => ({
+        taskId: String(r.task_id),
+        featureId: typeof r.feature_id === "string" ? r.feature_id : "feature",
+        title: typeof r.title === "string" ? r.title : String(r.task_id),
+      }));
+  }
+
+  private readRouteHistory(db: ProjectStateDb): SteeringRouteSummary[] {
+    const raw = db.getMeta(META_STEERING_ROUTES);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as SteeringRouteSummary[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private appendRouteHistory(db: ProjectStateDb, entry: SteeringRouteSummary): void {
+    const next = [...this.readRouteHistory(db), entry].slice(-25);
+    db.setMeta(META_STEERING_ROUTES, JSON.stringify(next));
+  }
+
+  private saveWelcomeBack(db: ProjectStateDb, state: WelcomeBackSnapshotSection): void {
+    db.setMeta(META_WELCOME_BACK, JSON.stringify(state));
+  }
+
+  private emit(events: readonly SteeringEvent[]): void {
+    if (!this.opts.onEvents || events.length === 0) return;
+    this.opts.onEvents(events);
+  }
+}
+
+function randomSuffix(): string {
+  return crypto.randomBytes(3).toString("hex");
+}

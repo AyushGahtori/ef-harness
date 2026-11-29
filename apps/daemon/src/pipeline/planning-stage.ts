@@ -300,7 +300,7 @@ export class PlanningStage {
     const planEpoch = input.planEpoch ?? 1;
     const currency: CurrencyKind = input.currency ?? "usd";
     const totalUnits = input.totalBudgetUnits ?? 20_000_000n;
-    const waveTokenBudget = input.waveTokenBudget ?? 200_000;
+    const waveTokenBudget = input.waveTokenBudget ?? defaultWaveTokenBudget(input.requirements.length);
     const parallelism = input.parallelism ?? { hardwareSlots: 4, providerSlots: 4, developerMax: 4 };
 
     const recipeGenerator = new Phase0RecipeGenerator();
@@ -1629,6 +1629,21 @@ function isOversizeRefusal(
   value: CompiledTaskBrief | MustBandOversizeRefusal | null,
 ): value is MustBandOversizeRefusal {
   return value !== null && "code" in value && value.code === "MustBandOversizeRefusal";
+}
+
+/**
+ * Default wave execution envelope for the paperwork ratio gate.
+ *
+ * `FeatureArchitectureSynthesizer` refuses a wave whose paperwork exceeds
+ * `FEATURE_ARCH_PAPERWORK_SHARE` (5%) of `waveTokenBudget`. Paperwork grows with the number of
+ * requirement specs (~350 tokens of shard text each), so a fixed envelope silently refuses any
+ * plan larger than ~28 requirements. Each requirement needs roughly 7k tokens of build work for
+ * its own paperwork to fit inside the 5% share, so the default envelope follows the plan size
+ * while staying at the 200k floor for small plans.
+ */
+function defaultWaveTokenBudget(requirementCount: number): number {
+  const perRequirement = 8_000;
+  return Math.max(200_000, Math.max(0, requirementCount) * perRequirement);
 }
 
 function toSafeMicroUsd(value: bigint): number {

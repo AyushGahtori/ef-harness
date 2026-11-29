@@ -54,6 +54,17 @@ export interface StateDbBoardRow {
   readonly updated_at_ms: number;
   readonly accepted_label: string | null;
   readonly spend_label: string | null;
+  readonly effective_state: string;
+  readonly opencode_session_id: string | null;
+  readonly attempt_runtime: string | null;
+  readonly candidate_commit: string | null;
+  readonly inbox_subject: string | null;
+  readonly artifact_diffs: readonly {
+    readonly artifactId: string;
+    readonly hash: string;
+    readonly bytes: number;
+    readonly preview: string | null;
+  }[];
 }
 
 export interface ThreePoolCapacitySnapshot {
@@ -126,9 +137,37 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
     requirements.set(text(row, "task"), number(row, "n"));
   }
   const attempts = new Map<string, Record<string, unknown>>();
-  for (const row of db.prepare("SELECT id, connection, model FROM attempts").all()) {
+  for (const row of db.prepare("SELECT id, connection, model, runtime, started_at, ended_at, outcome FROM attempts").all()) {
     if (isRecord(row) && typeof row.id === "string") attempts.set(row.id, row);
   }
+  const openCodeSessions = new Map<string, string>();
+  for (const row of db
+    .prepare("SELECT attempt, request_digest FROM turn_log WHERE tool_call = 'opencode.startSession'")
+    .all()) {
+    if (isRecord(row) && typeof row.attempt === "string" && typeof row.request_digest === "string") {
+      openCodeSessions.set(row.attempt, row.request_digest);
+    }
+  }
+  const candidatesByTask = new Map<string, string>();
+  for (const row of db
+    .prepare("SELECT task, commit_sha FROM candidates ORDER BY received_at DESC")
+    .all()) {
+    if (isRecord(row) && typeof row.task === "string" && typeof row.commit_sha === "string") {
+      if (!candidatesByTask.has(row.task)) candidatesByTask.set(row.task, row.commit_sha);
+    }
+  }
+  const diffsByTask = group(
+    db
+      .prepare(
+        `SELECT r.owner_id AS task, a.id AS artifact_id, a.hash AS hash, a.bytes AS bytes, a.line_index AS preview
+           FROM artifact_refs r
+           JOIN artifacts a ON a.id = r.artifact
+          WHERE r.owner_kind = 'task' AND a.kind = 'diff'
+          ORDER BY a.created_at DESC`,
+      )
+      .all(),
+    "task",
+  );
 
   let revision = 0;
   const projected: StateDbBoardRow[] = [];
@@ -141,6 +180,14 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
     const attempt = holder ? attempts.get(holder) : undefined;
     const connection = attempt ? textOr(attempt, "connection", "local") : "local";
     const provider = attempt ? textOr(attempt, "model", "local") : "local";
+    const attemptRuntime = attempt ? nullableText(attempt, "runtime") : null;
+    const opencodeSessionId = holder ? (openCodeSessions.get(holder) ?? null) : null;
+    const taskHolds = (holds.get(task) ?? []).map((hold) => {
+      const reason = text(hold, "reason");
+      const source = text(hold, "source");
+      return { reason, source, summary: `${reason} (${source})` };
+    });
+    const effectiveState = taskHolds.length > 0 && state !== "ACCEPTED" ? "HELD" : state;
     const openInbox = inbox.get(task)?.[0];
     const itemId = openInbox ? text(openInbox, "id") : null;
     const blockedTasks =
@@ -149,6 +196,12 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
         : subscribers
             .filter((row) => text(row, "item") === itemId && text(row, "task") !== task)
             .map((row) => text(row, "task"));
+    const diffs = (diffsByTask.get(task) ?? []).map((d: Record<string, unknown>) => ({
+      artifactId: text(d, "artifact_id"),
+      hash: text(d, "hash"),
+      bytes: number(d, "bytes"),
+      preview: nullableText(d, "preview"),
+    }));
     projected.push({
       task,
       feature: text(raw, "feature"),
@@ -161,11 +214,7 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
       connection_id: connection,
       connection_label: connection,
       provider_id: provider,
-      holds: (holds.get(task) ?? []).map((hold) => {
-        const reason = text(hold, "reason");
-        const source = text(hold, "source");
-        return { reason, source, summary: `${reason} (${source})` };
-      }),
+      holds: taskHolds,
       open_inbox_item: itemId,
       inbox_need: openInbox ? text(openInbox, "kind") : null,
       inbox_blocked_tasks: blockedTasks,
@@ -190,9 +239,15 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
       hint: null,
       status_event: null,
       requirement_count: requirements.get(task) ?? 0,
-      updated_at_ms: 0,
-      accepted_label: null,
+      updated_at_ms: attempt ? number(attempt, "started_at") : 0,
+      accepted_label: state === "ACCEPTED" ? (attempt ? nullableText(attempt, "outcome") : "Accepted") : null,
       spend_label: null,
+      effective_state: effectiveState,
+      opencode_session_id: opencodeSessionId,
+      attempt_runtime: attemptRuntime,
+      candidate_commit: candidatesByTask.get(task) ?? null,
+      inbox_subject: openInbox ? nullableText(openInbox, "subject") : null,
+      artifact_diffs: diffs,
     });
   }
   return { revision, tasks: projected, capacity: capacityFor(db, projected) };
