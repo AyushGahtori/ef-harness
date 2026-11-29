@@ -19,7 +19,10 @@ describe("full-lifecycle completeness", () => {
       expect(report.journeysExecuted).toBe(3);
       expect(report.journeysPassed).toBe(3);
       expect(report.skipped).toBe(0);
-      expect(report.durationMs).toBeLessThan(150_000);
+      // The greenfield journey now runs the real pipeline (discovery -> spec expansion ->
+      // architecture -> planning -> approval -> OpenCode execution -> verify -> integrate),
+      // so the suite budget covers real planning work instead of stage labels.
+      expect(report.durationMs).toBeLessThan(600_000);
       expect(report.leakedPids).toBe(0);
       expect(report.leakedTempDirs).toBe(0);
       expect(report.plaintextSecrets).toBe(0);
@@ -42,5 +45,5 @@ describe("full-lifecycle completeness", () => {
     } finally {
       fs.rmSync(reportDir, { recursive: true, force: true });
     }
-  }, 150_000);
+  }, 900_000);
 });

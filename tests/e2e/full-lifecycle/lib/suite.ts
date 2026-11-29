@@ -115,7 +115,7 @@ export class FullLifecycleMultiProjectE2eSuite {
       const previewA = slots.leasePort(41_000, "proj-a", "live-preview", now, now + 60_000);
       const previewB = slots.leasePort(41_001, "proj-b", "live-preview", now, now + 60_000);
       const durationMs = Math.max(0, Math.round(performance.now() - started));
-      if (durationMs >= 150_000) throw new Error(`suite took ${durationMs}ms`);
+      if (durationMs >= 600_000) throw new Error(`suite took ${durationMs}ms`);
       if (journeys.length !== 3) throw new Error("expected 3 journeys");
 
       const report: CrossMilestoneIntegrationReport = {

@@ -14,7 +14,7 @@ afterEach(() => {
 describe("daemon visual steer", () => {
   it("counts code-index references instead of a hardcoded screen total", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-steer-"));
-    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     fs.mkdirSync(path.join(dir, "src/components/ui"), { recursive: true });
     fs.writeFileSync(path.join(dir, "src/components/ui/button.tsx"), "export function Button() { return null; }\n");
     const index = CodeIndexDb.open({ filePath: path.join(dir, "code-index.db") });
@@ -41,7 +41,7 @@ describe("daemon visual steer", () => {
 
   it("resolves a missing data-ef-source path from the code index", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-steer-"));
-    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     fs.mkdirSync(path.join(dir, "src/legacy"), { recursive: true });
     fs.writeFileSync(path.join(dir, "src/legacy/RadixPortal.tsx"), "export function RadixPortal() { return null; }\n");
     const index = CodeIndexDb.open({ filePath: path.join(dir, "code-index.db") });

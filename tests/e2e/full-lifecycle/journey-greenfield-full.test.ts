@@ -9,5 +9,5 @@ describe("journey-greenfield-full", () => {
     expect(result.paperworkPct).toBeLessThanOrEqual(20);
     expect(result.silentStashes).toBe(0);
     expect(result.milestones).toContain("M6");
-  }, 30_000);
+  }, 600_000);
 });

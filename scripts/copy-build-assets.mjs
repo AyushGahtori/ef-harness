@@ -20,6 +20,11 @@ copyFile(
   path.join("packages", "dictation", "src", "vocabulary", "gpt2.tiktoken"),
   path.join("packages", "dictation", "dist", "vocabulary", "gpt2.tiktoken"),
 );
+// `helper-client` compiles the Windows Job Object helper from the .cs next to the built module.
+copyFile(
+  path.join("packages", "sandbox", "src", "job-objects", "win32-job-helper.cs"),
+  path.join("packages", "sandbox", "dist", "job-objects", "win32-job-helper.cs"),
+);
 copyDir(
   path.join("packages", "meta-lab", "src", "benchmarks", "fixtures"),
   path.join("packages", "meta-lab", "dist", "benchmarks", "fixtures"),
