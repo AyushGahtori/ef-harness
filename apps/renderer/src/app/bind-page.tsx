@@ -153,6 +153,11 @@ export function bindProductPage(
       paint();
       return;
     }
+    if (method.startsWith("plan.") || method.startsWith("build.") || method === "connections.runtimeProbe") {
+      shell.notePlanRpcResult(method, body);
+      paint();
+      return;
+    }
     if (
       method === "snapshot.get" ||
       method === "project.open" ||

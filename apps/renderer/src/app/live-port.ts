@@ -1,4 +1,14 @@
-import { createDaemonSnapshot } from "../shell/daemon-store.js";
+import {
+  createDaemonSnapshot,
+  parseDiscoverySection,
+  parseModelsSection,
+  parsePlanPreviewSection,
+  parsePlanSection,
+  parseProjectInfo,
+  parseRuntimeSection,
+  parseSteeringSection,
+  parseWelcomeBackSection,
+} from "../shell/daemon-store.js";
 import type { PreloadMessagePort, ShellPortMessage } from "../shell/ports.js";
 import type { DaemonEvent, DaemonSnapshot, InboxItem, RunMode } from "../shell/types.js";
 
@@ -9,6 +19,22 @@ export interface FramePort {
 }
 
 const LIVE_PROJECT = { id: "m1", name: "EF Harness", branch: "harness/integration" } as const;
+
+/**
+ * RPC replies the shell needs to act on. `snapshot.get` is handled separately (it rebuilds the
+ * whole store snapshot), and event-stream bookkeeping never needs a result callback.
+ */
+const FORWARDED_RPC_METHODS = new Set([
+  "connections.saveKey",
+  "connections.runtimeProbe",
+  "chat.send",
+  "plan.get",
+  "plan.approveStart",
+  "build.start",
+  "build.stop",
+  "build.pauseAll",
+  "build.resume",
+]);
 
 /**
  * Browser MessagePort adapter. The desktop utility speaks length-prefixed frames;
@@ -110,7 +136,7 @@ export class LivePreloadPort implements PreloadMessagePort {
         this.emit({ jsonrpc: "2.0", method: "snapshot", params: { snapshot } });
       }
     }
-    if (method === "connections.saveKey" || method === "chat.send") {
+    if (method && FORWARDED_RPC_METHODS.has(method)) {
       this.onRpcResult?.(method, "result" in message ? message.result : "error" in message ? message.error : null);
     }
     if (method === "events.subscribe" && isRecord(message.result)) {
@@ -187,6 +213,14 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
     project: LIVE_PROJECT,
     run: runMode(state, view.live === true),
     inbox: inboxFromChat(sections.chat),
+    projectInfo: sections.project === undefined ? null : parseProjectInfo(sections.project),
+    discovery: sections.discovery === undefined ? null : parseDiscoverySection(sections.discovery),
+    models: sections.models === undefined ? null : parseModelsSection(sections.models),
+    plan: sections.plan === undefined ? null : parsePlanSection(sections.plan),
+    planPreview: sections.planPreview === undefined ? null : parsePlanPreviewSection(sections.planPreview),
+    runtime: sections.runtime === undefined ? null : parseRuntimeSection(sections.runtime),
+    steering: sections.steering === undefined ? null : parseSteeringSection(sections.steering),
+    welcomeBack: sections.welcomeBack === undefined ? null : parseWelcomeBackSection(sections.welcomeBack),
   });
 }
 

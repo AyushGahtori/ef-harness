@@ -10,9 +10,12 @@ import {
   parseDiscoverySection,
   parseModelsSection,
   parseProjectInfo,
+  parseRuntimeSection,
+  parseWelcomeBackSection,
   spendFromModels,
 } from "./daemon-store.js";
 import {
+  CREW_PRESETS,
   DiscoveryQuestionCardSchema,
   DiscoveryReadinessSchema,
 } from "@ef-harness/shared-contracts";
@@ -161,6 +164,8 @@ export class SingleAppShell {
   private projectPickerOpen = false;
   private projectWorkspaceDraft = "";
   private projectTitleDraft = "";
+  private planPreset = "Balanced";
+  private planMessage = "";
 
   constructor(options: SingleAppShellOptions) {
     this.windowId = options.windowId ?? "main";
@@ -243,6 +248,7 @@ export class SingleAppShell {
     const modelsSpendSummary = daemon.models
       ? spendPrimary(spendFromModels(daemon.models))
       : spendPrimary(daemon.spend);
+    const planPreset = daemon.planPreview?.preset ?? this.planPreset;
     return {
       windowId: this.windowId,
       project: daemon.project,
@@ -300,6 +306,15 @@ export class SingleAppShell {
       projectWorkspaceDraft: this.projectWorkspaceDraft,
       projectTitleDraft: this.projectTitleDraft,
       modelsSpendSummary,
+      plan: daemon.plan,
+      planPreview: daemon.planPreview,
+      runtime: daemon.runtime,
+      steering: daemon.steering,
+      welcomeBack: daemon.welcomeBack,
+      planPreset: planPreset,
+      planMessage: this.planMessage,
+      buildStartEnabled: this.connection === "live" && daemon.planPreview !== null && daemon.planPreview.available,
+      planPresetOptions: CREW_PRESETS,
     };
   }
 
@@ -514,6 +529,24 @@ export class SingleAppShell {
       this.refresh();
       return;
     }
+    if (command === "plan-approve-start") {
+      const body = this.store.view();
+      this.approvePlanStart(body.planPreview?.preset ?? this.planPreset);
+      return;
+    }
+    if (command.startsWith("plan-preset:")) {
+      this.planPreset = decodePart(command.slice("plan-preset:".length));
+      this.refresh();
+      return;
+    }
+    if (command.startsWith("build-resume:")) {
+      this.resumeBuild(decodePart(command.slice("build-resume:".length)));
+      return;
+    }
+    if (command === "runtime-probe") {
+      this.probeRuntime();
+      return;
+    }
     if (command === "discovery-accept-recommended") {
       const card = this.store.view().discovery?.currentCard;
       this.acceptAllRecommended(card?.batchId, card ? "batch" : "open");
@@ -636,6 +669,94 @@ export class SingleAppShell {
       this.keyStatus = message.length > 0 ? message : "The key was not saved.";
     }
     this.refresh();
+  }
+
+  /** Explicit `Start build` click: approves the plan preview, then asks the coordinator to run. */
+  approvePlanStart(preset: string): void {
+    this.planPreset = preset;
+    this.planMessage = "Approving the plan…";
+    this.refresh();
+    this.requestPlanRpc("plan.approveStart", {
+      preset,
+      explicitStartBuildClick: true,
+    });
+  }
+
+  resumeBuild(action: string): void {
+    this.planMessage = action === "Resume" ? "Resuming the build…" : "Applying your resume choice…";
+    this.refresh();
+    this.requestPlanRpc("build.resume", { action });
+  }
+
+  probeRuntime(): void {
+    this.planMessage = "Probing the coding runtime…";
+    this.refresh();
+    this.requestPlanRpc("connections.runtimeProbe", {});
+  }
+
+  notePlanRpcResult(method: string, body: unknown): void {
+    const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    if (isRpcFailure(record)) {
+      this.planMessage = rpcFailureText(record);
+      this.refresh();
+      return;
+    }
+    if (method === "plan.approveStart") {
+      if (record.approved === true) {
+        this.planMessage = "Plan approved. Sending the build start signal…";
+        this.requestPlanRpc("build.start", { wait: false });
+      } else {
+        const approval = record.approval && typeof record.approval === "object" ? (record.approval as Record<string, unknown>) : {};
+        const decision = approval.decision && typeof approval.decision === "object" ? (approval.decision as Record<string, unknown>) : {};
+        this.planMessage =
+          typeof decision.message === "string" && decision.message.length > 0
+            ? decision.message
+            : "The plan was not approved.";
+      }
+      this.refresh();
+      return;
+    }
+    if (method === "build.start") {
+      this.planMessage = record.started === true ? "Build started." : "The build did not start.";
+      this.refresh();
+      return;
+    }
+    if (method === "build.resume") {
+      const welcomeBack = parseWelcomeBackSection(record.welcomeBack);
+      if (welcomeBack) this.store.setWelcomeBack(welcomeBack);
+      const resumed = typeof record.resumedBuildStatus === "string" ? record.resumedBuildStatus : "";
+      this.planMessage =
+        resumed.length > 0
+          ? `Build ${resumed}.`
+          : record.blockedUntilResume === true
+            ? "Still paused. Choose Resume when you are ready."
+            : "Welcome-back gate cleared.";
+      this.refresh();
+      return;
+    }
+    if (method === "connections.runtimeProbe") {
+      const runtime = parseRuntimeSection(body);
+      if (runtime) this.store.setRuntime(runtime);
+      this.planMessage =
+        runtime && runtime.fallbackActive
+          ? (runtime.fallbackNotice ?? "Falling back to @ef-harness/worker-loop.")
+          : runtime
+            ? `Runtime ready: ${runtime.activeRuntime}.`
+            : "The runtime probe returned no status.";
+      this.refresh();
+    }
+  }
+
+  private requestPlanRpc(method: string, params: Record<string, unknown>): void {
+    this.keyRpcId += 1;
+    const id = this.keyRpcId;
+    this.client.postMessage({
+      jsonrpc: "2.0",
+      id,
+      method,
+      op_id: `plan-${String(id)}`,
+      params: { project: this.viewModel().project.id, ...params },
+    } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
   }
 
   noteUpdateStatus(notice: { phase?: unknown; behind?: unknown; message?: unknown }): void {
@@ -1361,6 +1482,16 @@ function chatFailureText(body: unknown): string {
     if (message.length > 0 && !message.includes("sk-")) return message;
   }
   return "The message could not be sent.";
+}
+
+/** JSON-RPC error object forwarded by the preload bridge. */
+function isRpcFailure(record: Record<string, unknown>): boolean {
+  return typeof record.code === "number" && typeof record.message === "string" && !("approved" in record);
+}
+
+function rpcFailureText(record: Record<string, unknown>): string {
+  const message = typeof record.message === "string" ? record.message.replace(/\s+/g, " ").trim().slice(0, 240) : "";
+  return message.length > 0 ? message : "The daemon rejected that request.";
 }
 
 function resolveFocusedQuestionId(

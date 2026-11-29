@@ -53,8 +53,10 @@ import { h } from "../shell/dom.js";
 import { MemoryLatencySink, MemoryPressureHysteresis } from "../shell/ports.js";
 import { MemoryPreferenceStore } from "../shell/preferences.js";
 import { SingleAppShell } from "../shell/shell.js";
-import type { ShellSlotRegistry } from "../shell/types.js";
+import type { ShellSlotRegistry, ShellViewModel } from "../shell/types.js";
+import { escapeHtml } from "./escape.js";
 import { LivePreloadPort, type FramePort } from "./live-port.js";
+import { renderRuntimeStatus, renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js";
 
 const CAPACITY: ThreePoolCapacitySnapshot = {
   thinkingUsed: 0,
@@ -216,10 +218,11 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
     center: {
       office: {
         ownerTask: "Task 162",
-        render: () =>
+        render: (model) =>
           createElement(
             "div",
             null,
+            welcomeBackHtml(model),
             htmlSection(
               "discovery",
               `<p>${escapeHtml(discovery.leftRail.stageChip ?? "Discover")}</p><ul>${discovery.leftRail.sections
@@ -227,6 +230,16 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
                 .join("")}</ul>`,
             ),
             htmlSection("office-view", office.coordinator.renderMirrorHtml()),
+          ),
+      },
+      "spec-plan": {
+        ownerTask: "Task 159",
+        render: (model) =>
+          createElement(
+            "div",
+            { "data-tab": "spec-plan" },
+            welcomeBackHtml(model),
+            htmlSection("spec-plan", renderSpecPlanSurface(model)),
           ),
       },
       board: {
@@ -253,7 +266,16 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
       },
       ship: {
         ownerTask: "Task 178",
-        render: () => htmlSection("connections", renderConnectionsHtml(connections.snapshot())),
+        render: (model) =>
+          createElement(
+            "div",
+            { "data-tab": "ship" },
+            htmlSection(
+              "runtime",
+              `${renderRuntimeStatus(model.runtime)}<button type="button" data-command="runtime-probe">Probe coding runtime</button>`,
+            ),
+            htmlSection("connections", renderConnectionsHtml(connections.snapshot())),
+          ),
       },
       diagnostics: {
         ownerTask: diagnostics.ownerTask,
@@ -304,6 +326,11 @@ function htmlSection(
     ...extra,
     dangerouslySetInnerHTML: { __html: markup },
   });
+}
+
+function welcomeBackHtml(model: ShellViewModel): ReactNode {
+  const markup = renderWelcomeBackPanel(model.welcomeBack);
+  return markup.length === 0 ? null : htmlSection("welcome-back-gate", markup);
 }
 
 class MemoryCanvasShell implements ShellLayoutContextPort {
@@ -485,12 +512,4 @@ function elementHtml(node: VNode): string {
   const label = node.props.ariaLabel ? ` aria-label="${escapeHtml(node.props.ariaLabel)}"` : "";
   const children = node.children.map((child) => vnodeHtml(child)).join("");
   return `<${tag}${label}>${children}</${tag}>`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }

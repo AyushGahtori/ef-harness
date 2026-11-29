@@ -4,7 +4,12 @@ import {
   DiscoveryReadinessSchema,
   DiscoverySnapshotSectionSchema,
   ModelRoutingSnapshotSectionSchema,
+  PlanPreviewSnapshotSectionSchema,
+  PlanSnapshotSectionSchema,
   ProjectSnapshotInfoSchema,
+  RuntimeSnapshotSectionSchema,
+  SteeringSnapshotSectionSchema,
+  WelcomeBackSnapshotSectionSchema,
   normalizeGovernorPressure,
 } from "@ef-harness/shared-contracts";
 import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/types.js";
@@ -22,11 +27,16 @@ import type {
   DiscoverySnapshotSection,
   InboxItem,
   ModelRoutingSnapshotSection,
+  PlanPreviewSnapshotSection,
+  PlanSnapshotSection,
   PressureSnapshot,
   ProjectSnapshotInfo,
   RunMode,
+  RuntimeSnapshotSection,
   SpendEntry,
   SpendState,
+  SteeringSnapshotSection,
+  WelcomeBackSnapshotSection,
   WorkerView,
 } from "./types.js";
 import { defaultProject } from "./ports.js";
@@ -160,6 +170,31 @@ export function parseModelsSection(value: unknown): ModelRoutingSnapshotSection 
   return parsed.success ? parsed.data : null;
 }
 
+export function parsePlanSection(value: unknown): PlanSnapshotSection | null {
+  const parsed = PlanSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parsePlanPreviewSection(value: unknown): PlanPreviewSnapshotSection | null {
+  const parsed = PlanPreviewSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseRuntimeSection(value: unknown): RuntimeSnapshotSection | null {
+  const parsed = RuntimeSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseSteeringSection(value: unknown): SteeringSnapshotSection | null {
+  const parsed = SteeringSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseWelcomeBackSection(value: unknown): WelcomeBackSnapshotSection | null {
+  const parsed = WelcomeBackSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 function parseQuestionCardUpdate(value: unknown): { readonly present: boolean; readonly card: DiscoveryQuestionCard | null } {
   if (value === null) return { present: true, card: null };
   const parsed = DiscoveryQuestionCardSchema.safeParse(value);
@@ -181,6 +216,16 @@ function parseChosenForYouList(value: unknown): readonly ChosenForYouEntry[] | n
   return entries;
 }
 
+/**
+ * Snapshot section application: `undefined` means "leave the stored section alone"
+ * (section absent or failed validation), `null` means "the daemon cleared it".
+ */
+function applySection<T>(value: unknown, parse: (raw: unknown) => T | null): T | null | undefined {
+  if (value === null) return null;
+  const parsed = parse(value);
+  return parsed === null ? undefined : parsed;
+}
+
 export function createDaemonSnapshot(
   patch: Partial<Omit<DaemonSnapshot, "project" | "spend" | "governor">> & {
     project?: DaemonSnapshot["project"];
@@ -191,6 +236,11 @@ export function createDaemonSnapshot(
     projectInfo?: ProjectSnapshotInfo | null;
     discovery?: DiscoverySnapshotSection | null;
     models?: ModelRoutingSnapshotSection | null;
+    plan?: PlanSnapshotSection | null;
+    planPreview?: PlanPreviewSnapshotSection | null;
+    runtime?: RuntimeSnapshotSection | null;
+    steering?: SteeringSnapshotSection | null;
+    welcomeBack?: WelcomeBackSnapshotSection | null;
   } = {},
 ): DaemonSnapshot {
   const models = patch.models ?? null;
@@ -220,6 +270,11 @@ export function createDaemonSnapshot(
     projectInfo,
     discovery: patch.discovery ?? null,
     models,
+    plan: patch.plan ?? null,
+    planPreview: patch.planPreview ?? null,
+    runtime: patch.runtime ?? null,
+    steering: patch.steering ?? null,
+    welcomeBack: patch.welcomeBack ?? null,
   };
 }
 
@@ -343,6 +398,31 @@ export class DaemonStore {
     this.emit();
   }
 
+  setPlan(plan: PlanSnapshotSection | null): void {
+    this.viewState = { ...this.viewState, plan: clonePlan(plan) };
+    this.emit();
+  }
+
+  setPlanPreview(planPreview: PlanPreviewSnapshotSection | null): void {
+    this.viewState = { ...this.viewState, planPreview: planPreview ? { ...planPreview } : null };
+    this.emit();
+  }
+
+  setRuntime(runtime: RuntimeSnapshotSection | null): void {
+    this.viewState = { ...this.viewState, runtime: cloneRuntime(runtime) };
+    this.emit();
+  }
+
+  setSteering(steering: SteeringSnapshotSection | null): void {
+    this.viewState = { ...this.viewState, steering: cloneSteering(steering) };
+    this.emit();
+  }
+
+  setWelcomeBack(welcomeBack: WelcomeBackSnapshotSection | null): void {
+    this.viewState = { ...this.viewState, welcomeBack: cloneWelcomeBack(welcomeBack) };
+    this.emit();
+  }
+
   applySections(sections: unknown): void {
     if (!isRecord(sections)) return;
     let changed = false;
@@ -386,6 +466,41 @@ export class DaemonStore {
           next = { ...next, models: cloneModels(models), spend: spendFromModels(models) };
           changed = true;
         }
+      }
+    }
+    if ("plan" in sections) {
+      const applied = applySection(sections.plan, parsePlanSection);
+      if (applied !== undefined) {
+        next = { ...next, plan: applied };
+        changed = true;
+      }
+    }
+    if ("planPreview" in sections) {
+      const applied = applySection(sections.planPreview, parsePlanPreviewSection);
+      if (applied !== undefined) {
+        next = { ...next, planPreview: applied };
+        changed = true;
+      }
+    }
+    if ("runtime" in sections) {
+      const applied = applySection(sections.runtime, parseRuntimeSection);
+      if (applied !== undefined) {
+        next = { ...next, runtime: applied };
+        changed = true;
+      }
+    }
+    if ("steering" in sections) {
+      const applied = applySection(sections.steering, parseSteeringSection);
+      if (applied !== undefined) {
+        next = { ...next, steering: applied };
+        changed = true;
+      }
+    }
+    if ("welcomeBack" in sections) {
+      const applied = applySection(sections.welcomeBack, parseWelcomeBackSection);
+      if (applied !== undefined) {
+        next = { ...next, welcomeBack: applied };
+        changed = true;
       }
     }
     if (changed) {
@@ -590,6 +705,61 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     projectInfo: snapshot.projectInfo ? { ...snapshot.projectInfo } : null,
     discovery: cloneDiscovery(snapshot.discovery),
     models: cloneModels(snapshot.models),
+    plan: clonePlan(snapshot.plan),
+    planPreview: snapshot.planPreview ? { ...snapshot.planPreview } : null,
+    runtime: cloneRuntime(snapshot.runtime),
+    steering: cloneSteering(snapshot.steering),
+    welcomeBack: cloneWelcomeBack(snapshot.welcomeBack),
+  };
+}
+
+function clonePlan(plan: PlanSnapshotSection | null | undefined): PlanSnapshotSection | null {
+  if (!plan) return null;
+  return {
+    ...plan,
+    features: plan.features.map((feature) => ({ ...feature, dependsOn: [...feature.dependsOn] })),
+    tasks: plan.tasks.map((task) => ({
+      ...task,
+      writeScope: [...task.writeScope],
+      dependsOn: [...task.dependsOn],
+      implementsRequirementIds: [...task.implementsRequirementIds],
+    })),
+    exportedFiles: [...plan.exportedFiles],
+  };
+}
+
+function cloneRuntime(runtime: RuntimeSnapshotSection | null | undefined): RuntimeSnapshotSection | null {
+  if (!runtime) return null;
+  return {
+    ...runtime,
+    activeSessions: runtime.activeSessions.map((session) => ({ ...session })),
+    probe: runtime.probe ? { ...runtime.probe } : null,
+    auth: runtime.auth ? { ...runtime.auth } : null,
+  };
+}
+
+function cloneSteering(steering: SteeringSnapshotSection | null | undefined): SteeringSnapshotSection | null {
+  if (!steering) return null;
+  return {
+    ...steering,
+    activeHolds: steering.activeHolds.map((hold) => ({ ...hold })),
+    pendingClarifications: [...steering.pendingClarifications],
+    recentRoutes: steering.recentRoutes.map((route) => ({
+      ...route,
+      intents: [...route.intents],
+      targetIds: [...route.targetIds],
+    })),
+  };
+}
+
+function cloneWelcomeBack(welcomeBack: WelcomeBackSnapshotSection | null | undefined): WelcomeBackSnapshotSection | null {
+  if (!welcomeBack) return null;
+  return {
+    ...welcomeBack,
+    whereWeLeftOff: [...welcomeBack.whereWeLeftOff],
+    whatChanged: [...welcomeBack.whatChanged],
+    readyLines: [...welcomeBack.readyLines],
+    interruptedTaskIds: [...welcomeBack.interruptedTaskIds],
   };
 }
 

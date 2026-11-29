@@ -10,7 +10,12 @@ import type {
   GovernorPressure,
   ModelRoutingSnapshotSection,
   OpeningReviewSnapshot,
+  PlanPreviewSnapshotSection,
+  PlanSnapshotSection,
   ProjectSnapshotInfo,
+  RuntimeSnapshotSection,
+  SteeringSnapshotSection,
+  WelcomeBackSnapshotSection,
 } from "@ef-harness/shared-contracts";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -25,7 +30,12 @@ export type {
   DiscoverySnapshotSection,
   ModelRoutingSnapshotSection,
   OpeningReviewSnapshot,
+  PlanPreviewSnapshotSection,
+  PlanSnapshotSection,
   ProjectSnapshotInfo,
+  RuntimeSnapshotSection,
+  SteeringSnapshotSection,
+  WelcomeBackSnapshotSection,
 };
 
 export const TOP_BAR_HEIGHT_PX = 48;
@@ -203,6 +213,11 @@ export interface DaemonSnapshot {
   projectInfo?: ProjectSnapshotInfo | null;
   discovery?: DiscoverySnapshotSection | null;
   models?: ModelRoutingSnapshotSection | null;
+  plan?: PlanSnapshotSection | null;
+  planPreview?: PlanPreviewSnapshotSection | null;
+  runtime?: RuntimeSnapshotSection | null;
+  steering?: SteeringSnapshotSection | null;
+  welcomeBack?: WelcomeBackSnapshotSection | null;
 }
 
 export interface DaemonView {
@@ -217,6 +232,11 @@ export interface DaemonView {
   projectInfo: ProjectSnapshotInfo | null;
   discovery: DiscoverySnapshotSection | null;
   models: ModelRoutingSnapshotSection | null;
+  plan: PlanSnapshotSection | null;
+  planPreview: PlanPreviewSnapshotSection | null;
+  runtime: RuntimeSnapshotSection | null;
+  steering: SteeringSnapshotSection | null;
+  welcomeBack: WelcomeBackSnapshotSection | null;
 }
 
 export interface ShellViewModel {
@@ -275,6 +295,15 @@ export interface ShellViewModel {
   projectWorkspaceDraft: string;
   projectTitleDraft: string;
   modelsSpendSummary: string;
+  plan: PlanSnapshotSection | null;
+  planPreview: PlanPreviewSnapshotSection | null;
+  runtime: RuntimeSnapshotSection | null;
+  steering: SteeringSnapshotSection | null;
+  welcomeBack: WelcomeBackSnapshotSection | null;
+  planPreset: string;
+  planMessage: string;
+  buildStartEnabled: boolean;
+  planPresetOptions: readonly string[];
 }
 
 export type AppUpdatePhase = "hidden" | "behind" | "updating" | "restarting" | "error";
