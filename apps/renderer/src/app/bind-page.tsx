@@ -10,6 +10,15 @@ export interface ProductPageShell {
   noteUpdateStatus(status: { phase?: unknown; behind?: unknown; message?: unknown }): void;
   applyKey(input: KeyInput): boolean;
   activate(command: string): void;
+  noteDiscoveryRpcResult?(method: string, body: unknown): void;
+  answerDiscoveryFreeText?(questionId: string, freeText: string, optionsVersion?: number): boolean;
+  overrideChosenForYou?(criterionId: string, customValue?: string): boolean;
+  openProjectWorkspace?(workspaceDir: string): boolean;
+  createProjectWorkspace?(workspaceDir: string, title: string): boolean;
+  setDiscoveryFreeText?(text: string): void;
+  setOverrideDraft?(text: string): void;
+  setProjectWorkspaceDraft?(text: string): void;
+  setProjectTitleDraft?(text: string): void;
 }
 
 export interface ProductPageLive {
@@ -33,6 +42,11 @@ export function bindProductPage(
   let draftKey = "";
   let draftProvider = "deepseek";
   let draftMessage = "";
+  let draftFreeText = "";
+  let lastQuestionId = "";
+  let draftProjectWorkspace = "";
+  let draftProjectTitle = "";
+  let draftOverride = "";
   let composerFocused = false;
   let selectionStart = 0;
   let selectionEnd = 0;
@@ -60,6 +74,22 @@ export function bindProductPage(
         composer.setSelectionRange(start, end);
       }
     }
+    const freeTextInput = root.querySelector("#discovery-freetext-input");
+    if (freeTextInput instanceof HTMLInputElement) {
+      const qId = freeTextInput.dataset.questionId ?? "";
+      if (qId !== lastQuestionId) {
+        lastQuestionId = qId;
+        draftFreeText = "";
+      }
+      freeTextInput.value = draftFreeText;
+    }
+    const workspaceInput = root.querySelector("#project-workspace-input");
+    if (workspaceInput instanceof HTMLInputElement) workspaceInput.value = draftProjectWorkspace;
+    const titleInput = root.querySelector("#project-title-input");
+    if (titleInput instanceof HTMLInputElement) titleInput.value = draftProjectTitle;
+    const overrideInput = root.querySelector("#discovery-override-input");
+    if (overrideInput instanceof HTMLInputElement) overrideInput.value = draftOverride;
+
     const send = root.querySelector('[data-command="send-composer"]');
     if (send instanceof HTMLButtonElement) send.disabled = draftMessage.trim().length === 0;
   };
@@ -75,6 +105,40 @@ export function bindProductPage(
     paint();
   };
 
+  const submitFreeText = (): void => {
+    const input = root.querySelector("#discovery-freetext-input");
+    const questionId = input instanceof HTMLInputElement ? input.dataset.questionId ?? "" : "";
+    const rawVersion = input instanceof HTMLInputElement ? input.dataset.optionsVersion ?? "" : "";
+    const optionsVersion = /^\d+$/.test(rawVersion) ? Number(rawVersion) : undefined;
+    const text = draftFreeText.trim();
+    if (!questionId || text.length === 0) return;
+    if (shell.answerDiscoveryFreeText) {
+      if (shell.answerDiscoveryFreeText(questionId, text, optionsVersion)) {
+        draftFreeText = "";
+      }
+    } else {
+      shell.setDiscoveryFreeText?.(text);
+      shell.activate("discovery-submit-freetext");
+      draftFreeText = "";
+    }
+    paint();
+  };
+
+  const submitOverride = (criterionId: string): void => {
+    if (!criterionId) return;
+    const text = draftOverride.trim();
+    if (shell.overrideChosenForYou) {
+      if (shell.overrideChosenForYou(criterionId, text)) {
+        draftOverride = "";
+      }
+    } else {
+      shell.setOverrideDraft?.(text);
+      shell.activate(`discovery-override-submit:${encodeURIComponent(criterionId)}`);
+      draftOverride = "";
+    }
+    paint();
+  };
+
   shell.daemon.subscribe(paint);
   live.onRpcResult = (method, body) => {
     if (method === "connections.saveKey") {
@@ -87,6 +151,16 @@ export function bindProductPage(
     if (method === "chat.send") {
       shell.noteChatSend(body);
       paint();
+      return;
+    }
+    if (
+      method === "snapshot.get" ||
+      method === "project.open" ||
+      method === "project.create" ||
+      method.startsWith("discovery.")
+    ) {
+      shell.noteDiscoveryRpcResult?.(method, body);
+      paint();
     }
   };
   options.update?.onStatus?.((status) => {
@@ -95,6 +169,7 @@ export function bindProductPage(
   });
   root.addEventListener("input", (event) => {
     const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
     if (target instanceof HTMLInputElement && target.id === "provider-api-key") draftKey = target.value;
     if (target instanceof HTMLSelectElement && target.id === "provider-select") draftProvider = target.value;
     if (target instanceof HTMLInputElement && target.id === "composer-input") {
@@ -104,6 +179,22 @@ export function bindProductPage(
       selectionEnd = target.selectionEnd ?? selectionStart;
       const send = root.querySelector('[data-command="send-composer"]');
       if (send instanceof HTMLButtonElement) send.disabled = draftMessage.trim().length === 0;
+    }
+    if (target instanceof HTMLInputElement && target.id === "discovery-freetext-input") {
+      draftFreeText = target.value;
+      shell.setDiscoveryFreeText?.(target.value);
+    }
+    if (target instanceof HTMLInputElement && target.id === "project-workspace-input") {
+      draftProjectWorkspace = target.value;
+      shell.setProjectWorkspaceDraft?.(target.value);
+    }
+    if (target instanceof HTMLInputElement && target.id === "project-title-input") {
+      draftProjectTitle = target.value;
+      shell.setProjectTitleDraft?.(target.value);
+    }
+    if (target instanceof HTMLInputElement && target.id === "discovery-override-input") {
+      draftOverride = target.value;
+      shell.setOverrideDraft?.(target.value);
     }
   });
   root.addEventListener("focusin", (event) => {
@@ -116,8 +207,16 @@ export function bindProductPage(
   });
   root.addEventListener("submit", (event) => {
     const form = event.target;
-    if (!(form instanceof HTMLFormElement) || form.dataset.zone !== "composer") return;
-    event.preventDefault();
+    if (!(form instanceof HTMLFormElement)) return;
+    const zone = form.dataset.zone;
+    if (
+      zone === "composer" ||
+      zone === "discovery-card-form" ||
+      zone === "project-picker-form" ||
+      zone === "discovery-override-form"
+    ) {
+      event.preventDefault();
+    }
   });
   root.addEventListener("click", (click) => {
     const target = click.target instanceof Element ? click.target : click.target instanceof Node ? click.target.parentElement : null;
@@ -139,6 +238,57 @@ export function bindProductPage(
       sendDraft();
       return;
     }
+    if (command === "discovery-submit-freetext") {
+      submitFreeText();
+      return;
+    }
+    if (command === "project-open") {
+      const workspaceDir = draftProjectWorkspace.trim();
+      if (shell.openProjectWorkspace) {
+        if (shell.openProjectWorkspace(workspaceDir)) draftProjectWorkspace = "";
+      } else {
+        shell.setProjectWorkspaceDraft?.(workspaceDir);
+        shell.activate("project-open");
+        draftProjectWorkspace = "";
+      }
+      paint();
+      return;
+    }
+    if (command === "project-create") {
+      const workspaceDir = draftProjectWorkspace.trim();
+      const title =
+        draftProjectTitle.trim() ||
+        workspaceDir.split(/[\\/]/).filter((part) => part.length > 0).pop() ||
+        "Untitled Project";
+      if (shell.createProjectWorkspace) {
+        if (shell.createProjectWorkspace(workspaceDir, title)) {
+          draftProjectWorkspace = "";
+          draftProjectTitle = "";
+        }
+      } else {
+        shell.setProjectWorkspaceDraft?.(workspaceDir);
+        shell.setProjectTitleDraft?.(title);
+        shell.activate("project-create");
+        draftProjectWorkspace = "";
+        draftProjectTitle = "";
+      }
+      paint();
+      return;
+    }
+    if (command.startsWith("discovery-override-submit:")) {
+      const rawCriterion = command.slice("discovery-override-submit:".length);
+      let criterionId = rawCriterion;
+      try {
+        criterionId = decodeURIComponent(rawCriterion);
+      } catch {
+        criterionId = rawCriterion;
+      }
+      submitOverride(criterionId);
+      return;
+    }
+    if (command.startsWith("discovery-override:") || command === "discovery-override-cancel") {
+      draftOverride = "";
+    }
     shell.activate(command);
     paint();
   });
@@ -150,12 +300,27 @@ export function bindProductPage(
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      event.target instanceof HTMLInputElement &&
-      event.target.id === "composer-input"
+      event.target instanceof HTMLInputElement
     ) {
-      event.preventDefault();
-      sendDraft();
-      return;
+      if (event.target.id === "composer-input") {
+        event.preventDefault();
+        sendDraft();
+        return;
+      }
+      if (event.target.id === "discovery-freetext-input") {
+        event.preventDefault();
+        submitFreeText();
+        return;
+      }
+      if (event.target.id === "discovery-override-input") {
+        const form = event.target.closest("form");
+        const criterionId = form instanceof HTMLFormElement ? form.dataset.criterionId ?? "" : "";
+        if (criterionId) {
+          event.preventDefault();
+          submitOverride(criterionId);
+          return;
+        }
+      }
     }
     const handled = shell.applyKey({
       key: event.key,

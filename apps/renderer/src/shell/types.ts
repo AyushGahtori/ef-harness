@@ -1,5 +1,32 @@
-import type { GovernorPressure } from "@ef-harness/shared-contracts";
+import type {
+  AutopilotState,
+  ChosenForYouEntry,
+  DiscoveryHistorySummary,
+  DiscoveryQuestionCard,
+  DiscoveryQuestionItem,
+  DiscoveryQuestionOption,
+  DiscoveryReadiness,
+  DiscoverySnapshotSection,
+  GovernorPressure,
+  ModelRoutingSnapshotSection,
+  OpeningReviewSnapshot,
+  ProjectSnapshotInfo,
+} from "@ef-harness/shared-contracts";
 import type { CSSProperties, ReactNode } from "react";
+
+export type {
+  AutopilotState,
+  ChosenForYouEntry,
+  DiscoveryHistorySummary,
+  DiscoveryQuestionCard,
+  DiscoveryQuestionItem,
+  DiscoveryQuestionOption,
+  DiscoveryReadiness,
+  DiscoverySnapshotSection,
+  ModelRoutingSnapshotSection,
+  OpeningReviewSnapshot,
+  ProjectSnapshotInfo,
+};
 
 export const TOP_BAR_HEIGHT_PX = 48;
 export const LEFT_RAIL_MIN_PX = 300;
@@ -173,6 +200,9 @@ export interface DaemonSnapshot {
   inbox: readonly InboxItem[];
   spend: SpendState;
   governor: PressureSnapshot;
+  projectInfo?: ProjectSnapshotInfo | null;
+  discovery?: DiscoverySnapshotSection | null;
+  models?: ModelRoutingSnapshotSection | null;
 }
 
 export interface DaemonView {
@@ -184,6 +214,9 @@ export interface DaemonView {
   inbox: readonly InboxItem[];
   spend: SpendState;
   governor: PressureSnapshot;
+  projectInfo: ProjectSnapshotInfo | null;
+  discovery: DiscoverySnapshotSection | null;
+  models: ModelRoutingSnapshotSection | null;
 }
 
 export interface ShellViewModel {
@@ -230,6 +263,18 @@ export interface ShellViewModel {
   focusId: string;
   keyboardModality: boolean;
   revision: number;
+  projectInfo: ProjectSnapshotInfo | null;
+  discovery: DiscoverySnapshotSection | null;
+  models: ModelRoutingSnapshotSection | null;
+  focusedQuestionId: string | null;
+  discoveryFreeText: string;
+  chosenForYouOpen: boolean;
+  overrideCriterionId: string | null;
+  overrideDraft: string;
+  projectPickerOpen: boolean;
+  projectWorkspaceDraft: string;
+  projectTitleDraft: string;
+  modelsSpendSummary: string;
 }
 
 export type AppUpdatePhase = "hidden" | "behind" | "updating" | "restarting" | "error";

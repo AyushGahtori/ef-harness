@@ -1,14 +1,29 @@
-import { normalizeGovernorPressure } from "@ef-harness/shared-contracts";
+import {
+  ChosenForYouEntrySchema,
+  DiscoveryQuestionCardSchema,
+  DiscoveryReadinessSchema,
+  DiscoverySnapshotSectionSchema,
+  ModelRoutingSnapshotSectionSchema,
+  ProjectSnapshotInfoSchema,
+  normalizeGovernorPressure,
+} from "@ef-harness/shared-contracts";
 import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/types.js";
 import { boardSnapshotFromPayload } from "../cockpit/board/apply-projection.js";
 import type { AnimationFrameClock } from "./clock.js";
 import type { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
 import type {
+  ApiSpend,
+  ChosenForYouEntry,
   DaemonEvent,
   DaemonSnapshot,
   DaemonView,
+  DiscoveryQuestionCard,
+  DiscoveryReadiness,
+  DiscoverySnapshotSection,
   InboxItem,
+  ModelRoutingSnapshotSection,
   PressureSnapshot,
+  ProjectSnapshotInfo,
   RunMode,
   SpendEntry,
   SpendState,
@@ -63,6 +78,109 @@ function readPressure(value: unknown): PressureSnapshot | null {
   return { level, driver: value.driver };
 }
 
+export function emptyDiscoveryReadiness(): DiscoveryReadiness {
+  return {
+    known: {
+      settledTotal: 0,
+      activeDenominator: 0,
+      explicitCount: 0,
+      derivedCount: 0,
+      delegatedCount: 0,
+      defaultedCount: 0,
+      observedCount: 0,
+      deferredCount: 0,
+      openMustAsk: 0,
+      openStandard: 0,
+      partial: 0,
+      missing: 0,
+      conflict: 0,
+      pendingVerification: 0,
+      blockingCount: 0,
+    },
+    canStart: {
+      ready: false,
+      disposition: "awaiting_definition",
+      headline: "Discovery has not started yet.",
+      blockers: [],
+    },
+  };
+}
+
+export function emptyDiscoverySection(): DiscoverySnapshotSection {
+  return {
+    phase: "discovering",
+    readiness: emptyDiscoveryReadiness(),
+    currentCard: null,
+    chosenForYou: [],
+    autopilotState: {
+      enabled: false,
+      halted: false,
+      haltReason: null,
+      haltCriterionId: null,
+      badge: null,
+      settledCriterionIds: [],
+      remainingBlockers: [],
+      reachedReadinessGate: false,
+    },
+    openingReview: null,
+    historySummary: {
+      turnCount: 0,
+      lastUpdatedAt: null,
+      settledCriteria: [],
+      deferredCriteria: [],
+    },
+  };
+}
+
+export function spendFromModels(models: ModelRoutingSnapshotSection): SpendState {
+  const entry: ApiSpend = {
+    kind: "api",
+    connectionLabel: models.activeProvider ?? "API",
+    spentUsd: models.spentMicroUsd / 1_000_000,
+    capUsd: models.capMicroUsd / 1_000_000,
+  };
+  return {
+    active: entry,
+    breakdown: [entry],
+  };
+}
+
+export function parseDiscoverySection(value: unknown): DiscoverySnapshotSection | null {
+  const parsed = DiscoverySnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseProjectInfo(value: unknown): ProjectSnapshotInfo | null {
+  const parsed = ProjectSnapshotInfoSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function parseModelsSection(value: unknown): ModelRoutingSnapshotSection | null {
+  const parsed = ModelRoutingSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseQuestionCardUpdate(value: unknown): { readonly present: boolean; readonly card: DiscoveryQuestionCard | null } {
+  if (value === null) return { present: true, card: null };
+  const parsed = DiscoveryQuestionCardSchema.safeParse(value);
+  return parsed.success ? { present: true, card: parsed.data } : { present: false, card: null };
+}
+
+function parseReadinessUpdate(value: unknown): DiscoveryReadiness | null {
+  const parsed = DiscoveryReadinessSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseChosenForYouList(value: unknown): readonly ChosenForYouEntry[] | null {
+  if (!Array.isArray(value)) return null;
+  const entries: ChosenForYouEntry[] = [];
+  for (const item of value) {
+    const parsed = ChosenForYouEntrySchema.safeParse(item);
+    if (parsed.success) entries.push(parsed.data);
+  }
+  return entries;
+}
+
 export function createDaemonSnapshot(
   patch: Partial<Omit<DaemonSnapshot, "project" | "spend" | "governor">> & {
     project?: DaemonSnapshot["project"];
@@ -70,21 +188,38 @@ export function createDaemonSnapshot(
     governor?: PressureSnapshot;
     workers?: readonly WorkerView[];
     inbox?: readonly InboxItem[];
+    projectInfo?: ProjectSnapshotInfo | null;
+    discovery?: DiscoverySnapshotSection | null;
+    models?: ModelRoutingSnapshotSection | null;
   } = {},
 ): DaemonSnapshot {
-  const spend = patch.spend ?? {
-    active: { kind: "api", connectionLabel: "API", spentUsd: 0, capUsd: 10 },
-    breakdown: [{ kind: "api", connectionLabel: "API", spentUsd: 0, capUsd: 10 }],
-  };
+  const models = patch.models ?? null;
+  const spend =
+    patch.spend ??
+    (models
+      ? spendFromModels(models)
+      : {
+          active: { kind: "api", connectionLabel: "API", spentUsd: 0, capUsd: 10 },
+          breakdown: [{ kind: "api", connectionLabel: "API", spentUsd: 0, capUsd: 10 }],
+        });
+  const projectInfo = patch.projectInfo ?? null;
+  const project =
+    patch.project ??
+    (projectInfo
+      ? { id: projectInfo.projectId, name: projectInfo.title, branch: projectInfo.phase }
+      : defaultProject());
   return {
     asOfSeq: patch.asOfSeq ?? 0,
     streamEpoch: patch.streamEpoch ?? "epoch-1",
-    project: patch.project ?? defaultProject(),
+    project,
     run: patch.run ?? "idle",
     workers: patch.workers ?? [],
     inbox: patch.inbox ?? [],
     spend,
     governor: patch.governor ?? { level: "GREEN", driver: "Normal" },
+    projectInfo,
+    discovery: patch.discovery ?? null,
+    models,
   };
 }
 
@@ -112,7 +247,7 @@ export class DaemonStore {
   lastFlushWorkMs = 0;
   lastBatchLatencyMs = 0;
   overBudgetFlushes = 0;
-  private viewState: DaemonSnapshot;
+  private viewState: DaemonView;
   private boardState: DaemonStoreSnapshot = emptyBoardSnapshot();
   private queue: DaemonEvent[] = [];
   private frame: number | null = null;
@@ -175,6 +310,88 @@ export class DaemonStore {
   setInbox(items: readonly InboxItem[]): void {
     this.viewState = { ...this.viewState, inbox: items.map((item) => ({ ...item })) };
     this.emit();
+  }
+
+  setDiscovery(discovery: DiscoverySnapshotSection | null): void {
+    this.viewState = { ...this.viewState, discovery: cloneDiscovery(discovery) };
+    this.emit();
+  }
+
+  setProjectInfo(projectInfo: ProjectSnapshotInfo | null): void {
+    this.viewState = {
+      ...this.viewState,
+      projectInfo: projectInfo ? { ...projectInfo } : null,
+      ...(projectInfo
+        ? {
+            project: {
+              id: projectInfo.projectId,
+              name: projectInfo.title,
+              branch: projectInfo.phase,
+            },
+          }
+        : {}),
+    };
+    this.emit();
+  }
+
+  setModels(models: ModelRoutingSnapshotSection | null): void {
+    this.viewState = {
+      ...this.viewState,
+      models: models ? cloneModels(models) : null,
+      ...(models ? { spend: spendFromModels(models) } : {}),
+    };
+    this.emit();
+  }
+
+  applySections(sections: unknown): void {
+    if (!isRecord(sections)) return;
+    let changed = false;
+    let next = this.viewState;
+
+    if ("project" in sections) {
+      if (sections.project === null) {
+        next = { ...next, projectInfo: null };
+        changed = true;
+      } else {
+        const info = parseProjectInfo(sections.project);
+        if (info) {
+          next = {
+            ...next,
+            projectInfo: { ...info },
+            project: { id: info.projectId, name: info.title, branch: info.phase },
+          };
+          changed = true;
+        }
+      }
+    }
+    if ("discovery" in sections) {
+      if (sections.discovery === null) {
+        next = { ...next, discovery: null };
+        changed = true;
+      } else {
+        const discovery = parseDiscoverySection(sections.discovery);
+        if (discovery) {
+          next = { ...next, discovery: cloneDiscovery(discovery) };
+          changed = true;
+        }
+      }
+    }
+    if ("models" in sections) {
+      if (sections.models === null) {
+        next = { ...next, models: null };
+        changed = true;
+      } else {
+        const models = parseModelsSection(sections.models);
+        if (models) {
+          next = { ...next, models: cloneModels(models), spend: spendFromModels(models) };
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      this.viewState = next;
+      this.emit();
+    }
   }
 
   ingest(event: DaemonEvent): void {
@@ -250,6 +467,39 @@ export class DaemonStore {
     if (event.type === "board.snapshot") {
       const board = boardSnapshotFromPayload(payload);
       if (board) this.boardState = board;
+      return;
+    }
+    if (event.type === "discovery.card" && isRecord(payload) && "card" in payload) {
+      const cardUpdate = parseQuestionCardUpdate(payload.card);
+      if (cardUpdate.present) {
+        const current = this.viewState.discovery ?? emptyDiscoverySection();
+        this.viewState = {
+          ...this.viewState,
+          discovery: { ...current, currentCard: cardUpdate.card },
+        };
+      }
+      return;
+    }
+    if (event.type === "discovery.readiness" && isRecord(payload) && "readiness" in payload) {
+      const readiness = parseReadinessUpdate(payload.readiness);
+      if (readiness) {
+        const current = this.viewState.discovery ?? emptyDiscoverySection();
+        this.viewState = {
+          ...this.viewState,
+          discovery: { ...current, readiness },
+        };
+      }
+      return;
+    }
+    if (event.type === "discovery.chosenForYou" && isRecord(payload) && "chosenForYou" in payload) {
+      const chosenForYou = parseChosenForYouList(payload.chosenForYou);
+      if (chosenForYou) {
+        const current = this.viewState.discovery ?? emptyDiscoverySection();
+        this.viewState = {
+          ...this.viewState,
+          discovery: { ...current, chosenForYou: [...chosenForYou] },
+        };
+      }
     }
   }
 
@@ -271,7 +521,60 @@ function cloneBoard(snapshot: DaemonStoreSnapshot): DaemonStoreSnapshot {
   };
 }
 
-function cloneSnapshot(snapshot: DaemonSnapshot): DaemonSnapshot {
+function cloneDiscovery(discovery: DiscoverySnapshotSection | null | undefined): DiscoverySnapshotSection | null {
+  if (!discovery) return null;
+  return {
+    phase: discovery.phase,
+    readiness: {
+      known: { ...discovery.readiness.known },
+      canStart: {
+        ...discovery.readiness.canStart,
+        blockers: discovery.readiness.canStart.blockers.map((blocker) => ({ ...blocker })),
+      },
+    },
+    currentCard: discovery.currentCard
+      ? {
+          ...discovery.currentCard,
+          questions: discovery.currentCard.questions.map((item) => ({
+            ...item,
+            options: item.options.map((option) => ({ ...option })),
+          })),
+        }
+      : null,
+    chosenForYou: discovery.chosenForYou.map((entry) => ({
+      ...entry,
+      ...(entry.limits ? { limits: [...entry.limits] } : {}),
+    })),
+    autopilotState: {
+      ...discovery.autopilotState,
+      settledCriterionIds: [...discovery.autopilotState.settledCriterionIds],
+      remainingBlockers: [...discovery.autopilotState.remainingBlockers],
+    },
+    openingReview: discovery.openingReview
+      ? {
+          ...discovery.openingReview,
+          rubricsCovered: [...discovery.openingReview.rubricsCovered],
+          rubricsOpen: [...discovery.openingReview.rubricsOpen],
+          followUp: discovery.openingReview.followUp ? { ...discovery.openingReview.followUp } : null,
+        }
+      : null,
+    historySummary: {
+      ...discovery.historySummary,
+      settledCriteria: [...discovery.historySummary.settledCriteria],
+      deferredCriteria: [...discovery.historySummary.deferredCriteria],
+    },
+  };
+}
+
+function cloneModels(models: ModelRoutingSnapshotSection | null | undefined): ModelRoutingSnapshotSection | null {
+  if (!models) return null;
+  return {
+    ...models,
+    roles: { ...models.roles },
+  };
+}
+
+function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
   return {
     asOfSeq: snapshot.asOfSeq,
     streamEpoch: snapshot.streamEpoch,
@@ -284,6 +587,9 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonSnapshot {
       breakdown: snapshot.spend.breakdown.map((entry) => ({ ...entry })),
     },
     governor: { ...snapshot.governor },
+    projectInfo: snapshot.projectInfo ? { ...snapshot.projectInfo } : null,
+    discovery: cloneDiscovery(snapshot.discovery),
+    models: cloneModels(snapshot.models),
   };
 }
 

@@ -1,0 +1,601 @@
+import type { ProjectStateDb } from "@ef-harness/db";
+import { EDGE_TYPES, NODE_KINDS, bindKnowledgeGraph } from "@ef-harness/db";
+import {
+  ArchitectureStore,
+  DeterministicArchConsistencyGate,
+  PHASE0_FOUNDATION,
+  SkeletonLockEnforcer,
+  SystemArchitectureSynthesizer,
+  openArchitectureStore,
+  type ArchitectModelPort,
+  type ArchitectModelRequest,
+  type ArchitectureViolation,
+  type GateReport,
+  type GraphEdge,
+  type ProjectKind,
+  type SystemArchGraphNode,
+  type SynthesisInput,
+  type SynthesisResult,
+} from "@ef-harness/planner";
+import type {
+  ArchitectureCanvasRevision,
+  CanvasDaemonSession,
+} from "../canvas/session.js";
+import type { ModelGateway } from "../models/model-gateway.js";
+
+const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
+const VALID_EDGE_TYPES = new Set<string>(EDGE_TYPES.map((entry) => entry.type));
+
+const SYSTEM_ARCHITECT_PROMPT = [
+  "You are the EF Harness system architect.",
+  "Return strictly one JSON object matching the system-architect@1 skeleton contract.",
+  "Required top-level keys: components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites.",
+  "Every active requirement must be implemented by at least one feature in feature_map.",
+  "Every entity and contract must have exactly one owning feature.",
+  "Include both context and data_flow Mermaid diagrams.",
+].join(" ");
+
+export interface ArchitectureIssue {
+  readonly code: string;
+  readonly message: string;
+  readonly ids: readonly string[];
+  readonly cycle: readonly string[];
+}
+
+export interface LockedTableSummary {
+  readonly name: string;
+  readonly locked: boolean;
+  readonly columns: readonly { readonly name: string; readonly type: string; readonly nullable: boolean }[];
+}
+
+export interface LockedArchitectureSummary {
+  readonly schema: "system-architect@1";
+  readonly projectId: string;
+  readonly projectKind: ProjectKind;
+  readonly featureIds: readonly string[];
+  readonly database: boolean;
+  readonly auth: boolean;
+  readonly locked: boolean;
+  readonly tables: readonly LockedTableSummary[];
+}
+
+export interface ArchitectureStageOptions {
+  readonly stateDb: ProjectStateDb;
+  readonly canvasSession?: CanvasDaemonSession;
+  readonly modelGateway?: ModelGateway;
+  readonly model?: ArchitectModelPort;
+  readonly store?: ArchitectureStore;
+  readonly gate?: DeterministicArchConsistencyGate;
+  readonly now?: () => number;
+}
+
+export interface ArchitectureStageInput {
+  readonly projectId?: string;
+  readonly projectKind?: ProjectKind;
+  readonly revisionId?: string;
+  readonly mode?: SynthesisInput["mode"];
+  readonly decisions?: SynthesisInput["decisions"];
+  readonly requirements?: SynthesisInput["requirements"];
+  readonly researchFacts?: SynthesisInput["researchFacts"];
+  readonly crossCuttingRules?: SynthesisInput["crossCuttingRules"];
+  readonly observedSubsystems?: SynthesisInput["observedSubsystems"];
+  readonly touchedSubsystemIds?: SynthesisInput["touchedSubsystemIds"];
+  readonly model?: ArchitectModelPort;
+}
+
+export interface ArchitectureStageAccepted {
+  readonly status: "accepted";
+  readonly accepted: true;
+  readonly projectId: string;
+  readonly revisionId: string;
+  readonly nodes: readonly SystemArchGraphNode[];
+  readonly edges: readonly GraphEdge[];
+  readonly owners: Readonly<Record<string, string>>;
+  readonly wordCount: number;
+  readonly synthesis: SynthesisResult;
+  readonly gateReport: GateReport;
+  readonly lockedSkeleton: LockedArchitectureSummary;
+  readonly canvasRevision: ArchitectureCanvasRevision | null;
+}
+
+export interface ArchitectureStageReopen {
+  readonly status: "reopen_discovery";
+  readonly accepted: false;
+  readonly projectId: string;
+  readonly revisionId: string;
+  readonly reason: "unresolved_contradictions" | "missing_decision" | "consistency_gate_rejected";
+  readonly issues: readonly ArchitectureIssue[];
+  readonly violations: readonly ArchitectureViolation[];
+  readonly nodes: readonly SystemArchGraphNode[];
+  readonly edges: readonly GraphEdge[];
+  readonly synthesis: SynthesisResult | null;
+  readonly gateReport: GateReport | null;
+  readonly lockedSkeleton: null;
+  readonly canvasRevision: null;
+}
+
+export type ArchitectureStageResult = ArchitectureStageAccepted | ArchitectureStageReopen;
+
+/**
+ * Phase 7 pipeline stage:
+ * Synthesizes the system skeleton into `ArchitectureStore` + `state.db`,
+ * validates invariants with `DeterministicArchConsistencyGate` (returning
+ * `reopen_discovery` on inconsistencies or missing decisions), locks the
+ * skeleton, and publishes clickable nodes/edges to `CanvasDaemonSession`.
+ */
+export class ArchitectureStage {
+  private readonly stateDb: ProjectStateDb;
+  private readonly canvasSession: CanvasDaemonSession | undefined;
+  private readonly modelGateway: ModelGateway | undefined;
+  private readonly defaultModel: ArchitectModelPort | undefined;
+  private readonly injectedStore: ArchitectureStore | undefined;
+  private readonly gate: DeterministicArchConsistencyGate;
+  private readonly now: () => number;
+
+  constructor(options: ArchitectureStageOptions) {
+    this.stateDb = options.stateDb;
+    this.canvasSession = options.canvasSession;
+    this.modelGateway = options.modelGateway;
+    this.defaultModel = options.model;
+    this.injectedStore = options.store;
+    this.gate = options.gate ?? new DeterministicArchConsistencyGate();
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  async run(input: ArchitectureStageInput = {}): Promise<ArchitectureStageResult> {
+    const projectId = input.projectId ?? this.stateDb.projectId;
+    const timestamp = this.now();
+    const revisionId = input.revisionId ?? `arch-${String(timestamp)}`;
+
+    const preflightIssues = this.preflightDiscoveryIssues();
+    if (preflightIssues.issues.length > 0) {
+      return {
+        status: "reopen_discovery",
+        accepted: false,
+        projectId,
+        revisionId,
+        reason: preflightIssues.reason,
+        issues: preflightIssues.issues,
+        violations: [],
+        nodes: [],
+        edges: [],
+        synthesis: null,
+        gateReport: null,
+        lockedSkeleton: null,
+        canvasRevision: null,
+      };
+    }
+
+    const model = this.resolveModel(input.model);
+    const ownsStore = this.injectedStore === undefined;
+    const store = this.injectedStore ?? openArchitectureStore();
+
+    try {
+      const synthesisInput = this.buildSynthesisInput(input);
+      const synthesizer = new SystemArchitectureSynthesizer({
+        model,
+        store,
+        now: this.now,
+      });
+
+      const synthesis = await synthesizer.synthesize(synthesisInput);
+      const gateReport = await this.gate.run(store);
+      const allViolations = dedupeViolations([...synthesis.violations, ...gateReport.blocking]);
+
+      if (!synthesis.started || !synthesis.accepted || allViolations.length > 0) {
+        const reason =
+          synthesis.refusal?.reason === "unresolved_contradictions"
+            ? "unresolved_contradictions"
+            : allViolations.some((v) => v.code === "blocked")
+              ? "missing_decision"
+              : "consistency_gate_rejected";
+        return {
+          status: "reopen_discovery",
+          accepted: false,
+          projectId,
+          revisionId,
+          reason,
+          issues: allViolations.map(toIssue),
+          violations: allViolations,
+          nodes: store.listNodes(),
+          edges: store.listEdges(),
+          synthesis,
+          gateReport,
+          lockedSkeleton: null,
+          canvasRevision: null,
+        };
+      }
+
+      new SkeletonLockEnforcer().lock(store, timestamp);
+      const nodes = store.listNodes();
+      const edges = store.listEdges();
+
+      this.persistToStateDb(nodes, edges, timestamp);
+
+      const lockedSkeleton = buildLockedSummary(projectId, input.projectKind ?? "web_saas", nodes);
+      const canvasRevision = this.canvasSession
+        ? this.canvasSession.publishArchitectureRevision({
+            revisionId,
+            projectId,
+            viewLevel: 1,
+            publishedAt: timestamp,
+            nodes: nodes
+              .filter((node) => isCanvasArchitectureNode(node))
+              .map((node) => ({
+                id: node.id,
+                kind: node.kind,
+                title: node.title,
+                text: node.text,
+                fields: node.fields,
+                knowledgeGraphNodeId: node.id,
+                viewLevel: 1,
+              })),
+            edges: edges.map((edge) => ({
+              src: edge.src,
+              type: edge.type,
+              dst: edge.dst,
+            })),
+          })
+        : null;
+
+      return {
+        status: "accepted",
+        accepted: true,
+        projectId,
+        revisionId,
+        nodes,
+        edges,
+        owners: synthesis.owners,
+        wordCount: synthesis.wordCount,
+        synthesis,
+        gateReport,
+        lockedSkeleton,
+        canvasRevision,
+      };
+    } finally {
+      if (ownsStore) {
+        store.close();
+      }
+    }
+  }
+
+  private resolveModel(override?: ArchitectModelPort): ArchitectModelPort {
+    if (override) return override;
+    if (this.defaultModel) return this.defaultModel;
+    if (this.modelGateway) {
+      const adapter = this.modelGateway.adapterForRole("planner");
+      return {
+        complete: async (request: ArchitectModelRequest): Promise<string> => {
+          const result = await adapter.completeTurn({
+            systemPrompt: SYSTEM_ARCHITECT_PROMPT,
+            zone2:
+              "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.",
+            messages: [{ role: "user", text: request.prompt }],
+            expectJson: true,
+            feature: "system-architecture",
+          });
+          return result.parsed ? JSON.stringify(result.parsed) : result.text;
+        },
+      };
+    }
+    throw new Error("ArchitectureStage requires either an ArchitectModelPort or a ModelGateway.");
+  }
+
+  private preflightDiscoveryIssues(): {
+    readonly reason: "unresolved_contradictions" | "missing_decision";
+    readonly issues: readonly ArchitectureIssue[];
+  } {
+    const issues: ArchitectureIssue[] = [];
+    const conflictRows = this.stateDb.writer.all(
+      `SELECT id, subject FROM inbox_items WHERE kind = 'conflict' AND status = 'open' ORDER BY id`,
+    ) as readonly Record<string, unknown>[];
+    for (const row of conflictRows) {
+      const id = typeof row.id === "string" ? row.id : "conflict";
+      const subject = typeof row.subject === "string" ? row.subject : "Open discovery conflict";
+      issues.push({
+        code: "unresolved_contradictions",
+        message: subject,
+        ids: [id],
+        cycle: [],
+      });
+    }
+
+    const edgeConflicts = this.stateDb.writer.all(
+      `SELECT src, dst FROM edges WHERE type = 'contradicts' AND valid_to_rev IS NULL ORDER BY src, dst`,
+    ) as readonly Record<string, unknown>[];
+    for (const row of edgeConflicts) {
+      const src = typeof row.src === "string" ? row.src : "";
+      const dst = typeof row.dst === "string" ? row.dst : "";
+      issues.push({
+        code: "unresolved_contradictions",
+        message: `Unresolved contradicts edge ${src} -> ${dst}`,
+        ids: [src, dst].filter((id) => id.length > 0),
+        cycle: [],
+      });
+    }
+
+    if (issues.length > 0) {
+      return { reason: "unresolved_contradictions", issues };
+    }
+
+    const openMustAsk = this.stateDb.writer.all(
+      `SELECT id, title FROM nodes
+        WHERE kind = 'decision'
+          AND status IN ('draft', 'active')
+          AND json_extract(fields, '$.must_ask') = 1
+          AND (basis IS NULL OR json_extract(fields, '$.status') = 'open')
+        ORDER BY id`,
+    ) as readonly Record<string, unknown>[];
+    for (const row of openMustAsk) {
+      const id = typeof row.id === "string" ? row.id : "decision";
+      const title = typeof row.title === "string" ? row.title : "Unsettled required decision";
+      issues.push({
+        code: "missing_decision",
+        message: `Required decision ${id} (${title}) is not settled.`,
+        ids: [id],
+        cycle: [],
+      });
+    }
+
+    return { reason: "missing_decision", issues };
+  }
+
+  private buildSynthesisInput(input: ArchitectureStageInput): SynthesisInput {
+    const decisions = input.decisions ?? this.readSettledDecisionsFromStateDb();
+    const requirements = input.requirements ?? this.readRequirementsFromStateDb();
+    const researchFacts = input.researchFacts ?? this.readResearchFactsFromStateDb();
+    const crossCuttingRules = input.crossCuttingRules ?? this.readCrossCuttingRulesFromStateDb();
+
+    return {
+      mode: input.mode ?? ((input.observedSubsystems?.length ?? 0) > 0 ? "brownfield" : "greenfield"),
+      decisions,
+      requirements,
+      researchFacts,
+      crossCuttingRules,
+      ...(input.observedSubsystems ? { observedSubsystems: input.observedSubsystems } : {}),
+      ...(input.touchedSubsystemIds ? { touchedSubsystemIds: input.touchedSubsystemIds } : {}),
+    };
+  }
+
+  private readSettledDecisionsFromStateDb(): SynthesisInput["decisions"] {
+    const rows = this.stateDb.writer.all(
+      `SELECT id, title, text, basis, fields FROM nodes
+        WHERE kind = 'decision' AND status = 'active' AND basis IN ('explicit', 'derived', 'delegated')
+        ORDER BY id`,
+    ) as readonly Record<string, unknown>[];
+    return rows.map((row) => {
+      const basis = row.basis === "derived" || row.basis === "delegated" ? row.basis : "explicit";
+      return {
+        id: String(row.id),
+        title: String(row.title),
+        text: typeof row.text === "string" && row.text.length > 0 ? row.text : String(row.title),
+        basis,
+      };
+    });
+  }
+
+  private readRequirementsFromStateDb(): SynthesisInput["requirements"] {
+    const rows = this.stateDb.writer.all(
+      `SELECT id, kind, title, text, basis, fields FROM nodes
+        WHERE kind IN ('spec_item', 'edge_case', 'rule', 'journey') AND status = 'active'
+        ORDER BY id`,
+    ) as readonly Record<string, unknown>[];
+    const result: Array<SynthesisInput["requirements"][number]> = [];
+    for (const row of rows) {
+      const fields = parseJsonRecord(row.fields);
+      if (row.kind === "rule" && fields.system_rule === true) continue;
+      const kind =
+        row.kind === "edge_case" || row.kind === "rule" || row.kind === "journey" ? row.kind : "spec_item";
+      const basis =
+        row.basis === "derived" ||
+        row.basis === "delegated" ||
+        row.basis === "defaulted" ||
+        row.basis === "proposed" ||
+        row.basis === "observed"
+          ? row.basis
+          : "explicit";
+      result.push({
+        id: String(row.id),
+        kind,
+        title: String(row.title),
+        text: typeof row.text === "string" && row.text.length > 0 ? row.text : String(row.title),
+        basis,
+      });
+    }
+    return result;
+  }
+
+  private readResearchFactsFromStateDb(): SynthesisInput["researchFacts"] {
+    const rows = this.stateDb.writer.all(
+      `SELECT id, title, text FROM nodes WHERE kind = 'research_fact' AND status = 'active' ORDER BY id`,
+    ) as readonly Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      text: typeof row.text === "string" && row.text.length > 0 ? row.text : String(row.title),
+    }));
+  }
+
+  private readCrossCuttingRulesFromStateDb(): SynthesisInput["crossCuttingRules"] {
+    const rows = this.stateDb.writer.all(
+      `SELECT id, text, fields FROM nodes WHERE kind = 'rule' AND status = 'active' ORDER BY id`,
+    ) as readonly Record<string, unknown>[];
+    const rules: Array<SynthesisInput["crossCuttingRules"][number]> = [];
+    for (const row of rows) {
+      const fields = parseJsonRecord(row.fields);
+      if (fields.system_rule !== true) continue;
+      const scopeRaw = parseJsonRecord(fields.scope_predicate);
+      const any = Array.isArray(scopeRaw.any) ? scopeRaw.any.filter((x): x is string => typeof x === "string") : [];
+      const all = Array.isArray(scopeRaw.all) ? scopeRaw.all.filter((x): x is string => typeof x === "string") : [];
+      if (any.length + all.length === 0) continue;
+      rules.push({
+        id: String(row.id),
+        text: typeof row.text === "string" ? row.text : String(row.id),
+        scope: { any, all },
+        checkKind: typeof fields.check_kind === "string" ? fields.check_kind : "contract",
+      });
+    }
+    return rules;
+  }
+
+  private persistToStateDb(nodes: readonly SystemArchGraphNode[], edges: readonly GraphEdge[], now: number): void {
+    const kg = bindKnowledgeGraph(this.stateDb);
+    const existingIds = new Set<string>();
+    const existingRows = this.stateDb.writer.all("SELECT id FROM nodes") as readonly Record<string, unknown>[];
+    for (const row of existingRows) {
+      if (typeof row.id === "string") existingIds.add(row.id);
+    }
+
+    const nodeMutations = nodes
+      .filter((node) => VALID_NODE_KINDS.has(node.kind) && !existingIds.has(node.id))
+      .map((node) => ({
+        op: "create" as const,
+        id: node.id,
+        kind: node.kind,
+        title: node.title,
+        text: node.text,
+        status: toNodeStatus(node.status),
+        fields: sanitizeFieldsForStateDb(node.fields),
+        ...(typeof node.fields.owner === "string" ? { ownerRole: node.fields.owner } : {}),
+      }));
+
+    const knownIds = new Set([...existingIds, ...nodeMutations.map((node) => node.id)]);
+    const existingEdges = new Set<string>();
+    const edgeRows = this.stateDb.writer.all(
+      "SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL",
+    ) as readonly Record<string, unknown>[];
+    for (const row of edgeRows) {
+      if (typeof row.src === "string" && typeof row.type === "string" && typeof row.dst === "string") {
+        existingEdges.add(`${row.src}\u0000${row.type}\u0000${row.dst}`);
+      }
+    }
+
+    const edgeMutations: Array<{ op: "create"; src: string; type: string; dst: string }> = [];
+    for (const edge of edges) {
+      const normalizedType = edge.type === "justified_by" ? "cites" : edge.type;
+      if (!VALID_EDGE_TYPES.has(normalizedType)) continue;
+      if (!knownIds.has(edge.src) || !knownIds.has(edge.dst)) continue;
+      const key = `${edge.src}\u0000${normalizedType}\u0000${edge.dst}`;
+      if (existingEdges.has(key)) continue;
+      existingEdges.add(key);
+      edgeMutations.push({
+        op: "create",
+        src: edge.src,
+        type: normalizedType,
+        dst: edge.dst,
+      });
+    }
+
+    if (nodeMutations.length > 0 || edgeMutations.length > 0) {
+      kg.commitChangeSet({
+        origin: "planner",
+        author: "system-architect@1",
+        summary: "system architecture synthesis",
+        createdAt: now,
+        nodes: nodeMutations,
+        edges: edgeMutations,
+      });
+    }
+    this.stateDb.setMeta("skeleton_locked", "true");
+  }
+}
+
+function buildLockedSummary(
+  projectId: string,
+  projectKind: ProjectKind,
+  nodes: readonly SystemArchGraphNode[],
+): LockedArchitectureSummary {
+  const features = nodes
+    .filter((node) => node.kind === "feature" && node.id !== PHASE0_FOUNDATION && node.status === "active")
+    .map((node) => node.id)
+    .sort((a, b) => a.localeCompare(b));
+
+  const tables: LockedTableSummary[] = nodes
+    .filter((node) => node.kind === "arch_node" && node.fields.arch_role === "entity" && node.status === "active")
+    .map((node) => {
+      const tableName = typeof node.fields.table === "string" ? node.fields.table : node.title;
+      const rawCols = Array.isArray(node.fields.columns) ? node.fields.columns : [];
+      const columns = rawCols.flatMap((col) => {
+        if (typeof col !== "object" || col === null || Array.isArray(col)) return [];
+        const rec = col as Record<string, unknown>;
+        if (typeof rec.name !== "string" || typeof rec.type !== "string") return [];
+        return [{ name: rec.name, type: rec.type, nullable: rec.nullable === true }];
+      });
+      return {
+        name: tableName,
+        locked: node.fields.skeleton_locked === true,
+        columns,
+      };
+    });
+
+  const authNode = nodes.find((node) => node.id === "arch:auth");
+  return {
+    schema: "system-architect@1",
+    projectId,
+    projectKind,
+    featureIds: features,
+    database: tables.length > 0,
+    auth: authNode !== undefined,
+    locked: true,
+    tables,
+  };
+}
+
+function isCanvasArchitectureNode(node: SystemArchGraphNode): boolean {
+  if (node.status !== "active") return false;
+  if (node.kind === "feature" || node.kind === "arch_node" || node.kind === "contract" || node.kind === "rule") {
+    return true;
+  }
+  return node.kind === "decision" && node.fields.adr === true;
+}
+
+function sanitizeFieldsForStateDb(fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === "depends_on" || key === "implements" || key === "verifies" || key === "consumes") {
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
+function toNodeStatus(status: string): "draft" | "active" {
+  return status === "draft" ? "draft" : "active";
+}
+
+function toIssue(violation: ArchitectureViolation): ArchitectureIssue {
+  return {
+    code: violation.code,
+    message: violation.message,
+    ids: [...violation.ids],
+    cycle: [...violation.cycle],
+  };
+}
+
+function dedupeViolations(violations: readonly ArchitectureViolation[]): ArchitectureViolation[] {
+  const seen = new Set<string>();
+  const unique: ArchitectureViolation[] = [];
+  for (const item of violations) {
+    const key = `${item.code}\u0000${item.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
+}
+
+function parseJsonRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value !== "string" || value.length === 0) return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}

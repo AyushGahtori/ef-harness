@@ -19,3 +19,129 @@ body,
 [data-shell-status="waiting"] {
   margin: 24px;
 }
+
+[data-zone="project-bar"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #d9d3c7;
+}
+
+[data-role="project-meta"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+[data-role="project-workspace"],
+[data-role="project-phase"],
+[data-role="models-spend"] {
+  font-size: 13px;
+  padding: 2px 8px;
+  border: 1px solid #d9d3c7;
+  border-radius: 6px;
+}
+
+[data-zone="project-picker-form"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+[data-zone="discovery-workspace"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #d9d3c7;
+}
+
+[data-component="discovery-readiness"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #d9d3c7;
+  border-radius: 8px;
+}
+
+[data-role="readiness-summary"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+[data-role="readiness-known"],
+[data-role="readiness-can-start"] {
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+[data-role="readiness-counts"] {
+  font-size: 12px;
+}
+
+[data-component="question-card"] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #c4bdb0;
+  border-radius: 10px;
+}
+
+[data-role="question-options"],
+[data-role="question-actions"],
+[data-role="card-batch-tabs"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[data-role="question-options"] button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #9c9487;
+  cursor: pointer;
+}
+
+[data-role="question-options"] button[data-recommended="true"] {
+  font-weight: 600;
+  border-width: 2px;
+}
+
+[data-zone="discovery-card-form"],
+[data-zone="discovery-override-form"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+[data-zone="discovery-card-form"] input,
+[data-zone="discovery-override-form"] input,
+[data-zone="project-picker-form"] input {
+  flex: 1 1 220px;
+  padding: 6px 10px;
+  border: 1px solid #9c9487;
+  border-radius: 6px;
+}
+
+[data-component="chosen-for-you"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#chosen-for-you-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}

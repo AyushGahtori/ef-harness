@@ -4,6 +4,8 @@ import path from "node:path";
 import {
   CanvasLayoutInputError,
   CanvasLayoutRepo,
+  NODE_KINDS,
+  bindKnowledgeGraph,
   viewLevelOf,
   type CanvasLayoutRow,
   type ProjectStateDb,
@@ -12,6 +14,7 @@ import { GpuWhisperPriorityArbiter } from "@ef-harness/governor";
 import { WindowsJobObjectManager } from "@ef-harness/sandbox";
 import { router } from "@ef-harness/steering";
 import { CanvasIntentDaemon } from "./intent-daemon.js";
+import type { NodeDraft, OutlineSnapshot } from "./tab-records.js";
 import {
   LocalWhisperSttEngine,
   WhisperComponentUnavailable,
@@ -35,16 +38,113 @@ export interface CanvasDaemonSessionOptions {
   readonly pressure?: () => MachineCalibrationSnapshot["pressure"];
 }
 
+export interface ArchitectureCanvasNodeInput {
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly text?: string;
+  readonly status?: "draft" | "active" | "retired" | "superseded";
+  readonly fields?: Readonly<Record<string, unknown>>;
+  readonly knowledgeGraphNodeId?: string;
+  readonly viewLevel?: 1 | 2 | 3 | 4;
+  readonly x?: number;
+  readonly y?: number;
+}
+
+export interface ArchitectureCanvasEdgeInput {
+  readonly src: string;
+  readonly type: string;
+  readonly dst: string;
+}
+
+export interface PublishArchitectureRevisionInput {
+  readonly revisionId: string;
+  readonly projectId?: string;
+  readonly viewLevel?: 1 | 2 | 3 | 4;
+  readonly publishedAt?: number;
+  readonly nodes: readonly ArchitectureCanvasNodeInput[];
+  readonly edges: readonly ArchitectureCanvasEdgeInput[];
+}
+
+export interface ArchitectureCanvasNode {
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly text: string;
+  readonly archRole: string | null;
+  readonly featureId: string | null;
+  readonly knowledgeGraphNodeId: string;
+  readonly viewLevel: 1 | 2 | 3 | 4;
+  readonly x: number;
+  readonly y: number;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+export interface ArchitectureCanvasEdge {
+  readonly src: string;
+  readonly type: string;
+  readonly dst: string;
+}
+
+export interface ArchitectureCanvasLink {
+  readonly canvasNodeId: string;
+  readonly knowledgeGraphNodeId: string;
+  readonly kind: string;
+  readonly title: string;
+}
+
+export interface ArchitectureCanvasRevision {
+  readonly revisionId: string;
+  readonly revisionNumber: number;
+  readonly projectId: string;
+  readonly publishedAt: number;
+  readonly viewLevel: 1 | 2 | 3 | 4;
+  readonly nodes: readonly ArchitectureCanvasNode[];
+  readonly edges: readonly ArchitectureCanvasEdge[];
+  readonly knowledgeGraphLinks: readonly ArchitectureCanvasLink[];
+}
+
+export interface ArchitectureCanvasSnapshot {
+  readonly revision: ArchitectureCanvasRevision | null;
+  readonly layout: readonly CanvasLayoutRow[];
+  readonly outline: OutlineSnapshot;
+}
+
+const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
+
+const META_CANVAS_ARCH_REVISION = "canvas_architecture_revision";
+const CANVAS_EDGE_TYPES = new Set([
+  "implements",
+  "verifies",
+  "consumes_contract",
+  "produces_contract",
+  "obeys",
+  "handles_edge_case",
+  "derived_from",
+  "depends_on",
+  "waives",
+  "belongs_to",
+  "documents",
+  "cites",
+  "comments_on",
+  "supersedes",
+]);
+
 export class CanvasDaemonSession {
   readonly layout: CanvasLayoutRepo;
   readonly intents: CanvasIntentDaemon;
+  private readonly state: ProjectStateDb;
   private readonly focusStore: router.RouterStore;
   private readonly jobs: WindowsJobObjectManager;
   private engine: LocalWhisperSttEngine | null = null;
   private readonly deps: LocalWhisperDependencies;
+  private architectureRevision: ArchitectureCanvasRevision | null = null;
+  private revisionCounter = 0;
+  private readonly linkedTabEdges = new Set<string>();
 
   constructor(options: CanvasDaemonSessionOptions) {
     fs.mkdirSync(options.profileDir, { recursive: true });
+    this.state = options.state;
     this.layout = new CanvasLayoutRepo(options.state.writer);
     this.intents = new CanvasIntentDaemon();
     this.focusStore = router.RouterStore.open(path.join(options.profileDir, "steering-focus.sqlite"));
@@ -84,6 +184,166 @@ export class CanvasDaemonSession {
 
   clearLevel(viewLevel: number): void {
     this.layout.clearLevel(viewLevel);
+  }
+
+  publishArchitectureRevision(input: PublishArchitectureRevisionInput): ArchitectureCanvasRevision {
+    const defaultLevel = viewLevelOf(input.viewLevel ?? 1);
+    const publishedAt = input.publishedAt ?? Date.now();
+    const projectId = input.projectId ?? this.state.projectId;
+
+    const existingPinned = new Map<string, CanvasLayoutRow>();
+    for (const level of [1, 2, 3, 4] as const) {
+      for (const row of this.layout.loadAll(level)) {
+        if (row.pinnedByUser) existingPinned.set(`${level}:${row.nodeId}`, row);
+      }
+    }
+
+    const kg = bindKnowledgeGraph(this.state);
+    const missingKgNodes = input.nodes
+      .filter((node) => VALID_NODE_KINDS.has(node.kind) && kg.getNode(node.id) === null)
+      .map((node) => ({
+        op: "create" as const,
+        id: node.id,
+        kind: node.kind,
+        title: node.title,
+        text: node.text ?? "",
+        status: node.status === "draft" ? ("draft" as const) : ("active" as const),
+        fields: stripRelationFields(node.fields ?? {}),
+      }));
+    if (missingKgNodes.length > 0) {
+      kg.commitChangeSet({
+        origin: "planner",
+        author: "canvas-session",
+        summary: `architecture revision ${input.revisionId}`,
+        nodes: missingKgNodes,
+      });
+    }
+
+    const canvasNodes: ArchitectureCanvasNode[] = [];
+    const links: ArchitectureCanvasLink[] = [];
+    const tabsToInsert: NodeDraft[] = [];
+    const roleCounts = new Map<string, number>();
+
+    for (const node of input.nodes) {
+      const level = viewLevelOf(node.viewLevel ?? defaultLevel);
+      const fields = node.fields ?? {};
+      const archRole =
+        typeof fields.arch_role === "string"
+          ? fields.arch_role
+          : typeof fields.role === "string"
+            ? fields.role
+            : null;
+      const featureId = typeof fields.feature === "string" ? fields.feature : null;
+      const bucket = archRole ?? node.kind;
+      const col = roleColumn(bucket);
+      const rowIdx = roleCounts.get(bucket) ?? 0;
+      roleCounts.set(bucket, rowIdx + 1);
+
+      const pinned = existingPinned.get(`${level}:${node.id}`);
+      const x = pinned ? pinned.x : (typeof node.x === "number" && Number.isFinite(node.x) ? node.x : 80 + col * 280);
+      const y = pinned ? pinned.y : (typeof node.y === "number" && Number.isFinite(node.y) ? node.y : 80 + rowIdx * 120);
+
+      if (!pinned && kg.getNode(node.id) !== null) {
+        this.layout.upsert({ nodeId: node.id, viewLevel: level, x, y, pinnedByUser: false });
+      }
+
+      const knowledgeGraphNodeId = node.knowledgeGraphNodeId ?? node.id;
+      canvasNodes.push({
+        id: node.id,
+        kind: node.kind,
+        title: node.title,
+        text: node.text ?? "",
+        archRole,
+        featureId,
+        knowledgeGraphNodeId,
+        viewLevel: level,
+        x,
+        y,
+        fields,
+      });
+      links.push({
+        canvasNodeId: node.id,
+        knowledgeGraphNodeId,
+        kind: node.kind,
+        title: node.title,
+      });
+
+      if (this.intents.tabs.getNode(node.id) === null) {
+        tabsToInsert.push({
+          id: node.id,
+          kind: toCanvasTabKind(node.kind),
+          title: node.title,
+          text: node.text ?? "",
+          status: node.status ?? "active",
+          fields,
+        });
+      }
+    }
+
+    if (tabsToInsert.length > 0) {
+      this.intents.tabs.insertNodes(tabsToInsert);
+    }
+
+    const canvasEdges: ArchitectureCanvasEdge[] = [];
+    const seenEdges = new Set<string>();
+    for (const edge of input.edges) {
+      const normalizedType = CANVAS_EDGE_TYPES.has(edge.type) ? edge.type : "cites";
+      const key = `${edge.src}\u0000${normalizedType}\u0000${edge.dst}`;
+      if (seenEdges.has(key)) continue;
+      seenEdges.add(key);
+      canvasEdges.push({ src: edge.src, type: edge.type, dst: edge.dst });
+      if (
+        this.intents.tabs.getNode(edge.src) !== null &&
+        this.intents.tabs.getNode(edge.dst) !== null &&
+        !this.linkedTabEdges.has(key)
+      ) {
+        this.intents.tabs.linkEdge(edge.src, normalizedType, edge.dst);
+        this.linkedTabEdges.add(key);
+      }
+    }
+
+    this.revisionCounter += 1;
+    const revision: ArchitectureCanvasRevision = {
+      revisionId: input.revisionId,
+      revisionNumber: this.revisionCounter,
+      projectId,
+      publishedAt,
+      viewLevel: defaultLevel,
+      nodes: canvasNodes,
+      edges: canvasEdges,
+      knowledgeGraphLinks: links,
+    };
+    this.architectureRevision = revision;
+    this.state.setMeta(META_CANVAS_ARCH_REVISION, JSON.stringify(revision));
+    return revision;
+  }
+
+  latestArchitectureRevision(): ArchitectureCanvasRevision | null {
+    if (this.architectureRevision) return this.architectureRevision;
+    const raw = this.state.getMeta(META_CANVAS_ARCH_REVISION);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as ArchitectureCanvasRevision;
+      this.architectureRevision = parsed;
+      this.revisionCounter = Math.max(this.revisionCounter, parsed.revisionNumber ?? 0);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  architectureSnapshot(viewLevel?: 1 | 2 | 3 | 4): ArchitectureCanvasSnapshot {
+    const revision = this.latestArchitectureRevision();
+    const level = viewLevel ?? revision?.viewLevel ?? 1;
+    return {
+      revision,
+      layout: this.layout.loadAll(level),
+      outline: this.intents.readOutline(),
+    };
+  }
+
+  noteTabEdge(src: string, type: string, dst: string): void {
+    this.linkedTabEdges.add(`${src}\u0000${type}\u0000${dst}`);
   }
 
   beginFocus(input: FocusBeginInput): { readonly draftId: string; readonly selectedCanvasNodeIds: readonly string[] } {
@@ -199,7 +459,18 @@ export function dispatchCanvasDaemon(
     return { handled: true, result: session.intents.insertNodes(params) };
   }
   if (method === "canvas.tabs.linkEdge") {
-    return { handled: true, result: session.intents.linkEdge(params) };
+    const linked = session.intents.linkEdge(params);
+    if (linked.linked && typeof params.src === "string" && typeof params.type === "string" && typeof params.dst === "string") {
+      session.noteTabEdge(params.src, params.type, params.dst);
+    }
+    return { handled: true, result: linked };
+  }
+  if (method === "canvas.architecture.snapshot") {
+    const viewLevel = typeof params.viewLevel === "number" ? viewLevelOf(params.viewLevel) : undefined;
+    return { handled: true, result: session.architectureSnapshot(viewLevel) };
+  }
+  if (method === "canvas.architecture.publish") {
+    return { handled: true, result: session.publishArchitectureRevision(requiredArchitectureRevision(params)) };
   }
   return { handled: false };
 }
@@ -336,4 +607,94 @@ class DaemonComposerSink implements SingleComposerViewPort {
       lastSubmitted: this.lastSubmitted,
     };
   }
+}
+
+function roleColumn(bucket: string): number {
+  if (bucket === "feature") return 0;
+  if (bucket === "module" || bucket === "component" || bucket === "stack" || bucket === "topology") return 1;
+  if (bucket === "entity") return 2;
+  if (bucket === "contract" || bucket === "seam" || bucket === "auth" || bucket === "event") return 3;
+  if (bucket === "rule" || bucket === "convention") return 4;
+  return 5;
+}
+
+function toCanvasTabKind(kind: string): NodeDraft["kind"] {
+  if (
+    kind === "decision" ||
+    kind === "spec_item" ||
+    kind === "edge_case" ||
+    kind === "rule" ||
+    kind === "journey" ||
+    kind === "contract" ||
+    kind === "arch_node" ||
+    kind === "research_fact" ||
+    kind === "plan" ||
+    kind === "feature" ||
+    kind === "task" ||
+    kind === "check" ||
+    kind === "waiver" ||
+    kind === "ccr" ||
+    kind === "source" ||
+    kind === "asset" ||
+    kind === "comment"
+  ) {
+    return kind;
+  }
+  return "arch_node";
+}
+
+function stripRelationFields(fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === "depends_on" || key === "implements" || key === "verifies" || key === "consumes") {
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
+function requiredArchitectureRevision(params: Record<string, unknown>): PublishArchitectureRevisionInput {
+  const revisionId = typeof params.revisionId === "string" ? params.revisionId.trim() : "";
+  if (revisionId.length === 0) {
+    throw new CanvasLayoutInputError("revisionId is required");
+  }
+  const rawNodes = Array.isArray(params.nodes) ? params.nodes : [];
+  const rawEdges = Array.isArray(params.edges) ? params.edges : [];
+  const nodes: ArchitectureCanvasNodeInput[] = rawNodes.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.id !== "string" || typeof rec.kind !== "string" || typeof rec.title !== "string") return [];
+    return [
+      {
+        id: rec.id,
+        kind: rec.kind,
+        title: rec.title,
+        ...(typeof rec.text === "string" ? { text: rec.text } : {}),
+        ...(rec.status === "draft" || rec.status === "active" || rec.status === "retired" || rec.status === "superseded"
+          ? { status: rec.status }
+          : {}),
+        ...(typeof rec.fields === "object" && rec.fields !== null && !Array.isArray(rec.fields)
+          ? { fields: rec.fields as Record<string, unknown> }
+          : {}),
+        ...(typeof rec.knowledgeGraphNodeId === "string" ? { knowledgeGraphNodeId: rec.knowledgeGraphNodeId } : {}),
+        ...(typeof rec.viewLevel === "number" ? { viewLevel: viewLevelOf(rec.viewLevel) } : {}),
+        ...(typeof rec.x === "number" ? { x: rec.x } : {}),
+        ...(typeof rec.y === "number" ? { y: rec.y } : {}),
+      },
+    ];
+  });
+  const edges: ArchitectureCanvasEdgeInput[] = rawEdges.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.src !== "string" || typeof rec.type !== "string" || typeof rec.dst !== "string") return [];
+    return [{ src: rec.src, type: rec.type, dst: rec.dst }];
+  });
+  return {
+    revisionId,
+    ...(typeof params.projectId === "string" ? { projectId: params.projectId } : {}),
+    ...(typeof params.viewLevel === "number" ? { viewLevel: viewLevelOf(params.viewLevel) } : {}),
+    nodes,
+    edges,
+  };
 }
