@@ -263,7 +263,7 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
   }
 
   async protectAndWrite(target: string, plaintext: Buffer, overflowPath: string): Promise<void> {
-    assertTarget(target);
+    assertCredentialTarget(target);
     assertOverflow(this.vaultDir, overflowPath);
     await this.request({
       op: "put",
@@ -275,7 +275,7 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
   }
 
   async readAndUnprotect(target: string): Promise<Buffer | null> {
-    assertTarget(target);
+    assertCredentialTarget(target);
     const response = await this.request({ op: "get", target, overflowPath: "" });
     if (response.missing) return null;
     if (!response.ok || !response.plainB64) {
@@ -285,13 +285,13 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
   }
 
   async deleteMaterial(target: string, overflowPath: string): Promise<void> {
-    assertTarget(target);
+    assertCredentialTarget(target);
     assertOverflow(this.vaultDir, overflowPath);
     await this.request({ op: "del", target, overflowPath });
   }
 
   async replaceStoredCiphertext(target: string, ciphertext: Buffer, overflowPath: string): Promise<void> {
-    assertTarget(target);
+    assertCredentialTarget(target);
     assertOverflow(this.vaultDir, overflowPath);
     await this.request({
       op: "raw",
@@ -413,8 +413,17 @@ function bridgeScriptPath(): string {
   return path.join(process.env.TEMP ?? process.env.TMP ?? "C:\\Windows\\Temp", `ef-harness-vault-bridge-${digest}.ps1`);
 }
 
-function assertTarget(target: string): void {
-  if (!/^EFHarness:vault:[A-Za-z0-9._-]+$/.test(target)) {
+/**
+ * Names this process may pass to Credential Manager.
+ * The `EFHarness:vault:` prefix is the whole namespace. Ids this vault assigns
+ * include `sec_<time>_<random>`, `api-key:<connectionId>`, `vault:<kind>:<id>`,
+ * and `siwc/<connectionId>/tokens`, so the id may contain `:` and `/`.
+ * Anything else, including another application's target, is refused.
+ */
+const OWNED_CREDENTIAL_TARGET = /^EFHarness:vault:[A-Za-z0-9._:/-]+$/;
+
+export function assertCredentialTarget(target: string): void {
+  if (!OWNED_CREDENTIAL_TARGET.test(target)) {
     throw new VaultError("credential_target", "Refusing an unexpected Credential Manager target.");
   }
 }
