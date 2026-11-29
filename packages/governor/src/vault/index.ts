@@ -1,6 +1,6 @@
 export { scanPathsForPlaintext } from "./disk-scan.js";
 export type { PlaintextHit } from "./disk-scan.js";
-export { WindowsDpapiMaterialStore } from "./dpapi-store.js";
+export { assertCredentialTarget, WindowsDpapiMaterialStore } from "./dpapi-store.js";
 export { GitignoredLocalEnvWriter, formatEnv } from "./env-writer.js";
 export type { LocalEnvWriteRequest, LocalEnvWriteResult } from "./env-writer.js";
 export { VaultHmac } from "./hmac.js";

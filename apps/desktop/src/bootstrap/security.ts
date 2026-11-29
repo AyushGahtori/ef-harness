@@ -10,4 +10,4 @@ export const ELECTRON_SECURITY_DEFAULTS = {
   sandbox: true,
 } as const;
 
-export const PRELOAD_EXPOSES = ["ef-port"] as const;
+export const PRELOAD_EXPOSES = ["ef-port", "efHarnessUpdate"] as const;

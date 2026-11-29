@@ -35,6 +35,7 @@ import {
   emptyTabScratch,
   isCenterTabId,
   isPhaseId,
+  type AppUpdatePhase,
   type CanvasViewportState,
   type CenterTabId,
   type ConnectionState,
@@ -115,6 +116,7 @@ export class SingleAppShell {
   private leftScrollTop = 0;
   private railFilter: RailFilter = "all";
   private composerDraft = "";
+  private chatLines: ComposerLine[] = [];
   private dictating = false;
   private projectMenuOpen = false;
   private spendOpen = false;
@@ -122,6 +124,8 @@ export class SingleAppShell {
   private settingsOpen: boolean;
   private keyProvider = "deepseek";
   private keyStatus = "";
+  private updatePhase: AppUpdatePhase = "hidden";
+  private updateMessage = "";
   private keyRpcId = 9000;
   private readonly client: PreloadMessagePort;
   private inspectorSelection: InspectorSelection | null = null;
@@ -185,7 +189,10 @@ export class SingleAppShell {
         },
         onSnapshot: (snapshot) => {
           this.connection = "live";
+          const fromDaemon = composerLinesFromInbox(snapshot.inbox);
+          if (fromDaemon.length > 0) this.chatLines = fromDaemon;
           this.store.hydrate(snapshot);
+          if (fromDaemon.length === 0 && this.chatLines.length > 0) this.publishChat();
         },
       },
       this.store.cursor,
@@ -246,6 +253,8 @@ export class SingleAppShell {
       settingsOpen: this.settingsOpen,
       keyProvider: this.keyProvider,
       keyStatus: this.keyStatus,
+      updatePhase: this.updatePhase,
+      updateMessage: this.updateMessage,
       inspectorSelection: this.inspectorSelection,
       workers: daemon.workers,
       workerCount: daemon.workers.length,
@@ -348,9 +357,16 @@ export class SingleAppShell {
       return;
     }
     if (command === "open-settings") {
-      this.settingsOpen = true;
-      this.settingsOpens += 1;
-      this.onOpenSettings?.();
+      this.settingsOpen = !this.settingsOpen;
+      if (this.settingsOpen) {
+        this.settingsOpens += 1;
+        this.onOpenSettings?.();
+      }
+      this.refresh();
+      return;
+    }
+    if (command === "close-settings") {
+      this.settingsOpen = false;
       this.refresh();
       return;
     }
@@ -370,11 +386,7 @@ export class SingleAppShell {
       return;
     }
     if (command === "send-composer") {
-      if (this.viewModel().sendEnabled) {
-        this.submittedDrafts.push(this.composerDraft);
-        this.onComposerSubmit?.(this.composerDraft);
-      }
-      this.refresh();
+      this.sendComposer(this.composerDraft);
       return;
     }
     if (command === "tab-next") {
@@ -461,7 +473,6 @@ export class SingleAppShell {
 
   noteProviderKeySave(body: unknown): void {
     const record = body && typeof body === "object" ? (body as { outcome?: unknown; provider?: unknown; message?: unknown }) : {};
-    this.settingsOpen = true;
     if (record.outcome === "saved") {
       const provider = typeof record.provider === "string" ? record.provider : this.keyProvider;
       this.keyProvider = provider;
@@ -473,9 +484,83 @@ export class SingleAppShell {
     this.refresh();
   }
 
+  noteUpdateStatus(notice: { phase?: unknown; behind?: unknown; message?: unknown }): void {
+    const message = typeof notice.message === "string" ? notice.message.replace(/\s+/g, " ").trim().slice(0, 160) : "";
+    if (notice.phase === "behind") {
+      const behind = typeof notice.behind === "number" && Number.isFinite(notice.behind) ? Math.max(0, Math.floor(notice.behind)) : 0;
+      this.updatePhase = "behind";
+      this.updateMessage = message.length > 0 ? message : behind === 1 ? "1 commit behind" : `${String(behind)} commits behind`;
+    } else if (notice.phase === "updating" || notice.phase === "restarting") {
+      this.updatePhase = notice.phase;
+      this.updateMessage = message.length > 0 ? message : "Updating...";
+    } else if (notice.phase === "error") {
+      this.updatePhase = "error";
+      this.updateMessage = message.length > 0 ? message : "Update failed.";
+    } else {
+      this.updatePhase = "hidden";
+      this.updateMessage = "";
+    }
+    this.refresh();
+  }
+
   setComposerDraft(draft: string): void {
     this.composerDraft = draft;
     this.refresh();
+  }
+
+  sendComposer(text: string): boolean {
+    const trimmed = text.trim().slice(0, 4_000);
+    if (trimmed.length === 0 || this.connection !== "live") {
+      this.composerDraft = text.slice(0, 4_000);
+      this.refresh();
+      return false;
+    }
+    this.submittedDrafts.push(trimmed);
+    this.onComposerSubmit?.(trimmed);
+    this.composerDraft = "";
+    this.keyRpcId += 1;
+    const id = this.keyRpcId;
+    const pending: ComposerLine[] = [
+      ...this.chatLines,
+      { id: `user-local-${String(id)}`, role: "user", text: trimmed },
+      { id: `assistant-local-${String(id)}`, role: "assistant", text: "Sending..." },
+    ];
+    this.chatLines = pending.slice(-40);
+    this.publishChat();
+    this.client.postMessage({
+      jsonrpc: "2.0",
+      id,
+      method: "chat.send",
+      op_id: `chat-${String(id)}`,
+      params: {
+        project: this.viewModel().project.id,
+        target: null,
+        text: trimmed,
+        clauses: [],
+      },
+    } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
+    return true;
+  }
+
+  noteChatSend(body: unknown): void {
+    const lines = composerLinesFromResult(body);
+    if (lines) {
+      this.chatLines = lines.slice(-40);
+      this.publishChat();
+      return;
+    }
+    const message = chatFailureText(body);
+    this.chatLines = this.chatLines.map((line) => (line.text === "Sending..." ? { ...line, text: message } : line));
+    this.publishChat();
+  }
+
+  applyKey(input: KeyInput): boolean {
+    const command = commandForKey(input, this.focusZone);
+    if (!command) return false;
+    this.keyboardModality = true;
+    this.pendingUiInput = this.clock.now();
+    this.activate(command);
+    return true;
   }
 
   setTabScratch(tab: CenterTabId, scratch: string): void {
@@ -579,6 +664,17 @@ export class SingleAppShell {
     this.releasePressure();
     this.stream.dispose();
     this.store.dispose();
+  }
+
+  private publishChat(): void {
+    const kept = this.store.view().inbox.filter((item) => !item.id.startsWith("user-") && !item.id.startsWith("assistant-"));
+    const chat = this.chatLines.map((line) => ({
+      id: line.id,
+      bucket: "chat" as const,
+      title: line.role === "user" ? `You: ${line.text}` : line.text,
+      unread: line.role === "assistant",
+    }));
+    this.store.setInbox([...kept, ...chat]);
   }
 
   private fireStop(source: "top-bar" | "shortcut-confirm"): void {
@@ -851,4 +947,46 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
 
 function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
+}
+
+interface ComposerLine {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+}
+
+function composerLinesFromInbox(items: readonly { id: string; title: string }[]): ComposerLine[] {
+  const lines: ComposerLine[] = [];
+  for (const item of items) {
+    if (item.id.startsWith("user-")) {
+      const text = item.title.startsWith("You: ") ? item.title.slice("You: ".length) : item.title;
+      lines.push({ id: item.id, role: "user", text });
+      continue;
+    }
+    if (item.id.startsWith("assistant-")) lines.push({ id: item.id, role: "assistant", text: item.title });
+  }
+  return lines;
+}
+
+function composerLinesFromResult(body: unknown): ComposerLine[] | null {
+  if (!body || typeof body !== "object" || !("messages" in body)) return null;
+  const messages = (body as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) return null;
+  const lines: ComposerLine[] = [];
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    const record = message as { id?: unknown; role?: unknown; text?: unknown };
+    if (typeof record.id !== "string" || typeof record.text !== "string") continue;
+    if (record.role !== "user" && record.role !== "assistant") continue;
+    lines.push({ id: record.id, role: record.role, text: record.text });
+  }
+  return lines;
+}
+
+function chatFailureText(body: unknown): string {
+  if (body && typeof body === "object" && "message" in body && typeof body.message === "string") {
+    const message = body.message.replace(/\s+/g, " ").trim().slice(0, 240);
+    if (message.length > 0 && !message.includes("sk-")) return message;
+  }
+  return "The message could not be sent.";
 }

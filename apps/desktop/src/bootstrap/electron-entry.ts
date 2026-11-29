@@ -58,6 +58,7 @@ void startDesktopMain(loadHost(), {
   sandboxTier: text(process.env.EF_HARNESS_SANDBOX_TIER, "C"),
   diffNote: text(process.env.EF_HARNESS_DIFF_NOTE, "worker note: grouped print rows"),
   simTask: process.env.EF_HARNESS_SIM_TASK !== "0",
+  repoRoot: root,
 }).catch((error: unknown) => {
   const message = error instanceof Error ? error.stack ?? error.message : "M1 viewer failed";
   const profile = process.env.EF_HARNESS_PROFILE;

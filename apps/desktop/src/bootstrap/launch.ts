@@ -8,16 +8,17 @@ import type { DaemonProbe } from "./probe.js";
 export interface EnsureHarnessdDeps {
   readonly appVersion: string;
   readonly timeoutMs: number;
+  readonly forceRestart?: boolean;
   probe(): Promise<DaemonProbe | null>;
   parkAndExit(): Promise<void>;
   waitUntilGone(previousPid: number): Promise<void>;
   spawn(): Promise<void>;
 }
 
-/** Version-mismatch handover: park the old daemon, wait, then start this app's harnessd. */
+/** Version-mismatch or forced handover: park the old daemon, wait, then start this app's harnessd. */
 export async function ensureHarnessd(deps: EnsureHarnessdDeps): Promise<DaemonProbe> {
   const current = await deps.probe();
-  if (current && current.daemonVersion !== deps.appVersion) {
+  if (current && (current.daemonVersion !== deps.appVersion || deps.forceRestart === true)) {
     await deps.parkAndExit();
     await deps.waitUntilGone(current.pid);
     await deps.spawn();

@@ -1,6 +1,6 @@
 import { createDaemonSnapshot } from "../shell/daemon-store.js";
 import type { PreloadMessagePort, ShellPortMessage } from "../shell/ports.js";
-import type { DaemonEvent, DaemonSnapshot, RunMode } from "../shell/types.js";
+import type { DaemonEvent, DaemonSnapshot, InboxItem, RunMode } from "../shell/types.js";
 
 export interface FramePort {
   start(): void;
@@ -110,7 +110,7 @@ export class LivePreloadPort implements PreloadMessagePort {
         this.emit({ jsonrpc: "2.0", method: "snapshot", params: { snapshot } });
       }
     }
-    if (method === "connections.saveKey") {
+    if (method === "connections.saveKey" || method === "chat.send") {
       this.onRpcResult?.(method, "result" in message ? message.result : "error" in message ? message.error : null);
     }
     if (method === "events.subscribe" && isRecord(message.result)) {
@@ -173,7 +173,7 @@ function requestId(message: ShellPortMessage): { id: number; method: string } | 
   return { id: message.id, method: message.method };
 }
 
-function toSnapshot(result: unknown): DaemonSnapshot | null {
+export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null {
   if (!isRecord(result)) return null;
   const seq = typeof result.as_of_seq === "number" ? result.as_of_seq : 0;
   const epochRaw = result.stream_epoch;
@@ -186,7 +186,28 @@ function toSnapshot(result: unknown): DaemonSnapshot | null {
     streamEpoch,
     project: LIVE_PROJECT,
     run: runMode(state, view.live === true),
+    inbox: inboxFromChat(sections.chat),
   });
+}
+
+function toSnapshot(result: unknown): DaemonSnapshot | null {
+  return snapshotFromDaemonResult(result);
+}
+
+function inboxFromChat(chat: unknown): InboxItem[] {
+  if (!isRecord(chat) || !Array.isArray(chat.messages)) return [];
+  const items: InboxItem[] = [];
+  for (const message of chat.messages) {
+    if (!isRecord(message) || typeof message.id !== "string" || typeof message.text !== "string") continue;
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    items.push({
+      id: message.id,
+      bucket: "chat",
+      title: message.role === "user" ? `You: ${message.text}` : message.text,
+      unread: message.role === "assistant",
+    });
+  }
+  return items;
 }
 
 function runMode(state: string, live: boolean): RunMode {

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { GlobalBrokerDb, ProjectStateDb } from "@ef-harness/db";
-import { WindowsDpapiMaterialStore } from "./dpapi-store.js";
+import { assertCredentialTarget, WindowsDpapiMaterialStore } from "./dpapi-store.js";
 import { VaultHmac } from "./hmac.js";
 import { SqliteVaultMetadataStore } from "./metadata-store.js";
 import { diffSecretNames } from "./name-diff.js";
@@ -257,6 +257,7 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
       ...(input.providerHint ? { providerHint: input.providerHint } : {}),
       ...(rotatedAt !== undefined ? { rotatedAt } : {}),
     };
+    assertCredentialTarget(metadata.credentialTarget);
     const plain = Buffer.from(input.value, "utf8");
     try {
       await this.material.protectAndWrite(metadata.credentialTarget, plain, this.overflowPath(secretId));

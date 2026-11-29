@@ -177,11 +177,26 @@ export class PipeClient {
   }
 
   request(method: string, params: unknown): Promise<unknown> {
+    return this.send(method, params);
+  }
+
+  requestEnvelope(method: string, params: unknown, opId: string): Promise<unknown> {
+    return this.send(method, params, opId);
+  }
+
+  private send(method: string, params: unknown, opId?: string): Promise<unknown> {
     const id = this.nextId;
     this.nextId += 1;
     return new Promise((resolve, reject) => {
       this.waiters.set(id, { resolve, reject });
-      this.socket.write(FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }))));
+      const message: { jsonrpc: "2.0"; id: number; method: string; params: unknown; op_id?: string } = {
+        jsonrpc: "2.0",
+        id,
+        method,
+        params,
+      };
+      if (opId !== undefined) message.op_id = opId;
+      this.socket.write(FrameCodec.encodeJson(Buffer.from(JSON.stringify(message))));
       setTimeout(() => {
         if (this.waiters.has(id)) {
           this.waiters.delete(id);

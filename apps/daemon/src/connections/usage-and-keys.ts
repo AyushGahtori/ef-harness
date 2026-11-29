@@ -47,6 +47,39 @@ export function rejectPastedConnectionKey(rawKey: string): { readonly outcome: "
   return { outcome: "rejected", message: decision.message };
 }
 
+export async function readNewestEnabledProviderKey(
+  ctx: ConnectionKeyContext,
+): Promise<{ readonly provider: ApiKeyProviderId; readonly apiKey: string } | null> {
+  try {
+    const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
+    const enabled = connections.list().filter((row) => row.enabled);
+    const latest = enabled.sort((left, right) => right.createdAt - left.createdAt)[0];
+    if (!latest || !CONNECTION_PROVIDERS.has(latest.provider)) return null;
+    const vault = new WindowsDpapiSecretsVault({
+      global: ctx.broker,
+      state: ctx.project,
+      vaultDir: path.join(ctx.profileDir, "vault"),
+    });
+    const manager = new ApiConnectionManager({
+      vault: new BrokerKeyVault(vault, "m1"),
+      connections,
+      ledger: new LocalBudgetLedger(),
+      validator: new ZeroTokenApiKeyValidator({
+        transport: {
+          async request() {
+            throw new Error("chat reads a saved key without probing the provider");
+          },
+        },
+      }),
+    });
+    const apiKey = await manager.readEnabledKey(latest.provider);
+    if (!apiKey || apiKey.trim().length === 0) return null;
+    return { provider: latest.provider, apiKey };
+  } catch {
+    return null;
+  }
+}
+
 export async function saveConnectionKey(
   ctx: ConnectionKeyContext,
   params: ConnectionKeyParams,

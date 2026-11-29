@@ -5,6 +5,7 @@ import { InMemoryMainShell, InMemoryScreenPort, InMemoryTrayLifecycle } from "..
 import { PopOutWindowCoordinator } from "../windows/pop-out-window-coordinator.js";
 import { SharedHarnessdStream } from "../windows/shared-harnessd-stream.js";
 import { MAX_POP_OUT_WINDOWS, type DipRect, type HarnessdEvent, type ManagedWindow, type PopOutResult, type PopOutView, type ThemeName } from "../windows/types.js";
+import { bindBranchUpdates, type UpdateStatus } from "../updater/branch-update.js";
 import { mountDesktopLifecycle, type MountedDesktopLifecycle } from "../main.js";
 import { ensureHarnessd, launchDetached } from "./launch.js";
 import { callDaemon, probeDaemon } from "./probe.js";
@@ -30,10 +31,12 @@ export interface DesktopOptions {
   readonly diffNote: string;
   readonly simTask: boolean;
   readonly surface: "shell" | "m1";
+  readonly repoRoot?: string;
 }
 
 interface WebContentsLike {
   postMessage(channel: string, message: unknown, transfer?: readonly unknown[]): void;
+  send?(channel: string, message: unknown): void;
   on(event: "did-finish-load", listener: () => void): void;
   on(
     event: "render-process-gone",
@@ -77,6 +80,10 @@ export interface ElectronHost {
     on(event: "second-instance", listener: () => void): void;
     on(event: "window-all-closed", listener: () => void): void;
     on(event: "render-process-gone", listener: () => void): void;
+    relaunch?(): void;
+  };
+  ipcMain?: {
+    on(channel: string, listener: () => void): void;
   };
   protocol: {
     registerSchemesAsPrivileged(
@@ -186,6 +193,16 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
   utility = forkUtility(host, options);
   const stream = new SharedHarnessdStream();
   let coordinator: PopOutWindowCoordinator | null = null;
+  const updateTargets = new Set<WebContentsLike>();
+  let latestUpdate: UpdateStatus | null = null;
+  const rememberContents = (contents: WebContentsLike): void => {
+    updateTargets.add(contents);
+    if (latestUpdate) contents.send?.("ef-update-status", latestUpdate);
+  };
+  const sendUpdate = (status: UpdateStatus): void => {
+    latestUpdate = status;
+    for (const contents of updateTargets) contents.send?.("ef-update-status", status);
+  };
   openWindow = async () => {
     const created = new host.BrowserWindow({
       width: 1100,
@@ -223,6 +240,7 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
         });
     });
     created.webContents.on("did-finish-load", () => {
+      rememberContents(created.webContents);
       const channel = new host.MessageChannelMain();
       windowSeq += 1;
       const windowId = `window-${windowSeq}`;
@@ -280,6 +298,7 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
           },
         });
         native.webContents.on("did-finish-load", () => {
+          rememberContents(native.webContents);
           const channel = new host.MessageChannelMain();
           utility?.postMessage({ type: "renderer-port", windowId: spec.id }, [channel.port1]);
           native.webContents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
@@ -307,6 +326,28 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
       appVersion: options.appVersion,
       pipePath: options.pipePath,
     });
+  bindBranchUpdates({
+    repoRoot: options.repoRoot,
+    ipcMain: host.ipcMain,
+    send: sendUpdate,
+    parkDaemon: async () => {
+      await callDaemon(options.pipePath, tokenFile, "daemon.parkAndExit", { op_id: `update-${Date.now()}` }, 10_000);
+    },
+    relaunch: () => {
+      if (!host.app.relaunch) {
+        sendUpdate({
+          phase: "error",
+          branch: "",
+          behind: 0,
+          message: "Update is built. Restart EF Harness to use it.",
+        });
+        return;
+      }
+      process.env.EF_HARNESS_FORCE_DAEMON_RESTART = "1";
+      host.app.relaunch();
+      host.app.quit();
+    },
+  });
   return {
     security: ELECTRON_SECURITY_DEFAULTS,
     focusCount: () => focusCount,
@@ -328,6 +369,7 @@ async function ensureRunning(options: DesktopOptions, tokenFile: string): Promis
   await ensureHarnessd({
     appVersion: options.appVersion,
     timeoutMs: 30_000,
+    forceRestart: process.env.EF_HARNESS_FORCE_DAEMON_RESTART === "1",
     probe: () => probeDaemon(options.pipePath, tokenFile),
     parkAndExit: async () => {
       await callDaemon(options.pipePath, tokenFile, "daemon.parkAndExit", { op_id: `park-${Date.now()}` });

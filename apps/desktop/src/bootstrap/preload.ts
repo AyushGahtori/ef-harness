@@ -1,13 +1,28 @@
 /**
- * Sandboxed preload. The only bridge is the MessagePort transferred from Electron main.
- * Node APIs are not exposed to the page.
+ * Sandboxed preload. The page receives the harnessd MessagePort and a tiny update
+ * bridge. Node APIs stay in this isolated world.
  */
 export const PRELOAD_CJS = `
-const { ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 ipcRenderer.on("ef-port", (event) => {
   const port = event.ports && event.ports[0];
   if (!port) return;
   window.postMessage("ef-port", "*", [port]);
+});
+let latestUpdate = null;
+let updateCallback = null;
+ipcRenderer.on("ef-update-status", (_event, status) => {
+  latestUpdate = status;
+  if (typeof updateCallback === "function") updateCallback(status);
+});
+contextBridge.exposeInMainWorld("efHarnessUpdate", {
+  apply() {
+    ipcRenderer.send("ef-update-apply");
+  },
+  onStatus(callback) {
+    updateCallback = typeof callback === "function" ? callback : null;
+    if (updateCallback && latestUpdate) updateCallback(latestUpdate);
+  },
 });
 `;
 
