@@ -35,6 +35,7 @@ import {
   emptyTabScratch,
   isCenterTabId,
   isPhaseId,
+  type AppUpdatePhase,
   type CanvasViewportState,
   type CenterTabId,
   type ConnectionState,
@@ -122,6 +123,8 @@ export class SingleAppShell {
   private settingsOpen: boolean;
   private keyProvider = "deepseek";
   private keyStatus = "";
+  private updatePhase: AppUpdatePhase = "hidden";
+  private updateMessage = "";
   private keyRpcId = 9000;
   private readonly client: PreloadMessagePort;
   private inspectorSelection: InspectorSelection | null = null;
@@ -246,6 +249,8 @@ export class SingleAppShell {
       settingsOpen: this.settingsOpen,
       keyProvider: this.keyProvider,
       keyStatus: this.keyStatus,
+      updatePhase: this.updatePhase,
+      updateMessage: this.updateMessage,
       inspectorSelection: this.inspectorSelection,
       workers: daemon.workers,
       workerCount: daemon.workers.length,
@@ -348,9 +353,16 @@ export class SingleAppShell {
       return;
     }
     if (command === "open-settings") {
-      this.settingsOpen = true;
-      this.settingsOpens += 1;
-      this.onOpenSettings?.();
+      this.settingsOpen = !this.settingsOpen;
+      if (this.settingsOpen) {
+        this.settingsOpens += 1;
+        this.onOpenSettings?.();
+      }
+      this.refresh();
+      return;
+    }
+    if (command === "close-settings") {
+      this.settingsOpen = false;
       this.refresh();
       return;
     }
@@ -461,7 +473,6 @@ export class SingleAppShell {
 
   noteProviderKeySave(body: unknown): void {
     const record = body && typeof body === "object" ? (body as { outcome?: unknown; provider?: unknown; message?: unknown }) : {};
-    this.settingsOpen = true;
     if (record.outcome === "saved") {
       const provider = typeof record.provider === "string" ? record.provider : this.keyProvider;
       this.keyProvider = provider;
@@ -469,6 +480,25 @@ export class SingleAppShell {
     } else {
       const message = typeof record.message === "string" ? record.message : "";
       this.keyStatus = message.length > 0 ? message : "The key was not saved.";
+    }
+    this.refresh();
+  }
+
+  noteUpdateStatus(notice: { phase?: unknown; behind?: unknown; message?: unknown }): void {
+    const message = typeof notice.message === "string" ? notice.message.replace(/\s+/g, " ").trim().slice(0, 160) : "";
+    if (notice.phase === "behind") {
+      const behind = typeof notice.behind === "number" && Number.isFinite(notice.behind) ? Math.max(0, Math.floor(notice.behind)) : 0;
+      this.updatePhase = "behind";
+      this.updateMessage = message.length > 0 ? message : behind === 1 ? "1 commit behind" : `${String(behind)} commits behind`;
+    } else if (notice.phase === "updating" || notice.phase === "restarting") {
+      this.updatePhase = notice.phase;
+      this.updateMessage = message.length > 0 ? message : "Updating...";
+    } else if (notice.phase === "error") {
+      this.updatePhase = "error";
+      this.updateMessage = message.length > 0 ? message : "Update failed.";
+    } else {
+      this.updatePhase = "hidden";
+      this.updateMessage = "";
     }
     this.refresh();
   }

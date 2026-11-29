@@ -222,6 +222,8 @@ export interface ShellViewModel {
   settingsOpen: boolean;
   keyProvider: string;
   keyStatus: string;
+  updatePhase: AppUpdatePhase;
+  updateMessage: string;
   inspectorSelection: InspectorSelection | null;
   workers: readonly WorkerView[];
   workerCount: number;
@@ -229,6 +231,8 @@ export interface ShellViewModel {
   keyboardModality: boolean;
   revision: number;
 }
+
+export type AppUpdatePhase = "hidden" | "behind" | "updating" | "restarting" | "error";
 
 export interface CenterTabSlot {
   ownerTask: string;

@@ -136,7 +136,6 @@ export function createProductShell(port: FramePort, onActivity: () => void): Mou
     viewport: { width: 1280, height: 800 },
     systemTheme: "light",
     projects: [{ id: "m1", name: "EF Harness", branch: "harness/integration" }],
-    settingsOpen: true,
   });
   shell.stream.requestSnapshot();
   const slots = mountSlots(shell, pressure);

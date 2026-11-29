@@ -5,6 +5,16 @@ import type { LivePreloadPort } from "./app/live-port.js";
 import type { SingleAppShell } from "./shell/shell.js";
 import "./app/shell.css";
 
+interface UpdateBridge {
+  apply?: () => void;
+  onStatus?: (callback: (status: { phase?: unknown; behind?: unknown; message?: unknown }) => void) => void;
+}
+
+function updateBridge(): UpdateBridge | null {
+  const host = window as Window & { efHarnessUpdate?: UpdateBridge };
+  return host.efHarnessUpdate ?? null;
+}
+
 const root = document.getElementById("app");
 if (!root) throw new Error("EF Harness shell root is missing");
 
@@ -45,6 +55,11 @@ window.addEventListener("message", (event: MessageEvent) => {
     if (record.outcome === "saved") draftKey = "";
     paint();
   };
+  updateBridge()?.onStatus?.((status) => {
+    if (!shell) return;
+    shell.noteUpdateStatus(status);
+    paint();
+  });
   root.addEventListener("input", (event) => {
     const target = event.target;
     if (target instanceof HTMLInputElement && target.id === "provider-api-key") draftKey = target.value;
@@ -57,6 +72,12 @@ window.addEventListener("message", (event: MessageEvent) => {
     if (!command) return;
     if (command === "save-provider-key") {
       shell.saveProviderKey(draftProvider, draftKey);
+      paint();
+      return;
+    }
+    if (command === "apply-update") {
+      updateBridge()?.apply?.();
+      shell.noteUpdateStatus({ phase: "updating", message: "Updating..." });
       paint();
       return;
     }

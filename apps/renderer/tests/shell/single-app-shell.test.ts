@@ -510,4 +510,35 @@ describe("accessibility, heartbeat, and security", () => {
     expect(shell.viewModel().governor.level).toBe("RED");
     shell.dispose();
   });
+
+  it("keeps Connections in a small card and shows Update only when the checkout is behind", () => {
+    const { shell } = runningShell();
+    expect(shell.renderHtml()).not.toContain('data-popover="settings"');
+    expect(shell.renderHtml()).toContain('data-zone="center"');
+    expect(shell.renderHtml()).not.toContain('data-command="apply-update"');
+    shell.activate("open-settings");
+    const open = shell.renderHtml();
+    expect(open).toContain('data-overlay="card"');
+    expect(open).toContain('aria-modal="false"');
+    expect(open).toContain("width:320px");
+    expect(open).toContain('aria-label="Provider"');
+    expect(open).toContain('aria-label="Provider API key"');
+    expect(open).toContain('aria-label="Save API key"');
+    expect(open).toContain('data-zone="center"');
+    expect(open).not.toContain("bottom:0");
+    expect(open).not.toContain("left:0");
+    shell.activate("close-settings");
+    expect(shell.renderHtml()).not.toContain('data-popover="settings"');
+    shell.activate("open-settings");
+    shell.activate("open-settings");
+    expect(shell.renderHtml()).not.toContain('data-popover="settings"');
+    shell.noteUpdateStatus({ phase: "behind", behind: 2, message: "2 commits behind origin/feature" });
+    expect(shell.renderHtml()).toContain('data-command="apply-update"');
+    expect(shell.renderHtml()).toContain(">Update<");
+    shell.noteUpdateStatus({ phase: "offline" });
+    expect(shell.renderHtml()).not.toContain('data-command="apply-update"');
+    shell.noteUpdateStatus({ phase: "error", message: "Update downloaded, but the build failed." });
+    expect(shell.renderHtml()).toContain(">Retry update<");
+    shell.dispose();
+  });
 });

@@ -11,6 +11,37 @@ const PROVIDER_CHOICES = [
   { id: "gemini", label: "Gemini" },
 ] as const;
 
+function updateControl(model: ShellViewModel): ReactNode {
+  if (model.updatePhase === "behind") {
+    return h(
+      "button",
+      {
+        type: "button",
+        "data-command": "apply-update",
+        "aria-label": "Update application",
+        title: model.updateMessage,
+      },
+      "Update",
+    );
+  }
+  if (model.updatePhase === "updating" || model.updatePhase === "restarting") {
+    return h("span", { role: "status", "data-update-phase": model.updatePhase }, model.updateMessage || "Updating...");
+  }
+  if (model.updatePhase === "error") {
+    return h(
+      "button",
+      {
+        type: "button",
+        "data-command": "apply-update",
+        "aria-label": "Retry update",
+        title: model.updateMessage,
+      },
+      "Retry update",
+    );
+  }
+  return null;
+}
+
 function levelLabel(level: ShellViewModel["governor"]["level"]): string {
   if (level === "GREEN") return "Green";
   if (level === "YELLOW") return "Yellow";
@@ -133,6 +164,7 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
       },
       "Focus",
     ),
+    updateControl(model),
     h(
       "button",
       {
@@ -217,23 +249,35 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
           "div",
           {
             role: "dialog",
-            "aria-modal": "true",
-            "aria-label": "Connections and settings",
+            "aria-modal": "false",
+            "aria-label": "Connections",
             "data-popover": "settings",
+            "data-overlay": "card",
             style: {
               position: "fixed",
-              top: "48px",
-              left: "0",
-              right: "0",
-              bottom: "0",
-              zIndex: 30,
+              top: "56px",
+              right: "16px",
+              width: "320px",
+              maxHeight: "calc(100vh - 72px)",
+              zIndex: 40,
               background: "#f7f4ee",
               color: "#1c1915",
-              padding: "32px",
+              padding: "16px",
               overflow: "auto",
+              border: "1px solid #d9d3c7",
+              boxShadow: "0 8px 24px rgba(28, 25, 21, 0.12)",
             },
           },
-          h("h1", {}, "Connections"),
+          h(
+            "div",
+            { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+            h("h1", { style: { margin: "0", fontSize: "18px" } }, "Connections"),
+            h(
+              "button",
+              { type: "button", "data-command": "close-settings", "aria-label": "Close connections" },
+              "Close",
+            ),
+          ),
           h(
             "label",
             { style: { display: "block", marginTop: "16px" } },
@@ -243,7 +287,7 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
               {
                 id: "provider-select",
                 "aria-label": "Provider",
-                style: { display: "block", marginTop: "8px", minWidth: "280px", fontSize: "16px", padding: "8px" },
+                style: { display: "block", marginTop: "8px", width: "100%", fontSize: "16px", padding: "8px" },
               },
               ...PROVIDER_CHOICES.map((choice) =>
                 h(
@@ -269,7 +313,14 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
               spellCheck: false,
               "aria-label": "Provider API key",
               placeholder: "API key",
-              style: { display: "block", marginTop: "8px", minWidth: "420px", fontSize: "16px", padding: "8px" },
+              style: {
+                display: "block",
+                marginTop: "8px",
+                width: "100%",
+                boxSizing: "border-box",
+                fontSize: "16px",
+                padding: "8px",
+              },
             }),
           ),
           h(
