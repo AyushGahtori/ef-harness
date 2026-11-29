@@ -10,7 +10,38 @@ export interface ChatTransportRequest {
 }
 
 export interface ChatTransport {
-  post(request: ChatTransportRequest): Promise<{ readonly status: number; readonly body: string }>;
+  post(
+    request: ChatTransportRequest,
+  ): Promise<{ readonly status: number; readonly body: string; readonly truncated?: boolean }>;
+}
+
+/** Keep a provider body that can still be parsed. The old 20k cut broke JSON and looked like an empty reply. */
+const BODY_CAP = 500_000;
+
+export type ChatFailureReason = "http" | "not-json" | "truncated" | "empty";
+
+export interface ChatFailureLog {
+  readonly provider: string;
+  readonly model: string;
+  readonly status: number;
+  readonly bodyChars: number;
+  readonly truncated: boolean;
+  readonly json: boolean;
+  readonly reason: ChatFailureReason;
+  readonly finishReason: string | null;
+  readonly contentKind: string;
+  readonly topKeys: readonly string[];
+  readonly snippet: string;
+}
+
+export class ChatProviderError extends Error {
+  readonly log: ChatFailureLog;
+
+  constructor(message: string, log: ChatFailureLog) {
+    super(message);
+    this.name = "ChatProviderError";
+    this.log = log;
+  }
 }
 
 interface ProviderChat {
@@ -44,7 +75,9 @@ export function fetchChatTransport(): ChatTransport {
         body: request.body,
         signal: AbortSignal.timeout(30_000),
       });
-      return { status: response.status, body: (await response.text()).slice(0, 20_000) };
+      const raw = await response.text();
+      const truncated = raw.length > BODY_CAP;
+      return { status: response.status, body: truncated ? raw.slice(0, BODY_CAP) : raw, truncated };
     },
   };
 }
@@ -77,6 +110,7 @@ export async function completeChat(input: {
   readonly messages: readonly ChatTurn[];
   readonly transport: ChatTransport;
   readonly baseUrl?: string;
+  readonly note?: (fields: Record<string, unknown>) => void;
 }): Promise<string> {
   const provider = PROVIDER_CHATS[input.provider];
   if (!provider) throw new Error("This provider cannot answer from the composer yet.");
@@ -84,12 +118,46 @@ export async function completeChat(input: {
   const headers = chatHeaders(provider.style, input.apiKey);
   const body = JSON.stringify(chatBody(provider, input.messages));
   const response = await input.transport.post({ url, headers, body });
+  const shape = inspectReply(provider.style, response.body);
+  const truncated = response.truncated === true;
+  const baseLog = {
+    provider: input.provider,
+    model: provider.model,
+    status: response.status,
+    bodyChars: response.body.length,
+    truncated,
+    json: shape.json,
+    finishReason: shape.finishReason,
+    contentKind: shape.contentKind,
+    topKeys: shape.topKeys,
+    snippet: redactChatText(response.body).slice(0, 480),
+  };
   if (response.status < 200 || response.status >= 300) {
-    throw new Error(`The provider did not answer (${String(response.status)}).`);
+    throw new ChatProviderError(`The provider did not answer (${String(response.status)}).`, {
+      ...baseLog,
+      reason: "http",
+    });
   }
-  const text = readReply(provider.style, response.body);
-  if (text.length === 0) throw new Error("The provider returned an empty reply.");
-  return text;
+  if (!shape.json) {
+    throw new ChatProviderError(
+      truncated ? "The provider reply was too large to read." : "The provider returned a reply that was not JSON.",
+      { ...baseLog, reason: truncated ? "truncated" : "not-json" },
+    );
+  }
+  if (shape.text.length === 0) {
+    throw new ChatProviderError("The provider returned an empty reply.", { ...baseLog, reason: "empty" });
+  }
+  if (provider.style === "openai" && shape.used !== "content") {
+    input.note?.({ used: shape.used, finishReason: shape.finishReason, contentKind: shape.contentKind });
+  }
+  return shape.text;
+}
+
+export function redactChatText(value: string): string {
+  return value
+    .replace(/sk-[A-Za-z0-9_-]{6,}/g, "[redacted-key]")
+    .replace(/AIza[0-9A-Za-z_-]{6,}/g, "[redacted-key]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
 }
 
 function chatUrl(fallback: string, override: string | undefined): string {
@@ -150,41 +218,93 @@ function chatBody(provider: ProviderChat, messages: readonly ChatTurn[]): unknow
   };
 }
 
-function readReply(style: ProviderChat["style"], body: string): string {
+interface ReplyShape {
+  readonly text: string;
+  readonly json: boolean;
+  readonly finishReason: string | null;
+  readonly contentKind: string;
+  readonly topKeys: readonly string[];
+  readonly used: "content" | "parts" | "reasoning" | "none";
+}
+
+function inspectReply(style: ProviderChat["style"], body: string): ReplyShape {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    return "";
+    return { text: "", json: false, finishReason: null, contentKind: "unparsed", topKeys: [], used: "none" };
   }
+  const root = record(parsed);
+  const topKeys = root ? Object.keys(root).slice(0, 12) : [];
   if (style === "anthropic") {
-    const content = record(parsed)?.content;
-    if (!Array.isArray(content)) return "";
-    return content
-      .map((part) => {
-        const text = record(part)?.text;
-        return typeof text === "string" ? text : "";
-      })
-      .join("")
-      .trim();
+    const content = root?.content;
+    const text = textParts(content);
+    return {
+      text,
+      json: true,
+      finishReason: typeof root?.stop_reason === "string" ? root.stop_reason : null,
+      contentKind: valueKind(content),
+      topKeys,
+      used: text.length > 0 ? "parts" : "none",
+    };
   }
   if (style === "gemini") {
-    const candidates = record(parsed)?.candidates;
+    const candidates = root?.candidates;
     const first = Array.isArray(candidates) ? record(candidates[0]) : null;
     const parts = record(first?.content)?.parts;
-    if (!Array.isArray(parts)) return "";
-    return parts
-      .map((part) => {
-        const text = record(part)?.text;
-        return typeof text === "string" ? text : "";
-      })
-      .join("")
-      .trim();
+    const text = textParts(parts);
+    return {
+      text,
+      json: true,
+      finishReason: typeof first?.finishReason === "string" ? first.finishReason : null,
+      contentKind: valueKind(parts),
+      topKeys,
+      used: text.length > 0 ? "parts" : "none",
+    };
   }
-  const choices = record(parsed)?.choices;
-  const message = Array.isArray(choices) ? record(record(choices[0])?.message) : null;
+  const choices = root?.choices;
+  const choice = Array.isArray(choices) ? record(choices[0]) : null;
+  const message = record(choice?.message);
   const content = message?.content;
-  return typeof content === "string" ? content.trim() : "";
+  const direct = typeof content === "string" ? content.trim() : textParts(content);
+  if (direct.length > 0) {
+    return {
+      text: direct,
+      json: true,
+      finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
+      contentKind: valueKind(content),
+      topKeys,
+      used: typeof content === "string" ? "content" : "parts",
+    };
+  }
+  const reasoning = typeof message?.reasoning_content === "string" ? message.reasoning_content.trim() : "";
+  return {
+    text: reasoning,
+    json: true,
+    finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
+    contentKind: valueKind(content),
+    topKeys,
+    used: reasoning.length > 0 ? "reasoning" : "none",
+  };
+}
+
+function textParts(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  return value
+    .map((part) => {
+      if (typeof part === "string") return part;
+      const text = record(part)?.text;
+      return typeof text === "string" ? text : "";
+    })
+    .join("")
+    .trim();
+}
+
+function valueKind(value: unknown): string {
+  if (value === null) return "null";
+  if (value === undefined) return "missing";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
 }
 
 function record(value: unknown): Record<string, unknown> | null {

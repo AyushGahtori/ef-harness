@@ -1,6 +1,6 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
-import { completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTransportRequest } from "../../src/chat/send-chat.js";
+import { ChatProviderError, completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTransportRequest } from "../../src/chat/send-chat.js";
 
 describe("provider chat completion", () => {
   it("posts the user text to DeepSeek and reads the reply without putting the key in the URL", async () => {
@@ -127,6 +127,79 @@ describe("provider chat completion", () => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
     }
+  });
+
+  it("records why a successful DeepSeek body had no readable text", async () => {
+    const body = JSON.stringify({
+      choices: [{ finish_reason: "stop", message: { content: null, reasoning_content: "" } }],
+      note: "key sk-live-secret-value should not be stored",
+    });
+    try {
+      await completeChat({
+        provider: "deepseek",
+        apiKey: "sk-test-key",
+        messages: [{ role: "user", text: "build the site" }],
+        transport: {
+          async post() {
+            return { status: 200, body };
+          },
+        },
+      });
+      throw new Error("expected an empty reply");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ChatProviderError);
+      const failure = error as ChatProviderError;
+      expect(failure.message).toBe("The provider returned an empty reply.");
+      expect(failure.log).toMatchObject({
+        reason: "empty",
+        status: 200,
+        json: true,
+        finishReason: "stop",
+        contentKind: "null",
+      });
+      expect(failure.log.snippet).toContain("[redacted-key]");
+      expect(failure.log.snippet).not.toContain("sk-live-secret-value");
+    }
+  });
+
+  it("says a cut-off body was too large instead of calling it empty", async () => {
+    await expect(
+      completeChat({
+        provider: "deepseek",
+        apiKey: "sk-test-key",
+        messages: [{ role: "user", text: "hi" }],
+        transport: {
+          async post() {
+            return { status: 200, body: "{\"choices\":[", truncated: true };
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
+      message: "The provider reply was too large to read.",
+      log: { reason: "truncated", json: false },
+    });
+  });
+
+  it("reads reasoning text when the normal content field is empty", async () => {
+    const notes: Array<Record<string, unknown>> = [];
+    const reply = await completeChat({
+      provider: "deepseek",
+      apiKey: "sk-test-key",
+      messages: [{ role: "user", text: "hi" }],
+      note: (fields) => notes.push(fields),
+      transport: {
+        async post() {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              choices: [{ finish_reason: "stop", message: { content: "", reasoning_content: "Here is the plan." } }],
+            }),
+          };
+        },
+      },
+    });
+    expect(reply).toBe("Here is the plan.");
+    expect(notes).toEqual([{ used: "reasoning", finishReason: "stop", contentKind: "string" }]);
   });
 
   it("hides provider failures that contain a key", () => {

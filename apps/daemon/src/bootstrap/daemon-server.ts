@@ -57,7 +57,7 @@ import {
   type InspectorInboxContext,
 } from "../cockpit/inspector-inbox.js";
 import { recordHealthMetric } from "../cockpit/telemetry.js";
-import { completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTurn } from "../chat/send-chat.js";
+import { ChatProviderError, completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTurn } from "../chat/send-chat.js";
 import { insertUsageReceipts, loadUsageLedger, readNewestEnabledProviderKey, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
@@ -579,12 +579,17 @@ export class HarnessDaemon {
         messages: turns,
         transport: fetchChatTransport(),
         ...(baseUrl && baseUrl.trim().length > 0 ? { baseUrl } : {}),
+        note: (fields) => {
+          this.log("info", "chat reply used an alternate field", { provider: saved.provider, userChars: text.length, ...fields });
+        },
       });
       const clean = reply.trim().slice(0, 4_000);
       this.rememberChat("assistant", clean.length > 0 ? clean : "The provider returned an empty reply.");
       return { accepted: true, messages: this.chatLog, reply: clean };
     } catch (error) {
       const safe = safeChatFailure(error);
+      const detail = error instanceof ChatProviderError ? error.log : { cause: error instanceof Error ? error.name : "unknown" };
+      this.log("error", "chat provider failed", { provider: saved.provider, userChars: text.length, turns: turns.length, ...detail });
       this.rememberChat("assistant", `${safe} The message is saved.`);
       return { accepted: true, messages: this.chatLog, reply: null };
     }
