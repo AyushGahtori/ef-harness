@@ -1,0 +1,290 @@
+import { z } from "zod";
+import { OpeningRubricIdSchema } from "../prompts/common.js";
+import {
+  idSchema,
+  nonNegativeIntSchema,
+  noteSchema,
+  pathSchema,
+  shortTextSchema,
+} from "./bounds.js";
+
+/** RPC parameter schema for `project.open` against a workspace directory. */
+export const ProjectOpenParamsSchema = z
+  .object({
+    workspaceDir: pathSchema.refine((value) => value.trim().length > 0, {
+      message: "workspaceDir must not be empty",
+    }),
+  })
+  .strict();
+export type ProjectOpenParams = z.infer<typeof ProjectOpenParamsSchema>;
+
+/** RPC parameter schema for `project.create`. */
+export const ProjectCreateParamsSchema = z
+  .object({
+    workspaceDir: pathSchema.refine((value) => value.trim().length > 0, {
+      message: "workspaceDir must not be empty",
+    }),
+    title: shortTextSchema.refine((value) => value.trim().length > 0, {
+      message: "title must not be empty",
+    }),
+    workItemId: idSchema.optional(),
+  })
+  .strict();
+export type ProjectCreateParams = z.infer<typeof ProjectCreateParamsSchema>;
+
+/** RPC parameter schema for `discovery.answer`. */
+export const DiscoveryAnswerParamsSchema = z
+  .object({
+    workItemId: idSchema.optional(),
+    questionId: idSchema,
+    optionsVersion: nonNegativeIntSchema.optional(),
+    selectedOptionIds: z.array(idSchema).max(32).optional(),
+    freeText: noteSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      (value.selectedOptionIds !== undefined && value.selectedOptionIds.length > 0) ||
+      (typeof value.freeText === "string" && value.freeText.trim().length > 0),
+    { message: "selectedOptionIds or non-empty freeText is required" },
+  );
+export type DiscoveryAnswerParams = z.infer<typeof DiscoveryAnswerParamsSchema>;
+
+/** RPC parameter schema for `discovery.acceptRecommended`. */
+export const DiscoveryAcceptRecommendedParamsSchema = z
+  .object({
+    workItemId: idSchema.optional(),
+    batchId: idSchema.optional(),
+    scope: z.enum(["batch", "open"]).optional(),
+  })
+  .strict();
+export type DiscoveryAcceptRecommendedParams = z.infer<typeof DiscoveryAcceptRecommendedParamsSchema>;
+
+/** RPC parameter schema for `discovery.autopilot`. */
+export const DiscoveryAutopilotParamsSchema = z
+  .object({
+    workItemId: idSchema.optional(),
+    enabled: z.boolean().optional(),
+    cancelAfter: nonNegativeIntSchema.optional(),
+  })
+  .strict();
+export type DiscoveryAutopilotParams = z.infer<typeof DiscoveryAutopilotParamsSchema>;
+
+/** RPC parameter schema for `discovery.skipOrDefer`. */
+export const DiscoverySkipOrDeferParamsSchema = z
+  .object({
+    workItemId: idSchema.optional(),
+    questionId: idSchema,
+    reason: shortTextSchema.optional(),
+    revisitWave: shortTextSchema.optional(),
+  })
+  .strict();
+export type DiscoverySkipOrDeferParams = z.infer<typeof DiscoverySkipOrDeferParamsSchema>;
+
+/** RPC parameter schema for `discovery.rephrase`. */
+export const DiscoveryRephraseParamsSchema = z
+  .object({
+    workItemId: idSchema.optional(),
+    questionId: idSchema,
+  })
+  .strict();
+export type DiscoveryRephraseParams = z.infer<typeof DiscoveryRephraseParamsSchema>;
+
+export const DiscoveryQuestionOptionSchema = z
+  .object({
+    id: idSchema,
+    label: shortTextSchema,
+    recommended: z.boolean(),
+  })
+  .strict();
+export type DiscoveryQuestionOption = z.infer<typeof DiscoveryQuestionOptionSchema>;
+
+export const DiscoveryQuestionItemSchema = z
+  .object({
+    decisionId: idSchema,
+    questionId: idSchema,
+    criterionId: idSchema,
+    text: noteSchema,
+    whyAsking: shortTextSchema.nullable(),
+    status: shortTextSchema,
+    options: z.array(DiscoveryQuestionOptionSchema),
+    optionsVersion: nonNegativeIntSchema,
+    rephrased: z.boolean().optional(),
+    offerDefaultOrDefer: z.boolean().optional(),
+    mustAsk: z.boolean().optional(),
+  })
+  .strict();
+export type DiscoveryQuestionItem = z.infer<typeof DiscoveryQuestionItemSchema>;
+
+export const DiscoveryQuestionCardSchema = z
+  .object({
+    batchId: idSchema,
+    cursor: nonNegativeIntSchema,
+    status: z.enum(["open", "answered", "superseded"]),
+    questions: z.array(DiscoveryQuestionItemSchema),
+  })
+  .strict();
+export type DiscoveryQuestionCard = z.infer<typeof DiscoveryQuestionCardSchema>;
+
+export const DiscoveryReadinessKnownSchema = z
+  .object({
+    settledTotal: nonNegativeIntSchema,
+    activeDenominator: nonNegativeIntSchema,
+    explicitCount: nonNegativeIntSchema,
+    derivedCount: nonNegativeIntSchema,
+    delegatedCount: nonNegativeIntSchema,
+    defaultedCount: nonNegativeIntSchema,
+    observedCount: nonNegativeIntSchema,
+    deferredCount: nonNegativeIntSchema,
+    openMustAsk: nonNegativeIntSchema,
+    openStandard: nonNegativeIntSchema,
+    partial: nonNegativeIntSchema,
+    missing: nonNegativeIntSchema,
+    conflict: nonNegativeIntSchema,
+    pendingVerification: nonNegativeIntSchema,
+    blockingCount: nonNegativeIntSchema,
+  })
+  .strict();
+export type DiscoveryReadinessKnown = z.infer<typeof DiscoveryReadinessKnownSchema>;
+
+export const DiscoveryReadinessBlockerSchema = z
+  .object({
+    decisionId: idSchema,
+    criterionId: idSchema,
+    label: shortTextSchema,
+    kind: z.enum([
+      "conflict",
+      "must_ask",
+      "open_standard",
+      "pending_verification",
+      "partial",
+      "missing",
+      "prereq",
+    ]),
+  })
+  .strict();
+export type DiscoveryReadinessBlocker = z.infer<typeof DiscoveryReadinessBlockerSchema>;
+
+export const DiscoveryReadinessCanStartSchema = z
+  .object({
+    ready: z.boolean(),
+    disposition: z.enum(["active", "not_applicable", "awaiting_definition"]),
+    headline: shortTextSchema,
+    blockers: z.array(DiscoveryReadinessBlockerSchema),
+  })
+  .strict();
+export type DiscoveryReadinessCanStart = z.infer<typeof DiscoveryReadinessCanStartSchema>;
+
+export const DiscoveryReadinessSchema = z
+  .object({
+    known: DiscoveryReadinessKnownSchema,
+    canStart: DiscoveryReadinessCanStartSchema,
+  })
+  .strict();
+export type DiscoveryReadiness = z.infer<typeof DiscoveryReadinessSchema>;
+
+export const ChosenForYouEntrySchema = z
+  .object({
+    criterionId: idSchema,
+    criterionLabel: shortTextSchema,
+    decisionId: idSchema,
+    basis: z.enum(["delegated", "defaulted"]),
+    value: shortTextSchema,
+    rationale: noteSchema,
+    limits: z.array(shortTextSchema).optional(),
+  })
+  .strict();
+export type ChosenForYouEntry = z.infer<typeof ChosenForYouEntrySchema>;
+
+export const AutopilotStateSchema = z
+  .object({
+    enabled: z.boolean(),
+    halted: z.boolean(),
+    haltReason: z.string().nullable(),
+    haltCriterionId: z.string().nullable(),
+    badge: z.string().nullable(),
+    settledCriterionIds: z.array(idSchema),
+    remainingBlockers: z.array(idSchema),
+    reachedReadinessGate: z.boolean(),
+  })
+  .strict();
+export type AutopilotState = z.infer<typeof AutopilotStateSchema>;
+
+export const OpeningReviewSnapshotSchema = z
+  .object({
+    rubricsCovered: z.array(OpeningRubricIdSchema),
+    rubricsOpen: z.array(OpeningRubricIdSchema),
+    followUp: z
+      .object({
+        rubricId: OpeningRubricIdSchema,
+        prompt: noteSchema,
+      })
+      .strict()
+      .nullable(),
+    creditsCount: nonNegativeIntSchema,
+    rejectedClaimsCount: nonNegativeIntSchema,
+  })
+  .strict();
+export type OpeningReviewSnapshot = z.infer<typeof OpeningReviewSnapshotSchema>;
+
+export const DiscoveryHistorySummarySchema = z
+  .object({
+    turnCount: nonNegativeIntSchema,
+    lastUpdatedAt: nonNegativeIntSchema.nullable(),
+    settledCriteria: z.array(idSchema),
+    deferredCriteria: z.array(idSchema),
+  })
+  .strict();
+export type DiscoveryHistorySummary = z.infer<typeof DiscoveryHistorySummarySchema>;
+
+/** Snapshot section for `sections.discovery`. */
+export const DiscoverySnapshotSectionSchema = z
+  .object({
+    phase: shortTextSchema,
+    readiness: DiscoveryReadinessSchema,
+    currentCard: DiscoveryQuestionCardSchema.nullable(),
+    chosenForYou: z.array(ChosenForYouEntrySchema),
+    autopilotState: AutopilotStateSchema,
+    openingReview: OpeningReviewSnapshotSchema.nullable(),
+    historySummary: DiscoveryHistorySummarySchema,
+  })
+  .strict();
+export type DiscoverySnapshotSection = z.infer<typeof DiscoverySnapshotSectionSchema>;
+
+/** Snapshot section for `sections.project`. */
+export const ProjectSnapshotInfoSchema = z
+  .object({
+    projectId: idSchema,
+    workItemId: idSchema,
+    workspaceDir: pathSchema,
+    title: shortTextSchema,
+    phase: shortTextSchema,
+    stateDbPath: pathSchema.optional(),
+    turnCount: nonNegativeIntSchema.optional(),
+    hasActiveCard: z.boolean().optional(),
+  })
+  .strict();
+export type ProjectSnapshotInfo = z.infer<typeof ProjectSnapshotInfoSchema>;
+
+export const GatewayRoleModelsSchema = z
+  .object({
+    discoveryPrimary: shortTextSchema,
+    discoveryStrongerReviewer: shortTextSchema,
+    planner: shortTextSchema,
+    worker: shortTextSchema,
+  })
+  .strict();
+export type GatewayRoleModels = z.infer<typeof GatewayRoleModelsSchema>;
+
+/** Snapshot section for `sections.models`. */
+export const ModelRoutingSnapshotSectionSchema = z
+  .object({
+    activeProvider: z.string().nullable(),
+    configured: z.boolean(),
+    roles: GatewayRoleModelsSchema,
+    spentMicroUsd: nonNegativeIntSchema,
+    reservedMicroUsd: nonNegativeIntSchema,
+    capMicroUsd: nonNegativeIntSchema,
+  })
+  .strict();
+export type ModelRoutingSnapshotSection = z.infer<typeof ModelRoutingSnapshotSectionSchema>;

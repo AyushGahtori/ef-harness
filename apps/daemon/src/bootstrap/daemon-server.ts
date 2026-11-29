@@ -3,7 +3,20 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type { TelemetryDb } from "@ef-harness/db";
-import { ChatSendParamsSchema, ConnectionsSaveKeyParamsSchema, ConnectionsUsageParamsSchema, type UsageReceiptInput } from "@ef-harness/shared-contracts";
+import {
+  ChatSendParamsSchema,
+  ConnectionsSaveKeyParamsSchema,
+  ConnectionsUsageParamsSchema,
+  DiscoveryAcceptRecommendedParamsSchema,
+  DiscoveryAnswerParamsSchema,
+  DiscoveryAutopilotParamsSchema,
+  DiscoveryRephraseParamsSchema,
+  DiscoverySkipOrDeferParamsSchema,
+  ProjectCreateParamsSchema,
+  ProjectOpenParamsSchema,
+  type UsageReceiptInput,
+} from "@ef-harness/shared-contracts";
+import { ZodError } from "zod";
 import {
   BINARY_CHUNK_BYTES,
   CURRENT_PROTOCOL,
@@ -57,8 +70,15 @@ import {
   type InspectorInboxContext,
 } from "../cockpit/inspector-inbox.js";
 import { recordHealthMetric } from "../cockpit/telemetry.js";
-import { ChatProviderError, completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTurn } from "../chat/send-chat.js";
-import { insertUsageReceipts, loadUsageLedger, readNewestEnabledProviderKey, saveConnectionKey } from "../connections/usage-and-keys.js";
+import { safeChatFailure, type ChatTransport } from "../chat/send-chat.js";
+import {
+  DiscoveryController,
+  NO_PROVIDER_KEY_NOTICE,
+  type DiscoveryBusEvent,
+} from "../discovery/discovery-controller.js";
+import { insertUsageReceipts, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
+import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
+import { ProjectRuntimeManager } from "../project/project-runtime.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
@@ -74,6 +94,9 @@ export interface HarnessdOptions {
   readonly simStepMs: number;
   readonly diffNote: string;
   readonly largeDiffBytes: number;
+  readonly modelGateway?: ModelGateway;
+  readonly transport?: ChatTransport;
+  readonly defaultProjectsRoot?: string;
 }
 
 export interface ShutdownReceipt {
@@ -84,17 +107,11 @@ export interface ShutdownReceipt {
   readonly closed: readonly string[];
 }
 
-interface ChatLine {
-  readonly id: string;
-  readonly role: "user" | "assistant";
-  readonly text: string;
-}
-
 interface StoredEvent {
   readonly seq: number;
   readonly id: string;
   readonly type: string;
-  readonly payload: M1View;
+  readonly payload: M1View | Record<string, unknown>;
 }
 
 interface StreamState {
@@ -137,7 +154,9 @@ export class HarnessDaemon {
   private stopped = false;
   private shutdownPromise: Promise<ShutdownReceipt> | null = null;
   private telemetryOverride: TelemetryDb | null = null;
-  private chatLog: ChatLine[] = [];
+  private modelGateway: ModelGateway | null = null;
+  private projectRuntime: ProjectRuntimeManager | null = null;
+  private discoveryController: DiscoveryController | null = null;
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -152,6 +171,31 @@ export class HarnessDaemon {
       this.opts.daemonVersion,
     );
     this.bundle = opened;
+    this.modelGateway =
+      this.opts.modelGateway ??
+      createModelGateway({
+        connectionsCtx: {
+          broker: opened.broker,
+          project: opened.project,
+          profileDir: this.opts.profileDir,
+        },
+        telemetry: opened.telemetry,
+        projectId: M1_PROJECT_ID,
+        ...(this.opts.transport ? { transport: this.opts.transport } : {}),
+      });
+    this.projectRuntime = new ProjectRuntimeManager({
+      profileDir: this.opts.profileDir,
+      appVersion: this.opts.daemonVersion,
+      broker: opened.broker,
+    });
+    const defaultProjectsRoot =
+      this.opts.defaultProjectsRoot ?? path.join(this.opts.profileDir, "workspaces");
+    this.discoveryController = new DiscoveryController({
+      projectRuntime: this.projectRuntime,
+      modelGateway: this.modelGateway,
+      defaultProjectsRoot,
+      onEvents: (events) => this.publishDiscoveryEvents(events),
+    });
     opened.globalDb
       .prepare(
         "INSERT INTO meta(key, value) VALUES ('owner_pid', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -200,6 +244,12 @@ export class HarnessDaemon {
       state: bundle ? checkpointTruncate(bundle.stateWriter) : { busy: -1, log: -1, checkpointed: -1 },
     };
     const closed: string[] = [];
+    if (this.projectRuntime) {
+      this.projectRuntime.close();
+      this.projectRuntime = null;
+    }
+    this.discoveryController = null;
+    this.modelGateway = null;
     if (bundle) {
       bundle.broker.close();
       closed.push("global.db");
@@ -445,6 +495,13 @@ export class HarnessDaemon {
       const params = ConnectionsSaveKeyParamsSchema.parse(record);
       return saveConnectionKey(this.inspectorContext(), params);
     }
+    if (method === "project.open") return this.openProjectRpc(record);
+    if (method === "project.create") return this.createProjectRpc(record);
+    if (method === "discovery.answer") return this.discoveryAnswerRpc(record);
+    if (method === "discovery.acceptRecommended") return this.discoveryAcceptRecommendedRpc(record);
+    if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
+    if (method === "discovery.skipOrDefer") return this.discoverySkipOrDeferRpc(record);
+    if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "chat.send") return this.sendChat(record);
     if (method === "connections.usage") return this.usageReceipts(record);
     if (method === "runProbe") return runProbe(this.inspectorContext(), record);
@@ -522,21 +579,103 @@ export class HarnessDaemon {
     };
   }
 
-  private snapshot(): unknown {
+  private async snapshot(): Promise<unknown> {
     const view = this.task.view(this.windowCount());
     if (Buffer.byteLength(JSON.stringify(view), "utf8") > SNAPSHOT_SECTION_MAX_BYTES) {
       throw new RpcError(RPC_INVALID_REQUEST, "snapshot section exceeds 2 MB");
     }
+    const controller = this.requireDiscoveryController();
+    const projectRuntime = this.requireProjectRuntime();
+    const modelGateway = this.requireModelGateway();
+    await controller.ensureProject();
+    const activeProject = projectRuntime.activeProjectSummary();
     return {
       as_of_seq: this.latestSeq(),
       stream_epoch: this.epoch,
       sections: {
         m1: view,
         board: readBoardProjection(this.requireState()),
-        chat: { messages: this.chatLog },
+        chat: { messages: controller.listChatMessages() },
+        project: activeProject
+          ? {
+              projectId: activeProject.projectId,
+              workItemId: activeProject.workItemId,
+              workspaceDir: activeProject.workspaceDir,
+              title: activeProject.title,
+              phase: activeProject.phase,
+              stateDbPath: activeProject.stateDbPath,
+              turnCount: activeProject.turnCount,
+              hasActiveCard: activeProject.hasActiveCard,
+            }
+          : null,
+        discovery: controller.snapshotSectionSync(),
+        models: modelGateway.routingSummary(),
       },
       nextCursor: null,
     };
+  }
+
+  private async openProjectRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = ProjectOpenParamsSchema.parse(withoutOperation(params));
+    const runtime = await this.requireProjectRuntime().openProject(parsed);
+    const controller = this.requireDiscoveryController();
+    const active = this.requireProjectRuntime().activeProjectSummary();
+    return {
+      project: active ?? {
+        projectId: runtime.projectId,
+        workItemId: runtime.workItemId,
+        workspaceDir: runtime.workspaceDir,
+        title: runtime.title,
+        phase: runtime.phase,
+      },
+      discovery: controller.snapshotSectionSync(),
+    };
+  }
+
+  private async createProjectRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = ProjectCreateParamsSchema.parse(withoutOperation(params));
+    const runtime = await this.requireProjectRuntime().createProject({
+      workspaceDir: parsed.workspaceDir,
+      title: parsed.title,
+      ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
+    });
+    const controller = this.requireDiscoveryController();
+    const active = this.requireProjectRuntime().activeProjectSummary();
+    return {
+      project: active ?? {
+        projectId: runtime.projectId,
+        workItemId: runtime.workItemId,
+        workspaceDir: runtime.workspaceDir,
+        title: runtime.title,
+        phase: runtime.phase,
+      },
+      discovery: controller.snapshotSectionSync(),
+    };
+  }
+
+  private discoveryAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = DiscoveryAnswerParamsSchema.parse(withoutOperation(params));
+    return this.requireDiscoveryController().answer(parsed);
+  }
+
+  private discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = DiscoveryAcceptRecommendedParamsSchema.parse(withoutOperation(params));
+    return this.requireDiscoveryController().acceptRecommended(parsed);
+  }
+
+  private discoveryAutopilotRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = DiscoveryAutopilotParamsSchema.parse(withoutOperation(params));
+    return this.requireDiscoveryController().autopilot(parsed);
+  }
+
+  private discoverySkipOrDeferRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = DiscoverySkipOrDeferParamsSchema.parse(withoutOperation(params));
+    return this.requireDiscoveryController().skipOrDefer(parsed);
+  }
+
+  private discoveryRephraseRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = DiscoveryRephraseParamsSchema.parse(withoutOperation(params));
+    return this.requireDiscoveryController().rephrase(parsed);
   }
 
   private explain(params: Record<string, unknown>): unknown {
@@ -560,43 +699,59 @@ export class HarnessDaemon {
     const parsed = ChatSendParamsSchema.safeParse(withoutOperation(params));
     const rawText = typeof params.text === "string" ? params.text.trim().slice(0, 4_000) : "";
     const text = parsed.success ? parsed.data.text.trim().slice(0, 4_000) : rawText;
-    if (text.length === 0) return { accepted: false, messages: this.chatLog, reply: null };
-    const userLine: ChatLine = { id: `user-${crypto.randomUUID()}`, role: "user", text };
-    this.chatLog = [...this.chatLog, userLine].slice(-40);
-    const saved = await readNewestEnabledProviderKey(this.inspectorContext());
-    if (!saved) {
-      this.rememberChat("assistant", "The message is saved. Add a provider key in Connections for a reply.");
-      return { accepted: true, messages: this.chatLog, reply: null };
+    const target = typeof params.target === "string" ? params.target : null;
+    const opId =
+      typeof params.op_id === "string" && params.op_id.trim().length > 0
+        ? params.op_id.trim()
+        : `chat-${crypto.randomUUID()}`;
+
+    const controller = this.requireDiscoveryController();
+    const projectRuntime = this.requireProjectRuntime();
+    const modelGateway = this.requireModelGateway();
+    const runtime = await controller.ensureProject();
+
+    if (text.length === 0) {
+      return { accepted: false, messages: controller.listChatMessages(), reply: null };
     }
-    const turns: ChatTurn[] = this.chatLog
-      .filter((line) => line.role === "user" || !isLocalChatNotice(line.text))
-      .map((line) => ({ role: line.role, text: line.text }));
+
+    if (runtime.phase === "discovering") {
+      try {
+        return await controller.handleUserMessage(text, target, opId);
+      } catch (error) {
+        const safe = safeChatFailure(error);
+        this.log("error", "discovery turn failed", {
+          userChars: text.length,
+          cause: error instanceof Error ? error.name : "unknown",
+        });
+        projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
+        return { accepted: true, messages: controller.listChatMessages(), reply: null };
+      }
+    }
+
+    projectRuntime.appendTurn({ role: "user", text, target });
+    if (!modelGateway.routingSummary().configured) {
+      projectRuntime.appendTurn({ role: "assistant", text: NO_PROVIDER_KEY_NOTICE });
+      return { accepted: true, messages: controller.listChatMessages(), reply: null };
+    }
     try {
-      const baseUrl = process.env.EF_HARNESS_CHAT_BASE_URL;
-      const reply = await completeChat({
-        provider: saved.provider,
-        apiKey: saved.apiKey,
-        messages: turns,
-        transport: fetchChatTransport(),
-        ...(baseUrl && baseUrl.trim().length > 0 ? { baseUrl } : {}),
-        note: (fields) => {
-          this.log("info", "chat reply used an alternate field", { provider: saved.provider, userChars: text.length, ...fields });
-        },
+      const result = await modelGateway.adapterForRole("planner").completeTurn({
+        messages: controller.listChatMessages().map((line) => ({ role: line.role, text: line.text })),
+        feature: `phase:${runtime.phase}`,
       });
-      const clean = reply.trim().slice(0, 4_000);
-      this.rememberChat("assistant", clean.length > 0 ? clean : "The provider returned an empty reply.");
-      return { accepted: true, messages: this.chatLog, reply: clean };
+      const clean = result.text.trim().slice(0, 4_000);
+      const reply = clean.length > 0 ? clean : "The provider returned an empty reply.";
+      projectRuntime.appendTurn({ role: "assistant", text: reply });
+      return { accepted: true, messages: controller.listChatMessages(), reply };
     } catch (error) {
       const safe = safeChatFailure(error);
-      const detail = error instanceof ChatProviderError ? error.log : { cause: error instanceof Error ? error.name : "unknown" };
-      this.log("error", "chat provider failed", { provider: saved.provider, userChars: text.length, turns: turns.length, ...detail });
-      this.rememberChat("assistant", `${safe} The message is saved.`);
-      return { accepted: true, messages: this.chatLog, reply: null };
+      this.log("error", "chat phase turn failed", {
+        phase: runtime.phase,
+        userChars: text.length,
+        cause: error instanceof Error ? error.name : "unknown",
+      });
+      projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
+      return { accepted: true, messages: controller.listChatMessages(), reply: null };
     }
-  }
-
-  private rememberChat(role: ChatLine["role"], text: string): void {
-    this.chatLog = [...this.chatLog, { id: `${role}-${crypto.randomUUID()}`, role, text }].slice(-40);
   }
 
   private usageReceipts(params: Record<string, unknown>): unknown {
@@ -643,7 +798,11 @@ export class HarnessDaemon {
 
   private subscribe(conn: Conn, params: Record<string, unknown>): unknown {
     const project = typeof params.project === "string" ? params.project : M1_PROJECT_ID;
-    if (project !== M1_PROJECT_ID) throw new RpcError(RPC_INVALID_REQUEST, "unknown project");
+    const active = this.projectRuntime?.activeProjectSummary();
+    const knownProject =
+      project === M1_PROJECT_ID ||
+      (active !== null && active !== undefined && (project === active.projectId || project === active.workItemId));
+    if (!knownProject) throw new RpcError(RPC_INVALID_REQUEST, "unknown project");
     const since = typeof params.since_seq === "number" ? params.since_seq : 0;
     const requestedEpoch = typeof params.stream_epoch === "number" ? params.stream_epoch : this.epoch;
     const latest = this.latestSeq();
@@ -747,11 +906,47 @@ export class HarnessDaemon {
 
   private publish(type: string): void {
     const event = this.insertEvent(type);
-    if (this.stopped) return;
+    this.broadcastEvents([event]);
+  }
+
+  private publishDiscoveryEvents(events: readonly DiscoveryBusEvent[]): void {
+    const bundle = this.bundle;
+    if (!bundle || events.length === 0) return;
+    const stored: StoredEvent[] = [];
+    for (const item of events) {
+      const id = crypto.randomUUID();
+      const rev = this.rev;
+      const createdAt = Date.now();
+      const subject = typeof item.payload.workItemId === "string" ? item.payload.workItemId : M1_PROJECT_ID;
+      const receipt = bundle.queue.submitOperationSync<{ seq: number; id: string; type: string }>({
+        opId: `outbox-${id}`,
+        kind: "append_outbox",
+        request: { id, type: item.type, rev },
+        execute: () => {
+          const appended = bundle.outbox.appendEvent(
+            { id, type: item.type, subject, rev, payload: item.payload, createdAt },
+            ["ui_projection"],
+          );
+          return { seq: Number(appended.seq), id: appended.id, type: appended.type };
+        },
+      });
+      this.rev += 1;
+      stored.push({
+        seq: receipt.result.seq,
+        id: receipt.result.id,
+        type: receipt.result.type,
+        payload: item.payload,
+      });
+    }
+    this.broadcastEvents(stored);
+  }
+
+  private broadcastEvents(events: readonly StoredEvent[]): void {
+    if (this.stopped || events.length === 0) return;
     for (const conn of this.clients) {
       if (!conn.authed || !conn.subscribed || conn.dead) continue;
-      if (conn.capturing) conn.buffered.push(event);
-      else this.sendBatch(conn, [event]);
+      if (conn.capturing) conn.buffered.push(...events);
+      else this.sendBatch(conn, events);
     }
     this.touchIdle();
   }
@@ -791,7 +986,7 @@ export class HarnessDaemon {
       seq: Number(row.seq),
       id: row.id,
       type: row.type,
-      payload: JSON.parse(row.payload) as M1View,
+      payload: JSON.parse(row.payload) as M1View | Record<string, unknown>,
     }));
   }
 
@@ -946,7 +1141,7 @@ export class HarnessDaemon {
       this.replyError(conn, id, error.code, error.message);
       return;
     }
-    if (error instanceof InspectorInboxError) {
+    if (error instanceof InspectorInboxError || error instanceof ZodError) {
       this.replyError(conn, id, RPC_INVALID_REQUEST, error.message);
       return;
     }
@@ -957,6 +1152,21 @@ export class HarnessDaemon {
   private requireBundle(): OpenDatabases {
     if (!this.bundle) throw new RpcError(RPC_INTERNAL_ERROR, "state database is closed");
     return this.bundle;
+  }
+
+  private requireProjectRuntime(): ProjectRuntimeManager {
+    if (!this.projectRuntime) throw new RpcError(RPC_INTERNAL_ERROR, "project runtime is closed");
+    return this.projectRuntime;
+  }
+
+  private requireModelGateway(): ModelGateway {
+    if (!this.modelGateway) throw new RpcError(RPC_INTERNAL_ERROR, "model gateway is closed");
+    return this.modelGateway;
+  }
+
+  private requireDiscoveryController(): DiscoveryController {
+    if (!this.discoveryController) throw new RpcError(RPC_INTERNAL_ERROR, "discovery controller is closed");
+    return this.discoveryController;
   }
 
   private drop(conn: Conn): void {
