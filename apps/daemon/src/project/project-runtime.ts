@@ -1,0 +1,1111 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  APP_SUPPORTED_SCHEMA_VERSION,
+  DEFAULT_APP_VERSION,
+  GlobalBrokerDb,
+  ProjectStateDb,
+  defaultHarnessDataRoot,
+  normalizeProjectPath,
+  openProjectStateDb,
+  resolveProjectPaths,
+  type SqliteConnection,
+  type SqlValue,
+} from "@ef-harness/db";
+import {
+  DiscoverySessionManager,
+  FileDraftStore,
+  assertDecisionFields,
+  decisionFieldsJson,
+  localContentHash,
+  type DecisionFields,
+  type DiscoveryModelPort,
+  type DraftStore,
+  type KnowledgeGraphRepo,
+  type QuestionCard,
+} from "@ef-harness/discovery";
+import { initializeNewRepo } from "@ef-harness/git-engine";
+
+export const PROJECT_PIPELINE_PHASES = [
+  "discovering",
+  "spec_expansion",
+  "research",
+  "architecture",
+  "planning",
+  "plan_preview",
+  "building",
+  "verifying",
+  "complete",
+  "paused",
+] as const;
+
+export type ProjectPipelinePhase = (typeof PROJECT_PIPELINE_PHASES)[number];
+
+export type ActiveQuestionCard = QuestionCard | Record<string, unknown>;
+
+export interface PersistedChatTurn {
+  readonly seq: number;
+  readonly id: string;
+  readonly workItemId: string;
+  readonly role: "user" | "assistant";
+  readonly target: string | null;
+  readonly text: string;
+  readonly card: ActiveQuestionCard | null;
+  readonly meta: Record<string, unknown> | null;
+  readonly createdAt: number;
+}
+
+export interface AppendChatTurnInput {
+  readonly id?: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly target?: string | null;
+  readonly card?: ActiveQuestionCard | null;
+  readonly meta?: Record<string, unknown> | null;
+  readonly createdAt?: number;
+}
+
+export interface ListTurnsOptions {
+  readonly limit?: number;
+  readonly afterSeq?: number;
+}
+
+export interface ActiveProjectSummary {
+  readonly projectId: string;
+  readonly workItemId: string;
+  readonly title: string;
+  readonly workspaceDir: string;
+  readonly stateDbPath: string;
+  readonly phase: ProjectPipelinePhase;
+  readonly turnCount: number;
+  readonly hasActiveCard: boolean;
+  readonly activeCard: ActiveQuestionCard | null;
+}
+
+export interface ActiveProjectRuntime {
+  readonly projectId: string;
+  readonly workItemId: string;
+  readonly title: string;
+  readonly workspaceDir: string;
+  readonly stateDbPath: string;
+  readonly phase: ProjectPipelinePhase;
+  readonly stateDb: ProjectStateDb;
+  readonly discovery: DiscoverySessionManager;
+  readonly drafts: DraftStore;
+  readonly turns: readonly PersistedChatTurn[];
+  readonly activeCard: ActiveQuestionCard | null;
+}
+
+export interface CreateProjectInput {
+  readonly workspaceDir: string;
+  readonly title: string;
+  readonly workItemId?: string;
+  readonly consentToken?: string;
+}
+
+export interface OpenProjectInput {
+  readonly workspaceDir: string;
+}
+
+export interface EnsureActiveProjectInput {
+  readonly defaultRootDir: string;
+  readonly title?: string;
+}
+
+export interface ProjectRuntimeManagerOptions {
+  readonly profileDir?: string;
+  readonly appVersion?: string;
+  readonly broker?: GlobalBrokerDb;
+  readonly stateDb?: ProjectStateDb;
+  readonly now?: () => number;
+  readonly discoveryModel?: DiscoveryModelPort;
+  readonly consentToken?: string;
+  readonly gitBinary?: string;
+}
+
+const META_WORKSPACE_DIR = "project_workspace_dir";
+const META_PROJECT_TITLE = "project_title";
+const META_WORK_ITEM_ID = "work_item_id";
+const META_PIPELINE_PHASE = "pipeline_phase";
+const META_ACTIVE_CARD = "active_question_card";
+
+const SETTING_ACTIVE_PROJECT_ID = "active_project_id";
+const SETTING_ACTIVE_WORKSPACE_DIR = "active_workspace_dir";
+
+const DEFAULT_WORK_ITEM_ID = "WI-PROJECT";
+const DEFAULT_CONSENT_TOKEN = "project-bootstrap";
+
+const PHASE_SET = new Set<string>(PROJECT_PIPELINE_PHASES);
+
+const PHASE_TO_PROJECT_STATE: Readonly<Record<Exclude<ProjectPipelinePhase, "paused">, string>> = {
+  discovering: "DISCOVERY",
+  spec_expansion: "SPEC_COMPLETE",
+  research: "UPFRONT_DOCS",
+  architecture: "UPFRONT_DOCS",
+  planning: "PHASE0",
+  plan_preview: "PREVIEW",
+  building: "WAVES",
+  verifying: "COMPLETION",
+  complete: "LANDED",
+};
+
+const COUNTABLE_TABLES = new Set([
+  "work_items",
+  "discovery_scopes",
+  "scope_criteria",
+  "discovery_batches",
+  "turns",
+  "operations",
+  "nodes",
+]);
+
+export function isProjectPipelinePhase(value: unknown): value is ProjectPipelinePhase {
+  return typeof value === "string" && PHASE_SET.has(value);
+}
+
+interface InternalProjectHandle {
+  readonly projectId: string;
+  readonly workItemId: string;
+  readonly title: string;
+  readonly workspaceDir: string;
+  readonly stateDbPath: string;
+  readonly stateDb: ProjectStateDb;
+  readonly ownsStateDb: boolean;
+  readonly discovery: DiscoverySessionManager;
+  readonly drafts: DraftStore;
+}
+
+/**
+ * Manages the active project's Git workspace, SQLite `state.db`, persistent
+ * `DiscoverySessionManager`, pipeline phase, question card, and chat turn log.
+ */
+export class ProjectRuntimeManager {
+  private readonly profileDir: string;
+  private readonly appVersion: string;
+  private readonly now: () => number;
+  private readonly discoveryModel: DiscoveryModelPort | undefined;
+  private readonly consentToken: string;
+  private readonly gitBinary: string | undefined;
+  private readonly injectedBroker: GlobalBrokerDb | undefined;
+  private readonly injectedStateDb: ProjectStateDb | undefined;
+  private ownedBroker: GlobalBrokerDb | null = null;
+  private readonly openHandles = new Map<string, InternalProjectHandle>();
+  private activeHandle: InternalProjectHandle | null = null;
+  private closed = false;
+
+  constructor(options: ProjectRuntimeManagerOptions = {}) {
+    this.profileDir = path.resolve(options.profileDir ?? defaultHarnessDataRoot());
+    this.appVersion = options.appVersion ?? DEFAULT_APP_VERSION;
+    this.now = options.now ?? (() => Date.now());
+    this.discoveryModel = options.discoveryModel;
+    this.consentToken = options.consentToken ?? DEFAULT_CONSENT_TOKEN;
+    this.gitBinary = options.gitBinary;
+    this.injectedBroker = options.broker;
+    this.injectedStateDb = options.stateDb;
+  }
+
+  async createProject(input: CreateProjectInput): Promise<ActiveProjectRuntime> {
+    this.assertOpen();
+    const resolvedWorkspace = validateWorkspaceInput(input.workspaceDir);
+    const title = validateTitle(input.title);
+    ensureDirectory(resolvedWorkspace);
+    if (!fs.existsSync(path.join(resolvedWorkspace, ".git"))) {
+      await initializeNewRepo({
+        cwd: resolvedWorkspace,
+        userExplicitConsentToken: input.consentToken ?? this.consentToken,
+        ...(this.gitBinary !== undefined ? { gitBinary: this.gitBinary } : {}),
+      });
+    }
+
+    const broker = this.requireBroker();
+    const timestamp = this.now();
+    const existing = broker.findProjectByPath(resolvedWorkspace);
+    const projectId = existing ? existing.id : deriveProjectId(resolvedWorkspace);
+    if (existing) {
+      broker.markProjectOpened(projectId, timestamp);
+      broker.markProjectSeen(projectId, timestamp);
+    } else {
+      broker.registerProject({
+        id: projectId,
+        path: resolvedWorkspace,
+        displayName: title,
+        schemaVersion: APP_SUPPORTED_SCHEMA_VERSION,
+        lastOpenedAt: timestamp,
+        lastSeenAt: timestamp,
+      });
+    }
+
+    const handle = this.openOrReuseHandle({
+      projectId,
+      workspaceDir: resolvedWorkspace,
+      title,
+      requestedWorkItemId: input.workItemId,
+      allowCreateWorkItem: true,
+    });
+    this.markActive(handle, broker);
+    return this.snapshotOf(handle);
+  }
+
+  async openProject(input: OpenProjectInput): Promise<ActiveProjectRuntime> {
+    this.assertOpen();
+    const resolvedWorkspace = validateWorkspaceInput(input.workspaceDir);
+    if (!fs.existsSync(resolvedWorkspace) || !fs.statSync(resolvedWorkspace).isDirectory()) {
+      throw new Error(`Project workspace directory does not exist: ${resolvedWorkspace}`);
+    }
+
+    const broker = this.requireBroker();
+    const timestamp = this.now();
+    const existing = broker.findProjectByPath(resolvedWorkspace);
+    const candidateId = existing ? existing.id : deriveProjectId(resolvedWorkspace);
+    const candidatePaths = resolveProjectPaths(candidateId, this.profileDir);
+    if (!existing && !fs.existsSync(candidatePaths.databasePath)) {
+      throw new Error(`No persisted project state found for workspace: ${resolvedWorkspace}`);
+    }
+
+    const handle = this.openOrReuseHandle({
+      projectId: candidateId,
+      workspaceDir: resolvedWorkspace,
+      title: existing?.displayName,
+      allowCreateWorkItem: false,
+    });
+
+    if (existing) {
+      broker.markProjectOpened(handle.projectId, timestamp);
+      broker.markProjectSeen(handle.projectId, timestamp);
+    } else {
+      broker.registerProject({
+        id: handle.projectId,
+        path: handle.workspaceDir,
+        displayName: handle.title,
+        schemaVersion: APP_SUPPORTED_SCHEMA_VERSION,
+        lastOpenedAt: timestamp,
+        lastSeenAt: timestamp,
+      });
+    }
+
+    this.markActive(handle, broker);
+    return this.snapshotOf(handle);
+  }
+
+  async ensureActiveProject(input: EnsureActiveProjectInput): Promise<ActiveProjectRuntime> {
+    this.assertOpen();
+    if (this.activeHandle && !this.activeHandle.stateDb.isClosed()) {
+      return this.snapshotOf(this.activeHandle);
+    }
+
+    const broker = this.requireBroker();
+    const activeId = broker.getSetting(SETTING_ACTIVE_PROJECT_ID);
+    if (typeof activeId === "string" && activeId.length > 0) {
+      const record = broker.getProject(activeId);
+      if (record && fs.existsSync(record.path) && fs.statSync(record.path).isDirectory()) {
+        const dbPath = resolveProjectPaths(record.id, this.profileDir).databasePath;
+        if (fs.existsSync(dbPath)) {
+          return this.openProject({ workspaceDir: record.path });
+        }
+      }
+    }
+
+    const recent = [...broker.listProjects()]
+      .filter((record) => record.status !== "removed" && fs.existsSync(record.path))
+      .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0));
+    for (const candidate of recent) {
+      const dbPath = resolveProjectPaths(candidate.id, this.profileDir).databasePath;
+      if (fs.existsSync(dbPath)) {
+        return this.openProject({ workspaceDir: candidate.path });
+      }
+    }
+
+    const rootDir = validateWorkspaceInput(input.defaultRootDir);
+    const defaultWorkspaceDir = path.join(rootDir, "default");
+    const defaultId = deriveProjectId(defaultWorkspaceDir);
+    const defaultDbPath = resolveProjectPaths(defaultId, this.profileDir).databasePath;
+    if (
+      fs.existsSync(defaultWorkspaceDir) &&
+      (broker.findProjectByPath(defaultWorkspaceDir) !== null || fs.existsSync(defaultDbPath))
+    ) {
+      return this.openProject({ workspaceDir: defaultWorkspaceDir });
+    }
+
+    const title = input.title?.trim() ? input.title.trim() : "Default Project";
+    return this.createProject({ workspaceDir: defaultWorkspaceDir, title });
+  }
+
+  activeProject(): ActiveProjectRuntime | null {
+    this.assertOpen();
+    if (!this.activeHandle || this.activeHandle.stateDb.isClosed()) return null;
+    return this.snapshotOf(this.activeHandle);
+  }
+
+  activeProjectSummary(): ActiveProjectSummary | null {
+    this.assertOpen();
+    const handle = this.activeHandle;
+    if (!handle || handle.stateDb.isClosed()) return null;
+    const activeCard = readActiveCard(handle.stateDb);
+    return {
+      projectId: handle.projectId,
+      workItemId: handle.workItemId,
+      title: handle.title,
+      workspaceDir: handle.workspaceDir,
+      stateDbPath: handle.stateDbPath,
+      phase: readPhase(handle.stateDb),
+      turnCount: countChatTurns(handle.stateDb),
+      hasActiveCard: activeCard !== null,
+      activeCard,
+    };
+  }
+
+  appendTurn(input: AppendChatTurnInput): PersistedChatTurn {
+    const handle = this.requireActiveHandle();
+    const role = input.role;
+    if (role !== "user" && role !== "assistant") {
+      throw new Error(`Invalid chat turn role: ${String(role)}`);
+    }
+    const id = input.id && input.id.trim().length > 0 ? input.id.trim() : `${role}-${crypto.randomUUID()}`;
+    const target = input.target ?? null;
+    const cardJson = input.card !== undefined && input.card !== null ? JSON.stringify(input.card) : null;
+    const metaJson = input.meta !== undefined && input.meta !== null ? JSON.stringify(input.meta) : null;
+    const createdAt = input.createdAt ?? this.now();
+
+    const seq = handle.stateDb.writer.transaction(() => {
+      const result = handle.stateDb.writer
+        .prepare(
+          `INSERT INTO chat_turns(id, work_item, role, target, text, card_json, meta_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run([id, handle.workItemId, role, target, input.text, cardJson, metaJson, createdAt]);
+      return typeof result.lastInsertRowid === "bigint" ? Number(result.lastInsertRowid) : result.lastInsertRowid;
+    });
+
+    return {
+      seq,
+      id,
+      workItemId: handle.workItemId,
+      role,
+      target,
+      text: input.text,
+      card: input.card ?? null,
+      meta: input.meta ?? null,
+      createdAt,
+    };
+  }
+
+  listTurns(options: ListTurnsOptions = {}): PersistedChatTurn[] {
+    const handle = this.requireActiveHandle();
+    return readChatTurns(handle.stateDb, options);
+  }
+
+  setPhase(phase: ProjectPipelinePhase): ProjectPipelinePhase {
+    if (!isProjectPipelinePhase(phase)) {
+      throw new Error(`Invalid pipeline phase: ${String(phase)}`);
+    }
+    const handle = this.requireActiveHandle();
+    handle.stateDb.setMeta(META_PIPELINE_PHASE, phase);
+    syncProjectRuntimeState(handle.stateDb, phase);
+    return phase;
+  }
+
+  getPhase(): ProjectPipelinePhase {
+    const handle = this.requireActiveHandle();
+    return readPhase(handle.stateDb);
+  }
+
+  saveActiveCard(card: ActiveQuestionCard | null): void {
+    const handle = this.requireActiveHandle();
+    handle.stateDb.setMeta(META_ACTIVE_CARD, JSON.stringify(card));
+  }
+
+  getActiveCard(): ActiveQuestionCard | null {
+    const handle = this.requireActiveHandle();
+    return readActiveCard(handle.stateDb);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.activeHandle = null;
+    for (const handle of this.openHandles.values()) {
+      if (handle.ownsStateDb && !handle.stateDb.isClosed()) {
+        handle.stateDb.close();
+      }
+    }
+    this.openHandles.clear();
+    if (this.ownedBroker) {
+      this.ownedBroker.close();
+      this.ownedBroker = null;
+    }
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new Error("ProjectRuntimeManager is closed.");
+  }
+
+  private requireBroker(): GlobalBrokerDb {
+    this.assertOpen();
+    if (this.injectedBroker) return this.injectedBroker;
+    if (!this.ownedBroker) {
+      this.ownedBroker = GlobalBrokerDb.open({ root: this.profileDir, now: this.now });
+    }
+    return this.ownedBroker;
+  }
+
+  private requireActiveHandle(): InternalProjectHandle {
+    this.assertOpen();
+    if (!this.activeHandle || this.activeHandle.stateDb.isClosed()) {
+      throw new Error("No active project is open.");
+    }
+    return this.activeHandle;
+  }
+
+  private markActive(handle: InternalProjectHandle, broker: GlobalBrokerDb): void {
+    this.activeHandle = handle;
+    broker.setSetting(SETTING_ACTIVE_PROJECT_ID, handle.projectId);
+    broker.setSetting(SETTING_ACTIVE_WORKSPACE_DIR, handle.workspaceDir);
+  }
+
+  private snapshotOf(handle: InternalProjectHandle): ActiveProjectRuntime {
+    return {
+      projectId: handle.projectId,
+      workItemId: handle.workItemId,
+      title: handle.title,
+      workspaceDir: handle.workspaceDir,
+      stateDbPath: handle.stateDbPath,
+      phase: readPhase(handle.stateDb),
+      stateDb: handle.stateDb,
+      discovery: handle.discovery,
+      drafts: handle.drafts,
+      turns: readChatTurns(handle.stateDb),
+      activeCard: readActiveCard(handle.stateDb),
+    };
+  }
+
+  private openOrReuseHandle(input: {
+    readonly projectId: string;
+    readonly workspaceDir: string;
+    readonly title: string | undefined;
+    readonly requestedWorkItemId?: string | undefined;
+    readonly allowCreateWorkItem: boolean;
+  }): InternalProjectHandle {
+    const cached = this.openHandles.get(input.projectId);
+    if (cached && !cached.stateDb.isClosed()) {
+      return cached;
+    }
+
+    const useInjected =
+      this.injectedStateDb !== undefined &&
+      !this.injectedStateDb.isClosed() &&
+      this.injectedStateDb.projectId === input.projectId;
+    const stateDb = useInjected
+      ? this.injectedStateDb
+      : openProjectStateDb({
+          projectId: input.projectId,
+          rootDir: this.profileDir,
+          appVersion: this.appVersion,
+          now: this.now,
+        });
+    const ownsStateDb = !useInjected;
+
+    try {
+      ensureChatTurnsTable(stateDb.writer);
+      const draftsDir = path.join(this.profileDir, "projects", input.projectId, "drafts");
+      const drafts = new FileDraftStore(draftsDir);
+      const graph = new StateDbKnowledgeGraph(stateDb.writer);
+      const discovery = new DiscoverySessionManager({
+        graph,
+        drafts,
+        ...(this.discoveryModel !== undefined ? { model: this.discoveryModel } : {}),
+        now: this.now,
+      });
+
+      const existingWorkItem = discovery.repo.listWorkItems().find((item) => item.kind === "project");
+      let workItemId = existingWorkItem?.id ?? stateDb.getMeta(META_WORK_ITEM_ID) ?? undefined;
+      const persistedTitle = stateDb.getMeta(META_PROJECT_TITLE);
+      const title = persistedTitle ?? existingWorkItem?.title ?? input.title ?? "Untitled Project";
+
+      if (!existingWorkItem) {
+        if (!input.allowCreateWorkItem) {
+          throw new Error(`Project ${input.projectId} has no initialized discovery work item.`);
+        }
+        workItemId = input.requestedWorkItemId?.trim() || workItemId || DEFAULT_WORK_ITEM_ID;
+        discovery.startProject({ workItemId, title });
+      }
+      if (!workItemId) {
+        throw new Error(`Project ${input.projectId} is missing a work item id.`);
+      }
+
+      const persistedWorkspace = stateDb.getMeta(META_WORKSPACE_DIR);
+      const workspaceDir = persistedWorkspace ?? input.workspaceDir;
+
+      if (persistedWorkspace !== workspaceDir) {
+        stateDb.setMeta(META_WORKSPACE_DIR, workspaceDir);
+      }
+      if (persistedTitle !== title) {
+        stateDb.setMeta(META_PROJECT_TITLE, title);
+      }
+      if (stateDb.getMeta(META_WORK_ITEM_ID) !== workItemId) {
+        stateDb.setMeta(META_WORK_ITEM_ID, workItemId);
+      }
+      if (stateDb.getMeta(META_PIPELINE_PHASE) === null) {
+        stateDb.setMeta(META_PIPELINE_PHASE, "discovering");
+      }
+
+      const handle: InternalProjectHandle = {
+        projectId: input.projectId,
+        workItemId,
+        title,
+        workspaceDir,
+        stateDbPath: stateDb.databasePath,
+        stateDb,
+        ownsStateDb,
+        discovery,
+        drafts,
+      };
+      this.openHandles.set(input.projectId, handle);
+      return handle;
+    } catch (error) {
+      if (ownsStateDb && !stateDb.isClosed()) {
+        stateDb.close();
+      }
+      throw error;
+    }
+  }
+}
+
+function validateWorkspaceInput(workspaceDir: string): string {
+  if (typeof workspaceDir !== "string" || workspaceDir.trim().length === 0) {
+    throw new Error("Project workspace directory must not be empty.");
+  }
+  return path.resolve(workspaceDir);
+}
+
+function validateTitle(title: string): string {
+  const trimmed = typeof title === "string" ? title.trim() : "";
+  if (trimmed.length === 0) {
+    throw new Error("Project title must not be empty.");
+  }
+  return trimmed;
+}
+
+function ensureDirectory(dirPath: string): void {
+  if (fs.existsSync(dirPath)) {
+    if (!fs.statSync(dirPath).isDirectory()) {
+      throw new Error(`Workspace path exists and is not a directory: ${dirPath}`);
+    }
+    return;
+  }
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function deriveProjectId(workspaceDir: string): string {
+  const canonical = normalizeProjectPath(path.resolve(workspaceDir));
+  const digest = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+  return `proj-${digest}`;
+}
+
+function ensureChatTurnsTable(conn: SqliteConnection): void {
+  conn.exec(
+    `CREATE TABLE IF NOT EXISTS chat_turns (
+       seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+       id         TEXT NOT NULL UNIQUE,
+       work_item  TEXT NOT NULL,
+       role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+       target     TEXT,
+       text       TEXT NOT NULL,
+       card_json  TEXT,
+       meta_json  TEXT,
+       created_at INTEGER NOT NULL
+     ) STRICT`,
+  );
+}
+
+function readPhase(stateDb: ProjectStateDb): ProjectPipelinePhase {
+  const raw = stateDb.getMeta(META_PIPELINE_PHASE);
+  if (isProjectPipelinePhase(raw)) return raw;
+  return "discovering";
+}
+
+function syncProjectRuntimeState(stateDb: ProjectStateDb, phase: ProjectPipelinePhase): void {
+  const row = stateDb.getProjectRuntime();
+  if (phase === "paused") {
+    stateDb.writer.run(
+      "UPDATE project_runtime SET paused = 1, updated_rev = ? WHERE id = 1",
+      [row.updatedRev + 1],
+    );
+    return;
+  }
+  const targetState = PHASE_TO_PROJECT_STATE[phase];
+  stateDb.writer.run(
+    "UPDATE project_runtime SET state = ?, paused = 0, updated_rev = ? WHERE id = 1",
+    [targetState, row.updatedRev + 1],
+  );
+}
+
+function readActiveCard(stateDb: ProjectStateDb): ActiveQuestionCard | null {
+  const raw = stateDb.getMeta(META_ACTIVE_CARD);
+  if (raw === null || raw.trim().length === 0 || raw === "null") return null;
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as ActiveQuestionCard;
+}
+
+function countChatTurns(stateDb: ProjectStateDb): number {
+  const row = stateDb.writer.get("SELECT count(*) AS count FROM chat_turns");
+  if (!row || typeof row !== "object") return 0;
+  return readInt(row as Record<string, unknown>, "count");
+}
+
+function readChatTurns(stateDb: ProjectStateDb, options: ListTurnsOptions = {}): PersistedChatTurn[] {
+  const clauses: string[] = [];
+  const params: SqlValue[] = [];
+  if (options.afterSeq !== undefined) {
+    clauses.push("seq > ?");
+    params.push(options.afterSeq);
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+  const limit = options.limit !== undefined ? `LIMIT ${Math.max(0, Math.trunc(options.limit))}` : "";
+  const sql = `SELECT seq, id, work_item, role, target, text, card_json, meta_json, created_at
+                 FROM chat_turns
+                 ${where}
+                 ORDER BY seq ASC
+                 ${limit}`;
+  return stateDb.writer.all(sql, params).map((raw) => mapChatTurn(asRow(raw)));
+}
+
+function mapChatTurn(row: Record<string, unknown>): PersistedChatTurn {
+  const role = readText(row, "role");
+  if (role !== "user" && role !== "assistant") {
+    throw new Error(`Unexpected chat turn role: ${role}`);
+  }
+  const cardRaw = readOptionalText(row, "card_json");
+  const metaRaw = readOptionalText(row, "meta_json");
+  return {
+    seq: readInt(row, "seq"),
+    id: readText(row, "id"),
+    workItemId: readText(row, "work_item"),
+    role,
+    target: readOptionalText(row, "target"),
+    text: readText(row, "text"),
+    card: cardRaw ? (JSON.parse(cardRaw) as ActiveQuestionCard) : null,
+    meta: metaRaw ? (JSON.parse(metaRaw) as Record<string, unknown>) : null,
+    createdAt: readInt(row, "created_at"),
+  };
+}
+
+type GraphChangeOrigin = Parameters<KnowledgeGraphRepo["insertChangeSet"]>[0]["origin"];
+type GraphNodeInsert = Parameters<KnowledgeGraphRepo["insertNode"]>[0];
+type GraphNodeUpdate = Parameters<KnowledgeGraphRepo["updateNode"]>[0];
+type GraphStoredNode = NonNullable<ReturnType<KnowledgeGraphRepo["getNode"]>>;
+type GraphWorkItemRow = Parameters<KnowledgeGraphRepo["insertWorkItem"]>[0];
+type GraphScopeRow = Parameters<KnowledgeGraphRepo["insertScope"]>[0];
+type GraphScopeCriterionRow = Parameters<KnowledgeGraphRepo["insertScopeCriterion"]>[0];
+type GraphBatchRow = Parameters<KnowledgeGraphRepo["insertBatch"]>[0];
+type GraphBatchStatus = GraphBatchRow["status"];
+type GraphTurnRow = Parameters<KnowledgeGraphRepo["insertTurn"]>[0];
+type GraphOperationRow = Parameters<KnowledgeGraphRepo["insertOperation"]>[0];
+type GraphCountableTable = Parameters<KnowledgeGraphRepo["countRows"]>[0];
+
+class StateDbKnowledgeGraph implements KnowledgeGraphRepo {
+  constructor(private readonly conn: SqliteConnection) {}
+
+  transaction<T>(work: () => T): T {
+    if (this.conn.inImmediateTransaction || this.conn.inTransaction) {
+      return work();
+    }
+    return this.conn.transaction(work);
+  }
+
+  close(): void {
+    // Lifecycle is owned by ProjectRuntimeManager / ProjectStateDb.
+  }
+
+  insertChangeSet(input: {
+    id: string;
+    origin: GraphChangeOrigin;
+    author: string;
+    summary: string;
+    createdAt: number;
+  }): number {
+    this.conn.run(
+      `INSERT INTO change_sets(id, rev, origin, author, created_at, summary)
+       VALUES (?, (SELECT COALESCE(MAX(rev), 0) + 1 FROM change_sets), ?, ?, ?, ?)`,
+      [input.id, input.origin, input.author, input.createdAt, input.summary],
+    );
+    const row = asRow(this.conn.get("SELECT rev FROM change_sets WHERE id = ?", [input.id]));
+    const rev = readInt(row, "rev");
+    this.conn.run(
+      "INSERT INTO meta(key, value) VALUES ('last_rev', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      [String(rev)],
+    );
+    return rev;
+  }
+
+  insertNode(input: GraphNodeInsert): void {
+    const fields = normalizeNodeFields(input.kind, input.fields);
+    const fieldsJson = JSON.stringify(fields);
+    const title = input.title.normalize("NFC");
+    const text = input.text.normalize("NFC");
+    const hash = localContentHash({ kind: input.kind, title, text, fields });
+    this.conn.run(
+      `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, change_set, created_rev, updated_rev)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+      [input.id, input.kind, hash, title, text, fieldsJson, input.changeSetId, input.rev, input.rev],
+    );
+  }
+
+  updateNode(input: GraphNodeUpdate): void {
+    const current = this.getNode(input.id);
+    if (!current) throw new Error(`node ${input.id} does not exist`);
+    if (current.version !== input.expectedVersion) {
+      throw new Error(`node ${input.id} version is ${current.version}, expected ${input.expectedVersion}`);
+    }
+    const fields = normalizeNodeFields(current.kind, input.fields);
+    const fieldsJson = JSON.stringify(fields);
+    const title = input.title.normalize("NFC");
+    const text = input.text.normalize("NFC");
+    const hash = localContentHash({ kind: current.kind, title, text, fields });
+    this.conn.run(
+      `UPDATE nodes
+          SET version = ?, content_hash = ?, title = ?, text = ?, fields = ?, change_set = ?, updated_rev = ?
+        WHERE id = ?`,
+      [current.version + 1, hash, title, text, fieldsJson, input.changeSetId, input.rev, input.id],
+    );
+  }
+
+  getNode(id: string): GraphStoredNode | null {
+    const row = this.conn.get(
+      `SELECT id, kind, version, title, text, fields, change_set, created_rev, updated_rev
+         FROM nodes WHERE id = ?`,
+      [id],
+    );
+    return row ? mapStoredNode(asRow(row)) : null;
+  }
+
+  findDecisionByCriterion(workItemId: string, criterionId: string): GraphStoredNode | null {
+    const row = this.conn.get(
+      `SELECT n.id, n.kind, n.version, n.title, n.text, n.fields, n.change_set, n.created_rev, n.updated_rev
+         FROM nodes n
+         JOIN scope_criteria sc ON sc.decision = n.id
+        WHERE sc.work_item = ?
+          AND n.kind = 'decision'
+          AND n.status = 'active'
+          AND n.fields ->> '$.criterion' = ?
+        ORDER BY sc.scope_rev DESC
+        LIMIT 1`,
+      [workItemId, criterionId],
+    );
+    return row ? mapStoredNode(asRow(row)) : null;
+  }
+
+  findDecisionByQuestionId(questionId: string): GraphStoredNode | null {
+    const row = this.conn.get(
+      `SELECT id, kind, version, title, text, fields, change_set, created_rev, updated_rev
+         FROM nodes
+        WHERE kind = 'decision'
+          AND status = 'active'
+          AND fields ->> '$.question_id' = ?
+        LIMIT 1`,
+      [questionId],
+    );
+    return row ? mapStoredNode(asRow(row)) : null;
+  }
+
+  listDecisions(): GraphStoredNode[] {
+    return this.conn
+      .all(
+        `SELECT id, kind, version, title, text, fields, change_set, created_rev, updated_rev
+           FROM nodes WHERE kind = 'decision' AND status = 'active' ORDER BY id`,
+      )
+      .map((row) => mapStoredNode(asRow(row)));
+  }
+
+  insertWorkItem(row: GraphWorkItemRow): void {
+    this.conn.run(
+      "INSERT INTO work_items(id, kind, title, status, created_at) VALUES (?, ?, ?, ?, ?)",
+      [row.id, row.kind, row.title, row.status, row.createdAt],
+    );
+  }
+
+  listWorkItems(): GraphWorkItemRow[] {
+    return this.conn
+      .all("SELECT id, kind, title, status, created_at FROM work_items ORDER BY created_at, id")
+      .map((row) => mapWorkItem(asRow(row)));
+  }
+
+  getWorkItem(id: string): GraphWorkItemRow | null {
+    const row = this.conn.get(
+      "SELECT id, kind, title, status, created_at FROM work_items WHERE id = ?",
+      [id],
+    );
+    return row ? mapWorkItem(asRow(row)) : null;
+  }
+
+  insertScope(row: GraphScopeRow): void {
+    this.conn.run(
+      "INSERT INTO discovery_scopes(work_item, scope_rev, created_rev, reason) VALUES (?, ?, ?, ?)",
+      [row.workItemId, row.scopeRev, row.createdRev, row.reason],
+    );
+  }
+
+  listScopes(workItemId: string): GraphScopeRow[] {
+    return this.conn
+      .all(
+        `SELECT work_item, scope_rev, created_rev, reason
+           FROM discovery_scopes WHERE work_item = ? ORDER BY scope_rev`,
+        [workItemId],
+      )
+      .map((row) => mapScope(asRow(row)));
+  }
+
+  insertScopeCriterion(row: GraphScopeCriterionRow): void {
+    this.conn.run(
+      `INSERT INTO scope_criteria(work_item, scope_rev, decision, needed_for_planning, critical)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        row.workItemId,
+        row.scopeRev,
+        row.decisionId,
+        row.neededForPlanning ? 1 : 0,
+        row.critical ? 1 : 0,
+      ],
+    );
+  }
+
+  listScopeCriteria(workItemId: string, scopeRev: number): GraphScopeCriterionRow[] {
+    return this.conn
+      .all(
+        `SELECT work_item, scope_rev, decision, needed_for_planning, critical
+           FROM scope_criteria
+          WHERE work_item = ? AND scope_rev = ?
+          ORDER BY decision`,
+        [workItemId, scopeRev],
+      )
+      .map((row) => mapCriterion(asRow(row)));
+  }
+
+  insertBatch(row: GraphBatchRow): void {
+    this.conn.run(
+      `INSERT INTO discovery_batches(id, work_item, scope_rev, status, questions, cursor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        row.id,
+        row.workItemId,
+        row.scopeRev,
+        row.status,
+        JSON.stringify(row.questionIds),
+        row.cursor,
+        row.createdAt,
+      ],
+    );
+  }
+
+  getBatch(id: string): GraphBatchRow | null {
+    const row = this.conn.get(
+      `SELECT id, work_item, scope_rev, status, questions, cursor, created_at
+         FROM discovery_batches WHERE id = ?`,
+      [id],
+    );
+    return row ? mapBatch(asRow(row)) : null;
+  }
+
+  getOpenBatch(workItemId: string): GraphBatchRow | null {
+    const row = this.conn.get(
+      `SELECT id, work_item, scope_rev, status, questions, cursor, created_at
+         FROM discovery_batches
+        WHERE work_item = ? AND status = 'open'
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1`,
+      [workItemId],
+    );
+    return row ? mapBatch(asRow(row)) : null;
+  }
+
+  updateBatch(id: string, patch: { cursor?: number; status?: GraphBatchStatus }): void {
+    const current = this.getBatch(id);
+    if (!current) throw new Error(`batch ${id} does not exist`);
+    this.conn.run("UPDATE discovery_batches SET cursor = ?, status = ? WHERE id = ?", [
+      patch.cursor ?? current.cursor,
+      patch.status ?? current.status,
+      id,
+    ]);
+  }
+
+  insertTurn(row: GraphTurnRow): void {
+    this.conn.run("INSERT INTO turns(id, author, target, text, created_at) VALUES (?, ?, ?, ?, ?)", [
+      row.id,
+      row.author,
+      row.target,
+      row.text,
+      row.createdAt,
+    ]);
+  }
+
+  listTurns(): GraphTurnRow[] {
+    return this.conn
+      .all("SELECT id, author, target, text, created_at FROM turns ORDER BY created_at, id")
+      .map((row) => mapDiscoveryTurn(asRow(row)));
+  }
+
+  getTurn(id: string): GraphTurnRow | null {
+    const row = this.conn.get("SELECT id, author, target, text, created_at FROM turns WHERE id = ?", [
+      id,
+    ]);
+    return row ? mapDiscoveryTurn(asRow(row)) : null;
+  }
+
+  countTurns(): number {
+    return this.countRows("turns");
+  }
+
+  getOperation(opId: string): GraphOperationRow | null {
+    const row = this.conn.get(
+      "SELECT op_id, kind, request_hash, result, committed_rev, created_at FROM operations WHERE op_id = ?",
+      [opId],
+    );
+    return row ? mapOperation(asRow(row)) : null;
+  }
+
+  insertOperation(row: GraphOperationRow): void {
+    this.conn.run(
+      `INSERT INTO operations(op_id, kind, request_hash, result, committed_rev, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [row.opId, row.kind, row.requestHash, row.resultJson, row.committedRev, row.createdAt],
+    );
+  }
+
+  countRows(table: GraphCountableTable): number {
+    if (!COUNTABLE_TABLES.has(table)) throw new Error(`refusing to count ${table}`);
+    const row = asRow(this.conn.get(`SELECT count(*) AS c FROM ${table}`));
+    return readInt(row, "c");
+  }
+}
+
+function normalizeNodeFields(
+  kind: string,
+  fields: DecisionFields | Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === "decision") {
+    const parsed = fields as DecisionFields;
+    assertDecisionFields(parsed);
+    return decisionFieldsJson(parsed);
+  }
+  return fields as Record<string, unknown>;
+}
+
+function asRow(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("expected a SQL row");
+  }
+  return value as Record<string, unknown>;
+}
+
+function readText(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  if (typeof value !== "string") throw new Error(`column ${key} is not text`);
+  return value;
+}
+
+function readOptionalText(row: Record<string, unknown>, key: string): string | null {
+  const value = row[key];
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") throw new Error(`column ${key} is not text`);
+  return value;
+}
+
+function readInt(row: Record<string, unknown>, key: string): number {
+  const value = row[key];
+  if (typeof value === "number") return value;
+  if (typeof value === "bigint") return Number(value);
+  throw new Error(`column ${key} is not an integer`);
+}
+
+function mapStoredNode(row: Record<string, unknown>): GraphStoredNode {
+  return {
+    id: readText(row, "id"),
+    kind: readText(row, "kind"),
+    version: readInt(row, "version"),
+    title: readText(row, "title"),
+    text: readText(row, "text"),
+    fieldsJson: readText(row, "fields"),
+    changeSetId: readText(row, "change_set"),
+    createdRev: readInt(row, "created_rev"),
+    updatedRev: readInt(row, "updated_rev"),
+  };
+}
+
+function mapWorkItem(row: Record<string, unknown>): GraphWorkItemRow {
+  return {
+    id: readText(row, "id"),
+    kind: readText(row, "kind") as GraphWorkItemRow["kind"],
+    title: readText(row, "title"),
+    status: readText(row, "status") as GraphWorkItemRow["status"],
+    createdAt: readInt(row, "created_at"),
+  };
+}
+
+function mapScope(row: Record<string, unknown>): GraphScopeRow {
+  return {
+    workItemId: readText(row, "work_item"),
+    scopeRev: readInt(row, "scope_rev"),
+    createdRev: readInt(row, "created_rev"),
+    reason: readText(row, "reason"),
+  };
+}
+
+function mapCriterion(row: Record<string, unknown>): GraphScopeCriterionRow {
+  return {
+    workItemId: readText(row, "work_item"),
+    scopeRev: readInt(row, "scope_rev"),
+    decisionId: readText(row, "decision"),
+    neededForPlanning: readInt(row, "needed_for_planning") === 1,
+    critical: readInt(row, "critical") === 1,
+  };
+}
+
+function mapBatch(row: Record<string, unknown>): GraphBatchRow {
+  const parsed = JSON.parse(readText(row, "questions")) as unknown;
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+    throw new Error("discovery_batches.questions must be a JSON array of decision ids");
+  }
+  return {
+    id: readText(row, "id"),
+    workItemId: readText(row, "work_item"),
+    scopeRev: readInt(row, "scope_rev"),
+    status: readText(row, "status") as GraphBatchStatus,
+    questionIds: parsed as string[],
+    cursor: readInt(row, "cursor"),
+    createdAt: readInt(row, "created_at"),
+  };
+}
+
+function mapDiscoveryTurn(row: Record<string, unknown>): GraphTurnRow {
+  const author = readText(row, "author");
+  if (author !== "developer" && author !== "harness") {
+    throw new Error(`unexpected turn author ${author}`);
+  }
+  return {
+    id: readText(row, "id"),
+    author,
+    target: readOptionalText(row, "target"),
+    text: readText(row, "text"),
+    createdAt: readInt(row, "created_at"),
+  };
+}
+
+function mapOperation(row: Record<string, unknown>): GraphOperationRow {
+  const committed = row.committed_rev;
+  return {
+    opId: readText(row, "op_id"),
+    kind: readText(row, "kind"),
+    requestHash: readText(row, "request_hash"),
+    resultJson: readText(row, "result"),
+    committedRev:
+      committed === null || committed === undefined
+        ? null
+        : typeof committed === "bigint"
+          ? Number(committed)
+          : typeof committed === "number"
+            ? committed
+            : null,
+    createdAt: readInt(row, "created_at"),
+  };
+}

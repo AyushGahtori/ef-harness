@@ -104,6 +104,12 @@ export function isLocalChatNotice(text: string): boolean {
   );
 }
 
+/**
+ * Legacy/internal raw chat transport helper.
+ * Structured protocol calls, role routing, budget enforcement, and usage receipts
+ * are handled by `ModelGateway` in `../models/model-gateway.js`.
+ * @deprecated Use `ModelGateway` for structured and role-aware model calls.
+ */
 export async function completeChat(input: {
   readonly provider: string;
   readonly apiKey: string;
@@ -114,7 +120,7 @@ export async function completeChat(input: {
 }): Promise<string> {
   const provider = PROVIDER_CHATS[input.provider];
   if (!provider) throw new Error("This provider cannot answer from the composer yet.");
-  const url = chatUrl(provider.url, input.baseUrl);
+  const url = resolveSafeChatUrl(provider.url, input.baseUrl);
   const headers = chatHeaders(provider.style, input.apiKey);
   const body = JSON.stringify(chatBody(provider, input.messages));
   const response = await input.transport.post({ url, headers, body });
@@ -160,7 +166,7 @@ export function redactChatText(value: string): string {
     .replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
 }
 
-function chatUrl(fallback: string, override: string | undefined): string {
+export function resolveSafeChatUrl(fallback: string, override: string | undefined): string {
   if (!override || override.trim().length === 0) return fallback;
   let url: URL;
   try {
@@ -168,8 +174,14 @@ function chatUrl(fallback: string, override: string | undefined): string {
   } catch {
     throw new Error("The chat endpoint was refused.");
   }
+  if (url.username.length > 0 || url.password.length > 0) {
+    throw new Error("The chat endpoint was refused.");
+  }
+  if (url.searchParams.has("key") || url.searchParams.has("api_key")) {
+    throw new Error("The chat endpoint was refused.");
+  }
   const host = url.hostname.toLowerCase();
-  const loopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+  const loopback = host === "127.0.0.1" || host === "::1" || host === "[::1]" || host === "localhost";
   if (url.protocol === "https:") return url.toString();
   if (url.protocol === "http:" && loopback) return url.toString();
   throw new Error("The chat endpoint was refused.");
