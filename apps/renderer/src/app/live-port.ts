@@ -20,6 +20,7 @@ export class LivePreloadPort implements PreloadMessagePort {
   snapshotApplied = false;
   subscribeStatus = "pending";
   onActivity: (() => void) | null = null;
+  onRpcResult: ((method: string, body: unknown) => void) | null = null;
 
   private connected = false;
   private port: FramePort | null = null;
@@ -108,6 +109,9 @@ export class LivePreloadPort implements PreloadMessagePort {
         this.snapshotApplied = true;
         this.emit({ jsonrpc: "2.0", method: "snapshot", params: { snapshot } });
       }
+    }
+    if (method === "connections.saveKey") {
+      this.onRpcResult?.(method, "result" in message ? message.result : "error" in message ? message.error : null);
     }
     if (method === "events.subscribe" && isRecord(message.result)) {
       const status = message.result.status;

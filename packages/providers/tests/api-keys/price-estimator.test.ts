@@ -234,6 +234,7 @@ describe("VersionedPriceTableEstimator", () => {
       "openai",
       "gemini",
       "openrouter",
+      "deepseek",
       "custom",
     ]);
   });

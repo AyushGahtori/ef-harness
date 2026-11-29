@@ -225,6 +225,17 @@ export class ApiConnectionManager {
     return this.connections.list();
   }
 
+  /** Plaintext of the newest enabled connection for this provider. */
+  async readEnabledKey(provider: ApiKeyProviderId): Promise<string | null> {
+    let latest: ApiConnectionRecord | null = null;
+    for (const row of this.connections.list()) {
+      if (row.provider !== provider || !row.enabled) continue;
+      if (!latest || row.createdAt >= latest.createdAt) latest = row;
+    }
+    if (!latest) return null;
+    return this.vault.readPlaintextForKernel(latest.vaultRef);
+  }
+
   usageReceipts(connectionId: string): readonly ApiCostLedgerEntry[] {
     return this.ledger.listByConnection(connectionId);
   }
@@ -370,17 +381,25 @@ export class ApiConnectionManager {
     rawKey: string,
     providerOverride: ApiKeyProviderId | undefined,
   ): { readonly key: ResolvedKey } | SaveApiKeyResult {
-    const detection = this.detector.inspect(rawKey);
+    const normalizedKey = normalizePastedApiKey(rawKey);
+    if (normalizedKey.length === 0) {
+      return { outcome: "rejected", message: "Enter an API key." };
+    }
+    const detection = this.detector.inspect(normalizedKey);
     if (detection.kind === "rejected") {
       return { outcome: "rejected", message: detection.message };
     }
+    if (providerOverride) {
+      return {
+        key: {
+          provider: providerOverride,
+          keyFamily: providerOverride === "custom" ? "custom" : "provider_selected",
+          normalizedKey,
+          previewStem: previewStemForProvider(providerOverride, normalizedKey),
+        },
+      };
+    }
     if (detection.kind === "detected") {
-      if (providerOverride && providerOverride !== detection.provider) {
-        return {
-          outcome: "rejected",
-          message: `This key's prefix matches ${detection.provider}. Add a new connection for a different provider instead of overriding it.`,
-        };
-      }
       return {
         key: {
           provider: detection.provider,
