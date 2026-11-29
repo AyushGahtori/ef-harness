@@ -10,16 +10,25 @@
   ],
   "references": [
     {
+      "path": "../../packages/completeness-gate"
+    },
+    {
       "path": "../../packages/db"
     },
     {
       "path": "../../packages/dictation"
     },
     {
-      "path": "../../packages/sandbox"
+      "path": "../../packages/discovery"
+    },
+    {
+      "path": "../../packages/git-engine"
     },
     {
       "path": "../../packages/governor"
+    },
+    {
+      "path": "../../packages/integrator"
     },
     {
       "path": "../../packages/ipc"
@@ -34,13 +43,34 @@
       "path": "../../packages/providers"
     },
     {
+      "path": "../../packages/research-engine"
+    },
+    {
+      "path": "../../packages/runtime-adapters"
+    },
+    {
+      "path": "../../packages/sandbox"
+    },
+    {
       "path": "../../packages/shared-contracts"
     },
     {
       "path": "../../packages/ship-deploy"
     },
     {
+      "path": "../../packages/spec-expansion"
+    },
+    {
       "path": "../../packages/steering"
+    },
+    {
+      "path": "../../packages/test-env"
+    },
+    {
+      "path": "../../packages/verifier"
+    },
+    {
+      "path": "../../packages/worker-loop"
     }
   ]
 }

@@ -18,8 +18,10 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@ef-harness/completeness-gate": "workspace:*",
     "@ef-harness/db": "workspace:*",
     "@ef-harness/dictation": "workspace:*",
+    "@ef-harness/discovery": "workspace:*",
     "@ef-harness/git-engine": "workspace:*",
     "@ef-harness/governor": "workspace:*",
     "@ef-harness/integrator": "workspace:*",
@@ -29,9 +31,14 @@
     "@ef-harness/planner": "workspace:*",
     "@ef-harness/portability": "workspace:*",
     "@ef-harness/providers": "workspace:*",
+    "@ef-harness/research-engine": "workspace:*",
+    "@ef-harness/runtime-adapters": "workspace:*",
     "@ef-harness/shared-contracts": "workspace:*",
     "@ef-harness/ship-deploy": "workspace:*",
-    "@ef-harness/steering": "workspace:*"
+    "@ef-harness/spec-expansion": "workspace:*",
+    "@ef-harness/steering": "workspace:*",
+    "@ef-harness/verifier": "workspace:*",
+    "@ef-harness/worker-loop": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

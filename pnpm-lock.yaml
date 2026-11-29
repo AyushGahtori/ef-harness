@@ -143,12 +143,18 @@ importers:
 
   apps/daemon:
     dependencies:
+      '@ef-harness/completeness-gate':
+        specifier: workspace:*
+        version: link:../../packages/completeness-gate
       '@ef-harness/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@ef-harness/dictation':
         specifier: workspace:*
         version: link:../../packages/dictation
+      '@ef-harness/discovery':
+        specifier: workspace:*
+        version: link:../../packages/discovery
       '@ef-harness/git-engine':
         specifier: workspace:*
         version: link:../../packages/git-engine
@@ -170,6 +176,12 @@ importers:
       '@ef-harness/providers':
         specifier: workspace:*
         version: link:../../packages/providers
+      '@ef-harness/research-engine':
+        specifier: workspace:*
+        version: link:../../packages/research-engine
+      '@ef-harness/runtime-adapters':
+        specifier: workspace:*
+        version: link:../../packages/runtime-adapters
       '@ef-harness/sandbox':
         specifier: workspace:*
         version: link:../../packages/sandbox
@@ -179,12 +191,21 @@ importers:
       '@ef-harness/ship-deploy':
         specifier: workspace:*
         version: link:../../packages/ship-deploy
+      '@ef-harness/spec-expansion':
+        specifier: workspace:*
+        version: link:../../packages/spec-expansion
       '@ef-harness/steering':
         specifier: workspace:*
         version: link:../../packages/steering
       '@ef-harness/test-env':
         specifier: workspace:*
         version: link:../../packages/test-env
+      '@ef-harness/verifier':
+        specifier: workspace:*
+        version: link:../../packages/verifier
+      '@ef-harness/worker-loop':
+        specifier: workspace:*
+        version: link:../../packages/worker-loop
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
