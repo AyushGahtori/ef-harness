@@ -362,6 +362,76 @@ describe("bootstrap harnessd", () => {
     ).rejects.toThrow(/already in use/);
   }, 30_000);
 
+  it("stores a composer message and answers from the saved provider only when a key exists", async () => {
+    const profile = tempProfile("chat");
+    const pipe = uniquePipe("chat");
+    const daemon = await startDaemon({ profile, pipe, simTask: false, idleMs: 60_000 });
+    try {
+      const client = await PipeClient.connect(pipe, daemon.token());
+      const result = (await client.request("chat.send", {
+        project: "m1",
+        target: null,
+        text: "hi",
+        clauses: [],
+      })) as { accepted: boolean; messages: Array<{ role: string; text: string }>; reply: string | null };
+      expect(result.accepted).toBe(true);
+      expect(result.reply).toBeNull();
+      expect(result.messages.map((line) => line.text)).toEqual([
+        "hi",
+        "The message is saved. Add a provider key in Connections for a reply.",
+      ]);
+      const again = (await client.request("chat.send", {
+        project: "m1",
+        target: null,
+        text: "there",
+        clauses: [],
+      })) as { messages: Array<{ text: string }> };
+      expect(again.messages.map((line) => line.text)).toEqual([
+        "hi",
+        "The message is saved. Add a provider key in Connections for a reply.",
+        "there",
+        "The message is saved. Add a provider key in Connections for a reply.",
+      ]);
+      const snap = (await client.request("snapshot.get", { project: "m1" })) as {
+        sections: { chat: { messages: Array<{ text: string }> } };
+      };
+      expect(snap.sections.chat.messages.map((line) => line.text)).toEqual(again.messages.map((line) => line.text));
+      const blank = (await client.request("chat.send", { project: "m1", target: null, text: "   ", clauses: [] })) as {
+        accepted: boolean;
+      };
+      expect(blank.accepted).toBe(false);
+      client.close();
+    } finally {
+      await daemon.stop();
+    }
+  }, 30_000);
+
+  it("accepts Stop and Pause when op_id is on the envelope", async () => {
+    const profile = tempProfile("envelope");
+    const pipe = uniquePipe("envelope");
+    const daemon = await startDaemon({ profile, pipe, simTask: true, simStepMs: 30_000, idleMs: 60_000 });
+    try {
+      const client = await PipeClient.connect(pipe, daemon.token());
+      const paused = (await client.requestEnvelope("build.pauseAll", { project_id: "m1" }, "pause-env")) as {
+        paused: boolean;
+        state: string;
+      };
+      expect(paused).toEqual({ paused: true, state: "LEASED" });
+      const stopped = (await client.requestEnvelope("build.stop", { project_id: "m1" }, "stop-env")) as {
+        stopped: boolean;
+        state: string;
+      };
+      expect(stopped).toEqual({ stopped: true, state: "PARKED" });
+      const snap = (await client.request("snapshot.get", { project: "m1" })) as {
+        sections: { m1: { state: string } };
+      };
+      expect(snap.sections.m1.state).toBe("PARKED");
+      client.close();
+    } finally {
+      await daemon.stop();
+    }
+  }, 30_000);
+
   it("keeps the M1 viewer on escaped text, strict CSP, and Electron isolation defaults", () => {
     const root = repoRoot();
     const client = fs.readFileSync(path.join(root, "apps/renderer/src/m1-viewer/viewer-client.js"), "utf8");

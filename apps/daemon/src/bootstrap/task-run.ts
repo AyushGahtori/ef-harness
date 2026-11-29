@@ -65,6 +65,7 @@ export class SimulatedTask {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private restored = false;
   private live = false;
+  private paused = false;
 
   constructor(
     private readonly sandboxTier: string,
@@ -88,7 +89,7 @@ export class SimulatedTask {
   }
 
   isActive(): boolean {
-    return this.live && this.state !== "ACCEPTED" && this.state !== "PARKED";
+    return this.live && !this.paused && this.state !== "ACCEPTED" && this.state !== "PARKED";
   }
 
   view(windows: number): M1View {
@@ -164,19 +165,34 @@ export class SimulatedTask {
 
   begin(stepMs: number, onChange: () => void): void {
     this.clear();
+    if (this.paused && this.live && this.state !== "PARKED" && this.state !== "ACCEPTED") {
+      this.paused = false;
+      onChange();
+      this.schedule(stepMs, onChange);
+      return;
+    }
     if (!this.live || this.state === "PARKED") {
       this.state = "LEASED";
       this.visited = [];
     }
+    this.paused = false;
     this.live = true;
     if (!this.visited.includes(this.state)) this.visited.push(this.state);
     onChange();
     this.schedule(stepMs, onChange);
   }
 
-  stop(): boolean {
+  pause(): boolean {
     if (!this.isActive()) return false;
     this.clear();
+    this.paused = true;
+    return true;
+  }
+
+  stop(): boolean {
+    if (!this.live || this.state === "PARKED" || this.state === "ACCEPTED") return false;
+    this.clear();
+    this.paused = false;
     this.state = "PARKED";
     this.visited.push("PARKED");
     return true;

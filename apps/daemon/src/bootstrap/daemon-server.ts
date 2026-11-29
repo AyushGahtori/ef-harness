@@ -3,7 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type { TelemetryDb } from "@ef-harness/db";
-import { ConnectionsSaveKeyParamsSchema, ConnectionsUsageParamsSchema, type UsageReceiptInput } from "@ef-harness/shared-contracts";
+import { ChatSendParamsSchema, ConnectionsSaveKeyParamsSchema, ConnectionsUsageParamsSchema, type UsageReceiptInput } from "@ef-harness/shared-contracts";
 import {
   BINARY_CHUNK_BYTES,
   CURRENT_PROTOCOL,
@@ -57,7 +57,8 @@ import {
   type InspectorInboxContext,
 } from "../cockpit/inspector-inbox.js";
 import { recordHealthMetric } from "../cockpit/telemetry.js";
-import { insertUsageReceipts, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
+import { completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTurn } from "../chat/send-chat.js";
+import { insertUsageReceipts, loadUsageLedger, readNewestEnabledProviderKey, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
@@ -81,6 +82,12 @@ export interface ShutdownReceipt {
   readonly readersClosed: number;
   readonly parked: boolean;
   readonly closed: readonly string[];
+}
+
+interface ChatLine {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
 }
 
 interface StoredEvent {
@@ -114,7 +121,7 @@ interface Conn {
   dead: boolean;
 }
 
-const MUTATING = new Set(["build.stop", "build.start", "daemon.parkAndExit", "daemon.shutdown"]);
+const MUTATING = new Set(["build.stop", "build.start", "build.pauseAll", "daemon.parkAndExit", "daemon.shutdown"]);
 const DEFERRED = Symbol("deferred");
 
 export class HarnessDaemon {
@@ -130,6 +137,7 @@ export class HarnessDaemon {
   private stopped = false;
   private shutdownPromise: Promise<ShutdownReceipt> | null = null;
   private telemetryOverride: TelemetryDb | null = null;
+  private chatLog: ChatLine[] = [];
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -339,7 +347,7 @@ export class HarnessDaemon {
       return;
     }
     try {
-      const result = this.dispatch(conn, method, record.params, id);
+      const result = this.dispatch(conn, method, paramsWithOperation(record), id);
       if (isPromise(result)) {
         void result.then(
           (value) => {
@@ -437,6 +445,7 @@ export class HarnessDaemon {
       const params = ConnectionsSaveKeyParamsSchema.parse(record);
       return saveConnectionKey(this.inspectorContext(), params);
     }
+    if (method === "chat.send") return this.sendChat(record);
     if (method === "connections.usage") return this.usageReceipts(record);
     if (method === "runProbe") return runProbe(this.inspectorContext(), record);
     throw new RpcError(RPC_METHOD_NOT_FOUND, `method not found: ${method}`);
@@ -453,6 +462,11 @@ export class HarnessDaemon {
         this.task.begin(this.opts.simStepMs, () => this.publish("task.state"));
       }
       return { started: true, state: this.task.view(this.windowCount()).state };
+    }
+    if (method === "build.pauseAll") {
+      const paused = this.task.pause();
+      if (paused) this.publish("task.state");
+      return { paused, state: this.task.view(this.windowCount()).state };
     }
     if (method === "daemon.parkAndExit" || method === "daemon.shutdown") {
       return { accepted: true, pid: process.pid };
@@ -516,7 +530,11 @@ export class HarnessDaemon {
     return {
       as_of_seq: this.latestSeq(),
       stream_epoch: this.epoch,
-      sections: { m1: view, board: readBoardProjection(this.requireState()) },
+      sections: {
+        m1: view,
+        board: readBoardProjection(this.requireState()),
+        chat: { messages: this.chatLog },
+      },
       nextCursor: null,
     };
   }
@@ -536,6 +554,44 @@ export class HarnessDaemon {
       });
     }
     return result;
+  }
+
+  private async sendChat(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = ChatSendParamsSchema.safeParse(withoutOperation(params));
+    const rawText = typeof params.text === "string" ? params.text.trim().slice(0, 4_000) : "";
+    const text = parsed.success ? parsed.data.text.trim().slice(0, 4_000) : rawText;
+    if (text.length === 0) return { accepted: false, messages: this.chatLog, reply: null };
+    const userLine: ChatLine = { id: `user-${crypto.randomUUID()}`, role: "user", text };
+    this.chatLog = [...this.chatLog, userLine].slice(-40);
+    const saved = await readNewestEnabledProviderKey(this.inspectorContext());
+    if (!saved) {
+      this.rememberChat("assistant", "The message is saved. Add a provider key in Connections for a reply.");
+      return { accepted: true, messages: this.chatLog, reply: null };
+    }
+    const turns: ChatTurn[] = this.chatLog
+      .filter((line) => line.role === "user" || !isLocalChatNotice(line.text))
+      .map((line) => ({ role: line.role, text: line.text }));
+    try {
+      const baseUrl = process.env.EF_HARNESS_CHAT_BASE_URL;
+      const reply = await completeChat({
+        provider: saved.provider,
+        apiKey: saved.apiKey,
+        messages: turns,
+        transport: fetchChatTransport(),
+        ...(baseUrl && baseUrl.trim().length > 0 ? { baseUrl } : {}),
+      });
+      const clean = reply.trim().slice(0, 4_000);
+      this.rememberChat("assistant", clean.length > 0 ? clean : "The provider returned an empty reply.");
+      return { accepted: true, messages: this.chatLog, reply: clean };
+    } catch (error) {
+      const safe = safeChatFailure(error);
+      this.rememberChat("assistant", `${safe} The message is saved.`);
+      return { accepted: true, messages: this.chatLog, reply: null };
+    }
+  }
+
+  private rememberChat(role: ChatLine["role"], text: string): void {
+    this.chatLog = [...this.chatLog, { id: `${role}-${crypto.randomUUID()}`, role, text }].slice(-40);
   }
 
   private usageReceipts(params: Record<string, unknown>): unknown {
@@ -971,6 +1027,22 @@ function pipeAcceptsConnections(pipePath: string): Promise<boolean> {
       resolve(false);
     });
   });
+}
+
+function withoutOperation(params: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...params };
+  delete next.op_id;
+  return next;
+}
+
+function paramsWithOperation(record: Record<string, unknown>): unknown {
+  const params = record.params;
+  const operation = record.op_id;
+  if (!params || typeof params !== "object" || Array.isArray(params)) return params;
+  if (typeof operation !== "string" || operation.length === 0) return params;
+  const body = params as Record<string, unknown>;
+  if (typeof body.op_id === "string" && body.op_id.length > 0) return params;
+  return { ...body, op_id: operation };
 }
 
 function isPromise(value: unknown): value is Promise<unknown> {

@@ -541,4 +541,95 @@ describe("accessibility, heartbeat, and security", () => {
     expect(shell.renderHtml()).toContain(">Retry update<");
     shell.dispose();
   });
+
+  it("sends composer text into the chat list and keeps the live controls responding", () => {
+    const { shell, client } = runningShell();
+    expect(shell.sendComposer("   ")).toBe(false);
+    expect(shell.viewModel().composerDraft).toBe("   ");
+    expect(shell.sendComposer("  HI  ")).toBe(true);
+    expect(shell.viewModel().composerDraft).toBe("");
+    expect(shell.renderHtml()).toContain("You: HI");
+    expect(shell.renderHtml()).toContain("Sending...");
+    const sent = client.sent.find((message) => message.method === "chat.send");
+    expect(sent && "params" in sent ? sent.params : null).toMatchObject({
+      project: "kitchen-app",
+      target: null,
+      text: "HI",
+      clauses: [],
+    });
+    expect(sent && "op_id" in sent ? sent.op_id : "").toBe("chat-9001");
+    shell.noteChatSend({ message: "Bearer sk-secret failed" });
+    expect(shell.renderHtml()).toContain("You: HI");
+    expect(shell.renderHtml()).toContain("The message could not be sent.");
+    expect(shell.renderHtml()).not.toContain("Sending...");
+    expect(shell.renderHtml()).not.toContain("sk-secret");
+    shell.noteChatSend({
+      accepted: true,
+      messages: [
+        { id: "user-1", role: "user", text: "HI" },
+        { id: "assistant-1", role: "assistant", text: "Hello" },
+      ],
+    });
+    expect(shell.renderHtml()).toContain("You: HI");
+    expect(shell.renderHtml()).toContain("Hello");
+    expect(shell.renderHtml()).not.toContain("The message could not be sent.");
+
+    shell.activate("phase:plan");
+    expect(shell.viewModel().phase).toBe("plan");
+    shell.activate("tab:board");
+    expect(shell.viewModel().centerTab).toBe("board");
+    shell.activate("theme:dark");
+    expect(shell.viewModel().themePreference).toBe("dark");
+    expect(shell.renderHtml()).toContain('data-theme="dark"');
+    shell.activate("filter:chat");
+    expect(shell.viewModel().railFilter).toBe("chat");
+    expect(shell.renderHtml()).toContain("You: HI");
+    expect(shell.renderHtml()).not.toContain("Pick a database");
+    shell.activate("filter:all");
+    shell.activate("open-settings");
+    expect(shell.viewModel().settingsOpen).toBe(true);
+    shell.activate("close-settings");
+    expect(shell.viewModel().settingsOpen).toBe(false);
+    shell.activate("toggle-focus");
+    expect(shell.viewModel().focusMode).toBe(true);
+    shell.activate("toggle-spend");
+    expect(shell.viewModel().spendOpen).toBe(true);
+    shell.activate("dictate");
+    expect(shell.viewModel().dictating).toBe(true);
+    shell.activate("pause");
+    expect(shell.viewModel().run).toBe("paused");
+    shell.activate("resume");
+    expect(shell.viewModel().run).toBe("running");
+    shell.activate("stop");
+    expect(shell.viewModel().run).toBe("stopped");
+    expect(shell.applyKey({ key: "2", ctrl: true })).toBe(true);
+    expect(shell.viewModel().phase).toBe("plan");
+    expect(shell.applyKey({ key: "a" })).toBe(false);
+
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "snapshot",
+      params: {
+        snapshot: createDaemonSnapshot({
+          run: "stopped",
+          inbox: [{ id: "q-keep", bucket: "needs-you", title: "Still here", unread: true }],
+        }),
+      },
+    });
+    expect(shell.viewModel().inbox.map((item) => item.title)).toContain("You: HI");
+    expect(shell.viewModel().inbox.map((item) => item.title)).toContain("Still here");
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "snapshot",
+      params: {
+        snapshot: createDaemonSnapshot({
+          run: "stopped",
+          inbox: [{ id: "user-9", bucket: "chat", title: "You: saved", unread: false }],
+        }),
+      },
+    });
+    expect(shell.renderHtml()).toContain("You: saved");
+    expect(shell.renderHtml()).not.toContain("You: HI");
+    shell.dispose();
+  });
 });

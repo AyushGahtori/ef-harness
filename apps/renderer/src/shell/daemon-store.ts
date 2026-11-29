@@ -172,6 +172,11 @@ export class DaemonStore {
     this.emit();
   }
 
+  setInbox(items: readonly InboxItem[]): void {
+    this.viewState = { ...this.viewState, inbox: items.map((item) => ({ ...item })) };
+    this.emit();
+  }
+
   ingest(event: DaemonEvent): void {
     this.queue.push(event);
     if (this.frame !== null) return;
