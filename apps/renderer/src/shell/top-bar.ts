@@ -3,6 +3,14 @@ import { focusedOutline, h, tone } from "./dom.js";
 import { governorColors } from "./theme.js";
 import { PHASES, type ShellViewModel } from "./types.js";
 
+const PROVIDER_CHOICES = [
+  { id: "deepseek", label: "DeepSeek" },
+  { id: "anthropic", label: "Anthropic" },
+  { id: "openai", label: "OpenAI" },
+  { id: "openrouter", label: "OpenRouter" },
+  { id: "gemini", label: "Gemini" },
+] as const;
+
 function levelLabel(level: ShellViewModel["governor"]["level"]): string {
   if (level === "GREEN") return "Green";
   if (level === "YELLOW") return "Yellow";
@@ -207,8 +215,74 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
     model.settingsOpen
       ? h(
           "div",
-          { role: "dialog", "aria-modal": "true", "aria-label": "Connections and settings", "data-popover": "settings" },
-          h("p", {}, "Connections and settings open in this window."),
+          {
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Connections and settings",
+            "data-popover": "settings",
+            style: {
+              position: "fixed",
+              top: "48px",
+              left: "0",
+              right: "0",
+              bottom: "0",
+              zIndex: 30,
+              background: "#f7f4ee",
+              color: "#1c1915",
+              padding: "32px",
+              overflow: "auto",
+            },
+          },
+          h("h1", {}, "Connections"),
+          h(
+            "label",
+            { style: { display: "block", marginTop: "16px" } },
+            "Provider",
+            h(
+              "select",
+              {
+                id: "provider-select",
+                "aria-label": "Provider",
+                style: { display: "block", marginTop: "8px", minWidth: "280px", fontSize: "16px", padding: "8px" },
+              },
+              ...PROVIDER_CHOICES.map((choice) =>
+                h(
+                  "option",
+                  {
+                    key: choice.id,
+                    value: choice.id,
+                    selected: model.keyProvider === choice.id ? true : undefined,
+                  },
+                  choice.label,
+                ),
+              ),
+            ),
+          ),
+          h(
+            "label",
+            { style: { display: "block", marginTop: "16px" } },
+            "API key",
+            h("input", {
+              id: "provider-api-key",
+              type: "text",
+              autoComplete: "off",
+              spellCheck: false,
+              "aria-label": "Provider API key",
+              placeholder: "API key",
+              style: { display: "block", marginTop: "8px", minWidth: "420px", fontSize: "16px", padding: "8px" },
+            }),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              "data-command": "save-provider-key",
+              "aria-label": "Save API key",
+              style: { display: "block", marginTop: "16px", fontSize: "16px", padding: "8px 16px" },
+            },
+            "Save",
+          ),
+          model.keyStatus.length > 0 ? h("p", { "data-field": "key-status" }, model.keyStatus) : null,
         )
       : null,
     h(

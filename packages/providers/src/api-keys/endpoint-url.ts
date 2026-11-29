@@ -3,6 +3,7 @@ export const MODEL_LIST_ENDPOINTS = {
   anthropic: "https://api.anthropic.com/v1/models",
   openrouter: "https://openrouter.ai/api/v1/models",
   gemini: "https://generativelanguage.googleapis.com/v1beta/models",
+  deepseek: "https://api.deepseek.com/models",
 } as const;
 
 export const MODEL_LIST_TIMEOUT_MS = 10_000;

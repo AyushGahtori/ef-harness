@@ -63,6 +63,15 @@ const CACHE_HINTS: Record<ApiKeyProviderId, PromptCacheEconomicsHint> = {
     guidance:
       "OpenRouter cache behavior follows the upstream provider. Keep the same stable prefix that upstream cache expects. TTL is not fixed by OpenRouter.",
   },
+  deepseek: {
+    provider: "deepseek",
+    mechanism: "automatic_prefix",
+    prefixStability: "automatic",
+    stablePrefixRequired: true,
+    cacheTtlSeconds: null,
+    breakpointControl: "automatic",
+    guidance: "DeepSeek follows an OpenAI-compatible chat API. Keep a stable prefix when the upstream cache supports it.",
+  },
   custom: {
     provider: "custom",
     mechanism: "none",
@@ -74,7 +83,7 @@ const CACHE_HINTS: Record<ApiKeyProviderId, PromptCacheEconomicsHint> = {
   },
 };
 
-const HINT_ORDER: readonly ApiKeyProviderId[] = ["anthropic", "openai", "gemini", "openrouter", "custom"];
+const HINT_ORDER: readonly ApiKeyProviderId[] = ["anthropic", "openai", "gemini", "openrouter", "deepseek", "custom"];
 
 export interface PolicyPriceUpdate {
   readonly priceTableVersion: string;

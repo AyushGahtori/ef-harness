@@ -28,7 +28,7 @@ export interface GlobalDbConnectionsPort {
   close(): void;
 }
 
-const PROVIDERS = new Set<ApiKeyProviderId>(["anthropic", "openai", "openrouter", "gemini", "custom"]);
+const PROVIDERS = new Set<ApiKeyProviderId>(["anthropic", "openai", "openrouter", "gemini", "deepseek", "custom"]);
 
 const STATUSES = new Set<ConnectionStatus>([
   "verified",

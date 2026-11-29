@@ -150,12 +150,13 @@ export function maskKeyPreview(normalizedKey: string, previewStem: string): stri
 }
 
 export function previewStemForProvider(
-  provider: "anthropic" | "openai" | "openrouter" | "gemini" | "custom",
+  provider: "anthropic" | "openai" | "openrouter" | "gemini" | "deepseek" | "custom",
   normalizedKey: string,
 ): string {
   if (provider === "anthropic") return anthropicPreviewStem;
   if (provider === "openrouter") return openRouterPrefix;
   if (provider === "gemini") return geminiPrefix;
+  if (provider === "deepseek") return "sk-";
   if (provider === "openai") {
     return normalizedKey.startsWith(openAiProjectPrefix)
       ? openAiProjectPrefix

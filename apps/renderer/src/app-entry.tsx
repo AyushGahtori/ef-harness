@@ -18,6 +18,8 @@ window.addEventListener("message", (event: MessageEvent) => {
   if (!port || !(root instanceof HTMLElement)) return;
   let shell: SingleAppShell | null = null;
   let live: LivePreloadPort | null = null;
+  let draftKey = "";
+  let draftProvider = "deepseek";
   const paint = (): void => {
     if (!shell || !live) return;
     root.innerHTML = shell.renderHtml();
@@ -27,16 +29,37 @@ window.addEventListener("message", (event: MessageEvent) => {
     mounted.dataset.rpcSent = live.sentMethods.join(" ");
     mounted.dataset.snapshot = live.snapshotApplied ? "ok" : "pending";
     mounted.dataset.subscribe = live.subscribeStatus;
+    const field = root.querySelector("#provider-api-key");
+    if (field instanceof HTMLInputElement) field.value = draftKey;
+    const select = root.querySelector("#provider-select");
+    if (select instanceof HTMLSelectElement) select.value = draftProvider;
   };
   const mounted = createProductShell(port, paint);
   shell = mounted.shell;
   live = mounted.live;
   mounted.shell.daemon.subscribe(paint);
+  live.onRpcResult = (method, body) => {
+    if (method !== "connections.saveKey" || !shell) return;
+    shell.noteProviderKeySave(body);
+    const record = body && typeof body === "object" ? (body as { outcome?: unknown }) : {};
+    if (record.outcome === "saved") draftKey = "";
+    paint();
+  };
+  root.addEventListener("input", (event) => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.id === "provider-api-key") draftKey = target.value;
+    if (target instanceof HTMLSelectElement && target.id === "provider-select") draftProvider = target.value;
+  });
   root.addEventListener("click", (click) => {
     const target = click.target;
     if (!(target instanceof Element) || !shell) return;
     const command = target.closest("[data-command]")?.getAttribute("data-command");
     if (!command) return;
+    if (command === "save-provider-key") {
+      shell.saveProviderKey(draftProvider, draftKey);
+      paint();
+      return;
+    }
     shell.activate(command);
     paint();
   });

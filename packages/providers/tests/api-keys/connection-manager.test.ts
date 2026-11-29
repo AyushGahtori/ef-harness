@@ -302,12 +302,25 @@ describe("ApiConnectionManager", () => {
     expect(env.transport.calls[0]?.url.includes("key=")).toBe(false);
     expect(env.transport.calls[0]?.url.includes(unknown)).toBe(false);
 
+    const selectedKey = key(openAiStandardPrefix);
     const conflict = await env.manager.savePastedKey({
-      rawKey: key(openAiStandardPrefix),
-      label: "Wrong override",
-      providerOverride: "anthropic",
+      rawKey: selectedKey,
+      label: "DeepSeek",
+      providerOverride: "deepseek",
+      offline: true,
     });
-    expect(conflict.outcome).toBe("rejected");
+    expect(conflict).toMatchObject({ outcome: "saved" });
+    if (conflict.outcome !== "saved") return;
+    expect(conflict.connection.provider).toBe("deepseek");
+    expect(await env.manager.readEnabledKey("deepseek")).toBe(selectedKey);
+
+    const empty = await env.manager.savePastedKey({
+      rawKey: "   ",
+      label: "Empty",
+      providerOverride: "deepseek",
+      offline: true,
+    });
+    expect(empty).toEqual({ outcome: "rejected", message: "Enter an API key." });
   });
 
   it("keeps a verified connection unchanged when a retest cannot reach the network", async () => {

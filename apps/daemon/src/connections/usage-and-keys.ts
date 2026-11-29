@@ -7,6 +7,8 @@ import {
   CompliancePolicyLocks,
   LocalBudgetLedger,
   ZeroTokenApiKeyValidator,
+  normalizePastedApiKey,
+  type ApiKeyProviderId,
 } from "@ef-harness/providers";
 import {
   USAGE_RECEIPT_SCHEMA,
@@ -29,9 +31,19 @@ export interface ConnectionKeyParams {
   readonly provider: string;
 }
 
-export function rejectPastedConnectionKey(rawKey: string, provider: string): { readonly outcome: "rejected"; readonly message: string } | null {
-  const decision = new CompliancePolicyLocks().inspectCredential({ secret: rawKey, provider });
+const CONNECTION_PROVIDERS = new Set<ApiKeyProviderId>([
+  "anthropic",
+  "openai",
+  "openrouter",
+  "gemini",
+  "deepseek",
+  "custom",
+]);
+
+export function rejectPastedConnectionKey(rawKey: string): { readonly outcome: "rejected"; readonly message: string } | null {
+  const decision = new CompliancePolicyLocks().inspectCredential({ secret: rawKey });
   if (decision.allowed) return null;
+  if (decision.code === "anthropic_console_api_key" || decision.code === "unrelated") return null;
   return { outcome: "rejected", message: decision.message };
 }
 
@@ -39,7 +51,12 @@ export async function saveConnectionKey(
   ctx: ConnectionKeyContext,
   params: ConnectionKeyParams,
 ): Promise<unknown> {
-  const rejected = rejectPastedConnectionKey(params.rawKey, params.provider);
+  const rawKey = params.rawKey.trim();
+  if (rawKey.length === 0) return { outcome: "rejected", message: "Enter an API key." };
+  if (!CONNECTION_PROVIDERS.has(params.provider as ApiKeyProviderId)) {
+    return { outcome: "rejected", message: "Select a provider." };
+  }
+  const rejected = rejectPastedConnectionKey(rawKey);
   if (rejected) return rejected;
   const vault = new WindowsDpapiSecretsVault({
     global: ctx.broker,
@@ -59,11 +76,24 @@ export async function saveConnectionKey(
       },
     }),
   });
-  return manager.savePastedKey({
-    rawKey: params.rawKey,
+  const provider = params.provider as ApiKeyProviderId;
+  const saved = await manager.savePastedKey({
+    rawKey,
     label: params.label,
+    providerOverride: provider,
     offline: true,
   });
+  if (saved.outcome !== "saved") return saved;
+  const used = await manager.readEnabledKey(saved.connection.provider);
+  if (used !== normalizePastedApiKey(rawKey)) {
+    return { outcome: "rejected", message: "Saved key is not the key this provider will use." };
+  }
+  return {
+    outcome: "saved",
+    provider: saved.connection.provider,
+    masked: saved.connection.maskedKeyPreview,
+    message: saved.message,
+  };
 }
 
 export function insertUsageReceipts(

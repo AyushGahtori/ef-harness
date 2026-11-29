@@ -2,7 +2,7 @@ export const API_KEY_AUTH_MODE = "api_key" as const;
 
 export const MICRO_USD_SCALE = 1_000_000;
 
-export type ApiKeyProviderId = "anthropic" | "openai" | "openrouter" | "gemini" | "custom";
+export type ApiKeyProviderId = "anthropic" | "openai" | "openrouter" | "gemini" | "deepseek" | "custom";
 
 export type DetectedProviderId = Exclude<ApiKeyProviderId, "custom">;
 

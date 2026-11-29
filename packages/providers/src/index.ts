@@ -13,7 +13,9 @@ export {
   LocalBudgetLedger,
   LocalGlobalDbConnections as ApiKeyGlobalDbConnections,
   ZeroTokenApiKeyValidator,
+  normalizePastedApiKey,
 } from "./api-keys/index.js";
+export type { ApiKeyProviderId } from "./api-keys/index.js";
 export {
   ANTHROPIC_COMPLIANCE_MESSAGE,
   CompliancePolicyLocks,

@@ -220,6 +220,8 @@ export interface ShellViewModel {
   sendEnabled: boolean;
   stopConfirmOpen: boolean;
   settingsOpen: boolean;
+  keyProvider: string;
+  keyStatus: string;
   inspectorSelection: InspectorSelection | null;
   workers: readonly WorkerView[];
   workerCount: number;

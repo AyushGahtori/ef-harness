@@ -69,6 +69,7 @@ export interface SingleAppShellOptions {
   onOpenSettings?: () => void;
   onComposerSubmit?: (draft: string) => void;
   slots?: ShellSlotRegistry;
+  settingsOpen?: boolean;
 }
 
 export class SingleAppShell {
@@ -118,7 +119,11 @@ export class SingleAppShell {
   private projectMenuOpen = false;
   private spendOpen = false;
   private stopConfirmOpen = false;
-  private settingsOpen = false;
+  private settingsOpen: boolean;
+  private keyProvider = "deepseek";
+  private keyStatus = "";
+  private keyRpcId = 9000;
+  private readonly client: PreloadMessagePort;
   private inspectorSelection: InspectorSelection | null = null;
   private focusId = "topbar-stop";
   private focusZone: FocusZone = "shell";
@@ -152,6 +157,8 @@ export class SingleAppShell {
     this.userInspectorCollapsed = saved.inspectorCollapsed;
     this.themePreference = saved.theme;
     this.focusMode = saved.focusMode;
+    this.client = options.client;
+    this.settingsOpen = options.settingsOpen === true;
     const initial = options.initialSnapshot ?? createDaemonSnapshot();
     this.projects = options.projects ?? [initial.project];
     this.store = new DaemonStore({
@@ -237,6 +244,8 @@ export class SingleAppShell {
       sendEnabled: this.connection === "live" && this.composerDraft.trim().length > 0,
       stopConfirmOpen: this.stopConfirmOpen,
       settingsOpen: this.settingsOpen,
+      keyProvider: this.keyProvider,
+      keyStatus: this.keyStatus,
       inspectorSelection: this.inspectorSelection,
       workers: daemon.workers,
       workerCount: daemon.workers.length,
@@ -345,6 +354,10 @@ export class SingleAppShell {
       this.refresh();
       return;
     }
+    if (command === "save-provider-key") {
+      this.refresh();
+      return;
+    }
     if (command === "dictate") {
       if (this.currentLayout().leftCollapsed) {
         this.userLeftCollapsed = false;
@@ -417,6 +430,45 @@ export class SingleAppShell {
       this.onOpenProject?.(projectId);
       this.refresh();
       return;
+    }
+    this.refresh();
+  }
+
+  saveProviderKey(provider: string, rawKey: string): void {
+    const trimmed = rawKey.trim();
+    this.keyProvider = provider;
+    this.settingsOpen = true;
+    if (trimmed.length === 0) {
+      this.keyStatus = "Enter an API key.";
+      this.refresh();
+      return;
+    }
+    this.keyStatus = "Saving key…";
+    this.refresh();
+    this.keyRpcId += 1;
+    this.client.postMessage({
+      jsonrpc: "2.0",
+      id: this.keyRpcId,
+      method: "connections.saveKey",
+      params: {
+        projectId: this.viewModel().project.id,
+        label: provider,
+        rawKey: trimmed,
+        provider,
+      },
+    } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
+  }
+
+  noteProviderKeySave(body: unknown): void {
+    const record = body && typeof body === "object" ? (body as { outcome?: unknown; provider?: unknown; message?: unknown }) : {};
+    this.settingsOpen = true;
+    if (record.outcome === "saved") {
+      const provider = typeof record.provider === "string" ? record.provider : this.keyProvider;
+      this.keyProvider = provider;
+      this.keyStatus = `Saved. ${providerLabel(provider)} uses this key.`;
+    } else {
+      const message = typeof record.message === "string" ? record.message : "";
+      this.keyStatus = message.length > 0 ? message : "The key was not saved.";
     }
     this.refresh();
   }
@@ -786,4 +838,17 @@ export function createConnectedShell(options?: {
     center: { diagnostics: diagnosticsHealthSlot(), ...slots?.center },
   });
   return { shell, clock, client, bridge, stop, pressure, sink, preferences };
+}
+
+const PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  deepseek: "DeepSeek",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  gemini: "Gemini",
+  custom: "Custom",
+};
+
+function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider;
 }
