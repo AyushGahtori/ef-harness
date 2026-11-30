@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -61,37 +61,28 @@ import {
 } from "@ef-harness/verifier";
 import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
 import type { ModelGateway } from "../models/model-gateway.js";
+import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
+import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
+import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot, PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
 
 const DEFAULT_WIN32_OPENCODE_BINARY = "C:\\Users\\Ayush\\AppData\\Roaming\\npm\\opencode.cmd";
+/** Placeholder used only when no provider key is saved; real sessions go through `ProviderRelay`. */
+const FALLBACK_PROBE_BASE_URL = "http://127.0.0.1:18080/v1";
 const META_RUNTIME_PROBE = "runtime_probe_snapshot";
 const META_BUILD_CONTROL = "build_coordinator_control";
 const HARNESS_VERSION = "ef-harness/0.1.0";
-const RED_BEFORE_GREEN_CHECK_SCRIPT = `import fs from "node:fs";
-import path from "node:path";
-const marker = process.env.EF_EXPECTED_NONEMPTY_SRC === "1";
-const files = [];
-const walk = (dir) => {
-  if (!fs.existsSync(dir)) return;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(full);
-    else if (entry.isFile() && /\\.(ts|tsx|js|mjs|cjs)$/i.test(entry.name)) files.push(full);
-  }
-};
-walk(process.cwd());
-if (marker && files.length === 0) {
-  process.stdout.write(JSON.stringify({ tests: [{ id: "chk-leaf-1", status: "fail", observed: "no source files" }] }));
-  process.exit(1);
-}
-process.stdout.write(JSON.stringify({ tests: [{ id: "chk-leaf-1", status: "pass", observed: { fileCount: files.length } }] }));
-`;
 
 export interface BuildCoordinatorEvent {
   readonly type:
     | "runtime.probed"
+    | "build.runtime_relay"
+    | "build.runtime_degraded"
+    | "build.relay_call"
+    | "build.relay_call"
+    | "build.runtime_degraded"
     | "build.phase0"
     | "build.wave_scheduled"
     | "build.task_started"
@@ -225,74 +216,15 @@ function defaultOpenCodeBinaryPath(configured?: string): string {
   return process.platform === "win32" ? DEFAULT_WIN32_OPENCODE_BINARY : "opencode";
 }
 
-function isBatchScript(binaryPath: string): boolean {
-  const lower = binaryPath.toLowerCase();
-  return lower.endsWith(".cmd") || lower.endsWith(".bat");
-}
-
-function isNodeScript(binaryPath: string): boolean {
-  const lower = binaryPath.toLowerCase();
-  return lower.endsWith(".mjs") || lower.endsWith(".cjs") || lower.endsWith(".js");
-}
-
-function resolveCommandInvocation(
-  binaryPath: string,
-  args: readonly string[],
-): { readonly command: string; readonly args: readonly string[] } {
-  if (process.platform === "win32" && isBatchScript(binaryPath)) {
-    const comspec = process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-    return {
-      command: comspec,
-      args: ["/d", "/s", "/c", binaryPath, ...args],
-    };
-  }
-  if (isNodeScript(binaryPath)) {
-    return {
-      command: process.execPath,
-      args: [binaryPath, ...args],
-    };
-  }
-  return {
-    command: binaryPath,
-    args: [...args],
-  };
-}
-
-function createWindowsCompatibleCommandRunner(): opencode.CommandRunner {
-  return {
-    run(binaryPath: string, args: readonly string[]) {
-      const invoked = resolveCommandInvocation(binaryPath, args);
-      const result = spawnSync(invoked.command, invoked.args, {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 15_000,
-        shell: false,
-      });
-      return {
-        status: result.status,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
-    },
-  };
-}
-
-function createWindowsCompatibleAcpSpawner(): (request: opencode.AcpSpawnRequest) => opencode.AcpConnection {
-  return (request: opencode.AcpSpawnRequest): opencode.AcpConnection => {
-    const invoked = resolveCommandInvocation(request.binaryPath, ["acp"]);
-    const child = spawn(invoked.command, invoked.args, {
-      cwd: request.cwd,
-      env: request.env,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-      shell: false,
-    });
-    return new opencode.AcpConnection(child);
-  };
-}
-
 function toProviderId(provider: string): opencode.ProviderId {
-  if (provider === "openai" || provider === "anthropic" || provider === "openrouter" || provider === "gemini" || provider === "ollama") {
+  if (
+    provider === "openai" ||
+    provider === "anthropic" ||
+    provider === "openrouter" ||
+    provider === "gemini" ||
+    provider === "deepseek" ||
+    provider === "ollama"
+  ) {
     return provider;
   }
   return "openai";
@@ -398,6 +330,101 @@ function randomHex(bytes: number): string {
   return crypto.randomBytes(bytes).toString("hex");
 }
 
+/** Best-effort recursive delete that tolerates Windows holding handles briefly. */
+function removeDirectoryWithRetry(directory: string): void {
+  try {
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
+  } catch {
+    // A leftover per-attempt config directory is not a task failure; the next run rewrites it.
+  }
+}
+
+/**
+ * Runs the task's pinned acceptance command inside the clean checkout and interprets it.
+ *
+ * A check passes only when the command exits 0 *and* every entry of a JSON reporter body (the
+ * harness check script format `{ tests: [{ status }] }`) reports `pass`. Exit codes alone are not
+ * enough because a reporter can pass while the runner still failed a case in its body; and a
+ * command that cannot run is a failure, never a silent pass.
+ */
+function runPinnedCheck(
+  checkoutPath: string,
+  command: readonly string[],
+): { readonly pass: boolean; readonly observed: unknown; readonly stdout: string; readonly stderr: string } {
+  const result = spawnSync(command[0] ?? process.execPath, [...command.slice(1)], {
+    cwd: checkoutPath,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 25_000,
+    env: { ...process.env, EF_EXPECTED_NONEMPTY_SRC: "1" },
+  });
+  const stdout = result.stdout ?? "";
+  const stderr = result.stderr ?? "";
+  const timedOut = result.error !== undefined && (result.error as { code?: string }).code === "ETIMEDOUT";
+  const exitOk = result.status === 0;
+  const reported = parseReporterStatuses(stdout);
+  const reporterOk = reported === null || reported.every((status) => status === "pass");
+  const pass = exitOk && reporterOk && !timedOut;
+  return {
+    pass,
+    observed: {
+      exitCode: result.status,
+      timedOut,
+      reporter: reported,
+      command: command.join(" ").slice(0, 200),
+      ...(stderr.length > 0 ? { stderr: stderr.slice(0, 400) } : {}),
+    },
+    stdout,
+    stderr,
+  };
+}
+
+function parseReporterStatuses(stdout: string): readonly string[] | null {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as { tests?: unknown };
+    if (!Array.isArray(parsed.tests)) return null;
+    const statuses: string[] = [];
+    for (const entry of parsed.tests) {
+      if (entry === null || typeof entry !== "object") continue;
+      const status = (entry as { status?: unknown }).status;
+      if (typeof status === "string") statuses.push(status);
+    }
+    return statuses.length > 0 ? statuses : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Default acceptance script for a task without sealed expectations: every literal path in the
+ * task's write scope must exist in the clean checkout, and at least one source file must exist.
+ * (A glob-only scope falls back to the non-empty-source marker.)
+ */
+function buildScopeAcceptanceScript(writeScope: readonly string[]): string {
+  const literals = writeScope.filter((entry) => entry.length > 0 && !/[*?{[!]/.test(entry));
+  return [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    `const required = ${JSON.stringify(literals)};`,
+    "const missing = required.filter((rel) => !fs.existsSync(path.join(process.cwd(), rel)));",
+    "const files = [];",
+    "const walk = (dir) => {",
+    "  if (!fs.existsSync(dir)) return;",
+    "  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {",
+    "    const full = path.join(dir, entry.name);",
+    "    if (entry.isDirectory()) { if (!entry.name.startsWith('.')) walk(full); }",
+    '    else if (entry.isFile() && /\\.(ts|tsx|js|mjs|cjs|css|html)$/i.test(entry.name)) files.push(full);',
+    "  }",
+    "};",
+    "walk(process.cwd());",
+    "const ok = missing.length === 0 && files.length > 0;",
+    'process.stdout.write(JSON.stringify({ tests: [{ id: "scope-acceptance", status: ok ? "pass" : "fail", observed: { missing, fileCount: files.length } }] }));',
+    "process.exit(ok ? 0 : 1);",
+  ].join("\n");
+}
+
 function normalizePosixRel(filePath: string): string {
   return filePath.replaceAll("\\", "/");
 }
@@ -411,13 +438,16 @@ function normalizePosixRel(filePath: string): string {
 export class BuildCoordinator {
   private readonly now: () => number;
   private readonly totalRamGb: number;
-  private readonly jobs = new opencode.InMemoryWindowsJobObject();
+  private readonly jobs: opencode.WindowsJobObjectPort = new opencode.OsOpenCodeJob();
+  private degradedNotified = false;
+  private attemptToken: string | null = null;
   private readonly sandboxJobs = createMemoryJobManager();
   private readonly scheduler = new HeftCriticalPathScheduler();
   private readonly slicer = new KnowledgePacketSlicer();
   private readonly activeSessions = new Map<string, ActiveSessionTrack>();
   private readonly activeAdapters = new Set<opencode.OpenCodeRuntimeAdapter>();
   private lastProbe: RuntimeProbeRecord | null = null;
+  private relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private paused = false;
   private stopped = false;
   private runningPromise: Promise<BuildRunResult> | null = null;
@@ -461,14 +491,15 @@ export class BuildCoordinator {
     const binaryPath = defaultOpenCodeBinaryPath(overrideBinaryPath ?? this.opts.openCodeBinaryPath);
     const keyInfo = runtime ? await this.readVaultKeyInMemory(runtime) : null;
 
-    const probeConnection: opencode.ProviderConnection = {
-      connectionId: keyInfo ? `conn-${keyInfo.provider}` : "conn-none",
-      provider: toProviderId(keyInfo?.provider ?? "openai"),
-      model: keyInfo?.provider === "anthropic" ? "claude-sonnet-4-5" : "gpt-4o",
-      baseUrl: "http://127.0.0.1:18080/v1",
-      ...(keyInfo ? { apiKey: keyInfo.apiKey } : {}),
-      paid: Boolean(keyInfo),
-    };
+    const probeConnection: opencode.ProviderConnection = runtime
+      ? await this.providerConnection(runtime, keyInfo)
+      : {
+          connectionId: "conn-none",
+          provider: "openai",
+          model: "gpt-4o",
+          baseUrl: FALLBACK_PROBE_BASE_URL,
+          paid: false,
+        };
 
     const adapter = new opencode.OpenCodeRuntimeAdapter({
       binaryPath,
@@ -871,6 +902,7 @@ export class BuildCoordinator {
     await governor.admitThinking(task.taskId);
     const configDir = path.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
     let worktreePath = "";
+    let releaseMcp: (() => Promise<void>) | null = null;
     let adapter: opencode.OpenCodeRuntimeAdapter | null = null;
     let sessionId: string | null = null;
 
@@ -889,21 +921,35 @@ export class BuildCoordinator {
 
       const checkId = sealedSpec.checkId ?? `chk-${task.taskId}-leaf`;
       const requirementId = sealedSpec.requirementId ?? (task.implementsRequirementIds[0] ?? `req-${task.taskId}`);
-      const pinnedCommand = sealedSpec.checkCommand ?? [process.execPath, "-e", RED_BEFORE_GREEN_CHECK_SCRIPT];
+      const pinnedCommand =
+        sealedSpec.checkCommand ?? [process.execPath, "-e", buildScopeAcceptanceScript(task.writeScope)];
 
       const keyInfo = await this.readVaultKeyInMemory(runtime);
-      const connection: opencode.ProviderConnection = {
-        connectionId: keyInfo ? `conn-${keyInfo.provider}` : "conn-local",
-        provider: toProviderId(keyInfo?.provider ?? "openai"),
-        model: keyInfo?.provider === "anthropic" ? "claude-sonnet-4-5" : "gpt-4o",
-        baseUrl: "http://127.0.0.1:18080/v1",
-        ...(keyInfo ? { apiKey: keyInfo.apiKey } : {}),
-        paid: Boolean(keyInfo),
-      };
+      const baseConnection = await this.providerConnection(runtime, keyInfo);
+      // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
+      const attemptToken = crypto.randomBytes(16).toString("hex");
+      this.attemptToken = attemptToken;
+      const connection: opencode.ProviderConnection = keyInfo
+        ? { ...baseConnection, apiKey: attemptToken }
+        : baseConnection;
 
+      const mcpLease = await runtimeAcp.openAttemptMcpLease({
+        projectId: runtime.projectId,
+        taskId: task.taskId,
+        attemptId,
+        epoch: attemptNumber,
+        worktreePath,
+        baseCommit: baseCommitSha,
+        goal: task.title,
+        writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
+        tools: ["kb.get"],
+      });
+      releaseMcp = () => mcpLease.close();
+      // A real leased MCP endpoint per attempt: the old placeholder
+      // (http://127.0.0.1:18081/mcp) accepted nothing, so a live runtime stalled attaching to it.
       const mcp: opencode.LeasedMcpAttachment = {
-        url: "http://127.0.0.1:18081/mcp",
-        bearerToken: `ef-mcp-${randomHex(8)}`,
+        url: mcpLease.url,
+        bearerToken: mcpLease.bearerToken,
       };
 
       if (probe.activeRuntime === "opencode") {
@@ -930,6 +976,7 @@ export class BuildCoordinator {
           mcp,
         });
         sessionId = started.sessionId;
+        this.notifyJobDegradation();
         this.activeSessions.set(attemptId, {
           sessionId,
           taskId: task.taskId,
@@ -1136,6 +1183,8 @@ export class BuildCoordinator {
       ]);
       return { taskId: task.taskId, outcome: "accepted", integrationSha: integration.integrationSha };
     } finally {
+      // Retire the attempt credential so a finished attempt can never keep spending.
+      this.attemptToken = null;
       this.activeSessions.delete(attemptId);
       if (adapter && sessionId) {
         try {
@@ -1153,7 +1202,16 @@ export class BuildCoordinator {
           // Worktree slot cleanup best-effort on stop.
         }
       }
-      fs.rmSync(configDir, { recursive: true, force: true });
+      // The ACP child can still hold the config directory for a moment after terminate() on
+      // Windows; a bare rmSync here threw EPERM and masked the task outcome.
+      removeDirectoryWithRetry(configDir);
+      if (releaseMcp !== null) {
+        try {
+          await releaseMcp();
+        } catch {
+          // The MCP lease is loopback-only; a failed close must not fail the task.
+        }
+      }
       governor.releaseThinking(task.taskId);
     }
   }
@@ -1363,28 +1421,26 @@ export class BuildCoordinator {
       collect: async (input) => {
         const results = [];
         for (const chk of input.checks) {
+          // Acceptance needs evidence: the pinned command runs in the clean checkout, and an
+          // optional oracle must also agree. Previously a check with no observed result was
+          // reported as "pass", so a task that produced nothing could still be accepted.
+          const executed = runPinnedCheck(input.checkoutPath, pinnedCommand);
+          let pass = executed.pass;
+          let observed: unknown = executed.observed;
           if (passCondition) {
             const custom = await passCondition(input.checkoutPath);
-            results.push({
-              checkId: chk.checkId,
-              observed: custom.observed,
-              hasObserved: true,
-              reporterStatus: custom.pass ? ("pass" as const) : ("fail" as const),
-              signals: null,
-              trace: Buffer.alloc(0),
-              log: Buffer.alloc(0),
-            });
-          } else {
-            results.push({
-              checkId: chk.checkId,
-              observed: { ok: true },
-              hasObserved: true,
-              reporterStatus: "pass" as const,
-              signals: null,
-              trace: Buffer.alloc(0),
-              log: Buffer.alloc(0),
-            });
+            pass = pass && custom.pass;
+            observed = { pinned: executed.observed, oracle: custom.observed };
           }
+          results.push({
+            checkId: chk.checkId,
+            observed,
+            hasObserved: true,
+            reporterStatus: pass ? ("pass" as const) : ("fail" as const),
+            signals: null,
+            trace: Buffer.from(executed.stdout, "utf8"),
+            log: Buffer.from(executed.stderr, "utf8"),
+          });
         }
         return results;
       },
@@ -1860,6 +1916,82 @@ export class BuildCoordinator {
     return null;
   }
 
+  /**
+   * Provider connection handed to the OpenCode child: a loopback relay URL (never the real origin),
+   * the model that matches the saved provider, and the vault key for the child env only.
+   */
+  private async providerConnection(
+    runtime: ActiveProjectRuntime,
+    keyInfo: { readonly provider: string; readonly apiKey: string } | null,
+  ): Promise<opencode.ProviderConnection> {
+    if (!keyInfo) {
+      return {
+        connectionId: "conn-local",
+        provider: "openai",
+        model: "gpt-4o",
+        baseUrl: FALLBACK_PROBE_BASE_URL,
+        paid: false,
+      };
+    }
+    void runtime;
+    const route = providerRoute(keyInfo.provider);
+    const relay = await this.ensureProviderRelay(keyInfo.provider, keyInfo.apiKey);
+    return {
+      connectionId: `conn-${keyInfo.provider}`,
+      provider: toProviderId(keyInfo.provider),
+      model: route.model,
+      baseUrl: relay.baseUrl,
+      apiKey: keyInfo.apiKey,
+      paid: true,
+    };
+  }
+
+  /**
+   * Surfaces a degraded containment state once per run. The real Win32 job object is the normal
+   * path; when it cannot be installed (ERROR_NOT_SUPPORTED inside a foreign job) Stop/Pause still
+   * works, but only through the `taskkill /T /F` backstop, and the UI must say so.
+   */
+  private notifyJobDegradation(): void {
+    if (this.degradedNotified) return;
+    const reason = this.jobs.degradedReason?.() ?? null;
+    if (reason === null) return;
+    this.degradedNotified = true;
+    this.emit([
+      {
+        type: "build.runtime_degraded",
+        payload: { capability: "job_object", reason, backstop: "taskkill /T /F" },
+      },
+    ]);
+  }
+
+  private async ensureProviderRelay(provider: string, apiKey: string): Promise<ProviderRelay> {
+    if (this.relayState !== null && this.relayState.provider === provider) return this.relayState.relay;
+    if (this.relayState !== null) {
+      await this.relayState.relay.close();
+      this.relayState = null;
+    }
+    const route = providerRoute(provider);
+    const relay = await startProviderRelay({
+      provider,
+      apiKey,
+      upstreamBaseUrl: route.upstreamBaseUrl,
+      basePath: route.basePath,
+      attemptTokens: () => (this.attemptToken === null ? [] : [this.attemptToken]),
+      onUpstream: (info) => {
+        // Proves the model id was accepted upstream without ever logging the key.
+        this.emit([
+          {
+            type: "build.relay_call",
+            payload: { provider, model: route.model, path: info.path, status: info.status, elapsedMs: info.elapsedMs },
+          },
+        ]);
+      },
+    });
+    this.relayState = { provider, relay };
+    this.emit([{ type: "build.runtime_relay", payload: { provider, upstream: relay.upstream } }]);
+    return relay;
+  }
+
   private async terminateLiveSessions(
     runtime: ActiveProjectRuntime | null,
     attemptState: "parked" | "fenced",
@@ -1904,6 +2036,14 @@ export class BuildCoordinator {
       }
     }
     this.activeAdapters.clear();
+    if (this.relayState !== null) {
+      try {
+        await this.relayState.relay.close();
+      } catch {
+        // The relay is a loopback listener; a failed close must not block shutdown.
+      }
+      this.relayState = null;
+    }
   }
 
   private persistControlMeta(db: ProjectStateDb, state: { readonly paused: boolean; readonly stopped: boolean }): void {

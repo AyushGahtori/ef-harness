@@ -6,6 +6,7 @@ export { OpenCodeConfigGenerator, resolveEffectiveOpenCodeConfig } from "./confi
 export type { GeneratedOpenCodeConfig, OpenCodeConfigDocument } from "./config-generator.js";
 export { OpenCodeAdapterError } from "./errors.js";
 export { InMemoryWindowsJobObject } from "./job-object.js";
+export { OsOpenCodeJob } from "./os-ports.js";
 export type { JobTerminateResult, WindowsJobObjectPort } from "./job-object.js";
 export { evaluatePermission } from "./permission-rules.js";
 export { LocalDeterministicSupervisionPolicyEngine } from "./policy-engine.js";

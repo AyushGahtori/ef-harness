@@ -173,7 +173,7 @@ export class LocalDeterministicSupervisionPolicyEngine {
   }
 
   private decideWrite(input: PolicyInput): Omit<PolicyDecision, "elapsedMs"> {
-    const candidate = readArg(input.args, ["path", "file", "filePath", "file_path"]);
+    const candidate = readArg(input.args, ["path", "file", "filePath", "file_path", "filepath"]);
     if (!candidate) return this.deny("edit is missing a path");
     const located = this.locate(input.worktreePath, candidate);
     if (!located.inside) return this.deny("path_escape");
@@ -184,7 +184,7 @@ export class LocalDeterministicSupervisionPolicyEngine {
   }
 
   private decideRead(input: PolicyInput): Omit<PolicyDecision, "elapsedMs"> {
-    const candidate = readArg(input.args, ["path", "file", "filePath", "file_path"]);
+    const candidate = readArg(input.args, ["path", "file", "filePath", "file_path", "filepath"]);
     if (!candidate) return this.deny("read is missing a path");
     const located = this.locate(input.worktreePath, candidate);
     if (!located.inside) return this.deny("path_escape");

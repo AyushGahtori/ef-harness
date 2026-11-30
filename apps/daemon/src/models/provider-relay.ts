@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
 
@@ -28,6 +29,14 @@ export interface ProviderRelayOptions {
   readonly apiKey: string;
   readonly requestTimeoutMs?: number;
   readonly maxBodyBytes?: number;
+  /**
+   * Per-attempt credentials the child may present. The child never receives the vault key; it gets
+   * a short-lived attempt token, and only a request bearing a current token is forwarded with the
+   * vault key substituted. Anything else is refused with 401 before any upstream call.
+   */
+  readonly attemptTokens?: () => readonly string[];
+  /** Observability for every forwarded request; never receives the key or the body. */
+  readonly onUpstream?: (info: { readonly path: string; readonly status: number; readonly elapsedMs: number }) => void;
   /** Injected for tests; defaults to the global fetch. */
   readonly fetchImpl?: typeof fetch;
 }
@@ -106,6 +115,7 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
     if (!isAllowedEndpoint(suffix)) {
       throw new RelayError(403, `path ${path} is not an allowlisted provider endpoint`);
     }
+    assertAttemptToken(req, options.attemptTokens);
     const body = await readBody(req, maxBodyBytes);
     const target = `${upstream}${suffix}${rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?")) : ""}`;
     const headers = relayHeaders(req, options.provider, options.apiKey);
@@ -113,6 +123,7 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
     const timer = setTimeout(() => {
       controller.abort();
     }, timeoutMs);
+    const started = Date.now();
     try {
       const upstreamResponse = await fetchImpl(target, {
         method,
@@ -120,12 +131,16 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
         signal: controller.signal,
         ...(body.byteLength > 0 ? { body: new Uint8Array(body) } : {}),
       });
+      options.onUpstream?.({ path, status: upstreamResponse.status, elapsedMs: Date.now() - started });
       res.writeHead(upstreamResponse.status, responseHeaders(upstreamResponse));
       if (upstreamResponse.body === null) {
         res.end();
         return;
       }
       await writeStream(upstreamResponse.body, res);
+    } catch (error) {
+      options.onUpstream?.({ path, status: 0, elapsedMs: Date.now() - started });
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -175,6 +190,40 @@ function isAllowedEndpoint(suffix: string): boolean {
     suffix === "/models" ||
     suffix === "/embeddings"
   );
+}
+
+/** Rejects any loopback client that cannot present a live attempt token, before any upstream call. */
+function assertAttemptToken(req: http.IncomingMessage, attemptTokens: (() => readonly string[]) | undefined): void {
+  if (!attemptTokens) return;
+  const tokens = attemptTokens().filter((token) => token.length > 0);
+  const presented = credentialOf(req);
+  const accepted = presented.length > 0 && tokens.some((token) => constantTimeEqual(presented, token));
+  if (!accepted) {
+    throw new RelayError(401, "the provider relay requires a live attempt token");
+  }
+}
+
+function credentialOf(req: http.IncomingMessage): string {
+  const authorization = req.headers.authorization;
+  if (typeof authorization === "string" && authorization.toLowerCase().startsWith("bearer ")) {
+    return authorization.slice("bearer ".length).trim();
+  }
+  const apiKey = req.headers["x-api-key"];
+  if (typeof apiKey === "string") return apiKey.trim();
+  const googleKey = req.headers["x-goog-api-key"];
+  if (typeof googleKey === "string") return googleKey.trim();
+  return "";
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left, "utf8");
+  const b = Buffer.from(right, "utf8");
+  if (a.length !== b.length) {
+    // Burn a comparison anyway so a length mismatch is not a free timing oracle.
+    timingSafeEqual(a, a);
+    return false;
+  }
+  return timingSafeEqual(a, b);
 }
 
 function relayHeaders(req: http.IncomingMessage, provider: string, apiKey: string): Record<string, string> {

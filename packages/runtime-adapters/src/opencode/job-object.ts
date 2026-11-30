@@ -6,6 +6,12 @@ export interface JobTerminateResult {
 export interface WindowsJobObjectPort {
   attach(sessionKey: string, pid: number): void;
   terminateTree(sessionKey: string): Promise<JobTerminateResult>;
+  /**
+   * Non-null when the real OS job could not be installed (e.g. `AssignProcessToJobObject`
+   * ERROR_NOT_SUPPORTED inside a foreign job). Termination then falls back to a tree kill, which
+   * is best effort, so callers must surface this as degraded instead of trusting the job.
+   */
+  degradedReason?(): string | null;
 }
 
 function alive(pid: number): boolean {

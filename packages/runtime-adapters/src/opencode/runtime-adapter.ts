@@ -85,6 +85,17 @@ export interface OpenCodeRuntimeAdapterOptions {
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly connection?: ProviderConnection;
   readonly spawnAcp?: (request: AcpSpawnRequest) => AcpConnection;
+  /**
+   * Wall-clock budget for one agent turn (`session/prompt`). A real coding turn takes tens of
+   * seconds to minutes; the protocol default of 15s aborted every real session. Stop/Pause still
+   * terminate the child immediately through the job object, so this only bounds a stalled turn.
+   */
+  readonly turnTimeoutMs?: number;
+  /**
+   * A live coding turn keeps producing ACP notifications. Silence longer than this means the turn
+   * is stalled, so it is cancelled and its tree terminated instead of occupying the slot.
+   */
+  readonly idleTimeoutMs?: number;
 }
 
 interface ParsedPermission {
@@ -110,6 +121,7 @@ interface LiveSession {
   steering: string[];
   usage: UsageTotals;
   lastCostMicroUsd: number;
+  lastActivityAt: number;
   readonly repeats: Map<string, number>;
   compaction: CompactionAssessment | null;
   interrupted: boolean;
@@ -129,26 +141,43 @@ function permissionArgs(raw: unknown): Record<string, unknown> {
   return isRecord(raw) ? raw : {};
 }
 
+/** opencode 1.19.x reports ACP kind "edit" for both its `edit` and `write` file tools. */
+const TOOL_BY_KIND: Readonly<Record<string, string>> = { edit: "edit" };
+
 function parsePermission(params: unknown): ParsedPermission {
   const record = isRecord(params) ? params : {};
   const toolCall = isRecord(record.toolCall) ? record.toolCall : record;
   const rawInput = permissionArgs(toolCall.rawInput ?? record.rawInput);
   const requestId = readString(toolCall.toolCallId) ?? readString(record.requestId) ?? "permission";
+  const kind = readString(toolCall.kind) ?? "";
+  // opencode sets `title` to the file path and `kind` to the ACP tool kind, so a title-first
+  // classifier would reject every file tool as "unclassified tool". Classify by kind instead.
   const tool =
     readString(rawInput.tool) ??
+    TOOL_BY_KIND[kind.toLowerCase()] ??
     readString(toolCall.title) ??
     readString(toolCall.kind) ??
     "unknown";
+  const locations = Array.isArray(toolCall.locations) ? toolCall.locations : [];
+  const location = isRecord(locations[0]) ? locations[0] : {};
   const optionsRaw = Array.isArray(record.options) ? record.options : [];
   const options = optionsRaw.flatMap((option) => {
     if (!isRecord(option) || typeof option.optionId !== "string") return [];
     return [{ optionId: option.optionId, kind: typeof option.kind === "string" ? option.kind : "" }];
   });
+  const path =
+    readString(rawInput.path) ??
+    readString(rawInput.file) ??
+    readString(rawInput.filePath) ??
+    readString(rawInput.filepath) ??
+    readString(location.path) ??
+    readString(location.filePath) ??
+    "";
   return {
     requestId,
     tool,
-    args: rawInput,
-    path: readString(rawInput.path) ?? readString(rawInput.file) ?? "",
+    args: path.length > 0 ? { ...rawInput, path } : rawInput,
+    path,
     command: readString(rawInput.command) ?? "",
     options,
   };
@@ -158,10 +187,15 @@ function acpPermissionResult(decision: PolicyDecision, options: ParsedPermission
   const wanted = decision.acpOutcome;
   const match =
     options.find((option) => option.kind === wanted) ??
-    options.find((option) => option.optionId === (decision.decision === "allow" ? "allow" : "reject"));
-  const optionId = match?.optionId ?? (decision.decision === "allow" ? "allow" : "reject");
+    options.find((option) => option.optionId === (decision.decision === "allow" ? "once" : "reject"));
+  // opencode only honours "once"/"always"; least privilege means an allow is always "once".
+  const optionId = match?.optionId ?? (decision.decision === "allow" ? "once" : "reject");
   return { outcome: { outcome: "selected", optionId } };
 }
+/** Wall-clock budget for one agent turn; Stop/Pause still terminates the child immediately. */
+const DEFAULT_TURN_TIMEOUT_MS = 600_000;
+/** Silence budget inside a live turn: a real session keeps emitting ACP notifications. */
+const DEFAULT_TURN_IDLE_TIMEOUT_MS = 120_000;
 
 export class OpenCodeRuntimeAdapter {
   readonly runtime = "opencode" as const;
@@ -184,6 +218,8 @@ export class OpenCodeRuntimeAdapter {
   private readonly compactionController = new OpenCodeCompactionController();
   private readonly sessions = new Map<string, LiveSession>();
   private readonly connection: ProviderConnection | undefined;
+  private readonly turnTimeoutMs: number;
+  private readonly turnIdleTimeoutMs: number;
 
   constructor(options: OpenCodeRuntimeAdapterOptions = {}) {
     this.binaryPath = options.binaryPath ?? "opencode";
@@ -198,6 +234,8 @@ export class OpenCodeRuntimeAdapter {
     this.steering = options.steering ?? new PrefixSteeringClassifier();
     this.hostEnv = options.hostEnv ?? process.env;
     this.spawnAcp = options.spawnAcp;
+    this.turnTimeoutMs = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
+    this.turnIdleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_TURN_IDLE_TIMEOUT_MS;
     this.connection = options.connection;
   }
 
@@ -326,9 +364,12 @@ export class OpenCodeRuntimeAdapter {
       if (connection.pid !== undefined) this.jobs.attach(session.nativeSessionId, connection.pid);
       const initialized = await connection.request("initialize", {
         protocolVersion: 1,
+        // We do not implement fs/* or terminal/* handlers, so we must not advertise them:
+        // claiming `fs.writeTextFile` made the runtime delegate its edit to a client that could
+        // only answer garbage, and a phantom capability is worse than an absent one.
         clientCapabilities: {
-          fs: { readTextFile: true, writeTextFile: true },
-          terminal: true,
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
         },
         clientInfo: { name: "ef-harness", version: "0.0.0" },
       });
@@ -404,11 +445,7 @@ export class OpenCodeRuntimeAdapter {
     session.prompts.push(prompt);
     session.interrupted = false;
     this.push(session, { type: "turn_started", sessionId });
-    const result = await session.connection.request(
-      "session/prompt",
-      { sessionId, prompt: [{ type: "text", text: prompt }] },
-      15_000,
-    );
+    const result = await this.awaitTurn(session, sessionId, prompt);
     const stopReason = readStopReason(result);
     const compaction = this.compactionController.assess({
       usage: session.usage,
@@ -660,6 +697,7 @@ export class OpenCodeRuntimeAdapter {
       steering: [],
       usage: { ...EMPTY_USAGE },
       lastCostMicroUsd: 0,
+      lastActivityAt: Date.now(),
       repeats: new Map(),
       compaction: null,
       interrupted: false,
@@ -683,8 +721,18 @@ export class OpenCodeRuntimeAdapter {
   }
 
   private async onAgentRequest(session: LiveSession, request: JsonRpcRequest): Promise<unknown> {
+    session.lastActivityAt = Date.now();
     if (request.method !== "session/request_permission") {
-      return { outcome: { outcome: "cancelled" } };
+      // We advertise no fs/terminal capabilities. If a runtime calls one anyway, answer with a
+      // JSON-RPC error instead of a shape it cannot parse (the old `{outcome:"cancelled"}` reply
+      // looked like a successful write to nobody and silently dropped the request).
+      if (request.method.startsWith("terminal/")) {
+        throw new OpenCodeAdapterError(
+          "unsupported_request",
+          `${request.method} is disabled; route commands through harness.run`,
+        );
+      }
+      throw new OpenCodeAdapterError("unsupported_request", `${request.method} is not implemented by the EF Harness ACP client`);
     }
     if (session.interrupted) {
       return { outcome: { outcome: "cancelled" } };
@@ -721,9 +769,8 @@ export class OpenCodeRuntimeAdapter {
     this.push(session, { type: "tool_call_requested", sessionId, requestId: parsed.requestId, tool: parsed.tool });
     if (decision.decision === "allow") {
       this.push(session, { type: "tool_call_started", sessionId, requestId: parsed.requestId, tool: parsed.tool });
-      if ((parsed.tool === "edit" || parsed.tool === "write") && parsed.path) {
-        this.push(session, { type: "file_edited", sessionId, paths: [parsed.path] });
-      }
+      // No `file_edited` here: this adapter never writes bytes itself, so an approval is not
+      // evidence of a landed write. The worktree diff is the only truthful signal.
       this.push(session, { type: "tool_call_finished", sessionId, requestId: parsed.requestId, tool: parsed.tool });
     }
     return acpPermissionResult(decision, parsed.options);
@@ -797,9 +844,47 @@ export class OpenCodeRuntimeAdapter {
 
   private push(session: LiveSession, event: NormalizedRuntimeEvent): void {
     session.events.push(event);
+    session.lastActivityAt = Date.now();
     const wake = session.wake;
     session.wake = null;
     wake?.();
+  }
+
+  /**
+   * Runs one `session/prompt` under an idle watchdog and a hard wall-clock cap. A live turn keeps
+   * emitting ACP notifications, so prolonged silence is a stall: cancel it and reap the tree
+   * rather than letting Stop-less runs occupy the slot for the whole cap.
+   */
+  private async awaitTurn(session: LiveSession, sessionId: string, prompt: string): Promise<unknown> {
+    const request = session.connection.request(
+      "session/prompt",
+      { sessionId, prompt: [{ type: "text", text: prompt }] },
+      this.turnTimeoutMs,
+    );
+    let timer: NodeJS.Timeout | null = null;
+    const watchdog = new Promise<never>((_resolve, reject) => {
+      timer = setInterval(() => {
+        if (session.settled || session.interrupted) return;
+        const idleMs = Date.now() - session.lastActivityAt;
+        if (idleMs < this.turnIdleTimeoutMs) return;
+        if (timer) clearInterval(timer);
+        timer = null;
+        this.push(session, {
+          type: "session_error",
+          sessionId,
+          message: `turn idle for ${String(idleMs)} ms; cancelling and reaping the process tree`,
+        });
+        void this.interrupt(sessionId).catch(() => undefined);
+        reject(new OpenCodeAdapterError("turn_idle", `session/prompt idle for ${String(idleMs)} ms`));
+      }, 500);
+      timer.unref();
+    });
+    try {
+      return await Promise.race([request, watchdog]);
+    } finally {
+      if (timer) clearInterval(timer);
+      request.catch(() => undefined);
+    }
   }
 
   private require(sessionId: string): LiveSession {
