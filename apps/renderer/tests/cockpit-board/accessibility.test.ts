@@ -111,7 +111,9 @@ describe("board keyboard, actions, contrast, and axe-core", () => {
   });
 
   afterAll(async () => {
-    await browser.close();
+    // A wedged Chromium can hang close() on Windows; teardown is best effort so a suite never fails
+    // only because the browser did not exit.
+    await Promise.race([browser.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000))]);
   });
 
   it("moves with arrow keys and opens the inspector on Enter or click", () => {

@@ -96,7 +96,9 @@ describe("composer page", () => {
       expect(calls).toContainEqual(["save", "openai", "test-key"]);
       expect(calls).toContainEqual(["key", "2", true]);
     } finally {
-      await browser.close();
+      // A wedged Chromium can hang close() on Windows; teardown is best effort so a suite never fails
+    // only because the browser did not exit.
+    await Promise.race([browser.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5_000))]);
     }
   }, 40_000);
 });

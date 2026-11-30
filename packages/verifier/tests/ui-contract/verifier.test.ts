@@ -113,7 +113,12 @@ describe("UiInteractionContractVerifier", () => {
   }, 60_000);
 
   afterAll(async () => {
-    await browser?.close();
+    // A wedged Chromium can hang close() on Windows; teardown is best effort so the suite never
+    // fails only because the browser did not exit.
+    await Promise.race([
+      browser?.close().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 5_000)),
+    ]);
     await fixture?.close();
   });
 

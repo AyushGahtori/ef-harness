@@ -1,4 +1,4 @@
-﻿import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -88,7 +88,10 @@ export async function startDaemon(options: {
       earlyExit = code ?? 1;
     });
   }
-  const ready = await waitForReady(options.profile, 45_000, () => earlyExit);
+  // Electron + tsx + three sqlite opens can take a while on a loaded Windows box; the readiness
+    // wait is generous and can be raised further with EF_HARNESS_READY_TIMEOUT_MS.
+    const readyTimeoutMs = Number(process.env.EF_HARNESS_READY_TIMEOUT_MS ?? 90_000);
+    const ready = await waitForReady(options.profile, readyTimeoutMs, () => earlyExit);
   return {
     profile: options.profile,
     pipe: options.pipe,
