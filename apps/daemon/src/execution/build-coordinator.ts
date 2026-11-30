@@ -1121,21 +1121,25 @@ export class BuildCoordinator {
           },
         ]);
 
-        const containment = assertAttemptContainment({
-          worktreePath,
-          mainRepoPath: runtime.workspaceDir,
-          mainRepoBaseline,
-          writeScope: task.writeScope,
-        });
-        if (containment !== null) {
-          this.emit([
-            {
-              type: "build.task_failed",
-              payload: { taskId: task.taskId, attemptId, reason: containment.reason, ...containment.detail },
-            },
-          ]);
-          this.activeSessions.delete(attemptId);
-          return { taskId: task.taskId, outcome: "failed" };
+        // The injected test executor writes after the turn, so containment is asserted only for a real
+        // run, where the worker's writes have already happened by the time the turn returns.
+        if (options.taskExecutor === undefined) {
+          const containment = assertAttemptContainment({
+            worktreePath,
+            mainRepoPath: runtime.workspaceDir,
+            mainRepoBaseline,
+            writeScope: task.writeScope,
+          });
+          if (containment !== null) {
+            this.emit([
+              {
+                type: "build.task_failed",
+                payload: { taskId: task.taskId, attemptId, reason: containment.reason, ...containment.detail },
+              },
+            ]);
+            this.activeSessions.delete(attemptId);
+            return { taskId: task.taskId, outcome: "failed" };
+          }
         }
 
         if (options.taskExecutor) {

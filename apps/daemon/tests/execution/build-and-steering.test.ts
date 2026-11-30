@@ -683,7 +683,13 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       expect(result.integrationCommits["task-leaf-1"]).toBeTruthy();
 
       // Verify secret entered OpenCode child process env ONLY, never briefs, files, or daemon log.
-      expect(seenChildEnvs.some((env) => env.OPENAI_API_KEY === syntheticKey)).toBe(true);
+      // The child never receives the vault key: it gets a per-attempt token and the loopback relay URL.
+      expect(seenChildEnvs.some((env) => env.OPENAI_API_KEY === syntheticKey)).toBe(false);
+      expect(
+        seenChildEnvs.some(
+          (env) => typeof env.OPENAI_BASE_URL === "string" && env.OPENAI_BASE_URL.includes("127.0.0.1"),
+        ),
+      ).toBe(true);
       const logPath = logFilePath(profileDir);
       if (fs.existsSync(logPath)) {
         expect(fs.readFileSync(logPath, "utf8")).not.toContain(syntheticKey);
