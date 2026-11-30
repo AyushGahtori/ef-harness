@@ -1037,19 +1037,27 @@ export class BuildCoordinator {
           connection,
         });
         this.activeAdapters.add(adapter);
-        const started = await adapter.startSession({
-          attemptId,
-          taskId: task.taskId,
-          worktreePath,
-          configDir,
-          brief: compiledBrief,
-          writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
-          mustChecklist: [task.title, ...task.implementsRequirementIds],
-          pinnedBaseCommitSha: baseCommitSha,
-          contextCeilingTokens: 64_000,
-          connection,
-          mcp,
-        });
+        // A session that never becomes ready must not stall a build (or a live smoke run) forever:
+        // bound the ACP handshake, then fail the attempt with a reason instead of waiting.
+        const started = await Promise.race([
+          adapter.startSession({
+            attemptId,
+            taskId: task.taskId,
+            worktreePath,
+            configDir,
+            brief: compiledBrief,
+            writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
+            mustChecklist: [task.title, ...task.implementsRequirementIds],
+            pinnedBaseCommitSha: baseCommitSha,
+            contextCeilingTokens: 64_000,
+            connection,
+            mcp,
+          }),
+          new Promise<never>((_resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("session_start_timeout")), 90_000);
+            timer.unref?.();
+          }),
+        ]);
         sessionId = started.sessionId;
         this.notifyJobDegradation();
         this.activeSessions.set(attemptId, {
