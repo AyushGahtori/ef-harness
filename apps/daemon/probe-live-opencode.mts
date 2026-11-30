@@ -108,16 +108,32 @@ if (stage === "relay") {
     feature: "feat-live",
     text: "Greets a name",
   });
+  // A real visible check in `state.db`. This is the acceptance evidence for the task: it is red on
+  // the base commit (contract stub) and green only when `greet("World")` returns `Hello, World!`.
+  node("chk-live-hello", "check", "chk-live-hello", "greet returns Hello, World!", {
+    visibility: "visible",
+    kind: "unit",
+    entry_point: "src/hello.ts",
+    export: "greet",
+    input: "World",
+    expected: "Hello, World!",
+    assertion: "greet('World') returns 'Hello, World!'",
+    feature: "feat-live",
+    verifies: ["req-live"],
+    belongs_to: ["feat-live"],
+  });
   node("task-live", "task", "Create src/hello.ts greeting helper", "Create src/hello.ts greeting helper", {
     feature: "feat-live",
     write_scope: ["src/hello.ts", "src/index.ts"],
     band: "wave1",
-    // Smoke task: only a scaffolding/smoke task may be accepted on the file-existence check.
-    surface: "smoke",
+    implements: ["req-live"],
   });
   db.writer
     .prepare("INSERT OR REPLACE INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES ('task-live','feat-live','READY','L1',1,0,?)")
     .run([rev]);
+  db.writer
+    .prepare("INSERT OR IGNORE INTO edges(src, type, dst, change_set, valid_from_rev) VALUES ('chk-live-hello','verifies','req-live',?,?)")
+    .run([cs, rev]);
   db.writer
     .prepare("INSERT OR IGNORE INTO edges(src, type, dst, change_set, valid_from_rev) VALUES ('task-live','implements','req-live',?,?)")
     .run([cs, rev]);
@@ -201,7 +217,7 @@ if (stage === "agent") {
     baseCommit: "0".repeat(40),
     goal: "Create src/hello.ts",
     writeScope: ["src/hello.ts"],
-    tools: ["kb.get"],
+    tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
   });
   const { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } = await import("./src/execution/opencode-windows.js");
   const adapter = new opencode.OpenCodeRuntimeAdapter({

@@ -78,6 +78,17 @@ function seedProjectWithWaveTasks(
     readonly state?: string;
     readonly dependsOn?: readonly string[];
     readonly writeScope?: readonly string[];
+    /**
+     * A real executable check for the task. Without one the coordinator now refuses the task with
+     * `missing_required_checks` instead of accepting it because the write scope exists.
+     */
+    readonly check?: {
+      readonly checkId: string;
+      readonly entryPoint: string;
+      readonly exportName?: string;
+      readonly input: string;
+      readonly expected: string;
+    };
   }>,
 ): void {
   const csId = "cs-seed-wave1";
@@ -135,6 +146,32 @@ function seedProjectWithWaveTasks(
          VALUES (?, 'implements', ?, ?, ?)`,
       )
       .run([task.taskId, reqId, csId, rev]);
+    if (task.check !== undefined) {
+      const checkFields = JSON.stringify({
+        visibility: "visible",
+        kind: "unit",
+        entry_point: task.check.entryPoint,
+        ...(task.check.exportName !== undefined ? { export: task.check.exportName } : {}),
+        input: task.check.input,
+        expected: task.check.expected,
+        assertion: `${task.check.checkId} observes ${task.check.expected}`,
+        feature: task.featureId,
+        verifies: [reqId],
+        belongs_to: [task.featureId],
+      });
+      db.writer
+        .prepare(
+          `INSERT OR REPLACE INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+           VALUES (?, 'check', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+        )
+        .run([task.check.checkId, hashOf(checkFields), task.check.checkId, task.check.checkId, checkFields, csId, rev, rev]);
+      db.writer
+        .prepare(
+          `INSERT OR IGNORE INTO edges(src, type, dst, change_set, valid_from_rev)
+           VALUES (?, 'verifies', ?, ?, ?)`,
+        )
+        .run([task.check.checkId, reqId, csId, rev]);
+    }
     for (const dep of task.dependsOn ?? []) {
       db.writer
         .prepare(
@@ -572,6 +609,14 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
           featureId: "feat-greet",
           title: "Implement greeter module",
           writeScope: ["src/greeter.ts", "src/index.ts"],
+          // The verifier now needs a real check: `greet("World")` must return `Hello, World`.
+          check: {
+            checkId: "chk-greet",
+            entryPoint: "src/greeter.ts",
+            exportName: "greet",
+            input: "World",
+            expected: "Hello, World",
+          },
         },
       ]);
       new ApprovalGateStore(runtime.stateDb).approveStart({ explicitStartBuildClick: true });

@@ -35,7 +35,7 @@ import {
 } from "@ef-harness/planner";
 import { LocalBudgetLedger } from "@ef-harness/providers";
 import { opencode } from "@ef-harness/runtime-adapters";
-import { createMemoryJobManager } from "@ef-harness/sandbox";
+import { HarnessRunEngine, createMemoryJobManager } from "@ef-harness/sandbox";
 import type { RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import {
   CROSS_CUTTING_RULE_IDS,
@@ -64,6 +64,15 @@ import type { ModelGateway } from "../models/model-gateway.js";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
+import {
+  buildCheckCommand,
+  collectAcceptancePlan,
+  createCheckSandbox,
+  proveRedBeforeGreen,
+  type AcceptanceCheckSpec,
+  type AcceptancePlan,
+  type CheckSandbox,
+} from "./acceptance-checks.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot, PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
@@ -89,6 +98,8 @@ export interface BuildCoordinatorEvent {
     | "build.task_started"
     | "build.task_audit"
     | "build.task_verified"
+    | "build.task_red_before_green"
+    | "build.check_executed"
     | "build.task_accepted"
     | "build.task_failed"
     | "build.paused"
@@ -135,6 +146,7 @@ export interface BuildRunOptions {
     readonly checkCommand?: readonly string[];
     readonly checkId?: string;
     readonly requirementId?: string;
+    readonly checks?: readonly AcceptanceCheckSpec[];
     readonly passCondition?: (worktreePath: string) => Promise<{ readonly pass: boolean; readonly observed: unknown }>;
   }>;
 }
@@ -345,67 +357,12 @@ function removeDirectoryWithRetry(directory: string): void {
 }
 
 /**
- * Runs the task's pinned acceptance command inside the clean checkout and interprets it.
- *
- * A check passes only when the command exits 0 *and* every entry of a JSON reporter body (the
- * harness check script format `{ tests: [{ status }] }`) reports `pass`. Exit codes alone are not
- * enough because a reporter can pass while the runner still failed a case in its body; and a
- * command that cannot run is a failure, never a silent pass.
- */
-function runPinnedCheck(
-  checkoutPath: string,
-  command: readonly string[],
-): { readonly pass: boolean; readonly observed: unknown; readonly stdout: string; readonly stderr: string } {
-  const result = spawnSync(command[0] ?? process.execPath, [...command.slice(1)], {
-    cwd: checkoutPath,
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 25_000,
-    env: { ...process.env, EF_EXPECTED_NONEMPTY_SRC: "1" },
-  });
-  const stdout = result.stdout ?? "";
-  const stderr = result.stderr ?? "";
-  const timedOut = result.error !== undefined && (result.error as { code?: string }).code === "ETIMEDOUT";
-  const exitOk = result.status === 0;
-  const reported = parseReporterStatuses(stdout);
-  const reporterOk = reported === null || reported.every((status) => status === "pass");
-  const pass = exitOk && reporterOk && !timedOut;
-  return {
-    pass,
-    observed: {
-      exitCode: result.status,
-      timedOut,
-      reporter: reported,
-      command: command.join(" ").slice(0, 200),
-      ...(stderr.length > 0 ? { stderr: stderr.slice(0, 400) } : {}),
-    },
-    stdout,
-    stderr,
-  };
-}
-
-function parseReporterStatuses(stdout: string): readonly string[] | null {
-  const trimmed = stdout.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed) as { tests?: unknown };
-    if (!Array.isArray(parsed.tests)) return null;
-    const statuses: string[] = [];
-    for (const entry of parsed.tests) {
-      if (entry === null || typeof entry !== "object") continue;
-      const status = (entry as { status?: unknown }).status;
-      if (typeof status === "string") statuses.push(status);
-    }
-    return statuses.length > 0 ? statuses : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Default acceptance script for a task without sealed expectations: every literal path in the
  * task's write scope must exist in the clean checkout, and at least one source file must exist.
  * (A glob-only scope falls back to the non-empty-source marker.)
+ *
+ * Legacy path: only an explicitly smoke/phase0 task may reach this. Product tasks are verified by
+ * the executable checks collected from `state.db` (see `acceptance-checks.ts`).
  */
 function buildScopeAcceptanceScript(writeScope: readonly string[]): string {
   const literals = writeScope.filter((entry) => entry.length > 0 && !/[*?{[!]/.test(entry));
@@ -507,6 +464,8 @@ export class BuildCoordinator {
   private readonly slicer = new KnowledgePacketSlicer();
   private readonly activeSessions = new Map<string, ActiveSessionTrack>();
   private readonly activeAdapters = new Set<opencode.OpenCodeRuntimeAdapter>();
+  /** Sandbox engines created for check execution; closed when the build stops. */
+  private readonly checkSandboxes: HarnessRunEngine[] = [];
   private lastProbe: RuntimeProbeRecord | null = null;
   private relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private paused = false;
@@ -896,6 +855,7 @@ export class BuildCoordinator {
       }
     } finally {
       await this.disposeAdapters();
+      this.disposeCheckSandboxes();
     }
 
     const finalPhaseStatus = this.stopped
@@ -992,32 +952,45 @@ export class BuildCoordinator {
       this.emit([{ type: "build.task_started", payload: { taskId: task.taskId, attemptId, attemptNumber } }]);
 
       const compiledBrief = this.compileNarrowBrief(runtime, task, attemptId, baseCommitSha, retryCounts.get(`${task.taskId}:hint`));
-      const sealedSpec = options.sealedChecksProvider
+      const explicitSpec = options.sealedChecksProvider
         ? await options.sealedChecksProvider({ taskId: task.taskId, featureId: task.featureId, worktreePath })
         : {};
-
-      // A real product task must be verified by a real check: the file-existence acceptance script is
-      // only legitimate for an explicitly smoke/phase0 task (or the injected test executor).
+      // Real checks come from `state.db`: visible `check` nodes reached through `verifies` edges and
+      // sealed held-back cases from the feature's hidden pool. The file-existence acceptance script
+      // exists only for a task that is explicitly smoke/phase0 scaffolding.
+      const plan = this.resolveAcceptancePlan(runtime, task, explicitSpec.checks);
       const hasRealCheck =
-        sealedSpec.checkCommand !== undefined ||
-        sealedSpec.passCondition !== undefined ||
-        (sealedSpec.expectedFiles?.length ?? 0) > 0;
-      const allowSmokeFallback = task.surface === "smoke" || options.taskExecutor !== undefined;
+        plan.checks.length > 0 ||
+        explicitSpec.checkCommand !== undefined ||
+        explicitSpec.passCondition !== undefined;
+      const allowSmokeFallback = task.surface === "smoke";
       if (!hasRealCheck && !allowSmokeFallback) {
         this.emit([
           {
             type: "build.task_failed",
-            payload: { taskId: task.taskId, attemptId, reason: "missing_required_checks" },
+            payload: {
+              taskId: task.taskId,
+              attemptId,
+              reason: "missing_required_checks",
+              requirements: task.implementsRequirementIds,
+              skipped: plan.skipped,
+            },
           },
         ]);
         this.activeSessions.delete(attemptId);
         return { taskId: task.taskId, outcome: "failed" };
       }
 
-      const checkId = sealedSpec.checkId ?? `chk-${task.taskId}-leaf`;
-      const requirementId = sealedSpec.requirementId ?? (task.implementsRequirementIds[0] ?? `req-${task.taskId}`);
+      const firstSpec = plan.checks[0];
+      const checkId = firstSpec?.checkId ?? explicitSpec.checkId ?? `chk-${task.taskId}-leaf`;
+      const requirementId =
+        firstSpec?.requirementId ??
+        explicitSpec.requirementId ??
+        (task.implementsRequirementIds[0] ?? `req-${task.taskId}`);
       const pinnedCommand =
-        sealedSpec.checkCommand ?? [process.execPath, "-e", buildScopeAcceptanceScript(task.writeScope)];
+        firstSpec !== undefined
+          ? buildCheckCommand(firstSpec)
+          : explicitSpec.checkCommand ?? [process.execPath, "-e", buildScopeAcceptanceScript(task.writeScope)];
 
       const keyInfo = await this.readVaultKeyInMemory(runtime);
       const baseConnection = await this.providerConnection(runtime, keyInfo);
@@ -1037,7 +1010,7 @@ export class BuildCoordinator {
         baseCommit: baseCommitSha,
         goal: task.title,
         writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
-        tools: ["kb.get"],
+        tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
       });
       releaseMcp = () => mcpLease.close();
       // A real leased MCP endpoint per attempt: the old placeholder
@@ -1227,7 +1200,7 @@ export class BuildCoordinator {
           featureId: task.featureId,
           baseRef: baseCommitSha,
           candidateRef: candidateSha,
-          writeScope: task.writeScope.length > 0 ? [...task.writeScope, "**"] : ["**"],
+          writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
           files: changedFiles,
           workspaceFiles,
           vaultSecrets: keyInfo ? [keyInfo.apiKey] : [],
@@ -1261,6 +1234,61 @@ export class BuildCoordinator {
         return { taskId: task.taskId, outcome: "retry" };
       }
 
+      // Red-before-green: a candidate may only be accepted when the same check is genuinely red on
+      // the untouched base commit. The base runs in its own immutable slot, which is always released.
+      const sandbox = this.createCheckSandbox(runtime);
+      if (plan.checks.length > 0) {
+        let baseSlot = "";
+        let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
+        try {
+          baseSlot = git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
+          verdict = await proveRedBeforeGreen({
+            checks: plan.checks,
+            runner: sandbox.runner,
+            baseCheckoutPath: baseSlot,
+            attemptId,
+          });
+        } finally {
+          if (baseSlot.length > 0) git.removeSlot(baseSlot);
+        }
+        if (!verdict.ok) {
+          const detail = `${verdict.reason}: ${verdict.detail}`;
+          this.recordInboxFinding(runtime.stateDb, task.taskId, "Red-before-green refused the check", detail);
+          this.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", detail);
+          this.emit([
+            {
+              type: "build.task_failed",
+              payload: {
+                taskId: task.taskId,
+                attemptId,
+                stage: "red_before_green",
+                reason: verdict.reason,
+                checkId: verdict.checkId,
+                failure: verdict.failure,
+                detail: verdict.detail,
+                stubs: verdict.stubs,
+              },
+            },
+          ]);
+          // A check that is already green, or that fails without proving behavior, is a defect in the
+          // check rather than in the worker: fail loudly instead of burning retries and tokens.
+          return { taskId: task.taskId, outcome: "failed" };
+        }
+        this.emit([
+          {
+            type: "build.task_red_before_green",
+            payload: { taskId: task.taskId, attemptId, checks: verdict.reds, stubs: verdict.stubs },
+          },
+        ]);
+      } else {
+        this.emit([
+          {
+            type: "build.task_red_before_green",
+            payload: { taskId: task.taskId, attemptId, checks: [], smoke: true },
+          },
+        ]);
+      }
+
       // Clean Verifier in isolated clean worktree slot + hint ladder.
       this.updateTaskState(runtime.stateDb, task.taskId, "CLEAN_VERIFY", attemptId, true);
       const verification = await this.verifyInCleanCheckout(
@@ -1271,13 +1299,15 @@ export class BuildCoordinator {
         attemptId,
         worktreePath,
         candidateSha,
+        plan,
         checkId,
         requirementId,
         pinnedCommand,
         workspaceFiles,
         changedFiles,
         keyInfo ? [keyInfo.apiKey] : [],
-        sealedSpec.passCondition,
+        sandbox,
+        explicitSpec.passCondition,
       );
 
       this.emit([
@@ -1374,6 +1404,72 @@ export class BuildCoordinator {
     }
   }
 
+  /**
+   * Reads the task's executable checks from `state.db`. An explicit provider (tests) wins; otherwise
+   * visible `check` nodes and sealed held-back cases for the feature are used.
+   */
+  private resolveAcceptancePlan(
+    runtime: ActiveProjectRuntime,
+    task: PlannedTaskRow,
+    override?: readonly AcceptanceCheckSpec[],
+  ): AcceptancePlan {
+    if (override !== undefined && override.length > 0) {
+      return {
+        taskId: task.taskId,
+        featureId: task.featureId,
+        checks: override,
+        requirementIds: [...new Set(override.map((check) => check.requirementId))],
+        skipped: [],
+      };
+    }
+    try {
+      const plan = collectAcceptancePlan({
+        stateDb: runtime.stateDb,
+        taskId: task.taskId,
+        featureId: task.featureId,
+        requirementIds: task.implementsRequirementIds,
+      });
+      this.emit([
+        {
+          type: "build.task_debug",
+          payload: {
+            taskId: task.taskId,
+            acceptanceChecks: plan.checks.map((check) => ({
+              checkId: check.checkId,
+              requirementId: check.requirementId,
+              visibility: check.visibility,
+              entryPoint: check.entryPoint,
+              surface: check.surface,
+            })),
+            skipped: plan.skipped,
+          },
+        },
+      ]);
+      return plan;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.emit([{ type: "build.task_debug", payload: { taskId: task.taskId, acceptancePlanError: message } }]);
+      return { taskId: task.taskId, featureId: task.featureId, checks: [], requirementIds: [], skipped: [message] };
+    }
+  }
+
+  /** Sandboxed runner used for both the red-before-green proof and candidate verification. */
+  private createCheckSandbox(runtime: ActiveProjectRuntime): CheckSandbox {
+    try {
+      const sandbox = createCheckSandbox({ dataDir: projectDataDirOf(runtime), projectId: runtime.projectId });
+      this.checkSandboxes.push(sandbox.engine);
+      return sandbox;
+    } catch {
+      // A read-only data dir surfaces as an infrastructure failure on the first check run.
+      const fallback = createCheckSandbox({
+        dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "ef-check-sandbox-")),
+        projectId: runtime.projectId,
+      });
+      this.checkSandboxes.push(fallback.engine);
+      return fallback;
+    }
+  }
+
   private async verifyInCleanCheckout(
     runtime: ActiveProjectRuntime,
     git: GitWorkspace,
@@ -1382,12 +1478,14 @@ export class BuildCoordinator {
     attemptId: string,
     workerWorktreePath: string,
     candidateSha: string,
+    plan: AcceptancePlan,
     checkId: string,
     requirementId: string,
     pinnedCommand: readonly string[],
     workspaceFiles: readonly WorkspaceFile[],
     changedFiles: readonly ChangedFile[],
     vaultSecrets: readonly string[],
+    sandbox: CheckSandbox,
     passCondition?: (worktreePath: string) => Promise<{ readonly pass: boolean; readonly observed: unknown }>,
   ): Promise<VerificationOutcome> {
     const blobs = new Map<string, Uint8Array>();
@@ -1407,19 +1505,37 @@ export class BuildCoordinator {
     const configBytes = Buffer.from(canonicalJson({ checkId, taskId: task.taskId }), "utf8");
     const configDigest = await cas.put(configBytes, { retention: "evidence", label: "config" });
 
+    // A smoke/phase0 task keeps the file-existence acceptance script; every other task is verified
+    // by the executable checks that were read out of `state.db`.
+    const verificationChecks: readonly AcceptanceCheckSpec[] =
+      plan.checks.length > 0
+        ? plan.checks
+        : [
+            {
+              checkId,
+              checkVersion: 1,
+              requirementId,
+              visibility: "visible",
+              kind: "smoke",
+              surface: "unit",
+              entryPoint: "",
+              input: "",
+              expected: { ok: true },
+              assertion: "write-scope acceptance script",
+              command: pinnedCommand,
+              legacy: true,
+            },
+          ];
+
     const expectationDoc: ExpectationDocument = {
-      checks: [
-        {
-          checkId,
-          checkVersion: 1,
-          input: { taskId: task.taskId },
-          // The sealed expectation must match the shape the surface verifier reports back
-          // (`unitAdapter` answers `{ ok: boolean }`); the previous `{ ok: true }` sealed document
-          // could never equal the observed `{ exitCode, reporter, command }`, so every candidate was
-          // rejected no matter how clean the checkout was.
-          expected: { ok: true },
-        },
-      ],
+      checks: verificationChecks.map((spec) => ({
+        checkId: spec.checkId,
+        checkVersion: spec.checkVersion,
+        input: { taskId: task.taskId },
+        // The sealed document must match the shape the surface verifier reports back (`{ ok }`);
+        // the real comparison already happened inside the sandboxed oracle against `spec.expected`.
+        expected: { ok: true },
+      })),
       binders: [],
     };
     const sealedBytes = sealExpectationDocument(expectationDoc);
@@ -1440,17 +1556,15 @@ export class BuildCoordinator {
       expectationDigest,
     };
 
-    const requiredChecks: RequiredCheckRef[] = [
-      {
-        checkId,
-        checkVersion: 1,
-        requirementId,
-        visibility: "visible",
-        ruleId: null,
-        surface: "unit",
-        flaky: false,
-      },
-    ];
+    const requiredChecks: RequiredCheckRef[] = verificationChecks.map((spec) => ({
+      checkId: spec.checkId,
+      checkVersion: spec.checkVersion,
+      requirementId: spec.requirementId,
+      visibility: spec.visibility === "sealed" ? "held_back" : "visible",
+      ruleId: null,
+      surface: "unit",
+      flaky: false,
+    }));
 
     const statePort: CheckResultsPort = {
       async readAttemptLease(id: string): Promise<AttemptLeaseView> {
@@ -1531,24 +1645,28 @@ export class BuildCoordinator {
             attemptId: req.attemptId,
           },
           async () => {
-            const out = spawnSync(req.command[0] ?? process.execPath, [...req.command.slice(1)], {
-              cwd: req.cwd,
-              encoding: "utf8",
-              windowsHide: true,
-              timeout: 25_000,
-              env: {
-                ...process.env,
-                ...(req.envId ? { EF_ENV_ID: req.envId } : {}),
-                EF_EXPECTED_NONEMPTY_SRC: "1",
-              },
+            // No bare spawnSync on a check path: the pinned command runs in the same sandbox as the
+            // oracle checks, and its full body is read back from the artifact store.
+            const raw = await sandbox.engine.executeSandboxedCommand({
+              attemptId: `pinned-${req.attemptId}`.replace(/[^A-Za-z0-9._-]+/g, "-"),
+              worktreePath: req.cwd,
+              command: req.command,
+              timeoutMs: 30_000,
+              priority: "verifier",
             });
-            const stdoutText = out.stdout ?? "";
-            const stderrText = out.stderr ?? "";
+            let stdoutText = raw.stdoutSummary;
+            if (raw.artifactId.length > 0) {
+              try {
+                stdoutText = (await sandbox.artifacts.readRaw(raw.artifactId)).toString("utf8");
+              } catch {
+                stdoutText = raw.stdoutSummary;
+              }
+            }
             return {
-              exitCode: out.status,
+              exitCode: raw.exitCode,
               reporterBody: stdoutText,
               trace: Buffer.from(stdoutText, "utf8"),
-              log: Buffer.from(stderrText, "utf8"),
+              log: Buffer.from(raw.stderrSummary, "utf8"),
             };
           },
         );
@@ -1560,7 +1678,7 @@ export class BuildCoordinator {
         taskId: input.taskId,
         featureId: task.featureId,
         candidateRef: input.commitSha,
-        writeScope: task.writeScope.length > 0 ? [...task.writeScope, "**"] : ["**"],
+        writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
         files: changedFiles,
         workspaceFiles,
         vaultSecrets,
@@ -1577,34 +1695,70 @@ export class BuildCoordinator {
       now: this.now,
     });
 
+    const specsById = new Map(verificationChecks.map((spec) => [spec.checkId, spec]));
     const unitAdapter: SurfaceVerifierAdapter = {
-      id: "unit-surface",
-      supports: (check) => check.surface === "unit",
+      id: "oracle-surface",
+      supports: () => true,
       collect: async (input) => {
         const results = [];
         for (const chk of input.checks) {
-          // Acceptance needs evidence: the pinned command runs in the clean checkout, and an
-          // optional oracle must also agree. Previously a check with no observed result was
-          // reported as "pass", so a task that produced nothing could still be accepted.
-          const executed = runPinnedCheck(input.checkoutPath, pinnedCommand);
-          let pass = executed.pass;
-          // Report the sealed expectation shape, not the raw process record: the judge compares
-          // `observed` to `expected` deeply, so extra fields (exitCode, reporter, command) made every
-          // honest pass look like a mismatch. Diagnostics travel in `trace`/`log` instead.
-          let observed: { ok: boolean } = { ok: pass };
-          if (passCondition) {
+          const spec = specsById.get(chk.checkId);
+          if (spec === undefined) {
+            results.push({
+              checkId: chk.checkId,
+              observed: { ok: false },
+              hasObserved: true,
+              reporterStatus: "error" as const,
+              signals: null,
+              trace: Buffer.from("", "utf8"),
+              log: Buffer.from(`no executable specification for ${chk.checkId}`, "utf8"),
+            });
+            continue;
+          }
+          // The pinned command runs in the sandbox against the immutable clean checkout; the verdict
+          // comes from the oracle body read back out of the artifact store, never from a bare exit code.
+          const executed = await sandbox.runner.run({
+            attemptId,
+            checkoutPath: input.checkoutPath,
+            spec,
+          });
+          let pass = executed.status === "pass";
+          if (passCondition !== undefined) {
             const custom = await passCondition(input.checkoutPath);
             pass = pass && custom.pass;
-            observed = { ok: pass };
+          }
+          this.emit([
+            {
+              type: "build.check_executed",
+              payload: {
+                taskId: task.taskId,
+                attemptId,
+                checkId: executed.checkId,
+                requirementId: spec.requirementId,
+                visibility: spec.visibility,
+                status: executed.status,
+                failure: executed.failure,
+                tier: executed.tier,
+                artifactId: executed.artifactId,
+              },
+            },
+          ]);
+          if (!pass) {
+            this.recordInboxFinding(
+              runtime.stateDb,
+              task.taskId,
+              `Check ${executed.checkId} failed`,
+              `${String(executed.failure)} on ${spec.entryPoint}: ${executed.detail ?? "no detail"}`,
+            );
           }
           results.push({
             checkId: chk.checkId,
-            observed,
+            observed: { ok: pass },
             hasObserved: true,
             reporterStatus: pass ? ("pass" as const) : ("fail" as const),
             signals: null,
             trace: Buffer.from(executed.stdout, "utf8"),
-            log: Buffer.from(executed.stderr, "utf8"),
+            log: Buffer.from(`${executed.stderr}\n${executed.detail ?? ""}`, "utf8"),
           });
         }
         return results;
@@ -1760,8 +1914,8 @@ export class BuildCoordinator {
       level: workerLevel,
     });
     const rawText = "text" in compiled ? compiled.text : `Task ${task.taskId}: ${task.title}`;
-    // The leased toolbox does not serve knowledge pulls yet, so do not advertise them in the brief.
-    const baseText = rawText.replace(/^\s*-\s*kb\.[a-z_.]+.*$/gm, "").replace(/\n{3,}/g, "\n\n");
+    // The attempt MCP lease serves kb.get/kb.search and harness.run, so the brief advertises them.
+    const baseText = rawText.replace(/\n{3,}/g, "\n\n");
     return hintStep ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.` : baseText;
   }
 
@@ -1966,6 +2120,9 @@ export class BuildCoordinator {
        VALUES (?, ?, ?, ?, 1, ?, 'default', 'vault', ?, ?, 'running', ?)`,
       [attemptId, task.taskId, attemptNumber, attemptNumber, runtimeMode, worktreeSlot, baseCommit, now],
     );
+    // `task_runtime.epoch` must track the attempt epoch the MCP lease validates; leaving it at 0/1
+    // fenced the second attempt immediately (`LeaseFencedError`) so a retry could never run.
+    sqlRun(db, "UPDATE task_runtime SET epoch = ? WHERE task = ?", [attemptNumber, task.taskId]);
     this.updateTaskState(db, task.taskId, "CODING", attemptId, false);
   }
 
@@ -2195,6 +2352,18 @@ export class BuildCoordinator {
       this.activeSessions.delete(attemptId);
     }
     await this.disposeAdapters();
+  }
+
+  /** Closes every sandbox engine opened for check execution (telemetry handles included). */
+  private disposeCheckSandboxes(): void {
+    while (this.checkSandboxes.length > 0) {
+      const engine = this.checkSandboxes.pop();
+      try {
+        engine?.close();
+      } catch {
+        // Telemetry may already be closed during shutdown; closing is best effort.
+      }
+    }
   }
 
   private async disposeAdapters(): Promise<void> {

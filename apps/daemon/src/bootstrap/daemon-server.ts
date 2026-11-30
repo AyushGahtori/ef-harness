@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -644,10 +645,13 @@ export class HarnessDaemon {
 
   private integrationContext() {
     const bundle = this.requireBundle();
+    // Diagnostics and migration effects describe the project the user is actually in; the m1 bundle
+    // path is only right when no project runtime exists.
+    const active = this.projectRuntime?.activeProject() ?? null;
     return {
       profileDir: this.opts.profileDir,
       appVersion: this.opts.daemonVersion,
-      statePath: bundle.statePath,
+      statePath: active?.stateDbPath ?? bundle.statePath,
       globalPath: bundle.globalPath,
       canvasSession: () => this.canvasSession(),
       telemetry: () => this.telemetryDb(),
@@ -1010,8 +1014,51 @@ export class HarnessDaemon {
     };
   }
 
+  /**
+   * The candidate diff of the newest attempt, read from the main repository.
+   *
+   * A finished attempt's worktree is removed by the coordinator, so `git -C <worktree> diff` cannot
+   * work there; every committed object still lives in the project repository, so the diff is taken
+   * between the attempt's `base_commit` and its candidate sha.
+   */
+  private liveDiff(): {
+    readonly file: string;
+    readonly insertions: number;
+    readonly deletions: number;
+    readonly hunks: readonly {
+      readonly index: number;
+      readonly header: string;
+      readonly lines: readonly { readonly kind: string; readonly text: string }[];
+    }[];
+  } | null {
+    if (this.opts.simTask) return null;
+    const runtime = this.projectRuntime?.activeProject() ?? null;
+    if (!runtime) return null;
+    let row: { base?: unknown; sha?: unknown } | undefined;
+    try {
+      row = asSqlDb(runtime.stateDb)
+        .prepare(
+          `SELECT a.base_commit AS base, c.commit_sha AS sha
+             FROM candidates c JOIN attempts a ON a.id = c.attempt
+            ORDER BY c.received_at DESC LIMIT 1`,
+        )
+        .get() as { base?: unknown; sha?: unknown } | undefined;
+    } catch {
+      return null;
+    }
+    if (row === undefined || typeof row.base !== "string" || typeof row.sha !== "string") return null;
+    const out = spawnSync("git", ["-C", runtime.workspaceDir, "diff", `${row.base}..${row.sha}`], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 20_000,
+    });
+    if (out.status !== 0 || typeof out.stdout !== "string") return null;
+    return parseDiffText(out.stdout);
+  }
+
   private diffGet(conn: Conn, params: Record<string, unknown>): unknown {
-    const diff = this.task.diff();
+    const live = this.liveDiff();
+    const diff = live ?? this.task.diff();
     const view = this.task.view(this.windowCount());
     const requested = typeof params.file === "string" ? params.file : diff.file;
     if (requested !== diff.file) throw new RpcError(RPC_INVALID_REQUEST, "diff file not found");
@@ -1360,14 +1407,18 @@ export class HarnessDaemon {
 
   private inspectorContext(): InspectorInboxContext {
     const bundle = this.requireBundle();
-    const diff = this.task.diff();
+    const runtime = this.projectRuntime?.activeProject() ?? null;
+    const fixture = this.task.diff();
+    const live = this.liveDiff();
+    // `state` is the connection-shaped view an inspector RPC can prepare on; `project` is the full
+    // project state db. Passing the project db as `state` was both a type error and the wrong scope.
     return {
-      state: bundle.stateDb,
-      project: bundle.project,
+      state: runtime ? asSqlDb(runtime.stateDb) : bundle.stateDb,
+      project: runtime ? runtime.stateDb : bundle.project,
       broker: bundle.broker,
       profileDir: this.opts.profileDir,
-      diffFile: diff.file,
-      diffHunks: diff.hunks,
+      diffFile: live?.file ?? fixture.file,
+      diffHunks: live?.hunks ?? fixture.hunks,
     };
   }
 
@@ -1523,6 +1574,47 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+/** Turns `git diff` output into the inspector's hunk shape (index, header, typed lines). */
+function parseDiffText(text: string): {
+  readonly file: string;
+  readonly insertions: number;
+  readonly deletions: number;
+  readonly hunks: readonly {
+    readonly index: number;
+    readonly header: string;
+    readonly lines: readonly { readonly kind: string; readonly text: string }[];
+  }[];
+} | null {
+  const hunks: { index: number; header: string; lines: { kind: string; text: string }[] }[] = [];
+  let file = "";
+  let insertions = 0;
+  let deletions = 0;
+  let current: { index: number; header: string; lines: { kind: string; text: string }[] } | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("+++ b/")) {
+      file = line.slice(6).trim();
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      current = { index: hunks.length, header: line, lines: [] };
+      hunks.push(current);
+      continue;
+    }
+    if (current === null) continue;
+    if (line.startsWith("+")) {
+      insertions += 1;
+      current.lines.push({ kind: "add", text: line.slice(1) });
+    } else if (line.startsWith("-")) {
+      deletions += 1;
+      current.lines.push({ kind: "del", text: line.slice(1) });
+    } else if (line.startsWith(" ")) {
+      current.lines.push({ kind: "context", text: line.slice(1) });
+    }
+  }
+  if (hunks.length === 0) return null;
+  return { file: file.length > 0 ? file : "unknown", insertions, deletions, hunks };
 }
 
 function asSqlDb(projectDb: ProjectStateDb): SqlDb {
