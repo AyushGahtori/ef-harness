@@ -1963,8 +1963,8 @@ export class BuildCoordinator {
     sqlRun(
       db,
       `INSERT INTO attempts(id, task, n, epoch, brief_version, runtime, model, connection, worktree_slot, base_commit, state, started_at)
-       VALUES (?, ?, ?, 1, 1, ?, 'default', 'vault', ?, ?, 'running', ?)`,
-      [attemptId, task.taskId, attemptNumber, runtimeMode, worktreeSlot, baseCommit, now],
+       VALUES (?, ?, ?, ?, 1, ?, 'default', 'vault', ?, ?, 'running', ?)`,
+      [attemptId, task.taskId, attemptNumber, attemptNumber, runtimeMode, worktreeSlot, baseCommit, now],
     );
     this.updateTaskState(db, task.taskId, "CODING", attemptId, false);
   }
