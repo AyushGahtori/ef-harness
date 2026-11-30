@@ -1,18 +1,8 @@
 import { createElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import floorPlanText from "../../assets/office/floorplan-v1.tmj";
-import { renderCanvasSurface } from "../canvas/graph/canvas-surface.js";
-import { InteractiveArchitectureCanvas } from "../canvas/graph/interactive-architecture-canvas.js";
-import {
-  MemoryGraphEventStream,
-  MemoryKnowledgeGraphRepo,
-  defaultCanvasFilters,
-  defaultViewport,
-} from "../canvas/graph/local-ports.js";
-import type { CanvasLayoutPersistencePort, ShellLayoutContextPort } from "../canvas/graph/ports.js";
-import { SavedNodePositionStore } from "../canvas/graph/saved-node-position-store.js";
-import type { CanonicalGraphNode, SavedLayoutPosition, ShellLayoutCanvasSlice } from "../canvas/graph/types.js";
-import { BoardCockpitView } from "../cockpit/board/board-cockpit-view.js";
+import { createDaemonCanvasSlot } from "../canvas/graph/index.js";
+import { BoardCockpitView, type BoardCockpitBindOptions } from "../cockpit/board/board-cockpit-view.js";
+import { renderBoardSnapshotHtml } from "../cockpit/board/live-board-surface.js";
 import type {
   BoardHealthSignalPort,
   BoardQuickActionPort,
@@ -39,6 +29,7 @@ import type {
 import type { InspectorTaskSnapshot, PinnedBrief } from "../cockpit/inspector/types.js";
 import { renderConnectionsHtml } from "../connections/screen-view.js";
 import { ConnectionsManagementScreen } from "../connections/screen.js";
+import { renderShipRuntimeStatus } from "../connections/ship-runtime-view.js";
 import { diagnosticsHealthSlot } from "../diagnostics/mount.js";
 import { OfficeView, governorPressureFromShell } from "../office/a11y/index.js";
 import type { MediaQueryPort, PixiTickerPort } from "../office/a11y/types.js";
@@ -46,17 +37,16 @@ import { OfficeCameraController } from "../office/renderer/office-camera-control
 import { TiledFloorPlanLoader } from "../office/renderer/tiled-floor-plan-loader.js";
 import { PhaseLayoutPresetManager } from "../presets/phase-layout-preset-manager.js";
 import type { PhaseEnvironment } from "../presets/types.js";
-import { IsolatedPreviewWebviewHost } from "../preview/host/isolated-preview-webview-host.js";
+import { previewSurface } from "../preview/host/preview-surface.js";
 import { createHostClock } from "../shell/clock.js";
-import { createDaemonSnapshot } from "../shell/daemon-store.js";
-import { h } from "../shell/dom.js";
+import { BoardDaemonStore, createDaemonSnapshot } from "../shell/daemon-store.js";
 import { MemoryLatencySink, MemoryPressureHysteresis } from "../shell/ports.js";
 import { MemoryPreferenceStore } from "../shell/preferences.js";
 import { SingleAppShell } from "../shell/shell.js";
 import type { ShellSlotRegistry, ShellViewModel } from "../shell/types.js";
 import { escapeHtml } from "./escape.js";
 import { LivePreloadPort, type FramePort } from "./live-port.js";
-import { renderRuntimeStatus, renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js";
+import { renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js";
 
 const CAPACITY: ThreePoolCapacitySnapshot = {
   thinkingUsed: 0,
@@ -70,29 +60,18 @@ const CAPACITY: ThreePoolCapacitySnapshot = {
   mergeQueueDetail: "",
 };
 
-const DISCOVERY_NODE: CanonicalGraphNode = {
-  id: "discover-root",
-  kind: "project",
-  title: "Discovery",
-  text: "Discover the product",
-  basis: "explicit",
-  status: "active",
-  phase: "discover",
-  feature: null,
-  fields: {},
-  taskBadge: null,
-  agentId: null,
-  brownfieldLayer: null,
-  skeletonLocked: false,
-  hasConflict: false,
-};
-
 const ENVIRONMENT: PhaseEnvironment = {
   projectId: "m1",
   prefersReducedMotion: false,
   governorLevel: "green",
   selection: null,
 };
+
+/**
+ * No daemon section publishes a preview URL yet, so the Preview tab renders its honest
+ * empty state instead of mounting a webview at a placeholder address.
+ */
+const LIVE_PREVIEW_URL: string | null = null;
 
 export interface MountedProductShell {
   readonly shell: SingleAppShell;
@@ -160,16 +139,17 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
     },
   };
   const boardHealth: BoardHealthSignalPort = { signalsFor: () => [] };
-  const board = new BoardCockpitView({
-    tasks: [],
-    capacity: CAPACITY,
+  const boardBind: BoardCockpitBindOptions = {
     inspector: boardInspector,
     actions: boardActions,
     health: boardHealth,
     theme: "light",
     viewportHeightPx: 800,
     overscanPx: 0,
-  });
+  };
+  // The Office mirror keeps its own view; the Board tab projects from the live store below.
+  const officeBoard = new BoardCockpitView({ ...boardBind, tasks: [], capacity: CAPACITY });
+  const boardStore = new BoardDaemonStore(shell.daemon.store);
   const health = new BoardHealthSignalEngine({ liveClock: false });
   const inbox = new CalmInboxPanel({ projectId: "m1" });
   const plan = new TiledFloorPlanLoader().loadFromText(floorPlanText);
@@ -179,7 +159,7 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
     layout: shell.context,
     presets,
     environment: ENVIRONMENT,
-    board,
+    board: officeBoard,
     health,
     inspector: boardInspector,
     inbox,
@@ -188,15 +168,10 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
     media: new StillMedia(),
   });
   office.start();
-  const canvas = mountCanvas();
-  const preview = new IsolatedPreviewWebviewHost({
-    projectId: "m1",
-    previewUrl: "http://127.0.0.1:9/preview",
-  });
+  const canvasSlot = createDaemonCanvasSlot(() => shell.daemon.store.view().architecture);
   const connections = new ConnectionsManagementScreen({ width: 1280, theme: "light" });
   const inspector = new WorkerInspectorPanel(idleInspectorDeps());
   const diagnostics = diagnosticsHealthSlot();
-  const described = preview.describe();
   return {
     phasePreset: {
       ownerTask: "Task 123",
@@ -244,25 +219,25 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
       },
       board: {
         ownerTask: "Task 124",
-        render: () => htmlSection("board-cockpit", board.renderHtml()),
+        render: () => htmlSection("board-cockpit", renderBoardSnapshotHtml(boardStore.getSnapshot(), boardBind)),
       },
       canvas: {
         ownerTask: "Task 153",
-        render: () => canvasSlot(canvas),
+        render: () =>
+          htmlSection("canvas", canvasSlot.render(), {
+            "data-nodes": String(canvasSlot.canvas.readSnapshot()?.nodes.length ?? 0),
+          }),
       },
       preview: {
         ownerTask: "Task 160",
-        render: () =>
-          h(
-            "section",
-            {
-              "data-surface": "app-preview",
-              "data-partition": preview.partition,
-              "data-preview-title": described.title,
-              "data-webview": described.webviewMounted ? "true" : "false",
-            },
-            "App preview",
-          ),
+        render: (model) => {
+          const surface = previewSurface({
+            projectId: "m1",
+            runtime: model.runtime,
+            previewUrl: LIVE_PREVIEW_URL,
+          });
+          return htmlSection("app-preview", surface.markup, surface.attributes);
+        },
       },
       ship: {
         ownerTask: "Task 178",
@@ -272,7 +247,7 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
             { "data-tab": "ship" },
             htmlSection(
               "runtime",
-              `${renderRuntimeStatus(model.runtime)}<button type="button" data-command="runtime-probe">Probe coding runtime</button>`,
+              `${renderShipRuntimeStatus(model.runtime)}<button type="button" data-command="runtime-probe">Probe coding runtime</button>`,
             ),
             htmlSection("connections", renderConnectionsHtml(connections.snapshot())),
           ),
@@ -290,32 +265,6 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
   };
 }
 
-function mountCanvas(): InteractiveArchitectureCanvas {
-  const canvas = new InteractiveArchitectureCanvas({
-    graph: new MemoryKnowledgeGraphRepo([DISCOVERY_NODE], []),
-    events: new MemoryGraphEventStream(),
-    shell: new MemoryCanvasShell(),
-    positions: new SavedNodePositionStore(new MemoryLayoutPersistence()),
-    useLayoutWorker: false,
-  });
-  canvas.reproject();
-  return canvas;
-}
-
-function canvasSlot(canvas: InteractiveArchitectureCanvas): ReactNode {
-  const snapshot = canvas.readSnapshot();
-  const count = snapshot?.nodes.length ?? 0;
-  let markup = "<p>Architecture canvas</p>";
-  if (snapshot) {
-    try {
-      markup = renderToStaticMarkup(renderCanvasSurface(snapshot));
-    } catch {
-      markup = "<p>Architecture canvas</p>";
-    }
-  }
-  return htmlSection("canvas", markup, { "data-nodes": String(count) });
-}
-
 function htmlSection(
   surface: string,
   markup: string,
@@ -331,49 +280,6 @@ function htmlSection(
 function welcomeBackHtml(model: ShellViewModel): ReactNode {
   const markup = renderWelcomeBackPanel(model.welcomeBack);
   return markup.length === 0 ? null : htmlSection("welcome-back-gate", markup);
-}
-
-class MemoryCanvasShell implements ShellLayoutContextPort {
-  private slice: ShellLayoutCanvasSlice = {
-    viewport: defaultViewport(),
-    filters: defaultCanvasFilters(),
-  };
-
-  readCanvas(): ShellLayoutCanvasSlice {
-    return this.slice;
-  }
-
-  writeCanvas(slice: Partial<ShellLayoutCanvasSlice>): void {
-    this.slice = {
-      viewport: slice.viewport ?? this.slice.viewport,
-      filters: slice.filters ?? this.slice.filters,
-    };
-  }
-
-  hasSavedSession(): boolean {
-    return true;
-  }
-}
-
-class MemoryLayoutPersistence implements CanvasLayoutPersistencePort {
-  private rows: SavedLayoutPosition[] = [];
-
-  loadAll(viewLevel: number): readonly SavedLayoutPosition[] {
-    return this.rows.filter((row) => row.viewLevel === viewLevel);
-  }
-
-  upsert(row: SavedLayoutPosition): void {
-    this.rows = this.rows.filter((item) => item.nodeId !== row.nodeId || item.viewLevel !== row.viewLevel);
-    this.rows.push(row);
-  }
-
-  clearUnpinned(viewLevel: number): void {
-    this.rows = this.rows.filter((row) => row.viewLevel !== viewLevel || row.pinnedByUser);
-  }
-
-  clearLevel(viewLevel: number): void {
-    this.rows = this.rows.filter((row) => row.viewLevel !== viewLevel);
-  }
 }
 
 class IdlePixiTicker implements PixiTickerPort {

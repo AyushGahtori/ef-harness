@@ -178,6 +178,13 @@ export function ConnectionsScreenView(props: { readonly model: ConnectionsViewMo
     h(
       "section",
       { "aria-label": "Connection health", "data-health-rows": "true" },
+      model.rows.length === 0
+        ? h(
+            "p",
+            { "data-connections-empty": "true", role: "status" },
+            "No provider connected. Paste a provider key above to connect one.",
+          )
+        : null,
       ...model.rows.map((row) => rowView(model, row)),
     ),
     h(
