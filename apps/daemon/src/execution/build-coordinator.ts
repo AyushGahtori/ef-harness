@@ -1555,7 +1555,11 @@ export class BuildCoordinator {
     baseCommit: string,
     hintStep?: number,
   ): string {
-    const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ") || "src/**"}.`;
+    const taskText = [
+      `Implement ${task.title} within write scope ${task.writeScope.join(", ") || "src/**"}.`,
+      "Create or update those files now with your file tools, then stop.",
+      "Do not run shell commands; the harness runs the checks itself.",
+    ].join(" ");
     const sliceGraph: SliceGraph = {
       taskId: task.taskId,
       nodes: [

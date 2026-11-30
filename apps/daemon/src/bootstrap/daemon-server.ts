@@ -1120,6 +1120,33 @@ export class HarnessDaemon {
         payload: item.payload,
       });
     }
+    // Build and pipeline events change task state, so mirror the board projection in the same batch:
+    // the cockpit only re-renders when it receives a board.snapshot event.
+    if (events.some((item) => item.type.startsWith("build.") || item.type.startsWith("pipeline."))) {
+      const runtime = this.projectRuntime?.activeProject();
+      if (runtime) {
+        try {
+          const projection = readBoardProjection(asSqlDb(runtime.stateDb)) as unknown as Record<string, unknown>;
+          const id = crypto.randomUUID();
+          const receipt = bundle.queue.submitOperationSync<{ seq: number; id: string; type: string }>({
+            opId: `outbox-${id}`,
+            kind: "append_outbox",
+            request: { id, type: "board.snapshot", rev: this.rev },
+            execute: () => {
+              const appended = bundle.outbox.appendEvent(
+                { id, type: "board.snapshot", subject: M1_PROJECT_ID, rev: this.rev, payload: projection, createdAt: Date.now() },
+                ["ui_projection"],
+              );
+              return { seq: appended.seq, id, type: "board.snapshot" };
+            },
+          });
+          this.rev += 1;
+          stored.push({ seq: receipt.result.seq, id: receipt.result.id, type: receipt.result.type, payload: projection });
+        } catch {
+          // A projection failure must never block the build event itself.
+        }
+      }
+    }
     this.broadcastEvents(stored);
   }
 
