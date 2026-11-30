@@ -40,6 +40,13 @@ async function resolveKey(): Promise<{ readonly key: string; readonly source: st
 const resolved = await resolveKey();
 const key = resolved.key;
 console.log("key_source", resolved.source);
+// Hard watchdog: a stuck live turn must never leave an orphan process burning tokens.
+const watchdogMs = Number(process.env.PROBE_TIMEOUT_MS ?? 240_000);
+const watchdog = setTimeout(() => {
+  console.error(`probe timeout after ${watchdogMs}ms`);
+  process.exit(124);
+}, watchdogMs);
+process.on("exit", () => clearTimeout(watchdog));
 const stage = process.env.PROBE_STAGE ?? "relay";
 
 if (stage === "relay") {
