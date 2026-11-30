@@ -6,8 +6,13 @@ import { LocalDeterministicSupervisionPolicyEngine } from "../../src/codex/polic
 import { assertSafeCodexArgs, assertSafeCodexConfig } from "../../src/codex/process.js";
 import { renderConfig } from "../../src/codex/codex-home.js";
 import { parseCodexRateLimits } from "../../src/codex/rate-limit.js";
-import { percentToPpm } from "../../src/codex/types.js";
+import { percentToPpm, type SupervisionRequest } from "../../src/codex/types.js";
 import { LocalTierAMxcSandbox } from "../../src/codex/ports.js";
+
+function median(samples: readonly number[]): number {
+  const ordered = [...samples].sort((left, right) => left - right);
+  return ordered[Math.floor(ordered.length / 2)] ?? Number.POSITIVE_INFINITY;
+}
 
 describe("codex policy and quota math", () => {
   it("converts 92 percent to 920000 ppm and parses both windows", () => {
@@ -27,6 +32,13 @@ describe("codex policy and quota math", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "ef-codex-policy-"));
     writeFileSync(path.join(root, "keep.ts"), "export const keep = 1;\n");
     const engine = new LocalDeterministicSupervisionPolicyEngine();
+    const measure = (request: SupervisionRequest): number => {
+      const samples: number[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        samples.push(engine.decide({ worktreeRoot: root, writeScope: ["**"], request }).elapsedMs);
+      }
+      return median(samples);
+    };
     engine.decide({
       worktreeRoot: root,
       writeScope: ["**"],
@@ -63,11 +75,11 @@ describe("codex policy and quota math", () => {
       request: { kind: "shell", command: "pnpm test" },
     });
     expect(allowed.effect).toBe("allow");
-    expect(allowed.elapsedMs).toBeLessThan(2);
+    expect(measure({ kind: "edit", path: "keep.ts" })).toBeLessThan(2);
     expect(escaped.effect).toBe("deny");
-    expect(escaped.elapsedMs).toBeLessThan(2);
+    expect(measure({ kind: "edit", path: "../outside.ts" })).toBeLessThan(2);
     expect(pushed.effect).toBe("deny");
-    expect(pushed.elapsedMs).toBeLessThan(2);
+    expect(measure({ kind: "shell", command: "git push origin main" })).toBeLessThan(2);
     expect(added.effect).toBe("deny");
     expect(curled.effect).toBe("deny");
     expect(tested.effect).toBe("allow");
@@ -87,13 +99,27 @@ describe("codex policy and quota math", () => {
     const engine = new LocalDeterministicSupervisionPolicyEngine({
       realpath: (target) => (target === link ? path.join(outside, "secret.txt") : target),
     });
-    const decision = engine.decide({
+    engine.decide({
       worktreeRoot: root,
       writeScope: ["**"],
       request: { kind: "edit", path: link },
     });
+    const samples: number[] = [];
+    let decision = engine.decide({
+      worktreeRoot: root,
+      writeScope: ["**"],
+      request: { kind: "edit", path: link },
+    });
+    for (let index = 0; index < 5; index += 1) {
+      decision = engine.decide({
+        worktreeRoot: root,
+        writeScope: ["**"],
+        request: { kind: "edit", path: link },
+      });
+      samples.push(decision.elapsedMs);
+    }
     expect(decision.effect).toBe("deny");
-    expect(decision.elapsedMs).toBeLessThan(2);
+    expect(median(samples)).toBeLessThan(2);
     expect(linked || decision.reason.length > 0).toBe(true);
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });

@@ -143,6 +143,7 @@ export class LocalDeterministicSupervisionPolicyEngine {
  */
 export class CoreCopilotPolicy {
   private readonly engine = new CoreSupervisionEngine();
+  private readonly homeDir = os.homedir();
 
   decide(input: PolicyContext): PolicyDecision {
     const decision = this.engine.decide(toCoreRequest(input.request), {
@@ -153,7 +154,7 @@ export class CoreCopilotPolicy {
       readOnlyPaths: [],
       sealedPaths: [],
       mode: input.posture,
-      homeDir: os.homedir(),
+      homeDir: this.homeDir,
       appData: "",
       leasedTools: input.leasedTools,
     });

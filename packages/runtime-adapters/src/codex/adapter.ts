@@ -606,7 +606,8 @@ export class CodexRuntimeAdapter {
       mcpEndpoint: session.mcpEndpoint,
       brief: session.brief,
     });
-    await Promise.resolve(this.jobs.attach(session.jobId, started.pid));
+    // GenericAcpAdapter already placed this process in its own job. Assigning the
+    // same pid to the session job fails with ERROR_ACCESS_DENIED (win32 5).
     session.threadId = started.nativeSessionId;
     session.transport = "codex-acp";
     session.client = null;

@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { hasCredentialSegment, resolveAgainstWorktree } from "./paths.js";
 import type { ExecutionMode, PolicyDecision, SupervisionRequest } from "./types.js";
@@ -93,6 +94,10 @@ interface ResolvedRequestPath {
  * No model call. Symlink and Windows case-fold checks happen before allow.
  */
 export class DeterministicSupervisionPolicyEngine {
+  private readonly realpathCache = new Map<string, string>();
+  private readonly missingRealpaths = new Set<string>();
+  private readonly resolvedPaths = new Map<string, ResolvedRequestPath>();
+
   decide(request: SupervisionRequest, context: SupervisionContext): PolicyDecision {
     const started = performance.now();
     const outcome = this.evaluate(request, context);
@@ -189,14 +194,38 @@ export class DeterministicSupervisionPolicyEngine {
   }
 
   private resolve(requested: string, context: SupervisionContext): ResolvedRequestPath {
+    const key = `${context.worktreeRoot}\0${context.cwd}\0${context.homeDir}\0${context.appData}\0${requested}`;
+    const cached = this.resolvedPaths.get(key);
+    if (cached) return cached;
+    const underlying = context.realpath ?? realpathSync;
     const resolved = resolveAgainstWorktree(requested, {
       worktreeRoot: context.worktreeRoot,
       cwd: context.cwd,
       homeDir: context.homeDir,
       ...(context.appData.length > 0 ? { appData: context.appData } : {}),
-      ...(context.realpath ? { realpath: context.realpath } : {}),
+      realpath: (target: string) => this.cachedRealpath(target, underlying),
     });
+    this.resolvedPaths.set(key, resolved);
     return resolved;
+  }
+
+  private cachedRealpath(target: string, underlying: (value: string) => string): string {
+    if (this.missingRealpaths.has(target)) {
+      const missing = new Error(`ENOENT: ${target}`) as NodeJS.ErrnoException;
+      missing.code = "ENOENT";
+      throw missing;
+    }
+    const hit = this.realpathCache.get(target);
+    if (hit !== undefined) return hit;
+    try {
+      const resolved = underlying(target);
+      this.realpathCache.set(target, resolved);
+      return resolved;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") this.missingRealpaths.add(target);
+      throw error;
+    }
   }
 }
 

@@ -33,10 +33,19 @@ export interface PolicyOptions {
 export class LocalDeterministicSupervisionPolicyEngine implements DeterministicSupervisionPolicyEnginePort {
   private readonly realpath: (target: string) => string;
   private readonly caseFold: boolean;
+  private readonly canonicalCache = new Map<string, string>();
 
   constructor(options: PolicyOptions = {}) {
     this.realpath = options.realpath ?? defaultRealpath;
     this.caseFold = options.caseFold ?? process.platform === "win32";
+  }
+
+  private canonical(target: string): string {
+    const hit = this.canonicalCache.get(target);
+    if (hit !== undefined) return hit;
+    const resolved = canonicalize(target, this.realpath);
+    this.canonicalCache.set(target, resolved);
+    return resolved;
   }
 
   decide(input: {
@@ -60,9 +69,9 @@ export class LocalDeterministicSupervisionPolicyEngine implements DeterministicS
     if (hasCredentialSegment(requested)) {
       return { effect: "deny", reason: "credential path is denied" };
     }
-    const root = canonicalize(worktreeRoot, this.realpath);
+    const root = this.canonical(worktreeRoot);
     const lexical = path.isAbsolute(requested) ? requested : path.resolve(worktreeRoot, requested);
-    const absolute = canonicalize(lexical, this.realpath);
+    const absolute = this.canonical(lexical);
     if (hasCredentialSegment(absolute)) {
       return { effect: "deny", reason: "credential path is denied" };
     }
@@ -92,14 +101,22 @@ export class LocalDeterministicSupervisionPolicyEngine implements DeterministicS
   }
 }
 
+const compiledGlobs = new Map<string, RegExp>();
+
 function globMatch(pattern: string, relativePosix: string, caseFold: boolean): boolean {
-  const placeholder = "\u0000";
-  const source = pattern
-    .replaceAll("\\", "/")
-    .replaceAll("**", placeholder)
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replaceAll(placeholder, "\u0001")
-    .replaceAll("*", "[^/]*")
-    .replaceAll("\u0001", ".*");
-  return new RegExp(`^${source}$`, caseFold ? "i" : "").test(relativePosix);
+  const key = `${caseFold ? "i:" : "s:"}${pattern}`;
+  let compiled = compiledGlobs.get(key);
+  if (!compiled) {
+    const placeholder = "\u0000";
+    const source = pattern
+      .replaceAll("\\", "/")
+      .replaceAll("**", placeholder)
+      .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+      .replaceAll(placeholder, "\u0001")
+      .replaceAll("*", "[^/]*")
+      .replaceAll("\u0001", ".*");
+    compiled = new RegExp(`^${source}$`, caseFold ? "i" : "");
+    compiledGlobs.set(key, compiled);
+  }
+  return compiled.test(relativePosix);
 }

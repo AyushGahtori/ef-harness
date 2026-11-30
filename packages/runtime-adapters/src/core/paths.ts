@@ -71,7 +71,7 @@ export function canonicalize(target: string, realpath: (value: string) => string
       const real = stripExtended(realpath(current));
       return suffix.length === 0 ? path.normalize(real) : path.normalize(path.join(real, ...suffix));
     } catch (error) {
-      if (!isMissingPath(error) && suffix.length > 32) return path.normalize(normalized);
+      if (!isMissingPath(error) || suffix.length > 32) return path.normalize(normalized);
       const parent = path.dirname(current);
       if (parent === current) return path.normalize(normalized);
       const base = path.basename(current);
