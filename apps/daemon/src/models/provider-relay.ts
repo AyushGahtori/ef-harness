@@ -1,0 +1,259 @@
+import http from "node:http";
+import type { Socket } from "node:net";
+
+/**
+ * Loopback provider relay for foreign coding runtimes.
+ *
+ * `OpenCodeRuntimeAdapter` is only allowed to talk to a loopback base URL (the child never sees the
+ * real provider origin, and the key never leaves the host in cleartext beyond the child env). Until
+ * now the coordinator pointed the child at `http://127.0.0.1:18080/v1`, where nothing was listening,
+ * so every real OpenCode session failed to reach a provider. This relay is that missing endpoint:
+ * the child speaks OpenAI/Anthropic-shaped HTTP to `127.0.0.1`, and the host forwards each request to
+ * the single allowlisted upstream origin with the saved vault key attached.
+ */
+export interface ProviderRelay {
+  /** Base URL to hand to the child process, e.g. `http://127.0.0.1:53211/v1`. */
+  readonly baseUrl: string;
+  /** Upstream origin this relay is allowed to reach (never exposed to the child). */
+  readonly upstream: string;
+  close(): Promise<void>;
+}
+
+export interface ProviderRelayOptions {
+  /** Upstream base including any path prefix, e.g. `https://api.deepseek.com/v1`. */
+  readonly upstreamBaseUrl: string;
+  /** Path prefix the child uses, e.g. `/v1`. Requests outside it are refused. */
+  readonly basePath: string;
+  readonly provider: string;
+  readonly apiKey: string;
+  readonly requestTimeoutMs?: number;
+  readonly maxBodyBytes?: number;
+  /** Injected for tests; defaults to the global fetch. */
+  readonly fetchImpl?: typeof fetch;
+}
+
+const FORWARDED_REQUEST_HEADERS = [
+  "content-type",
+  "accept",
+  "accept-encoding",
+  "anthropic-version",
+  "anthropic-beta",
+  "openai-organization",
+  "x-stainless-lang",
+  "user-agent",
+] as const;
+
+const FORWARDED_RESPONSE_HEADERS = ["content-type", "cache-control", "request-id", "x-request-id"] as const;
+
+const DEFAULT_TIMEOUT_MS = 180_000;
+const DEFAULT_MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+export async function startProviderRelay(options: ProviderRelayOptions): Promise<ProviderRelay> {
+  const upstream = normalizeUpstream(options.upstreamBaseUrl);
+  const basePath = normalizeBasePath(options.basePath);
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const sockets = new Set<Socket>();
+
+  const server = http.createServer((req, res) => {
+    void handle(req, res).catch((error: unknown) => {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      const message = error instanceof RelayError ? error.message : "provider relay failed";
+      res.writeHead(error instanceof RelayError ? error.status : 502, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message, type: "ef_provider_relay" } }));
+    });
+  });
+  server.on("connection", (socket: Socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    if (!isLoopbackPeer(socket.remoteAddress)) socket.destroy();
+  });
+  server.keepAliveTimeout = 5_000;
+  server.requestTimeout = timeoutMs;
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    server.close();
+    throw new RelayError(500, "provider relay did not bind a loopback port");
+  }
+  const baseUrl = `http://127.0.0.1:${String(address.port)}${basePath}`;
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const method = req.method ?? "GET";
+    if (method !== "POST" && method !== "GET") {
+      throw new RelayError(405, `method ${method} is not allowed on the provider relay`);
+    }
+    const rawUrl = req.url ?? "/";
+    if (rawUrl.includes("://")) {
+      throw new RelayError(400, "the provider relay only accepts origin-form paths");
+    }
+    const path = rawUrl.split("?")[0] ?? "/";
+    if (!path.startsWith(basePath)) {
+      throw new RelayError(404, `path ${path} is outside the relayed base path ${basePath}`);
+    }
+    const suffix = path.slice(basePath.length);
+    if (!isAllowedEndpoint(suffix)) {
+      throw new RelayError(403, `path ${path} is not an allowlisted provider endpoint`);
+    }
+    const body = await readBody(req, maxBodyBytes);
+    const target = `${upstream}${suffix}${rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?")) : ""}`;
+    const headers = relayHeaders(req, options.provider, options.apiKey);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+    try {
+      const upstreamResponse = await fetchImpl(target, {
+        method,
+        headers,
+        signal: controller.signal,
+        ...(body.byteLength > 0 ? { body: new Uint8Array(body) } : {}),
+      });
+      res.writeHead(upstreamResponse.status, responseHeaders(upstreamResponse));
+      if (upstreamResponse.body === null) {
+        res.end();
+        return;
+      }
+      await writeStream(upstreamResponse.body, res);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    baseUrl,
+    upstream,
+    async close(): Promise<void> {
+      for (const socket of sockets) socket.destroy();
+      sockets.clear();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+/** Provider default upstream base (path prefix included) and the model opencode should select. */
+export function providerRoute(provider: string): { readonly upstreamBaseUrl: string; readonly basePath: string; readonly model: string } {
+  switch (provider) {
+    case "anthropic":
+      return { upstreamBaseUrl: "https://api.anthropic.com/v1", basePath: "/v1", model: "claude-sonnet-4-5" };
+    case "openrouter":
+      return { upstreamBaseUrl: "https://openrouter.ai/api/v1", basePath: "/v1", model: "openai/gpt-4o-mini" };
+    case "gemini":
+      return {
+        upstreamBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        basePath: "/v1beta",
+        model: "gemini-2.0-flash",
+      };
+    case "deepseek":
+      return { upstreamBaseUrl: "https://api.deepseek.com/v1", basePath: "/v1", model: "deepseek-flash" };
+    case "openai":
+    default:
+      return { upstreamBaseUrl: "https://api.openai.com/v1", basePath: "/v1", model: "gpt-4o" };
+  }
+}
+
+function isAllowedEndpoint(suffix: string): boolean {
+  return (
+    suffix === "/chat/completions" ||
+    suffix === "/messages" ||
+    suffix.endsWith(":generateContent") ||
+    suffix === "/models" ||
+    suffix === "/embeddings"
+  );
+}
+
+function relayHeaders(req: http.IncomingMessage, provider: string, apiKey: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of FORWARDED_REQUEST_HEADERS) {
+    const value = req.headers[name];
+    if (typeof value === "string" && value.length > 0) headers[name] = value;
+  }
+  // The child's own credentials are replaced: the vault key only ever travels host -> provider.
+  if (provider === "anthropic") {
+    headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = headers["anthropic-version"] ?? "2023-06-01";
+  } else if (provider === "gemini") {
+    headers["x-goog-api-key"] = apiKey;
+  } else {
+    headers.authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+function responseHeaders(response: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of FORWARDED_RESPONSE_HEADERS) {
+    const value = response.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  return headers;
+}
+
+async function readBody(req: http.IncomingMessage, maxBodyBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    total += buffer.byteLength;
+    if (total > maxBodyBytes) throw new RelayError(413, "request body exceeds the relay limit");
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function writeStream(body: ReadableStream<Uint8Array>, res: http.ServerResponse): Promise<void> {
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) res.write(Buffer.from(value));
+    }
+    res.end();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function normalizeUpstream(raw: string): string {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new RelayError(400, "provider relay upstream must be http or https");
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+function normalizeBasePath(raw: string): string {
+  if (!raw.startsWith("/")) throw new RelayError(400, "relay base path must start with a slash");
+  return raw.replace(/\/+$/, "");
+}
+
+function isLoopbackPeer(remote: string | undefined): boolean {
+  if (remote === undefined) return false;
+  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+}
+
+class RelayError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ProviderRelayError";
+  }
+}

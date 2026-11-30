@@ -221,6 +221,8 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
     runtime: sections.runtime === undefined ? null : parseRuntimeSection(sections.runtime),
     steering: sections.steering === undefined ? null : parseSteeringSection(sections.steering),
     welcomeBack: sections.welcomeBack === undefined ? null : parseWelcomeBackSection(sections.welcomeBack),
+    board: sections.board ?? null,
+    architecture: sections.architecture ?? null,
   });
 }
 

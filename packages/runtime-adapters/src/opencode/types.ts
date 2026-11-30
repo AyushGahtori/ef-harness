@@ -12,7 +12,7 @@ export const ACP_FRAME_LIMIT_BYTES = 8 * 1024 * 1024;
 
 export type ExecutionMode = "wrapped" | "stripped";
 
-export type ProviderId = "openai" | "anthropic" | "openrouter" | "gemini" | "ollama";
+export type ProviderId = "openai" | "anthropic" | "openrouter" | "gemini" | "deepseek" | "ollama";
 
 export type TrustLevel = "conformance_verified" | "disabled";
 

@@ -139,6 +139,19 @@ export interface PlanningEntitySpec {
   readonly touches?: readonly string[];
 }
 
+/**
+ * Conservative default bound on compiled wave-1 leaf tasks per feature.
+ *
+ * Spec expansion rewrites every interview criterion into a matrix of requirement specs (~200 specs
+ * for a settled 10-criterion interview), and each spec used to become its own leaf task, its own
+ * documentation shard, and its own worker session — more work than a real build envelope can fund.
+ * When a feature carries more requirement specs than this bound, the specs are grouped into this
+ * many leaf tasks (each leaf implements several requirements) instead of being dropped, so the
+ * compiled graph still shows every requirement implemented by exactly one task and verified by at
+ * least one check.
+ */
+export const DEFAULT_MAX_LEAF_TASKS_PER_FEATURE = 40;
+
 export interface PlanningStageOptions {
   readonly stateDb: ProjectStateDb;
   readonly workspaceDir: string;
@@ -146,6 +159,12 @@ export interface PlanningStageOptions {
   readonly featureModel?: PlannerOracleModel;
   readonly slicer?: KnowledgePacketSlicer;
   readonly now?: () => number;
+  /**
+   * Upper bound on compiled wave-1 leaf tasks per feature; requirements beyond the bound are
+   * grouped into shared leaf tasks. Defaults to {@link DEFAULT_MAX_LEAF_TASKS_PER_FEATURE}; values
+   * below 1 or non-finite values fall back to that default so the bound cannot be disabled.
+   */
+  readonly maxLeafTasksPerFeature?: number;
 }
 
 export interface PlanningStageInput {
@@ -173,6 +192,11 @@ export interface PlanningStageInput {
   readonly plansExportDir?: string;
   readonly featureModel?: PlannerOracleModel;
   readonly omitChecksForRequirementIds?: readonly string[];
+  /**
+   * Per-run override of {@link PlanningStageOptions.maxLeafTasksPerFeature}. A daemon caller may
+   * plan a large feature tighter without rebuilding the stage.
+   */
+  readonly maxLeafTasksPerFeature?: number;
 }
 
 export interface CompiledTaskSummary {
@@ -282,6 +306,7 @@ export class PlanningStage {
   private readonly defaultFeatureModel: PlannerOracleModel | undefined;
   private readonly slicer: KnowledgePacketSlicer;
   private readonly now: () => number;
+  private readonly maxLeafTasksPerFeature: number;
 
   constructor(options: PlanningStageOptions) {
     this.stateDb = options.stateDb;
@@ -290,6 +315,10 @@ export class PlanningStage {
     this.defaultFeatureModel = options.featureModel;
     this.slicer = options.slicer ?? new KnowledgePacketSlicer();
     this.now = options.now ?? (() => Date.now());
+    this.maxLeafTasksPerFeature = resolveLeafTaskBound(
+      options.maxLeafTasksPerFeature,
+      DEFAULT_MAX_LEAF_TASKS_PER_FEATURE,
+    );
   }
 
   async run(input: PlanningStageInput): Promise<PlanningStageResult> {
@@ -302,6 +331,7 @@ export class PlanningStage {
     const totalUnits = input.totalBudgetUnits ?? 20_000_000n;
     const waveTokenBudget = input.waveTokenBudget ?? defaultWaveTokenBudget(input.requirements.length);
     const parallelism = input.parallelism ?? { hardwareSlots: 4, providerSlots: 4, developerMax: 4 };
+    const maxLeafTasksPerFeature = resolveLeafTaskBound(input.maxLeafTasksPerFeature, this.maxLeafTasksPerFeature);
 
     const recipeGenerator = new Phase0RecipeGenerator();
     const phase0Plan = recipeGenerator.generate({
@@ -412,12 +442,25 @@ export class PlanningStage {
     const sealReceipts: SealReceipt[] = [];
     const workerBriefsByTask = new Map<string, WorkerBrief>();
     const model = this.resolveFeatureModel(input.featureModel);
+    // Group ids are planner-internal: they never replace a requirement spec, they only let one leaf
+    // task implement several specs. The member map restores per-requirement traceability below.
+    const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
+    const allocateRequirementGroupId = createRequirementGroupIdAllocator(
+      new Set([
+        ...input.features.map((feature) => feature.id),
+        ...input.requirements.map((requirement) => requirement.id),
+      ]),
+    );
 
     try {
       for (const feature of wave1Specs) {
-        const reqs = input.requirements
-          .filter((req) => req.featureId === feature.id)
-          .map((req) => toPlannerRequirementInput(req, feature));
+        const reqs = groupFeatureRequirements(
+          feature,
+          input.requirements.filter((req) => req.featureId === feature.id),
+          maxLeafTasksPerFeature,
+          allocateRequirementGroupId,
+          memberIdsByRequirementGroup,
+        ).map((req) => toPlannerRequirementInput(req, feature));
         const contracts = (input.contracts ?? [])
           .filter((c) => c.featureId === feature.id)
           .map((c) => ({
@@ -500,6 +543,7 @@ export class PlanningStage {
       planEpoch,
       compiledAt,
       omittedChecks,
+      requirementGroups: memberIdsByRequirementGroup,
     });
 
     const traceabilityReport = new TraceabilitySqlGate().check(
@@ -653,7 +697,7 @@ export class PlanningStage {
           level: task.level,
           writeScope: task.writeScope,
           dependsOn: task.dependsOn,
-          implementsRequirementIds: task.requirementIds,
+          implementsRequirementIds: expandRequirementIds(task.requirementIds, memberIdsByRequirementGroup),
           sliceSha256: sliceSha,
           briefText,
           workerBrief: workerBriefsByTask.get(task.id) ?? null,
@@ -1094,6 +1138,7 @@ export class PlanningStage {
     readonly planEpoch: number;
     readonly compiledAt: string;
     readonly omittedChecks: ReadonlySet<string>;
+    readonly requirementGroups: ReadonlyMap<string, readonly string[]>;
   }): CompilationInput {
     const wave1Ids = new Set(args.wave1Specs.map((f) => f.id));
     const features: PlanFeature[] = args.wave1Specs.map((f) => ({
@@ -1111,10 +1156,11 @@ export class PlanningStage {
       for (const task of [...planDoc.tasks, planDoc.integration]) {
         const isIntegration = task.taskType === "feature_integration";
         const level = task.level === "Senior" || task.level === "Principal" ? "senior" : "junior";
+        const implementedRequirementIds = expandRequirementIds(task.requirementIds, args.requirementGroups);
         const matchedRules = matchingRules(task.touches, RULE_CATALOG)
           .map((rule) => rule.id)
           .filter((id) => /^X-\d+$/.test(id));
-        const obeys = isIntegration && task.requirementIds.length === 0
+        const obeys = isIntegration && implementedRequirementIds.length === 0
           ? (matchedRules.length > 0 ? matchedRules : ["X-11"])
           : [];
         tasks.push({
@@ -1128,9 +1174,9 @@ export class PlanningStage {
           responsibilities: [task.behaviors[0]],
           touches: task.touches,
           mustBandTokens: 400,
-          mustTokenAttribution: task.requirementIds.map((reqId) => ({ nodeId: reqId, tokens: 200 })),
+          mustTokenAttribution: implementedRequirementIds.map((reqId) => ({ nodeId: reqId, tokens: 200 })),
           mustBandRuleIds: matchedRules,
-          implements: task.requirementIds,
+          implements: implementedRequirementIds,
           obeys,
           handlesEdgeCases: [],
           dependsOn: task.dependsOn,
@@ -1143,8 +1189,9 @@ export class PlanningStage {
         });
 
         for (const check of task.checks) {
-          const filteredReqs = check.requirementIds.filter((id) => !args.omittedChecks.has(id));
-          if (check.requirementIds.length > 0 && filteredReqs.length === 0) continue;
+          const checkRequirementIds = expandRequirementIds(check.requirementIds, args.requirementGroups);
+          const filteredReqs = checkRequirementIds.filter((id) => !args.omittedChecks.has(id));
+          if (checkRequirementIds.length > 0 && filteredReqs.length === 0) continue;
           checks.push({
             id: check.id,
             featureId: planDoc.featureId,
@@ -1155,11 +1202,14 @@ export class PlanningStage {
       }
 
       for (const sealed of args.featureDb.listHidden(planDoc.featureId)) {
-        if (args.omittedChecks.has(sealed.requirementId)) continue;
+        const sealedRequirementIds = expandRequirementIds([sealed.requirementId], args.requirementGroups).filter(
+          (id) => !args.omittedChecks.has(id),
+        );
+        if (sealedRequirementIds.length === 0) continue;
         checks.push({
           id: sealed.id,
           featureId: planDoc.featureId,
-          requirementIds: [sealed.requirementId],
+          requirementIds: sealedRequirementIds,
           visibility: "sealed",
         });
       }
@@ -1191,6 +1241,9 @@ export class PlanningStage {
     for (const row of dbReqRows) {
       const id = String(row.id);
       if (seenReqs.has(id)) continue;
+      // Leaf-group requirement nodes are planner bookkeeping, not requirements of record: their
+      // member specs are already in `requirements` above and carry the implementing tasks.
+      if (isRequirementGroupId(id)) continue;
       const fields = parseJsonRecord(row.fields);
       if (row.kind === "rule" && fields.system_rule === true) continue;
       if (
@@ -1623,6 +1676,144 @@ function toTouchTags(
   raw: readonly string[],
 ): Parameters<FeaturePlanningSession["planAndSeal"]>[0]["requirements"][number]["touches"] {
   return raw as Parameters<FeaturePlanningSession["planAndSeal"]>[0]["requirements"][number]["touches"];
+}
+
+/** Prefix of planner-internal requirement group ids; never a requirement of record. */
+const REQUIREMENT_GROUP_ID_PREFIX = "LEAFGROUP-";
+
+function isRequirementGroupId(id: string): boolean {
+  return id.startsWith(REQUIREMENT_GROUP_ID_PREFIX);
+}
+
+/**
+ * Stage bound resolution. The bound is a safety valve, so an unusable value (0, negative, NaN)
+ * falls back to the configured/parent bound instead of disabling the bound silently.
+ */
+function resolveLeafTaskBound(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  const bound = Math.floor(value);
+  return bound >= 1 ? bound : fallback;
+}
+
+/**
+ * Allocates globally unique, short, canonical group ids (`LEAFGROUP-001`). Uniqueness really
+ * matters: the id becomes a state.db node id and feeds `task-<feature>-<requirement>` task ids,
+ * which the feature planner caps at canonical-node-id length.
+ */
+function createRequirementGroupIdAllocator(taken: ReadonlySet<string>): () => string {
+  let ordinal = 0;
+  return () => {
+    let candidate = "";
+    do {
+      ordinal += 1;
+      candidate = `${REQUIREMENT_GROUP_ID_PREFIX}${String(ordinal).padStart(3, "0")}`;
+    } while (taken.has(candidate));
+    return candidate;
+  };
+}
+
+/**
+ * Splits a feature's requirement specs into at most `maxLeafTasks` contiguous groups.
+ *
+ * Requirements under the bound are returned untouched (one leaf per requirement, the pre-existing
+ * behaviour). Above the bound every spec lands in exactly one group, so the planner still
+ * implements every requirement — it just implements several per leaf task.
+ */
+function groupFeatureRequirements(
+  feature: PlanningFeatureSpec,
+  requirements: readonly PlanningRequirementSpec[],
+  maxLeafTasks: number,
+  allocateGroupId: () => string,
+  memberIdsByGroupId: Map<string, readonly string[]>,
+): readonly PlanningRequirementSpec[] {
+  if (requirements.length <= maxLeafTasks) return requirements;
+  const chunkSize = Math.ceil(requirements.length / maxLeafTasks);
+  const groupCount = Math.ceil(requirements.length / chunkSize);
+  const groups: PlanningRequirementSpec[] = [];
+  for (let start = 0; start < requirements.length; start += chunkSize) {
+    const members = requirements.slice(start, start + chunkSize);
+    const first = members[0];
+    if (!first) continue;
+    const groupId = allocateGroupId();
+    memberIdsByGroupId.set(
+      groupId,
+      members.map((member) => member.id),
+    );
+    groups.push(toGroupedRequirement(feature, groupId, groups.length + 1, groupCount, members));
+  }
+  return groups;
+}
+
+/**
+ * One planner requirement that stands for several specs. The ids stay recoverable through
+ * `memberIdsByGroupId`, so the compiled graph maps each group task back onto every member
+ * requirement (and onto each member's visible and sealed checks).
+ */
+function toGroupedRequirement(
+  feature: PlanningFeatureSpec,
+  groupId: string,
+  groupIndex: number,
+  groupCount: number,
+  members: readonly PlanningRequirementSpec[],
+): PlanningRequirementSpec {
+  const first = members[0];
+  const slug = (feature.slug ?? feature.id.replace(/^F-/, "")).toLowerCase();
+  const defaultKind: "api" | "ui" =
+    feature.surface === "api" || feature.surface === "cli" ? "api" : "ui";
+  const kinds = new Set(members.map((member) => member.kind ?? defaultKind));
+  const nodeKinds = new Set(members.map((member) => member.nodeKind ?? "spec_item"));
+  const touches = [...new Set(members.flatMap((member) => member.touches ?? []))];
+  const kind = kinds.size === 1 ? ([...kinds][0] ?? defaultKind) : defaultKind;
+  return {
+    id: groupId,
+    featureId: feature.id,
+    title: `${feature.title} leaf group ${String(groupIndex)}/${String(groupCount)}: ${String(members.length)} requirements`,
+    ears: members.map((member) => member.ears).join(" "),
+    oracleSketch: `Verify the ${String(members.length)} grouped behaviors: ${members
+      .map((member) => member.oracleSketch)
+      .join(" ")}`,
+    touches: touches.length > 0 ? touches : ["interactive_ui", "form_input"],
+    trivial: members.every((member) => member.trivial === true),
+    nodeKind: nodeKinds.size === 1 ? ([...nodeKinds][0] ?? "spec_item") : "spec_item",
+    kind,
+    entryPoint: first?.entryPoint ?? (kind === "api" ? `POST /api/${slug}` : "role=button[name=Save]"),
+    files: [`src/${slug}/${groupId.toLowerCase()}.ts`],
+    contractId: sharedMemberValue(members, (member) => member.contractId ?? null),
+    entityId: sharedMemberValue(members, (member) => member.entityId ?? null),
+    ruleId: sharedMemberValue(members, (member) => member.ruleId ?? null),
+  };
+}
+
+/** Keeps a group's contract/entity/rule link only when every member agrees on it. */
+function sharedMemberValue<T>(
+  members: readonly PlanningRequirementSpec[],
+  read: (member: PlanningRequirementSpec) => T,
+): T | null {
+  const first = members[0];
+  if (!first) return null;
+  const value = read(first);
+  return members.every((member) => read(member) === value) ? value : null;
+}
+
+/**
+ * Restores requirement-level traceability after grouping: a group id expands to its member specs,
+ * a plain requirement id stays itself, and duplicates are dropped so one requirement cannot be
+ * reported twice for the same task or check.
+ */
+function expandRequirementIds(
+  requirementIds: readonly string[],
+  memberIdsByGroupId: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  for (const requirementId of requirementIds) {
+    for (const memberId of memberIdsByGroupId.get(requirementId) ?? [requirementId]) {
+      if (seen.has(memberId)) continue;
+      seen.add(memberId);
+      expanded.push(memberId);
+    }
+  }
+  return expanded;
 }
 
 function isOversizeRefusal(

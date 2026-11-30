@@ -2,28 +2,66 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TelemetryDb } from "@ef-harness/db";
 import { SpecialistStateDb } from "@ef-harness/planner";
 import { landedAskOwner } from "../../src/dispatcher/ask-owner-port.js";
 import { createFourRouteSteeringDispatcher } from "../../src/dispatcher/index.js";
 import { USER_PAUSED_REASON } from "../../src/dispatcher/types.js";
 import { DispatcherClausePort } from "../../src/router/dispatcher-port.js";
 import { openSteeringRouter, type RouterModelPort, type RouterPrompt } from "../../src/router/index.js";
+import * as stateFile from "../../src/router/state-file.js";
 
-const dirs: string[] = [];
+/**
+ * Teardown is LIFO: the SQLite handles opened after the temp dir are closed before the dir is
+ * removed, otherwise Windows refuses to delete the still-open state.db/telemetry.db (EPERM).
+ */
+const cleanups: Array<() => void> = [];
+const tempDirs: string[] = [];
+
+/**
+ * The assembly opens state.db (openSteeringState) and telemetry.db (TelemetryDb.open) itself and
+ * exposes no close(), so capture those two handles while it is being built and close them first.
+ */
+function createAssemblyCapturingDbHandles(
+  seed: Parameters<typeof createFourRouteSteeringDispatcher>[0],
+): ReturnType<typeof createFourRouteSteeringDispatcher> {
+  const openState = stateFile.openSteeringState;
+  const openTelemetry = TelemetryDb.open;
+  const stateSpy = vi.spyOn(stateFile, "openSteeringState").mockImplementation((location: string) => {
+    const db = openState(location);
+    cleanups.push(() => db.close());
+    return db;
+  });
+  const telemetrySpy = vi.spyOn(TelemetryDb, "open").mockImplementation((options) => {
+    const db = openTelemetry.call(TelemetryDb, options);
+    cleanups.push(() => db.close());
+    return db;
+  });
+  try {
+    return createFourRouteSteeringDispatcher(seed);
+  } finally {
+    telemetrySpy.mockRestore();
+    stateSpy.mockRestore();
+  }
+}
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  for (const dir of tempDirs.splice(0).reverse()) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
 });
 
 describe("steering durable wire", () => {
   it("writes canonical user_pause holds and keeps router@1 targets", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ef-steering-"));
-    dirs.push(dir);
+    tempDirs.push(dir);
     const stateDbPath = join(dir, "state.db");
     const telemetryDbPath = join(dir, "telemetry.db");
     const askDb = SpecialistStateDb.memory();
-    const assembly = createFourRouteSteeringDispatcher({
+    cleanups.push(() => askDb.close());
+    const assembly = createAssemblyCapturingDbHandles({
       stateDbPath,
       telemetryDbPath,
       askOwner: landedAskOwner(askDb),
@@ -77,6 +115,7 @@ describe("steering durable wire", () => {
       model,
       dispatch: new DispatcherClausePort(assembly.dispatcher),
     });
+    cleanups.push(() => router.close());
     router.catalog?.upsert({
       id: "F-Kitchen",
       kind: "feature",
@@ -91,7 +130,5 @@ describe("steering durable wire", () => {
     });
     expect(receipt.status).toBe("DONE");
     expect(receipt.clauses[0]?.targetCandidateIds).toEqual(["F-Kitchen"]);
-    router.close();
-    askDb.close();
   });
 });

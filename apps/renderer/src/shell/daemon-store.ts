@@ -275,6 +275,8 @@ export function createDaemonSnapshot(
     runtime: patch.runtime ?? null,
     steering: patch.steering ?? null,
     welcomeBack: patch.welcomeBack ?? null,
+    board: patch.board ?? null,
+    architecture: patch.architecture ?? null,
   };
 }
 
@@ -344,6 +346,10 @@ export class DaemonStore {
 
   hydrate(snapshot: DaemonSnapshot): void {
     this.viewState = cloneSnapshot(snapshot);
+    // The board section is a `{ revision, tasks, capacity }` document; feed the cockpit store so
+    // the Board tab projects real task states instead of an empty fixture.
+    const board = boardSnapshotFromPayload(snapshot.board ?? null);
+    if (board !== null) this.boardState = board;
     this.queue = [];
     if (this.frame !== null) {
       this.options.clock.cancelFrame(this.frame);
@@ -710,6 +716,8 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     runtime: cloneRuntime(snapshot.runtime),
     steering: cloneSteering(snapshot.steering),
     welcomeBack: cloneWelcomeBack(snapshot.welcomeBack),
+    board: snapshot.board ?? null,
+    architecture: snapshot.architecture ?? null,
   };
 }
 

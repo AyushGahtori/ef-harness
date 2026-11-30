@@ -67,6 +67,12 @@ export interface PipelineOrchestratorOptions {
   readonly researchNetwork?: "enabled" | "denied";
   readonly architectModel?: ArchitectModelPort;
   readonly planningFeatureModel?: PlannerOracleModel;
+  /**
+   * Upper bound on compiled wave-1 leaf tasks per feature. The pipeline always passes a bound:
+   * omitting it keeps the planning stage's conservative default, so a settled interview can never
+   * fan out into one worker session per requirement spec.
+   */
+  readonly maxLeafTasksPerFeature?: number;
 }
 
 export interface PersistedPlanSnapshot {
@@ -123,6 +129,7 @@ export class PipelineOrchestrator {
   private readonly researchNetwork: "enabled" | "denied";
   private readonly architectModel: ArchitectModelPort | undefined;
   private readonly planningFeatureModel: PlannerOracleModel | undefined;
+  private readonly maxLeafTasksPerFeature: number | undefined;
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
   private disposed = false;
@@ -140,6 +147,7 @@ export class PipelineOrchestrator {
     this.researchNetwork = options.researchNetwork ?? "enabled";
     this.architectModel = options.architectModel;
     this.planningFeatureModel = options.planningFeatureModel;
+    this.maxLeafTasksPerFeature = options.maxLeafTasksPerFeature;
   }
 
   triggerAutoIfReady(readiness: DiscoveryReadiness): void {
@@ -493,6 +501,9 @@ export class PipelineOrchestrator {
       workspaceDir: runtime.workspaceDir,
       modelGateway: this.modelGateway,
       ...(this.planningFeatureModel ? { featureModel: this.planningFeatureModel } : {}),
+      ...(this.maxLeafTasksPerFeature !== undefined
+        ? { maxLeafTasksPerFeature: this.maxLeafTasksPerFeature }
+        : {}),
       now: this.now,
     });
 

@@ -218,6 +218,10 @@ export interface DaemonSnapshot {
   runtime?: RuntimeSnapshotSection | null;
   steering?: SteeringSnapshotSection | null;
   welcomeBack?: WelcomeBackSnapshotSection | null;
+  /** Raw `sections.board` document (`{ revision, tasks, capacity }`) for the Board cockpit. */
+  board?: unknown;
+  /** Raw `sections.architecture` document (`{ revision, layout, outline }`) for the Canvas. */
+  architecture?: unknown;
 }
 
 export interface DaemonView {
@@ -237,6 +241,8 @@ export interface DaemonView {
   runtime: RuntimeSnapshotSection | null;
   steering: SteeringSnapshotSection | null;
   welcomeBack: WelcomeBackSnapshotSection | null;
+  board: unknown;
+  architecture: unknown;
 }
 
 export interface ShellViewModel {

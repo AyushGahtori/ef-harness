@@ -84,20 +84,21 @@ function isKind(value: unknown): value is CanvasNodeKind {
   return typeof value === "string" && value in KIND_MAP;
 }
 
-export function projectStateDbNode(row: StateDbNodeRow): CanonicalGraphNode | null {
-  if (row.status === "retired" || row.status === "superseded") return null;
-  let fields: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(row.fields);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      fields = parsed as Record<string, unknown>;
-    }
-  } catch {
-    fields = {};
-  }
+export interface CanvasGraphNodeParts {
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly text: string;
+  readonly status: CanonicalGraphNode["status"];
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+/** Shared projection so `state.db` rows and daemon revisions map through one vocabulary. */
+export function projectCanvasNode(parts: CanvasGraphNodeParts): CanonicalGraphNode {
+  const fields = parts.fields;
   const override = fields.canvasKind;
   const kind: CanvasNodeKind =
-    (isKind(override) ? KIND_MAP[override] : KIND_MAP[row.kind]) ?? "arch_node";
+    (isKind(override) ? KIND_MAP[override] : KIND_MAP[parts.kind]) ?? "arch_node";
   const basis = isBasis(fields.basis) ? fields.basis : null;
   const taskKey = typeof fields.task_state === "string" ? fields.task_state : fields.taskBadge;
   const taskBadge = typeof taskKey === "string" ? (TASK_BADGE[taskKey] ?? null) : null;
@@ -111,21 +112,42 @@ export function projectStateDbNode(row: StateDbNodeRow): CanonicalGraphNode | nu
           ? "change"
           : null;
   return {
-    id: row.id,
+    id: parts.id,
     kind,
-    title: row.title,
-    text: row.text,
+    title: parts.title,
+    text: parts.text,
     basis,
-    status: row.status,
+    status: parts.status,
     phase: isPhase(fields.phase) ? fields.phase : "discover",
     feature: typeof fields.feature === "string" ? fields.feature : null,
     fields,
-    taskBadge: kind === "task" ? taskBadge : taskBadge,
+    taskBadge,
     agentId: typeof fields.agentId === "string" ? fields.agentId : null,
     brownfieldLayer,
     skeletonLocked: fields.skeleton_locked === true,
     hasConflict: fields.conflict === true,
   };
+}
+
+export function projectStateDbNode(row: StateDbNodeRow): CanonicalGraphNode | null {
+  if (row.status === "retired" || row.status === "superseded") return null;
+  let fields: Readonly<Record<string, unknown>> = {};
+  try {
+    const parsed: unknown = JSON.parse(row.fields);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      fields = parsed as Record<string, unknown>;
+    }
+  } catch {
+    fields = {};
+  }
+  return projectCanvasNode({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    text: row.text,
+    status: row.status,
+    fields,
+  });
 }
 
 export function projectStateDbEdge(row: StateDbEdgeRow): CanonicalGraphEdge | null {

@@ -61,6 +61,9 @@ export type { ConnectionKeyContext, ConnectionKeyParams } from "./connections/us
 export { BuildCoordinator } from "./execution/build-coordinator.js";
 export type { BuildRunOptions, BuildRunResult } from "./execution/build-coordinator.js";
 export { createModelGateway } from "./models/model-gateway.js";
+export { providerRoute, startProviderRelay } from "./models/provider-relay.js";
+export type { ProviderRelay, ProviderRelayOptions } from "./models/provider-relay.js";
+export { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./execution/opencode-windows.js";
 export type { ModelGateway } from "./models/model-gateway.js";
 export { ApprovalGateStore } from "./pipeline/approval-gate.js";
 export type { PersistedApprovalState } from "./pipeline/approval-gate.js";

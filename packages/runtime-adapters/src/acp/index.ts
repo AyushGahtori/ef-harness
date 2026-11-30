@@ -33,7 +33,15 @@ export type { SupervisionPolicyPort, SupervisionContext } from "./policy.js";
 export { NormalizedRuntimeEventBus, makeEvent } from "./events.js";
 export { isAlive, settleJob, signalProcess } from "./job.js";
 export type { WindowsJobPort } from "./job.js";
-export { CoreSupervisionPolicy, OsWindowsJob, openAllowlistProxy, sharedAllowlistProxy, sharedAttemptMcp } from "./os-boundary.js";
+export {
+  CoreSupervisionPolicy,
+  OsWindowsJob,
+  openAllowlistProxy,
+  openAttemptMcpLease,
+  sharedAllowlistProxy,
+  sharedAttemptMcp,
+} from "./os-boundary.js";
+export type { AttemptMcpLease, AttemptMcpLeaseInput } from "./os-boundary.js";
 export { LocalWarmExecutionPool, WAITING_FOR_RUN_SLOT } from "./pool.js";
 export type { WarmExecutionPoolPort, ExecutionLease } from "./pool.js";
 export { LocalHarnessRunEngine, splitCommand } from "./harness.js";

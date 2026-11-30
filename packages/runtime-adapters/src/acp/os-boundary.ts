@@ -93,6 +93,64 @@ async function openAttemptMcp(): Promise<{ readonly endpoint: string; readonly l
   return { endpoint: endpoint.streamableUrl, leaseId: `lease-${attemptId}` };
 }
 
+export interface AttemptMcpLeaseInput {
+  readonly projectId: string;
+  readonly taskId: string;
+  readonly attemptId: string;
+  readonly epoch: number;
+  readonly worktreePath: string;
+  readonly baseCommit: string;
+  readonly goal: string;
+  readonly writeScope: readonly string[];
+  readonly tools: readonly ("kb.get" | "kb.search" | "harness.run" | "harness.read_result")[];
+}
+
+export interface AttemptMcpLease {
+  /** Bearer-authenticated streamable HTTP endpoint the coding runtime attaches to. */
+  readonly url: string;
+  readonly bearerToken: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Opens a real per-attempt MCP lease on loopback so a foreign runtime (OpenCode ACP) can pull the
+ * task packet and log read-only pulls. Without this the session was handed a dead placeholder port.
+ */
+export async function openAttemptMcpLease(input: AttemptMcpLeaseInput): Promise<AttemptMcpLease> {
+  const bearerToken = `ef-mcp-${input.attemptId.replace(/[^A-Za-z0-9-]/g, "").slice(0, 24)}`;
+  const server = new AttemptMcpServer({
+    lease: {
+      projectId: input.projectId,
+      taskId: input.taskId,
+      attemptId: input.attemptId,
+      epoch: input.epoch,
+      bearerToken,
+      worktreePath: input.worktreePath,
+      baseCommit: input.baseCommit,
+    },
+    packet: {
+      schema: "task-packet@1",
+      task: input.taskId,
+      attempt: input.attemptId,
+      epoch: input.epoch,
+      brief_version: 1,
+      base: { branch: "harness/integration", commit: input.baseCommit },
+      goal: input.goal,
+      write_scope: [...input.writeScope],
+      tools: [...input.tools],
+    },
+    dependencies: idleAttemptDependencies(),
+  });
+  const endpoint = await server.listenLoopback();
+  return {
+    url: endpoint.streamableUrl,
+    bearerToken,
+    async close(): Promise<void> {
+      await server.stop("accepted").catch(() => undefined);
+    },
+  };
+}
+
 function idleAttemptDependencies(): AttemptMcpDependencies {
   const idle: unknown = new Proxy(
     {},
