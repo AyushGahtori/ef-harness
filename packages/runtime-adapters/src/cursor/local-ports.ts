@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { CursorGenericAcp } from "./generic-acp.js";
-import { AllowlistCursorProxy, AttemptMcpCursorLease, OsCursorJob } from "./os-ports.js";
+import { AllowlistCursorProxy, AttemptMcpCursorLease } from "./os-ports.js";
 import { DEFAULT_LEASED_MCP_TOOLS } from "./constants.js";
 import { CursorAdapterError } from "./errors.js";
 import { MemoryAuditLog, SecretRedactor } from "./redact.js";
@@ -24,10 +24,12 @@ import type {
   CursorSdkCreateRequest,
   CursorSdkPort,
   GenericAcpAdapterPort,
+  JobAssignment,
   LeasedMcpServerPort,
   NoSilentPaidFallbackPort,
   SandboxTierSelectorPort,
   SignedCursorTransportPolicyPort,
+  WindowsJobSupervisorPort,
 } from "./ports.js";
 import type {
   CursorAuthState,
@@ -371,6 +373,43 @@ export class MemoryCheckpointStore implements AttemptCheckpointStorePort {
   }
 }
 
+/**
+ * Local `WindowsJobSupervisorPort`. The SDK and ACP doubles in this module fabricate pids, so a
+ * real OS job cannot attach them (win32 87); this records job membership the way the production
+ * job object does, without opening a process handle.
+ */
+export class InMemoryCursorJob implements WindowsJobSupervisorPort {
+  private readonly jobs = new Map<string, Set<number>>();
+
+  create(sessionId: string): JobAssignment {
+    const jobId = `job-${sessionId}`;
+    if (this.jobs.has(jobId)) throw new Error(`job ${jobId} already exists`);
+    this.jobs.set(jobId, new Set());
+    return { jobId };
+  }
+
+  attach(jobId: string, pid: number): void {
+    this.require(jobId).add(pid);
+  }
+
+  list(jobId: string): readonly number[] {
+    return [...this.require(jobId)];
+  }
+
+  kill(jobId: string, reason: string): readonly number[] {
+    void reason;
+    const pids = [...this.require(jobId)];
+    this.jobs.set(jobId, new Set());
+    return pids;
+  }
+
+  private require(jobId: string): Set<number> {
+    const pids = this.jobs.get(jobId);
+    if (!pids) throw new Error(`unknown job ${jobId}`);
+    return pids;
+  }
+}
+
 export function createCursorRuntimeDeps(
   overrides: Partial<CursorRuntimeDeps> = {},
 ): CursorRuntimeDeps {
@@ -385,7 +424,7 @@ export function createCursorRuntimeDeps(
     sdk,
     acp: overrides.acp ?? new CursorGenericAcp(),
     usage: overrides.usage ?? sdk,
-    jobs: overrides.jobs ?? new OsCursorJob(),
+    jobs: overrides.jobs ?? new InMemoryCursorJob(),
     sandbox: overrides.sandbox ?? new LocalSandboxTierSelector(),
     proxy: overrides.proxy ?? new AllowlistCursorProxy(),
     mcp: overrides.mcp ?? new AttemptMcpCursorLease(),

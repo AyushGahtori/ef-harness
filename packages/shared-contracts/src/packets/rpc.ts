@@ -60,6 +60,7 @@ export const MUTATING_RPC_METHODS = [
   "build.start",
   "build.pauseAll",
   "build.stop",
+  "build.resume",
   "task.retry",
   "task.takeOver",
   "inbox.resolve",
@@ -297,6 +298,7 @@ export const BatchAcceptRequestSchema = mutatingRequest("batch.accept", BatchAcc
 export const BuildStartRequestSchema = mutatingRequest("build.start", projectParams);
 export const BuildPauseAllRequestSchema = mutatingRequest("build.pauseAll", projectParams);
 export const BuildStopRequestSchema = mutatingRequest("build.stop", projectParams);
+export const BuildResumeRequestSchema = mutatingRequest("build.resume", projectParams);
 export const TaskRetryRequestSchema = mutatingRequest("task.retry", TaskRetryParamsSchema);
 export const TaskTakeOverRequestSchema = mutatingRequest("task.takeOver", TaskTakeOverParamsSchema);
 export const InboxResolveRequestSchema = mutatingRequest(
@@ -331,6 +333,7 @@ export const JsonRpcRequestSchema = withinJsonByteLimit(
     BatchAcceptRequestSchema,
     BuildStartRequestSchema,
     BuildPauseAllRequestSchema,
+    BuildResumeRequestSchema,
     BuildStopRequestSchema,
     TaskRetryRequestSchema,
     TaskTakeOverRequestSchema,

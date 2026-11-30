@@ -13,6 +13,7 @@ export { CursorAdapterError } from "./errors.js";
 export { CursorUsageAndHookController } from "./hooks.js";
 export {
   InMemoryCursorAcp,
+  InMemoryCursorJob,
   InMemoryCursorKeys,
   InMemoryCursorSdk,
   LocalAllowancePacing,

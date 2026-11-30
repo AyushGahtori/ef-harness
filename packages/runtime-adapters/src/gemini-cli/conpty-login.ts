@@ -73,6 +73,9 @@ export class GeminiVisibleConPtyLoginHelper {
       guard: this.guard,
     });
     const job = new LocalJobObject();
+    // Prepare the job before the visible login child exists; a fast exit would otherwise make the
+    // attach call fail (OpenProcess on a dead pid).
+    await job.prepare();
     const child = this.spawner({
       command: this.command,
       args: [...this.argsPrefix, ...this.loginArgs],

@@ -161,7 +161,10 @@ describe("Gemini home isolation", () => {
       const helper = makeLoginHelper(harness.gate, worktree, harness.guard);
       const login = await helper.open();
       const deadline = Date.now() + 3_000;
-      while (!login.output().includes("Sign in with Google") && Date.now() < deadline) {
+      while (
+        !(login.output().includes("Sign in with Google") && login.output().includes("isolated-home")) &&
+        Date.now() < deadline
+      ) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       expect(login.output()).toContain("Sign in with Google");

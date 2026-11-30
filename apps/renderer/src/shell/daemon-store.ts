@@ -18,6 +18,7 @@ import type { AnimationFrameClock } from "./clock.js";
 import type { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
 import type {
   ApiSpend,
+  BuildActivity,
   ChosenForYouEntry,
   DaemonEvent,
   DaemonSnapshot,
@@ -590,6 +591,27 @@ export class DaemonStore {
       if (board) this.boardState = board;
       return;
     }
+    // Pipeline and build events are the only live signal for a real run: without them the top bar
+    // stays idle (so Pause all is disabled) and the tool surfaces never refresh mid-build.
+    if (event.type.startsWith("pipeline.") || event.type.startsWith("build.")) {
+      const activity = readBuildActivity(event.type, payload, event.seq);
+      this.viewState = {
+        ...this.viewState,
+        run: activity.running ? "running" : this.viewState.run,
+        buildActivity: activity,
+      };
+      return;
+    }
+    if (event.type === "runtime.probed") {
+      const runtime = parseRuntimeSection(payload);
+      if (runtime) this.viewState = { ...this.viewState, runtime };
+      return;
+    }
+    if (event.type === "steering.applied" || event.type === "steering.hold") {
+      const steering = parseSteeringSection(payload);
+      if (steering) this.viewState = { ...this.viewState, steering };
+      return;
+    }
     if (event.type === "discovery.card" && isRecord(payload) && "card" in payload) {
       const cardUpdate = parseQuestionCardUpdate(payload.card);
       if (cardUpdate.present) {
@@ -717,6 +739,7 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     steering: cloneSteering(snapshot.steering),
     welcomeBack: cloneWelcomeBack(snapshot.welcomeBack),
     board: snapshot.board ?? null,
+    buildActivity: snapshot.buildActivity ?? null,
     architecture: snapshot.architecture ?? null,
   };
 }
@@ -796,4 +819,21 @@ export class BoardDaemonStore implements DaemonStorePort {
       listener(this.store.boardView());
     });
   }
+}
+
+/**
+ * Pipeline and build events are the only live signal for a real run, so flatten the latest one into
+ * a small view model instead of dropping it (an ignored event left the top bar idle mid-build).
+ */
+function readBuildActivity(type: string, payload: unknown, seq: number): BuildActivity {
+  const record = isRecord(payload) ? payload : {};
+  const taskId = typeof record.taskId === "string" ? record.taskId : null;
+  const detail =
+    typeof record.status === "string"
+      ? record.status
+      : typeof record.stopReason === "string"
+        ? record.stopReason
+        : "";
+  const running = type !== "build.completed" && type !== "build.stopped" && type !== "build.failed";
+  return { type, running, taskId, label: type.replace(/^build\./, "").replace(/_/g, " "), detail, atSeq: seq };
 }

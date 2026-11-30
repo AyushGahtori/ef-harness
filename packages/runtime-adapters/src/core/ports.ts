@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import type { ExecutionMode, ForeignRuntimeId, SandboxTierId } from "./types.js";
 import { SupervisionError } from "./errors.js";
 
@@ -190,7 +191,21 @@ export function killProcessTree(pid: number): void {
     } catch (error) {
       if (!isMissingProcess(error)) throw error;
     }
+    killSingleProcess(pid);
+    return;
   }
+  // `process.kill` only reaches the root on Windows, so a grandchild spawned by the vendor runtime
+  // survives an interrupt and keeps writing to the worktree. `taskkill /T /F` walks the tree.
+  const killed = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+    windowsHide: true,
+    stdio: "ignore",
+    timeout: 5_000,
+  });
+  if (killed.error === undefined && killed.status === 0) return;
+  killSingleProcess(pid);
+}
+
+function killSingleProcess(pid: number): void {
   try {
     process.kill(pid, "SIGKILL");
   } catch (error) {

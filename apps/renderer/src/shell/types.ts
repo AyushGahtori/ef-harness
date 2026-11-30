@@ -201,6 +201,16 @@ export interface DaemonEvent {
   payload: unknown;
 }
 
+/** One pipeline or build event, flattened for the top bar and tool surfaces. */
+export interface BuildActivity {
+  readonly type: string;
+  readonly running: boolean;
+  readonly taskId: string | null;
+  readonly label: string;
+  readonly detail: string;
+  readonly atSeq: number;
+}
+
 export interface DaemonSnapshot {
   asOfSeq: number;
   streamEpoch: string;
@@ -220,6 +230,8 @@ export interface DaemonSnapshot {
   welcomeBack?: WelcomeBackSnapshotSection | null;
   /** Raw `sections.board` document (`{ revision, tasks, capacity }`) for the Board cockpit. */
   board?: unknown;
+  /** Latest pipeline/build event, so the shell can show live activity and enable Pause. */
+  buildActivity?: BuildActivity | null;
   /** Raw `sections.architecture` document (`{ revision, layout, outline }`) for the Canvas. */
   architecture?: unknown;
 }
@@ -242,6 +254,7 @@ export interface DaemonView {
   steering: SteeringSnapshotSection | null;
   welcomeBack: WelcomeBackSnapshotSection | null;
   board: unknown;
+  buildActivity: BuildActivity | null;
   architecture: unknown;
 }
 

@@ -101,13 +101,37 @@ export class LocalJobObject {
   private readonly children: ChildProcess[] = [];
   private readonly inner = new OsWindowsJob();
   private jobId: string | null = null;
+  private pending: Promise<string> | null = null;
+
+  /**
+   * Opens the job before the child is spawned. Job creation starts the Win32 helper, and doing that
+   * after spawn races a vendor process that exits immediately (`OpenProcess` on a dead pid fails
+   * with win32 87), so callers prepare first and `attach` only has to add an existing pid.
+   */
+  prepare(label = "gemini-job"): Promise<string> {
+    if (this.pending) return this.pending;
+    this.pending = this.inner.create(label).then(
+      (job) => {
+        this.jobId = job.jobId;
+        return job.jobId;
+      },
+      (error: unknown) => {
+        this.pending = null;
+        throw error;
+      },
+    );
+    return this.pending;
+  }
 
   async attach(child: ChildProcess): Promise<void> {
     this.children.push(child);
     const pid = child.pid;
     if (typeof pid !== "number" || pid <= 0) return;
-    this.jobId ??= (await this.inner.create(`gemini-${pid}`)).jobId;
-    await this.inner.attach(this.jobId, pid);
+    const jobId = await this.prepare(`gemini-${pid}`);
+    // A child that already exited needs no job membership, and attaching it would fail closed.
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (this.jobId === null) return;
+    await this.inner.attach(jobId, pid);
   }
 
   get pids(): readonly (number | undefined)[] {

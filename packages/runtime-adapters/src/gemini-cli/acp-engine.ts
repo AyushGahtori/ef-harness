@@ -67,6 +67,9 @@ export class LocalGenericAcpAdapter {
   }
 
   async start(request: SpawnRequest): Promise<void> {
+    // Create the job first: helper boot must not overlap the child's lifetime or a fast exit makes
+    // the subsequent attach fail (win32 87, OpenProcess on a dead pid).
+    await this.job.prepare();
     const child = this.spawner(request);
     this.child = child;
     await this.job.attach(child);

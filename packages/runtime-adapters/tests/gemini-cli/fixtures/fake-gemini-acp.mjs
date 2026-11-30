@@ -20,7 +20,11 @@ if (args.includes("--help") || args.includes("-h")) {
 if (args.includes("--login")) {
   out("Sign in with Google");
   out(`isolated-home ${process.env.GEMINI_CLI_HOME ?? ""}`);
-  if (process.env.GEMINI_FAKE_LOGIN_HOLD === "0") process.exit(0);
+  if (process.env.GEMINI_FAKE_LOGIN_HOLD === "0") {
+    // Drain the pipe before exiting: process.exit() here drops the second banner line.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    process.exit(0);
+  }
   setInterval(() => {}, 60_000);
 }
 
