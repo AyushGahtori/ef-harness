@@ -263,12 +263,12 @@ export class BridgeKernelStopController implements ImmediateKernelStopController
   }
 
   resume(request: ResumeRequest): { resumed: true } {
-    this.postMutating("build.start", "resume", request.projectId, request.requestedAtMs);
+    this.postMutating("build.resume", "resume", request.projectId, request.requestedAtMs);
     return { resumed: true };
   }
 
   private postMutating(
-    method: "build.stop" | "build.pauseAll" | "build.start",
+    method: "build.stop" | "build.pauseAll" | "build.start" | "build.resume",
     prefix: string,
     projectId: string,
     atMs: number,
@@ -344,7 +344,7 @@ function readOnlyRpc(
 }
 
 function mutatingRpc(
-  method: "build.stop" | "build.pauseAll" | "build.start",
+  method: "build.stop" | "build.pauseAll" | "build.start" | "build.resume",
   opId: string,
   projectId: string,
   id: number,

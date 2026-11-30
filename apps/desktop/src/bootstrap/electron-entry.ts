@@ -57,7 +57,8 @@ void startDesktopMain(loadHost(), {
   simStepMs: numberEnv(process.env.EF_HARNESS_SIM_STEP_MS, 80),
   sandboxTier: text(process.env.EF_HARNESS_SANDBOX_TIER, "C"),
   diffNote: text(process.env.EF_HARNESS_DIFF_NOTE, "worker note: grouped print rows"),
-  simTask: process.env.EF_HARNESS_SIM_TASK !== "0",
+  // Real builds are the default: the simulated task only runs when a developer asks for it.
+  simTask: process.env.EF_HARNESS_SIM_TASK === "1",
   repoRoot: root,
 }).catch((error: unknown) => {
   const message = error instanceof Error ? error.stack ?? error.message : "M1 viewer failed";
