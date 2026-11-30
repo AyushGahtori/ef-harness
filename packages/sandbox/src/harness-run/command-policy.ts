@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { isGitInternal, isPathInside, resolveInsideWorktree } from "./cwd.js";
 
@@ -54,6 +57,55 @@ function executableBase(token: string): string {
     .basename(token)
     .toLowerCase()
     .replace(/\.(exe|cmd|bat)$/i, "");
+}
+
+const require = createRequire(import.meta.url);
+
+/**
+ * Read-only toolchain allowance.
+ *
+ * A fresh merge worktree carries no node_modules, so the integrator typechecks it with the
+ * repo-pinned TypeScript compiler, whose entry point lives outside the worktree. `tsc` is
+ * already trusted by name (see `isAllowlisted`); this allows the same compiler when it is
+ * launched through node, but only for the exact pinned install: the resolved path must be this
+ * package's own `typescript/bin/tsc` and its content hash must still match that file. A script
+ * planted outside the worktree - including a copy of this one - stays denied.
+ */
+interface PinnedToolchain {
+  readonly realPath: string;
+  readonly sha256: string;
+}
+
+let pinnedToolchain: PinnedToolchain | null | undefined;
+
+function pinnedTypeScript(): PinnedToolchain | null {
+  if (pinnedToolchain !== undefined) return pinnedToolchain;
+  pinnedToolchain = null;
+  try {
+    const pkgJson = require.resolve("typescript/package.json");
+    const realPath = fs.realpathSync(path.join(path.dirname(pkgJson), "bin", "tsc"));
+    const sha256 = createHash("sha256").update(fs.readFileSync(realPath)).digest("hex");
+    pinnedToolchain = { realPath, sha256 };
+  } catch {
+    pinnedToolchain = null;
+  }
+  return pinnedToolchain;
+}
+
+function samePath(left: string, right: string): boolean {
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+function isPinnedToolchain(script: string): boolean {
+  const pinned = pinnedTypeScript();
+  if (pinned === null) return false;
+  try {
+    const realPath = fs.realpathSync(script);
+    if (!samePath(realPath, pinned.realPath)) return false;
+    return createHash("sha256").update(fs.readFileSync(realPath)).digest("hex") === pinned.sha256;
+  } catch {
+    return false;
+  }
 }
 
 function denial(rule: string, reason: string): PolicyDenial {
@@ -269,7 +321,7 @@ function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string)
       index += 1;
       continue;
     }
-    return pathInside(worktreePath, cwd, arg);
+    return pathInside(worktreePath, cwd, arg) || isPinnedToolchain(arg);
   }
   return sawEval;
 }

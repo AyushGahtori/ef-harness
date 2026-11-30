@@ -182,11 +182,20 @@ export class CombinedRegressionGate {
     if (!existsSync(tsconfig)) {
       return okStep("typecheck", sources.length === 0 ? "" : "no project tsconfig", started);
     }
+    const flags = ["--noEmit", "--pretty", "false", "-p", tsconfig];
+    // A fresh merge worktree has no node_modules, so tsc has to come from somewhere else. Prefer
+    // an install that lives inside the worktree: the sandbox runs node only for a script inside
+    // the worktree. Otherwise use the repo-pinned compiler, which the sandbox explicitly allows
+    // through node as a read-only toolchain entry point.
+    const local = worktreeTsc(worktree);
+    if (local !== null) {
+      return this.commandStep("typecheck", worktree, [process.execPath, local, ...flags], started);
+    }
     const tsc = tscBinary();
     if (!tsc) {
       return failStep("typecheck", "typecheck", "tsc is not installed", started);
     }
-    return this.commandStep("typecheck", worktree, [tsc, "--noEmit", "--pretty", "false", "-p", tsconfig], started);
+    return this.commandStep("typecheck", worktree, [tsc.command, ...tsc.prefix, ...flags], started);
   }
 
   private async lintTree(worktree: string): Promise<StepOutcome> {
@@ -387,17 +396,27 @@ function packageScripts(worktree: string): { readonly typecheck: boolean; readon
   }
 }
 
-function tscBinary(): string | null {
+function tscBinary(): { readonly command: string; readonly prefix: readonly string[] } | null {
   try {
     const pkgJson = require.resolve("typescript/package.json");
     const pkg = JSON.parse(readFileSync(pkgJson, "utf8")) as { bin?: { tsc?: string } | string };
     const relative = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.tsc;
     if (!relative) return null;
     const bin = path.join(path.dirname(pkgJson), relative);
-    return existsSync(bin) ? bin : null;
+    if (!existsSync(bin)) return null;
+    // `typescript/bin/tsc` is a Node script with no executable extension (and a shebang Windows
+    // ignores), so spawning it directly fails with ENOENT on Windows. Run it through this Node.
+    const extension = path.extname(bin).toLowerCase();
+    const nativeExecutable = extension === ".exe" || extension === ".cmd" || extension === ".bat" || extension === ".com";
+    return nativeExecutable ? { command: bin, prefix: [] } : { command: process.execPath, prefix: [bin] };
   } catch {
     return null;
   }
+}
+
+function worktreeTsc(worktree: string): string | null {
+  const bin = path.join(worktree, "node_modules", "typescript", "bin", "tsc");
+  return existsSync(bin) ? bin : null;
 }
 
 function featureIdFromPath(file: string): string {

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,9 +17,15 @@ import { OutputSummarizer, stripAnsi } from "../../src/harness-run/summarizer.js
 
 const policy = new CommandPolicyEvaluator();
 const root = path.join(os.tmpdir(), "efh-policy-root");
+const require = createRequire(import.meta.url);
 
 function decision(command: string | readonly string[]) {
   return policy.evaluate({ command, worktreePath: root, cwd: root });
+}
+
+function pinnedTsc(): string {
+  const pkgJson = require.resolve("typescript/package.json");
+  return fs.realpathSync(path.join(path.dirname(pkgJson), "bin", "tsc"));
 }
 
 describe("CommandPolicyEvaluator", () => {
@@ -31,6 +38,34 @@ describe("CommandPolicyEvaluator", () => {
     expect(decision(["eslint", "src"]).allowed).toBe(true);
     expect(decision("vite").allowed).toBe(true);
     expect(decision("next dev").allowed).toBe(true);
+  });
+
+  it("allows the repo-pinned TypeScript compiler outside the worktree", () => {
+    const tsc = pinnedTsc();
+    const typecheck = decision([process.execPath, tsc, "--noEmit", "--pretty", "false", "-p", path.join(root, "tsconfig.json")]);
+    expect(typecheck.allowed).toBe(true);
+  });
+
+  it("denies any other node script outside the worktree, including a copy of the compiler", () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "efh-policy-outside-"));
+    try {
+      const planted = path.join(outside, "evil.js");
+      fs.writeFileSync(planted, "process.exit(0);\n");
+      const foreign = decision([process.execPath, planted]);
+      expect(foreign.allowed).toBe(false);
+      expect(foreign.denials[0]?.rule).toBe("not_allowlisted");
+
+      const copied = path.join(outside, "tsc");
+      fs.copyFileSync(pinnedTsc(), copied);
+      const clone = decision([process.execPath, copied, "--noEmit"]);
+      expect(clone.allowed).toBe(false);
+      expect(clone.denials[0]?.rule).toBe("not_allowlisted");
+
+      const required = decision([process.execPath, "-r", planted, path.join(root, "main.js")]);
+      expect(required.allowed).toBe(false);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("denies git push, checkout, commit, and reset --hard", () => {
