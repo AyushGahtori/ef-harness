@@ -141,6 +141,38 @@ function permissionArgs(raw: unknown): Record<string, unknown> {
   return isRecord(raw) ? raw : {};
 }
 
+/**
+ * The task packet that must ride on the first `session/prompt`. A live run proved the model cannot
+ * see `spec.brief` any other way: opencode starts from an empty session, so a brief-less prompt
+ * makes it report that the task is missing and write nothing.
+ */
+function taskPacket(spec: StartSessionSpec): string {
+  const scope = spec.writeScope.filter((entry) => entry.trim().length > 0);
+  const lines = [
+    "TASK BRIEF:",
+    spec.brief.trim(),
+    "",
+    `WRITE SCOPE (only these paths may be written): ${scope.length > 0 ? scope.join(", ") : "(none)"}`,
+  ];
+  if (spec.mustChecklist.length > 0) {
+    lines.push("", "MUST CHECKLIST:");
+    for (const item of spec.mustChecklist) lines.push(`- ${item}`);
+  }
+  return lines.join("\n");
+}
+
+/** ACP `session/update` content entries carry the landed diff paths of a completed tool call. */
+function toolCallDiffPaths(update: Record<string, unknown>): readonly string[] {
+  const content = Array.isArray(update.content) ? update.content : [];
+  const paths = new Set<string>();
+  for (const entry of content) {
+    if (!isRecord(entry) || entry.type !== "diff") continue;
+    const path = readString(entry.path);
+    if (path) paths.add(path);
+  }
+  return [...paths];
+}
+
 /** opencode 1.19.x reports ACP kind "edit" for both its `edit` and `write` file tools. */
 const TOOL_BY_KIND: Readonly<Record<string, string>> = { edit: "edit" };
 
@@ -795,6 +827,15 @@ export class OpenCodeRuntimeAdapter {
         this.push(session, { type: "assistant_delta", sessionId: session.nativeSessionId, text });
       }
     }
+    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      if (readString(update.status) === "completed") {
+        // Only now are the bytes on disk, so only now is `file_edited` truthful evidence.
+        const paths = toolCallDiffPaths(update);
+        if (paths.length > 0) {
+          this.push(session, { type: "file_edited", sessionId: session.nativeSessionId, paths });
+        }
+      }
+    }
   }
 
   private composePrompt(session: LiveSession, text: string): string {
@@ -802,6 +843,10 @@ export class OpenCodeRuntimeAdapter {
     if (session.compaction?.action === "pinned_compaction") {
       parts.push(session.compaction.compactedBrief);
     }
+    // The first prompt must carry the task packet. opencode has no other channel for the brief, so
+    // a bare "implement the brief" turn left the model with nothing to implement (it answered that
+    // it could not retrieve the brief and wrote no files).
+    if (session.prompts.length === 0) parts.push(taskPacket(session.spec));
     parts.push(text);
     if (session.steering.length > 0) {
       parts.push(session.steering.map((note) => `STEERING: ${note}`).join("\n"));

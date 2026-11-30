@@ -68,7 +68,6 @@ import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot, PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
 
-const DEFAULT_WIN32_OPENCODE_BINARY = "C:\\Users\\Ayush\\AppData\\Roaming\\npm\\opencode.cmd";
 /** Placeholder used only when no provider key is saved; real sessions go through `ProviderRelay`. */
 const FALLBACK_PROBE_BASE_URL = "http://127.0.0.1:18080/v1";
 const META_RUNTIME_PROBE = "runtime_probe_snapshot";
@@ -213,7 +212,9 @@ function defaultOpenCodeBinaryPath(configured?: string): string {
   if (configured && configured.trim().length > 0) return configured.trim();
   const fromEnv = process.env.OPENCODE_BINARY?.trim();
   if (fromEnv && fromEnv.length > 0) return fromEnv;
-  return process.platform === "win32" ? DEFAULT_WIN32_OPENCODE_BINARY : "opencode";
+  if (process.platform !== "win32") return "opencode";
+  const npmGlobal = process.env.APPDATA?.trim();
+  return npmGlobal && npmGlobal.length > 0 ? path.join(npmGlobal, "npm", "opencode.cmd") : "opencode";
 }
 
 function toProviderId(provider: string): opencode.ProviderId {
@@ -440,7 +441,7 @@ export class BuildCoordinator {
   private readonly totalRamGb: number;
   private readonly jobs: opencode.WindowsJobObjectPort = new opencode.OsOpenCodeJob();
   private degradedNotified = false;
-  private attemptToken: string | null = null;
+  private readonly attemptTokens = new Map<string, string>();
   private readonly sandboxJobs = createMemoryJobManager();
   private readonly scheduler = new HeftCriticalPathScheduler();
   private readonly slicer = new KnowledgePacketSlicer();
@@ -928,7 +929,7 @@ export class BuildCoordinator {
       const baseConnection = await this.providerConnection(runtime, keyInfo);
       // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
       const attemptToken = crypto.randomBytes(16).toString("hex");
-      this.attemptToken = attemptToken;
+      this.attemptTokens.set(attemptId, attemptToken);
       const connection: opencode.ProviderConnection = keyInfo
         ? { ...baseConnection, apiKey: attemptToken }
         : baseConnection;
@@ -1184,7 +1185,7 @@ export class BuildCoordinator {
       return { taskId: task.taskId, outcome: "accepted", integrationSha: integration.integrationSha };
     } finally {
       // Retire the attempt credential so a finished attempt can never keep spending.
-      this.attemptToken = null;
+      this.attemptTokens.delete(attemptId);
       this.activeSessions.delete(attemptId);
       if (adapter && sessionId) {
         try {
@@ -1976,7 +1977,7 @@ export class BuildCoordinator {
       apiKey,
       upstreamBaseUrl: route.upstreamBaseUrl,
       basePath: route.basePath,
-      attemptTokens: () => (this.attemptToken === null ? [] : [this.attemptToken]),
+      attemptTokens: () => [...this.attemptTokens.values()],
       onUpstream: (info) => {
         // Proves the model id was accepted upstream without ever logging the key.
         this.emit([

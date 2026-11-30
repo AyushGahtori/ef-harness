@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import os from "node:os";
 import net from "node:net";
 import { AttemptMcpServer, type AttemptMcpDependencies } from "@ef-harness/mcp-server";
@@ -117,7 +118,7 @@ export interface AttemptMcpLease {
  * task packet and log read-only pulls. Without this the session was handed a dead placeholder port.
  */
 export async function openAttemptMcpLease(input: AttemptMcpLeaseInput): Promise<AttemptMcpLease> {
-  const bearerToken = `ef-mcp-${input.attemptId.replace(/[^A-Za-z0-9-]/g, "").slice(0, 24)}`;
+  const bearerToken = `ef-mcp-${input.attemptId.replace(/[^A-Za-z0-9-]/g, "").slice(0, 16)}-${randomBytes(16).toString("hex")}`;
   const server = new AttemptMcpServer({
     lease: {
       projectId: input.projectId,
