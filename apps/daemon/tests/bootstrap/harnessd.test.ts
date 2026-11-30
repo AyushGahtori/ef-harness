@@ -58,7 +58,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("closes a connection that never sends session.hello", async () => {
     const profile = tempProfile("slow");
@@ -75,7 +75,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 20_000);
+  });
 
   it("survives the parent process exiting", async () => {
     const profile = tempProfile("detach");
@@ -95,7 +95,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("parks on version mismatch and truncates the WAL", async () => {
     const profile = tempProfile("park");
@@ -130,7 +130,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await second.stop();
     }
-  }, 40_000);
+  });
 
   it("shuts down on idle only when no window and no active task are left", async () => {
     const profile = tempProfile("idle");
@@ -141,7 +141,7 @@ describe("bootstrap harnessd", () => {
     await waitForExit(daemon.pid, 5_000);
     const receipt = JSON.parse(fs.readFileSync(path.join(profile, "harnessd.shutdown.json"), "utf8")) as { reason: string };
     expect(receipt.reason).toBe("idle");
-  }, 20_000);
+  });
 
   it("stops an active task once and replays the same op_id", async () => {
     const profile = tempProfile("stop");
@@ -170,7 +170,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("keeps running after the viewer disconnects and replays the accepted commit", async () => {
     const profile = tempProfile("survive");
@@ -205,7 +205,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("streams a candidate diff above 1 MB on channel 1", async () => {
     const profile = tempProfile("diff");
@@ -245,7 +245,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("isolates two profiles and replaces a stale session token", async () => {
     const first = await startDaemon({ profile: tempProfile("user-a"), pipe: uniquePipe("user-a"), idleMs: 30_000 });
@@ -276,7 +276,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await restarted.stop();
     }
-  }, 40_000);
+  });
 
   it("replays outbox events in order and asks for a resync on an epoch mismatch", async () => {
     const profile = tempProfile("replay");
@@ -314,7 +314,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("parks an active task on build.stop and returns the same result for the same op_id", async () => {
     const profile = tempProfile("stop");
@@ -337,7 +337,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 20_000);
+  });
 
   it("replaces a reused pid lock and refuses a live process with the same start time", async () => {
     const staleProfile = tempProfile("lock-stale");
@@ -360,7 +360,7 @@ describe("bootstrap harnessd", () => {
     await expect(
       startDaemon({ profile: heldProfile, pipe: uniquePipe("lock-held"), simTask: false, idleMs: 30_000 }),
     ).rejects.toThrow(/already in use/);
-  }, 30_000);
+  });
 
   it("stores a composer message and answers from the saved provider only when a key exists", async () => {
     const profile = tempProfile("chat");
@@ -404,7 +404,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("accepts Stop and Pause when op_id is on the envelope", async () => {
     const profile = tempProfile("envelope");
@@ -430,7 +430,7 @@ describe("bootstrap harnessd", () => {
     } finally {
       await daemon.stop();
     }
-  }, 30_000);
+  });
 
   it("keeps the M1 viewer on escaped text, strict CSP, and Electron isolation defaults", () => {
     const root = repoRoot();

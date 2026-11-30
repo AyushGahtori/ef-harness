@@ -89,9 +89,9 @@ export async function startDaemon(options: {
     });
   }
   // Electron + tsx + three sqlite opens can take a while on a loaded Windows box; the readiness
-    // wait is generous and can be raised further with EF_HARNESS_READY_TIMEOUT_MS.
-    const readyTimeoutMs = Number(process.env.EF_HARNESS_READY_TIMEOUT_MS ?? 90_000);
-    const ready = await waitForReady(options.profile, readyTimeoutMs, () => earlyExit);
+  // wait is generous and can be raised further with EF_HARNESS_READY_TIMEOUT_MS.
+  const readyTimeoutMs = Number(process.env.EF_HARNESS_READY_TIMEOUT_MS ?? 90_000);
+  const ready = await waitForReady(options.profile, readyTimeoutMs, () => earlyExit);
   return {
     profile: options.profile,
     pipe: options.pipe,
@@ -159,7 +159,10 @@ export class PipeClient {
     return new Promise((resolve, reject) => {
       const socket = net.connect(pipePath);
       const client = new PipeClient(socket);
-      const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
+      // The pipe can take as long as daemon startup to accept a connection on a loaded Windows box;
+      // the same env knob governs both waits.
+      const connectTimeoutMs = Number(process.env.EF_HARNESS_READY_TIMEOUT_MS ?? 90_000);
+      const timer = setTimeout(() => reject(new Error("connect timeout")), connectTimeoutMs);
       socket.on("error", (error) => {
         clearTimeout(timer);
         reject(error);

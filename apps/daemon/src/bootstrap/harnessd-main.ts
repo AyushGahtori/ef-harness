@@ -17,6 +17,7 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): HarnessdOp
     simStepMs: numberEnv(env.EF_HARNESS_SIM_STEP_MS, 50),
     diffNote: text(env.EF_HARNESS_DIFF_NOTE, "worker note: grouped print rows"),
     largeDiffBytes: numberEnv(env.EF_HARNESS_LARGE_DIFF_BYTES, 0),
+    exitProcess: (code) => process.exit(code),
   };
 }
 

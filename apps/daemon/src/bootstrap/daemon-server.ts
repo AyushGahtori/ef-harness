@@ -110,6 +110,11 @@ export interface HarnessdOptions {
   readonly probeOnStartup?: boolean;
   readonly autoTriggerPipeline?: boolean;
   readonly buildRunOptions?: BuildRunOptions;
+  /**
+   * Invoked after an idle shutdown finishes. The harnessd process passes `process.exit`;
+   * in-process tests leave it unset so a idle timer cannot kill the runner.
+   */
+  readonly exitProcess?: (code: number) => void;
 }
 
 export interface ShutdownReceipt {
@@ -1383,8 +1388,16 @@ export class HarnessDaemon {
     this.idleTimer = null;
     if (this.stopped || this.opts.idleMs <= 0) return;
     if (this.windowCount() === 0 && !this.task.isActive() && !this.hasActiveRealWork()) {
+      const exitProcess = this.opts.exitProcess;
       this.idleTimer = setTimeout(() => {
-        void this.shutdown("idle");
+        void this.shutdown("idle").then(
+          () => {
+            exitProcess?.(0);
+          },
+          () => {
+            exitProcess?.(1);
+          },
+        );
       }, this.opts.idleMs);
     }
   }
