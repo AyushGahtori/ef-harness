@@ -14,7 +14,15 @@ export { conflictBubblesForLevel, conflictNodes } from "./conflict-bubbling.js";
 export { projectCanvasGraph, initialComfortableZoom } from "./graph-projection.js";
 export { reduceCanvasKey, spatialNeighbor, tabOrderIds } from "./keyboard-navigation.js";
 export { renderCanvasSurface } from "./canvas-surface.js";
-export { projectStateDbEdge, projectStateDbNode } from "./state-db-node.js";
+export { projectCanvasNode, projectStateDbEdge, projectStateDbNode } from "./state-db-node.js";
+export {
+  DaemonArchitectureRepo,
+  createDaemonArchitectureRepo,
+  createDaemonCanvasSlot,
+  parseArchitecturePayload,
+} from "./daemon-architecture-repo.js";
+export type { ArchitectureCanvasViewModel, DaemonCanvasSlot } from "./daemon-architecture-repo.js";
+export type { CanvasGraphNodeParts } from "./state-db-node.js";
 export { cullNodesToViewport } from "./react-flow-canvas-view.js";
 export {
   MemoryGraphEventStream,
