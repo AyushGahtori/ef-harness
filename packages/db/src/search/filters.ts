@@ -92,13 +92,19 @@ export function nodeFilterSql(filters: NormalizedFilters, options: { excludeHidd
   }
   if (options.excludeHiddenChecks) {
     // Each term must be a real boolean. `NOT (NULL OR …)` is NULL and would drop every row.
+    // `materialize.ts` writes sealed checks as `{ visibility: "held_back", sealed: true }`, so both
+    // the visibility vocabulary and the `sealed` flag have to be excluded here; otherwise sealed
+    // rows consume the top-N page before the MCP layer drops them.
     parts.push(`COALESCE(json_extract(n.fields, '$.hidden_check'), 0) NOT IN (1, '1', 'true')
       AND COALESCE(json_type(n.fields, '$.hidden_check'), '') != 'true'
       AND COALESCE(json_extract(n.fields, '$.sealed_oracle'), 0) NOT IN (1, '1', 'true')
       AND COALESCE(json_type(n.fields, '$.sealed_oracle'), '') != 'true'
-      AND lower(COALESCE(json_extract(n.fields, '$.visibility'), '')) != 'hidden'
+      AND COALESCE(json_extract(n.fields, '$.sealed'), 0) NOT IN (1, '1', 'true')
+      AND COALESCE(json_type(n.fields, '$.sealed'), '') != 'true'
+      AND lower(COALESCE(json_extract(n.fields, '$.visibility'), '')) NOT IN ('hidden', 'held_back', 'sealed', 'oracle_only', 'sealed_oracle')
       AND COALESCE(json_extract(n.fields, '$.held_back'), 0) NOT IN (1, '1', 'true')
-      AND COALESCE(json_type(n.fields, '$.held_back'), '') != 'true'`);
+      AND COALESCE(json_type(n.fields, '$.held_back'), '') != 'true'
+      AND lower(COALESCE(n.status, '')) != 'sealed'`);
   }
   return { sql: parts.join(" AND "), params };
 }

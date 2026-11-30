@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createCompletenessGateRunner, type LeafAuditInput } from "@ef-harness/completeness-gate";
 import { GitSafetyScanner } from "@ef-harness/git-engine";
-import { HarnessRunEngine } from "@ef-harness/sandbox";
+import { HarnessRunEngine, WarmExecutionPool } from "@ef-harness/sandbox";
 import {
   CleanVerifierRunner,
   type CasRetention,
@@ -41,6 +41,9 @@ export class CombinedRegressionGate {
     this.telemetryDir = mkdtempSync(path.join(tmpdir(), "ef-mq-telemetry-"));
     this.harness = new HarnessRunEngine({
       telemetryDbPath: path.join(this.telemetryDir, "telemetry.db"),
+      // The default pool has two slots, so a single feature's two suite scripts (journey +
+      // sealed/step-3b) saturate it and every other feature serialises behind them.
+      selector: new WarmExecutionPool({ size: 6 }),
     });
     this.verifier = new CleanVerifierRunner({
       slots: {

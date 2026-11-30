@@ -47,6 +47,8 @@ export interface AcceptanceCheckSpec {
    * optional `{ tests: [{ status }] }` reporter body instead of the `ef-oracle@1` protocol.
    */
   readonly legacy?: boolean;
+  /** `feature_journey` marks the planned journey check that gates landing on `harness/integration`. */
+  readonly gate?: "feature_journey";
 }
 
 export interface AcceptancePlan {
@@ -148,6 +150,7 @@ interface RawCheck {
   readonly exportName?: string;
   readonly command?: readonly string[];
   readonly preservation?: boolean;
+  readonly gate?: "feature_journey";
 }
 
 function specFromRaw(raw: RawCheck, fallbackRequirementId: string): AcceptanceCheckSpec {
@@ -170,6 +173,7 @@ function specFromRaw(raw: RawCheck, fallbackRequirementId: string): AcceptanceCh
   if (raw.exportName) spec.exportName = raw.exportName;
   if (raw.command) spec.command = raw.command;
   if (raw.preservation) spec.preservation = true;
+  if (raw.gate !== undefined) spec.gate = raw.gate;
   return spec;
 }
 
@@ -220,6 +224,7 @@ function visibleRawChecks(db: ProjectStateDb, featureId: string, requirementIds:
         ? { command: fields.command as string[] }
         : {}),
       ...(fields.preservation === true ? { preservation: true } : {}),
+      ...(fields.gate === "feature_journey" ? { gate: "feature_journey" as const } : {}),
     };
     featureScoped.push(raw);
     if ([...requirementIdsOfCheck].some((rid) => wanted.has(rid))) requirementScoped.push(raw);

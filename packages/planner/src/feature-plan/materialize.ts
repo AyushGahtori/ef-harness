@@ -37,8 +37,15 @@ export function materialize(input: MaterializeInput): RelationSource[] {
     for (const check of task.checks) sources.push(visibleCheckNode(check, input.featureId));
   }
   if (full || input.includeTaskIds?.has(input.plan.integration.id)) {
-    const journeyAlready = sources.some((source) => source.id === input.plan.journeyCheck.id);
-    if (!journeyAlready) sources.push(visibleCheckNode(input.plan.journeyCheck, input.featureId));
+    // The journey check may already be present because the integration task lists it. Tag that
+    // existing source instead of skipping it, so the queue can still find the feature journey.
+    const journeyIndex = sources.findIndex((source) => source.id === input.plan.journeyCheck.id);
+    const existing = journeyIndex >= 0 ? sources[journeyIndex] : undefined;
+    if (existing !== undefined) {
+      sources[journeyIndex] = { ...existing, fields: { ...existing.fields, gate: "feature_journey" } };
+    } else {
+      sources.push(visibleCheckNode(input.plan.journeyCheck, input.featureId, "feature_journey"));
+    }
   }
   for (const sealed of input.sealed) {
     const requirementId = sealed.requirementIds[0];
@@ -151,6 +158,7 @@ function visibleCheckNode(
     readonly example: { readonly input: string; readonly expected: string; readonly assertion: string };
   },
   featureId: string,
+  gate?: "feature_journey",
 ): RelationSource {
   return {
     id: check.id,
@@ -168,6 +176,7 @@ function visibleCheckNode(
       feature: featureId,
       verifies: check.requirementIds,
       belongs_to: [featureId],
+      ...(gate === undefined ? {} : { gate }),
     },
   };
 }

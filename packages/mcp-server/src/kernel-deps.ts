@@ -69,6 +69,15 @@ export function ruleMatchesTags(fields: unknown, tags: readonly string[]): boole
 }
 
 export function bindKnowledgeService(graph: KnowledgeGraphRepo, search: DbKnowledgeSearch): KnowledgeSearchService {
+  // Defense in depth: search filters already drop concealed rows, but every read path maps to
+  // `visibility: "held_back"` and is dropped here too, so a sealed check can never reach a worker
+  // through `kb.*` even if a query forgets the filter (listRulesForTags paginates unfiltered).
+  const visibleNode = (id: string): KnowledgeNode | null => {
+    const node = graph.getNode(id);
+    if (!node) return null;
+    const mapped = toKnowledgeNode(node);
+    return mapped.visibility === "visible" ? mapped : null;
+  };
   return {
     async currentRevision() {
       return graph.currentRevision();
@@ -80,20 +89,20 @@ export function bindKnowledgeService(graph: KnowledgeGraphRepo, search: DbKnowle
       );
       const nodes: KnowledgeNode[] = [];
       for (const hit of page.items) {
-        const node = graph.getNode(hit.id);
-        if (node) nodes.push(toKnowledgeNode(node));
+        const node = visibleNode(hit.id);
+        if (node) nodes.push(node);
       }
       return nodes;
     },
     async get(input) {
       if (input.latest || input.version === undefined) {
-        const current = graph.getNode(input.id);
-        return current ? toKnowledgeNode(current) : null;
+        return visibleNode(input.id);
       }
-      return historicalNode(graph, input.id, input.version);
+      const historical = historicalNode(graph, input.id, input.version);
+      return historical !== null && historical.visibility === "visible" ? historical : null;
     },
     async neighbors(input) {
-      const source = graph.getNode(input.id);
+      const source = visibleNode(input.id);
       if (!source) return null;
       const allowed = input.edgeTypes === undefined ? null : new Set(input.edgeTypes);
       const sets: {
@@ -109,8 +118,8 @@ export function bindKnowledgeService(graph: KnowledgeGraphRepo, search: DbKnowle
           if (allowed && !allowed.has(type)) continue;
           const neighbors: KnowledgeNode[] = [];
           for (const id of ids) {
-            const node = graph.getNode(id);
-            if (node) neighbors.push(toKnowledgeNode(node));
+            const node = visibleNode(id);
+            if (node) neighbors.push(node);
           }
           sets.push({
             node: input.id,
@@ -121,29 +130,29 @@ export function bindKnowledgeService(graph: KnowledgeGraphRepo, search: DbKnowle
           });
         }
       }
-      return { source: toKnowledgeNode(source), sets };
+      return { source, sets };
     },
     async contract(input) {
       let resolved: KnowledgeNode | null;
       if (input.latest || input.version === undefined) {
-        const current = graph.getNode(input.id);
-        resolved = current ? toKnowledgeNode(current) : null;
+        resolved = visibleNode(input.id);
       } else {
-        resolved = historicalNode(graph, input.id, input.version);
+        const historical = historicalNode(graph, input.id, input.version);
+        resolved = historical !== null && historical.visibility === "visible" ? historical : null;
       }
       if (!resolved || resolved.kind !== "contract") return null;
       return resolved;
     },
     async why(input) {
-      const start = graph.getNode(input.id);
+      const start = visibleNode(input.id);
       if (!start) return null;
-      const nodes = [toKnowledgeNode(start)];
-      const seen = new Set<string>([start.id]);
+      const nodes = [start];
+      const seen = new Set<string>([input.id]);
       for (const item of graph.impactWalk(input.id).nodes) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
-        const node = graph.getNode(item.id);
-        if (node) nodes.push(toKnowledgeNode(node));
+        const node = visibleNode(item.id);
+        if (node) nodes.push(node);
       }
       return { nodes };
     },
@@ -157,7 +166,7 @@ export function bindKnowledgeService(graph: KnowledgeGraphRepo, search: DbKnowle
             : { kinds: ["rule"], status: "active", limit: 500 },
         );
         for (const item of page.items) {
-          const node = graph.getNode(item.id);
+          const node = visibleNode(item.id);
           if (!node || node.status !== "active") continue;
           if (!ruleMatchesTags(node.fields, input.tags)) continue;
           rules.push({ id: node.id, title: node.title });

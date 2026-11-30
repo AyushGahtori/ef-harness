@@ -44,7 +44,7 @@ const lanes = [
   },
   {
     name: "e2e",
-    wave: 1,
+    wave: 2,
     description: "full-lifecycle certification journey (4 files)",
     steps: [
       [
@@ -62,37 +62,37 @@ const lanes = [
   },
   {
     name: "integrator",
-    wave: 1,
+    wave: 2,
     description: "integrator suite (serial files)",
     steps: [["pnpm", "--filter", "@ef-harness/integrator", "exec", "vitest", "run", "--no-file-parallelism"]],
   },
   {
     name: "verifier",
-    wave: 2,
+    wave: 4,
     description: "verifier suite",
     steps: [["pnpm", "--filter", "@ef-harness/verifier", "exec", "vitest", "run", "--maxWorkers=1"]],
   },
   {
     name: "steering",
-    wave: 2,
+    wave: 4,
     description: "steering suite",
     steps: [["pnpm", "--filter", "@ef-harness/steering", "exec", "vitest", "run", "--maxWorkers=1"]],
   },
   {
     name: "adapters",
-    wave: 2,
+    wave: 3,
     description: "runtime-adapters suite",
     steps: [["pnpm", "--filter", "@ef-harness/runtime-adapters", "exec", "vitest", "run", "--maxWorkers=1"]],
   },
   {
     name: "renderer",
-    wave: 3,
+    wave: 5,
     description: "renderer suite",
     steps: [["pnpm", "--filter", "@ef-harness/renderer", "exec", "vitest", "run", "--maxWorkers=2"]],
   },
   {
     name: "static",
-    wave: 3,
+    wave: 5,
     description: "eslint + harmony",
     steps: [
       ["pnpm", "exec", "eslint", "."],

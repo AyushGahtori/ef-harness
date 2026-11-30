@@ -252,7 +252,7 @@ describe("project merge queue", () => {
             "import { appendFileSync } from 'node:fs';",
             `const file = ${JSON.stringify(proof)};`,
             `appendFileSync(file, '${id} start ' + Date.now() + '\\n');`,
-            "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80);",
+            "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);",
             `appendFileSync(file, '${id} end ' + Date.now() + '\\n');`,
             `console.log(${JSON.stringify(id)});`,
             "",

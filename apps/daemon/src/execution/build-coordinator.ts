@@ -1143,27 +1143,6 @@ export class BuildCoordinator {
           },
         ]);
 
-        // The injected test executor writes after the turn, so containment is asserted only for a real
-        // run, where the worker's writes have already happened by the time the turn returns.
-        if (options.taskExecutor === undefined) {
-          const containment = assertAttemptContainment({
-            worktreePath,
-            mainRepoPath: runtime.workspaceDir,
-            mainRepoBaseline,
-            writeScope: task.writeScope,
-          });
-          if (containment !== null) {
-            this.emit([
-              {
-                type: "build.task_failed",
-                payload: { taskId: task.taskId, attemptId, reason: containment.reason, ...containment.detail },
-              },
-            ]);
-            this.activeSessions.delete(attemptId);
-            return { taskId: task.taskId, outcome: "failed" };
-          }
-        }
-
         if (options.taskExecutor) {
           await options.taskExecutor({
             taskId: task.taskId,
@@ -1177,6 +1156,26 @@ export class BuildCoordinator {
             sessionId,
             childEnv: adapter.inspect(sessionId).childEnv,
           });
+        }
+
+        // Containment is asserted after every write path, including the injected test executor:
+        // a write that escapes the attempt worktree into the main repository must fail the attempt
+        // no matter which seam produced it.
+        const containment = assertAttemptContainment({
+          worktreePath,
+          mainRepoPath: runtime.workspaceDir,
+          mainRepoBaseline,
+          writeScope: task.writeScope,
+        });
+        if (containment !== null) {
+          this.emit([
+            {
+              type: "build.task_failed",
+              payload: { taskId: task.taskId, attemptId, reason: containment.reason, ...containment.detail },
+            },
+          ]);
+          this.activeSessions.delete(attemptId);
+          return { taskId: task.taskId, outcome: "failed" };
         }
       } else {
         const worker = options.fallbackWorker ?? this.opts.fallbackWorker;
@@ -2038,26 +2037,64 @@ export class BuildCoordinator {
     });
     if (plan.checks.length === 0) return null;
 
-    // The feature journey is the same executable oracle, run against the merged feature tip.
+    // The planned journey check gates landing; fall back to every feature check when the plan was
+    // materialized before journey tagging existed.
+    const journeyChecks = plan.checks.filter((check) => check.gate === "feature_journey");
+    const checksToRun = journeyChecks.length > 0 ? journeyChecks : plan.checks;
     const sandbox = this.createCheckSandbox(runtime);
     let slot = "";
     let checksPass = true;
     const checkIds: string[] = [];
+    let staticAuditClean = false;
+    let auditedPaths: string[] = [];
+    let changedFiles: readonly ChangedFile[] = [];
     try {
       slot = git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
-      for (const spec of plan.checks) {
+      for (const spec of checksToRun) {
         checkIds.push(spec.checkId);
         const run = await sandbox.runner.run({ attemptId: `land-${featureId}`, checkoutPath: slot, spec });
         if (run.status !== "pass") checksPass = false;
+      }
+      // Real feature-level static audit over the merged tip (the integrator's own commits included).
+      const changed = readChangedWorkspaceFiles(git, integrationBase, tip, slot);
+      changedFiles = changed.changedFiles;
+      auditedPaths = [
+        ...new Set([
+          ...changed.changedFiles.map((file) => normalizePosixRel(file.path)),
+          ...this.existingScopedPaths(slot, featureTasks.flatMap((task) => task.writeScope)),
+        ]),
+      ];
+      const report = createCompletenessGateRunner().runLeafStaticAudit(
+        verifierLeafAudit({
+          taskId: `feature:${featureId}`,
+          featureId,
+          baseRef: integrationBase,
+          candidateRef: tip,
+          writeScope: featureTasks.flatMap((task) => task.writeScope).length > 0 ? [...new Set(featureTasks.flatMap((task) => task.writeScope))] : ["**"],
+          files: changedFiles,
+          workspaceFiles: changed.workspaceFiles,
+          vaultSecrets: [],
+        }),
+      );
+      staticAuditClean = report.passed;
+      if (!report.passed) {
+        this.emit([
+          {
+            type: "build.feature_refused",
+            payload: { featureId, reason: "static_audit", findings: report.findings.slice(0, 5) },
+          },
+        ]);
       }
     } finally {
       if (slot.length > 0) git.removeSlot(slot);
     }
 
-    const staticAuditPaths = this.diffPaths(runtime.workspaceDir, integrationBase, tip);
-    const scopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
+    // Only scopes that actually exist on the merged tip can be covered by the audit.
+    const scopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))].filter((scope) =>
+      auditedPaths.some((audited) => audited === scope || audited.startsWith(scope) || scope.startsWith(audited)),
+    );
     const screenBearing = plan.checks.some((check) => check.surface === "browser" || check.kind === "ui");
-    const entryPoint = plan.checks[0]?.entryPoint ?? "";
+    const entryPoint = (journeyChecks[0] ?? plan.checks[0])?.entryPoint ?? "";
     return {
       featureId,
       featureRef: `refs/heads/harness/f/${featureId}`,
@@ -2077,7 +2114,7 @@ export class BuildCoordinator {
             id: `static:${task.taskId}`,
             gate: "static_audit" as const,
             version: 1,
-            status: "pass",
+            status: staticAuditClean ? "pass" : "fail",
           })),
           ...checkIds.map((id) => ({
             id,
@@ -2094,9 +2131,35 @@ export class BuildCoordinator {
       requirementIds,
       checkIds,
       journeyEntryPoint: entryPoint,
-      staticAuditPaths,
+      staticAuditPaths: auditedPaths.length > 0 ? auditedPaths : this.diffPaths(runtime.workspaceDir, integrationBase, tip),
       seriousFindingIds: [],
     };
+  }
+
+  /** Existing files on the merged tip that a declared write scope names or covers. */
+  private existingScopedPaths(checkoutPath: string, scopes: readonly string[]): string[] {
+    const found: string[] = [];
+    for (const scope of scopes) {
+      const literal = scope.replaceAll("\\", "/").replace(/^\.\//, "");
+      if (literal.length === 0 || /[*?{[!]/.test(literal)) continue;
+      const absolute = path.join(checkoutPath, ...literal.split("/"));
+      if (fs.existsSync(absolute)) {
+        found.push(literal);
+        continue;
+      }
+      // A scope may name a directory; count the files it contains as audited paths.
+      if (fs.existsSync(path.dirname(absolute))) {
+        try {
+          for (const entry of fs.readdirSync(path.dirname(absolute))) {
+            const rel = path.posix.join(path.posix.dirname(literal), entry);
+            if (fs.statSync(path.join(checkoutPath, ...rel.split("/"))).isFile()) found.push(rel);
+          }
+        } catch {
+          // A vanished directory is simply not audited.
+        }
+      }
+    }
+    return [...new Set(found)];
   }
 
   /** Paths changed between two commits in the project repository. */
