@@ -16,7 +16,7 @@ import {
   openCanvasDaemonSession,
 } from "../../src/canvas/session.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
-import { DEFAULT_MAX_LEAF_TASKS_PER_FEATURE, PlanningStage } from "../../src/pipeline/planning-stage.js";
+import { DEFAULT_MAX_LEAF_TASKS_TOTAL, PlanningStage } from "../../src/pipeline/planning-stage.js";
 
 const closers: Array<() => Promise<void> | void> = [];
 const dirs: string[] = [];
@@ -339,10 +339,12 @@ function horseTinderPlanningFeatures() {
 
 /**
  * The settled-interview shape measured in the field: spec expansion matrix cells materialize ~200
- * requirement specs, and one feature owns nearly all of them. Historically every spec became its
- * own leaf task (and its own documentation shard), so this fixture is what pins the leaf bound.
+ * requirement specs, and one feature owns nearly all of them. `slices` mimics cells that carry a
+ * screen/flow key (one entry point per slice); with one slice the planner falls back to contiguous
+ * chunks of the requirement list.
  */
-function bulkProfilePlanningSpecs(count: number) {
+function bulkProfilePlanningSpecs(count: number, options: { readonly slices?: number } = {}) {
+  const sliceCount = Math.max(1, options.slices ?? 1);
   const features = [
     {
       id: "F-Profiles",
@@ -356,6 +358,7 @@ function bulkProfilePlanningSpecs(count: number) {
   ];
   const requirements = Array.from({ length: count }, (_, index) => {
     const ordinal = String(index + 1).padStart(3, "0");
+    const slice = sliceCount === 1 ? "" : `-${String((index % sliceCount) + 1)}`;
     return {
       id: `REQ-BULK-${ordinal}`,
       featureId: "F-Profiles",
@@ -364,7 +367,7 @@ function bulkProfilePlanningSpecs(count: number) {
       oracleSketch: `Outcome ${ordinal} is observable after the behavior runs.`,
       touches: ["interactive_ui"],
       kind: "ui" as const,
-      entryPoint: "role=main[name=Profiles]",
+      entryPoint: `role=main[name=Profiles${slice}]`,
       files: [`src/profiles/bulk-${ordinal}.ts`],
     };
   });
@@ -598,8 +601,8 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     expect(result.reason).toBe("paperwork_budget_exceeded");
   }, 60_000);
 
-  it("bounds wave-1 leaf tasks per feature by grouping expanded requirement specs without losing traceability", async () => {
-    expect(DEFAULT_MAX_LEAF_TASKS_PER_FEATURE).toBe(40);
+  it("bounds wave-1 leaf tasks by slicing expanded requirement specs inside the global ceiling", async () => {
+    expect(DEFAULT_MAX_LEAF_TASKS_TOTAL).toBe(16);
     const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-leaf-bound-"));
     dirs.push(rootDir);
     const workspaceDir = path.join(rootDir, "workspace");
@@ -630,23 +633,31 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
       (task) => task.band === "wave1" && !task.taskId.startsWith("integration-"),
     );
     expect(leaves.length).toBeGreaterThan(0);
-    expect(leaves.length).toBeLessThanOrEqual(DEFAULT_MAX_LEAF_TASKS_PER_FEATURE);
-    // Grouping, not dropping: each leaf carries several requirement specs.
+    expect(leaves.length).toBeLessThanOrEqual(DEFAULT_MAX_LEAF_TASKS_TOTAL);
+    expect(planResult.leafPlan.leafTaskCount).toBe(leaves.length);
+    expect(planResult.leafPlan.maxLeafTasksTotal).toBe(DEFAULT_MAX_LEAF_TASKS_TOTAL);
+    expect(planResult.leafPlan.deadlineExceeded).toBe(false);
+    expect(planResult.leafPlan.planningDeadlineMs).toBe(60_000);
+    expect(planResult.leafPlan.warnings).toEqual([]);
+    // Slicing, not dropping: each leaf carries several requirement specs and every spec keeps an
+    // implementing task (the expanded `implementsRequirementIds` below is the proof of coverage).
     expect(leaves.some((task) => task.implementsRequirementIds.length > 1)).toBe(true);
     const implemented = leaves.flatMap((task) => [...task.implementsRequirementIds]).sort();
     expect(implemented).toEqual(bulk.requirements.map((requirement) => requirement.id).sort());
     expect(planResult.traceability.passed).toBe(true);
     expect(planResult.traceability.unimplementedRequirements).toEqual([]);
     expect(planResult.traceability.unverifiedRequirements).toEqual([]);
+    expect(planResult.traceability.visibleCheckCount).toBeGreaterThanOrEqual(leaves.length);
+    expect(planResult.traceability.sealedCheckCount).toBeGreaterThan(0);
     expect(planResult.compilation.ok).toBe(true);
-  }, 300_000);
+  }, 120_000);
 
-  it("honours an explicit maxLeafTasksPerFeature from stage options and from run input", async () => {
+  it("honours the global leaf ceiling and an explicit per-feature override", async () => {
     const runBound = async (args: {
       readonly projectId: string;
       readonly dirPrefix: string;
-      readonly stageOption?: number;
-      readonly runInput?: number;
+      readonly totalCeiling?: number;
+      readonly perFeature?: number;
     }) => {
       const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), args.dirPrefix));
       dirs.push(rootDir);
@@ -658,15 +669,16 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
         stateDb,
         workspaceDir: path.join(rootDir, "workspace"),
         now: () => 1_700_000_000_000,
-        ...(args.stageOption !== undefined ? { maxLeafTasksPerFeature: args.stageOption } : {}),
+        ...(args.totalCeiling !== undefined ? { maxLeafTasksTotal: args.totalCeiling } : {}),
       });
-      const bulk = bulkProfilePlanningSpecs(24);
+      // Three screen slices so slicing (not chunking) drives the first leaf count.
+      const bulk = bulkProfilePlanningSpecs(24, { slices: 3 });
       const result = await planning.run({
         projectId: args.projectId,
         projectKind: "mobile_web",
         features: bulk.features,
         requirements: bulk.requirements,
-        ...(args.runInput !== undefined ? { maxLeafTasksPerFeature: args.runInput } : {}),
+        ...(args.perFeature !== undefined ? { maxLeafTasksPerFeature: args.perFeature } : {}),
       });
       if (!result.ok) {
         throw new Error(`PlanningStage rejected (${result.reason}): ${result.message}`);
@@ -676,36 +688,73 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
           (task) => task.band === "wave1" && !task.taskId.startsWith("integration-"),
         ),
         requirementIds: bulk.requirements.map((requirement) => requirement.id).sort(),
+        leafPlan: result.leafPlan,
         traceability: result.traceability,
       };
     };
 
-    const viaOptions = await runBound({
+    const sliced = await runBound({
       projectId: "horse-tinder-bound-options",
       dirPrefix: "ef-plan-leaf-bound-options-",
-      stageOption: 6,
+      totalCeiling: 2,
     });
-    expect(viaOptions.leaves.length).toBeGreaterThan(0);
-    expect(viaOptions.leaves.length).toBeLessThanOrEqual(6);
-    expect(viaOptions.leaves.flatMap((task) => [...task.implementsRequirementIds]).sort()).toEqual(
-      viaOptions.requirementIds,
+    expect(sliced.leaves.length).toBeGreaterThan(0);
+    expect(sliced.leaves.length).toBeLessThanOrEqual(2);
+    // Three screen slices were merged down to the wave ceiling, and the merge is reported.
+    expect(sliced.leafPlan.features[0]?.sliceTaskCount).toBe(3);
+    expect(sliced.leafPlan.leafTaskCount).toBe(2);
+    expect(sliced.leafPlan.mergedLeafCount).toBeGreaterThanOrEqual(1);
+    expect(sliced.leaves.flatMap((task) => [...task.implementsRequirementIds]).sort()).toEqual(
+      sliced.requirementIds,
     );
-    expect(viaOptions.traceability.passed).toBe(true);
+    expect(sliced.traceability.passed).toBe(true);
 
-    const viaInput = await runBound({
+    const overridden = await runBound({
       projectId: "horse-tinder-bound-input",
       dirPrefix: "ef-plan-leaf-bound-input-",
-      stageOption: 12,
-      runInput: 4,
+      totalCeiling: 2,
+      perFeature: 1,
     });
-    expect(viaInput.leaves.length).toBeGreaterThan(0);
-    // The run input overrides the stage-wide default so one project can plan a large feature tighter.
-    expect(viaInput.leaves.length).toBeLessThanOrEqual(4);
-    expect(viaInput.leaves.flatMap((task) => [...task.implementsRequirementIds]).sort()).toEqual(
-      viaInput.requirementIds,
+    expect(overridden.leaves.length).toBe(1);
+    expect(overridden.leaves.flatMap((task) => [...task.implementsRequirementIds]).sort()).toEqual(
+      overridden.requirementIds,
     );
-    expect(viaInput.traceability.passed).toBe(true);
-  }, 180_000);
+    expect(overridden.traceability.passed).toBe(true);
+  }, 120_000);
+
+  it("refuses instead of emitting an untraceable plan when the planning deadline is blown", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-deadline-"));
+    dirs.push(rootDir);
+    const workspaceDir = path.join(rootDir, "workspace");
+    const stateDb = openProjectStateDb({ projectId: "horse-tinder-deadline", rootDir });
+    closers.unshift(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+
+    const bulk = bulkProfilePlanningSpecs(12);
+    const planning = new PlanningStage({
+      stateDb,
+      workspaceDir,
+      now: () => 1_700_000_000_000,
+      // A zero time-box is already blown before the plan is traceable, which must fail closed.
+      planningDeadlineMs: 0,
+    });
+    const result = await planning.run({
+      projectId: "horse-tinder-deadline",
+      projectKind: "mobile_web",
+      features: bulk.features,
+      requirements: bulk.requirements,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.reason).toBe("planning_deadline_exceeded");
+    expect(result.traceability).toBeNull();
+    expect(result.compilation).toBeNull();
+    expect(result.message).toContain("deadline");
+    // Refusing means no plan preview is written, so nothing untraceable can be approved.
+    expect(fs.existsSync(path.join(workspaceDir, ".ef-harness", "plans"))).toBe(false);
+  }, 60_000);
 
   it("succeeds end-to-end for Horse Tinder, storing compiled briefs in state.db and exporting Markdown & Mermaid files", async () => {
     const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-horse-e2e-"));

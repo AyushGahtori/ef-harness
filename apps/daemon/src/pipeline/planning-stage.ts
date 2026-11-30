@@ -140,17 +140,23 @@ export interface PlanningEntitySpec {
 }
 
 /**
- * Conservative default bound on compiled wave-1 leaf tasks per feature.
+ * Conservative default ceiling on compiled wave-1 leaf tasks for the whole wave.
  *
- * Spec expansion rewrites every interview criterion into a matrix of requirement specs (~200 specs
- * for a settled 10-criterion interview), and each spec used to become its own leaf task, its own
- * documentation shard, and its own worker session — more work than a real build envelope can fund.
- * When a feature carries more requirement specs than this bound, the specs are grouped into this
- * many leaf tasks (each leaf implements several requirements) instead of being dropped, so the
- * compiled graph still shows every requirement implemented by exactly one task and verified by at
- * least one check.
+ * Spec expansion rewrites each interview criterion into a matrix of requirement specs (~200 specs
+ * for a settled 10-criterion interview). Expansion cells are acceptance coverage, not units of
+ * work: turning every spec into its own leaf task, documentation shard, and worker session made a
+ * small app cost ~200 sessions, which no real build envelope can fund. The ceiling is divided
+ * across the active features, and requirement specs are grouped into slice leaves — one leaf per
+ * (feature × matrix/screen/flow) where the cells carry that grouping — so each leaf implements a
+ * coherent slice. Grouped requirements keep exactly one implementing task and at least one check.
  */
-export const DEFAULT_MAX_LEAF_TASKS_PER_FEATURE = 40;
+export const DEFAULT_MAX_LEAF_TASKS_TOTAL = 16;
+
+/**
+ * Default planning time-box. Past it the stage stops expanding task briefs (and refuses outright if
+ * the plan is not traceable yet) instead of spending minutes compiling paperwork.
+ */
+export const DEFAULT_PLANNING_DEADLINE_MS = 60_000;
 
 export interface PlanningStageOptions {
   readonly stateDb: ProjectStateDb;
@@ -160,11 +166,20 @@ export interface PlanningStageOptions {
   readonly slicer?: KnowledgePacketSlicer;
   readonly now?: () => number;
   /**
-   * Upper bound on compiled wave-1 leaf tasks per feature; requirements beyond the bound are
-   * grouped into shared leaf tasks. Defaults to {@link DEFAULT_MAX_LEAF_TASKS_PER_FEATURE}; values
-   * below 1 or non-finite values fall back to that default so the bound cannot be disabled.
+   * Explicit upper bound on compiled wave-1 leaf tasks per feature. When omitted, the bound is
+   * `max(1, floor(maxLeafTasksTotal / activeFeatureCount))` so the wave stays inside the total
+   * ceiling. Requirements beyond the bound are grouped into shared slice leaves, never dropped.
    */
   readonly maxLeafTasksPerFeature?: number;
+  /**
+   * Hard ceiling on compiled wave-1 leaf tasks across every feature of the wave; leaves over the
+   * ceiling are merged, never dropped. Defaults to {@link DEFAULT_MAX_LEAF_TASKS_TOTAL}.
+   */
+  readonly maxLeafTasksTotal?: number;
+  /**
+   * Planning time-box in milliseconds. Defaults to {@link DEFAULT_PLANNING_DEADLINE_MS}.
+   */
+  readonly planningDeadlineMs?: number;
 }
 
 export interface PlanningStageInput {
@@ -193,10 +208,14 @@ export interface PlanningStageInput {
   readonly featureModel?: PlannerOracleModel;
   readonly omitChecksForRequirementIds?: readonly string[];
   /**
-   * Per-run override of {@link PlanningStageOptions.maxLeafTasksPerFeature}. A daemon caller may
-   * plan a large feature tighter without rebuilding the stage.
+   * Per-run override of {@link PlanningStageOptions.maxLeafTasksPerFeature}. Wins over the bound
+   * computed from `maxLeafTasksTotal`; the total ceiling still merges over-budget leaves.
    */
   readonly maxLeafTasksPerFeature?: number;
+  /** Per-run override of {@link PlanningStageOptions.maxLeafTasksTotal}. */
+  readonly maxLeafTasksTotal?: number;
+  /** Per-run override of {@link PlanningStageOptions.planningDeadlineMs}. */
+  readonly planningDeadlineMs?: number;
 }
 
 export interface CompiledTaskSummary {
@@ -253,6 +272,36 @@ export interface PlanPreviewSummary {
   readonly preview: PlanPreview;
 }
 
+export interface LeafTaskFeatureSummary {
+  readonly featureId: string;
+  readonly sliceCount: number;
+  readonly sliceTaskCount: number;
+  readonly leafTaskCount: number;
+  readonly requirementCount: number;
+}
+
+/**
+ * Honest accounting of the wave-1 leaf budget: how many requirement specs were synthesized into
+ * how many slice leaves, which leaves were merged to respect the ceiling, and whether the planning
+ * time-box cut brief expansion short. Rendered into `master-plan.md` so the plan preview shows the
+ * real session count and its provenance.
+ */
+export interface LeafTaskPlanSummary {
+  readonly maxLeafTasksTotal: number;
+  readonly maxLeafTasksPerFeature: number;
+  readonly leafTaskCount: number;
+  readonly integrationTaskCount: number;
+  readonly requirementSpecCount: number;
+  readonly requirementGroupCount: number;
+  readonly mergedLeafCount: number;
+  readonly features: readonly LeafTaskFeatureSummary[];
+  readonly planningDeadlineMs: number;
+  readonly planningElapsedMs: number;
+  readonly deadlineExceeded: boolean;
+  readonly fallbackBriefCount: number;
+  readonly warnings: readonly string[];
+}
+
 export interface PlanningStageSuccess {
   readonly ok: true;
   readonly status: "accepted";
@@ -268,6 +317,7 @@ export interface PlanningStageSuccess {
   readonly compilation: CompilationResult;
   readonly exportedFiles: ExportedPlanFiles;
   readonly planPreview: PlanPreviewSummary;
+  readonly leafPlan: LeafTaskPlanSummary;
 }
 
 export interface PlanningStageFailure {
@@ -279,7 +329,8 @@ export interface PlanningStageFailure {
     | "feature_architecture_rejected"
     | "traceability_gate_failed"
     | "oversized_must_task"
-    | "feature_plan_rejected";
+    | "feature_plan_rejected"
+    | "planning_deadline_exceeded";
   readonly message: string;
   readonly masterPlan: MasterPlan | null;
   readonly phase0Recipes: readonly Phase0Recipe[];
@@ -306,7 +357,9 @@ export class PlanningStage {
   private readonly defaultFeatureModel: PlannerOracleModel | undefined;
   private readonly slicer: KnowledgePacketSlicer;
   private readonly now: () => number;
-  private readonly maxLeafTasksPerFeature: number;
+  private readonly maxLeafTasksPerFeature: number | undefined;
+  private readonly maxLeafTasksTotal: number;
+  private readonly planningDeadlineMs: number;
 
   constructor(options: PlanningStageOptions) {
     this.stateDb = options.stateDb;
@@ -315,9 +368,11 @@ export class PlanningStage {
     this.defaultFeatureModel = options.featureModel;
     this.slicer = options.slicer ?? new KnowledgePacketSlicer();
     this.now = options.now ?? (() => Date.now());
-    this.maxLeafTasksPerFeature = resolveLeafTaskBound(
-      options.maxLeafTasksPerFeature,
-      DEFAULT_MAX_LEAF_TASKS_PER_FEATURE,
+    this.maxLeafTasksPerFeature = resolveOptionalLeafTaskBound(options.maxLeafTasksPerFeature);
+    this.maxLeafTasksTotal = resolveLeafTaskBound(options.maxLeafTasksTotal, DEFAULT_MAX_LEAF_TASKS_TOTAL);
+    this.planningDeadlineMs = resolvePlanningDeadlineMs(
+      options.planningDeadlineMs,
+      DEFAULT_PLANNING_DEADLINE_MS,
     );
   }
 
@@ -331,7 +386,9 @@ export class PlanningStage {
     const totalUnits = input.totalBudgetUnits ?? 20_000_000n;
     const waveTokenBudget = input.waveTokenBudget ?? defaultWaveTokenBudget(input.requirements.length);
     const parallelism = input.parallelism ?? { hardwareSlots: 4, providerSlots: 4, developerMax: 4 };
-    const maxLeafTasksPerFeature = resolveLeafTaskBound(input.maxLeafTasksPerFeature, this.maxLeafTasksPerFeature);
+    const maxLeafTasksTotal = resolveLeafTaskBound(input.maxLeafTasksTotal, this.maxLeafTasksTotal);
+    const planningDeadlineMs = resolvePlanningDeadlineMs(input.planningDeadlineMs, this.planningDeadlineMs);
+    const deadlineAt = createdAt + planningDeadlineMs;
 
     const recipeGenerator = new Phase0RecipeGenerator();
     const phase0Plan = recipeGenerator.generate({
@@ -411,6 +468,26 @@ export class PlanningStage {
 
     const wave1Ids = new Set(masterPlan.waves[0]?.featureIds ?? []);
     const wave1Specs = input.features.filter((feature) => wave1Ids.has(feature.id));
+    const perFeatureLeafBound = resolveLeafTaskBound(
+      input.maxLeafTasksPerFeature ?? this.maxLeafTasksPerFeature,
+      Math.max(1, Math.floor(maxLeafTasksTotal / Math.max(1, wave1Specs.length))),
+    );
+    if (this.deadlineReached(deadlineAt)) {
+      return this.deadlineFailure({
+        projectId,
+        masterPlan,
+        phase0Recipes,
+        featureArchitectures: null,
+        planningDeadlineMs,
+        stage: "before feature architecture synthesis",
+      });
+    }
+    const leafSynthesis = synthesizeLeafTasks({
+      features: wave1Specs,
+      requirements: input.requirements,
+      perFeatureLeafBound,
+      maxLeafTasksTotal,
+    });
     const wave1ArchResult = await this.synthesizeWave1Architecture(
       wave1Specs,
       input.requirements,
@@ -435,6 +512,16 @@ export class PlanningStage {
         errors: reasons,
       };
     }
+    if (this.deadlineReached(deadlineAt)) {
+      return this.deadlineFailure({
+        projectId,
+        masterPlan,
+        phase0Recipes,
+        featureArchitectures: wave1ArchResult,
+        planningDeadlineMs,
+        stage: "before requirement slicing",
+      });
+    }
 
     const featureDb = FeaturePlanDatabase.fromState(this.stateDb);
     const preservedFeatureEdges = this.snapshotFeatureEdges(wave1Specs.map((f) => f.id));
@@ -454,13 +541,18 @@ export class PlanningStage {
 
     try {
       for (const feature of wave1Specs) {
-        const reqs = groupFeatureRequirements(
-          feature,
-          input.requirements.filter((req) => req.featureId === feature.id),
-          maxLeafTasksPerFeature,
-          allocateRequirementGroupId,
-          memberIdsByRequirementGroup,
-        ).map((req) => toPlannerRequirementInput(req, feature));
+        const featureLeaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
+        const reqs = featureLeaves.map((leaf, index) => {
+          const groupId = allocateRequirementGroupId();
+          memberIdsByRequirementGroup.set(
+            groupId,
+            leaf.requirements.map((requirement) => requirement.id),
+          );
+          return toPlannerRequirementInput(
+            toGroupedRequirement(feature, groupId, index + 1, featureLeaves.length, leaf),
+            feature,
+          );
+        });
         const contracts = (input.contracts ?? [])
           .filter((c) => c.featureId === feature.id)
           .map((c) => ({
@@ -529,6 +621,17 @@ export class PlanningStage {
     }
 
     this.restoreFeatureEdges(preservedFeatureEdges);
+
+    if (this.deadlineReached(deadlineAt)) {
+      return this.deadlineFailure({
+        projectId,
+        masterPlan,
+        phase0Recipes,
+        featureArchitectures: wave1ArchResult,
+        planningDeadlineMs,
+        stage: "before the traceability gate; the plan is not yet proven traceable",
+      });
+    }
 
     const omittedChecks = new Set(input.omitChecksForRequirementIds ?? []);
     const compilationInput = this.buildCompilationInput({
@@ -603,9 +706,26 @@ export class PlanningStage {
 
     const compiledTasks: CompiledTaskSummary[] = [];
     const stampByTask = new Map(compilation.snapshot.tasks.map((stamp) => [stamp.taskId, stamp]));
+    // Time-box: once the deadline is reached, stop expanding briefs. Tasks, checks and traceability
+    // are already final at this point, so the emitted plan stays fully traceable; only documentation
+    // depth degrades and the plan summary says so.
+    let briefExpansionStopped = false;
+    let fallbackBriefCount = 0;
+    const allowBriefExpansion = (): boolean => {
+      if (briefExpansionStopped) return false;
+      if (this.deadlineReached(deadlineAt)) {
+        briefExpansionStopped = true;
+        return false;
+      }
+      return true;
+    };
 
     for (const recipe of phase0Recipes) {
-      const sliceBrief = this.compileBriefSafe(sliceGraphBase, projectPrefix, recipe.id, recipe.level, recipe.writeScope);
+      const expandBrief = allowBriefExpansion();
+      if (!expandBrief) fallbackBriefCount += 1;
+      const sliceBrief = expandBrief
+        ? this.compileBriefSafe(sliceGraphBase, projectPrefix, recipe.id, recipe.level, recipe.writeScope)
+        : null;
       if (isOversizeRefusal(sliceBrief)) {
         return {
           ok: false,
@@ -656,7 +776,11 @@ export class PlanningStage {
     for (const planDoc of featurePlans) {
       const allTasks = [...planDoc.tasks, planDoc.integration];
       for (const task of allTasks) {
-        const sliceBrief = this.compileBriefSafe(sliceGraphBase, projectPrefix, task.id, task.level, task.writeScope);
+        const expandBrief = allowBriefExpansion();
+        if (!expandBrief) fallbackBriefCount += 1;
+        const sliceBrief = expandBrief
+          ? this.compileBriefSafe(sliceGraphBase, projectPrefix, task.id, task.level, task.writeScope)
+          : null;
         if (isOversizeRefusal(sliceBrief)) {
           return {
             ok: false,
@@ -706,6 +830,36 @@ export class PlanningStage {
       }
     }
 
+    const planningElapsedMs = this.now() - createdAt;
+    const deadlineExceeded = briefExpansionStopped || planningElapsedMs >= planningDeadlineMs;
+    const mergedLeafCount = Math.max(0, leafSynthesis.sliceTaskCount - leafSynthesis.leafTaskCount);
+    const leafWarnings: string[] = [];
+    if (deadlineExceeded) {
+      leafWarnings.push(
+        `Planning deadline ${String(planningDeadlineMs)} ms exceeded after ${String(planningElapsedMs)} ms; ${String(fallbackBriefCount)} task brief(s) kept deterministic goal text. Traceability is unaffected.`,
+      );
+    }
+    if (leafSynthesis.leafTaskCount > maxLeafTasksTotal) {
+      leafWarnings.push(
+        `Leaf ceiling ${String(maxLeafTasksTotal)} could not be enforced because every one of the ${String(wave1Specs.length)} feature(s) keeps at least one leaf; emitting ${String(leafSynthesis.leafTaskCount)} leaves.`,
+      );
+    }
+    const leafPlan: LeafTaskPlanSummary = {
+      maxLeafTasksTotal,
+      maxLeafTasksPerFeature: perFeatureLeafBound,
+      leafTaskCount: leafSynthesis.leafTaskCount,
+      integrationTaskCount: featurePlans.length,
+      requirementSpecCount: input.requirements.filter((requirement) => wave1Ids.has(requirement.featureId)).length,
+      requirementGroupCount: memberIdsByRequirementGroup.size,
+      mergedLeafCount,
+      features: leafSynthesis.features,
+      planningDeadlineMs,
+      planningElapsedMs,
+      deadlineExceeded,
+      fallbackBriefCount,
+      warnings: leafWarnings,
+    };
+
     const dependencyGraph = this.buildDependencyGraph(masterPlan, compiledTasks);
     const planPreview = this.buildPlanPreview(masterPlan, compiledTasks, input.workItemId ?? "WI-PROJECT");
     const exportedFiles = await this.exportPlanViews({
@@ -714,6 +868,7 @@ export class PlanningStage {
       dependencyGraph,
       traceability: traceabilitySummary,
       planPreview,
+      leafPlan,
       plansExportDir: input.plansExportDir ?? path.join(this.workspaceDir, ".ef-harness", "plans"),
     });
 
@@ -732,6 +887,39 @@ export class PlanningStage {
       compilation,
       exportedFiles,
       planPreview,
+      leafPlan,
+    };
+  }
+
+  private deadlineReached(deadlineAt: number): boolean {
+    return this.now() >= deadlineAt;
+  }
+
+  /**
+   * Fail closed: without a passed `TraceabilitySqlGate` there is no honest plan to emit, so a blown
+   * deadline before the gate refuses instead of writing a partial plan preview.
+   */
+  private deadlineFailure(args: {
+    readonly projectId: string;
+    readonly masterPlan: MasterPlan;
+    readonly phase0Recipes: readonly Phase0Recipe[];
+    readonly featureArchitectures: FeatureArchitecturePersistResult | null;
+    readonly planningDeadlineMs: number;
+    readonly stage: string;
+  }): PlanningStageFailure {
+    const message = `Planning exceeded its ${String(args.planningDeadlineMs)} ms deadline ${args.stage}; refusing to emit an untraceable plan.`;
+    return {
+      ok: false,
+      status: "rejected",
+      projectId: args.projectId,
+      reason: "planning_deadline_exceeded",
+      message,
+      masterPlan: args.masterPlan,
+      phase0Recipes: args.phase0Recipes,
+      featureArchitectures: args.featureArchitectures,
+      traceability: null,
+      compilation: null,
+      errors: [message],
     };
   }
 
@@ -1487,6 +1675,7 @@ export class PlanningStage {
     readonly dependencyGraph: DependencyGraphSummary;
     readonly traceability: TraceabilityVerificationSummary;
     readonly planPreview: PlanPreviewSummary;
+    readonly leafPlan: LeafTaskPlanSummary;
     readonly plansExportDir: string;
   }): Promise<ExportedPlanFiles> {
     const source = new MemoryKnowledgeViewSource();
@@ -1569,7 +1758,13 @@ export class PlanningStage {
     const summaryPath = path.join(args.plansExportDir, "master-plan.md");
     await writeFile(
       summaryPath,
-      formatPlanSummaryMarkdown(args.masterPlan, args.compiledTasks, args.traceability, args.planPreview),
+      formatPlanSummaryMarkdown(
+        args.masterPlan,
+        args.compiledTasks,
+        args.traceability,
+        args.planPreview,
+        args.leafPlan,
+      ),
       "utf8",
     );
     markdownFiles.push(summaryPath);
@@ -1595,6 +1790,7 @@ function formatPlanSummaryMarkdown(
   compiledTasks: readonly CompiledTaskSummary[],
   traceability: TraceabilityVerificationSummary,
   preview: PlanPreviewSummary,
+  leafPlan: LeafTaskPlanSummary,
 ): string {
   const phase0 = compiledTasks.filter((t) => t.band === "phase0");
   const wave1 = compiledTasks.filter((t) => t.band === "wave1");
@@ -1607,6 +1803,17 @@ function formatPlanSummaryMarkdown(
     `- **Estimated Planned Cost:** ${preview.plannedCostLabel}`,
     `- **Estimated Wall Clock:** ${preview.wallClockLabel} (critical path: ${String(preview.criticalPathMinutes)}m, speedup: ${String(preview.parallelSpeedupFactor)}x)`,
     `- **Traceability:** ${traceability.passed ? "PASSED" : "FAILED"} (visible checks: ${String(traceability.visibleCheckCount)}, sealed checks: ${String(traceability.sealedCheckCount)})`,
+    "",
+    "## Build Budget",
+    "",
+    `- **Leaf tasks:** ${String(leafPlan.leafTaskCount)} of a ${String(leafPlan.maxLeafTasksTotal)}-leaf wave ceiling (${String(leafPlan.maxLeafTasksPerFeature)} per feature); ${String(leafPlan.requirementSpecCount)} requirement specs traced through ${String(leafPlan.requirementGroupCount)} slice groups.`,
+    `- **Merged slices:** ${String(leafPlan.mergedLeafCount)}${leafPlan.mergedLeafCount > 0 ? " (smallest slices rolled up to respect the ceiling; every requirement and check preserved)" : ""}`,
+    `- **Planning time:** ${String(leafPlan.planningElapsedMs)} ms of a ${String(leafPlan.planningDeadlineMs)} ms deadline${leafPlan.deadlineExceeded ? " (EXCEEDED: task brief expansion stopped early, traceability intact)" : ""}`,
+    ...leafPlan.features.map(
+      (feature) =>
+        `- **Slice plan ${feature.featureId}:** ${String(feature.sliceCount)} matrix slice(s) -> ${String(feature.sliceTaskCount)} slice task(s) -> ${String(feature.leafTaskCount)} leaf task(s) for ${String(feature.requirementCount)} requirement(s)`,
+    ),
+    ...leafPlan.warnings.map((warning) => `- **Warning:** ${warning}`),
     "",
     "## Phase 0 Foundation Recipes",
     "",
@@ -1695,6 +1902,19 @@ function resolveLeafTaskBound(value: number | undefined, fallback: number): numb
   return bound >= 1 ? bound : fallback;
 }
 
+/** Explicit bound or `undefined`; unusable values fall through to the computed wave bound. */
+function resolveOptionalLeafTaskBound(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value)) return undefined;
+  const bound = Math.floor(value);
+  return bound >= 1 ? bound : undefined;
+}
+
+/** Time-box resolution; 0 is legal and means "deadline already blown" (fail closed). */
+function resolvePlanningDeadlineMs(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.floor(value));
+}
+
 /**
  * Allocates globally unique, short, canonical group ids (`LEAFGROUP-001`). Uniqueness really
  * matters: the id becomes a state.db node id and feeds `task-<feature>-<requirement>` task ids,
@@ -1713,35 +1933,218 @@ function createRequirementGroupIdAllocator(taken: ReadonlySet<string>): () => st
 }
 
 /**
- * Splits a feature's requirement specs into at most `maxLeafTasks` contiguous groups.
- *
- * Requirements under the bound are returned untouched (one leaf per requirement, the pre-existing
- * behaviour). Above the bound every spec lands in exactly one group, so the planner still
- * implements every requirement — it just implements several per leaf task.
+ * One synthesized leaf task: the requirement specs it implements plus how many slice tasks were
+ * rolled into it. Group ids are allocated later, once the planner requirement is written.
  */
-function groupFeatureRequirements(
-  feature: PlanningFeatureSpec,
-  requirements: readonly PlanningRequirementSpec[],
-  maxLeafTasks: number,
-  allocateGroupId: () => string,
-  memberIdsByGroupId: Map<string, readonly string[]>,
-): readonly PlanningRequirementSpec[] {
-  if (requirements.length <= maxLeafTasks) return requirements;
-  const chunkSize = Math.ceil(requirements.length / maxLeafTasks);
-  const groupCount = Math.ceil(requirements.length / chunkSize);
-  const groups: PlanningRequirementSpec[] = [];
-  for (let start = 0; start < requirements.length; start += chunkSize) {
-    const members = requirements.slice(start, start + chunkSize);
-    const first = members[0];
-    if (!first) continue;
-    const groupId = allocateGroupId();
-    memberIdsByGroupId.set(
-      groupId,
-      members.map((member) => member.id),
+interface LeafRequirementGroup {
+  readonly sliceKey: string;
+  readonly requirements: readonly PlanningRequirementSpec[];
+  readonly mergedFrom: number;
+}
+
+interface LeafTaskSynthesis {
+  readonly leavesByFeature: ReadonlyMap<string, readonly LeafRequirementGroup[]>;
+  readonly features: readonly LeafTaskFeatureSummary[];
+  readonly sliceTaskCount: number;
+  readonly leafTaskCount: number;
+}
+
+/**
+ * Token cap for one leaf's MUST band, estimated from requirement text. The feature planner mixes
+ * several requirements into one leaf requirement, so the estimate keeps that leaf inside the
+ * slicer's MUST ceiling (Junior refuses above 3_000 tokens) instead of producing an oversized leaf.
+ */
+const LEAF_MUST_TOKEN_BUDGET = 1_500;
+
+/**
+ * Synthesizes one leaf per (feature × matrix/screen/flow) slice where the requirement cells carry
+ * that grouping, then splits oversized slices and merges the smallest leaves until the wave fits
+ * the total ceiling. Requirements are never dropped: every spec lands in exactly one leaf.
+ */
+function synthesizeLeafTasks(args: {
+  readonly features: readonly PlanningFeatureSpec[];
+  readonly requirements: readonly PlanningRequirementSpec[];
+  readonly perFeatureLeafBound: number;
+  readonly maxLeafTasksTotal: number;
+}): LeafTaskSynthesis {
+  const leavesByFeature = new Map<string, LeafRequirementGroup[]>();
+  const bases = new Map<
+    string,
+    { readonly sliceCount: number; readonly sliceTaskCount: number; readonly requirementCount: number }
+  >();
+
+  for (const feature of args.features) {
+    const own = args.requirements.filter((requirement) => requirement.featureId === feature.id);
+    const slices = sliceFeatureRequirements(own);
+    const candidates = slices.flatMap((slice) =>
+      chunkSliceByMustBudget(slice.requirements).map((members) => ({
+        sliceKey: slice.sliceKey,
+        requirements: members,
+        mergedFrom: 1,
+      })),
     );
-    groups.push(toGroupedRequirement(feature, groupId, groups.length + 1, groupCount, members));
+    const sliceTaskCount = candidates.length;
+    mergeDownTo(candidates, args.perFeatureLeafBound);
+    leavesByFeature.set(feature.id, candidates);
+    bases.set(feature.id, { sliceCount: slices.length, sliceTaskCount, requirementCount: own.length });
   }
-  return groups;
+
+  mergeWaveToCeiling(leavesByFeature, args.maxLeafTasksTotal);
+
+  const features: LeafTaskFeatureSummary[] = [...bases.entries()].map(([featureId, base]) => ({
+    featureId,
+    sliceCount: base.sliceCount,
+    sliceTaskCount: base.sliceTaskCount,
+    leafTaskCount: leavesByFeature.get(featureId)?.length ?? 0,
+    requirementCount: base.requirementCount,
+  }));
+  return {
+    leavesByFeature,
+    features,
+    sliceTaskCount: features.reduce((sum, feature) => sum + feature.sliceTaskCount, 0),
+    leafTaskCount: features.reduce((sum, feature) => sum + feature.leafTaskCount, 0),
+  };
+}
+
+/**
+ * Buckets a feature's requirement specs by the slice they describe: the contract, entity, screen
+ * or route entry point, rule, or owning directory — whichever the spec-expansion cells carry. When
+ * cells carry no grouping (all specs share one key) this is a single bucket, and the slice falls
+ * back to contiguous chunks of the requirement list.
+ */
+function sliceFeatureRequirements(
+  requirements: readonly PlanningRequirementSpec[],
+): readonly { readonly sliceKey: string; readonly requirements: readonly PlanningRequirementSpec[] }[] {
+  const buckets = new Map<string, PlanningRequirementSpec[]>();
+  for (const requirement of requirements) {
+    const key = requirementSliceKey(requirement);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(requirement);
+    else buckets.set(key, [requirement]);
+  }
+  return [...buckets.entries()].map(([sliceKey, members]) => ({ sliceKey, requirements: members }));
+}
+
+function requirementSliceKey(requirement: PlanningRequirementSpec): string {
+  const contractId = (requirement.contractId ?? "").trim();
+  if (contractId.length > 0) return `contract:${contractId}`;
+  const entityId = (requirement.entityId ?? "").trim();
+  if (entityId.length > 0) return `entity:${entityId}`;
+  const entryPoint = (requirement.entryPoint ?? "").trim();
+  if (entryPoint.length > 0) return `flow:${entryPoint}`;
+  const ruleId = (requirement.ruleId ?? "").trim();
+  if (ruleId.length > 0) return `rule:${ruleId}`;
+  const directory = requirementDirectory(requirement);
+  if (directory.length > 0) return `dir:${directory}`;
+  return "feature";
+}
+
+function requirementDirectory(requirement: PlanningRequirementSpec): string {
+  const file = requirement.files?.[0];
+  if (!file) return "";
+  const normalized = file.replaceAll("\\", "/");
+  const slash = normalized.lastIndexOf("/");
+  return slash > 0 ? normalized.slice(0, slash) : "";
+}
+
+/** Splits one slice so no leaf's MUST band estimate exceeds the per-leaf token budget. */
+function chunkSliceByMustBudget(
+  requirements: readonly PlanningRequirementSpec[],
+): readonly (readonly PlanningRequirementSpec[])[] {
+  const chunks: PlanningRequirementSpec[][] = [];
+  let current: PlanningRequirementSpec[] = [];
+  let tokens = 0;
+  for (const requirement of requirements) {
+    const cost = estimateRequirementMustTokens(requirement);
+    if (current.length > 0 && tokens + cost > LEAF_MUST_TOKEN_BUDGET) {
+      chunks.push(current);
+      current = [];
+      tokens = 0;
+    }
+    current.push(requirement);
+    tokens += cost;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/** Conservative MUST-band estimate: the grouped requirement's text is the requirement text. */
+function estimateRequirementMustTokens(requirement: PlanningRequirementSpec): number {
+  const characters = requirement.title.length + requirement.ears.length + requirement.oracleSketch.length;
+  return Math.max(1, Math.ceil(characters / 4));
+}
+
+function mergeDownTo(candidates: LeafRequirementGroup[], target: number): void {
+  const floor = Math.max(1, target);
+  while (candidates.length > floor) {
+    if (!mergeSmallestAdjacent(candidates)) return;
+  }
+}
+
+function mergeSmallestAdjacent(candidates: LeafRequirementGroup[]): boolean {
+  let bestIndex = -1;
+  let bestSize = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < candidates.length - 1; index += 1) {
+    const left = candidates[index];
+    const right = candidates[index + 1];
+    if (!left || !right) continue;
+    const size = left.requirements.length + right.requirements.length;
+    if (size < bestSize) {
+      bestSize = size;
+      bestIndex = index;
+    }
+  }
+  if (bestIndex < 0) return false;
+  const left = candidates[bestIndex];
+  const right = candidates[bestIndex + 1];
+  if (!left || !right) return false;
+  candidates.splice(bestIndex, 2, mergeLeaves(left, right));
+  return true;
+}
+
+/**
+ * Hard wave ceiling: while the plan has more leaves than `maxLeafTasksTotal`, merge the smallest
+ * adjacent pair inside a single feature. Requirements and checks survive a merge untouched; the
+ * merge is reported in the plan summary.
+ */
+function mergeWaveToCeiling(
+  leavesByFeature: Map<string, LeafRequirementGroup[]>,
+  maxLeafTasksTotal: number,
+): void {
+  let total = [...leavesByFeature.values()].reduce((sum, leaves) => sum + leaves.length, 0);
+  while (total > maxLeafTasksTotal) {
+    let bestFeature: string | null = null;
+    let bestIndex = -1;
+    let bestSize = Number.POSITIVE_INFINITY;
+    for (const [featureId, leaves] of leavesByFeature) {
+      for (let index = 0; index < leaves.length - 1; index += 1) {
+        const left = leaves[index];
+        const right = leaves[index + 1];
+        if (!left || !right) continue;
+        const size = left.requirements.length + right.requirements.length;
+        if (size < bestSize) {
+          bestSize = size;
+          bestFeature = featureId;
+          bestIndex = index;
+        }
+      }
+    }
+    if (bestFeature === null || bestIndex < 0) break;
+    const leaves = leavesByFeature.get(bestFeature);
+    const left = leaves?.[bestIndex];
+    const right = leaves?.[bestIndex + 1];
+    if (!leaves || !left || !right) break;
+    leaves.splice(bestIndex, 2, mergeLeaves(left, right));
+    total -= 1;
+  }
+}
+
+function mergeLeaves(left: LeafRequirementGroup, right: LeafRequirementGroup): LeafRequirementGroup {
+  return {
+    sliceKey: left.sliceKey === right.sliceKey ? left.sliceKey : `${left.sliceKey} + ${right.sliceKey}`,
+    requirements: [...left.requirements, ...right.requirements],
+    mergedFrom: left.mergedFrom + right.mergedFrom,
+  };
 }
 
 /**
@@ -1754,8 +2157,9 @@ function toGroupedRequirement(
   groupId: string,
   groupIndex: number,
   groupCount: number,
-  members: readonly PlanningRequirementSpec[],
+  leaf: LeafRequirementGroup,
 ): PlanningRequirementSpec {
+  const members = leaf.requirements;
   const first = members[0];
   const slug = (feature.slug ?? feature.id.replace(/^F-/, "")).toLowerCase();
   const defaultKind: "api" | "ui" =
@@ -1767,7 +2171,7 @@ function toGroupedRequirement(
   return {
     id: groupId,
     featureId: feature.id,
-    title: `${feature.title} leaf group ${String(groupIndex)}/${String(groupCount)}: ${String(members.length)} requirements`,
+    title: `${feature.title} slice ${String(groupIndex)}/${String(groupCount)}: ${String(members.length)} requirements${leaf.mergedFrom > 1 ? ` (${String(leaf.mergedFrom)} slices merged)` : ""}`,
     ears: members.map((member) => member.ears).join(" "),
     oracleSketch: `Verify the ${String(members.length)} grouped behaviors: ${members
       .map((member) => member.oracleSketch)

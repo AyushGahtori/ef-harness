@@ -68,11 +68,14 @@ export interface PipelineOrchestratorOptions {
   readonly architectModel?: ArchitectModelPort;
   readonly planningFeatureModel?: PlannerOracleModel;
   /**
-   * Upper bound on compiled wave-1 leaf tasks per feature. The pipeline always passes a bound:
-   * omitting it keeps the planning stage's conservative default, so a settled interview can never
-   * fan out into one worker session per requirement spec.
+   * Explicit per-feature leaf-task bound. Omitting it keeps the planning stage's wave ceiling
+   * divided across features, so a settled interview can never fan out into one session per spec.
    */
   readonly maxLeafTasksPerFeature?: number;
+  /** Hard ceiling on compiled wave-1 leaf tasks across every feature. Default 16. */
+  readonly maxLeafTasksTotal?: number;
+  /** Planning time-box in milliseconds. Default 60_000. */
+  readonly planningDeadlineMs?: number;
 }
 
 export interface PersistedPlanSnapshot {
@@ -130,6 +133,8 @@ export class PipelineOrchestrator {
   private readonly architectModel: ArchitectModelPort | undefined;
   private readonly planningFeatureModel: PlannerOracleModel | undefined;
   private readonly maxLeafTasksPerFeature: number | undefined;
+  private readonly maxLeafTasksTotal: number | undefined;
+  private readonly planningDeadlineMs: number | undefined;
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
   private disposed = false;
@@ -148,6 +153,8 @@ export class PipelineOrchestrator {
     this.architectModel = options.architectModel;
     this.planningFeatureModel = options.planningFeatureModel;
     this.maxLeafTasksPerFeature = options.maxLeafTasksPerFeature;
+    this.maxLeafTasksTotal = options.maxLeafTasksTotal;
+    this.planningDeadlineMs = options.planningDeadlineMs;
   }
 
   triggerAutoIfReady(readiness: DiscoveryReadiness): void {
@@ -504,6 +511,8 @@ export class PipelineOrchestrator {
       ...(this.maxLeafTasksPerFeature !== undefined
         ? { maxLeafTasksPerFeature: this.maxLeafTasksPerFeature }
         : {}),
+      ...(this.maxLeafTasksTotal !== undefined ? { maxLeafTasksTotal: this.maxLeafTasksTotal } : {}),
+      ...(this.planningDeadlineMs !== undefined ? { planningDeadlineMs: this.planningDeadlineMs } : {}),
       now: this.now,
     });
 
