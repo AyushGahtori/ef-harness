@@ -153,15 +153,19 @@ export async function openAttemptMcpLease(input: AttemptMcpLeaseInput): Promise<
 }
 
 function idleAttemptDependencies(): AttemptMcpDependencies {
-  const idle: unknown = new Proxy(
-    {},
-    {
-      get(_target, property) {
-        if (property === "then") return undefined;
-        return () => Promise.resolve(null);
-      },
+  // A shallow proxy handed back a function for object-shaped ports (deps.epoch.assertCurrentEpoch),
+  // so every MCP tool call threw a TypeError and the worker retried instead of writing files. This
+  // proxy is callable at any depth, so an unleased tool returns null rather than crashing.
+  const handler: ProxyHandler<(...args: readonly unknown[]) => unknown> = {
+    get(_target, property) {
+      if (property === "then") return undefined;
+      return idle;
     },
-  );
+    apply() {
+      return Promise.resolve(null);
+    },
+  };
+  const idle: unknown = new Proxy(function idlePort() {}, handler);
   return idle as AttemptMcpDependencies;
 }
 

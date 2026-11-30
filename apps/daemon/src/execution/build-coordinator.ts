@@ -79,9 +79,11 @@ export interface BuildCoordinatorEvent {
     | "runtime.probed"
     | "build.runtime_relay"
     | "build.runtime_degraded"
+    | "build.task_debug"
     | "build.relay_call"
     | "build.relay_call"
     | "build.runtime_degraded"
+    | "build.task_debug"
     | "build.phase0"
     | "build.wave_scheduled"
     | "build.task_started"
@@ -911,6 +913,19 @@ export class BuildCoordinator {
       git.branch(branchName, baseCommitSha);
       worktreePath = git.checkout(branchName, slotName);
       this.ensureFeatureBranch(git, task.featureId, baseCommitSha);
+        // Create the directories the write scope names before the worker starts: opencode writes
+        // relative to the worktree root, and with no src/ directory it put the file next to README.md,
+        // outside the planned path, so every acceptance check then looked for a missing file.
+        for (const scopeEntry of task.writeScope) {
+          if (scopeEntry.includes("*")) continue;
+          const absoluteScope = path.join(worktreePath, scopeEntry);
+          const scopeDirectory = path.extname(absoluteScope) === "" ? absoluteScope : path.dirname(absoluteScope);
+          try {
+            fs.mkdirSync(scopeDirectory, { recursive: true });
+          } catch {
+            // An entry outside the worktree is rejected by the completeness gate, not here.
+          }
+        }
 
       this.recordAttemptClaim(runtime.stateDb, task, attemptId, attemptNumber, probe.activeRuntime, worktreePath, baseCommitSha);
       this.emit([{ type: "build.task_started", payload: { taskId: task.taskId, attemptId, attemptNumber } }]);
@@ -991,7 +1006,33 @@ export class BuildCoordinator {
         });
         this.recordOpenCodeSessionId(runtime.stateDb, attemptId, sessionId, started.mode);
 
-        await adapter.sendTurn(sessionId, compiledBrief);
+        // The brief already travels in the session start packet; sending it again doubles the prompt.
+        await adapter.sendTurn(sessionId, "Implement the task brief within the write scope using your file tools, then stop.");
+
+        // Evidence of what the worker actually did: without this the coordinator closes the session
+        // blind and an empty worktree looks identical to a denied permission or a crashed toolbox.
+        const inspected = adapter.inspect(sessionId) as unknown as {
+          readonly decisions?: readonly unknown[];
+          readonly events?: readonly { readonly type?: string; readonly text?: string }[];
+          readonly stderr?: string;
+        };
+        const assistantText = (inspected.events ?? [])
+          .filter((event) => event.type === "assistant_delta")
+          .map((event) => event.text ?? "")
+          .join("");
+        this.emit([
+          {
+            type: "build.task_debug",
+            payload: {
+              taskId: task.taskId,
+              attemptId,
+              decisions: (inspected.decisions ?? []).length,
+              events: (inspected.events ?? []).length,
+              assistant: assistantText.slice(0, 400),
+              stderr: (inspected.stderr ?? "").slice(-400),
+            },
+          },
+        ]);
 
         if (options.taskExecutor) {
           await options.taskExecutor({
@@ -1047,11 +1088,18 @@ export class BuildCoordinator {
         return { taskId: task.taskId, outcome: "held" };
       }
 
-      const candidateSha =
-        git.commitAll(
-          worktreePath,
-          `feat(${task.featureId}): ${task.title}\n\nEF-Feature: ${task.featureId}\nEF-Task: ${task.taskId}`,
-        ) ?? baseCommitSha;
+      const candidateSha = git.commitAll(
+        worktreePath,
+        `feat(${task.featureId}): ${task.title}\n\nEF-Feature: ${task.featureId}\nEF-Task: ${task.taskId}`,
+      );
+      if (candidateSha === null || candidateSha === baseCommitSha) {
+        // An empty candidate diff must never reach the static audit as a pass.
+        this.emit([
+          { type: "build.task_failed", payload: { taskId: task.taskId, attemptId, reason: "empty_candidate_diff" } },
+        ]);
+        this.activeSessions.delete(attemptId);
+        return { taskId: task.taskId, outcome: "failed" };
+      }
 
       const { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(
         git,
@@ -1555,11 +1603,7 @@ export class BuildCoordinator {
     baseCommit: string,
     hintStep?: number,
   ): string {
-    const taskText = [
-      `Implement ${task.title} within write scope ${task.writeScope.join(", ") || "src/**"}.`,
-      "Create or update those files now with your file tools, then stop.",
-      "Do not run shell commands; the harness runs the checks itself.",
-    ].join(" ");
+    const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ") || "src/**"}.`;
     const sliceGraph: SliceGraph = {
       taskId: task.taskId,
       nodes: [
@@ -1599,7 +1643,9 @@ export class BuildCoordinator {
       role: "worker",
       level: workerLevel,
     });
-    const baseText = "text" in compiled ? compiled.text : `Task ${task.taskId}: ${task.title}`;
+    const rawText = "text" in compiled ? compiled.text : `Task ${task.taskId}: ${task.title}`;
+    // The leased toolbox does not serve knowledge pulls yet, so do not advertise them in the brief.
+    const baseText = rawText.replace(/^\s*-\s*kb\.[a-z_.]+.*$/gm, "").replace(/\n{3,}/g, "\n\n");
     return hintStep ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.` : baseText;
   }
 

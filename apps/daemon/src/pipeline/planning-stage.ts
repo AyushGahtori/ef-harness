@@ -150,13 +150,52 @@ export interface PlanningEntitySpec {
  * (feature × matrix/screen/flow) where the cells carry that grouping — so each leaf implements a
  * coherent slice. Grouped requirements keep exactly one implementing task and at least one check.
  */
+/**
+ * Safety bound only. The real wave size is derived from the project context (requirement volume and
+ * feature count) so a small site plans a handful of tasks and a large product plans hundreds.
+ */
 export const DEFAULT_MAX_LEAF_TASKS_TOTAL = 16;
+/** Requirement specs a single leaf task is expected to cover; the wave size scales with this ratio. */
+export const SPECS_PER_LEAF_TASK = 6;
+/** Floor for a tiny project so the wave is still a real breakdown rather than one mega task. */
+export const MIN_LEAF_TASKS = 4;
+
+/**
+ * Derives the wave size from project context instead of a constant: a small site plans a handful of
+ * tasks, a large product plans hundreds, and the safety bound only prevents runaway plans.
+ */
+export function adaptiveLeafTaskBudget(specCount: number, featureCount: number, safety = 400): number {
+  const byVolume = Math.ceil(Math.max(0, specCount) / SPECS_PER_LEAF_TASK);
+  return Math.min(safety, Math.max(MIN_LEAF_TASKS, featureCount, byVolume));
+}
 
 /**
  * Default planning time-box. Past it the stage stops expanding task briefs (and refuses outright if
  * the plan is not traceable yet) instead of spending minutes compiling paperwork.
  */
-export const DEFAULT_PLANNING_DEADLINE_MS = 60_000;
+/**
+ * Thinking time is part of the product: a deep plan may legitimately take many minutes, so the
+ * default budget is generous (30 min) and only an explicit override can make it shorter.
+ */
+export const DEFAULT_PLANNING_DEADLINE_MS = 1_800_000;
+
+/**
+ * Long plans get a nudge rather than a cut-off: every interval the planner is reminded to spend its
+ * thinking where it changes the plan, while still covering the whole plan.
+ */
+export const DEFAULT_PLANNING_NUDGE_INTERVAL_MS = 480_000;
+
+/** Returns the efficiency reminder for an elapsed planning time, or null before the first interval. */
+export function thinkingEfficiencyNote(elapsedMs: number, intervalMs: number): string | null {
+  if (intervalMs <= 0 || elapsedMs < intervalMs) return null;
+  const minutes = Math.round(elapsedMs / 60_000);
+  const rounds = Math.floor(elapsedMs / intervalMs);
+  return [
+    `Planning has been running for ${minutes} minutes (reminder ${rounds}).`,
+    "Think only as much as the output needs: keep the depth that changes the plan, drop repeated deliberation,",
+    "and still cover every requirement, contract, edge case and check so the plan stays complete.",
+  ].join(" ");
+}
 
 export interface PlanningStageOptions {
   readonly stateDb: ProjectStateDb;
@@ -180,6 +219,8 @@ export interface PlanningStageOptions {
    * Planning time-box in milliseconds. Defaults to {@link DEFAULT_PLANNING_DEADLINE_MS}.
    */
   readonly planningDeadlineMs?: number;
+  /** How often a long plan receives an efficiency reminder. Zero disables it. */
+  readonly planningNudgeIntervalMs?: number;
 }
 
 export interface PlanningStageInput {
@@ -216,6 +257,8 @@ export interface PlanningStageInput {
   readonly maxLeafTasksTotal?: number;
   /** Per-run override of {@link PlanningStageOptions.planningDeadlineMs}. */
   readonly planningDeadlineMs?: number;
+  /** How often a long plan receives an efficiency reminder. Zero disables it. */
+  readonly planningNudgeIntervalMs?: number;
 }
 
 export interface CompiledTaskSummary {
@@ -360,6 +403,8 @@ export class PlanningStage {
   private readonly maxLeafTasksPerFeature: number | undefined;
   private readonly maxLeafTasksTotal: number;
   private readonly planningDeadlineMs: number;
+  private readonly planningNudgeIntervalMs: number;
+  private planningStartedAt: number | null = null;
 
   constructor(options: PlanningStageOptions) {
     this.stateDb = options.stateDb;
@@ -370,6 +415,7 @@ export class PlanningStage {
     this.now = options.now ?? (() => Date.now());
     this.maxLeafTasksPerFeature = resolveOptionalLeafTaskBound(options.maxLeafTasksPerFeature);
     this.maxLeafTasksTotal = resolveLeafTaskBound(options.maxLeafTasksTotal, DEFAULT_MAX_LEAF_TASKS_TOTAL);
+    this.planningNudgeIntervalMs = options.planningNudgeIntervalMs ?? DEFAULT_PLANNING_NUDGE_INTERVAL_MS;
     this.planningDeadlineMs = resolvePlanningDeadlineMs(
       options.planningDeadlineMs,
       DEFAULT_PLANNING_DEADLINE_MS,
@@ -925,6 +971,7 @@ export class PlanningStage {
 
   private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
     if (override) return override;
+    const startedAt = this.planningStartedAt ?? this.now();
     if (this.defaultFeatureModel) return this.defaultFeatureModel;
     if (this.modelGateway) {
       const adapter = this.modelGateway.adapterForRole("planner");
@@ -932,7 +979,10 @@ export class PlanningStage {
         complete: async (request) => {
           try {
             const result = await adapter.completeTurn({
-              systemPrompt: `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
+              systemPrompt: [
+                `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
+                thinkingEfficiencyNote(this.now() - startedAt, this.planningNudgeIntervalMs) ?? "",
+              ].filter((line) => line.length > 0).join("\n"),
               zone2: "Return strictly one valid JSON object. No markdown prose.",
               messages: [{ role: "user", text: JSON.stringify(request.input) }],
               expectJson: true,

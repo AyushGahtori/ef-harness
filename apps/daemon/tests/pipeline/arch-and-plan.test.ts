@@ -637,7 +637,7 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     expect(planResult.leafPlan.leafTaskCount).toBe(leaves.length);
     expect(planResult.leafPlan.maxLeafTasksTotal).toBe(DEFAULT_MAX_LEAF_TASKS_TOTAL);
     expect(planResult.leafPlan.deadlineExceeded).toBe(false);
-    expect(planResult.leafPlan.planningDeadlineMs).toBe(60_000);
+    expect(planResult.leafPlan.planningDeadlineMs).toBe(1_800_000);
     expect(planResult.leafPlan.warnings).toEqual([]);
     // Slicing, not dropping: each leaf carries several requirement specs and every spec keeps an
     // implementing task (the expanded `implementsRequirementIds` below is the proof of coverage).

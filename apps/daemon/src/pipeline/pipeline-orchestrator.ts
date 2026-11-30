@@ -27,6 +27,7 @@ import {
   type ArchitectureStageReopen,
 } from "./architecture-stage.js";
 import {
+  adaptiveLeafTaskBudget,
   PlanningStage,
   type PlanPreviewSummary,
   type PlanningContractSpec,
@@ -503,6 +504,13 @@ export class PipelineOrchestrator {
       },
     ]);
 
+    const planningInputs = buildPlanningInputs(specResult.expandedSpec, archResult);
+    // The wave size follows the project: a small site plans a handful of tasks, a large product
+    // plans hundreds, and the stage only merges against this context-derived budget.
+    const adaptiveLeafBudget = adaptiveLeafTaskBudget(
+      planningInputs.requirements.length,
+      planningInputs.features.length,
+    );
     const planningStage = new PlanningStage({
       stateDb,
       workspaceDir: runtime.workspaceDir,
@@ -511,12 +519,11 @@ export class PipelineOrchestrator {
       ...(this.maxLeafTasksPerFeature !== undefined
         ? { maxLeafTasksPerFeature: this.maxLeafTasksPerFeature }
         : {}),
-      ...(this.maxLeafTasksTotal !== undefined ? { maxLeafTasksTotal: this.maxLeafTasksTotal } : {}),
+      maxLeafTasksTotal: this.maxLeafTasksTotal ?? adaptiveLeafBudget,
       ...(this.planningDeadlineMs !== undefined ? { planningDeadlineMs: this.planningDeadlineMs } : {}),
       now: this.now,
     });
 
-    const planningInputs = buildPlanningInputs(specResult.expandedSpec, archResult);
     let planResult: Awaited<ReturnType<PlanningStage["run"]>>;
     try {
       planResult = await planningStage.run({

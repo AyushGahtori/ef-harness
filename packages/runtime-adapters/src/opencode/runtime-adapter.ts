@@ -174,7 +174,15 @@ function toolCallDiffPaths(update: Record<string, unknown>): readonly string[] {
 }
 
 /** opencode 1.19.x reports ACP kind "edit" for both its `edit` and `write` file tools. */
-const TOOL_BY_KIND: Readonly<Record<string, string>> = { edit: "edit" };
+const TOOL_BY_KIND: Readonly<Record<string, string>> = {
+  edit: "edit",
+  write: "edit",
+  read: "read",
+  glob: "search",
+  grep: "search",
+  list: "list",
+  search: "search",
+};
 
 function parsePermission(params: unknown): ParsedPermission {
   const record = isRecord(params) ? params : {};
