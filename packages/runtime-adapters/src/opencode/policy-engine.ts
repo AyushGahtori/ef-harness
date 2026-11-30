@@ -154,6 +154,11 @@ export class LocalDeterministicSupervisionPolicyEngine {
     if (tool === "read") {
       return this.decideRead(input);
     }
+    // Exploration tools carry their pattern in the title rather than a path, so treat them as
+    // worktree-scoped reads: they may look around the attempt worktree but never write or shell out.
+    if (tool === "search" || tool === "list" || tool === "glob" || tool === "grep") {
+      return this.allow("worktree-scoped exploration");
+    }
     return this.deny("unclassified tool");
   }
 

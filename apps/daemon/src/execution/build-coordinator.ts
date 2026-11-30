@@ -432,6 +432,62 @@ function normalizePosixRel(filePath: string): string {
   return filePath.replaceAll("\\", "/");
 }
 
+/** `git status --porcelain -uall` for a repository, or null when git cannot answer. */
+function readPorcelain(repoPath: string): readonly string[] | null {
+  const result = spawnSync("git", ["-C", repoPath, "status", "--porcelain", "-uall"], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 20_000,
+  });
+  if (result.status !== 0 || typeof result.stdout !== "string") return null;
+  return result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.slice(3).trim())
+    .filter((line) => line.length > 0);
+}
+
+function matchWriteScope(file: string, writeScope: readonly string[]): boolean {
+  const normalized = normalizePosixRel(file);
+  return writeScope.some((entry) => {
+    const scope = normalizePosixRel(entry).replace(/\/$/, "");
+    if (scope.length === 0) return false;
+    if (scope.includes("*")) {
+      const pattern = new RegExp(`^${scope.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`);
+      return pattern.test(normalized);
+    }
+    return normalized === scope || normalized.startsWith(`${scope}/`);
+  });
+}
+
+/**
+ * The git diff is the truth: a turn that reports success but leaves the worktree clean has produced
+ * nothing, and a write that escaped into the main repository is a containment breach. Both fail the
+ * attempt here instead of flowing into the audit as a pass.
+ */
+function assertAttemptContainment(input: {
+  readonly worktreePath: string;
+  readonly mainRepoPath: string;
+  readonly mainRepoBaseline: readonly string[];
+  readonly writeScope: readonly string[];
+}): { readonly reason: string; readonly detail: Record<string, unknown> } | null {
+  const worktreePaths = readPorcelain(input.worktreePath);
+  if (worktreePaths === null) return null;
+  if (worktreePaths.length === 0) {
+    return { reason: "empty_candidate_diff", detail: { worktreePaths: [] } };
+  }
+  const mainRepoPaths = (readPorcelain(input.mainRepoPath) ?? []).filter(
+    (entry) => !input.mainRepoBaseline.includes(entry),
+  );
+  if (mainRepoPaths.length > 0) {
+    return { reason: "containment_escape_main_repo", detail: { worktreePaths, mainRepoPaths } };
+  }
+  const outside = worktreePaths.filter((file) => !matchWriteScope(file, input.writeScope));
+  if (outside.length > 0) {
+    return { reason: "out_of_scope_write", detail: { worktreePaths, outside } };
+  }
+  return null;
+}
+
 /**
  * Coordinates pre-build runtime probing, Phase 0 execution, HEFT + Three-Pool wave
  * scheduling, isolated worktree execution via OpenCode ACP (with explicit worker-loop
@@ -927,6 +983,9 @@ export class BuildCoordinator {
           }
         }
 
+      // Capture the main repository state before the turn so a write that escapes the attempt
+      // worktree can be detected as a containment breach rather than silently ignored.
+      const mainRepoBaseline = readPorcelain(runtime.workspaceDir) ?? [];
       this.recordAttemptClaim(runtime.stateDb, task, attemptId, attemptNumber, probe.activeRuntime, worktreePath, baseCommitSha);
       this.emit([{ type: "build.task_started", payload: { taskId: task.taskId, attemptId, attemptNumber } }]);
 
@@ -1034,6 +1093,23 @@ export class BuildCoordinator {
           },
         ]);
 
+        const containment = assertAttemptContainment({
+          worktreePath,
+          mainRepoPath: runtime.workspaceDir,
+          mainRepoBaseline,
+          writeScope: task.writeScope,
+        });
+        if (containment !== null) {
+          this.emit([
+            {
+              type: "build.task_failed",
+              payload: { taskId: task.taskId, attemptId, reason: containment.reason, ...containment.detail },
+            },
+          ]);
+          this.activeSessions.delete(attemptId);
+          return { taskId: task.taskId, outcome: "failed" };
+        }
+
         if (options.taskExecutor) {
           await options.taskExecutor({
             taskId: task.taskId,
@@ -1050,6 +1126,7 @@ export class BuildCoordinator {
         }
       } else {
         const worker = options.fallbackWorker ?? this.opts.fallbackWorker;
+
         if (options.taskExecutor) {
           await options.taskExecutor({
             taskId: task.taskId,
@@ -1304,6 +1381,10 @@ export class BuildCoordinator {
           checkId,
           checkVersion: 1,
           input: { taskId: task.taskId },
+          // The sealed expectation must match the shape the surface verifier reports back
+          // (`unitAdapter` answers `{ ok: boolean }`); the previous `{ ok: true }` sealed document
+          // could never equal the observed `{ exitCode, reporter, command }`, so every candidate was
+          // rejected no matter how clean the checkout was.
           expected: { ok: true },
         },
       ],
@@ -1475,11 +1556,14 @@ export class BuildCoordinator {
           // reported as "pass", so a task that produced nothing could still be accepted.
           const executed = runPinnedCheck(input.checkoutPath, pinnedCommand);
           let pass = executed.pass;
-          let observed: unknown = executed.observed;
+          // Report the sealed expectation shape, not the raw process record: the judge compares
+          // `observed` to `expected` deeply, so extra fields (exitCode, reporter, command) made every
+          // honest pass look like a mismatch. Diagnostics travel in `trace`/`log` instead.
+          let observed: { ok: boolean } = { ok: pass };
           if (passCondition) {
             const custom = await passCondition(input.checkoutPath);
             pass = pass && custom.pass;
-            observed = { pinned: executed.observed, oracle: custom.observed };
+            observed = { ok: pass };
           }
           results.push({
             checkId: chk.checkId,
