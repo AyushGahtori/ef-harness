@@ -16,11 +16,25 @@ import {
 import { REENTRY_AWAITING_RESUME } from "../../src/reentry/types.js";
 
 const directories: string[] = [];
+/**
+ * Teardown is LIFO: every SQLite handle registers its close where it is opened, and all closes run
+ * before the temp dir is removed. Otherwise Windows refuses to delete an open state.db/telemetry.db
+ * and the EPERM from the hook hides the real assertion failure.
+ */
+const cleanups: Array<() => void> = [];
+
+function trackDb<T extends DatabaseSync>(db: T): T {
+  cleanups.push(() => {
+    if (db.isOpen) db.close();
+  });
+  return db;
+}
 
 afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   while (directories.length > 0) {
     const dir = directories.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
 
@@ -39,7 +53,7 @@ describe("C45 steering on ProjectStateDb", () => {
     directories.push(dir);
     const statePath = join(dir, "state.db");
     const telemetryPath = join(dir, "telemetry.db");
-    const state = openSteeringState(statePath);
+    const state = trackDb(openSteeringState(statePath));
     const holdsPort = durableTaskHolds(state);
     holdsPort.placeHold("T-pause", "user_pause", "msg:c45", 10);
     const reason = state.prepare(`SELECT reason FROM task_holds WHERE task = 'T-pause'`).get() as { reason: string };
@@ -47,6 +61,13 @@ describe("C45 steering on ProjectStateDb", () => {
     state.close();
 
     const arbiter = questionArbiter.openQuestionArbiter({ stateDbPath: statePath, telemetryDbPath: telemetryPath, now: () => 20 });
+    cleanups.push(() => {
+      try {
+        arbiter.close();
+      } catch (error) {
+        void error;
+      }
+    });
     const submitted = arbiter.arbiter.submit({
       buildId: "build-c45",
       workerId: "worker-T-1",
@@ -60,7 +81,7 @@ describe("C45 steering on ProjectStateDb", () => {
     const projection = arbiter.projection(submitted.card.questionId);
     expect(projection?.status).toBe("open");
     arbiter.close();
-    const shadow = new DatabaseSync(statePath);
+    const shadow = trackDb(new DatabaseSync(statePath));
     const qa = shadow.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'qa_%'`).all();
     expect(qa).toEqual([]);
     const telemetryInState = shadow.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'telemetry'`).get();
@@ -84,13 +105,14 @@ describe("C45 steering on ProjectStateDb", () => {
       ],
     });
     parked.markCheckpointed(["attempt-1"]);
+    trackDb(parked.stateDb);
     const attempt = parked.stateDb.prepare(`SELECT state FROM attempts WHERE id = 'attempt-1'`).get() as { state: string };
     expect(attempt.state).toBe("parked");
     const checkpoint = parked.stateDb.prepare(`SELECT attempt FROM attempt_checkpoints WHERE attempt = 'attempt-1'`).get();
     expect(checkpoint).toBeTruthy();
     parked.stateDb.close();
 
-    const reopened = openSteeringState(statePath);
+    const reopened = trackDb(openSteeringState(statePath));
     const cold = openColdOpenReconciler(reopened);
     const report = cold.reconcile({
       snapshot: {
