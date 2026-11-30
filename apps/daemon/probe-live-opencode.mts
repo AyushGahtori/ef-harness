@@ -112,6 +112,8 @@ if (stage === "relay") {
     feature: "feat-live",
     write_scope: ["src/hello.ts", "src/index.ts"],
     band: "wave1",
+    // Smoke task: only a scaffolding/smoke task may be accepted on the file-existence check.
+    surface: "smoke",
   });
   db.writer
     .prepare("INSERT OR REPLACE INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES ('task-live','feat-live','READY','L1',1,0,?)")
