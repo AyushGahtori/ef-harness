@@ -196,6 +196,8 @@ interface PlannedTaskRow {
   readonly writeScope: readonly string[];
   readonly dependsOn: readonly string[];
   readonly implementsRequirementIds: readonly string[];
+  /** `smoke` marks a scaffolding task that may use the file-existence acceptance check. */
+  readonly surface: string | null;
 }
 
 export interface BuildRunResult {
@@ -993,6 +995,24 @@ export class BuildCoordinator {
       const sealedSpec = options.sealedChecksProvider
         ? await options.sealedChecksProvider({ taskId: task.taskId, featureId: task.featureId, worktreePath })
         : {};
+
+      // A real product task must be verified by a real check: the file-existence acceptance script is
+      // only legitimate for an explicitly smoke/phase0 task (or the injected test executor).
+      const hasRealCheck =
+        sealedSpec.checkCommand !== undefined ||
+        sealedSpec.passCondition !== undefined ||
+        (sealedSpec.expectedFiles?.length ?? 0) > 0;
+      const allowSmokeFallback = task.surface === "smoke" || options.taskExecutor !== undefined;
+      if (!hasRealCheck && !allowSmokeFallback) {
+        this.emit([
+          {
+            type: "build.task_failed",
+            payload: { taskId: task.taskId, attemptId, reason: "missing_required_checks" },
+          },
+        ]);
+        this.activeSessions.delete(attemptId);
+        return { taskId: task.taskId, outcome: "failed" };
+      }
 
       const checkId = sealedSpec.checkId ?? `chk-${task.taskId}-leaf`;
       const requirementId = sealedSpec.requirementId ?? (task.implementsRequirementIds[0] ?? `req-${task.taskId}`);
@@ -1882,6 +1902,7 @@ export class BuildCoordinator {
       if (typeof row.task_id !== "string") continue;
       let writeScope: string[] = [];
       let isPhase0 = false;
+      let surface: string | null = null;
       if (typeof row.fields === "string") {
         try {
           const parsed = JSON.parse(row.fields) as Record<string, unknown>;
@@ -1891,6 +1912,7 @@ export class BuildCoordinator {
             writeScope = parsed.writeScope.filter((x): x is string => typeof x === "string");
           }
           if (parsed.band === "phase0" || parsed.phase === "phase0") isPhase0 = true;
+          if (typeof parsed.surface === "string") surface = parsed.surface;
         } catch {
           // Ignore malformed node fields JSON.
         }
@@ -1905,6 +1927,7 @@ export class BuildCoordinator {
         writeScope,
         dependsOn: depsMap.get(row.task_id) ?? [],
         implementsRequirementIds: reqMap.get(row.task_id) ?? [],
+        surface,
       });
     }
     return tasks;
