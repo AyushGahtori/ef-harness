@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export function sanitizeUser(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -66,4 +67,20 @@ export function repositoryRoot(startDir: string): string {
     dir = parent;
   }
   throw new Error("EF Harness repository root was not found");
+}
+
+/**
+ * Build stamp used for stale-daemon detection. Both the desktop launcher and the daemon read the
+ * same built module, so its mtime+size changes on every rebuild and `ensureHarnessd` can park an
+ * old daemon instead of silently reusing it (both sides used to hardcode "0.0.0").
+ */
+export function buildStamp(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.EF_HARNESS_BUILD_STAMP;
+  if (override && override.length > 0) return override;
+  try {
+    const stat = fs.statSync(fileURLToPath(import.meta.url));
+    return `0.0.0+${Math.round(stat.mtimeMs).toString(36)}.${stat.size.toString(36)}`;
+  } catch {
+    return "0.0.0";
+  }
 }

@@ -649,6 +649,8 @@ export class HarnessDaemon {
       },
       pauseBuild: () => {
         if (this.task.stop()) this.publish("task.state");
+        // A real build keeps its own coordinator state; lifecycle pause must reach it too.
+        void this.buildCoordinator?.pauseAll(null, "lifecycle_pause").catch(() => undefined);
       },
     };
   }
@@ -1276,11 +1278,21 @@ export class HarnessDaemon {
     return count;
   }
 
+  /**
+   * True while real work is running: an idle daemon may only die when no window is open AND no
+   * build or pipeline stage is in flight (SimulatedTask alone is not the whole story).
+   */
+  private hasActiveRealWork(): boolean {
+    if (this.buildCoordinator?.isRunning === true) return true;
+    const orchestrator = this.pipelineOrchestrator as { inFlight?: unknown } | null;
+    return orchestrator?.inFlight != null;
+  }
+
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     if (this.stopped || this.opts.idleMs <= 0) return;
-    if (this.windowCount() === 0 && !this.task.isActive()) {
+    if (this.windowCount() === 0 && !this.task.isActive() && !this.hasActiveRealWork()) {
       this.idleTimer = setTimeout(() => {
         void this.shutdown("idle");
       }, this.opts.idleMs);

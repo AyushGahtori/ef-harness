@@ -2,14 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHarnessDaemon, type HarnessdOptions } from "./daemon-server.js";
-import { defaultPipePath, defaultProfileDir } from "./paths.js";
+import { buildStamp, defaultPipePath, defaultProfileDir } from "./paths.js";
 import { installShutdownSignals } from "./signals.js";
 
 export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): HarnessdOptions {
   return {
     profileDir: defaultProfileDir(env),
     pipePath: defaultPipePath(env),
-    daemonVersion: text(env.EF_HARNESS_DAEMON_VERSION, "0.0.0"),
+    daemonVersion: text(env.EF_HARNESS_DAEMON_VERSION, buildStamp()),
     sandboxTier: text(env.EF_HARNESS_SANDBOX_TIER, "C"),
     idleMs: numberEnv(env.EF_HARNESS_IDLE_MS, 60_000),
     handshakeMs: numberEnv(env.EF_HARNESS_HANDSHAKE_MS, 5_000),

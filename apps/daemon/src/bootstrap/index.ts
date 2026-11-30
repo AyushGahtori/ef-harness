@@ -13,6 +13,7 @@ export {
   spawnDetachedHarnessd,
   type DetachedSpawn,
 } from "./spawn.js";
+export { buildStamp } from "./paths.js";
 export {
   defaultPipePath,
   defaultProfileDir,

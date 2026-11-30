@@ -1,3 +1,4 @@
+
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -45,7 +46,7 @@ const viewerRoot =
     : path.join(root, "apps", "renderer", "dist", "app");
 
 void startDesktopMain(loadHost(), {
-  appVersion: text(process.env.EF_HARNESS_APP_VERSION, "0.0.0"),
+  appVersion: text(process.env.EF_HARNESS_APP_VERSION, localBuildStamp()),
   appName: text(process.env.EF_HARNESS_APP_NAME, "EF Harness"),
   profileDir: text(process.env.EF_HARNESS_PROFILE, path.join(local, "EFHarness")),
   pipePath: text(process.env.EF_HARNESS_PIPE, `\\\\.\\pipe\\efharness-${user}`),
@@ -70,3 +71,15 @@ void startDesktopMain(loadHost(), {
   fs.writeFileSync(target, message);
   process.exitCode = 1;
 });
+
+/** Local build stamp: the desktop reads its own built module so a rebuild invalidates a stale daemon. */
+function localBuildStamp(): string {
+  const override = process.env.EF_HARNESS_BUILD_STAMP;
+  if (override && override.length > 0) return override;
+  try {
+    const stat = fs.statSync(fileURLToPath(import.meta.url));
+    return `0.0.0+${Math.round(stat.mtimeMs).toString(36)}.${stat.size.toString(36)}`;
+  } catch {
+    return "0.0.0";
+  }
+}
