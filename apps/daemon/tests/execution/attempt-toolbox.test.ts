@@ -27,6 +27,7 @@ afterEach(() => {
 const PROJECT = "proj-toolbox";
 const TASK = "task-1";
 const ATTEMPT = "att-1";
+const ATTEMPT_B = "att-2";
 const EPOCH = 2;
 
 function seedAttempt(db: ReturnType<typeof openHarnessDatabases>["project"]): void {
@@ -63,7 +64,129 @@ function seedAttempt(db: ReturnType<typeof openHarnessDatabases>["project"]): vo
       `INSERT OR REPLACE INTO attempts(id, task, n, epoch, brief_version, runtime, model, connection, worktree_slot, base_commit, state, started_at)
        VALUES (?, ?, 1, ?, 1, 'opencode', 'default', 'vault', ?, ?, 'running', 1)`,
     )
-    .run([ATTEMPT, TASK, EPOCH, "wt-toolbox", "0".repeat(40)]);
+      .run([ATTEMPT, TASK, EPOCH, "wt-toolbox", "0".repeat(40)]);
+  db.writer
+    .prepare(
+      `INSERT OR REPLACE INTO attempts(id, task, n, epoch, brief_version, runtime, model, connection, worktree_slot, base_commit, state, started_at)
+       VALUES (?, ?, 2, ?, 1, 'opencode', 'default', 'vault', ?, ?, 'running', 1)`,
+    )
+    .run([ATTEMPT_B, TASK, EPOCH, "wt-toolbox-b", "0".repeat(40)]);
+}
+
+interface McpToolText {
+  readonly text: string;
+  readonly isError: boolean;
+}
+
+/** Speaks streamable HTTP to the leased AttemptMcpServer. The assertion reads this response, not a local flag. */
+async function openMcpSession(url: string, bearerToken: string): Promise<{
+  callTool(name: string, args: Record<string, unknown>): Promise<McpToolText>;
+}> {
+  let sessionId: string | undefined;
+  let rpcId = 0;
+  const post = async (method: string, params: unknown, notification = false): Promise<unknown> => {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${bearerToken}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    };
+    if (sessionId !== undefined) headers["mcp-session-id"] = sessionId;
+    const body = notification
+      ? { jsonrpc: "2.0", method, params }
+      : { jsonrpc: "2.0", id: (rpcId += 1), method, params };
+    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const assigned = response.headers.get("mcp-session-id");
+    if (assigned) sessionId = assigned;
+    const raw = await response.text();
+    if (!response.ok) throw new Error(`MCP ${method} returned HTTP ${response.status}: ${raw.slice(0, 400)}`);
+    if (notification || raw.trim().length === 0) return undefined;
+    return parseMcpMessage(raw);
+  };
+  await post("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "ef-toolbox-ownership", version: "0.0.0" },
+  });
+  await post("notifications/initialized", {}, true);
+  return {
+    async callTool(name, args) {
+      const message = (await post("tools/call", { name, arguments: args })) as {
+        result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean };
+        error?: { message?: string };
+      };
+      if (message.error) throw new Error(message.error.message ?? "MCP tools/call failed");
+      const text = message.result?.content?.find((part) => part.type === "text")?.text ?? "";
+      return { text, isError: message.result?.isError === true };
+    },
+  };
+}
+
+function parseMcpMessage(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{")) return JSON.parse(trimmed) as unknown;
+  const payloads = trimmed
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice("data:".length).trim())
+    .filter((line) => line.length > 0 && line !== "[DONE]");
+  const last = payloads.at(-1);
+  if (last === undefined) throw new Error(`MCP response had no JSON body: ${trimmed.slice(0, 400)}`);
+  return JSON.parse(last) as unknown;
+}
+
+async function withTwoAttempts(
+  label: string,
+  run: (input: {
+    artifacts: LocalArtifactManager;
+    leaseA: Awaited<ReturnType<typeof runtimeAcp.openAttemptMcpLease>>;
+    leaseB: Awaited<ReturnType<typeof runtimeAcp.openAttemptMcpLease>>;
+  }) => Promise<void>,
+): Promise<void> {
+  const dir = tempProfile(label);
+  cleanup.push(dir);
+  const opened = openHarnessDatabases(globalDatabasePath(dir), stateDatabasePath(dir), "0.1.0-test");
+  const worktree = path.join(dir, "wt");
+  fs.mkdirSync(worktree, { recursive: true });
+  const artifacts = new LocalArtifactManager(path.join(dir, "artifacts"));
+  const engine = new HarnessRunEngine({ artifacts, artifactRoot: path.join(dir, "artifacts") });
+  const leases: Array<Awaited<ReturnType<typeof runtimeAcp.openAttemptMcpLease>>> = [];
+  try {
+    seedAttempt(opened.project);
+    const toolbox = (attemptId: string) =>
+      createAttemptToolbox({
+        stateDb: opened.project,
+        projectId: PROJECT,
+        taskId: TASK,
+        attemptId,
+        epoch: EPOCH,
+        worktreePath: worktree,
+        engine,
+        artifacts,
+      });
+    const open = (attemptId: string) =>
+      runtimeAcp.openAttemptMcpLease({
+        projectId: PROJECT,
+        taskId: TASK,
+        attemptId,
+        epoch: EPOCH,
+        worktreePath: worktree,
+        baseCommit: "0".repeat(40),
+        goal: "Prove artifact ownership",
+        writeScope: ["src/greeter.ts"],
+        tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
+        dependencies: toolbox(attemptId),
+      });
+    const leaseA = await open(ATTEMPT);
+    const leaseB = await open(ATTEMPT_B);
+    leases.push(leaseA, leaseB);
+    await run({ artifacts, leaseA, leaseB });
+  } finally {
+    await Promise.all(leases.map((lease) => lease.close()));
+    engine.close();
+    opened.project.close();
+    opened.broker.close();
+    opened.telemetry.close();
+  }
 }
 
 describe("attempt toolbox", () => {
@@ -291,5 +414,38 @@ describe("attempt toolbox", () => {
       opened.broker.close();
       opened.telemetry.close();
     }
+  });
+
+  it("refuses another attempt's artifact through the leased read_result tool", async () => {
+    await withTwoAttempts("ef-toolbox-foreign-", async ({ leaseA, leaseB }) => {
+      const sessionA = await openMcpSession(leaseA.url, leaseA.bearerToken);
+      const sessionB = await openMcpSession(leaseB.url, leaseB.bearerToken);
+      const ran = JSON.parse(
+        (await sessionA.callTool("harness.run", {
+          command: `${JSON.stringify(process.execPath)} -e "console.log('owned-by-a')"`,
+        })).text,
+      ) as { exitCode: number; artifactId?: string };
+      expect(ran.exitCode).toBe(0);
+      expect(ran.artifactId).toBeTruthy();
+      const foreign = await sessionB.callTool("harness.read_result", { artifactId: ran.artifactId });
+      expect(foreign.text).toBe('{"error":"UndeclaredDependency"}');
+    });
+  });
+
+  it("returns the artifact body when the same attempt reads what it produced", async () => {
+    await withTwoAttempts("ef-toolbox-own-", async ({ leaseB }) => {
+      const sessionB = await openMcpSession(leaseB.url, leaseB.bearerToken);
+      const ran = JSON.parse(
+        (await sessionB.callTool("harness.run", {
+          command: `${JSON.stringify(process.execPath)} -e "console.log('owned-by-b')"`,
+        })).text,
+      ) as { exitCode: number; artifactId?: string };
+      expect(ran.exitCode).toBe(0);
+      const own = await sessionB.callTool("harness.read_result", { artifactId: ran.artifactId });
+      const match = /^<data source="[^"]*" trust="untrusted">([\s\S]*)<\/data>$/.exec(own.text);
+      expect(match).not.toBeNull();
+      const body = JSON.parse(match?.[1] ?? "{}") as { content?: string };
+      expect(body.content).toContain("owned-by-b");
+    });
   });
 });
