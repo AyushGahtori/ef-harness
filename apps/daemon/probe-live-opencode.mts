@@ -46,6 +46,9 @@ const watchdog = setTimeout(() => {
   console.error(`probe timeout after ${watchdogMs}ms`);
   process.exit(124);
 }, watchdogMs);
+// The watchdog must not be the reason the process stays alive: without `unref()` it held the event
+// loop open and a finished probe looked like a timeout (exit 124 after printing its result).
+watchdog.unref?.();
 process.on("exit", () => clearTimeout(watchdog));
 const stage = process.env.PROBE_STAGE ?? "relay";
 
@@ -180,13 +183,14 @@ if (stage === "relay") {
   opened.broker.close();
   opened.project.close();
   opened.telemetry.close();
-  setTimeout(() => {
-    try {
-      fs.rmSync(root, { recursive: true, force: true });
-    } catch {
-      /* temp cleanup is best effort */
-    }
-  }, 100);
+  try {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+  } catch {
+    /* temp cleanup is best effort */
+  }
+  // Exit explicitly: a lingering timer in the scheduler must not make a finished probe look timed
+  // out (it previously ended through the watchdog after printing a complete result).
+  process.exit(0);
 }
 
 // --- stage: agent --- direct adapter probe (permissions + writes) --------------------------

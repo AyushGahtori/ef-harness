@@ -16,6 +16,7 @@ import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
   FeatureIntegratorEngine,
   InMemoryFeatureLifecycle,
+  ProjectMergeQueue,
   createGitRefCas,
   type FeatureIntegrationResult,
   type LeafCommitInput,
@@ -100,6 +101,8 @@ export interface BuildCoordinatorEvent {
     | "build.task_verified"
     | "build.task_red_before_green"
     | "build.check_executed"
+    | "build.feature_landed"
+    | "build.feature_refused"
     | "build.task_accepted"
     | "build.task_failed"
     | "build.paused"
@@ -466,6 +469,8 @@ export class BuildCoordinator {
   private readonly activeAdapters = new Set<opencode.OpenCodeRuntimeAdapter>();
   /** Sandbox engines created for check execution; closed when the build stops. */
   private readonly checkSandboxes: HarnessRunEngine[] = [];
+  /** `ProjectMergeQueue.recover()` runs once per process (startup/crash recovery), never per drain. */
+  private mergeQueueRecovered = false;
   private lastProbe: RuntimeProbeRecord | null = null;
   private relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private paused = false;
@@ -728,6 +733,8 @@ export class BuildCoordinator {
     const failedTaskIds: string[] = [];
     const heldTaskIds = new Set<string>();
     const integrationCommits: Record<string, string> = {};
+    /** Per task: the `harness/f/<feature>` tip its verified leaf was squashed onto. */
+    const featureCommits: Record<string, string> = {};
     let gate0Result: Phase0RunResult | null = null;
 
     this.opts.projectRuntime.setPhase("building");
@@ -758,6 +765,7 @@ export class BuildCoordinator {
       }
     }
 
+    await this.ensureIntegrationBranch(runtime.workspaceDir);
     const governor = await ThreePoolCapacityScheduler.create({
       totalRamGb: this.totalRamGb,
       dagDisjointWidth: 4,
@@ -773,14 +781,14 @@ export class BuildCoordinator {
         for (const heldId of activeHolds) heldTaskIds.add(heldId);
 
         const completedIds = allTasks
-          .filter((t) => t.state === "ACCEPTED")
+          .filter((t) => t.state === "ACCEPTED" || t.state === "MERGED_TO_FEATURE")
           .map((t) => t.taskId);
         for (const id of completedIds) {
           if (!acceptedTaskIds.includes(id)) acceptedTaskIds.push(id);
         }
 
         const pendingTasks = allTasks.filter(
-          (t) => t.state !== "ACCEPTED" && !inFlightFailures.has(t.taskId),
+          (t) => t.state !== "ACCEPTED" && t.state !== "MERGED_TO_FEATURE" && !inFlightFailures.has(t.taskId),
         );
         if (pendingTasks.length === 0) break;
 
@@ -834,7 +842,9 @@ export class BuildCoordinator {
           if (outcome.outcome === "accepted") {
             progressed = true;
             if (!acceptedTaskIds.includes(outcome.taskId)) acceptedTaskIds.push(outcome.taskId);
-            if (outcome.integrationSha) integrationCommits[outcome.taskId] = outcome.integrationSha;
+            // `integrationSha` from a leaf is the feature-branch tip; integration is recorded only
+            // after the merge queue lands the feature.
+            if (outcome.integrationSha) featureCommits[outcome.taskId] = outcome.integrationSha;
           } else if (outcome.outcome === "retry") {
             const tries = retryCounts.get(outcome.taskId) ?? 0;
             if (tries <= maxRetries) {
@@ -856,6 +866,32 @@ export class BuildCoordinator {
     } finally {
       await this.disposeAdapters();
       this.disposeCheckSandboxes();
+    }
+
+    // Feature boundary: accepted features are merged into harness/integration by the serialized
+    // merge queue, never by the leaf integrator. `landed` is the only source of integration SHAs.
+    if (!this.paused && !this.stopped && failedTaskIds.length === 0 && acceptedTaskIds.length > 0) {
+      const landing = await this.landAcceptedFeatures(
+        runtime,
+        git,
+        this.loadWaveTasks(runtime.stateDb),
+        acceptedTaskIds,
+      );
+      for (const [featureId, sha] of Object.entries(landing.landed)) {
+        for (const task of this.loadWaveTasks(runtime.stateDb)) {
+          if (task.featureId === featureId && acceptedTaskIds.includes(task.taskId)) {
+            integrationCommits[task.taskId] = sha;
+          }
+        }
+      }
+      if (Object.keys(landing.landed).length === 0) {
+        this.emit([
+          {
+            type: "build.feature_refused",
+            payload: { featureId: null, refused: landing.refused, reason: "no_feature_landed" },
+          },
+        ]);
+      }
     }
 
     const finalPhaseStatus = this.stopped
@@ -1001,6 +1037,9 @@ export class BuildCoordinator {
         ? { ...baseConnection, apiKey: attemptToken }
         : baseConnection;
 
+      // One sandbox per attempt: it serves the leased `harness.run` tool, the red-before-green
+      // proof, and candidate verification.
+      const sandbox = this.createCheckSandbox(runtime);
       const mcpLease = await runtimeAcp.openAttemptMcpLease({
         projectId: runtime.projectId,
         taskId: task.taskId,
@@ -1011,6 +1050,16 @@ export class BuildCoordinator {
         goal: task.title,
         writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
         tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
+        dependencies: runtimeAcp.createAttemptToolbox({
+          stateDb: runtime.stateDb,
+          projectId: runtime.projectId,
+          taskId: task.taskId,
+          attemptId,
+          epoch: attemptNumber,
+          worktreePath,
+          engine: sandbox.engine,
+          artifacts: sandbox.artifacts,
+        }),
       });
       releaseMcp = () => mcpLease.close();
       // A real leased MCP endpoint per attempt: the old placeholder
@@ -1236,7 +1285,6 @@ export class BuildCoordinator {
 
       // Red-before-green: a candidate may only be accepted when the same check is genuinely red on
       // the untouched base commit. The base runs in its own immutable slot, which is always released.
-      const sandbox = this.createCheckSandbox(runtime);
       if (plan.checks.length > 0) {
         let baseSlot = "";
         let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
@@ -1336,7 +1384,8 @@ export class BuildCoordinator {
         return { taskId: task.taskId, outcome: "retry" };
       }
 
-      // FeatureIntegratorEngine integration + CAS landing onto harness/integration.
+      // Squash the verified leaf onto harness/f/<feature>. Integration is a separate, queued step.
+      const screenBearing = plan.checks.some((check) => check.surface === "browser" || check.kind === "ui");
       const integration = await this.integrateLeafCommit(
         runtime.workspaceDir,
         task,
@@ -1344,19 +1393,21 @@ export class BuildCoordinator {
         checkId,
         requirementId,
         workspaceFiles,
+        { accepted: verification.accepted, screenBearing },
       );
 
-      if (integration.status === "blocked" || !integration.integrationSha) {
+      if (integration.status === "blocked" || integration.commitSha === null) {
         const msg = `Integrator blocked ${task.taskId}: ${integration.failedConditions.join(",")}`;
         this.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", msg);
         return { taskId: task.taskId, outcome: "failed" };
       }
 
-      this.updateTaskState(runtime.stateDb, task.taskId, "ACCEPTED", null, false);
+      const featureSha = integration.commitSha;
+      this.updateTaskState(runtime.stateDb, task.taskId, "MERGED_TO_FEATURE", null, false);
       sqlRun(
         runtime.stateDb,
         "UPDATE attempts SET state = 'accepted', ended_at = ?, outcome = ? WHERE id = ?",
-        [this.now(), `integrated:${integration.integrationSha}`, attemptId],
+        [this.now(), `merged_to_feature:${featureSha}`, attemptId],
       );
       this.emit([
         {
@@ -1365,11 +1416,13 @@ export class BuildCoordinator {
             taskId: task.taskId,
             attemptId,
             commitSha: candidateSha,
-            integrationSha: integration.integrationSha,
+            featureSha,
+            checkId,
+            requirementId,
           },
         },
       ]);
-      return { taskId: task.taskId, outcome: "accepted", integrationSha: integration.integrationSha };
+      return { taskId: task.taskId, outcome: "accepted", integrationSha: featureSha };
     } finally {
       // Retire the attempt credential so a finished attempt can never keep spending.
       this.attemptTokens.delete(attemptId);
@@ -1532,9 +1585,10 @@ export class BuildCoordinator {
         checkId: spec.checkId,
         checkVersion: spec.checkVersion,
         input: { taskId: task.taskId },
-        // The sealed document must match the shape the surface verifier reports back (`{ ok }`);
-        // the real comparison already happened inside the sandboxed oracle against `spec.expected`.
-        expected: { ok: true },
+        // The kernel is the judge: the sealed document carries the check's real expectation and the
+        // surface verifier reports the raw observed value. Comparing inside the sandbox would move
+        // a held-back expectation into the untrusted execution environment.
+        expected: spec.legacy === true ? { ok: true } : spec.expected,
       })),
       binders: [],
     };
@@ -1753,7 +1807,9 @@ export class BuildCoordinator {
           }
           results.push({
             checkId: chk.checkId,
-            observed: { ok: pass },
+            // The oracle reports the raw observed value; `judgeEvidence` compares it to the sealed
+            // expectation in the kernel. A legacy smoke script keeps its `{ ok }` contract.
+            observed: spec.legacy === true ? { ok: pass } : executed.observed,
             hasObserved: true,
             reporterStatus: pass ? ("pass" as const) : ("fail" as const),
             signals: null,
@@ -1784,6 +1840,13 @@ export class BuildCoordinator {
     });
   }
 
+  /**
+   * Squashes one verified leaf onto `refs/heads/harness/f/<featureId>`.
+   *
+   * `mode: "m3_queue"` stops the integrator at `QUEUED_FOR_MERGE`: the leaf reaches the feature
+   * branch only, and `harness/integration` moves afterwards through `ProjectMergeQueue`. The DONE
+   * claims carry the real verification verdict, never a constant.
+   */
   private async integrateLeafCommit(
     repoPath: string,
     task: PlannedTaskRow,
@@ -1791,6 +1854,7 @@ export class BuildCoordinator {
     checkId: string,
     requirementId: string,
     workspaceFiles: readonly WorkspaceFile[],
+    evidence: { readonly accepted: boolean; readonly screenBearing: boolean },
   ): Promise<FeatureIntegrationResult> {
     const lifecycle = new InMemoryFeatureLifecycle();
     lifecycle.init(task.featureId, 1, "LEAVES_MERGED");
@@ -1802,7 +1866,7 @@ export class BuildCoordinator {
       objective: task.title,
       requirementIds: [requirementId],
       checkIds: [checkId],
-      writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
+      writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
       wiringNeeds: [],
     };
     const filePaths = new Set(workspaceFiles.map((f) => normalizePosixRel(f.path)));
@@ -1811,7 +1875,7 @@ export class BuildCoordinator {
       featureId: task.featureId,
       expectedEpoch: 1,
       holder: `build-coordinator:${task.taskId}`,
-      mode: "m2_sequential",
+      mode: "m3_queue",
       history: "preserve",
       harnessVersion: HARNESS_VERSION,
       leaves: [leaf],
@@ -1821,15 +1885,15 @@ export class BuildCoordinator {
           run: (snapshot) => {
             const matched = [...snapshot.files.keys()].some((p) => filePaths.has(normalizePosixRel(p)));
             return {
-              pass: snapshot.label === "feature" && (matched || filePaths.size === 0),
-              observed: `verified:${checkId}:${snapshot.label}`,
+              pass: evidence.accepted && snapshot.label === "feature" && (matched || filePaths.size === 0),
+              observed: `verified:${checkId}:${snapshot.label}:${evidence.accepted ? "pass" : "fail"}`,
             };
           },
         },
       ],
       seamJourneys: [],
       viewportChecks: [],
-      requirements: [{ id: requirementId, checkStatus: "pass", waiverApproved: false }],
+      requirements: [{ id: requirementId, checkStatus: evidence.accepted ? "pass" : "fail", waiverApproved: false }],
       // The DONE gate only settles tasks that already landed on the feature branch
       // (`MERGED_TO_FEATURE`); the leaf commit is merged onto the feature ref by the
       // integrator immediately before it evaluates these conditions.
@@ -1845,8 +1909,9 @@ export class BuildCoordinator {
       ],
       earlierRegressions: [],
       openContractChangeRequestIds: [],
-      accessibilityClean: true,
-      layoutClean: true,
+      // Nothing measured accessibility or layout, so a screen-bearing feature is not claimed clean.
+      accessibilityClean: !evidence.screenBearing,
+      layoutClean: !evidence.screenBearing,
       lifecycle,
       cas,
       modelOutput: {
@@ -1855,6 +1920,197 @@ export class BuildCoordinator {
         rerun_checks: [],
       },
     });
+  }
+
+  /**
+   * The feature boundary. Every accepted feature is enqueued on the serialized
+   * `ProjectMergeQueue`, which merges `harness/f/<feature>` into `harness/integration` with
+   * `--no-ff`, runs the CombinedRegressionGate, and evaluates the seven DONE conditions. A refused
+   * feature stays on its own branch and is reported with the queue trace.
+   */
+  private async landAcceptedFeatures(
+    runtime: ActiveProjectRuntime,
+    git: GitWorkspace,
+    tasks: readonly PlannedTaskRow[],
+    acceptedTaskIds: readonly string[],
+  ): Promise<{ readonly landed: Record<string, string>; readonly refused: Record<string, string> }> {
+    const landed: Record<string, string> = {};
+    const refused: Record<string, string> = {};
+    const queue = new ProjectMergeQueue({
+      repo: runtime.workspaceDir,
+      stateFile: path.join(projectDataDirOf(runtime), "merge-queue.db"),
+      now: this.now,
+    });
+    try {
+      // `recover()` also drops the ref lease and requeues STAGING rows; per the queue contract it
+      // belongs to startup/crash recovery, so it runs at most once per process.
+      if (!this.mergeQueueRecovered) {
+        this.mergeQueueRecovered = true;
+        queue.recover();
+      }
+      const accepted = new Set(acceptedTaskIds);
+      const featureIds = [...new Set(tasks.map((task) => task.featureId))];
+      const earlierDone: string[] = [];
+      for (const featureId of featureIds) {
+        if (this.paused || this.stopped) break;
+        const featureTasks = tasks.filter((task) => task.featureId === featureId);
+        if (featureTasks.length === 0) continue;
+        if (!featureTasks.every((task) => accepted.has(task.taskId))) continue;
+        const request = await this.buildMergeRequest(runtime, git, featureId, featureTasks, earlierDone);
+        if (request === null) {
+          refused[featureId] = "feature branch has no landed leaf or no executable check";
+          continue;
+        }
+        try {
+          queue.enqueue(request);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/already landed/i.test(message)) {
+            earlierDone.push(featureId);
+            continue;
+          }
+          throw error;
+        }
+        const report = await queue.drain();
+        const hit = report.landed.find((item) => item.featureId === featureId);
+        if (hit !== undefined && hit.mergeSha.length > 0) {
+          landed[featureId] = hit.mergeSha;
+          earlierDone.push(featureId);
+          this.emit([
+            {
+              type: "build.feature_landed",
+              payload: {
+                featureId,
+                integrationSha: hit.mergeSha,
+                done: hit.done,
+                failedConditions: hit.failedConditions,
+              },
+            },
+          ]);
+        } else {
+          const evicted = report.evicted.find((item) => item.featureId === featureId) as
+            | { readonly trace?: string }
+            | undefined;
+          refused[featureId] = evicted?.trace ?? report.blocked ?? "merge queue refused the feature";
+          this.emit([
+            {
+              type: "build.feature_refused",
+              payload: {
+                featureId,
+                trace: refused[featureId],
+                failedConditions: hit?.failedConditions ?? [],
+                blocked: report.blocked,
+              },
+            },
+          ]);
+        }
+      }
+    } finally {
+      queue.close();
+    }
+    return { landed, refused };
+  }
+
+  /** Builds the merge request from real state: feature tip checks, scopes, and changed paths. */
+  private async buildMergeRequest(
+    runtime: ActiveProjectRuntime,
+    git: GitWorkspace,
+    featureId: string,
+    featureTasks: readonly PlannedTaskRow[],
+    earlierDone: readonly string[],
+  ): Promise<Parameters<ProjectMergeQueue["enqueue"]>[0] | null> {
+    let tip: string;
+    try {
+      tip = git.head(`harness/f/${featureId}`);
+    } catch {
+      return null;
+    }
+    if (!/^[0-9a-f]{40}$/.test(tip)) return null;
+    const first = featureTasks[0];
+    if (first === undefined) return null;
+    const integrationBase = git.head("harness/integration");
+    const requirementIds = [...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds))];
+    const plan = collectAcceptancePlan({
+      stateDb: runtime.stateDb,
+      taskId: first.taskId,
+      featureId,
+      requirementIds,
+    });
+    if (plan.checks.length === 0) return null;
+
+    // The feature journey is the same executable oracle, run against the merged feature tip.
+    const sandbox = this.createCheckSandbox(runtime);
+    let slot = "";
+    let checksPass = true;
+    const checkIds: string[] = [];
+    try {
+      slot = git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
+      for (const spec of plan.checks) {
+        checkIds.push(spec.checkId);
+        const run = await sandbox.runner.run({ attemptId: `land-${featureId}`, checkoutPath: slot, spec });
+        if (run.status !== "pass") checksPass = false;
+      }
+    } finally {
+      if (slot.length > 0) git.removeSlot(slot);
+    }
+
+    const staticAuditPaths = this.diffPaths(runtime.workspaceDir, integrationBase, tip);
+    const scopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
+    const screenBearing = plan.checks.some((check) => check.surface === "browser" || check.kind === "ui");
+    const entryPoint = plan.checks[0]?.entryPoint ?? "";
+    return {
+      featureId,
+      featureRef: `refs/heads/harness/f/${featureId}`,
+      spec: { id: featureId, title: featureId, text: featureTasks.map((task) => task.title).join("; "), contracts: [] },
+      snapshot: {
+        tasks: featureTasks.map((task) => ({
+          id: task.taskId,
+          state: "MERGED_TO_FEATURE",
+          briefVersion: 1,
+          acceptedBriefVersion: 1,
+          contracts: [],
+        })),
+        requirements: requirementIds.map((id) => ({ id, kind: "spec_item", status: "passing" })),
+        scopes,
+        checks: [
+          ...featureTasks.map((task) => ({
+            id: `static:${task.taskId}`,
+            gate: "static_audit" as const,
+            version: 1,
+            status: "pass",
+          })),
+          ...checkIds.map((id) => ({
+            id,
+            gate: "feature_journey" as const,
+            version: 1,
+            status: checksPass ? "pass" : "fail",
+          })),
+        ],
+        screenBearing,
+        openCcrIds: [],
+        earlierDoneFeatureIds: [...earlierDone],
+      },
+      taskIds: featureTasks.map((task) => task.taskId),
+      requirementIds,
+      checkIds,
+      journeyEntryPoint: entryPoint,
+      staticAuditPaths,
+      seriousFindingIds: [],
+    };
+  }
+
+  /** Paths changed between two commits in the project repository. */
+  private diffPaths(repo: string, base: string, head: string): string[] {
+    const out = spawnSync("git", ["-C", repo, "diff", "--name-only", base, head], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 20_000,
+    });
+    if (out.status !== 0 || typeof out.stdout !== "string") return [];
+    return out.stdout
+      .split(/\r?\n/)
+      .map((line) => normalizePosixRel(line.trim()))
+      .filter((line) => line.length > 0);
   }
 
   private buildHintLadderFeedback(ladder: readonly HintLadderPayload[], stepNumber: number): string {
@@ -1919,6 +2175,39 @@ export class BuildCoordinator {
     return hintStep ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.` : baseText;
   }
 
+  /** Guarantees the workspace exists, has a commit, and has a `harness/integration` branch. */
+  private async ensureIntegrationBranch(repoPath: string): Promise<void> {
+    await this.ensureGitIntegrationRepo(repoPath);
+    const head = spawnSync("git", ["-C", repoPath, "rev-parse", "--verify", "HEAD"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (head.status !== 0) {
+      const readme = path.join(repoPath, "README.md");
+      if (!fs.existsSync(readme)) fs.writeFileSync(readme, "# Project\n", "utf8");
+      spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], { windowsHide: true });
+      spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
+      spawnSync("git", ["-C", repoPath, "add", "-A"], { windowsHide: true });
+      spawnSync("git", ["-C", repoPath, "commit", "-m", "chore: initial harness baseline"], { windowsHide: true });
+    }
+    const has = spawnSync("git", ["-C", repoPath, "rev-parse", "--verify", "refs/heads/harness/integration"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (has.status !== 0) {
+      const created = spawnSync("git", ["-C", repoPath, "branch", "harness/integration", "HEAD"], {
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      this.emit([
+        {
+          type: "build.task_debug",
+          payload: { integrationBranch: { created: created.status === 0, stderr: String(created.stderr ?? "").slice(0, 200) } },
+        },
+      ]);
+    }
+  }
+
   private async runPhase0IfNeeded(
     runtime: ActiveProjectRuntime,
     planSnapshot: PersistedPlanSnapshot,
@@ -1927,8 +2216,36 @@ export class BuildCoordinator {
     if (existingGate === "gate0_pass") return null;
 
     const dataDir = projectDataDirOf(runtime);
+    // Phase 0 must run with HEAD attached to `harness/integration`, and the harness must never
+    // switch the developer's own checkout. An attached linked worktree gives both: a real branch
+    // checkout outside the workspace, removed again when the gate finishes.
+    const integrationWorktree = path.join(dataDir, "phase0-integration");
+    fs.rmSync(integrationWorktree, { recursive: true, force: true });
+    const added = spawnSync(
+      "git",
+      ["-C", runtime.workspaceDir, "worktree", "add", "--force", integrationWorktree, "harness/integration"],
+      { encoding: "utf8", windowsHide: true },
+    );
+    const phase0Root = added.status === 0 ? integrationWorktree : runtime.workspaceDir;
+    this.emit([
+      {
+        type: "build.task_debug",
+        payload: {
+          phase0Worktree: {
+            path: phase0Root,
+            attached:
+              added.status === 0
+                ? String(spawnSync("git", ["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"], {
+                    encoding: "utf8",
+                    windowsHide: true,
+                  }).stdout ?? "").trim()
+                : "workspace",
+          },
+        },
+      },
+    ]);
     const stack = await createPhase0Stack({
-      root: runtime.workspaceDir,
+      root: phase0Root,
       statePath: path.join(dataDir, "phase0-state.json"),
       slotsRoot: path.join(dataDir, "phase0-slots"),
       initRepo: false,
@@ -1946,6 +2263,13 @@ export class BuildCoordinator {
       return result;
     } finally {
       await stack.dispose();
+      if (added.status === 0) {
+        spawnSync("git", ["-C", runtime.workspaceDir, "worktree", "remove", "--force", integrationWorktree], {
+          cwd: runtime.workspaceDir,
+          windowsHide: true,
+        });
+        spawnSync("git", ["-C", runtime.workspaceDir, "worktree", "prune"], { cwd: runtime.workspaceDir, windowsHide: true });
+      }
     }
   }
 
@@ -1981,6 +2305,9 @@ export class BuildCoordinator {
     if (hasIntegration.status !== 0) {
       spawnSync("git", ["branch", "harness/integration", "HEAD"], { cwd: repoPath, windowsHide: true });
     }
+    // The workspace itself is never switched to `harness/integration`: that would mutate the
+    // developer's checkout. Phase 0 runs in an attached integration worktree instead (see
+    // `runPhase0IfNeeded`).
   }
 
   private ensureFeatureBranch(git: GitWorkspace, featureId: string, baseSha: string): void {

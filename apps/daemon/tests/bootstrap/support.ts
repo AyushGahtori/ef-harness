@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+﻿import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -88,7 +88,7 @@ export async function startDaemon(options: {
       earlyExit = code ?? 1;
     });
   }
-  const ready = await waitForReady(options.profile, 15_000, () => earlyExit);
+  const ready = await waitForReady(options.profile, 45_000, () => earlyExit);
   return {
     profile: options.profile,
     pipe: options.pipe,

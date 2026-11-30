@@ -42,6 +42,8 @@ export {
   sharedAttemptMcp,
 } from "./os-boundary.js";
 export type { AttemptMcpLease, AttemptMcpLeaseInput } from "./os-boundary.js";
+export { createAttemptToolbox } from "./attempt-toolbox.js";
+export type { AttemptToolboxInput } from "./attempt-toolbox.js";
 export { LocalWarmExecutionPool, WAITING_FOR_RUN_SLOT } from "./pool.js";
 export type { WarmExecutionPoolPort, ExecutionLease } from "./pool.js";
 export { LocalHarnessRunEngine, splitCommand } from "./harness.js";

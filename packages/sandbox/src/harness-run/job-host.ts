@@ -17,7 +17,9 @@ async function compileJobHost(): Promise<string> {
   const sourcePath = fileURLToPath(new URL("./job-host.cs", import.meta.url));
   const source = fs.readFileSync(sourcePath);
   const hash = createHash("sha256").update(source).digest("hex").slice(0, 16);
-  const dir = path.join(os.tmpdir(), "ef-harness-job-host");
+  // The compiled host is process-independent cache; a shared location is fine for a single app but
+  // collides when several test suites run at once, so it can be redirected.
+  const dir = process.env.EF_HARNESS_JOB_HOST_DIR ?? path.join(os.tmpdir(), "ef-harness-job-host");
   fs.mkdirSync(dir, { recursive: true });
   const exe = path.join(dir, `job-host-${hash}.exe`);
   if (fs.existsSync(exe)) return exe;

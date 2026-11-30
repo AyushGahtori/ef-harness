@@ -5,6 +5,7 @@ export default defineConfig({
     environment: "node",
     include: [
       "tests/**/*.test.ts",
+      "full-lifecycle/**/*.test.ts",
       "perf-scale/**/*.test.ts",
       "packaging/**/*.test.mjs",
       "docs-parity/**/*.test.mjs",

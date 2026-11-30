@@ -97,7 +97,9 @@ export class HarnessRunEngine {
     this.osJobs = deps.osJobs ?? null;
     this.artifacts =
       deps.artifacts ??
-      new LocalArtifactManager(deps.artifactRoot ?? path.join(os.tmpdir(), "ef-harness-artifacts"));
+      new LocalArtifactManager(
+        deps.artifactRoot ?? process.env.EF_HARNESS_ARTIFACT_ROOT ?? path.join(os.tmpdir(), "ef-harness-artifacts"),
+      );
     this.tracer = deps.tracer ?? new InMemoryLocalTracer();
     this.denialLog = deps.denialLog ?? new MemoryDenialLogger();
     if (deps.telemetry !== undefined) {
@@ -105,7 +107,9 @@ export class HarnessRunEngine {
       this.ownsTelemetry = false;
     } else {
       this.telemetry = new TelemetryDb(
-        deps.telemetryDbPath ?? path.join(os.tmpdir(), "ef-harness-telemetry", "telemetry.db"),
+        deps.telemetryDbPath ??
+          process.env.EF_HARNESS_TELEMETRY_DB ??
+          path.join(os.tmpdir(), "ef-harness-telemetry", "telemetry.db"),
       );
       this.ownsTelemetry = true;
     }

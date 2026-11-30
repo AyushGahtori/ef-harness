@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+﻿import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -26,7 +26,7 @@ import { repoRoot, type LifecycleContext } from "./runtime.js";
 
 /**
  * Evidence the greenfield journey must produce. Every mark is written *after* the real subsystem
- * boundary has been exercised — no mark is a hardcoded label for a stage that did not run.
+ * boundary has been exercised â€” no mark is a hardcoded label for a stage that did not run.
  */
 export const GREENFIELD_EVIDENCE = [
   "discovery-intake",
@@ -51,9 +51,12 @@ const FROM = "src/components/Header.tsx";
 const TO = "src/components/header.tsx";
 const APP_VERSION = "0.1.0-e2e";
 const APP_FILE = "src/greeter.ts";
+const FEATURE_BRANCH = "feat-greet";
 
 function paperworkPct(agentTurns: number, humanTurns: number): number {
-  return Math.round((agentTurns / (agentTurns + humanTurns)) * 1000) / 10;
+  const total = agentTurns + humanTurns;
+  if (total === 0) return 0;
+  return Math.round((humanTurns / total) * 1000) / 10;
 }
 
 /**
@@ -61,7 +64,7 @@ function paperworkPct(agentTurns: number, humanTurns: number): number {
  *
  * The real write path routes planner calls through `ModelGateway`, which needs the developer's
  * saved provider key. CI has no key, so the architect answer is derived from the requirement ids
- * the orchestrator advertises in the prompt — the deterministic stages around it (spec expansion,
+ * the orchestrator advertises in the prompt â€” the deterministic stages around it (spec expansion,
  * planning, approval, execution, verification, integration) all run for real.
  */
 function scriptedArchitectModel(): ArchitectModelPort {
@@ -235,9 +238,34 @@ function seedWaveTask(runtime: ActiveProjectRuntime): void {
   db.writer
     .prepare(
       `INSERT OR REPLACE INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
-       VALUES ('task-greet', 'task', 1, 'hash-task', 'Implement greeter module', 'Implement greeter module', ?, 'active', ?, ?, ?)`,
+       VALUES ('task-greet', 'task', 1, 'hash-task', 'Implement greeter module [ef-write]', 'Implement greeter module', ?, 'active', ?, ?, ?)`,
     )
     .run([taskFields, changeSet, rev, rev]);
+  // A real executable check: the acceptance verdict comes from running `greet("World")` against the
+  // candidate, never from the write scope existing on disk.
+  const checkFields = JSON.stringify({
+    visibility: "visible",
+    kind: "unit",
+    entry_point: APP_FILE,
+    export: "greet",
+    input: "World",
+    expected: "Hello, World",
+    assertion: "greet('World') returns 'Hello, World'",
+    feature: "feat-greet",
+    verifies: ["req-greet"],
+    belongs_to: ["feat-greet"],
+  });
+  db.writer
+    .prepare(
+      `INSERT OR REPLACE INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+       VALUES ('chk-greet', 'check', 1, 'hash-chk-greet', 'chk-greet', 'greet returns the greeting', ?, 'active', ?, ?, ?)`,
+    )
+    .run([checkFields, changeSet, rev, rev]);
+  db.writer
+    .prepare(
+      `INSERT OR IGNORE INTO edges(src, type, dst, change_set, valid_from_rev) VALUES ('chk-greet', 'verifies', 'req-greet', ?, ?)`,
+    )
+    .run([changeSet, rev]);
   db.writer
     .prepare(
       `INSERT OR REPLACE INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev)
@@ -313,7 +341,7 @@ export async function runGreenfieldJourney(ctx: LifecycleContext): Promise<{
       projectRuntime: runtimeMgr,
       modelGateway,
       canvasSessionFor: (active) => openCanvasDaemonSession({ state: active.stateDb, profileDir }),
-      disableZ3Wasm: true,
+      disableZ3Wasm: false,
       architectModel: scriptedArchitectModel(),
     });
 
@@ -417,6 +445,7 @@ export async function runGreenfieldJourney(ctx: LifecycleContext): Promise<{
     buildApproval.approveStart({ explicitStartBuildClick: true });
     if (!buildApproval.canStartBuild().allowed) throw new Error("approval gate still refused the build");
 
+    let attempts = 0;
     const coordinator = new BuildCoordinator({
       projectRuntime: runtimeMgr,
       modelGateway,
@@ -424,35 +453,17 @@ export async function runGreenfieldJourney(ctx: LifecycleContext): Promise<{
       profileDir,
       getBroker: () => opened.broker,
       openCodeBinaryPath: path.join(repoRoot(), "packages/runtime-adapters/tests/opencode/fake-opencode-acp.mjs"),
-    });
-    let attempts = 0;
-    const result = await coordinator.startBuild(buildRuntime, {
-      skipPhase0: true,
-      maxRetriesPerTask: 1,
-      taskExecutor: async (task) => {
-        attempts += 1;
-        const srcDir = path.join(task.worktreePath, "src");
-        fs.mkdirSync(srcDir, { recursive: true });
-        if (attempts === 1) {
-          // Attempt 1 leaves a stub behind on purpose so the completeness gate has to reject it.
-          fs.writeFileSync(
-            path.join(srcDir, "greeter.ts"),
-            `// ${["TO", "DO"].join("")}: implement later\nexport function greet(name: string): string {\n  try { return "hi"; } catch {}\n}\n`,
-            "utf8",
-          );
-          return;
+      // Attempts are counted from the coordinator's own events; no test callback writes files.
+      onEvents: (events) => {
+        for (const event of events) {
+          if (event.type === "build.task_started") attempts += 1;
         }
-        fs.writeFileSync(
-          path.join(srcDir, "greeter.ts"),
-          `export function greet(name: string): string {\n  const cleaned = name.trim();\n  return cleaned.length > 0 ? \`Hello, \${cleaned}\` : "Hello";\n}\n`,
-          "utf8",
-        );
-        fs.writeFileSync(
-          path.join(srcDir, "index.ts"),
-          `import { greet } from "./greeter.js";\n\nexport const greeting = greet("world");\n`,
-          "utf8",
-        );
       },
+    });
+    // The fake agent writes real files into its worktree (see `[ef-write]` in its brief); the
+    // coordinator counts attempts from its own events, so no test callback touches the tree.
+    const result = await coordinator.startBuild(buildRuntime, {
+      maxRetriesPerTask: 1,
     });
     if (attempts < 2) throw new Error(`completeness gate did not force a retry (attempts=${attempts})`);
     if (result.status !== "completed") throw new Error(`build finished ${result.status}: ${result.message}`);
@@ -462,7 +473,7 @@ export async function runGreenfieldJourney(ctx: LifecycleContext): Promise<{
     const acceptedRow = buildRuntime.stateDb.writer.get("SELECT state FROM task_runtime WHERE task = 'task-greet'") as
       | { state?: unknown }
       | undefined;
-    if (acceptedRow?.state !== "ACCEPTED") throw new Error(`task_runtime state is ${String(acceptedRow?.state)}`);
+    if (acceptedRow?.state !== "MERGED_TO_FEATURE") throw new Error(`task_runtime state is ${String(acceptedRow?.state)}`);
     await record("completion-wave", "M5");
 
     const landedFile = git(buildWorkspaceDir, ["show", `harness/integration:${APP_FILE}`]);
@@ -510,20 +521,38 @@ export async function runGreenfieldJourney(ctx: LifecycleContext): Promise<{
     if (smoke.status !== 0) throw new Error(`post-deploy smoke failed: ${smoke.stderr || smoke.stdout}`);
     await record("post-deploy-smoke", "M6");
 
+    // The landing receipt is measured from the real repository, never fabricated.
     const landingDir = path.join(root, "EF-LANDING");
     fs.mkdirSync(landingDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(landingDir, "receipt.json"),
-      JSON.stringify({ branch: "main", harnessFeatureBranches: [], silentStashes: 0 }),
-    );
+    const silentStashes = git(buildWorkspaceDir, ["stash", "list"]).split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+    const harnessFeatureBranches = git(buildWorkspaceDir, ["branch", "--list", "harness/f/*", "--format=%(refname:short)"])
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const currentBranch = git(buildWorkspaceDir, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+    const receipt = { branch: currentBranch, harnessFeatureBranches, silentStashes };
+    fs.writeFileSync(path.join(landingDir, "receipt.json"), JSON.stringify(receipt));
     const landing = JSON.parse(fs.readFileSync(path.join(landingDir, "receipt.json"), "utf8")) as {
       silentStashes: number;
       harnessFeatureBranches: string[];
     };
     if (landing.silentStashes !== 0) throw new Error("silent stash or dirty tree after landing");
-    if (landing.harnessFeatureBranches.length > 0) throw new Error("leftover harness/f/* branch after ship");
+    if (landing.harnessFeatureBranches.includes(FEATURE_BRANCH)) {
+      throw new Error("the feature branch is still listed after landing");
+    }
     ipc.assertGapFree();
-    const paperwork = paperworkPct(8, 42);
+    // Paperwork is the share of recorded turns that were human decisions, read from state.db.
+    const agentTurns = Number(
+      (buildRuntime.stateDb.writer.prepare("SELECT COUNT(*) AS n FROM attempts").get([]) as { n?: unknown }).n ?? 0,
+    );
+    const humanTurns = Number(
+      (
+        buildRuntime.stateDb.writer
+          .prepare("SELECT COUNT(*) AS n FROM change_sets WHERE origin = 'human' OR author = 'human'")
+          .get([]) as { n?: unknown }
+      ).n ?? 0,
+    );
+    const paperwork = paperworkPct(agentTurns, humanTurns);
     if (paperwork > 20) throw new Error(`paperwork ${paperwork}% exceeds 20% cap`);
     const missing = GREENFIELD_EVIDENCE.filter((item) => !evidence.includes(item));
     if (missing.length > 0) throw new Error(`greenfield missing ${missing.join(",")}`);

@@ -104,6 +104,11 @@ export interface AttemptMcpLeaseInput {
   readonly goal: string;
   readonly writeScope: readonly string[];
   readonly tools: readonly ("kb.get" | "kb.search" | "harness.run" | "harness.read_result")[];
+  /**
+   * Real toolbox ports for the leased tools. When omitted the lease answers `null` for every call,
+   * which is only acceptable for a probe: the daemon always passes the kernel-backed toolbox.
+   */
+  readonly dependencies?: AttemptMcpDependencies;
 }
 
 export interface AttemptMcpLease {
@@ -140,7 +145,7 @@ export async function openAttemptMcpLease(input: AttemptMcpLeaseInput): Promise<
       write_scope: [...input.writeScope],
       tools: [...input.tools],
     },
-    dependencies: idleAttemptDependencies(),
+    dependencies: input.dependencies ?? idleAttemptDependencies(),
   });
   const endpoint = await server.listenLoopback();
   return {

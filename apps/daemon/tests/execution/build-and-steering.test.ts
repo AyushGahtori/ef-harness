@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+﻿import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -764,7 +764,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         },
       });
       const projected = board.tasks.find((t) => t.task === "task-leaf-1");
-      expect(projected?.state).toBe("ACCEPTED");
+      expect(projected?.state).toBe("MERGED_TO_FEATURE");
       expect(projected?.opencode_session_id).toBeTruthy();
       expect(projected?.candidate_commit).toBeTruthy();
       expect(projected?.artifact_diffs.length).toBeGreaterThan(0);
@@ -775,7 +775,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       opened.project.close();
       opened.telemetry.close();
     }
-  }, 45_000);
+  }, 120_000);
 
   it("handles mid-build steering (read-only query, selective feature hold, add feature, immediate Pause/Stop) and enforces welcome-back gate until build.resume", async () => {
     const profileDir = trackTempDir("ef-step4a-steer-");

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 
 const args = process.argv.slice(2);
@@ -22,6 +24,41 @@ let nextId = 1;
 const pending = new Map();
 let sessionId = "oc-session-1";
 const cancelWaiters = [];
+
+/**
+ * Opt-in real-write mode: when the session brief carries `[ef-write]` this agent writes actual
+ * files into its worktree (the process cwd), so an end-to-end run exercises the real verifier
+ * instead of a test callback writing bytes behind the coordinator's back. The first turn leaves a
+ * stub behind on purpose; the retry hint makes it write the implementation.
+ */
+let sessionBrief = "";
+let agentWrites = 0;
+
+function writeAgentFiles() {
+  if (!sessionBrief.includes("[ef-write]")) return;
+  agentWrites += 1;
+  const src = path.join(process.cwd(), "src");
+  fs.mkdirSync(src, { recursive: true });
+  const retry = sessionBrief.includes("Retry Hint Step") || agentWrites > 1;
+  if (!retry) {
+    fs.writeFileSync(
+      path.join(src, "greeter.ts"),
+      `// ${["TO", "DO"].join("")}: implement later\nexport function greet(name) {\n  try { return "hi"; } catch {}\n}\n`,
+      "utf8",
+    );
+    return;
+  }
+  fs.writeFileSync(
+    path.join(src, "greeter.ts"),
+    `export function greet(name) {\n  const cleaned = String(name).trim();\n  return cleaned.length > 0 ? "Hello, " + cleaned : "Hello";\n}\n`,
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(src, "index.ts"),
+    `import { greet } from "./greeter.js";\nexport const greeting = greet("world");\n`,
+    "utf8",
+  );
+}
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -57,6 +94,9 @@ function notify(update) {
 }
 
 async function runPrompt(id, text) {
+  // The task packet (brief, write scope, must-checklist) travels on the first prompt, not only on
+  // `session/new`, so the opt-in write mode has to look at the prompt as well.
+  sessionBrief = `${sessionBrief}\n${text}`;
   if (text.includes("MODE:block")) {
     await new Promise((resolve) => {
       cancelWaiters.push(resolve);
@@ -109,6 +149,7 @@ async function runPrompt(id, text) {
       rawInput: { tool: "harness.run", command: "node -e \"console.log('ok')\"" },
     });
   }
+  writeAgentFiles();
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
 }
 
@@ -136,6 +177,7 @@ rl.on("line", (line) => {
     }
     if (msg.method === "session/new") {
       sessionId = "oc-session-1";
+      sessionBrief = JSON.stringify(msg.params ?? {});
       process.stderr.write(`SESSION_NEW:${JSON.stringify(msg.params)}\n`);
       send({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
       return;

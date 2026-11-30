@@ -1,4 +1,5 @@
 import type { KeyInput } from "../shell/shortcuts.js";
+import { preserveSlotSelector, shouldRepaint } from "./paint-plan.js";
 
 export interface ProductPageShell {
   renderHtml(): string;
@@ -50,9 +51,33 @@ export function bindProductPage(
   let composerFocused = false;
   let selectionStart = 0;
   let selectionEnd = 0;
+  let lastHtml = "";
 
   const paint = (): void => {
-    root.innerHTML = shell.renderHtml();
+    const nextHtml = shell.renderHtml();
+    // A repaint that produces identical markup must not touch the DOM: every board event used to
+    // rebuild the whole document, which dropped focus, scroll position, and any canvas mounted
+    // inside it. When the markup *does* change, live surfaces marked `data-preserve-keep` are
+    // carried over into their `data-preserve-slot` so their DOM identity and internal state survive.
+    if (shouldRepaint(lastHtml, nextHtml)) {
+      lastHtml = nextHtml;
+      const preserved = new Map<string, HTMLElement>();
+      // A minimal host (tests, older shells) may only implement `innerHTML`.
+      const canPreserve = typeof root.querySelectorAll === "function";
+      if (canPreserve) {
+        for (const node of root.querySelectorAll<HTMLElement>("[data-preserve-keep]")) {
+          const key = node.dataset.preserveKeep ?? "";
+          if (key.length > 0) preserved.set(key, node);
+        }
+      }
+      root.innerHTML = nextHtml;
+      if (canPreserve) {
+        for (const [key, node] of preserved) {
+          const slot = root.querySelector<HTMLElement>(preserveSlotSelector(key));
+          if (slot !== null && slot !== node) slot.replaceWith(node);
+        }
+      }
+    }
     const mounted = root.querySelector("#single-app-shell");
     if (mounted instanceof HTMLElement) {
       mounted.dataset.bridge = "live";

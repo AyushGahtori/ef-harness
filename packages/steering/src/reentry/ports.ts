@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+﻿import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import path from "node:path";
@@ -68,7 +68,7 @@ export function createNodeCommandRunner(journal: IoJournal): CommandRunner {
         cwd,
         encoding: "utf8",
         windowsHide: true,
-        timeout: 1500,
+        timeout: 5_000,
       });
       return {
         status: result.status ?? 1,
@@ -148,7 +148,7 @@ export function decideLockSafety(input: {
 }): { readonly safe: boolean; readonly reason: string } {
   if (!input.present) return { safe: false, reason: "no index lock" };
   if (!input.probeReliable) {
-    return { safe: false, reason: "git process probe unavailable — leaving the lock untouched" };
+    return { safe: false, reason: "git process probe unavailable â€” leaving the lock untouched" };
   }
   if (input.liveGitPids.length > 0) {
     return { safe: false, reason: "live git process holds the lock" };
@@ -359,7 +359,7 @@ export function createDiskHeadroomPort(): DiskHeadroomPort {
         return {
           ok,
           freeBytes,
-          detail: ok ? "disk headroom ok" : "Low disk headroom — free space is below 5 GB",
+          detail: ok ? "disk headroom ok" : "Low disk headroom â€” free space is below 5 GB",
         };
       } catch {
         return { ok: true, freeBytes: -1, detail: "disk headroom unreadable" };
