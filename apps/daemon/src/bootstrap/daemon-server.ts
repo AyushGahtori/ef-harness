@@ -627,6 +627,13 @@ export class HarnessDaemon {
 
   private canvasSession(): CanvasDaemonSession {
     if (this.canvasSessionValue) return this.canvasSessionValue;
+    // The canvas belongs to the project the user is actually working in; the m1 bundle is only a
+    // fallback for the simulated task. Reading m1 made every canvas RPC describe the wrong project.
+    const runtime = this.projectRuntime?.activeProject();
+    if (runtime) {
+      this.canvasSessionValue = this.canvasSessionForProject(runtime);
+      return this.canvasSessionValue;
+    }
     const bundle = this.requireBundle();
     this.canvasSessionValue = openCanvasDaemonSession({
       state: bundle.project,
@@ -663,8 +670,17 @@ export class HarnessDaemon {
       pipe: this.opts.pipePath,
       sandbox: view.sandbox,
       windows: this.windowCount(),
-      activeTasks: this.task.isActive() ? 1 : 0,
-      state: view.live ? view.state : "IDLE",
+      // The simulated task is not the whole story: a real build or a running pipeline stage means the
+      // daemon is busy, and the shell enables Pause/Stop from this field.
+      buildRunning: this.buildCoordinator?.isRunning === true,
+      pipelineRunning: (this.pipelineOrchestrator as { inFlight?: unknown } | null)?.inFlight != null,
+      activeTasks:
+        this.opts.simTask && this.task.isActive()
+          ? 1
+          : this.buildCoordinator?.isRunning === true
+            ? 1
+            : 0,
+      state: view.live ? view.state : this.buildCoordinator?.isRunning === true ? "BUILDING" : "IDLE",
     };
   }
 
