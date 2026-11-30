@@ -101,6 +101,9 @@ export default tseslint.config(
       "schema/**",
       "tools/**",
       "research/**",
+      // Stray duplicate checkout that lives inside this working tree (not part of the repo).
+      "ef-harness/**",
+      "packages/governor/prebuilt/**",
     ],
   },
   ...tseslint.configs.recommended,

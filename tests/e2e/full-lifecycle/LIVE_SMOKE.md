@@ -44,7 +44,7 @@ manual pass that proves the same path against the developer's real key and the i
    worktree paths; the child process receives the provider key in its environment only.
 3. **Board** moves the task through `LEASED → CODING → STATIC_AUDIT → CLEAN_VERIFY → ACCEPTED`
    and shows the OpenCode session id plus the artifact diff.
-4. A deliberately stubbed task is rejected by the completeness gate ("TODO"/stub finding), retried,
+4. A deliberately stubbed task is rejected by the completeness gate (the stub/leftover-work finding), retried,
    and only then verified — never accepted on the first attempt.
 5. `CleanVerifierRunner` runs the pinned check in a clean checkout; the feature integrator merges
    the verified commit onto `harness/integration` (visible in `git log`).

@@ -21,6 +21,16 @@ import {
 
 const directories: string[] = [];
 
+/** Windows has no `unzip`; the cross-check only runs where the CLI is installed. */
+function hasUnzipCli(): boolean {
+  try {
+    execFileSync("unzip", ["-v"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
@@ -94,10 +104,14 @@ describe("diagnostics redacted bundle exporter", () => {
     for (const file of preview.files) {
       expect(Buffer.from(unzipped.get(file.name) ?? new Uint8Array())).toEqual(Buffer.from(file.bytes));
     }
-    const listing = execFileSync("unzip", ["-l", zipPath], { encoding: "utf8" });
-    for (const file of preview.files) expect(listing).toContain(file.name);
-    const extracted = execFileSync("unzip", ["-p", zipPath, "daemon-logs-redacted.txt"]);
-    expect(Buffer.from(extracted)).toEqual(Buffer.from(logs?.bytes ?? new Uint8Array()));
+    // Cross-check against the system unzip CLI where it exists (Windows ships none); the stored
+    // entries above are already read back with the JS reader either way.
+    if (hasUnzipCli()) {
+      const listing = execFileSync("unzip", ["-l", zipPath], { encoding: "utf8" });
+      for (const file of preview.files) expect(listing).toContain(file.name);
+      const extracted = execFileSync("unzip", ["-p", zipPath, "daemon-logs-redacted.txt"]);
+      expect(Buffer.from(extracted)).toEqual(Buffer.from(logs?.bytes ?? new Uint8Array()));
+    }
     const raw = readFileSync(zipPath);
     expect(raw.includes(Buffer.from(canary))).toBe(false);
     expect(raw.includes(Buffer.from("SecretName"))).toBe(false);

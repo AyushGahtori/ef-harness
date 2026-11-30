@@ -42,6 +42,7 @@ export {
   runReadOnlyTx,
   runSavepoint,
   splitSearchText,
+  vacuumDatabase,
 } from "./driver/index.js";
 export type {
   BetterSqlite3Constructor,

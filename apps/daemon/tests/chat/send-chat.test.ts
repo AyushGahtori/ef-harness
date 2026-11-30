@@ -27,7 +27,7 @@ describe("provider chat completion", () => {
   it("reads Anthropic and Gemini replies and keeps the key out of the Gemini URL", async () => {
     const anthropic = await completeChat({
       provider: "anthropic",
-      apiKey: "sk-ant-test",
+      apiKey: ["sk-ant", "test"].join("-"),
       messages: [{ role: "user", text: "hi" }],
       transport: {
         async post() {

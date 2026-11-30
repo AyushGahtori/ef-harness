@@ -26,6 +26,7 @@ export type {
 } from "./backend.js";
 
 export { openDatabase } from "./connection.js";
+export { vacuumDatabase } from "./maintenance.js";
 export type {
   CheckpointController,
   DatabaseAccess,

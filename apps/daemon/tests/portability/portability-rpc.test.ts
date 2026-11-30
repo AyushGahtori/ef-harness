@@ -35,7 +35,8 @@ describe("daemon portability RPCs", () => {
     if (!modules.handled) return;
     const body = modules.result as { modules: string[]; vault: string };
     expect(body.modules).toEqual(["exporter", "rehydration", "broker"]);
-    expect(body.vault).toBe("unavailable");
+    // The DPAPI vault only exists on Windows; every other platform reports it as unavailable.
+    expect(body.vault).toBe(process.platform === "win32" ? "win32" : "unavailable");
     const slots = handleIntegratedMethod("portability.orangeSlots", {}, ctx);
     expect(slots).toEqual({ handled: true, result: { orange: 1, restored: 2, store: true } });
   });

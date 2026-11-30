@@ -84,12 +84,16 @@ describe("connections IPC", () => {
       project.close();
       broker.close();
     });
-    await expect(
-      saveConnectionKey(
-        { broker, project, profileDir: rootDir },
-        { projectId: "harbor", label: "Anthropic", rawKey: consoleKey(), provider: "anthropic" },
-      ),
-    ).rejects.toThrow(/Windows DPAPI/);
+    const context = { broker, project, profileDir: rootDir };
+    const params = { projectId: "harbor", label: "Anthropic", rawKey: consoleKey(), provider: "anthropic" };
+    if (process.platform === "win32") {
+      // DPAPI exists, so the console key is wrapped and stored; the reply never echoes the key.
+      const saved = await saveConnectionKey(context, params);
+      expect(saved).toMatchObject({ outcome: "saved", provider: "anthropic" });
+      expect(JSON.stringify(saved)).not.toContain(params.rawKey);
+    } else {
+      await expect(saveConnectionKey(context, params)).rejects.toThrow(/Windows DPAPI/);
+    }
   });
 
   it("stores public usage rows in telemetry.db and leaves the secret out", () => {

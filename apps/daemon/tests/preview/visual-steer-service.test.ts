@@ -8,7 +8,9 @@ import { routeDaemonVisualSteer } from "../../src/preview/visual-steer-service.j
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+  // LIFO teardown: close SQLite handles registered after the temp dir before removing the dir,
+  // otherwise Windows refuses to delete a still-open code-index.db (EPERM).
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
 describe("daemon visual steer", () => {

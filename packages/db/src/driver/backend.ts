@@ -5,6 +5,13 @@ export interface SqliteBackendOpenOptions {
   readonly location: string;
   readonly readOnly: boolean;
   readonly timeoutMs: number;
+  /**
+   * Maintenance escape hatch: `VACUUM` internally attaches its rebuild database with an empty
+   * filename, so the default "no ATTACH at all" guard (which blocks ATTACH-based exfiltration)
+   * makes every `VACUUM` fail with `authorization denied`. Only retention/maintenance code may
+   * set this; named ATTACH statements stay denied.
+   */
+  readonly allowVacuum?: boolean;
 }
 
 export interface SqliteBackendStatement {
@@ -57,6 +64,7 @@ export interface BetterSqlite3Constructor {
 }
 
 export function createNodeSqliteBackend(options: SqliteBackendOpenOptions): SqliteBackend {
+  const allowVacuum = options.allowVacuum === true;
   const db = new DatabaseSync(options.location, {
     readOnly: options.readOnly,
     timeout: options.timeoutMs,
@@ -64,12 +72,14 @@ export function createNodeSqliteBackend(options: SqliteBackendOpenOptions): Sqli
     allowBareNamedParameters: true,
     allowUnknownNamedParameters: false,
     defensive: true,
-    limits: { attach: 0 },
+    // `VACUUM` needs one attach slot for its rebuild database; everything else gets zero.
+    limits: { attach: allowVacuum ? 1 : 0 },
   });
   if (typeof db.setAuthorizer === "function") {
-    db.setAuthorizer((actionCode) => {
-      if (actionCode === constants.SQLITE_ATTACH) return constants.SQLITE_DENY;
-      return constants.SQLITE_OK;
+    db.setAuthorizer((actionCode, filename) => {
+      if (actionCode !== constants.SQLITE_ATTACH) return constants.SQLITE_OK;
+      // Only VACUUM's internal rebuild database attaches with an empty filename.
+      return allowVacuum && (filename === "" || filename === undefined) ? constants.SQLITE_OK : constants.SQLITE_DENY;
     });
   }
   return new NodeSqliteBackend(db);

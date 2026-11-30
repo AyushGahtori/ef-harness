@@ -1,3 +1,4 @@
+import { vacuumDatabase } from "@ef-harness/db";
 import {
   fileByteSize,
   openTelemetryDatabase,
@@ -98,12 +99,10 @@ export class TelemetryRetentionSweeper {
     } finally {
       database.close();
     }
-    const vacuum = openTelemetryDatabase(this.path, false);
-    try {
-      vacuum.exec("VACUUM");
-    } finally {
-      vacuum.close();
-    }
+    // `VACUUM` needs the maintenance connection: the default driver guard denies the internal
+    // empty-filename ATTACH that VACUUM performs, so running it on a normal session failed with
+    // "authorization denied" and telemetry.db never gave the pruned pages back.
+    vacuumDatabase(this.path);
     const countDb = openTelemetryDatabase(this.path, true);
     let dailyAggregates = 0;
     try {
