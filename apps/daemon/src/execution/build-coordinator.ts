@@ -14,13 +14,35 @@ import type { GlobalBrokerDb, ProjectStateDb, SqlValue } from "@ef-harness/db";
 import { initializeNewRepo, inspectWorkspaceFolder } from "@ef-harness/git-engine";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
-  FeatureIntegratorEngine,
-  InMemoryFeatureLifecycle,
   CompletionWaveController,
+  DeterministicRepoAuditor,
+  FeatureIntegratorEngine,
+  FinalAuditStore,
+  InMemoryBudgetLedger,
+  InMemoryFeatureLifecycle,
+  LiveRouteCrawler,
   ProjectMergeQueue,
+  ShardedFinalProjectAuditor,
+  bindCompletenessGateStaticAudit,
+  combineLayerA,
   createGitRefCas,
+  type AppBootPort,
+  type BudgetLedgerPort,
+  type CanonicalCatalog,
+  type CheckRunnerPort,
+  type ConfirmedFinding,
   type FeatureIntegrationResult,
+  type FinalProjectAuditorModel,
+  type LayerAReport,
   type LeafCommitInput,
+  type RepoFile,
+  type RepoSnapshot,
+  type RequirementRef,
+  type ShardInputs,
+  type ShardRun,
+  type ShardSlice,
+  type UiPlaywrightContractVerifierPort,
+  type WebRoute,
 } from "@ef-harness/integrator";
 import {
   GitWorkspace,
@@ -38,7 +60,7 @@ import {
 import { LocalBudgetLedger } from "@ef-harness/providers";
 import { opencode } from "@ef-harness/runtime-adapters";
 import { HarnessRunEngine, createMemoryJobManager } from "@ef-harness/sandbox";
-import type { RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
+import { isUiProjectKind, type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import {
   CROSS_CUTTING_RULE_IDS,
   CleanVerifierRunner,
@@ -62,7 +84,7 @@ import {
   type WorktreeSlotManagerPort,
 } from "@ef-harness/verifier";
 import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
-import type { ModelGateway } from "../models/model-gateway.js";
+import { ModelGatewayError, type ModelGateway } from "../models/model-gateway.js";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
@@ -152,6 +174,11 @@ export interface BuildRunOptions {
     readonly checks?: readonly AcceptanceCheckSpec[];
     readonly passCondition?: (worktreePath: string) => Promise<{ readonly pass: boolean; readonly observed: unknown }>;
   }>;
+  readonly finalAuditPorts?: {
+    readonly boot?: AppBootPort;
+    readonly browser?: UiPlaywrightContractVerifierPort;
+    readonly routes?: readonly WebRoute[];
+  };
 }
 
 export interface RuntimeProbeRecord {
@@ -215,6 +242,30 @@ interface PlannedTaskRow {
   readonly surface: string | null;
 }
 
+export interface FinalAuditSummary {
+  readonly ran: boolean;
+  readonly runId: string | null;
+  readonly reason?: string;
+  readonly passed?: boolean;
+  readonly blockingFindingCount?: number;
+  readonly blockingFindings?: readonly {
+    readonly id: string;
+    readonly severity: string;
+    readonly filePath: string | null;
+    readonly detail: string;
+  }[];
+  readonly layerA?: { readonly passed: boolean; readonly findingCount: number };
+  readonly layerB?: { readonly ran: boolean; readonly skipped: boolean; readonly reason: string };
+  readonly layerC?: {
+    readonly ran: boolean;
+    readonly reason?: string;
+    readonly shardCount: number;
+    readonly confirmedFindings: number;
+    readonly discardedFindings: number;
+    readonly llmTokens: number;
+  };
+}
+
 export interface BuildRunResult {
   readonly status: "completed" | "paused" | "stopped" | "failed";
   readonly runtimeMode: "opencode" | "worker-loop";
@@ -224,7 +275,7 @@ export interface BuildRunResult {
   readonly heldTaskIds: readonly string[];
   readonly integrationCommits: Readonly<Record<string, string>>;
   readonly gate0Result: Phase0RunResult | null;
-  readonly finalAudit: { readonly ran: false; readonly reason: string };
+  readonly finalAudit: FinalAuditSummary;
   readonly message: string;
 }
 
@@ -785,6 +836,7 @@ export class BuildCoordinator {
           gate0Result,
           finalAudit: {
             ran: false,
+            runId: null,
             reason: "completion wave did not run: phase 0 did not pass",
           },
           message: `Phase 0 did not pass (${gate0Result.status}).`,
@@ -923,13 +975,33 @@ export class BuildCoordinator {
       }
     }
 
-    const finalPhaseStatus = this.stopped
+    let finalPhaseStatus: "completed" | "paused" | "stopped" | "failed" = this.stopped
       ? "stopped"
       : this.paused
         ? "paused"
         : failedTaskIds.length > 0
           ? "failed"
           : "completed";
+
+    const finalAudit =
+      finalPhaseStatus === "completed"
+        ? await this.completionAudit(
+            runtime,
+            git,
+            integrationCommits,
+            planSnapshot.projectKind,
+            options,
+          )
+        : {
+            ran: false,
+            runId: null,
+            reason: `completion wave did not run: build status is ${finalPhaseStatus}`,
+          };
+
+    const blockingAuditFindings = finalAudit.blockingFindingCount ?? 0;
+    if (finalPhaseStatus === "completed" && finalAudit.ran && blockingAuditFindings > 0) {
+      finalPhaseStatus = "failed";
+    }
 
     if (finalPhaseStatus === "completed") {
       new ApprovalGateStore(runtime.stateDb, this.now).markFirstBuildCompleted();
@@ -947,7 +1019,7 @@ export class BuildCoordinator {
       heldTaskIds: [...heldTaskIds],
       integrationCommits,
       gate0Result,
-      finalAudit: this.completionAudit(runtime),
+      finalAudit,
       message:
         finalPhaseStatus === "completed"
           ? `Build completed (${acceptedTaskIds.length} accepted).`
@@ -955,7 +1027,9 @@ export class BuildCoordinator {
             ? "Build paused safely."
             : finalPhaseStatus === "stopped"
               ? "Build stopped cleanly."
-              : `Build finished with ${failedTaskIds.length} failed task(s).`,
+              : blockingAuditFindings > 0
+                ? `Build failed final audit (${blockingAuditFindings} unwaived critical/high finding(s)).`
+                : `Build finished with ${failedTaskIds.length} failed task(s).`,
     };
     this.lastRunResult = summary;
     this.emit([{ type: "build.completed", payload: { ...summary } }]);
@@ -1536,20 +1610,559 @@ export class BuildCoordinator {
   }
 
   /**
-   * The completion wave needs boot, browser, model, and ledger ports this build does not have.
-   * Constructing the controller against state.db proves the store opens. The result is not a pass.
+   * Runs the post-build completion audit against an immutable checkout of `harness/integration`:
+   * Layer A deterministic checks, Layer B live route crawl (for UI projects with boot/browser ports),
+   * and Layer C sharded LLM audit via `ShardedFinalProjectAuditor`, persisting all results to `FinalAuditStore`.
    */
-  private completionAudit(runtime: ActiveProjectRuntime): { readonly ran: false; readonly reason: string } {
+  private async completionAudit(
+    runtime: ActiveProjectRuntime,
+    git: GitWorkspace,
+    integrationCommits: Readonly<Record<string, string>>,
+    rawProjectKind: string | null,
+    options: BuildRunOptions,
+  ): Promise<FinalAuditSummary> {
+    const integrationSha =
+      Object.values(integrationCommits).at(-1) ?? this.gitRevParse(runtime.workspaceDir, "harness/integration");
+    if (!integrationSha) {
+      return {
+        ran: false,
+        runId: null,
+        reason: "completion wave did not run: no integration commit on harness/integration",
+      };
+    }
+
+    const slotPath = git.checkout(integrationSha, `final-audit-${randomHex(4)}`);
+    this.syncKnowledgeGraphLastRev(runtime.stateDb);
+    const store = FinalAuditStore.fromState(runtime.stateDb);
+    const controller = new CompletionWaveController({ stateDb: runtime.stateDb, store });
     try {
-      const controller = new CompletionWaveController({ stateDb: runtime.stateDb });
-      controller.close();
+      const runId = store.beginRun(runtime.projectId);
+      const snapshot = this.readCheckoutSnapshot(slotPath);
+      const catalog = this.readCanonicalCatalog(runtime.stateDb);
+      const shardInputs = this.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
+
+      const layerA = await this.runLayerAAudit(runtime, store, runId, slotPath, snapshot);
+      const layerBResult = await this.runLayerBAudit(
+        store,
+        runId,
+        rawProjectKind,
+        options,
+      );
+      const layerCResult = await this.runLayerCAudit(
+        runtime,
+        store,
+        runId,
+        snapshot,
+        catalog,
+        shardInputs,
+        layerA,
+      );
+
+      store.completeRun(runId, 0);
+
+      const allFindings: ConfirmedFinding[] = [
+        ...layerA.findings,
+        ...layerBResult.findings,
+        ...layerCResult.findings,
+      ];
+      const blocking = allFindings.filter(
+        (finding) => !finding.advisory && (finding.severity === "critical" || finding.severity === "high"),
+      );
+
+      return {
+        ran: true,
+        runId,
+        passed: blocking.length === 0 && layerA.passed,
+        blockingFindingCount: blocking.length,
+        ...(blocking.length > 0
+          ? {
+              blockingFindings: blocking.map((item) => ({
+                id: item.id,
+                severity: item.severity,
+                filePath: item.filePath,
+                detail: item.detail,
+              })),
+            }
+          : {}),
+        layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
+        layerB: layerBResult.summary,
+        layerC: layerCResult.summary,
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { ran: false, reason: `completion wave did not run: ${message}` };
+      return {
+        ran: false,
+        runId: null,
+        reason: `completion wave failed: ${message}`,
+      };
+    } finally {
+      controller.close();
+      store.close();
+      git.removeSlot(slotPath);
     }
+  }
+
+  private syncKnowledgeGraphLastRev(db: ProjectStateDb): void {
+    const maxRow = db.writer
+      .prepare("SELECT COALESCE(MAX(rev), 0) AS max_rev FROM change_sets")
+      .get([]) as { max_rev?: unknown } | undefined;
+    const maxRev = Number(maxRow?.max_rev ?? 0);
+    const metaRow = db.writer
+      .prepare("SELECT value FROM meta WHERE key = 'last_rev'")
+      .get([]) as { value?: unknown } | undefined;
+    const currentLastRev = Number(metaRow?.value ?? 0);
+    if (maxRev > currentLastRev) {
+      db.writer
+        .prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_rev', ?)")
+        .run([String(maxRev)]);
+    }
+  }
+
+  private gitRevParse(cwd: string, ref: string): string | null {
+    const res = spawnSync("git", ["-C", cwd, "rev-parse", "--verify", ref], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    if (res.status !== 0) return null;
+    const sha = (res.stdout ?? "").trim();
+    return sha.length > 0 ? sha : null;
+  }
+
+  private readCheckoutSnapshot(slotPath: string): RepoSnapshot {
+    const listed = spawnSync("git", ["-C", slotPath, "ls-files", "-z"], {
+      encoding: "buffer",
+      windowsHide: true,
+    });
+    const relPaths: string[] = [];
+    if (listed.status === 0 && listed.stdout) {
+      for (const raw of listed.stdout.toString("utf8").split("\0")) {
+        if (raw.length > 0) relPaths.push(raw.replaceAll("\\", "/"));
+      }
+    }
+    const files: RepoFile[] = [];
+    for (const relPath of relPaths) {
+      const absPath = path.join(slotPath, relPath);
+      if (!fs.existsSync(absPath)) continue;
+      const stat = fs.statSync(absPath);
+      if (!stat.isFile() || stat.size > 512 * 1024) continue;
+      files.push({ path: relPath, content: fs.readFileSync(absPath, "utf8") });
+    }
+    const entryFile = files.find((file) => file.path === "src/index.ts")?.path ?? files[0]?.path ?? "src/index.ts";
+    return { files, entryFile };
+  }
+
+  private readCanonicalCatalog(db: ProjectStateDb): CanonicalCatalog {
+    const reqRows = sqlAll(
+      db,
+      `SELECT id FROM nodes WHERE kind IN ('requirement','spec_item') AND status = 'active'`,
+    ) as Array<{
+      id?: unknown;
+    }>;
+    const ruleRows = sqlAll(db, `SELECT id FROM nodes WHERE kind = 'rule' AND status = 'active'`) as Array<{
+      id?: unknown;
+    }>;
+    const checkNodeRows = sqlAll(
+      db,
+      `SELECT id FROM nodes WHERE kind IN ('check','contract','acceptance_check') AND status = 'active'`,
+    ) as Array<{ id?: unknown }>;
+    const checkResultRows = sqlAll(db, `SELECT DISTINCT check_id FROM check_results`) as Array<{
+      check_id?: unknown;
+    }>;
+    const acceptanceRows = (() => {
+      try {
+        return sqlAll(db, `SELECT DISTINCT check_id FROM acceptance_checks`) as Array<{ check_id?: unknown }>;
+      } catch {
+        return [];
+      }
+    })();
+
+    const requirementIds = reqRows.map((row) => row.id).filter((id): id is string => typeof id === "string");
+    const ruleIds = ruleRows.map((row) => row.id).filter((id): id is string => typeof id === "string");
+    const checkIds = Array.from(
+      new Set([
+        ...checkNodeRows.map((row) => row.id).filter((id): id is string => typeof id === "string"),
+        ...checkResultRows.map((row) => row.check_id).filter((id): id is string => typeof id === "string"),
+        ...acceptanceRows.map((row) => row.check_id).filter((id): id is string => typeof id === "string"),
+      ]),
+    );
+    return { requirementIds, ruleIds, checkIds };
+  }
+
+  private buildShardInputs(
+    db: ProjectStateDb,
+    slotPath: string,
+    integrationSha: string,
+    snapshot: RepoSnapshot,
+  ): ShardInputs {
+    const featureRows = sqlAll(
+      db,
+      `SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' ORDER BY id ASC`,
+    ) as Array<{ id?: unknown; title?: unknown }>;
+    const reqRows = sqlAll(
+      db,
+      `SELECT id, title, text, fields FROM nodes WHERE kind IN ('requirement','spec_item') AND status = 'active' ORDER BY id ASC`,
+    ) as Array<{ id?: unknown; title?: unknown; text?: unknown; fields?: unknown }>;
+    const ruleRows = sqlAll(
+      db,
+      `SELECT id, title, text FROM nodes WHERE kind = 'rule' AND status = 'active' ORDER BY id ASC`,
+    ) as Array<{ id?: unknown; title?: unknown; text?: unknown }>;
+
+    const baseSha =
+      this.gitRevParse(slotPath, `${integrationSha}~1`) ??
+      (() => {
+        const root = spawnSync("git", ["-C", slotPath, "rev-list", "--max-parents=0", integrationSha], {
+          encoding: "utf8",
+          windowsHide: true,
+        });
+        return root.status === 0 ? (root.stdout ?? "").trim().split(/\r?\n/)[0] ?? null : null;
+      })();
+
+    const tasks = this.loadWaveTasks(db);
+    const reqsByFeature = new Map<string, RequirementRef[]>();
+    for (const row of reqRows) {
+      if (typeof row.id !== "string") continue;
+      const fields = this.parseJsonValue<Record<string, unknown>>(row.fields, {});
+      const featureId = typeof fields.feature === "string" ? fields.feature : "";
+      const text =
+        (typeof fields.text === "string" && fields.text.trim()) ||
+        (typeof row.text === "string" && row.text.trim()) ||
+        (typeof row.title === "string" ? row.title : row.id);
+      const list = reqsByFeature.get(featureId) ?? [];
+      list.push({ id: row.id, text });
+      reqsByFeature.set(featureId, list);
+    }
+
+    const features: ShardSlice[] = [];
+    for (const row of featureRows) {
+      if (typeof row.id !== "string") continue;
+      const featureId = row.id;
+      const featureTasks = tasks.filter((task) => task.featureId === featureId);
+      const scopes = new Set(featureTasks.flatMap((task) => task.writeScope));
+      const featureFiles =
+        scopes.size > 0
+          ? snapshot.files.filter((file) => scopes.has(file.path))
+          : snapshot.files;
+      const reqIdsFromTasks = new Set(featureTasks.flatMap((task) => task.implementsRequirementIds));
+      const directReqs = reqsByFeature.get(featureId) ?? [];
+      const seenReq = new Set(directReqs.map((r) => r.id));
+      const requirements = [...directReqs];
+      for (const reqRow of reqRows) {
+        if (typeof reqRow.id === "string" && reqIdsFromTasks.has(reqRow.id) && !seenReq.has(reqRow.id)) {
+          seenReq.add(reqRow.id);
+          const fields = this.parseJsonValue<Record<string, unknown>>(reqRow.fields, {});
+          const text =
+            (typeof fields.text === "string" && fields.text.trim()) ||
+            (typeof reqRow.title === "string" ? reqRow.title : reqRow.id);
+          requirements.push({ id: reqRow.id, text });
+        }
+      }
+      const diffPaths = featureFiles.map((file) => file.path);
+      const diff = baseSha ? this.gitDiffForPaths(slotPath, baseSha, integrationSha, diffPaths) : "";
+      features.push({
+        id: featureId,
+        requirements,
+        files: featureFiles.length > 0 ? featureFiles : snapshot.files,
+        diff,
+      });
+    }
+
+    const rules: ShardSlice[] = [];
+    for (const row of ruleRows) {
+      if (typeof row.id !== "string") continue;
+      const text =
+        (typeof row.text === "string" && row.text.trim()) ||
+        (typeof row.title === "string" ? row.title : row.id);
+      rules.push({
+        id: row.id,
+        requirements: [{ id: row.id, text }],
+        files: snapshot.files,
+        diff: "",
+        active: true,
+      });
+    }
+
+    return { features, seams: [], rules };
+  }
+
+  private parseJsonValue<T>(raw: unknown, fallback: T): T {
+    if (typeof raw !== "string" || raw.trim().length === 0) return fallback;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private gitDiffForPaths(slotPath: string, baseSha: string, headSha: string, paths: readonly string[]): string {
+    const args = ["-C", slotPath, "diff", `${baseSha}..${headSha}`];
+    if (paths.length > 0) {
+      args.push("--", ...paths);
+    }
+    const res = spawnSync("git", args, { encoding: "utf8", windowsHide: true });
+    return res.status === 0 ? (res.stdout ?? "") : "";
+  }
+
+  private async runLayerAAudit(
+    runtime: ActiveProjectRuntime,
+    store: FinalAuditStore,
+    runId: string,
+    slotPath: string,
+    snapshot: RepoSnapshot,
+  ): Promise<LayerAReport> {
+    const auditor = new DeterministicRepoAuditor({
+      fixCostUnits: 1n,
+      staticAudit: bindCompletenessGateStaticAudit(createCompletenessGateRunner(), {
+        fixCostUnits: 1n,
+        entryPoints: [snapshot.entryFile],
+      }),
+    });
+    const sandbox = this.createCheckSandbox(runtime);
+    const pkgJsonPath = path.join(slotPath, "package.json");
+    const pkgScripts: Record<string, string> = fs.existsSync(pkgJsonPath)
+      ? (this.parseJsonValue<{ scripts?: Record<string, string> }>(fs.readFileSync(pkgJsonPath, "utf8"), {}).scripts ?? {})
+      : {};
+
+    const scriptNameFor = (kind: "production_build" | "typecheck" | "lint"): string | null => {
+      if (kind === "production_build") return typeof pkgScripts.build === "string" ? "build" : null;
+      if (kind === "typecheck") return typeof pkgScripts.typecheck === "string" ? "typecheck" : null;
+      return typeof pkgScripts.lint === "string" ? "lint" : null;
+    };
+
+    const checkRunner: CheckRunnerPort = {
+      async run(kind) {
+        const script = scriptNameFor(kind);
+        if (!script) {
+          return { passed: true, detail: `no ${kind} script configured in package.json` };
+        }
+        const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+        const execResult = await sandbox.engine.executeSandboxedCommand({
+          attemptId: `final-audit-${kind}-${randomHex(2)}`,
+          worktreePath: slotPath,
+          command: [pnpmCmd, "run", script],
+          timeoutMs: 60_000,
+          priority: "verifier",
+        });
+        return {
+          passed: execResult.exitCode === 0,
+          detail: execResult.stdoutSummary || `${script} exited with ${execResult.exitCode}`,
+        };
+      },
+    };
+
+    const checks = [
+      await auditor.staticAuditCheck(snapshot),
+      await auditor.secretScanCheck(snapshot),
+      auditor.migrationCheck(snapshot),
+      auditor.envExampleCheck(snapshot),
+      await auditor.commandCheck("production_build", checkRunner),
+      await auditor.commandCheck("typecheck", checkRunner),
+      await auditor.commandCheck("lint", checkRunner),
+    ];
+    for (const check of checks) {
+      store.saveCheck(runId, check);
+    }
+    return combineLayerA(checks);
+  }
+
+  private async runLayerBAudit(
+    store: FinalAuditStore,
+    runId: string,
+    rawProjectKind: string | null,
+    options: BuildRunOptions,
+  ): Promise<{
+    readonly summary: { readonly ran: boolean; readonly skipped: boolean; readonly reason: string };
+    readonly findings: readonly ConfirmedFinding[];
+  }> {
+    const kind = toProjectKind(rawProjectKind);
+    if (!isUiProjectKind(kind)) {
+      return {
+        summary: { ran: false, skipped: true, reason: "non-UI project" },
+        findings: [],
+      };
+    }
+    const boot = options.finalAuditPorts?.boot;
+    const browser = options.finalAuditPorts?.browser;
+    if (!boot || !browser) {
+      return {
+        summary: { ran: false, skipped: true, reason: "no boot or browser port configured for Layer B" },
+        findings: [],
+      };
+    }
+    const crawler = new LiveRouteCrawler();
+    const report = await crawler.crawl({
+      kind,
+      routes: options.finalAuditPorts?.routes ?? [{ path: "/" }],
+      commands: [],
+      operations: [],
+      boot,
+      browser,
+      commandsExec: {
+        async exec(argv) {
+          void argv;
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+      fixCostUnits: 1n,
+      onCheck: (check) => store.saveCheck(runId, check),
+    });
     return {
-      ran: false,
-      reason: "completion wave did not run: boot, browser, model, and ledger ports are not on this build",
+      summary: {
+        ran: true,
+        skipped: false,
+        reason: report.passed ? "all routes clean" : `${report.findings.length} route finding(s)`,
+      },
+      findings: report.findings,
+    };
+  }
+
+  private createFinalAuditBudgetLedgerPort(localLedger: LocalBudgetLedger, modelId: string): BudgetLedgerPort {
+    const delegate = new InMemoryBudgetLedger();
+    const reservations = new Map<string, { readonly scopeId: string; readonly units: bigint; readonly purpose: string }>();
+    return {
+      ensureCompletionScopes: (input) => delegate.ensureCompletionScopes(input),
+      getBudgetRemaining: (scopeId) => delegate.getBudgetRemaining(scopeId),
+      getScopeSnapshot: (scopeKind, scopeId) => delegate.getScopeSnapshot(scopeKind, scopeId),
+      reserveAcrossScopes: (input) => {
+        const res = delegate.reserveAcrossScopes(input);
+        if (res) {
+          reservations.set(res.reservationId, {
+            scopeId: input.scopeId,
+            units: input.units,
+            purpose: input.purpose,
+          });
+        }
+        return res;
+      },
+      settleReservation: (reservationId) => {
+        delegate.settleReservation(reservationId);
+        const meta = reservations.get(reservationId);
+        if (meta) {
+          localLedger.record({
+            entryId: localLedger.nextId(),
+            connectionId: null,
+            modelId,
+            priceTableVersion: "final-audit-v1",
+            pricingSource: "estimated",
+            pricingStatus: "estimated",
+            estimated: true,
+            label: `${meta.purpose}:${meta.scopeId}`,
+            costMicroUsd: meta.units,
+            inputTokens: meta.units,
+            outputTokens: 0n,
+            cachedReadTokens: 0n,
+            cacheWriteTokens: 0n,
+            reasoningTokens: 0n,
+          });
+        }
+      },
+      releaseReservation: (reservationId) => {
+        delegate.releaseReservation(reservationId);
+        reservations.delete(reservationId);
+      },
+    };
+  }
+
+  private async runLayerCAudit(
+    runtime: ActiveProjectRuntime,
+    store: FinalAuditStore,
+    runId: string,
+    snapshot: RepoSnapshot,
+    catalog: CanonicalCatalog,
+    shardInputs: ShardInputs,
+    layerA: LayerAReport,
+  ): Promise<{
+    readonly summary: NonNullable<FinalAuditSummary["layerC"]>;
+    readonly findings: readonly ConfirmedFinding[];
+  }> {
+    const sharded = new ShardedFinalProjectAuditor();
+    const plannedShards = sharded.plan(shardInputs);
+    if (plannedShards.length === 0) {
+      return {
+        summary: {
+          ran: false,
+          reason: "no shards planned for Layer C audit",
+          shardCount: 0,
+          confirmedFindings: 0,
+          discardedFindings: 0,
+          llmTokens: 0,
+        },
+        findings: [],
+      };
+    }
+
+    const localLedger = new LocalBudgetLedger();
+    const modelId = this.opts.modelGateway.routingSummary().roles.discoveryStrongerReviewer;
+    const budgetLedger = this.createFinalAuditBudgetLedgerPort(localLedger, modelId);
+    const scopes = await budgetLedger.ensureCompletionScopes({
+      projectId: runtime.projectId,
+      projectLimitUnits: 1_000_000n,
+    });
+    const receiptSummary = layerA.checks.map((check) => `${check.id}=${check.passed ? "pass" : "fail"}`).join("\n");
+    const roleAdapter = this.opts.modelGateway.adapterForRole("discoveryStrongerReviewer");
+    const auditorModel: FinalProjectAuditorModel = {
+      async audit(input) {
+        const response = await roleAdapter.complete({
+          role: "stronger_reviewer",
+          promptId: "opening-review@1",
+          prompt: input.prompt,
+        });
+        try {
+          return JSON.parse(response.text) as unknown;
+        } catch {
+          return response.text;
+        }
+      },
+    };
+
+    let shardRuns: ShardRun[];
+    try {
+      shardRuns = await sharded.run(
+        {
+          projectId: runtime.projectId,
+          inputs: shardInputs,
+          catalog,
+          files: snapshot.files,
+          receiptSummary,
+          model: auditorModel,
+          ledger: budgetLedger,
+          auditScopeId: scopes.auditScopeId,
+          costPerShardUnits: 100n,
+          fixCostUnits: 1n,
+          onShard: (run) => {
+            store.saveShard(runId, run);
+          },
+        },
+        plannedShards,
+      );
+    } catch (error) {
+      if (error instanceof ModelGatewayError && error.code === "no_provider_key") {
+        return {
+          summary: {
+            ran: false,
+            reason: "no model connection for Layer C sharded audit",
+            shardCount: plannedShards.length,
+            confirmedFindings: 0,
+            discardedFindings: 0,
+            llmTokens: 0,
+          },
+          findings: [],
+        };
+      }
+      throw error;
+    }
+
+    const findings = shardRuns.flatMap((run) => run.findings);
+    const discarded = shardRuns.reduce((sum, run) => sum + run.discarded, 0);
+    const llmTokens = shardRuns.reduce((sum, run) => sum + run.llmTokens, 0);
+    return {
+      summary: {
+        ran: true,
+        shardCount: shardRuns.length,
+        confirmedFindings: findings.length,
+        discardedFindings: discarded,
+        llmTokens,
+      },
+      findings,
     };
   }
 
