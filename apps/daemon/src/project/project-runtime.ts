@@ -259,15 +259,19 @@ export class ProjectRuntimeManager {
     const existing = broker.findProjectByPath(resolvedWorkspace);
     const candidateId = existing ? existing.id : deriveProjectId(resolvedWorkspace);
     const candidatePaths = resolveProjectPaths(candidateId, this.profileDir);
-    if (!existing && !fs.existsSync(candidatePaths.databasePath)) {
+    const isNewBrownfieldRepo =
+      !existing &&
+      !fs.existsSync(candidatePaths.databasePath) &&
+      fs.readdirSync(resolvedWorkspace).some((name) => name !== ".ef-harness");
+    if (!existing && !fs.existsSync(candidatePaths.databasePath) && !isNewBrownfieldRepo) {
       throw new Error(`No persisted project state found for workspace: ${resolvedWorkspace}`);
     }
 
     const handle = this.openOrReuseHandle({
       projectId: candidateId,
       workspaceDir: resolvedWorkspace,
-      title: existing?.displayName,
-      allowCreateWorkItem: false,
+      title: existing?.displayName ?? (isNewBrownfieldRepo ? path.basename(resolvedWorkspace) : undefined),
+      allowCreateWorkItem: isNewBrownfieldRepo,
     });
 
     if (existing) {

@@ -91,6 +91,8 @@ import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/pro
 import { SteeringHandler } from "../steering/steering-handler.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
+import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
+import { ingestAttachmentsToCas, maybeRunBrownfieldOnOpen } from "./m5-wiring.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
 
 export interface HarnessdOptions {
@@ -182,6 +184,7 @@ export class HarnessDaemon {
   private resourceTelemetry: ResourceTelemetryFeed | null = null;
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
+  private readonly previewRunners = new Map<string, LivePreviewDaemonRunner>();
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -301,6 +304,10 @@ export class HarnessDaemon {
     const telemetry = this.resourceTelemetry ?? (this.resourceTelemetryPromise ? await this.resourceTelemetryPromise : null);
     await telemetry?.close();
     this.resourceTelemetry = null;
+    for (const runner of this.previewRunners.values()) {
+      await runner.quitHarness().catch(() => undefined);
+    }
+    this.previewRunners.clear();
     for (const session of this.projectCanvasSessions.values()) {
       await session.close();
     }
@@ -583,6 +590,9 @@ export class HarnessDaemon {
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "chat.send") return this.sendChat(record);
+    if (method === "preview.url") return this.previewUrlRpc();
+    if (method === "preview.start") return this.previewStartRpc(record);
+    if (method === "preview.pointToFix") return this.previewPointToFixRpc(record);
     if (method === "connections.list") return listConnections(this.inspectorContext());
     if (method === "connections.usage") return this.usageReceipts(record);
     if (method === "runProbe") return runProbe(this.inspectorContext(), record);
@@ -709,6 +719,98 @@ export class HarnessDaemon {
     };
   }
 
+  private previewSnapshotSection(runtime: ActiveProjectRuntime): Record<string, unknown> {
+    const runner = this.previewRunners.get(runtime.projectId);
+    if (!runner) {
+      return { state: "idle", mode: null, port: null, url: null, origin: null, path: "/", pill: null, banner: null };
+    }
+    const snap = runner.snapshot();
+    return {
+      state: snap.state,
+      mode: snap.mode,
+      port: snap.port,
+      url: snap.url,
+      origin: snap.origin,
+      path: snap.path,
+      pill: snap.pill,
+      banner: snap.banner,
+      worktreePath: snap.worktreePath,
+      commitSha: snap.commitSha,
+    };
+  }
+
+  private async previewUrlRpc(): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return this.previewSnapshotSection(runtime);
+  }
+
+  private async previewStartRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    let runner = this.previewRunners.get(runtime.projectId);
+    if (!runner && typeof params.command === "string" && params.command.trim().length > 0) {
+      const dataDir = path.join(this.opts.profileDir, "preview", runtime.projectId);
+      const wtRoot = typeof params.wtRoot === "string" ? params.wtRoot : path.join(this.opts.profileDir, "wt");
+      const headSha = typeof params.headSha === "string" ? params.headSha : "HEAD";
+      runner = createLivePreviewDaemonRunner({
+        projectId: runtime.projectId,
+        dataDir,
+        wtRoot,
+        developerCheckoutPath: runtime.workspaceDir,
+        workerSlotPath: runtime.workspaceDir,
+        commits: {},
+        headSha,
+        target: {
+          kind: "web",
+          command: params.command,
+          args: Array.isArray(params.args) ? params.args.filter((a): a is string => typeof a === "string") : [],
+        },
+      });
+      this.previewRunners.set(runtime.projectId, runner);
+    }
+    if (!runner) {
+      return { state: "idle", url: null, reason: "no web preview target configured" };
+    }
+    const routePath = typeof params.path === "string" ? params.path : undefined;
+    const snap = await runner.openPreview({
+      reason: "tab",
+      ...(routePath !== undefined ? { path: routePath } : {}),
+    });
+    this.publishBusEvents([{ type: "preview.updated", payload: snap as unknown as Record<string, unknown> }]);
+    return snap;
+  }
+
+  private async previewPointToFixRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const instruction = typeof params.instruction === "string" ? params.instruction.trim() : "";
+    const target = typeof params.target === "string" ? params.target : "preview-element";
+    if (instruction.length === 0) {
+      throw new RpcError(RPC_INVALID_REQUEST, "pointToFix instruction must not be empty");
+    }
+    const opId =
+      typeof params.op_id === "string" && params.op_id.trim().length > 0
+        ? params.op_id.trim()
+        : `ptf-${crypto.randomUUID()}`;
+    const steering = await this.requireSteeringHandler().handleChatMessage(runtime, instruction, target, opId);
+    this.publishBusEvents([
+      {
+        type: "preview.pointToFix.routed",
+        payload: {
+          projectId: runtime.projectId,
+          target,
+          selector: typeof params.selector === "string" ? params.selector : null,
+          efSource: typeof params.efSource === "string" ? params.efSource : null,
+          routed: steering.routed,
+        },
+      },
+    ]);
+    return {
+      accepted: true,
+      routed: steering.routed,
+      reply: steering.reply,
+      steering,
+    };
+  }
+
   private canvasSessionForProject(runtime: ActiveProjectRuntime): CanvasDaemonSession {
     const existing = this.projectCanvasSessions.get(runtime.projectId);
     if (existing) return existing;
@@ -761,6 +863,7 @@ export class HarnessDaemon {
         steering: steering.steeringSnapshotSection(runtime),
         welcomeBack: steering.welcomeBackSnapshotSection(runtime),
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
+        preview: this.previewSnapshotSection(runtime),
       },
       nextCursor: null,
     };
@@ -769,6 +872,11 @@ export class HarnessDaemon {
   private async openProjectRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = ProjectOpenParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireProjectRuntime().openProject(parsed);
+    const brownfield = maybeRunBrownfieldOnOpen(
+      runtime,
+      this.canvasSessionForProject(runtime),
+      (type, payload) => this.publishBusEvents([{ type, payload }]),
+    );
     const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
@@ -782,6 +890,7 @@ export class HarnessDaemon {
       },
       discovery: controller.snapshotSectionSync(),
       welcomeBack,
+      ...(brownfield ? { brownfield } : {}),
     };
   }
 
@@ -810,9 +919,21 @@ export class HarnessDaemon {
 
   private async discoveryAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAnswerParamsSchema.parse(withoutOperation(params));
-    const res = await this.requireDiscoveryController().answer(parsed);
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const receipts = await ingestAttachmentsToCas(parsed.attachments, this.bundle?.broker, runtime.projectId);
+    const attachmentNote =
+      receipts.length > 0 ? `\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]` : "";
+    const freeText =
+      attachmentNote.length > 0 ? `${parsed.freeText ?? ""}${attachmentNote}`.trim() : parsed.freeText;
+    const res = await this.requireDiscoveryController().answer({
+      ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
+      questionId: parsed.questionId,
+      ...(parsed.optionsVersion !== undefined ? { optionsVersion: parsed.optionsVersion } : {}),
+      ...(parsed.selectedOptionIds !== undefined ? { selectedOptionIds: parsed.selectedOptionIds } : {}),
+      ...(freeText !== undefined ? { freeText } : {}),
+    });
     this.maybeTriggerPipelineAfterDiscovery();
-    return res;
+    return receipts.length > 0 ? { ...res, attachments: receipts } : res;
   }
 
   private async discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -898,31 +1019,38 @@ export class HarnessDaemon {
     const projectRuntime = this.requireProjectRuntime();
     const modelGateway = this.requireModelGateway();
     const runtime = await controller.ensureProject();
+    const receipts = parsed.success
+      ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId)
+      : [];
+    const effectiveText =
+      receipts.length > 0
+        ? `${text}\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]`.slice(0, 4_000)
+        : text;
 
-    if (text.length === 0) {
+    if (effectiveText.length === 0) {
       return { accepted: false, messages: controller.listChatMessages(), reply: null };
     }
 
     if (runtime.phase === "discovering") {
       try {
-        const res = await controller.handleUserMessage(text, target, opId);
+        const res = await controller.handleUserMessage(effectiveText, target, opId);
         this.maybeTriggerPipelineAfterDiscovery();
-        return res;
+        return receipts.length > 0 ? { ...res, attachments: receipts } : res;
       } catch (error) {
         const safe = safeChatFailure(error);
         this.log("error", "discovery turn failed", {
-          userChars: text.length,
+          userChars: effectiveText.length,
           cause: error instanceof Error ? error.name : "unknown",
         });
         projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
-        return { accepted: true, messages: controller.listChatMessages(), reply: null };
+        return { accepted: true, messages: controller.listChatMessages(), reply: null, attachments: receipts };
       }
     }
 
     if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") {
       const steeringResult = await this.requireSteeringHandler().handleChatMessage(
         runtime,
-        text,
+        effectiveText,
         target ?? undefined,
         opId,
       );
@@ -932,10 +1060,11 @@ export class HarnessDaemon {
         messages: controller.listChatMessages(),
         reply: steeringResult.reply,
         steering: steeringResult,
+        ...(receipts.length > 0 ? { attachments: receipts } : {}),
       };
     }
 
-    projectRuntime.appendTurn({ role: "user", text, target });
+    projectRuntime.appendTurn({ role: "user", text: effectiveText, target });
     if (!modelGateway.routingSummary().configured) {
       projectRuntime.appendTurn({ role: "assistant", text: NO_PROVIDER_KEY_NOTICE });
       return { accepted: true, messages: controller.listChatMessages(), reply: null };

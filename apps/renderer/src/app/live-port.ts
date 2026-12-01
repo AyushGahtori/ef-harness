@@ -77,6 +77,9 @@ const FORWARDED_RPC_METHODS = new Set([
   "canvas.tabs.linkEdge",
   "canvas.architecture.snapshot",
   "canvas.architecture.publish",
+  "preview.start",
+  "preview.url",
+  "preview.pointToFix",
   "ship.modules",
   "ship.approvalHash",
   "ship.migrationEffect",
@@ -259,6 +262,7 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
     welcomeBack: sections.welcomeBack === undefined ? null : parseWelcomeBackSection(sections.welcomeBack),
     board: sections.board ?? null,
     architecture: sections.architecture ?? null,
+    previewUrl: isRecord(sections.preview) && typeof sections.preview.url === "string" ? sections.preview.url : null,
   });
 }
 

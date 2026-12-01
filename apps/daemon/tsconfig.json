@@ -10,6 +10,9 @@
   ],
   "references": [
     {
+      "path": "../../packages/brownfield"
+    },
+    {
       "path": "../../packages/completeness-gate"
     },
     {
@@ -26,6 +29,9 @@
     },
     {
       "path": "../../packages/governor"
+    },
+    {
+      "path": "../../packages/intake"
     },
     {
       "path": "../../packages/integrator"

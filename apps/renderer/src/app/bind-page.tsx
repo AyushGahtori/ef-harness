@@ -1,14 +1,22 @@
 import type { KeyInput } from "../shell/shortcuts.js";
+import { LiveSurfaceMounter, type LiveSurfaceShell } from "./live-surfaces.js";
 import { preserveSlotSelector, shouldRepaint } from "./paint-plan.js";
 
-export interface ProductPageShell {
+export interface ComposerAttachmentDraft {
+  readonly fileName: string;
+  readonly mimeType?: string;
+  readonly base64Data: string;
+}
+
+export interface ProductPageShell extends LiveSurfaceShell {
   renderHtml(): string;
-  daemon: { subscribe(listener: () => void): () => void };
+  daemon: LiveSurfaceShell["daemon"];
   saveProviderKey(provider: string, rawKey: string): void;
-  sendComposer(text: string): boolean;
+  sendComposer(text: string, attachments?: readonly ComposerAttachmentDraft[]): boolean;
   noteProviderKeySave(body: unknown): void;
   noteChatSend(body: unknown): void;
   noteUpdateStatus(status: { phase?: unknown; behind?: unknown; message?: unknown }): void;
+  notePlanRpcResult?(method: string, body: unknown): void;
   applyKey(input: KeyInput): boolean;
   activate(command: string): void;
   noteDiscoveryRpcResult?(method: string, body: unknown): void;
@@ -48,10 +56,12 @@ export function bindProductPage(
   let draftProjectWorkspace = "";
   let draftProjectTitle = "";
   let draftOverride = "";
+  let draftAttachments: ComposerAttachmentDraft[] = [];
   let composerFocused = false;
   let selectionStart = 0;
   let selectionEnd = 0;
   let lastHtml = "";
+  const liveSurfaces = new LiveSurfaceMounter(shell);
 
   const paint = (): void => {
     const nextHtml = shell.renderHtml();
@@ -117,16 +127,22 @@ export function bindProductPage(
 
     const send = root.querySelector('[data-command="send-composer"]');
     if (send instanceof HTMLButtonElement) send.disabled = draftMessage.trim().length === 0;
+    liveSurfaces.mountInto(root);
   };
 
   const sendDraft = (): void => {
     const text = draftMessage;
     if (text.trim().length === 0) return;
+    const attachments = draftAttachments;
     draftMessage = "";
+    draftAttachments = [];
     selectionStart = 0;
     selectionEnd = 0;
     composerFocused = true;
-    if (!shell.sendComposer(text)) draftMessage = text;
+    if (!shell.sendComposer(text, attachments)) {
+      draftMessage = text;
+      draftAttachments = attachments;
+    }
     paint();
   };
 
@@ -179,7 +195,7 @@ export function bindProductPage(
       return;
     }
     if (method.startsWith("plan.") || method.startsWith("build.") || method === "connections.runtimeProbe") {
-      shell.notePlanRpcResult(method, body);
+      shell.notePlanRpcResult?.(method, body);
       paint();
       return;
     }
@@ -227,6 +243,32 @@ export function bindProductPage(
       shell.setOverrideDraft?.(target.value);
     }
   });
+  root.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || target.id !== "composer-attachment-input") return;
+    const files = target.files;
+    if (!files || files.length === 0) {
+      draftAttachments = [];
+      return;
+    }
+    void Promise.all(
+      Array.from(files).slice(0, 10).map(async (file) => {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        for (let i = 0; i < bytes.byteLength; i += 1) {
+          binary += String.fromCharCode(bytes[i] ?? 0);
+        }
+        return {
+          fileName: file.name,
+          ...(file.type ? { mimeType: file.type } : {}),
+          base64Data: btoa(binary),
+        };
+      }),
+    ).then((loaded) => {
+      draftAttachments = loaded;
+    });
+  });
   root.addEventListener("focusin", (event) => {
     const target = event.target;
     if (target instanceof HTMLInputElement && target.id === "composer-input") composerFocused = true;
@@ -266,6 +308,10 @@ export function bindProductPage(
     }
     if (command === "send-composer") {
       sendDraft();
+      return;
+    }
+    if (command === "preview-point-to-fix") {
+      liveSurfaces.togglePointToFix();
       return;
     }
     if (command === "discovery-submit-freetext") {

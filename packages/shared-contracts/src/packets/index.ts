@@ -243,6 +243,8 @@ export {
   ChosenForYouEntrySchema,
   DiscoveryAcceptRecommendedParamsSchema,
   DiscoveryAnswerParamsSchema,
+  IntakeAttachmentSchema,
+  type IntakeAttachment,
   DiscoveryAutopilotParamsSchema,
   DiscoveryHistorySummarySchema,
   DiscoveryQuestionCardSchema,

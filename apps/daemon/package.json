@@ -18,12 +18,14 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@ef-harness/brownfield": "workspace:*",
     "@ef-harness/completeness-gate": "workspace:*",
     "@ef-harness/db": "workspace:*",
     "@ef-harness/dictation": "workspace:*",
     "@ef-harness/discovery": "workspace:*",
     "@ef-harness/git-engine": "workspace:*",
     "@ef-harness/governor": "workspace:*",
+    "@ef-harness/intake": "workspace:*",
     "@ef-harness/integrator": "workspace:*",
     "@ef-harness/sandbox": "workspace:*",
     "@ef-harness/ipc": "workspace:*",

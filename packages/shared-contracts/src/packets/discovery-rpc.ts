@@ -32,6 +32,18 @@ export const ProjectCreateParamsSchema = z
   .strict();
 export type ProjectCreateParams = z.infer<typeof ProjectCreateParamsSchema>;
 
+/** Bounded file or image attachment payload ingested into CAS by `@ef-harness/intake`. */
+export const IntakeAttachmentSchema = z
+  .object({
+    fileName: shortTextSchema.refine((value) => value.trim().length > 0, {
+      message: "fileName must not be empty",
+    }),
+    mimeType: shortTextSchema.optional(),
+    base64Data: z.string().min(1).max(10_000_000),
+  })
+  .strict();
+export type IntakeAttachment = z.infer<typeof IntakeAttachmentSchema>;
+
 /** RPC parameter schema for `discovery.answer`. */
 export const DiscoveryAnswerParamsSchema = z
   .object({
@@ -40,13 +52,15 @@ export const DiscoveryAnswerParamsSchema = z
     optionsVersion: nonNegativeIntSchema.optional(),
     selectedOptionIds: z.array(idSchema).max(32).optional(),
     freeText: noteSchema.optional(),
+    attachments: z.array(IntakeAttachmentSchema).max(10).optional(),
   })
   .strict()
   .refine(
     (value) =>
       (value.selectedOptionIds !== undefined && value.selectedOptionIds.length > 0) ||
-      (typeof value.freeText === "string" && value.freeText.trim().length > 0),
-    { message: "selectedOptionIds or non-empty freeText is required" },
+      (typeof value.freeText === "string" && value.freeText.trim().length > 0) ||
+      (value.attachments !== undefined && value.attachments.length > 0),
+    { message: "selectedOptionIds, non-empty freeText, or attachments is required" },
   );
 export type DiscoveryAnswerParams = z.infer<typeof DiscoveryAnswerParamsSchema>;
 

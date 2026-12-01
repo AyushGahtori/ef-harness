@@ -278,6 +278,7 @@ export function createDaemonSnapshot(
     welcomeBack: patch.welcomeBack ?? null,
     board: patch.board ?? null,
     architecture: patch.architecture ?? null,
+    previewUrl: patch.previewUrl ?? null,
   };
 }
 
@@ -510,6 +511,15 @@ export class DaemonStore {
         changed = true;
       }
     }
+    if ("architecture" in sections) {
+      next = { ...next, architecture: sections.architecture ?? null };
+      changed = true;
+    }
+    if ("preview" in sections) {
+      const url = isRecord(sections.preview) && typeof sections.preview.url === "string" ? sections.preview.url : null;
+      next = { ...next, previewUrl: url };
+      changed = true;
+    }
     if (changed) {
       this.viewState = next;
       this.emit();
@@ -610,6 +620,13 @@ export class DaemonStore {
     if (event.type === "steering.applied" || event.type === "steering.hold") {
       const steering = parseSteeringSection(payload);
       if (steering) this.viewState = { ...this.viewState, steering };
+      return;
+    }
+    if (event.type === "preview.updated" && isRecord(payload)) {
+      this.viewState = {
+        ...this.viewState,
+        previewUrl: typeof payload.url === "string" ? payload.url : null,
+      };
       return;
     }
     if (event.type === "discovery.card" && isRecord(payload) && "card" in payload) {
@@ -741,6 +758,7 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     board: snapshot.board ?? null,
     buildActivity: snapshot.buildActivity ?? null,
     architecture: snapshot.architecture ?? null,
+    previewUrl: snapshot.previewUrl ?? null,
   };
 }
 
