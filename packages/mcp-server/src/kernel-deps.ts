@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { HarnessRunEngine } from "@ef-harness/sandbox";
+import { HarnessRunEngine, SandboxTierHoldError, createHostSandboxSelector } from "@ef-harness/sandbox";
 import { AttemptIsolationHost, type AttemptIsolation } from "@ef-harness/test-env";
 import type { ArtifactManager as DbArtifactManager, CasBlobStore, KnowledgeGraphRepo, KnowledgeSearchService as DbKnowledgeSearch, ProjectStateDb } from "@ef-harness/db";
 import type { ArtifactKind, ArtifactRetention, CasRetention, NodeRecord } from "@ef-harness/db";
@@ -58,6 +58,8 @@ export interface KernelAttemptPorts {
   readonly pullPatterns: PullPatternLog;
   readonly security: SecurityAnomalyLog;
   readonly isolation?: SandboxTierSelector;
+  /** Explicit project opt-in. A missing tier holds unless this is true. */
+  readonly runUnsandboxed?: boolean;
   readonly osJobs?: OsCommandSupervisor;
   readonly telemetryDbPath?: string;
   readonly telemetrySink?: TelemetrySink;
@@ -281,11 +283,16 @@ export function bindReadResultArtifacts(input: {
 
 export function createKernelAttemptMcpDeps(input: KernelAttemptPorts): AttemptMcpDependencies {
   const commandArtifacts = bindCommandArtifactPort(input);
+  const tierSelector =
+    input.isolation ??
+    createHostSandboxSelector({
+      settings: { runUnsandboxed: input.runUnsandboxed === true, pinTierDForLinuxParity: false },
+    });
   const engine = new HarnessRunEngine({
     artifacts: commandArtifacts,
     ...(input.telemetrySink ? { telemetry: input.telemetrySink } : {}),
     ...(input.telemetryDbPath ? { telemetryDbPath: input.telemetryDbPath } : {}),
-    ...(input.isolation ? { isolation: input.isolation } : {}),
+    isolation: tierSelector,
     ...(input.osJobs ? { osJobs: input.osJobs } : {}),
   });
   const isolation = new AttemptIsolationHost({
@@ -297,7 +304,7 @@ export function createKernelAttemptMcpDeps(input: KernelAttemptPorts): AttemptMc
     knowledge: bindKnowledgeService(input.graph, input.search),
     submissions: input.submissions,
     docs: input.docs,
-    runner: adaptRunner(engine, input.worktreePath, isolation),
+    runner: adaptRunner(engine, input.worktreePath, isolation, input.runUnsandboxed === true),
     artifacts: bindReadResultArtifacts({
       artifacts: input.artifacts,
       cas: input.cas,
@@ -326,10 +333,19 @@ export function createKernelAttemptMcpDeps(input: KernelAttemptPorts): AttemptMc
   return deps;
 }
 
+function providerName(tier: string): string | null {
+  if (tier === "A") return "MXC";
+  if (tier === "B") return "Sandbox users";
+  if (tier === "C") return "Restricted token";
+  if (tier === "D") return "Container / WSL2";
+  return null;
+}
+
 function adaptRunner(
   engine: HarnessRunEngine,
   worktreePath: string,
   isolation: AttemptIsolationHost,
+  runUnsandboxed: boolean,
 ): McpHarnessRun {
   return {
     async run(commandInput) {
@@ -342,6 +358,9 @@ function adaptRunner(
         command: commandInput.command,
         ...(commandInput.cwd ? { cwd: commandInput.cwd } : {}),
       });
+      if (result.tier === "UNSANDBOXED" && !runUnsandboxed) {
+        throw new SandboxTierHoldError("harness.run refused an unsandboxed command without a project opt-in");
+      }
       return {
         command: commandInput.command,
         cwd: commandInput.cwd ?? worktreePath,
@@ -349,6 +368,9 @@ function adaptRunner(
         summary: result.summary,
         artifactId: result.artifactId,
         env: attempt.vars,
+        tier: result.tier,
+        provider: providerName(result.tier),
+        unsandboxedOptIn: result.tier === "UNSANDBOXED" && runUnsandboxed,
       };
     },
   };

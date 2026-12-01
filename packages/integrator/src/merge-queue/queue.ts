@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { SandboxTierSelector } from "@ef-harness/sandbox";
 import { MergeBatchBisector, type BisectProbe } from "./bisector.js";
 import {
   FEATURE_COMPLETED_KIND,
@@ -70,6 +71,8 @@ export interface ProjectMergeQueueOptions {
   readonly integrationWorktree?: string;
   readonly telemetryDbPath?: string;
   readonly artifactRoot?: string;
+  readonly isolation?: SandboxTierSelector;
+  readonly runUnsandboxed?: boolean;
   /** Called after this queue commits, so the project writer can adopt the new data_version. */
   readonly onCommitted?: () => void;
 }
@@ -135,6 +138,8 @@ export class ProjectMergeQueue {
     this.gate = new CombinedRegressionGate({
       ...(options.telemetryDbPath ? { telemetryDbPath: options.telemetryDbPath } : {}),
       ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
+      ...(options.isolation ? { isolation: options.isolation } : {}),
+      ...(options.runUnsandboxed !== undefined ? { runUnsandboxed: options.runUnsandboxed } : {}),
     });
   }
 

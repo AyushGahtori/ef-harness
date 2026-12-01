@@ -59,7 +59,7 @@ import {
 } from "@ef-harness/planner";
 import { LocalBudgetLedger } from "@ef-harness/providers";
 import { opencode } from "@ef-harness/runtime-adapters";
-import { HarnessRunEngine, createHostSandboxSelector, createMemoryJobManager } from "@ef-harness/sandbox";
+import { HarnessRunEngine, createMemoryJobManager } from "@ef-harness/sandbox";
 import { isUiProjectKind, type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import {
   CROSS_CUTTING_RULE_IDS,
@@ -88,6 +88,8 @@ import { ModelGatewayError, type ModelGateway } from "../models/model-gateway.js
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { DaemonAllowancePacingBridge } from "./allowance-pacing-bridge.js";
+import { openEnforcingSelector, type EnforcingSandbox } from "./host-sandbox.js";
+import { runInvestigationSweep, type InvestigationSweepRequest } from "./sweep-runner.js";
 import {
   dispatchForeignRuntimeAttempt,
   probeAllForeignRuntimes,
@@ -141,7 +143,11 @@ export interface BuildCoordinatorEvent {
     | "build.task_failed"
     | "build.paused"
     | "build.stopped"
-    | "build.completed";
+    | "build.completed"
+    | "sweep.progress"
+    | "sweep.verified"
+    | "sweep.landed"
+    | "sweep.failed";
   readonly payload: Record<string, unknown>;
 }
 
@@ -565,6 +571,7 @@ export class BuildCoordinator {
   private lastProbe: RuntimeProbeRecord | null = null;
   private relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private pacingBridge: DaemonAllowancePacingBridge | null = null;
+  private sandboxChoice: EnforcingSandbox | null = null;
   private paused = false;
   private stopped = false;
   private runningPromise: Promise<BuildRunResult> | null = null;
@@ -600,6 +607,28 @@ export class BuildCoordinator {
 
   get latestRunResult(): BuildRunResult | null {
     return this.lastRunResult;
+  }
+
+  /** Bug-fix and rename sweeps: real path lease, verifier, and merge queue. */
+  runInvestigationSweep(
+    runtime: ActiveProjectRuntime,
+    request: InvestigationSweepRequest,
+  ): ReturnType<typeof runInvestigationSweep> {
+    const optedIn = runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true";
+    return openEnforcingSelector(optedIn).then((choice) => {
+      this.sandboxChoice = choice;
+      return runInvestigationSweep({
+        stateDb: runtime.stateDb,
+        stateDbPath: runtime.stateDbPath,
+        workspaceDir: runtime.workspaceDir,
+        slotsRoot: path.join(projectDataDirOf(runtime), "slots"),
+        dataDir: projectDataDirOf(runtime),
+        sandbox: choice,
+        request,
+        now: this.now,
+        onEvent: (event) => this.emit([event]),
+      });
+    });
   }
 
   /**
@@ -1255,7 +1284,7 @@ export class BuildCoordinator {
         goal: task.title,
         writeScope: task.writeScope,
         tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
-        dependencies: runtimeAcp.createAttemptToolbox({
+          dependencies: runtimeAcp.createAttemptToolbox({
           stateDb: runtime.stateDb,
           projectId: runtime.projectId,
           taskId: task.taskId,
@@ -1264,6 +1293,7 @@ export class BuildCoordinator {
           worktreePath,
           engine: sandbox.engine,
           artifacts: sandbox.artifacts,
+          unsandboxedOptIn: this.sandboxChoice?.unsandboxedOptIn === true,
         }),
       });
       releaseMcp = () => mcpLease.close();
@@ -2301,25 +2331,18 @@ export class BuildCoordinator {
    * With no A/B/D tier, unsandboxed execution happens only when the project opted in.
    */
   private async createCheckSandbox(runtime: ActiveProjectRuntime): Promise<CheckSandbox> {
-    const optedIn = runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true";
-    const selector = createHostSandboxSelector({
-      settings: { runUnsandboxed: false, pinTierDForLinuxParity: false },
-    });
-    await selector.ensureProbed();
-    const active = selector.activeTier();
-    const strong = active === "A" || active === "B" || active === "D";
-    const unsandboxedOptIn = !strong && optedIn;
-    if (unsandboxedOptIn) selector.setRunUnsandboxed(true);
-    const matrix = await selector.diagnosticMatrix();
-    const provider = strong ? (matrix.tiers.find((row) => row.tier === active)?.title ?? null) : null;
+    const choice =
+      this.sandboxChoice ??
+      (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+    this.sandboxChoice = choice;
     const open = (dataDir: string): CheckSandbox =>
       createCheckSandbox({
         dataDir,
         projectId: runtime.projectId,
         stateDbPath: runtime.stateDbPath,
-        isolation: selector,
-        tierProvider: provider,
-        unsandboxedOptIn,
+        isolation: choice.selector,
+        tierProvider: choice.provider,
+        unsandboxedOptIn: choice.unsandboxedOptIn,
       });
     try {
       const sandbox = open(projectDataDirOf(runtime));
@@ -2736,12 +2759,17 @@ export class BuildCoordinator {
     const landed: Record<string, string> = {};
     const refused: Record<string, string> = {};
     const dataDir = projectDataDirOf(runtime);
+    const choice =
+      this.sandboxChoice ??
+      (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+    this.sandboxChoice = choice;
     const queue = new ProjectMergeQueue({
       repo: runtime.workspaceDir,
       stateFile: runtime.stateDbPath,
       now: this.now,
       telemetryDbPath: path.join(dataDir, "telemetry.db"),
       artifactRoot: path.join(dataDir, "check-artifacts"),
+      isolation: choice.selector,
       onCommitted: () => runtime.stateDb.adoptDataVersion(),
     });
     try {

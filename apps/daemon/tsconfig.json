@@ -37,6 +37,9 @@
       "path": "../../packages/integrator"
     },
     {
+      "path": "../../packages/investigations"
+    },
+    {
       "path": "../../packages/ipc"
     },
     {

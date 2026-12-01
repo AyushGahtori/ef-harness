@@ -210,6 +210,19 @@ if (!skipBuild) {
     console.error(`typecheck failed (exit ${build.code}); see ${path.join(LOG_ROOT, "typecheck.log")}`);
     process.exit(build.code);
   }
+  console.log("> copy build assets");
+  const assets = await runCommand(
+    "node",
+    ["scripts/copy-build-assets.mjs"],
+    laneEnv("assets"),
+    path.join(LOG_ROOT, "copy-build-assets.log"),
+  );
+  if (assets.code !== 0) {
+    console.error(
+      `copy-build-assets failed (exit ${assets.code}); see ${path.join(LOG_ROOT, "copy-build-assets.log")}`,
+    );
+    process.exit(assets.code);
+  }
 }
 
 console.log(`> ${selected.length} lane(s) in ${Math.max(...selected.map((lane) => lane.wave))} wave(s); logs in ${LOG_ROOT}`);

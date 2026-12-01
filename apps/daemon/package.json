@@ -27,6 +27,7 @@
     "@ef-harness/governor": "workspace:*",
     "@ef-harness/intake": "workspace:*",
     "@ef-harness/integrator": "workspace:*",
+    "@ef-harness/investigations": "workspace:*",
     "@ef-harness/sandbox": "workspace:*",
     "@ef-harness/ipc": "workspace:*",
     "@ef-harness/test-env": "workspace:*",

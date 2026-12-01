@@ -1,4 +1,4 @@
-import { HarnessRunEngine } from "@ef-harness/sandbox";
+import { HarnessRunEngine, SandboxTierHoldError } from "@ef-harness/sandbox";
 import type { SandboxedRunnerPort } from "./ports.js";
 
 export class HarnessRunSandbox implements SandboxedRunnerPort {
@@ -26,6 +26,7 @@ export class HarnessRunSandbox implements SandboxedRunnerPort {
         stderr: result.stderrSummary,
       };
     } catch (error) {
+      if (error instanceof SandboxTierHoldError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       return { exitCode: 1, stdout: "", stderr: message };
     }

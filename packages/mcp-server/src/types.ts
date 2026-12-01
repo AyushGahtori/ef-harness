@@ -228,6 +228,9 @@ export interface SandboxedCommandResult {
   summary: string;
   artifactId?: string;
   env?: Readonly<Record<string, string>>;
+  tier?: string;
+  provider?: string | null;
+  unsandboxedOptIn?: boolean;
 }
 
 /** Task 047 sandboxed command runner. */

@@ -170,6 +170,9 @@ importers:
       '@ef-harness/integrator':
         specifier: workspace:*
         version: link:../../packages/integrator
+      '@ef-harness/investigations':
+        specifier: workspace:*
+        version: link:../../packages/investigations
       '@ef-harness/ipc':
         specifier: workspace:*
         version: link:../../packages/ipc

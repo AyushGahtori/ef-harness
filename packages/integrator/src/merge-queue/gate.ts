@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createCompletenessGateRunner, type LeafAuditInput } from "@ef-harness/completeness-gate";
 import { GitSafetyScanner } from "@ef-harness/git-engine";
-import { HarnessRunEngine, WarmExecutionPool } from "@ef-harness/sandbox";
+import { HarnessRunEngine, SandboxTierHoldError, WarmExecutionPool, createHostSandboxSelector, type SandboxTierSelector } from "@ef-harness/sandbox";
 import {
   CleanVerifierRunner,
   type CasRetention,
@@ -35,6 +35,10 @@ interface StepOutcome {
 export interface CombinedRegressionGateOptions {
   readonly telemetryDbPath?: string;
   readonly artifactRoot?: string;
+  /** Pre-probed host selector. Isolation is always attached. */
+  readonly isolation?: SandboxTierSelector;
+  /** Explicit project opt-in used only when `isolation` is omitted. */
+  readonly runUnsandboxed?: boolean;
 }
 
 export class CombinedRegressionGate {
@@ -58,6 +62,11 @@ export class CombinedRegressionGate {
       // The default pool has two slots, so a single feature's two suite scripts (journey +
       // sealed/step-3b) saturate it and every other feature serialises behind them.
       selector: new WarmExecutionPool({ size: 6 }),
+      isolation:
+        options.isolation ??
+        createHostSandboxSelector({
+          settings: { runUnsandboxed: options.runUnsandboxed === true, pinTierDForLinuxParity: false },
+        }),
     });
     this.verifier = new CleanVerifierRunner({
       slots: {
@@ -380,6 +389,7 @@ export class CombinedRegressionGate {
       });
       return { exitCode: result.exitCode ?? 1, trace: Buffer.from(result.trace).toString("utf8") };
     } catch (error) {
+      if (error instanceof SandboxTierHoldError) throw error;
       return { exitCode: 1, trace: error instanceof Error ? error.message : String(error) };
     }
   }

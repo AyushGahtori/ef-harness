@@ -140,6 +140,7 @@ async function withQueue(
   const queue = new ProjectMergeQueue({
     repo,
     stateFile: path.join(root, "state.db"),
+    runUnsandboxed: true,
     ...(hooks ? { hooks } : {}),
     ...(model ? { model } : {}),
     ...(preview ? { integrationWorktree: preview } : {}),

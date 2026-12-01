@@ -13,8 +13,38 @@ function psQuote(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
+function findSandboxPackageRoot(start: string): string | null {
+  let dir = start;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const manifestPath = path.join(dir, "package.json");
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { name?: unknown };
+        if (parsed.name === "@ef-harness/sandbox") return dir;
+      } catch {
+        // A manifest that is not JSON is not this package.
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+function resolveJobHostSource(): string {
+  const besideModule = fileURLToPath(new URL("./job-host.cs", import.meta.url));
+  const packageRoot = findSandboxPackageRoot(path.dirname(besideModule));
+  const fromSource = packageRoot === null ? "" : path.join(packageRoot, "src", "harness-run", "job-host.cs");
+  if (fs.existsSync(besideModule)) return besideModule;
+  if (fromSource.length > 0 && fs.existsSync(fromSource)) return fromSource;
+  throw new CommandLaunchError(
+    `job host source missing: ${besideModule}; ${fromSource.length > 0 ? fromSource : "package root not found"}`,
+  );
+}
+
 async function compileJobHost(): Promise<string> {
-  const sourcePath = fileURLToPath(new URL("./job-host.cs", import.meta.url));
+  const sourcePath = resolveJobHostSource();
   const source = fs.readFileSync(sourcePath);
   const hash = createHash("sha256").update(source).digest("hex").slice(0, 16);
   // The compiled host is process-independent cache; a shared location is fine for a single app but

@@ -589,6 +589,7 @@ export class HarnessDaemon {
     if (method === "plan.approveStart") return this.planApproveStartRpc(record);
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
+    if (method === "sweeps.run") return this.sweepsRunRpc(record);
     if (method === "chat.send") return this.sendChat(record);
     if (method === "preview.url") return this.previewUrlRpc();
     if (method === "preview.start") return this.previewStartRpc(record);
@@ -980,6 +981,30 @@ export class HarnessDaemon {
     const parsed = BuildResumeParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireDiscoveryController().ensureProject();
     return this.requireSteeringHandler().resumeBuild(runtime, parsed);
+  }
+
+  private async sweepsRunRpc(params: Record<string, unknown>): Promise<unknown> {
+    const kind = params.kind === "bug-fix" ? "bug-fix" : params.kind === "rename" ? "rename" : null;
+    const slug = typeof params.slug === "string" ? params.slug.trim() : "";
+    const label = typeof params.label === "string" ? params.label.trim() : "";
+    const oldName = typeof params.oldName === "string" ? params.oldName.trim() : "";
+    const newName = typeof params.newName === "string" ? params.newName.trim() : "";
+    const file = typeof params.file === "string" ? params.file.trim() : "";
+    const globs = Array.isArray(params.globs) ? params.globs.filter((item): item is string => typeof item === "string") : [];
+    if (kind === null || slug.length === 0 || oldName.length === 0 || newName.length === 0 || file.length === 0) {
+      throw new RpcError(RPC_INVALID_REQUEST, "sweeps.run requires kind, slug, oldName, newName, and file");
+    }
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return this.requireBuildCoordinator().runInvestigationSweep(runtime, {
+      kind,
+      sweepId: typeof params.sweepId === "string" && params.sweepId.trim().length > 0 ? params.sweepId.trim() : `sweep-${slug}`,
+      slug,
+      label: label.length > 0 ? label : `${kind} ${oldName} to ${newName}`,
+      scope: globs.length > 0 ? { kind: "globs", globs } : { kind: "repo_wide" },
+      oldName,
+      newName,
+      file,
+    });
   }
 
   private async connectionsRuntimeProbeRpc(params: Record<string, unknown>): Promise<unknown> {

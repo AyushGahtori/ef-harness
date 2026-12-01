@@ -7,7 +7,7 @@ import {
   type EpochAuthority,
   type HarnessRunEngine as AttemptCommandRunner,
 } from "@ef-harness/mcp-server";
-import type { HarnessRunEngine, LocalArtifactManager } from "@ef-harness/sandbox";
+import { SandboxTierHoldError, type HarnessRunEngine, type LocalArtifactManager } from "@ef-harness/sandbox";
 
 /**
  * The toolbox a worker gets through its per-attempt MCP lease.
@@ -51,7 +51,20 @@ function epochAuthority(db: ProjectStateDb, expectedEpoch: number, attemptId: st
 
 
 /** `harness.run` executes in the attempt worktree through the sandbox engine. */
-function commandRunner(engine: HarnessRunEngine, worktreePath: string, owned: Set<string>): AttemptCommandRunner {
+function providerName(tier: string): string | null {
+  if (tier === "A") return "MXC";
+  if (tier === "B") return "Sandbox users";
+  if (tier === "C") return "Restricted token";
+  if (tier === "D") return "Container / WSL2";
+  return null;
+}
+
+function commandRunner(
+  engine: HarnessRunEngine,
+  worktreePath: string,
+  owned: Set<string>,
+  unsandboxedOptIn: boolean,
+): AttemptCommandRunner {
   return {
     async run(input) {
       const result = await engine.executeSandboxedCommand({
@@ -64,12 +77,18 @@ function commandRunner(engine: HarnessRunEngine, worktreePath: string, owned: Se
         priority: "worker",
         ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       });
+      if (result.tier === "UNSANDBOXED" && !unsandboxedOptIn) {
+        throw new SandboxTierHoldError("harness.run refused an unsandboxed command without a project opt-in");
+      }
       if (result.artifactId.length > 0) owned.add(result.artifactId);
       return {
         command: input.command,
         cwd: input.cwd ?? worktreePath,
         exitCode: result.exitCode,
         summary: result.summary,
+        tier: result.tier,
+        provider: providerName(result.tier),
+        unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
         ...(result.artifactId.length > 0 ? { artifactId: result.artifactId } : {}),
       };
     },
@@ -156,6 +175,7 @@ export interface AttemptToolboxInput {
   readonly worktreePath: string;
   readonly engine: HarnessRunEngine;
   readonly artifacts: LocalArtifactManager;
+  readonly unsandboxedOptIn?: boolean;
 }
 
 export function createAttemptToolbox(input: AttemptToolboxInput): AttemptMcpDependencies {
@@ -166,7 +186,7 @@ export function createAttemptToolbox(input: AttemptToolboxInput): AttemptMcpDepe
     // Kernel knowledge service: versioned reads, edge read-sets and FTS ranking, with sealed nodes
     // filtered in SQL and again in the service.
     knowledge: bindKnowledgeService(bindKnowledgeGraph(input.stateDb), bindKnowledgeSearch(input.stateDb)),
-    runner: commandRunner(input.engine, input.worktreePath, ownedArtifactIds),
+    runner: commandRunner(input.engine, input.worktreePath, ownedArtifactIds, input.unsandboxedOptIn === true),
     artifacts: artifactReader(input.artifacts, input.projectId, ownedArtifactIds),
   });
 }
