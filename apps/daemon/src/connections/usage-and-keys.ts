@@ -31,6 +31,65 @@ export interface ConnectionKeyParams {
   readonly provider: string;
 }
 
+export interface SafeConnectionMetadata {
+  readonly id: string;
+  readonly provider: string;
+  readonly label: string | null;
+  readonly enabled: boolean;
+  readonly createdAt: number;
+  readonly expiresAt: number | null;
+  readonly authKind: string;
+}
+
+export function listConnections(ctx: ConnectionKeyContext): readonly SafeConnectionMetadata[] {
+  const profiles = new Map<string, { readonly kind: string; readonly profile: Record<string, unknown> }>();
+  const rows = ctx.broker.writer.all("SELECT connection_id, kind, profile_json FROM connection_profiles");
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    if (typeof record.connection_id !== "string" || typeof record.kind !== "string") continue;
+    let parsed: Record<string, unknown> = {};
+    if (typeof record.profile_json === "string") {
+      try {
+        const candidate: unknown = JSON.parse(record.profile_json);
+        if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+          parsed = candidate as Record<string, unknown>;
+        }
+      } catch {
+        parsed = {};
+      }
+    }
+    profiles.set(record.connection_id, { kind: record.kind, profile: parsed });
+  }
+
+  return ctx.broker.listConnections().map((row) => {
+    const entry = profiles.get(row.id);
+    const profile = entry?.profile;
+    const label =
+      typeof profile?.label === "string"
+        ? profile.label
+        : typeof profile?.accountLabel === "string"
+          ? profile.accountLabel
+          : null;
+    const expiresAt =
+      typeof profile?.expiresAt === "number"
+        ? profile.expiresAt
+        : typeof profile?.expiresAtMs === "number"
+          ? profile.expiresAtMs
+          : null;
+    const authKind = entry?.kind ?? row.route;
+    return {
+      id: row.id,
+      provider: row.provider,
+      label,
+      enabled: row.enabled,
+      createdAt: row.createdAt,
+      expiresAt,
+      authKind,
+    };
+  });
+}
+
 const CONNECTION_PROVIDERS = new Set<ApiKeyProviderId>([
   "anthropic",
   "openai",

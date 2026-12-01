@@ -82,7 +82,7 @@ import {
   NO_PROVIDER_KEY_NOTICE,
   type DiscoveryBusEvent,
 } from "../discovery/discovery-controller.js";
-import { insertUsageReceipts, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
+import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
@@ -583,6 +583,7 @@ export class HarnessDaemon {
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "chat.send") return this.sendChat(record);
+    if (method === "connections.list") return listConnections(this.inspectorContext());
     if (method === "connections.usage") return this.usageReceipts(record);
     if (method === "runProbe") return runProbe(this.inspectorContext(), record);
     throw new RpcError(RPC_METHOD_NOT_FOUND, `method not found: ${method}`);
