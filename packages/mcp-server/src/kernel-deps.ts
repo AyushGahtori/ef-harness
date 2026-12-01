@@ -4,7 +4,12 @@ import { HarnessRunEngine } from "@ef-harness/sandbox";
 import { AttemptIsolationHost, type AttemptIsolation } from "@ef-harness/test-env";
 import type { ArtifactManager as DbArtifactManager, CasBlobStore, KnowledgeGraphRepo, KnowledgeSearchService as DbKnowledgeSearch, ProjectStateDb } from "@ef-harness/db";
 import type { ArtifactKind, ArtifactRetention, CasRetention, NodeRecord } from "@ef-harness/db";
-import type { ArtifactManager as CommandArtifactPort, OsCommandSupervisor, SandboxTierSelector } from "@ef-harness/sandbox";
+import type {
+  ArtifactManager as CommandArtifactPort,
+  OsCommandSupervisor,
+  SandboxTierSelector,
+  TelemetrySink,
+} from "@ef-harness/sandbox";
 import { SqliteReadSetStore, type ReadSetSql } from "./read-sets.js";
 import { readGitChangedPaths, snapshotWorktreeDiff } from "./scope.js";
 import type {
@@ -54,6 +59,8 @@ export interface KernelAttemptPorts {
   readonly security: SecurityAnomalyLog;
   readonly isolation?: SandboxTierSelector;
   readonly osJobs?: OsCommandSupervisor;
+  readonly telemetryDbPath?: string;
+  readonly telemetrySink?: TelemetrySink;
   readonly snippet?: SnippetBuilder;
   readonly kbPull?: AttemptMcpDependencies["kbPull"];
   readonly handoffReadResult?: AttemptMcpDependencies["handoffReadResult"];
@@ -276,14 +283,8 @@ export function createKernelAttemptMcpDeps(input: KernelAttemptPorts): AttemptMc
   const commandArtifacts = bindCommandArtifactPort(input);
   const engine = new HarnessRunEngine({
     artifacts: commandArtifacts,
-    telemetry: {
-      writeProgress() {
-        return;
-      },
-      close() {
-        return;
-      },
-    },
+    ...(input.telemetrySink ? { telemetry: input.telemetrySink } : {}),
+    ...(input.telemetryDbPath ? { telemetryDbPath: input.telemetryDbPath } : {}),
     ...(input.isolation ? { isolation: input.isolation } : {}),
     ...(input.osJobs ? { osJobs: input.osJobs } : {}),
   });

@@ -570,6 +570,8 @@ export {
   serverRejectionHint,
   stripAnsi,
 } from "./harness-run/index.js";
+export { createHostSandboxSelector } from "./tier-c-d-selector/index.js";
+export type { HostSandboxSelectorOptions } from "./tier-c-d-selector/index.js";
 export type {
   ArtifactManager,
   ArtifactRecord,
@@ -591,6 +593,7 @@ export type {
   SandboxTierSelector as HarnessRunSandboxTierSelector,
   SandboxedCommandRequest,
   SandboxedCommandResult,
+  TelemetrySink,
   TerminationReason as HarnessRunTerminationReason,
   TraceSpan,
   WindowsJobManager as HarnessRunWindowsJobManager,

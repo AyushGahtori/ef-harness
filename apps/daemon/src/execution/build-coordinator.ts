@@ -1556,7 +1556,11 @@ export class BuildCoordinator {
   /** Sandboxed runner used for both the red-before-green proof and candidate verification. */
   private createCheckSandbox(runtime: ActiveProjectRuntime): CheckSandbox {
     try {
-      const sandbox = createCheckSandbox({ dataDir: projectDataDirOf(runtime), projectId: runtime.projectId });
+      const sandbox = createCheckSandbox({
+        dataDir: projectDataDirOf(runtime),
+        projectId: runtime.projectId,
+        stateDbPath: runtime.stateDbPath,
+      });
       this.checkSandboxes.push(sandbox.engine);
       return sandbox;
     } catch {
@@ -1564,6 +1568,7 @@ export class BuildCoordinator {
       const fallback = createCheckSandbox({
         dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "ef-check-sandbox-")),
         projectId: runtime.projectId,
+        stateDbPath: runtime.stateDbPath,
       });
       this.checkSandboxes.push(fallback.engine);
       return fallback;
@@ -1971,10 +1976,13 @@ export class BuildCoordinator {
   ): Promise<{ readonly landed: Record<string, string>; readonly refused: Record<string, string> }> {
     const landed: Record<string, string> = {};
     const refused: Record<string, string> = {};
+    const dataDir = projectDataDirOf(runtime);
     const queue = new ProjectMergeQueue({
       repo: runtime.workspaceDir,
       stateFile: runtime.stateDbPath,
       now: this.now,
+      telemetryDbPath: path.join(dataDir, "telemetry.db"),
+      artifactRoot: path.join(dataDir, "check-artifacts"),
       onCommitted: () => runtime.stateDb.adoptDataVersion(),
     });
     try {

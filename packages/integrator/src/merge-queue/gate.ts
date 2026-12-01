@@ -32,15 +32,29 @@ interface StepOutcome {
  * Typecheck uses tsc when the worktree has a tsconfig or a typecheck script,
  * so .ts and .tsx are not skipped by a JavaScript-only syntax check.
  */
+export interface CombinedRegressionGateOptions {
+  readonly telemetryDbPath?: string;
+  readonly artifactRoot?: string;
+}
+
 export class CombinedRegressionGate {
   private readonly harness: HarnessRunEngine;
   private readonly telemetryDir: string;
+  private readonly ownsTelemetryDir: boolean;
   private readonly verifier: CleanVerifierRunner;
 
-  constructor() {
-    this.telemetryDir = mkdtempSync(path.join(tmpdir(), "ef-mq-telemetry-"));
+  constructor(options: CombinedRegressionGateOptions = {}) {
+    if (options.telemetryDbPath) {
+      this.telemetryDir = path.dirname(options.telemetryDbPath);
+      this.ownsTelemetryDir = false;
+    } else {
+      this.telemetryDir = mkdtempSync(path.join(tmpdir(), "ef-mq-telemetry-"));
+      this.ownsTelemetryDir = true;
+    }
+    const telemetryDbPath = options.telemetryDbPath ?? path.join(this.telemetryDir, "telemetry.db");
     this.harness = new HarnessRunEngine({
-      telemetryDbPath: path.join(this.telemetryDir, "telemetry.db"),
+      telemetryDbPath,
+      ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
       // The default pool has two slots, so a single feature's two suite scripts (journey +
       // sealed/step-3b) saturate it and every other feature serialises behind them.
       selector: new WarmExecutionPool({ size: 6 }),
@@ -95,7 +109,9 @@ export class CombinedRegressionGate {
 
   close(): void {
     this.harness.close();
-    rmSync(this.telemetryDir, { recursive: true, force: true });
+    if (this.ownsTelemetryDir) {
+      rmSync(this.telemetryDir, { recursive: true, force: true });
+    }
   }
 
   async run(input: {
