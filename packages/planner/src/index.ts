@@ -580,6 +580,7 @@ export {
   deterministicOracle,
   featureJourneyTestPath,
   renderFeatureJourneyScript,
+  splitModuleExport,
 } from "./feature-plan/index.js";
 export type {
   FeaturePlanDocument,

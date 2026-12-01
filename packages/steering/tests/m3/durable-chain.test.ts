@@ -113,7 +113,11 @@ describe("C45 steering on ProjectStateDb", () => {
     parked.stateDb.close();
 
     const reopened = trackDb(openSteeringState(statePath));
-    const cold = openColdOpenReconciler(reopened);
+    const cold = openColdOpenReconciler(reopened, undefined, {
+      reliable: true,
+      isAlive: () => false,
+      liveGitPids: () => [],
+    });
     const report = cold.reconcile({
       snapshot: {
         projectId: "project-kitchen",

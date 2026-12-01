@@ -1,4 +1,5 @@
 import { FeaturePlanError } from "./errors.js";
+import { splitModuleExport } from "./journey-script.js";
 import { isTouchTag, type TouchTag } from "./touches.js";
 import {
   asRecord,
@@ -47,7 +48,7 @@ const TASK_KEYS = [
   "contract_ids",
   "entity_ids",
 ] as const;
-const CHECK_KEYS = ["id", "kind", "requirement_ids", "visibility", "entry_point", "example"] as const;
+const CHECK_KEYS = ["id", "kind", "requirement_ids", "visibility", "entry_point", "export_name", "example"] as const;
 const EXAMPLE_KEYS = ["input", "expected", "assertion"] as const;
 const ORACLE_KEYS = ["schema", "held_back", "rubrics"] as const;
 const HELD_KEYS = [
@@ -59,6 +60,7 @@ const HELD_KEYS = [
   "diversity",
   "kind",
   "entry_point",
+  "export_name",
   "assertion",
 ] as const;
 const RUBRIC_KEYS = ["check_id", "criteria", "threshold"] as const;
@@ -195,12 +197,17 @@ function parseCheck(record: Record<string, unknown>, label: string): PlannedChec
   if (record.visibility !== "visible") {
     throw new FeaturePlanError("held_back_in_planner", `${label} must be visible`, { visibility: record.visibility });
   }
+  const named = splitModuleExport(
+    requireString(record.entry_point, `${label}.entry_point`),
+    optionalString(record.export_name, `${label}.export_name`),
+  );
   return {
     id: assertId(requireString(record.id, `${label}.id`), `${label}.id`),
     kind: parseEnum(record.kind, CHECK_KINDS, `${label}.kind`) as CheckKind,
     requirementIds: requireStringArray(record.requirement_ids, `${label}.requirement_ids`).map((id) => assertId(id, id)),
     visibility: "visible",
-    entryPoint: requireString(record.entry_point, `${label}.entry_point`),
+    entryPoint: named.entryPoint,
+    ...(named.exportName !== null ? { exportName: named.exportName } : {}),
     example: parseExample(asRecord(record.example, `${label}.example`), `${label}.example`),
   };
 }
@@ -217,6 +224,10 @@ function parseExample(record: Record<string, unknown>, label: string): CheckExam
 function parseHeldBack(value: unknown, index: number): HeldBackCase {
   const record = asRecord(value, `held_back[${index}]`);
   assertExactKeys(record, HELD_KEYS, `held_back[${index}]`);
+  const named = splitModuleExport(
+    requireString(record.entry_point, "entry_point"),
+    optionalString(record.export_name, "export_name"),
+  );
   return {
     checkId: assertId(requireString(record.check_id, "check_id"), "check_id"),
     requirementIds: requireStringArray(record.requirement_ids, "requirement_ids").map((id) => assertId(id, id)),
@@ -225,7 +236,8 @@ function parseHeldBack(value: unknown, index: number): HeldBackCase {
     ruleId: optionalString(record.rule_id, "rule_id"),
     diversity: parseEnum(record.diversity, DIVERSITY, "diversity") as Diversity,
     kind: parseEnum(record.kind, CHECK_KINDS, "kind") as CheckKind,
-    entryPoint: requireString(record.entry_point, "entry_point"),
+    entryPoint: named.entryPoint,
+    ...(named.exportName !== null ? { exportName: named.exportName } : {}),
     assertion: requireString(record.assertion, "assertion"),
   };
 }

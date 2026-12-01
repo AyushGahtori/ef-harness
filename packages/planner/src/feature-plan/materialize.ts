@@ -1,4 +1,4 @@
-import { featureJourneyTestPath } from "./journey-script.js";
+import { featureJourneyTestPath, splitModuleExport } from "./journey-script.js";
 import type { HeldBackCase, RelationSource } from "./types.js";
 import type {
   ContractInput,
@@ -161,11 +161,13 @@ function visibleCheckNode(
     readonly kind: string;
     readonly requirementIds: readonly string[];
     readonly entryPoint: string;
+    readonly exportName?: string;
     readonly example: { readonly input: string; readonly expected: string; readonly assertion: string };
   },
   featureId: string,
   gate?: "feature_journey",
 ): RelationSource {
+  const named = splitModuleExport(check.entryPoint, check.exportName ?? null);
   return {
     id: check.id,
     kind: "check",
@@ -175,7 +177,8 @@ function visibleCheckNode(
     fields: {
       visibility: "visible",
       kind: check.kind,
-      entry_point: check.entryPoint,
+      entry_point: named.entryPoint,
+      ...(named.exportName !== null ? { export: named.exportName } : {}),
       assertion: check.example.assertion,
       input: check.example.input,
       expected: check.example.expected,
@@ -188,6 +191,7 @@ function visibleCheckNode(
 }
 
 function sealedCheckNode(check: HeldBackCase, featureId: string): RelationSource {
+  const named = splitModuleExport(check.entryPoint, check.exportName ?? null);
   return {
     id: check.checkId,
     kind: "check",
@@ -197,6 +201,8 @@ function sealedCheckNode(check: HeldBackCase, featureId: string): RelationSource
     fields: {
       visibility: "held_back",
       sealed: true,
+      entry_point: named.entryPoint,
+      ...(named.exportName !== null ? { export: named.exportName } : {}),
       diversity: check.diversity,
       feature: featureId,
       verifies: check.requirementIds,

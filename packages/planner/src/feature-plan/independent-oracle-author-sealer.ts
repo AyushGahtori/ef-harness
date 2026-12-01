@@ -174,6 +174,7 @@ function toSnake(item: HeldBackCase): Record<string, unknown> {
     diversity: item.diversity,
     kind: item.kind,
     entry_point: item.entryPoint,
+    ...(item.exportName !== undefined ? { export_name: item.exportName } : {}),
     assertion: item.assertion,
   };
 }

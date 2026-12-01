@@ -17,6 +17,7 @@ import type {
   CommandRunner,
   IoJournal,
   MinGitRepoInspectorPort,
+  ProcessProbePort,
   SharedQuestionArbiterPort,
   ViewManifestHashScannerPort,
 } from "./reentry/ports.js";
@@ -137,7 +138,11 @@ export function inboxQuestionPort(db: DatabaseSync): SharedQuestionArbiterPort {
 /**
  * Cold open stays behind NoRunUntilResumeGate. This factory does not click Resume.
  */
-export function openColdOpenReconciler(db: DatabaseSync, journal: IoJournal = createJournal()): ColdOpenReconciler {
+export function openColdOpenReconciler(
+  db: DatabaseSync,
+  journal: IoJournal = createJournal(),
+  processes?: ProcessProbePort,
+): ColdOpenReconciler {
   const empty = { cliVersions: [], questions: [] } as Pick<StateDbSnapshot, "cliVersions" | "questions"> as StateDbSnapshot;
   return new ColdOpenReconciler(
     createReconcilePorts(empty, {
@@ -146,6 +151,7 @@ export function openColdOpenReconciler(db: DatabaseSync, journal: IoJournal = cr
       questions: inboxQuestionPort(db),
       views: createPlannerViewScanner(),
       clis: createEchoCliPort([]),
+      ...(processes !== undefined ? { processes } : {}),
     }),
   );
 }

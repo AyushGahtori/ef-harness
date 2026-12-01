@@ -16,6 +16,7 @@ import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
   FeatureIntegratorEngine,
   InMemoryFeatureLifecycle,
+  CompletionWaveController,
   ProjectMergeQueue,
   createGitRefCas,
   type FeatureIntegrationResult,
@@ -224,6 +225,7 @@ export interface BuildRunResult {
   readonly heldTaskIds: readonly string[];
   readonly integrationCommits: Readonly<Record<string, string>>;
   readonly gate0Result: Phase0RunResult | null;
+  readonly finalAudit: { readonly ran: false; readonly reason: string };
   readonly message: string;
 }
 
@@ -307,14 +309,38 @@ function toTaskHoldReason(raw: string): TaskHoldReason {
   return "user_pause";
 }
 
+/**
+ * The sealed check reads the feature snapshot's file bytes. The base tree fails because it does
+ * not contain the verified leaf. An empty leaf has nothing to prove, so it contributes no check.
+ */
+function wiringContentChecks(checkId: string, files: readonly WorkspaceFile[]) {
+  const expected = files
+    .map((file) => ({ path: normalizePosixRel(file.path), content: file.content }))
+    .filter((file) => file.path.length > 0);
+  if (expected.length === 0) return [];
+  return [
+    {
+      id: checkId,
+      run(snapshot: { readonly files: ReadonlyMap<string, string> }) {
+        const missing = expected.filter((file) => snapshot.files.get(file.path) !== file.content);
+        if (missing.length > 0) {
+          return { pass: false, observed: `verified content missing: ${missing.map((file) => file.path).join(",")}` };
+        }
+        return { pass: true, observed: `feature tree matches ${expected.length} verified files` };
+      },
+    },
+  ];
+}
+
 function readChangedWorkspaceFiles(
   git: GitWorkspace,
   baseSha: string,
   candidateSha: string,
   worktreePath: string,
+  range = false,
 ): { readonly workspaceFiles: WorkspaceFile[]; readonly changedFiles: ChangedFile[]; readonly diffText: string } {
-  const changedPaths = git.changedPaths(candidateSha);
-  const diffText = git.showPatch(candidateSha);
+  const changedPaths = range ? git.changedPathsBetween(baseSha, candidateSha) : git.changedPaths(candidateSha);
+  const diffText = range ? git.showRangePatch(baseSha, candidateSha) : git.showPatch(candidateSha);
   const workspaceFiles: WorkspaceFile[] = [];
   const changedFiles: ChangedFile[] = [];
   for (const rel of changedPaths) {
@@ -758,6 +784,10 @@ export class BuildCoordinator {
           heldTaskIds: [...heldTaskIds],
           integrationCommits,
           gate0Result,
+          finalAudit: {
+            ran: false,
+            reason: "completion wave did not run: phase 0 did not pass",
+          },
           message: `Phase 0 did not pass (${gate0Result.status}).`,
         };
         this.lastRunResult = result;
@@ -918,6 +948,7 @@ export class BuildCoordinator {
       heldTaskIds: [...heldTaskIds],
       integrationCommits,
       gate0Result,
+      finalAudit: this.completionAudit(runtime),
       message:
         finalPhaseStatus === "completed"
           ? `Build completed (${acceptedTaskIds.length} accepted).`
@@ -1505,6 +1536,24 @@ export class BuildCoordinator {
     }
   }
 
+  /**
+   * The completion wave needs boot, browser, model, and ledger ports this build does not have.
+   * Constructing the controller against state.db proves the store opens. The result is not a pass.
+   */
+  private completionAudit(runtime: ActiveProjectRuntime): { readonly ran: false; readonly reason: string } {
+    try {
+      const controller = new CompletionWaveController({ stateDb: runtime.stateDb });
+      controller.close();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ran: false, reason: `completion wave did not run: ${message}` };
+    }
+    return {
+      ran: false,
+      reason: "completion wave did not run: boot, browser, model, and ledger ports are not on this build",
+    };
+  }
+
   /** Sandboxed runner used for both the red-before-green proof and candidate verification. */
   private createCheckSandbox(runtime: ActiveProjectRuntime): CheckSandbox {
     try {
@@ -1868,7 +1917,6 @@ export class BuildCoordinator {
       writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
       wiringNeeds: [],
     };
-    const filePaths = new Set(workspaceFiles.map((f) => normalizePosixRel(f.path)));
     return engine.integrate({
       repoPath,
       featureId: task.featureId,
@@ -1878,18 +1926,7 @@ export class BuildCoordinator {
       history: "preserve",
       harnessVersion: HARNESS_VERSION,
       leaves: [leaf],
-      sealedChecks: [
-        {
-          id: checkId,
-          run: (snapshot) => {
-            const matched = [...snapshot.files.keys()].some((p) => filePaths.has(normalizePosixRel(p)));
-            return {
-              pass: evidence.accepted && snapshot.label === "feature" && (matched || filePaths.size === 0),
-              observed: `verified:${checkId}:${snapshot.label}:${evidence.accepted ? "pass" : "fail"}`,
-            };
-          },
-        },
-      ],
+      sealedChecks: wiringContentChecks(checkId, workspaceFiles),
       seamJourneys: [],
       viewportChecks: [],
       requirements: [{ id: requirementId, checkStatus: evidence.accepted ? "pass" : "fail", waiverApproved: false }],
@@ -1937,7 +1974,7 @@ export class BuildCoordinator {
     const refused: Record<string, string> = {};
     const queue = new ProjectMergeQueue({
       repo: runtime.workspaceDir,
-      stateFile: path.join(projectDataDirOf(runtime), "merge-queue.db"),
+      stateFile: runtime.stateDbPath,
       now: this.now,
     });
     try {
@@ -2056,7 +2093,7 @@ export class BuildCoordinator {
         if (run.status !== "pass") checksPass = false;
       }
       // Real feature-level static audit over the merged tip (the integrator's own commits included).
-      const changed = readChangedWorkspaceFiles(git, integrationBase, tip, slot);
+      const changed = readChangedWorkspaceFiles(git, integrationBase, tip, slot, true);
       changedFiles = changed.changedFiles;
       auditedPaths = [
         ...new Set([

@@ -266,6 +266,7 @@ function sealedRawChecks(featureId: string, requirementIds: readonly string[], d
       input: held.input,
       expectedRaw: held.expected,
       assertion: held.assertion,
+      ...(held.exportName !== undefined ? { exportName: held.exportName } : {}),
     });
   }
   if (wanted.size === 0) return cases;
@@ -573,11 +574,17 @@ export interface CheckSandbox {
 }
 
 /** One sandbox per build run: shared artifacts, policy, telemetry and job manager. */
-export function createCheckSandbox(input: { readonly dataDir: string; readonly projectId: string }): CheckSandbox {
+export function createCheckSandbox(input: {
+  readonly dataDir: string;
+  readonly projectId: string;
+  readonly telemetryDbPath?: string;
+}): CheckSandbox {
   const artifactRoot = path.join(input.dataDir, "check-artifacts");
   fs.mkdirSync(artifactRoot, { recursive: true });
   const artifacts = new LocalArtifactManager(artifactRoot);
-  const engine = new HarnessRunEngine({ artifacts, artifactRoot });
+  const telemetryDbPath =
+    input.telemetryDbPath ?? process.env.EF_HARNESS_TELEMETRY_DB ?? path.join(input.dataDir, "telemetry.db");
+  const engine = new HarnessRunEngine({ artifacts, artifactRoot, telemetryDbPath });
   return { engine, artifacts, runner: createSandboxCheckRunner({ engine, artifacts, projectId: input.projectId }) };
 }
 

@@ -100,6 +100,8 @@ export interface PlannedCheck {
   readonly requirementIds: readonly string[];
   readonly visibility: "visible";
   readonly entryPoint: string;
+  /** Named export. `path/file.ts#name` is accepted and stored here. */
+  readonly exportName?: string;
   readonly example: CheckExample;
 }
 
@@ -137,6 +139,8 @@ export interface HeldBackCase {
   readonly diversity: Diversity;
   readonly kind: CheckKind;
   readonly entryPoint: string;
+  /** Named export. `path/file.ts#name` is accepted and stored here. */
+  readonly exportName?: string;
   readonly assertion: string;
 }
 

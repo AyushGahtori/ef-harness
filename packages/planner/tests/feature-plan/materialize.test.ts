@@ -83,6 +83,8 @@ describe("materialize journey tagging", () => {
     expect(tagged).toHaveLength(1);
     expect(tagged[0]?.id).toBe(journey.id);
     expect(tagged[0]?.fields.script_path).toBe(featureJourneyTestPath("F-Greet"));
+    expect(tagged[0]?.fields.entry_point).toBe("src/greeter.ts");
+    expect(tagged[0]?.fields.export).toBe("greet");
   });
 
   it("appends a tagged journey node when the integration task does not already list it", () => {

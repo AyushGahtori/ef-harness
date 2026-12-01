@@ -225,6 +225,7 @@ function cleanCase(value: unknown, index: number): Record<string, unknown> {
   }
   const entry = typeof record.entry_point === "string" ? record.entry_point : "";
   const keepEntry = entry.includes("/api/") && !entry.includes("stripe") && !entry.includes("/internal/");
+  const exportName = typeof record.export_name === "string" && record.export_name.length > 0 ? record.export_name : null;
   return {
     check_id: checkId,
     requirement_ids: requirementIds,
@@ -234,6 +235,7 @@ function cleanCase(value: unknown, index: number): Record<string, unknown> {
     diversity,
     kind,
     entry_point: keepEntry ? entry : "POST /api/orders",
+    ...(exportName !== null ? { export_name: exportName } : {}),
     assertion: "expect(res.status).toBe(201)",
   };
 }

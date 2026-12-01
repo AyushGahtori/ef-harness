@@ -58,6 +58,14 @@ export class GitWorkspace {
     return this.mustIn(slot, ["rev-parse", "HEAD"]).stdout.trim();
   }
 
+  changedPathsBetween(baseSha: string, tipSha: string): string[] {
+    const output = this.must(["diff", "--name-only", `${baseSha}..${tipSha}`]).stdout;
+    return output
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  }
+
   changedPaths(sha: string): string[] {
     const output = this.must(["diff-tree", "--no-commit-id", "--name-only", "-r", sha]).stdout;
     return output
@@ -68,6 +76,10 @@ export class GitWorkspace {
 
   showPatch(sha: string): string {
     return this.must(["show", "--format=", "--unified=3", sha]).stdout;
+  }
+
+  showRangePatch(baseSha: string, tipSha: string): string {
+    return this.must(["diff", "--unified=3", `${baseSha}..${tipSha}`]).stdout;
   }
 
   commitTree(tree: string, parent: string, message: string): string {
