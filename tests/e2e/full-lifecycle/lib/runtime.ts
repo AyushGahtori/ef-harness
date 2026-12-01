@@ -128,7 +128,7 @@ export class HygieneLedger {
     const leakedTemps: string[] = [];
     for (const dir of this.temps) {
       try {
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
       } catch {
         /* Windows may still be releasing git/sqlite handles */
       }

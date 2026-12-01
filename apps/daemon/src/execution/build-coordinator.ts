@@ -146,7 +146,6 @@ export interface BuildRunOptions {
     readonly featureId: string;
     readonly worktreePath: string;
   }) => Promise<{
-    readonly expectedFiles?: readonly string[];
     readonly checkCommand?: readonly string[];
     readonly checkId?: string;
     readonly requirementId?: string;
@@ -2321,26 +2320,29 @@ export class BuildCoordinator {
     // switch the developer's own checkout. An attached linked worktree gives both: a real branch
     // checkout outside the workspace, removed again when the gate finishes.
     const integrationWorktree = path.join(dataDir, "phase0-integration");
-    fs.rmSync(integrationWorktree, { recursive: true, force: true });
+    removeDirectoryWithRetry(integrationWorktree);
     const added = spawnSync(
       "git",
       ["-C", runtime.workspaceDir, "worktree", "add", "--force", integrationWorktree, "harness/integration"],
       { encoding: "utf8", windowsHide: true },
     );
-    const phase0Root = added.status === 0 ? integrationWorktree : runtime.workspaceDir;
+    if (added.status !== 0) {
+      const detail = (added.stderr || added.stdout || `exit code ${String(added.status)}`).trim();
+      throw new Error(`Failed to create Phase 0 integration worktree at ${integrationWorktree}: ${detail}`);
+    }
+    const phase0Root = integrationWorktree;
     this.emit([
       {
         type: "build.task_debug",
         payload: {
           phase0Worktree: {
             path: phase0Root,
-            attached:
-              added.status === 0
-                ? String(spawnSync("git", ["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"], {
-                    encoding: "utf8",
-                    windowsHide: true,
-                  }).stdout ?? "").trim()
-                : "workspace",
+            attached: String(
+              spawnSync("git", ["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"], {
+                encoding: "utf8",
+                windowsHide: true,
+              }).stdout ?? "",
+            ).trim(),
           },
         },
       },

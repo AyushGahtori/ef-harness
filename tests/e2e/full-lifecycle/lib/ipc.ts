@@ -97,7 +97,7 @@ export class HarnessNamedPipe {
     await this.client?.close();
     this.client = null;
     await this.server.close();
-    fs.rmSync(this.directory, { recursive: true, force: true });
+    fs.rmSync(this.directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
   }
 
   private async connect(): Promise<void> {

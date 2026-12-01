@@ -34,7 +34,7 @@ export class MergeWorktreePort {
     if (removed.status !== 0) {
       runGit(this.repo, ["worktree", "prune"]);
     }
-    rmSync(path.dirname(slotPath), { recursive: true, force: true });
+    rmSync(path.dirname(slotPath), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
     this.db.run("DELETE FROM merge_queue_worktrees WHERE path = ?", [slotPath]);
   }
 

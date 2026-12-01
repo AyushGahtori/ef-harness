@@ -35,7 +35,7 @@ export class GitWorkspace {
 
   checkout(ref: string, slotName: string): string {
     const slot = path.join(this.slotRoot, slotName);
-    fs.rmSync(slot, { recursive: true, force: true });
+    fs.rmSync(slot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
     fs.mkdirSync(this.slotRoot, { recursive: true });
     this.must(["worktree", "add", "--detach", slot, ref]);
     return slot;
@@ -43,9 +43,13 @@ export class GitWorkspace {
 
   removeSlot(slot: string): void {
     if (!slot) return;
-    const removed = this.git(["worktree", "remove", "--force", slot]);
+    let removed = this.git(["worktree", "remove", "--force", slot]);
     if (removed.status !== 0) {
-      fs.rmSync(slot, { recursive: true, force: true });
+      this.git(["worktree", "prune"]);
+      removed = this.git(["worktree", "remove", "--force", slot]);
+    }
+    if (removed.status !== 0) {
+      fs.rmSync(slot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
       this.git(["worktree", "prune"]);
     }
   }
@@ -147,7 +151,7 @@ export class GitWorkspace {
       .map((line) => line.slice("worktree ".length).trim())
       .filter((item) => path.resolve(item) !== path.resolve(this.repo));
     for (const item of paths) this.removeSlot(item);
-    fs.rmSync(this.slotRoot, { recursive: true, force: true });
+    fs.rmSync(this.slotRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
   }
 
   porcelain(): string {
