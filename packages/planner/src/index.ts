@@ -578,6 +578,8 @@ export {
   JitFeaturePlanner,
   deterministicFeaturePlan,
   deterministicOracle,
+  featureJourneyTestPath,
+  renderFeatureJourneyScript,
 } from "./feature-plan/index.js";
 export type {
   FeaturePlanDocument,

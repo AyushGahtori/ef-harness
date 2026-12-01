@@ -1,3 +1,4 @@
+import { featureJourneyTestPath } from "./journey-script.js";
 import type { HeldBackCase, RelationSource } from "./types.js";
 import type {
   ContractInput,
@@ -41,10 +42,15 @@ export function materialize(input: MaterializeInput): RelationSource[] {
     // existing source instead of skipping it, so the queue can still find the feature journey.
     const journeyIndex = sources.findIndex((source) => source.id === input.plan.journeyCheck.id);
     const existing = journeyIndex >= 0 ? sources[journeyIndex] : undefined;
+    const scriptPath = featureJourneyTestPath(input.featureId);
     if (existing !== undefined) {
-      sources[journeyIndex] = { ...existing, fields: { ...existing.fields, gate: "feature_journey" } };
+      sources[journeyIndex] = {
+        ...existing,
+        fields: { ...existing.fields, gate: "feature_journey", script_path: scriptPath },
+      };
     } else {
-      sources.push(visibleCheckNode(input.plan.journeyCheck, input.featureId, "feature_journey"));
+      const node = visibleCheckNode(input.plan.journeyCheck, input.featureId, "feature_journey");
+      sources.push({ ...node, fields: { ...node.fields, script_path: scriptPath } });
     }
   }
   for (const sealed of input.sealed) {

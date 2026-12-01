@@ -1,4 +1,7 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { FeaturePlanError } from "./errors.js";
+import { featureJourneyTestPath, renderFeatureJourneyScript } from "./journey-script.js";
 import { HiddenCheckPoolStore } from "./hidden-check-pool-store.js";
 import { IndependentOracleAuthorSealer } from "./independent-oracle-author-sealer.js";
 import { JitFeaturePlanner } from "./jit-feature-planner.js";
@@ -67,6 +70,7 @@ export class FeaturePlanningSession {
   private model: PlannerOracleModel | null = null;
   private architecture: FeatureArchitectureConsistency | null = null;
   private compileStartedAt: number | null = null;
+  private worktreePath = "";
 
   constructor(
     readonly db: FeaturePlanDatabase,
@@ -112,6 +116,7 @@ export class FeaturePlanningSession {
       this.store.commit(authored.cases, input.featureId, input.now);
     });
     this.remember(input, plan, authored.receipt);
+    this.emitJourneyScript(input.featureId, plan);
     return authored.receipt;
   }
 
@@ -179,6 +184,7 @@ export class FeaturePlanningSession {
     this.receipt = receipt;
     this.requirements = input.requirements;
     this.compileStartedAt = null;
+    this.emitJourneyScript(featureId, plan);
     return receipt;
   }
 
@@ -240,6 +246,16 @@ export class FeaturePlanningSession {
     this.buildWorker = input.buildWorker;
     this.model = input.model;
     this.architecture = input.architecture;
+    this.worktreePath = input.worktree;
+  }
+
+  /** Writes `features/<featureId>/journey.test.mjs` into the feature worktree when that directory exists. */
+  private emitJourneyScript(featureId: string, plan: FeaturePlanDocument): void {
+    if (this.worktreePath.length === 0 || !existsSync(this.worktreePath)) return;
+    const relative = featureJourneyTestPath(featureId);
+    const absolute = path.join(this.worktreePath, ...relative.split("/"));
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, renderFeatureJourneyScript(featureId, plan.journeyCheck), "utf8");
   }
 }
 

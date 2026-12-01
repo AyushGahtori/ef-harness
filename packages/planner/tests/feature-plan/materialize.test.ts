@@ -1,5 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { featureJourneyTestPath, renderFeatureJourneyScript } from "../../src/feature-plan/journey-script.js";
 import { materialize } from "../../src/feature-plan/materialize.js";
+import { openSession } from "./fixture.js";
 import {
   FEATURE_INTEGRATION_SLOT,
   FEATURE_PLANNER_SCHEMA,
@@ -76,6 +82,7 @@ describe("materialize journey tagging", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(tagged).toHaveLength(1);
     expect(tagged[0]?.id).toBe(journey.id);
+    expect(tagged[0]?.fields.script_path).toBe(featureJourneyTestPath("F-Greet"));
   });
 
   it("appends a tagged journey node when the integration task does not already list it", () => {
@@ -86,5 +93,48 @@ describe("materialize journey tagging", () => {
     expect(checks.map((source) => source.id)).toEqual(["check-leaf", "check-wire", journey.id]);
     expect(tagged).toHaveLength(1);
     expect(tagged[0]?.id).toBe(journey.id);
+    expect(tagged[0]?.fields.script_path).toBe(featureJourneyTestPath("F-Greet"));
+  });
+
+  it("executes the journey export and fails when the module disagrees", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ef-journey-script-"));
+    const scriptPath = path.join(root, ...featureJourneyTestPath("F-Greet").split("/"));
+    try {
+      mkdirSync(path.join(root, "src"), { recursive: true });
+      writeFileSync(
+        path.join(root, "src", "greeter.ts"),
+        "export function greet(name: string): string { return `Hello, ${name}`; }\n",
+      );
+      mkdirSync(path.dirname(scriptPath), { recursive: true });
+      writeFileSync(scriptPath, renderFeatureJourneyScript("F-Greet", check("journey-greet")));
+      expect(execFileSync(process.execPath, ["--experimental-strip-types", scriptPath], { cwd: root, encoding: "utf8" })).toBe("");
+      writeFileSync(
+        path.join(root, "src", "greeter.ts"),
+        "export function greet(name: string): string { return `Bye, ${name}`; }\n",
+      );
+      expect(() =>
+        execFileSync(process.execPath, ["--experimental-strip-types", scriptPath], { cwd: root, encoding: "utf8" }),
+      ).toThrow(/journey failed/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("writes that script into the feature worktree when the plan is sealed", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ef-journey-plan-"));
+    try {
+      const { session, input } = openSession();
+      await session.planAndSeal({ ...input, worktree: root });
+      const written = readFileSync(path.join(root, "features", "F-orders", "journey.test.mjs"), "utf8");
+      expect(written).toContain("role=main[name=Feature]");
+      expect(() =>
+        execFileSync(process.execPath, ["--experimental-strip-types", path.join(root, "features", "F-orders", "journey.test.mjs")], {
+          cwd: root,
+          encoding: "utf8",
+        }),
+      ).toThrow(/was not executed/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
