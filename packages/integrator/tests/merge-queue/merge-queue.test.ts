@@ -662,7 +662,8 @@ describe("project merge queue", () => {
           expect(landed.failedConditions).toEqual([]);
         }
         const script = show(repo, "harness/integration:features/F-Two/journey.test.mjs");
-        expect(script).toContain("src/two.ts#two");
+        expect(script).toContain("src/two.ts");
+        expect(script).toContain('"exportName":"two"');
         expect(script).toContain("await import");
         expect(script).not.toContain("console.log");
       });

@@ -68,6 +68,8 @@ export interface ProjectMergeQueueOptions {
   readonly model?: ProjectIntegratorModel;
   readonly hooks?: MergeQueueHooks;
   readonly integrationWorktree?: string;
+  /** Called after this queue commits, so the project writer can adopt the new data_version. */
+  readonly onCommitted?: () => void;
 }
 
 interface GateSnapshot {
@@ -124,7 +126,7 @@ export class ProjectMergeQueue {
     this.now = options.now ?? (() => Date.now());
     this.hooks = options.hooks;
     this.integrationWorktree = options.integrationWorktree;
-    this.db = openMergeQueueStateDb(options.stateFile);
+    this.db = openMergeQueueStateDb(options.stateFile, options.onCommitted);
     this.engine = new ProjectIntegratorEngine(options.model);
     this.lease = new RefLeasePort(this.db, options.repo, this.now);
     this.worktrees = new MergeWorktreePort(this.db, options.repo, this.now);

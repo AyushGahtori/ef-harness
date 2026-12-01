@@ -1976,6 +1976,7 @@ export class BuildCoordinator {
       repo: runtime.workspaceDir,
       stateFile: runtime.stateDbPath,
       now: this.now,
+      onCommitted: () => runtime.stateDb.adoptDataVersion(),
     });
     try {
       // `recover()` also drops the ref lease and requeues STAGING rows; per the queue contract it

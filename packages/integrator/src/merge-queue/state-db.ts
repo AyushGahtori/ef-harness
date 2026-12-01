@@ -11,23 +11,34 @@ export interface MergeQueueStateDb {
   close(): void;
 }
 
-export function openMergeQueueStateDb(filePath: string): MergeQueueStateDb {
+export function openMergeQueueStateDb(filePath: string, onCommitted?: () => void): MergeQueueStateDb {
   const db = openSharedStateFile(filePath);
   db.exec("PRAGMA journal_mode = WAL");
-  return new SqliteMergeQueueStateDb(db);
+  const queue = new SqliteMergeQueueStateDb(db, onCommitted);
+  onCommitted?.();
+  return queue;
 }
 
 class SqliteMergeQueueStateDb implements MergeQueueStateDb {
-  constructor(private readonly db: DatabaseSync) {}
+  private transactionDepth = 0;
+
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly onCommitted?: () => void,
+  ) {}
 
   transaction<T>(fn: () => T): T {
+    this.transactionDepth += 1;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const value = fn();
       this.db.exec("COMMIT");
+      this.transactionDepth -= 1;
+      this.onCommitted?.();
       return value;
     } catch (error) {
       this.db.exec("ROLLBACK");
+      this.transactionDepth -= 1;
       throw error;
     }
   }
@@ -47,6 +58,7 @@ class SqliteMergeQueueStateDb implements MergeQueueStateDb {
 
   run(sql: string, params: readonly SqlValue[]): number {
     const result = this.db.prepare(sql).run(...params);
+    if (this.transactionDepth === 0) this.onCommitted?.();
     return typeof result.changes === "bigint" ? Number(result.changes) : result.changes;
   }
 

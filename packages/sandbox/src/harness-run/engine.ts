@@ -216,8 +216,8 @@ export class HarnessRunEngine {
     };
     let job: CommandJob | null = null;
     let osHandle: JobHandle | null = null;
-    let reportedTier: SandboxTier = "UNSANDBOXED";
-    let reportedMode = slot.mode;
+    const reportedTier: SandboxTier = "UNSANDBOXED";
+    const reportedMode = slot.mode;
     try {
       // A selector decision is not the sandbox the process ran in. `this.jobs` still executes
       // the command. Report a non-UNSANDBOXED tier only after a provider or job contains the pid.

@@ -207,6 +207,16 @@ export class ProjectStateDb implements DbHandle {
     };
   }
 
+  /**
+   * A same-process connection just committed to this file. Refresh the cached
+   * `data_version` so the next check does not treat that commit as a foreign writer.
+   */
+  adoptDataVersion(): void {
+    this.assertOpen();
+    if (this.safeMode.isActive()) return;
+    this.refreshCachedDataVersion();
+  }
+
   checkDataVersion(): DataVersionCheck {
     this.assertOpen();
     this.safeMode.refuseIfActive();
