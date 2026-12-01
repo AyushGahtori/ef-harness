@@ -1,0 +1,866 @@
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
+import type { GitWorkspace } from "@ef-harness/planner";
+import type { HarnessRunEngine } from "@ef-harness/sandbox";
+import {
+  AnthropicMessagesAdapter,
+  EditToolDispatcher,
+  GeminiApiAdapter,
+  KERNEL_RULES_TEXT,
+  LocalSixZoneContextBuilder,
+  MemoryReadObservationCache,
+  NATIVE_TOOL_CATALOG,
+  NativeWorkerLoop,
+  OpenAICompatibleChatAdapter,
+  OpenAIResponsesAdapter,
+  WindowedFileReader,
+  createLocalSecretRedactor,
+  executorEmptyWorkingMemory,
+  normalizeModelProfile,
+  type AdapterCallOptions,
+  type AttemptExecutionResult,
+  type CheckpointRow,
+  type ConversationMessage,
+  type EditFormat,
+  type ExecutorTurnLogRow,
+  type ModelProfile,
+  type ModelProtocolAdapter,
+  type ModelRoute,
+  type ModelTurnRequest,
+  type NativeWorkerLoopDependencies,
+  type OpaqueReplayItem,
+  type ProtocolFamily,
+  type ProviderItem,
+  type ToolDefinition,
+} from "@ef-harness/worker-loop";
+
+type ToolBody = Awaited<ReturnType<NativeWorkerLoopDependencies["runner"]["run"]>>;
+type AttemptCoordinator = NativeWorkerLoopDependencies["coordinator"];
+type AttemptRecord = ReturnType<AttemptCoordinator["getAttempt"]>;
+type ModelStreamPort = NativeWorkerLoopDependencies["model"];
+type LoopStreamEvent =
+  NativeWorkerLoopDependencies["model"] extends {
+    stream(req: infer _R, opts: infer _O): AsyncIterable<infer E>;
+  }
+    ? E
+    : never;
+
+export interface NativeWorkerDriverInput {
+  readonly stateDb: ProjectStateDb;
+  readonly git: GitWorkspace;
+  readonly sandboxEngine: HarnessRunEngine;
+  readonly sandboxArtifacts?: { readonly readRaw: (id: string) => Promise<Buffer> };
+  readonly worktreePath: string;
+  readonly taskId: string;
+  readonly featureId: string;
+  readonly attemptId: string;
+  readonly attemptNumber: number;
+  readonly epoch: number;
+  readonly baseCommitSha: string;
+  readonly title: string;
+  readonly brief: string;
+  readonly writeScope: readonly string[];
+  readonly requirements: readonly string[];
+  readonly level: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly protocol?: ProtocolFamily;
+  readonly fetchImpl?: typeof fetch;
+  readonly now?: () => number;
+  readonly maxSteps?: number;
+}
+
+function makeToolBody(
+  partial: Partial<ToolBody> & Pick<ToolBody, "ok" | "summary" | "output">,
+): ToolBody {
+  return {
+    ok: partial.ok,
+    summary: partial.summary,
+    output: partial.output,
+    artifactId: partial.artifactId ?? null,
+    changedFiles: partial.changedFiles ?? [],
+    failingCheckFingerprint: partial.failingCheckFingerprint ?? null,
+    checkResults: partial.checkResults ?? [],
+    memory: partial.memory ?? null,
+    terminal: partial.terminal ?? null,
+  };
+}
+
+function protocolForProvider(provider: string, override?: ProtocolFamily): ProtocolFamily {
+  if (override) return override;
+  if (provider === "anthropic") return "anthropic_messages";
+  if (provider === "gemini") return "gemini_api";
+  return "openai_compatible_chat";
+}
+
+function routeForProvider(provider: string): ModelRoute {
+  if (provider === "openrouter") return "openrouter";
+  if (provider === "gemini") return "ai_studio";
+  return "api_key";
+}
+
+function createProtocolAdapter(protocol: ProtocolFamily): ModelProtocolAdapter {
+  if (protocol === "anthropic_messages") return new AnthropicMessagesAdapter();
+  if (protocol === "gemini_api") return new GeminiApiAdapter();
+  if (protocol === "openai_responses") return new OpenAIResponsesAdapter();
+  return new OpenAICompatibleChatAdapter();
+}
+
+function editFormatForProvider(provider: string): EditFormat {
+  return provider === "anthropic" ? "str_replace" : "search_replace";
+}
+
+function buildToolDefinitions(allowedNames: readonly string[]): ToolDefinition[] {
+  const defs: ToolDefinition[] = [];
+  for (const name of allowedNames) {
+    if (name === "read_file") {
+      defs.push({
+        name,
+        description: "Read a file or line range in the worktree.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            start: { type: "number" },
+            end: { type: "number" },
+          },
+          required: ["path"],
+        },
+      });
+    } else if (name === "list") {
+      defs.push({
+        name,
+        description: "List files matching a glob pattern in the worktree.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: { glob: { type: "string" } },
+        },
+      });
+    } else if (name === "grep") {
+      defs.push({
+        name,
+        description: "Search files in the worktree for a pattern.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: {
+            pattern: { type: "string" },
+            glob: { type: "string" },
+          },
+          required: ["pattern"],
+        },
+      });
+    } else if (name === "write_new_file") {
+      defs.push({
+        name,
+        description: "Create a new file within the task write scope.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            content: { type: "string" },
+          },
+          required: ["path", "content"],
+        },
+      });
+    } else if (name === "str_replace") {
+      defs.push({
+        name,
+        description: "Replace exact text in an existing file within the task write scope.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            old_text: { type: "string" },
+            new_text: { type: "string" },
+          },
+          required: ["path", "old_text", "new_text"],
+        },
+      });
+    } else if (name === "search_replace") {
+      defs.push({
+        name,
+        description: "Apply SEARCH/REPLACE blocks to files within the task write scope.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: { blocks: { type: "string" } },
+          required: ["blocks"],
+        },
+      });
+    } else if (name === "apply_patch") {
+      defs.push({
+        name,
+        description: "Apply a patch within the task write scope.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: { patch: { type: "string" } },
+          required: ["patch"],
+        },
+      });
+    } else if (name === "replace_lines") {
+      defs.push({
+        name,
+        description: "Replace a numbered line range in a file within the task write scope.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            start: { type: "number" },
+            end: { type: "number" },
+            content: { type: "string" },
+            range_hash: { type: "string" },
+          },
+          required: ["path", "start", "end", "content", "range_hash"],
+        },
+      });
+    } else if (name === "harness.run") {
+      defs.push({
+        name,
+        description: "Run a command inside the sandboxed worktree.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: { command: { type: "string" } },
+          required: ["command"],
+        },
+      });
+    } else if (name === "harness.submit_candidate") {
+      defs.push({
+        name,
+        description: "Submit the completed candidate for verification.",
+        kind: "function",
+        parameters: { type: "object", properties: {} },
+      });
+    } else if (name === "notes.update") {
+      defs.push({
+        name,
+        description: "Update working memory notes.",
+        kind: "function",
+        parameters: {
+          type: "object",
+          properties: {
+            planSteps: { type: "array", items: { type: "string" } },
+            openProblems: { type: "array", items: { type: "string" } },
+            learnedFacts: { type: "array", items: { type: "string" } },
+          },
+        },
+      });
+    } else {
+      defs.push({
+        name,
+        description: `Invoke ${name}`,
+        kind: "function",
+        parameters: { type: "object", properties: {} },
+      });
+    }
+  }
+  return defs;
+}
+
+/**
+ * `AttemptCoordinator` backed by `state.db` (`turn_log`, `attempt_checkpoints`, `attempts`).
+ */
+export class StateDbAttemptCoordinator implements AttemptCoordinator {
+  private readonly attempts = new Map<string, AttemptRecord>();
+  private readonly turnLists = new Map<string, ExecutorTurnLogRow[]>();
+  private readonly checkpoints = new Map<string, CheckpointRow>();
+  private readonly itemBlobs = new Map<string, ProviderItem[]>();
+
+  constructor(private readonly stateDb: ProjectStateDb) {}
+
+  registerAttempt(attempt: AttemptRecord): void {
+    this.attempts.set(attempt.id, attempt);
+    this.turnLists.set(attempt.id, []);
+  }
+
+  getAttempt(id: string): AttemptRecord {
+    const attempt = this.attempts.get(id);
+    if (!attempt) throw new Error(`Unknown attempt ${id}`);
+    return attempt;
+  }
+
+  turns(id: string): readonly ExecutorTurnLogRow[] {
+    return this.turnLists.get(id) ?? [];
+  }
+
+  checkpoint(id: string): CheckpointRow | null {
+    return this.checkpoints.get(id) ?? null;
+  }
+
+  items(artifactId: string): readonly ProviderItem[] | null {
+    return this.itemBlobs.get(artifactId) ?? null;
+  }
+
+  transaction<T>(fn: () => T): T {
+    return fn();
+  }
+
+  updateAttempt(id: string, patch: Partial<AttemptRecord>): void {
+    const current = this.getAttempt(id);
+    Object.assign(current, patch);
+    if (patch.state !== undefined || patch.outcome !== undefined || patch.endedAt !== undefined) {
+      const dbState =
+        current.state === "running" ||
+        current.state === "submitted" ||
+        current.state === "parked" ||
+        current.state === "fenced" ||
+        current.state === "crashed"
+          ? current.state
+          : "running";
+      this.stateDb.writer
+        .prepare("UPDATE attempts SET state = ?, outcome = ?, ended_at = ? WHERE id = ?")
+        .run([dbState, current.outcome ?? null, current.endedAt ?? null, id]);
+    }
+  }
+
+  appendTurn(row: ExecutorTurnLogRow): void {
+    const list = this.turnLists.get(row.attempt) ?? [];
+    const idx = list.findIndex((t) => t.step === row.step);
+    if (idx >= 0) list[idx] = row;
+    else list.push(row);
+    this.turnLists.set(row.attempt, list);
+
+    this.stateDb.writer
+      .prepare(
+        `INSERT OR REPLACE INTO turn_log(
+           attempt, step, request_digest, items_artifact, tool_call,
+           result_summary, result_artifact, checkpoint_commit, tokens_in, tokens_out
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run([
+        row.attempt,
+        row.step,
+        row.requestDigest,
+        row.itemsArtifact,
+        row.toolCall,
+        row.resultSummary,
+        row.resultArtifact,
+        row.checkpointCommit,
+        row.tokensIn,
+        row.tokensOut,
+      ]);
+  }
+
+  saveCheckpoint(row: CheckpointRow): void {
+    this.checkpoints.set(row.attempt, row);
+    this.stateDb.writer
+      .prepare(
+        `INSERT OR REPLACE INTO attempt_checkpoints(
+           attempt, step, wip_ref, session_ref, contract_versions, pending_effects, handoff_artifact, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run([
+        row.attempt,
+        row.step,
+        row.wipRef,
+        row.sessionRef,
+        JSON.stringify(row.contractVersions),
+        JSON.stringify(row.pendingEffects),
+        row.handoffArtifact,
+        row.updatedAt,
+      ]);
+  }
+
+  putItems(artifactId: string, items: readonly ProviderItem[]): void {
+    this.itemBlobs.set(artifactId, [...items]);
+  }
+}
+
+function createProtocolModelStream(input: {
+  readonly provider: string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly protocol: ProtocolFamily;
+  readonly profile: ModelProfile;
+  readonly fetchImpl?: typeof fetch;
+}): ModelStreamPort {
+  const adapter = createProtocolAdapter(input.protocol);
+  const route = routeForProvider(input.provider);
+  const redactor = createLocalSecretRedactor();
+  if (input.apiKey.length > 0) {
+    redactor.registerVaultSecret(input.apiKey, "provider_api_key");
+  }
+
+  return {
+    async *stream(request, options): AsyncIterable<LoopStreamEvent> {
+      const replayItems: OpaqueReplayItem[] = [];
+      for (const item of request.replayItems) {
+        if (item.type === "reasoning" && item.encryptedContent) {
+          replayItems.push({ canonicalJson: JSON.stringify({ encrypted_content: item.encryptedContent }) });
+        }
+      }
+      const messages: ConversationMessage[] = [{ role: "user", text: request.body }];
+      const protocolRequest: ModelTurnRequest = {
+        model: input.model,
+        profile: input.profile,
+        route,
+        prefix: { zone1: KERNEL_RULES_TEXT, zone2: "" },
+        messages,
+        tools: buildToolDefinitions(request.tools),
+        replayItems,
+        reservedOutputTokens: Math.min(4_096, input.profile.maxOutputTokens),
+        clientRequestId: request.clientRequestId,
+        idempotencyKey: request.idempotencyKey,
+        store: false,
+      };
+      const callOptions: AdapterCallOptions = {
+        baseUrl: input.baseUrl,
+        apiKey: input.apiKey,
+        signal: options.signal,
+        idleTimeoutMs: options.stallTimeoutMs,
+        redactor,
+        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      };
+
+      for await (const event of adapter.stream(protocolRequest, callOptions)) {
+        if (event.type === "text_delta") {
+          yield { type: "text_delta", text: event.text };
+        } else if (event.type === "reasoning_item") {
+          const parsed = JSON.parse(event.item.canonicalJson) as Record<string, unknown>;
+          yield {
+            type: "reasoning_item",
+            encryptedContent: typeof parsed.encrypted_content === "string" ? parsed.encrypted_content : "",
+            canonicalJson: event.item.canonicalJson,
+          };
+        } else if (event.type === "tool_call") {
+          yield {
+            type: "tool_call",
+            callId: event.call.callId,
+            name: event.call.name,
+            arguments: { ...event.call.arguments },
+            rawArguments: event.call.rawArguments,
+          };
+        } else if (event.type === "malformed_tool_args") {
+          yield {
+            type: "malformed_tool_args",
+            callId: event.item.callId,
+            name: event.item.name,
+            rawArguments: event.item.rawArguments,
+            error: event.item.parseError,
+          };
+        } else if (event.type === "usage") {
+          yield {
+            type: "usage",
+            inputTokens: event.usage.inputTokens,
+            outputTokens: event.usage.outputTokens,
+          };
+        } else if (event.type === "stop") {
+          const mappedReason =
+            event.stopReason === "tool_use" || event.stopReason === "output_budget_cutoff"
+              ? event.stopReason
+              : "end_turn";
+          yield { type: "stop", stopReason: mappedReason };
+        } else if (event.type === "error") {
+          yield { type: "error", error: event.error };
+        }
+      }
+    },
+  };
+}
+
+function runGit(worktreePath: string, args: readonly string[]): string {
+  return execFileSync("git", args, { cwd: worktreePath, encoding: "utf8" }).trim();
+}
+
+/**
+ * Runs a single task attempt through `@ef-harness/worker-loop` (`NativeWorkerLoop`)
+ * with real `ModelProtocolAdapter`, scoped `WindowedFileReader` / `EditToolDispatcher`,
+ * sandboxed `HarnessRunEngine`, and `state.db` persistence.
+ */
+export async function runNativeWorkerLoopAttempt(
+  input: NativeWorkerDriverInput,
+): Promise<AttemptExecutionResult> {
+  const now = input.now ?? (() => Date.now());
+  const protocol = protocolForProvider(input.provider, input.protocol);
+  const route = routeForProvider(input.provider);
+  const editFormat = editFormatForProvider(input.provider);
+  const profile = normalizeModelProfile({
+    id: input.model,
+    provider: input.provider,
+    family: input.provider,
+    contextWindow: 128_000,
+    maxOutputTokens: 16_384,
+    editFormat,
+    supportsParallelToolCalls: false,
+    supportsReasoningReplay: false,
+    supportsStreamingToolArgs: true,
+    toolCallReliabilityTier: "medium",
+    supportsPromptCaching: input.provider === "anthropic" || input.provider === "openai",
+    supportsToolCalling: true,
+    smallContext: false,
+    routeConstraints: {
+      protocol,
+      allowedRoutes: [route],
+      requiresStoreFalse: false,
+      requiresStreamTrue: true,
+      omitPreviousResponseId: false,
+      omitMaxOutputTokens: false,
+      omitTemperature: false,
+      functionToolsOnly: true,
+      hostedToolsForbidden: true,
+    },
+  });
+
+  if (input.writeScope.length === 0) {
+    throw new Error("missing_write_scope");
+  }
+  const coordinator = new StateDbAttemptCoordinator(input.stateDb);
+  const writeScope = [...input.writeScope];
+  const attemptRecord: AttemptRecord = {
+    id: input.attemptId,
+    task: input.taskId,
+    n: input.attemptNumber,
+    epoch: input.epoch,
+    liveEpoch: input.epoch,
+    briefVersion: 1,
+    briefChangedContradiction: false,
+    contradictionApplied: false,
+    historyFloorStep: 0,
+    runtime: "native",
+    model: input.model,
+    connection: `conn-${input.provider}`,
+    worktreeSlot: input.worktreePath,
+    baseCommit: input.baseCommitSha,
+    state: "running",
+    startedAt: now(),
+    endedAt: null,
+    outcome: null,
+    level: input.level === "L3" || input.level === "senior" ? "senior" : "junior",
+    maxSteps: input.maxSteps ?? null,
+    packet: {
+      taskId: input.taskId,
+      goal: `${input.title}\n\n${input.brief}`,
+      must: input.requirements.length > 0 ? [...input.requirements] : [input.title],
+      should: [],
+      writeScope,
+      tools: [...NATIVE_TOOL_CATALOG],
+      checks: [],
+      contractVersions: {},
+      kernelRules: KERNEL_RULES_TEXT,
+    },
+    profile: {
+      family: profile.family,
+      contextWindow: profile.contextWindow,
+      maxOutputTokens: profile.maxOutputTokens,
+      editFormat: profile.editFormat,
+      supportsParallelToolCalls: profile.supportsParallelToolCalls,
+      supportsReasoningReplay: profile.supportsReasoningReplay,
+      supportsStreamingToolArgs: profile.supportsStreamingToolArgs,
+      toolCallReliabilityTier: 2,
+      supportsPromptCaching: profile.supportsPromptCaching,
+      supportsToolCalling: profile.supportsToolCalling,
+      smallContext: profile.smallContext,
+    },
+    workingMemory: executorEmptyWorkingMemory(),
+    changedFiles: [],
+    lastCheckResults: [],
+    failureCalibrationIncrements: 0,
+    routedTo: null,
+    holds: [],
+    hardSteer: null,
+    additiveSteer: null,
+    stallsByDigest: {},
+    overflowRetried: false,
+    progressStreak: 0,
+    progressTree: null,
+    progressFingerprint: null,
+  };
+  coordinator.registerAttempt(attemptRecord);
+
+  const readCache = new MemoryReadObservationCache();
+  const fileReader = new WindowedFileReader({
+    worktreePath: input.worktreePath,
+    modelProfile: { contextWindow: profile.contextWindow },
+  });
+  const editDispatcher = new EditToolDispatcher({
+    worktreePath: input.worktreePath,
+    writeScope,
+    attemptId: input.attemptId,
+    modelProfile: { editFormat: profile.editFormat, family: profile.family },
+    fileReader: readCache,
+  });
+
+  const reservations = new Map<string, number>();
+  let spentUnits = 0;
+
+  const loop = new NativeWorkerLoop({
+    coordinator,
+    model: createProtocolModelStream({
+      provider: input.provider,
+      model: input.model,
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey,
+      protocol,
+      profile,
+      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+    }),
+    context: new LocalSixZoneContextBuilder(),
+    budget: {
+      async reserveAcrossScopes(req) {
+        const reservationId = `res-${crypto.randomUUID()}`;
+        reservations.set(reservationId, req.amountUnits);
+        return { ok: true, reservationId };
+      },
+      async settleReservation(reservationId, actualUnits) {
+        const reserved = reservations.get(reservationId) ?? 0;
+        reservations.delete(reservationId);
+        spentUnits += actualUnits;
+        return { spentUnits: actualUnits, overrunUnits: Math.max(0, actualUnits - reserved) };
+      },
+      async releaseReservation(reservationId) {
+        reservations.delete(reservationId);
+      },
+      async markReservationUnknown() {
+        // Tracked in attempt checkpoint pendingEffects.
+      },
+      async reconcileUnknownReservation(reservationId) {
+        const reserved = reservations.get(reservationId) ?? 0;
+        reservations.delete(reservationId);
+        return { action: "release", actualUnits: reserved };
+      },
+      async listUnknownReservations() {
+        return [];
+      },
+      async getSpentUnits() {
+        return spentUnits;
+      },
+    },
+    snapshots: {
+      async createCheckpointWipCommit({ attemptId, step, taskId }) {
+        const status = runGit(input.worktreePath, ["status", "--porcelain"]);
+        const treeSha = runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]);
+        if (status.length === 0) {
+          return {
+            ref: null,
+            wipRef: null,
+            commitSha: null,
+            treeSha,
+            noChanges: true,
+            reused: false,
+            changedFiles: [],
+          };
+        }
+        runGit(input.worktreePath, ["add", "-A"]);
+        const nextTreeSha = runGit(input.worktreePath, ["write-tree"]);
+        const parentSha = runGit(input.worktreePath, ["rev-parse", "HEAD"]);
+        const commitSha = runGit(input.worktreePath, [
+          "commit-tree",
+          nextTreeSha,
+          "-p",
+          parentSha,
+          "-m",
+          `wip(${taskId}): step ${String(step)} (${attemptId})`,
+        ]);
+        const wipRef = `refs/harness/checkpoints/${attemptId}/${String(step)}`;
+        runGit(input.worktreePath, ["update-ref", wipRef, commitSha]);
+        const changedFiles = await this.changedPathsSinceBase();
+        return {
+          ref: wipRef,
+          wipRef,
+          commitSha,
+          treeSha: nextTreeSha,
+          noChanges: false,
+          reused: false,
+          changedFiles,
+        };
+      },
+      async resetWorktreeToRef(ref) {
+        if (ref) {
+          runGit(input.worktreePath, ["reset", "--hard", ref]);
+        }
+        return { treeSha: runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]) };
+      },
+      async treeSha() {
+        return runGit(input.worktreePath, ["rev-parse", "HEAD^{tree}"]);
+      },
+      async diffFromRef(ref) {
+        const target = ref ?? input.baseCommitSha;
+        return runGit(input.worktreePath, ["diff", target]);
+      },
+      async changedPathsSinceBase() {
+        const out = runGit(input.worktreePath, ["diff", "--name-only", input.baseCommitSha]);
+        const untracked = runGit(input.worktreePath, ["ls-files", "--others", "--exclude-standard"]);
+        return [...new Set([...out.split(/\r?\n/), ...untracked.split(/\r?\n/)].filter(Boolean))];
+      },
+    },
+    reader: {
+      async readFile(requestedPath, range) {
+        const result = fileReader.readFile(requestedPath, range ?? undefined);
+        const abs = path.resolve(input.worktreePath, result.relativePath);
+        if (fs.existsSync(abs)) {
+          readCache.note(input.attemptId, result.relativePath, fs.readFileSync(abs, "utf8"));
+        }
+        const text = result.lines.map((l) => `${String(l.lineNumber).padStart(4, "0")}: ${l.text}`).join("\n");
+        return makeToolBody({
+          ok: true,
+          summary: `read ${result.relativePath} (${String(result.lines.length)} lines)`,
+          output: text,
+        });
+      },
+      async listFiles(glob) {
+        const result = fileReader.listFiles(glob);
+        return makeToolBody({
+          ok: true,
+          summary: `list ${glob} (${String(result.files.length)} files)`,
+          output: result.files.join("\n"),
+        });
+      },
+      async grepFiles(pattern, glob) {
+        const result = fileReader.grepFiles(pattern, glob ?? undefined);
+        const lines = result.matches.map((m) => `${m.file}:${String(m.line)}: ${m.text}`);
+        return makeToolBody({
+          ok: true,
+          summary: `grep ${pattern} (${String(result.matches.length)} matches)`,
+          output: lines.join("\n"),
+        });
+      },
+    },
+    edits: {
+      availableTools: (relPath) => editDispatcher.availableTools(relPath),
+      applyPatch: async (patchText) => ({
+        filesWritten: [...(await editDispatcher.applyPatch(patchText)).filesWritten],
+      }),
+      strReplace: async (relPath, oldText, newText) => ({
+        filesWritten: [...(await editDispatcher.strReplace(relPath, oldText, newText)).filesWritten],
+      }),
+      searchReplace: async (blocks) => ({
+        filesWritten: [...(await editDispatcher.searchReplace(blocks)).filesWritten],
+      }),
+      writeNewFile: async (relPath, content) => ({
+        filesWritten: [...(await editDispatcher.writeNewFile(relPath, content)).filesWritten],
+      }),
+      replaceLines: async (relPath, start, end, text, rangeHash) => ({
+        filesWritten: [...(await editDispatcher.replaceLines(relPath, start, end, text, rangeHash)).filesWritten],
+      }),
+    },
+    runner: {
+      async run(command) {
+        const res = await input.sandboxEngine.executeSandboxedCommand({
+          attemptId: input.attemptId,
+          projectId: input.featureId,
+          command,
+          worktreePath: input.worktreePath,
+          timeoutMs: 30_000,
+          priority: "worker",
+        });
+        if (res.artifactId.length > 0 && input.sandboxArtifacts) {
+          let output = "";
+          try {
+            output = (await input.sandboxArtifacts.readRaw(res.artifactId)).toString("utf8");
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return makeToolBody({
+              ok: false,
+              summary: "artifact_unreadable",
+              output: message,
+              artifactId: res.artifactId,
+            });
+          }
+          return makeToolBody({
+            ok: res.exitCode === 0 && !res.timedOut,
+            summary: `exit ${String(res.exitCode)}`,
+            output,
+            artifactId: res.artifactId,
+          });
+        }
+        return makeToolBody({
+          ok: res.exitCode === 0 && !res.timedOut,
+          summary: `exit ${String(res.exitCode)}`,
+          output: "",
+          artifactId: res.artifactId.length > 0 ? res.artifactId : null,
+        });
+      },
+    },
+    readLog: {
+      async readLog(artifactId) {
+        return makeToolBody({ ok: true, summary: `read_log ${artifactId}`, output: artifactId });
+      },
+    },
+    kb: {
+      async call(name, args) {
+        const query = typeof args.query === "string" ? args.query : typeof args.id === "string" ? args.id : "";
+        const rows = input.stateDb.writer
+          .all("SELECT id, kind, title FROM nodes WHERE status = 'active' LIMIT 20", [] as SqlValue[]);
+        return makeToolBody({
+          ok: true,
+          summary: `${name} (${String(rows.length)} nodes)`,
+          output: JSON.stringify({ query, rows }),
+        });
+      },
+    },
+    notes: {
+      apply(current, patch) {
+        return {
+          planSteps: Array.isArray(patch.planSteps)
+            ? patch.planSteps.filter((x): x is string => typeof x === "string")
+            : current.planSteps,
+          doneByMustId: current.doneByMustId,
+          openProblems: Array.isArray(patch.openProblems)
+            ? patch.openProblems.filter((x): x is string => typeof x === "string")
+            : current.openProblems,
+          learnedFacts: Array.isArray(patch.learnedFacts)
+            ? patch.learnedFacts.filter((x): x is string => typeof x === "string")
+            : current.learnedFacts,
+        };
+      },
+    },
+    askOwner: {
+      async ask(question) {
+        return makeToolBody({ ok: true, summary: "asked owner", output: question });
+      },
+    },
+    flagBlocked: {
+      async flag(reason) {
+        return makeToolBody({ ok: true, summary: "flagged blocked", output: reason });
+      },
+    },
+    disputeTest: {
+      async dispute(checkId, counterexample) {
+        return makeToolBody({ ok: true, summary: `disputed ${checkId}`, output: counterexample });
+      },
+    },
+    submit: {
+      async submit(sub) {
+        return makeToolBody({
+          ok: true,
+          summary: `submitted (${String(sub.changedPaths.length)} files)`,
+          output: sub.changedPaths.join("\n"),
+          changedFiles: [...sub.changedPaths],
+          terminal: {
+            type: "submitted",
+            candidateId: input.attemptId,
+            reason: null,
+            question: null,
+            checkId: null,
+          },
+        });
+      },
+    },
+    formatter: {
+      async format(paths) {
+        return paths;
+      },
+    },
+    pacing: {
+      async waitForRateLimit(retryAfterMs) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(10, retryAfterMs), 5_000)));
+      },
+    },
+    clock: { now },
+  });
+
+  return loop.runAttempt(input.attemptId);
+}

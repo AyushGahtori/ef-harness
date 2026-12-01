@@ -1,0 +1,407 @@
+import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
+import type { GlobalBrokerDb } from "@ef-harness/db";
+import {
+  claudeCode,
+  codex,
+  copilot,
+  cursor,
+  geminiCli,
+  opencode,
+} from "@ef-harness/runtime-adapters";
+import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
+
+export const FOREIGN_RUNTIME_KEYS = [
+  "opencode",
+  "codex",
+  "copilot",
+  "cursor",
+  "claude-code",
+  "gemini",
+] as const;
+
+export type ForeignRuntimeKey = (typeof FOREIGN_RUNTIME_KEYS)[number];
+export type RuntimeSelectionMode = ForeignRuntimeKey | "worker-loop";
+
+export interface ForeignRuntimeProbeEntry {
+  readonly runtime: ForeignRuntimeKey;
+  readonly displayName: string;
+  readonly authKind: string;
+  readonly enabled: boolean;
+  readonly optedIn: boolean;
+  readonly installed: boolean;
+  readonly version: string | null;
+  readonly status: "ready" | "missing" | "version_too_old" | "non_compliant" | "disabled";
+  readonly compliant: boolean;
+  readonly gateReason: string;
+  readonly signedIn: boolean;
+  readonly message: string;
+}
+
+export interface ForeignRuntimeProbeInput {
+  readonly broker: GlobalBrokerDb | null;
+  readonly openCodeBinaryPath: string;
+  readonly openCodeConnection: opencode.ProviderConnection;
+  readonly openCodeJobs: opencode.WindowsJobObjectPort;
+  readonly geminiOptIn?: boolean;
+  readonly copilotSdk?: copilot.CopilotSdkClientPort | null;
+  readonly cursorSdk?: cursor.CursorRuntimeDeps["sdk"] | null;
+}
+
+export interface ForeignRuntimeDispatchInput {
+  readonly runtime: ForeignRuntimeKey;
+  readonly attemptId: string;
+  readonly taskId: string;
+  readonly worktreePath: string;
+  readonly configDir: string;
+  readonly brief: string;
+  readonly writeScope: readonly string[];
+  readonly mustChecklist: readonly string[];
+  readonly pinnedBaseCommitSha: string;
+  readonly connection: opencode.ProviderConnection;
+  readonly mcp: opencode.LeasedMcpAttachment;
+  readonly openCodeBinaryPath: string;
+  readonly openCodeJobs: opencode.WindowsJobObjectPort;
+  readonly geminiOptIn?: boolean;
+  readonly onOpenCodeAdapter?: (adapter: opencode.OpenCodeRuntimeAdapter) => void;
+  readonly onOpenCodeSession?: (sessionId: string, mode: "wrapped" | "stripped", pid: number) => void;
+}
+
+function safeCliSpawn(
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions,
+): ReturnType<typeof spawn> {
+  const child = spawn(command, [...args], {
+    ...options,
+    windowsHide: true,
+    shell: process.platform === "win32",
+  });
+  child.on("error", () => {
+    // Prevent uncaught ENOENT when a CLI binary is not installed.
+  });
+  return child;
+}
+
+function readCliVersion(binary: string, args: readonly string[] = ["--version"]): string | null {
+  try {
+    const res = spawnSync(binary, [...args], {
+      encoding: "utf8",
+      timeout: 3_000,
+      windowsHide: true,
+      shell: process.platform === "win32",
+    });
+    if (res.status !== 0) return null;
+    const out = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim();
+    const match = /\d+\.\d+\.\d+/.exec(out);
+    return match ? match[0] : out.length > 0 ? out.split(/\r?\n/)[0]!.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasBrokerConnection(broker: GlobalBrokerDb | null, providers: readonly string[]): boolean {
+  if (!broker) return false;
+  return broker.listConnections().some((c) => c.enabled && providers.includes(c.provider));
+}
+
+function isGeminiOptedIn(broker: GlobalBrokerDb | null, explicitOptIn?: boolean): boolean {
+  if (explicitOptIn !== undefined) return explicitOptIn;
+  if (!broker) return false;
+  const row = broker.writer.get("SELECT value FROM settings WHERE key = ?", [geminiCli.SETTINGS_KEY]) as
+    | { value?: unknown }
+    | undefined;
+  if (typeof row?.value !== "string") return false;
+  try {
+    const parsed = JSON.parse(row.value) as { enabled?: unknown; optedIn?: unknown };
+    return parsed.enabled === true && parsed.optedIn === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Probes all 6 foreign runtime adapters honestly without faking availability.
+ * `gemini` is off by default and requires explicit opt-in.
+ */
+export async function probeAllForeignRuntimes(
+  input: ForeignRuntimeProbeInput,
+): Promise<Readonly<Record<ForeignRuntimeKey, ForeignRuntimeProbeEntry>>> {
+  const openCodeAdapter = new opencode.OpenCodeRuntimeAdapter({
+    binaryPath: input.openCodeBinaryPath,
+    commandRunner: createWindowsCompatibleCommandRunner(),
+    spawnAcp: createWindowsCompatibleAcpSpawner(),
+    jobs: input.openCodeJobs,
+    connection: input.openCodeConnection,
+  });
+  const ocProbe = await openCodeAdapter.probe();
+  const ocAuth = await openCodeAdapter.authStatus();
+
+  const codexAdapter = new codex.CodexRuntimeAdapter({
+    versionReader: async () => readCliVersion("codex"),
+  });
+  const codexProbe = await codexAdapter.probe();
+  const codexSignedIn = hasBrokerConnection(input.broker, ["openai", "codex", "siwc"]);
+
+  const copilotVersion = readCliVersion("copilot") ?? readCliVersion("gh", ["copilot", "--version"]);
+  const copilotInstalled = Boolean(input.copilotSdk) || copilotVersion !== null;
+  const copilotSignedIn = hasBrokerConnection(input.broker, ["copilot", "github"]);
+
+  const cursorVersion = readCliVersion("cursor-agent") ?? readCliVersion("agent");
+  const cursorInstalled = Boolean(input.cursorSdk) || cursorVersion !== null;
+  const cursorSignedIn = hasBrokerConnection(input.broker, ["cursor"]);
+
+  const claudeAdapter = new claudeCode.ClaudeCodeRuntimeAdapter({
+    spawner: {
+      spawn: (cmd, args, opts) =>
+        safeCliSpawn(cmd, args, opts) as ReturnType<claudeCode.ProcessSpawner["spawn"]>,
+    },
+  });
+  const claudeProbe = await claudeAdapter.probe();
+  const claudeSignedIn = hasBrokerConnection(input.broker, ["anthropic"]);
+
+  const geminiOptedIn = isGeminiOptedIn(input.broker, input.geminiOptIn);
+  let geminiEntry: ForeignRuntimeProbeEntry;
+  if (!geminiOptedIn) {
+    geminiEntry = {
+      runtime: "gemini",
+      displayName: "Gemini CLI",
+      authKind: "cli_login",
+      enabled: false,
+      optedIn: false,
+      installed: false,
+      version: null,
+      status: "disabled",
+      compliant: false,
+      gateReason: "opt_in_required",
+      signedIn: false,
+      message: "Gemini CLI is off by default; enable explicit opt-in to probe or dispatch.",
+    };
+  } else {
+    const optInPayload = JSON.stringify({
+      optedInAt: new Date().toISOString(),
+      noticeVersion: geminiCli.NOTICE_VERSION,
+      enabled: true,
+    });
+    const geminiAdapter = new geminiCli.GeminiCliRuntimeAdapter({
+      spawner: (req) => safeCliSpawn(req.command, req.args, { cwd: req.cwd, env: req.env }),
+      gate: new geminiCli.GeminiOptInComplianceGate({
+        store: {
+          get: (key) => (key === geminiCli.SETTINGS_KEY ? optInPayload : null),
+          set: () => undefined,
+        },
+      }),
+    });
+    const gProbe = await geminiAdapter.probe();
+    const gAuth = await geminiAdapter.authStatus();
+    const gInstalled = gProbe.version.trim().length > 0 && gProbe.reason !== "unparseable";
+    geminiEntry = {
+      runtime: "gemini",
+      displayName: "Gemini CLI",
+      authKind: gAuth.mode,
+      enabled: true,
+      optedIn: true,
+      installed: gInstalled,
+      version: gProbe.version || null,
+      status: gProbe.allowed ? "ready" : gInstalled ? "version_too_old" : "missing",
+      compliant: gProbe.allowed,
+      gateReason: gProbe.reason,
+      signedIn: hasBrokerConnection(input.broker, ["gemini"]),
+      message: gProbe.allowed
+        ? `Gemini CLI ${gProbe.version} ready.`
+        : `Gemini CLI unavailable (${gProbe.reason}).`,
+    };
+  }
+
+  return {
+    opencode: {
+      runtime: "opencode",
+      displayName: "OpenCode",
+      authKind: "provider_key",
+      enabled: true,
+      optedIn: true,
+      installed: ocProbe.installed,
+      version: ocProbe.version,
+      status: ocProbe.status,
+      compliant: ocProbe.compliant && ocProbe.supportsAcp && ocProbe.trust === "conformance_verified",
+      gateReason: ocProbe.gateReason,
+      signedIn: ocAuth.signedIn,
+      message: ocProbe.message,
+    },
+    codex: {
+      runtime: "codex",
+      displayName: "Codex CLI",
+      authKind: "sign_in_with_chatgpt",
+      enabled: true,
+      optedIn: true,
+      installed: codexProbe.installedVersion !== null,
+      version: codexProbe.installedVersion,
+      status: codexProbe.status === "ready" ? "ready" : codexProbe.installedVersion ? "version_too_old" : "missing",
+      compliant: codexProbe.status === "ready",
+      gateReason: codexProbe.status === "ready" ? "ok" : codexProbe.installedVersion ? "below_minimum" : "missing",
+      signedIn: codexSignedIn,
+      message:
+        codexProbe.status === "ready"
+          ? `Codex CLI ${codexProbe.installedVersion ?? ""} ready.`
+          : `Codex CLI unavailable (${codexProbe.status}).`,
+    },
+    copilot: {
+      runtime: "copilot",
+      displayName: "Copilot SDK",
+      authKind: "github_device_flow",
+      enabled: true,
+      optedIn: true,
+      installed: copilotInstalled,
+      version: copilotVersion,
+      status: copilotInstalled ? "ready" : "missing",
+      compliant: copilotInstalled && copilotSignedIn,
+      gateReason: copilotInstalled ? "ok" : "missing",
+      signedIn: copilotSignedIn,
+      message: copilotInstalled ? "Copilot CLI/SDK available." : "Copilot CLI/SDK not installed.",
+    },
+    cursor: {
+      runtime: "cursor",
+      displayName: "Cursor SDK",
+      authKind: "cursor_browser_auth",
+      enabled: true,
+      optedIn: true,
+      installed: cursorInstalled,
+      version: cursorVersion,
+      status: cursorInstalled ? "ready" : "missing",
+      compliant: cursorInstalled && cursorSignedIn,
+      gateReason: cursorInstalled ? "ok" : "missing",
+      signedIn: cursorSignedIn,
+      message: cursorInstalled ? "Cursor CLI/SDK available." : "Cursor CLI/SDK not installed.",
+    },
+    "claude-code": {
+      runtime: "claude-code",
+      displayName: "Claude Code",
+      authKind: "anthropic_api_key",
+      enabled: true,
+      optedIn: true,
+      installed: claudeProbe.installed,
+      version: claudeProbe.version,
+      status: claudeProbe.status === "ready" ? "ready" : claudeProbe.installed ? "version_too_old" : "missing",
+      compliant: claudeProbe.status === "ready",
+      gateReason: claudeProbe.status === "ready" ? "ok" : claudeProbe.installed ? "below_minimum" : "missing",
+      signedIn: claudeSignedIn,
+      message: claudeProbe.reason,
+    },
+    gemini: geminiEntry,
+  };
+}
+
+/**
+ * Dispatches a coding attempt to the selected foreign runtime adapter.
+ */
+export async function dispatchForeignRuntimeAttempt(
+  input: ForeignRuntimeDispatchInput,
+): Promise<{ readonly sessionId: string; readonly mode: "wrapped" | "stripped"; readonly pid: number }> {
+  if (input.runtime === "opencode") {
+    const adapter = new opencode.OpenCodeRuntimeAdapter({
+      binaryPath: input.openCodeBinaryPath,
+      commandRunner: createWindowsCompatibleCommandRunner(),
+      spawnAcp: createWindowsCompatibleAcpSpawner(),
+      jobs: input.openCodeJobs,
+      connection: input.connection,
+    });
+    input.onOpenCodeAdapter?.(adapter);
+    const started = await Promise.race([
+      adapter.startSession({
+        attemptId: input.attemptId,
+        taskId: input.taskId,
+        worktreePath: input.worktreePath,
+        configDir: input.configDir,
+        brief: input.brief,
+        writeScope: input.writeScope,
+        mustChecklist: input.mustChecklist,
+        pinnedBaseCommitSha: input.pinnedBaseCommitSha,
+        contextCeilingTokens: 64_000,
+        connection: input.connection,
+        mcp: input.mcp,
+      }),
+      new Promise<never>((_resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("session_start_timeout")), 90_000);
+        timer.unref?.();
+      }),
+    ]);
+    input.onOpenCodeSession?.(started.sessionId, started.mode, started.pid);
+    await adapter.sendTurn(
+      started.sessionId,
+      "Implement the task brief within the write scope using your file tools, then stop.",
+    );
+    return { sessionId: started.sessionId, mode: started.mode, pid: started.pid };
+  }
+
+  if (input.runtime === "codex") {
+    const adapter = new codex.CodexRuntimeAdapter({
+      versionReader: async () => readCliVersion("codex"),
+    });
+    const session = await adapter.startSession({
+      attemptId: input.attemptId,
+      worktreeRoot: input.worktreePath,
+      writeScope: input.writeScope,
+      brief: input.brief,
+      modelId: input.connection.model,
+      mcpEndpoint: input.mcp.url,
+      connection: {
+        kind: "openai_api_key",
+        connectionId: input.connection.connectionId,
+        apiKey: input.connection.apiKey ?? "",
+      },
+    });
+    await adapter.sendTurn(session.sessionId, input.brief);
+    await adapter.dispose();
+    return { sessionId: session.sessionId, mode: "wrapped", pid: 0 };
+  }
+
+  if (input.runtime === "claude-code") {
+    const adapter = new claudeCode.ClaudeCodeRuntimeAdapter();
+    const session = await adapter.startSession({
+      attemptId: input.attemptId,
+      worktreeRoot: input.worktreePath,
+      writeScope: input.writeScope,
+      connectionId: input.connection.connectionId,
+      modelId: input.connection.model,
+      budgetMicroUsd: 5_000_000n,
+    });
+    await adapter.sendTurn(session.sessionId, input.brief);
+    await adapter.dispose();
+    return { sessionId: session.sessionId, mode: "wrapped", pid: 0 };
+  }
+
+  if (input.runtime === "gemini") {
+    const optInPayload =
+      input.geminiOptIn === true
+        ? JSON.stringify({
+            optedInAt: new Date().toISOString(),
+            noticeVersion: geminiCli.NOTICE_VERSION,
+            enabled: true,
+          })
+        : null;
+    const gate = new geminiCli.GeminiOptInComplianceGate({
+      store: {
+        get: (key) => (key === geminiCli.SETTINGS_KEY ? optInPayload : null),
+        set: () => undefined,
+      },
+    });
+    gate.assertCanStart();
+    const adapter = new geminiCli.GeminiCliRuntimeAdapter({ gate });
+    const session = await adapter.startSession({
+      attemptId: input.attemptId,
+      worktree: input.worktreePath,
+      writeScope: input.writeScope,
+      auth: input.connection.apiKey
+        ? { mode: "api_key", apiKey: input.connection.apiKey }
+        : { mode: "cli_login" },
+    });
+    await adapter.sendTurn(session.sessionId, input.brief);
+    await adapter.terminate(session.sessionId);
+    return { sessionId: session.sessionId, mode: session.mode, pid: 0 };
+  }
+
+  if (input.runtime === "copilot") {
+    throw new Error("Copilot SDK client is not configured for live coding dispatch.");
+  }
+
+  throw new Error("Cursor SDK client is not configured for live coding dispatch.");
+}
