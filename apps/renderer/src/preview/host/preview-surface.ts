@@ -55,6 +55,8 @@ export function previewSurface(input: PreviewSurfaceInput): PreviewSurfaceModel 
     },
     markup: [
       `<p data-preview-live="true">Previewing <code>${escapeHtml(url)}</code> in partition <code>${escapeHtml(partition)}</code></p>`,
+      `<div data-preserve-slot="preview-webview" data-preview-url="${escapeHtml(url)}" data-partition="${escapeHtml(partition)}"></div>`,
+      `<button type="button" data-command="preview-point-to-fix" aria-label="Point to fix">Point to fix</button>`,
       pendingNote(input.runtime),
     ].join(""),
   };

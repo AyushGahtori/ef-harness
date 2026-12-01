@@ -315,6 +315,7 @@ export class SingleAppShell {
       planMessage: this.planMessage,
       buildStartEnabled: this.connection === "live" && daemon.planPreview !== null && daemon.planPreview.available,
       planPresetOptions: CREW_PRESETS,
+      previewUrl: daemon.previewUrl,
     };
   }
 
@@ -436,6 +437,13 @@ export class SingleAppShell {
       this.dictating = !this.dictating;
       this.focusZone = "composer";
       this.focusId = "composer-input";
+      this.keyRpcId += 1;
+      this.client.postMessage({
+        jsonrpc: "2.0",
+        id: this.keyRpcId,
+        method: "composer.dictation.setRecording",
+        params: { active: this.dictating },
+      } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
       this.refresh();
       return;
     }
@@ -783,7 +791,10 @@ export class SingleAppShell {
     this.refresh();
   }
 
-  sendComposer(text: string): boolean {
+  sendComposer(
+    text: string,
+    attachments?: readonly { fileName: string; mimeType?: string; base64Data: string }[],
+  ): boolean {
     const trimmed = text.trim().slice(0, 4_000);
     if (trimmed.length === 0 || this.connection !== "live") {
       this.composerDraft = text.slice(0, 4_000);
@@ -812,9 +823,46 @@ export class SingleAppShell {
         target: null,
         text: trimmed,
         clauses: [],
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
       },
     } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
     return true;
+  }
+
+  sendPointToFix(input: {
+    readonly instruction: string;
+    readonly target: string;
+    readonly selector?: string;
+    readonly efSource?: string | null;
+    readonly route?: string;
+  }): boolean {
+    if (this.connection !== "live") return false;
+    this.keyRpcId += 1;
+    this.client.postMessage({
+      jsonrpc: "2.0",
+      id: this.keyRpcId,
+      method: "preview.pointToFix",
+      op_id: `ptf-${String(this.keyRpcId)}`,
+      params: {
+        project: this.viewModel().project.id,
+        target: input.target,
+        instruction: input.instruction,
+        ...(input.selector !== undefined ? { selector: input.selector } : {}),
+        ...(input.efSource !== undefined ? { efSource: input.efSource } : {}),
+        ...(input.route !== undefined ? { route: input.route } : {}),
+      },
+    } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
+    return true;
+  }
+
+  dispatchCanvasRpc(method: string, params: Record<string, unknown>): void {
+    this.keyRpcId += 1;
+    this.client.postMessage({
+      jsonrpc: "2.0",
+      id: this.keyRpcId,
+      method,
+      params,
+    } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
   }
 
   noteChatSend(body: unknown): void {

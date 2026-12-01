@@ -118,6 +118,12 @@ export function CollapsibleLeftRail(props: {
         value: model.composerDraft,
         "data-focused": model.focusId === "composer-input" ? "true" : "false",
       }),
+      h("input", {
+        id: "composer-attachment-input",
+        type: "file",
+        multiple: true,
+        "aria-label": "Attach files or images",
+      }),
       h(
         "button",
         {

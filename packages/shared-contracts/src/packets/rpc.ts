@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IntakeAttachmentSchema } from "./discovery-rpc.js";
 import {
   ARRAY_MAX_ITEMS,
   BINARY_CHUNK_BYTES,
@@ -116,6 +117,7 @@ export const ChatSendParamsSchema = z
     target: idSchema.nullable(),
     text: noteSchema.refine((text) => text.trim().length > 0, { message: "text must not be empty" }),
     clauses: z.array(z.string().min(1).max(4_096)).max(100),
+    attachments: z.array(IntakeAttachmentSchema).max(10).optional(),
   })
   .strict();
 

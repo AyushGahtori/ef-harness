@@ -234,6 +234,8 @@ export interface DaemonSnapshot {
   buildActivity?: BuildActivity | null;
   /** Raw `sections.architecture` document (`{ revision, layout, outline }`) for the Canvas. */
   architecture?: unknown;
+  /** Published live preview URL from `sections.preview`, or null when idle. */
+  previewUrl?: string | null;
 }
 
 export interface DaemonView {
@@ -256,6 +258,7 @@ export interface DaemonView {
   board: unknown;
   buildActivity: BuildActivity | null;
   architecture: unknown;
+  previewUrl: string | null;
 }
 
 export interface ShellViewModel {
@@ -323,6 +326,7 @@ export interface ShellViewModel {
   planMessage: string;
   buildStartEnabled: boolean;
   planPresetOptions: readonly string[];
+  previewUrl: string | null;
 }
 
 export type AppUpdatePhase = "hidden" | "behind" | "updating" | "restarting" | "error";

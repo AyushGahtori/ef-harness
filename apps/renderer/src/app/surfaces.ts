@@ -6,7 +6,6 @@ import { renderBoardSnapshotHtml } from "../cockpit/board/live-board-surface.js"
 import type {
   BoardHealthSignalPort,
   BoardQuickActionPort,
-  ThreePoolCapacitySnapshot,
   WorkerInspectorPort,
 } from "../cockpit/board/types.js";
 import { BoardHealthSignalEngine } from "../cockpit/health/engine.js";
@@ -48,30 +47,22 @@ import { escapeHtml } from "./escape.js";
 import { LivePreloadPort, type FramePort } from "./live-port.js";
 import { renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js";
 
-const CAPACITY: ThreePoolCapacitySnapshot = {
-  thinkingUsed: 0,
-  thinkingCapacity: 12,
-  runSlotsUsed: 0,
-  runSlotsCapacity: 2,
-  verifierRunSlots: 0,
-  workerRunSlots: 0,
-  runSlotQueueDepth: 0,
-  mergeQueueIdle: true,
-  mergeQueueDetail: "",
-};
-
-const ENVIRONMENT: PhaseEnvironment = {
-  projectId: "m1",
-  prefersReducedMotion: false,
-  governorLevel: "green",
-  selection: null,
-};
-
-/**
- * No daemon section publishes a preview URL yet, so the Preview tab renders its honest
- * empty state instead of mounting a webview at a placeholder address.
- */
-const LIVE_PREVIEW_URL: string | null = null;
+function liveEnvironment(
+  shell: SingleAppShell,
+  pressure: MemoryPressureHysteresis,
+): PhaseEnvironment {
+  const view = shell.daemon.store.view();
+  const projectId = view.projectInfo?.projectId ?? view.project.id;
+  const level = view.governor.level ?? pressure.snapshot().level;
+  const governorLevel =
+    level === "RED" ? "red" : level === "ORANGE" ? "orange" : level === "YELLOW" ? "yellow" : "green";
+  return {
+    projectId,
+    prefersReducedMotion: false,
+    governorLevel,
+    selection: null,
+  };
+}
 
 export interface MountedProductShell {
   readonly shell: SingleAppShell;
@@ -127,7 +118,8 @@ export function createProductShell(port: FramePort, onActivity: () => void): Mou
 
 function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): ShellSlotRegistry {
   const presets = new PhaseLayoutPresetManager();
-  const discovery = presets.apply("discover", ENVIRONMENT);
+  const environment = liveEnvironment(shell, pressure);
+  const discovery = presets.apply("discover", environment);
   const boardInspector: WorkerInspectorPort = {
     open() {
       return;
@@ -148,17 +140,17 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
     overscanPx: 0,
   };
   // The Office mirror keeps its own view; the Board tab projects from the live store below.
-  const officeBoard = new BoardCockpitView({ ...boardBind, tasks: [], capacity: CAPACITY });
   const boardStore = new BoardDaemonStore(shell.daemon.store);
+  const officeBoard = BoardCockpitView.bindStore(boardStore, boardBind);
   const health = new BoardHealthSignalEngine({ liveClock: false });
-  const inbox = new CalmInboxPanel({ projectId: "m1" });
+  const inbox = new CalmInboxPanel({ projectId: environment.projectId });
   const plan = new TiledFloorPlanLoader().loadFromText(floorPlanText);
   const office = new OfficeView({
     plan,
     pressure: governorPressureFromShell(pressure),
     layout: shell.context,
     presets,
-    environment: ENVIRONMENT,
+    environment,
     board: officeBoard,
     health,
     inspector: boardInspector,
@@ -204,7 +196,10 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
                 .map((section) => `<li>${escapeHtml(section)}</li>`)
                 .join("")}</ul>`,
             ),
-            htmlSection("office-view", office.coordinator.renderMirrorHtml()),
+            htmlSection(
+              "office-view",
+              `${office.coordinator.renderMirrorHtml()}<div data-preserve-slot="office-pixi" data-office-mount="pixi" data-governor-level="${escapeHtml(model.governor.level)}" data-worker-count="${String(model.workerCount)}"></div>`,
+            ),
           ),
       },
       "spec-plan": {
@@ -223,18 +218,22 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
       },
       canvas: {
         ownerTask: "Task 153",
-        render: () =>
-          htmlSection("canvas", canvasSlot.render(), {
-            "data-nodes": String(canvasSlot.canvas.readSnapshot()?.nodes.length ?? 0),
-          }),
+        render: (model) =>
+          htmlSection(
+            "canvas",
+            `${canvasSlot.render()}<div data-preserve-slot="canvas-flow" data-canvas-mount="react-flow" data-project-id="${escapeHtml(model.projectInfo?.projectId ?? model.project.id)}"></div>`,
+            {
+              "data-nodes": String(canvasSlot.canvas.readSnapshot()?.nodes.length ?? 0),
+            },
+          ),
       },
       preview: {
         ownerTask: "Task 160",
         render: (model) => {
           const surface = previewSurface({
-            projectId: "m1",
+            projectId: model.projectInfo?.projectId ?? model.project.id,
             runtime: model.runtime,
-            previewUrl: LIVE_PREVIEW_URL,
+            previewUrl: model.previewUrl,
           });
           return htmlSection("app-preview", surface.markup, surface.attributes);
         },
