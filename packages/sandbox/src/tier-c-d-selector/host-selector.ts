@@ -68,8 +68,8 @@ function adaptTierALaunch(spec: SandboxLaunchSpec): TierALaunchSpec {
     toolchainRoots: [],
     pnpmStore: spec.packageStorePath ?? spec.tempPath,
     otherWorktrees: [],
-    mcpPort: 0,
-    proxyPort: 0,
+    mcpPort: 4320,
+    proxyPort: 4318,
     mode: spec.mode === "wrapped" ? "wrapped" : "per_command",
     ...(spec.limits?.memoryBytes !== undefined ? { jobMemoryBytes: spec.limits.memoryBytes } : {}),
     ...(spec.limits?.pidsLimit !== undefined ? { activeProcessLimit: spec.limits.pidsLimit } : {}),
@@ -108,10 +108,12 @@ function wrapTierAProvider(provider: TierAMxcProvider): SandboxTierProvider {
     capabilities: provider.capabilities,
     async probe(): Promise<TierProbeResult> {
       const result = await provider.probe();
+      const launchable = result.launchable === true;
+      const reason = result.reason ?? (launchable ? undefined : result.launchBlocker ?? "mxc_requires_pinned_helper");
       return {
         tier: "A",
-        available: result.available,
-        ...(result.reason ? { reason: result.reason } : {}),
+        available: result.available === true && launchable,
+        ...(reason ? { reason } : {}),
         requiresAdmin: result.capabilities.requiresAdmin,
         capabilities: result.capabilities,
       };

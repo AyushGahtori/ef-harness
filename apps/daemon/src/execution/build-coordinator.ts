@@ -59,7 +59,7 @@ import {
 } from "@ef-harness/planner";
 import { LocalBudgetLedger } from "@ef-harness/providers";
 import { opencode } from "@ef-harness/runtime-adapters";
-import { HarnessRunEngine, createMemoryJobManager } from "@ef-harness/sandbox";
+import { HarnessRunEngine, createHostSandboxSelector, createMemoryJobManager } from "@ef-harness/sandbox";
 import { isUiProjectKind, type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import {
   CROSS_CUTTING_RULE_IDS,
@@ -87,6 +87,15 @@ import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
 import { ModelGatewayError, type ModelGateway } from "../models/model-gateway.js";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
+import { DaemonAllowancePacingBridge } from "./allowance-pacing-bridge.js";
+import {
+  dispatchForeignRuntimeAttempt,
+  probeAllForeignRuntimes,
+  type ForeignRuntimeKey,
+  type ForeignRuntimeProbeEntry,
+  type RuntimeSelectionMode,
+} from "./foreign-runtime-registry.js";
+import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
 import {
   buildCheckCommand,
@@ -105,6 +114,8 @@ import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/pro
 const FALLBACK_PROBE_BASE_URL = "http://127.0.0.1:18080/v1";
 const META_RUNTIME_PROBE = "runtime_probe_snapshot";
 const META_BUILD_CONTROL = "build_coordinator_control";
+/** Project meta. `"true"` is the explicit red-warning opt-in for unsandboxed runs. */
+const META_SANDBOX_UNSANDBOXED = "sandbox_run_unsandboxed";
 const HARNESS_VERSION = "ef-harness/0.1.0";
 
 export interface BuildCoordinatorEvent {
@@ -142,7 +153,7 @@ export interface TaskWorkExecutionInput {
   readonly brief: string;
   readonly writeScope: readonly string[];
   readonly baseCommitSha: string;
-  readonly runtimeMode: "opencode" | "worker-loop";
+  readonly runtimeMode: RuntimeSelectionMode;
   readonly sessionId: string | null;
   readonly childEnv?: Readonly<Record<string, string>>;
   readonly hint?: string;
@@ -158,6 +169,8 @@ export interface FallbackWorkerPort {
 
 export interface BuildRunOptions {
   readonly binaryPath?: string;
+  readonly preferredRuntime?: RuntimeSelectionMode;
+  readonly geminiOptIn?: boolean;
   readonly skipPhase0?: boolean;
   readonly preset?: string;
   readonly maxRetriesPerTask?: number;
@@ -183,9 +196,10 @@ export interface BuildRunOptions {
 
 export interface RuntimeProbeRecord {
   readonly binaryPath: string;
-  readonly activeRuntime: "opencode" | "worker-loop";
+  readonly activeRuntime: RuntimeSelectionMode;
   readonly fallbackActive: boolean;
   readonly fallbackNotice: string | null;
+  readonly foreignRuntimes?: Readonly<Record<ForeignRuntimeKey, ForeignRuntimeProbeEntry>>;
   readonly probe: {
     readonly installed: boolean;
     readonly version: string | null;
@@ -227,6 +241,7 @@ export interface BuildCoordinatorOptions {
   readonly now?: () => number;
   readonly onEvents?: (events: readonly BuildCoordinatorEvent[]) => void;
   readonly fallbackWorker?: FallbackWorkerPort;
+  readonly relayUpstreamBaseUrl?: string;
 }
 
 interface PlannedTaskRow {
@@ -268,7 +283,7 @@ export interface FinalAuditSummary {
 
 export interface BuildRunResult {
   readonly status: "completed" | "paused" | "stopped" | "failed";
-  readonly runtimeMode: "opencode" | "worker-loop";
+  readonly runtimeMode: RuntimeSelectionMode;
   readonly fallbackActive: boolean;
   readonly acceptedTaskIds: readonly string[];
   readonly failedTaskIds: readonly string[];
@@ -549,6 +564,7 @@ export class BuildCoordinator {
   private mergeQueueRecovered = false;
   private lastProbe: RuntimeProbeRecord | null = null;
   private relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
+  private pacingBridge: DaemonAllowancePacingBridge | null = null;
   private paused = false;
   private stopped = false;
   private runningPromise: Promise<BuildRunResult> | null = null;
@@ -557,6 +573,13 @@ export class BuildCoordinator {
   constructor(private readonly opts: BuildCoordinatorOptions) {
     this.now = opts.now ?? (() => Date.now());
     this.totalRamGb = opts.totalRamGb ?? Math.max(8, Math.round(os.totalmem() / (1024 * 1024 * 1024)));
+  }
+
+  getAllowancePacing(projectId = "default"): DaemonAllowancePacingBridge {
+    if (!this.pacingBridge) {
+      this.pacingBridge = new DaemonAllowancePacingBridge(projectId, this.opts.getBroker, this.now);
+    }
+    return this.pacingBridge;
   }
 
   get isRunning(): boolean {
@@ -587,6 +610,7 @@ export class BuildCoordinator {
   async probeRuntime(
     overrideBinaryPath?: string,
     explicitRuntime?: ActiveProjectRuntime | null,
+    options?: { readonly preferredRuntime?: RuntimeSelectionMode; readonly geminiOptIn?: boolean },
   ): Promise<RuntimeProbeRecord> {
     const runtime = explicitRuntime ?? this.opts.projectRuntime.activeProject();
     const binaryPath = defaultOpenCodeBinaryPath(overrideBinaryPath ?? this.opts.openCodeBinaryPath);
@@ -612,17 +636,35 @@ export class BuildCoordinator {
 
     const probe = await adapter.probe();
     const auth = await adapter.authStatus();
-    const ready = probe.installed && probe.supportsAcp && probe.trust === "conformance_verified";
-    const fallbackActive = !ready;
+    const foreignRuntimes = await probeAllForeignRuntimes({
+      broker: this.opts.getBroker(),
+      openCodeBinaryPath: binaryPath,
+      openCodeConnection: probeConnection,
+      openCodeJobs: this.jobs,
+      ...(options?.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+    });
+
+    const openCodeReady = probe.installed && probe.supportsAcp && probe.trust === "conformance_verified";
+    const preferred = options?.preferredRuntime;
+    let activeRuntime: RuntimeSelectionMode = openCodeReady ? "opencode" : "worker-loop";
+    if (preferred === "worker-loop") {
+      activeRuntime = "worker-loop";
+    } else if (preferred !== undefined) {
+      const entry = foreignRuntimes[preferred];
+      activeRuntime = entry.enabled && entry.optedIn && entry.installed && entry.compliant ? preferred : "worker-loop";
+    }
+
+    const fallbackActive = activeRuntime === "worker-loop";
     const fallbackNotice = fallbackActive
       ? `OpenCode probe unavailable at "${binaryPath}" (${probe.message}); falling back to @ef-harness/worker-loop.`
       : null;
 
     const record: RuntimeProbeRecord = {
       binaryPath,
-      activeRuntime: ready ? "opencode" : "worker-loop",
+      activeRuntime,
       fallbackActive,
       fallbackNotice,
+      foreignRuntimes,
       probe: {
         installed: probe.installed,
         version: probe.version,
@@ -673,7 +715,7 @@ export class BuildCoordinator {
       }
     }
     return {
-      activeRuntime: record ? record.activeRuntime : "none",
+      activeRuntime: record ? (record.activeRuntime === "opencode" ? "opencode" : "worker-loop") : "none",
       fallbackActive: record?.fallbackActive ?? false,
       fallbackNotice: record?.fallbackNotice ?? null,
       binaryPath: record?.binaryPath ?? null,
@@ -804,7 +846,10 @@ export class BuildCoordinator {
     runtime: ActiveProjectRuntime,
     options: BuildRunOptions,
   ): Promise<BuildRunResult> {
-    const probe = await this.probeRuntime(options.binaryPath, runtime);
+    const probe = await this.probeRuntime(options.binaryPath, runtime, {
+      ...(options.preferredRuntime !== undefined ? { preferredRuntime: options.preferredRuntime } : {}),
+      ...(options.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+    });
     const acceptedTaskIds: string[] = [];
     const failedTaskIds: string[] = [];
     const heldTaskIds = new Set<string>();
@@ -901,21 +946,71 @@ export class BuildCoordinator {
         const selected = waveTasks.length > 0 ? waveTasks : this.fallbackReadyTasks(runnable, new Set(completedIds));
         if (selected.length === 0) break;
 
+        const pacingBridge = this.getAllowancePacing(runtime.projectId);
+        const keyInfo = await this.readVaultKeyInMemory(runtime);
+        const pacingProvider = keyInfo?.provider ?? "openai";
+        const pacingConnectionId = `conn-${pacingProvider}`;
+        const pacingModelId = providerRoute(pacingProvider).model;
+
+        const admittedTasks: Array<{ readonly task: PlannedTaskRow; readonly grantId: string }> = [];
+        for (const task of selected) {
+          const admission = await pacingBridge.gateSchedulerAdmission({
+            governor,
+            connectionId: pacingConnectionId,
+            provider: pacingProvider,
+            modelId: pacingModelId,
+            taskId: task.taskId,
+          });
+          if (!admission.allowed || !admission.grantId) {
+            heldTaskIds.add(task.taskId);
+            this.emit([
+              {
+                type: "build.task_debug",
+                payload: {
+                  taskId: task.taskId,
+                  reason: admission.reason ?? "allowance_pacing_throttled",
+                  pacingState: admission.pacingState,
+                  thinkingCap: governor.thinkingCap(),
+                },
+              },
+            ]);
+          } else {
+            admittedTasks.push({ task, grantId: admission.grantId });
+          }
+        }
+
+        if (admittedTasks.length === 0) {
+          break;
+        }
+
         this.emit([
           {
             type: "build.wave_scheduled",
             payload: {
-              waveTaskIds: selected.map((t) => t.taskId),
+              waveTaskIds: admittedTasks.map((entry) => entry.task.taskId),
               executionCap: governor.warmExecutionCap,
+              thinkingCap: governor.thinkingCap(),
               pressure: governor.currentPressure(),
             },
           },
         ]);
 
         const waveOutcomes = await Promise.all(
-          selected.map((task) =>
-            this.runSingleTask(runtime, git, governor, probe, task, options, retryCounts),
-          ),
+          admittedTasks.map(async ({ task, grantId }) => {
+            try {
+              return await this.runSingleTask(runtime, git, governor, probe, task, options, retryCounts);
+            } finally {
+              await pacingBridge
+                .completeGrant({
+                  connectionId: pacingConnectionId,
+                  grantId,
+                  modelId: pacingModelId,
+                  tokensIn: 1_000,
+                  tokensOut: 500,
+                })
+                .catch(() => undefined);
+            }
+          }),
         );
 
         let progressed = false;
@@ -1052,6 +1147,12 @@ export class BuildCoordinator {
     if (this.paused || this.stopped || this.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
       return { taskId: task.taskId, outcome: "held" };
     }
+    if (task.writeScope.length === 0) {
+      this.emit([
+        { type: "build.task_failed", payload: { taskId: task.taskId, reason: "missing_write_scope" } },
+      ]);
+      return { taskId: task.taskId, outcome: "failed" };
+    }
 
     const attemptNumber = (retryCounts.get(task.taskId) ?? 0) + 1;
     retryCounts.set(task.taskId, attemptNumber);
@@ -1064,7 +1165,7 @@ export class BuildCoordinator {
     const configDir = path.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
     let worktreePath = "";
     let releaseMcp: (() => Promise<void>) | null = null;
-    let adapter: opencode.OpenCodeRuntimeAdapter | null = null;
+    const adapterRef: { current: opencode.OpenCodeRuntimeAdapter | null } = { current: null };
     let sessionId: string | null = null;
 
     try {
@@ -1143,7 +1244,7 @@ export class BuildCoordinator {
 
       // One sandbox per attempt: it serves the leased `harness.run` tool, the red-before-green
       // proof, and candidate verification.
-      const sandbox = this.createCheckSandbox(runtime);
+      const sandbox = await this.createCheckSandbox(runtime);
       const mcpLease = await runtimeAcp.openAttemptMcpLease({
         projectId: runtime.projectId,
         taskId: task.taskId,
@@ -1152,7 +1253,7 @@ export class BuildCoordinator {
         worktreePath,
         baseCommit: baseCommitSha,
         goal: task.title,
-        writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
+        writeScope: task.writeScope,
         tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
         dependencies: runtimeAcp.createAttemptToolbox({
           stateDb: runtime.stateDb,
@@ -1173,81 +1274,88 @@ export class BuildCoordinator {
         bearerToken: mcpLease.bearerToken,
       };
 
-      if (probe.activeRuntime === "opencode") {
-        fs.mkdirSync(configDir, { recursive: true });
-        adapter = new opencode.OpenCodeRuntimeAdapter({
-          binaryPath: probe.binaryPath,
-          commandRunner: createWindowsCompatibleCommandRunner(),
-          spawnAcp: createWindowsCompatibleAcpSpawner(),
-          jobs: this.jobs,
-          connection,
-        });
-        this.activeAdapters.add(adapter);
-        // A session that never becomes ready must not stall a build (or a live smoke run) forever:
-        // bound the ACP handshake, then fail the attempt with a reason instead of waiting.
-        const started = await Promise.race([
-          adapter.startSession({
-            attemptId,
-            taskId: task.taskId,
-            worktreePath,
-            configDir,
-            brief: compiledBrief,
-            writeScope: task.writeScope.length > 0 ? task.writeScope : ["src/**"],
-            mustChecklist: [task.title, ...task.implementsRequirementIds],
-            pinnedBaseCommitSha: baseCommitSha,
-            contextCeilingTokens: 64_000,
-            connection,
-            mcp,
-          }),
-          new Promise<never>((_resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error("session_start_timeout")), 90_000);
-            timer.unref?.();
-          }),
-        ]);
-        sessionId = started.sessionId;
-        this.notifyJobDegradation();
-        this.activeSessions.set(attemptId, {
-          sessionId,
-          taskId: task.taskId,
+      if (probe.activeRuntime !== "worker-loop") {
+        if (probe.activeRuntime === "opencode") {
+          fs.mkdirSync(configDir, { recursive: true });
+        }
+        const dispatched = await dispatchForeignRuntimeAttempt({
+          runtime: probe.activeRuntime,
           attemptId,
-          mode: started.mode,
-          status: "running",
-          pid: started.pid,
+          taskId: task.taskId,
           worktreePath,
-          branchName,
-          adapter,
-        });
-        this.recordOpenCodeSessionId(runtime.stateDb, attemptId, sessionId, started.mode);
-
-        // The brief already travels in the session start packet; sending it again doubles the prompt.
-        await adapter.sendTurn(sessionId, "Implement the task brief within the write scope using your file tools, then stop.");
-
-        // Evidence of what the worker actually did: without this the coordinator closes the session
-        // blind and an empty worktree looks identical to a denied permission or a crashed toolbox.
-        const inspected = adapter.inspect(sessionId) as unknown as {
-          readonly decisions?: readonly unknown[];
-          readonly events?: readonly { readonly type?: string; readonly text?: string }[];
-          readonly stderr?: string;
-        };
-        const assistantText = (inspected.events ?? [])
-          .filter((event) => event.type === "assistant_delta")
-          .map((event) => event.text ?? "")
-          .join("");
-        this.emit([
-          {
-            type: "build.task_debug",
-            payload: {
+          configDir,
+          brief: compiledBrief,
+          writeScope: task.writeScope,
+          mustChecklist: [task.title, ...task.implementsRequirementIds],
+          pinnedBaseCommitSha: baseCommitSha,
+          connection,
+          mcp,
+          openCodeBinaryPath: probe.binaryPath,
+          openCodeJobs: this.jobs,
+          ...(options.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+          onOpenCodeAdapter: (created) => {
+            adapterRef.current = created;
+            this.activeAdapters.add(created);
+          },
+          onOpenCodeSession: (sid, mode, pid) => {
+            sessionId = sid;
+            this.notifyJobDegradation();
+            this.activeSessions.set(attemptId, {
+              sessionId: sid,
               taskId: task.taskId,
               attemptId,
-              decisions: (inspected.decisions ?? []).length,
-              events: (inspected.events ?? []).length,
-              assistant: assistantText.slice(0, 400),
-              stderr: (inspected.stderr ?? "").slice(-400),
-            },
+              mode,
+              status: "running",
+              pid,
+              worktreePath,
+              branchName,
+              adapter: adapterRef.current,
+            });
+            this.recordOpenCodeSessionId(runtime.stateDb, attemptId, sid, mode);
           },
-        ]);
+        });
+        sessionId = dispatched.sessionId;
 
-        if (options.taskExecutor) {
+        if (adapterRef.current !== null && sessionId !== null) {
+          const inspected = adapterRef.current.inspect(sessionId) as unknown as {
+            readonly decisions?: readonly unknown[];
+            readonly events?: readonly { readonly type?: string; readonly text?: string }[];
+            readonly stderr?: string;
+            readonly childEnv?: Readonly<Record<string, string>>;
+          };
+          const assistantText = (inspected.events ?? [])
+            .filter((event) => event.type === "assistant_delta")
+            .map((event) => event.text ?? "")
+            .join("");
+          this.emit([
+            {
+              type: "build.task_debug",
+              payload: {
+                taskId: task.taskId,
+                attemptId,
+                decisions: (inspected.decisions ?? []).length,
+                events: (inspected.events ?? []).length,
+                assistant: assistantText.slice(0, 400),
+                stderr: (inspected.stderr ?? "").slice(-400),
+              },
+            },
+          ]);
+
+          if (options.taskExecutor) {
+            await options.taskExecutor({
+              taskId: task.taskId,
+              featureId: task.featureId,
+              attemptId,
+              worktreePath,
+              brief: compiledBrief,
+              writeScope: task.writeScope,
+              baseCommitSha,
+              runtimeMode: probe.activeRuntime,
+              sessionId,
+              ...(inspected.childEnv !== undefined ? { childEnv: inspected.childEnv } : {}),
+            });
+          }
+        } else if (options.taskExecutor) {
           await options.taskExecutor({
             taskId: task.taskId,
             featureId: task.featureId,
@@ -1256,9 +1364,8 @@ export class BuildCoordinator {
             brief: compiledBrief,
             writeScope: task.writeScope,
             baseCommitSha,
-            runtimeMode: "opencode",
+            runtimeMode: probe.activeRuntime,
             sessionId,
-            childEnv: adapter.inspect(sessionId).childEnv,
           });
         }
 
@@ -1313,7 +1420,29 @@ export class BuildCoordinator {
             return { taskId: task.taskId, outcome: "retry" };
           }
         } else {
-          await this.runGatewayFallbackTurn(runtime, task, compiledBrief);
+          await runNativeWorkerLoopAttempt({
+            stateDb: runtime.stateDb,
+            git,
+            sandboxEngine: sandbox.engine,
+            sandboxArtifacts: sandbox.artifacts,
+            worktreePath,
+            taskId: task.taskId,
+            featureId: task.featureId,
+            attemptId,
+            attemptNumber,
+            epoch: attemptNumber,
+            baseCommitSha,
+            title: task.title,
+            brief: compiledBrief,
+            writeScope: task.writeScope,
+            requirements: task.implementsRequirementIds,
+            level: task.level,
+            provider: baseConnection.provider,
+            model: baseConnection.model,
+            baseUrl: baseConnection.baseUrl,
+            apiKey: connection.apiKey ?? "",
+            now: this.now,
+          });
         }
       }
 
@@ -1352,7 +1481,7 @@ export class BuildCoordinator {
           featureId: task.featureId,
           baseRef: baseCommitSha,
           candidateRef: candidateSha,
-          writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
+          writeScope: [...task.writeScope],
           files: changedFiles,
           workspaceFiles,
           vaultSecrets: keyInfo ? [keyInfo.apiKey] : [],
@@ -1530,14 +1659,14 @@ export class BuildCoordinator {
       // Retire the attempt credential so a finished attempt can never keep spending.
       this.attemptTokens.delete(attemptId);
       this.activeSessions.delete(attemptId);
-      if (adapter && sessionId) {
+      if (adapterRef.current && sessionId) {
         try {
-          await adapter.terminate(sessionId);
+          await adapterRef.current.terminate(sessionId);
         } catch {
           // Ignore teardown error if process already exited.
         }
-        await adapter.closeSession(sessionId).catch(() => undefined);
-        this.activeAdapters.delete(adapter);
+        await adapterRef.current.closeSession(sessionId).catch(() => undefined);
+        this.activeAdapters.delete(adapterRef.current);
       }
       if (worktreePath) {
         try {
@@ -1916,7 +2045,7 @@ export class BuildCoordinator {
         entryPoints: [snapshot.entryFile],
       }),
     });
-    const sandbox = this.createCheckSandbox(runtime);
+    const sandbox = await this.createCheckSandbox(runtime);
     const pkgJsonPath = path.join(slotPath, "package.json");
     const pkgScripts: Record<string, string> = fs.existsSync(pkgJsonPath)
       ? (this.parseJsonValue<{ scripts?: Record<string, string> }>(fs.readFileSync(pkgJsonPath, "utf8"), {}).scripts ?? {})
@@ -2166,23 +2295,38 @@ export class BuildCoordinator {
     };
   }
 
-  /** Sandboxed runner used for both the red-before-green proof and candidate verification. */
-  private createCheckSandbox(runtime: ActiveProjectRuntime): CheckSandbox {
-    try {
-      const sandbox = createCheckSandbox({
-        dataDir: projectDataDirOf(runtime),
+  /**
+   * Sandboxed runner for red-before-green and candidate verification.
+   * A, B, and D are enforcing. Tier C cannot run in a checkout that already has files.
+   * With no A/B/D tier, unsandboxed execution happens only when the project opted in.
+   */
+  private async createCheckSandbox(runtime: ActiveProjectRuntime): Promise<CheckSandbox> {
+    const optedIn = runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true";
+    const selector = createHostSandboxSelector({
+      settings: { runUnsandboxed: false, pinTierDForLinuxParity: false },
+    });
+    await selector.ensureProbed();
+    const active = selector.activeTier();
+    const strong = active === "A" || active === "B" || active === "D";
+    const unsandboxedOptIn = !strong && optedIn;
+    if (unsandboxedOptIn) selector.setRunUnsandboxed(true);
+    const matrix = await selector.diagnosticMatrix();
+    const provider = strong ? (matrix.tiers.find((row) => row.tier === active)?.title ?? null) : null;
+    const open = (dataDir: string): CheckSandbox =>
+      createCheckSandbox({
+        dataDir,
         projectId: runtime.projectId,
         stateDbPath: runtime.stateDbPath,
+        isolation: selector,
+        tierProvider: provider,
+        unsandboxedOptIn,
       });
+    try {
+      const sandbox = open(projectDataDirOf(runtime));
       this.checkSandboxes.push(sandbox.engine);
       return sandbox;
     } catch {
-      // A read-only data dir surfaces as an infrastructure failure on the first check run.
-      const fallback = createCheckSandbox({
-        dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "ef-check-sandbox-")),
-        projectId: runtime.projectId,
-        stateDbPath: runtime.stateDbPath,
-      });
+      const fallback = open(fs.mkdtempSync(path.join(os.tmpdir(), "ef-check-sandbox-")));
       this.checkSandboxes.push(fallback.engine);
       return fallback;
     }
@@ -2397,7 +2541,7 @@ export class BuildCoordinator {
         taskId: input.taskId,
         featureId: task.featureId,
         candidateRef: input.commitSha,
-        writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
+        writeScope: [...task.writeScope],
         files: changedFiles,
         workspaceFiles,
         vaultSecrets,
@@ -2458,6 +2602,8 @@ export class BuildCoordinator {
                 status: executed.status,
                 failure: executed.failure,
                 tier: executed.tier,
+                provider: executed.provider,
+                unsandboxedOptIn: executed.unsandboxedOptIn,
                 artifactId: executed.artifactId,
               },
             },
@@ -2531,7 +2677,7 @@ export class BuildCoordinator {
       objective: task.title,
       requirementIds: [requirementId],
       checkIds: [checkId],
-      writeScope: task.writeScope.length > 0 ? [...task.writeScope] : ["**"],
+      writeScope: [...task.writeScope],
       wiringNeeds: [],
     };
     return engine.integrate({
@@ -2699,7 +2845,12 @@ export class BuildCoordinator {
     // materialized before journey tagging existed.
     const journeyChecks = plan.checks.filter((check) => check.gate === "feature_journey");
     const checksToRun = journeyChecks.length > 0 ? journeyChecks : plan.checks;
-    const sandbox = this.createCheckSandbox(runtime);
+    const featureScopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
+    if (featureScopes.length === 0) {
+      this.emit([{ type: "build.feature_refused", payload: { featureId, reason: "missing_write_scope" } }]);
+      return null;
+    }
+    const sandbox = await this.createCheckSandbox(runtime);
     let slot = "";
     let checksPass = true;
     const checkIds: string[] = [];
@@ -2728,7 +2879,7 @@ export class BuildCoordinator {
           featureId,
           baseRef: integrationBase,
           candidateRef: tip,
-          writeScope: featureTasks.flatMap((task) => task.writeScope).length > 0 ? [...new Set(featureTasks.flatMap((task) => task.writeScope))] : ["**"],
+          writeScope: featureScopes,
           files: changedFiles,
           workspaceFiles: changed.workspaceFiles,
           vaultSecrets: [],
@@ -2850,7 +3001,7 @@ export class BuildCoordinator {
     baseCommit: string,
     hintStep?: number,
   ): string {
-    const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ") || "src/**"}.`;
+    const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ")}.`;
     const sliceGraph: SliceGraph = {
       taskId: task.taskId,
       nodes: [
@@ -3043,23 +3194,6 @@ export class BuildCoordinator {
     if (check.status !== 0) {
       git.branch(`harness/f/${featureId}`, baseSha);
     }
-  }
-
-  private async runGatewayFallbackTurn(
-    runtime: ActiveProjectRuntime,
-    task: PlannedTaskRow,
-    brief: string,
-  ): Promise<void> {
-    const ledger = new LocalBudgetLedger();
-    void ledger;
-    const adapter = this.opts.modelGateway.adapterForRole("worker");
-    await adapter.completeTurn({
-      feature: `${runtime.projectId}:${task.featureId}:${task.taskId}`,
-      messages: [
-        { role: "system", text: "You are a scoped implementation worker." },
-        { role: "user", text: `${task.title}\n\n${brief}` },
-      ],
-    });
   }
 
   private loadWaveTasks(db: ProjectStateDb): PlannedTaskRow[] {
@@ -3352,7 +3486,7 @@ export class BuildCoordinator {
     const relay = await startProviderRelay({
       provider,
       apiKey,
-      upstreamBaseUrl: route.upstreamBaseUrl,
+      upstreamBaseUrl: this.opts.relayUpstreamBaseUrl ?? route.upstreamBaseUrl,
       basePath: route.basePath,
       attemptTokens: () => [...this.attemptTokens.values()],
       onUpstream: (info) => {
@@ -3363,6 +3497,13 @@ export class BuildCoordinator {
             payload: { provider, model: route.model, path: info.path, status: info.status, elapsedMs: info.elapsedMs },
           },
         ]);
+        void this.getAllowancePacing().observeProviderResponse({
+          connectionId: `conn-${provider}`,
+          provider,
+          modelId: route.model,
+          status: info.status,
+          ...(info.headers !== undefined ? { headers: info.headers } : {}),
+        });
       },
     });
     this.relayState = { provider, relay };

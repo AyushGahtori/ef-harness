@@ -36,7 +36,12 @@ export interface ProviderRelayOptions {
    */
   readonly attemptTokens?: () => readonly string[];
   /** Observability for every forwarded request; never receives the key or the body. */
-  readonly onUpstream?: (info: { readonly path: string; readonly status: number; readonly elapsedMs: number }) => void;
+  readonly onUpstream?: (info: {
+    readonly path: string;
+    readonly status: number;
+    readonly elapsedMs: number;
+    readonly headers?: Readonly<Record<string, string>>;
+  }) => void;
   /** Injected for tests; defaults to the global fetch. */
   readonly fetchImpl?: typeof fetch;
 }
@@ -131,7 +136,12 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
         signal: controller.signal,
         ...(body.byteLength > 0 ? { body: new Uint8Array(body) } : {}),
       });
-      options.onUpstream?.({ path, status: upstreamResponse.status, elapsedMs: Date.now() - started });
+      options.onUpstream?.({
+        path,
+        status: upstreamResponse.status,
+        elapsedMs: Date.now() - started,
+        headers: collectRateLimitHeaders(upstreamResponse.headers),
+      });
       res.writeHead(upstreamResponse.status, responseHeaders(upstreamResponse));
       if (upstreamResponse.body === null) {
         res.end();
@@ -251,6 +261,22 @@ function responseHeaders(response: Response): Record<string, string> {
     if (value !== null) headers[name] = value;
   }
   return headers;
+}
+
+function collectRateLimitHeaders(headers: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (
+      lower === "retry-after" ||
+      lower.startsWith("x-ratelimit-") ||
+      lower.startsWith("anthropic-ratelimit-") ||
+      lower.startsWith("x-codex-")
+    ) {
+      out[lower] = value;
+    }
+  });
+  return out;
 }
 
 async function readBody(req: http.IncomingMessage, maxBodyBytes: number): Promise<Buffer> {

@@ -88,6 +88,10 @@ export interface CheckRun {
   readonly stdout: string;
   readonly stderr: string;
   readonly tier: string;
+  /** Name of the enforcing provider when `tier` is A–D. Null on an explicit unsandboxed opt-in. */
+  readonly provider: string | null;
+  /** True only when the project opted into unsandboxed runs and no A/B/D tier was available. */
+  readonly unsandboxedOptIn: boolean;
   readonly artifactId: string;
   readonly detail: string | null;
 }
@@ -484,7 +488,11 @@ export function createSandboxCheckRunner(input: {
   readonly artifacts: LocalArtifactManager;
   readonly projectId?: string;
   readonly timeoutMs?: number;
+  readonly tierProvider?: string | null;
+  readonly unsandboxedOptIn?: boolean;
 }): SandboxCheckRunner {
+  const provider = input.tierProvider ?? null;
+  const unsandboxedOptIn = input.unsandboxedOptIn === true;
   return {
     async run(request): Promise<CheckRun> {
       const command = buildCheckCommand(request.spec);
@@ -509,6 +517,8 @@ export function createSandboxCheckRunner(input: {
           stdout: "",
           stderr: message.slice(0, 2_000),
           tier: "unknown",
+          provider: null,
+          unsandboxedOptIn: false,
           artifactId: "",
           detail: message.slice(0, 800),
         };
@@ -535,6 +545,8 @@ export function createSandboxCheckRunner(input: {
           stdout,
           stderr: result.stderrSummary,
           tier: result.tier,
+          provider: result.tier === "UNSANDBOXED" ? null : provider,
+          unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
           artifactId: result.artifactId,
           detail: pass ? null : result.hint,
         };
@@ -549,6 +561,8 @@ export function createSandboxCheckRunner(input: {
           stdout,
           stderr: result.stderrSummary,
           tier: result.tier,
+          provider: result.tier === "UNSANDBOXED" ? null : provider,
+          unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
           artifactId: result.artifactId,
           detail: oracle.detail,
         };
@@ -566,6 +580,8 @@ export function createSandboxCheckRunner(input: {
         stdout,
         stderr: result.stderrSummary,
         tier: result.tier,
+        provider: result.tier === "UNSANDBOXED" ? null : provider,
+        unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
         artifactId: result.artifactId,
         detail: oracle.detail ?? result.hint,
       };
@@ -585,6 +601,12 @@ export function createCheckSandbox(input: {
   readonly projectId: string;
   readonly telemetryDbPath?: string;
   readonly stateDbPath?: string;
+  /** Already probed selector. Isolation is always attached; this replaces the default probe. */
+  readonly isolation?: ReturnType<typeof createHostSandboxSelector>;
+  /** Explicit project opt-in. Ignored when `isolation` is already configured. */
+  readonly runUnsandboxed?: boolean;
+  readonly tierProvider?: string | null;
+  readonly unsandboxedOptIn?: boolean;
 }): CheckSandbox {
   const artifactRoot = path.join(input.dataDir, "check-artifacts");
   fs.mkdirSync(artifactRoot, { recursive: true });
@@ -592,17 +614,35 @@ export function createCheckSandbox(input: {
   const telemetryDbPath =
     input.telemetryDbPath ??
     (input.dataDir.length > 0 ? path.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
+  const isolation =
+    input.isolation ??
+    createHostSandboxSelector({
+      settings: {
+        runUnsandboxed: input.runUnsandboxed === true,
+        pinTierDForLinuxParity: false,
+      },
+    });
   const engine = new HarnessRunEngine({
     artifacts,
     artifactRoot,
     ...(telemetryDbPath ? { telemetryDbPath } : {}),
     ...(process.platform === "win32" ? { jobs: new NestedCommandJobManager() } : {}),
-    isolation: createHostSandboxSelector(),
+    isolation,
     ...(process.platform === "win32" && input.stateDbPath
       ? { osJobs: new WindowsJobManager({ stateDbPath: input.stateDbPath }) }
       : {}),
   });
-  return { engine, artifacts, runner: createSandboxCheckRunner({ engine, artifacts, projectId: input.projectId }) };
+  return {
+    engine,
+    artifacts,
+    runner: createSandboxCheckRunner({
+      engine,
+      artifacts,
+      projectId: input.projectId,
+      tierProvider: input.tierProvider ?? null,
+      unsandboxedOptIn: input.unsandboxedOptIn === true,
+    }),
+  };
 }
 
 /** Writes a throwing contract stub for every declared entry point that base does not have yet. */
