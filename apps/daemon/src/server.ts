@@ -1,8 +1,8 @@
 import path from "node:path";
 import { SecretRedactor, StreamingRedactor } from "@ef-harness/shared-contracts";
 import { TelemetryDb } from "@ef-harness/db";
-import { handlePortabilityMethod } from "./portability-rpc.js";
-import { handleShipMethod } from "./ship-rpc.js";
+import { handlePortabilityMethod, handlePortabilityMethodAsync } from "./portability-rpc.js";
+import { handleShipMethod, handleShipMethodAsync } from "./ship-rpc.js";
 import {
   DaemonShutdownCoordinator,
   LifecycleRouter,
@@ -67,6 +67,18 @@ export function handleIntegratedMethod(
     if (canvas.handled) return canvas;
   }
   return { handled: false };
+}
+
+export async function handleIntegratedMethodAsync(
+  method: string,
+  params: Record<string, unknown>,
+  ctx: IntegratedDaemonContext,
+): Promise<IntegratedDispatch> {
+  const ship = await handleShipMethodAsync(method, params, ctx);
+  if (ship.handled) return ship;
+  const portability = await handlePortabilityMethodAsync(method, params, ctx);
+  if (portability.handled) return portability;
+  return handleIntegratedMethod(method, params, ctx);
 }
 
 export async function handleLifecycleMethod(
