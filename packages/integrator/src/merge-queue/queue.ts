@@ -12,7 +12,7 @@ import {
 } from "./constants.js";
 import { verifyFeatureDoneConditions } from "./done-gate.js";
 import { ProjectIntegratorEngine } from "./engine.js";
-import { CasDriftError, GitCommandError, MergeQueueError, RefLeaseHeldError, SimulatedCrash } from "./errors.js";
+import { CasDriftError, FeatureDoneRefusedError, GitCommandError, MergeQueueError, RefLeaseHeldError, SimulatedCrash } from "./errors.js";
 import { CombinedRegressionGate, listWorktreeFiles } from "./gate.js";
 import { commitMessage, commitParents, conflictedPaths, gitOk, revParse, runGit } from "./git.js";
 import { lintMigrations, readMigrationFiles, renderMigrationAst } from "./migrations.js";
@@ -30,6 +30,7 @@ import type {
   FeatureDoneCheckResult,
   FeatureDoneEvidenceInput,
   FileReplacement,
+  DoneSnapshot,
   GateResult,
   LandedFeature,
   MergeFeatureRequest,
@@ -74,6 +75,7 @@ interface GateSnapshot {
   readonly journeyPassed: boolean;
   readonly regressionPassed: boolean;
   readonly coveredFeatureIds: readonly string[];
+  readonly treeFiles: readonly string[];
 }
 
 interface StageOutcome {
@@ -624,7 +626,10 @@ export class ProjectMergeQueue {
 
   private evaluateDone(feature: QueuedFeature, staged: StageOutcome, gate: GateResult): FeatureDoneCheckResult {
     const mergeSha = this.featureMergeSha(staged.expectedSha, staged.sha, feature.featureId);
-    return verifyFeatureDoneConditions(this.evidence(feature, mergeSha, gateSnapshot(gate)), feature.request.snapshot);
+    return verifyFeatureDoneConditions(
+      this.evidence(feature, mergeSha, gateSnapshot(gate)),
+      pruneUnwrittenFileScopes(feature.request.snapshot, gate.treeFiles),
+    );
   }
 
   private evidence(feature: QueuedFeature, mergeSha: string, gate: GateSnapshot): FeatureDoneEvidenceInput {
@@ -673,7 +678,10 @@ export class ProjectMergeQueue {
     this.db.transaction(() => {
       for (const feature of features) {
         const mergeSha = this.featureMergeSha(staged.expectedSha, staged.sha, feature.featureId);
-        const check = verifyFeatureDoneConditions(this.evidence(feature, mergeSha, snapshot), feature.request.snapshot);
+        const check = verifyFeatureDoneConditions(
+          this.evidence(feature, mergeSha, snapshot),
+          pruneUnwrittenFileScopes(feature.request.snapshot, snapshot.treeFiles),
+        );
         const trailers =
           parseEfTrailers(mergeSha ? commitMessage(this.repo, mergeSha) : "") ??
           buildTrailers({
@@ -689,8 +697,9 @@ export class ProjectMergeQueue {
            WHERE id = ?`,
           [mergeSha || staged.sha, now, feature.id],
         );
-        const doneJson = JSON.stringify({ ok: check.ok, failedConditions: check.failedConditions, mergeSha });
-        this.setRuntime(feature.featureId, check.ok ? "DONE" : "MERGED", feature.featureRef, doneJson);
+        if (!check.ok) throw new FeatureDoneRefusedError(check.failedConditions);
+        const doneJson = JSON.stringify({ ok: true, failedConditions: check.failedConditions, mergeSha });
+        this.setRuntime(feature.featureId, "DONE", feature.featureRef, doneJson);
         this.insertEvent(FEATURE_COMPLETED_KIND, { featureId: feature.featureId, mergeSha, failedConditions: check.failedConditions });
         landedNow.push({
           featureId: feature.featureId,
@@ -719,7 +728,10 @@ export class ProjectMergeQueue {
       "gate_json",
     ));
     const mergeSha = this.featureMergeSha(`${feature.mergeSha}^`, feature.mergeSha, feature.featureId) || feature.mergeSha;
-    const check = verifyFeatureDoneConditions(this.evidence(feature, mergeSha, gate), feature.request.snapshot);
+    const check = verifyFeatureDoneConditions(
+      this.evidence(feature, mergeSha, gate),
+      pruneUnwrittenFileScopes(feature.request.snapshot, gate.treeFiles),
+    );
     const now = this.now();
     this.db.transaction(() => {
       this.db.run(
@@ -1023,12 +1035,13 @@ function gateSnapshot(gate: GateResult): GateSnapshot {
     journeyPassed: gate.journeyPassed,
     regressionPassed: gate.regressionPassed,
     coveredFeatureIds: gate.coveredFeatureIds,
+    treeFiles: gate.treeFiles,
   };
 }
 
 function parseGate(raw: string): GateSnapshot {
   if (!raw.trim()) {
-    return { staticAuditClean: true, journeyPassed: true, regressionPassed: true, coveredFeatureIds: [] };
+    return { staticAuditClean: true, journeyPassed: true, regressionPassed: true, coveredFeatureIds: [], treeFiles: [] };
   }
   const parsed = JSON.parse(raw) as Partial<GateSnapshot>;
   return {
@@ -1038,7 +1051,31 @@ function parseGate(raw: string): GateSnapshot {
     coveredFeatureIds: Array.isArray(parsed.coveredFeatureIds)
       ? parsed.coveredFeatureIds.filter((item): item is string => typeof item === "string")
       : [],
+    treeFiles: Array.isArray(parsed.treeFiles)
+      ? parsed.treeFiles.filter((item): item is string => typeof item === "string")
+      : [],
   };
+}
+
+/**
+ * A file scope that names nothing in the merged tree is not a gap. A scope is kept when it is a
+ * directory that contains a file, or a file path that is actually present. An empty tree list
+ * means the gate did not record the tree, so scopes stay as declared.
+ */
+function pruneUnwrittenFileScopes(snapshot: DoneSnapshot, treeFiles: readonly string[]): DoneSnapshot {
+  if (treeFiles.length === 0) return snapshot;
+  const present = new Set(treeFiles);
+  const scopes = snapshot.scopes.filter((scope) => scopeExistsInTree(scope, present, treeFiles));
+  if (scopes.length === snapshot.scopes.length) return snapshot;
+  return { ...snapshot, scopes };
+}
+
+function scopeExistsInTree(scope: string, present: ReadonlySet<string>, treeFiles: readonly string[]): boolean {
+  const normalized = scope.replaceAll("\\", "/");
+  if (normalized.endsWith("/")) {
+    return treeFiles.some((file) => file === normalized.slice(0, -1) || file.startsWith(normalized));
+  }
+  return present.has(normalized);
 }
 
 function parseRequest(raw: string): MergeFeatureRequest {

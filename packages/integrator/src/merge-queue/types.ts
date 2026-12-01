@@ -201,6 +201,8 @@ export interface GateResult {
   readonly regressionPassed: boolean;
   readonly parallel: true;
   readonly coveredFeatureIds: readonly string[];
+  /** Files present in the merged worktree. Unwritten file scopes are pruned against this list. */
+  readonly treeFiles: readonly string[];
 }
 
 export interface PreviewReloadEvent {

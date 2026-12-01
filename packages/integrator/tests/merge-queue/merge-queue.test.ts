@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { renderFeatureJourneyScript } from "@ef-harness/planner";
 import { afterEach, describe, expect, it } from "vitest";
 import { INTEGRATION_REF } from "../../src/merge-queue/constants.js";
 import { SimulatedCrash } from "../../src/merge-queue/errors.js";
@@ -617,6 +618,107 @@ describe("project merge queue", () => {
         ]);
         expect(queue.integrationSha()).toBe(parked);
         expect(queue.itemStatus("F-Orders")).toBe("ESCALATED");
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "lands a second feature only when the earlier feature's journey still passes",
+    async () => {
+      await withQueue(undefined, undefined, async ({ repo, queue }) => {
+        const first = "F-One";
+        const second = "F-Two";
+        const moduleFor = (exportName: string, word: string) =>
+          `export function ${exportName}(name: string): string { return \`${word}, \${name}\`; }\n`;
+        const journeyFor = (id: string, file: string, exportName: string, word: string) =>
+          renderFeatureJourneyScript(id, {
+            id: `J-${id}`,
+            kind: "unit",
+            requirementIds: [`R-${id}`],
+            visibility: "visible",
+            entryPoint: `${file}#${exportName}`,
+            example: {
+              input: "Ada",
+              expected: `${word}, Ada`,
+              assertion: `${exportName}('Ada') === '${word}, Ada'`,
+            },
+          });
+        addFeature(repo, first, {
+          ...featureTree(first, { journey: journeyFor(first, "src/one.ts", "one", "Hello") }),
+          "src/one.ts": moduleFor("one", "Hello"),
+        });
+        addFeature(repo, second, {
+          ...featureTree(second, { journey: journeyFor(second, "src/two.ts", "two", "Bye") }),
+          "src/two.ts": moduleFor("two", "Bye"),
+        });
+        queue.enqueue(request(first));
+        queue.enqueue(request(second, passingSnapshot(second, [first])));
+        const report = await queue.drain();
+        expect(report.evicted).toEqual([]);
+        expect(report.landed.map((item) => item.featureId)).toEqual([first, second]);
+        for (const landed of report.landed) {
+          expect(landed.done).toBe(true);
+          expect(landed.failedConditions).toEqual([]);
+        }
+        const script = show(repo, "harness/integration:features/F-Two/journey.test.mjs");
+        expect(script).toContain("src/two.ts#two");
+        expect(script).toContain("await import");
+        expect(script).not.toContain("console.log");
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "lands when a declared file was never written and the files that exist are audited",
+    async () => {
+      await withQueue(undefined, undefined, async ({ repo, queue }) => {
+        addFeature(repo, "F-Opt", {
+          ...featureTree("F-Opt"),
+          "src/greeter.ts": "export function greet(name: string): string { return `Hello, ${name}`; }\n",
+        });
+        const snapshot = passingSnapshot("F-Opt");
+        queue.enqueue({
+          ...request("F-Opt", {
+            ...snapshot,
+            scopes: [`features/F-Opt/`, "src/greeter.ts", "src/index.ts"],
+          }),
+          staticAuditPaths: [`features/F-Opt/`, "src/greeter.ts"],
+        });
+        const report = await queue.drain();
+        expect(report.evicted).toEqual([]);
+        expect(report.landed[0]?.featureId).toBe("F-Opt");
+        expect(report.landed[0]?.done).toBe(true);
+        expect(report.landed[0]?.failedConditions).toEqual([]);
+        expect(show(repo, "harness/integration:src/greeter.ts")).toContain("greet");
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "refuses DONE when an existing scoped file was left out of the static audit",
+    async () => {
+      await withQueue(undefined, undefined, async ({ repo, queue }) => {
+        addFeature(repo, "F-Gap", {
+          ...featureTree("F-Gap"),
+          "src/greeter.ts": "export const greeter = 'hi';\n",
+          "src/index.ts": "export const index = 1;\n",
+        });
+        const before = queue.integrationSha();
+        queue.enqueue({
+          ...request("F-Gap", {
+            ...passingSnapshot("F-Gap"),
+            scopes: [`features/F-Gap/`, "src/greeter.ts", "src/index.ts"],
+          }),
+          staticAuditPaths: [`features/F-Gap/`, "src/greeter.ts"],
+        });
+        const report = await queue.drain();
+        expect(report.landed).toEqual([]);
+        expect(report.evicted.map((item) => item.featureId)).toEqual(["F-Gap"]);
+        expect(report.evicted[0]?.trace).toContain("3");
+        expect(queue.integrationSha()).toBe(before);
       });
     },
     120_000,

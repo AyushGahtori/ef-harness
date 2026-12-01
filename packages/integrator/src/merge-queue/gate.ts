@@ -154,6 +154,7 @@ export class CombinedRegressionGate {
       regressionPassed: suite.step.ok,
       parallel: true,
       coveredFeatureIds: suite.coveredFeatureIds,
+      treeFiles: listWorktreeFiles(input.worktree),
     };
   }
 
