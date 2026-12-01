@@ -2,7 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
 import { FeaturePlanDatabase, HiddenCheckPoolStore } from "@ef-harness/planner";
-import { HarnessRunEngine, LocalArtifactManager } from "@ef-harness/sandbox";
+import {
+  HarnessRunEngine,
+  LocalArtifactManager,
+  NestedCommandJobManager,
+  WindowsJobManager,
+  createHostSandboxSelector,
+} from "@ef-harness/sandbox";
 
 /**
  * Executable acceptance checks.
@@ -578,13 +584,24 @@ export function createCheckSandbox(input: {
   readonly dataDir: string;
   readonly projectId: string;
   readonly telemetryDbPath?: string;
+  readonly stateDbPath?: string;
 }): CheckSandbox {
   const artifactRoot = path.join(input.dataDir, "check-artifacts");
   fs.mkdirSync(artifactRoot, { recursive: true });
   const artifacts = new LocalArtifactManager(artifactRoot);
   const telemetryDbPath =
-    input.telemetryDbPath ?? process.env.EF_HARNESS_TELEMETRY_DB ?? path.join(input.dataDir, "telemetry.db");
-  const engine = new HarnessRunEngine({ artifacts, artifactRoot, telemetryDbPath });
+    input.telemetryDbPath ??
+    (input.dataDir.length > 0 ? path.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
+  const engine = new HarnessRunEngine({
+    artifacts,
+    artifactRoot,
+    ...(telemetryDbPath ? { telemetryDbPath } : {}),
+    ...(process.platform === "win32" ? { jobs: new NestedCommandJobManager() } : {}),
+    isolation: createHostSandboxSelector(),
+    ...(process.platform === "win32" && input.stateDbPath
+      ? { osJobs: new WindowsJobManager({ stateDbPath: input.stateDbPath }) }
+      : {}),
+  });
   return { engine, artifacts, runner: createSandboxCheckRunner({ engine, artifacts, projectId: input.projectId }) };
 }
 

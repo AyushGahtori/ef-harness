@@ -47,6 +47,7 @@ export type {
   SandboxTierSelector,
   SandboxedCommandRequest,
   SandboxedCommandResult,
+  TelemetrySink,
   TerminationReason,
   WindowsJobManager,
 } from "./types.js";

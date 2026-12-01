@@ -68,6 +68,8 @@ export interface ProjectMergeQueueOptions {
   readonly model?: ProjectIntegratorModel;
   readonly hooks?: MergeQueueHooks;
   readonly integrationWorktree?: string;
+  readonly telemetryDbPath?: string;
+  readonly artifactRoot?: string;
   /** Called after this queue commits, so the project writer can adopt the new data_version. */
   readonly onCommitted?: () => void;
 }
@@ -130,7 +132,10 @@ export class ProjectMergeQueue {
     this.engine = new ProjectIntegratorEngine(options.model);
     this.lease = new RefLeasePort(this.db, options.repo, this.now);
     this.worktrees = new MergeWorktreePort(this.db, options.repo, this.now);
-    this.gate = new CombinedRegressionGate();
+    this.gate = new CombinedRegressionGate({
+      ...(options.telemetryDbPath ? { telemetryDbPath: options.telemetryDbPath } : {}),
+      ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
+    });
   }
 
   enqueue(request: MergeFeatureRequest): string {
