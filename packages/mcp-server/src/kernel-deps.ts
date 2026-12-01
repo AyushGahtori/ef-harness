@@ -37,6 +37,8 @@ export interface KernelAttemptPorts {
   readonly artifacts: DbArtifactManager;
   readonly cas: CasBlobStore;
   readonly projectId: string;
+  /** When set, `harness.read_result` declares only artifacts this attempt owns in `artifact_refs`. */
+  readonly attemptId?: string;
   readonly worktreePath: string;
   readonly epoch: EpochAuthority;
   readonly submissions: TaskHoldAndSubmissionRepo;
@@ -226,6 +228,8 @@ export function bindReadResultArtifacts(input: {
   readonly cas: CasBlobStore;
   readonly state: ProjectStateDb;
   readonly projectId: string;
+  /** Absent means nothing is declared. A present id is declared only by an `artifact_refs` attempt row. */
+  readonly attemptId?: string;
 }): ArtifactManager {
   return {
     async readResult(lookup) {
@@ -241,7 +245,7 @@ export function bindReadResultArtifacts(input: {
           status: located.retention === "evidence" ? "accepted" : "draft",
           kind: located.kind,
           visibility: "visible",
-          declared: true,
+          declared: attemptOwnsArtifact(input.state, lookup.artifactId, input.attemptId),
           content,
           source: lookup.artifactId,
           ...(slices ? { slices } : {}),
@@ -293,7 +297,13 @@ export function createKernelAttemptMcpDeps(input: KernelAttemptPorts): AttemptMc
     submissions: input.submissions,
     docs: input.docs,
     runner: adaptRunner(engine, input.worktreePath, isolation),
-    artifacts: bindReadResultArtifacts(input),
+    artifacts: bindReadResultArtifacts({
+      artifacts: input.artifacts,
+      cas: input.cas,
+      state: input.state,
+      projectId: input.projectId,
+      ...(input.attemptId !== undefined ? { attemptId: input.attemptId } : {}),
+    }),
     startService: adaptStartService(input.startService, isolation),
     askOwner: input.askOwner,
     disputeTest: input.disputeTest,
@@ -380,6 +390,15 @@ function logPage(artifactId: string, text: string): ArtifactLogPage {
     kind: "log",
     source: artifactId,
   };
+}
+
+function attemptOwnsArtifact(state: ProjectStateDb, artifactId: string, attemptId: string | undefined): boolean {
+  if (attemptId === undefined || attemptId.length === 0) return false;
+  const row = state.writer.get(
+    "SELECT owner_id FROM artifact_refs WHERE artifact = ? AND owner_kind = 'attempt' AND owner_id = ?",
+    [artifactId, attemptId],
+  );
+  return rowField(row, "owner_id") === attemptId;
 }
 
 function lookupBlob(
