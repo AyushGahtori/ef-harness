@@ -65,6 +65,7 @@ function engineFor(root: string, repo: string, beforeCas?: (info: { newSha: stri
     repo,
     stateFile: path.join(root, "state.db"),
     now: () => Date.parse("2026-11-22T00:00:00.000Z"),
+    runUnsandboxed: true,
     ...(beforeCas ? { beforeCas } : {}),
   });
 }

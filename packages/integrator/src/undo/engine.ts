@@ -16,6 +16,7 @@ export interface FeatureUndoEngineOptions {
   readonly stateFile: string;
   readonly now?: () => number;
   readonly beforeCas?: ExecutorDeps["beforeCas"];
+  readonly runUnsandboxed?: boolean;
 }
 
 export class FeatureUndoEngine {
@@ -41,7 +42,9 @@ export class FeatureUndoEngine {
     this.analyzer = new FeatureUndoInventoryAnalyzer(this.git, this.graph, this.usage);
     this.ownership = new SharedOwnershipTransferPlanner();
     this.dialog = new UndoDataRetentionDialog();
-    this.gate = new CombinedRegressionGatePort();
+    this.gate = new CombinedRegressionGatePort({
+      ...(options.runUnsandboxed !== undefined ? { runUnsandboxed: options.runUnsandboxed } : {}),
+    });
     this.lease = new RefLeasePort(this.graph, this.git, now);
     this.halt = new ActiveTaskHaltPort(this.graph);
     this.inbox = new InboxRetirementPort(this.graph);

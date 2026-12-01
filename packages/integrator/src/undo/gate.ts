@@ -10,6 +10,8 @@ import type { RegressionReport, StaticAuditReport } from "./types.js";
  * The undone feature's files are already gone, so its tests are not executed.
  */
 export class CombinedRegressionGatePort {
+  constructor(private readonly options: { readonly runUnsandboxed?: boolean } = {}) {}
+
   async run(worktree: string, undone: readonly string[], audit: StaticAuditReport): Promise<RegressionReport> {
     const skipped = new Set(undone);
     const scripts = listFeatureTests(worktree).filter((script) => !skipped.has(featureIdFromPath(script)));
@@ -21,7 +23,9 @@ export class CombinedRegressionGatePort {
     const failed: string[] = [];
     const passed: string[] = [];
     if (!audit.ok) failed.push("STATIC_AUDIT");
-    const gate = new CombinedRegressionGate();
+    const gate = new CombinedRegressionGate({
+      ...(this.options.runUnsandboxed !== undefined ? { runUnsandboxed: this.options.runUnsandboxed } : {}),
+    });
     try {
       const result = await gate.run({
         repo: worktree,

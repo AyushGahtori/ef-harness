@@ -107,7 +107,10 @@ describe("ACP supervision and mounts", () => {
       mode: "wrapped" as const,
       homeDir: os.homedir(),
     };
-    for (let index = 0; index < 5; index += 1) policy.decide(context, { kind: "read", path: path.join(root, "src", "app.ts") });
+    for (let index = 0; index < 5; index += 1) {
+      policy.decide(context, { kind: "read", path: path.join(root, "src", "app.ts") });
+      policy.decide(context, { kind: "edit", path: path.join(root, "src", "app.ts") });
+    }
     const read = policy.decide(context, { kind: "read", path: path.join(root, "src", "app.ts") });
     const write = policy.decide(context, { kind: "edit", path: path.join(root, "src", "app.ts") });
     const ssh = policy.decide(context, { kind: "read", path: path.join(os.homedir(), ".ssh", "id_ed25519") });

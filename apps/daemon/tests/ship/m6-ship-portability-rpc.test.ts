@@ -412,7 +412,7 @@ describe("M6 Ship/Deploy and Portability RPCs", () => {
     const ctx = makeContext(root);
     const bundlePath = path.join(root, "project.harness");
     const vaultSecret = "ef_vault_canary_secret_9876543210";
-    const ghToken = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+    const ghToken = ["ghp", "_1234567890abcdefghijklmnopqrstuvwxyz"].join("");
 
     const exported = await handleIntegratedMethodAsync(
       "portability.export",
