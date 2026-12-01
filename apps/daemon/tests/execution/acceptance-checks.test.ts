@@ -210,12 +210,14 @@ describe("check execution through the sandbox", () => {
   it("passes only when the observed value equals the expectation", async () => {
     const dir = workspace("ef-check-pass-");
     writeModule(dir, "src/hello.ts", HELLO_SOURCE);
-    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test" });
+    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test", runUnsandboxed: true, unsandboxedOptIn: true });
     try {
       const passed = await sandbox.runner.run({ attemptId: "att-1", checkoutPath: dir, spec: HELLO_CHECK });
       expect(passed.status).toBe("pass");
       expect(passed.observed).toBe("Hello, World!");
       expect(passed.tier).toBe("UNSANDBOXED");
+      expect(passed.unsandboxedOptIn).toBe(true);
+      expect(passed.provider).toBeNull();
       expect(passed.stdout).toContain("ef-oracle@1");
 
       const mismatched = await sandbox.runner.run({
@@ -238,7 +240,7 @@ describe("check execution through the sandbox", () => {
       "src/hello.ts",
       'throw new Error("EF_HARNESS_CONTRACT_STUB_NOT_IMPLEMENTED");\n',
     );
-    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test" });
+    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test", runUnsandboxed: true, unsandboxedOptIn: true });
     try {
       const run = await sandbox.runner.run({ attemptId: "att-stub", checkoutPath: dir, spec: HELLO_CHECK });
       expect(run.status).toBe("fail");
@@ -253,7 +255,7 @@ describe("red-before-green", () => {
   it("accepts a genuine behavioral red produced by the contract stub", async () => {
     const dir = workspace("ef-rbg-red-");
     writeModule(dir, "README.md", "# base\n");
-    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test" });
+    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test", runUnsandboxed: true, unsandboxedOptIn: true });
     try {
       const verdict = await proveRedBeforeGreen({
         checks: [HELLO_CHECK],
@@ -274,7 +276,7 @@ describe("red-before-green", () => {
   it("rejects a check that is already green on base", async () => {
     const dir = workspace("ef-rbg-green-");
     writeModule(dir, "src/hello.ts", HELLO_SOURCE);
-    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test" });
+    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test", runUnsandboxed: true, unsandboxedOptIn: true });
     try {
       const verdict = await proveRedBeforeGreen({
         checks: [HELLO_CHECK],
@@ -292,7 +294,7 @@ describe("red-before-green", () => {
   it("rejects a base failure that proves nothing about behavior", async () => {
     const dir = workspace("ef-rbg-boom-");
     writeModule(dir, "src/hello.ts", 'throw new Error("boom");\n');
-    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test" });
+    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test", runUnsandboxed: true, unsandboxedOptIn: true });
     try {
       const verdict = await proveRedBeforeGreen({
         checks: [HELLO_CHECK],
@@ -312,7 +314,7 @@ describe("red-before-green", () => {
 
   it("refuses an empty check list instead of accepting on file existence", async () => {
     const dir = workspace("ef-rbg-none-");
-    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test" });
+    const sandbox = createCheckSandbox({ dataDir: dir, projectId: "test", runUnsandboxed: true, unsandboxedOptIn: true });
     try {
       const verdict = await proveRedBeforeGreen({
         checks: [],

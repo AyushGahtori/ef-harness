@@ -460,6 +460,8 @@ export async function runGreenfieldJourney(ctx: LifecycleContext): Promise<{
         }
       },
     });
+    // This host may have no Tier A/B/D. The opt-in is explicit; a launchable tier still wins.
+    buildRuntime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
     // The fake agent writes real files into its worktree (see `[ef-write]` in its brief); the
     // coordinator counts attempts from its own events, so no test callback touches the tree.
     const result = await coordinator.startBuild(buildRuntime, {

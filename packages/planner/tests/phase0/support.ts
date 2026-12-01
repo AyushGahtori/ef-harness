@@ -29,7 +29,12 @@ export async function openStack(
 ): Promise<OpenedStack> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), `ef-p0-${name}-`));
   const paths = stackPaths(root);
-  const stack = await createPhase0Stack({ ...paths, ...options, initRepo: options.initRepo !== false });
+  const stack = await createPhase0Stack({
+    ...paths,
+    runUnsandboxed: true,
+    ...options,
+    initRepo: options.initRepo !== false,
+  });
   return {
     root,
     metaRoot: paths.metaRoot,

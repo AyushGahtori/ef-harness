@@ -283,6 +283,7 @@ describe("BuildCoordinator post-build final audit", () => {
         onEvents: (batch) => events.push(...batch),
       });
 
+      runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
       const result = await coordinator.startBuild(runtime, {
         skipPhase0: true,
         taskExecutor: async (ctx) => {

@@ -2,13 +2,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { FeaturePlanDatabase } from "@ef-harness/planner";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
-import { HarnessRunEngine, LocalArtifactManager } from "@ef-harness/sandbox";
+import { HarnessRunEngine, LocalArtifactManager, createHostSandboxSelector } from "@ef-harness/sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { tempProfile } from "../bootstrap/support.js";
 
 const createAttemptToolbox = runtimeAcp.createAttemptToolbox;
+
+function commandEngine(artifacts: LocalArtifactManager, artifactRoot: string): HarnessRunEngine {
+  return new HarnessRunEngine({
+    artifacts,
+    artifactRoot,
+    isolation: createHostSandboxSelector({
+      settings: { runUnsandboxed: true, pinTierDForLinuxParity: false },
+    }),
+  });
+}
 
 const cleanup: string[] = [];
 
@@ -148,7 +158,7 @@ async function withTwoAttempts(
   const worktree = path.join(dir, "wt");
   fs.mkdirSync(worktree, { recursive: true });
   const artifacts = new LocalArtifactManager(path.join(dir, "artifacts"));
-  const engine = new HarnessRunEngine({ artifacts, artifactRoot: path.join(dir, "artifacts") });
+  const engine = commandEngine(artifacts, path.join(dir, "artifacts"));
   const leases: Array<Awaited<ReturnType<typeof runtimeAcp.openAttemptMcpLease>>> = [];
   try {
     seedAttempt(opened.project);
@@ -162,6 +172,7 @@ async function withTwoAttempts(
         worktreePath: worktree,
         engine,
         artifacts,
+        unsandboxedOptIn: true,
       });
     const open = (attemptId: string) =>
       runtimeAcp.openAttemptMcpLease({
@@ -197,7 +208,7 @@ describe("attempt toolbox", () => {
     const worktree = path.join(dir, "wt");
     fs.mkdirSync(worktree, { recursive: true });
     const artifacts = new LocalArtifactManager(path.join(dir, "artifacts"));
-    const engine = new HarnessRunEngine({ artifacts, artifactRoot: path.join(dir, "artifacts") });
+    const engine = commandEngine(artifacts, path.join(dir, "artifacts"));
     try {
       seedAttempt(opened.project);
       const toolbox = createAttemptToolbox({
@@ -209,6 +220,7 @@ describe("attempt toolbox", () => {
         worktreePath: worktree,
         engine,
         artifacts,
+        unsandboxedOptIn: true,
       });
 
       const node = await toolbox.knowledge.get({ id: "req-1", latest: true });
@@ -241,7 +253,7 @@ describe("attempt toolbox", () => {
     const worktree = path.join(dir, "wt");
     fs.mkdirSync(worktree, { recursive: true });
     const artifacts = new LocalArtifactManager(path.join(dir, "artifacts"));
-    const engine = new HarnessRunEngine({ artifacts, artifactRoot: path.join(dir, "artifacts") });
+    const engine = commandEngine(artifacts, path.join(dir, "artifacts"));
     try {
       seedAttempt(opened.project);
       opened.project.writer.prepare("UPDATE attempts SET state = 'accepted' WHERE id = ?").run([ATTEMPT]);
@@ -254,6 +266,7 @@ describe("attempt toolbox", () => {
         worktreePath: worktree,
         engine,
         artifacts,
+        unsandboxedOptIn: true,
       });
       await expect(
         toolbox.epoch.assertCurrentEpoch({ projectId: PROJECT, taskId: TASK, attemptId: ATTEMPT, epoch: EPOCH }),
@@ -273,7 +286,7 @@ describe("attempt toolbox", () => {
     const worktree = path.join(dir, "wt");
     fs.mkdirSync(worktree, { recursive: true });
     const artifacts = new LocalArtifactManager(path.join(dir, "artifacts"));
-    const engine = new HarnessRunEngine({ artifacts, artifactRoot: path.join(dir, "artifacts") });
+    const engine = commandEngine(artifacts, path.join(dir, "artifacts"));
     try {
       const featureDb = FeaturePlanDatabase.fromState(opened.project);
       featureDb.transaction(() => {
@@ -326,6 +339,7 @@ describe("attempt toolbox", () => {
         worktreePath: worktree,
         engine,
         artifacts,
+        unsandboxedOptIn: true,
       });
 
       for (let i = 0; i < 11; i += 1) {
@@ -352,7 +366,7 @@ describe("attempt toolbox", () => {
     const worktree = path.join(dir, "wt");
     fs.mkdirSync(worktree, { recursive: true });
     const artifacts = new LocalArtifactManager(path.join(dir, "artifacts"));
-    const engine = new HarnessRunEngine({ artifacts, artifactRoot: path.join(dir, "artifacts") });
+    const engine = commandEngine(artifacts, path.join(dir, "artifacts"));
     try {
       seedAttempt(opened.project);
       const toolbox = createAttemptToolbox({
@@ -364,6 +378,7 @@ describe("attempt toolbox", () => {
         worktreePath: worktree,
         engine,
         artifacts,
+        unsandboxedOptIn: true,
       });
       const server = {
         callTool: async (name: string, args: unknown): Promise<unknown> => {

@@ -3147,6 +3147,10 @@ export class BuildCoordinator {
         },
       },
     ]);
+    const choice =
+      this.sandboxChoice ??
+      (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+    this.sandboxChoice = choice;
     const stack = await createPhase0Stack({
       root: phase0Root,
       statePath: path.join(dataDir, "phase0-state.json"),
@@ -3154,6 +3158,7 @@ export class BuildCoordinator {
       initRepo: false,
       baseline: null,
       now: this.now,
+      runUnsandboxed: choice.unsandboxedOptIn,
     });
     try {
       const controller: Phase0ExecutionController = stack.controller;

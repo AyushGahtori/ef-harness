@@ -184,7 +184,7 @@ describe("Phase0ExecutionController", () => {
     await first.stack.dispose();
     const index = opened.indexOf(first);
     if (index >= 0) opened.splice(index, 1);
-    const second = await createPhase0Stack({ ...paths, initRepo: false, worker: counted.worker });
+    const second = await createPhase0Stack({ ...paths, initRepo: false, worker: counted.worker, runUnsandboxed: true });
     opened.push({
       root: first.root,
       metaRoot: first.metaRoot,

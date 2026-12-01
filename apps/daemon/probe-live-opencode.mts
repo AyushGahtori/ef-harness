@@ -159,6 +159,10 @@ if (stage === "relay") {
       for (const event of events) console.log("event", event.type, JSON.stringify(event.payload).slice(0, 240));
     },
   });
+  // Docker is not on this host. The opt-in is recorded so a missing A/B/D tier
+  // runs unsandboxed and says so. openEnforcingSelector still prefers a real tier.
+  runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
+  console.log("tier_policy", "no docker; sandbox_run_unsandboxed=true; A/B/D still wins when launchable");
   const started = Date.now();
   const result = await coordinator.startBuild(runtime, {
     maxRetriesPerTask: 1,

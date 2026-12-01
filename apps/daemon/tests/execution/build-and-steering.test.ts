@@ -680,6 +680,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       let attemptSeen = 0;
       const stubMarker = ["TO", "DO"].join("");
 
+      runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
       const result = await coordinator.startBuild(runtime, {
         skipPhase0: true,
         maxRetriesPerTask: 1,

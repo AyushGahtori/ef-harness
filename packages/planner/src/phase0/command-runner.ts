@@ -1,13 +1,18 @@
-import { openHarnessRunEngine } from "../harness-engine.js";
+import { SandboxTierHoldError } from "@ef-harness/sandbox";
+import { openHarnessRunEngine, type OpenHarnessRunEngineOptions } from "../harness-engine.js";
 import type { CommandOutcome, CommandRequest, CommandRunner } from "./ports.js";
 
 /**
  * Gate 0 commands run inside `HarnessRunEngine`. The engine owns the process
- * tree, so Phase 0 does not spawn an unsandboxed host command.
+ * tree. An unsandboxed run happens only when the caller passes that opt-in.
  */
 export class NodeCommandRunner implements CommandRunner {
   readonly runs: string[] = [];
-  private readonly engine = openHarnessRunEngine();
+  private readonly engine;
+
+  constructor(options: OpenHarnessRunEngineOptions = {}) {
+    this.engine = openHarnessRunEngine(options);
+  }
 
   async run(request: CommandRequest, cwd: string): Promise<CommandOutcome> {
     this.runs.push(request.id);
@@ -29,6 +34,7 @@ export class NodeCommandRunner implements CommandRunner {
         durationMs: Math.max(0, Math.round(result.durationMs)),
       };
     } catch (error) {
+      if (error instanceof SandboxTierHoldError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       return { exitCode: 127, stdout: "", stderr: message, durationMs: Math.max(0, Date.now() - started) };
     }

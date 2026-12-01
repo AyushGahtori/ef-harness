@@ -28,6 +28,8 @@ export interface Phase0StackOptions {
   readonly knownBaselineFailures?: readonly string[];
   readonly leakTeardowns?: number;
   readonly now?: () => number;
+  /** Explicit project opt-in. Isolation stays attached either way. */
+  readonly runUnsandboxed?: boolean;
 }
 
 export interface Phase0Stack {
@@ -50,7 +52,7 @@ export async function createPhase0Stack(options: Phase0StackOptions): Promise<Ph
   const cas = new MemoryContentStore();
   const testEnv = new LocalTestEnvOrchestrator(options.leakTeardowns ?? 0);
   const worker = options.worker ?? new DefaultPhase0Worker();
-  const inner = new NodeCommandRunner();
+  const inner = new NodeCommandRunner({ runUnsandboxed: options.runUnsandboxed === true });
   const commands = options.commandExits ? new OverridingCommandRunner(inner, options.commandExits) : inner;
   const baseline =
     options.baseline === undefined
