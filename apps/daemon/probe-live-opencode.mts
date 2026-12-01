@@ -147,7 +147,6 @@ if (stage === "relay") {
     projectRuntime: runtimeMgr,
     modelGateway,
     canvasSessionFor: (active) => openCanvasDaemonSession({ state: active.stateDb, profileDir }),
-    disableZ3Wasm: true,
   });
   const coordinator = new BuildCoordinator({
     projectRuntime: runtimeMgr,
@@ -162,9 +161,7 @@ if (stage === "relay") {
   });
   const started = Date.now();
   const result = await coordinator.startBuild(runtime, {
-    skipPhase0: true,
     maxRetriesPerTask: 1,
-
   });
   console.log("result", result.status, result.message, "accepted", result.acceptedTaskIds, "ms", Date.now() - started);
   try {
