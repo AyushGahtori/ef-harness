@@ -50,11 +50,47 @@ export function statSync() { return chain; }
 export function homedir() { return "/"; }
 export function tmpdir() { return "/tmp"; }
 export function platform() { return "browser"; }
+export const MessageChannel = chain;
+export const EventEmitter = chain;
+export const randomUUID = () => "00000000-0000-4000-8000-000000000000";
+export const spawn = chain;
+export const spawnSync = () => ({ status: 0, stdout: "", stderr: "" });
+export const execFileSync = chain;
+export const DatabaseSync = chain;
+export const getRandomValues = (value) => value;
+export const Worker = chain;
+export const createRequire = () => chain;
+export const setTimeout = chain;
+export const setImmediate = chain;
+export const access = chain;
+export const chmod = chain;
+export const chmodSync = chain;
+export const timingSafeEqual = () => false;
+export const zstdCompressSync = (value) => value;
+export const zstdDecompressSync = (value) => value;
+export const createZstdCompress = chain;
+export const createZstdDecompress = chain;
+export const open = chain;
+export const Readable = chain;
+export const Transform = chain;
+export const Writable = chain;
+export const pipeline = chain;
+export const readdirSync = () => [];
+export const renameSync = chain;
+export const unlinkSync = chain;
+export const mkdir = chain;
+export const readdir = async () => [];
+export const readFile = async () => "";
+export const rename = chain;
+export const rm = chain;
+export const stat = chain;
+export const unlink = chain;
+export const once = chain;
 export default chain;
 `;
 
 const nodeBuiltins =
-  /^(node:)?(fs|path|url|crypto|os|buffer|stream|util|events|string_decoder|async_hooks|perf_hooks|module|child_process|net|tls|http|https|zlib|assert|tty|worker_threads)$/;
+  /^(node:.+|(fs|path|url|crypto|os|buffer|stream|util|events|string_decoder|async_hooks|perf_hooks|module|child_process|net|tls|http|https|zlib|assert|tty|worker_threads)(\/.+)?)$/;
 
 await esbuild.build({
   absWorkingDir: rendererRoot,
@@ -68,6 +104,9 @@ await esbuild.build({
   legalComments: "none",
   define: {
     "process.env.NODE_ENV": '"production"',
+  },
+  banner: {
+    js: 'var process = globalThis.process || { env: { NODE_ENV: "production" }, platform: "browser", uptime: function () { return 0; }, cwd: function () { return "/"; }, versions: {}, nextTick: function (fn) { Promise.resolve().then(fn); } };',
   },
   alias: {
     "react-dom/server": serverBrowser,
@@ -114,7 +153,8 @@ const html = `<!DOCTYPE html>
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "index.html"), html);
 const bundled = fs.readFileSync(path.join(outDir, "app.js"), "utf8");
-if (/\bfrom\s+["']node:|\brequire\(\s*["']node:|import\s*\(\s*["']node:/.test(bundled)) {
+const executable = bundled.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, '""');
+if (/\bfrom\s+["']node:|\brequire\(\s*["']node:|import\s*\(\s*["']node:/.test(executable)) {
   throw new Error("renderer bundle still imports node:");
 }
 const cssPath = path.join(outDir, "app.css");
