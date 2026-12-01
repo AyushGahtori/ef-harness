@@ -107,7 +107,7 @@ if (stage === "relay") {
       .run([id, kind, `hash-${id}`, title, text, JSON.stringify(fields), cs, rev, rev]);
   };
   node("feat-live", "feature", "Greeting feature", "", { feature: "feat-live", surface: "web" });
-  node("req-live", "spec_item", "Greets a name", "When greet is called with a name it returns Hello, <name>", {
+  node("req-live", "spec_item", "Greets a name", "When greet is called with a name it returns Hello, <name>!", {
     feature: "feat-live",
     text: "Greets a name",
   });
