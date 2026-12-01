@@ -20,6 +20,7 @@ import {
 import { SignedComponentDownloader, type DownloadProgress } from "./components/index.js";
 import { RedactedDiagnosticsBundleExporter } from "./diagnostics/bundle-exporter.js";
 import { DiagnosticsMetricsAggregator } from "./diagnostics/metrics-aggregator.js";
+import type { ResourceTelemetryFeed } from "./diagnostics/live-telemetry.js";
 import type { PacketSecurityRedactorPort } from "./diagnostics/ports.js";
 import { rebuildTelemetryDatabase } from "./diagnostics/telemetry-db.js";
 import { dispatchCanvasDaemon, type CanvasDaemonSession } from "./canvas/session.js";
@@ -33,6 +34,7 @@ export interface IntegratedDaemonContext {
   replaceTelemetry(next: TelemetryDb): void;
   pauseBuild(): void;
   canvasSession?: () => CanvasDaemonSession;
+  readonly resourceTelemetry?: ResourceTelemetryFeed | null;
 }
 
 export type IntegratedDispatch =
@@ -150,12 +152,19 @@ function downloaderFor(profileDir: string): SignedComponentDownloader {
 }
 
 function metrics(ctx: IntegratedDaemonContext): unknown {
+  const feed = ctx.resourceTelemetry ?? null;
   const snapshot = new DiagnosticsMetricsAggregator({
     telemetryPath: ctx.telemetry().filePath,
     stateDbPath: ctx.statePath,
     globalDbPath: ctx.globalPath,
-    ringBuffer: { readSince: () => [] },
-    pressure: { current: () => null, history: () => [] },
+    ringBuffer: { readSince: (sinceMs) => (feed && feed.error === null ? [...feed.readSamples(sinceMs)] : []) },
+    pressure: {
+      current: () => (feed && feed.error === null ? feed.currentPressure() : null),
+      history: () => {
+        const point = feed && feed.error === null ? feed.currentPressure() : null;
+        return point ? [point] : [];
+      },
+    },
     footprints: { list: () => [] },
     backup: { lastVerifiedAt: () => null },
     providers: { current: () => [] },
@@ -166,6 +175,9 @@ function metrics(ctx: IntegratedDaemonContext): unknown {
     generatedAt: snapshot.generatedAt,
     telemetryAvailable: snapshot.telemetryAvailable,
     databases: snapshot.databases,
+    currentPressure: feed?.currentPressure() ?? snapshot.currentPressure,
+    hardwareSamples: feed?.readSamples(snapshot.generatedAt - 60_000) ?? [],
+    collectorError: feed?.error ?? null,
   };
 }
 

@@ -1,3 +1,4 @@
+import { FrameCodec, JSON_RPC_CHANNEL } from "@ef-harness/ipc";
 import {
   createDaemonSnapshot,
   parseDiscoverySection,
@@ -36,6 +37,12 @@ const FORWARDED_RPC_METHODS = new Set([
   "project.open",
   "project.create",
   "connections.list",
+  "diagnostics.metrics",
+  "diagnostics.bundle",
+  "fetchDiffRange",
+  "fetchLogChunk",
+  "fetchScreenshot",
+  "sliceForTask",
   "plan.get",
   "plan.approveStart",
   "build.start",
@@ -58,7 +65,7 @@ export class LivePreloadPort implements PreloadMessagePort {
 
   private connected = false;
   private port: FramePort | null = null;
-  private pending: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+  private readonly frames = new FrameCodec();
   private outbound: ShellPortMessage[] = [];
   private methods = new Map<number, string>();
   private listeners = new Set<(message: ShellPortMessage) => void>();
@@ -109,8 +116,21 @@ export class LivePreloadPort implements PreloadMessagePort {
     }
     const bytes = readBytes(data);
     if (!bytes) return;
-    for (const frame of this.pushFrames(bytes)) {
-      this.handleJson(new TextDecoder().decode(frame));
+    let decoded;
+    try {
+      decoded = this.frames.push(bytes);
+    } catch {
+      this.frames.reset();
+      return;
+    }
+    for (const frame of decoded) {
+      if (frame.channel === JSON_RPC_CHANNEL) {
+        this.handleJson(new TextDecoder().decode(frame.payload));
+        continue;
+      }
+      if (frame.streamId !== null) {
+        this.emit({ jsonrpc: "2.0", method: "stream.chunk", params: { streamId: frame.streamId, bytes: frame.payload } });
+      }
     }
   }
 
@@ -170,35 +190,6 @@ export class LivePreloadPort implements PreloadMessagePort {
     for (const listener of this.listeners) listener(message);
   }
 
-  private pushFrames(chunk: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike>[] {
-    this.pending = this.pending.byteLength === 0 ? chunk.slice() : concat(this.pending, chunk);
-    const frames: Uint8Array<ArrayBufferLike>[] = [];
-    while (this.pending.byteLength >= 5) {
-      const view = new DataView(this.pending.buffer, this.pending.byteOffset, this.pending.byteLength);
-      const declared = view.getUint32(0, false);
-      if (declared > 1_048_576) {
-        this.pending = new Uint8Array(0);
-        break;
-      }
-      const channel = view.getUint8(4);
-      if (channel === 0) {
-        const total = 5 + declared;
-        if (this.pending.byteLength < total) break;
-        frames.push(this.pending.slice(5, total));
-        this.pending = this.pending.slice(total);
-        continue;
-      }
-      if (channel === 1) {
-        const total = 9 + declared;
-        if (this.pending.byteLength < total) break;
-        this.pending = this.pending.slice(total);
-        continue;
-      }
-      this.pending = new Uint8Array(0);
-      break;
-    }
-    return frames;
-  }
 }
 
 function requestId(message: ShellPortMessage): { id: number; method: string } | null {
@@ -288,13 +279,6 @@ function encodeJsonFrame(payload: Uint8Array): Uint8Array {
   new DataView(out.buffer).setUint32(0, payload.byteLength, false);
   out[4] = 0;
   out.set(payload, 5);
-  return out;
-}
-
-function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
-  const out = new Uint8Array(left.byteLength + right.byteLength);
-  out.set(left, 0);
-  out.set(right, left.byteLength);
   return out;
 }
 

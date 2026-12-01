@@ -18,7 +18,12 @@ export type ShellDownlink =
       method: "snapshot";
       params: { snapshot: DaemonSnapshot };
     }
-  | { jsonrpc: "2.0"; method: "disconnected" };
+  | { jsonrpc: "2.0"; method: "disconnected" }
+  | {
+      jsonrpc: "2.0";
+      method: "stream.chunk";
+      params: { streamId: number; bytes: Uint8Array };
+    };
 
 export interface TelemetryMetricMessage {
   jsonrpc: "2.0";
@@ -147,6 +152,7 @@ export class EventStreamSubscriber {
       this.handlers.onSnapshot(message.params.snapshot);
       return;
     }
+    if (message.method === "stream.chunk") return;
     if (this.resyncing) return;
     if (message.params.stream_epoch !== this.epoch) {
       const latest = message.params.events.at(-1)?.seq ?? this.lastApplied;

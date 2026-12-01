@@ -219,12 +219,9 @@ export class HarnessRunEngine {
     let reportedTier: SandboxTier = "UNSANDBOXED";
     let reportedMode = slot.mode;
     try {
-      const isolated = await this.resolveIsolation(request, commandId, decision.segments);
-      if (isolated) {
-        reportedTier = isolated.tier;
-        reportedMode = isolated.mode;
-        bind({ tier: reportedTier, mode: reportedMode });
-      }
+      // A selector decision is not the sandbox the process ran in. `this.jobs` still executes
+      // the command. Report a non-UNSANDBOXED tier only after a provider or job contains the pid.
+      await this.resolveIsolation(request, commandId, decision.segments);
       osHandle = await this.openOsJob(commandId, limits);
       job = this.jobs.createJob(limits);
       markNodeModulesReadOnly(request.worktreePath);

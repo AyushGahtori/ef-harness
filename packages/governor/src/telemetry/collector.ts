@@ -143,6 +143,10 @@ export class WindowsResourceTelemetryCollector {
     return this.ring.latest();
   }
 
+  samplesSince(atMs: number): HardwareSnapshot[] {
+    return this.ring.since(atMs);
+  }
+
   pendingDelay(): number | null {
     return pollIntervalMs(this.mode);
   }

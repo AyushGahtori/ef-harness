@@ -18,6 +18,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@ef-harness/ipc": "workspace:*",
     "@ef-harness/shared-contracts": "workspace:*",
     "@xyflow/react": "^13.0.2",
     "elkjs": "^0.10.0",

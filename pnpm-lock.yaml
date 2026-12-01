@@ -259,6 +259,9 @@ importers:
 
   apps/renderer:
     dependencies:
+      '@ef-harness/ipc':
+        specifier: workspace:*
+        version: link:../../packages/ipc
       '@ef-harness/shared-contracts':
         specifier: workspace:*
         version: link:../../packages/shared-contracts

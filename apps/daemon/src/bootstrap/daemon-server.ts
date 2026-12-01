@@ -22,6 +22,7 @@ import {
   type UsageReceiptInput,
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
+import { openResourceTelemetry, type ResourceTelemetryFeed } from "../diagnostics/live-telemetry.js";
 import {
   BINARY_CHUNK_BYTES,
   CURRENT_PROTOCOL,
@@ -178,6 +179,8 @@ export class HarnessDaemon {
   private pipelineOrchestrator: PipelineOrchestrator | null = null;
   private buildCoordinator: BuildCoordinator | null = null;
   private steeringHandler: SteeringHandler | null = null;
+  private resourceTelemetry: ResourceTelemetryFeed | null = null;
+  private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
 
   constructor(private readonly opts: HarnessdOptions) {
@@ -256,6 +259,14 @@ export class HarnessDaemon {
     if (this.opts.simTask && (!this.task.wasRestored() || this.task.isActive())) {
       this.task.begin(this.opts.simStepMs, () => this.publish("task.state"));
     }
+    this.resourceTelemetryPromise = openResourceTelemetry().then((feed) => {
+      if (this.stopped) {
+        void feed.close();
+        return feed;
+      }
+      this.resourceTelemetry = feed;
+      return feed;
+    });
     this.writeReady();
     this.log("info", "harnessd listening");
     this.touchIdle();
@@ -287,6 +298,9 @@ export class HarnessDaemon {
     if (this.steeringHandler) {
       this.steeringHandler.close();
     }
+    const telemetry = this.resourceTelemetry ?? (this.resourceTelemetryPromise ? await this.resourceTelemetryPromise : null);
+    await telemetry?.close();
+    this.resourceTelemetry = null;
     for (const session of this.projectCanvasSessions.values()) {
       await session.close();
     }
@@ -668,6 +682,7 @@ export class HarnessDaemon {
         // A real build keeps its own coordinator state; lifecycle pause must reach it too.
         void this.buildCoordinator?.pauseAll(null, "lifecycle_pause").catch(() => undefined);
       },
+      resourceTelemetry: this.resourceTelemetry,
     };
   }
 

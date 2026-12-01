@@ -11,6 +11,9 @@
   ],
   "references": [
     {
+      "path": "../../packages/ipc"
+    },
+    {
       "path": "../../packages/shared-contracts"
     }
   ]

@@ -28,6 +28,10 @@ export class TelemetryRingBuffer {
     return this.items.at(-1)?.snapshot ?? null;
   }
 
+  since(atMs: number): HardwareSnapshot[] {
+    return this.items.filter((item) => item.snapshot.sampledAtMs >= atMs).map((item) => item.snapshot);
+  }
+
   get length(): number {
     return this.items.length;
   }
