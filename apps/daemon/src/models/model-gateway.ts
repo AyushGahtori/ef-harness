@@ -113,6 +113,7 @@ export interface GatewayTurnInput {
   readonly tools?: readonly ToolDefinition[];
   readonly responseSchema?: Readonly<Record<string, unknown>>;
   readonly expectJson?: boolean;
+  readonly allowUnparsedJson?: boolean;
   readonly maxOutputTokens?: number;
   readonly temperature?: number;
   readonly taskId?: string;
@@ -139,7 +140,9 @@ export interface GatewayRoleAdapter extends DiscoveryModelProtocolAdapter, Worke
 export interface ModelGatewayOptions {
   readonly connectionsCtx?: ConnectionKeyContext;
   readonly telemetry?: TelemetryDb;
+  readonly resolveTelemetry?: () => TelemetryDb | undefined;
   readonly projectId?: string;
+  readonly resolveProjectId?: () => string | undefined;
   readonly feature?: string;
   readonly taskId?: string;
   readonly budgetCapMicroUsd?: number;
@@ -150,6 +153,7 @@ export interface ModelGatewayOptions {
   readonly overrideAdapters?: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   readonly roleModels?: Partial<Record<GatewayRole, string>>;
   readonly now?: () => number;
+  readonly onUsageRecorded?: (projectId: string) => void;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
@@ -370,7 +374,9 @@ export function extractClosedJsonOutput(rawText: string): Record<string, unknown
 export class ModelGateway {
   private readonly connectionsCtx: ConnectionKeyContext | undefined;
   private readonly telemetry: TelemetryDb | undefined;
+  private readonly resolveTelemetry: (() => TelemetryDb | undefined) | undefined;
   private readonly projectId: string;
+  private readonly resolveProjectId: (() => string | undefined) | undefined;
   private readonly defaultFeature: string;
   private readonly defaultTaskId: string;
   private readonly capMicroUsd: number;
@@ -381,6 +387,7 @@ export class ModelGateway {
   private readonly overrideAdapters: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
   private readonly now: () => number;
+  private readonly onUsageRecorded: ((projectId: string) => void) | undefined;
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
   private readonly estimator: apiKeys.VersionedPriceTableEstimator;
   private readonly memoryLedger = new UsageReceiptLedger();
@@ -389,7 +396,9 @@ export class ModelGateway {
   constructor(options: ModelGatewayOptions = {}) {
     this.connectionsCtx = options.connectionsCtx;
     this.telemetry = options.telemetry;
+    this.resolveTelemetry = options.resolveTelemetry;
     this.projectId = options.projectId ?? "m1";
+    this.resolveProjectId = options.resolveProjectId;
     this.defaultFeature = options.feature ?? "model-gateway";
     this.defaultTaskId = options.taskId ?? "task-gateway";
     this.capMicroUsd = options.budgetCapMicroUsd ?? DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD;
@@ -400,6 +409,7 @@ export class ModelGateway {
     this.overrideAdapters = options.overrideAdapters ?? {};
     this.roleModelsOverride = options.roleModels ?? {};
     this.now = options.now ?? Date.now;
+    this.onUsageRecorded = options.onUsageRecorded;
     this.onLog = options.onLog;
     this.estimator = new apiKeys.VersionedPriceTableEstimator();
     this.estimator.applyPolicyUpdate({
@@ -416,6 +426,16 @@ export class ModelGateway {
     return {
       primary: this.adapterForRole("discoveryPrimary"),
       strongerReviewer: this.adapterForRole("discoveryStrongerReviewer"),
+      onValidationFailure: (event) => {
+        this.onLog?.("warn", "discovery prompt schema validation failed", {
+          projectId: this.activeProjectId(),
+          promptId: event.promptId,
+          role: event.role,
+          attempt: event.attempt,
+          issueCount: event.issues.length,
+          samplePaths: event.issues.slice(0, 6).map((i) => `${i.path}: ${i.message}`),
+        });
+      },
     };
   }
 
@@ -483,6 +503,8 @@ export class ModelGateway {
       zone2:
         "Return exactly one valid JSON object matching the closed schema in <instruction>. Do not include reasoning, prose, or markdown fences.",
       messages: [{ role: "user", text: request.prompt }],
+      expectJson: true,
+      allowUnparsedJson: true,
       feature: `discovery:${request.promptId}`,
     });
     const cleaned = stripReasoningAndFences(result.text);
@@ -605,6 +627,7 @@ export class ModelGateway {
         ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
         ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
         ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
+        ...(input.expectJson ? { expectJson: true } : {}),
       };
 
       const callOptions: AdapterCallOptions = {
@@ -642,8 +665,18 @@ export class ModelGateway {
         throw new ModelGatewayError("The provider returned an empty reply.", "provider_error");
       }
 
-      const parsed =
-        input.expectJson || input.responseSchema ? extractClosedJsonOutput(cleanedText) : undefined;
+      let parsed: Record<string, unknown> | undefined;
+      if (input.expectJson || input.responseSchema) {
+        if (input.allowUnparsedJson) {
+          try {
+            parsed = extractClosedJsonOutput(cleanedText);
+          } catch {
+            parsed = undefined;
+          }
+        } else {
+          parsed = extractClosedJsonOutput(cleanedText);
+        }
+      }
 
       const resolvedUsage = finalizeTurnUsage(finalUsage, turnRequest, rawOutput);
       const costMicroUsd = this.estimateCostMicroUsd(model, resolvedUsage);
@@ -676,10 +709,12 @@ export class ModelGateway {
   }
 
   spentMicroUsd(): number {
-    const ledger = this.telemetry ? loadUsageLedger(this.telemetry) : this.memoryLedger;
+    const telemetry = this.activeTelemetry();
+    const projectId = this.activeProjectId();
+    const ledger = telemetry ? loadUsageLedger(telemetry) : this.memoryLedger;
     let total = 0;
     for (const aggregate of ledger.apiAggregates()) {
-      if (aggregate.axis === "project" && aggregate.key === this.projectId) {
+      if (aggregate.axis === "project" && aggregate.key === projectId) {
         total += aggregate.microUsd;
       }
     }
@@ -836,9 +871,11 @@ export class ModelGateway {
     readonly taskId?: string;
     readonly feature?: string;
   }): void {
+    const projectId = this.activeProjectId();
+    const telemetry = this.activeTelemetry();
     const receipt: UsageReceiptInput = {
       timestamp: this.now(),
-      project: this.projectId,
+      project: projectId,
       feature: input.feature ?? this.defaultFeature,
       taskId: input.taskId ?? this.defaultTaskId,
       role: input.role,
@@ -863,12 +900,14 @@ export class ModelGateway {
       allowanceUsedPpm: 0,
       resetAt: 0,
     };
-    if (this.telemetry) {
-      insertUsageReceipts(this.telemetry, [receipt]);
+    if (telemetry) {
+      insertUsageReceipts(telemetry, [receipt]);
     } else {
       this.memoryLedger.insert([receipt]);
     }
+    this.onUsageRecorded?.(projectId);
     this.onLog?.("info", "model call usage recorded", {
+      projectId,
       role: input.role,
       provider: input.provider,
       model: input.model,
@@ -876,6 +915,15 @@ export class ModelGateway {
       outputTokens: input.outputTokens,
       costMicroUsd: input.costMicroUsd,
     });
+  }
+
+  private activeProjectId(): string {
+    const resolved = this.resolveProjectId?.();
+    return resolved && resolved.trim().length > 0 ? resolved.trim() : this.projectId;
+  }
+
+  private activeTelemetry(): TelemetryDb | undefined {
+    return this.resolveTelemetry?.() ?? this.telemetry;
   }
 
   private buildBridgeFetch(

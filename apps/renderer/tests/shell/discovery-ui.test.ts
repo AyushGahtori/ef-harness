@@ -268,12 +268,61 @@ describe("discovery and question card shell UI", () => {
 
     html = shell.renderHtml();
     expect(html).toContain("Known 100% (8/8)");
-    expect(html).toContain("Can start: Ready");
+    expect(html).toContain("Can start: Planning in progress...");
     expect(html).toContain("Ready to expand spec and plan.");
     expect(html).toContain('data-question-id="q-media"');
     expect(html).toContain('data-options-version="4"');
     expect(html).toContain("Chosen for you (1)");
     expect(html).toContain("Web stack: Vite + Vanilla TS");
+
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "events.batch",
+      params: {
+        stream_epoch: "epoch-1",
+        events: [
+          {
+            seq: 4,
+            streamEpoch: "epoch-1",
+            topic: "pipeline",
+            type: "pipeline.plan_preview",
+            payload: { projectId: "proj-horse", workItemId: "wi-horse", planId: "plan-1", taskCount: 4 },
+          },
+        ],
+      },
+    });
+    clock.flush(15);
+    expect(shell.renderHtml()).toContain("Can start: Ready");
+
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "events.batch",
+      params: {
+        stream_epoch: "epoch-1",
+        events: [
+          {
+            seq: 5,
+            streamEpoch: "epoch-1",
+            topic: "pipeline",
+            type: "pipeline.failed",
+            payload: {
+              projectId: "proj-horse",
+              workItemId: "wi-horse",
+              stage: "architecture",
+              reason: "stage_error",
+              message: "Architecture schema repair exhausted.",
+            },
+          },
+        ],
+      },
+    });
+    clock.flush(15);
+    const failedHtml = shell.renderHtml();
+    expect(failedHtml).toContain("Can start: Planning failed — Retry");
+    expect(failedHtml).toContain("Retry planning");
+    expect(failedHtml).toContain("Architecture schema repair exhausted.");
+    shell.activate("plan-retry");
+    expect(client.sent.some((msg) => "method" in msg && msg.method === "plan.retry")).toBe(true);
     shell.dispose();
   });
 
@@ -653,10 +702,20 @@ describe("discovery and question card shell UI", () => {
       const paint = bindProductPage(root as unknown as HTMLElement, { shell, live, update: null });
       paint();
 
-      // Click option pill
+      // Click option pill -> enters busy "Saving answer..." state & disables card controls
       const optBtn = root.querySelector('[data-option-id="opt-guest"]');
       expect(optBtn).not.toBeNull();
       root.dispatch("click", { target: optBtn });
+      expect(shell.renderHtml()).toContain("Saving answer...");
+      const disabledBtn = root.querySelector('[data-command="discovery-accept-recommended"]') as MiniButtonElement | null;
+      expect(disabledBtn?.disabled).toBe(true);
+      // Disabled click must not fire duplicate RPC
+      root.dispatch("click", { target: disabledBtn });
+      expect(client.sent.filter((m) => "method" in m && m.method === "discovery.acceptRecommended")).toHaveLength(0);
+
+      // Complete discovery.answer -> card unlocks
+      live.onRpcResult?.("discovery.answer", { accepted: true, discovery: sampleDiscovery() });
+      expect(shell.renderHtml()).not.toContain("Saving answer...");
 
       // Type free-text answer & press Enter
       const freeInput = root.querySelector("#discovery-freetext-input") as MiniInputElement;
@@ -665,12 +724,21 @@ describe("discovery and question card shell UI", () => {
       const enterEvt = new MiniKeyboardEvent({ key: "Enter", target: freeInput });
       for (const listener of windowListeners.get("keydown") ?? []) listener(enterEvt);
       expect(enterEvt.defaultPrevented).toBe(true);
+      live.onRpcResult?.("discovery.answer", { accepted: true, discovery: sampleDiscovery() });
 
-      // Action buttons
+      // Action buttons (complete each before clicking the next)
       root.dispatch("click", { target: root.querySelector('[data-command="discovery-accept-recommended"]') });
+      live.onRpcResult?.("discovery.acceptRecommended", { discovery: sampleDiscovery() });
       root.dispatch("click", { target: root.querySelector('[data-command="discovery-autopilot"]') });
+      live.onRpcResult?.("discovery.autopilot", { discovery: sampleDiscovery() });
       root.dispatch("click", { target: root.querySelector('[data-command="discovery-skip-defer"]') });
+      live.onRpcResult?.("discovery.skipOrDefer", { discovery: sampleDiscovery() });
       root.dispatch("click", { target: root.querySelector('[data-command="discovery-rephrase"]') });
+      live.onRpcResult?.("discovery.rephrase", { discovery: sampleDiscovery() });
+
+      // Surface RPC failure explicitly
+      live.onRpcResult?.("discovery.answer", { code: -32603, message: "Database busy retry failed" });
+      expect(shell.renderHtml()).toContain("Database busy retry failed");
 
       // Chosen for you override
       root.dispatch("click", { target: root.querySelector('[data-command="toggle-chosen-for-you"]') });
@@ -732,5 +800,66 @@ describe("discovery and question card shell UI", () => {
       globals.KeyboardEvent = saved.KeyboardEvent;
       globals.window = saved.window;
     }
+  });
+
+  it("renders Clear session button, dispatches project.resetSession, and applies clean snapshot sections", () => {
+    const { shell, client } = createConnectedShell({
+      snapshot: createDaemonSnapshot({
+        run: "idle",
+        projectInfo: sampleProjectInfo(),
+        discovery: sampleDiscovery(),
+      }),
+    });
+    const html = shell.renderHtml();
+    expect(html).toContain('data-command="session-clear"');
+    expect(html).toContain("Clear session");
+
+    shell.activate("session-clear");
+    expect(client.sent.some((msg) => "method" in msg && msg.method === "project.resetSession")).toBe(true);
+
+    shell.noteDiscoveryRpcResult("project.resetSession", {
+      sections: {
+        chat: { messages: [] },
+        project: {
+          projectId: "proj-horse",
+          workItemId: "wi-fresh",
+          workspaceDir: "C:\\workspaces\\horse",
+          title: "Default Project",
+          phase: "discovering",
+        },
+        discovery: {
+          ...emptyDiscoverySection(),
+          readiness: sampleReadiness({
+            known: {
+              settledTotal: 0,
+              activeDenominator: 10,
+              explicitCount: 0,
+              derivedCount: 0,
+              delegatedCount: 0,
+              defaultedCount: 0,
+              observedCount: 0,
+              deferredCount: 0,
+              openMustAsk: 0,
+              openStandard: 0,
+              partial: 0,
+              missing: 10,
+              conflict: 0,
+              pendingVerification: 0,
+              blockingCount: 0,
+            },
+            canStart: {
+              ready: false,
+              disposition: "active",
+              headline: "Tell me what you want to build.",
+              blockers: [],
+            },
+          }),
+        },
+      },
+    });
+    const refreshed = shell.renderHtml();
+    expect(refreshed).not.toContain("How should horse owners sign in to Horse Tinder?");
+    expect(refreshed).toContain("Known 0% (0/10)");
+    shell.dispose();
   });
 });

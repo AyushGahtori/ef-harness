@@ -165,6 +165,7 @@ export interface ModelTurnRequest {
   readonly previousResponseId?: string;
   readonly store?: boolean;
   readonly responseSchema?: Readonly<Record<string, unknown>>;
+  readonly expectJson?: boolean;
   readonly includeEncryptedReasoning?: boolean;
 }
 

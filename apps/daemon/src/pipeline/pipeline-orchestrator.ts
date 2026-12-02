@@ -24,6 +24,7 @@ import { ApprovalGateStore, type PersistedApprovalState } from "./approval-gate.
 import {
   ArchitectureStage,
   type ArchitectureStageAccepted,
+  type ArchitectureStageFailed,
   type ArchitectureStageReopen,
 } from "./architecture-stage.js";
 import {
@@ -77,6 +78,7 @@ export interface PipelineOrchestratorOptions {
   readonly maxLeafTasksTotal?: number;
   /** Planning time-box in milliseconds. Default 60_000. */
   readonly planningDeadlineMs?: number;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
 export interface PersistedPlanSnapshot {
@@ -136,6 +138,9 @@ export class PipelineOrchestrator {
   private readonly maxLeafTasksPerFeature: number | undefined;
   private readonly maxLeafTasksTotal: number | undefined;
   private readonly planningDeadlineMs: number | undefined;
+  private readonly onLog:
+    | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
+    | undefined;
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
   private disposed = false;
@@ -156,6 +161,7 @@ export class PipelineOrchestrator {
     this.maxLeafTasksPerFeature = options.maxLeafTasksPerFeature;
     this.maxLeafTasksTotal = options.maxLeafTasksTotal;
     this.planningDeadlineMs = options.planningDeadlineMs;
+    this.onLog = options.onLog;
   }
 
   triggerAutoIfReady(readiness: DiscoveryReadiness): void {
@@ -194,6 +200,17 @@ export class PipelineOrchestrator {
     }
   }
 
+  /** Cancel any queued pipeline tick and wait for an in-flight run without disposing the orchestrator. */
+  async cancelPendingAndWait(): Promise<void> {
+    if (this.pendingTimer) {
+      clearImmediate(this.pendingTimer);
+      this.pendingTimer = null;
+    }
+    if (this.inFlight) {
+      await this.inFlight.catch(() => undefined);
+    }
+  }
+
   async runIfReady(discoveryReadiness?: DiscoveryReadiness): Promise<PipelineRunOutcome | null> {
     if (this.disposed) return null;
     if (this.inFlight) return this.inFlight;
@@ -223,6 +240,41 @@ export class PipelineOrchestrator {
     });
     this.inFlight = promise;
     return promise;
+  }
+
+  async retry(options: { readonly wait?: boolean; readonly discoveryReadiness?: DiscoveryReadiness } = {}): Promise<
+    | PipelineRunOutcome
+    | { readonly started: true; readonly status: "running" }
+    | { readonly started: false; readonly alreadyRunning: true }
+  > {
+    if (this.disposed) {
+      return {
+        status: "rejected",
+        stage: "spec_expansion",
+        reason: "daemon_stopped",
+        errors: ["Daemon is stopping."],
+      };
+    }
+    if (this.inFlight) {
+      if (options.wait) {
+        const existing = await this.inFlight;
+        if (existing) return existing;
+      }
+      return { started: false, alreadyRunning: true };
+    }
+    const active = this.projectRuntime.activeProject();
+    if (!active) {
+      throw new Error("No active project is open for pipeline retry.");
+    }
+    if (options.wait) {
+      return this.run(options.discoveryReadiness ? { discoveryReadiness: options.discoveryReadiness } : {});
+    }
+    const promise = this.executePipeline(active, options.discoveryReadiness).finally(() => {
+      if (this.inFlight === promise) this.inFlight = null;
+    });
+    this.inFlight = promise;
+    void promise.catch(() => undefined);
+    return { started: true, status: "running" };
   }
 
   planSnapshotSection(runtime: ActiveProjectRuntime | null): PlanSnapshotSection {
@@ -458,10 +510,11 @@ export class PipelineOrchestrator {
       canvasSession,
       modelGateway: this.modelGateway,
       ...(this.architectModel ? { model: this.architectModel } : {}),
+      ...(this.onLog ? { onLog: this.onLog } : {}),
       now: this.now,
     });
 
-    let archResult: ArchitectureStageAccepted | ArchitectureStageReopen;
+    let archResult: ArchitectureStageAccepted | ArchitectureStageReopen | ArchitectureStageFailed;
     try {
       archResult = await archStage.run({
         projectId,
@@ -489,11 +542,20 @@ export class PipelineOrchestrator {
       };
     }
 
+    if (archResult.status === "failed") {
+      return this.failPipeline(stateDb, projectId, workItemId, "architecture", archResult.message);
+    }
+
     if (archResult.status === "reopen_discovery") {
-      const criterionId = inferCriterionFromArchReopen(archResult, specResult.expandedSpec);
-      const reason = archResult.issues[0]?.message ?? `Architecture check reopened discovery (${archResult.reason}).`;
-      const card = buildArchReopenQuestionCard(criterionId, reason, this.now());
-      return this.reopenDiscovery(runtime, "architecture", criterionId, reason, card);
+      const target = resolveArchReopenTarget(runtime, archResult, specResult.expandedSpec);
+      if (target.kind === "internal_failure") {
+        return this.failPipeline(stateDb, projectId, workItemId, "architecture", target.message);
+      }
+      const reason = summarizeIssueMessage(
+        archResult.issues[0]?.message ?? `Architecture check reopened discovery (${archResult.reason}).`,
+      );
+      const card = buildArchReopenQuestionCard(target.decisionId, target.criterionId, reason, this.now());
+      return this.reopenDiscovery(runtime, "architecture", target.criterionId, reason, card, target.decisionId);
     }
 
     this.setPhaseSafe("planning");
@@ -622,8 +684,11 @@ export class PipelineOrchestrator {
     criterionId: string,
     reason: string,
     questionCard: DiscoveryQuestionCard,
+    explicitDecisionId?: string,
   ): PipelineRunOutcome {
-    const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
+    const decision =
+      (explicitDecisionId ? runtime.discovery.repo.getDecision(explicitDecisionId) : null) ??
+      runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
     if (decision && decision.fields.status === "settled") {
       const change = runtime.discovery.repo.allocateChangeSet({
         origin: "planner",
@@ -645,7 +710,64 @@ export class PipelineOrchestrator {
         rev: change.rev,
         expectedVersion: decision.version,
       });
+    } else if (!decision) {
+      const item = questionCard.questions[0];
+      const newDecisionId = explicitDecisionId ?? item?.decisionId ?? `D-${criterionId.replaceAll(".", "-")}`;
+      const change = runtime.discovery.repo.allocateChangeSet({
+        origin: "planner",
+        author: stage,
+        summary: `Add missing criterion ${criterionId} from ${stage}`,
+      });
+      runtime.discovery.repo.insertDecision({
+        id: newDecisionId,
+        title: criterionId,
+        text: "",
+        fields: {
+          criterion: criterionId,
+          status: item?.status === "conflict" ? "conflict" : "open",
+          value: null,
+          must_ask: true,
+          work_item: runtime.workItemId,
+          question_id: item?.questionId ?? `Q-ARCH-${criterionId.replaceAll(".", "-")}`,
+        },
+        changeSetId: change.id,
+        rev: change.rev,
+      });
+      const latestScope = runtime.discovery.repo.latestScope(runtime.workItemId);
+      if (latestScope) {
+        const nextRev = latestScope.scope.scopeRev + 1;
+        runtime.discovery.repo.insertScope({
+          workItemId: runtime.workItemId,
+          scopeRev: nextRev,
+          createdRev: change.rev,
+          reason: `Reopen ${stage} for ${criterionId}`,
+        });
+        for (const existingCrit of latestScope.criteria) {
+          runtime.discovery.repo.insertScopeCriterion({
+            workItemId: runtime.workItemId,
+            scopeRev: nextRev,
+            decisionId: existingCrit.decisionId,
+            neededForPlanning: existingCrit.neededForPlanning,
+            critical: existingCrit.critical,
+          });
+        }
+        runtime.discovery.repo.insertScopeCriterion({
+          workItemId: runtime.workItemId,
+          scopeRev: nextRev,
+          decisionId: newDecisionId,
+          neededForPlanning: true,
+          critical: true,
+        });
+      }
     }
+
+    this.onLog?.("warn", "pipeline reopened discovery", {
+      projectId: runtime.projectId,
+      workItemId: runtime.workItemId,
+      stage,
+      criterionId,
+      reason: summarizeIssueMessage(reason),
+    });
 
     this.projectRuntime.saveActiveCard(questionCard);
     this.setPhaseSafe("discovering");
@@ -695,7 +817,14 @@ export class PipelineOrchestrator {
     stage: string,
     error: unknown,
   ): PipelineRunOutcome {
-    const message = error instanceof Error ? error.message : String(error);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const message = summarizeIssueMessage(rawMessage);
+    this.onLog?.("error", "pipeline stage failed", {
+      projectId,
+      workItemId,
+      stage,
+      message,
+    });
     if (!stateDb.isClosed()) {
       this.savePlanSnapshot(stateDb, {
         ...emptyPlanSnapshot(),
@@ -1014,21 +1143,93 @@ function buildPlanningInputs(
   return { features, requirements, contracts, entities };
 }
 
-function inferCriterionFromArchReopen(
+type ArchReopenTarget =
+  | { readonly kind: "existing"; readonly decisionId: string; readonly criterionId: string }
+  | { readonly kind: "new_criterion"; readonly decisionId: string; readonly criterionId: string }
+  | { readonly kind: "internal_failure"; readonly message: string };
+
+function resolveArchReopenTarget(
+  runtime: ActiveProjectRuntime,
   reopen: ArchitectureStageReopen,
   expandedSpec: ExpandedSpecArtifact,
-): string {
-  const firstId = reopen.issues[0]?.ids[0];
-  if (firstId) {
-    const matched = expandedSpec.decisions.find(
-      (d) => d.id === firstId || d.specNodeId === firstId || d.criterionId === firstId,
-    );
-    if (matched) return matched.criterionId;
+): ArchReopenTarget {
+  const candidateIds: string[] = [];
+  for (const issue of reopen.issues) {
+    for (const id of issue.ids) {
+      if (id && !candidateIds.includes(id)) candidateIds.push(id);
+    }
   }
-  return expandedSpec.decisions[0]?.criterionId ?? "product.purpose";
+  for (const violation of reopen.violations) {
+    for (const id of violation.ids) {
+      if (id && !candidateIds.includes(id)) candidateIds.push(id);
+    }
+  }
+
+  for (const rawId of candidateIds) {
+    const fromExpanded = expandedSpec.decisions.find(
+      (d) =>
+        d.id === rawId ||
+        d.specNodeId === rawId ||
+        d.criterionId === rawId ||
+        rawId === `decision:${runtime.workItemId}:${d.criterionId}`,
+    );
+    if (fromExpanded) {
+      const stored =
+        runtime.discovery.repo.getDecision(fromExpanded.id) ??
+        runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, fromExpanded.criterionId);
+      return {
+        kind: "existing",
+        decisionId: stored?.id ?? fromExpanded.id,
+        criterionId: stored?.fields.criterion ?? fromExpanded.criterionId,
+      };
+    }
+
+    const byNode = runtime.discovery.repo.getDecision(rawId);
+    if (byNode) {
+      return {
+        kind: "existing",
+        decisionId: byNode.id,
+        criterionId: byNode.fields.criterion,
+      };
+    }
+    const byCrit = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, rawId);
+    if (byCrit) {
+      return {
+        kind: "existing",
+        decisionId: byCrit.id,
+        criterionId: byCrit.fields.criterion,
+      };
+    }
+  }
+
+  if (reopen.reason === "missing_decision" && candidateIds.length > 0) {
+    const rawMissing = candidateIds[0]!;
+    const cleanCriterion = rawMissing
+      .replace(/^(?:decision|D)[:_-]/, "")
+      .replace(/[^A-Za-z0-9._-]+/g, ".")
+      .replace(/^\.+|\.+$/g, "") || "architecture.clarification";
+    return {
+      kind: "new_criterion",
+      decisionId: `D-${cleanCriterion.replaceAll(".", "-")}`,
+      criterionId: cleanCriterion,
+    };
+  }
+
+  const firstMsg = reopen.issues[0]?.message ?? `Architecture synthesis failed (${reopen.reason}).`;
+  return {
+    kind: "internal_failure",
+    message: summarizeIssueMessage(firstMsg),
+  };
+}
+
+function summarizeIssueMessage(raw: string): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= 360) return collapsed;
+  return `${collapsed.slice(0, 357)}...`;
 }
 
 function buildArchReopenQuestionCard(
+  decisionId: string,
   criterionId: string,
   reason: string,
   nowMs: number,
@@ -1039,7 +1240,7 @@ function buildArchReopenQuestionCard(
     status: "open",
     questions: [
       {
-        decisionId: `decision:reopen:${criterionId}`,
+        decisionId,
         questionId: `Q-ARCH-${criterionId.replaceAll(".", "-")}`,
         criterionId,
         text: reason,

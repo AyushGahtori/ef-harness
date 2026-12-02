@@ -54,6 +54,12 @@ export function prepareOpenAICompatibleChat(
   };
   const localRoute = request.route === "ollama" || request.route === "lm_studio";
   if (!localRoute) body.stream_options = { include_usage: true };
+  if (
+    (request.expectJson === true || request.responseSchema !== undefined) &&
+    supportsOpenAiJsonMode(request.route, request.model)
+  ) {
+    body.response_format = { type: "json_object" };
+  }
   if (request.profile.supportsParallelToolCalls) body.parallel_tool_calls = true;
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
   if (request.temperature !== undefined) body.temperature = request.temperature;
@@ -92,6 +98,14 @@ function chatCompletionsUrl(baseUrl: string): string {
   if (trimmed.endsWith("/chat/completions")) return trimmed;
   if (trimmed.endsWith("/v1")) return `${trimmed}/chat/completions`;
   return `${trimmed}/v1/chat/completions`;
+}
+
+function supportsOpenAiJsonMode(route: ModelTurnRequest["route"], model: string): boolean {
+  if (route === "api_key") return true;
+  if (route === "openrouter") {
+    return !model.toLowerCase().startsWith("anthropic/");
+  }
+  return false;
 }
 
 function toChatMessage(message: ConversationMessage): Record<string, unknown> {

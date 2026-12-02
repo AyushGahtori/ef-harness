@@ -7,7 +7,7 @@ import { SharedHarnessdStream } from "../windows/shared-harnessd-stream.js";
 import { MAX_POP_OUT_WINDOWS, type DipRect, type HarnessdEvent, type ManagedWindow, type PopOutResult, type PopOutView, type ThemeName } from "../windows/types.js";
 import { bindBranchUpdates, type UpdateStatus } from "../updater/branch-update.js";
 import { mountDesktopLifecycle, type MountedDesktopLifecycle } from "../main.js";
-import { ensureHarnessd, launchDetached } from "./launch.js";
+import { ensureHarnessd, launchDetachedAsync } from "./launch.js";
 import { callDaemon, probeDaemon } from "./probe.js";
 import { M1_PRELOAD_CONTRACT, PRELOAD_CJS } from "./preload.js";
 import {
@@ -39,6 +39,10 @@ interface WebContentsLike {
   send?(channel: string, message: unknown): void;
   on(event: "did-finish-load", listener: () => void): void;
   on(
+    event: "did-fail-load",
+    listener: (event: unknown, errorCode: number, errorDescription: string, validatedURL: string) => void,
+  ): void;
+  on(
     event: "render-process-gone",
     listener: (event: unknown, details?: { readonly reason?: string }) => void,
   ): void;
@@ -65,6 +69,7 @@ interface BrowserWindowLike {
 interface UtilityLike {
   postMessage(message: unknown, transfer?: readonly unknown[]): void;
   on(event: "message", listener: (event: unknown) => void): void;
+  on(event: "exit", listener: (code: number) => void): void;
   stderr?: NodeJS.ReadableStream;
   kill(): void;
 }
@@ -156,14 +161,33 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
   let crashes = 0;
   let recovering = false;
   let windowsReady = false;
+  let pendingFocus = false;
+  let quitting = false;
   let windowSeq = 0;
+  let daemonReadyPromise: Promise<void> | null = null;
+  const pendingPorts: Array<{ windowId: string; port: unknown }> = [];
   let openWindow: () => Promise<BrowserWindowLike> = () => Promise.reject(new Error("window is not ready"));
+  let restart: () => Promise<void> = () => Promise.resolve();
+
+  const attachPortToUtility = (windowId: string, port: unknown): void => {
+    if (utility) {
+      utility.postMessage({ type: "renderer-port", windowId }, [port]);
+      return;
+    }
+    pendingPorts.push({ windowId, port });
+  };
+
   host.app.on("second-instance", () => {
     focusCount += 1;
+    logBoot(options.profileDir, "second_instance");
     const file = path.join(options.profileDir, "logs", "second-instance.log");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${Date.now()} focus\n`);
-    if (!windowsReady) return;
+    if (!windowsReady) {
+      pendingFocus = true;
+      return;
+    }
+    void restart().catch(() => undefined);
     const win = windowRef;
     if (!win || win.isDestroyed()) {
       void openWindow();
@@ -174,10 +198,19 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
     win.focus();
   });
   host.app.on("window-all-closed", () => {
+    logBoot(options.profileDir, "window_all_closed");
     const file = path.join(options.profileDir, "logs", "window-closed.log");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${Date.now()} window closed; harnessd stays detached\n`);
-    // M1 has no tray yet (Task 131). The shell stays up so a second launch can focus or recreate the window.
+    if (process.platform !== "darwin") {
+      quitting = true;
+      try {
+        utility?.kill();
+      } catch {
+        // Utility may already be stopped.
+      }
+      host.app.quit();
+    }
   });
   host.app.on("render-process-gone", () => {
     const file = path.join(options.profileDir, "logs", "renderer-crash.log");
@@ -185,12 +218,19 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
     fs.appendFileSync(file, `${Date.now()} app render-process-gone\n`);
   });
   await host.app.whenReady();
+  logBoot(options.profileDir, "app_ready", { surface: options.surface, appVersion: options.appVersion });
   host.protocol.handle("ef-m1", (request) => serveViewer(options, request.url));
   const preloadPath = writePreload(options.profileDir);
   const tokenFile = path.join(options.profileDir, "session.token");
-  const restart = () => ensureRunning(options, tokenFile);
-  await restart();
-  utility = forkUtility(host, options);
+  restart = () => {
+    if (!daemonReadyPromise) {
+      daemonReadyPromise = ensureRunning(options, tokenFile).finally(() => {
+        daemonReadyPromise = null;
+      });
+    }
+    return daemonReadyPromise;
+  };
+  const bootDaemon = restart();
   const stream = new SharedHarnessdStream();
   let coordinator: PopOutWindowCoordinator | null = null;
   const updateTargets = new Set<WebContentsLike>();
@@ -214,6 +254,13 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
       },
     });
     windowRef = created;
+    created.on("closed", () => {
+      if (windowRef === created) windowRef = null;
+      updateTargets.delete(created.webContents);
+    });
+    created.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+      logBoot(options.profileDir, "did_fail_load", { errorCode, errorDescription, validatedURL });
+    });
     created.webContents.on("render-process-gone", (_event, details) => {
       if (details?.reason === "clean-exit" || recovering) return;
       crashes += 1;
@@ -240,35 +287,68 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
         });
     });
     created.webContents.on("did-finish-load", () => {
+      logBoot(options.profileDir, "did_finish_load");
       rememberContents(created.webContents);
       const channel = new host.MessageChannelMain();
       windowSeq += 1;
       const windowId = `window-${windowSeq}`;
-      utility?.postMessage({ type: "renderer-port", windowId }, [channel.port1]);
+      attachPortToUtility(windowId, channel.port1);
       created.webContents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
     });
     await created.loadURL("ef-m1://viewer/index.html");
     return created;
   };
-  utility.on("message", (event: unknown) => {
-    const data = messageData(event);
-    if (data && typeof data === "object" && (data as { type?: string }).type === "daemon-down") {
-      void restart();
-    }
-    if (data && typeof data === "object" && (data as { type?: string }).type === "harnessd-event") {
-      const event = (data as { event?: unknown }).event;
-      if (isHarnessdEvent(event)) stream.publish(event);
-    }
-  });
-  if (utility.stderr) {
-    utility.stderr.on("data", (chunk: string | Buffer) => {
-      const file = path.join(options.profileDir, "logs", "utility.stderr.log");
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.appendFileSync(file, chunk);
-    });
-  }
   windowsReady = true;
   const primary = await openWindow();
+  logBoot(options.profileDir, "window_opened");
+  if (pendingFocus) {
+    pendingFocus = false;
+    if (primary.isMinimized()) primary.restore();
+    primary.show();
+    primary.focus();
+  }
+  await bootDaemon;
+  logBoot(options.profileDir, "daemon_ready");
+
+  const startUtility = (): UtilityLike => {
+    const nextUtility = forkUtility(host, options);
+    logBoot(options.profileDir, "utility_forked");
+    while (pendingPorts.length > 0) {
+      const nextPort = pendingPorts.shift();
+      if (nextPort) {
+        nextUtility.postMessage({ type: "renderer-port", windowId: nextPort.windowId }, [nextPort.port]);
+      }
+    }
+    nextUtility.on("message", (event: unknown) => {
+      const data = messageData(event);
+      if (data && typeof data === "object" && (data as { type?: string }).type === "daemon-down") {
+        void restart();
+      }
+      if (data && typeof data === "object" && (data as { type?: string }).type === "harnessd-event") {
+        const harnessEvent = (data as { event?: unknown }).event;
+        if (isHarnessdEvent(harnessEvent)) stream.publish(harnessEvent);
+      }
+    });
+    nextUtility.on("exit", (code: number) => {
+      logBoot(options.profileDir, "utility_exit", { code, quitting });
+      if (quitting || utility !== nextUtility) return;
+      utility = null;
+      void restart()
+        .then(() => {
+          if (!quitting && !utility) utility = startUtility();
+        })
+        .catch(() => undefined);
+    });
+    if (nextUtility.stderr) {
+      nextUtility.stderr.on("data", (chunk: string | Buffer) => {
+        const file = path.join(options.profileDir, "logs", "utility.stderr.log");
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, chunk);
+      });
+    }
+    return nextUtility;
+  };
+  utility = startUtility();
   const screen = new InMemoryScreenPort([
     {
       id: 1,
@@ -300,7 +380,7 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
         native.webContents.on("did-finish-load", () => {
           rememberContents(native.webContents);
           const channel = new host.MessageChannelMain();
-          utility?.postMessage({ type: "renderer-port", windowId: spec.id }, [channel.port1]);
+          attachPortToUtility(spec.id, channel.port1);
           native.webContents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
         });
         void native.loadURL("ef-m1://viewer/index.html");
@@ -366,12 +446,14 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
 }
 
 async function ensureRunning(options: DesktopOptions, tokenFile: string): Promise<void> {
+  logBoot(options.profileDir, "daemon_ensure_start");
   await ensureHarnessd({
     appVersion: options.appVersion,
-    timeoutMs: 30_000,
+    timeoutMs: 45_000,
     forceRestart: process.env.EF_HARNESS_FORCE_DAEMON_RESTART === "1",
     probe: () => probeDaemon(options.pipePath, tokenFile),
     parkAndExit: async () => {
+      logBoot(options.profileDir, "daemon_park_existing");
       await callDaemon(options.pipePath, tokenFile, "daemon.parkAndExit", { op_id: `park-${Date.now()}` });
     },
     waitUntilGone: async (pid: number) => {
@@ -382,7 +464,8 @@ async function ensureRunning(options: DesktopOptions, tokenFile: string): Promis
       }
     },
     spawn: async () => {
-      launchDetached({
+      logBoot(options.profileDir, "daemon_spawn");
+      await launchDetachedAsync({
         command: options.execPath,
         args: [options.daemonScript],
         env: daemonEnv(options),
@@ -538,4 +621,14 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function logBoot(profileDir: string, step: string, detail?: Record<string, unknown>): void {
+  try {
+    const file = path.join(profileDir, "logs", "desktop-boot.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify({ ts: Date.now(), step, ...detail })}\n`);
+  } catch {
+    // Diagnostics must never prevent app startup.
+  }
 }

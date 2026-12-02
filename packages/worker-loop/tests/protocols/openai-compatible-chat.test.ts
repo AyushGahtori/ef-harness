@@ -228,4 +228,44 @@ describe("OpenAICompatibleChatAdapter", () => {
       },
     );
   });
+
+  it("sets response_format json_object when expectJson is enabled on chat models", async () => {
+    await withMock(
+      (res, captured) => {
+        const body = JSON.parse(captured.body) as { response_format?: { type?: string } };
+        expect(body.response_format).toEqual({ type: "json_object" });
+        writeSse(
+          res,
+          sseData({
+            choices: [{ index: 0, delta: { content: '{"ok":true}' }, finish_reason: "stop" }],
+          }) + "data: [DONE]\n\n",
+        );
+      },
+      async (origin) => {
+        const deepseekProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "deepseek-chat",
+          provider: "deepseek" as const,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        const events = await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "deepseek-chat",
+                profile: deepseekProfile,
+                route: "api_key",
+              }),
+              expectJson: true,
+            },
+            callOptions(origin),
+          ),
+        );
+        expect(events.some((event) => event.type === "text_delta")).toBe(true);
+      },
+    );
+  });
 });

@@ -6,7 +6,9 @@ import {
   DEFAULT_APP_VERSION,
   GlobalBrokerDb,
   ProjectStateDb,
+  TelemetryDb,
   defaultHarnessDataRoot,
+  ensureHarnessDataLayout,
   normalizeProjectPath,
   openProjectStateDb,
   resolveProjectPaths,
@@ -91,6 +93,7 @@ export interface ActiveProjectRuntime {
   readonly stateDbPath: string;
   readonly phase: ProjectPipelinePhase;
   readonly stateDb: ProjectStateDb;
+  readonly telemetryDb: TelemetryDb;
   readonly discovery: DiscoverySessionManager;
   readonly drafts: DraftStore;
   readonly turns: readonly PersistedChatTurn[];
@@ -118,6 +121,7 @@ export interface ProjectRuntimeManagerOptions {
   readonly appVersion?: string;
   readonly broker?: GlobalBrokerDb;
   readonly stateDb?: ProjectStateDb;
+  readonly telemetry?: TelemetryDb;
   readonly now?: () => number;
   readonly discoveryModel?: DiscoveryModelPort;
   readonly consentToken?: string;
@@ -172,6 +176,8 @@ interface InternalProjectHandle {
   readonly stateDbPath: string;
   readonly stateDb: ProjectStateDb;
   readonly ownsStateDb: boolean;
+  readonly telemetryDb: TelemetryDb;
+  readonly ownsTelemetryDb: boolean;
   readonly discovery: DiscoverySessionManager;
   readonly drafts: DraftStore;
 }
@@ -189,6 +195,7 @@ export class ProjectRuntimeManager {
   private readonly gitBinary: string | undefined;
   private readonly injectedBroker: GlobalBrokerDb | undefined;
   private readonly injectedStateDb: ProjectStateDb | undefined;
+  private readonly injectedTelemetry: TelemetryDb | undefined;
   private ownedBroker: GlobalBrokerDb | null = null;
   private readonly openHandles = new Map<string, InternalProjectHandle>();
   private activeHandle: InternalProjectHandle | null = null;
@@ -203,6 +210,7 @@ export class ProjectRuntimeManager {
     this.gitBinary = options.gitBinary;
     this.injectedBroker = options.broker;
     this.injectedStateDb = options.stateDb;
+    this.injectedTelemetry = options.telemetry;
   }
 
   async createProject(input: CreateProjectInput): Promise<ActiveProjectRuntime> {
@@ -424,11 +432,63 @@ export class ProjectRuntimeManager {
     return readActiveCard(handle.stateDb);
   }
 
+  /** Clear all persisted state, turns, decisions, plans, and telemetry for the active session, keeping workspace and keys. */
+  resetActiveSession(): ActiveProjectRuntime {
+    this.assertOpen();
+    const handle = this.requireActiveHandle();
+    const { projectId, workspaceDir, title, stateDbPath, ownsStateDb, ownsTelemetryDb } = handle;
+    this.openHandles.delete(projectId);
+    if (this.activeHandle === handle) {
+      this.activeHandle = null;
+    }
+    if (ownsTelemetryDb) {
+      handle.telemetryDb.close();
+    }
+    if (ownsStateDb && !handle.stateDb.isClosed()) {
+      handle.stateDb.close();
+    }
+
+    const projectDir = resolveProjectPaths(projectId, this.profileDir).projectDir;
+    if (ownsStateDb) {
+      for (const file of [
+        stateDbPath,
+        `${stateDbPath}-wal`,
+        `${stateDbPath}-shm`,
+        `${stateDbPath}.lock`,
+        `${stateDbPath}.lock-journal`,
+      ]) {
+        fs.rmSync(file, { force: true });
+      }
+      for (const dirName of ["drafts", "backups", "artifacts"]) {
+        fs.rmSync(path.join(projectDir, dirName), { recursive: true, force: true });
+      }
+    }
+    if (ownsTelemetryDb) {
+      const telemetryPath = ensureHarnessDataLayout({ root: this.profileDir }).projectTelemetryPath(projectId);
+      for (const file of [telemetryPath, `${telemetryPath}-wal`, `${telemetryPath}-shm`]) {
+        fs.rmSync(file, { force: true });
+      }
+    }
+
+    const broker = this.requireBroker();
+    const next = this.openOrReuseHandle({
+      projectId,
+      workspaceDir,
+      title,
+      allowCreateWorkItem: true,
+    });
+    this.markActive(next, broker);
+    return this.snapshotOf(next);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.activeHandle = null;
     for (const handle of this.openHandles.values()) {
+      if (handle.ownsTelemetryDb) {
+        handle.telemetryDb.close();
+      }
       if (handle.ownsStateDb && !handle.stateDb.isClosed()) {
         handle.stateDb.close();
       }
@@ -476,6 +536,7 @@ export class ProjectRuntimeManager {
       stateDbPath: handle.stateDbPath,
       phase: readPhase(handle.stateDb),
       stateDb: handle.stateDb,
+      telemetryDb: handle.telemetryDb,
       discovery: handle.discovery,
       drafts: handle.drafts,
       turns: readChatTurns(handle.stateDb),
@@ -508,6 +569,14 @@ export class ProjectRuntimeManager {
           now: this.now,
         });
     const ownsStateDb = !useInjected;
+
+    const useInjectedTelemetry =
+      this.injectedTelemetry !== undefined && (useInjected || input.projectId === "m1");
+    const layout = ensureHarnessDataLayout({ root: this.profileDir });
+    const telemetryDb = useInjectedTelemetry
+      ? this.injectedTelemetry
+      : TelemetryDb.open({ filePath: layout.projectTelemetryPath(input.projectId) });
+    const ownsTelemetryDb = !useInjectedTelemetry;
 
     try {
       ensureChatTurnsTable(stateDb.writer);
@@ -561,12 +630,17 @@ export class ProjectRuntimeManager {
         stateDbPath: stateDb.databasePath,
         stateDb,
         ownsStateDb,
+        telemetryDb,
+        ownsTelemetryDb,
         discovery,
         drafts,
       };
       this.openHandles.set(input.projectId, handle);
       return handle;
     } catch (error) {
+      if (ownsTelemetryDb) {
+        telemetryDb.close();
+      }
       if (ownsStateDb && !stateDb.isClosed()) {
         stateDb.close();
       }

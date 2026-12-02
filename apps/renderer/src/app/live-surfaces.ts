@@ -148,6 +148,9 @@ export class LiveSurfaceMounter {
     container.dataset.preserveKeep = "office-pixi";
     container.dataset.officeMount = "pixi";
     container.className = "ef-live-office-pixi";
+    container.style.width = "100%";
+    container.style.minHeight = "360px";
+    container.style.height = "360px";
     slot.replaceWith(container);
 
     const loader = new TiledFloorPlanLoader();

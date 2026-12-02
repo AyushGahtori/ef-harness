@@ -1,6 +1,6 @@
 export { startDesktopMain } from "./main.js";
 export type { DesktopOptions, DesktopRuntime, ElectronHost } from "./main.js";
-export { ensureHarnessd, launchDetached } from "./launch.js";
+export { ensureHarnessd, launchDetached, launchDetachedAsync } from "./launch.js";
 export type { DetachedLaunch, EnsureHarnessdDeps } from "./launch.js";
 export { callDaemon, probeDaemon } from "./probe.js";
 export type { DaemonProbe } from "./probe.js";

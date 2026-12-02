@@ -1,4 +1,9 @@
-import { countSkeletonWords, parseArchitectOutput, wordBudgetViolation } from "./architect-schema.js";
+import {
+  TOUCHES_TAGS,
+  countSkeletonWords,
+  parseArchitectOutput,
+  wordBudgetViolation,
+} from "./architect-schema.js";
 import { DeterministicArchConsistencyGate } from "./consistency-gate.js";
 import { quoteSkeletonDiagrams } from "./mermaid-syntax.js";
 import { skeletonDraft } from "./persist-skeleton.js";
@@ -263,20 +268,78 @@ function dedupe(violations: readonly ArchitectureViolation[]): ArchitectureViola
   return unique;
 }
 
+const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
+  "Return strictly ONE JSON object (no markdown prose, no extra keys anywhere).",
+  "Closed top-level schema (all 19 keys required unless returning honest blocked exit):",
+  "{",
+  '  "components": [{ "id": "component:id", "name": "short-name", "boundary": "text", "action": "keep" }],',
+  '  "entities": [{ "id": "entity:Name", "table": "table_name", "fields": [{ "name": "col", "type": "text", "nullable": false }], "relations": [{ "target": "entity:Other", "kind": "references" }], "owner": "F-Feature" }],',
+  '  "contracts": [{ "id": "contract:name", "producer": "F-Feature", "consumers": ["F-Other"], "schema": "text" }],',
+  '  "rules": [{ "id": "rule:id", "text": "text", "scope_predicate": { "any": ["interactive_ui"], "all": [] }, "check_kind": "contract" }],',
+  '  "conventions": ["non-blank convention string"],',
+  '  "env_manifest": [{ "name": "ENV_VAR_NAME", "required": true, "description": "text" }],',
+  '  "risks": [{ "id": "risk:id", "text": "text" }],',
+  '  "topology": { "directories": ["src/core"], "packages": [{ "name": "app-web", "path": ".", "runtime": "browser" }] },',
+  '  "stack": [{ "name": "TypeScript", "version": "5", "boundary": "text" }],',
+  '  "auth": { "model": "text", "tenant": "text", "session": "text", "contract_id": "contract:auth-session" },',
+  '  "feature_map": [{ "id": "F-Feature", "title": "text", "depends_on": [], "requirements": ["REQ-ID"], "owns": ["entity:Name"] }],',
+  '  "seams": [{ "id": "seam:a-b", "from": "F-A", "to": "F-B", "contract_id": "contract:name" }],',
+  '  "diagrams": [{ "id": "diagram:context", "kind": "context", "source": "flowchart LR\\n  A[User] --> B[App]" }],',
+  '  "adrs": [{ "id": "adr:id", "title": "text", "choice": "text", "justified_by": ["<supplied decision or research id>"] }],',
+  '  "events": [{ "id": "event:name", "name": "event.name", "owner": "F-Feature" }],',
+  '  "routes": [{ "kind": "page_route", "value": "/", "owner": "F-Feature" }],',
+  '  "error_envelope": "text",',
+  '  "response_convention": "text",',
+  '  "rewrites": []',
+  "}",
+  'Enums: components[].action is "keep" or "rewrite"; diagrams[].kind is "context", "data_flow", "sequence", or "state"; routes[].kind is "http_route" or "page_route".',
+  'If genuinely missing a user decision, return ONLY: { "blocked": true, "reason": "text", "missing_ids": ["id"] }.',
+  `Allowed TOUCHES_TAGS for rules[].scope_predicate.any/all: ${TOUCHES_TAGS.join(", ")}.`,
+  "Strict invariants:",
+  "- CLOSED SCHEMA: do NOT invent extra keys (e.g. no responsibility, description, mitigation, severity, layer, choice on stack, method, path, owner on contracts, implements/name on feature_map, statement on rules, edges on topology).",
+  "- All id, table, owner, producer, consumers[], contract_id, from, to, event.name, env_manifest[].name, packages[].name, and justified_by[] values MUST NOT contain whitespace.",
+  "- feature_map must be non-empty and acyclic; EVERY supplied requirement ID must appear in at least one feature_map[].requirements.",
+  "- stack must be non-empty; topology.directories must be non-empty; diagrams must include both kind 'context' and kind 'data_flow' in valid Mermaid syntax (quote labels containing parentheses like A[\"User (Admin)\"]).",
+  "- Each entity has exactly one owner (entity.owner == the single feature in feature_map listing it in owns, or omit owns). component.name must not duplicate entity.table.",
+  "- Every entity.owner, contract.producer (or 'phase0-foundation'), contract.consumers[], seam.from, seam.to, event.owner, route.owner must resolve to a feature in feature_map (or 'phase0-foundation').",
+  "- Every adr.justified_by must be non-empty and cite supplied decision or research IDs.",
+].join("\n");
+
 function buildPrompt(
   input: SynthesisInput,
   repairPass: number,
   violations: readonly ArchitectureViolation[],
 ): string {
+  const compactReqs = input.requirements.length > 40;
   const lines = [
     "contract: system-architect@1",
     "Design the smallest upfront system skeleton that satisfies every cited requirement.",
     "Stay within 2500 words. Do not write a 50-page monolith.",
+    SYSTEM_ARCHITECT_SCHEMA_GUIDE,
     `mode: ${input.mode}`,
-    `decisions: ${input.decisions.map((item) => item.id).join(", ")}`,
-    `requirements: ${input.requirements.map((item) => item.id).join(", ")}`,
-    `research: ${input.researchFacts.map((item) => item.id).join(", ")}`,
-    `rules: ${input.crossCuttingRules.map((item) => item.id).join(", ")}`,
+    "decisions:",
+    ...input.decisions.map(
+      (item) => `- ${item.id} (${item.basis}): ${item.title} — ${truncatePromptText(item.text, 240)}`,
+    ),
+    `requirements (${input.requirements.length}):`,
+    ...input.requirements.map((item) =>
+      compactReqs
+        ? `- ${item.id} [${item.kind}]: ${truncatePromptText(item.title, 100)}`
+        : `- ${item.id} [${item.kind}]: ${truncatePromptText(item.title, 80)} — ${truncatePromptText(item.text, 180)}`,
+    ),
+    "research:",
+    ...(input.researchFacts.length > 0
+      ? input.researchFacts.map(
+          (item) => `- ${item.id}: ${item.title} — ${truncatePromptText(item.text, 200)}`,
+        )
+      : ["- (none)"]),
+    "rules:",
+    ...(input.crossCuttingRules.length > 0
+      ? input.crossCuttingRules.map(
+          (item) =>
+            `- ${item.id} [${item.checkKind}] scope=${JSON.stringify(item.scope)}: ${truncatePromptText(item.text, 180)}`,
+        )
+      : ["- (none)"]),
   ];
   if ((input.observedSubsystems ?? []).length > 0) {
     lines.push(
@@ -288,4 +351,10 @@ function buildPrompt(
     lines.push(`violations: ${JSON.stringify(violations)}`);
   }
   return lines.join("\n");
+}
+
+function truncatePromptText(value: string, maxChars: number): string {
+  const singleLine = value.replace(/\s+/g, " ").trim();
+  if (singleLine.length <= maxChars) return singleLine;
+  return `${singleLine.slice(0, maxChars - 3)}...`;
 }

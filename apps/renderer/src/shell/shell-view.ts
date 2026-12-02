@@ -91,6 +91,16 @@ function renderProjectBar(model: ShellViewModel): ReactNode {
         },
         "New project / pick folder",
       ),
+      h(
+        "button",
+        {
+          type: "button",
+          "data-command": "session-clear",
+          disabled: model.discoveryBusy ? true : undefined,
+          "aria-label": "Clear current session",
+        },
+        "Clear session",
+      ),
     ),
     model.projectPickerOpen
       ? h(
@@ -174,16 +184,43 @@ function renderReadinessMeter(
       ? Math.min(100, Math.round((known.settledTotal / known.activeDenominator) * 100))
       : 0;
   const openCount = known.openMustAsk + known.openStandard;
-  const canStartBadge = canStart.ready
-    ? tone(model.tokens.greenFg, model.tokens.greenBg)
-    : tone(model.tokens.yellowFg, model.tokens.yellowBg);
-  const canStartLabel = canStart.ready
-    ? "Ready"
-    : canStart.disposition === "awaiting_definition"
+  const planReady = model.plan?.status === "ready" || model.planPreview?.available === true;
+  const planFailed = model.plan?.status === "rejected";
+  const planningRunning = canStart.ready && !planReady && !planFailed;
+
+  const canStartBadge =
+    canStart.ready && planReady
+      ? tone(model.tokens.greenFg, model.tokens.greenBg)
+      : planFailed
+        ? tone(model.tokens.redFg, model.tokens.redBg)
+        : tone(model.tokens.yellowFg, model.tokens.yellowBg);
+
+  const canStartLabel = !canStart.ready
+    ? canStart.disposition === "awaiting_definition"
       ? "Awaiting definition"
       : canStart.disposition === "not_applicable"
         ? "Not applicable"
-        : "Blocked";
+        : "Blocked"
+    : planReady
+      ? "Ready"
+      : planFailed
+        ? "Planning failed — Retry"
+        : "Planning in progress...";
+
+  const effectiveReady = canStart.ready && planReady;
+  const effectiveDisposition = !canStart.ready
+    ? canStart.disposition
+    : planReady
+      ? "ready"
+      : planFailed
+        ? "planning_failed"
+        : "planning_in_progress";
+
+  const headlineText = planFailed
+    ? (model.plan?.error ?? "Planning pipeline failed.")
+    : canStart.ready && !planReady
+      ? `${canStart.headline} (Running ${model.plan?.stage ?? model.projectInfo?.phase ?? "spec_expansion"}...)`
+      : canStart.headline;
 
   return h(
     "div",
@@ -204,18 +241,37 @@ function renderReadinessMeter(
         {
           ...canStartBadge,
           "data-role": "readiness-can-start",
-          "data-ready": canStart.ready ? "true" : "false",
-          "data-disposition": canStart.disposition,
+          "data-ready": effectiveReady ? "true" : "false",
+          "data-disposition": effectiveDisposition,
+          ...(planningRunning ? { "data-planning": "running" } : {}),
         },
         `Can start: ${canStartLabel}`,
       ),
-      h("span", { "data-role": "readiness-headline" }, canStart.headline),
+      h("span", { "data-role": "readiness-headline" }, headlineText),
+      planFailed
+        ? h(
+            "button",
+            {
+              type: "button",
+              "data-command": "plan-retry",
+              "aria-label": "Retry planning",
+            },
+            "Retry planning",
+          )
+        : null,
     ),
     h(
       "div",
       { "data-role": "readiness-counts" },
       `Explicit ${known.explicitCount} · Derived ${known.derivedCount} · Delegated ${known.delegatedCount} · Defaulted ${known.defaultedCount} · Deferred ${known.deferredCount} · Open ${openCount} · Blockers ${known.blockingCount}`,
     ),
+    planFailed && (model.plan?.error || model.planMessage)
+      ? h(
+          "div",
+          { role: "alert", "data-role": "planning-error" },
+          model.plan?.error ?? model.planMessage,
+        )
+      : null,
     discovery.autopilotState.enabled || discovery.autopilotState.halted || discovery.autopilotState.badge
       ? h(
           "div",
@@ -290,7 +346,14 @@ function renderQuestionCard(
       "data-batch-id": card.batchId,
       "data-question-id": focused.questionId,
       "data-options-version": String(focused.optionsVersion),
+      "data-busy": model.discoveryBusy ? "true" : "false",
     },
+    model.discoveryError
+      ? h("div", { role: "alert", "data-role": "discovery-error" }, model.discoveryError)
+      : null,
+    model.discoveryBusy
+      ? h("div", { role: "status", "data-role": "discovery-saving" }, "Saving answer...")
+      : null,
     card.questions.length > 1
       ? h(
           "div",
@@ -301,6 +364,7 @@ function renderQuestionCard(
               {
                 key: item.questionId,
                 type: "button",
+                disabled: model.discoveryBusy,
                 "data-command": `discovery-focus:${encodeURIComponent(item.questionId)}`,
                 "aria-pressed": item.questionId === focused.questionId ? "true" : "false",
                 "aria-label": `Question ${index + 1}: ${item.criterionId}`,
@@ -330,6 +394,7 @@ function renderQuestionCard(
           {
             key: opt.id,
             type: "button",
+            disabled: model.discoveryBusy,
             "data-command": `discovery-option:${encodeURIComponent(focused.questionId)}:${String(focused.optionsVersion)}:${encodeURIComponent(opt.id)}`,
             "data-option-id": opt.id,
             "data-recommended": opt.recommended ? "true" : "false",
@@ -350,6 +415,7 @@ function renderQuestionCard(
       h("input", {
         id: "discovery-freetext-input",
         type: "text",
+        disabled: model.discoveryBusy,
         "aria-label": "Free-text answer",
         "data-question-id": focused.questionId,
         "data-options-version": String(focused.optionsVersion),
@@ -360,10 +426,11 @@ function renderQuestionCard(
         "button",
         {
           type: "button",
+          disabled: model.discoveryBusy,
           "data-command": "discovery-submit-freetext",
           "aria-label": "Submit free-text answer",
         },
-        "Submit answer",
+        model.discoveryBusy ? "Saving..." : "Submit answer",
       ),
     ),
     h(
@@ -373,6 +440,7 @@ function renderQuestionCard(
         "button",
         {
           type: "button",
+          disabled: model.discoveryBusy,
           "data-command": "discovery-accept-recommended",
           "aria-label": "Accept all recommended",
         },
@@ -382,6 +450,7 @@ function renderQuestionCard(
         "button",
         {
           type: "button",
+          disabled: model.discoveryBusy,
           "data-command": "discovery-autopilot",
           "aria-pressed": discovery.autopilotState.enabled ? "true" : "false",
           "aria-label": "Autopilot",
@@ -392,6 +461,7 @@ function renderQuestionCard(
         "button",
         {
           type: "button",
+          disabled: model.discoveryBusy,
           "data-command": "discovery-skip-defer",
           "aria-label": "Skip or defer",
         },
@@ -401,6 +471,7 @@ function renderQuestionCard(
         "button",
         {
           type: "button",
+          disabled: model.discoveryBusy,
           "data-command": "discovery-rephrase",
           "aria-label": "Rephrase",
         },

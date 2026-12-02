@@ -136,6 +136,17 @@ const DEFAULT_AUTOPILOT_STATE: AutopilotState = {
   reachedReadinessGate: false,
 };
 
+interface CachedAnswerResult {
+  readonly atMs: number;
+  readonly result: {
+    readonly accepted: boolean;
+    readonly discovery: DiscoverySnapshotSection;
+    readonly messages: readonly DiscoveryChatLine[];
+  };
+}
+
+const ANSWER_DEDUP_WINDOW_MS = 10_000;
+
 /**
  * Coordinates the Phase 3 discovery question loop:
  * `opening-review@1` -> `opening-rubric-map` -> `ChosenForYouLedger` ->
@@ -149,6 +160,8 @@ export class DiscoveryController {
   private readonly defaultStage: ProjectStage;
   private readonly now: () => number;
   private readonly onEvents: ((events: readonly DiscoveryBusEvent[]) => void) | undefined;
+  private readonly answerQueues = new Map<string, Promise<unknown>>();
+  private readonly recentAnswerKeys = new Map<string, CachedAnswerResult>();
 
   constructor(options: DiscoveryControllerOptions) {
     this.projectRuntime = options.projectRuntime;
@@ -157,6 +170,13 @@ export class DiscoveryController {
     this.defaultStage = options.stage ?? "mvp";
     this.now = options.now ?? (() => Date.now());
     this.onEvents = options.onEvents;
+  }
+
+  async clearSessionCache(): Promise<void> {
+    if (this.answerQueues.size > 0) {
+      await Promise.allSettled([...this.answerQueues.values()]);
+    }
+    this.recentAnswerKeys.clear();
   }
 
   async ensureProject(): Promise<ActiveProjectRuntime> {
@@ -229,6 +249,7 @@ export class DiscoveryController {
     );
 
     await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript);
+    this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
 
     const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
     const snapshot = this.snapshotSectionSync();
@@ -260,103 +281,163 @@ export class DiscoveryController {
   async answer(params: DiscoveryAnswerParams): Promise<{
     readonly accepted: boolean;
     readonly discovery: DiscoverySnapshotSection;
+    readonly messages: readonly DiscoveryChatLine[];
   }> {
-    const runtime = await this.ensureProject();
-    assertMatchingWorkItem(runtime, params.workItemId);
+    const queueKey = params.workItemId?.trim() || "__active__";
+    return this.enqueueAnswer(queueKey, async () => {
+      const runtime = await this.ensureProject();
+      assertMatchingWorkItem(runtime, params.workItemId);
 
-    const card = this.readActiveCard();
-    const decision = this.resolveDecisionForQuestion(runtime, card, params.questionId);
-    const cardItem = card?.questions.find((item) => item.questionId === params.questionId) ?? null;
-
-    if (
-      params.optionsVersion !== undefined &&
-      cardItem !== null &&
-      cardItem.optionsVersion !== params.optionsVersion
-    ) {
-      throw new Error(
-        `Stale optionsVersion ${String(params.optionsVersion)} for ${params.questionId} (current ${String(cardItem.optionsVersion)}).`,
-      );
-    }
-
-    const selectedIds = params.selectedOptionIds ?? [];
-    const freeText = params.freeText?.trim() ?? "";
-
-    if (selectedIds.includes("defer_for_later")) {
-      const deferResult = await this.skipOrDefer({
-        workItemId: runtime.workItemId,
-        questionId: params.questionId,
-        reason: "User selected Defer for later after repeated skips",
-      });
-      return { accepted: true, discovery: deferResult.discovery };
-    }
-
-    const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
-    const depth = this.buildDepthRuntime(runtime, catalogData);
-
-    if (selectedIds.includes("use_recommended_default")) {
-      const rec = depth.stages.recommendationFor(decision.fields.criterion);
-      if (rec.kind === "option") {
-        this.applyDelegatedSettlement(runtime, decision, rec.optionId, rec.rationale, depth.stages.profile().stage);
-      } else {
-        throw new Error(`No safe recommended default exists for ${decision.fields.criterion}.`);
+      const selectedIds = params.selectedOptionIds ?? [];
+      const freeText = params.freeText?.trim() ?? "";
+      const dedupKey = [
+        runtime.workItemId,
+        params.questionId,
+        String(params.optionsVersion ?? ""),
+        selectedIds.join(","),
+        freeText,
+      ].join("|");
+      const nowMs = this.now();
+      for (const [k, entry] of this.recentAnswerKeys.entries()) {
+        if (nowMs - entry.atMs > 60_000) {
+          this.recentAnswerKeys.delete(k);
+        }
       }
-    } else {
-      const resolvedValue = resolveAnswerValue(cardItem, selectedIds, freeText);
-      const selectedOptionId = selectedIds[0];
-      const turnSeq = runtime.discovery.repo.countTurns() + 1;
-      const turnId = `turn-${String(turnSeq).padStart(4, "0")}`;
-      runtime.discovery.repo.insertTurn({
-        id: turnId,
-        author: "developer",
-        target: params.questionId,
-        text: resolvedValue,
-        createdAt: this.now(),
-      });
+      const cached = this.recentAnswerKeys.get(dedupKey);
+      if (cached && nowMs - cached.atMs <= ANSWER_DEDUP_WINDOW_MS) {
+        return {
+          accepted: true,
+          discovery: this.snapshotSectionSync(),
+          messages: this.listChatMessages(),
+        };
+      }
 
-      const change = runtime.discovery.repo.allocateChangeSet({
-        origin: "chat",
-        author: "developer",
-        summary: `Explicit answer for ${decision.fields.criterion}`,
-      });
-      const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
-      const existingEvidence = fresh.fields.evidence ?? [];
-      const newEvidence = {
-        turnId,
-        start: 0,
-        end: resolvedValue.length,
-        quote: resolvedValue,
-      };
-      runtime.discovery.repo.updateDecision({
-        id: fresh.id,
-        title: fresh.title,
-        text: resolvedValue,
-        fields: {
-          ...fresh.fields,
-          status: "settled",
-          basis: "explicit",
-          value: resolvedValue,
-          ...(selectedOptionId ? { selectedOptionId } : {}),
-          evidence: [...existingEvidence, newEvidence],
+      const card = this.readActiveCard();
+      const decision = this.resolveDecisionForQuestion(runtime, card, params.questionId);
+      const cardItem = card?.questions.find((item) => item.questionId === params.questionId) ?? null;
+
+      if (
+        params.optionsVersion !== undefined &&
+        cardItem !== null &&
+        cardItem.optionsVersion !== params.optionsVersion
+      ) {
+        throw new Error(
+          `Stale optionsVersion ${String(params.optionsVersion)} for ${params.questionId} (current ${String(cardItem.optionsVersion)}).`,
+        );
+      }
+
+      if (selectedIds.includes("defer_for_later")) {
+        const deferResult = await this.skipOrDefer({
+          workItemId: runtime.workItemId,
+          questionId: params.questionId,
+          reason: "User selected Defer for later after repeated skips",
+        });
+        const response = {
+          accepted: true,
+          discovery: deferResult.discovery,
+          messages: this.listChatMessages(),
+        };
+        this.recentAnswerKeys.set(dedupKey, { atMs: this.now(), result: response });
+        return response;
+      }
+
+      const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
+      const depth = this.buildDepthRuntime(runtime, catalogData);
+
+      let answeredText = "";
+      if (selectedIds.includes("use_recommended_default")) {
+        const rec = depth.stages.recommendationFor(decision.fields.criterion);
+        if (rec.kind === "option") {
+          this.applyDelegatedSettlement(runtime, decision, rec.optionId, rec.rationale, depth.stages.profile().stage);
+          answeredText = `Used recommended default for ${decision.title}`;
+        } else {
+          throw new Error(`No safe recommended default exists for ${decision.fields.criterion}.`);
+        }
+      } else {
+        const resolvedValue = resolveAnswerValue(cardItem, selectedIds, freeText);
+        answeredText = resolvedValue;
+        const selectedOptionId = selectedIds[0];
+        const turnSeq = runtime.discovery.repo.countTurns() + 1;
+        const turnId = `turn-${String(turnSeq).padStart(4, "0")}`;
+        runtime.discovery.repo.insertTurn({
+          id: turnId,
+          author: "developer",
+          target: params.questionId,
+          text: resolvedValue,
+          createdAt: this.now(),
+        });
+
+        const change = runtime.discovery.repo.allocateChangeSet({
+          origin: "chat",
+          author: "developer",
+          summary: `Explicit answer for ${decision.fields.criterion}`,
+        });
+        const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+        const existingEvidence = fresh.fields.evidence ?? [];
+        const newEvidence = {
+          turnId,
+          start: 0,
+          end: resolvedValue.length,
+          quote: resolvedValue,
+        };
+        runtime.discovery.repo.updateDecision({
+          id: fresh.id,
+          title: fresh.title,
+          text: resolvedValue,
+          fields: {
+            ...fresh.fields,
+            status: "settled",
+            basis: "explicit",
+            value: resolvedValue,
+            ...(selectedOptionId ? { selectedOptionId } : {}),
+            evidence: [...existingEvidence, newEvidence],
+          },
+          changeSetId: change.id,
+          rev: change.rev,
+          expectedVersion: fresh.version,
+        });
+
+        if (freeText.length > 0) {
+          this.reconcileDelegatedDefaultsFromText(runtime, freeText, decision.fields.criterion);
+        }
+      }
+
+      this.advanceOrCloseOpenBatch(runtime, decision.id);
+      const orchestrator = await this.tryCreateOrchestrator();
+      const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+
+      const snapshot = this.snapshotSectionSync();
+      const assistantReply = formatActionChatReply(
+        answeredText.length > 0 ? `Saved answer for ${decision.fields.criterion}.` : `Updated ${decision.fields.criterion}.`,
+        nextCard,
+        snapshot.readiness,
+      );
+      this.projectRuntime.appendTurn({
+        role: "assistant",
+        text: assistantReply,
+        card: nextCard ?? null,
+        meta: {
+          kind: "discovery_answer",
+          questionId: params.questionId,
+          readiness: snapshot.readiness,
         },
-        changeSetId: change.id,
-        rev: change.rev,
-        expectedVersion: fresh.version,
       });
-    }
-
-    this.advanceOrCloseOpenBatch(runtime, decision.id);
-    const orchestrator = await this.tryCreateOrchestrator();
-    await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
-
-    const snapshot = this.snapshotSectionSync();
-    this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
-    return { accepted: true, discovery: snapshot };
+      this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
+      const response = {
+        accepted: true,
+        discovery: snapshot,
+        messages: this.listChatMessages(),
+      };
+      this.recentAnswerKeys.set(dedupKey, { atMs: this.now(), result: response });
+      return response;
+    });
   }
 
   async acceptRecommended(params: DiscoveryAcceptRecommendedParams): Promise<{
     readonly delegatedCriterionIds: readonly string[];
     readonly held: readonly { readonly criterionId: string; readonly badge: string }[];
     readonly discovery: DiscoverySnapshotSection;
+    readonly messages: readonly DiscoveryChatLine[];
   }> {
     const runtime = await this.ensureProject();
     assertMatchingWorkItem(runtime, params.workItemId);
@@ -382,20 +463,34 @@ export class DiscoveryController {
     }
 
     const orchestrator = await this.tryCreateOrchestrator();
-    await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+    const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
     const snapshot = this.snapshotSectionSync();
+    if (result.delegatedCriterionIds.length > 0) {
+      this.projectRuntime.appendTurn({
+        role: "assistant",
+        text: formatActionChatReply(
+          `Delegated ${String(result.delegatedCriterionIds.length)} criterion(a) using recommended defaults.`,
+          nextCard,
+          snapshot.readiness,
+        ),
+        card: nextCard ?? null,
+        meta: { kind: "discovery_accept_recommended", readiness: snapshot.readiness },
+      });
+    }
     this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
     return {
       delegatedCriterionIds: result.delegatedCriterionIds,
       held: result.held,
       discovery: snapshot,
+      messages: this.listChatMessages(),
     };
   }
 
   async autopilot(params: DiscoveryAutopilotParams): Promise<{
     readonly autopilotState: AutopilotState;
     readonly discovery: DiscoverySnapshotSection;
+    readonly messages: readonly DiscoveryChatLine[];
   }> {
     const runtime = await this.ensureProject();
     assertMatchingWorkItem(runtime, params.workItemId);
@@ -406,7 +501,7 @@ export class DiscoveryController {
       saveAutopilotState(runtime.stateDb, disabled);
       const snapshot = this.snapshotSectionSync();
       this.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
-      return { autopilotState: disabled, discovery: snapshot };
+      return { autopilotState: disabled, discovery: snapshot, messages: this.listChatMessages() };
     }
 
     const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
@@ -432,17 +527,30 @@ export class DiscoveryController {
     }
 
     const orchestrator = await this.tryCreateOrchestrator();
-    await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+    const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
     const snapshot = this.snapshotSectionSync();
+    if (result.settledCriterionIds.length > 0 || result.halted) {
+      const summary =
+        result.settledCriterionIds.length > 0
+          ? `Autopilot chose defaults for ${String(result.settledCriterionIds.length)} decision(s).`
+          : `Autopilot paused for a required decision.`;
+      this.projectRuntime.appendTurn({
+        role: "assistant",
+        text: formatActionChatReply(summary, nextCard, snapshot.readiness),
+        card: nextCard ?? null,
+        meta: { kind: "discovery_autopilot", readiness: snapshot.readiness },
+      });
+    }
     this.emitDiscoveryUpdates(runtime.workItemId, snapshot, result.settledCriterionIds.length > 0);
-    return { autopilotState, discovery: snapshot };
+    return { autopilotState, discovery: snapshot, messages: this.listChatMessages() };
   }
 
   async skipOrDefer(params: DiscoverySkipOrDeferParams): Promise<{
     readonly deferred: boolean;
     readonly reason: string | null;
     readonly discovery: DiscoverySnapshotSection;
+    readonly messages: readonly DiscoveryChatLine[];
   }> {
     const runtime = await this.ensureProject();
     assertMatchingWorkItem(runtime, params.workItemId);
@@ -494,11 +602,22 @@ export class DiscoveryController {
     }
 
     const orchestrator = await this.tryCreateOrchestrator();
-    await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+    const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
     const snapshot = this.snapshotSectionSync();
+    const statusText = deferred
+      ? `Deferred ${decision.fields.criterion}.`
+      : reason
+        ? `Skipped ${params.questionId}: ${reason}`
+        : `Skipped ${params.questionId}.`;
+    this.projectRuntime.appendTurn({
+      role: "assistant",
+      text: formatActionChatReply(statusText, nextCard, snapshot.readiness),
+      card: nextCard ?? null,
+      meta: { kind: "discovery_skip_or_defer", deferred, readiness: snapshot.readiness },
+    });
     this.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
-    return { deferred, reason, discovery: snapshot };
+    return { deferred, reason, discovery: snapshot, messages: this.listChatMessages() };
   }
 
   async rephrase(params: DiscoveryRephraseParams): Promise<{
@@ -1397,6 +1516,11 @@ export class DiscoveryController {
     if (fromCard) {
       const byId = runtime.discovery.repo.getDecision(fromCard.decisionId);
       if (byId) return byId;
+      const byCardCriterion = runtime.discovery.repo.findDecisionByCriterion(
+        runtime.workItemId,
+        fromCard.criterionId,
+      );
+      if (byCardCriterion) return byCardCriterion;
     }
     const byQuestion = runtime.discovery.repo.findDecisionByQuestionId(questionId);
     if (byQuestion) return byQuestion;
@@ -1462,6 +1586,71 @@ export class DiscoveryController {
       });
     }
     this.onEvents(events);
+  }
+
+  private async enqueueAnswer<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.answerQueues.get(key) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.answerQueues.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.answerQueues.get(key) === tail) {
+        this.answerQueues.delete(key);
+      }
+    }
+  }
+
+  private reconcileDelegatedDefaultsFromText(
+    runtime: ActiveProjectRuntime,
+    text: string,
+    sourceCriterionId?: string,
+  ): void {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return;
+
+    for (const rule of DELEGATED_CONTRADICTION_RULES) {
+      if (sourceCriterionId === rule.criterionId) continue;
+      if (!rule.contradictingPattern.test(trimmed)) continue;
+      if (rule.negationPattern && rule.negationPattern.test(trimmed)) continue;
+
+      const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, rule.criterionId);
+      if (!decision) continue;
+      if (decision.fields.status !== "settled") continue;
+      if (decision.fields.basis !== "delegated" && decision.fields.basis !== "defaulted") continue;
+
+      const currentSummary = `${decision.fields.selectedOptionId ?? ""} ${decision.fields.value ?? ""} ${decision.text}`;
+      if (!rule.expectedDelegatedPattern.test(currentSummary)) continue;
+
+      const change = runtime.discovery.repo.allocateChangeSet({
+        origin: "chat",
+        author: "discovery",
+        summary: `Reconcile contradiction for ${rule.criterionId}`,
+      });
+      const baseFields = stripBasisIfOpen(decision.fields, "conflict");
+      runtime.discovery.repo.updateDecision({
+        id: decision.id,
+        title: decision.title,
+        text: rule.conflictReason,
+        fields: {
+          ...baseFields,
+          status: "conflict",
+          value: null,
+          needs_confirmation: true,
+        },
+        changeSetId: change.id,
+        rev: change.rev,
+        expectedVersion: decision.version,
+      });
+      patchRawJsonField(runtime.stateDb, decision.id, {
+        must_ask: true,
+        conflict_reason: rule.conflictReason,
+      });
+    }
   }
 }
 
@@ -2142,6 +2331,70 @@ function emptySnapshotSection(): DiscoverySnapshotSection {
       deferredCriteria: [],
     },
   };
+}
+
+interface DelegatedContradictionRule {
+  readonly criterionId: string;
+  readonly expectedDelegatedPattern: RegExp;
+  readonly contradictingPattern: RegExp;
+  readonly negationPattern?: RegExp;
+  readonly conflictReason: string;
+}
+
+const DELEGATED_CONTRADICTION_RULES: readonly DelegatedContradictionRule[] = [
+  {
+    criterionId: "actors.roles",
+    expectedDelegatedPattern: /single_role|single_user|no login wall|same view/i,
+    contradictingPattern:
+      /\b(signups?|sign[\s-]?ups?|login|accounts?|multi[\s-]?user|admin|roles?|permissions?|auth(?:entication|orization)?)\b/i,
+    negationPattern: /\b(no login|no signup|no sign[\s-]?up|no accounts?|without login|single shared user)\b/i,
+    conflictReason:
+      "Your message mentions accounts, signups, or roles, which conflicts with the single-role (no login wall) default.",
+  },
+  {
+    criterionId: "deploy.target",
+    expectedDelegatedPattern: /local_browser|local browser/i,
+    contradictingPattern:
+      /\b(hosted|cloud|vercel|netlify|heroku|render|fly\.io|public url|custom domain|production server|aws|gcp|azure)\b/i,
+    negationPattern: /\b(local[\s-]?(?:only|browser)|no cloud|no hosting)\b/i,
+    conflictReason:
+      "Your message mentions hosted or cloud deployment, which conflicts with the local-browser default.",
+  },
+  {
+    criterionId: "constraints.deadline_budget",
+    expectedDelegatedPattern: /local_only|free and local/i,
+    contradictingPattern:
+      /\b(stripe|openai|anthropic|sendgrid|twilio|cloudinary|s3|paid api|third[\s-]?party api|external service|managed service)\b/i,
+    negationPattern: /\b(no paid|free only|local only|no external)\b/i,
+    conflictReason:
+      "Your message mentions external or paid services, which conflicts with the free/local-only default.",
+  },
+  {
+    criterionId: "constraints.stack_preferences",
+    expectedDelegatedPattern: /sqlite|browser storage/i,
+    contradictingPattern: /\b(postgres|postgresql|supabase|firebase|mysql|mongodb|redis|express|fastapi|django)\b/i,
+    negationPattern: /\b(no backend|no postgres|local sqlite)\b/i,
+    conflictReason:
+      "Your message specifies another stack or database, which conflicts with the local SQLite default.",
+  },
+];
+
+function formatActionChatReply(
+  summary: string,
+  card: DiscoveryQuestionCard | null,
+  readiness: DiscoveryReadiness,
+): string {
+  const parts = [
+    summary,
+    `Readiness: ${String(readiness.known.settledTotal)}/${String(readiness.known.activeDenominator)} settled (${readiness.canStart.headline}).`,
+  ];
+  const lead = card?.questions[0];
+  if (lead) {
+    parts.push(`Next question (${lead.questionId}): ${lead.text}`);
+  } else if (readiness.canStart.ready) {
+    parts.push("Discovery complete. Generating architecture and plan...");
+  }
+  return parts.join(" ");
 }
 
 function formatDiscoveryReply(

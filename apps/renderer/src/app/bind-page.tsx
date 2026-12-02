@@ -147,7 +147,10 @@ export function bindProductPage(
   };
 
   const submitFreeText = (): void => {
+    const busyCard = root.querySelector('[data-component="question-card"][data-busy="true"]');
+    if (busyCard) return;
     const input = root.querySelector("#discovery-freetext-input");
+    if (input instanceof HTMLInputElement && input.disabled) return;
     const questionId = input instanceof HTMLInputElement ? input.dataset.questionId ?? "" : "";
     const rawVersion = input instanceof HTMLInputElement ? input.dataset.optionsVersion ?? "" : "";
     const optionsVersion = /^\d+$/.test(rawVersion) ? Number(rawVersion) : undefined;
@@ -203,6 +206,7 @@ export function bindProductPage(
       method === "snapshot.get" ||
       method === "project.open" ||
       method === "project.create" ||
+      method === "project.resetSession" ||
       method.startsWith("discovery.")
     ) {
       shell.noteDiscoveryRpcResult?.(method, body);
@@ -293,7 +297,9 @@ export function bindProductPage(
   root.addEventListener("click", (click) => {
     const target = click.target instanceof Element ? click.target : click.target instanceof Node ? click.target.parentElement : null;
     if (!(target instanceof Element)) return;
-    const command = target.closest("[data-command]")?.getAttribute("data-command");
+    const actionTarget = target.closest("[data-command]");
+    if (actionTarget instanceof HTMLButtonElement && actionTarget.disabled) return;
+    const command = actionTarget?.getAttribute("data-command");
     if (!command) return;
     if (command === "save-provider-key") {
       shell.saveProviderKey(draftProvider, draftKey);
@@ -361,6 +367,12 @@ export function bindProductPage(
       }
       submitOverride(criterionId);
       return;
+    }
+    if (command === "session-clear") {
+      draftMessage = "";
+      draftOverride = "";
+      draftProjectWorkspace = "";
+      draftProjectTitle = "";
     }
     if (command.startsWith("discovery-override:") || command === "discovery-override-cancel") {
       draftOverride = "";

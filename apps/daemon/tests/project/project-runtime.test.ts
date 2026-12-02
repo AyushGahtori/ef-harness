@@ -268,4 +268,32 @@ describe("ProjectRuntimeManager", { timeout: 30_000 }, () => {
     expect(restored.title).toBe("Custom App");
     expect(restored.turns.map((turn) => turn.text)).toEqual(["Remember this workspace"]);
   });
+
+  it("resetActiveSession clears turns, state, and telemetry while preserving workspaceDir and title", async () => {
+    const profileDir = trackDir(makeTempDir("reset-session-profile"));
+    const customWorkspace = trackDir(path.join(makeTempDir("reset-session-ws"), "demo-ws"));
+    const manager = trackManager(new ProjectRuntimeManager({ profileDir }));
+
+    const created = await manager.createProject({
+      workspaceDir: customWorkspace,
+      title: "Demo App",
+    });
+    manager.appendTurn({ role: "user", text: "Build horse tinder" });
+    manager.saveActiveCard({
+      workItemId: created.workItemId,
+      questions: [],
+    });
+    manager.setPhase("planning");
+    created.stateDb.setMeta("custom_key", "stale_value");
+
+    const reset = manager.resetActiveSession();
+
+    expect(reset.projectId).toBe(created.projectId);
+    expect(reset.workspaceDir).toBe(created.workspaceDir);
+    expect(reset.title).toBe("Demo App");
+    expect(reset.phase).toBe("discovering");
+    expect(reset.turns).toEqual([]);
+    expect(reset.activeCard).toBeNull();
+    expect(reset.stateDb.getMeta("custom_key")).toBeNull();
+  });
 });

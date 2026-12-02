@@ -264,6 +264,12 @@ export interface ModelProtocolAdapter {
 export interface DiscoveryPromptModels {
   readonly primary: ModelProtocolAdapter;
   readonly strongerReviewer: ModelProtocolAdapter;
+  readonly onValidationFailure?: (event: {
+    readonly promptId: DiscoveryPromptId;
+    readonly role: ModelCallRole;
+    readonly attempt: number;
+    readonly issues: readonly SchemaIssue[];
+  }) => void;
 }
 
 export interface DataBlock {

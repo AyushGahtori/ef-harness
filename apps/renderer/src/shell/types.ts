@@ -310,6 +310,8 @@ export interface ShellViewModel {
   models: ModelRoutingSnapshotSection | null;
   focusedQuestionId: string | null;
   discoveryFreeText: string;
+  discoveryBusy: boolean;
+  discoveryError: string;
   chosenForYouOpen: boolean;
   overrideCriterionId: string | null;
   overrideDraft: string;

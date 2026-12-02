@@ -43,6 +43,17 @@ export function renderSpecPlanSurface(model: PlanSurfaceModel): string {
 export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
   const preview = model.planPreview;
   if (!preview || !preview.available) {
+    if (model.plan?.status === "rejected") {
+      const errorText = model.planMessage.length > 0 ? model.planMessage : (model.plan.error ?? "Planning pipeline failed.");
+      return [
+        `<h2>Plan preview</h2>`,
+        `<p data-plan-error="true" role="alert">Planning failed (${escapeHtml(model.plan.stage)}): ${escapeHtml(errorText)}</p>`,
+        `<button type="button" data-command="plan-retry">Retry planning</button>`,
+      ].join("");
+    }
+    if (model.plan?.status === "running") {
+      return `<h2>Plan preview</h2><p data-plan-running="true" role="status">Planning in progress (${escapeHtml(model.plan.stage)})…</p>`;
+    }
     return `<h2>Plan preview</h2><p data-plan-empty="true" role="status">No plan yet. Finish discovery to build the plan preview.</p>`;
   }
   const approved = preview.approved && !preview.waitingForExplicitStart;

@@ -40,15 +40,17 @@ const root = repositoryRoot(path.dirname(fileURLToPath(import.meta.url)));
 const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
 const user = os.userInfo().username.replace(/[^A-Za-z0-9._-]/g, "_") || "user";
 const surface = process.env.EF_HARNESS_SURFACE === "m1" ? "m1" : "shell";
+const profileDir = text(process.env.EF_HARNESS_PROFILE, path.join(local, "EFHarness"));
 const viewerRoot =
   surface === "m1"
     ? path.join(root, "apps", "renderer", "src", "m1-viewer")
     : path.join(root, "apps", "renderer", "dist", "app");
 
-void startDesktopMain(loadHost(), {
-  appVersion: text(process.env.EF_HARNESS_APP_VERSION, localBuildStamp()),
+const host = loadHost();
+void startDesktopMain(host, {
+  appVersion: text(process.env.EF_HARNESS_APP_VERSION, localBuildStamp(root)),
   appName: text(process.env.EF_HARNESS_APP_NAME, "EF Harness"),
-  profileDir: text(process.env.EF_HARNESS_PROFILE, path.join(local, "EFHarness")),
+  profileDir,
   pipePath: text(process.env.EF_HARNESS_PIPE, `\\\\.\\pipe\\efharness-${user}`),
   viewerRoot,
   surface,
@@ -63,23 +65,41 @@ void startDesktopMain(loadHost(), {
   repoRoot: root,
 }).catch((error: unknown) => {
   const message = error instanceof Error ? error.stack ?? error.message : "M1 viewer failed";
-  const profile = process.env.EF_HARNESS_PROFILE;
-  const target = profile
-    ? path.join(profile, "viewer-fatal.log")
-    : path.join(os.tmpdir(), "ef-m1-viewer-fatal.log");
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, message);
+  const target = path.join(profileDir, "logs", "viewer-fatal.log");
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, `${new Date().toISOString()}\n${message}\n`);
+  } catch {
+    // Best-effort fatal log write before forced exit.
+  }
+  console.error(message);
   process.exitCode = 1;
+  // Electron's main loop stays alive forever on unhandled rejection unless we explicitly exit,
+  // which would leave a headless process holding the single-instance lock.
+  host.app.exit(1);
 });
 
-/** Local build stamp: the desktop reads its own built module so a rebuild invalidates a stale daemon. */
-function localBuildStamp(): string {
+/** Local build stamp: hashes desktop, daemon, and renderer build outputs so any rebuild invalidates a stale daemon. */
+function localBuildStamp(repoRoot: string): string {
   const override = process.env.EF_HARNESS_BUILD_STAMP;
   if (override && override.length > 0) return override;
-  try {
-    const stat = fs.statSync(fileURLToPath(import.meta.url));
-    return `0.0.0+${Math.round(stat.mtimeMs).toString(36)}.${stat.size.toString(36)}`;
-  } catch {
-    return "0.0.0";
+  const targets = [
+    fileURLToPath(import.meta.url),
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "main.js"),
+    path.join(repoRoot, "apps", "daemon", "dist", "bootstrap", "harnessd-main.js"),
+    path.join(repoRoot, "apps", "daemon", "dist", "bootstrap", "daemon-server.js"),
+    path.join(repoRoot, "apps", "renderer", "dist", "app", "app.js"),
+  ];
+  let maxMtime = 0;
+  let totalSize = 0;
+  for (const target of targets) {
+    try {
+      const stat = fs.statSync(target);
+      maxMtime = Math.max(maxMtime, Math.round(stat.mtimeMs));
+      totalSize += stat.size;
+    } catch {
+      // Optional artifact may not exist in alternate modes (e.g. m1 surface).
+    }
   }
+  return maxMtime > 0 ? `0.0.0+${maxMtime.toString(36)}.${totalSize.toString(36)}` : "0.0.0";
 }

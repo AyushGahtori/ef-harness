@@ -17,6 +17,7 @@ import {
   DiscoverySkipOrDeferParamsSchema,
   PlanApproveStartParamsSchema,
   PlanGetParamsSchema,
+  PlanRetryParamsSchema,
   ProjectCreateParamsSchema,
   ProjectOpenParamsSchema,
   type UsageReceiptInput,
@@ -199,6 +200,12 @@ export class HarnessDaemon {
       this.opts.daemonVersion,
     );
     this.bundle = opened;
+    this.projectRuntime = new ProjectRuntimeManager({
+      profileDir: this.opts.profileDir,
+      appVersion: this.opts.daemonVersion,
+      broker: opened.broker,
+      telemetry: opened.telemetry,
+    });
     this.modelGateway =
       this.opts.modelGateway ??
       createModelGateway({
@@ -209,13 +216,31 @@ export class HarnessDaemon {
         },
         telemetry: opened.telemetry,
         projectId: M1_PROJECT_ID,
+        resolveTelemetry: () => this.telemetryOverride ?? this.projectRuntime?.activeProject()?.telemetryDb ?? opened.telemetry,
+        resolveProjectId: () => this.projectRuntime?.activeProject()?.projectId ?? M1_PROJECT_ID,
+        onUsageRecorded: () => {
+          const gateway = this.modelGateway;
+          if (!gateway || this.stopped || !this.bundle) return;
+          const summary = gateway.routingSummary();
+          const entry = {
+            kind: "api" as const,
+            connectionLabel: summary.activeProvider ?? "API",
+            spentUsd: summary.spentMicroUsd / 1_000_000,
+            capUsd: summary.capMicroUsd / 1_000_000,
+          };
+          this.publishBusEvents([
+            {
+              type: "spend.updated",
+              payload: {
+                active: entry,
+                breakdown: [entry],
+              },
+            },
+          ]);
+        },
+        onLog: (level, msg, fields) => this.log(level, msg, fields),
         ...(this.opts.transport ? { transport: this.opts.transport } : {}),
       });
-    this.projectRuntime = new ProjectRuntimeManager({
-      profileDir: this.opts.profileDir,
-      appVersion: this.opts.daemonVersion,
-      broker: opened.broker,
-    });
     const defaultProjectsRoot =
       this.opts.defaultProjectsRoot ?? path.join(this.opts.profileDir, "workspaces");
     this.discoveryController = new DiscoveryController({
@@ -229,6 +254,7 @@ export class HarnessDaemon {
       modelGateway: this.modelGateway,
       canvasSessionFor: (runtime) => this.canvasSessionForProject(runtime),
       onEvents: (events) => this.publishBusEvents(events),
+      onLog: (level, msg, fields) => this.log(level, msg, fields),
     });
     this.buildCoordinator = new BuildCoordinator({
       projectRuntime: this.projectRuntime,
@@ -245,9 +271,6 @@ export class HarnessDaemon {
       buildCoordinator: this.buildCoordinator,
       onEvents: (events) => this.publishBusEvents(events),
     });
-    if (!this.opts.simTask && this.opts.probeOnStartup !== false) {
-      await this.buildCoordinator.probeRuntime();
-    }
     opened.globalDb
       .prepare(
         "INSERT INTO meta(key, value) VALUES ('owner_pid', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -273,6 +296,13 @@ export class HarnessDaemon {
     this.writeReady();
     this.log("info", "harnessd listening");
     this.touchIdle();
+    if (!this.opts.simTask && this.opts.probeOnStartup !== false) {
+      void this.buildCoordinator.probeRuntime().catch((err) => {
+        this.log("warn", "startup runtime probe failed", {
+          cause: err instanceof Error ? err.message : "unknown",
+        });
+      });
+    }
   }
 
   async shutdown(reason: string): Promise<ShutdownReceipt> {
@@ -580,6 +610,7 @@ export class HarnessDaemon {
     }
     if (method === "project.open") return this.openProjectRpc(record);
     if (method === "project.create") return this.createProjectRpc(record);
+    if (method === "project.resetSession") return this.resetSessionRpc();
     if (method === "discovery.answer") return this.discoveryAnswerRpc(record);
     if (method === "discovery.acceptRecommended") return this.discoveryAcceptRecommendedRpc(record);
     if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
@@ -587,6 +618,7 @@ export class HarnessDaemon {
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
     if (method === "plan.approveStart") return this.planApproveStartRpc(record);
+    if (method === "plan.retry") return this.planRetryRpc(record);
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
@@ -652,6 +684,8 @@ export class HarnessDaemon {
 
   private telemetryDb(): TelemetryDb {
     if (this.telemetryOverride) return this.telemetryOverride;
+    const active = this.projectRuntime?.activeProject();
+    if (active) return active.telemetryDb;
     return this.requireBundle().telemetry;
   }
 
@@ -918,6 +952,33 @@ export class HarnessDaemon {
     };
   }
 
+  private async resetSessionRpc(): Promise<unknown> {
+    const controller = this.requireDiscoveryController();
+    const current = await controller.ensureProject();
+    if (this.buildCoordinator?.isRunning) {
+      await this.buildCoordinator.stop(current, "rpc:project.resetSession");
+    }
+    const runner = this.previewRunners.get(current.projectId);
+    if (runner) {
+      await runner.quitHarness().catch(() => undefined);
+      this.previewRunners.delete(current.projectId);
+    }
+    await this.pipelineOrchestrator?.cancelPendingAndWait();
+    await controller.clearSessionCache();
+    const cachedCanvas = this.projectCanvasSessions.get(current.projectId);
+    if (cachedCanvas) {
+      await cachedCanvas.close();
+      this.projectCanvasSessions.delete(current.projectId);
+    }
+    if (this.canvasSessionValue) {
+      await this.canvasSessionValue.close();
+      this.canvasSessionValue = null;
+    }
+    this.requireProjectRuntime().resetActiveSession();
+    this.publish("task.state");
+    return this.snapshot();
+  }
+
   private async discoveryAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAnswerParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireDiscoveryController().ensureProject();
@@ -975,6 +1036,19 @@ export class HarnessDaemon {
     const runtime = await this.requireDiscoveryController().ensureProject();
     const orchestrator = this.requirePipelineOrchestrator();
     return orchestrator.approveStart(runtime, parsed);
+  }
+
+  private async planRetryRpc(params: Record<string, unknown>): Promise<unknown> {
+    const parsed = PlanRetryParamsSchema.parse(withoutOperation(params));
+    await this.requireDiscoveryController().ensureProject();
+    const orchestrator = this.requirePipelineOrchestrator();
+    const res = await orchestrator.retry({
+      ...(parsed.wait !== undefined ? { wait: parsed.wait } : {}),
+    });
+    return {
+      triggered: "started" in res ? res.started : res.status === "plan_preview",
+      ...res,
+    };
   }
 
   private async buildResumeRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -1606,6 +1680,12 @@ export class HarnessDaemon {
   }
 
   private replyFailure(conn: Conn, id: unknown, error: unknown): void {
+    const message = error instanceof Error ? error.message : "internal error";
+    this.log("warn", "rpc failure", {
+      rpcId: typeof id === "string" || typeof id === "number" ? id : null,
+      code: error instanceof RpcError ? error.code : error instanceof InspectorInboxError || error instanceof ZodError ? RPC_INVALID_REQUEST : RPC_INTERNAL_ERROR,
+      error: message.slice(0, 300),
+    });
     if (error instanceof RpcError) {
       this.replyError(conn, id, error.code, error.message);
       return;
@@ -1614,7 +1694,6 @@ export class HarnessDaemon {
       this.replyError(conn, id, RPC_INVALID_REQUEST, error.message);
       return;
     }
-    const message = error instanceof Error ? error.message : "internal error";
     this.replyError(conn, id, RPC_INTERNAL_ERROR, message);
   }
 

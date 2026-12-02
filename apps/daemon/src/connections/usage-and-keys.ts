@@ -169,13 +169,37 @@ export async function saveConnectionKey(
     }),
   });
   const provider = params.provider as ApiKeyProviderId;
-  const saved = await manager.savePastedKey({
-    rawKey,
-    label: params.label,
-    providerOverride: provider,
-    offline: true,
-  });
+  const matching = manager
+    .list()
+    .filter((row) => row.provider === provider)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const enabledExisting = matching.find((row) => row.enabled);
+  const existing = enabledExisting ?? matching[0];
+
+  const saved = existing
+    ? await (async () => {
+        const rotated = await manager.rotateKey(existing.connectionId, {
+          rawKey,
+          offline: true,
+        });
+        if (rotated.outcome === "saved" && !existing.enabled) {
+          const enabled = manager.enable(existing.connectionId);
+          return { ...rotated, connection: enabled };
+        }
+        return rotated;
+      })()
+    : await manager.savePastedKey({
+        rawKey,
+        label: params.label,
+        providerOverride: provider,
+        offline: true,
+      });
   if (saved.outcome !== "saved") return saved;
+  for (const extra of matching) {
+    if (extra.connectionId !== saved.connection.connectionId) {
+      await manager.delete(extra.connectionId);
+    }
+  }
   const used = await manager.readEnabledKey(saved.connection.provider);
   if (used !== normalizePastedApiKey(rawKey)) {
     return { outcome: "rejected", message: "Saved key is not the key this provider will use." };

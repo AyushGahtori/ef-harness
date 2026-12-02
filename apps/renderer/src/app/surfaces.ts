@@ -191,12 +191,6 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
             null,
             welcomeBackHtml(model),
             htmlSection(
-              "discovery",
-              `<p>${escapeHtml(discovery.leftRail.stageChip ?? "Discover")}</p><ul>${discovery.leftRail.sections
-                .map((section) => `<li>${escapeHtml(section)}</li>`)
-                .join("")}</ul>`,
-            ),
-            htmlSection(
               "office-view",
               `${office.coordinator.renderMirrorHtml()}<div data-preserve-slot="office-pixi" data-office-mount="pixi" data-governor-level="${escapeHtml(model.governor.level)}" data-worker-count="${String(model.workerCount)}"></div>`,
             ),

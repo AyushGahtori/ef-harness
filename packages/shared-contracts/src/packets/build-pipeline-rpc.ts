@@ -19,6 +19,16 @@ export const PlanGetParamsSchema = z
   .strict();
 export type PlanGetParams = z.infer<typeof PlanGetParamsSchema>;
 
+/** RPC parameter schema for `plan.retry`. */
+export const PlanRetryParamsSchema = z
+  .object({
+    project: idSchema.optional(),
+    workItemId: idSchema.optional(),
+    wait: z.boolean().optional(),
+  })
+  .strict();
+export type PlanRetryParams = z.infer<typeof PlanRetryParamsSchema>;
+
 /** RPC parameter schema for `plan.approveStart`. */
 export const PlanApproveStartParamsSchema = z
   .object({

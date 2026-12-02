@@ -860,4 +860,44 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     const depMmd = path.join(planResult.exportedFiles.plansDir, "dependency-graph.mmd");
     expect(fs.readFileSync(depMmd, "utf8")).toContain("F_Swipe -->|depends_on| F_Profiles");
   }, 60_000);
+
+  it("returns status failed instead of reopen_discovery when ArchitectureStage hits schema_invalid", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-arch-schema-fail-"));
+    dirs.push(rootDir);
+    const stateDb = openProjectStateDb({ projectId: "horse-tinder-schema-fail", rootDir });
+    closers.unshift(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+    const canvasSession = openCanvasDaemonSession({
+      state: stateDb,
+      profileDir: path.join(rootDir, "profile"),
+    });
+    closers.unshift(() => canvasSession.close());
+
+    const wrongSchemaJson = JSON.stringify({
+      components: [{ id: "C1", name: "Web", responsibility: "wrong_key" }],
+      contracts: [],
+    });
+    const model = new FakeModelAdapter([wrongSchemaJson, wrongSchemaJson, wrongSchemaJson]);
+    const stage = new ArchitectureStage({
+      stateDb,
+      canvasSession,
+      model,
+      now: () => 1_700_000_000_200,
+    });
+
+    const result = await stage.run({
+      projectId: "horse-tinder-schema-fail",
+      ...horseTinderStageInputs(),
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.accepted).toBe(false);
+    expect(result.canvasRevision).toBeNull();
+    if (result.status === "failed") {
+      expect(result.reason).toBe("synthesis_schema_invalid");
+      expect(result.message.length).toBeLessThanOrEqual(450);
+      expect(result.violations.length).toBeGreaterThan(0);
+    }
+  });
 });

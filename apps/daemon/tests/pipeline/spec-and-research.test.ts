@@ -887,4 +887,103 @@ describe("Phases 5 & 6: SpecExpansionStage and ResearchStage", () => {
     expect(second.citations).toHaveLength(2);
     expect(second.citations.every((c) => c.cacheHit === true)).toBe(true);
   }, 60_000);
+
+  it("extracts Horse Tinder entities/title and triggers ResearchStage for sqlite + local browser + signups", async () => {
+    const profileDir = makeTempDir("profile-combo");
+    const workspaceDir = path.join(makeTempDir("ws-combo"), "horse-tinder-combo");
+    const broker = GlobalBrokerDb.open({ root: profileDir });
+    const runtime = new ProjectRuntimeManager({ profileDir, broker });
+    cleanups.push(() => {
+      runtime.close();
+      broker.close();
+    });
+
+    const active = await runtime.createProject({
+      workspaceDir,
+      title: "Default Project",
+      workItemId: "WI-COMBO",
+    });
+    seedHorseTinderDecisions(runtime, active.stateDb, active.workItemId);
+    const repo = active.discovery.repo;
+    const audienceExisting = repo.findDecisionByCriterion(active.workItemId, "product.audience")!;
+    const stackExisting = repo.findDecisionByCriterion(active.workItemId, "constraints.stack_preferences")!;
+    const change = repo.allocateChangeSet({
+      origin: "chat",
+      author: "developer",
+      summary: "Update Horse Tinder audience and sqlite stack",
+    });
+    repo.updateDecision({
+      id: audienceExisting.id,
+      title: audienceExisting.title,
+      text: "yah signups and accounts are required",
+      fields: {
+        ...audienceExisting.fields,
+        status: "settled",
+        basis: "explicit",
+        value: "yah signups and accounts are required",
+        selectedOptionId: "yah signups and accounts are required",
+      },
+      changeSetId: change.id,
+      rev: change.rev,
+      expectedVersion: audienceExisting.version,
+    });
+    const stackChange = repo.allocateChangeSet({
+      origin: "chat",
+      author: "developer",
+      summary: "Use sqlite with local browser",
+    });
+    repo.updateDecision({
+      id: stackExisting.id,
+      title: stackExisting.title,
+      text: "Static web UI with local sqlite persistence",
+      fields: {
+        ...stackExisting.fields,
+        status: "settled",
+        basis: "delegated",
+        value: "Static web UI with local sqlite persistence",
+        selectedOptionId: "sqlite",
+      },
+      changeSetId: stackChange.id,
+      rev: stackChange.rev,
+      expectedVersion: stackExisting.version,
+    });
+
+    const stage = new SpecExpansionStage({ disableZ3Wasm: true });
+    const expansion = await stage.run({
+      stateDb: active.stateDb,
+      workItemId: active.workItemId,
+      projectId: active.projectId,
+      title: "Default Project",
+      discoveryReadiness: readyDiscoveryReadiness(10),
+    });
+    expect(expansion.status).toBe("complete");
+    if (expansion.status !== "complete") return;
+    expect(expansion.expandedSpec.title).toBe("Horse Tinder");
+    expect(expansion.expandedSpec.touches).toEqual(
+      expect.arrayContaining(["migration", "personal_data", "authn"]),
+    );
+
+    const researchStage = new ResearchStage({
+      broker,
+      fetcher: {
+        async fetchDocs(req): Promise<DocFetchOutcome> {
+          return {
+            ok: true,
+            status: 200,
+            finalUrl: req.url,
+            bodyText: `${req.url} quota transaction persistence and credential hashing guidance`,
+          };
+        },
+      },
+      model: {
+        async complete() {
+          return { text: JSON.stringify({ topics: [], findings: [] }) };
+        },
+      },
+    });
+
+    const triggers = researchStage.evaluateRiskTriggers(expansion.expandedSpec);
+    expect(triggers.some((t) => t.id === "risk-browser-storage")).toBe(true);
+    expect(triggers.some((t) => t.id === "risk-security-compliance")).toBe(true);
+  }, 60_000);
 });

@@ -605,10 +605,16 @@ export class DaemonStore {
     // stays idle (so Pause all is disabled) and the tool surfaces never refresh mid-build.
     if (event.type.startsWith("pipeline.") || event.type.startsWith("build.")) {
       const activity = readBuildActivity(event.type, payload, event.seq);
+      const patch = readPipelineStatePatch(event.type, payload, this.viewState);
       this.viewState = {
         ...this.viewState,
-        run: activity.running ? "running" : this.viewState.run,
+        run: activity.running
+          ? "running"
+          : this.viewState.run === "running"
+            ? "idle"
+            : this.viewState.run,
         buildActivity: activity,
+        ...patch,
       };
       return;
     }
@@ -846,12 +852,108 @@ export class BoardDaemonStore implements DaemonStorePort {
 function readBuildActivity(type: string, payload: unknown, seq: number): BuildActivity {
   const record = isRecord(payload) ? payload : {};
   const taskId = typeof record.taskId === "string" ? record.taskId : null;
+  const stage = typeof record.stage === "string" ? record.stage : "";
+  const status = typeof record.status === "string" ? record.status : "";
   const detail =
-    typeof record.status === "string"
-      ? record.status
-      : typeof record.stopReason === "string"
-        ? record.stopReason
-        : "";
-  const running = type !== "build.completed" && type !== "build.stopped" && type !== "build.failed";
-  return { type, running, taskId, label: type.replace(/^build\./, "").replace(/_/g, " "), detail, atSeq: seq };
+    typeof record.message === "string"
+      ? record.message
+      : status.length > 0
+        ? status
+        : typeof record.stopReason === "string"
+          ? record.stopReason
+          : "";
+  const running =
+    type !== "build.completed" &&
+    type !== "build.stopped" &&
+    type !== "build.failed" &&
+    type !== "pipeline.failed" &&
+    type !== "pipeline.reopen_discovery" &&
+    type !== "pipeline.plan_preview" &&
+    !(type === "pipeline.stage" && status === "complete");
+  const label =
+    type === "pipeline.stage" && stage.length > 0
+      ? stage.replace(/_/g, " ")
+      : type.replace(/^(?:build|pipeline)\./, "").replace(/_/g, " ");
+  return { type, running, taskId, label, detail, atSeq: seq };
+}
+
+function emptyPlanSection(status: PlanSnapshotSection["status"], stage: string, error: string | null): PlanSnapshotSection {
+  return {
+    status,
+    planId: null,
+    workItemId: null,
+    projectKind: null,
+    approved: false,
+    approvedAt: null,
+    stage,
+    features: [],
+    tasks: [],
+    traceabilityPassed: null,
+    exportedFiles: [],
+    error,
+    updatedAt: null,
+  };
+}
+
+function readPipelineStatePatch(
+  type: string,
+  payload: unknown,
+  current: DaemonView,
+): Partial<Pick<DaemonView, "plan" | "projectInfo" | "discovery">> {
+  if (!type.startsWith("pipeline.") || !isRecord(payload)) return {};
+  const stage = typeof payload.stage === "string" ? payload.stage : current.plan?.stage ?? "idle";
+  const basePlan = current.plan;
+
+  if (type === "pipeline.stage") {
+    const status = typeof payload.status === "string" ? payload.status : "started";
+    const nextPhase = status === "complete" && stage === "plan_preview" ? "plan_preview" : stage;
+    const nextPlanStatus: PlanSnapshotSection["status"] = stage === "plan_preview" && status === "complete" ? "ready" : "running";
+    return {
+      plan: basePlan
+        ? { ...basePlan, status: nextPlanStatus, stage, error: null }
+        : emptyPlanSection(nextPlanStatus, stage, null),
+      ...(current.projectInfo
+        ? {
+            projectInfo: { ...current.projectInfo, phase: nextPhase },
+          }
+        : {}),
+      ...(current.discovery ? { discovery: { ...current.discovery, phase: nextPhase } } : {}),
+    };
+  }
+
+  if (type === "pipeline.failed") {
+    const message = typeof payload.message === "string" && payload.message.length > 0
+      ? payload.message
+      : "Planning pipeline failed.";
+    return {
+      plan: basePlan
+        ? { ...basePlan, status: "rejected", stage, error: message }
+        : emptyPlanSection("rejected", stage, message),
+    };
+  }
+
+  if (type === "pipeline.reopen_discovery") {
+    const reason = typeof payload.reason === "string" && payload.reason.length > 0
+      ? payload.reason
+      : "Additional discovery input is needed.";
+    return {
+      plan: basePlan
+        ? { ...basePlan, status: "reopen_discovery", stage, error: reason }
+        : emptyPlanSection("reopen_discovery", stage, reason),
+      ...(current.projectInfo ? { projectInfo: { ...current.projectInfo, phase: "discovering" } } : {}),
+      ...(current.discovery ? { discovery: { ...current.discovery, phase: "discovering" } } : {}),
+    };
+  }
+
+  if (type === "pipeline.plan_preview") {
+    return {
+      plan: basePlan
+        ? { ...basePlan, status: "ready", stage: "plan_preview", error: null }
+        : emptyPlanSection("ready", "plan_preview", null),
+      ...(current.projectInfo ? { projectInfo: { ...current.projectInfo, phase: "plan_preview" } } : {}),
+      ...(current.discovery ? { discovery: { ...current.discovery, phase: "plan_preview" } } : {}),
+    };
+  }
+
+  return {};
 }

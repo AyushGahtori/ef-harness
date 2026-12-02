@@ -28,7 +28,7 @@ const VALID_EDGE_TYPES = new Set<string>(EDGE_TYPES.map((entry) => entry.type));
 
 const SYSTEM_ARCHITECT_PROMPT = [
   "You are the EF Harness system architect.",
-  "Return strictly one JSON object matching the system-architect@1 skeleton contract.",
+  "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
   "Required top-level keys: components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites.",
   "Every active requirement must be implemented by at least one feature in feature_map.",
   "Every entity and contract must have exactly one owning feature.",
@@ -67,6 +67,7 @@ export interface ArchitectureStageOptions {
   readonly store?: ArchitectureStore;
   readonly gate?: DeterministicArchConsistencyGate;
   readonly now?: () => number;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
 export interface ArchitectureStageInput {
@@ -114,14 +115,35 @@ export interface ArchitectureStageReopen {
   readonly canvasRevision: null;
 }
 
-export type ArchitectureStageResult = ArchitectureStageAccepted | ArchitectureStageReopen;
+export interface ArchitectureStageFailed {
+  readonly status: "failed";
+  readonly accepted: false;
+  readonly projectId: string;
+  readonly revisionId: string;
+  readonly reason: "synthesis_schema_invalid" | "synthesis_over_budget" | "synthesis_failed";
+  readonly message: string;
+  readonly issues: readonly ArchitectureIssue[];
+  readonly violations: readonly ArchitectureViolation[];
+  readonly nodes: readonly SystemArchGraphNode[];
+  readonly edges: readonly GraphEdge[];
+  readonly synthesis: SynthesisResult | null;
+  readonly gateReport: GateReport | null;
+  readonly lockedSkeleton: null;
+  readonly canvasRevision: null;
+}
+
+export type ArchitectureStageResult =
+  | ArchitectureStageAccepted
+  | ArchitectureStageReopen
+  | ArchitectureStageFailed;
 
 /**
  * Phase 7 pipeline stage:
  * Synthesizes the system skeleton into `ArchitectureStore` + `state.db`,
  * validates invariants with `DeterministicArchConsistencyGate` (returning
- * `reopen_discovery` on inconsistencies or missing decisions), locks the
- * skeleton, and publishes clickable nodes/edges to `CanvasDaemonSession`.
+ * `reopen_discovery` on inconsistencies or missing decisions, and `failed`
+ * on internal synthesis/schema errors), locks the skeleton, and publishes
+ * clickable nodes/edges to `CanvasDaemonSession`.
  */
 export class ArchitectureStage {
   private readonly stateDb: ProjectStateDb;
@@ -131,6 +153,9 @@ export class ArchitectureStage {
   private readonly injectedStore: ArchitectureStore | undefined;
   private readonly gate: DeterministicArchConsistencyGate;
   private readonly now: () => number;
+  private readonly onLog:
+    | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
+    | undefined;
 
   constructor(options: ArchitectureStageOptions) {
     this.stateDb = options.stateDb;
@@ -140,6 +165,7 @@ export class ArchitectureStage {
     this.injectedStore = options.store;
     this.gate = options.gate ?? new DeterministicArchConsistencyGate();
     this.now = options.now ?? (() => Date.now());
+    this.onLog = options.onLog;
   }
 
   async run(input: ArchitectureStageInput = {}): Promise<ArchitectureStageResult> {
@@ -183,12 +209,57 @@ export class ArchitectureStage {
       const allViolations = dedupeViolations([...synthesis.violations, ...gateReport.blocking]);
 
       if (!synthesis.started || !synthesis.accepted || allViolations.length > 0) {
-        const reason =
-          synthesis.refusal?.reason === "unresolved_contradictions"
-            ? "unresolved_contradictions"
-            : allViolations.some((v) => v.code === "blocked")
-              ? "missing_decision"
-              : "consistency_gate_rejected";
+        const isUserConflict =
+          synthesis.refusal?.reason === "unresolved_contradictions" ||
+          allViolations.some((v) => v.code === "unresolved_contradictions");
+        const isMissingDecision = allViolations.some((v) => v.code === "blocked");
+        const isInternalSynthesisError =
+          !isUserConflict &&
+          !isMissingDecision &&
+          ((!synthesis.accepted &&
+            synthesis.violations.length > 0 &&
+            synthesis.violations.every((v) => v.code === "schema_invalid" || v.code === "over_word_budget")) ||
+            allViolations.length === 0 ||
+            allViolations.every((v) => v.code === "schema_invalid" || v.code === "over_word_budget"));
+
+        this.onLog?.("warn", "architecture synthesis rejected", {
+          projectId,
+          revisionId,
+          repairPasses: synthesis.repairPasses,
+          internalError: isInternalSynthesisError,
+          violationCodes: allViolations.map((v) => v.code),
+          sampleMessage: allViolations[0]?.message.slice(0, 240) ?? "",
+        });
+
+        if (isInternalSynthesisError) {
+          const reason: ArchitectureStageFailed["reason"] = allViolations.some((v) => v.code === "over_word_budget")
+            ? "synthesis_over_budget"
+            : allViolations.some((v) => v.code === "schema_invalid")
+              ? "synthesis_schema_invalid"
+              : "synthesis_failed";
+          return {
+            status: "failed",
+            accepted: false,
+            projectId,
+            revisionId,
+            reason,
+            message: summarizeArchitectureFailure(reason, allViolations),
+            issues: allViolations.map(toIssue),
+            violations: allViolations,
+            nodes: store.listNodes(),
+            edges: store.listEdges(),
+            synthesis,
+            gateReport,
+            lockedSkeleton: null,
+            canvasRevision: null,
+          };
+        }
+
+        const reason = isUserConflict
+          ? "unresolved_contradictions"
+          : isMissingDecision
+            ? "missing_decision"
+            : "consistency_gate_rejected";
         return {
           status: "reopen_discovery",
           accepted: false,
@@ -263,15 +334,18 @@ export class ArchitectureStage {
     if (override) return override;
     if (this.defaultModel) return this.defaultModel;
     if (this.modelGateway) {
-      const adapter = this.modelGateway.adapterForRole("planner");
+      const fastAdapter = this.modelGateway.adapterForRole("discoveryPrimary");
+      const strongAdapter = this.modelGateway.adapterForRole("planner");
       return {
         complete: async (request: ArchitectModelRequest): Promise<string> => {
+          const adapter = request.repairPass === 0 ? fastAdapter : strongAdapter;
           const result = await adapter.completeTurn({
             systemPrompt: SYSTEM_ARCHITECT_PROMPT,
             zone2:
               "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.",
             messages: [{ role: "user", text: request.prompt }],
             expectJson: true,
+            allowUnparsedJson: true,
             feature: "system-architecture",
           });
           return result.parsed ? JSON.stringify(result.parsed) : result.text;
@@ -562,6 +636,25 @@ function sanitizeFieldsForStateDb(fields: Readonly<Record<string, unknown>>): Re
 
 function toNodeStatus(status: string): "draft" | "active" {
   return status === "draft" ? "draft" : "active";
+}
+
+function summarizeArchitectureFailure(
+  reason: ArchitectureStageFailed["reason"],
+  violations: readonly ArchitectureViolation[],
+): string {
+  if (reason === "synthesis_over_budget") {
+    return "Architecture synthesis exceeded its word budget. Click Retry planning to regenerate a concise skeleton.";
+  }
+  const raw = violations[0]?.message ?? "Invalid architecture JSON output.";
+  const segments = raw
+    .split(";")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const first = segments[0]?.slice(0, 140) ?? "Schema mismatch";
+  if (segments.length <= 1) {
+    return `Architecture synthesis failed schema validation (${first}). Click Retry planning to try again.`;
+  }
+  return `Architecture synthesis failed schema validation (${String(segments.length)} issues; first: ${first}). Click Retry planning to try again.`;
 }
 
 function toIssue(violation: ArchitectureViolation): ArchitectureIssue {

@@ -215,6 +215,9 @@ export class ResearchStage {
 
     const allDecisionTargets = expandedSpec.decisions.map((d) => d.specNodeId);
     const defaultTargets = allDecisionTargets.slice(0, 4);
+    const allDecisionText = expandedSpec.decisions
+      .map((d) => `${d.criterionId} ${d.title} ${d.value}`)
+      .join("\n");
 
     for (const decision of expandedSpec.decisions) {
       const combined = `${decision.criterionId}\n${decision.title}\n${decision.value}`;
@@ -358,6 +361,61 @@ export class ResearchStage {
           kindHint: "service",
           riskTags: ["webhook"],
           docUrl: "https://nodejs.org/api/crypto",
+          targetNodeIds: defaultTargets,
+        },
+      });
+    }
+
+    const usesLocalBrowserStorage =
+      (expandedSpec.touches.includes("migration") ||
+        /\b(sqlite|local\s*storage|indexeddb|browser\s*storage)\b/i.test(allDecisionText)) &&
+      /\b(local|browser|sqlite|indexeddb|wasm|opfs|persist)\b/i.test(allDecisionText) &&
+      !/\bin-memory\b/i.test(allDecisionText);
+
+    if (usesLocalBrowserStorage && !seenIds.has("risk-browser-storage")) {
+      addTrigger({
+        id: "risk-browser-storage",
+        title: "Browser SQLite / OPFS & local storage persistence",
+        category: "storage_constraint",
+        reason: "Expanded spec combines local/browser persistence or migration with sqlite/browser storage.",
+        signal: {
+          id: "risk-browser-storage",
+          title: "SQLite-WASM / OPFS / IndexedDB persistence and browser storage limits",
+          text: allDecisionText,
+          libraryName: inferStorageLibrary(allDecisionText),
+          toVersion: "3.0",
+          kindHint: "database",
+          riskTags: ["db", "files"],
+          docUrl: "https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API",
+          targetNodeIds: defaultTargets,
+        },
+      });
+    }
+
+    const authRelevantDecisionText = allDecisionText.replace(
+      /\b(?:no\s+login(?:\s+wall)?|no\s+sign[\s-]?ups?|without\s+login|single_role)\b/gi,
+      "",
+    );
+    const handlesPersonalAuth =
+      (expandedSpec.touches.includes("personal_data") || expandedSpec.touches.includes("credentials")) &&
+      (expandedSpec.touches.includes("authn") ||
+        /\b(signups?|sign[\s-]?ups?|login|accounts?|passwords?|sessions?|oauth|jwt)\b/i.test(authRelevantDecisionText));
+
+    if (handlesPersonalAuth && !seenIds.has("risk-security-compliance")) {
+      addTrigger({
+        id: "risk-security-compliance",
+        title: "Authentication, session handling, and personal data protection",
+        category: "security_compliance",
+        reason: "Expanded spec combines personal_data with authentication/account flows.",
+        signal: {
+          id: "risk-security-compliance",
+          title: "Local authentication, session management, and personal data handling",
+          text: allDecisionText,
+          libraryName: "web-crypto-auth",
+          toVersion: "1.0",
+          kindHint: "service",
+          riskTags: ["auth", "privacy"],
+          docUrl: "https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API",
           targetNodeIds: defaultTargets,
         },
       });

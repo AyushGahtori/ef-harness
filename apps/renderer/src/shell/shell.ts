@@ -9,6 +9,8 @@ import {
   emptyDiscoverySection,
   parseDiscoverySection,
   parseModelsSection,
+  parsePlanPreviewSection,
+  parsePlanSection,
   parseProjectInfo,
   parseRuntimeSection,
   parseWelcomeBackSection,
@@ -158,6 +160,8 @@ export class SingleAppShell {
   private architectureCanvas: ArchitectureCanvasMount | null = null;
   private focusedQuestionId: string | null = null;
   private discoveryFreeText = "";
+  private discoveryBusy = false;
+  private discoveryError = "";
   private chosenForYouOpen = false;
   private overrideCriterionId: string | null = null;
   private overrideDraft = "";
@@ -205,6 +209,9 @@ export class SingleAppShell {
       {
         onEvent: (event) => {
           this.store.ingest(event);
+          if (event.type === "pipeline.plan_preview" && this.connection === "live") {
+            this.requestPlanRpc("plan.get", {});
+          }
         },
         onDisconnect: () => {
           this.connection = "reconnecting";
@@ -299,6 +306,8 @@ export class SingleAppShell {
       models: daemon.models,
       focusedQuestionId,
       discoveryFreeText: this.discoveryFreeText,
+      discoveryBusy: this.discoveryBusy,
+      discoveryError: this.discoveryError,
       chosenForYouOpen: this.chosenForYouOpen,
       overrideCriterionId: this.overrideCriterionId,
       overrideDraft: this.overrideDraft,
@@ -532,6 +541,10 @@ export class SingleAppShell {
       this.createProjectWorkspace(workspaceDir, title);
       return;
     }
+    if (command === "session-clear") {
+      this.clearCurrentSession();
+      return;
+    }
     if (command === "toggle-chosen-for-you") {
       this.chosenForYouOpen = !this.chosenForYouOpen;
       this.refresh();
@@ -540,6 +553,10 @@ export class SingleAppShell {
     if (command === "plan-approve-start") {
       const body = this.store.view();
       this.approvePlanStart(body.planPreview?.preset ?? this.planPreset);
+      return;
+    }
+    if (command === "plan-retry") {
+      this.retryPlanning();
       return;
     }
     if (command.startsWith("plan-preset:")) {
@@ -690,6 +707,17 @@ export class SingleAppShell {
     });
   }
 
+  retryPlanning(): void {
+    if (this.connection !== "live") return;
+    this.planMessage = "Retrying planning pipeline…";
+    const currentPlan = this.store.view().plan;
+    if (currentPlan) {
+      this.store.setPlan({ ...currentPlan, status: "running", error: null });
+    }
+    this.refresh();
+    this.requestPlanRpc("plan.retry", { wait: false });
+  }
+
   resumeBuild(action: string): void {
     this.planMessage = action === "Resume" ? "Resuming the build…" : "Applying your resume choice…";
     this.refresh();
@@ -706,6 +734,28 @@ export class SingleAppShell {
     const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
     if (isRpcFailure(record)) {
       this.planMessage = rpcFailureText(record);
+      this.refresh();
+      return;
+    }
+    if (method === "plan.get") {
+      const plan = parsePlanSection(record.plan);
+      if (plan) this.store.setPlan(plan);
+      const preview = parsePlanPreviewSection(record.planPreview);
+      if (preview) this.store.setPlanPreview(preview);
+      const runtime = parseRuntimeSection(record.runtime);
+      if (runtime) this.store.setRuntime(runtime);
+      this.refresh();
+      return;
+    }
+    if (method === "plan.retry") {
+      if (record.triggered === true) {
+        this.planMessage = "Retrying planning pipeline…";
+      } else {
+        this.planMessage =
+          typeof record.reason === "string" && record.reason.length > 0
+            ? record.reason
+            : "Retry request acknowledged.";
+      }
       this.refresh();
       return;
     }
@@ -903,11 +953,42 @@ export class SingleAppShell {
   }
 
   noteDiscoveryRpcResult(method: string, body: unknown): void {
-    if (!body || typeof body !== "object" || Array.isArray(body)) return;
-    const record = body as Record<string, unknown>;
-    if (method === "snapshot.get" && "sections" in record) {
-      this.store.applySections(record.sections);
+    this.discoveryBusy = false;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      this.refresh();
       return;
+    }
+    const record = body as Record<string, unknown>;
+    if (isRpcFailure(record)) {
+      this.discoveryError = rpcFailureText(record);
+      this.refresh();
+      return;
+    }
+    this.discoveryError = "";
+    if ((method === "snapshot.get" || method === "project.resetSession") && "sections" in record) {
+      if (method === "project.resetSession") {
+        this.planMessage = "";
+        this.discoveryFreeText = "";
+        this.chosenForYouOpen = false;
+      }
+      const sections = record.sections;
+      if (sections && typeof sections === "object" && !Array.isArray(sections)) {
+        const chatLines = composerLinesFromResult((sections as Record<string, unknown>).chat);
+        if (chatLines) {
+          this.chatLines = chatLines.slice(-40);
+          this.publishChat();
+        }
+      }
+      this.store.applySections(sections);
+      this.refresh();
+      return;
+    }
+    if ("messages" in record) {
+      const chatLines = composerLinesFromResult(record);
+      if (chatLines) {
+        this.chatLines = chatLines.slice(-40);
+        this.publishChat();
+      }
     }
     if ("project" in record) {
       const info = parseProjectInfo(record.project);
@@ -921,6 +1002,7 @@ export class SingleAppShell {
       const discovery = parseDiscoverySection(record.discovery);
       if (discovery) {
         this.store.setDiscovery(discovery);
+        this.refresh();
         return;
       }
     }
@@ -942,17 +1024,21 @@ export class SingleAppShell {
         readiness: nextReadiness,
       });
     }
+    this.refresh();
   }
 
   answerDiscoveryOption(questionId: string, optionId: string, optionsVersion?: number): boolean {
     if (this.connection !== "live" || !questionId || !optionId) return false;
     const workItemId = this.activeWorkItemId();
+    this.discoveryBusy = true;
+    this.discoveryError = "";
     this.postDiscoveryRpc("discovery.answer", {
       ...(workItemId ? { workItemId } : {}),
       questionId,
       ...(optionsVersion !== undefined ? { optionsVersion } : {}),
       selectedOptionIds: [optionId],
     });
+    this.refresh();
     return true;
   }
 
@@ -961,6 +1047,8 @@ export class SingleAppShell {
     if (this.connection !== "live" || !questionId || trimmed.length === 0) return false;
     const workItemId = this.activeWorkItemId();
     this.discoveryFreeText = "";
+    this.discoveryBusy = true;
+    this.discoveryError = "";
     this.postDiscoveryRpc("discovery.answer", {
       ...(workItemId ? { workItemId } : {}),
       questionId,
@@ -974,11 +1062,14 @@ export class SingleAppShell {
   acceptAllRecommended(batchId?: string, scope: "batch" | "open" = "batch"): void {
     if (this.connection !== "live") return;
     const workItemId = this.activeWorkItemId();
+    this.discoveryBusy = true;
+    this.discoveryError = "";
     this.postDiscoveryRpc("discovery.acceptRecommended", {
       ...(workItemId ? { workItemId } : {}),
       ...(batchId ? { batchId } : {}),
       scope,
     });
+    this.refresh();
   }
 
   toggleDiscoveryAutopilot(enabled?: boolean): void {
@@ -986,29 +1077,38 @@ export class SingleAppShell {
     const workItemId = this.activeWorkItemId();
     const currentEnabled = this.store.view().discovery?.autopilotState.enabled ?? false;
     const nextEnabled = enabled ?? !currentEnabled;
+    this.discoveryBusy = true;
+    this.discoveryError = "";
     this.postDiscoveryRpc("discovery.autopilot", {
       ...(workItemId ? { workItemId } : {}),
       enabled: nextEnabled,
     });
+    this.refresh();
   }
 
   skipOrDeferDiscoveryQuestion(questionId: string, reason?: string): void {
     if (this.connection !== "live" || !questionId) return;
     const workItemId = this.activeWorkItemId();
+    this.discoveryBusy = true;
+    this.discoveryError = "";
     this.postDiscoveryRpc("discovery.skipOrDefer", {
       ...(workItemId ? { workItemId } : {}),
       questionId,
       ...(reason && reason.trim().length > 0 ? { reason: reason.trim() } : {}),
     });
+    this.refresh();
   }
 
   rephraseDiscoveryQuestion(questionId: string): void {
     if (this.connection !== "live" || !questionId) return;
     const workItemId = this.activeWorkItemId();
+    this.discoveryBusy = true;
+    this.discoveryError = "";
     this.postDiscoveryRpc("discovery.rephrase", {
       ...(workItemId ? { workItemId } : {}),
       questionId,
     });
+    this.refresh();
   }
 
   overrideChosenForYou(criterionId: string, customValue?: string): boolean {
@@ -1066,6 +1166,21 @@ export class SingleAppShell {
       workspaceDir: trimmedDir,
       title: trimmedTitle,
     });
+    this.refresh();
+    return true;
+  }
+
+  clearCurrentSession(): boolean {
+    if (this.connection !== "live" || this.discoveryBusy) return false;
+    this.projectPickerOpen = false;
+    this.discoveryBusy = true;
+    this.discoveryError = "";
+    this.discoveryFreeText = "";
+    this.planMessage = "";
+    this.chosenForYouOpen = false;
+    this.chatLines = [];
+    this.publishChat();
+    this.postDiscoveryRpc("project.resetSession", {});
     this.refresh();
     return true;
   }

@@ -431,4 +431,75 @@ describe("discovery prompt runners", () => {
     expect(result.rubrics[0]?.credits[0]?.settled).toBe(false);
     expect(result.rejectedClaims[0]?.code).toBe("assistant_author");
   });
+
+  it("embeds closed JSON schemas in opening-review, batch-resolve, and clarify prompts and invokes onValidationFailure", async () => {
+    const failures: Array<{ promptId: string; role: string }> = [];
+    const seenPrompts: Array<{ promptId: string; prompt: string }> = [];
+    const orchestrator = new (await import("../../src/prompts/index.js")).DiscoveryPromptOrchestrator({
+      primary: {
+        async complete(request) {
+          seenPrompts.push({ promptId: request.promptId, prompt: request.prompt });
+          if (request.promptId === "clarify@1") {
+            return {
+              text: JSON.stringify({
+                question_id: "Q-SCHEMA",
+                criterion: "auth.mode",
+                text: "Pick a concrete sign-in mode.",
+                options: [
+                  { id: "a", label: "Guest", recommended: true },
+                  { id: "b", label: "Account", recommended: false },
+                ],
+                free_text: true,
+              }),
+            };
+          }
+          return { text: '{"invalid_schema_key":true}' };
+        },
+      },
+      strongerReviewer: {
+        async complete(request) {
+          seenPrompts.push({ promptId: request.promptId, prompt: request.prompt });
+          return { text: '{"invalid_schema_key":true}' };
+        },
+      },
+      onValidationFailure(info) {
+        failures.push({ promptId: info.promptId, role: info.role });
+      },
+    });
+
+    await orchestrator.runOpeningReview({
+      transcript: "Horse Tinder",
+      turns: [developerTurn("T1", "Horse Tinder")],
+    });
+    await orchestrator.runBatchResolve({
+      transcript: "Horse Tinder",
+      turns: [developerTurn("T1", "Horse Tinder")],
+      criteria: [criterion("product.purpose", "Q-CORE-PURPOSE")],
+    });
+    await orchestrator.runClarify({
+      questionId: "Q-SCHEMA",
+      criterionId: "auth.mode",
+      quotes: ["signups"],
+      readings: [
+        { id: "a", label: "Guest" },
+        { id: "b", label: "Account" },
+      ],
+      options: [
+        { id: "a", label: "Guest" },
+        { id: "b", label: "Account" },
+      ],
+    });
+
+    const openingPrompt = seenPrompts.find((p) => p.promptId === "opening-review@1")?.prompt ?? "";
+    const batchPrompt = seenPrompts.find((p) => p.promptId === "batch-resolve@1")?.prompt ?? "";
+    const clarifyPrompt = seenPrompts.find((p) => p.promptId === "clarify@1")?.prompt ?? "";
+    expect(openingPrompt).toContain('"rubrics"');
+    expect(openingPrompt).toContain('"follow_up"');
+    expect(batchPrompt).toContain('"proposals"');
+    expect(batchPrompt).toContain('"proposed_gaps"');
+    expect(clarifyPrompt).toContain('"question_id"');
+    expect(clarifyPrompt).toContain('"free_text"');
+    expect(failures.some((f) => f.promptId === "opening-review@1")).toBe(true);
+    expect(failures.some((f) => f.promptId === "batch-resolve@1")).toBe(true);
+  });
 });

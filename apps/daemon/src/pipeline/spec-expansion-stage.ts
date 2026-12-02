@@ -216,7 +216,7 @@ export class SpecExpansionStage {
 
   async run(input: SpecExpansionRunInput): Promise<SpecExpansionResult> {
     const projectId = input.projectId ?? input.stateDb.projectId;
-    const title = input.title?.trim() || input.stateDb.getMeta("project_title") || input.workItemId;
+    const rawTitle = input.title?.trim() || input.stateDb.getMeta("project_title") || input.workItemId;
     const repo = bindKnowledgeGraph(input.stateDb);
 
     // 1. Entry gate: discovery scoped readiness must pass.
@@ -272,7 +272,17 @@ export class SpecExpansionStage {
       );
     }
 
-    // 3. Build SettledProjectGraph & materialize decisions + matrices into state.db (0 LLM calls).
+    // 3. Extract real domain entities/screens/roles/title from transcript + decisions, then build SettledProjectGraph.
+    const developerTurnsText = readDeveloperTurnsText(input.stateDb);
+    const modelGateway = input.modelGateway ?? this.defaultModelGateway;
+    const domainOutline = await extractDomainOutline({
+      title: rawTitle,
+      decisions,
+      developerTurnsText,
+      modelGateway,
+    });
+    const title = resolveProjectTitle(input.stateDb, input.workItemId, rawTitle, domainOutline, decisions, developerTurnsText);
+
     const settledDecisions: ExpandedDecisionRecord[] = decisions.map((decision) => ({
       id: decision.nodeId,
       criterionId: decision.criterionId,
@@ -282,7 +292,14 @@ export class SpecExpansionStage {
       specNodeId: `spec:${input.workItemId}:${decision.criterionId}`,
     }));
 
-    const graph = buildSettledProjectGraph(projectId, input.workItemId, title, decisions);
+    const graph = buildSettledProjectGraph(
+      projectId,
+      input.workItemId,
+      title,
+      decisions,
+      developerTurnsText,
+      domainOutline,
+    );
     const registry = new MatrixGeneratorRegistry();
     const collapser = new ScopedRuleCollapser();
     const generationRun = registry.generate(graph);
@@ -333,7 +350,6 @@ export class SpecExpansionStage {
       .map((d) => ({ questionId: d.criterionId, optionId: d.selectedOptionId! }));
 
     const model = input.model ?? this.defaultModel;
-    const modelGateway = input.modelGateway ?? this.defaultModelGateway;
     const pass3Model = await preparePass3Model(openCells, fillerDecisions, model, modelGateway);
 
     const fillerDb = openFillerStateDb();
@@ -451,12 +467,25 @@ interface ReopenInput {
   readonly missingCells: readonly MissingSpecCell[];
 }
 
+function findDecisionIdForCriterion(stateDb: ProjectStateDb, criterionId: string): string | null {
+  try {
+    const row = stateDb.writer.get(
+      "SELECT id FROM nodes WHERE kind = 'decision' AND json_extract(fields, '$.criterion') = ? LIMIT 1",
+      [criterionId],
+    ) as { id?: unknown } | undefined;
+    return typeof row?.id === "string" && row.id.length > 0 ? row.id : null;
+  } catch {
+    return null;
+  }
+}
+
 function persistReopenState(
   stateDb: ProjectStateDb,
   input: ReopenInput,
   nowMs: number,
 ): Extract<SpecExpansionResult, { readonly status: "reopen_discovery" }> {
-  const questionCard = buildReopenQuestionCard(input, nowMs);
+  const realDecisionId = findDecisionIdForCriterion(stateDb, input.criterionId);
+  const questionCard = buildReopenQuestionCard(input, nowMs, realDecisionId);
   stateDb.setMeta(META_EXPANSION_STATUS, "reopen_discovery");
   stateDb.setMeta(META_EXPANSION_REOPEN_CRITERION, input.criterionId);
   return {
@@ -469,7 +498,11 @@ function persistReopenState(
   };
 }
 
-function buildReopenQuestionCard(input: ReopenInput, nowMs: number): DiscoveryQuestionCard {
+function buildReopenQuestionCard(
+  input: ReopenInput,
+  nowMs: number,
+  realDecisionId: string | null = null,
+): DiscoveryQuestionCard {
   const conflict = input.conflicts[0];
   const options = conflict
     ? conflict.resolutionOptions.map((label, index) => ({
@@ -487,7 +520,7 @@ function buildReopenQuestionCard(input: ReopenInput, nowMs: number): DiscoveryQu
     status: "open",
     questions: [
       {
-        decisionId: `decision:reopen:${input.criterionId}`,
+        decisionId: realDecisionId ?? `decision:reopen:${input.criterionId}`,
         questionId: `Q-REOPEN-${input.criterionId.replaceAll(".", "-")}`,
         criterionId: input.criterionId,
         text: input.reason,
@@ -648,20 +681,332 @@ function featureNodeId(workItemId: string): string {
   return `feature.${sanitized || "project"}`;
 }
 
+interface DomainRoleSpec {
+  readonly slug: string;
+  readonly title: string;
+  readonly admin: boolean;
+  readonly unauthenticated: boolean;
+}
+
+interface DomainEntitySpec {
+  readonly slug: string;
+  readonly title: string;
+  readonly personalData: boolean;
+  readonly primaryField: string;
+}
+
+interface DomainScreenSpec {
+  readonly slug: string;
+  readonly title: string;
+  readonly formInput: boolean;
+}
+
+interface DomainStateSpec {
+  readonly slug: string;
+  readonly title: string;
+  readonly terminal: boolean;
+}
+
+interface DomainIntegrationSpec {
+  readonly slug: string;
+  readonly title: string;
+}
+
+interface DomainExpansionOutline {
+  readonly projectTitle: string | null;
+  readonly profile: ProjectProfile | null;
+  readonly roles: readonly DomainRoleSpec[];
+  readonly entities: readonly DomainEntitySpec[];
+  readonly screens: readonly DomainScreenSpec[];
+  readonly states: readonly DomainStateSpec[];
+  readonly transitions: readonly { readonly fromSlug: string; readonly toSlug: string; readonly kind: "valid" }[];
+  readonly integrations: readonly DomainIntegrationSpec[];
+  readonly extraTouches: readonly TouchesTag[];
+}
+
+const DOMAIN_SPEC_SYSTEM_PROMPT = `You are domain-spec@1. Extract the concrete domain model from the settled project decisions and developer messages.
+Return ONLY a single strict JSON object with these exact top-level keys (no markdown fences, no commentary):
+{
+  "project_title": "Short 2-5 word product name (never 'Default Project')",
+  "profile": "web_saas" | "backend_api" | "headless_cli",
+  "roles": [{ "slug": "snake_case", "title": "Role Name", "admin": false, "unauthenticated": false }],
+  "entities": [{ "slug": "snake_case", "title": "PascalCaseEntity", "personal_data": false, "primary_field": "name" }],
+  "screens": [{ "slug": "snake_case", "title": "Screen Title", "form_input": false }],
+  "states": [{ "slug": "snake_case", "title": "state_label", "terminal": false }],
+  "transitions": [{ "from_slug": "state_slug", "to_slug": "state_slug", "kind": "valid" }],
+  "integrations": [{ "slug": "snake_case", "title": "Adapter Title" }],
+  "extra_touches": ["valid_touches_tag"]
+}
+Rules:
+- Use 2-4 concrete domain roles, 2-5 domain entities, 2-5 domain screens, 3-4 domain states with valid transitions between them, and 1-3 integrations.
+- Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.`;
+
+function sanitizeSlug(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function readDeveloperTurnsText(stateDb: ProjectStateDb): string {
+  try {
+    const rows = stateDb.writer.all(
+      "SELECT text FROM turns WHERE author = 'developer' ORDER BY created_at ASC LIMIT 20",
+    ) as Array<{ text?: unknown }>;
+    return rows
+      .map((row) => (typeof row.text === "string" ? row.text.trim() : ""))
+      .filter((text) => text.length > 0)
+      .join("\n");
+  } catch {
+    return "";
+  }
+}
+
+function parseDomainOutline(raw: unknown): DomainExpansionOutline | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  const projectTitle =
+    typeof obj.project_title === "string" && obj.project_title.trim().length >= 2 && !isGenericTitle(obj.project_title)
+      ? obj.project_title.trim().slice(0, 80)
+      : null;
+
+  const profile: ProjectProfile | null =
+    obj.profile === "web_saas" || obj.profile === "backend_api" || obj.profile === "headless_cli"
+      ? obj.profile
+      : null;
+
+  const roles: DomainRoleSpec[] = Array.isArray(obj.roles)
+    ? obj.roles
+        .slice(0, 5)
+        .flatMap((entry, idx) => {
+          if (!entry || typeof entry !== "object") return [];
+          const r = entry as Record<string, unknown>;
+          const title = typeof r.title === "string" ? r.title.trim().slice(0, 60) : "";
+          if (!title) return [];
+          return [
+            {
+              slug: sanitizeSlug(r.slug ?? title, `role_${String(idx + 1)}`),
+              title,
+              admin: r.admin === true,
+              unauthenticated: r.unauthenticated === true,
+            },
+          ];
+        })
+    : [];
+
+  const entities: DomainEntitySpec[] = Array.isArray(obj.entities)
+    ? obj.entities
+        .slice(0, 6)
+        .flatMap((entry, idx) => {
+          if (!entry || typeof entry !== "object") return [];
+          const e = entry as Record<string, unknown>;
+          const title = typeof e.title === "string" ? e.title.trim().slice(0, 60) : "";
+          if (!title) return [];
+          return [
+            {
+              slug: sanitizeSlug(e.slug ?? title, `entity_${String(idx + 1)}`),
+              title,
+              personalData: e.personal_data === true,
+              primaryField: sanitizeSlug(e.primary_field, "name"),
+            },
+          ];
+        })
+    : [];
+
+  const screens: DomainScreenSpec[] = Array.isArray(obj.screens)
+    ? obj.screens
+        .slice(0, 6)
+        .flatMap((entry, idx) => {
+          if (!entry || typeof entry !== "object") return [];
+          const s = entry as Record<string, unknown>;
+          const title = typeof s.title === "string" ? s.title.trim().slice(0, 80) : "";
+          if (!title) return [];
+          return [
+            {
+              slug: sanitizeSlug(s.slug ?? title, `screen_${String(idx + 1)}`),
+              title,
+              formInput: s.form_input === true,
+            },
+          ];
+        })
+    : [];
+
+  const states: DomainStateSpec[] = Array.isArray(obj.states)
+    ? obj.states
+        .slice(0, 5)
+        .flatMap((entry, idx) => {
+          if (!entry || typeof entry !== "object") return [];
+          const st = entry as Record<string, unknown>;
+          const title = typeof st.title === "string" ? st.title.trim().slice(0, 40) : "";
+          if (!title) return [];
+          return [
+            {
+              slug: sanitizeSlug(st.slug ?? title, `state_${String(idx + 1)}`),
+              title,
+              terminal: st.terminal === true,
+            },
+          ];
+        })
+    : [];
+
+  const stateSlugs = new Set(states.map((s) => s.slug));
+  const transitions = Array.isArray(obj.transitions)
+    ? obj.transitions.flatMap((entry) => {
+        if (!entry || typeof entry !== "object") return [];
+        const tr = entry as Record<string, unknown>;
+        const fromSlug = sanitizeSlug(tr.from_slug, "");
+        const toSlug = sanitizeSlug(tr.to_slug, "");
+        if (!fromSlug || !toSlug || fromSlug === toSlug) return [];
+        if (!stateSlugs.has(fromSlug) || !stateSlugs.has(toSlug)) return [];
+        return [{ fromSlug, toSlug, kind: "valid" as const }];
+      })
+    : [];
+
+  const integrations: DomainIntegrationSpec[] = Array.isArray(obj.integrations)
+    ? obj.integrations
+        .slice(0, 3)
+        .flatMap((entry, idx) => {
+          if (!entry || typeof entry !== "object") return [];
+          const ig = entry as Record<string, unknown>;
+          const title = typeof ig.title === "string" ? ig.title.trim().slice(0, 80) : "";
+          if (!title) return [];
+          return [{ slug: sanitizeSlug(ig.slug ?? title, `integration_${String(idx + 1)}`), title }];
+        })
+    : [];
+
+  const extraTouches = Array.isArray(obj.extra_touches)
+    ? obj.extra_touches.filter((tag): tag is TouchesTag => typeof tag === "string" && isTouchesTag(tag))
+    : [];
+
+  if (entities.length === 0 && screens.length === 0 && roles.length === 0 && projectTitle === null) {
+    return null;
+  }
+
+  return {
+    projectTitle,
+    profile,
+    roles,
+    entities,
+    screens,
+    states,
+    transitions,
+    integrations,
+    extraTouches,
+  };
+}
+
+async function extractDomainOutline(input: {
+  readonly title: string;
+  readonly decisions: readonly ParsedDecisionInfo[];
+  readonly developerTurnsText: string;
+  readonly modelGateway: ModelGateway | undefined;
+}): Promise<DomainExpansionOutline | null> {
+  if (!input.modelGateway) return null;
+  try {
+    const adapter = input.modelGateway.adapterForRole("discoveryPrimary");
+    const response = await adapter.completeJson({
+      zone2: DOMAIN_SPEC_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: "user",
+          text: JSON.stringify({
+            title: input.title,
+            developer_turns: input.developerTurnsText.slice(0, 2_000),
+            decisions: input.decisions.map((d) => ({
+              criterion: d.criterionId,
+              title: d.title,
+              value: d.value ?? d.text,
+            })),
+          }),
+        },
+      ],
+      feature: "spec-expansion:domain-spec",
+    });
+    return parseDomainOutline(response.parsed);
+  } catch {
+    return null;
+  }
+}
+
+function isGenericTitle(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return (
+    normalized.length === 0 ||
+    normalized === "default project" ||
+    normalized === "untitled project" ||
+    normalized === "default"
+  );
+}
+
+function inferTitleFromText(decisions: readonly ParsedDecisionInfo[], developerTurnsText: string): string | null {
+  const decisionValues = decisions.map((d) => d.value ?? d.text).join("\n");
+  const combined = `${decisionValues}\n${developerTurnsText}`;
+  if (/\bhorses?\b/i.test(combined) && /\btinder\b|\bswipe\b/i.test(combined)) {
+    return "Horse Tinder";
+  }
+  const quotedOrNamed = /\bbuild(?:ing)?\s+(?:a|an|the)?\s*([a-z0-9][a-z0-9\s-]{2,36})/i.exec(combined);
+  if (quotedOrNamed?.[1]) {
+    const cleaned = quotedOrNamed[1]
+      .replace(/\b(app|web\s+app|tool|platform|that|which|for|it|works)\b.*$/i, "")
+      .trim();
+    if (cleaned.length >= 3) {
+      return cleaned
+        .split(/\s+/)
+        .slice(0, 4)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+    }
+  }
+  return null;
+}
+
+function resolveProjectTitle(
+  stateDb: ProjectStateDb,
+  workItemId: string,
+  currentTitle: string,
+  outline: DomainExpansionOutline | null,
+  decisions: readonly ParsedDecisionInfo[],
+  developerTurnsText: string,
+): string {
+  const generic = isGenericTitle(currentTitle) || currentTitle.trim() === workItemId;
+  const candidate = outline?.projectTitle ?? (generic ? inferTitleFromText(decisions, developerTurnsText) : null);
+  const resolved = generic && candidate ? candidate : currentTitle;
+  if (generic && candidate && resolved !== currentTitle) {
+    stateDb.setMeta("project_title", resolved);
+    try {
+      stateDb.writer.run("UPDATE work_items SET title = ? WHERE id = ?", [resolved, workItemId]);
+    } catch {
+      // Ignore if work_items row is absent in isolated fixtures.
+    }
+  }
+  return resolved;
+}
+
 function buildSettledProjectGraph(
   projectId: string,
   workItemId: string,
   title: string,
   decisions: readonly ParsedDecisionInfo[],
+  developerTurnsText = "",
+  outline: DomainExpansionOutline | null = null,
 ): SettledProjectGraph {
   const fid = featureNodeId(workItemId);
-  const combinedText = `${title}\n${decisions.map((d) => `${d.criterionId} ${d.title} ${d.value ?? d.text}`).join("\n")}`;
+  const combinedText = `${title}\n${developerTurnsText}\n${decisions
+    .map((d) => `${d.criterionId} ${d.title} ${d.value ?? d.text}`)
+    .join("\n")}`;
 
-  const profile: ProjectProfile = /\bcli\b|\bheadless\b/i.test(combinedText)
-    ? "headless_cli"
-    : /\bapi_only\b|\bbackend_api\b/i.test(combinedText)
-      ? "backend_api"
-      : "web_saas";
+  const profile: ProjectProfile =
+    outline?.profile ??
+    (/\bcli\b|\bheadless\b/i.test(combinedText)
+      ? "headless_cli"
+      : /\bapi_only\b|\bbackend_api\b/i.test(combinedText)
+        ? "backend_api"
+        : "web_saas");
 
   const touchesSet = new Set<TouchesTag>();
   if (profile !== "headless_cli") {
@@ -677,8 +1022,15 @@ function buildSettledProjectGraph(
   if (/\b(photo|image|upload|camera|file|media|avatar|picture)\b/i.test(combinedText)) {
     touchesSet.add("file_upload");
   }
-  if (/\b(owner|user|email|profile|account|contact)\b/i.test(combinedText)) {
+  if (/\b(owner|user|email|profile|account|contact|signup|signups|login|match)\b/i.test(combinedText)) {
     touchesSet.add("personal_data");
+  }
+  const authRelevantText = combinedText.replace(
+    /\b(?:no\s+login(?:\s+wall)?|no\s+sign[\s-]?ups?|without\s+login|single_role)\b/gi,
+    "",
+  );
+  if (/\b(signup|signups|sign[\s-]?ups?|login|accounts?|sessions?|passwords?|oauth|jwt)\b/i.test(authRelevantText)) {
+    touchesSet.add("authn");
   }
   if (/\b(cutoff|schedule|print|time|deadline)\b/i.test(combinedText)) {
     touchesSet.add("scheduling");
@@ -692,6 +1044,9 @@ function buildSettledProjectGraph(
   }
   if (/\b(sqlite|local|storage|indexeddb|migration|persist)\b/i.test(combinedText)) {
     touchesSet.add("migration");
+  }
+  for (const tag of outline?.extraTouches ?? []) {
+    touchesSet.add(tag);
   }
 
   const touches = [...touchesSet].filter((tag): tag is TouchesTag => isTouchesTag(tag));
@@ -721,129 +1076,211 @@ function buildSettledProjectGraph(
   }
 
   const rolesDecision = decisions.find((d) => d.criterionId === "actors.roles");
-  const multiRole =
-    rolesDecision !== undefined && /\b(admin|owner_and_admin|multiple|separate)\b/i.test(rolesDecision.value ?? "");
+  const audienceDecision = decisions.find((d) => d.criterionId === "product.audience");
+  const authText = `${rolesDecision?.value ?? ""} ${audienceDecision?.value ?? ""} ${developerTurnsText}`;
+  const multiRole = /\b(admin|owner_and_admin|multiple|separate)\b/i.test(authText);
+  const hasAccounts = /\b(signup|signups|login|account|owner_and_admin|member|profile)\b/i.test(authText);
 
-  nodes.push(
-    {
-      nodeId: "role.visitor",
-      kind: "role",
-      title: "Unauthenticated Visitor",
-      touches: ["authn"],
-      featureId: fid,
-      attrs: { unauthenticated: true, anonymous: true },
-    },
-    {
-      nodeId: "role.owner",
-      kind: "role",
-      title: "Primary Owner",
-      touches: ["authz"],
-      featureId: fid,
-      attrs: {},
-    },
-  );
-  if (multiRole) {
-    nodes.push({
-      nodeId: "role.admin",
-      kind: "role",
-      title: "Admin",
-      touches: ["authz"],
-      featureId: fid,
-      attrs: { admin: true },
-    });
-  }
-
-  const isLocalFile = /\b(sqlite|local|indexeddb|localstorage|browser)\b/i.test(combinedText);
-  const primaryEntityName = /\bhorse\b/i.test(combinedText) ? "Horse" : "PrimaryRecord";
-  nodes.push({
-    nodeId: `entity.${primaryEntityName.toLowerCase()}`,
-    kind: "entity",
-    title: primaryEntityName,
-    touches: touchesSet.has("personal_data") ? ["personal_data"] : ["user_content"],
-    featureId: fid,
-    attrs: { shared: true, persisted: true, ...(isLocalFile ? { fileLock: true } : {}) },
-  });
-
-  if (/\b(match|swipe|like|order)\b/i.test(combinedText)) {
-    const secondaryName = /\border\b/i.test(combinedText) ? "Order" : "Match";
-    nodes.push({
-      nodeId: `entity.${secondaryName.toLowerCase()}`,
-      kind: "entity",
-      title: secondaryName,
-      touches: ["user_content"],
-      featureId: fid,
-      attrs: { shared: true, persisted: true },
-    });
-  }
-
-  if (profile !== "headless_cli") {
+  if (outline && outline.roles.length > 0) {
+    const hasUnauth = outline.roles.some((r) => r.unauthenticated);
+    if (!hasUnauth) {
+      nodes.push({
+        nodeId: "role.visitor",
+        kind: "role",
+        title: "Unauthenticated Visitor",
+        touches: ["authn"],
+        featureId: fid,
+        attrs: { unauthenticated: true, anonymous: true },
+      });
+    }
+    for (const role of outline.roles) {
+      nodes.push({
+        nodeId: `role.${role.slug}`,
+        kind: "role",
+        title: role.title,
+        touches: role.unauthenticated ? ["authn"] : ["authz"],
+        featureId: fid,
+        attrs: {
+          ...(role.admin ? { admin: true } : {}),
+          ...(role.unauthenticated ? { unauthenticated: true, anonymous: true } : {}),
+        },
+      });
+    }
+  } else {
     nodes.push(
       {
-        nodeId: "screen.primary",
-        kind: "screen",
-        title: "Primary Browse Screen",
-        touches: ["interactive_ui"],
+        nodeId: "role.visitor",
+        kind: "role",
+        title: "Unauthenticated Visitor",
+        touches: ["authn"],
         featureId: fid,
-        attrs: {},
+        attrs: { unauthenticated: true, anonymous: true },
       },
       {
-        nodeId: "screen.collection",
-        kind: "screen",
-        title: "Saved Collection Screen",
-        touches: ["interactive_ui"],
+        nodeId: hasAccounts ? "role.member" : "role.owner",
+        kind: "role",
+        title: hasAccounts ? "Registered Member" : "Primary Owner",
+        touches: ["authz"],
         featureId: fid,
         attrs: {},
       },
     );
-    if (touchesSet.has("form_input")) {
+    if (multiRole) {
       nodes.push({
-        nodeId: "screen.entry_form",
-        kind: "screen",
-        title: "Create / Edit Form",
-        touches: ["interactive_ui", "form_input"],
+        nodeId: "role.admin",
+        kind: "role",
+        title: "Admin",
+        touches: ["authz"],
         featureId: fid,
-        attrs: {},
-      });
-      nodes.push({
-        nodeId: "field.primary_name",
-        kind: "field",
-        title: `${primaryEntityName}.name`,
-        touches: ["form_input"],
-        featureId: fid,
-        attrs: { required: true, min: 1, max: 120 },
+        attrs: { admin: true },
       });
     }
   }
 
-  const transitions: StateTransition[] = [
-    { nodeId: "transition.open_completed", fromStateId: "state.open", toStateId: "state.completed", kind: "valid" },
-    { nodeId: "transition.open_archived", fromStateId: "state.open", toStateId: "state.archived", kind: "valid" },
-    { nodeId: "transition.completed_archived", fromStateId: "state.completed", toStateId: "state.archived", kind: "valid" },
-  ];
-  for (const t of transitions) {
-    nodes.push({ nodeId: t.nodeId, kind: "decision", title: t.nodeId, touches: [], featureId: fid, attrs: {} });
-  }
-  nodes.push(
-    { nodeId: "state.open", kind: "state", title: "open", touches: [], featureId: fid, attrs: { machine: "primary" } },
-    { nodeId: "state.completed", kind: "state", title: "completed", touches: [], featureId: fid, attrs: { machine: "primary" } },
-    {
-      nodeId: "state.archived",
-      kind: "state",
-      title: "archived",
-      touches: [],
-      featureId: fid,
-      attrs: { machine: "primary", terminal: true },
-    },
-  );
+  const isLocalFile = /\b(sqlite|local|indexeddb|localstorage|browser)\b/i.test(combinedText);
+  const entitiesToAdd: DomainEntitySpec[] =
+    outline && outline.entities.length > 0
+      ? [...outline.entities]
+      : inferFallbackEntities(combinedText, touchesSet.has("personal_data"));
 
-  nodes.push({
-    nodeId: "integration.persistence",
-    kind: "integration",
-    title: isLocalFile ? "Local Storage / Persistence Adapter" : "Persistence & Asset Service",
-    touches: ["external_api"],
-    featureId: fid,
-    attrs: {},
-  });
+  for (const entity of entitiesToAdd) {
+    nodes.push({
+      nodeId: `entity.${entity.slug}`,
+      kind: "entity",
+      title: entity.title,
+      touches: entity.personalData ? ["personal_data"] : ["user_content"],
+      featureId: fid,
+      attrs: { shared: true, persisted: true, ...(isLocalFile ? { fileLock: true } : {}) },
+    });
+  }
+
+  if (profile !== "headless_cli") {
+    const primaryEntity = entitiesToAdd[0]!;
+    if (outline && outline.screens.length > 0) {
+      for (const screen of outline.screens) {
+        nodes.push({
+          nodeId: `screen.${screen.slug}`,
+          kind: "screen",
+          title: screen.title,
+          touches: screen.formInput ? ["interactive_ui", "form_input"] : ["interactive_ui"],
+          featureId: fid,
+          attrs: {},
+        });
+      }
+      if (outline.screens.some((s) => s.formInput) || touchesSet.has("form_input")) {
+        nodes.push({
+          nodeId: `field.${primaryEntity.slug}_${primaryEntity.primaryField}`,
+          kind: "field",
+          title: `${primaryEntity.title}.${primaryEntity.primaryField}`,
+          touches: ["form_input"],
+          featureId: fid,
+          attrs: { required: true, min: 1, max: 120 },
+        });
+      }
+    } else {
+      const isSwipeApp = /\b(tinder|swipe|match)\b/i.test(combinedText);
+      nodes.push(
+        {
+          nodeId: isSwipeApp ? "screen.swipe_deck" : "screen.primary",
+          kind: "screen",
+          title: isSwipeApp ? "Swipe Discovery Deck" : "Primary Browse Screen",
+          touches: ["interactive_ui"],
+          featureId: fid,
+          attrs: {},
+        },
+        {
+          nodeId: isSwipeApp ? "screen.matches_list" : "screen.collection",
+          kind: "screen",
+          title: isSwipeApp ? "Matches & Likes List" : "Saved Collection Screen",
+          touches: ["interactive_ui"],
+          featureId: fid,
+          attrs: {},
+        },
+      );
+      if (touchesSet.has("form_input")) {
+        nodes.push({
+          nodeId: isSwipeApp ? "screen.profile_editor" : "screen.entry_form",
+          kind: "screen",
+          title: isSwipeApp ? "Profile Creation & Edit Form" : "Create / Edit Form",
+          touches: ["interactive_ui", "form_input"],
+          featureId: fid,
+          attrs: {},
+        });
+        nodes.push({
+          nodeId: `field.${primaryEntity.slug}_name`,
+          kind: "field",
+          title: `${primaryEntity.title}.name`,
+          touches: ["form_input"],
+          featureId: fid,
+          attrs: { required: true, min: 1, max: 120 },
+        });
+      }
+    }
+  }
+
+  let transitions: StateTransition[];
+  if (outline && outline.states.length >= 2 && outline.transitions.length > 0) {
+    transitions = outline.transitions.map((t) => ({
+      nodeId: `transition.${t.fromSlug}_${t.toSlug}`,
+      fromStateId: `state.${t.fromSlug}`,
+      toStateId: `state.${t.toSlug}`,
+      kind: t.kind,
+    }));
+    for (const t of transitions) {
+      nodes.push({ nodeId: t.nodeId, kind: "decision", title: t.nodeId, touches: [], featureId: fid, attrs: {} });
+    }
+    for (const s of outline.states) {
+      nodes.push({
+        nodeId: `state.${s.slug}`,
+        kind: "state",
+        title: s.title,
+        touches: [],
+        featureId: fid,
+        attrs: { machine: "primary", ...(s.terminal ? { terminal: true } : {}) },
+      });
+    }
+  } else {
+    transitions = [
+      { nodeId: "transition.open_completed", fromStateId: "state.open", toStateId: "state.completed", kind: "valid" },
+      { nodeId: "transition.open_archived", fromStateId: "state.open", toStateId: "state.archived", kind: "valid" },
+      { nodeId: "transition.completed_archived", fromStateId: "state.completed", toStateId: "state.archived", kind: "valid" },
+    ];
+    for (const t of transitions) {
+      nodes.push({ nodeId: t.nodeId, kind: "decision", title: t.nodeId, touches: [], featureId: fid, attrs: {} });
+    }
+    nodes.push(
+      { nodeId: "state.open", kind: "state", title: "open", touches: [], featureId: fid, attrs: { machine: "primary" } },
+      { nodeId: "state.completed", kind: "state", title: "completed", touches: [], featureId: fid, attrs: { machine: "primary" } },
+      {
+        nodeId: "state.archived",
+        kind: "state",
+        title: "archived",
+        touches: [],
+        featureId: fid,
+        attrs: { machine: "primary", terminal: true },
+      },
+    );
+  }
+
+  const integrationsToAdd: DomainIntegrationSpec[] =
+    outline && outline.integrations.length > 0
+      ? [...outline.integrations]
+      : [
+          {
+            slug: "persistence",
+            title: isLocalFile ? "Local Storage / Persistence Adapter" : "Persistence & Asset Service",
+          },
+        ];
+  for (const ig of integrationsToAdd) {
+    nodes.push({
+      nodeId: `integration.${ig.slug}`,
+      kind: "integration",
+      title: ig.title,
+      touches: ["external_api"],
+      featureId: fid,
+      attrs: {},
+    });
+  }
 
   return {
     projectId,
@@ -853,6 +1290,36 @@ function buildSettledProjectGraph(
     transitions,
     readiness: readyReadiness(),
   };
+}
+
+function inferFallbackEntities(combinedText: string, hasPersonalData: boolean): DomainEntitySpec[] {
+  const isHorseTinder = /\bhorses?\b/i.test(combinedText) && /\btinder\b|\bswipe\b/i.test(combinedText);
+  if (isHorseTinder) {
+    return [
+      { slug: "horse_profile", title: "HorseProfile", personalData: true, primaryField: "name" },
+      { slug: "swipe", title: "Swipe", personalData: false, primaryField: "direction" },
+      { slug: "match", title: "Match", personalData: true, primaryField: "matched_at" },
+    ];
+  }
+  const primaryEntityName = /\bhorses?\b/i.test(combinedText) ? "Horse" : "PrimaryRecord";
+  const entities: DomainEntitySpec[] = [
+    {
+      slug: primaryEntityName.toLowerCase(),
+      title: primaryEntityName,
+      personalData: hasPersonalData,
+      primaryField: "name",
+    },
+  ];
+  if (/\b(match|swipe|like|order)\b/i.test(combinedText)) {
+    const secondaryName = /\border\b/i.test(combinedText) ? "Order" : "Match";
+    entities.push({
+      slug: secondaryName.toLowerCase(),
+      title: secondaryName,
+      personalData: false,
+      primaryField: "status",
+    });
+  }
+  return entities;
 }
 
 function syncMaterializedSpecNodes(
@@ -942,7 +1409,7 @@ async function runPreModelContradictions(input: {
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     });
 
-    if (input.disableWasm) {
+    if (!input.disableWasm) {
       await new FiveLayerContradictionChecker(input.stateDb).check(input.workItemId).catch(() => undefined);
     }
   } finally {

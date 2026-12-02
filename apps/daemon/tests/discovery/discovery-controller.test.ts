@@ -654,4 +654,128 @@ describe("DiscoveryController end-to-end RPCs", { timeout: 30_000 }, () => {
     expect(offline.rephrased).toBe(true);
     expect(offline.text).toContain("the visual tone");
   });
+
+  it("deduplicates concurrent discovery.answer calls, flags contradictory delegated defaults, and dedups saveKey", async () => {
+    const profile = tempProfile("dc-dedup");
+    const wsParent = makeTempDir("ws-dedup");
+    const workspaceDir = path.join(wsParent, "horse-dedup");
+    cleanups.push(async () => {
+      fs.rmSync(wsParent, { recursive: true, force: true });
+      fs.rmSync(profile, { recursive: true, force: true });
+    });
+
+    const promptHandler = (request: ModelCompletionRequest): string => {
+      if (request.promptId === "opening-review@1") {
+        return JSON.stringify({
+          rubrics: [],
+          follow_up: { rubric: "opening.1", question: "What would you like to build?" },
+          domains: [],
+        });
+      }
+      if (request.promptId === "batch-resolve@1") {
+        const criteria = JSON.parse(extractDataBlock(request.prompt, "criteria")) as Array<{
+          id: string;
+          questionId: string;
+        }>;
+        return JSON.stringify({
+          proposals: criteria.map((c) => ({
+            criterion: c.id,
+            question: c.questionId,
+            status: "missing",
+            basis: null,
+            value: null,
+            evidence: [],
+            rule: null,
+            premises: [],
+            delegation: null,
+            conflict: null,
+            missing_detail: "Unanswered",
+          })),
+          proposed_gaps: [],
+        });
+      }
+      return "{}";
+    };
+
+    const { client } = await startTestDaemon({
+      profile,
+      pipe: uniquePipe("dc-dedup"),
+      onPrompt: promptHandler,
+    });
+
+    await client.request("project.create", {
+      workspaceDir,
+      title: "Horse Tinder",
+      workItemId: "WI-DEDUP",
+    });
+
+    // Duplicate provider saveKey rotates instead of multiplying rows
+    await client.request("connections.saveKey", {
+      projectId: "m1",
+      provider: "deepseek",
+      label: "DeepSeek Primary",
+      rawKey: "sk-11111111111111111111111111111111",
+    });
+    await client.request("connections.saveKey", {
+      projectId: "m1",
+      provider: "deepseek",
+      label: "DeepSeek Primary",
+      rawKey: "sk-22222222222222222222222222222222",
+    });
+    const rows = (await client.request("connections.list", {})) as Array<{ provider: string }>;
+    expect(Array.isArray(rows)).toBe(true);
+    expect(rows.filter((r) => r.provider === "deepseek")).toHaveLength(1);
+
+    // Trigger initial question card & autopilot to delegate actors.roles (single_role)
+    await client.request("chat.send", {
+      project: "m1",
+      text: "Build horse tinder in the browser.",
+      clauses: [],
+    });
+    await client.request("discovery.autopilot", {
+      workItemId: "WI-DEDUP",
+      enabled: true,
+    });
+
+    const snap = (await client.request("snapshot.get", {})) as {
+      sections: { discovery: { currentCard: { questions: Array<{ questionId: string; optionsVersion: number; options: Array<{ id: string }> }> } | null } };
+    };
+    const firstQ = snap.sections.discovery.currentCard?.questions[0];
+    expect(firstQ).toBeDefined();
+    if (!firstQ) return;
+
+    // Concurrent identical double-click answers must both succeed without Stale optionsVersion
+    const [r1, r2] = await Promise.all([
+      client.request("discovery.answer", {
+        workItemId: "WI-DEDUP",
+        questionId: firstQ.questionId,
+        optionsVersion: firstQ.optionsVersion,
+        selectedOptionIds: [firstQ.options[0]!.id],
+      }),
+      client.request("discovery.answer", {
+        workItemId: "WI-DEDUP",
+        questionId: firstQ.questionId,
+        optionsVersion: firstQ.optionsVersion,
+        selectedOptionIds: [firstQ.options[0]!.id],
+      }),
+    ]);
+    expect((r1 as { accepted: boolean }).accepted).toBe(true);
+    expect((r2 as { accepted: boolean }).accepted).toBe(true);
+
+    // Free-text mentioning signups contradicts delegated actors.roles ("no login wall")
+    const nextSnap = (await client.request("snapshot.get", {})) as {
+      sections: { discovery: { currentCard: { questions: Array<{ questionId: string; optionsVersion: number }> } | null } };
+    };
+    const nextQ = nextSnap.sections.discovery.currentCard?.questions[0];
+    if (nextQ) {
+      const conflictRes = (await client.request("discovery.answer", {
+        workItemId: "WI-DEDUP",
+        questionId: nextQ.questionId,
+        optionsVersion: nextQ.optionsVersion,
+        freeText: "yah signups and accounts are required for owners",
+      })) as { discovery: unknown };
+      const parsed = DiscoverySnapshotSectionSchema.parse(conflictRes.discovery);
+      expect(parsed.readiness.canStart.blockers.some((b) => b.criterionId === "actors.roles" && b.kind === "conflict")).toBe(true);
+    }
+  });
 });
