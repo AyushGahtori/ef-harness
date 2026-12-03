@@ -1,8 +1,8 @@
 export const PHASE0_FOUNDATION = "phase0-foundation";
 
-export const WORD_BUDGET = 2500;
+export const WORD_BUDGET = 12_000;
 
-export const MAX_REPAIR_PASSES = 2;
+export const MAX_REPAIR_PASSES = 3;
 
 export const VIOLATION_CODES = [
   "dangling_ref",

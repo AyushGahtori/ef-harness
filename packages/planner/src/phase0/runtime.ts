@@ -30,6 +30,8 @@ export interface Phase0StackOptions {
   readonly now?: () => number;
   /** Explicit project opt-in. Isolation stays attached either way. */
   readonly runUnsandboxed?: boolean;
+  /** Stack description/decisions so Phase 0 scaffold matches the project stack. */
+  readonly stackOverview?: string;
 }
 
 export interface Phase0Stack {
@@ -51,7 +53,7 @@ export async function createPhase0Stack(options: Phase0StackOptions): Promise<Ph
   const installer = new Phase0KernelInstaller();
   const cas = new MemoryContentStore();
   const testEnv = new LocalTestEnvOrchestrator(options.leakTeardowns ?? 0);
-  const worker = options.worker ?? new DefaultPhase0Worker();
+  const worker = options.worker ?? new DefaultPhase0Worker(options.stackOverview);
   const inner = new NodeCommandRunner({ runUnsandboxed: options.runUnsandboxed === true });
   const commands = options.commandExits ? new OverridingCommandRunner(inner, options.commandExits) : inner;
   const baseline =

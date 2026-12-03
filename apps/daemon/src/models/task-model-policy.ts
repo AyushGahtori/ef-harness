@@ -1,0 +1,198 @@
+import type { ReasoningEffort } from "@ef-harness/worker-loop";
+
+export const DEEPSEEK_FLASH_MODEL = "deepseek-flash" as const;
+/** DeepSeek-V4.1-Flash documented maximum output (`max_output_tokens`). */
+export const DEEPSEEK_MAX_OUTPUT_TOKENS = 393_216 as const;
+export const OPENAI_MAX_OUTPUT_TOKENS = 128_000 as const;
+export const DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS = 64_000 as const;
+
+export function outputCeilingForProvider(provider: string): number {
+  if (provider === "openai") return OPENAI_MAX_OUTPUT_TOKENS;
+  if (provider === "deepseek") return DEEPSEEK_MAX_OUTPUT_TOKENS;
+  return DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS;
+}
+
+export const TASK_KINDS = [
+  "architecture",
+  "planning",
+  "discovery_critic",
+  "discovery_review",
+  "discovery_clarify",
+  "format_repair",
+  "spec_expansion",
+  "research",
+  "worker_code",
+  "final_audit",
+  "ci_repair",
+  "chat",
+] as const;
+
+export type TaskKind = (typeof TASK_KINDS)[number];
+export type TaskBand = "S" | "M" | "L";
+export type TaskCriticality = "normal" | "high" | "critical";
+export type PolicyPressureLevel = "GREEN" | "YELLOW" | "ORANGE" | "RED";
+export type PolicyFallbackRole = "discoveryPrimary" | "discoveryStrongerReviewer" | "planner" | "worker";
+
+export interface TaskProfile {
+  readonly kind: TaskKind;
+  readonly band?: TaskBand;
+  readonly criticality?: TaskCriticality;
+  readonly retryAttempt?: number;
+  readonly pressureLevel?: PolicyPressureLevel;
+}
+
+export interface ResolvedTaskModelPolicy {
+  readonly model: string;
+  readonly reasoningEffort: ReasoningEffort;
+  readonly thinkingEnabled: boolean;
+  readonly fallbackRole: PolicyFallbackRole;
+}
+
+function stepDownEffort(effort: ReasoningEffort): ReasoningEffort {
+  if (effort === "max") return "high";
+  if (effort === "high") return "low";
+  if (effort === "low") return "off";
+  return "off";
+}
+
+function baseDeepSeekPolicy(profile: TaskProfile): ResolvedTaskModelPolicy {
+  const retry = Math.max(0, Math.floor(profile.retryAttempt ?? 0));
+  switch (profile.kind) {
+    case "architecture":
+    case "planning":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: "max",
+        thinkingEnabled: true,
+        fallbackRole: "planner",
+      };
+    case "discovery_critic":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: "max",
+        thinkingEnabled: true,
+        fallbackRole: "discoveryStrongerReviewer",
+      };
+    case "final_audit":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: profile.criticality === "critical" ? "max" : "high",
+        thinkingEnabled: true,
+        fallbackRole: "planner",
+      };
+    case "worker_code": {
+      const effort: ReasoningEffort = profile.band === "S" && retry < 1 ? "low" : "high";
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: effort,
+        thinkingEnabled: true,
+        fallbackRole: "worker",
+      };
+    }
+    case "spec_expansion":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: retry >= 1 ? "max" : "high",
+        thinkingEnabled: true,
+        fallbackRole: "discoveryStrongerReviewer",
+      };
+    case "ci_repair":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: retry >= 1 ? "max" : "high",
+        thinkingEnabled: true,
+        fallbackRole: "worker",
+      };
+    case "discovery_review":
+    case "research": {
+      const effort: ReasoningEffort = retry >= 1 ? "low" : "off";
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: effort,
+        thinkingEnabled: effort !== "off",
+        fallbackRole: "discoveryPrimary",
+      };
+    }
+    case "chat":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: "low",
+        thinkingEnabled: true,
+        fallbackRole: "discoveryPrimary",
+      };
+    case "discovery_clarify":
+    case "format_repair": {
+      const effort: ReasoningEffort = retry >= 1 ? "low" : "off";
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: effort,
+        thinkingEnabled: effort !== "off",
+        fallbackRole: "discoveryPrimary",
+      };
+    }
+  }
+}
+
+/**
+ * Resolves the DeepSeek V4.1-Flash / V4-Pro model ID and explicit `reasoning_effort` tier
+ * from task difficulty, criticality, retry count, and runtime budget/governor pressure.
+ */
+export function resolveDeepSeekTaskPolicy(profile: TaskProfile): ResolvedTaskModelPolicy {
+  const base = baseDeepSeekPolicy(profile);
+  const underBudgetPressure = profile.pressureLevel === "ORANGE" || profile.pressureLevel === "RED";
+  const protectedTask =
+    profile.criticality === "critical" ||
+    profile.kind === "architecture" ||
+    profile.kind === "planning" ||
+    profile.kind === "final_audit";
+
+  if (underBudgetPressure && !protectedTask) {
+    const stepped = stepDownEffort(base.reasoningEffort);
+    return {
+      ...base,
+      reasoningEffort: stepped,
+      thinkingEnabled: stepped !== "off",
+    };
+  }
+  return base;
+}
+
+/** Maps a discovery prompt identifier to its routing profile. */
+export function taskProfileForDiscoveryPrompt(promptId: string, retryAttempt = 0): TaskProfile {
+  const normalized = promptId.toLowerCase();
+  if (normalized.includes("critic")) {
+    return { kind: "discovery_critic", criticality: "high", retryAttempt };
+  }
+  if (normalized.includes("clarify")) {
+    return { kind: "discovery_clarify", retryAttempt };
+  }
+  if (normalized.includes("format") || normalized.includes("repair")) {
+    return { kind: "format_repair", retryAttempt };
+  }
+  if (normalized.includes("contradiction")) {
+    return { kind: "spec_expansion", retryAttempt };
+  }
+  return { kind: "discovery_review", retryAttempt };
+}
+
+/** Maps a task complexity band ("S" | "M" | "L") and attempt number into a coding worker profile. */
+export function taskProfileForWorkerBand(
+  band: string | undefined,
+  attemptNumber = 1,
+  criticality: TaskCriticality = "normal",
+): TaskProfile {
+  const normalizedBand: TaskBand = band === "S" || band === "L" ? band : "M";
+  return {
+    kind: "worker_code",
+    band: normalizedBand,
+    criticality,
+    retryAttempt: Math.max(0, attemptNumber - 1),
+  };
+}
+
+/** DeepSeek API off-peak window: 16:30 UTC to 00:30 UTC daily (50% pricing). */
+export function isDeepSeekOffPeakUtc(timestampMs: number): boolean {
+  const date = new Date(timestampMs);
+  const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
+  return minutes >= 16 * 60 + 30 || minutes < 30;
+}

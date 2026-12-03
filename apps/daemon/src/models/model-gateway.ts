@@ -31,12 +31,31 @@ import {
   type ModelRoute,
   type ModelTurnRequest,
   type ProtocolFamily,
+  type ReasoningEffort,
   type SecretRedactorPort,
   type StreamEvent,
   type TokenUsage,
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
+import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import {
+  DEEPSEEK_FLASH_MODEL,
+  DEEPSEEK_MAX_OUTPUT_TOKENS,
+  isDeepSeekOffPeakUtc,
+  outputCeilingForProvider,
+  resolveDeepSeekTaskPolicy,
+  taskProfileForDiscoveryPrompt,
+  type PolicyPressureLevel,
+  type TaskProfile,
+} from "./task-model-policy.js";
 import { redactChatText, resolveSafeChatUrl, type ChatTransport } from "../chat/send-chat.js";
+import {
+  THINKING_DELTA_CHAR_FLUSH,
+  THINKING_DELTA_INTERVAL_MS,
+  inferLiveThinkingStage,
+  type LiveActivityEvent,
+  type LiveThinkingStage,
+} from "../diagnostics/live-activity.js";
 import {
   insertUsageReceipts,
   loadUsageLedger,
@@ -119,6 +138,12 @@ export interface GatewayTurnInput {
   readonly taskId?: string;
   readonly feature?: string;
   readonly reserveMicroUsd?: number;
+  readonly taskProfile?: TaskProfile;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly signal?: AbortSignal;
+  /** Present when a caller already classified the turn. Otherwise inferred from `taskProfile.kind`. */
+  readonly stage?: LiveThinkingStage;
+  readonly activityLabel?: string;
 }
 
 export interface GatewayTurnResult {
@@ -129,6 +154,8 @@ export interface GatewayTurnResult {
   readonly parsed?: Record<string, unknown>;
   readonly usage: TokenUsage;
   readonly costMicroUsd: number;
+  readonly finishReason?: string;
+  readonly elapsedMs?: number;
 }
 
 export interface GatewayRoleAdapter extends DiscoveryModelProtocolAdapter, WorkerModelProtocolAdapter {
@@ -153,8 +180,10 @@ export interface ModelGatewayOptions {
   readonly overrideAdapters?: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   readonly roleModels?: Partial<Record<GatewayRole, string>>;
   readonly now?: () => number;
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly onUsageRecorded?: (projectId: string) => void;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
+  readonly flightRecorder?: FlightRecorder;
 }
 
 interface ProviderResolved {
@@ -165,10 +194,10 @@ interface ProviderResolved {
 
 const DEFAULT_ROLE_MODELS: Readonly<Record<ApiKeyProviderId, Readonly<Record<GatewayRole, string>>>> = {
   deepseek: {
-    discoveryPrimary: "deepseek-chat",
-    discoveryStrongerReviewer: "deepseek-reasoner",
-    planner: "deepseek-reasoner",
-    worker: "deepseek-chat",
+    discoveryPrimary: DEEPSEEK_FLASH_MODEL,
+    discoveryStrongerReviewer: DEEPSEEK_FLASH_MODEL,
+    planner: DEEPSEEK_FLASH_MODEL,
+    worker: DEEPSEEK_FLASH_MODEL,
   },
   openai: {
     discoveryPrimary: "gpt-4o-mini",
@@ -213,6 +242,24 @@ const DEFAULT_PROVIDER_BASE_URLS: Readonly<Record<Exclude<ApiKeyProviderId, "cus
 const GATEWAY_PRICE_TABLE_VERSION = "2026.11-gateway";
 
 const EXTRA_MODEL_RATES: readonly apiKeys.ModelMicroUsdRates[] = [
+  {
+    modelId: "deepseek-flash",
+    provider: "deepseek",
+    inputMicroUsdPer1M: 300_000n,
+    outputMicroUsdPer1M: 1_200_000n,
+    cachedInputReadMicroUsdPer1M: 6_000n,
+    cacheWriteMicroUsdPer1M: 300_000n,
+    reasoningTokenMicroUsdPer1M: 1_200_000n,
+  },
+  {
+    modelId: "deepseek-v4-pro",
+    provider: "deepseek",
+    inputMicroUsdPer1M: 1_320_000n,
+    outputMicroUsdPer1M: 3_960_000n,
+    cachedInputReadMicroUsdPer1M: 44_000n,
+    cacheWriteMicroUsdPer1M: 1_320_000n,
+    reasoningTokenMicroUsdPer1M: 3_960_000n,
+  },
   {
     modelId: "deepseek-chat",
     provider: "deepseek",
@@ -387,10 +434,14 @@ export class ModelGateway {
   private readonly overrideAdapters: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
   private readonly now: () => number;
+  private readonly onActivity: ModelGatewayOptions["onActivity"];
   private readonly onUsageRecorded: ((projectId: string) => void) | undefined;
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
+  private readonly flightRecorder: FlightRecorder | undefined;
   private readonly estimator: apiKeys.VersionedPriceTableEstimator;
   private readonly memoryLedger = new UsageReceiptLedger();
+  private readonly activeAbortControllers = new Set<AbortController>();
+  private pressureLevel: PolicyPressureLevel = "GREEN";
   private reservedMicroUsd = 0;
 
   constructor(options: ModelGatewayOptions = {}) {
@@ -409,14 +460,31 @@ export class ModelGateway {
     this.overrideAdapters = options.overrideAdapters ?? {};
     this.roleModelsOverride = options.roleModels ?? {};
     this.now = options.now ?? Date.now;
+    this.onActivity = options.onActivity;
     this.onUsageRecorded = options.onUsageRecorded;
     this.onLog = options.onLog;
+    this.flightRecorder = options.flightRecorder;
     this.estimator = new apiKeys.VersionedPriceTableEstimator();
     this.estimator.applyPolicyUpdate({
       priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
       models: EXTRA_MODEL_RATES,
       mode: "upsert",
     });
+  }
+
+  setPressureLevel(level: PolicyPressureLevel): void {
+    this.pressureLevel = level;
+  }
+
+  abortAllInFlight(reason = "Session reset"): void {
+    for (const controller of this.activeAbortControllers) {
+      try {
+        controller.abort(new Error(reason));
+      } catch {
+        // Ignore already-aborted controllers.
+      }
+    }
+    this.activeAbortControllers.clear();
   }
 
   async discoveryModels(): Promise<DiscoveryPromptModels> {
@@ -506,6 +574,9 @@ export class ModelGateway {
       expectJson: true,
       allowUnparsedJson: true,
       feature: `discovery:${request.promptId}`,
+      stage: "discovery",
+      activityLabel: request.promptId,
+      taskProfile: taskProfileForDiscoveryPrompt(request.promptId, role === "discoveryStrongerReviewer" ? 1 : 0),
     });
     const cleaned = stripReasoningAndFences(result.text);
     if (cleaned.length === 0) {
@@ -547,6 +618,9 @@ export class ModelGateway {
         model,
         profile: safeProfile,
         route,
+        ...(request.reasoningEffort === undefined && creds.provider === "deepseek"
+          ? { reasoningEffort: defaultEffortForRole(role) }
+          : {}),
       };
       const callOptions: AdapterCallOptions = {
         ...options,
@@ -585,6 +659,24 @@ export class ModelGateway {
 
   async completeRoleTurn(role: GatewayRole, input: GatewayTurnInput): Promise<GatewayTurnResult> {
     const reservation = this.reserveBudget(input.reserveMicroUsd);
+    const turnAbort = new AbortController();
+    const onCallerAbort = (): void => {
+      turnAbort.abort(input.signal?.reason ?? new Error("Aborted"));
+    };
+    if (input.signal) {
+      if (input.signal.aborted) {
+        onCallerAbort();
+      } else {
+        input.signal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+    }
+    this.activeAbortControllers.add(turnAbort);
+    let activityUsage = { reasoningTokens: 0, outputTokens: 0 };
+    let settleActivity: (
+      status: "completed" | "failed",
+      usage: { readonly reasoningTokens: number; readonly outputTokens: number },
+      error?: unknown,
+    ) => void = () => {};
     try {
       const creds = await this.resolveCredentials();
       const redactor = createLocalSecretRedactor();
@@ -592,7 +684,27 @@ export class ModelGateway {
 
       const protocolFamily = protocolForProvider(creds.provider);
       const route = routeForProvider(creds.provider);
-      const model = this.modelForRole(creds.provider, role);
+      const resolvedPolicy =
+        input.taskProfile && creds.provider === "deepseek"
+          ? resolveDeepSeekTaskPolicy({
+              ...input.taskProfile,
+              pressureLevel: input.taskProfile.pressureLevel ?? this.pressureLevel,
+            })
+          : null;
+      const roleOverride = this.roleModelsOverride[role];
+      const model =
+        roleOverride && roleOverride.trim().length > 0
+          ? roleOverride.trim()
+          : resolvedPolicy
+            ? resolvedPolicy.model
+            : this.modelForRole(creds.provider, role);
+      const baseEffort =
+        input.reasoningEffort ??
+        resolvedPolicy?.reasoningEffort ??
+        (creds.provider === "deepseek" ? defaultEffortForRole(role) : undefined);
+      const outputCeiling = outputCeilingForProvider(creds.provider);
+      const effectiveMaxOutputTokens =
+        input.maxOutputTokens ?? (creds.provider === "deepseek" ? DEEPSEEK_MAX_OUTPUT_TOKENS : undefined);
       const baseUrl = this.resolveEndpointBaseUrl(creds);
       const adapter = createWorkerAdapter(protocolFamily);
 
@@ -603,6 +715,7 @@ export class ModelGateway {
         protocol: protocolFamily,
         route,
         hasTools: tools.length > 0,
+        maxOutputTokens: outputCeiling,
       });
 
       const systemZone1 = input.systemPrompt?.trim() || ROLE_SYSTEM_PROMPTS[role];
@@ -612,74 +725,212 @@ export class ModelGateway {
           ? "Return exactly one valid JSON object matching the schema. Do not include reasoning or markdown fences."
           : "Respond concisely and accurately.");
 
-      const requestId = `gw-${role}-${crypto.randomUUID()}`;
-      const turnRequest: ModelTurnRequest = {
-        model,
-        profile,
-        route,
-        prefix: { zone1: systemZone1, zone2: systemZone2 },
-        messages: input.messages,
-        tools,
-        replayItems: [],
-        reservedOutputTokens: input.maxOutputTokens ?? 2_048,
-        clientRequestId: requestId,
-        idempotencyKey: requestId,
-        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
-        ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-        ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
-        ...(input.expectJson ? { expectJson: true } : {}),
-      };
-
-      const callOptions: AdapterCallOptions = {
-        baseUrl,
-        apiKey: creds.apiKey,
-        redactor,
-        fetchImpl: this.buildBridgeFetch(protocolFamily, redactor, this.fetchImpl),
-      };
-
+      const retryDelaysMs = [2_000, 5_000];
+      let reasoningEffort = baseEffort;
+      const callStartedAt = this.now();
       let collectedText = "";
       let structuredText = "";
       let finalUsage: TokenUsage | null = null;
-
-      try {
-        for await (const event of adapter.stream(turnRequest, callOptions)) {
-          if (event.type === "text_delta") {
-            collectedText += event.text;
-          } else if (event.type === "structured_output") {
-            structuredText = event.jsonText;
-          } else if (event.type === "usage") {
-            finalUsage = event.usage;
-          } else if (event.type === "error") {
-            throw event.error;
-          }
+      let stopReason: string | undefined;
+      let executedRequest: ModelTurnRequest | null = null;
+      const callId = crypto.randomUUID();
+      const stage = inferLiveThinkingStage(input);
+      const projectId = this.activeProjectId();
+      let pendingReasoning = "";
+      let lastFlushAt = callStartedAt;
+      let activitySettled = false;
+      const emitActivity = (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }): void => {
+        try {
+          this.onActivity?.(event, opts);
+        } catch {
+          // A UI listener must never stall or crash a model call.
         }
-      } catch (error) {
-        throw this.sanitizeError(error, redactor);
+      };
+      const flushReasoning = (at?: number): void => {
+        if (pendingReasoning.length === 0) return;
+        const stamped = at ?? this.now();
+        const textDelta = redactChatText(redactor.redact(pendingReasoning));
+        pendingReasoning = "";
+        lastFlushAt = stamped;
+        if (textDelta.length === 0) return;
+        emitActivity(
+          {
+            type: "model.thinking.delta",
+            payload: {
+              callId,
+              projectId,
+              stage,
+              textDelta,
+              elapsedMs: Math.max(0, stamped - callStartedAt),
+            },
+          },
+          { ephemeral: true },
+        );
+      };
+      const noteReasoning = (text: string): void => {
+        if (text.length === 0) return;
+        pendingReasoning += text;
+        const at = this.now();
+        if (pendingReasoning.length >= THINKING_DELTA_CHAR_FLUSH || at - lastFlushAt >= THINKING_DELTA_INTERVAL_MS) {
+          flushReasoning(at);
+        }
+      };
+      settleActivity = (status, usage, error) => {
+        if (activitySettled) return;
+        activitySettled = true;
+        flushReasoning();
+        const rawMessage = error instanceof Error ? error.message : status === "failed" ? "The model call failed." : "";
+        const errorMessage = rawMessage.length > 0 ? redactChatText(redactor.redact(rawMessage)) : "";
+        emitActivity({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model,
+            reasoningEffort: reasoningEffort ?? "off",
+            elapsedMs: Math.max(0, this.now() - callStartedAt),
+            reasoningTokens: Math.max(0, usage.reasoningTokens),
+            outputTokens: Math.max(0, usage.outputTokens),
+            status,
+            ...(errorMessage.length > 0 ? { errorMessage } : {}),
+          },
+        });
+      };
+      emitActivity({
+        type: "model.thinking.started",
+        payload: {
+          callId,
+          projectId,
+          stage,
+          role,
+          feature: input.feature ?? null,
+          label: input.activityLabel?.trim() || input.feature || role,
+          model,
+          reasoningEffort: reasoningEffort ?? "off",
+          startedAt: callStartedAt,
+        },
+      });
+
+      for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+        const requestId = `gw-${role}-${crypto.randomUUID()}`;
+        const turnRequest: ModelTurnRequest = {
+          model,
+          profile,
+          route,
+          prefix: { zone1: systemZone1, zone2: systemZone2 },
+          messages: input.messages,
+          tools,
+          replayItems: [],
+          reservedOutputTokens: effectiveMaxOutputTokens ?? profile.maxOutputTokens,
+          clientRequestId: requestId,
+          idempotencyKey: requestId,
+          ...(effectiveMaxOutputTokens !== undefined ? { maxOutputTokens: effectiveMaxOutputTokens } : {}),
+          ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+          ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
+          ...(input.expectJson ? { expectJson: true } : {}),
+          ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+        };
+        executedRequest = turnRequest;
+
+        const callOptions: AdapterCallOptions = {
+          baseUrl,
+          apiKey: creds.apiKey,
+          redactor,
+          idleTimeoutMs: protectedMaxIdle(input.taskProfile, reasoningEffort),
+          signal: turnAbort.signal,
+          fetchImpl: this.buildBridgeFetch(protocolFamily, redactor, this.fetchImpl),
+        };
+
+        collectedText = "";
+        structuredText = "";
+        finalUsage = null;
+        try {
+          for await (const event of adapter.stream(turnRequest, callOptions)) {
+            if (event.type === "text_delta") {
+              collectedText += event.text;
+            } else if (event.type === "reasoning_delta") {
+              noteReasoning(event.text);
+            } else if (event.type === "structured_output") {
+              structuredText = event.jsonText;
+            } else if (event.type === "usage") {
+              finalUsage = event.usage;
+              activityUsage = {
+                reasoningTokens: event.usage.reasoningTokens,
+                outputTokens: event.usage.outputTokens,
+              };
+            } else if (event.type === "stop") {
+              stopReason = event.stopReason;
+            } else if (event.type === "error") {
+              throw event.error;
+            }
+          }
+          break;
+        } catch (error) {
+          const canRetry =
+            attempt < retryDelaysMs.length &&
+            !turnAbort.signal.aborted &&
+            isRetryableGatewayStreamError(error);
+          if (!canRetry) {
+            throw this.sanitizeError(error, redactor);
+          }
+          const isTimeoutDrop = isStreamDropOrTimeoutError(error);
+          const protectMaxReasoning =
+            input.taskProfile?.kind === "architecture" ||
+            input.taskProfile?.kind === "planning" ||
+            input.taskProfile?.kind === "final_audit" ||
+            input.taskProfile?.criticality === "critical";
+          const nextEffort =
+            isTimeoutDrop && reasoningEffort === "max" && !protectMaxReasoning
+              ? ("high" as const)
+              : reasoningEffort;
+          this.onLog?.("warn", "model gateway retrying transient failure", {
+            projectId: this.activeProjectId(),
+            role,
+            model,
+            attempt: attempt + 1,
+            previousEffort: reasoningEffort ?? "none",
+            nextEffort: nextEffort ?? "none",
+            cause: error instanceof Error ? error.message : "unknown",
+          });
+          reasoningEffort = nextEffort;
+          const waitMs = Math.min(5_000, retryDelaysMs[attempt] ?? 2_000);
+          await delayWithAbort(waitMs, turnAbort.signal);
+        }
       }
 
+      flushReasoning();
+      const activeRequest = executedRequest!;
       const rawOutput = (collectedText.length > 0 ? collectedText : structuredText).trim();
       const cleanedText =
         input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
-
-      if (cleanedText.length === 0) {
-        throw new ModelGatewayError("The provider returned an empty reply.", "provider_error");
-      }
+      const resolvedUsage = finalizeTurnUsage(finalUsage, activeRequest, rawOutput);
+      const costMicroUsd = this.estimateCostMicroUsd(model, resolvedUsage);
+      const contentTokens = Math.max(0, resolvedUsage.outputTokens - resolvedUsage.reasoningTokens);
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const truncated =
+        stopReason === "max_tokens" ||
+        (effectiveMaxOutputTokens !== undefined && resolvedUsage.outputTokens >= effectiveMaxOutputTokens);
+      activityUsage = {
+        reasoningTokens: resolvedUsage.reasoningTokens,
+        outputTokens: resolvedUsage.outputTokens,
+      };
 
       let parsed: Record<string, unknown> | undefined;
-      if (input.expectJson || input.responseSchema) {
-        if (input.allowUnparsedJson) {
-          try {
-            parsed = extractClosedJsonOutput(cleanedText);
-          } catch {
-            parsed = undefined;
-          }
-        } else {
+      let jsonError: string | undefined;
+      if (cleanedText.length > 0 && (input.expectJson || input.responseSchema)) {
+        try {
           parsed = extractClosedJsonOutput(cleanedText);
+        } catch (error) {
+          jsonError = error instanceof Error ? error.message : String(error);
+          parsed = undefined;
         }
       }
 
-      const resolvedUsage = finalizeTurnUsage(finalUsage, turnRequest, rawOutput);
-      const costMicroUsd = this.estimateCostMicroUsd(model, resolvedUsage);
+      const empty = cleanedText.length === 0;
+      const outcome = empty ? "empty_content" : truncated ? "truncated" : jsonError ? "invalid_json" : "ok";
       this.recordReceipt({
         role,
         provider: creds.provider,
@@ -690,10 +941,76 @@ export class ModelGateway {
         reasoningTokens: resolvedUsage.reasoningTokens,
         costMicroUsd,
         pricingSource: resolvedUsage.costMicroUsd !== null ? "provider_reported" : "estimated",
+        ...(input.taskProfile?.kind ? { taskKind: input.taskProfile.kind } : {}),
+        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
         ...(input.taskId ? { taskId: input.taskId } : {}),
         ...(input.feature ? { feature: input.feature } : {}),
+        finishReason: stopReason ?? "unknown",
+        contentTokens,
+        maxOutputTokens: effectiveMaxOutputTokens ?? null,
+        elapsedMs,
+        outcome,
       });
 
+      if (truncated) {
+        this.onLog?.("warn", "model.output_truncated", {
+          projectId,
+          role,
+          feature: input.feature ?? null,
+          model,
+          reasoningEffort: reasoningEffort ?? null,
+          maxOutputTokens: effectiveMaxOutputTokens ?? null,
+          outputTokens: resolvedUsage.outputTokens,
+          reasoningTokens: resolvedUsage.reasoningTokens,
+          contentTokens,
+        });
+      }
+
+      if (empty || jsonError) {
+        const message = empty ? "The provider returned an empty reply." : (jsonError ?? "invalid JSON");
+        const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+          projectId,
+          stage: input.taskProfile?.kind ?? role,
+          role,
+          ...(input.feature ? { featureId: input.feature } : {}),
+          model,
+          ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+          maxOutputTokens: effectiveMaxOutputTokens ?? null,
+          ...(stopReason ? { finishReason: stopReason } : {}),
+          elapsedMs,
+          usage: {
+            inputTokens: resolvedUsage.inputTokens,
+            outputTokens: resolvedUsage.outputTokens,
+            reasoningTokens: resolvedUsage.reasoningTokens,
+            contentTokens,
+          },
+          inputStats: {
+            promptChars: input.messages.reduce((sum, message) => sum + message.text.length, 0),
+            systemChars: (input.systemPrompt?.length ?? 0) + (input.zone2?.length ?? 0),
+          },
+          errorCode: empty ? "empty_content" : "invalid_json",
+          errorMessage: message,
+          ...(parsed ? { parsedTopLevelKeys: Object.keys(parsed) } : {}),
+          rawOutput,
+        }) ?? null;
+        this.onLog?.("error", "model.structured_output_failed", {
+          projectId,
+          role,
+          feature: input.feature ?? null,
+          model,
+          finishReason: stopReason ?? "unknown",
+          outputTokens: resolvedUsage.outputTokens,
+          reasoningTokens: resolvedUsage.reasoningTokens,
+          contentTokens,
+          failurePacketPath,
+          message,
+        });
+        if (empty || !input.allowUnparsedJson) {
+          throw new ModelGatewayError(message, empty ? "provider_error" : "invalid_json");
+        }
+      }
+
+      settleActivity("completed", activityUsage);
       return {
         role,
         provider: creds.provider,
@@ -702,12 +1019,18 @@ export class ModelGateway {
         ...(parsed ? { parsed } : {}),
         usage: resolvedUsage,
         costMicroUsd,
+        finishReason: stopReason ?? "unknown",
+        elapsedMs,
       };
+    } catch (error) {
+      settleActivity("failed", activityUsage, error);
+      throw error;
     } finally {
+      this.activeAbortControllers.delete(turnAbort);
+      input.signal?.removeEventListener("abort", onCallerAbort);
       this.releaseReservation(reservation);
     }
   }
-
   spentMicroUsd(): number {
     const telemetry = this.activeTelemetry();
     const projectId = this.activeProjectId();
@@ -855,7 +1178,11 @@ export class ModelGateway {
       cacheWriteTokens: BigInt(usage.cacheCreationInputTokens),
       reasoningTokens: BigInt(usage.reasoningTokens),
     });
-    return Number(entry.costMicroUsd);
+    const baseMicro = Number(entry.costMicroUsd);
+    if (model === DEEPSEEK_FLASH_MODEL && isDeepSeekOffPeakUtc(this.now())) {
+      return Math.round(baseMicro / 2);
+    }
+    return baseMicro;
   }
 
   private recordReceipt(input: {
@@ -868,8 +1195,15 @@ export class ModelGateway {
     readonly reasoningTokens: number;
     readonly costMicroUsd: number;
     readonly pricingSource: "estimated" | "provider_reported";
+    readonly taskKind?: string;
+    readonly reasoningEffort?: ReasoningEffort;
     readonly taskId?: string;
     readonly feature?: string;
+    readonly finishReason?: string;
+    readonly contentTokens?: number;
+    readonly maxOutputTokens?: number | null;
+    readonly elapsedMs?: number;
+    readonly outcome?: "ok" | "empty_content" | "truncated" | "invalid_json";
   }): void {
     const projectId = this.activeProjectId();
     const telemetry = this.activeTelemetry();
@@ -895,7 +1229,7 @@ export class ModelGateway {
       pricingSource: input.pricingSource,
       priceTableVersion: this.estimator.priceTableVersion(),
       provider: input.provider,
-      kModel: "",
+      kModel: input.reasoningEffort ? `${input.model}@${input.reasoningEffort}` : "",
       windowKind: "5h",
       allowanceUsedPpm: 0,
       resetAt: 0,
@@ -911,8 +1245,21 @@ export class ModelGateway {
       role: input.role,
       provider: input.provider,
       model: input.model,
+      ...(input.taskKind ? { taskKind: input.taskKind } : {}),
+      ...(input.reasoningEffort !== undefined
+        ? {
+            reasoningEffort: input.reasoningEffort,
+            thinkingEnabled: input.reasoningEffort !== "off",
+          }
+        : {}),
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
+      reasoningTokens: input.reasoningTokens,
+      ...(input.contentTokens !== undefined ? { contentTokens: input.contentTokens } : {}),
+      ...(input.finishReason !== undefined ? { finishReason: input.finishReason } : {}),
+      ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
+      ...(input.elapsedMs !== undefined ? { elapsedMs: input.elapsedMs } : {}),
+      ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
       costMicroUsd: input.costMicroUsd,
     });
   }
@@ -1041,13 +1388,14 @@ function buildProfileForCall(input: {
   readonly protocol: ProtocolFamily;
   readonly route: ModelRoute;
   readonly hasTools: boolean;
+  readonly maxOutputTokens: number;
 }): ModelProfile {
   return normalizeModelProfile({
     id: input.model,
     provider: input.provider,
     family: input.provider,
-    contextWindow: 128_000,
-    maxOutputTokens: 16_384,
+    contextWindow: input.provider === "deepseek" ? 1_048_576 : 128_000,
+    maxOutputTokens: input.maxOutputTokens,
     editFormat: input.provider === "anthropic" ? "str_replace" : "search_replace",
     supportsParallelToolCalls: input.hasTools,
     supportsReasoningReplay: false,
@@ -1140,10 +1488,6 @@ function openAiChatJsonToSse(root: Record<string, unknown>): string {
   const content = readTextContent(message?.content);
   const toolCalls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
 
-  if (content.length === 0 && toolCalls.length === 0) {
-    throw new ModelGatewayError("The provider returned an empty reply.", "provider_error");
-  }
-
   const delta: Record<string, unknown> = {};
   if (content.length > 0) delta.content = content;
   if (toolCalls.length > 0) {
@@ -1234,4 +1578,60 @@ function readTextContent(value: unknown): string {
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
+}
+
+function defaultEffortForRole(role: GatewayRole): ReasoningEffort {
+  if (role === "planner" || role === "discoveryStrongerReviewer") return "max";
+  if (role === "worker") return "high";
+  return "low";
+}
+
+function protectedMaxIdle(profile: TaskProfile | undefined, effort: ReasoningEffort | undefined): number {
+  const protect =
+    profile?.kind === "architecture" ||
+    profile?.kind === "planning" ||
+    profile?.kind === "final_audit" ||
+    profile?.criticality === "critical";
+  if (protect && effort === "max") return 300_000;
+  if (effort && effort !== "off") return 120_000;
+  return 60_000;
+}
+
+function isStreamDropOrTimeoutError(error: unknown): boolean {
+  if (error && typeof error === "object" && "kind" in error) {
+    const kind = (error as { kind?: unknown }).kind;
+    if (kind === "stream_terminated" || kind === "stream_stall" || kind === "unknown_timeout") {
+      return true;
+    }
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /\b(?:terminated|ECONNRESET|ETIMEDOUT|stream_stall|No tokens for|Timeout)\b/i.test(msg);
+}
+
+function isRetryableGatewayStreamError(error: unknown): boolean {
+  if (isStreamDropOrTimeoutError(error)) return true;
+  if (error && typeof error === "object" && "kind" in error) {
+    const kind = (error as { kind?: unknown }).kind;
+    if (kind === "rate_limit" || kind === "overloaded") return true;
+  }
+  if (error && typeof error === "object" && "httpStatus" in error) {
+    const status = (error as { httpStatus?: unknown }).httpStatus;
+    if (status === 429 || status === 502 || status === 503 || status === 504) return true;
+  }
+  return false;
+}
+
+function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }

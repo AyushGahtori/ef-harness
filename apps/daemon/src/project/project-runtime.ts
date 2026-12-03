@@ -126,6 +126,7 @@ export interface ProjectRuntimeManagerOptions {
   readonly discoveryModel?: DiscoveryModelPort;
   readonly consentToken?: string;
   readonly gitBinary?: string;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
 const META_WORKSPACE_DIR = "project_workspace_dir";
@@ -197,6 +198,9 @@ export class ProjectRuntimeManager {
   private readonly injectedStateDb: ProjectStateDb | undefined;
   private readonly injectedTelemetry: TelemetryDb | undefined;
   private ownedBroker: GlobalBrokerDb | null = null;
+  private readonly onLog:
+    | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
+    | undefined;
   private readonly openHandles = new Map<string, InternalProjectHandle>();
   private activeHandle: InternalProjectHandle | null = null;
   private closed = false;
@@ -211,6 +215,7 @@ export class ProjectRuntimeManager {
     this.injectedBroker = options.broker;
     this.injectedStateDb = options.stateDb;
     this.injectedTelemetry = options.telemetry;
+    this.onLog = options.onLog;
   }
 
   async createProject(input: CreateProjectInput): Promise<ActiveProjectRuntime> {
@@ -457,16 +462,16 @@ export class ProjectRuntimeManager {
         `${stateDbPath}.lock`,
         `${stateDbPath}.lock-journal`,
       ]) {
-        fs.rmSync(file, { force: true });
+        fs.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
       for (const dirName of ["drafts", "backups", "artifacts"]) {
-        fs.rmSync(path.join(projectDir, dirName), { recursive: true, force: true });
+        fs.rmSync(path.join(projectDir, dirName), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
       }
     }
     if (ownsTelemetryDb) {
       const telemetryPath = ensureHarnessDataLayout({ root: this.profileDir }).projectTelemetryPath(projectId);
       for (const file of [telemetryPath, `${telemetryPath}-wal`, `${telemetryPath}-shm`]) {
-        fs.rmSync(file, { force: true });
+        fs.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
     }
 
@@ -544,6 +549,38 @@ export class ProjectRuntimeManager {
     };
   }
 
+  private openWritableStateDb(projectId: string): ProjectStateDb {
+    const openOnce = (): ProjectStateDb =>
+      openProjectStateDb({
+        projectId,
+        rootDir: this.profileDir,
+        appVersion: this.appVersion,
+        now: this.now,
+      });
+    let stateDb = openOnce();
+    for (let attempt = 1; stateDb.mode === "readonly" && attempt <= 5; attempt += 1) {
+      const owner = stateDb.getOwner();
+      this.onLog?.("warn", "project.db_lock_retry", {
+        projectId,
+        attempt,
+        ownerPid: owner?.pid ?? null,
+        isReadOnly: true,
+      });
+      stateDb.close();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+      stateDb = openOnce();
+    }
+    if (stateDb.mode === "readonly") {
+      const owner = stateDb.getOwner();
+      this.onLog?.("error", "project.db_opened_readonly", {
+        projectId,
+        stateDbPath: resolveProjectPaths(projectId, this.profileDir).databasePath,
+        owner,
+      });
+    }
+    return stateDb;
+  }
+
   private openOrReuseHandle(input: {
     readonly projectId: string;
     readonly workspaceDir: string;
@@ -560,14 +597,7 @@ export class ProjectRuntimeManager {
       this.injectedStateDb !== undefined &&
       !this.injectedStateDb.isClosed() &&
       this.injectedStateDb.projectId === input.projectId;
-    const stateDb = useInjected
-      ? this.injectedStateDb
-      : openProjectStateDb({
-          projectId: input.projectId,
-          rootDir: this.profileDir,
-          appVersion: this.appVersion,
-          now: this.now,
-        });
+    const stateDb = useInjected ? this.injectedStateDb : this.openWritableStateDb(input.projectId);
     const ownsStateDb = !useInjected;
 
     const useInjectedTelemetry =

@@ -1,6 +1,16 @@
 export { DiscoveryPromptOrchestrator } from "./discovery-prompt-orchestrator.js";
-export { ExactQuoteEvidenceVerifier } from "./exact-quote-evidence-verifier.js";
+export { ExactQuoteEvidenceVerifier, realignEvidenceSpans } from "./exact-quote-evidence-verifier.js";
 export { evaluateProposal } from "./evaluate-proposal.js";
+export {
+  PROJECT_LOCAL_CRITIC_INSTRUCTION,
+  PROJECT_LOCAL_CRITIC_PROMPT_ID,
+  buildProjectLocalCriticPrompt,
+  isGenericBoilerplateQuestion,
+  parseProjectLocalCriticOutput,
+  type ProjectLocalCriticOption,
+  type ProjectLocalCriticOutput,
+  type ProjectLocalCriticQuestion,
+} from "./project-local-critic.js";
 export {
   BatchResolveV1Schema,
   ClarifyV1Schema,

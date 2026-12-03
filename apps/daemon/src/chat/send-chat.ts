@@ -51,7 +51,7 @@ interface ProviderChat {
 }
 
 const PROVIDER_CHATS: Readonly<Record<string, ProviderChat>> = {
-  deepseek: { url: "https://api.deepseek.com/chat/completions", model: "deepseek-chat", style: "openai" },
+  deepseek: { url: "https://api.deepseek.com/chat/completions", model: "deepseek-flash", style: "openai" },
   openai: { url: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini", style: "openai" },
   openrouter: {
     url: "https://openrouter.ai/api/v1/chat/completions",
@@ -84,6 +84,9 @@ export function fetchChatTransport(): ChatTransport {
 
 export function safeChatFailure(error: unknown): string {
   const detail = error instanceof Error ? error.message : "";
+  if (/read-?only|SQLITE_READONLY/i.test(detail) || (error instanceof Error && error.name === "ReadOnlyDatabaseError")) {
+    return "Local project storage is read-only. Restart EF Harness or close stale background daemon processes.";
+  }
   if (
     detail.startsWith("The provider") ||
     detail.startsWith("This provider") ||
@@ -212,7 +215,7 @@ function chatBody(provider: ProviderChat, messages: readonly ChatTurn[]): unknow
   if (provider.style === "anthropic") {
     return {
       model: provider.model,
-      max_tokens: 1024,
+      max_tokens: 64_000,
       messages: messages.map((message) => ({ role: message.role, content: message.text })),
     };
   }
@@ -222,6 +225,15 @@ function chatBody(provider: ProviderChat, messages: readonly ChatTurn[]): unknow
         role: message.role === "assistant" ? "model" : "user",
         parts: [{ text: message.text }],
       })),
+    };
+  }
+  if (provider.model === "deepseek-flash") {
+    return {
+      model: provider.model,
+      max_tokens: 393_216,
+      thinking: { type: "enabled" },
+      reasoning_effort: "low",
+      messages: messages.map((message) => ({ role: message.role, content: message.text })),
     };
   }
   return {

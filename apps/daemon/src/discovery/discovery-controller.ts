@@ -19,12 +19,15 @@ import {
   OPENING_PROMPTS,
   OPENING_RUBRIC_IDS,
   OPENING_RUBRIC_MAP_V1,
+  PROJECT_LOCAL_CRITIC_INSTRUCTION,
   ReadinessCalculator,
   SemanticEntailmentGate,
   StageDepthController,
+  buildProjectLocalCriticPrompt,
   isProjectStage,
   loadCorpusPacks,
   mappedCriterionIds,
+  parseProjectLocalCriticOutput,
   repositoryCorpusRoot,
   selectNextBatch,
   type BatchCriterion,
@@ -43,6 +46,7 @@ import {
   type LoadedQuestion,
   type OpeningReviewResult,
   type OpeningRubricId,
+  type ProjectLocalCriticQuestion,
   type ProjectStage,
   type QuestionOption,
   type ReadinessReport,
@@ -63,6 +67,7 @@ import type {
   OpeningReviewSnapshot,
 } from "@ef-harness/shared-contracts";
 import type { ModelGateway } from "../models/model-gateway.js";
+import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   type ActiveProjectRuntime,
   type PersistedChatTurn,
@@ -75,10 +80,15 @@ export const NO_PROVIDER_KEY_NOTICE =
 const META_OPENING_REVIEW = "discovery_opening_review";
 const META_AUTOPILOT_STATE = "discovery_autopilot_state";
 const META_OPTIONS_VERSION = "discovery_options_version";
+const META_PROJECT_LOCAL_QUESTIONS = "discovery_project_local_questions";
+const META_PROJECT_CRITIC_HASH = "discovery_project_critic_hash";
+const META_NEGATIVE_CONSTRAINTS = "discovery_negative_constraints";
+const META_ACTIVE_CORPUS_PACKS = "discovery_active_corpus_packs";
+const META_ACTIVE_SEAMS = "discovery_active_seams";
 const MAX_SILENT_BATCH_ROUNDS = 5;
 
 export interface DiscoveryBusEvent {
-  readonly type: "discovery.card" | "discovery.readiness" | "discovery.chosenForYou";
+  readonly type: "discovery.card" | "discovery.readiness" | "discovery.chosenForYou" | "discovery.activity";
   readonly payload: Record<string, unknown>;
 }
 
@@ -89,6 +99,8 @@ export interface DiscoveryControllerOptions {
   readonly stage?: ProjectStage;
   readonly now?: () => number;
   readonly onEvents?: (events: readonly DiscoveryBusEvent[]) => void;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
+  readonly flightRecorder?: FlightRecorder;
 }
 
 export interface DiscoveryChatLine {
@@ -119,8 +131,9 @@ function tryLoadCorpusBundle(): CorpusBundle | null {
   if (cachedCorpusBundle !== undefined) return cachedCorpusBundle;
   try {
     cachedCorpusBundle = loadCorpusPacks(repositoryCorpusRoot(), { validate: false });
-  } catch {
+  } catch (error) {
     cachedCorpusBundle = null;
+    if (!(error instanceof Error)) throw error;
   }
   return cachedCorpusBundle;
 }
@@ -160,6 +173,9 @@ export class DiscoveryController {
   private readonly defaultStage: ProjectStage;
   private readonly now: () => number;
   private readonly onEvents: ((events: readonly DiscoveryBusEvent[]) => void) | undefined;
+  private readonly onLog: DiscoveryControllerOptions["onLog"];
+  private readonly flightRecorder: FlightRecorder | undefined;
+  private lastCriticTrace: { ran: boolean; kept: number; dropped: number } = { ran: false, kept: 0, dropped: 0 };
   private readonly answerQueues = new Map<string, Promise<unknown>>();
   private readonly recentAnswerKeys = new Map<string, CachedAnswerResult>();
 
@@ -170,6 +186,8 @@ export class DiscoveryController {
     this.defaultStage = options.stage ?? "mvp";
     this.now = options.now ?? (() => Date.now());
     this.onEvents = options.onEvents;
+    this.onLog = options.onLog;
+    this.flightRecorder = options.flightRecorder;
   }
 
   async clearSessionCache(): Promise<void> {
@@ -226,56 +244,119 @@ export class DiscoveryController {
       opId,
     });
 
-    const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
+    const catalogData = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    );
     const depth = this.buildDepthRuntime(runtime, catalogData, text);
     const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns());
 
-    const openingReview = await this.runOpeningStep(
-      runtime,
-      orchestrator,
-      depth,
-      catalogData,
-      text,
-      sendResult.turnId,
-    );
+    const startedAt = this.now();
+    try {
+      this.emitActivity(runtime.workItemId, {
+        active: true,
+        stage: "opening_review",
+        label: "Thinking — Reviewing your requirements...",
+        detail: "Extracting settled criteria and evidence",
+        startedAt,
+      });
+      const openingReview = await this.runOpeningStep(
+        runtime,
+        orchestrator,
+        depth,
+        catalogData,
+        text,
+        sendResult.turnId,
+      );
 
-    const delegatedFromOpening = this.recordOpeningDelegations(
-      runtime,
-      depth,
-      catalogData,
-      text,
-      sendResult.turnId,
-      openingReview,
-    );
+      const delegatedFromOpening = this.recordOpeningDelegations(
+        runtime,
+        depth,
+        catalogData,
+        text,
+        sendResult.turnId,
+        openingReview,
+      );
 
-    await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript);
-    this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
+      this.emitActivity(runtime.workItemId, {
+        active: true,
+        stage: "batch_resolve",
+        label: "Thinking — Checking related criteria...",
+        detail: "Evaluating open scope criteria",
+        startedAt,
+      });
+      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript);
+      this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
 
-    const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
-    const snapshot = this.snapshotSectionSync();
-    const reply = formatDiscoveryReply(openingReview, delegatedFromOpening, card, snapshot.readiness);
+      this.emitActivity(runtime.workItemId, {
+        active: true,
+        stage: "corpus_activation",
+        label: "Thinking — Selecting domain packs & architecture checks...",
+        detail: "Matching domain packs and seam rules",
+        startedAt,
+      });
+      await this.activateCorpusAndSeamsAndCritic(runtime, userTranscript, openingReview, startedAt);
+      const enrichedCatalog = buildCatalogPack(
+        runtime.discovery.repo.listDecisions(),
+        readProjectLocalQuestions(runtime.stateDb),
+      );
+      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, text);
+      const autoDelegated = this.applyAskValueDelegation(runtime, enrichedDepth, enrichedCatalog, userTranscript);
 
-    this.projectRuntime.appendTurn({
-      role: "assistant",
-      text: reply,
-      card: card ?? null,
-      meta: {
-        kind: "discovery_turn",
+      this.emitActivity(runtime.workItemId, {
+        active: true,
+        stage: "clarify",
+        label: "Thinking — Preparing your next question...",
+        detail: "Ranking highest-leverage open decision",
+        startedAt,
+      });
+      const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
+      const snapshot = this.snapshotSectionSync();
+      const reply = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness);
+
+      this.projectRuntime.appendTurn({
+        role: "assistant",
+        text: reply,
+        card: card ?? null,
+        meta: {
+          kind: "discovery_turn",
+          readiness: snapshot.readiness,
+        },
+      });
+
+      this.emitDiscoveryUpdates(runtime.workItemId, snapshot, delegatedFromOpening.length > 0);
+      this.onLog?.("info", "discovery.turn_trace", {
+        turnId: sendResult.turnId,
+        openingReviewStatus: openingReview?.ok === true ? "ok" : openingReview ? "rejected" : "skipped",
+        creditsCount: openingReview?.credits.length ?? 0,
+        rejectedClaimsCount: openingReview?.rejectedClaims.length ?? 0,
+        activatedPacks: readStringListMeta(runtime.stateDb, META_ACTIVE_CORPUS_PACKS),
+        activeSeamsCount: readStringListMeta(runtime.stateDb, META_ACTIVE_SEAMS).length,
+        criticRan: this.lastCriticTrace.ran,
+        criticKept: this.lastCriticTrace.kept,
+        criticDroppedCount: this.lastCriticTrace.dropped,
+        autoDelegatedCriteria: autoDelegated,
+        readiness: snapshot.readiness.canStart.disposition,
+      });
+
+      return {
+        accepted: true,
+        messages: this.listChatMessages(),
+        reply,
+        discovery: snapshot,
+        openingReview: snapshot.openingReview,
+        questionCard: card,
         readiness: snapshot.readiness,
-      },
-    });
-
-    this.emitDiscoveryUpdates(runtime.workItemId, snapshot, delegatedFromOpening.length > 0);
-
-    return {
-      accepted: true,
-      messages: this.listChatMessages(),
-      reply,
-      discovery: snapshot,
-      openingReview: snapshot.openingReview,
-      questionCard: card,
-      readiness: snapshot.readiness,
-    };
+      };
+    } finally {
+      this.emitActivity(runtime.workItemId, {
+        active: false,
+        stage: "idle",
+        label: "",
+        detail: "",
+        startedAt,
+      });
+    }
   }
 
   async answer(params: DiscoveryAnswerParams): Promise<{
@@ -341,14 +422,17 @@ export class DiscoveryController {
         return response;
       }
 
-      const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
-      const depth = this.buildDepthRuntime(runtime, catalogData);
+      const initialCatalog = buildCatalogPack(
+        runtime.discovery.repo.listDecisions(),
+        readProjectLocalQuestions(runtime.stateDb),
+      );
+      const initialDepth = this.buildDepthRuntime(runtime, initialCatalog);
 
       let answeredText = "";
       if (selectedIds.includes("use_recommended_default")) {
-        const rec = depth.stages.recommendationFor(decision.fields.criterion);
+        const rec = initialDepth.stages.recommendationFor(decision.fields.criterion);
         if (rec.kind === "option") {
-          this.applyDelegatedSettlement(runtime, decision, rec.optionId, rec.rationale, depth.stages.profile().stage);
+          this.applyDelegatedSettlement(runtime, decision, rec.optionId, rec.rationale, initialDepth.stages.profile().stage);
           answeredText = `Used recommended default for ${decision.title}`;
         } else {
           throw new Error(`No safe recommended default exists for ${decision.fields.criterion}.`);
@@ -402,34 +486,72 @@ export class DiscoveryController {
         }
       }
 
-      this.advanceOrCloseOpenBatch(runtime, decision.id);
-      const orchestrator = await this.tryCreateOrchestrator();
-      const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
-
-      const snapshot = this.snapshotSectionSync();
-      const assistantReply = formatActionChatReply(
-        answeredText.length > 0 ? `Saved answer for ${decision.fields.criterion}.` : `Updated ${decision.fields.criterion}.`,
-        nextCard,
-        snapshot.readiness,
-      );
-      this.projectRuntime.appendTurn({
-        role: "assistant",
-        text: assistantReply,
-        card: nextCard ?? null,
-        meta: {
-          kind: "discovery_answer",
-          questionId: params.questionId,
-          readiness: snapshot.readiness,
-        },
+      const startedAt = this.now();
+      this.emitActivity(runtime.workItemId, {
+        active: true,
+        stage: "answering",
+        label: "Thinking — Saving your answer & updating decisions...",
+        detail: `Updating ${decision.fields.criterion}`,
+        startedAt,
       });
-      this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
-      const response = {
-        accepted: true,
-        discovery: snapshot,
-        messages: this.listChatMessages(),
-      };
-      this.recentAnswerKeys.set(dedupKey, { atMs: this.now(), result: response });
-      return response;
+      try {
+        this.advanceOrCloseOpenBatch(runtime, decision.id);
+        const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
+        if (retriggerDiscovery) {
+          const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns());
+          await this.activateCorpusAndSeamsAndCritic(runtime, userTranscript, null, startedAt);
+        }
+        const catalogData = buildCatalogPack(
+          runtime.discovery.repo.listDecisions(),
+          readProjectLocalQuestions(runtime.stateDb),
+        );
+        const depth = this.buildDepthRuntime(runtime, catalogData);
+        if (retriggerDiscovery) {
+          this.applyAskValueDelegation(runtime, depth, catalogData, combinedUserTranscript(runtime.discovery.repo.listTurns()));
+        }
+        this.emitActivity(runtime.workItemId, {
+          active: true,
+          stage: "clarify",
+          label: "Thinking — Preparing your next question...",
+          detail: "Ranking next highest-leverage question",
+          startedAt,
+        });
+        const orchestrator = await this.tryCreateOrchestrator();
+        const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+
+        const snapshot = this.snapshotSectionSync();
+        const assistantReply = formatActionChatReply(
+          answeredText.length > 0 ? `Saved answer for ${decision.fields.criterion}.` : `Updated ${decision.fields.criterion}.`,
+          nextCard,
+          snapshot.readiness,
+        );
+        this.projectRuntime.appendTurn({
+          role: "assistant",
+          text: assistantReply,
+          card: nextCard ?? null,
+          meta: {
+            kind: "discovery_answer",
+            questionId: params.questionId,
+            readiness: snapshot.readiness,
+          },
+        });
+        this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
+        const response = {
+          accepted: true,
+          discovery: snapshot,
+          messages: this.listChatMessages(),
+        };
+        this.recentAnswerKeys.set(dedupKey, { atMs: this.now(), result: response });
+        return response;
+      } finally {
+        this.emitActivity(runtime.workItemId, {
+          active: false,
+          stage: "idle",
+          label: "",
+          detail: "",
+          startedAt,
+        });
+      }
     });
   }
 
@@ -442,7 +564,10 @@ export class DiscoveryController {
     const runtime = await this.ensureProject();
     assertMatchingWorkItem(runtime, params.workItemId);
 
-    const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
+    const catalogData = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    );
     const depth = this.buildDepthRuntime(runtime, catalogData);
     const card = this.readActiveCard();
 
@@ -462,29 +587,47 @@ export class DiscoveryController {
       this.closeOpenBatches(runtime, "answered");
     }
 
-    const orchestrator = await this.tryCreateOrchestrator();
-    const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+    const startedAt = this.now();
+    this.emitActivity(runtime.workItemId, {
+      active: true,
+      stage: "accept_recommended",
+      label: "Thinking — Applying recommended defaults...",
+      detail: "Settling low-risk open criteria",
+      startedAt,
+    });
+    try {
+      const orchestrator = await this.tryCreateOrchestrator();
+      const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
-    const snapshot = this.snapshotSectionSync();
-    if (result.delegatedCriterionIds.length > 0) {
-      this.projectRuntime.appendTurn({
-        role: "assistant",
-        text: formatActionChatReply(
-          `Delegated ${String(result.delegatedCriterionIds.length)} criterion(a) using recommended defaults.`,
-          nextCard,
-          snapshot.readiness,
-        ),
-        card: nextCard ?? null,
-        meta: { kind: "discovery_accept_recommended", readiness: snapshot.readiness },
+      const snapshot = this.snapshotSectionSync();
+      if (result.delegatedCriterionIds.length > 0) {
+        this.projectRuntime.appendTurn({
+          role: "assistant",
+          text: formatActionChatReply(
+            `Delegated ${String(result.delegatedCriterionIds.length)} criterion(a) using recommended defaults.`,
+            nextCard,
+            snapshot.readiness,
+          ),
+          card: nextCard ?? null,
+          meta: { kind: "discovery_accept_recommended", readiness: snapshot.readiness },
+        });
+      }
+      this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
+      return {
+        delegatedCriterionIds: result.delegatedCriterionIds,
+        held: result.held,
+        discovery: snapshot,
+        messages: this.listChatMessages(),
+      };
+    } finally {
+      this.emitActivity(runtime.workItemId, {
+        active: false,
+        stage: "idle",
+        label: "",
+        detail: "",
+        startedAt,
       });
     }
-    this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
-    return {
-      delegatedCriterionIds: result.delegatedCriterionIds,
-      held: result.held,
-      discovery: snapshot,
-      messages: this.listChatMessages(),
-    };
   }
 
   async autopilot(params: DiscoveryAutopilotParams): Promise<{
@@ -504,7 +647,10 @@ export class DiscoveryController {
       return { autopilotState: disabled, discovery: snapshot, messages: this.listChatMessages() };
     }
 
-    const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
+    const catalogData = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    );
     const depth = this.buildDepthRuntime(runtime, catalogData);
     const result = depth.autopilot.run(
       params.cancelAfter !== undefined ? { cancelAfter: params.cancelAfter } : undefined,
@@ -526,24 +672,42 @@ export class DiscoveryController {
       this.closeOpenBatches(runtime, "answered");
     }
 
-    const orchestrator = await this.tryCreateOrchestrator();
-    const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+    const startedAt = this.now();
+    this.emitActivity(runtime.workItemId, {
+      active: true,
+      stage: "autopilot",
+      label: "Thinking — Running Autopilot on open decisions...",
+      detail: "Resolving non-critical criteria",
+      startedAt,
+    });
+    try {
+      const orchestrator = await this.tryCreateOrchestrator();
+      const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
-    const snapshot = this.snapshotSectionSync();
-    if (result.settledCriterionIds.length > 0 || result.halted) {
-      const summary =
-        result.settledCriterionIds.length > 0
-          ? `Autopilot chose defaults for ${String(result.settledCriterionIds.length)} decision(s).`
-          : `Autopilot paused for a required decision.`;
-      this.projectRuntime.appendTurn({
-        role: "assistant",
-        text: formatActionChatReply(summary, nextCard, snapshot.readiness),
-        card: nextCard ?? null,
-        meta: { kind: "discovery_autopilot", readiness: snapshot.readiness },
+      const snapshot = this.snapshotSectionSync();
+      if (result.settledCriterionIds.length > 0 || result.halted) {
+        const summary =
+          result.settledCriterionIds.length > 0
+            ? `Autopilot chose defaults for ${String(result.settledCriterionIds.length)} decision(s).`
+            : `Autopilot paused for a required decision.`;
+        this.projectRuntime.appendTurn({
+          role: "assistant",
+          text: formatActionChatReply(summary, nextCard, snapshot.readiness),
+          card: nextCard ?? null,
+          meta: { kind: "discovery_autopilot", readiness: snapshot.readiness },
+        });
+      }
+      this.emitDiscoveryUpdates(runtime.workItemId, snapshot, result.settledCriterionIds.length > 0);
+      return { autopilotState, discovery: snapshot, messages: this.listChatMessages() };
+    } finally {
+      this.emitActivity(runtime.workItemId, {
+        active: false,
+        stage: "idle",
+        label: "",
+        detail: "",
+        startedAt,
       });
     }
-    this.emitDiscoveryUpdates(runtime.workItemId, snapshot, result.settledCriterionIds.length > 0);
-    return { autopilotState, discovery: snapshot, messages: this.listChatMessages() };
   }
 
   async skipOrDefer(params: DiscoverySkipOrDeferParams): Promise<{
@@ -557,7 +721,10 @@ export class DiscoveryController {
 
     const card = this.readActiveCard();
     const decision = this.resolveDecisionForQuestion(runtime, card, params.questionId);
-    const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
+    const catalogData = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    );
     const depth = this.buildDepthRuntime(runtime, catalogData);
 
     const deferResult = withDatabaseSync(runtime.stateDb, (db) =>
@@ -631,7 +798,10 @@ export class DiscoveryController {
 
     const card = this.readActiveCard();
     const decision = this.resolveDecisionForQuestion(runtime, card, params.questionId);
-    const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions());
+    const catalogData = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    );
     const catalogQuestion = findCatalogQuestion(catalogData.questions, params.questionId, decision.fields.criterion);
 
     const existingItem = card?.questions.find((item) => item.questionId === params.questionId) ?? null;
@@ -669,10 +839,29 @@ export class DiscoveryController {
       requiresSettled: [],
     };
 
-    const adjusted = await guard.adjustAsync(baseQuestion, [state], criterionIds, {
-      ...(quotes.length > 0 ? { quotes } : {}),
-      forceRephrase: true,
+    const startedAt = this.now();
+    this.emitActivity(runtime.workItemId, {
+      active: true,
+      stage: "rephrase",
+      label: "Thinking — Rephrasing question...",
+      detail: `Rewriting ${decision.fields.criterion} cleanly`,
+      startedAt,
     });
+    let adjusted: Awaited<ReturnType<typeof guard.adjustAsync>>;
+    try {
+      adjusted = await guard.adjustAsync(baseQuestion, [state], criterionIds, {
+        ...(quotes.length > 0 ? { quotes } : {}),
+        forceRephrase: true,
+      });
+    } finally {
+      this.emitActivity(runtime.workItemId, {
+        active: false,
+        stage: "idle",
+        label: "",
+        detail: "",
+        startedAt,
+      });
+    }
 
     const nextVersion = bumpOptionsVersion(runtime.stateDb, (existingItem?.optionsVersion ?? 1) + 1);
     const updatedItem: DiscoveryQuestionItem = {
@@ -725,7 +914,7 @@ export class DiscoveryController {
       return emptySnapshotSection();
     }
     const decisions = runtime.discovery.repo.listDecisions();
-    const catalogData = buildCatalogPack(decisions);
+    const catalogData = buildCatalogPack(decisions, readProjectLocalQuestions(runtime.stateDb));
     const depth = this.buildDepthRuntime(runtime, catalogData);
     const report = this.computeReadinessReport(runtime);
     const readiness = toDiscoveryReadiness(report, runtime.stateDb);
@@ -773,7 +962,10 @@ export class DiscoveryController {
     try {
       const models = await this.modelGateway.discoveryModels();
       return new DiscoveryPromptOrchestrator(models);
-    } catch {
+    } catch (error) {
+      this.onLog?.("error", "discovery.models_unavailable", {
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }
@@ -800,7 +992,21 @@ export class DiscoveryController {
         interactionMode: "talk_it_through",
         activeCatalog,
       });
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+        projectId: runtime.projectId,
+        stage: "discovery",
+        role: "opening-review",
+        errorCode: "opening_review_failed",
+        errorMessage: message,
+        stack: error instanceof Error ? error.stack : undefined,
+      }) ?? null;
+      this.onLog?.("error", "discovery.opening_review.failed", {
+        turnId,
+        errorMessage: message,
+        failurePacketPath,
+      });
       return null;
     }
 
@@ -1056,7 +1262,11 @@ export class DiscoveryController {
           criteria: batchCriteria,
           autoClarify: false,
         });
-      } catch {
+      } catch (error) {
+        this.onLog?.("error", "discovery.batch_resolve.failed", {
+          round,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
         break;
       }
 
@@ -1224,6 +1434,7 @@ export class DiscoveryController {
     const activeModel = routing.roles.discoveryStrongerReviewer;
     const providerFamily = routing.activeProvider ?? "openai";
     const strongAdapter = this.modelGateway.adapterForRole("discoveryStrongerReviewer");
+    const onLog = this.onLog;
     const entailmentPort: EntailmentModelPort = {
       async complete(request: EntailmentModelRequest): Promise<EntailmentModelResponse> {
         try {
@@ -1236,9 +1447,14 @@ export class DiscoveryController {
               },
             ],
             feature: "discovery:entailment",
+            taskProfile: { kind: "discovery_review" },
           });
           return { ok: true, body: result.parsed };
-        } catch {
+        } catch (error) {
+          onLog?.("error", "discovery.entailment.failed", {
+            errorName: error instanceof Error ? error.name : "Error",
+            errorMessage: error instanceof Error ? error.message : String(error),
+          });
           return { ok: false, failure: "unavailable", statusCode: 503 };
         }
       },
@@ -1526,7 +1742,10 @@ export class DiscoveryController {
     if (byQuestion) return byQuestion;
     const byCriterion = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, questionId);
     if (byCriterion) return byCriterion;
-    const catalogMatch = buildCatalogPack(runtime.discovery.repo.listDecisions()).questions.find(
+    const catalogMatch = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    ).questions.find(
       (q) => q.id === questionId,
     );
     const catalogCriterion = catalogMatch?.targetCriteria[0];
@@ -1561,6 +1780,25 @@ export class DiscoveryController {
     } else {
       runtime.discovery.repo.updateBatch(open.id, { cursor: open.cursor + 1 });
     }
+  }
+
+  private emitActivity(
+    workItemId: string,
+    activity: {
+      readonly active: boolean;
+      readonly stage: string;
+      readonly label: string;
+      readonly detail: string;
+      readonly startedAt: number;
+    },
+  ): void {
+    if (!this.onEvents) return;
+    this.onEvents([
+      {
+        type: "discovery.activity",
+        payload: { workItemId, ...activity },
+      },
+    ]);
   }
 
   private emitDiscoveryUpdates(
@@ -1651,6 +1889,396 @@ export class DiscoveryController {
         conflict_reason: rule.conflictReason,
       });
     }
+  }
+
+  private async activateCorpusAndSeamsAndCritic(
+    runtime: ActiveProjectRuntime,
+    userTranscript: string,
+    openingReview: OpeningReviewResult | null,
+    startedAt = this.now(),
+  ): Promise<void> {
+    const trimmed = userTranscript.trim();
+    if (trimmed.length === 0) return;
+
+    const negativeConstraints = extractNegativeConstraints(trimmed);
+    if (negativeConstraints.length > 0) {
+      runtime.stateDb.setMeta(META_NEGATIVE_CONSTRAINTS, JSON.stringify(negativeConstraints));
+      this.applyNegativeConstraintsToOpenDecisions(runtime, negativeConstraints);
+    }
+
+    const corpus = tryLoadCorpusBundle();
+    if (corpus) {
+      const existingDecisions = runtime.discovery.repo.listDecisions();
+      const existingCriteria = new Set(existingDecisions.map((d) => d.fields.criterion));
+      const activatedPacks = resolveActivatedPackIds(trimmed, existingDecisions, openingReview, negativeConstraints);
+      runtime.stateDb.setMeta(META_ACTIVE_CORPUS_PACKS, JSON.stringify(activatedPacks));
+
+      const activeSeams = selectActiveSeams(corpus.seams, activatedPacks, trimmed);
+      runtime.stateDb.setMeta(
+        META_ACTIVE_SEAMS,
+        JSON.stringify(activeSeams.map((seam) => ({ id: seam.id, title: seam.title, rules: seam.rules_activated }))),
+      );
+
+      const candidateQuestions = selectHighSignalCorpusQuestions(
+        corpus.questions,
+        activatedPacks,
+        existingCriteria,
+        negativeConstraints,
+        trimmed,
+        existingDecisions,
+        8,
+      );
+      if (candidateQuestions.length > 0) {
+        const added = candidateQuestions.map((q) => {
+          const criterionId = q.criteria[0]!;
+          return {
+            decisionId: `D-corpus-${criterionId.replace(/[^A-Za-z0-9]+/g, "-")}`,
+            criterionId,
+            title: q.title,
+            neededForPlanning: q.must_ask || q.risk_tier === "critical" || q.risk_tier === "high",
+            critical: q.risk_tier === "critical",
+          };
+        });
+        try {
+          runtime.discovery.reviseScope({
+            workItemId: runtime.workItemId,
+            reason: `Activated corpus packs: ${activatedPacks.join(", ")}`,
+            added,
+          });
+          for (const q of candidateQuestions) {
+            const criterionId = q.criteria[0]!;
+            const rec = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
+            if (rec) {
+              patchRawJsonField(runtime.stateDb, rec.id, {
+                must_ask: q.must_ask || q.risk_tier === "critical",
+              });
+            }
+          }
+        } catch (error) {
+          this.onLog?.("warn", "discovery.corpus_scope.failed", {
+            errorMessage: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+
+    if (trimmed.length >= 100) {
+      await this.runProjectLocalCriticIfNeeded(runtime, trimmed, negativeConstraints, startedAt);
+    }
+  }
+
+  private applyNegativeConstraintsToOpenDecisions(
+    runtime: ActiveProjectRuntime,
+    negativeConstraints: readonly string[],
+  ): void {
+    const denyPayments = negativeConstraints.includes("no_payments");
+    if (!denyPayments) return;
+    for (const dec of runtime.discovery.repo.listDecisions()) {
+      if (dec.fields.status === "settled") continue;
+      if (!/^(?:payments|billing|subscription|monetization)\b/i.test(dec.fields.criterion)) continue;
+      const change = runtime.discovery.repo.allocateChangeSet({
+        origin: "chat",
+        author: "discovery",
+        summary: `Exclude ${dec.fields.criterion} per negative constraint`,
+      });
+      const fresh = runtime.discovery.repo.getDecision(dec.id) ?? dec;
+      runtime.discovery.repo.updateDecision({
+        id: fresh.id,
+        title: fresh.title,
+        text: "not_applicable (free and local only)",
+        fields: {
+          ...fresh.fields,
+          status: "settled",
+          basis: "explicit",
+          value: "not_applicable",
+          selectedOptionId: "not_applicable",
+        },
+        changeSetId: change.id,
+        rev: change.rev,
+        expectedVersion: fresh.version,
+      });
+    }
+  }
+
+  private async runProjectLocalCriticIfNeeded(
+    runtime: ActiveProjectRuntime,
+    userTranscript: string,
+    negativeConstraints: readonly string[],
+    startedAt = this.now(),
+  ): Promise<void> {
+    const decisions = runtime.discovery.repo.listDecisions();
+    const settledSummary = decisions
+      .filter((d) => d.fields.status === "settled")
+      .map((d) => ({ criterionId: d.fields.criterion, value: String(d.fields.value ?? d.text) }));
+    const hashInput = JSON.stringify({
+      transcript: userTranscript,
+      settled: settledSummary.map((s) => `${s.criterionId}=${s.value}`),
+    });
+    const hash = crypto.createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
+    if (runtime.stateDb.getMeta(META_PROJECT_CRITIC_HASH) === hash) {
+      return;
+    }
+
+    this.emitActivity(runtime.workItemId, {
+      active: true,
+      stage: "project_critic",
+      label: "Thinking — Generating custom architecture questions...",
+      detail: "Deep architecture critic (deepseek-flash)",
+      startedAt,
+    });
+    try {
+      const strongAdapter = this.modelGateway.adapterForRole("discoveryStrongerReviewer");
+      const activeCriteria = decisions.map((d) => d.fields.criterion);
+      const prompt = buildProjectLocalCriticPrompt({
+        transcript: userTranscript,
+        settledDecisions: settledSummary,
+        activeCriteria,
+        negativeConstraints,
+      });
+      const askCritic = (retryAttempt: number) =>
+        strongAdapter.completeTurn({
+          systemPrompt: PROJECT_LOCAL_CRITIC_INSTRUCTION,
+          zone2: "Return strictly ONE valid JSON object matching the schema. Do not include markdown prose.",
+          messages: [{ role: "user", text: prompt }],
+          expectJson: true,
+          allowUnparsedJson: true,
+          feature: "discovery:project-local-critic",
+          taskProfile: { kind: "discovery_critic", criticality: "high", retryAttempt },
+        });
+      let response = await askCritic(0);
+      let rawBody: unknown = response.parsed;
+      if (!rawBody) rawBody = parseCriticBody(response.text);
+      const truncated = response.finishReason === "max_tokens" || response.finishReason === "length" || rawBody === null;
+      if (truncated) {
+        const failurePacketPath = this.writeCriticFailure(runtime.projectId, response, "truncated");
+        this.onLog?.("warn", "discovery.project_critic.parse_failed", {
+          finishReason: response.finishReason ?? "unknown",
+          textLen: response.text.length,
+          failurePacketPath,
+        });
+        response = await askCritic(1);
+        rawBody = response.parsed ?? parseCriticBody(response.text);
+      }
+      if (rawBody === null || response.finishReason === "max_tokens" || response.finishReason === "length") {
+        const failurePacketPath = this.writeCriticFailure(runtime.projectId, response, "truncated");
+        this.lastCriticTrace = { ran: true, kept: 0, dropped: 0 };
+        this.onLog?.("warn", "discovery.project_critic.parse_failed", {
+          finishReason: response.finishReason ?? "unknown",
+          textLen: response.text.length,
+          failurePacketPath,
+        });
+        return;
+      }
+      const existingCriteriaSet = new Set(activeCriteria);
+      const dropped: Array<{ readonly criterion?: string; readonly questionId?: string; readonly reason: string }> = [];
+      const parsed = parseProjectLocalCriticOutput(
+        rawBody,
+        existingCriteriaSet,
+        negativeConstraints,
+        (info) => dropped.push(info),
+      );
+      this.lastCriticTrace = { ran: true, kept: parsed.questions.length, dropped: dropped.length };
+      this.onLog?.("info", "discovery.project_critic.completed", {
+        rawCount: dropped.length + parsed.questions.length,
+        keptCount: parsed.questions.length,
+        dropped: dropped.length,
+      });
+      runtime.stateDb.setMeta(META_PROJECT_CRITIC_HASH, hash);
+      if (parsed.questions.length === 0) return;
+
+      const prior = readProjectLocalQuestions(runtime.stateDb);
+      const merged = [...prior];
+      const addedQuestions: ProjectLocalCriticQuestion[] = [];
+      for (const q of parsed.questions) {
+        if (merged.some((item) => item.criterion_id === q.criterion_id) || existingCriteriaSet.has(q.criterion_id)) {
+          continue;
+        }
+        merged.push(q);
+        addedQuestions.push(q);
+      }
+      if (addedQuestions.length === 0) return;
+      runtime.stateDb.setMeta(META_PROJECT_LOCAL_QUESTIONS, JSON.stringify(merged));
+
+      runtime.discovery.reviseScope({
+        workItemId: runtime.workItemId,
+        reason: "Project-local out-of-the-box architecture critic questions",
+        added: addedQuestions.map((q) => ({
+          decisionId: `D-proj-${q.criterion_id.replace(/^project\./, "").replace(/[^A-Za-z0-9]+/g, "-")}`,
+          criterionId: q.criterion_id,
+          title: q.title,
+          neededForPlanning: true,
+          critical: q.risk_tier === "critical",
+        })),
+      });
+      for (const q of addedQuestions) {
+        const rec = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, q.criterion_id);
+        if (rec) {
+          patchRawJsonField(runtime.stateDb, rec.id, {
+            must_ask: true,
+          });
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+        projectId: runtime.projectId,
+        stage: "discovery",
+        role: "discovery_critic",
+        model: "deepseek-flash",
+        reasoningEffort: "max",
+        errorCode: "project_critic_failed",
+        errorMessage: message,
+        stack: error instanceof Error ? error.stack : undefined,
+      }) ?? null;
+      this.onLog?.("error", "discovery.project_critic.failed", {
+        errorName: error instanceof Error ? error.name : "Error",
+        errorMessage: message,
+        failurePacketPath,
+      });
+    }
+  }
+
+  private writeCriticFailure(
+    projectId: string,
+    response: { readonly finishReason?: string; readonly text: string; readonly model?: string },
+    errorCode: string,
+  ): string | null {
+    return this.flightRecorder?.writeFailurePacket({
+      projectId,
+      stage: "discovery",
+      role: "discovery_critic",
+      model: response.model ?? "deepseek-flash",
+      reasoningEffort: "max",
+      ...(response.finishReason ? { finishReason: response.finishReason } : {}),
+      errorCode,
+      errorMessage: "Project critic output was truncated or was not JSON.",
+      rawOutput: response.text,
+    }) ?? null;
+  }
+
+  private applyAskValueDelegation(
+    runtime: ActiveProjectRuntime,
+    depth: DepthRuntime,
+    catalogData: CatalogPackData,
+    userTranscript: string,
+  ): string[] {
+    if (userTranscript.trim().length < 80) return [];
+    const delegated: string[] = [];
+    const requiresFullStack = FULL_STACK_SIGNAL_RE.test(userTranscript);
+    const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(userTranscript);
+    const mentionsAuth =
+      /\b(?:auth(?:entication|orization)?|sign[- ]?up|sign[- ]?in|log[- ]?in|user account|oauth|sso|otp|password)\b/i.test(userTranscript) &&
+      !/\b(?:no login|no auth|without login)\b/i.test(userTranscript);
+    const mentionsPayments =
+      /\b(?:payment(?:s| processing)?|stripe|checkout|buy now|purchase|billing|subscription|credit card)\b/i.test(userTranscript) &&
+      !/\b(?:no payments?|no billing|free and local only)\b/i.test(userTranscript);
+    const protectedFromAutoDefault = new Set<string>(["product.purpose", "product.audience", "workflows.primary"]);
+    if (mentionsAuth) {
+      protectedFromAutoDefault.add("actors.roles");
+      protectedFromAutoDefault.add("auth.needed");
+      protectedFromAutoDefault.add("auth.roles");
+    }
+    if (mentionsPayments) {
+      for (const id of [
+        "constraints.deadline_budget",
+        "billing.activation",
+        "billing.model",
+        "billing.checkout_flow",
+        "billing.fulfillment_authority",
+        "billing.refunds",
+      ]) {
+        protectedFromAutoDefault.add(id);
+      }
+    }
+    if (requiresFullStack) protectedFromAutoDefault.add("constraints.stack_preferences");
+
+    // Run AskValueInterrogationGuard to score impact x uncertainty on eligible non-must-ask items.
+    try {
+      const store = new StateDbDepthDecisionStore(
+        runtime,
+        catalogData.depthCatalog,
+        depth.stages.profile().stage,
+        this.now,
+      ) as unknown as ConstructorParameters<typeof StageDepthController>[0];
+      const guard = new AskValueInterrogationGuard(
+        store,
+        depth.floor,
+        new CatalogIndex(catalogData.depthCatalog),
+        { now: this.now },
+      );
+      const result = guard.reconcile(depth.stages.profile().stage);
+      for (const criterionId of result.defaulted) {
+        if (!protectedFromAutoDefault.has(criterionId)) {
+          delegated.push(criterionId);
+          continue;
+        }
+        const decision = runtime.discovery.repo.listDecisions().find((item) => item.fields.criterion === criterionId);
+        if (!decision) continue;
+        const change = runtime.discovery.repo.allocateChangeSet({
+          origin: "chat",
+          author: "discovery",
+          summary: `Keep ${criterionId} open; the prompt contradicts an automatic default`,
+        });
+        const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+        const fields = { ...fresh.fields, status: "open" as const };
+        delete (fields as { value?: unknown }).value;
+        delete (fields as { basis?: unknown }).basis;
+        runtime.discovery.repo.updateDecision({
+          id: fresh.id,
+          title: fresh.title,
+          text: fresh.text,
+          fields,
+          changeSetId: change.id,
+          rev: change.rev,
+          expectedVersion: fresh.version,
+        });
+      }
+    } catch (error) {
+      this.onLog?.("warn", "discovery.ask_value.failed", {
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    const routineIds = new Set([
+      "delivery.platform",
+      "product.stage",
+      "ui.theme",
+      "infra.hosting",
+      "data.persistence",
+      "data.money_storage",
+      "data.ownership",
+      ...(!requiresFullStack ? ["constraints.stack_preferences"] : []),
+      ...(!isMultiTenantB2B ? ["auth.tenant_isolation"] : []),
+    ]);
+    for (const decision of runtime.discovery.repo.listDecisions()) {
+      const criterionId = decision.fields.criterion;
+      if (protectedFromAutoDefault.has(criterionId)) continue;
+      if (!routineIds.has(criterionId)) continue;
+      if (decision.fields.status === "settled" || decision.fields.status === "conflict") continue;
+      const entry = catalogData.depthCatalog.find((item) => item.criterionId === criterionId);
+      const bypassMustAskForRoutineConvention =
+        criterionId === "data.money_storage" ||
+        criterionId === "data.ownership" ||
+        (criterionId === "auth.tenant_isolation" && !isMultiTenantB2B);
+      if (!entry) continue;
+      if (!bypassMustAskForRoutineConvention && (entry.riskTier === "critical" || entry.mustAskClass !== null)) continue;
+      const rec = depth.stages.recommendationFor(criterionId);
+      if (rec.kind !== "option") continue;
+      this.applyDelegatedSettlement(
+        runtime,
+        decision,
+        rec.optionId,
+        `${rec.rationale} (Routine default chosen for you — click Override anytime.)`,
+        depth.stages.profile().stage,
+        {
+          scope: "Routine convention default",
+          limits: ["local_mvp_default"],
+          turn: runtime.discovery.repo.listTurns().at(-1)?.id ?? "turn-0001",
+        },
+      );
+      if (!delegated.includes(criterionId)) delegated.push(criterionId);
+    }
+    return delegated;
   }
 }
 
@@ -1808,17 +2436,26 @@ function toSelectorStatus(status: DecisionFields["status"]): CriterionState["sta
   return status;
 }
 
-function buildCatalogPack(decisions: readonly DecisionRecord[]): CatalogPackData {
+function buildCatalogPack(
+  decisions: readonly DecisionRecord[],
+  projectLocalQuestions: readonly ProjectLocalCriticQuestion[] = [],
+): CatalogPackData {
   const corpus = tryLoadCorpusBundle();
   const corpusByCriterion = new Map<string, LoadedQuestion>();
   const inferenceRules = new Map<string, readonly string[]>();
 
   if (corpus) {
     for (const q of corpus.questions) {
+      const primary = q.criteria[0];
+      if (primary && !corpusByCriterion.has(primary)) corpusByCriterion.set(primary, q);
+    }
+    for (const q of corpus.questions) {
+      for (const criterionId of q.criteria.slice(1)) {
+        if (criterionId in BUILTIN_CRITERIA) continue;
+        if (corpusByCriterion.has(criterionId)) continue;
+        corpusByCriterion.set(criterionId, q);
+      }
       for (const criterionId of q.criteria) {
-        if (!corpusByCriterion.has(criterionId)) {
-          corpusByCriterion.set(criterionId, q);
-        }
         if (q.allowed_inference_rules.length > 0 && !inferenceRules.has(criterionId)) {
           inferenceRules.set(criterionId, q.allowed_inference_rules);
         }
@@ -1826,52 +2463,118 @@ function buildCatalogPack(decisions: readonly DecisionRecord[]): CatalogPackData
     }
   }
 
-  const baseCriteria = new Set([...mappedCriterionIds(), ...decisions.map((d) => d.fields.criterion)]);
+  const projectLocalByCriterion = new Map<string, ProjectLocalCriticQuestion>();
+  for (const plq of projectLocalQuestions) {
+    projectLocalByCriterion.set(plq.criterion_id, plq);
+  }
+
+  const baseCriteria = new Set([
+    ...mappedCriterionIds(),
+    ...decisions.map((d) => d.fields.criterion),
+    ...projectLocalQuestions.map((q) => q.criterion_id),
+  ]);
   const depthCatalog: DepthCatalogEntry[] = [];
   const questions: CatalogQuestion[] = [];
 
   for (const criterionId of baseCriteria) {
+    const projectLocal = projectLocalByCriterion.get(criterionId);
+    if (projectLocal) {
+      const options = projectLocal.options.map((opt) => ({
+        id: opt.id,
+        label: opt.consequence.length > 0 ? `${opt.label} — ${opt.consequence}` : opt.label,
+      }));
+      const recOption = projectLocal.options.find((opt) => opt.recommended) ?? projectLocal.options[0];
+      const recommendations = (["prototype", "mvp", "production"] as const).map((stage) => ({
+        stage,
+        optionId: recOption?.id ?? "recommended",
+        rationale: projectLocal.why_it_matters,
+        safeForLowerStage: stage !== "production",
+      }));
+      depthCatalog.push({
+        criterionId,
+        label: projectLocal.title,
+        riskTier: projectLocal.risk_tier,
+        reworkCost: projectLocal.risk_tier === "critical" ? "hard" : "moderate",
+        downstreamTaskCount: projectLocal.risk_tier === "critical" ? 5 : 3,
+        options,
+        recommendations,
+        stageApplicability: { prototype: true, mvp: true, production: true },
+        strongConventionStages: ["prototype", "mvp"],
+        evidenceSettled: false,
+        mustAskClass: "core_workflow",
+        domain: "workflow",
+        deploymentObvious: false,
+        materialOptionDifference: true,
+        conflict: false,
+        highRiskSpecExpander: false,
+        ambiguousBrownfield: false,
+      });
+      questions.push({
+        id: projectLocal.question_id,
+        text: projectLocal.question,
+        options: options.map((opt, index) => ({
+          id: opt.id,
+          label: opt.label,
+          recommended: opt.id === recOption?.id || (recOption === undefined && index === 0),
+        })),
+        targetCriteria: [criterionId],
+        requiresSettled: [],
+        touches: ["interactive_ui"],
+        catalogPriority: 1,
+        complex: true,
+        conflictResolution: false,
+        mustAsk: true,
+        bundleGroup: null,
+        whyAsking: projectLocal.why_it_matters,
+        projectLocal: true,
+      });
+      continue;
+    }
+
     const builtin = BUILTIN_CRITERIA[criterionId];
     const fromCorpus = corpusByCriterion.get(criterionId);
+    const corpusOptions = fromCorpus?.options.map((opt) => ({
+      id: opt.id,
+      label: opt.consequences ? `${opt.label} (${opt.consequences})` : opt.label,
+    }));
     const options =
-      builtin?.options ??
-      fromCorpus?.options.map((opt) => ({ id: opt.id, label: opt.label })) ??
+      (corpusOptions && corpusOptions.length > 0 ? corpusOptions : builtin?.options) ??
       [
         { id: "recommended", label: "Use recommended setup" },
         { id: "custom", label: "Specify custom behavior" },
       ];
-    const recommendations =
-      builtin?.recommendations ??
-      (fromCorpus
-        ? (["prototype", "mvp", "production"] as const).map((stage) => ({
-            stage,
-            optionId: fromCorpus.stage_recommendations[stage].option,
-            rationale: fromCorpus.stage_recommendations[stage].rationale,
+    const recommendations = fromCorpus
+      ? (["prototype", "mvp", "production"] as const).map((stage) => ({
+          stage,
+          optionId: fromCorpus.stage_recommendations[stage].option,
+          rationale: fromCorpus.stage_recommendations[stage].rationale,
+          safeForLowerStage: true,
+        }))
+      : builtin?.recommendations ?? [
+          {
+            stage: "prototype" as const,
+            optionId: options[0]?.id ?? "recommended",
+            rationale: "Keeps the first demo focused.",
             safeForLowerStage: true,
-          }))
-        : [
-            {
-              stage: "prototype" as const,
-              optionId: options[0]?.id ?? "recommended",
-              rationale: "Keeps the first demo focused.",
-              safeForLowerStage: true,
-            },
-            {
-              stage: "mvp" as const,
-              optionId: options[0]?.id ?? "recommended",
-              rationale: "Clean default for MVP.",
-              safeForLowerStage: true,
-            },
-            {
-              stage: "production" as const,
-              optionId: options[0]?.id ?? "recommended",
-              rationale: "Standard baseline.",
-              safeForLowerStage: false,
-            },
-          ]);
+          },
+          {
+            stage: "mvp" as const,
+            optionId: options[0]?.id ?? "recommended",
+            rationale: "Clean default for MVP.",
+            safeForLowerStage: true,
+          },
+          {
+            stage: "production" as const,
+            optionId: options[0]?.id ?? "recommended",
+            rationale: "Standard baseline.",
+            safeForLowerStage: false,
+          },
+        ];
 
     const mustAsk =
-      builtin?.mustAsk ?? fromCorpus?.must_ask ?? (criterionId === "product.purpose" || criterionId === "product.audience" || criterionId === "workflows.primary");
+      fromCorpus?.must_ask ??
+      builtin?.mustAsk ??
+      (criterionId === "product.purpose" || criterionId === "product.audience" || criterionId === "workflows.primary");
     const mustAskClass =
       builtin?.mustAskClass ??
       (criterionId === "workflows.primary"
@@ -1883,17 +2586,25 @@ function buildCatalogPack(decisions: readonly DecisionRecord[]): CatalogPackData
     depthCatalog.push({
       criterionId,
       label: builtin?.label ?? fromCorpus?.title ?? criterionId,
-      riskTier: builtin?.riskTier ?? fromCorpus?.risk_tier ?? "medium",
-      reworkCost: builtin?.reworkCost ?? (fromCorpus?.reversibility === "irreversible" ? "hard" : fromCorpus?.reversibility === "costly" ? "moderate" : "easy"),
-      downstreamTaskCount: builtin?.downstreamTaskCount ?? 1,
+      riskTier: fromCorpus?.risk_tier ?? builtin?.riskTier ?? "medium",
+      reworkCost:
+        fromCorpus !== undefined
+          ? fromCorpus.reversibility === "irreversible"
+            ? "hard"
+            : fromCorpus.reversibility === "costly"
+              ? "moderate"
+              : "easy"
+          : builtin?.reworkCost ?? "easy",
+      downstreamTaskCount: builtin?.downstreamTaskCount ?? (fromCorpus?.impact === "critical" ? 4 : 2),
       options,
       recommendations,
-      stageApplicability: builtin?.stageApplicability ??
-        fromCorpus?.stage_applicability ?? { prototype: true, mvp: true, production: true },
+      stageApplicability:
+        fromCorpus?.stage_applicability ??
+        builtin?.stageApplicability ?? { prototype: true, mvp: true, production: true },
       strongConventionStages: ["prototype", "mvp"],
       evidenceSettled: false,
       mustAskClass,
-      domain: builtin?.domain ?? "general",
+      domain: builtin?.domain ?? inferDomainFromCorpus(fromCorpus),
       deploymentObvious: builtin?.deploymentObvious ?? false,
       materialOptionDifference: false,
       conflict: false,
@@ -1904,7 +2615,7 @@ function buildCatalogPack(decisions: readonly DecisionRecord[]): CatalogPackData
     const recOptionId = recommendations.find((r) => r.stage === "mvp")?.optionId ?? options[0]?.id;
     questions.push({
       id: builtin?.questionId ?? fromCorpus?.id ?? `Q-${criterionId.replaceAll(".", "-")}`,
-      text: builtin?.questionText ?? fromCorpus?.title ?? `How should we handle ${criterionId}?`,
+      text: fromCorpus?.title ?? builtin?.questionText ?? `How should we handle ${criterionId}?`,
       options: options.map((opt, index) => ({
         id: opt.id,
         label: opt.label,
@@ -1913,17 +2624,299 @@ function buildCatalogPack(decisions: readonly DecisionRecord[]): CatalogPackData
       targetCriteria: [criterionId],
       requiresSettled: [],
       touches: builtin?.touches ?? ["interactive_ui"],
-      catalogPriority: builtin?.priority ?? 10,
+      catalogPriority:
+        builtin?.priority ??
+        (/^(?:product\.|payments\.|billing\.)/i.test(criterionId)
+          ? 2
+          : /^(?:web\.|auth\.needed|auth\.roles)/i.test(criterionId)
+            ? 3
+            : fromCorpus?.must_ask
+              ? 6
+              : 8),
       complex: false,
       conflictResolution: false,
       mustAsk,
       bundleGroup: null,
-      whyAsking: builtin?.whyAsking ?? fromCorpus?.explain ?? "Clarifies a key build choice.",
+      whyAsking: fromCorpus?.explain ?? builtin?.whyAsking ?? "Clarifies a key build choice.",
       projectLocal: false,
     });
   }
 
   return { depthCatalog, questions, inferenceRules };
+}
+
+function readProjectLocalQuestions(stateDb: ProjectStateDb): ProjectLocalCriticQuestion[] {
+  const raw = stateDb.getMeta(META_PROJECT_LOCAL_QUESTIONS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as ProjectLocalCriticQuestion[]) : [];
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+function parseCriticBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+function readStringListMeta(stateDb: ProjectStateDb, key: string): string[] {
+  try {
+    const raw = stateDb.getMeta(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+function inferDomainFromCorpus(q: LoadedQuestion | undefined): DepthCatalogEntry["domain"] {
+  if (!q) return "general";
+  const packs = q.domains.join(" ").toLowerCase();
+  if (packs.includes("auth")) return "authentication";
+  if (packs.includes("payment")) return "payments";
+  if (packs.includes("privacy")) return "sensitive_data";
+  if (packs.includes("data")) return "data_model";
+  return "general";
+}
+
+function packIdFromSourceFile(sourceFile: string): string {
+  const base = sourceFile.replace(/^.*[/\\]/, "").replace(/\.ya?ml$/i, "").toLowerCase();
+  return base;
+}
+
+function extractNegativeConstraints(transcript: string): string[] {
+  const out: string[] = [];
+  if (/\b(?:free and local only|no paid|no payments?|no billing|no subscription|without payment)\b/i.test(transcript)) {
+    out.push("no_payments", "no_paid_services");
+  }
+  if (/\blocal only|local browser|runs locally\b/i.test(transcript)) {
+    out.push("local_only");
+  }
+  return out;
+}
+
+function resolveActivatedPackIds(
+  transcript: string,
+  decisions: readonly DecisionRecord[],
+  openingReview: OpeningReviewResult | null,
+  negativeConstraints: readonly string[],
+): string[] {
+  const packs = new Set<string>(["core"]);
+  const combined = [
+    transcript,
+    ...decisions.map((d) => `${d.fields.criterion} ${String(d.fields.value ?? "")}`),
+  ].join("\n");
+
+  const addDomain = (pack: string): void => {
+    const p = pack.trim().toLowerCase();
+    if (!p) return;
+    if (p === "payments" && negativeConstraints.includes("no_payments")) return;
+    if ((p === "mobile" || p === "native_mobile") && !/\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i.test(combined)) {
+      return;
+    }
+    if (p === "desktop" && !/\b(?:electron|tauri|desktop app)\b/i.test(combined)) return;
+    if (p === "browser-extension" && !/\b(?:browser extension|chrome extension|manifest v3|mv3)\b/i.test(combined)) return;
+    packs.add(p === "privacy" ? "privacy-scale-obs" : p);
+  };
+
+  if (openingReview?.ok) {
+    for (const d of [...openingReview.certainDomains, ...openingReview.uncertainDomains]) {
+      addDomain(d.pack);
+    }
+  }
+  if (/\b(?:web|browser|react|swipe|matching|profile|feed|tinder|chat|screen|page)\b/i.test(combined)) {
+    packs.add("web");
+  }
+  if (/\b(?:sign[- ]?up|sign[- ]?in|log[- ]?in|auth(?:entication|orization|n|z)?|oauth|sso|otp|password|magic link|account|role|permission|onboarding)\b/i.test(combined)) {
+    packs.add("auth");
+  }
+  if (/\b(?:data|database|sqlite|storage|photo|upload|record|entity|match|profile)\b/i.test(combined)) {
+    packs.add("data");
+  }
+  if (/\b(?:otp|email|notification|alert|message|messaging|chat|realtime)\b/i.test(combined)) {
+    packs.add("notifications");
+  }
+  if (/\b(?:privacy|personal data|moderation|report|block|abuse|photo|limit|rate limit)\b/i.test(combined)) {
+    packs.add("privacy-scale-obs");
+  }
+  if (/\b(?:api|endpoint|rest|graphql|webhook)\b/i.test(combined)) {
+    packs.add("api");
+  }
+  if (/\b(?:payment(?:s| processing)?|buy now|purchase|stripe|billing|subscription|checkout|paid plan|credit card)\b/i.test(combined) && !negativeConstraints.includes("no_payments")) {
+    packs.add("payments");
+  }
+  return [...packs];
+}
+
+const DOMAIN_RETRIGGER_KEYWORD_RE =
+  /\b(?:firebase|supabase|postgres|prisma|drizzle|stripe|paypal|checkout|seller|marketplace|vendor|next\.?js|remix|express|guest|webhook|upload|storage|variant|shipping|geolocation)\b/i;
+
+const FULL_STACK_SIGNAL_RE =
+  /\b(?:full[- ]?stack|authentication|database|postgres|prisma|firebase|supabase|next\.?js|stripe|payment processing|checkout)\b/i;
+
+const B2B_MULTI_TENANT_SIGNAL_RE =
+  /\b(?:team|org|organization|workspace|tenant|multi[- ]?tenant|b2b|enterprise|company account|saas)\b/i;
+
+function shouldReevaluateDiscoveryForAnswer(freeText: string): boolean {
+  const trimmed = freeText.trim();
+  if (trimmed.length >= 60) return true;
+  return trimmed.length >= 10 && DOMAIN_RETRIGGER_KEYWORD_RE.test(trimmed);
+}
+
+function corpusAppliesWhenMatches(
+  question: LoadedQuestion,
+  activatedPacks: ReadonlySet<string>,
+  combinedContext: string,
+  denyPayments: boolean,
+): boolean {
+  const billingActive =
+    !denyPayments &&
+    (activatedPacks.has("payments") ||
+      /\b(?:stripe|billing|subscription|checkout|buy now|payment|paid)\b/i.test(combinedContext));
+  const isB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(combinedContext);
+
+  for (const clause of question.applies_when) {
+    const criterion = clause.criterion;
+    const expected = clause.equals?.toLowerCase() ?? "";
+    if (!expected) continue;
+    if (criterion === "billing.activation") {
+      const expectsActive = expected === "active" || expected === "yes" || expected === "true";
+      if (expectsActive && !billingActive) return false;
+    }
+    if (criterion === "auth.mode" && /\b(?:no auth|public only|without login)\b/i.test(combinedContext)) {
+      if (expected !== "none" && expected !== "public") return false;
+    }
+  }
+  if ((question.id === "Q-AUTH-05" || question.criteria.includes("auth.tenant_isolation")) && !isB2B) {
+    return false;
+  }
+  return true;
+}
+
+function selectHighSignalCorpusQuestions(
+  questions: readonly LoadedQuestion[],
+  activatedPacks: readonly string[],
+  existingCriteria: ReadonlySet<string>,
+  negativeConstraints: readonly string[],
+  transcript: string,
+  decisions: readonly DecisionRecord[],
+  limit: number,
+): LoadedQuestion[] {
+  const packSet = new Set(activatedPacks);
+  const denyPayments = negativeConstraints.includes("no_payments");
+  const combinedContext = [
+    transcript,
+    ...decisions.map((d) => `${d.fields.criterion} ${String(d.fields.value ?? "")}`),
+  ].join("\n");
+
+  const score = (item: LoadedQuestion): number => {
+    const criterion = item.criteria[0] ?? "";
+    const pack = packIdFromSourceFile(item.source_file);
+    const domainBoost =
+      pack === "payments" || /^(?:payments|billing)\./i.test(criterion)
+        ? 4
+        : pack === "web" || /^(?:product|web)\./i.test(criterion)
+          ? 3
+          : 0;
+    return (
+      (item.must_ask ? 10 : 0) +
+      (item.risk_tier === "critical" ? 5 : item.risk_tier === "high" ? 2 : 0) +
+      domainBoost
+    );
+  };
+
+  const candidatesByPack = new Map<string, LoadedQuestion[]>();
+  const seenCriteria = new Set<string>(existingCriteria);
+
+  for (const q of questions) {
+    if (q.status !== "active") continue;
+    const pack = packIdFromSourceFile(q.source_file);
+    if (!packSet.has(pack)) continue;
+    const primaryCriterion = q.criteria[0];
+    if (!primaryCriterion || seenCriteria.has(primaryCriterion)) continue;
+    if (denyPayments && (pack === "payments" || /^(?:payments|billing|subscription)\b/i.test(primaryCriterion))) {
+      continue;
+    }
+    if (!corpusAppliesWhenMatches(q, packSet, combinedContext, denyPayments)) continue;
+    if (!q.must_ask && q.risk_tier !== "critical" && q.risk_tier !== "high") continue;
+    seenCriteria.add(primaryCriterion);
+    const list = candidatesByPack.get(pack) ?? [];
+    list.push(q);
+    candidatesByPack.set(pack, list);
+  }
+
+  for (const list of candidatesByPack.values()) {
+    list.sort((a, b) => score(b) - score(a));
+  }
+
+  const perPackQuota = new Map<string, number>([
+    ["payments", 2],
+    ["web", 2],
+    ["auth", 2],
+    ["data", 1],
+    ["privacy-scale-obs", 1],
+    ["notifications", 1],
+    ["api", 1],
+    ["core", 1],
+  ]);
+  const selected: LoadedQuestion[] = [];
+  const selectedIds = new Set<string>();
+  const packOrder = ["payments", "web", "auth", "notifications", "api", "privacy-scale-obs", "data", "core", ...packSet];
+
+  for (const pack of packOrder) {
+    if (selected.length >= limit) break;
+    const pool = candidatesByPack.get(pack);
+    if (!pool || pool.length === 0) continue;
+    const quota = perPackQuota.get(pack) ?? 1;
+    let taken = 0;
+    for (const q of pool) {
+      if (selected.length >= limit || taken >= quota) break;
+      if (selectedIds.has(q.id)) continue;
+      selected.push(q);
+      selectedIds.add(q.id);
+      taken += 1;
+    }
+  }
+
+  if (selected.length < limit) {
+    const remaining = [...candidatesByPack.values()]
+      .flat()
+      .filter((q) => !selectedIds.has(q.id))
+      .sort((a, b) => score(b) - score(a));
+    for (const q of remaining) {
+      if (selected.length >= limit) break;
+      selected.push(q);
+      selectedIds.add(q.id);
+    }
+  }
+  return selected;
+}
+
+function selectActiveSeams(
+  seams: readonly { readonly id: string; readonly title: string; readonly activates_when: readonly string[]; readonly rules_activated: readonly string[] }[],
+  activatedPacks: readonly string[],
+  transcript: string,
+) {
+  const tokens = new Set<string>([...activatedPacks]);
+  if (/\b(?:auth|login|otp|signup|session)\b/i.test(transcript)) tokens.add("auth");
+  if (/\b(?:auth|login|signup|session)\b/i.test(transcript)) tokens.add("authn");
+  if (/\b(?:photo|image|upload|media|file)\b/i.test(transcript)) tokens.add("storage");
+  if (/\b(?:db|sqlite|sql|profile|match|product)\b/i.test(transcript)) tokens.add("data");
+  if (/\b(?:web|page|form|swipe|react|next\.?js|ui)\b/i.test(transcript)) tokens.add("route");
+  if (/\b(?:payment|checkout|stripe|buy now|order)\b/i.test(transcript)) tokens.add("payment");
+  return seams.filter((seam) => {
+    const hay = `${seam.title} ${seam.activates_when.join(" ")}`.toLowerCase();
+    return [...tokens].some((tok) => hay.includes(tok));
+  });
 }
 
 interface BuiltinCriterionDef {
@@ -2490,8 +3483,9 @@ function readNodeFieldsRaw(stateDb: ProjectStateDb, nodeId: string): Record<stri
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
-  } catch {
-    return {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
   }
 }
 
@@ -2551,8 +3545,9 @@ function readOpeningReviewSnapshot(runtime: ActiveProjectRuntime): OpeningReview
   if (raw) {
     try {
       return JSON.parse(raw) as OpeningReviewSnapshot;
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof SyntaxError) return null;
+      throw error;
     }
   }
   const coverage = runtime.discovery.rubricCoverage(runtime.workItemId);
@@ -2577,8 +3572,9 @@ function readAutopilotState(stateDb: ProjectStateDb): AutopilotState {
   if (!raw) return { ...DEFAULT_AUTOPILOT_STATE };
   try {
     return JSON.parse(raw) as AutopilotState;
-  } catch {
-    return { ...DEFAULT_AUTOPILOT_STATE };
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ...DEFAULT_AUTOPILOT_STATE };
+    throw error;
   }
 }
 

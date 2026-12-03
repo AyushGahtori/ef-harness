@@ -71,6 +71,7 @@ export function bindProductPage(
     // carried over into their `data-preserve-slot` so their DOM identity and internal state survive.
     if (shouldRepaint(lastHtml, nextHtml)) {
       lastHtml = nextHtml;
+      const thinkingScroll = captureThinkingScroll(root);
       const preserved = new Map<string, HTMLElement>();
       // A minimal host (tests, older shells) may only implement `innerHTML`.
       const canPreserve = typeof root.querySelectorAll === "function";
@@ -81,6 +82,7 @@ export function bindProductPage(
         }
       }
       root.innerHTML = nextHtml;
+      restoreThinkingScroll(root, thinkingScroll);
       if (canPreserve) {
         for (const [key, node] of preserved) {
           const slot = root.querySelector<HTMLElement>(preserveSlotSelector(key));
@@ -100,8 +102,15 @@ export function bindProductPage(
     const select = root.querySelector("#provider-select");
     if (select instanceof HTMLSelectElement) select.value = draftProvider;
     const composer = root.querySelector("#composer-input");
-    if (composer instanceof HTMLInputElement) {
+    if (
+      composer instanceof HTMLInputElement ||
+      (typeof HTMLTextAreaElement !== "undefined" && composer instanceof HTMLTextAreaElement)
+    ) {
       if (composer.value !== draftMessage) composer.value = draftMessage;
+      if (typeof HTMLTextAreaElement !== "undefined" && composer instanceof HTMLTextAreaElement) {
+        composer.style.height = "auto";
+        composer.style.height = `${String(Math.min(180, Math.max(54, composer.scrollHeight)))}px`;
+      }
       const start = Math.min(selectionStart, composer.value.length);
       const end = Math.min(selectionEnd, composer.value.length);
       if (composerFocused) {
@@ -219,14 +228,19 @@ export function bindProductPage(
   });
   root.addEventListener("input", (event) => {
     const target = event.target;
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+    const isTextarea = typeof HTMLTextAreaElement !== "undefined" && target instanceof HTMLTextAreaElement;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || isTextarea)) return;
     if (target instanceof HTMLInputElement && target.id === "provider-api-key") draftKey = target.value;
     if (target instanceof HTMLSelectElement && target.id === "provider-select") draftProvider = target.value;
-    if (target instanceof HTMLInputElement && target.id === "composer-input") {
+    if ((target instanceof HTMLInputElement || isTextarea) && target.id === "composer-input") {
       draftMessage = target.value;
       composerFocused = true;
       selectionStart = target.selectionStart ?? target.value.length;
       selectionEnd = target.selectionEnd ?? selectionStart;
+      if (isTextarea) {
+        target.style.height = "auto";
+        target.style.height = `${String(Math.min(180, Math.max(54, target.scrollHeight)))}px`;
+      }
       const send = root.querySelector('[data-command="send-composer"]');
       if (send instanceof HTMLButtonElement) send.disabled = draftMessage.trim().length === 0;
     }
@@ -275,11 +289,13 @@ export function bindProductPage(
   });
   root.addEventListener("focusin", (event) => {
     const target = event.target;
-    if (target instanceof HTMLInputElement && target.id === "composer-input") composerFocused = true;
+    const isTextarea = typeof HTMLTextAreaElement !== "undefined" && target instanceof HTMLTextAreaElement;
+    if ((target instanceof HTMLInputElement || isTextarea) && target.id === "composer-input") composerFocused = true;
   });
   root.addEventListener("focusout", (event) => {
     const target = event.target;
-    if (target instanceof HTMLInputElement && target.id === "composer-input") composerFocused = false;
+    const isTextarea = typeof HTMLTextAreaElement !== "undefined" && target instanceof HTMLTextAreaElement;
+    if ((target instanceof HTMLInputElement || isTextarea) && target.id === "composer-input") composerFocused = false;
   });
   root.addEventListener("submit", (event) => {
     const form = event.target;
@@ -388,19 +404,20 @@ export function bindProductPage(
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      event.target instanceof HTMLInputElement
+      (event.target instanceof HTMLInputElement ||
+        (typeof HTMLTextAreaElement !== "undefined" && event.target instanceof HTMLTextAreaElement))
     ) {
       if (event.target.id === "composer-input") {
         event.preventDefault();
         sendDraft();
         return;
       }
-      if (event.target.id === "discovery-freetext-input") {
+      if (event.target instanceof HTMLInputElement && event.target.id === "discovery-freetext-input") {
         event.preventDefault();
         submitFreeText();
         return;
       }
-      if (event.target.id === "discovery-override-input") {
+      if (event.target instanceof HTMLInputElement && event.target.id === "discovery-override-input") {
         const form = event.target.closest("form");
         const criterionId = form instanceof HTMLFormElement ? form.dataset.criterionId ?? "" : "";
         if (criterionId) {
@@ -422,4 +439,29 @@ export function bindProductPage(
     paint();
   });
   return paint;
+}
+
+function captureThinkingScroll(root: ParentNode): Map<string, { readonly top: number; readonly pin: boolean }> {
+  const saved = new Map<string, { readonly top: number; readonly pin: boolean }>();
+  if (typeof root.querySelectorAll !== "function") return saved;
+  for (const node of root.querySelectorAll<HTMLElement>("[data-role='thinking-prose']")) {
+    const id = node.dataset.callId ?? "";
+    if (id.length === 0) continue;
+    const pin = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+    saved.set(id, { top: node.scrollTop, pin });
+  }
+  return saved;
+}
+
+function restoreThinkingScroll(
+  root: ParentNode,
+  saved: ReadonlyMap<string, { readonly top: number; readonly pin: boolean }>,
+): void {
+  if (typeof root.querySelectorAll !== "function") return;
+  for (const node of root.querySelectorAll<HTMLElement>("[data-role='thinking-prose']")) {
+    const id = node.dataset.callId ?? "";
+    const previous = saved.get(id);
+    if (!previous || previous.pin) node.scrollTop = node.scrollHeight;
+    else node.scrollTop = previous.top;
+  }
 }

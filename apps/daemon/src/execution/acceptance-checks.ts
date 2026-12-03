@@ -148,6 +148,68 @@ function normalizePosix(rel: string): string {
   return rel.replaceAll("\\", "/").replace(/^\.\//, "");
 }
 
+function safePathToken(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned.length > 0 ? cleaned : "item";
+}
+
+export type EntryPointKind = "file" | "http_route" | "ui_selector";
+
+export function classifyEntryPoint(entryPoint: string, surface: CheckSurface): EntryPointKind {
+  const trimmed = entryPoint.trim();
+  if (/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.test(trimmed) || /^\/api(?:\/|$)/i.test(trimmed)) {
+    return "http_route";
+  }
+  if (/^(?:role=|text=|css=|xpath=|data-testid=|#|\.)/i.test(trimmed) || (surface === "browser" && !/\.[a-z]{1,4}$/i.test(trimmed))) {
+    return "ui_selector";
+  }
+  return "file";
+}
+
+function resolveApiCandidatePaths(entryPoint: string, checkoutPath?: string): string[] {
+  const stripped = entryPoint.trim().replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "");
+  const routeSegs = stripped
+    .replace(/^\/+/, "")
+    .replace(/^api\/?/i, "")
+    .split("/")
+    .map((s) => safePathToken(s))
+    .filter((s) => s.length > 0);
+  const slug = routeSegs.join("/") || "index";
+  const candidates = [
+    `src/app/api/${slug}/route.ts`,
+    `src/app/api/${slug}/route.tsx`,
+    `src/app/api/${slug}/route.js`,
+    `app/api/${slug}/route.ts`,
+    `app/api/${slug}/route.js`,
+    `pages/api/${slug}.ts`,
+    `pages/api/${slug}.js`,
+    `src/api/${slug}.ts`,
+    `src/api/${slug}.js`,
+    `src/routes/${slug}.ts`,
+    `src/routes/${slug}.js`,
+  ];
+  if (checkoutPath) {
+    const found = candidates.find((c) => fs.existsSync(path.resolve(checkoutPath, c)));
+    if (found) return [found];
+    if (fs.existsSync(path.resolve(checkoutPath, "app")) && !fs.existsSync(path.resolve(checkoutPath, "src/app"))) {
+      return [`app/api/${slug}/route.ts`, ...candidates];
+    }
+  }
+  return candidates;
+}
+
+export function deriveStubPath(spec: AcceptanceCheckSpec, checkoutPath?: string): string | null {
+  const kind = classifyEntryPoint(spec.entryPoint, spec.surface);
+  if (kind === "file") {
+    return normalizePosix(spec.entryPoint);
+  }
+  if (kind === "http_route") {
+    const candidates = resolveApiCandidatePaths(spec.entryPoint, checkoutPath);
+    return candidates[0] ?? `src/api/${safePathToken(spec.checkId)}.ts`;
+  }
+  return `src/__checks__/${safePathToken(spec.checkId)}.ts`;
+}
+
 interface RawCheck {
   readonly checkId: string;
   readonly requirementIds: readonly string[];
@@ -339,7 +401,7 @@ const DRIVER_PREFIX = [
   "}",
   "function deepEqual(a, b) {",
   "  if (a === b) return true;",
-  "  if (typeof a === \"number\" && typeof b === \"number\") return Number.isNaN(a) && Number.isNaN(b);",
+  '  if (typeof a === "number" && typeof b === "number") return Number.isNaN(a) && Number.isNaN(b);',
   '  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;',
   "  if (Array.isArray(a) !== Array.isArray(b)) return false;",
   "  const ka = Object.keys(a), kb = Object.keys(b);",
@@ -350,13 +412,36 @@ const DRIVER_PREFIX = [
   "  }",
   "  return true;",
   "}",
+  "async function importEntryModule(entry) {",
+  "  try {",
+  "    return await import(url.pathToFileURL(entry).href);",
+  "  } catch (err) {",
+  '    const msg = err && err.message ? String(err.message) : String(err);',
+  '    if (msg.includes(MARKER)) throw err;',
+  '    if (/\\.(?:tsx|jsx|ts|mts|cts)$/i.test(entry)) {',
+  "      try {",
+  '        const ts = require("typescript");',
+  '        const src = fs.readFileSync(entry, "utf8");',
+  '        const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });',
+  '        const encoded = Buffer.from(out.outputText, "utf8").toString("base64");',
+  '        return await import("data:text/javascript;base64," + encoded);',
+  "      } catch {}",
+  "    }",
+  "    throw err;",
+  "  }",
+  "}",
   "(async () => {",
-  "  const entry = path.resolve(process.cwd(), String(SPEC.entryPoint));",
-  "  const rel = path.relative(process.cwd(), entry);",
-  '  if (rel.startsWith("..") || path.isAbsolute(rel)) emit("fail", "path_escape", null, "entry point escapes the checkout");',
-  '  if (!fs.existsSync(entry)) emit("fail", "module_not_found", null, "entry point is missing");',
+  "  const candidates = Array.isArray(SPEC.candidatePaths) && SPEC.candidatePaths.length > 0 ? SPEC.candidatePaths : [String(SPEC.entryPoint)];",
+  "  let entry = null;",
+  "  for (const cand of candidates) {",
+  "    const resolved = path.resolve(process.cwd(), String(cand));",
+  "    const rel = path.relative(process.cwd(), resolved);",
+  '    if (rel.startsWith("..") || path.isAbsolute(rel)) emit("fail", "path_escape", null, "entry point escapes the checkout");',
+  "    if (fs.existsSync(resolved)) { entry = resolved; break; }",
+  "  }",
+  '  if (!entry) emit("fail", "module_not_found", null, "entry point is missing");',
   "  let mod;",
-  "  try { mod = await import(url.pathToFileURL(entry).href); }",
+  "  try { mod = await importEntryModule(entry); }",
   "  catch (error) {",
   '    const message = error && error.message ? String(error.message) : String(error);',
   '    if (message.includes(MARKER)) emit("fail", "stub_marker", null, message);',
@@ -367,6 +452,8 @@ const DRIVER_PREFIX = [
   "  let fn = null;",
   '  let name = SPEC.exportName ? String(SPEC.exportName) : "";',
   "  if (name) fn = mod[name];",
+  '  else if (SPEC.httpMethod && typeof mod[SPEC.httpMethod] === "function") { fn = mod[SPEC.httpMethod]; name = SPEC.httpMethod; }',
+  '  else if (typeof mod.handler === "function") { fn = mod.handler; name = "handler"; }',
   '  else if (typeof mod.default === "function") fn = mod.default;',
   "  else {",
   '    const names = Object.keys(mod).filter((k) => k !== "default" && typeof mod[k] === "function");',
@@ -387,26 +474,62 @@ const DRIVER_PREFIX = [
   '    if (message.includes(MARKER)) emit("fail", "stub_marker", null, message);',
   '    emit("fail", "threw", null, message);',
   "  }",
+  "  if (observed && typeof observed === \"object\" && typeof observed.status === \"number\" && typeof SPEC.expected === \"number\" && observed.status === SPEC.expected) {",
+  "    observed = observed.status;",
+  "  }",
   "  if (deepEqual(observed, SPEC.expected)) emit(\"pass\", null, observed);",
   '  emit("fail", "assertion", observed, "observed did not equal expected");',
   "})().catch((error) => emit(\"fail\", \"import_error\", null, error && error.message ? error.message : error));",
 ].join("\n");
 
-export function buildDriverSource(spec: AcceptanceCheckSpec): string {
+export function buildDriverSource(spec: AcceptanceCheckSpec, checkoutPath?: string): string {
+  const entryKind = classifyEntryPoint(spec.entryPoint, spec.surface);
+  const httpMethodMatch = /^(GET|POST|PUT|PATCH|DELETE)\s+/i.exec(spec.entryPoint.trim());
+  const stubPath = deriveStubPath(spec, checkoutPath);
+  const candidatePaths =
+    entryKind === "file"
+      ? [spec.entryPoint]
+      : entryKind === "http_route"
+        ? [...new Set([...resolveApiCandidatePaths(spec.entryPoint, checkoutPath), ...(stubPath ? [stubPath] : [])])]
+        : stubPath
+          ? [stubPath]
+          : [spec.entryPoint];
   const payload: Record<string, unknown> = {
     checkId: spec.checkId,
     entryPoint: spec.entryPoint,
+    entryPointKind: entryKind,
+    surface: spec.surface,
+    candidatePaths,
     expected: spec.expected,
     input: spec.input ?? "",
   };
+  if (httpMethodMatch?.[1]) payload.httpMethod = httpMethodMatch[1].toUpperCase();
   if (spec.exportName !== undefined) payload.exportName = spec.exportName;
   if (spec.args !== undefined) payload.args = spec.args;
   return `const SPEC = ${JSON.stringify(payload)};\n${DRIVER_PREFIX}`;
 }
 
-export function buildCheckCommand(spec: AcceptanceCheckSpec): readonly string[] {
+export function buildCheckCommand(spec: AcceptanceCheckSpec, checkoutPath?: string): readonly string[] {
   if (spec.command !== undefined && spec.command.length > 0) return spec.command;
-  return [process.execPath, "-e", buildDriverSource(spec)];
+  const entryKind = classifyEntryPoint(spec.entryPoint, spec.surface);
+  if (
+    checkoutPath &&
+    entryKind === "file" &&
+    spec.surface === "unit" &&
+    !spec.exportName &&
+    /\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs|jsx)$/i.test(spec.entryPoint)
+  ) {
+    const vitestBin = path.join(
+      checkoutPath,
+      "node_modules",
+      ".bin",
+      process.platform === "win32" ? "vitest.cmd" : "vitest",
+    );
+    if (fs.existsSync(vitestBin)) {
+      return [vitestBin, "run", spec.entryPoint, "--reporter=json"];
+    }
+  }
+  return [process.execPath, "-e", buildDriverSource(spec, checkoutPath)];
 }
 
 function parseOracle(stdout: string): {
@@ -495,7 +618,7 @@ export function createSandboxCheckRunner(input: {
   const unsandboxedOptIn = input.unsandboxedOptIn === true;
   return {
     async run(request): Promise<CheckRun> {
-      const command = buildCheckCommand(request.spec);
+      const command = buildCheckCommand(request.spec, request.checkoutPath);
       let result;
       try {
         result = await input.engine.executeSandboxedCommand({
@@ -532,7 +655,8 @@ export function createSandboxCheckRunner(input: {
         }
       }
       const oracle = parseOracle(stdout);
-      if (request.spec.legacy === true) {
+      const isVitestCommand = command.some((part) => /vitest(?:\.cmd|\.exe)?$/i.test(part));
+      if (request.spec.legacy === true || (isVitestCommand && oracle.status === null)) {
         const reported = parseReporterStatuses(stdout);
         const reporterOk = reported === null || reported.every((status) => status === "pass");
         const pass = result.exitCode === 0 && reporterOk && !result.timedOut;
@@ -650,7 +774,10 @@ export function materializeContractStubs(checkoutPath: string, checks: readonly 
   const created: string[] = [];
   for (const spec of checks) {
     if (spec.command !== undefined) continue;
-    const target = path.resolve(checkoutPath, spec.entryPoint);
+    const entryKind = classifyEntryPoint(spec.entryPoint, spec.surface);
+    const stubRel = deriveStubPath(spec, checkoutPath);
+    if (!stubRel) continue;
+    const target = path.resolve(checkoutPath, stubRel);
     const relative = path.relative(checkoutPath, target);
     if (relative.startsWith("..") || path.isAbsolute(relative)) continue;
     if (fs.existsSync(target)) continue;
@@ -659,15 +786,18 @@ export function materializeContractStubs(checkoutPath: string, checks: readonly 
     // the module then loads, the export symbol is proven to exist, and the marker fires when the
     // check calls it. A bare module-level throw would also mask a wrong export name.
     const marker = JSON.stringify(CONTRACT_STUB_MARKER);
+    const httpMethod =
+      entryKind === "http_route" ? (/^(GET|POST|PUT|PATCH|DELETE)\s+/i.exec(spec.entryPoint.trim())?.[1]?.toUpperCase() ?? "GET") : null;
+    const stubExport = spec.exportName ?? httpMethod;
     const source =
-      spec.exportName !== undefined
+      stubExport !== null
         ? [
             `// Contract stub generated by the harness for red-before-green proof.`,
-            `export function ${spec.exportName}(...args: unknown[]): unknown {`,
+            `export function ${stubExport}(...args: unknown[]): unknown {`,
             `  void args;`,
             `  throw new Error(${marker});`,
             `}`,
-            `export default ${spec.exportName};`,
+            `export default ${stubExport};`,
             ``,
           ].join("\n")
         : `// Contract stub generated by the harness for red-before-green proof.\nthrow new Error(${marker});\n`;

@@ -110,6 +110,7 @@ export const PlanSnapshotSectionSchema = z
     exportedFiles: z.array(pathSchema),
     error: noteSchema.nullable(),
     updatedAt: nonNegativeIntSchema.nullable(),
+    failurePacketPath: pathSchema.nullable().optional(),
   })
   .strict();
 export type PlanSnapshotSection = z.infer<typeof PlanSnapshotSectionSchema>;

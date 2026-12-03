@@ -21,6 +21,7 @@ export interface PlanSurfaceModel {
   readonly planPreset: string;
   readonly planMessage: string;
   readonly buildStartEnabled: boolean;
+  readonly sandboxStatus?: { readonly tier: string; readonly provider: string | null; readonly unsandboxedOptIn: boolean } | null;
 }
 
 const MAX_LISTED_TASKS = 8;
@@ -65,12 +66,18 @@ export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
     .filter(([, count]) => count > 0)
     .map(([level, count]) => `<li>${escapeHtml(level)}: ${String(count)}</li>`)
     .join("");
+  const needsSandboxOptIn =
+    model.sandboxStatus?.tier === "none" && !model.sandboxStatus.unsandboxedOptIn;
+  const sandboxWarning = needsSandboxOptIn
+    ? `<p data-role="sandbox-opt-in-warning" role="alert">No isolated sandbox backend detected on this host (Windows/no Docker). Enable unsandboxed local execution to run acceptance checks &amp; builds: <button type="button" data-command="sandbox-opt-in">Allow Unsandboxed Build (Local Dev)</button></p>`
+    : "";
   const startButton = approved
     ? `<p data-plan-approved="true" role="status">Approved. The build coordinator has the start signal.</p>`
-    : `<button type="button" data-command="plan-approve-start"${model.buildStartEnabled ? "" : " disabled"}>Start build</button>`;
+    : `<button type="button" data-command="plan-approve-start"${model.buildStartEnabled && !needsSandboxOptIn ? "" : " disabled"}>Start build</button>`;
   return [
     `<h2>Plan preview</h2>`,
     `<p data-plan-message="true" role="status">${escapeHtml(model.planMessage.length > 0 ? model.planMessage : preview.message)}</p>`,
+    sandboxWarning,
     `<div role="group" aria-label="Crew preset">${presets}</div>`,
     `<dl data-plan-facts="true">`,
     `<dt>Tasks</dt><dd>${String(preview.taskCount)}</dd>`,

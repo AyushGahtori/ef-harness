@@ -117,7 +117,8 @@ describe("ModelGateway", () => {
       model?: string;
       messages?: Array<{ role?: string; content?: string }>;
     };
-    expect(parsedBody.model).toBe("deepseek-chat");
+    expect(parsedBody.model).toBe("deepseek-flash");
+    expect((parsedBody as { max_tokens?: number }).max_tokens).toBe(393_216);
     expect(parsedBody.messages?.[0]?.role).toBe("system");
     expect(parsedBody.messages?.[1]?.role).toBe("user");
     expect(parsedBody.messages?.[1]?.content).toContain("<instruction>");
@@ -129,7 +130,7 @@ describe("ModelGateway", () => {
     expect(rows[0]).toMatchObject({
       project: "proj-ds",
       provider: "deepseek",
-      model: "deepseek-chat",
+      model: "deepseek-flash",
       role: "discoveryPrimary",
       inputTokens: 120,
       outputTokens: 60,
@@ -155,7 +156,7 @@ describe("ModelGateway", () => {
     const jsonResult = await sseGateway.adapterForRole("discoveryStrongerReviewer").completeJson({
       messages: [{ role: "user", text: "Review" }],
     });
-    expect(jsonResult.model).toBe("deepseek-reasoner");
+    expect(jsonResult.model).toBe("deepseek-flash");
     expect(jsonResult.parsed).toEqual({ ok: true, plan: "v1" });
 
     const reasoningOnlyGateway = createModelGateway({
@@ -223,6 +224,7 @@ describe("ModelGateway", () => {
     expect(plannerRes.model).toBe("gpt-4o");
     expect(plannerRes.parsed).toEqual({ steps: ["init"] });
     expect(openAiRequests[0]?.url).toBe("https://api.openai.com/v1/chat/completions");
+    expect(JSON.parse(openAiRequests[0]?.body ?? "{}") as { max_tokens?: number }).not.toHaveProperty("max_tokens");
 
     // Anthropic worker call
     const anthropicRequests: ChatTransportRequest[] = [];
@@ -574,7 +576,7 @@ describe("ModelGateway", () => {
       provider: "openai",
       family: "openai",
       contextWindow: 128_000,
-      maxOutputTokens: 16_384,
+      maxOutputTokens: 128_000,
       editFormat: "search_replace",
       supportsParallelToolCalls: false,
       supportsReasoningReplay: false,
@@ -616,5 +618,57 @@ describe("ModelGateway", () => {
     const ledger = loadUsageLedger(telemetry);
     expect(ledger.count({ currency: "micro_usd", search: "proj-stream" })).toBe(1);
     expect(ledger.count({ currency: "micro_usd", search: "proj-override" })).toBe(1);
+  });
+
+  it("records usage and a redacted failure packet before an empty or truncated DeepSeek reply throws", async () => {
+    const telemetry = openTempTelemetry();
+    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-flight-"));
+    dirs.push(profileDir);
+    const logs: string[] = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    const apiKey = testApiKey("ceiling");
+    const leaked = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";
+    const { FlightRecorder } = await import("../../src/diagnostics/flight-recorder.js");
+    const gateway = createModelGateway({
+      telemetry,
+      projectId: "proj-ceiling",
+      providerOverride: { provider: "deepseek", apiKey },
+      flightRecorder: new FlightRecorder(profileDir),
+      onLog: (_level, msg) => logs.push(msg),
+      transport: {
+        async post(request) {
+          bodies.push(JSON.parse(request.body) as Record<string, unknown>);
+          return {
+            status: 200,
+            body: JSON.stringify({
+              choices: [{ finish_reason: "length", message: { content: leaked } }],
+              usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+            }),
+          };
+        },
+      },
+    });
+
+    await expect(
+      gateway.completeRoleTurn("planner", {
+        messages: [{ role: "user", text: "Architect the product" }],
+        expectJson: true,
+        taskProfile: { kind: "architecture", criticality: "critical" },
+      }),
+    ).rejects.toBeInstanceOf(ModelGatewayError);
+
+    expect(bodies[0]?.max_tokens).toBe(393_216);
+    expect(bodies[0]?.reasoning_effort).toBe("max");
+    expect(logs).toContain("model call usage recorded");
+    expect(logs).toContain("model.output_truncated");
+    expect(logs).toContain("model.structured_output_failed");
+    expect(loadUsageLedger(telemetry).count({ currency: "micro_usd", search: "proj-ceiling" })).toBe(1);
+    const failureDir = path.join(profileDir, "logs", "failures");
+    const files = fs.readdirSync(failureDir);
+    expect(files).toHaveLength(1);
+    const packet = fs.readFileSync(path.join(failureDir, files[0] ?? ""), "utf8");
+    expect(packet).not.toContain(leaked);
+    expect(packet).not.toContain(apiKey);
+    expect(packet).toContain("[redacted-key]");
   });
 });

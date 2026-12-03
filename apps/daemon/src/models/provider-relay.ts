@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
+import type { ReasoningEffort } from "@ef-harness/worker-loop";
 
 /**
  * Loopback provider relay for foreign coding runtimes.
@@ -20,6 +21,11 @@ export interface ProviderRelay {
   close(): Promise<void>;
 }
 
+export interface RelayAttemptPolicy {
+  readonly model?: string;
+  readonly reasoningEffort?: ReasoningEffort;
+}
+
 export interface ProviderRelayOptions {
   /** Upstream base including any path prefix, e.g. `https://api.deepseek.com/v1`. */
   readonly upstreamBaseUrl: string;
@@ -35,11 +41,14 @@ export interface ProviderRelayOptions {
    * vault key substituted. Anything else is refused with 401 before any upstream call.
    */
   readonly attemptTokens?: () => readonly string[];
+  /** Per-attempt model & thinking-effort override keyed by the child's attempt bearer token. */
+  readonly attemptPolicy?: (token: string) => RelayAttemptPolicy | null;
   /** Observability for every forwarded request; never receives the key or the body. */
   readonly onUpstream?: (info: {
     readonly path: string;
     readonly status: number;
     readonly elapsedMs: number;
+    readonly model?: string;
     readonly headers?: Readonly<Record<string, string>>;
   }) => void;
   /** Injected for tests; defaults to the global fetch. */
@@ -59,7 +68,7 @@ const FORWARDED_REQUEST_HEADERS = [
 
 const FORWARDED_RESPONSE_HEADERS = ["content-type", "cache-control", "request-id", "x-request-id"] as const;
 
-const DEFAULT_TIMEOUT_MS = 180_000;
+const DEFAULT_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 export async function startProviderRelay(options: ProviderRelayOptions): Promise<ProviderRelay> {
@@ -120,8 +129,11 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
     if (!isAllowedEndpoint(suffix)) {
       throw new RelayError(403, `path ${path} is not an allowlisted provider endpoint`);
     }
-    assertAttemptToken(req, options.attemptTokens);
-    const body = await readBody(req, maxBodyBytes);
+    const presentedToken = credentialOf(req);
+    assertAttemptToken(presentedToken, options.attemptTokens);
+    const rawBody = await readBody(req, maxBodyBytes);
+    const policy = presentedToken.length > 0 ? (options.attemptPolicy?.(presentedToken) ?? null) : null;
+    const body = applyAttemptPolicyToBody(rawBody, method, suffix, options.provider, policy);
     const target = `${upstream}${suffix}${rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?")) : ""}`;
     const headers = relayHeaders(req, options.provider, options.apiKey);
     const controller = new AbortController();
@@ -140,6 +152,7 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
         path,
         status: upstreamResponse.status,
         elapsedMs: Date.now() - started,
+        ...(policy?.model ? { model: policy.model } : {}),
         headers: collectRateLimitHeaders(upstreamResponse.headers),
       });
       res.writeHead(upstreamResponse.status, responseHeaders(upstreamResponse));
@@ -203,14 +216,52 @@ function isAllowedEndpoint(suffix: string): boolean {
 }
 
 /** Rejects any loopback client that cannot present a live attempt token, before any upstream call. */
-function assertAttemptToken(req: http.IncomingMessage, attemptTokens: (() => readonly string[]) | undefined): void {
+function assertAttemptToken(presented: string, attemptTokens: (() => readonly string[]) | undefined): void {
   if (!attemptTokens) return;
   const tokens = attemptTokens().filter((token) => token.length > 0);
-  const presented = credentialOf(req);
   const accepted = presented.length > 0 && tokens.some((token) => constantTimeEqual(presented, token));
   if (!accepted) {
     throw new RelayError(401, "the provider relay requires a live attempt token");
   }
+}
+
+function applyAttemptPolicyToBody(
+  rawBody: Buffer,
+  method: string,
+  suffix: string,
+  provider: string,
+  policy: RelayAttemptPolicy | null,
+): Buffer {
+  if (!policy || method !== "POST" || suffix !== "/chat/completions" || rawBody.byteLength === 0) {
+    return rawBody;
+  }
+  if (provider !== "deepseek" && !policy.model && !policy.reasoningEffort) {
+    return rawBody;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return rawBody;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return rawBody;
+  }
+  const body = parsed as Record<string, unknown>;
+  if (policy.model && policy.model.trim().length > 0) {
+    body.model = policy.model.trim();
+  }
+  if (provider === "deepseek" && policy.reasoningEffort !== undefined) {
+    if (policy.reasoningEffort === "off") {
+      body.thinking = { type: "disabled" };
+      body.reasoning_effort = "none";
+    } else {
+      body.thinking = { type: "enabled" };
+      body.reasoning_effort = policy.reasoningEffort;
+      delete body.temperature;
+    }
+  }
+  return Buffer.from(JSON.stringify(body), "utf8");
 }
 
 function credentialOf(req: http.IncomingMessage): string {

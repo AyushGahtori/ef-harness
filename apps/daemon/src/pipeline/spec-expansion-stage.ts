@@ -56,6 +56,7 @@ import {
   type TouchesTag,
   type UniversalRule,
 } from "@ef-harness/spec-expansion";
+import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
 const META_EXPANDED_SPEC = "spec_expansion_artifact";
@@ -157,6 +158,7 @@ export interface SpecExpansionStageOptions {
   readonly model?: SpecExpanderModel;
   readonly modelGateway?: ModelGateway;
   readonly now?: () => number;
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
 }
 
 export interface SpecExpansionRunInput {
@@ -205,6 +207,7 @@ export class SpecExpansionStage {
   private readonly defaultModel: SpecExpanderModel | undefined;
   private readonly defaultModelGateway: ModelGateway | undefined;
   private readonly now: () => number;
+  private readonly onActivity: SpecExpansionStageOptions["onActivity"];
 
   constructor(options: SpecExpansionStageOptions = {}) {
     this.defaultDisableZ3Wasm = options.disableZ3Wasm ?? false;
@@ -212,9 +215,11 @@ export class SpecExpansionStage {
     this.defaultModel = options.model;
     this.defaultModelGateway = options.modelGateway;
     this.now = options.now ?? (() => Date.now());
+    this.onActivity = options.onActivity;
   }
 
   async run(input: SpecExpansionRunInput): Promise<SpecExpansionResult> {
+    void this.onActivity;
     const projectId = input.projectId ?? input.stateDb.projectId;
     const rawTitle = input.title?.trim() || input.stateDb.getMeta("project_title") || input.workItemId;
     const repo = bindKnowledgeGraph(input.stateDb);
@@ -712,6 +717,13 @@ interface DomainIntegrationSpec {
   readonly title: string;
 }
 
+interface DomainEndpointSpec {
+  readonly slug: string;
+  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  readonly path: string;
+  readonly title: string;
+}
+
 interface DomainExpansionOutline {
   readonly projectTitle: string | null;
   readonly profile: ProjectProfile | null;
@@ -721,6 +733,7 @@ interface DomainExpansionOutline {
   readonly states: readonly DomainStateSpec[];
   readonly transitions: readonly { readonly fromSlug: string; readonly toSlug: string; readonly kind: "valid" }[];
   readonly integrations: readonly DomainIntegrationSpec[];
+  readonly endpoints: readonly DomainEndpointSpec[];
   readonly extraTouches: readonly TouchesTag[];
 }
 
@@ -735,11 +748,13 @@ Return ONLY a single strict JSON object with these exact top-level keys (no mark
   "states": [{ "slug": "snake_case", "title": "state_label", "terminal": false }],
   "transitions": [{ "from_slug": "state_slug", "to_slug": "state_slug", "kind": "valid" }],
   "integrations": [{ "slug": "snake_case", "title": "Adapter Title" }],
+  "endpoints": [{ "slug": "snake_case", "method": "GET|POST|PUT|DELETE", "path": "/api/resource", "title": "Endpoint action" }],
   "extra_touches": ["valid_touches_tag"]
 }
 Rules:
-- Use 2-4 concrete domain roles, 2-5 domain entities, 2-5 domain screens, 3-4 domain states with valid transitions between them, and 1-3 integrations.
-- Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.`;
+- Use 2-4 concrete domain roles, 2-5 domain entities, 2-5 domain screens, 3-4 domain states with valid transitions between them, 2-6 HTTP endpoints for web_saas/backend_api, and 1-3 integrations.
+- Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.
+- Strictly honor negative constraints: if free/local only or no payments is requested, NEVER include payments, subscriptions, billing, or payment touches.`;
 
 function sanitizeSlug(raw: unknown, fallback: string): string {
   if (typeof raw !== "string") return fallback;
@@ -879,6 +894,31 @@ function parseDomainOutline(raw: unknown): DomainExpansionOutline | null {
         })
     : [];
 
+  const endpoints: DomainEndpointSpec[] = Array.isArray(obj.endpoints)
+    ? obj.endpoints
+        .slice(0, 8)
+        .flatMap((entry, idx) => {
+          if (!entry || typeof entry !== "object") return [];
+          const ep = entry as Record<string, unknown>;
+          const rawMethod = typeof ep.method === "string" ? ep.method.trim().toUpperCase() : "GET";
+          const method: DomainEndpointSpec["method"] =
+            rawMethod === "POST" || rawMethod === "PUT" || rawMethod === "PATCH" || rawMethod === "DELETE"
+              ? rawMethod
+              : "GET";
+          const rawPath = typeof ep.path === "string" && ep.path.trim().startsWith("/") ? ep.path.trim().slice(0, 80) : "";
+          const title = typeof ep.title === "string" ? ep.title.trim().slice(0, 80) : rawPath;
+          if (!rawPath || !title) return [];
+          return [
+            {
+              slug: sanitizeSlug(ep.slug ?? `${method.toLowerCase()}_${rawPath}`, `endpoint_${String(idx + 1)}`),
+              method,
+              path: rawPath,
+              title,
+            },
+          ];
+        })
+    : [];
+
   const extraTouches = Array.isArray(obj.extra_touches)
     ? obj.extra_touches.filter((tag): tag is TouchesTag => typeof tag === "string" && isTouchesTag(tag))
     : [];
@@ -896,6 +936,7 @@ function parseDomainOutline(raw: unknown): DomainExpansionOutline | null {
     states,
     transitions,
     integrations,
+    endpoints,
     extraTouches,
   };
 }
@@ -926,8 +967,21 @@ async function extractDomainOutline(input: {
         },
       ],
       feature: "spec-expansion:domain-spec",
+      stage: "spec_expansion",
+      activityLabel: "Spec Expansion",
+      taskProfile: { kind: "spec_expansion" },
     });
-    return parseDomainOutline(response.parsed);
+    const outline = parseDomainOutline(response.parsed);
+    if (!outline) return null;
+    if (/\b(?:free and local only|no paid|no payments?|no billing|no subscription|without payment)\b/i.test(input.developerTurnsText)) {
+      return {
+        ...outline,
+        entities: outline.entities.filter((e) => !/\b(payment|billing|subscription|invoice|stripe)\b/i.test(`${e.slug} ${e.title}`)),
+        integrations: outline.integrations.filter((i) => !/\b(payment|billing|subscription|stripe|checkout)\b/i.test(`${i.slug} ${i.title}`)),
+        extraTouches: outline.extraTouches.filter((t) => t !== "money"),
+      };
+    }
+    return outline;
   } catch {
     return null;
   }
@@ -1282,6 +1336,23 @@ function buildSettledProjectGraph(
     });
   }
 
+  if (profile !== "headless_cli") {
+    const endpointsToAdd: DomainEndpointSpec[] =
+      outline && outline.endpoints.length > 0
+        ? [...outline.endpoints]
+        : inferFallbackEndpoints(combinedText, entitiesToAdd, touchesSet);
+    for (const ep of endpointsToAdd) {
+      nodes.push({
+        nodeId: `endpoint.${ep.slug}`,
+        kind: "endpoint",
+        title: `${ep.method} ${ep.path} — ${ep.title}`,
+        touches: ep.method === "GET" ? ["route", "authz"] : ["route", "authz", "form_input"],
+        featureId: fid,
+        attrs: { method: ep.method, path: ep.path },
+      });
+    }
+  }
+
   return {
     projectId,
     profile,
@@ -1290,6 +1361,39 @@ function buildSettledProjectGraph(
     transitions,
     readiness: readyReadiness(),
   };
+}
+
+function inferFallbackEndpoints(
+  combinedText: string,
+  entities: readonly DomainEntitySpec[],
+  touches: ReadonlySet<TouchesTag>,
+): DomainEndpointSpec[] {
+  const endpoints: DomainEndpointSpec[] = [];
+  if (touches.has("authn") || /\b(auth|login|signup|session|onboarding)\b/i.test(combinedText)) {
+    endpoints.push({ slug: "auth_session", method: "POST", path: "/api/auth/session", title: "Authenticate or create user session" });
+  }
+  const primary = entities[0] ?? { slug: "item", title: "Item", personalData: false, primaryField: "name" };
+  endpoints.push({
+    slug: `list_${primary.slug}`,
+    method: "GET",
+    path: `/api/${primary.slug}s`,
+    title: `List ${primary.title} items`,
+  });
+  endpoints.push({
+    slug: `mutate_${primary.slug}`,
+    method: "POST",
+    path: `/api/${primary.slug}s`,
+    title: `Create or record ${primary.title} action`,
+  });
+  if (touches.has("money") || /\b(stripe|checkout|buy now|order|payment)\b/i.test(combinedText)) {
+    endpoints.push({
+      slug: "checkout_order",
+      method: "POST",
+      path: "/api/checkout",
+      title: "Create checkout / payment session",
+    });
+  }
+  return endpoints;
 }
 
 function inferFallbackEntities(combinedText: string, hasPersonalData: boolean): DomainEntitySpec[] {
@@ -1952,6 +2056,9 @@ async function preparePass3Model(
       },
     ],
     feature: "spec-expansion:pass3",
+    stage: "spec_expansion",
+    activityLabel: "Spec Expansion",
+    taskProfile: { kind: "spec_expansion", retryAttempt: 1 },
   });
 
   return {

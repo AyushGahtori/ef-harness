@@ -18,7 +18,7 @@ function buttonTag(html: string, label: string): string {
 }
 
 function inputTag(html: string, id: string): string {
-  const tags = html.match(/<input\b[^>]*>/g) ?? [];
+  const tags = html.match(/<(?:input|textarea)\b[^>]*>/g) ?? [];
   return tags.find((tag) => tag.includes(`id="${id}"`)) ?? "";
 }
 
@@ -142,10 +142,10 @@ function sampleModels(): ModelRoutingSnapshotSection {
     activeProvider: "deepseek",
     configured: true,
     roles: {
-      discoveryPrimary: "deepseek-chat",
-      discoveryStrongerReviewer: "deepseek-reasoner",
-      planner: "deepseek-reasoner",
-      worker: "deepseek-chat",
+      discoveryPrimary: "deepseek-flash",
+      discoveryStrongerReviewer: "deepseek-flash",
+      planner: "deepseek-flash",
+      worker: "deepseek-flash",
     },
     spentMicroUsd: 250_000,
     reservedMicroUsd: 0,
@@ -311,6 +311,7 @@ describe("discovery and question card shell UI", () => {
               stage: "architecture",
               reason: "stage_error",
               message: "Architecture schema repair exhausted.",
+              failurePacketPath: "C:/profile/logs/failures/packet.json",
             },
           },
         ],
@@ -321,6 +322,8 @@ describe("discovery and question card shell UI", () => {
     expect(failedHtml).toContain("Can start: Planning failed — Retry");
     expect(failedHtml).toContain("Retry planning");
     expect(failedHtml).toContain("Architecture schema repair exhausted.");
+    expect(failedHtml).toContain("Diagnostic log: packet.json");
+    expect(failedHtml).toContain("Copy diagnostics");
     shell.activate("plan-retry");
     expect(client.sent.some((msg) => "method" in msg && msg.method === "plan.retry")).toBe(true);
     shell.dispose();
@@ -860,6 +863,160 @@ describe("discovery and question card shell UI", () => {
     const refreshed = shell.renderHtml();
     expect(refreshed).not.toContain("How should horse owners sign in to Horse Tinder?");
     expect(refreshed).toContain("Known 0% (0/10)");
+    shell.dispose();
+  });
+
+  it("syncs spend.updated into Budget bar, syncs pipeline.stage phase, and clears while busy", () => {
+    const { shell, client, clock } = createConnectedShell({
+      snapshot: createDaemonSnapshot({
+        run: "idle",
+        projectInfo: sampleProjectInfo(),
+        discovery: sampleDiscovery(),
+        models: sampleModels(),
+      }),
+    });
+
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "events.batch",
+      params: {
+        stream_epoch: "epoch-1",
+        events: [
+          {
+            seq: 1,
+            streamEpoch: "epoch-1",
+            topic: "spend",
+            type: "spend.updated",
+            payload: {
+              active: { kind: "api", connectionLabel: "deepseek", spentUsd: 0.14, capUsd: 10 },
+              breakdown: [{ kind: "api", connectionLabel: "deepseek", spentUsd: 0.14, capUsd: 10 }],
+            },
+          },
+          {
+            seq: 2,
+            streamEpoch: "epoch-1",
+            topic: "pipeline",
+            type: "pipeline.stage",
+            payload: { projectId: "proj-horse", workItemId: "wi-horse", stage: "planning", status: "started" },
+          },
+        ],
+      },
+    });
+    clock.flush(15);
+
+    const html = shell.renderHtml();
+    expect(html).toContain("Budget: $0.14 / $10");
+    expect(html).toContain("Phase: planning");
+    expect(shell.viewModel().project.branch).toBe("planning");
+
+    // Simulate an in-flight discovery RPC making discoveryBusy = true, then Clear session still fires
+    shell.answerDiscoveryOption("q-auth", "opt-guest", 3);
+    expect(shell.viewModel().discoveryBusy).toBe(true);
+    expect(shell.clearCurrentSession()).toBe(true);
+    expect(client.sent.some((msg) => "method" in msg && msg.method === "project.resetSession")).toBe(true);
+    shell.dispose();
+  });
+
+  it("shows live discovery.activity thinking state in chat + workspace and shows plan permission prompt", () => {
+    const { shell, client, clock } = createConnectedShell({
+      snapshot: createDaemonSnapshot({
+        run: "idle",
+        projectInfo: sampleProjectInfo(),
+        discovery: sampleDiscovery(),
+      }),
+    });
+
+    expect(shell.sendComposer("Build a shopping app with swipe cards")).toBe(true);
+    expect(shell.renderHtml()).toContain("Thinking through your request...");
+
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "events.batch",
+      params: {
+        stream_epoch: "epoch-1",
+        events: [
+          {
+            seq: 1,
+            streamEpoch: "epoch-1",
+            topic: "discovery",
+            type: "discovery.activity",
+            payload: {
+              workItemId: "wi-horse",
+              active: true,
+              stage: "project_critic",
+              label: "Thinking — Generating custom architecture questions...",
+              detail: "Deep architecture critic (deepseek-flash)",
+              startedAt: Date.now() - 3_000,
+            },
+          },
+        ],
+      },
+    });
+    clock.flush(15);
+
+    let html = shell.renderHtml();
+    expect(html).toContain('data-role="discovery-activity"');
+    expect(html).toContain("Thinking — Generating custom architecture questions...");
+    expect(html).toContain("Deep architecture critic (deepseek-flash)");
+
+    shell.noteChatSend({
+      accepted: true,
+      messages: [
+        { id: "u1", role: "user", text: "Build a shopping app with swipe cards" },
+        { id: "a1", role: "assistant", text: "Understood your requirements." },
+      ],
+    });
+    html = shell.renderHtml();
+    expect(html).not.toContain('data-role="discovery-activity"');
+    expect(html).toContain("Understood your requirements.");
+
+    shell.notePlanRpcResult("plan.get", {
+      plan: {
+        status: "ready",
+        planId: "plan-1",
+        workItemId: "wi-horse",
+        projectKind: "web",
+        stage: "plan_preview",
+        features: [],
+        tasks: [],
+        traceabilityPassed: true,
+        exportedFiles: ["PLAN.md"],
+        planPreview: {
+          preset: "Balanced",
+          taskCount: 6,
+          peakWorkers: 2,
+          estimatedCrewCounts: { standard: 2 },
+          plannedCostLabel: "$1.20",
+          wallClockLabel: "5m",
+          paperworkCapPercent: 10,
+        },
+        estimatedCostMicroUsd: "1200000",
+        error: null,
+        updatedAt: Date.now(),
+      },
+      planPreview: {
+        available: true,
+        approved: false,
+        waitingForExplicitStart: true,
+        isFirstBuild: true,
+        preset: "Balanced",
+        taskCount: 6,
+        peakWorkers: 2,
+        estimatedCrewCounts: { standard: 2 },
+        plannedCostLabel: "$1.20",
+        wallClockLabel: "5m",
+        criticalPathMinutes: 5,
+        sequentialMinutes: 10,
+        parallelSpeedupFactor: 2,
+        paperworkCapPercent: 10,
+        estimatedCostMicroUsd: "1200000",
+        message: "Ready for approval.",
+      },
+    });
+    html = shell.renderHtml();
+    expect(html).toContain('data-role="plan-approval-prompt"');
+    expect(html).toContain("Approve &amp; Start Build");
+    expect(html).toContain("Coding will not start without your permission.");
     shell.dispose();
   });
 });

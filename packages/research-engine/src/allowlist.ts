@@ -57,6 +57,18 @@ export const LOCAL_RESEARCHER_DOC_HOSTS: readonly string[] = [
   "prisma.io",
   "tailwindcss.com",
   "electronjs.org",
+  "firebase.google.com",
+  "stripe.com",
+  "supabase.com",
+  "orm.drizzle.team",
+  "sqlite.org",
+  "clerk.com",
+  "vitest.dev",
+  "playwright.dev",
+  "paypal.com",
+  "twilio.com",
+  "resend.com",
+  "sendgrid.com",
 ];
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;

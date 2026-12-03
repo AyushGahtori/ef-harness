@@ -220,12 +220,22 @@ export function readRulePack(document: unknown, filePath: string): {
   readonly rules: CrossCuttingRuleManifest[];
 } {
   const record = asRecord(document, filePath, "cross-cutting rules");
-  assertKeys(record, new Set(["kind", "id", "version", "title", "rules"]), ["kind", "id", "version", "rules"], filePath);
-  if (record.kind !== "cross_cutting_rules") {
-    throw new CorpusShapeError(`Expected kind cross_cutting_rules in ${filePath}`, { filePath });
+  const isDeclaredKind = typeof record.kind === "string";
+  if (isDeclaredKind) {
+    assertKeys(record, new Set(["kind", "id", "version", "title", "rules"]), ["kind", "id", "version", "rules"], filePath);
+    if (record.kind !== "cross_cutting_rules") {
+      throw new CorpusShapeError(`Expected kind cross_cutting_rules in ${filePath}`, { filePath });
+    }
+  } else {
+    assertKeys(
+      record,
+      new Set(["id", "version", "title", "tags_closed", "rules"]),
+      ["version", "rules"],
+      filePath,
+    );
   }
   return {
-    id: readId(record.id, filePath, "pack id"),
+    id: typeof record.id === "string" ? readId(record.id, filePath, "pack id") : "cross-cutting-rules",
     version: readVersion(record.version, filePath),
     rules: asArray(record.rules, filePath, "rules").map((item) => readRule(item, filePath)),
   };
@@ -237,12 +247,22 @@ export function readSeamPack(document: unknown, filePath: string): {
   readonly seams: SeamTemplateManifest[];
 } {
   const record = asRecord(document, filePath, "seam templates");
-  assertKeys(record, new Set(["kind", "id", "version", "title", "seams"]), ["kind", "id", "version", "seams"], filePath);
-  if (record.kind !== "seam_templates") {
-    throw new CorpusShapeError(`Expected kind seam_templates in ${filePath}`, { filePath });
+  const isDeclaredKind = typeof record.kind === "string";
+  if (isDeclaredKind) {
+    assertKeys(record, new Set(["kind", "id", "version", "title", "seams"]), ["kind", "id", "version", "seams"], filePath);
+    if (record.kind !== "seam_templates") {
+      throw new CorpusShapeError(`Expected kind seam_templates in ${filePath}`, { filePath });
+    }
+  } else {
+    assertKeys(
+      record,
+      new Set(["id", "version", "title", "seams"]),
+      ["version", "seams"],
+      filePath,
+    );
   }
   return {
-    id: readId(record.id, filePath, "pack id"),
+    id: typeof record.id === "string" ? readId(record.id, filePath, "pack id") : "seam-templates",
     version: readVersion(record.version, filePath),
     seams: asArray(record.seams, filePath, "seams").map((item) => readSeam(item, filePath)),
   };
@@ -295,16 +315,42 @@ function readPolicy(value: unknown, filePath: string): UniversalPolicyManifest {
 
 function readRule(value: unknown, filePath: string): CrossCuttingRuleManifest {
   const record = asRecord(value, filePath, "rule");
-  assertKeys(record, new Set(["id", "rule", "scope", "check_kind"]), ["id", "rule", "scope", "check_kind"], filePath);
+  const isLegacy = typeof record.rule === "string";
+  if (isLegacy) {
+    assertKeys(record, new Set(["id", "rule", "scope", "check_kind"]), ["id", "rule", "scope", "check_kind"], filePath);
+  } else {
+    assertKeys(
+      record,
+      new Set(["id", "title", "requirement", "scope", "global", "applies_as", "check_ids", "verification_check", "match_cases", "covers", "rule", "check_kind"]),
+      ["id", "scope"],
+      filePath,
+    );
+  }
   const id = readText(record.id, filePath, "rule id");
   if (!RULE_ID.test(id)) {
     throw new CorpusShapeError(`Rule id ${id} must look like X-01 in ${filePath}`, { filePath });
   }
+  const ruleText =
+    typeof record.rule === "string"
+      ? readText(record.rule, filePath, "rule")
+      : readText(record.requirement ?? record.title, filePath, "requirement");
+  const verificationCheck =
+    record.verification_check && typeof record.verification_check === "object"
+      ? (record.verification_check as Record<string, unknown>)
+      : null;
+  const checkKind =
+    typeof record.check_kind === "string"
+      ? readText(record.check_kind, filePath, "check_kind")
+      : typeof verificationCheck?.kind === "string"
+        ? readText(verificationCheck.kind, filePath, "verification_check.kind")
+        : typeof record.applies_as === "string"
+          ? readText(record.applies_as, filePath, "applies_as")
+          : "must";
   return {
     id,
-    rule: readText(record.rule, filePath, "rule"),
+    rule: ruleText,
     scope: readRuleScope(record.scope, filePath, id),
-    check_kind: readText(record.check_kind, filePath, "check_kind"),
+    check_kind: checkKind,
     source_file: filePath,
   };
 }
@@ -326,19 +372,70 @@ function readRuleScope(value: unknown, filePath: string, ruleId: string): RuleSc
 
 function readSeam(value: unknown, filePath: string): SeamTemplateManifest {
   const record = asRecord(value, filePath, "seam");
-  assertKeys(
-    record,
-    new Set(["id", "title", "activates_when", "contract_template", "edge_cases", "rules_activated"]),
-    ["id", "title", "activates_when", "contract_template", "edge_cases", "rules_activated"],
-    filePath,
-  );
+  const isLegacy = typeof record.title === "string";
+  if (isLegacy) {
+    assertKeys(
+      record,
+      new Set(["id", "title", "activates_when", "contract_template", "edge_cases", "rules_activated"]),
+      ["id", "title", "activates_when", "contract_template", "edge_cases", "rules_activated"],
+      filePath,
+    );
+  } else {
+    assertKeys(
+      record,
+      new Set([
+        "id",
+        "name",
+        "title",
+        "left",
+        "right",
+        "corpus_seam",
+        "questions",
+        "contract_shape",
+        "contract_template",
+        "failure_modes",
+        "edge_cases",
+        "integration_oracle",
+        "rules",
+        "rules_activated",
+        "activation",
+        "activates_when",
+        "match_cases",
+      ]),
+      ["id"],
+      filePath,
+    );
+  }
+  const activation =
+    record.activation && typeof record.activation === "object"
+      ? (record.activation as Record<string, unknown>)
+      : null;
+  const activationScope =
+    activation?.scope && typeof activation.scope === "object"
+      ? (activation.scope as Record<string, unknown>)
+      : null;
+  const derivedActivatesWhen: string[] = Array.isArray(record.activates_when)
+    ? readStringList(record.activates_when, filePath, undefined, "activates_when")
+    : [
+        ...(Array.isArray(activationScope?.all) ? readStringList(activationScope.all, filePath, undefined, "activation.scope.all") : []),
+        ...(Array.isArray(activationScope?.any) ? readStringList(activationScope.any, filePath, undefined, "activation.scope.any") : []),
+        ...(typeof record.name === "string" ? [record.name] : []),
+      ];
   return {
     id: readText(record.id, filePath, "seam id"),
-    title: readText(record.title, filePath, "title"),
-    activates_when: readStringList(record.activates_when, filePath, undefined, "activates_when"),
-    contract_template: readText(record.contract_template, filePath, "contract_template"),
-    edge_cases: readStringList(record.edge_cases, filePath, undefined, "edge_cases"),
-    rules_activated: readStringList(record.rules_activated, filePath, undefined, "rules_activated"),
+    title: readText(record.title ?? record.name, filePath, "title"),
+    activates_when: derivedActivatesWhen,
+    contract_template: readText(record.contract_template ?? record.contract_shape, filePath, "contract_template"),
+    edge_cases: Array.isArray(record.edge_cases)
+      ? readStringList(record.edge_cases, filePath, undefined, "edge_cases")
+      : Array.isArray(record.failure_modes)
+        ? readStringList(record.failure_modes, filePath, undefined, "failure_modes")
+        : [],
+    rules_activated: Array.isArray(record.rules_activated)
+      ? readStringList(record.rules_activated, filePath, undefined, "rules_activated")
+      : Array.isArray(record.rules)
+        ? readStringList(record.rules, filePath, undefined, "rules")
+        : [],
     source_file: filePath,
   };
 }

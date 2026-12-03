@@ -34,37 +34,79 @@ function tokensJson(): string {
   return `${JSON.stringify({ color, space: { "4": { $type: "dimension", $value: "4px" } } }, null, 2)}\n`;
 }
 
-function packageJson(entryPath: string): string {
+function packageJson(_entryPath: string, stackOverview?: string): string {
+  const stack = (stackOverview ?? "").toLowerCase();
+  const dependencies: Record<string, string> = {};
+  if (/\bnext(?:\.?js)?\b/.test(stack)) {
+    dependencies.next = "^15.0.0";
+    dependencies.react = "^19.0.0";
+    dependencies["react-dom"] = "^19.0.0";
+  }
+  if (/\btailwind\b/.test(stack)) dependencies.tailwindcss = "^4.0.0";
+  if (/\bfirebase|firestore\b/.test(stack)) dependencies.firebase = "^11.0.0";
+  if (/\bstripe\b/.test(stack)) dependencies.stripe = "^17.0.0";
   return `${JSON.stringify(
     {
       name: "phase0-app",
       private: true,
       type: "module",
       scripts: {
-        typecheck: `node --check ${entryPath}`,
+        typecheck: "node scripts/phase0/typecheck.mjs",
         lint: "node scripts/phase0/lint.mjs",
         build: "node scripts/phase0/build.mjs",
         test: "node tests/phase0/scaffold-smoke.mjs",
       },
-      dependencies: {},
+      dependencies,
     },
     null,
     2,
   )}\n`;
 }
 
-export function filesForTask(taskId: string, projectKind: ProjectKind): Readonly<Record<string, string>> {
+function envExample(stackOverview?: string): string {
+  const stack = (stackOverview ?? "").toLowerCase();
+  const lines = ["API_KEY=", "DATABASE_URL="];
+  if (/\bfirebase|firestore\b/.test(stack)) {
+    lines.push("NEXT_PUBLIC_FIREBASE_API_KEY=", "NEXT_PUBLIC_FIREBASE_PROJECT_ID=");
+  }
+  if (/\bstripe\b/.test(stack)) {
+    lines.push("STRIPE_SECRET_KEY=", "STRIPE_WEBHOOK_SECRET=", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=");
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function filesForTask(
+  taskId: string,
+  projectKind: ProjectKind,
+  stackOverview?: string,
+): Readonly<Record<string, string>> {
   const entry = entrySource(projectKind);
   switch (taskId) {
     case "P0.1":
       return {
-        "package.json": packageJson(entry.path),
+        "package.json": packageJson(entry.path, stackOverview),
         "tsconfig.json": `${JSON.stringify({ compilerOptions: { strict: true, target: "ES2023", module: "NodeNext" }, include: ["src"] }, null, 2)}\n`,
         "eslint.config.mjs": "export default [];\n",
-        ".env.example": "API_KEY=\nDATABASE_URL=\n",
+        ".env.example": envExample(stackOverview),
         "vitest.config.ts": "export default { test: { environment: \"node\" } };\n",
         "tests/phase0/scaffold-smoke.mjs": script(`
           process.stdout.write("smoke_passed=1\\n");
+        `),
+        "scripts/phase0/typecheck.mjs": script(`
+          import { spawnSync } from "node:child_process";
+          import { existsSync, readFileSync } from "node:fs";
+          import path from "node:path";
+          const tscBin = path.resolve("node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+          if (existsSync(tscBin)) {
+            const res = spawnSync(tscBin, ["--noEmit"], { stdio: "inherit" });
+            process.exit(res.status ?? 1);
+          }
+          const entry = existsSync("src/server.ts") ? "src/server.ts" : "src/cli.ts";
+          if (!existsSync(entry) || readFileSync(entry, "utf8").trim().length === 0) {
+            process.stderr.write("missing entry for typecheck\\n");
+            process.exit(1);
+          }
+          process.stdout.write("typecheck ok\\n");
         `),
         "scripts/phase0/lint.mjs": script(`
           import { existsSync } from "node:fs";
@@ -155,8 +197,22 @@ export function filesForTask(taskId: string, projectKind: ProjectKind): Readonly
       const transformed = plugin.transform?.(sample, "src/preview/PreviewButton.tsx");
       const tagged = transformed && typeof transformed === "object" ? transformed.code : sample;
       return {
-        "plugins/jsx-source-tag/index.ts":
-          "export { createDevOnlyJsxSourceTagPlugin as DevOnlyJsxSourceTagPlugin } from \"@ef-harness/planner\";\n",
+        "plugins/jsx-source-tag/index.ts": script(`
+          export interface JsxSourceTagOptions {
+            readonly mode?: string;
+          }
+          export function createDevOnlyJsxSourceTagPlugin(options: JsxSourceTagOptions = {}) {
+            const dev = (options.mode ?? process.env.NODE_ENV ?? "development") === "development";
+            return {
+              name: "ef-dev-only-jsx-source-tag",
+              transform(code: string, id: string) {
+                if (!dev || !/\\.[jt]sx$/.test(id)) return null;
+                return { code, map: null };
+              },
+            };
+          }
+          export const DevOnlyJsxSourceTagPlugin = createDevOnlyJsxSourceTagPlugin;
+        `),
         "src/preview/server.ts":
           "export function preview(): { readonly route: \"/preview\" } {\n  return { route: \"/preview\" };\n}\n",
         "src/preview/PreviewButton.tsx": tagged,

@@ -145,4 +145,39 @@ describe("provider relay", () => {
     expect(providerRoute("anthropic").model).toBe("claude-sonnet-4-5");
     expect(providerRoute("unknown-provider").model).toBe("gpt-4o");
   });
+
+  it("injects per-attempt DeepSeek model, thinking, and reasoning_effort on forwarded chat requests", async () => {
+    const { fetch, captured } = fakeFetch(() => new Response('{"id":"ok"}', { status: 200 }));
+    const relay = await startProviderRelay({
+      provider: "deepseek",
+      apiKey: "vk-secret",
+      upstreamBaseUrl: "https://api.deepseek.com/v1",
+      basePath: "/v1",
+      attemptTokens: () => ["tok-complex"],
+      attemptPolicy: (token) =>
+        token === "tok-complex" ? { model: "deepseek-flash", reasoningEffort: "max" } : null,
+      fetchImpl: fetch,
+    });
+    relays.push(relay);
+
+    const res = await globalThis.fetch(`${relay.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer tok-complex",
+      },
+      body: JSON.stringify({
+        model: "deepseek-flash",
+        temperature: 0.7,
+        messages: [{ role: "user", content: "implement auth" }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const forwarded = JSON.parse(captured[0]?.body ?? "{}") as Record<string, unknown>;
+    expect(forwarded.model).toBe("deepseek-flash");
+    expect(forwarded.thinking).toEqual({ type: "enabled" });
+    expect(forwarded.reasoning_effort).toBe("max");
+    expect(forwarded.temperature).toBeUndefined();
+  });
 });

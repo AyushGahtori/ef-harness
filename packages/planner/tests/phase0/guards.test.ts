@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { LocalPhase0RecipeGenerator } from "../../src/phase0/catalog.js";
 import { Phase0Error } from "../../src/phase0/errors.js";
 import { LocalDeterministicGraphCompiler } from "../../src/phase0/graph-port.js";
+import { filesForTask } from "../../src/phase0/foundation-files.js";
 import { buildGate0Receipt, Gate0ReceiptSchema, wave1MayStart } from "../../src/phase0/schema.js";
 import { scopesOverlap } from "../../src/phase0/scope.js";
 import { prepareExecution, rawInstallViolation } from "../../src/phase0/supply-chain.js";
@@ -105,6 +106,24 @@ describe("Phase 0 recipe port and supply-chain guard", () => {
     const failed: Gate0Receipt = { ...receipt, status: "FAIL", wave1Unlocked: true, failingTaskId: "P0.1", failureKind: "typecheck_failed" };
     expect(Gate0ReceiptSchema.safeParse(failed).ok).toBe(false);
     expect(Gate0ReceiptSchema.safeParse({ ...receipt, repairAttempts: 3 }).ok).toBe(false);
+  });
+
+  it("emits stack-aware P0.1 package scripts/dependencies and standalone P0.8 jsx-source-tag plugin", () => {
+    const p01 = filesForTask("P0.1", "web_saas", "Next.js Tailwind Firebase Stripe");
+    const pkg = JSON.parse(p01["package.json"]!) as {
+      scripts: Record<string, string>;
+      dependencies: Record<string, string>;
+    };
+    expect(pkg.scripts.typecheck).toBe("node scripts/phase0/typecheck.mjs");
+    expect(p01["scripts/phase0/typecheck.mjs"]).toContain("tsc");
+    expect(pkg.dependencies.next).toBeTruthy();
+    expect(pkg.dependencies.tailwindcss).toBeTruthy();
+    expect(pkg.dependencies.firebase).toBeTruthy();
+    expect(pkg.dependencies.stripe).toBeTruthy();
+
+    const p08 = filesForTask("P0.8", "web_saas");
+    expect(p08["plugins/jsx-source-tag/index.ts"]).toContain("DevOnlyJsxSourceTagPlugin");
+    expect(p08["plugins/jsx-source-tag/index.ts"]).not.toContain("@ef-harness/planner");
   });
 });
 

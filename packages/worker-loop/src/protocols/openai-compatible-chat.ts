@@ -55,14 +55,23 @@ export function prepareOpenAICompatibleChat(
   const localRoute = request.route === "ollama" || request.route === "lm_studio";
   if (!localRoute) body.stream_options = { include_usage: true };
   if (
-    (request.expectJson === true || request.responseSchema !== undefined) &&
+    ((request.expectJson === true && request.tools.length === 0) || request.responseSchema !== undefined) &&
     supportsOpenAiJsonMode(request.route, request.model)
   ) {
     body.response_format = { type: "json_object" };
   }
   if (request.profile.supportsParallelToolCalls) body.parallel_tool_calls = true;
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
-  if (request.temperature !== undefined) body.temperature = request.temperature;
+  if (request.reasoningEffort === "off") {
+    body.thinking = { type: "disabled" };
+    body.reasoning_effort = "none";
+    if (request.temperature !== undefined) body.temperature = request.temperature;
+  } else if (request.reasoningEffort !== undefined) {
+    body.thinking = { type: "enabled" };
+    body.reasoning_effort = request.reasoningEffort;
+  } else if (request.temperature !== undefined) {
+    body.temperature = request.temperature;
+  }
   if (request.profile.supportsToolCalling && request.tools.length > 0) {
     body.tools = request.tools
       .filter((tool) => tool.kind === "function")
@@ -148,6 +157,8 @@ class ChatTranslator implements SseTranslator {
     if (!choice) return [];
     const events: StreamEvent[] = [];
     const delta = asRecord(choice.delta);
+    const reasoning = asString(delta?.reasoning_content) ?? asString(delta?.reasoning);
+    if (reasoning) events.push({ type: "reasoning_delta", text: reasoning });
     const content = asString(delta?.content);
     if (content) events.push({ type: "text_delta", text: content });
     const toolCalls = delta?.tool_calls;
@@ -178,7 +189,7 @@ class ChatTranslator implements SseTranslator {
     if (finish === "tool_calls") {
       this.stop = "tool_use";
       events.push(...this.flushTools());
-    } else if (finish === "length") {
+    } else if (finish === "length" || finish === "max_tokens") {
       this.stop = "max_tokens";
     } else if (finish === "stop") {
       this.stop = "end_turn";
@@ -229,12 +240,16 @@ function usageFromChat(usage: Record<string, unknown>, fallbackCostMicroUsd: num
     readIntegerField(asRecord(usage.prompt_tokens_details), "cached_tokens") ?? 0;
   const totalTokens = readIntegerField(usage, "total_tokens") ?? inputTokens + outputTokens;
   const costMicroUsd = parseUsageCostMicroUsd(usage.cost) ?? fallbackCostMicroUsd;
+  const reasoningTokens =
+    readIntegerField(asRecord(usage.completion_tokens_details), "reasoning_tokens") ??
+    readIntegerField(usage, "reasoning_tokens") ??
+    0;
   return {
     inputTokens,
     outputTokens,
     cacheCreationInputTokens: 0,
     cacheReadInputTokens,
-    reasoningTokens: 0,
+    reasoningTokens,
     totalTokens,
     costMicroUsd,
   };

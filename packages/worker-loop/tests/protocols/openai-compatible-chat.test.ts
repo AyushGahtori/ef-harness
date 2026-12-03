@@ -244,7 +244,7 @@ describe("OpenAICompatibleChatAdapter", () => {
       async (origin) => {
         const deepseekProfile = {
           ...roster["openrouter-chat"]!,
-          id: "deepseek-chat",
+          id: "deepseek-flash",
           provider: "deepseek" as const,
           routeConstraints: {
             ...roster["openrouter-chat"]!.routeConstraints,
@@ -255,7 +255,7 @@ describe("OpenAICompatibleChatAdapter", () => {
           adapter.stream(
             {
               ...request({
-                model: "deepseek-chat",
+                model: "deepseek-flash",
                 profile: deepseekProfile,
                 route: "api_key",
               }),
@@ -267,5 +267,75 @@ describe("OpenAICompatibleChatAdapter", () => {
         expect(events.some((event) => event.type === "text_delta")).toBe(true);
       },
     );
+  });
+
+  it("emits thinking disabled + reasoning_effort none for off and omits temperature for low/high/max", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    await withMock(
+      (res, captured) => {
+        capturedBodies.push(JSON.parse(captured.body) as Record<string, unknown>);
+        writeSse(
+          res,
+          sseData({
+            choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }],
+          }) + "data: [DONE]\n\n",
+        );
+      },
+      async (origin) => {
+        const deepseekProfile = {
+          ...roster["openrouter-chat"]!,
+          id: "deepseek-flash",
+          provider: "deepseek" as const,
+          routeConstraints: {
+            ...roster["openrouter-chat"]!.routeConstraints,
+            allowedRoutes: ["api_key" as const],
+          },
+        };
+        await collect(
+          adapter.stream(
+            {
+              ...request({
+                model: "deepseek-flash",
+                profile: deepseekProfile,
+                route: "api_key",
+                temperature: 0.2,
+              }),
+              reasoningEffort: "off",
+            },
+            callOptions(origin),
+          ),
+        );
+        for (const effort of ["low", "high", "max"] as const) {
+          await collect(
+            adapter.stream(
+              {
+                ...request({
+                  model: "deepseek-flash",
+                  profile: deepseekProfile,
+                  route: "api_key",
+                  temperature: 0.2,
+                }),
+                reasoningEffort: effort,
+              },
+              callOptions(origin),
+            ),
+          );
+        }
+      },
+    );
+
+    expect(capturedBodies).toHaveLength(4);
+    expect(capturedBodies[0]).toMatchObject({
+      model: "deepseek-flash",
+      thinking: { type: "disabled" },
+      reasoning_effort: "none",
+      temperature: 0.2,
+    });
+    for (const [idx, effort] of (["low", "high", "max"] as const).entries()) {
+      const body = capturedBodies[idx + 1]!;
+      expect(body.thinking).toEqual({ type: "enabled" });
+      expect(body.reasoning_effort).toBe(effort);
+      expect(body.temperature).toBeUndefined();
+    }
   });
 });

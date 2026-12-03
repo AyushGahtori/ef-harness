@@ -162,6 +162,9 @@ export class SingleAppShell {
   private discoveryFreeText = "";
   private discoveryBusy = false;
   private discoveryError = "";
+  private pendingChatLineId: string | null = null;
+  private activityStartedAt: number | null = null;
+  private activityTimer: ReturnType<typeof setInterval> | null = null;
   private chosenForYouOpen = false;
   private overrideCriterionId: string | null = null;
   private overrideDraft = "";
@@ -170,6 +173,7 @@ export class SingleAppShell {
   private projectTitleDraft = "";
   private planPreset = "Balanced";
   private planMessage = "";
+  private liveActivityTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: SingleAppShellOptions) {
     this.windowId = options.windowId ?? "main";
@@ -209,6 +213,15 @@ export class SingleAppShell {
       {
         onEvent: (event) => {
           this.store.ingest(event);
+          if (event.type === "discovery.activity") {
+            const activity = this.store.view().discoveryActivity;
+            if (activity?.active) {
+              this.ensureActivityTimer(activity.startedAt);
+            } else if (!this.discoveryBusy && !this.pendingChatLineId) {
+              this.stopActivityTimer();
+            }
+            this.syncPendingChatActivity();
+          }
           if (event.type === "pipeline.plan_preview" && this.connection === "live") {
             this.requestPlanRpc("plan.get", {});
           }
@@ -308,6 +321,8 @@ export class SingleAppShell {
       discoveryFreeText: this.discoveryFreeText,
       discoveryBusy: this.discoveryBusy,
       discoveryError: this.discoveryError,
+      discoveryActivity: daemon.discoveryActivity,
+      activityElapsedSec: this.elapsedActivitySeconds(),
       chosenForYouOpen: this.chosenForYouOpen,
       overrideCriterionId: this.overrideCriterionId,
       overrideDraft: this.overrideDraft,
@@ -323,8 +338,10 @@ export class SingleAppShell {
       planPreset: planPreset,
       planMessage: this.planMessage,
       buildStartEnabled: this.connection === "live" && daemon.planPreview !== null && daemon.planPreview.available,
+      sandboxStatus: daemon.sandboxStatus,
       planPresetOptions: CREW_PRESETS,
       previewUrl: daemon.previewUrl,
+      liveActivity: daemon.liveActivity,
     };
   }
 
@@ -518,7 +535,13 @@ export class SingleAppShell {
       this.projectPickerOpen = !this.projectPickerOpen;
       if (this.projectPickerOpen && this.projectWorkspaceDraft.length === 0) {
         const currentDir = this.store.view().projectInfo?.workspaceDir;
-        if (currentDir) this.projectWorkspaceDraft = currentDir;
+        if (currentDir) {
+          const sep = currentDir.includes("\\") ? "\\" : "/";
+          const parts = currentDir.split(/[\\/]+/).filter(Boolean);
+          const parent = parts.length > 1 ? parts.slice(0, -1).join(sep) : currentDir;
+          const prefix = currentDir.startsWith("/") ? "/" : "";
+          this.projectWorkspaceDraft = `${prefix}${parent}${sep}new-project`;
+        }
       }
       this.refresh();
       return;
@@ -550,6 +573,24 @@ export class SingleAppShell {
       this.refresh();
       return;
     }
+    if (command === "toggle-activity-timeline") {
+      this.store.toggleActivityTimeline();
+      return;
+    }
+    if (command.startsWith("toggle-activity-stage:")) {
+      this.store.toggleActivityStage(decodePart(command.slice("toggle-activity-stage:".length)));
+      return;
+    }
+    if (command.startsWith("toggle-thinking-block:")) {
+      this.store.toggleThinkingBlock(decodePart(command.slice("toggle-thinking-block:".length)));
+      return;
+    }
+    if (command.startsWith("copy-file-path:")) {
+      const filePath = decodePart(command.slice("copy-file-path:".length));
+      this.store.noteCopiedFile(filePath);
+      writeClipboard(filePath);
+      return;
+    }
     if (command === "plan-approve-start") {
       const body = this.store.view();
       this.approvePlanStart(body.planPreview?.preset ?? this.planPreset);
@@ -557,6 +598,21 @@ export class SingleAppShell {
     }
     if (command === "plan-retry") {
       this.retryPlanning();
+      return;
+    }
+    if (command === "copy-plan-diagnostics") {
+      const plan = this.store.view().plan;
+      const payload = JSON.stringify({
+        stage: plan?.stage ?? "",
+        error: plan?.error ?? "",
+        failurePacketPath: plan?.failurePacketPath ?? null,
+      });
+      const clipboard = navigator.clipboard;
+      if (clipboard) void clipboard.writeText(payload);
+      return;
+    }
+    if (command === "sandbox-opt-in") {
+      this.enableUnsandboxedExecution();
       return;
     }
     if (command.startsWith("plan-preset:")) {
@@ -730,6 +786,13 @@ export class SingleAppShell {
     this.requestPlanRpc("connections.runtimeProbe", {});
   }
 
+  enableUnsandboxedExecution(): void {
+    if (this.connection !== "live") return;
+    this.planMessage = "Enabling unsandboxed local execution for this project…";
+    this.refresh();
+    this.requestPlanRpc("project.setSandboxOptIn", { enabled: true });
+  }
+
   notePlanRpcResult(method: string, body: unknown): void {
     const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
     if (isRpcFailure(record)) {
@@ -756,6 +819,21 @@ export class SingleAppShell {
             ? record.reason
             : "Retry request acknowledged.";
       }
+      this.refresh();
+      return;
+    }
+    if (method === "project.setSandboxOptIn") {
+      if (typeof record.tier === "string") {
+        this.store.setSandboxStatus({
+          tier: record.tier,
+          provider: typeof record.provider === "string" ? record.provider : null,
+          unsandboxedOptIn: record.unsandboxedOptIn === true,
+        });
+      }
+      this.planMessage =
+        record.unsandboxedOptIn === true
+          ? "Unsandboxed execution enabled for this project. You can now Approve & Start Build."
+          : "Sandbox preference updated.";
       this.refresh();
       return;
     }
@@ -856,10 +934,13 @@ export class SingleAppShell {
     this.composerDraft = "";
     this.keyRpcId += 1;
     const id = this.keyRpcId;
+    const pendingId = `assistant-local-${String(id)}`;
+    this.pendingChatLineId = pendingId;
+    this.ensureActivityTimer(this.clock.now());
     const pending: ComposerLine[] = [
       ...this.chatLines,
       { id: `user-local-${String(id)}`, role: "user", text: trimmed },
-      { id: `assistant-local-${String(id)}`, role: "assistant", text: "Sending..." },
+      { id: pendingId, role: "assistant", text: "Sending... Thinking through your request..." },
     ];
     this.chatLines = pending.slice(-40);
     this.publishChat();
@@ -916,6 +997,12 @@ export class SingleAppShell {
   }
 
   noteChatSend(body: unknown): void {
+    const pendingId = this.pendingChatLineId;
+    this.pendingChatLineId = null;
+    if (!this.discoveryBusy) {
+      this.stopActivityTimer();
+      this.store.setDiscoveryActivity(null);
+    }
     const lines = composerLinesFromResult(body);
     if (lines) {
       this.chatLines = lines.slice(-40);
@@ -924,7 +1011,11 @@ export class SingleAppShell {
       return;
     }
     const message = chatFailureText(body);
-    this.chatLines = this.chatLines.map((line) => (line.text === "Sending..." ? { ...line, text: message } : line));
+    this.chatLines = this.chatLines.map((line) =>
+      line.id === pendingId || line.text === "Sending..." || line.text.startsWith("Sending...")
+        ? { ...line, text: message }
+        : line,
+    );
     this.publishChat();
   }
 
@@ -954,6 +1045,10 @@ export class SingleAppShell {
 
   noteDiscoveryRpcResult(method: string, body: unknown): void {
     this.discoveryBusy = false;
+    if (this.pendingChatLineId === null) {
+      this.stopActivityTimer();
+      this.store.setDiscoveryActivity(null);
+    }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       this.refresh();
       return;
@@ -1171,11 +1266,14 @@ export class SingleAppShell {
   }
 
   clearCurrentSession(): boolean {
-    if (this.connection !== "live" || this.discoveryBusy) return false;
+    if (this.connection !== "live") return false;
     this.projectPickerOpen = false;
     this.discoveryBusy = true;
     this.discoveryError = "";
     this.discoveryFreeText = "";
+    this.pendingChatLineId = null;
+    this.stopActivityTimer();
+    this.store.setDiscoveryActivity(null);
     this.planMessage = "";
     this.chosenForYouOpen = false;
     this.chatLines = [];
@@ -1291,19 +1389,78 @@ export class SingleAppShell {
   }
 
   dispose(): void {
+    this.stopActivityTimer();
+    if (this.liveActivityTimer !== null) {
+      clearInterval(this.liveActivityTimer);
+      this.liveActivityTimer = null;
+    }
     this.releaseStore();
     this.releasePressure();
     this.stream.dispose();
     this.store.dispose();
   }
 
+  private ensureActivityTimer(startedAt?: number): void {
+    if (this.activityStartedAt === null || (typeof startedAt === "number" && startedAt < this.activityStartedAt)) {
+      this.activityStartedAt = startedAt ?? Date.now();
+    }
+    if (this.activityTimer !== null) return;
+    this.activityTimer = setInterval(() => {
+      const active =
+        this.pendingChatLineId !== null ||
+        this.discoveryBusy ||
+        this.store.view().discoveryActivity?.active === true;
+      if (!active) {
+        this.stopActivityTimer();
+        return;
+      }
+      this.syncPendingChatActivity();
+      this.refresh();
+    }, 1000);
+    if (typeof (this.activityTimer as { unref?: () => void }).unref === "function") {
+      (this.activityTimer as { unref: () => void }).unref();
+    }
+  }
+
+  private stopActivityTimer(): void {
+    if (this.activityTimer !== null) {
+      clearInterval(this.activityTimer);
+      this.activityTimer = null;
+    }
+    this.activityStartedAt = null;
+  }
+
+  private elapsedActivitySeconds(): number {
+    if (this.activityStartedAt === null) return 0;
+    const nowMs = Date.now();
+    return Math.max(0, Math.floor((nowMs - this.activityStartedAt) / 1000));
+  }
+
+  private syncPendingChatActivity(): void {
+    if (!this.pendingChatLineId) return;
+    const activity = this.store.view().discoveryActivity;
+    const elapsed = this.elapsedActivitySeconds();
+    const suffix = elapsed > 0 ? ` (${String(elapsed)}s)` : "";
+    const statusText = activity?.active
+      ? `${activity.label}${activity.detail ? ` — ${activity.detail}` : ""}${suffix}`
+      : `Sending... Thinking through your request...${suffix}`;
+    let changed = false;
+    this.chatLines = this.chatLines.map((line) => {
+      if (line.id !== this.pendingChatLineId) return line;
+      if (line.text === statusText) return line;
+      changed = true;
+      return { ...line, text: statusText };
+    });
+    if (changed) this.publishChat();
+  }
+
   private publishChat(): void {
-    const kept = this.store.view().inbox.filter((item) => !item.id.startsWith("user-") && !item.id.startsWith("assistant-"));
+    const kept = this.store.view().inbox.filter((item) => item.bucket !== "chat");
     const chat = this.chatLines.map((line) => ({
       id: line.id,
       bucket: "chat" as const,
       title: line.role === "user" ? `You: ${line.text}` : line.text,
-      unread: line.role === "assistant",
+      unread: false,
     }));
     this.store.setInbox([...kept, ...chat]);
   }
@@ -1424,9 +1581,26 @@ export class SingleAppShell {
     }
     this.revision += 1;
     this.reactCommitCount += 1;
+    this.syncActivityClock();
     this.cachedHtml = renderToStaticMarkup(
       createElement(SingleAppShellView, { model: this.viewModel(), slots: this.slots }),
     );
+  }
+
+  private syncActivityClock(): void {
+    const running = this.store.view().liveActivity.isRunning;
+    if (running && this.liveActivityTimer === null) {
+      const timer = setInterval(() => {
+        this.store.noteActivityNow(Date.now());
+      }, 1_000);
+      timer.unref?.();
+      this.liveActivityTimer = timer;
+      return;
+    }
+    if (!running && this.liveActivityTimer !== null) {
+      clearInterval(this.liveActivityTimer);
+      this.liveActivityTimer = null;
+    }
   }
 }
 
@@ -1590,6 +1764,18 @@ export function createConnectedShell(options?: {
     center: { diagnostics: diagnosticsHealthSlot(), ...slots?.center },
   });
   return { shell, clock, client, bridge, stop, pressure, sink, preferences };
+}
+
+function writeClipboard(text: string): void {
+  const nav = globalThis.navigator as { clipboard?: { writeText?: (value: string) => Promise<void> } } | undefined;
+  const write = nav?.clipboard?.writeText;
+  if (!write) return;
+  try {
+    const pending = write.call(nav.clipboard, text);
+    if (pending && typeof pending.catch === "function") void pending.catch(() => undefined);
+  } catch {
+    // Copy feedback is already stored; a missing clipboard must not break the shell.
+  }
 }
 
 const PROVIDER_LABELS: Readonly<Record<string, string>> = {

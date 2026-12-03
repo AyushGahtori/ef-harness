@@ -54,6 +54,19 @@ describe("startDesktopMain lifecycle", () => {
     let exitCalls = 0;
     let windowsCreated = 0;
 
+    let destroyedWindow = false;
+    const rawWebContents = {
+      postMessage: (channel: string, message: unknown) => {
+        postedToWeb.push({ channel, message });
+      },
+      isDestroyed: () => destroyedWindow,
+      on: (event: string, listener: (...args: unknown[]) => void) => {
+        const list = webEvents.get(event) ?? [];
+        list.push(listener);
+        webEvents.set(event, list);
+      },
+    };
+
     const host: ElectronHost = {
       app: {
         setName: () => undefined,
@@ -77,16 +90,12 @@ describe("startDesktopMain lifecycle", () => {
         handle: () => undefined,
       },
       BrowserWindow: class {
-        webContents = {
-          postMessage: (channel: string, message: unknown) => {
-            postedToWeb.push({ channel, message });
-          },
-          on: (event: string, listener: (...args: unknown[]) => void) => {
-            const list = webEvents.get(event) ?? [];
-            list.push(listener);
-            webEvents.set(event, list);
-          },
-        };
+        get webContents() {
+          if (destroyedWindow) {
+            throw new TypeError("Object has been destroyed");
+          }
+          return rawWebContents;
+        }
         constructor() {
           windowsCreated += 1;
         }
@@ -106,10 +115,20 @@ describe("startDesktopMain lifecycle", () => {
           return true;
         }
         isDestroyed(): boolean {
-          return false;
+          return destroyedWindow;
         }
-        close(): void {}
-        destroy(): void {}
+        close(): void {
+          destroyedWindow = true;
+          for (const listener of winEvents.get("closed") ?? []) {
+            listener();
+          }
+        }
+        destroy(): void {
+          destroyedWindow = true;
+          for (const listener of winEvents.get("closed") ?? []) {
+            listener();
+          }
+        }
         getBounds() {
           return { x: 0, y: 0, width: 1100, height: 800 };
         }
@@ -143,6 +162,10 @@ describe("startDesktopMain lifecycle", () => {
       host,
       emitApp: (event: string) => {
         for (const listener of appEvents.get(event) ?? []) listener();
+      },
+      emitWindowClosed: () => {
+        destroyedWindow = true;
+        for (const listener of winEvents.get("closed") ?? []) listener();
       },
       postedToUtility,
       postedToWeb,
@@ -185,6 +208,8 @@ describe("startDesktopMain lifecycle", () => {
 
     fake.emitApp("second-instance");
     expect(runtime.focusCount()).toBe(1);
+
+    expect(() => fake.emitWindowClosed()).not.toThrow();
 
     fake.emitApp("window-all-closed");
     if (process.platform !== "darwin") {

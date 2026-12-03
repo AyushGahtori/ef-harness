@@ -37,6 +37,7 @@ export interface DesktopOptions {
 interface WebContentsLike {
   postMessage(channel: string, message: unknown, transfer?: readonly unknown[]): void;
   send?(channel: string, message: unknown): void;
+  isDestroyed?(): boolean;
   on(event: "did-finish-load", listener: () => void): void;
   on(
     event: "did-fail-load",
@@ -236,12 +237,19 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
   const updateTargets = new Set<WebContentsLike>();
   let latestUpdate: UpdateStatus | null = null;
   const rememberContents = (contents: WebContentsLike): void => {
+    if (contents.isDestroyed?.()) return;
     updateTargets.add(contents);
     if (latestUpdate) contents.send?.("ef-update-status", latestUpdate);
   };
   const sendUpdate = (status: UpdateStatus): void => {
     latestUpdate = status;
-    for (const contents of updateTargets) contents.send?.("ef-update-status", status);
+    for (const contents of updateTargets) {
+      if (contents.isDestroyed?.()) {
+        updateTargets.delete(contents);
+        continue;
+      }
+      contents.send?.("ef-update-status", status);
+    }
   };
   openWindow = async () => {
     const created = new host.BrowserWindow({
@@ -254,14 +262,17 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
       },
     });
     windowRef = created;
+    // Capture webContents up front: Electron destroys the BrowserWindow before firing "closed",
+    // so reading created.webContents inside "closed" throws TypeError: Object has been destroyed.
+    const contents = created.webContents;
     created.on("closed", () => {
       if (windowRef === created) windowRef = null;
-      updateTargets.delete(created.webContents);
+      updateTargets.delete(contents);
     });
-    created.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
       logBoot(options.profileDir, "did_fail_load", { errorCode, errorDescription, validatedURL });
     });
-    created.webContents.on("render-process-gone", (_event, details) => {
+    contents.on("render-process-gone", (_event, details) => {
       if (details?.reason === "clean-exit" || recovering) return;
       crashes += 1;
       if (crashes > 3) return;
@@ -286,14 +297,14 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
           recovering = false;
         });
     });
-    created.webContents.on("did-finish-load", () => {
+    contents.on("did-finish-load", () => {
       logBoot(options.profileDir, "did_finish_load");
-      rememberContents(created.webContents);
+      rememberContents(contents);
       const channel = new host.MessageChannelMain();
       windowSeq += 1;
       const windowId = `window-${windowSeq}`;
       attachPortToUtility(windowId, channel.port1);
-      created.webContents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
+      contents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
     });
     await created.loadURL("ef-m1://viewer/index.html");
     return created;
@@ -377,11 +388,15 @@ export async function startDesktopMain(host: ElectronHost, options: DesktopOptio
             preload: preloadPath,
           },
         });
-        native.webContents.on("did-finish-load", () => {
-          rememberContents(native.webContents);
+        const nativeContents = native.webContents;
+        native.on("closed", () => {
+          updateTargets.delete(nativeContents);
+        });
+        nativeContents.on("did-finish-load", () => {
+          rememberContents(nativeContents);
           const channel = new host.MessageChannelMain();
           attachPortToUtility(spec.id, channel.port1);
-          native.webContents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
+          nativeContents.postMessage(M1_PRELOAD_CONTRACT.channel, null, [channel.port2]);
         });
         void native.loadURL("ef-m1://viewer/index.html");
         return new ElectronManagedWindow(spec.id, native);
@@ -449,7 +464,7 @@ async function ensureRunning(options: DesktopOptions, tokenFile: string): Promis
   logBoot(options.profileDir, "daemon_ensure_start");
   await ensureHarnessd({
     appVersion: options.appVersion,
-    timeoutMs: 45_000,
+    timeoutMs: 120_000,
     forceRestart: process.env.EF_HARNESS_FORCE_DAEMON_RESTART === "1",
     probe: () => probeDaemon(options.pipePath, tokenFile),
     parkAndExit: async () => {

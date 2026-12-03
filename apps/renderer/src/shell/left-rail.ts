@@ -32,14 +32,16 @@ export function CollapsibleLeftRail(props: {
       },
       model.layout.leftCollapsed ? "Expand" : "Collapse",
     ),
-    h(
-      "span",
-      {
-        "data-role": "unread-badge",
-        "aria-label": `${model.unreadCount} unread`,
-      },
-      String(model.unreadCount),
-    ),
+    model.unreadCount > 0
+      ? h(
+          "span",
+          {
+            "data-role": "unread-badge",
+            "aria-label": `${model.unreadCount} unread`,
+          },
+          String(model.unreadCount),
+        )
+      : null,
     h(
       "div",
       {
@@ -111,10 +113,11 @@ export function CollapsibleLeftRail(props: {
         "data-dictating": model.dictating ? "true" : "false",
       },
       h("span", { "data-role": "composer-target" }, model.composerTarget),
-      h("input", {
+      h("textarea", {
         id: "composer-input",
-        type: "text",
+        rows: 3,
         "aria-label": "Message",
+        placeholder: "Describe what you want to build (Enter to send, Shift+Enter for new line)",
         value: model.composerDraft,
         "data-focused": model.focusId === "composer-input" ? "true" : "false",
       }),

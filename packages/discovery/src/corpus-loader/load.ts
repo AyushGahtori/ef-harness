@@ -49,11 +49,11 @@ export class CorpusPackLoader {
       const relative = path.relative(root, full).split(path.sep).join("/");
       if (isCorpusIndexFile(relative)) return [];
       const text = fs.readFileSync(full, "utf8");
-      if (!declaresCorpusKind(text)) return [];
+      if (!declaresCorpusKind(text) && !isRulesSeamsFile(relative, text)) return [];
       const document = relative.endsWith(".json")
         ? parseStrictJson(text, full)
         : parseStrictYaml(text, full, { uniqueKeys: this.uniqueKeys });
-      const kind = canonicalDocumentKind(document);
+      const kind = canonicalDocumentKind(document, relative);
       if (!kind) return [];
       return [{ path: relative, full, kind, document }];
     });
@@ -139,12 +139,24 @@ function declaresCorpusKind(text: string): boolean {
   return /(^|\n)\s*kind\s*:/.test(text) || /"kind"\s*:/.test(text);
 }
 
-function canonicalDocumentKind(document: unknown): CorpusDocumentKind | null {
+function isRulesSeamsFile(relativePath: string, text: string): boolean {
+  const posix = relativePath.replaceAll("\\", "/");
+  if (!posix.startsWith("rules-seams/")) return false;
+  return /(^|\n)\s*(?:seams|rules)\s*:/.test(text);
+}
+
+function canonicalDocumentKind(document: unknown, relativePath = ""): CorpusDocumentKind | null {
   if (!isRecord(document)) return null;
   const kind = document.kind;
-  if (typeof kind !== "string") return null;
-  if (!(CORPUS_DOCUMENT_KINDS as readonly string[]).includes(kind)) return null;
-  return kind as CorpusDocumentKind;
+  if (typeof kind === "string" && (CORPUS_DOCUMENT_KINDS as readonly string[]).includes(kind)) {
+    return kind as CorpusDocumentKind;
+  }
+  const posix = relativePath.replaceAll("\\", "/");
+  if (posix.startsWith("rules-seams/")) {
+    if (Array.isArray(document.seams)) return "seam_templates";
+    if (Array.isArray(document.rules)) return "cross_cutting_rules";
+  }
+  return null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

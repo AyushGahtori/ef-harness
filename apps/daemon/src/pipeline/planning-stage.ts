@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DuplicateCurrentEdgeError, bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
+import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   DeterministicGraphCompiler,
   FeatureArchitectureSynthesizer,
@@ -21,6 +22,8 @@ import {
   PlanPreviewBuilder,
   RULE_CATALOG,
   TraceabilitySqlGate,
+  FeaturePlannerV1Schema,
+  OracleAuthorV1Schema,
   deterministicFeaturePlan,
   deterministicOracle,
   ledgerRows,
@@ -58,6 +61,7 @@ import {
 } from "@ef-harness/planner";
 
 type WorkerBrief = ReturnType<FeaturePlanningSession["authorizeWorker"]>;
+import { describePlanArtifact, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { LockedArchitectureSummary } from "./architecture-stage.js";
 
@@ -116,6 +120,7 @@ export interface PlanningFeatureSpec {
   readonly failureModes?: readonly string[];
   readonly journey?: readonly string[];
   readonly screens?: readonly unknown[];
+  readonly routeHints?: readonly string[];
   readonly tags?: readonly string[];
   readonly schemaDeltas?: FeatureArchFeatureInput["schemaDeltas"];
   readonly rules?: FeatureArchFeatureInput["rules"];
@@ -197,6 +202,37 @@ export function thinkingEfficiencyNote(elapsedMs: number, intervalMs: number): s
   ].join(" ");
 }
 
+export const FEATURE_PLANNER_SCHEMA_GUIDE = [
+  "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
+  'schema must be "feature-planner@1".',
+  "Each task, wiring task, and feature_integration has only: id, goal, write_scope, files, touches, requirements, depends_on, level, behaviors, task_type, checks, integration_slot, contract_ids, entity_ids.",
+  'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
+  'level is "Junior" | "Mid" | "Senior".',
+  'integration_slot is "096" when task_type is feature_integration, otherwise null.',
+  "behaviors is an array of length 1.",
+  "checks and journey_check use only: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
+  'visibility is "visible". kind is "api" | "ui" | "unit". example has only input, expected, assertion.',
+  "Every supplied requirement id appears in some tasks[].requirements.",
+  "feature_integration.depends_on lists every leaf task id.",
+  "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
+].join("\n");
+
+export const ORACLE_AUTHOR_SCHEMA_GUIDE = [
+  "Closed oracle-author@1 keys only: schema, held_back, rubrics.",
+  'schema must be "oracle-author@1".',
+  "held_back items have only: check_id, requirement_ids, input, expected, rule_id, diversity, kind, entry_point, export_name, assertion.",
+  'diversity is "happy" | "boundary" | "negative" | "adversarial".',
+  "rubrics items have only: check_id, criteria, threshold.",
+].join("\n");
+
+function featureIdFromModelInput(input: unknown): string {
+  if (input && typeof input === "object" && "featureId" in input) {
+    const value = (input as { featureId?: unknown }).featureId;
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return "feature";
+}
+
 export interface PlanningStageOptions {
   readonly stateDb: ProjectStateDb;
   readonly workspaceDir: string;
@@ -221,6 +257,9 @@ export interface PlanningStageOptions {
   readonly planningDeadlineMs?: number;
   /** How often a long plan receives an efficiency reminder. Zero disables it. */
   readonly planningNudgeIntervalMs?: number;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
+  readonly flightRecorder?: FlightRecorder;
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
 }
 
 export interface PlanningStageInput {
@@ -266,6 +305,7 @@ export interface CompiledTaskSummary {
   readonly featureId: string;
   readonly title: string;
   readonly band: "phase0" | "wave1";
+  readonly waveIndex?: number;
   readonly level: WorkerTier;
   readonly writeScope: readonly string[];
   readonly dependsOn: readonly string[];
@@ -404,7 +444,13 @@ export class PlanningStage {
   private readonly maxLeafTasksTotal: number;
   private readonly planningDeadlineMs: number;
   private readonly planningNudgeIntervalMs: number;
+  private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
+  private readonly flightRecorder: FlightRecorder | undefined;
   private planningStartedAt: number | null = null;
+  private deterministicFallbackCount = 0;
+  private planningAbort: AbortController | null = null;
+  private planChain: Promise<void> = Promise.resolve();
+  private readonly onActivity: PlanningStageOptions["onActivity"];
 
   constructor(options: PlanningStageOptions) {
     this.stateDb = options.stateDb;
@@ -416,15 +462,19 @@ export class PlanningStage {
     this.maxLeafTasksPerFeature = resolveOptionalLeafTaskBound(options.maxLeafTasksPerFeature);
     this.maxLeafTasksTotal = resolveLeafTaskBound(options.maxLeafTasksTotal, DEFAULT_MAX_LEAF_TASKS_TOTAL);
     this.planningNudgeIntervalMs = options.planningNudgeIntervalMs ?? DEFAULT_PLANNING_NUDGE_INTERVAL_MS;
+    this.onLog = options.onLog;
+    this.flightRecorder = options.flightRecorder;
     this.planningDeadlineMs = resolvePlanningDeadlineMs(
       options.planningDeadlineMs,
       DEFAULT_PLANNING_DEADLINE_MS,
     );
+    this.onActivity = options.onActivity;
   }
 
   async run(input: PlanningStageInput): Promise<PlanningStageResult> {
     const projectId = input.projectId ?? this.stateDb.projectId;
     const projectKind = input.projectKind ?? "web_saas";
+    this.deterministicFallbackCount = 0;
     const createdAt = this.now();
     const compiledAt = new Date(createdAt).toISOString();
     const planEpoch = input.planEpoch ?? 1;
@@ -512,8 +562,18 @@ export class PlanningStage {
 
     this.commitMasterPlanIdempotent(masterPlan);
 
-    const wave1Ids = new Set(masterPlan.waves[0]?.featureIds ?? []);
-    const wave1Specs = input.features.filter((feature) => wave1Ids.has(feature.id));
+    const plannedWaves =
+      masterPlan.waves.length > 0
+        ? masterPlan.waves
+        : [{ index: 1, featureIds: input.features.filter((f) => f.active !== false).map((f) => f.id) }];
+    const waveIndexByFeature = new Map<string, number>();
+    for (const wave of plannedWaves) {
+      for (const fid of wave.featureIds) waveIndexByFeature.set(fid, wave.index);
+    }
+    const wave1Ids = new Set(plannedWaves.flatMap((wave) => wave.featureIds));
+    const wave1Specs = [...input.features]
+      .filter((feature) => wave1Ids.has(feature.id))
+      .sort((a, b) => (waveIndexByFeature.get(a.id) ?? 1) - (waveIndexByFeature.get(b.id) ?? 1));
     const perFeatureLeafBound = resolveLeafTaskBound(
       input.maxLeafTasksPerFeature ?? this.maxLeafTasksPerFeature,
       Math.max(1, Math.floor(maxLeafTasksTotal / Math.max(1, wave1Specs.length))),
@@ -534,7 +594,8 @@ export class PlanningStage {
       perFeatureLeafBound,
       maxLeafTasksTotal,
     });
-    const wave1ArchResult = await this.synthesizeWave1Architecture(
+    const wave1ArchResult = await this.synthesizeWaveArchitectures(
+      plannedWaves,
       wave1Specs,
       input.requirements,
       input.contracts ?? [],
@@ -549,7 +610,7 @@ export class PlanningStage {
         status: "rejected",
         projectId,
         reason: isBudget ? "paperwork_budget_exceeded" : "feature_architecture_rejected",
-        message: reasons.join("; ") || "Wave 1 feature architecture failed consistency checks.",
+        message: reasons.join("; ") || "Feature architecture failed consistency checks.",
         masterPlan,
         phase0Recipes,
         featureArchitectures: wave1ArchResult,
@@ -585,66 +646,90 @@ export class PlanningStage {
       ]),
     );
 
+    const featureSpecById = new Map(wave1Specs.map((spec) => [spec.id, spec]));
+    const MAX_PARALLEL_FEATURE_PLANS = 3;
     try {
-      for (const feature of wave1Specs) {
-        const featureLeaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
-        const reqs = featureLeaves.map((leaf, index) => {
-          const groupId = allocateRequirementGroupId();
-          memberIdsByRequirementGroup.set(
-            groupId,
-            leaf.requirements.map((requirement) => requirement.id),
-          );
-          return toPlannerRequirementInput(
-            toGroupedRequirement(feature, groupId, index + 1, featureLeaves.length, leaf),
-            feature,
-          );
-        });
-        const contracts = (input.contracts ?? [])
-          .filter((c) => c.featureId === feature.id)
-          .map((c) => ({
-            id: c.id,
-            title: c.title,
-            entryPoint: c.entryPoint,
-            schemaName: c.schemaName,
-            route: c.route,
-          }));
-        const entities = (input.entities ?? [])
-          .filter((e) => e.featureId === feature.id)
-          .map((e) => ({
-            id: e.id,
-            title: e.title,
-            touches: toTouchTags(e.touches ?? []),
-          }));
+      for (const wave of plannedWaves) {
+        const waveSpecs = wave.featureIds
+          .map((fid) => featureSpecById.get(fid))
+          .filter((spec): spec is PlanningFeatureSpec => Boolean(spec));
+        for (let offset = 0; offset < waveSpecs.length; offset += MAX_PARALLEL_FEATURE_PLANS) {
+          const batch = waveSpecs.slice(offset, offset + MAX_PARALLEL_FEATURE_PLANS);
+          const batchPayloads = batch.map((feature) => {
+            const featureLeaves = leafSynthesis.leavesByFeature.get(feature.id) ?? [];
+            const reqs = featureLeaves.map((leaf, index) => {
+              const groupId = allocateRequirementGroupId();
+              memberIdsByRequirementGroup.set(
+                groupId,
+                leaf.requirements.map((requirement) => requirement.id),
+              );
+              return toPlannerRequirementInput(
+                toGroupedRequirement(feature, groupId, index + 1, featureLeaves.length, leaf),
+                feature,
+              );
+            });
+            const contracts = (input.contracts ?? [])
+              .filter((c) => c.featureId === feature.id)
+              .map((c) => ({
+                id: c.id,
+                title: c.title,
+                entryPoint: c.entryPoint,
+                schemaName: c.schemaName,
+                route: c.route,
+              }));
+            const entities = (input.entities ?? [])
+              .filter((e) => e.featureId === feature.id)
+              .map((e) => ({
+                id: e.id,
+                title: e.title,
+                touches: toTouchTags(e.touches ?? []),
+              }));
+            return { feature, reqs, contracts, entities };
+          });
 
-        const session = new FeaturePlanningSession(featureDb);
-        const receipt = await session.planAndSeal({
-          featureId: feature.id,
-          featureTitle: feature.title,
-          architecture: {
-            schema: "feature-architect@1",
-            featureId: feature.id,
-            passed: true,
-            failures: [],
-          },
-          requirements: reqs,
-          contracts,
-          entities,
-          roster: DEFAULT_ROSTER,
-          buildWorker: { family: "planner-family", model: "planner-senior" },
-          model,
-          now: createdAt,
-          worktree: this.workspaceDir,
-        });
-        session.beginGraphCompile(createdAt + 1);
-        const planDoc = session.currentPlan();
-        featurePlans.push(planDoc);
-        sealReceipts.push(receipt);
+          const batchAbort = new AbortController();
+          this.planningAbort = batchAbort;
+          const batchResults = await Promise.all(
+            batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
+              const session = new FeaturePlanningSession(featureDb);
+              const receipt = await this.exclusivePlan(() => session.planAndSeal({
+                featureId: feature.id,
+                featureTitle: feature.title,
+                architecture: {
+                  schema: "feature-architect@1",
+                  featureId: feature.id,
+                  passed: true,
+                  failures: [],
+                },
+                requirements: reqs,
+                contracts,
+                entities,
+                roster: DEFAULT_ROSTER,
+                buildWorker: { family: "planner-family", model: "planner-senior" },
+                model,
+                now: createdAt,
+                worktree: this.workspaceDir,
+              }));
+              session.beginGraphCompile(createdAt + 1);
+              const planDoc = session.currentPlan();
+              const briefs = [...planDoc.tasks, planDoc.integration].map(
+                (task) => [task.id, session.authorizeWorker(task.id)] as const,
+              );
+              return { planDoc, receipt, briefs };
+            }),
+          );
 
-        for (const task of [...planDoc.tasks, planDoc.integration]) {
-          workerBriefsByTask.set(task.id, session.authorizeWorker(task.id));
+          for (const item of batchResults) {
+            featurePlans.push(item.planDoc);
+            sealReceipts.push(item.receipt);
+            for (const [taskId, brief] of item.briefs) {
+              workerBriefsByTask.set(taskId, brief);
+            }
+          }
         }
       }
     } catch (error) {
+      this.planningAbort?.abort();
       const detail = error instanceof Error ? error.message : String(error);
       const isMissingCheck =
         error instanceof FeaturePlanError &&
@@ -820,6 +905,7 @@ export class PlanningStage {
     }
 
     for (const planDoc of featurePlans) {
+      const waveIndex = waveIndexByFeature.get(planDoc.featureId) ?? 1;
       const allTasks = [...planDoc.tasks, planDoc.integration];
       for (const task of allTasks) {
         const expandBrief = allowBriefExpansion();
@@ -847,6 +933,7 @@ export class PlanningStage {
         const briefText = sliceBrief?.text ?? task.goal;
         this.persistCompiledTaskBrief(task.id, {
           band: "wave1",
+          waveIndex,
           step: null,
           level: task.level,
           writeScope: task.writeScope,
@@ -864,6 +951,7 @@ export class PlanningStage {
           featureId: planDoc.featureId,
           title: task.goal,
           band: "wave1",
+          waveIndex,
           level: task.level,
           writeScope: task.writeScope,
           dependsOn: task.dependsOn,
@@ -876,10 +964,39 @@ export class PlanningStage {
       }
     }
 
+    const crossWaveErrors = verifyCrossWaveConsistency({
+      plannedWaves,
+      plannedSpecs: wave1Specs,
+      featurePlans,
+      sealReceipts,
+      compiledTasks,
+      waveIndexByFeature,
+    });
+    if (crossWaveErrors.length > 0) {
+      return {
+        ok: false,
+        status: "rejected",
+        projectId,
+        reason: "feature_plan_rejected",
+        message: crossWaveErrors.join("; "),
+        masterPlan,
+        phase0Recipes,
+        featureArchitectures: wave1ArchResult,
+        traceability: traceabilitySummary,
+        compilation,
+        errors: crossWaveErrors,
+      };
+    }
+
     const planningElapsedMs = this.now() - createdAt;
     const deadlineExceeded = briefExpansionStopped || planningElapsedMs >= planningDeadlineMs;
     const mergedLeafCount = Math.max(0, leafSynthesis.sliceTaskCount - leafSynthesis.leafTaskCount);
     const leafWarnings: string[] = [];
+    if (this.deterministicFallbackCount > 0) {
+      leafWarnings.push(
+        `${String(this.deterministicFallbackCount)} feature planner/oracle LLM call(s) fell back to deterministic synthesis.`,
+      );
+    }
     if (deadlineExceeded) {
       leafWarnings.push(
         `Planning deadline ${String(planningDeadlineMs)} ms exceeded after ${String(planningElapsedMs)} ms; ${String(fallbackBriefCount)} task brief(s) kept deterministic goal text. Traceability is unaffected.`,
@@ -969,32 +1086,126 @@ export class PlanningStage {
     };
   }
 
+  private exclusivePlan<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.planChain.then(fn, fn);
+    this.planChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
     if (override) return override;
     const startedAt = this.planningStartedAt ?? this.now();
     if (this.defaultFeatureModel) return this.defaultFeatureModel;
     if (this.modelGateway) {
       const adapter = this.modelGateway.adapterForRole("planner");
+      const validate = (role: string, parsed: Record<string, unknown>, featureId: string): void => {
+        if (role === "feature-planner@1") FeaturePlannerV1Schema.parse(parsed, featureId);
+        else OracleAuthorV1Schema.parse(parsed);
+      };
       return {
         complete: async (request) => {
-          try {
-            const result = await adapter.completeTurn({
+          const featureId = featureIdFromModelInput(request.input);
+          const guide = request.role === "feature-planner@1" ? FEATURE_PLANNER_SCHEMA_GUIDE : ORACLE_AUTHOR_SCHEMA_GUIDE;
+          const ask = async (retryAttempt: number, extra: string) =>
+            adapter.completeTurn({
               systemPrompt: [
                 `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
+                guide,
                 thinkingEfficiencyNote(this.now() - startedAt, this.planningNudgeIntervalMs) ?? "",
+                extra,
               ].filter((line) => line.length > 0).join("\n"),
               zone2: "Return strictly one valid JSON object. No markdown prose.",
               messages: [{ role: "user", text: JSON.stringify(request.input) }],
               expectJson: true,
               feature: `planning:${request.role}`,
+              stage: "planning",
+              activityLabel: "All-Waves Planning",
+              taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
+              ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
             });
-            if (result.parsed) return result.parsed;
-          } catch {
-            // Fall back to deterministic planner/oracle when live gateway is unconfigured or invalid.
+          const fallback = () =>
+            request.role === "feature-planner@1"
+              ? deterministicFeaturePlan(request.input)
+              : deterministicOracle(request.input);
+          try {
+            const first = await ask(0, "");
+            if (first.parsed) {
+              try {
+                validate(request.role, first.parsed, featureId);
+                return first.parsed;
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+                  projectId: this.stateDb.projectId,
+                  stage: "planning",
+                  role: request.role,
+                  featureId,
+                  model: first.model,
+                  ...(first.finishReason ? { finishReason: first.finishReason } : {}),
+                  errorCode: "invalid_model_output",
+                  errorMessage: message,
+                  parsedTopLevelKeys: Object.keys(first.parsed),
+                  rawOutput: JSON.stringify(first.parsed),
+                  stack: error instanceof Error ? error.stack : undefined,
+                }) ?? null;
+                this.onLog?.("warn", "planning.feature_model.schema_invalid", {
+                  role: request.role,
+                  featureId,
+                  error: message,
+                  retry: 1,
+                  failurePacketPath,
+                });
+                const repaired = await ask(
+                  1,
+                  `The previous JSON failed schema validation: ${message}. Offending keys: ${Object.keys(first.parsed).join(", ")}. Previous output snippet: ${JSON.stringify(first.parsed).slice(0, 1500)}. Return strictly conforming JSON.`,
+                );
+                if (repaired.parsed) {
+                  validate(request.role, repaired.parsed, featureId);
+                  return repaired.parsed;
+                }
+              }
+            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.deterministicFallbackCount += 1;
+            const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+              projectId: this.stateDb.projectId,
+              stage: "planning",
+              role: request.role,
+              featureId,
+              errorCode: "schema_fallback",
+              errorMessage: message,
+              stack: error instanceof Error ? error.stack : undefined,
+            }) ?? null;
+            this.onLog?.("warn", "planning.feature_model.schema_fallback", {
+              role: request.role,
+              featureId,
+              error: message,
+              fallbackCount: this.deterministicFallbackCount,
+              failurePacketPath,
+            });
+            return fallback();
           }
-          return request.role === "feature-planner@1"
-            ? deterministicFeaturePlan(request.input)
-            : deterministicOracle(request.input);
+          this.deterministicFallbackCount += 1;
+          const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+            projectId: this.stateDb.projectId,
+            stage: "planning",
+            role: request.role,
+            featureId,
+            errorCode: "schema_fallback",
+            errorMessage: "unparsed",
+          }) ?? null;
+          this.onLog?.("warn", "planning.feature_model.schema_fallback", {
+            role: request.role,
+            featureId,
+            error: "unparsed",
+            fallbackCount: this.deterministicFallbackCount,
+            failurePacketPath,
+          });
+          return fallback();
         },
       };
     }
@@ -1155,17 +1366,90 @@ export class PlanningStage {
     });
   }
 
-  private async synthesizeWave1Architecture(
-    wave1Specs: readonly PlanningFeatureSpec[],
+  private async synthesizeWaveArchitectures(
+    plannedWaves: readonly { readonly index: number; readonly featureIds: readonly string[] }[],
+    allSpecs: readonly PlanningFeatureSpec[],
     requirements: readonly PlanningRequirementSpec[],
     contracts: readonly PlanningContractSpec[],
     architecture: LockedArchitectureSummary | undefined,
     waveTokenBudget: number,
   ): Promise<FeatureArchitecturePersistResult | null> {
-    if (wave1Specs.length === 0) return null;
+    if (allSpecs.length === 0 || plannedWaves.length === 0) return null;
+    const specById = new Map(allSpecs.map((spec) => [spec.id, spec]));
+    let lastResult: FeatureArchitecturePersistResult | null = null;
+    const combinedNodes = new Map<string, FeatureArchSynthesisResult["nodes"][number]>();
+    const combinedEdges = new Map<string, FeatureArchSynthesisResult["edges"][number]>();
+    const combinedIssues: FeatureArchSynthesisResult["issues"][number][] = [];
+    const combinedShards: FeatureArchSynthesisResult["shards"][number][] = [];
+    const combinedCcrs: FeatureArchSynthesisResult["ccrProposals"][number][] = [];
+    const priorFeatureIds: string[] = [];
+
+    for (const wave of plannedWaves) {
+      const waveSpecs = wave.featureIds
+        .map((id) => specById.get(id))
+        .filter((spec): spec is PlanningFeatureSpec => Boolean(spec));
+      if (waveSpecs.length === 0) continue;
+      const waveResult = await this.synthesizeSingleWaveArchitecture(
+        wave.index,
+        waveSpecs,
+        priorFeatureIds,
+        requirements,
+        contracts,
+        architecture,
+        waveTokenBudget,
+      );
+      if (!waveResult) continue;
+      for (const spec of waveSpecs) priorFeatureIds.push(spec.id);
+      lastResult = waveResult;
+      for (const node of waveResult.drafted.nodes) combinedNodes.set(node.id, node);
+      for (const edge of waveResult.drafted.edges) {
+        combinedEdges.set(`${edge.src}\u0000${edge.type}\u0000${edge.dst}`, edge);
+      }
+      combinedIssues.push(...waveResult.drafted.issues);
+      combinedShards.push(...waveResult.drafted.shards);
+      combinedCcrs.push(...waveResult.drafted.ccrProposals);
+      if (!waveResult.persisted || waveResult.drafted.status !== "accepted") {
+        return {
+          ...waveResult,
+          drafted: {
+            ...waveResult.drafted,
+            nodes: [...combinedNodes.values()],
+            edges: [...combinedEdges.values()],
+            issues: combinedIssues,
+            shards: combinedShards,
+            ccrProposals: combinedCcrs,
+          },
+        };
+      }
+    }
+
+    if (!lastResult) return null;
+    return {
+      ...lastResult,
+      drafted: {
+        ...lastResult.drafted,
+        nodes: [...combinedNodes.values()],
+        edges: [...combinedEdges.values()],
+        issues: combinedIssues,
+        shards: combinedShards,
+        ccrProposals: combinedCcrs,
+      },
+    };
+  }
+
+  private async synthesizeSingleWaveArchitecture(
+    waveIndex: number,
+    waveSpecs: readonly PlanningFeatureSpec[],
+    priorFeatureIds: readonly string[],
+    requirements: readonly PlanningRequirementSpec[],
+    contracts: readonly PlanningContractSpec[],
+    architecture: LockedArchitectureSummary | undefined,
+    waveTokenBudget: number,
+  ): Promise<FeatureArchitecturePersistResult | null> {
+    if (waveSpecs.length === 0) return null;
     const synth = new FeatureArchitectureSynthesizer(this.stateDb);
-    const wave1Ids = new Set(wave1Specs.map((f) => f.id));
-    const features: FeatureArchFeatureInput[] = wave1Specs.map((feature) => {
+    const waveIds = new Set(waveSpecs.map((f) => f.id));
+    const features: FeatureArchFeatureInput[] = waveSpecs.map((feature) => {
       const slug = (feature.slug ?? feature.id.replace(/^F-/, "")).toLowerCase();
       const featReqs = requirements.filter((req) => req.featureId === feature.id);
       const featContracts = contracts.filter((c) => c.featureId === feature.id);
@@ -1203,6 +1487,7 @@ export class PlanningStage {
               },
             ];
       const tags = [...(feature.tags ?? (surface === "api" ? ["route"] : ["interactive_ui", "form_input"]))];
+      const screenRoute = feature.routeHints?.[0] ?? `/${slug}`;
       const screens: readonly unknown[] =
         feature.screens && feature.screens.length > 0
           ? [...feature.screens]
@@ -1211,7 +1496,7 @@ export class PlanningStage {
                 {
                   slug: `${slug}-view`,
                   title: feature.title,
-                  route: `/${slug}`,
+                  route: screenRoute,
                   roles: ["User"],
                   templateId: "list-detail",
                   components: [
@@ -1237,7 +1522,7 @@ export class PlanningStage {
                     {
                       id: `fetch-${slug}`,
                       kind: "fetch",
-                      method: "GET",
+                      method: endpoints[0]?.method ?? "GET",
                       path: endpoints[0]?.path ?? `/api/${slug}`,
                     },
                   ],
@@ -1276,11 +1561,13 @@ export class PlanningStage {
     });
 
     const catalogRequirements = requirements
-      .filter((req) => wave1Ids.has(req.featureId))
+      .filter((req) => waveIds.has(req.featureId))
       .map((req) => ({ id: req.id, text: req.ears }));
     const request = {
-      mergedWave: 0,
-      targetWave: 1,
+      mergedWave: Math.max(0, waveIndex - 1),
+      targetWave: waveIndex,
+      preCodePlan: true,
+      ...(priorFeatureIds.length > 0 ? { priorFeatureIds: [...priorFeatureIds] } : {}),
       waveTokenBudget,
       features,
       skeleton: {
@@ -1295,7 +1582,7 @@ export class PlanningStage {
       collisionPolicy: "hoist-shared" as const,
     };
 
-    const preExistingEdges = this.snapshotFeatureEdges([...wave1Ids]);
+    const preExistingEdges = this.snapshotFeatureEdges([...waveIds]);
     let result: FeatureArchitecturePersistResult;
     try {
       result = await synth.synthesize(request);
@@ -1592,6 +1879,7 @@ export class PlanningStage {
     taskId: string,
     info: {
       readonly band: "phase0" | "wave1";
+      readonly waveIndex?: number;
       readonly step: string | null;
       readonly level: WorkerTier;
       readonly writeScope: readonly string[];
@@ -1611,6 +1899,7 @@ export class PlanningStage {
       const nextFields: Record<string, unknown> = {
         ...parseJsonRecord(existing.fields),
         band: info.band,
+        ...(info.waveIndex !== undefined ? { wave: info.waveIndex } : {}),
         ...(info.step ? { step: info.step } : {}),
         balanced_level: info.level,
         safety_floor: info.level,
@@ -1793,6 +2082,7 @@ export class PlanningStage {
     for (const filePath of [...exportResult.written, ...exportResult.unchanged]) {
       if (filePath === ".manifest.json") continue;
       const abs = path.join(viewsDir, filePath);
+      if (exportResult.written.includes(filePath)) this.emitCreatedFile(abs);
       if (filePath.endsWith(".md")) markdownFiles.push(abs);
       else if (filePath.endsWith(".mmd")) mermaidFiles.push(abs);
     }
@@ -1801,6 +2091,7 @@ export class PlanningStage {
       const target = path.join(args.plansExportDir, rendered.relativePath);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, rendered.content, "utf8");
+      this.emitCreatedFile(target);
       if (rendered.relativePath.endsWith(".md")) markdownFiles.push(target);
       else if (rendered.relativePath.endsWith(".mmd")) mermaidFiles.push(target);
     }
@@ -1818,10 +2109,12 @@ export class PlanningStage {
       "utf8",
     );
     markdownFiles.push(summaryPath);
+    this.emitCreatedFile(summaryPath);
 
     const graphMmdPath = path.join(args.plansExportDir, "dependency-graph.mmd");
     await writeFile(graphMmdPath, formatDependencyMermaid(args.dependencyGraph), "utf8");
     mermaidFiles.push(graphMmdPath);
+    this.emitCreatedFile(graphMmdPath);
 
     const uniqueMd = [...new Set(markdownFiles)].sort((a, b) => a.localeCompare(b));
     const uniqueMmd = [...new Set(mermaidFiles)].sort((a, b) => a.localeCompare(b));
@@ -1833,6 +2126,29 @@ export class PlanningStage {
       all: [...uniqueMd, ...uniqueMmd],
     };
   }
+
+  private emitCreatedFile(filePath: string): void {
+    if (!this.onActivity) return;
+    try {
+      const absolute = path.resolve(filePath);
+      const relativePath = path.relative(this.workspaceDir, absolute).replaceAll("\\", "/");
+      const described = describePlanArtifact(relativePath);
+      this.onActivity({
+        type: "artifact.file_created",
+        payload: {
+          projectId: this.stateDb.projectId,
+          stage: described.stage,
+          kind: described.kind,
+          filePath: absolute,
+          relativePath,
+          label: described.label,
+          createdAt: this.now(),
+        },
+      });
+    } catch {
+      // A file-list listener must not fail plan export.
+    }
+  }
 }
 
 function formatPlanSummaryMarkdown(
@@ -1842,8 +2158,20 @@ function formatPlanSummaryMarkdown(
   preview: PlanPreviewSummary,
   leafPlan: LeafTaskPlanSummary,
 ): string {
-  const phase0 = compiledTasks.filter((t) => t.band === "phase0");
-  const wave1 = compiledTasks.filter((t) => t.band === "wave1");
+    const phase0 = compiledTasks.filter((t) => t.band === "phase0");
+  const waveTasks = compiledTasks.filter((t) => t.band !== "phase0");
+  const waveNumbers = [...new Set(waveTasks.map((t) => t.waveIndex ?? 1))].sort((a, b) => a - b);
+  const waveSections: string[] = [];
+  for (const waveNum of waveNumbers) {
+    const tasksInWave = waveTasks.filter((t) => (t.waveIndex ?? 1) === waveNum);
+    waveSections.push(`## Wave ${String(waveNum)} Compiled Tasks`, "");
+    for (const task of tasksInWave) {
+      waveSections.push(
+        `- **${task.taskId}** [${task.featureId}] (${task.level}): ${task.title} — sha: \`${task.sliceSha256.slice(0, 12)}\``,
+      );
+    }
+    waveSections.push("");
+  }
   const lines = [
     `# Master Plan (${masterPlan.planId})`,
     "",
@@ -1871,13 +2199,7 @@ function formatPlanSummaryMarkdown(
       (task) => `- **${task.taskId}** (${task.level}): ${task.title} — scope: \`${task.writeScope.join(", ")}\``,
     ),
     "",
-    "## Wave 1 Compiled Tasks",
-    "",
-    ...wave1.map(
-      (task) =>
-        `- **${task.taskId}** [${task.featureId}] (${task.level}): ${task.title} — sha: \`${task.sliceSha256.slice(0, 12)}\``,
-    ),
-    "",
+    ...waveSections,
   ];
   return lines.join("\n");
 }
@@ -2327,9 +2649,70 @@ function parseJsonRecord(value: unknown): Record<string, unknown> {
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
-  } catch {
-    return {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
   }
 }
 
 export { MasterPlanError };
+
+function verifyCrossWaveConsistency(args: {
+  readonly plannedWaves: readonly { readonly index: number; readonly featureIds: readonly string[] }[];
+  readonly plannedSpecs: readonly PlanningFeatureSpec[];
+  readonly featurePlans: readonly FeaturePlanDocument[];
+  readonly sealReceipts: readonly SealReceipt[];
+  readonly compiledTasks: readonly CompiledTaskSummary[];
+  readonly waveIndexByFeature: ReadonlyMap<string, number>;
+}): string[] {
+  const errors: string[] = [];
+  const planByFeature = new Set(args.featurePlans.map((plan) => plan.featureId));
+  const receiptByFeature = new Set(args.sealReceipts.map((receipt) => receipt.featureId));
+  const activeFeatureIds = new Set(args.plannedSpecs.map((spec) => spec.id));
+  const tasksByFeature = new Map<string, CompiledTaskSummary[]>();
+  for (const task of args.compiledTasks) {
+    if (task.band === "phase0") continue;
+    const list = tasksByFeature.get(task.featureId) ?? [];
+    list.push(task);
+    tasksByFeature.set(task.featureId, list);
+  }
+
+  for (const wave of args.plannedWaves) {
+    if (wave.featureIds.length === 0) continue;
+    for (const featureId of wave.featureIds) {
+      if (!planByFeature.has(featureId)) {
+        errors.push(`Cross-wave consistency: feature ${featureId} (wave ${String(wave.index)}) is missing a feature plan.`);
+      }
+      if (!receiptByFeature.has(featureId)) {
+        errors.push(`Cross-wave consistency: feature ${featureId} (wave ${String(wave.index)}) is missing a sealed check receipt.`);
+      }
+      const featureTasks = tasksByFeature.get(featureId) ?? [];
+      if (featureTasks.length === 0) {
+        errors.push(`Cross-wave consistency: feature ${featureId} (wave ${String(wave.index)}) compiled zero tasks.`);
+      }
+      for (const task of featureTasks) {
+        if (task.writeScope.length === 0) {
+          errors.push(`Cross-wave consistency: task ${task.taskId} has an empty writeScope.`);
+        }
+      }
+    }
+  }
+
+  for (const spec of args.plannedSpecs) {
+    const specWave = args.waveIndexByFeature.get(spec.id) ?? 1;
+    for (const dep of spec.dependsOn ?? []) {
+      if (!activeFeatureIds.has(dep)) {
+        errors.push(`Cross-wave consistency: feature ${spec.id} depends on unknown/unplanned feature ${dep}.`);
+        continue;
+      }
+      const depWave = args.waveIndexByFeature.get(dep) ?? 1;
+      if (depWave > specWave) {
+        errors.push(
+          `Cross-wave consistency: feature ${spec.id} (wave ${String(specWave)}) depends on later-wave feature ${dep} (wave ${String(depWave)}).`,
+        );
+      }
+    }
+  }
+
+  return errors;
+}

@@ -1,5 +1,5 @@
 import { evaluateProposal, mutualSupportIds, readingsFor } from "./evaluate-proposal.js";
-import { ExactQuoteEvidenceVerifier } from "./exact-quote-evidence-verifier.js";
+import { ExactQuoteEvidenceVerifier, realignEvidenceSpans } from "./exact-quote-evidence-verifier.js";
 import {
   buildFormatRepairMessage,
   buildPromptEnvelope,
@@ -432,9 +432,10 @@ export class DiscoveryPromptOrchestrator {
           proposedGaps.push(claim.criterion);
           continue;
         }
-        const settles = claim.kind === "value" && claim.value !== null && claim.evidence.length > 0;
-        if (claim.evidence.length > 0) {
-          const checked = verifier.validateClaim(claim.evidence, {
+        const alignedEvidence = realignEvidenceSpans(request.turns, claim.evidence);
+        const settles = claim.kind === "value" && claim.value !== null && alignedEvidence.length > 0;
+        if (alignedEvidence.length > 0) {
+          const checked = verifier.validateClaim(alignedEvidence, {
             criterionId: claim.criterion,
             basis: settles ? "explicit" : null,
             value: settles ? claim.value : null,
@@ -450,7 +451,7 @@ export class DiscoveryPromptOrchestrator {
           criterionId: claim.criterion,
           kind: claim.kind,
           value: claim.kind === "value" ? claim.value : null,
-          evidence: claim.evidence,
+          evidence: alignedEvidence,
           settled: settles,
           catalogCriteria,
           partialCatalogCriteria: targets.partial,
@@ -470,15 +471,16 @@ export class DiscoveryPromptOrchestrator {
     const certainDomains: DomainFinding[] = [];
     const uncertainDomains: DomainFinding[] = [];
     for (const domain of closed.value.domains) {
+      const alignedDomainEvidence = realignEvidenceSpans(request.turns, domain.evidence);
       const evidenceOk =
-        domain.evidence.length > 0 &&
-        domain.evidence.every((span) => verifier.validateSpan(span).accepted);
+        alignedDomainEvidence.length > 0 &&
+        alignedDomainEvidence.every((span) => verifier.validateSpan(span).accepted);
       const certain = domain.certain && evidenceOk;
       const finding: DomainFinding = {
         pack: domain.pack,
         certain,
         needsScopeProbe: !certain,
-        evidence: domain.evidence,
+        evidence: alignedDomainEvidence,
       };
       if (certain) certainDomains.push(finding);
       else uncertainDomains.push(finding);
@@ -534,17 +536,29 @@ export class DiscoveryPromptOrchestrator {
       }
       seen.add(proposal.criterion);
       const criterion = request.criteria.find((candidate) => candidate.id === proposal.criterion) ?? null;
+      const alignedProposal = {
+        ...proposal,
+        evidence: realignEvidenceSpans(request.turns, proposal.evidence),
+        ...(proposal.conflict
+          ? {
+              conflict: proposal.conflict.map((side) => ({
+                ...side,
+                evidence: realignEvidenceSpans(request.turns, side.evidence),
+              })),
+            }
+          : {}),
+      };
       const binding =
         request.bindings?.find(
           (candidate) =>
-            candidate.questionId === proposal.question &&
-            proposal.evidence.some((span) => span.turn === candidate.turnId),
+            candidate.questionId === alignedProposal.question &&
+            alignedProposal.evidence.some((span) => span.turn === candidate.turnId),
         ) ?? null;
       const recommended = (criterion?.options ?? [])
         .filter((option) => option.recommended === true)
         .map((option) => ({ id: option.id, label: option.label }));
       const disposition = evaluateProposal({
-        proposal,
+        proposal: alignedProposal,
         criterion,
         turns: request.turns,
         activeCriteria,
@@ -552,7 +566,7 @@ export class DiscoveryPromptOrchestrator {
         rules: request.rules ?? [],
         priorFacts: request.priorFacts ?? [],
         transcript: request.transcript,
-        baseline: request.baselines?.find((baseline) => baseline.criterionId === proposal.criterion) ?? null,
+        baseline: request.baselines?.find((baseline) => baseline.criterionId === alignedProposal.criterion) ?? null,
         binding,
         recommended,
       });

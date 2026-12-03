@@ -21,6 +21,7 @@ import type {
   ArchitectureCanvasRevision,
   CanvasDaemonSession,
 } from "../canvas/session.js";
+import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
 const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
@@ -28,11 +29,15 @@ const VALID_EDGE_TYPES = new Set<string>(EDGE_TYPES.map((entry) => entry.type));
 
 const SYSTEM_ARCHITECT_PROMPT = [
   "You are the EF Harness system architect.",
+  "Design a complete, thorough, cohesive, production-grade system architecture that faithfully implements every aspect of the user's product brief, settled decisions, requirements, and research facts.",
+  "Define concrete, normalized database entities with complete columns, types, nullability, and foreign-key relations (owned by exactly one feature).",
+  "Define concrete typed contracts (request/response shapes, auth guarantees, error semantics) across every feature boundary and seams connecting producers to consumers.",
+  "Define realistic routes (both http_route and page_route), domain events, env_manifest entries, operational risks, enforceable cross-cutting rules, and grounded adrs citing real decision/research IDs.",
+  "Ensure feature_map decomposes the product cleanly into cohesive vertical features with an acyclic depends_on graph where EVERY requirement ID is implemented by the feature that truly owns it.",
   "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
   "Required top-level keys: components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites.",
-  "Every active requirement must be implemented by at least one feature in feature_map.",
-  "Every entity and contract must have exactly one owning feature.",
   "Include both context and data_flow Mermaid diagrams.",
+  "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
 ].join(" ");
 
 export interface ArchitectureIssue {
@@ -68,6 +73,7 @@ export interface ArchitectureStageOptions {
   readonly gate?: DeterministicArchConsistencyGate;
   readonly now?: () => number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
 }
 
 export interface ArchitectureStageInput {
@@ -156,6 +162,7 @@ export class ArchitectureStage {
   private readonly onLog:
     | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
     | undefined;
+  private readonly onActivity: ArchitectureStageOptions["onActivity"];
 
   constructor(options: ArchitectureStageOptions) {
     this.stateDb = options.stateDb;
@@ -166,9 +173,11 @@ export class ArchitectureStage {
     this.gate = options.gate ?? new DeterministicArchConsistencyGate();
     this.now = options.now ?? (() => Date.now());
     this.onLog = options.onLog;
+    this.onActivity = options.onActivity;
   }
 
   async run(input: ArchitectureStageInput = {}): Promise<ArchitectureStageResult> {
+    void this.onActivity;
     const projectId = input.projectId ?? this.stateDb.projectId;
     const timestamp = this.now();
     const revisionId = input.revisionId ?? `arch-${String(timestamp)}`;
@@ -334,12 +343,10 @@ export class ArchitectureStage {
     if (override) return override;
     if (this.defaultModel) return this.defaultModel;
     if (this.modelGateway) {
-      const fastAdapter = this.modelGateway.adapterForRole("discoveryPrimary");
       const strongAdapter = this.modelGateway.adapterForRole("planner");
       return {
         complete: async (request: ArchitectModelRequest): Promise<string> => {
-          const adapter = request.repairPass === 0 ? fastAdapter : strongAdapter;
-          const result = await adapter.completeTurn({
+          const result = await strongAdapter.completeTurn({
             systemPrompt: SYSTEM_ARCHITECT_PROMPT,
             zone2:
               "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.",
@@ -347,6 +354,13 @@ export class ArchitectureStage {
             expectJson: true,
             allowUnparsedJson: true,
             feature: "system-architecture",
+            stage: "architecture",
+            activityLabel: "Architecture",
+            taskProfile: {
+              kind: "architecture",
+              criticality: "critical",
+              retryAttempt: request.repairPass,
+            },
           });
           return result.parsed ? JSON.stringify(result.parsed) : result.text;
         },
@@ -418,7 +432,14 @@ export class ArchitectureStage {
     const decisions = input.decisions ?? this.readSettledDecisionsFromStateDb();
     const requirements = input.requirements ?? this.readRequirementsFromStateDb();
     const researchFacts = input.researchFacts ?? this.readResearchFactsFromStateDb();
-    const crossCuttingRules = input.crossCuttingRules ?? this.readCrossCuttingRulesFromStateDb();
+    const fromState = this.readCrossCuttingRulesFromStateDb();
+    const fromInput = input.crossCuttingRules ?? [];
+    const seenRules = new Set<string>();
+    const crossCuttingRules = [...fromInput, ...fromState].filter((rule) => {
+      if (seenRules.has(rule.id)) return false;
+      seenRules.add(rule.id);
+      return true;
+    });
 
     return {
       mode: input.mode ?? ((input.observedSubsystems?.length ?? 0) > 0 ? "brownfield" : "greenfield"),
@@ -688,7 +709,8 @@ function parseJsonRecord(value: unknown): Record<string, unknown> {
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : {};
-  } catch {
-    return {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
   }
 }

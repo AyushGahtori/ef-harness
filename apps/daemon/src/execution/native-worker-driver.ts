@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
+import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import type { GitWorkspace } from "@ef-harness/planner";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
+import { insertUsageReceipts } from "../connections/usage-and-keys.js";
+import { outputCeilingForProvider } from "../models/task-model-policy.js";
 import {
   AnthropicMessagesAdapter,
   EditToolDispatcher,
@@ -33,6 +35,7 @@ import {
   type NativeWorkerLoopDependencies,
   type OpaqueReplayItem,
   type ProtocolFamily,
+  type ReasoningEffort,
   type ProviderItem,
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
@@ -50,6 +53,7 @@ type LoopStreamEvent =
 
 export interface NativeWorkerDriverInput {
   readonly stateDb: ProjectStateDb;
+  readonly telemetryDb?: TelemetryDb;
   readonly git: GitWorkspace;
   readonly sandboxEngine: HarnessRunEngine;
   readonly sandboxArtifacts?: { readonly readRaw: (id: string) => Promise<Buffer> };
@@ -67,6 +71,7 @@ export interface NativeWorkerDriverInput {
   readonly level: string;
   readonly provider: string;
   readonly model: string;
+  readonly reasoningEffort?: ReasoningEffort;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly protocol?: ProtocolFamily;
@@ -381,11 +386,17 @@ export class StateDbAttemptCoordinator implements AttemptCoordinator {
 function createProtocolModelStream(input: {
   readonly provider: string;
   readonly model: string;
+  readonly reasoningEffort?: ReasoningEffort;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly protocol: ProtocolFamily;
   readonly profile: ModelProfile;
   readonly fetchImpl?: typeof fetch;
+  readonly telemetryDb?: TelemetryDb;
+  readonly projectId?: string;
+  readonly featureId?: string;
+  readonly taskId?: string;
+  readonly now?: () => number;
 }): ModelStreamPort {
   const adapter = createProtocolAdapter(input.protocol);
   const route = routeForProvider(input.provider);
@@ -403,69 +414,136 @@ function createProtocolModelStream(input: {
         }
       }
       const messages: ConversationMessage[] = [{ role: "user", text: request.body }];
-      const protocolRequest: ModelTurnRequest = {
-        model: input.model,
-        profile: input.profile,
-        route,
-        prefix: { zone1: KERNEL_RULES_TEXT, zone2: "" },
-        messages,
-        tools: buildToolDefinitions(request.tools),
-        replayItems,
-        reservedOutputTokens: Math.min(4_096, input.profile.maxOutputTokens),
-        clientRequestId: request.clientRequestId,
-        idempotencyKey: request.idempotencyKey,
-        store: false,
-      };
-      const callOptions: AdapterCallOptions = {
-        baseUrl: input.baseUrl,
-        apiKey: input.apiKey,
-        signal: options.signal,
-        idleTimeoutMs: options.stallTimeoutMs,
-        redactor,
-        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
-      };
+      const maxAttempts = 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const effort = input.reasoningEffort;
+        const protocolRequest: ModelTurnRequest = {
+          model: input.model,
+          profile: input.profile,
+          route,
+          prefix: { zone1: KERNEL_RULES_TEXT, zone2: "" },
+          messages,
+          tools: buildToolDefinitions(request.tools),
+          replayItems,
+          reservedOutputTokens: input.profile.maxOutputTokens,
+          ...(input.provider === "deepseek" ? { maxOutputTokens: input.profile.maxOutputTokens } : {}),
+          clientRequestId: attempt === 0 ? request.clientRequestId : `${request.clientRequestId}-retry${String(attempt)}`,
+          idempotencyKey: attempt === 0 ? request.idempotencyKey : `${request.idempotencyKey}-retry${String(attempt)}`,
+          store: false,
+          ...(effort !== undefined ? { reasoningEffort: effort } : {}),
+        };
+        const callOptions: AdapterCallOptions = {
+          baseUrl: input.baseUrl,
+          apiKey: input.apiKey,
+          signal: options.signal,
+          idleTimeoutMs: options.stallTimeoutMs,
+          redactor,
+          ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+        };
 
-      for await (const event of adapter.stream(protocolRequest, callOptions)) {
-        if (event.type === "text_delta") {
-          yield { type: "text_delta", text: event.text };
-        } else if (event.type === "reasoning_item") {
-          const parsed = JSON.parse(event.item.canonicalJson) as Record<string, unknown>;
-          yield {
-            type: "reasoning_item",
-            encryptedContent: typeof parsed.encrypted_content === "string" ? parsed.encrypted_content : "",
-            canonicalJson: event.item.canonicalJson,
-          };
-        } else if (event.type === "tool_call") {
-          yield {
-            type: "tool_call",
-            callId: event.call.callId,
-            name: event.call.name,
-            arguments: { ...event.call.arguments },
-            rawArguments: event.call.rawArguments,
-          };
-        } else if (event.type === "malformed_tool_args") {
-          yield {
-            type: "malformed_tool_args",
-            callId: event.item.callId,
-            name: event.item.name,
-            rawArguments: event.item.rawArguments,
-            error: event.item.parseError,
-          };
-        } else if (event.type === "usage") {
-          yield {
-            type: "usage",
-            inputTokens: event.usage.inputTokens,
-            outputTokens: event.usage.outputTokens,
-          };
-        } else if (event.type === "stop") {
-          const mappedReason =
-            event.stopReason === "tool_use" || event.stopReason === "output_budget_cutoff"
-              ? event.stopReason
-              : "end_turn";
-          yield { type: "stop", stopReason: mappedReason };
-        } else if (event.type === "error") {
-          yield { type: "error", error: event.error };
+        let emittedOutput = false;
+        let transientFailure = false;
+        for await (const event of adapter.stream(protocolRequest, callOptions)) {
+          if (event.type === "text_delta") {
+            emittedOutput = true;
+            yield { type: "text_delta", text: event.text };
+          } else if (event.type === "reasoning_item") {
+            const parsed = JSON.parse(event.item.canonicalJson) as Record<string, unknown>;
+            yield {
+              type: "reasoning_item",
+              encryptedContent: typeof parsed.encrypted_content === "string" ? parsed.encrypted_content : "",
+              canonicalJson: event.item.canonicalJson,
+            };
+          } else if (event.type === "tool_call") {
+            emittedOutput = true;
+            yield {
+              type: "tool_call",
+              callId: event.call.callId,
+              name: event.call.name,
+              arguments: { ...event.call.arguments },
+              rawArguments: event.call.rawArguments,
+            };
+          } else if (event.type === "malformed_tool_args") {
+            emittedOutput = true;
+            yield {
+              type: "malformed_tool_args",
+              callId: event.item.callId,
+              name: event.item.name,
+              rawArguments: event.item.rawArguments,
+              error: event.item.parseError,
+            };
+          } else if (event.type === "usage") {
+            if (input.telemetryDb && input.projectId) {
+              const inTok = event.usage.inputTokens;
+              const cachedTok = event.usage.cacheReadInputTokens;
+              const outTok = event.usage.outputTokens;
+              const reasonTok = event.usage.reasoningTokens;
+              const uncached = Math.max(0, inTok - cachedTok);
+              const costMicroUsd = Math.round((uncached * 0.3 + cachedTok * 0.006 + outTok * 1.2));
+              try {
+                insertUsageReceipts(input.telemetryDb, [
+                  {
+                    timestamp: input.now ? input.now() : Date.now(),
+                    project: input.projectId,
+                    feature: input.featureId ?? "worker",
+                    taskId: input.taskId ?? "worker",
+                    role: "worker",
+                    connection: input.provider,
+                    model: input.model,
+                    phase: "coding",
+                    currency: "micro_usd",
+                    inputTokens: inTok,
+                    cachedTokens: cachedTok,
+                    outputTokens: outTok,
+                    reasoningTokens: reasonTok,
+                    costMicroUsd,
+                    windowDeltaPpm: 0,
+                    premiumRequests: 0,
+                    tokPerSec: 0,
+                    gpuMs: 0,
+                    pricingSource: "estimated",
+                    priceTableVersion: "deepseek-v4-flash-1",
+                    provider: input.provider,
+                    kModel: effort ? `${input.model}@${effort}` : input.model,
+                    windowKind: "5h",
+                    allowanceUsedPpm: 0,
+                    resetAt: 0,
+                  },
+                ]);
+              } catch {
+                // Non-fatal telemetry failure must not abort a running worker turn.
+              }
+            }
+            yield {
+              type: "usage",
+              inputTokens: event.usage.inputTokens,
+              outputTokens: event.usage.outputTokens,
+            };
+          } else if (event.type === "stop") {
+            const mappedReason =
+              event.stopReason === "tool_use" || event.stopReason === "output_budget_cutoff"
+                ? event.stopReason
+                : "end_turn";
+            yield { type: "stop", stopReason: mappedReason };
+          } else if (event.type === "error") {
+            const errKind = event.error.kind;
+            const retryable =
+              !emittedOutput &&
+              attempt + 1 < maxAttempts &&
+              (errKind === "stream_terminated" ||
+                errKind === "overloaded" ||
+                errKind === "rate_limit" ||
+                errKind === "stream_stall" ||
+                errKind === "unknown_timeout");
+            if (retryable) {
+              transientFailure = true;
+              await new Promise((r) => setTimeout(r, 2_000));
+              break;
+            }
+            yield { type: "error", error: event.error };
+          }
         }
+        if (!transientFailure) break;
       }
     },
   };
@@ -491,8 +569,8 @@ export async function runNativeWorkerLoopAttempt(
     id: input.model,
     provider: input.provider,
     family: input.provider,
-    contextWindow: 128_000,
-    maxOutputTokens: 16_384,
+    contextWindow: input.provider === "deepseek" ? 1_048_576 : 128_000,
+    maxOutputTokens: outputCeilingForProvider(input.provider),
     editFormat,
     supportsParallelToolCalls: false,
     supportsReasoningReplay: false,
@@ -605,7 +683,13 @@ export async function runNativeWorkerLoopAttempt(
       apiKey: input.apiKey,
       protocol,
       profile,
+      ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      ...(input.telemetryDb ? { telemetryDb: input.telemetryDb } : {}),
+      projectId: input.stateDb.projectId,
+      featureId: input.featureId,
+      taskId: input.taskId,
+      now,
     }),
     context: new LocalSixZoneContextBuilder(),
     budget: {
@@ -753,7 +837,7 @@ export async function runNativeWorkerLoopAttempt(
           projectId: input.featureId,
           command,
           worktreePath: input.worktreePath,
-          timeoutMs: 30_000,
+          timeoutMs: 120_000,
           priority: "worker",
         });
         if (res.artifactId.length > 0 && input.sandboxArtifacts) {
@@ -786,14 +870,43 @@ export async function runNativeWorkerLoopAttempt(
     },
     readLog: {
       async readLog(artifactId) {
-        return makeToolBody({ ok: true, summary: `read_log ${artifactId}`, output: artifactId });
+        if (!input.sandboxArtifacts || !artifactId) {
+          return makeToolBody({ ok: false, summary: "artifact_unavailable", output: "" });
+        }
+        try {
+          const text = (await input.sandboxArtifacts.readRaw(artifactId)).toString("utf8");
+          const bounded = text.length > 32_000 ? `${text.slice(0, 32_000)}\n... [truncated]` : text;
+          return makeToolBody({ ok: true, summary: `read_log ${artifactId}`, output: bounded, artifactId });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          return makeToolBody({ ok: false, summary: "read_log_error", output: msg, artifactId });
+        }
       },
     },
     kb: {
       async call(name, args) {
-        const query = typeof args.query === "string" ? args.query : typeof args.id === "string" ? args.id : "";
-        const rows = input.stateDb.writer
-          .all("SELECT id, kind, title FROM nodes WHERE status = 'active' LIMIT 20", [] as SqlValue[]);
+        const id = typeof args.id === "string" ? args.id.trim() : "";
+        const query = typeof args.query === "string" ? args.query.trim() : id;
+        let rows: readonly Record<string, unknown>[];
+        if (id.length > 0 && name.endsWith("get")) {
+          rows = input.stateDb.writer.all(
+            "SELECT id, kind, title, text, fields FROM nodes WHERE id = ? AND status = 'active' LIMIT 5",
+            [id] as SqlValue[],
+          ) as readonly Record<string, unknown>[];
+        } else if (query.length > 0) {
+          const pattern = `%${query}%`;
+          rows = input.stateDb.writer.all(
+            `SELECT id, kind, title, text FROM nodes
+             WHERE status = 'active' AND (id LIKE ? OR kind LIKE ? OR title LIKE ? OR text LIKE ?)
+             ORDER BY id ASC LIMIT 20`,
+            [pattern, pattern, pattern, pattern] as SqlValue[],
+          ) as readonly Record<string, unknown>[];
+        } else {
+          rows = input.stateDb.writer.all(
+            "SELECT id, kind, title, text FROM nodes WHERE status = 'active' ORDER BY id ASC LIMIT 20",
+            [] as SqlValue[],
+          ) as readonly Record<string, unknown>[];
+        }
         return makeToolBody({
           ok: true,
           summary: `${name} (${String(rows.length)} nodes)`,

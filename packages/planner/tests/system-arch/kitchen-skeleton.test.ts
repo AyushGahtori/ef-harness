@@ -7,6 +7,7 @@ import {
   openArchitectureStore,
   type ArchitectureStore,
 } from "../../src/system-arch/index.js";
+import { WORD_BUDGET } from "../../src/system-arch/types.js";
 import { kitchenInput, kitchenJson } from "./kitchen-fixture.js";
 
 describe("Kitchen system skeleton", () => {
@@ -28,7 +29,7 @@ describe("Kitchen system skeleton", () => {
     expect(result.accepted).toBe(true);
     expect(result.repairPasses).toBe(0);
     expect(result.wordCount).toBeGreaterThan(0);
-    expect(result.wordCount).toBeLessThanOrEqual(2500);
+    expect(result.wordCount).toBeLessThanOrEqual(WORD_BUDGET);
     expect(result.diagnostic).toBeNull();
     expect(model.calls[0]?.contractId).toBe("system-architect@1");
     expect(result.owners["entity:MenuItem"]).toBe("F-Menu");

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import {
   BuildResumeParamsSchema,
@@ -23,6 +24,8 @@ import {
   type UsageReceiptInput,
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
+import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { openResourceTelemetry, type ResourceTelemetryFeed } from "../diagnostics/live-telemetry.js";
 import {
   BINARY_CHUNK_BYTES,
@@ -77,7 +80,7 @@ import {
   type InspectorInboxContext,
 } from "../cockpit/inspector-inbox.js";
 import { recordHealthMetric } from "../cockpit/telemetry.js";
-import { safeChatFailure, type ChatTransport } from "../chat/send-chat.js";
+import { redactChatText, safeChatFailure, type ChatTransport } from "../chat/send-chat.js";
 import {
   DiscoveryController,
   NO_PROVIDER_KEY_NOTICE,
@@ -86,6 +89,7 @@ import {
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
+import { openEnforcingSelector } from "../execution/host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -186,6 +190,7 @@ export class HarnessDaemon {
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
   private readonly previewRunners = new Map<string, LivePreviewDaemonRunner>();
+  private readonly liveActivity = new LiveActivityBuffer();
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -194,17 +199,53 @@ export class HarnessDaemon {
   async start(): Promise<void> {
     fs.mkdirSync(this.opts.profileDir, { recursive: true });
     this.acquireLock();
-    const opened = openHarnessDatabases(
+    let opened = openHarnessDatabases(
       globalDatabasePath(this.opts.profileDir),
       stateDatabasePath(this.opts.profileDir),
       this.opts.daemonVersion,
     );
+    // If a prior parked daemon (already recorded in harnessd.shutdown.json with no ready lock)
+    // lingered in the OS process table without releasing meta.owner, reclaim m1/state.db now that
+    // daemon.lock has been acquired exclusively.
+    if (
+      opened.project.mode !== "readwrite" &&
+      fs.existsSync(shutdownReceiptPath(this.opts.profileDir)) &&
+      !fs.existsSync(readyFilePath(this.opts.profileDir))
+    ) {
+      this.log("warn", "reclaiming stale m1 state.db owner after clean shutdown receipt", {
+        owner: opened.project.getOwner(),
+      });
+      await opened.queue.drainAndClose();
+      opened.readers.closeAll();
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+      try {
+        const repair = new DatabaseSync(stateDatabasePath(this.opts.profileDir), { timeout: 5_000 });
+        try {
+          repair.exec("DELETE FROM meta WHERE key = 'owner'");
+        } finally {
+          repair.close();
+        }
+      } catch (err) {
+        this.log("warn", "failed to clear stale m1 state.db owner", {
+          cause: err instanceof Error ? err.message : "unknown",
+        });
+      }
+      opened = openHarnessDatabases(
+        globalDatabasePath(this.opts.profileDir),
+        stateDatabasePath(this.opts.profileDir),
+        this.opts.daemonVersion,
+      );
+    }
     this.bundle = opened;
+    const flightRecorder = new FlightRecorder(this.opts.profileDir);
     this.projectRuntime = new ProjectRuntimeManager({
       profileDir: this.opts.profileDir,
       appVersion: this.opts.daemonVersion,
       broker: opened.broker,
       telemetry: opened.telemetry,
+      onLog: (level, msg, fields) => this.log(level, msg, fields),
     });
     this.modelGateway =
       this.opts.modelGateway ??
@@ -239,6 +280,8 @@ export class HarnessDaemon {
           ]);
         },
         onLog: (level, msg, fields) => this.log(level, msg, fields),
+        flightRecorder,
+        onActivity: (event, opts) => this.publishActivityEvent(event, opts),
         ...(this.opts.transport ? { transport: this.opts.transport } : {}),
       });
     const defaultProjectsRoot =
@@ -248,13 +291,17 @@ export class HarnessDaemon {
       modelGateway: this.modelGateway,
       defaultProjectsRoot,
       onEvents: (events) => this.publishDiscoveryEvents(events),
+      onLog: (level, msg, fields) => this.log(level, msg, fields),
+      flightRecorder,
     });
     this.pipelineOrchestrator = new PipelineOrchestrator({
       projectRuntime: this.projectRuntime,
       modelGateway: this.modelGateway,
       canvasSessionFor: (runtime) => this.canvasSessionForProject(runtime),
       onEvents: (events) => this.publishBusEvents(events),
+      onActivity: (event, opts) => this.publishActivityEvent(event, opts),
       onLog: (level, msg, fields) => this.log(level, msg, fields),
+      flightRecorder,
     });
     this.buildCoordinator = new BuildCoordinator({
       projectRuntime: this.projectRuntime,
@@ -264,6 +311,7 @@ export class HarnessDaemon {
       getBroker: () => this.bundle?.broker ?? null,
       ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
       onEvents: (events) => this.publishBusEvents(events),
+      onActivity: (event, opts) => this.publishActivityEvent(event, opts),
     });
     this.steeringHandler = new SteeringHandler({
       projectRuntime: this.projectRuntime,
@@ -573,8 +621,16 @@ export class HarnessDaemon {
       if ((method === "daemon.parkAndExit" || method === "daemon.shutdown") && !detach) {
         this.reply(conn, id, result);
         const reason = method === "daemon.parkAndExit" ? "version-mismatch" : "rpc";
+        const exitProcess = this.opts.exitProcess;
         setImmediate(() => {
-          void this.shutdown(reason);
+          void this.shutdown(reason).then(
+            () => {
+              exitProcess?.(0);
+            },
+            () => {
+              exitProcess?.(1);
+            },
+          );
         });
         return DEFERRED;
       }
@@ -611,6 +667,7 @@ export class HarnessDaemon {
     if (method === "project.open") return this.openProjectRpc(record);
     if (method === "project.create") return this.createProjectRpc(record);
     if (method === "project.resetSession") return this.resetSessionRpc();
+    if (method === "project.setSandboxOptIn") return this.setSandboxOptInRpc(record);
     if (method === "discovery.answer") return this.discoveryAnswerRpc(record);
     if (method === "discovery.acceptRecommended") return this.discoveryAcceptRecommendedRpc(record);
     if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
@@ -871,11 +928,13 @@ export class HarnessDaemon {
     const runtime = await controller.ensureProject();
     const activeProject = projectRuntime.activeProjectSummary();
     const boardDb: SqlDb = this.opts.simTask ? this.requireState() : asSqlDb(runtime.stateDb);
+    const sandboxStatus = await this.probeProjectSandbox(runtime);
     return {
       as_of_seq: this.latestSeq(),
       stream_epoch: this.epoch,
       sections: {
         m1: view,
+        sandbox: sandboxStatus,
         board: readBoardProjection(boardDb),
         chat: { messages: controller.listChatMessages() },
         project: activeProject
@@ -899,6 +958,7 @@ export class HarnessDaemon {
         welcomeBack: steering.welcomeBackSnapshotSection(runtime),
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
+        liveActivity: this.liveActivity.snapshot(activeProject?.projectId ?? runtime.projectId),
       },
       nextCursor: null,
     };
@@ -936,6 +996,7 @@ export class HarnessDaemon {
       title: parsed.title,
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
     });
+    this.liveActivity.reset(runtime.projectId);
     const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
@@ -963,6 +1024,7 @@ export class HarnessDaemon {
       await runner.quitHarness().catch(() => undefined);
       this.previewRunners.delete(current.projectId);
     }
+    this.modelGateway?.abortAllInFlight("Session reset");
     await this.pipelineOrchestrator?.cancelPendingAndWait();
     await controller.clearSessionCache();
     const cachedCanvas = this.projectCanvasSessions.get(current.projectId);
@@ -975,6 +1037,7 @@ export class HarnessDaemon {
       this.canvasSessionValue = null;
     }
     this.requireProjectRuntime().resetActiveSession();
+    this.liveActivity.reset(current.projectId);
     this.publish("task.state");
     return this.snapshot();
   }
@@ -982,6 +1045,7 @@ export class HarnessDaemon {
   private async discoveryAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAnswerParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireDiscoveryController().ensureProject();
+    this.noteDiscoveryRunning();
     const receipts = await ingestAttachmentsToCas(parsed.attachments, this.bundle?.broker, runtime.projectId);
     const attachmentNote =
       receipts.length > 0 ? `\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]` : "";
@@ -1000,6 +1064,7 @@ export class HarnessDaemon {
 
   private async discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAcceptRecommendedParamsSchema.parse(withoutOperation(params));
+    this.noteDiscoveryRunning();
     const res = await this.requireDiscoveryController().acceptRecommended(parsed);
     this.maybeTriggerPipelineAfterDiscovery();
     return res;
@@ -1007,6 +1072,7 @@ export class HarnessDaemon {
 
   private async discoveryAutopilotRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoveryAutopilotParamsSchema.parse(withoutOperation(params));
+    this.noteDiscoveryRunning();
     const res = await this.requireDiscoveryController().autopilot(parsed);
     this.maybeTriggerPipelineAfterDiscovery();
     return res;
@@ -1014,6 +1080,7 @@ export class HarnessDaemon {
 
   private async discoverySkipOrDeferRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = DiscoverySkipOrDeferParamsSchema.parse(withoutOperation(params));
+    this.noteDiscoveryRunning();
     const res = await this.requireDiscoveryController().skipOrDefer(parsed);
     this.maybeTriggerPipelineAfterDiscovery();
     return res;
@@ -1029,6 +1096,31 @@ export class HarnessDaemon {
     const runtime = await this.requireDiscoveryController().ensureProject();
     const orchestrator = this.requirePipelineOrchestrator();
     return orchestrator.getPlanDetails(runtime);
+  }
+
+  private async setSandboxOptInRpc(params: Record<string, unknown>): Promise<unknown> {
+    const enabled = params.enabled === true;
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    runtime.stateDb.setMeta("sandbox_run_unsandboxed", enabled ? "true" : "false");
+    const probed = await openEnforcingSelector(enabled);
+    return {
+      ok: true,
+      tier: probed.tier,
+      provider: probed.provider,
+      unsandboxedOptIn: probed.unsandboxedOptIn,
+    };
+  }
+
+  private async probeProjectSandbox(
+    runtime: ActiveProjectRuntime,
+  ): Promise<{ readonly tier: string; readonly provider: string | null; readonly unsandboxedOptIn: boolean }> {
+    const optedIn = runtime.stateDb.getMeta("sandbox_run_unsandboxed") === "true";
+    try {
+      const probed = await openEnforcingSelector(optedIn);
+      return { tier: probed.tier, provider: probed.provider, unsandboxedOptIn: probed.unsandboxedOptIn };
+    } catch {
+      return { tier: optedIn ? "UNSANDBOXED" : "none", provider: null, unsandboxedOptIn: optedIn };
+    }
   }
 
   private async planApproveStartRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -1140,6 +1232,7 @@ export class HarnessDaemon {
         this.log("error", "discovery turn failed", {
           userChars: effectiveText.length,
           cause: error instanceof Error ? error.name : "unknown",
+          detail: redactChatText(error instanceof Error ? error.message : "unknown").slice(0, 240),
         });
         projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
         return { accepted: true, messages: controller.listChatMessages(), reply: null, attachments: receipts };
@@ -1168,10 +1261,26 @@ export class HarnessDaemon {
       projectRuntime.appendTurn({ role: "assistant", text: NO_PROVIDER_KEY_NOTICE });
       return { accepted: true, messages: controller.listChatMessages(), reply: null };
     }
+    this.publishDiscoveryEvents([
+      {
+        type: "discovery.activity",
+        payload: {
+          workItemId: runtime.workItemId,
+          active: true,
+          stage: "chat",
+          label: "Thinking — Composing reply...",
+          detail: "DeepSeek assistant turn",
+          startedAt: Date.now(),
+        },
+      },
+    ]);
     try {
       const result = await modelGateway.adapterForRole("planner").completeTurn({
         messages: controller.listChatMessages().map((line) => ({ role: line.role, text: line.text })),
         feature: `phase:${runtime.phase}`,
+        stage: "chat",
+        activityLabel: "Chat",
+        taskProfile: { kind: "chat" },
       });
       const clean = result.text.trim().slice(0, 4_000);
       const reply = clean.length > 0 ? clean : "The provider returned an empty reply.";
@@ -1183,9 +1292,24 @@ export class HarnessDaemon {
         phase: runtime.phase,
         userChars: text.length,
         cause: error instanceof Error ? error.name : "unknown",
+        detail: redactChatText(error instanceof Error ? error.message : "unknown").slice(0, 240),
       });
       projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
       return { accepted: true, messages: controller.listChatMessages(), reply: null };
+    } finally {
+      this.publishDiscoveryEvents([
+        {
+          type: "discovery.activity",
+          payload: {
+            workItemId: runtime.workItemId,
+            active: false,
+            stage: "idle",
+            label: "",
+            detail: "",
+            startedAt: Date.now(),
+          },
+        },
+      ]);
     }
   }
 
@@ -1403,11 +1527,66 @@ export class HarnessDaemon {
     this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
   }
 
-  private publishDiscoveryEvents(events: readonly DiscoveryBusEvent[]): void {
+  private noteDiscoveryRunning(): void {
+    const runtime = this.projectRuntime?.activeProject();
+    if (!runtime || runtime.phase !== "discovering" || !this.pipelineOrchestrator) return;
+    this.pipelineOrchestrator.noteDiscoveryRunning(runtime);
+  }
+
+  private publishActivityEvent(event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }): void {
+    try {
+      let projectMode: "readwrite" | "readonly" = "readonly";
+      try {
+        if (this.bundle?.project.mode === "readwrite") projectMode = "readwrite";
+      } catch {
+        projectMode = "readonly";
+      }
+      dispatchLiveActivity({
+        event,
+        ...(opts ? { opts } : {}),
+        projectMode,
+        buffer: this.liveActivity,
+        persist: (item) => this.publishBusEvents([item]),
+        broadcast: (item) => {
+          this.broadcastEvents([
+            {
+              seq: this.rev++,
+              id: crypto.randomUUID(),
+              type: item.type,
+              payload: item.payload,
+            },
+          ]);
+        },
+      });
+    } catch {
+      // A UI listener must never stall or crash a model stream.
+    }
+  }
+
+  private publishDiscoveryEvents(
+    events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[],
+  ): void {
     const bundle = this.bundle;
     if (!bundle || events.length === 0) return;
+    if (bundle.project.mode !== "readwrite") {
+      const ephemeral: StoredEvent[] = [];
+      for (const item of events) {
+        const seq = this.rev;
+        this.rev += 1;
+        ephemeral.push({ seq, id: crypto.randomUUID(), type: item.type, payload: item.payload });
+      }
+      this.broadcastEvents(ephemeral);
+      return;
+    }
     const stored: StoredEvent[] = [];
     for (const item of events) {
+      if (item.type === "pipeline.stage") {
+        try {
+          this.liveActivity.applyPipelineStage(item.payload);
+        } catch {
+          // Activity bookkeeping must not block the outbox write.
+        }
+      }
       const id = crypto.randomUUID();
       const rev = this.rev;
       const createdAt = Date.now();

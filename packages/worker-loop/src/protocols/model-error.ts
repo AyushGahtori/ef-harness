@@ -8,6 +8,7 @@ export const NORMALIZED_ERROR_KINDS = [
   "overloaded",
   "context_overflow",
   "stream_stall",
+  "stream_terminated",
   "unknown_timeout",
   "malformed_request",
   "unknown",

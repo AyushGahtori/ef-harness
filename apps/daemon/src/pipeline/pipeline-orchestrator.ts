@@ -37,6 +37,8 @@ import {
   type PlanningRequirementSpec,
   type PlanningStageSuccess,
 } from "./planning-stage.js";
+import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
+import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import { ResearchStage } from "./research-stage.js";
 import {
   SpecExpansionStage,
@@ -79,6 +81,8 @@ export interface PipelineOrchestratorOptions {
   /** Planning time-box in milliseconds. Default 60_000. */
   readonly planningDeadlineMs?: number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
+  readonly flightRecorder?: FlightRecorder;
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
 }
 
 export interface PersistedPlanSnapshot {
@@ -95,6 +99,7 @@ export interface PersistedPlanSnapshot {
   readonly estimatedCostMicroUsd: string;
   readonly error: string | null;
   readonly updatedAt: number | null;
+  readonly failurePacketPath?: string | null;
 }
 
 export type PipelineRunOutcome =
@@ -141,6 +146,9 @@ export class PipelineOrchestrator {
   private readonly onLog:
     | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
     | undefined;
+  private readonly flightRecorder: FlightRecorder | undefined;
+  private readonly onActivity: PipelineOrchestratorOptions["onActivity"];
+  private readonly stageStartedAt = new Map<string, number>();
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
   private disposed = false;
@@ -162,6 +170,8 @@ export class PipelineOrchestrator {
     this.maxLeafTasksTotal = options.maxLeafTasksTotal;
     this.planningDeadlineMs = options.planningDeadlineMs;
     this.onLog = options.onLog;
+    this.flightRecorder = options.flightRecorder;
+    this.onActivity = options.onActivity;
   }
 
   triggerAutoIfReady(readiness: DiscoveryReadiness): void {
@@ -302,6 +312,7 @@ export class PipelineOrchestrator {
       exportedFiles: [...stored.exportedFiles],
       error: stored.error,
       updatedAt: stored.updatedAt,
+      ...(stored.failurePacketPath ? { failurePacketPath: stored.failurePacketPath } : {}),
     };
   }
 
@@ -402,7 +413,14 @@ export class PipelineOrchestrator {
       updatedAt: startedAt,
     });
 
+    this.emit([
+      {
+        type: "pipeline.stage",
+        payload: { projectId, workItemId, stage: "discovery", status: "complete" },
+      },
+    ]);
     this.setPhaseSafe("spec_expansion");
+    this.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "spec_expansion" });
     this.emit([
       {
         type: "pipeline.stage",
@@ -413,6 +431,7 @@ export class PipelineOrchestrator {
     const specStage = new SpecExpansionStage({
       disableZ3Wasm: this.disableZ3Wasm,
       ...(this.specExpanderModel ? { model: this.specExpanderModel } : {}),
+      ...(this.onActivity ? { onActivity: this.onActivity } : {}),
       modelGateway: this.modelGateway,
       now: this.now,
     });
@@ -449,7 +468,23 @@ export class PipelineOrchestrator {
       );
     }
 
+    const specElapsedMs = Math.max(0, this.now() - startedAt);
+    this.onLog?.("info", "pipeline.stage.complete", {
+      projectId,
+      workItemId,
+      stage: "spec_expansion",
+      elapsedMs: specElapsedMs,
+      requirements: specResult.expandedSpec.requirements.length,
+    });
+    this.emit([
+      {
+        type: "pipeline.stage",
+        payload: { projectId, workItemId, stage: "spec_expansion", status: "complete", elapsedMs: specElapsedMs },
+      },
+    ]);
     this.setPhaseSafe("research");
+    const researchStartedAt = this.now();
+    this.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "research" });
     this.emit([
       {
         type: "pipeline.stage",
@@ -460,6 +495,7 @@ export class PipelineOrchestrator {
     const researchStage = new ResearchStage({
       ...(this.researchFetcher ? { fetcher: this.researchFetcher } : {}),
       ...(this.researchModel ? { model: this.researchModel } : {}),
+      ...(this.onActivity ? { onActivity: this.onActivity } : {}),
       modelGateway: this.modelGateway,
       network: this.researchNetwork,
       now: this.now,
@@ -481,8 +517,28 @@ export class PipelineOrchestrator {
           text: `${citation.claim} (quote: "${citation.exactQuote}")`,
         }));
       }
-    } catch {
-      // Research failures should not hard-block offline local architecture unless required; continue with available facts.
+      const researchElapsedMs = Math.max(0, this.now() - researchStartedAt);
+      this.onLog?.("info", "pipeline.stage.complete", {
+        projectId,
+        workItemId,
+        stage: "research",
+        elapsedMs: researchElapsedMs,
+        citations: researchCitations.length,
+      });
+      this.emit([
+        {
+          type: "pipeline.stage",
+          payload: { projectId, workItemId, stage: "research", status: "complete", elapsedMs: researchElapsedMs },
+        },
+      ]);
+    } catch (error) {
+      this.onLog?.("warn", "pipeline.stage.failed", {
+        projectId,
+        workItemId,
+        stage: "research",
+        message: error instanceof Error ? error.message : String(error),
+        failurePacketPath: this.writeStageFailure(projectId, "research", error),
+      });
       researchCitations = [];
     }
 
@@ -496,6 +552,8 @@ export class PipelineOrchestrator {
     }
 
     this.setPhaseSafe("architecture");
+    const architectureStartedAt = this.now();
+    this.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "architecture" });
     this.emit([
       {
         type: "pipeline.stage",
@@ -510,24 +568,61 @@ export class PipelineOrchestrator {
       canvasSession,
       modelGateway: this.modelGateway,
       ...(this.architectModel ? { model: this.architectModel } : {}),
+      ...(this.onActivity ? { onActivity: this.onActivity } : {}),
       ...(this.onLog ? { onLog: this.onLog } : {}),
       now: this.now,
     });
 
     let archResult: ArchitectureStageAccepted | ArchitectureStageReopen | ArchitectureStageFailed;
     try {
+      const negativeConstraints = readNegativeConstraints(stateDb).filter((item) => item === "no_payments" || item === "no_paid_services");
+      const userBrief = this.projectRuntime
+        .listTurns()
+        .filter((turn) => turn.role === "user")
+        .map((turn) => turn.text)
+        .join("\n")
+        .slice(0, 4_000);
+      const mappedDecisions = specResult.expandedSpec.decisions.map((decision) => ({
+        id: decision.id,
+        title: decision.title,
+        text: decision.value,
+        basis: decision.basis,
+      }));
       archResult = await archStage.run({
         projectId,
         projectKind,
         revisionId: `arch-${workItemId}-${String(this.now())}`,
-        decisions: specResult.expandedSpec.decisions.map((decision) => ({
-          id: decision.id,
-          title: decision.title,
-          text: decision.value,
-          basis: decision.basis,
-        })),
-        requirements: buildArchitectureRequirements(specResult.expandedSpec),
+        decisions: [
+          ...(userBrief.trim().length > 0 && !mappedDecisions.some((item) => item.id === "D-user-product-brief")
+            ? [
+                {
+                  id: "D-user-product-brief",
+                  title: "Original user product brief",
+                  text: userBrief,
+                  basis: "explicit" as const,
+                },
+              ]
+            : []),
+          ...mappedDecisions,
+          ...(negativeConstraints.length > 0
+            ? [
+                {
+                  id: "D-negative-scope-constraints",
+                  title: "Excluded features / negative scope constraints",
+                  text: `STRICTLY EXCLUDED because the user said so: ${negativeConstraints.join(", ")}.`,
+                  basis: "explicit" as const,
+                },
+              ]
+            : []),
+        ],
+        requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
         researchFacts: researchCitations,
+        crossCuttingRules: specResult.expandedSpec.rules.map((rule) => ({
+          id: rule.id,
+          text: rule.text,
+          scope: { any: [] as string[], all: [] as string[] },
+          checkKind: "rule",
+        })),
       });
     } catch (error) {
       return this.failPipeline(stateDb, projectId, workItemId, "architecture", error);
@@ -558,15 +653,38 @@ export class PipelineOrchestrator {
       return this.reopenDiscovery(runtime, "architecture", target.criterionId, reason, card, target.decisionId);
     }
 
+    const negativeConstraints = readNegativeConstraints(stateDb);
+    const planningInputs = buildPlanningInputs(specResult.expandedSpec, archResult, negativeConstraints);
+    const architectureElapsedMs = Math.max(0, this.now() - architectureStartedAt);
+    this.onLog?.("info", "pipeline.stage.complete", {
+      projectId,
+      workItemId,
+      stage: "architecture",
+      elapsedMs: architectureElapsedMs,
+      requirements: planningInputs.requirements.length,
+      features: planningInputs.features.length,
+    });
+    this.emit([
+      {
+        type: "pipeline.stage",
+        payload: {
+          projectId,
+          workItemId,
+          stage: "architecture",
+          status: "complete",
+          elapsedMs: architectureElapsedMs,
+        },
+      },
+    ]);
     this.setPhaseSafe("planning");
+    const planningStartedAt = this.now();
+    this.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "planning" });
     this.emit([
       {
         type: "pipeline.stage",
         payload: { projectId, workItemId, stage: "planning", status: "started" },
       },
     ]);
-
-    const planningInputs = buildPlanningInputs(specResult.expandedSpec, archResult);
     // The wave size follows the project: a small site plans a handful of tasks, a large product
     // plans hundreds, and the stage only merges against this context-derived budget.
     const adaptiveLeafBudget = adaptiveLeafTaskBudget(
@@ -577,6 +695,9 @@ export class PipelineOrchestrator {
       stateDb,
       workspaceDir: runtime.workspaceDir,
       modelGateway: this.modelGateway,
+      ...(this.onLog ? { onLog: this.onLog } : {}),
+      ...(this.flightRecorder ? { flightRecorder: this.flightRecorder } : {}),
+      ...(this.onActivity ? { onActivity: this.onActivity } : {}),
       ...(this.planningFeatureModel ? { featureModel: this.planningFeatureModel } : {}),
       ...(this.maxLeafTasksPerFeature !== undefined
         ? { maxLeafTasksPerFeature: this.maxLeafTasksPerFeature }
@@ -620,7 +741,19 @@ export class PipelineOrchestrator {
         error: planResult.message,
         updatedAt: this.now(),
       };
-      this.savePlanSnapshot(stateDb, snapshot);
+      const failurePacketPath = this.writeStageFailure(projectId, "planning", planResult.message);
+      this.savePlanSnapshot(stateDb, { ...snapshot, failurePacketPath });
+      this.onLog?.("error", "pipeline.stage.failed", {
+        projectId,
+        workItemId,
+        stage: "planning",
+        reason: planResult.reason,
+        message: planResult.message,
+        errors: planResult.errors.slice(0, 5),
+        failurePacketPath,
+        elapsedMs: Math.max(0, this.now() - planningStartedAt),
+      });
+      this.setPhaseSafe("discovering");
       this.emit([
         {
           type: "pipeline.failed",
@@ -630,6 +763,7 @@ export class PipelineOrchestrator {
             stage: "planning",
             reason: planResult.reason,
             message: planResult.message,
+            ...(failurePacketPath ? { failurePacketPath } : {}),
           },
         },
       ]);
@@ -652,8 +786,36 @@ export class PipelineOrchestrator {
     });
 
     this.savePlanSnapshot(stateDb, planSummary);
+    this.onLog?.("info", "pipeline.stage.complete", {
+      projectId,
+      workItemId,
+      stage: "planning",
+      elapsedMs: Math.max(0, this.now() - planningStartedAt),
+      features: planResult.masterPlan.features.length,
+      tasks: planResult.compiledTasks.length,
+    });
     this.setPhaseSafe("plan_preview");
+    if (approval.decision.waitingForExplicitStart) {
+      const promptText =
+        `All plan, architecture, and task files are ready (${String(planResult.compiledTasks.length)} tasks across ${String(planResult.planPreview.peakWorkers ?? 1)} max workers). ` +
+        `Coding will not start until you grant permission — review the plan in Spec / Plan and click "Approve & Start Build" (or "Start build").`;
+      const turns = this.projectRuntime.listTurns();
+      const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
+      if (!lastAssistant || lastAssistant.text !== promptText) {
+        this.projectRuntime.appendTurn({ role: "assistant", text: promptText });
+      }
+    }
     this.emit([
+      {
+        type: "pipeline.stage",
+        payload: {
+          projectId,
+          workItemId,
+          stage: "planning",
+          status: "complete",
+          elapsedMs: Math.max(0, this.now() - planningStartedAt),
+        },
+      },
       {
         type: "pipeline.stage",
         payload: { projectId, workItemId, stage: "plan_preview", status: "complete" },
@@ -819,11 +981,13 @@ export class PipelineOrchestrator {
   ): PipelineRunOutcome {
     const rawMessage = error instanceof Error ? error.message : String(error);
     const message = summarizeIssueMessage(rawMessage);
-    this.onLog?.("error", "pipeline stage failed", {
+    const failurePacketPath = this.writeStageFailure(projectId, stage, error);
+    this.onLog?.("error", "pipeline.stage.failed", {
       projectId,
       workItemId,
       stage,
       message,
+      failurePacketPath,
     });
     if (!stateDb.isClosed()) {
       this.savePlanSnapshot(stateDb, {
@@ -832,14 +996,26 @@ export class PipelineOrchestrator {
         workItemId,
         stage,
         error: message,
+        failurePacketPath,
         updatedAt: this.now(),
       });
       this.setPhaseSafe("discovering");
     }
     this.emit([
       {
+        type: "pipeline.stage",
+        payload: { projectId, workItemId, stage, status: "failed" },
+      },
+      {
         type: "pipeline.failed",
-        payload: { projectId, workItemId, stage, reason: "stage_error", message },
+        payload: {
+          projectId,
+          workItemId,
+          stage,
+          reason: "stage_error",
+          message,
+          ...(failurePacketPath ? { failurePacketPath } : {}),
+        },
       },
     ]);
     return {
@@ -850,14 +1026,45 @@ export class PipelineOrchestrator {
     };
   }
 
+  noteDiscoveryRunning(runtime: ActiveProjectRuntime): void {
+    this.emit([
+      {
+        type: "pipeline.stage",
+        payload: {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          stage: "discovery",
+          status: "started",
+        },
+      },
+    ]);
+  }
+
   private setPhaseSafe(phase: Parameters<ProjectRuntimeManager["setPhase"]>[0]): void {
     try {
       if (this.projectRuntime.activeProject()) {
         this.projectRuntime.setPhase(phase);
       }
-    } catch {
-      // Ignore if project runtime closed during teardown.
+    } catch (error) {
+      this.onLog?.("warn", "pipeline.phase_update_failed", {
+        phase,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
     }
+  }
+
+  private writeStageFailure(projectId: string, stage: string, error: unknown): string | null {
+    const message = error instanceof Error ? error.message : String(error);
+    return (
+      this.flightRecorder?.writeFailurePacket({
+        projectId,
+        stage,
+        role: stage,
+        errorCode: "pipeline_stage_failed",
+        errorMessage: message,
+        stack: error instanceof Error ? error.stack : undefined,
+      }) ?? null
+    );
   }
 
   private savePlanSnapshot(stateDb: ProjectStateDb, snapshot: PersistedPlanSnapshot): void {
@@ -869,7 +1076,26 @@ export class PipelineOrchestrator {
 
   private emit(events: readonly PipelineBusEvent[]): void {
     if (this.disposed || !this.onEvents || events.length === 0) return;
-    this.onEvents(events);
+    const stamped = events.map((event) => this.stampStageElapsed(event));
+    this.onEvents(stamped);
+  }
+
+  private stampStageElapsed(event: PipelineBusEvent): PipelineBusEvent {
+    if (event.type !== "pipeline.stage") return event;
+    const stage = typeof event.payload.stage === "string" ? event.payload.stage : "";
+    const status = typeof event.payload.status === "string" ? event.payload.status : "";
+    const projectId = typeof event.payload.projectId === "string" ? event.payload.projectId : "";
+    if (stage.length === 0) return event;
+    const key = `${projectId}:${stage}`;
+    if (status === "started") {
+      if (!this.stageStartedAt.has(key)) this.stageStartedAt.set(key, this.now());
+      return { ...event, payload: { ...event.payload, elapsedMs: 0 } };
+    }
+    if (!this.stageStartedAt.has(key)) this.stageStartedAt.set(key, this.now());
+    const startedAt = this.stageStartedAt.get(key) ?? this.now();
+    const elapsedMs =
+      typeof event.payload.elapsedMs === "number" ? event.payload.elapsedMs : Math.max(0, this.now() - startedAt);
+    return { ...event, payload: { ...event.payload, elapsedMs } };
   }
 }
 
@@ -895,8 +1121,28 @@ function toArchBasis(
   return "derived";
 }
 
-function buildArchitectureRequirements(
+const MAX_GROUPED_CELL_REQUIREMENTS = 64;
+
+function isExcludedByNegativeConstraints(text: string, negativeConstraints: readonly string[]): boolean {
+  if (!negativeConstraints.includes("no_payments")) return false;
+  return /\b(?:payment|billing|subscription|stripe|checkout|invoice|monetiz)\b/i.test(text);
+}
+
+function readNegativeConstraints(stateDb: ProjectStateDb): string[] {
+  try {
+    const raw = stateDb.getMeta("discovery_negative_constraints");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+export function buildArchitectureRequirements(
   expandedSpec: ExpandedSpecArtifact,
+  negativeConstraints: readonly string[] = [],
 ): Array<{
   readonly id: string;
   readonly kind: "spec_item" | "edge_case" | "rule" | "journey";
@@ -915,10 +1161,12 @@ function buildArchitectureRequirements(
   const claimId = planNodeIdAllocator();
 
   for (const req of expandedSpec.requirements) {
+    if (req.id.startsWith("cell:") || req.id.startsWith("expanded:")) continue;
+    const body = req.earsText || req.text;
+    if (isExcludedByNegativeConstraints(`${req.id} ${body}`, negativeConstraints)) continue;
     const id = claimId(req.id);
     if (seen.has(id)) continue;
     seen.add(id);
-    const body = req.earsText || req.text;
     out.push({
       id,
       kind: "spec_item",
@@ -928,17 +1176,75 @@ function buildArchitectureRequirements(
     });
   }
 
+  // Group repetitive expanded matrix cells by (matrixId, axisSubject) to prevent
+  // 700+ duplicate matrix cells from blowing up prompt tokens (~20K -> ~3-4K tokens).
+  const groupedCells = new Map<
+    string,
+    {
+      readonly firstCell: ExpandedSpecArtifact["cells"][number];
+      readonly titles: string[];
+      readonly sampleStatements: string[];
+    }
+  >();
+
   for (const cell of expandedSpec.cells) {
     if (cell.disposition !== "filled" || !cell.earsText || !cell.basis) continue;
+    if (isExcludedByNegativeConstraints(`${cell.cellId} ${cell.title} ${cell.earsText}`, negativeConstraints)) {
+      continue;
+    }
+    const groupKey = `${cell.matrixId}:${cell.title.split(":")[0]?.trim() || cell.matrixId}`;
+    const existing = groupedCells.get(groupKey);
+    if (existing) {
+      if (!existing.titles.includes(cell.title) && existing.titles.length < 4) {
+        existing.titles.push(cell.title);
+      }
+      if (existing.sampleStatements.length < 4 && !existing.sampleStatements.includes(cell.earsText)) {
+        existing.sampleStatements.push(cell.earsText);
+      }
+      continue;
+    }
+    groupedCells.set(groupKey, {
+      firstCell: cell,
+      titles: [cell.title],
+      sampleStatements: [cell.earsText],
+    });
+  }
+
+  const byMatrix = new Map<string, Array<(typeof groupedCells extends Map<string, infer V> ? V : never)>>();
+  for (const group of groupedCells.values()) {
+    const matrixId = group.firstCell.matrixId;
+    const list = byMatrix.get(matrixId) ?? [];
+    list.push(group);
+    byMatrix.set(matrixId, list);
+  }
+  const queues = [...byMatrix.values()];
+  const picked: Array<(typeof queues)[number][number]> = [];
+  while (picked.length < MAX_GROUPED_CELL_REQUIREMENTS && queues.some((queue) => queue.length > 0)) {
+    for (const queue of queues) {
+      const next = queue.shift();
+      if (!next) continue;
+      picked.push(next);
+      if (picked.length >= MAX_GROUPED_CELL_REQUIREMENTS) break;
+    }
+  }
+  let groupedCount = 0;
+  for (const group of picked) {
+    if (groupedCount >= MAX_GROUPED_CELL_REQUIREMENTS) break;
+    const cell = group.firstCell;
     const id = claimId(cell.requirementId ?? `expanded:${expandedSpec.workItemId}:${cell.cellId}`);
     if (seen.has(id)) continue;
     seen.add(id);
+    groupedCount += 1;
+    const text =
+      group.titles.length > 1
+        ? `${group.sampleStatements.join(" ")} [Grouped matrix ${cell.matrixId} cases: ${group.titles.join(", ")}]`
+        : cell.earsText!;
     out.push({
       id,
       kind: "spec_item",
       title: cell.title,
-      text: cell.earsText,
-      basis: cell.basis,
+      text,
+      basis: cell.basis!,
     });
   }
 
@@ -1003,9 +1309,10 @@ function encodePlanBigInts(value: unknown): unknown {
   return value;
 }
 
-function buildPlanningInputs(
+export function buildPlanningInputs(
   expandedSpec: ExpandedSpecArtifact,
   arch: ArchitectureStageAccepted,
+  negativeConstraints: readonly string[] = [],
 ): {
   readonly features: PlanningFeatureSpec[];
   readonly requirements: PlanningRequirementSpec[];
@@ -1038,18 +1345,41 @@ function buildPlanningInputs(
     }
   }
 
+  // Mark every root feature with dependsOn.length === 0 as a verticalSlice so alphabetical
+  // sorting (e.g. F-Auth before F-Core) never leaves Wave 1 with zero buildable slices.
+  const rootFeatureIds = new Set(
+    featureNodes
+      .filter((node) => (dependsMap.get(node.id) ?? []).length === 0)
+      .map((node) => node.id),
+  );
+
+  const topologyDirs = readTopologyDirectories(arch);
+  const routesByFeature = collectRoutesByFeature(arch, expandedSpec);
+
   const features: PlanningFeatureSpec[] =
     featureNodes.length > 0
       ? featureNodes.map((node, index) => {
           const slug = node.id.replace(/^F-/, "").toLowerCase().replace(/[^a-z0-9-]+/g, "-") || `feat-${index + 1}`;
+          const featureRoutes = routesByFeature.get(node.id);
+          const endpoints = (featureRoutes?.endpoints ?? []).map((route, epIdx) =>
+            buildPlannedEndpoint(slug, route, epIdx),
+          );
+          const screenPaths = featureRoutes?.screens ?? [];
+          const writePaths = buildFeatureWritePaths(
+            slug,
+            topologyDirs,
+            endpoints.map((ep) => ep.path),
+          );
           return {
             id: node.id,
             slug,
             title: node.title,
             dependsOn: dependsMap.get(node.id) ?? [],
-            verticalSlice: index === 0,
+            verticalSlice: rootFeatureIds.size > 0 ? rootFeatureIds.has(node.id) : index === 0,
             surface,
-            writePaths: [`src/${slug}/index.ts`],
+            ...(endpoints.length > 0 ? { endpoints } : {}),
+            ...(screenPaths.length > 0 ? { routeHints: screenPaths } : {}),
+            writePaths,
           };
         })
       : [
@@ -1060,7 +1390,7 @@ function buildPlanningInputs(
             dependsOn: [],
             verticalSlice: true,
             surface,
-            writePaths: ["src/core/index.ts"],
+            writePaths: buildFeatureWritePaths("core", topologyDirs, []),
           },
         ];
 
@@ -1070,7 +1400,7 @@ function buildPlanningInputs(
     for (const reqId of reqIds) ownerByReq.set(reqId, featureId);
   }
 
-  const archReqs = buildArchitectureRequirements(expandedSpec);
+  const archReqs = buildArchitectureRequirements(expandedSpec, negativeConstraints);
   const requirements: PlanningRequirementSpec[] = archReqs.map((req, index) => {
     const featureId = ownerByReq.get(req.id) ?? features[index % features.length]!.id;
     const featSlug = features.find((f) => f.id === featureId)?.slug ?? defaultFeature.slug ?? "core";
@@ -1307,8 +1637,9 @@ function readPersistedPlan(stateDb: ProjectStateDb): PersistedPlanSnapshot {
   if (!raw) return emptyPlanSnapshot();
   try {
     return JSON.parse(raw) as PersistedPlanSnapshot;
-  } catch {
-    return emptyPlanSnapshot();
+  } catch (error) {
+    if (error instanceof SyntaxError) return emptyPlanSnapshot();
+    throw error;
   }
 }
 
@@ -1378,3 +1709,133 @@ function toPascalCase(raw: string): string {
     .map((p) => `${p.slice(0, 1).toUpperCase()}${p.slice(1)}`)
     .join("");
 }
+
+function readTopologyDirectories(arch: ArchitectureStageAccepted): readonly string[] {
+  const dirs: string[] = [];
+  const topologyNode = arch.nodes.find(
+    (node) => node.kind === "arch_node" && (node.id === "arch:topology" || node.fields.arch_role === "topology"),
+  );
+  const rawDirs = topologyNode?.fields.directories;
+  if (Array.isArray(rawDirs)) {
+    for (const entry of rawDirs) {
+      if (typeof entry === "string" && entry.trim().length > 0) dirs.push(entry.trim());
+    }
+  }
+  const skeleton = (arch.synthesis as { skeleton?: { topology?: { directories?: unknown } } } | undefined)?.skeleton;
+  if (Array.isArray(skeleton?.topology?.directories)) {
+    for (const entry of skeleton.topology.directories) {
+      if (typeof entry === "string" && entry.trim().length > 0 && !dirs.includes(entry.trim())) {
+        dirs.push(entry.trim());
+      }
+    }
+  }
+  return dirs;
+}
+
+function collectRoutesByFeature(
+  arch: ArchitectureStageAccepted,
+  expandedSpec: ExpandedSpecArtifact,
+): Map<string, { readonly endpoints: string[]; readonly screens: string[] }> {
+  const result = new Map<string, { endpoints: string[]; screens: string[] }>();
+  const ensure = (featureId: string): { endpoints: string[]; screens: string[] } => {
+    let bucket = result.get(featureId);
+    if (!bucket) {
+      bucket = { endpoints: [], screens: [] };
+      result.set(featureId, bucket);
+    }
+    return bucket;
+  };
+  const pushRoute = (featureId: string, kind: string, value: string): void => {
+    const cleaned = value.trim();
+    if (!cleaned) return;
+    const bucket = ensure(featureId);
+    const isApi = /api_route|http_route|endpoint/i.test(kind) || /^\/?api\b/i.test(cleaned);
+    if (isApi) {
+      if (!bucket.endpoints.includes(cleaned)) bucket.endpoints.push(cleaned);
+    } else if (!bucket.screens.includes(cleaned)) {
+      bucket.screens.push(cleaned);
+    }
+  };
+
+  for (const node of arch.nodes) {
+    if (node.kind !== "feature" || node.status !== "active") continue;
+    const names = node.fields.names;
+    if (Array.isArray(names)) {
+      for (const entry of names) {
+        if (!entry || typeof entry !== "object") continue;
+        const kind = typeof (entry as { kind?: unknown }).kind === "string" ? (entry as { kind: string }).kind : "";
+        const value = typeof (entry as { value?: unknown }).value === "string" ? (entry as { value: string }).value : "";
+        pushRoute(node.id, kind, value);
+      }
+    }
+  }
+
+  const skeleton = (
+    arch.synthesis as { skeleton?: { routes?: readonly { owner?: string; kind?: string; value?: string }[] } } | undefined
+  )?.skeleton;
+  if (Array.isArray(skeleton?.routes)) {
+    for (const route of skeleton.routes) {
+      if (typeof route.owner === "string" && typeof route.value === "string") {
+        pushRoute(route.owner, typeof route.kind === "string" ? route.kind : "", route.value);
+      }
+    }
+  }
+
+  const firstFeatureId = arch.nodes.find((n) => n.kind === "feature" && n.status === "active")?.id ?? "F-Core";
+  for (const decision of expandedSpec.decisions) {
+    if (decision.criterionId.startsWith("endpoint.")) {
+      pushRoute(firstFeatureId, "endpoint", decision.value);
+    } else if (decision.criterionId.startsWith("screen.")) {
+      pushRoute(firstFeatureId, "ui_route", decision.value);
+    }
+  }
+
+  return result;
+}
+
+function buildFeatureWritePaths(
+  slug: string,
+  topologyDirs: readonly string[],
+  endpoints: readonly string[],
+): string[] {
+  const paths = new Set<string>([
+    `src/${slug}/**`,
+    `app/${slug}/**`,
+    `components/${slug}/**`,
+    `tests/${slug}/**`,
+  ]);
+  for (const rawDir of topologyDirs) {
+    const dir = rawDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!dir) continue;
+    const segments = dir.split("/").filter((s) => s.length > 0 && s !== ".");
+    if (segments.length === 0) continue;
+    if (segments.some((seg) => seg.toLowerCase() === slug)) {
+      const normalized = segments.length >= 2 ? `${segments.join("/")}/**` : `${segments.join("/")}/${slug}/**`;
+      paths.add(normalized);
+    }
+  }
+  if (endpoints.length > 0) {
+    paths.add(`app/api/${slug}/**`);
+  }
+  return [...paths];
+}
+
+function buildPlannedEndpoint(
+  slug: string,
+  rawRoute: string,
+  index: number,
+): NonNullable<PlanningFeatureSpec["endpoints"]>[number] {
+  const cleaned = rawRoute.trim();
+  const methodMatch = /^(GET|POST|PUT|PATCH|DELETE)\s+(.+)$/i.exec(cleaned);
+  const method = (methodMatch?.[1]?.toUpperCase() ?? "GET") as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  const routePath = (methodMatch?.[2] ?? cleaned).trim();
+  const normalizedPath = routePath.startsWith("/") ? routePath : `/${routePath}`;
+  return {
+    id: `EP-${slug}-${String(index + 1)}`,
+    method,
+    path: normalizedPath,
+    request: method === "GET" ? "{ }" : `${toPascalCase(slug || "Feature")}Request`,
+    response: `${toPascalCase(slug || "Feature")}Response`,
+    errors: ["400", "500"],
+  };
+}

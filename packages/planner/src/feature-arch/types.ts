@@ -246,6 +246,8 @@ export interface SynthesisRequest {
   targetWave: number;
   waveTokenBudget: number;
   integrationRoot?: string;
+  preCodePlan?: boolean;
+  priorFeatureIds?: string[];
   features: FeatureInput[];
   skeleton: SkeletonSnapshot;
   requirements: CatalogRequirement[];

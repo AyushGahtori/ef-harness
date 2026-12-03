@@ -201,6 +201,58 @@ export interface DaemonEvent {
   payload: unknown;
 }
 
+export type LiveActivityStageStatus = "pending" | "running" | "completed" | "failed";
+
+export interface LiveStageView {
+  readonly stage: string;
+  readonly status: LiveActivityStageStatus;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly elapsedMs: number | null;
+}
+
+export interface LiveThinkingBlockView {
+  readonly callId: string;
+  readonly projectId: string;
+  readonly stage: string;
+  readonly role: string;
+  readonly feature: string | null;
+  readonly label: string;
+  readonly model: string;
+  readonly reasoningEffort: string;
+  readonly status: "thinking" | "completed" | "failed";
+  readonly startedAt: number;
+  readonly elapsedMs: number;
+  readonly reasoningText: string;
+  readonly reasoningTokens: number;
+  readonly outputTokens: number;
+  readonly errorMessage?: string;
+  readonly expanded: boolean;
+  readonly userToggled: boolean;
+}
+
+export interface LiveCreatedFileView {
+  readonly projectId: string;
+  readonly stage: string;
+  readonly kind: string;
+  readonly filePath: string;
+  readonly relativePath: string;
+  readonly label: string;
+  readonly createdAt: number;
+}
+
+export interface LiveActivityViewModel {
+  readonly stages: readonly LiveStageView[];
+  readonly thinkingBlocks: readonly LiveThinkingBlockView[];
+  readonly createdFiles: readonly LiveCreatedFileView[];
+  readonly totalElapsedMs: number;
+  readonly isRunning: boolean;
+  readonly timelineExpanded: boolean;
+  readonly collapsedStages: Readonly<Record<string, boolean>>;
+  readonly activityNowMs: number;
+  readonly copiedFilePath: string | null;
+}
+
 /** One pipeline or build event, flattened for the top bar and tool surfaces. */
 export interface BuildActivity {
   readonly type: string;
@@ -209,6 +261,22 @@ export interface BuildActivity {
   readonly label: string;
   readonly detail: string;
   readonly atSeq: number;
+}
+
+/** Live discovery / chat thinking status pushed by the daemon while LLM steps run. */
+export interface DiscoveryActivityState {
+  readonly active: boolean;
+  readonly stage: string;
+  readonly label: string;
+  readonly detail: string;
+  readonly startedAt: number;
+}
+
+/** Sandbox availability / opt-in summary from `sections.sandbox`. */
+export interface SandboxStatusSummary {
+  readonly tier: string;
+  readonly provider: string | null;
+  readonly unsandboxedOptIn: boolean;
 }
 
 export interface DaemonSnapshot {
@@ -232,10 +300,16 @@ export interface DaemonSnapshot {
   board?: unknown;
   /** Latest pipeline/build event, so the shell can show live activity and enable Pause. */
   buildActivity?: BuildActivity | null;
+  /** Latest discovery / chat LLM thinking state pushed while discovery RPCs execute. */
+  discoveryActivity?: DiscoveryActivityState | null;
   /** Raw `sections.architecture` document (`{ revision, layout, outline }`) for the Canvas. */
   architecture?: unknown;
   /** Published live preview URL from `sections.preview`, or null when idle. */
   previewUrl?: string | null;
+  /** Active host sandbox tier / explicit unsandboxed opt-in status. */
+  sandboxStatus?: SandboxStatusSummary | null;
+  /** Reconnect snapshot of live thinking, stage progress, and created files. */
+  liveActivity?: LiveActivityViewModel | null;
 }
 
 export interface DaemonView {
@@ -257,8 +331,11 @@ export interface DaemonView {
   welcomeBack: WelcomeBackSnapshotSection | null;
   board: unknown;
   buildActivity: BuildActivity | null;
+  discoveryActivity: DiscoveryActivityState | null;
   architecture: unknown;
   previewUrl: string | null;
+  sandboxStatus: SandboxStatusSummary | null;
+  liveActivity: LiveActivityViewModel;
 }
 
 export interface ShellViewModel {
@@ -312,6 +389,8 @@ export interface ShellViewModel {
   discoveryFreeText: string;
   discoveryBusy: boolean;
   discoveryError: string;
+  discoveryActivity: DiscoveryActivityState | null;
+  activityElapsedSec: number;
   chosenForYouOpen: boolean;
   overrideCriterionId: string | null;
   overrideDraft: string;
@@ -327,8 +406,10 @@ export interface ShellViewModel {
   planPreset: string;
   planMessage: string;
   buildStartEnabled: boolean;
+  sandboxStatus?: SandboxStatusSummary | null;
   planPresetOptions: readonly string[];
   previewUrl: string | null;
+  liveActivity: LiveActivityViewModel;
 }
 
 export type AppUpdatePhase = "hidden" | "behind" | "updating" | "restarting" | "error";

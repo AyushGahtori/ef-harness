@@ -74,7 +74,18 @@ export class FeatureArchitectureSynthesizer {
         fields: persistedFields(node.fields),
       }));
     const ids = new Set<string>([...nodes.map((node) => node.id), ...existing]);
-    const edges = drafted.edges.filter((edge) => keepEdge(edge, ids));
+    const existingEdges = new Set<string>();
+    const existingEdgeRows = this.stateDb.writer
+      .prepare("SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL")
+      .all() as ReadonlyArray<{ src?: unknown; type?: unknown; dst?: unknown }>;
+    for (const row of existingEdgeRows) {
+      if (typeof row.src === "string" && typeof row.type === "string" && typeof row.dst === "string") {
+        existingEdges.add(`${row.src}\u0000${row.type}\u0000${row.dst}`);
+      }
+    }
+    const edges = drafted.edges.filter(
+      (edge) => keepEdge(edge, ids) && !existingEdges.has(`${edge.src}\u0000${edge.type}\u0000${edge.dst}`),
+    );
     try {
       repo.commitChangeSet({
         origin: "planner",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ExactQuoteEvidenceVerifier } from "../../src/prompts/index.js";
+import { ExactQuoteEvidenceVerifier, realignEvidenceSpans } from "../../src/prompts/index.js";
 import { developerTurn, locate } from "./helpers.js";
 
 describe("ExactQuoteEvidenceVerifier", () => {
@@ -112,5 +112,26 @@ describe("ExactQuoteEvidenceVerifier", () => {
       quote: "Email the totals at 10:45",
     });
     expect(accepted.accepted).toBe(true);
+  });
+
+  it("realignEvidenceSpans recovers off-by-N LLM character offsets while rejecting fabricated quotes", () => {
+    const turn = developerTurn(
+      "turn-0001",
+      "I wanna build horse tinder, it works just like tinder but for horses with OTP login.",
+    );
+    const verifier = new ExactQuoteEvidenceVerifier([turn]);
+
+    const misaligned = realignEvidenceSpans(
+      [turn],
+      [{ turn: "turn-0001", start: 0, end: 10, quote: "horse tinder" }],
+    );
+    expect(verifier.validateSpan(misaligned[0]!).accepted).toBe(true);
+    expect(turn.text.slice(misaligned[0]!.start, misaligned[0]!.end)).toBe("horse tinder");
+
+    const altered = realignEvidenceSpans(
+      [turn],
+      [{ turn: "turn-0001", start: 0, end: 15, quote: "horses with Stripe billing" }],
+    );
+    expect(verifier.validateSpan(altered[0]!).accepted).toBe(false);
   });
 });

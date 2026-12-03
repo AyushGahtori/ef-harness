@@ -24,9 +24,10 @@ export class DeterministicArchConsistencyGate {
     edges: readonly GraphEdge[];
     skeleton: SkeletonSnapshot;
     existingNames: readonly NameRegistration[];
+    priorNodeIds?: readonly string[];
   }): { ok: boolean; issues: ArchIssue[] } {
     const issues: ArchIssue[] = [];
-    const ids = new Set(input.nodes.map((node) => node.id));
+    const ids = new Set([...input.nodes.map((node) => node.id), ...(input.priorNodeIds ?? [])]);
     this.dangling(input.nodes, input.edges, ids, issues);
     this.names(input.nodes, input.existingNames, issues);
     this.rules(input.nodes, issues);

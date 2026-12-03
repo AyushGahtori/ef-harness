@@ -64,7 +64,7 @@ export class JitFeatureArchitectureSynthesizer {
     if (request.features.length === 0) {
       return this.rejected(request, [issue("empty_wave", "A wave needs at least one feature.")], [], null, [], 0, ceiling);
     }
-    if (request.targetWave >= 2 && !request.integrationRoot) {
+    if (request.targetWave >= 2 && !request.preCodePlan && !request.integrationRoot) {
       return this.rejected(
         request,
         [issue("missing_integration_reality", "Wave N+1 feature architecture requires the merged harness/integration tree.")],
@@ -77,7 +77,7 @@ export class JitFeatureArchitectureSynthesizer {
     }
 
     let observed: ObservedReality | null = null;
-    if (request.targetWave >= 2 && request.integrationRoot) {
+    if (request.targetWave >= 2 && !request.preCodePlan && request.integrationRoot) {
       const scanned = this.anchor.scan(request.integrationRoot);
       if (!scanned.ok) {
         return this.rejected(
@@ -131,6 +131,7 @@ export class JitFeatureArchitectureSynthesizer {
         edges: built.edges,
         skeleton: request.skeleton,
         existingNames: request.existingNames ?? [],
+        ...(request.priorFeatureIds ? { priorNodeIds: request.priorFeatureIds } : {}),
       }).issues,
     );
     const shardSet = this.sharder.shard(built.nodes);

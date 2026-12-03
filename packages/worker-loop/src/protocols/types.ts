@@ -39,6 +39,9 @@ export type StopReason = (typeof STOP_REASONS)[number];
 export const TOOL_KINDS = ["function", "custom", "hosted"] as const;
 export type ToolKind = (typeof TOOL_KINDS)[number];
 
+export const REASONING_EFFORTS = ["off", "low", "high", "max"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
 export interface RouteConstraints {
   readonly protocol: ProtocolFamily;
   readonly allowedRoutes: readonly ModelRoute[];
@@ -94,6 +97,7 @@ export interface ToolCallItem {
 
 export type StreamEvent =
   | { readonly type: "text_delta"; readonly text: string }
+  | { readonly type: "reasoning_delta"; readonly text: string }
   | { readonly type: "reasoning_item"; readonly item: OpaqueReplayItem }
   | { readonly type: "thinking_block"; readonly thinking: string; readonly signature: string }
   | {
@@ -166,6 +170,7 @@ export interface ModelTurnRequest {
   readonly store?: boolean;
   readonly responseSchema?: Readonly<Record<string, unknown>>;
   readonly expectJson?: boolean;
+  readonly reasoningEffort?: ReasoningEffort;
   readonly includeEncryptedReasoning?: boolean;
 }
 

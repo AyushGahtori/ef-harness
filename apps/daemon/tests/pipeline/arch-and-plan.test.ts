@@ -16,6 +16,7 @@ import {
   openCanvasDaemonSession,
 } from "../../src/canvas/session.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
+import { buildArchitectureRequirements, buildPlanningInputs } from "../../src/pipeline/pipeline-orchestrator.js";
 import { DEFAULT_MAX_LEAF_TASKS_TOTAL, PlanningStage } from "../../src/pipeline/planning-stage.js";
 
 const closers: Array<() => Promise<void> | void> = [];
@@ -899,5 +900,59 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
       expect(result.message.length).toBeLessThanOrEqual(450);
       expect(result.violations.length).toBeGreaterThan(0);
     }
+  });
+
+  it("marks root features with dependsOn=[] as verticalSlice when F-Auth alphabetically precedes F-Core and compacts matrix cells", () => {
+    const expandedSpec = {
+      workItemId: "wi-alpha",
+      projectId: "proj-alpha",
+      title: "Horse Tinder",
+      profile: "web_saas" as const,
+      decisions: [],
+      requirements: [
+        { id: "REQ-CORE", text: "Show horse swipe deck", earsText: "When user opens deck, show horses.", basis: "explicit" as const },
+        { id: "REQ-SUB", text: "Pay via Stripe", earsText: "When user pays subscription billing.", basis: "proposed" as const },
+      ],
+      cells: Array.from({ length: 120 }, (_, i) => ({
+        cellId: `C-${i}`,
+        matrixId: `M0${(i % 4) + 1}`,
+        title: `M0${(i % 4) + 1} Subject${i % 6}: action${i}`,
+        disposition: "filled" as const,
+        earsText: `Rule for Subject${i % 6} action ${i}`,
+        basis: "derived" as const,
+      })),
+      touches: ["interactive_ui" as const],
+    };
+
+    const compacted = buildArchitectureRequirements(expandedSpec as never, ["no_payments"]);
+    expect(compacted.length).toBeLessThanOrEqual(40);
+    expect(compacted.some((r) => /Stripe|subscription/i.test(r.text))).toBe(false);
+
+    const arch = {
+      status: "accepted" as const,
+      accepted: true as const,
+      projectId: "proj-alpha",
+      revisionId: "rev-1",
+      nodes: [
+        { id: "F-Auth", kind: "feature" as const, title: "Authentication", text: "OTP login", status: "active" as const, fields: {} },
+        { id: "F-Core", kind: "feature" as const, title: "Swipe Deck", text: "Core swipe deck", status: "active" as const, fields: {} },
+      ],
+      edges: [
+        { src: "F-Auth", type: "depends_on" as const, dst: "F-Core" },
+      ],
+      owners: {},
+      wordCount: 100,
+      synthesis: {} as never,
+      gateReport: {} as never,
+      lockedSkeleton: {} as never,
+      canvasRevision: null,
+    };
+
+    const inputs = buildPlanningInputs(expandedSpec as never, arch);
+    const fAuth = inputs.features.find((f) => f.id === "F-Auth");
+    const fCore = inputs.features.find((f) => f.id === "F-Core");
+    expect(fAuth?.dependsOn).toEqual(["F-Core"]);
+    expect(fAuth?.verticalSlice).toBe(false);
+    expect(fCore?.verticalSlice).toBe(true);
   });
 });

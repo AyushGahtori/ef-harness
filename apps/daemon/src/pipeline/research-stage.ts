@@ -35,6 +35,7 @@ import {
   type UnverifiedFinding,
   type VerifiedBy,
 } from "@ef-harness/research-engine";
+import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 
@@ -145,6 +146,7 @@ export interface ResearchStageOptions {
   readonly network?: "enabled" | "denied";
   readonly now?: () => number;
   readonly extraAllowHosts?: readonly string[];
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
 }
 
 export interface ResearchStageRunInput {
@@ -187,6 +189,7 @@ export class ResearchStage {
   private readonly defaultNetwork: "enabled" | "denied";
   private readonly now: () => number;
   private readonly defaultExtraAllowHosts: readonly string[];
+  private readonly onActivity: ResearchStageOptions["onActivity"];
 
   constructor(options: ResearchStageOptions = {}) {
     this.defaultBroker = options.broker;
@@ -199,6 +202,7 @@ export class ResearchStage {
     this.defaultNetwork = options.network ?? "enabled";
     this.now = options.now ?? (() => Date.now());
     this.defaultExtraAllowHosts = options.extraAllowHosts ?? [];
+    this.onActivity = options.onActivity;
   }
 
   evaluateRiskTriggers(
@@ -298,7 +302,7 @@ export class ResearchStage {
             toVersion: "1.0",
             kindHint: "service",
             riskTags: ["webhook"],
-            docUrl: `https://nodejs.org/api/${lib}`,
+            docUrl: curatedDocUrlForLibrary(lib),
             targetNodeIds: targets,
           },
         });
@@ -320,7 +324,7 @@ export class ResearchStage {
             toVersion: "1.0",
             kindHint: "database",
             riskTags: ["db"],
-            docUrl: "https://nodejs.org/api/sqlite",
+            docUrl: curatedDocUrlForLibrary(lib) || "https://nodejs.org/api/sqlite.html",
             targetNodeIds: targets,
           },
         });
@@ -360,7 +364,7 @@ export class ResearchStage {
           toVersion: "1.0",
           kindHint: "service",
           riskTags: ["webhook"],
-          docUrl: "https://nodejs.org/api/crypto",
+          docUrl: "https://nodejs.org/api/crypto.html",
           targetNodeIds: defaultTargets,
         },
       });
@@ -446,6 +450,7 @@ export class ResearchStage {
   }
 
   async run(input: ResearchStageRunInput): Promise<ResearchStageResult> {
+    void this.onActivity;
     const stack = input.stack ?? [];
     const triggers = this.evaluateRiskTriggers(input.expandedSpec, stack);
 
@@ -479,6 +484,7 @@ export class ResearchStage {
 
     try {
       const capturedExcerpts = new Map<string, string>();
+      const failedDocUrls = new Set<string>();
       const baseFetcher =
         input.fetcher ??
         this.defaultFetcher ??
@@ -493,8 +499,14 @@ export class ResearchStage {
               fetchedAt: outcome.result.fetchedAt,
               pageVersion: outcome.result.detectedVersion ?? "0.0",
             });
-            capturedExcerpts.set(outcome.result.finalUrl, clean.plainText);
-            capturedExcerpts.set(outcome.result.url, clean.plainText);
+            if (clean.plainText.trim().length > 0) {
+              capturedExcerpts.set(outcome.result.finalUrl, clean.plainText);
+              capturedExcerpts.set(outcome.result.url, clean.plainText);
+            } else {
+              failedDocUrls.add(url);
+            }
+          } else {
+            failedDocUrls.add(url);
           }
           return outcome;
         },
@@ -508,8 +520,14 @@ export class ResearchStage {
                     fetchedAt: outcome.result.fetchedAt,
                     pageVersion: outcome.result.detectedVersion ?? "0.0",
                   });
-                  capturedExcerpts.set(outcome.result.finalUrl, clean.plainText);
-                  capturedExcerpts.set(outcome.result.url, clean.plainText);
+                  if (clean.plainText.trim().length > 0) {
+                    capturedExcerpts.set(outcome.result.finalUrl, clean.plainText);
+                    capturedExcerpts.set(outcome.result.url, clean.plainText);
+                  } else {
+                    failedDocUrls.add(url);
+                  }
+                } else {
+                  failedDocUrls.add(url);
                 }
                 return outcome;
               },
@@ -517,7 +535,22 @@ export class ResearchStage {
           : {}),
       };
 
-      const model = this.resolveModel(input.model, input.modelGateway);
+      const baseModel = this.resolveModel(input.model, input.modelGateway);
+      const model: FeatureResearcherModel = {
+        async complete(prompt) {
+          const excerptsText = (prompt as { readonly excerpts?: readonly { readonly sourceUrl?: string; readonly text?: string }[] }).excerpts;
+          const hasNonEmptyExcerpt = Array.isArray(excerptsText)
+            ? excerptsText.some((e) => typeof e?.text === "string" && e.text.trim().length > 0)
+            : capturedExcerpts.size > 0;
+          if (!hasNonEmptyExcerpt && failedDocUrls.size > 0) {
+            return {
+              tokens: 0,
+              output: { blocked: true, reason: "doc_fetch_unavailable" },
+            };
+          }
+          return baseModel.complete(prompt);
+        },
+      };
       const orchestrator = new FeatureResearchOrchestrator({
         fetcher: trackingFetcher,
         model,
@@ -679,8 +712,39 @@ function openCacheLayer(input: {
   };
 }
 
+const CURATED_DOC_URLS: Readonly<Record<string, string>> = {
+  firebase: "https://firebase.google.com/docs/auth/web/start",
+  firestore: "https://firebase.google.com/docs/firestore",
+  stripe: "https://docs.stripe.com/api",
+  nextjs: "https://nextjs.org/docs",
+  "next.js": "https://nextjs.org/docs",
+  supabase: "https://supabase.com/docs",
+  prisma: "https://www.prisma.io/docs",
+  drizzle: "https://orm.drizzle.team/docs/overview",
+  postgres: "https://www.postgresql.org/docs/current/",
+  postgresql: "https://www.postgresql.org/docs/current/",
+  sqlite: "https://www.sqlite.org/docs.html",
+  "better-sqlite3": "https://github.com/WiseLibs/better-sqlite3/blob/master/docs/api.md",
+  tailwindcss: "https://tailwindcss.com/docs",
+  tailwind: "https://tailwindcss.com/docs",
+  react: "https://react.dev/reference/react",
+  clerk: "https://clerk.com/docs",
+  vitest: "https://vitest.dev/guide/",
+  playwright: "https://playwright.dev/docs/intro",
+  paypal: "https://developer.paypal.com/api/rest/",
+  twilio: "https://www.twilio.com/docs",
+  resend: "https://resend.com/docs",
+  sendgrid: "https://docs.sendgrid.com/",
+  webhook: "https://docs.stripe.com/webhooks",
+};
+
+function curatedDocUrlForLibrary(lib: string): string {
+  const key = lib.trim().toLowerCase();
+  return CURATED_DOC_URLS[key] ?? `https://nodejs.org/api/${encodeURIComponent(key)}.html`;
+}
+
 function createGatewayResearchModel(gateway: ModelGateway): FeatureResearcherModel {
-  const adapter = gateway.adapterForRole("planner");
+  const adapter = gateway.adapterForRole("discoveryPrimary");
   return {
     async complete(prompt: FeatureResearcherPrompt): Promise<FeatureResearcherCompletion> {
       const response = await adapter.completeJson({
@@ -690,6 +754,9 @@ function createGatewayResearchModel(gateway: ModelGateway): FeatureResearcherMod
           "Return exactly one valid JSON object matching FeatureResearcherV1 ({ id, topic, claims, constraints, edge_cases, failure_modes, open_contradictions } or { blocked: true, reason }).",
         messages: [{ role: "user", text: JSON.stringify(prompt) }],
         feature: "research:feature-researcher",
+        stage: "research",
+        activityLabel: "Research",
+        taskProfile: { kind: "research" },
       });
       return {
         output: response.parsed,

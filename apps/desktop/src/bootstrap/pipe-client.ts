@@ -35,6 +35,7 @@ export class PipeClientBridge {
   private connecting = false;
   private stopped = false;
   private readonly codec = new FrameCodec();
+  private readonly pendingOutgoing: Buffer[] = [];
 
   constructor(private readonly options: PipeClientOptions) {}
 
@@ -63,16 +64,17 @@ export class PipeClientBridge {
         log(this.options.profileDir, `renderer message dropped ${peek(event.data)} / ${peek(event)}`);
         return;
       }
-      if (!this.socket) {
-        log(this.options.profileDir, "renderer message before the pipe socket was open");
-        return;
-      }
       const bytes = Buffer.from(payload);
+      if (bytes.byteLength === 0) return;
       const method = framedMethod(bytes);
       if (method === "snapshot.get" || method === "events.subscribe") {
         log(this.options.profileDir, `rpc ${method}`);
       }
-      if (bytes.byteLength > 0) this.socket.write(bytes);
+      if (!this.socket || !this.authed) {
+        this.pendingOutgoing.push(bytes);
+        return;
+      }
+      this.socket.write(bytes);
     });
     if (this.authed) {
       port.postMessage({ type: "status", status: "connected" });
@@ -146,6 +148,10 @@ export class PipeClientBridge {
           this.authed = true;
           this.connecting = false;
           log(this.options.profileDir, "rpc session.hello");
+          while (this.pendingOutgoing.length > 0) {
+            const pending = this.pendingOutgoing.shift();
+            if (pending) next.write(pending);
+          }
           this.postStatus("connected");
         }
         continue;

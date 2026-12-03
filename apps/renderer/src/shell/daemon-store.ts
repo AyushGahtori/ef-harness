@@ -16,6 +16,7 @@ import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/type
 import { boardSnapshotFromPayload } from "../cockpit/board/apply-projection.js";
 import type { AnimationFrameClock } from "./clock.js";
 import type { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
+import { cloneLiveActivity, emptyLiveActivity, parseLiveActivity, reduceLiveActivity } from "./live-activity-state.js";
 import type {
   ApiSpend,
   BuildActivity,
@@ -34,6 +35,7 @@ import type {
   ProjectSnapshotInfo,
   RunMode,
   RuntimeSnapshotSection,
+  SandboxStatusSummary,
   SpendEntry,
   SpendState,
   SteeringSnapshotSection,
@@ -242,6 +244,7 @@ export function createDaemonSnapshot(
     runtime?: RuntimeSnapshotSection | null;
     steering?: SteeringSnapshotSection | null;
     welcomeBack?: WelcomeBackSnapshotSection | null;
+    sandboxStatus?: SandboxStatusSummary | null;
   } = {},
 ): DaemonSnapshot {
   const models = patch.models ?? null;
@@ -279,6 +282,8 @@ export function createDaemonSnapshot(
     board: patch.board ?? null,
     architecture: patch.architecture ?? null,
     previewUrl: patch.previewUrl ?? null,
+    sandboxStatus: patch.sandboxStatus ?? null,
+    liveActivity: patch.liveActivity ? cloneLiveActivity(patch.liveActivity) : emptyLiveActivity(),
   };
 }
 
@@ -347,7 +352,14 @@ export class DaemonStore {
   }
 
   hydrate(snapshot: DaemonSnapshot): void {
+    const previous = this.viewState?.liveActivity;
     this.viewState = cloneSnapshot(snapshot);
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: snapshot.liveActivity
+        ? parseLiveActivity(snapshot.liveActivity, previous)
+        : previous ?? this.viewState.liveActivity,
+    };
     // The board section is a `{ revision, tasks, capacity }` document; feed the cockpit store so
     // the Board tab projects real task states instead of an empty fixture.
     const board = boardSnapshotFromPayload(snapshot.board ?? null);
@@ -428,6 +440,78 @@ export class DaemonStore {
 
   setWelcomeBack(welcomeBack: WelcomeBackSnapshotSection | null): void {
     this.viewState = { ...this.viewState, welcomeBack: cloneWelcomeBack(welcomeBack) };
+    this.emit();
+  }
+
+  setSandboxStatus(sandboxStatus: SandboxStatusSummary | null): void {
+    this.viewState = { ...this.viewState, sandboxStatus: sandboxStatus ? { ...sandboxStatus } : null };
+    this.emit();
+  }
+
+  noteActivityNow(nowMs: number): void {
+    if (this.viewState.liveActivity.activityNowMs === nowMs) return;
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: reduceLiveActivity(
+        { ...this.viewState.liveActivity, activityNowMs: nowMs },
+        "model.thinking.delta",
+        {},
+      ),
+    };
+    const activity = this.viewState.liveActivity;
+    const now = nowMs;
+    const totalElapsedMs = activity.stages.reduce((sum, stage) => {
+      if (stage.status === "running" && stage.startedAt !== null) return sum + Math.max(0, now - stage.startedAt);
+      return sum + (stage.elapsedMs ?? 0);
+    }, 0);
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: { ...activity, activityNowMs: nowMs, totalElapsedMs },
+    };
+    this.emit();
+  }
+
+  toggleActivityTimeline(): void {
+    const activity = this.viewState.liveActivity;
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: { ...activity, timelineExpanded: !activity.timelineExpanded },
+    };
+    this.emit();
+  }
+
+  toggleActivityStage(stage: string): void {
+    const activity = this.viewState.liveActivity;
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: {
+        ...activity,
+        collapsedStages: { ...activity.collapsedStages, [stage]: !activity.collapsedStages[stage] },
+      },
+    };
+    this.emit();
+  }
+
+  toggleThinkingBlock(callId: string): void {
+    const activity = this.viewState.liveActivity;
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: {
+        ...activity,
+        thinkingBlocks: activity.thinkingBlocks.map((block) =>
+          block.callId === callId ? { ...block, expanded: !block.expanded, userToggled: true } : block,
+        ),
+      },
+    };
+    this.emit();
+  }
+
+  noteCopiedFile(filePath: string): void {
+    const activity = this.viewState.liveActivity;
+    this.viewState = {
+      ...this.viewState,
+      liveActivity: { ...activity, copiedFilePath: filePath },
+    };
     this.emit();
   }
 
@@ -520,6 +604,27 @@ export class DaemonStore {
       next = { ...next, previewUrl: url };
       changed = true;
     }
+    if ("sandbox" in sections) {
+      const raw = sections.sandbox;
+      if (raw === null) {
+        next = { ...next, sandboxStatus: null };
+        changed = true;
+      } else if (isRecord(raw) && typeof raw.tier === "string") {
+        next = {
+          ...next,
+          sandboxStatus: {
+            tier: raw.tier,
+            provider: typeof raw.provider === "string" ? raw.provider : null,
+            unsandboxedOptIn: raw.unsandboxedOptIn === true,
+          },
+        };
+        changed = true;
+      }
+    }
+    if ("liveActivity" in sections) {
+      next = { ...next, liveActivity: parseLiveActivity(sections.liveActivity, next.liveActivity) };
+      changed = true;
+    }
     if (changed) {
       this.viewState = next;
       this.emit();
@@ -583,7 +688,20 @@ export class DaemonStore {
       return;
     }
     if (event.type === "spend.updated" && isSpendState(payload)) {
-      this.viewState = { ...this.viewState, spend: payload };
+      const spentMicroUsd =
+        payload.active.kind === "api" ? Math.round(payload.active.spentUsd * 1_000_000) : null;
+      this.viewState = {
+        ...this.viewState,
+        spend: payload,
+        ...(spentMicroUsd !== null && this.viewState.models
+          ? {
+              models: {
+                ...this.viewState.models,
+                spentMicroUsd,
+              },
+            }
+          : {}),
+      };
       return;
     }
     if (event.type === "inbox.updated" && isRecord(payload) && Array.isArray(payload.items)) {
@@ -603,9 +721,25 @@ export class DaemonStore {
     }
     // Pipeline and build events are the only live signal for a real run: without them the top bar
     // stays idle (so Pause all is disabled) and the tool surfaces never refresh mid-build.
+    if (
+      event.type === "model.thinking.started" ||
+      event.type === "model.thinking.delta" ||
+      event.type === "model.thinking.completed" ||
+      event.type === "artifact.file_created"
+    ) {
+      this.viewState = {
+        ...this.viewState,
+        liveActivity: reduceLiveActivity(this.viewState.liveActivity, event.type, payload),
+      };
+      return;
+    }
     if (event.type.startsWith("pipeline.") || event.type.startsWith("build.")) {
       const activity = readBuildActivity(event.type, payload, event.seq);
       const patch = readPipelineStatePatch(event.type, payload, this.viewState);
+      const liveActivity =
+        event.type === "pipeline.stage"
+          ? reduceLiveActivity(this.viewState.liveActivity, event.type, payload)
+          : this.viewState.liveActivity;
       this.viewState = {
         ...this.viewState,
         run: activity.running
@@ -614,6 +748,7 @@ export class DaemonStore {
             ? "idle"
             : this.viewState.run,
         buildActivity: activity,
+        liveActivity,
         ...patch,
       };
       return;
@@ -666,7 +801,31 @@ export class DaemonStore {
           discovery: { ...current, chosenForYou: [...chosenForYou] },
         };
       }
+      return;
     }
+    if (event.type === "discovery.activity" && isRecord(payload)) {
+      const active = payload.active === true;
+      const stage = typeof payload.stage === "string" ? payload.stage : active ? "thinking" : "idle";
+      const label = typeof payload.label === "string" ? payload.label : "";
+      const detail = typeof payload.detail === "string" ? payload.detail : "";
+      const startedAt = typeof payload.startedAt === "number" && Number.isFinite(payload.startedAt)
+        ? payload.startedAt
+        : Date.now();
+      this.viewState = {
+        ...this.viewState,
+        discoveryActivity: active
+          ? { active: true, stage, label: label || "Thinking...", detail, startedAt }
+          : null,
+      };
+    }
+  }
+
+  setDiscoveryActivity(activity: import("./types.js").DiscoveryActivityState | null): void {
+    this.viewState = {
+      ...this.viewState,
+      discoveryActivity: activity ? { ...activity } : null,
+    };
+    this.emit();
   }
 
   private emit(): void {
@@ -763,8 +922,11 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     welcomeBack: cloneWelcomeBack(snapshot.welcomeBack),
     board: snapshot.board ?? null,
     buildActivity: snapshot.buildActivity ?? null,
+    discoveryActivity: snapshot.discoveryActivity ? { ...snapshot.discoveryActivity } : null,
     architecture: snapshot.architecture ?? null,
     previewUrl: snapshot.previewUrl ?? null,
+    sandboxStatus: snapshot.sandboxStatus ? { ...snapshot.sandboxStatus } : null,
+    liveActivity: cloneLiveActivity(snapshot.liveActivity),
   };
 }
 
@@ -877,7 +1039,12 @@ function readBuildActivity(type: string, payload: unknown, seq: number): BuildAc
   return { type, running, taskId, label, detail, atSeq: seq };
 }
 
-function emptyPlanSection(status: PlanSnapshotSection["status"], stage: string, error: string | null): PlanSnapshotSection {
+function emptyPlanSection(
+  status: PlanSnapshotSection["status"],
+  stage: string,
+  error: string | null,
+  failurePacketPath?: string | null,
+): PlanSnapshotSection {
   return {
     status,
     planId: null,
@@ -892,6 +1059,7 @@ function emptyPlanSection(status: PlanSnapshotSection["status"], stage: string, 
     exportedFiles: [],
     error,
     updatedAt: null,
+    ...(failurePacketPath ? { failurePacketPath } : {}),
   };
 }
 
@@ -899,7 +1067,7 @@ function readPipelineStatePatch(
   type: string,
   payload: unknown,
   current: DaemonView,
-): Partial<Pick<DaemonView, "plan" | "projectInfo" | "discovery">> {
+): Partial<Pick<DaemonView, "plan" | "projectInfo" | "discovery" | "project">> {
   if (!type.startsWith("pipeline.") || !isRecord(payload)) return {};
   const stage = typeof payload.stage === "string" ? payload.stage : current.plan?.stage ?? "idle";
   const basePlan = current.plan;
@@ -915,6 +1083,7 @@ function readPipelineStatePatch(
       ...(current.projectInfo
         ? {
             projectInfo: { ...current.projectInfo, phase: nextPhase },
+            project: { ...current.project, branch: nextPhase },
           }
         : {}),
       ...(current.discovery ? { discovery: { ...current.discovery, phase: nextPhase } } : {}),
@@ -925,10 +1094,24 @@ function readPipelineStatePatch(
     const message = typeof payload.message === "string" && payload.message.length > 0
       ? payload.message
       : "Planning pipeline failed.";
+    const failurePacketPath = typeof payload.failurePacketPath === "string" ? payload.failurePacketPath : null;
     return {
       plan: basePlan
-        ? { ...basePlan, status: "rejected", stage, error: message }
-        : emptyPlanSection("rejected", stage, message),
+        ? {
+            ...basePlan,
+            status: "rejected",
+            stage,
+            error: message,
+            ...(failurePacketPath ? { failurePacketPath } : {}),
+          }
+        : emptyPlanSection("rejected", stage, message, failurePacketPath),
+      ...(current.projectInfo
+        ? {
+            projectInfo: { ...current.projectInfo, phase: "discovering" },
+            project: { ...current.project, branch: "discovering" },
+          }
+        : {}),
+      ...(current.discovery ? { discovery: { ...current.discovery, phase: "discovering" } } : {}),
     };
   }
 
@@ -940,7 +1123,12 @@ function readPipelineStatePatch(
       plan: basePlan
         ? { ...basePlan, status: "reopen_discovery", stage, error: reason }
         : emptyPlanSection("reopen_discovery", stage, reason),
-      ...(current.projectInfo ? { projectInfo: { ...current.projectInfo, phase: "discovering" } } : {}),
+      ...(current.projectInfo
+        ? {
+            projectInfo: { ...current.projectInfo, phase: "discovering" },
+            project: { ...current.project, branch: "discovering" },
+          }
+        : {}),
       ...(current.discovery ? { discovery: { ...current.discovery, phase: "discovering" } } : {}),
     };
   }
@@ -950,7 +1138,12 @@ function readPipelineStatePatch(
       plan: basePlan
         ? { ...basePlan, status: "ready", stage: "plan_preview", error: null }
         : emptyPlanSection("ready", "plan_preview", null),
-      ...(current.projectInfo ? { projectInfo: { ...current.projectInfo, phase: "plan_preview" } } : {}),
+      ...(current.projectInfo
+        ? {
+            projectInfo: { ...current.projectInfo, phase: "plan_preview" },
+            project: { ...current.project, branch: "plan_preview" },
+          }
+        : {}),
       ...(current.discovery ? { discovery: { ...current.discovery, phase: "plan_preview" } } : {}),
     };
   }

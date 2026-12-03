@@ -63,7 +63,8 @@ export class SystemArchitectureSynthesizer {
     }
 
     this.seed(input);
-    let parsed = parseArchitectOutput(await this.complete(input, 0, []));
+    let lastDraftRaw = await this.complete(input, 0, [], "");
+    let parsed = parseArchitectOutput(lastDraftRaw);
     let skeleton: SystemSkeleton | null = parsed.kind === "skeleton" ? parsed.skeleton : null;
     let blocking = this.openingViolations(parsed, input);
     let passes = 0;
@@ -74,7 +75,8 @@ export class SystemArchitectureSynthesizer {
 
     while (passes < MAX_REPAIR_PASSES && blocking.some((item) => isRepairable(item.code))) {
       passes += 1;
-      parsed = parseArchitectOutput(await this.complete(input, passes, blocking));
+      lastDraftRaw = await this.complete(input, passes, blocking, lastDraftRaw);
+      parsed = parseArchitectOutput(lastDraftRaw);
       if (parsed.kind === "blocked") {
         blocking = [...parsed.violations];
         skeleton = null;
@@ -150,6 +152,7 @@ export class SystemArchitectureSynthesizer {
     input: SynthesisInput,
     repairPass: number,
     violations: readonly ArchitectureViolation[],
+    previousDraft: string,
   ): Promise<string> {
     return this.model.complete({
       attempt: "system-architect@1",
@@ -157,7 +160,7 @@ export class SystemArchitectureSynthesizer {
       contractId: "system-architect@1",
       repairPass,
       violations,
-      prompt: buildPrompt(input, repairPass, violations),
+      prompt: buildPrompt(input, repairPass, violations, previousDraft),
     });
   }
 
@@ -309,35 +312,35 @@ function buildPrompt(
   input: SynthesisInput,
   repairPass: number,
   violations: readonly ArchitectureViolation[],
+  previousDraft: string,
 ): string {
-  const compactReqs = input.requirements.length > 40;
   const lines = [
     "contract: system-architect@1",
-    "Design the smallest upfront system skeleton that satisfies every cited requirement.",
-    "Stay within 2500 words. Do not write a 50-page monolith.",
+    "Design a complete, thorough, cohesive, production-grade system architecture that faithfully implements every aspect of the user's product brief, settled decisions, requirements, and research facts.",
+    "Define concrete normalized entities, typed contracts, realistic routes, domain events, env entries, risks, rules, and grounded ADRs.",
+    "Keep feature_map an acyclic depends_on graph that implements every supplied requirement ID.",
     SYSTEM_ARCHITECT_SCHEMA_GUIDE,
     `mode: ${input.mode}`,
     "decisions:",
     ...input.decisions.map(
-      (item) => `- ${item.id} (${item.basis}): ${item.title} — ${truncatePromptText(item.text, 240)}`,
+      (item) => `- ${item.id} (${item.basis}): ${item.title} — ${truncatePromptText(item.text, 1_200)}`,
     ),
     `requirements (${input.requirements.length}):`,
-    ...input.requirements.map((item) =>
-      compactReqs
-        ? `- ${item.id} [${item.kind}]: ${truncatePromptText(item.title, 100)}`
-        : `- ${item.id} [${item.kind}]: ${truncatePromptText(item.title, 80)} — ${truncatePromptText(item.text, 180)}`,
+    ...input.requirements.map(
+      (item) =>
+        `- ${item.id} [${item.kind}]: ${truncatePromptText(item.title, 200)} — ${truncatePromptText(item.text, 800)}`,
     ),
     "research:",
     ...(input.researchFacts.length > 0
       ? input.researchFacts.map(
-          (item) => `- ${item.id}: ${item.title} — ${truncatePromptText(item.text, 200)}`,
+          (item) => `- ${item.id}: ${item.title} — ${truncatePromptText(item.text, 1_000)}`,
         )
       : ["- (none)"]),
     "rules:",
     ...(input.crossCuttingRules.length > 0
       ? input.crossCuttingRules.map(
           (item) =>
-            `- ${item.id} [${item.checkKind}] scope=${JSON.stringify(item.scope)}: ${truncatePromptText(item.text, 180)}`,
+            `- ${item.id} [${item.checkKind}] scope=${JSON.stringify(item.scope)}: ${truncatePromptText(item.text, 600)}`,
         )
       : ["- (none)"]),
   ];
@@ -349,6 +352,13 @@ function buildPrompt(
   if (repairPass > 0) {
     lines.push(`repair pass ${repairPass} of ${MAX_REPAIR_PASSES}`);
     lines.push(`violations: ${JSON.stringify(violations)}`);
+    const prior = previousDraft.length > 40_000 ? previousDraft.slice(0, 40_000) : previousDraft;
+    if (prior.trim().length > 0) {
+      lines.push(
+        "Repair ONLY the listed violations in your previous architecture JSON below. Preserve all valid components, entities, contracts, routes, events, ADRs, and diagrams — do not shrink or degrade the architecture.",
+      );
+      lines.push(prior);
+    }
   }
   return lines.join("\n");
 }

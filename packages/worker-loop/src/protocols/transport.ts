@@ -205,6 +205,19 @@ export async function* postProviderStream(
           endSpan("error", { errorKind: "unknown_timeout" });
           throw timeout;
         }
+        if (isTransientStreamDrop(error)) {
+          const partial = settleCutoff(applyHeaderCost(translator.usage(), headerMeta), streamed);
+          const dropped = new NormalizedModelError({
+            kind: "stream_terminated",
+            message: error instanceof Error ? error.message : "provider stream terminated mid-response",
+            isProviderSchedulingError: false,
+            clientRequestId: prepared.clientRequestId,
+            idempotencyKey: prepared.idempotencyKey,
+            partialUsage: partial,
+          });
+          endSpan("error", { errorKind: "stream_terminated", outputTokens: partial.outputTokens });
+          throw dropped;
+        }
         endSpan("error", { errorKind: "unknown" });
         throw error;
       }
@@ -329,12 +342,30 @@ function classifyTransportFailure(
     return new UnknownOutcomeTimeoutError(input.clientRequestId, input.idempotencyKey);
   }
   const message = error instanceof Error ? error.message : "provider request failed";
+  const kind = isTransientStreamDrop(error) ? "stream_terminated" : "unknown";
   return new NormalizedModelError({
-    kind: "unknown",
+    kind,
     message,
     clientRequestId: input.clientRequestId,
     idempotencyKey: input.idempotencyKey,
   });
+}
+
+function isTransientStreamDrop(error: unknown): boolean {
+  const parts: string[] = [];
+  if (error instanceof Error) {
+    parts.push(error.name, error.message);
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause instanceof Error) parts.push(cause.name, cause.message, String((cause as { code?: unknown }).code ?? ""));
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") parts.push(code);
+  } else if (typeof error === "string") {
+    parts.push(error);
+  }
+  const combined = parts.join(" ");
+  return /\b(?:terminated|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|UND_ERR_BODY_TIMEOUT|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|PREMATURE_CLOSE)\b/i.test(
+    combined,
+  );
 }
 
 function isAbortError(error: unknown): boolean {

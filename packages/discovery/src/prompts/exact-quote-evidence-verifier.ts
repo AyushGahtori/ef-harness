@@ -48,6 +48,88 @@ function result(
   };
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function closestOccurrence(text: string, needle: string, hintStart: number, caseInsensitive: boolean): { start: number; end: number } | null {
+  const haystack = caseInsensitive ? text.toLowerCase() : text;
+  const target = caseInsensitive ? needle.toLowerCase() : needle;
+  if (target.length === 0) return null;
+  let bestStart = -1;
+  let bestDist = Infinity;
+  let from = 0;
+  while (from <= haystack.length - target.length) {
+    const idx = haystack.indexOf(target, from);
+    if (idx < 0) break;
+    const dist = Math.abs(idx - hintStart);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestStart = idx;
+    }
+    from = idx + 1;
+  }
+  return bestStart >= 0 ? { start: bestStart, end: bestStart + needle.length } : null;
+}
+
+/**
+ * Re-aligns LLM-emitted evidence span `[start, end)` offsets deterministically when the quoted
+ * text exists verbatim (or modulo whitespace) inside the referenced developer turn.
+ * Leaves hallucinated quotes and non-developer turns untouched so the verifier rejects them.
+ */
+export function realignEvidenceSpans(
+  turns: readonly DiscoveryTurn[],
+  spans: readonly EvidenceSpan[],
+): EvidenceSpan[] {
+  return spans.map((span) => {
+    const turn = turns.find((candidate) => candidate.id === span.turn);
+    if (!turn || turn.author !== "developer") return span;
+    const quote = span.quote.trim();
+    if (quote.length === 0) return span;
+    const text = turn.text;
+    const validBounds =
+      Number.isInteger(span.start) &&
+      Number.isInteger(span.end) &&
+      span.start >= 0 &&
+      span.end > span.start &&
+      span.end <= text.length;
+    if (validBounds && normalizeQuoteForMatch(text.slice(span.start, span.end)) === normalizeQuoteForMatch(quote)) {
+      return span;
+    }
+    const hint = Number.isFinite(span.start) ? Math.max(0, span.start) : 0;
+    const exact = closestOccurrence(text, span.quote, hint, false) ?? closestOccurrence(text, quote, hint, false);
+    if (exact) {
+      return { ...span, start: exact.start, end: exact.end };
+    }
+    const ci = closestOccurrence(text, quote, hint, true);
+    if (ci) {
+      return { ...span, start: ci.start, end: ci.end };
+    }
+    const tokens = quote.split(/\s+/).filter((t) => t.length > 0);
+    if (tokens.length >= 2) {
+      try {
+        const pattern = new RegExp(tokens.map(escapeRegex).join("\\s+"), "gi");
+        let best: { start: number; end: number } | null = null;
+        let bestDist = Infinity;
+        for (const match of text.matchAll(pattern)) {
+          if (match.index === undefined) continue;
+          const dist = Math.abs(match.index - hint);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = { start: match.index, end: match.index + match[0].length };
+          }
+        }
+        if (best) {
+          return { ...span, start: best.start, end: best.end };
+        }
+      } catch {
+        // Fall through to unmodified span.
+      }
+    }
+    return span;
+  });
+}
+
 /**
  * Pure quote and provenance gate. A claim earns no credit until this accepts it.
  * Assistant turns, edited digits, dropped negations, stale option versions, and

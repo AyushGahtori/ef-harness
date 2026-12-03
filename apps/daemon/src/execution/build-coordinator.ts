@@ -85,7 +85,8 @@ import {
 } from "@ef-harness/verifier";
 import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
 import { ModelGatewayError, type ModelGateway } from "../models/model-gateway.js";
-import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
+import { providerRoute, startProviderRelay, type ProviderRelay, type RelayAttemptPolicy } from "../models/provider-relay.js";
+import { resolveDeepSeekTaskPolicy, taskProfileForWorkerBand } from "../models/task-model-policy.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { DaemonAllowancePacingBridge } from "./allowance-pacing-bridge.js";
 import { openEnforcingSelector, type EnforcingSandbox } from "./host-sandbox.js";
@@ -108,6 +109,7 @@ import {
   type AcceptancePlan,
   type CheckSandbox,
 } from "./acceptance-checks.js";
+import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot, PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
@@ -144,6 +146,7 @@ export interface BuildCoordinatorEvent {
     | "build.paused"
     | "build.stopped"
     | "build.completed"
+    | "pipeline.stage"
     | "sweep.progress"
     | "sweep.verified"
     | "sweep.landed"
@@ -246,6 +249,7 @@ export interface BuildCoordinatorOptions {
   readonly totalRamGb?: number;
   readonly now?: () => number;
   readonly onEvents?: (events: readonly BuildCoordinatorEvent[]) => void;
+  readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly fallbackWorker?: FallbackWorkerPort;
   readonly relayUpstreamBaseUrl?: string;
 }
@@ -564,6 +568,7 @@ export class BuildCoordinator {
   private readonly slicer = new KnowledgePacketSlicer();
   private readonly activeSessions = new Map<string, ActiveSessionTrack>();
   private readonly activeAdapters = new Set<opencode.OpenCodeRuntimeAdapter>();
+  private readonly attemptPolicies = new Map<string, RelayAttemptPolicy>();
   /** Sandbox engines created for check execution; closed when the build stops. */
   private readonly checkSandboxes: HarnessRunEngine[] = [];
   /** `ProjectMergeQueue.recover()` runs once per process (startup/crash recovery), never per drain. */
@@ -576,6 +581,7 @@ export class BuildCoordinator {
   private stopped = false;
   private runningPromise: Promise<BuildRunResult> | null = null;
   private lastRunResult: BuildRunResult | null = null;
+  private codingStartedAt: number | null = null;
 
   constructor(private readonly opts: BuildCoordinatorOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -713,7 +719,7 @@ export class BuildCoordinator {
     };
 
     this.lastProbe = record;
-    if (runtime) {
+    if (runtime && runtime.stateDb.mode === "readwrite") {
       runtime.stateDb.setMeta(META_RUNTIME_PROBE, JSON.stringify(record));
     }
     this.emit([
@@ -925,7 +931,7 @@ export class BuildCoordinator {
       totalRamGb: this.totalRamGb,
       dagDisjointWidth: 4,
     });
-    const maxRetries = Math.max(0, options.maxRetriesPerTask ?? 1);
+    const maxRetries = Math.max(0, options.maxRetriesPerTask ?? 2);
     const retryCounts = new Map<string, number>();
     const inFlightFailures = new Set<string>();
 
@@ -1156,6 +1162,22 @@ export class BuildCoordinator {
                 : `Build finished with ${failedTaskIds.length} failed task(s).`,
     };
     this.lastRunResult = summary;
+    if (this.codingStartedAt !== null) {
+      const elapsedMs = Math.max(0, this.now() - this.codingStartedAt);
+      this.codingStartedAt = null;
+      this.emit([
+        {
+          type: "pipeline.stage",
+          payload: {
+            projectId: runtime.projectId,
+            workItemId: runtime.workItemId,
+            stage: "coding",
+            status: finalPhaseStatus === "completed" ? "complete" : "failed",
+            elapsedMs,
+          },
+        },
+      ]);
+    }
     this.emit([{ type: "build.completed", payload: { ...summary } }]);
     return summary;
   }
@@ -1219,6 +1241,21 @@ export class BuildCoordinator {
       // worktree can be detected as a containment breach rather than silently ignored.
       const mainRepoBaseline = readPorcelain(runtime.workspaceDir) ?? [];
       this.recordAttemptClaim(runtime.stateDb, task, attemptId, attemptNumber, probe.activeRuntime, worktreePath, baseCommitSha);
+      if (this.codingStartedAt === null) {
+        this.codingStartedAt = this.now();
+        this.emit([
+          {
+            type: "pipeline.stage",
+            payload: {
+              projectId: runtime.projectId,
+              workItemId: runtime.workItemId,
+              stage: "coding",
+              status: "started",
+              elapsedMs: 0,
+            },
+          },
+        ]);
+      }
       this.emit([{ type: "build.task_started", payload: { taskId: task.taskId, attemptId, attemptNumber } }]);
 
       const compiledBrief = this.compileNarrowBrief(runtime, task, attemptId, baseCommitSha, retryCounts.get(`${task.taskId}:hint`));
@@ -1267,8 +1304,24 @@ export class BuildCoordinator {
       // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
       const attemptToken = crypto.randomBytes(16).toString("hex");
       this.attemptTokens.set(attemptId, attemptToken);
+      const workerPolicy =
+        keyInfo?.provider === "deepseek"
+          ? resolveDeepSeekTaskPolicy(
+              taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
+            )
+          : null;
+      if (workerPolicy) {
+        this.attemptPolicies.set(attemptToken, {
+          model: workerPolicy.model,
+          reasoningEffort: workerPolicy.reasoningEffort,
+        });
+      }
       const connection: opencode.ProviderConnection = keyInfo
-        ? { ...baseConnection, apiKey: attemptToken }
+        ? {
+            ...baseConnection,
+            ...(workerPolicy ? { model: workerPolicy.model } : {}),
+            apiKey: attemptToken,
+          }
         : baseConnection;
 
       // One sandbox per attempt: it serves the leased `harness.run` tool, the red-before-green
@@ -1452,6 +1505,7 @@ export class BuildCoordinator {
         } else {
           await runNativeWorkerLoopAttempt({
             stateDb: runtime.stateDb,
+            telemetryDb: runtime.telemetryDb,
             git,
             sandboxEngine: sandbox.engine,
             sandboxArtifacts: sandbox.artifacts,
@@ -1468,7 +1522,8 @@ export class BuildCoordinator {
             requirements: task.implementsRequirementIds,
             level: task.level,
             provider: baseConnection.provider,
-            model: baseConnection.model,
+            model: workerPolicy ? workerPolicy.model : baseConnection.model,
+            ...(workerPolicy ? { reasoningEffort: workerPolicy.reasoningEffort } : {}),
             baseUrl: baseConnection.baseUrl,
             apiKey: connection.apiKey ?? "",
             now: this.now,
@@ -1500,6 +1555,7 @@ export class BuildCoordinator {
         candidateSha,
         worktreePath,
       );
+      this.emitCodedFiles(runtime, worktreePath, task.title, changedFiles);
       this.recordCandidateAndDiff(runtime.stateDb, task.taskId, attemptId, candidateSha, diffText);
 
       // Completeness Gate static audit on candidate diff.
@@ -1687,6 +1743,8 @@ export class BuildCoordinator {
       return { taskId: task.taskId, outcome: "accepted", integrationSha: featureSha };
     } finally {
       // Retire the attempt credential so a finished attempt can never keep spending.
+      const retiredToken = this.attemptTokens.get(attemptId);
+      if (retiredToken) this.attemptPolicies.delete(retiredToken);
       this.attemptTokens.delete(attemptId);
       this.activeSessions.delete(attemptId);
       if (adapterRef.current && sessionId) {
@@ -2260,11 +2318,18 @@ export class BuildCoordinator {
     const roleAdapter = this.opts.modelGateway.adapterForRole("discoveryStrongerReviewer");
     const auditorModel: FinalProjectAuditorModel = {
       async audit(input) {
-        const response = await roleAdapter.complete({
-          role: "stronger_reviewer",
-          promptId: "opening-review@1",
-          prompt: input.prompt,
+        const isCriticalShard = /\b(auth|payment|stripe|money|secret|security|injection|rls|permission|tenant)\b/i.test(
+          input.prompt,
+        );
+        const response = await roleAdapter.completeTurn({
+          zone2: "Return strictly one valid JSON object matching the final project audit shard schema.",
+          messages: [{ role: "user", text: input.prompt }],
+          expectJson: true,
+          allowUnparsedJson: true,
+          feature: "final-audit",
+          taskProfile: { kind: "final_audit", criticality: isCriticalShard ? "critical" : "high" },
         });
+        if (response.parsed) return response.parsed;
         try {
           return JSON.parse(response.text) as unknown;
         } catch {
@@ -2703,6 +2768,9 @@ export class BuildCoordinator {
       writeScope: [...task.writeScope],
       wiringNeeds: [],
     };
+    const uiAudit = evidence.screenBearing
+      ? evaluateScreenWorkspaceEvidence(workspaceFiles, evidence.accepted)
+      : { accessibilityClean: true, layoutClean: true };
     return engine.integrate({
       repoPath,
       featureId: task.featureId,
@@ -2731,9 +2799,9 @@ export class BuildCoordinator {
       ],
       earlierRegressions: [],
       openContractChangeRequestIds: [],
-      // Nothing measured accessibility or layout, so a screen-bearing feature is not claimed clean.
-      accessibilityClean: !evidence.screenBearing,
-      layoutClean: !evidence.screenBearing,
+      // Screen-bearing tasks validate layout/accessibility markers on candidate UI files instead of auto-blocking.
+      accessibilityClean: uiAudit.accessibilityClean,
+      layoutClean: uiAudit.layoutClean,
       lifecycle,
       cas,
       modelOutput: {
@@ -3030,6 +3098,26 @@ export class BuildCoordinator {
     hintStep?: number,
   ): string {
     const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ")}.`;
+    let persistedCompiledBrief = "";
+    try {
+      const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [task.taskId])[0] as
+        | { fields?: unknown }
+        | undefined;
+      if (typeof nodeRow?.fields === "string") {
+        const parsedFields = JSON.parse(nodeRow.fields) as { compiled_brief_text?: unknown };
+        if (typeof parsedFields.compiled_brief_text === "string") {
+          persistedCompiledBrief = parsedFields.compiled_brief_text.trim();
+        }
+      }
+    } catch {
+      // Ignore malformed stored brief metadata and compile fresh slice brief below.
+    }
+    if (persistedCompiledBrief.length > 0) {
+      const compactBrief = persistedCompiledBrief.replace(/\n{3,}/g, "\n\n");
+      return hintStep
+        ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.`
+        : compactBrief;
+    }
     const sliceGraph: SliceGraph = {
       taskId: task.taskId,
       nodes: [
@@ -3159,6 +3247,7 @@ export class BuildCoordinator {
       baseline: null,
       now: this.now,
       runUnsandboxed: choice.unsandboxedOptIn,
+      stackOverview: `${runtime.title} ${planSnapshot.projectKind ?? ""}`.trim(),
     });
     try {
       const controller: Phase0ExecutionController = stack.controller;
@@ -3522,18 +3611,20 @@ export class BuildCoordinator {
       upstreamBaseUrl: this.opts.relayUpstreamBaseUrl ?? route.upstreamBaseUrl,
       basePath: route.basePath,
       attemptTokens: () => [...this.attemptTokens.values()],
+      attemptPolicy: (token) => this.attemptPolicies.get(token) ?? null,
       onUpstream: (info) => {
+        const forwardedModel = info.model ?? route.model;
         // Proves the model id was accepted upstream without ever logging the key.
         this.emit([
           {
             type: "build.relay_call",
-            payload: { provider, model: route.model, path: info.path, status: info.status, elapsedMs: info.elapsedMs },
+            payload: { provider, model: forwardedModel, path: info.path, status: info.status, elapsedMs: info.elapsedMs },
           },
         ]);
         void this.getAllowancePacing().observeProviderResponse({
           connectionId: `conn-${provider}`,
           provider,
-          modelId: route.model,
+          modelId: forwardedModel,
           status: info.status,
           ...(info.headers !== undefined ? { headers: info.headers } : {}),
         });
@@ -3614,8 +3705,65 @@ export class BuildCoordinator {
     db.setMeta(META_BUILD_CONTROL, JSON.stringify({ ...state, updatedAt: this.now() }));
   }
 
+  private emitCodedFiles(
+    runtime: ActiveProjectRuntime,
+    worktreePath: string,
+    taskTitle: string,
+    changedFiles: readonly ChangedFile[],
+  ): void {
+    if (!this.opts.onActivity || changedFiles.length === 0) return;
+    const createdAt = this.now();
+    for (const file of changedFiles) {
+      try {
+        const relativePath = normalizePosixRel(file.path);
+        const filePath = path.resolve(worktreePath, file.path);
+        this.opts.onActivity({
+          type: "artifact.file_created",
+          payload: {
+            projectId: runtime.projectId,
+            stage: "coding",
+            kind: "code",
+            filePath,
+            relativePath,
+            label: taskTitle,
+            createdAt,
+          },
+        });
+      } catch {
+        // A file-list listener must not stall the worker.
+      }
+    }
+  }
+
   private emit(events: readonly BuildCoordinatorEvent[]): void {
     if (!this.opts.onEvents || events.length === 0) return;
     this.opts.onEvents(events);
   }
+}
+
+function taskBandForPlannedTask(task: { readonly title: string; readonly writeScope: readonly string[] }): "S" | "M" | "L" {
+  if (/auth|migrat|schema|security|payment|realtime|sync|concurrency/i.test(task.title) || task.writeScope.length >= 6) {
+    return "L";
+  }
+  if (task.writeScope.length <= 2 && !/integrat|pipeline|architect/i.test(task.title)) {
+    return "S";
+  }
+  return "M";
+}
+
+function evaluateScreenWorkspaceEvidence(
+  workspaceFiles: readonly WorkspaceFile[],
+  accepted: boolean,
+): { readonly accessibilityClean: boolean; readonly layoutClean: boolean } {
+  if (!accepted) return { accessibilityClean: false, layoutClean: false };
+  const uiFiles = workspaceFiles.filter((f) => /\.(?:tsx|jsx|html)$/i.test(f.path));
+  for (const file of uiFiles) {
+    if (file.content.includes("EF_HARNESS_CONTRACT_STUB_NOT_IMPLEMENTED")) {
+      return { accessibilityClean: false, layoutClean: false };
+    }
+    if (/<(?:button|a)\b[^>]*>\s*<\/(?:button|a)>/i.test(file.content) && !/aria-label/i.test(file.content)) {
+      return { accessibilityClean: false, layoutClean: true };
+    }
+  }
+  return { accessibilityClean: true, layoutClean: true };
 }

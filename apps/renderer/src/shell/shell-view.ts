@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { CenterWorkspaceTabs } from "./center-tabs.js";
 import { h, tone } from "./dom.js";
 import { CollapsibleInspectorShell } from "./inspector.js";
+import { LiveActivityPanel } from "./live-activity-panel.js";
 import { CollapsibleLeftRail } from "./left-rail.js";
 import { FixedTopBar } from "./top-bar.js";
 import type {
@@ -47,6 +48,7 @@ export function SingleAppShellView(props: {
         },
         renderProjectBar(model),
         model.discovery ? renderDiscoveryWorkspace(model, model.discovery) : null,
+        createElement(LiveActivityPanel, { model }),
         createElement(CenterWorkspaceTabs, { model, slots }),
       ),
       createElement(CollapsibleInspectorShell, { model, slots }),
@@ -150,6 +152,11 @@ function renderProjectBar(model: ShellViewModel): ReactNode {
             },
             "Cancel",
           ),
+          h(
+            "span",
+            { "data-role": "project-picker-hint" },
+            "Create initializes a fresh empty folder; Open loads an existing folder or repo.",
+          ),
         )
       : null,
   );
@@ -159,6 +166,28 @@ function renderDiscoveryWorkspace(
   model: ShellViewModel,
   discovery: DiscoverySnapshotSection,
 ): ReactNode {
+  const activity = model.discoveryActivity;
+  const showThinking = activity?.active === true || model.discoveryBusy;
+  const elapsed = model.activityElapsedSec;
+  const thinkingLabel = activity?.active
+    ? activity.label
+    : "Thinking — Updating discovery & next question...";
+  const thinkingDetail = activity?.active && activity.detail
+    ? `${activity.detail}${elapsed > 0 ? ` · ${String(elapsed)}s` : ""}`
+    : elapsed > 0
+      ? `Working · ${String(elapsed)}s`
+      : "Working in background...";
+  const preview = model.planPreview;
+  const planAwaitingPermission =
+    preview !== null &&
+    preview.available &&
+    !(preview.approved && !preview.waitingForExplicitStart);
+  const needsSandboxOptIn =
+    model.sandboxStatus?.tier === "none" && !model.sandboxStatus.unsandboxedOptIn;
+  const openCount =
+    discovery.readiness.known.openMustAsk + discovery.readiness.known.openStandard;
+  const showIdleActions = openCount > 0 && model.plan?.status !== "rejected";
+
   return h(
     "section",
     {
@@ -166,10 +195,90 @@ function renderDiscoveryWorkspace(
       "data-zone": "discovery-workspace",
       ...tone(model.tokens.text, model.tokens.canvas),
     },
+    showThinking
+      ? h(
+          "div",
+          {
+            role: "status",
+            "aria-live": "polite",
+            "data-role": "discovery-activity",
+          },
+          h("strong", {}, thinkingLabel),
+          h("span", { "data-role": "discovery-activity-detail" }, ` (${thinkingDetail})`),
+        )
+      : null,
+    planAwaitingPermission
+      ? h(
+          "div",
+          {
+            role: "region",
+            "aria-label": "Coding approval required",
+            "data-role": "plan-approval-prompt",
+          },
+          h(
+            "div",
+            {},
+            h("strong", {}, "All planning, architecture, and task files are ready."),
+            h(
+              "span",
+              {},
+              ` (${String(preview.taskCount)} tasks prepared). Coding will not start without your permission.`,
+            ),
+          ),
+          needsSandboxOptIn
+            ? h(
+                "div",
+                {
+                  role: "alert",
+                  "data-role": "sandbox-opt-in-warning",
+                },
+                h(
+                  "span",
+                  {},
+                  "No OS sandbox backend is active on this host (Windows/no Docker). Unsandboxed execution opt-in is required before starting builds.",
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    "data-command": "sandbox-opt-in",
+                    "aria-label": "Allow Unsandboxed Build for Local Dev",
+                  },
+                  "Allow Unsandboxed Build (Local Dev)",
+                ),
+              )
+            : null,
+          h(
+            "div",
+            { "data-role": "plan-approval-actions" },
+            h(
+              "button",
+              {
+                type: "button",
+                "data-command": "tab:spec-plan",
+                "aria-label": "Review Plan and Tasks",
+              },
+              "Review Plan & Tasks",
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                "data-command": "plan-approve-start",
+                disabled: model.buildStartEnabled && !needsSandboxOptIn ? undefined : true,
+                "aria-label": "Approve and Start Build",
+              },
+              "Approve & Start Build",
+            ),
+          ),
+        )
+      : null,
     renderReadinessMeter(model, discovery),
     discovery.currentCard
       ? renderQuestionCard(model, discovery, discovery.currentCard)
-      : renderIdleDiscoveryActions(discovery),
+      : showIdleActions
+        ? renderIdleDiscoveryActions(discovery)
+        : null,
     renderChosenForYouSection(model, discovery.chosenForYou),
   );
 }
@@ -217,7 +326,7 @@ function renderReadinessMeter(
         : "planning_in_progress";
 
   const headlineText = planFailed
-    ? (model.plan?.error ?? "Planning pipeline failed.")
+    ? `Planning stopped at ${model.plan?.stage ?? "pipeline"} — click Retry planning.`
     : canStart.ready && !planReady
       ? `${canStart.headline} (Running ${model.plan?.stage ?? model.projectInfo?.phase ?? "spec_expansion"}...)`
       : canStart.headline;
@@ -259,6 +368,22 @@ function renderReadinessMeter(
             "Retry planning",
           )
         : null,
+      planFailed && model.plan?.failurePacketPath
+        ? h(
+            "span",
+            { "data-role": "plan-diagnostics" },
+            `Diagnostic log: ${fileBaseName(model.plan.failurePacketPath)}`,
+            h(
+              "button",
+              {
+                type: "button",
+                "data-command": "copy-plan-diagnostics",
+                "aria-label": "Copy diagnostics",
+              },
+              "Copy diagnostics",
+            ),
+          )
+        : null,
     ),
     h(
       "div",
@@ -269,7 +394,7 @@ function renderReadinessMeter(
       ? h(
           "div",
           { role: "alert", "data-role": "planning-error" },
-          model.plan?.error ?? model.planMessage,
+          formatPlanningErrorText(model.plan?.error ?? model.planMessage),
         )
       : null,
     discovery.autopilotState.enabled || discovery.autopilotState.halted || discovery.autopilotState.badge
@@ -297,6 +422,14 @@ function renderReadinessMeter(
         )
       : null,
   );
+}
+
+function formatPlanningErrorText(raw: string): string {
+  const trimmed = raw.trim();
+  if (/stream_terminated|\bterminated\b/i.test(trimmed) && !/retry planning/i.test(trimmed)) {
+    return `Connection stream dropped during model reasoning (${trimmed}). Click "Retry planning" to continue.`;
+  }
+  return trimmed;
 }
 
 function renderIdleDiscoveryActions(discovery: DiscoverySnapshotSection): ReactNode {
@@ -586,4 +719,9 @@ function renderChosenForYouSection(
           ),
     ),
   );
+}
+
+function fileBaseName(filePath: string): string {
+  const parts = filePath.split(/[/\\]/);
+  return parts[parts.length - 1] || filePath;
 }

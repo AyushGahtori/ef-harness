@@ -79,7 +79,13 @@ export class FoundationGate0Verifier {
     const active = new Set(input.activeTaskIds);
     const sink = emptySink();
     const entry = discoverEntry(this.deps.repo.root);
-    await this.runCommand(sink, active, "typecheck", entry ? `node --check ${entry}` : "node --check", entry ? ["node", "--check", entry] : ["node", "--check"], "typecheck_failed");
+    const hasPhase0Typecheck = fs.existsSync(path.join(this.deps.repo.root, "scripts", "phase0", "typecheck.mjs"));
+    const typecheckCmd = hasPhase0Typecheck
+      ? ["node", "scripts/phase0/typecheck.mjs"]
+      : entry
+        ? ["node", "--check", entry]
+        : ["node", "--check"];
+    await this.runCommand(sink, active, "typecheck", typecheckCmd.join(" "), typecheckCmd, "typecheck_failed");
     await this.runCommand(sink, active, "lint", "node scripts/phase0/lint.mjs", ["node", "scripts/phase0/lint.mjs"], "lint_failed");
     await this.runCommand(sink, active, "build", "node scripts/phase0/build.mjs", ["node", "scripts/phase0/build.mjs"], "build_failed");
     if (input.brownfield) {

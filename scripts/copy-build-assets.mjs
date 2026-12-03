@@ -30,6 +30,10 @@ copyFile(
   path.join("packages", "sandbox", "src", "harness-run", "job-host.cs"),
   path.join("packages", "sandbox", "dist", "harness-run", "job-host.cs"),
 );
+copyFile(
+  path.join("packages", "sandbox", "src", "tier-c-d-selector", "tier-c-broker.ps1"),
+  path.join("packages", "sandbox", "dist", "tier-c-d-selector", "tier-c-broker.ps1"),
+);
 copyDir(
   path.join("packages", "meta-lab", "src", "benchmarks", "fixtures"),
   path.join("packages", "meta-lab", "dist", "benchmarks", "fixtures"),

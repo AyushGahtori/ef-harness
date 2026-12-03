@@ -10,6 +10,7 @@ import {
   parseSteeringSection,
   parseWelcomeBackSection,
 } from "../shell/daemon-store.js";
+import { parseLiveActivity } from "../shell/live-activity-state.js";
 import type { PreloadMessagePort, ShellPortMessage } from "../shell/ports.js";
 import type { DaemonEvent, DaemonSnapshot, InboxItem, RunMode } from "../shell/types.js";
 
@@ -39,6 +40,7 @@ const FORWARDED_RPC_METHODS = new Set([
   "project.open",
   "project.create",
   "project.resetSession",
+  "project.setSandboxOptIn",
   "cockpit.explain",
   "diff.get",
   "diagnostics.metrics",
@@ -262,9 +264,18 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
     runtime: sections.runtime === undefined ? null : parseRuntimeSection(sections.runtime),
     steering: sections.steering === undefined ? null : parseSteeringSection(sections.steering),
     welcomeBack: sections.welcomeBack === undefined ? null : parseWelcomeBackSection(sections.welcomeBack),
+    sandboxStatus:
+      isRecord(sections.sandbox) && typeof sections.sandbox.tier === "string"
+        ? {
+            tier: sections.sandbox.tier,
+            provider: typeof sections.sandbox.provider === "string" ? sections.sandbox.provider : null,
+            unsandboxedOptIn: sections.sandbox.unsandboxedOptIn === true,
+          }
+        : null,
     board: sections.board ?? null,
     architecture: sections.architecture ?? null,
     previewUrl: isRecord(sections.preview) && typeof sections.preview.url === "string" ? sections.preview.url : null,
+    liveActivity: "liveActivity" in sections ? parseLiveActivity(sections.liveActivity) : null,
   });
 }
 
