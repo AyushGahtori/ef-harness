@@ -840,6 +840,10 @@ export class BuildCoordinator {
     return runPromise;
   }
 
+  resume(runtime: ActiveProjectRuntime, _reason = "dev:checkpoint_resume"): Promise<BuildRunResult> {
+    return this.resumeBuild(runtime);
+  }
+
   async resumeBuild(
     runtime: ActiveProjectRuntime,
     options: BuildRunOptions = {},

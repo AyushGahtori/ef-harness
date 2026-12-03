@@ -259,6 +259,8 @@ function applyAttemptPolicyToBody(
       body.thinking = { type: "enabled" };
       body.reasoning_effort = policy.reasoningEffort;
       delete body.temperature;
+      delete body.max_tokens;
+      delete body.max_completion_tokens;
     }
   }
   return Buffer.from(JSON.stringify(body), "utf8");

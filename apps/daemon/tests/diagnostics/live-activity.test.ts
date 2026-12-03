@@ -105,7 +105,8 @@ describe("LiveActivityBuffer", () => {
     expect(snap.stages.find((stage) => stage.stage === "coding")?.status).toBe("pending");
     expect(snap.thinkingBlocks).toHaveLength(1);
     expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(THINKING_TEXT_CAP);
-    expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("more")).toBe(false);
+    expect(snap.thinkingBlocks[0]?.reasoningText.startsWith("… [earlier thinking trimmed] …")).toBe(true);
+    expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("more")).toBe(true);
     expect(snap.createdFiles).toHaveLength(1);
     expect(snap.createdFiles[0]?.createdAt).toBe(4_000);
     expect(snap.projectId).toBe(projectId);
@@ -217,9 +218,12 @@ describe("ModelGateway live thinking", () => {
     expect(types[0]).toBe("model.thinking.started");
     expect(types.at(-1)).toBe("model.thinking.completed");
     const deltas = seen.filter((event) => event.type === "model.thinking.delta");
-    expect(deltas.length).toBe(2);
-    expect(deltas.length).toBeLessThan(4);
-    const combined = deltas.map((event) => event.payload.textDelta).join("");
+    const textDeltas = deltas.filter((event) => event.payload.textDelta.length > 0);
+    const outputDeltas = deltas.filter((event) => (event.payload.outputChars ?? 0) > 0);
+    expect(textDeltas.length).toBe(2);
+    expect(outputDeltas.length).toBeGreaterThan(0);
+    expect(deltas.length).toBeLessThan(6);
+    const combined = textDeltas.map((event) => event.payload.textDelta).join("");
     expect(combined).toContain("hello");
     expect(combined).toContain("tail");
     expect(combined).not.toContain(secret);

@@ -71,10 +71,14 @@ function scriptedArchitectModel(): ArchitectModelPort {
   return {
     complete: (request) => {
       const advertised = /^requirements:\s*(.*)$/m.exec(request.prompt)?.[1] ?? "";
-      const requirementIds = advertised
+      const inlineIds = advertised
         .split(",")
         .map((id) => id.trim())
         .filter((id) => id.length > 0 && id !== "undefined");
+      const bulletIds = [
+        ...request.prompt.matchAll(/^- ([^\s\[]+)\s+\[(?:spec_item|edge_case|rule|journey)\]:/gm),
+      ].map((match) => match[1] ?? "");
+      const requirementIds = [...new Set([...inlineIds, ...bulletIds].filter((id) => id.length > 0))];
       return JSON.stringify({
         components: [
           {

@@ -153,7 +153,7 @@ export function assertDiversePools(requirements: readonly RequirementInput[], ca
   }
 }
 
-function assertRubrics(document: OracleAuthorDocument): void {
+export function assertRubrics(document: OracleAuthorDocument): void {
   const ids = new Set(document.heldBack.map((item) => item.checkId));
   for (const rubric of document.rubrics) {
     if (!ids.has(rubric.checkId)) {

@@ -1,8 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { createDaemonSnapshot, emptyDiscoverySection } from "../../src/shell/daemon-store.js";
+import { LiveActivityPanel, liveActivityHeadline } from "../../src/shell/live-activity-panel.js";
+import { emptyLiveActivity, liveStageLabel, reduceLiveActivity } from "../../src/shell/live-activity-state.js";
 import { createConnectedShell } from "../../src/shell/shell.js";
-import type { DaemonEvent } from "../../src/shell/types.js";
+import type { DaemonEvent, ShellViewModel } from "../../src/shell/types.js";
 
 const shells: Array<{ dispose: () => void }> = [];
 
@@ -266,8 +270,64 @@ describe("live activity panel", () => {
     expect(html).toContain("⌄");
     expect(html).toContain('data-running="true"');
     const view = connected.shell.viewModel().liveActivity;
-    expect(view.thinkingBlocks[0]?.reasoningText).toHaveLength(32_768);
+    expect(view.thinkingBlocks[0]?.reasoningText).toHaveLength(40_000);
     expect(view.isRunning).toBe(true);
+  });
+
+  it("rolls the thinking tail, shows structured-output progress, and stops waiting or failed timers", () => {
+    let activity = emptyLiveActivity();
+    activity = reduceLiveActivity(activity, "pipeline.stage", { stage: "discovery", status: "started" });
+    expect(liveActivityHeadline(activity)).toEqual({ text: "Discovery · Waiting for your input", pulsing: false });
+    expect(activity.isRunning).toBe(false);
+    activity = reduceLiveActivity(activity, "model.thinking.started", {
+      callId: "disc-1",
+      projectId: "swipematch",
+      stage: "discovery",
+      role: "discovery",
+      feature: null,
+      label: "Discovery",
+      model: "deepseek-flash",
+      reasoningEffort: "low",
+      startedAt: 2_000,
+    });
+    expect(liveActivityHeadline(activity).pulsing).toBe(true);
+    expect(liveActivityHeadline(activity).text).toContain("Thinking…");
+    activity = reduceLiveActivity(activity, "pipeline.failed", { projectId: "swipematch", stage: "planning" });
+    expect(activity.isRunning).toBe(false);
+    expect(activity.stages.find((stage) => stage.stage === "discovery")?.status).toBe("failed");
+    expect(activity.thinkingBlocks[0]?.status).toBe("failed");
+
+    activity = reduceLiveActivity(emptyLiveActivity(), "pipeline.stage", { stage: "planning", status: "running" });
+    activity = reduceLiveActivity(activity, "model.thinking.started", {
+      callId: "plan-1",
+      stage: "planning",
+      role: "planner",
+      label: "All-Waves Planning",
+      model: "deepseek-flash",
+      reasoningEffort: "max",
+      startedAt: 3_000,
+    });
+    activity = reduceLiveActivity(activity, "model.thinking.delta", {
+      callId: "plan-1",
+      stage: "planning",
+      textDelta: "r".repeat(300_000),
+      outputChars: 40 * 1024,
+      elapsedMs: 4_000,
+    });
+    expect(activity.thinkingBlocks[0]?.reasoningText.length).toBe(262_144);
+    expect(activity.thinkingBlocks[0]?.reasoningText.startsWith("… [earlier thinking trimmed] …")).toBe(true);
+    expect(activity.thinkingBlocks[0]?.outputChars).toBe(40 * 1024);
+    const html = renderToStaticMarkup(
+      createElement(LiveActivityPanel, {
+        model: {
+          liveActivity: activity,
+          tokens: { name: "dark", text: "#fff", canvas: "#111" },
+        } as ShellViewModel,
+      }),
+    );
+    expect(html).toContain("Writing structured output… 40.0 KB");
+    expect(html).toContain("All-Waves Planning · Thinking…");
+    expect(liveStageLabel("planning")).toBe("All-Waves Planning");
   });
 });
 

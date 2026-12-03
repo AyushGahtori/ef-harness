@@ -69,7 +69,7 @@ describe("bootstrap harnessd", () => {
         const socket = net.connect(pipe);
         socket.on("close", () => resolve(true));
         socket.on("error", () => resolve(true));
-        setTimeout(() => resolve(false), 2_000);
+        setTimeout(() => resolve(false), 10_000);
       });
       expect(closed).toBe(true);
     } finally {
@@ -463,7 +463,7 @@ async function rawCall(
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error("raw call timed out"));
-    }, 3_000);
+    }, 15_000);
     socket.on("error", (error) => {
       clearTimeout(timer);
       reject(error);

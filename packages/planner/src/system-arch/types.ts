@@ -86,6 +86,8 @@ export interface SynthesisInput {
   readonly crossCuttingRules: readonly CrossCuttingRuleInput[];
   readonly observedSubsystems?: readonly ObservedSubsystem[];
   readonly touchedSubsystemIds?: readonly string[];
+  readonly initialDraftRaw?: string;
+  readonly initialViolations?: readonly ArchitectureViolation[];
 }
 
 export interface ComponentSpec {
@@ -250,6 +252,7 @@ export interface SynthesisResult {
   readonly owners: Readonly<Record<string, string>>;
   readonly diagnostic: StructuredDiagnostic | null;
   readonly refusal: ConflictRefusal | null;
+  readonly lastDraftRaw?: string;
 }
 
 export interface ArchitectModelRequest {

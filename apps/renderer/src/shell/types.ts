@@ -226,6 +226,7 @@ export interface LiveThinkingBlockView {
   readonly reasoningText: string;
   readonly reasoningTokens: number;
   readonly outputTokens: number;
+  readonly outputChars?: number;
   readonly errorMessage?: string;
   readonly expanded: boolean;
   readonly userToggled: boolean;
@@ -310,6 +311,7 @@ export interface DaemonSnapshot {
   sandboxStatus?: SandboxStatusSummary | null;
   /** Reconnect snapshot of live thinking, stage progress, and created files. */
   liveActivity?: LiveActivityViewModel | null;
+  devResume?: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
 export interface DaemonView {
@@ -336,6 +338,7 @@ export interface DaemonView {
   previewUrl: string | null;
   sandboxStatus: SandboxStatusSummary | null;
   liveActivity: LiveActivityViewModel;
+  devResume: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
 export interface ShellViewModel {
@@ -410,6 +413,7 @@ export interface ShellViewModel {
   planPresetOptions: readonly string[];
   previewUrl: string | null;
   liveActivity: LiveActivityViewModel;
+  devResume: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
 export type AppUpdatePhase = "hidden" | "behind" | "updating" | "restarting" | "error";

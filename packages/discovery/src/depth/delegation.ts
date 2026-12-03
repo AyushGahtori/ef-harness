@@ -24,6 +24,8 @@ export class AcceptAllRecommendedAction {
     readonly scope?: "batch" | "open";
     readonly criterionIds?: readonly string[];
     readonly k?: number;
+    /** Explicit Accept-all click. Delegates must-ask rows that still have a recommended option. */
+    readonly includeMustAsk?: boolean;
   }): AcceptAllResult {
     const stage = this.store.persistedStage();
     return this.store.run("chat", "accept all recommended", () => {
@@ -39,7 +41,13 @@ export class AcceptAllRecommendedAction {
         }
         const entry = this.catalog.get(criterionId);
         const plan = planCriterion(entry, current, stage, this.floor);
-        if (plan.blockReason !== null || plan.recommendation.kind !== "option") {
+        const conflict = current.status === "conflict" || current.conflict === true || plan.blockReason === "conflict";
+        const explicitMustAsk =
+          input?.includeMustAsk === true &&
+          !conflict &&
+          plan.blockReason === "must_ask" &&
+          plan.recommendation.kind === "option";
+        if (!explicitMustAsk && (plan.blockReason !== null || plan.recommendation.kind !== "option")) {
           const badge = plan.badge ?? "Needs your decision (no safe recommendation for this stage)";
           this.store.save(heldOpen(current, plan.mustAsk, plan.mustAskClass, badge, plan));
           held.push({ criterionId, badge });

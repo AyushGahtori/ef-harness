@@ -10,6 +10,7 @@ import {
   parseSteeringSection,
   parseWelcomeBackSection,
 } from "../shell/daemon-store.js";
+import { parseDevResume } from "../shell/dev-resume-controls.js";
 import { parseLiveActivity } from "../shell/live-activity-state.js";
 import type { PreloadMessagePort, ShellPortMessage } from "../shell/ports.js";
 import type { DaemonEvent, DaemonSnapshot, InboxItem, RunMode } from "../shell/types.js";
@@ -58,6 +59,10 @@ const FORWARDED_RPC_METHODS = new Set([
   "run.pause",
   "plan.get",
   "plan.retry",
+  "dev.resume",
+  "dev.resumeStatus",
+  "dev.exportContextBundle",
+  "dev.clearCheckpoints",
   "plan.approveStart",
   "build.start",
   "build.stop",
@@ -276,6 +281,7 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
     architecture: sections.architecture ?? null,
     previewUrl: isRecord(sections.preview) && typeof sections.preview.url === "string" ? sections.preview.url : null,
     liveActivity: "liveActivity" in sections ? parseLiveActivity(sections.liveActivity) : null,
+    devResume: "devResume" in sections ? parseDevResume(sections.devResume) : null,
   });
 }
 

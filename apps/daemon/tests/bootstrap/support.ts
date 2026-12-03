@@ -90,7 +90,7 @@ export async function startDaemon(options: {
   }
   // Electron + tsx + three sqlite opens can take a while on a loaded Windows box; the readiness
   // wait is generous and can be raised further with EF_HARNESS_READY_TIMEOUT_MS.
-  const readyTimeoutMs = Number(process.env.EF_HARNESS_READY_TIMEOUT_MS ?? 90_000);
+  const readyTimeoutMs = Number(process.env.EF_HARNESS_READY_TIMEOUT_MS ?? 150_000);
   const ready = await waitForReady(options.profile, readyTimeoutMs, () => earlyExit);
   return {
     profile: options.profile,

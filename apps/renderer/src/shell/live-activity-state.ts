@@ -9,7 +9,7 @@ export const LIVE_STAGE_ORDER = [
   "coding",
 ] as const;
 
-export const THINKING_TEXT_CAP = 32_768;
+export const THINKING_TEXT_CAP = 262_144;
 export const THINKING_BLOCK_CAP = 50;
 export const CREATED_FILE_CAP = 200;
 
@@ -74,6 +74,7 @@ export function reduceLiveActivity(
 ): LiveActivityViewModel {
   const record = isRecord(payload) ? payload : {};
   if (type === "pipeline.stage") return applyStage(current, record);
+  if (type === "pipeline.failed" || type === "pipeline.reopen_discovery") return failLiveActivity(current);
   if (type === "model.thinking.started") return applyStarted(current, record);
   if (type === "model.thinking.delta") return applyDelta(current, record);
   if (type === "model.thinking.completed") return applyCompleted(current, record);
@@ -191,11 +192,24 @@ function applyDelta(current: LiveActivityViewModel, payload: Record<string, unkn
   const thinkingBlocks = current.thinkingBlocks.map((block) => {
     if (block.callId !== callId || block.status !== "thinking") return block;
     found = true;
-    const room = Math.max(0, THINKING_TEXT_CAP - block.reasoningText.length);
+    const outputChars = typeof payload.outputChars === "number" && Number.isFinite(payload.outputChars)
+      ? Math.max(0, payload.outputChars)
+      : block.outputChars;
+    let reasoningText = block.reasoningText;
+    if (textDelta.length > 0) {
+      const combined = block.reasoningText + textDelta;
+      if (combined.length > THINKING_TEXT_CAP) {
+        const marker = "… [earlier thinking trimmed] …\n";
+        reasoningText = marker + combined.slice(-(THINKING_TEXT_CAP - marker.length));
+      } else {
+        reasoningText = combined;
+      }
+    }
     return {
       ...block,
-      reasoningText: room > 0 ? block.reasoningText + textDelta.slice(0, room) : block.reasoningText,
+      reasoningText,
       elapsedMs,
+      ...(outputChars !== undefined ? { outputChars } : {}),
     };
   });
   if (!found) return current;
@@ -228,6 +242,7 @@ function applyCompleted(current: LiveActivityViewModel, payload: Record<string, 
       reasoningText: block.reasoningText,
       reasoningTokens: typeof payload.reasoningTokens === "number" ? payload.reasoningTokens : block.reasoningTokens,
       outputTokens: typeof payload.outputTokens === "number" ? payload.outputTokens : block.outputTokens,
+      ...(block.outputChars !== undefined ? { outputChars: block.outputChars } : {}),
       expanded: block.expanded,
       userToggled: block.userToggled,
       ...(errorMessage ? { errorMessage } : {}),
@@ -260,10 +275,22 @@ function recompute(activity: LiveActivityViewModel): LiveActivityViewModel {
     if (stage.status === "running" && stage.startedAt !== null) return sum + Math.max(0, now - stage.startedAt);
     return sum + (stage.elapsedMs ?? 0);
   }, 0);
-  const isRunning =
-    activity.stages.some((stage) => stage.status === "running") ||
-    activity.thinkingBlocks.some((block) => block.status === "thinking");
+  const activelyThinking = activity.thinkingBlocks.some((block) => block.status === "thinking");
+  const autonomousRunning = activity.stages.some((stage) => stage.status === "running" && stage.stage !== "discovery");
+  const isRunning = activelyThinking || autonomousRunning;
   return { ...activity, totalElapsedMs, isRunning };
+}
+
+function failLiveActivity(current: LiveActivityViewModel): LiveActivityViewModel {
+  const stages = current.stages.map((stage) =>
+    stage.status === "running"
+      ? { ...stage, status: "failed" as const, completedAt: Date.now(), elapsedMs: stage.elapsedMs ?? 0 }
+      : stage,
+  );
+  const thinkingBlocks = current.thinkingBlocks.map((block) =>
+    block.status === "thinking" ? { ...block, status: "failed" as const } : block,
+  );
+  return recompute({ ...current, stages, thinkingBlocks });
 }
 
 function parseStages(raw: unknown): LiveStageView[] {
@@ -301,7 +328,8 @@ function parseBlocks(raw: unknown, previous?: LiveActivityViewModel): LiveThinki
     if (!isRecord(item) || typeof item.callId !== "string") continue;
     const kept = prior.get(item.callId);
     const status = item.status === "failed" ? "failed" : item.status === "thinking" ? "thinking" : "completed";
-    const text = typeof item.reasoningText === "string" ? item.reasoningText.slice(0, THINKING_TEXT_CAP) : "";
+    const rawText = typeof item.reasoningText === "string" ? item.reasoningText : "";
+    const text = rawText.length > THINKING_TEXT_CAP ? rawText.slice(-THINKING_TEXT_CAP) : rawText;
     blocks.push({
       callId: item.callId,
       projectId: typeof item.projectId === "string" ? item.projectId : "",
@@ -317,6 +345,7 @@ function parseBlocks(raw: unknown, previous?: LiveActivityViewModel): LiveThinki
       reasoningText: text,
       reasoningTokens: typeof item.reasoningTokens === "number" ? item.reasoningTokens : 0,
       outputTokens: typeof item.outputTokens === "number" ? item.outputTokens : 0,
+      ...(typeof item.outputChars === "number" ? { outputChars: item.outputChars } : {}),
       ...(typeof item.errorMessage === "string" ? { errorMessage: item.errorMessage } : {}),
       expanded: kept?.userToggled ? kept.expanded : status === "thinking",
       userToggled: kept?.userToggled ?? false,

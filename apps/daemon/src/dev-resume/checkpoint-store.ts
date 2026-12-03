@@ -1,0 +1,429 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { ArchitectureViolation, FeaturePlanDocument, MasterPlan, Phase0Recipe, SealReceipt } from "@ef-harness/planner";
+import type { ArchitectureStageAccepted } from "../pipeline/architecture-stage.js";
+import type { ExpandedSpecArtifact } from "../pipeline/spec-expansion-stage.js";
+import { redactChatText } from "../chat/send-chat.js";
+import { isDevResumeEnabled } from "./feature-flag.js";
+
+export const RESUME_STAGES = [
+  "discovery",
+  "spec_expansion",
+  "research",
+  "architecture",
+  "planning",
+  "plan_preview",
+  "coding",
+] as const;
+
+export type ResumeStage = (typeof RESUME_STAGES)[number];
+
+export type MasterPlanDocument = MasterPlan;
+export type WaveArchitectureResult = unknown;
+
+export interface DevCompletedFeature {
+  readonly completedAt: number;
+  readonly featurePlan: FeaturePlanDocument;
+  readonly sealReceipt: SealReceipt;
+  readonly workerBriefs: ReadonlyArray<readonly [string, unknown]>;
+}
+
+export interface DevPlanningCheckpoint {
+  readonly completedAt?: number;
+  readonly masterPlan?: MasterPlanDocument;
+  readonly phase0Recipes?: readonly Phase0Recipe[];
+  readonly wave1ArchResult?: WaveArchitectureResult | null;
+  readonly completedFeatures?: Readonly<Record<string, DevCompletedFeature>>;
+}
+
+export interface DevPipelineCheckpoint {
+  readonly schema: "dev-checkpoint@1";
+  readonly projectId: string;
+  readonly workItemId: string;
+  readonly decisionsHash: string;
+  readonly updatedAt: number;
+  readonly lastFailedStage: ResumeStage | null;
+  readonly lastError: string | null;
+  readonly stages: {
+    readonly spec_expansion?: {
+      readonly completedAt: number;
+      readonly expandedSpec: ExpandedSpecArtifact;
+    };
+    readonly research?: {
+      readonly completedAt: number;
+      readonly citations: readonly { readonly id: string; readonly title: string; readonly text: string }[];
+    };
+    readonly architecture?: {
+      readonly completedAt?: number;
+      readonly accepted?: ArchitectureStageAccepted;
+      readonly lastDraftRaw?: string;
+      readonly lastViolations?: readonly ArchitectureViolation[];
+    };
+    readonly planning?: DevPlanningCheckpoint;
+  };
+}
+
+export interface DevResumeSummary {
+  readonly enabled: boolean;
+  readonly canResume: boolean;
+  readonly interrupted: boolean;
+  readonly nextStage: ResumeStage;
+  readonly label: string;
+  readonly completedStages: readonly ResumeStage[];
+  readonly cachedFeatureCount: number;
+  readonly totalFeatureCount: number;
+  readonly completedTaskCount: number;
+  readonly totalTaskCount: number;
+  readonly hasArchitectureDraftRepair: boolean;
+  readonly checkpointCorrupt: boolean;
+  readonly lastError: string | null;
+  readonly updatedAt: number | null;
+}
+
+export interface CheckpointLoad {
+  readonly ok: true;
+  readonly checkpoint: DevPipelineCheckpoint;
+}
+
+export interface CheckpointLoadFailure {
+  readonly ok: false;
+  readonly reason: "missing" | "corrupt" | "schema_mismatch";
+  readonly message?: string;
+}
+
+const STAGE_RANK: Readonly<Record<ResumeStage, number>> = {
+  discovery: 0,
+  spec_expansion: 1,
+  research: 2,
+  architecture: 3,
+  planning: 4,
+  plan_preview: 5,
+  coding: 6,
+};
+
+const ACTIVE_PHASES = new Set(["spec_expansion", "research", "architecture", "planning", "building", "plan_preview"]);
+
+export function checkpointFile(projectDataDir: string, workItemId: string): string {
+  return path.join(projectDataDir, "dev-checkpoints", `${safeToken(workItemId)}.json`);
+}
+
+export function computeDecisionsHash(
+  stateDb: { writer: { all: (sql: string) => readonly unknown[] } },
+  userTurns: readonly string[],
+): string {
+  const settled: Array<{ id: string; basis: string; text: string }> = [];
+  let rows: readonly Record<string, unknown>[] = [];
+  try {
+    rows = stateDb.writer.all("SELECT id, text, fields FROM nodes") as readonly Record<string, unknown>[];
+  } catch {
+    rows = [];
+  }
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    const text = typeof row.text === "string" ? row.text : "";
+    const fields = parseRecord(row.fields);
+    if (!fields || fields.status !== "settled" || id.length === 0) continue;
+    const basis = typeof fields.basis === "string" ? fields.basis : "";
+    settled.push({ id, basis, text: redactChatText(text) });
+  }
+  settled.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const turns = userTurns.map((turn) => redactChatText(turn));
+  return createHash("sha256").update(canonicalJson({ settled, turns })).digest("hex");
+}
+
+export function loadCheckpoint(projectDataDir: string, workItemId: string): CheckpointLoad | CheckpointLoadFailure {
+  const file = checkpointFile(projectDataDir, workItemId);
+  if (!fs.existsSync(file)) return { ok: false, reason: "missing" };
+  let parsed: unknown;
+  try {
+    parsed = decodeBigInts(JSON.parse(fs.readFileSync(file, "utf8")));
+  } catch (error) {
+    return { ok: false, reason: "corrupt", message: error instanceof Error ? error.message : "unreadable checkpoint" };
+  }
+  if (!isCheckpoint(parsed)) {
+    const schema = parsed && typeof parsed === "object" && "schema" in parsed ? String((parsed as { schema: unknown }).schema) : "unknown";
+    return { ok: false, reason: "schema_mismatch", message: `checkpoint schema ${schema}` };
+  }
+  return { ok: true, checkpoint: parsed };
+}
+
+export function saveAtomic(projectDataDir: string, checkpoint: DevPipelineCheckpoint): void {
+  const file = checkpointFile(projectDataDir, checkpoint.workItemId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}`;
+  const body = JSON.stringify(encodeBigInts(redactCheckpoint(checkpoint)), null, 2);
+  fs.writeFileSync(tmp, body, "utf8");
+  fs.renameSync(tmp, file);
+}
+
+export function patchStage(
+  projectDataDir: string,
+  base: Pick<DevPipelineCheckpoint, "projectId" | "workItemId" | "decisionsHash">,
+  patch: {
+    readonly stage: "spec_expansion" | "research" | "architecture" | "planning";
+    readonly value?: DevPipelineCheckpoint["stages"]["spec_expansion"] | DevPipelineCheckpoint["stages"]["research"] | DevPipelineCheckpoint["stages"]["architecture"] | DevPipelineCheckpoint["stages"]["planning"];
+    readonly featureId?: string;
+    readonly feature?: DevCompletedFeature;
+    readonly lastFailedStage?: ResumeStage | null;
+    readonly lastError?: string | null;
+    readonly now?: number;
+  },
+): DevPipelineCheckpoint {
+  const loaded = loadCheckpoint(projectDataDir, base.workItemId);
+  const current: DevPipelineCheckpoint = loaded.ok
+    ? loaded.checkpoint
+    : {
+        schema: "dev-checkpoint@1",
+        projectId: base.projectId,
+        workItemId: base.workItemId,
+        decisionsHash: base.decisionsHash,
+        updatedAt: patch.now ?? Date.now(),
+        lastFailedStage: null,
+        lastError: null,
+        stages: {},
+      };
+  const stages = { ...current.stages };
+  if (patch.stage === "planning" && patch.featureId && patch.feature) {
+    const planning = { ...(stages.planning ?? {}) };
+    planning.completedFeatures = { ...(planning.completedFeatures ?? {}), [patch.featureId]: patch.feature };
+    stages.planning = planning;
+  } else if (patch.value) {
+    stages[patch.stage] = patch.value as never;
+  }
+  const next: DevPipelineCheckpoint = {
+    ...current,
+    decisionsHash: base.decisionsHash,
+    updatedAt: patch.now ?? Date.now(),
+    lastFailedStage: patch.lastFailedStage === undefined ? current.lastFailedStage : patch.lastFailedStage,
+    lastError: patch.lastError === undefined ? current.lastError : redactChatText(patch.lastError ?? ""),
+    stages,
+  };
+  saveAtomic(projectDataDir, next);
+  return next;
+}
+
+export function clearCheckpoint(projectDataDir: string, workItemId: string, fromStage?: ResumeStage): void {
+  const file = checkpointFile(projectDataDir, workItemId);
+  if (!fromStage || fromStage === "discovery" || fromStage === "spec_expansion") {
+    fs.rmSync(file, { force: true });
+    return;
+  }
+  const loaded = loadCheckpoint(projectDataDir, workItemId);
+  if (!loaded.ok) return;
+  const rank = STAGE_RANK[fromStage];
+  const stages = { ...loaded.checkpoint.stages };
+  if (rank <= STAGE_RANK.research) delete stages.research;
+  if (rank <= STAGE_RANK.architecture) delete stages.architecture;
+  if (rank <= STAGE_RANK.planning) delete stages.planning;
+  saveAtomic(projectDataDir, { ...loaded.checkpoint, stages, updatedAt: Date.now() });
+}
+
+export function inspectResumeSummary(
+  runtime: {
+    readonly projectId: string;
+    readonly workItemId: string;
+    readonly stateDbPath: string;
+    readonly phase: string;
+    readonly stateDb: { getMeta: (key: string) => string | null; writer: { all: (sql: string) => readonly unknown[] } };
+  },
+  inFlightActive: boolean,
+): DevResumeSummary {
+  const enabled = isDevResumeEnabled();
+  const projectDataDir = path.dirname(runtime.stateDbPath);
+  const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
+  const corrupt = !loaded.ok && loaded.reason !== "missing";
+  const checkpoint = loaded.ok ? loaded.checkpoint : null;
+  const completed = completedStages(checkpoint);
+  const cachedFeatureCount = checkpoint ? Object.keys(checkpoint.stages.planning?.completedFeatures ?? {}).length : 0;
+  const counts = taskCounts(runtime.stateDb);
+  const planRaw = runtime.stateDb.getMeta("pipeline_plan_snapshot");
+  const plan = parseRecord(planRaw);
+  const totalFeatureCount = Math.max(
+    cachedFeatureCount,
+    Array.isArray(plan?.features) ? plan.features.length : 0,
+  );
+  const hasArchitectureDraftRepair = Boolean(
+    checkpoint?.stages.architecture?.lastDraftRaw && (checkpoint.stages.architecture.lastViolations?.length ?? 0) >= 0
+      && !checkpoint.stages.architecture.accepted,
+  );
+  const nextStage = nextResumeStage(runtime.phase, checkpoint, plan);
+  const interrupted = enabled && !inFlightActive && ACTIVE_PHASES.has(runtime.phase);
+  const canResume = enabled && !inFlightActive && (interrupted || completed.length > 0 || corrupt || nextStage !== "discovery");
+  return {
+    enabled,
+    canResume,
+    interrupted,
+    nextStage,
+    label: resumeLabel(nextStage, cachedFeatureCount, totalFeatureCount, counts, hasArchitectureDraftRepair),
+    completedStages: completed,
+    cachedFeatureCount,
+    totalFeatureCount,
+    completedTaskCount: counts.done,
+    totalTaskCount: counts.total,
+    hasArchitectureDraftRepair,
+    checkpointCorrupt: corrupt,
+    lastError: checkpoint?.lastError ?? (corrupt && !loaded.ok ? loaded.message ?? loaded.reason : null),
+    updatedAt: checkpoint?.updatedAt ?? null,
+  };
+}
+
+export function shouldReuseStage(
+  stage: "spec_expansion" | "research" | "architecture" | "planning",
+  fromStage: ResumeStage | undefined,
+  checkpoint: DevPipelineCheckpoint | null,
+): boolean {
+  if (!checkpoint) return false;
+  if (fromStage && STAGE_RANK[fromStage] <= STAGE_RANK[stage]) return false;
+  if (stage === "spec_expansion") return Boolean(checkpoint.stages.spec_expansion);
+  if (stage === "research") return Boolean(checkpoint.stages.research);
+  if (stage === "architecture") return Boolean(checkpoint.stages.architecture?.accepted);
+  return Boolean(checkpoint.stages.planning?.completedAt);
+}
+
+function nextResumeStage(
+  phase: string,
+  checkpoint: DevPipelineCheckpoint | null,
+  plan: Record<string, unknown> | null,
+): ResumeStage {
+  if (phase === "building") return "coding";
+  if (phase === "plan_preview" || plan?.status === "ready") return "plan_preview";
+  if (checkpoint?.stages.architecture?.accepted && phase === "planning") return "planning";
+  if (checkpoint?.stages.planning && Object.keys(checkpoint.stages.planning.completedFeatures ?? {}).length > 0 && !checkpoint.stages.planning.completedAt) {
+    return "planning";
+  }
+  if (checkpoint?.stages.research && !checkpoint.stages.architecture?.accepted) return "architecture";
+  if (checkpoint?.stages.spec_expansion && !checkpoint.stages.research) return "research";
+  if (!checkpoint?.stages.spec_expansion && (phase === "spec_expansion" || phase === "discovering")) {
+    return phase === "discovering" ? "discovery" : "spec_expansion";
+  }
+  if (phase === "architecture") return "architecture";
+  if (phase === "research") return "research";
+  if (phase === "planning") return "planning";
+  return checkpoint?.stages.spec_expansion ? "research" : "discovery";
+}
+
+function resumeLabel(
+  stage: ResumeStage,
+  cached: number,
+  total: number,
+  tasks: { done: number; total: number },
+  repair: boolean,
+): string {
+  if (stage === "planning" && total > 0) return `Planning (${cached}/${total} features cached — skips Architecture)`;
+  if (stage === "architecture" && repair) return "Architecture (repair draft)";
+  if (stage === "coding" && tasks.total > 0) return `Coding (Task ${tasks.done + 1}/${tasks.total})`;
+  if (stage === "spec_expansion") return "Spec Expansion";
+  if (stage === "research") return "Research";
+  if (stage === "plan_preview") return "Plan preview";
+  if (stage === "discovery") return "Discovery";
+  return stage;
+}
+
+function completedStages(checkpoint: DevPipelineCheckpoint | null): ResumeStage[] {
+  if (!checkpoint) return [];
+  const out: ResumeStage[] = [];
+  if (checkpoint.stages.spec_expansion) out.push("spec_expansion");
+  if (checkpoint.stages.research) out.push("research");
+  if (checkpoint.stages.architecture?.accepted) out.push("architecture");
+  if (checkpoint.stages.planning?.completedAt) out.push("planning");
+  return out;
+}
+
+function taskCounts(stateDb: { writer: { all: (sql: string) => readonly unknown[] } }): { done: number; total: number } {
+  try {
+    const rows = stateDb.writer.all("SELECT state FROM task_runtime") as readonly Record<string, unknown>[];
+    let done = 0;
+    for (const row of rows) {
+      const state = typeof row.state === "string" ? row.state : "";
+      if (state === "MERGED_TO_FEATURE" || state === "ACCEPTED") done += 1;
+    }
+    return { done, total: rows.length };
+  } catch {
+    return { done: 0, total: 0 };
+  }
+}
+
+function isCheckpoint(value: unknown): value is DevPipelineCheckpoint {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return record.schema === "dev-checkpoint@1" && typeof record.projectId === "string" && typeof record.workItemId === "string" && record.stages !== null && typeof record.stages === "object";
+}
+
+function redactCheckpoint(checkpoint: DevPipelineCheckpoint): DevPipelineCheckpoint {
+  const architecture = checkpoint.stages.architecture
+    ? {
+        ...checkpoint.stages.architecture,
+        ...(checkpoint.stages.architecture.lastDraftRaw
+          ? { lastDraftRaw: redactChatText(checkpoint.stages.architecture.lastDraftRaw) }
+          : {}),
+      }
+    : checkpoint.stages.architecture;
+  return {
+    ...checkpoint,
+    lastError: checkpoint.lastError ? redactChatText(checkpoint.lastError) : checkpoint.lastError,
+    stages: architecture ? { ...checkpoint.stages, architecture } : { ...checkpoint.stages },
+  };
+}
+
+function parseRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value === "string" && value.length > 0) {
+    try {
+      return parseRecord(JSON.parse(value));
+    } catch {
+      return null;
+    }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  return null;
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(sortValue(value));
+}
+
+function sortValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => sortValue(item));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = sortValue((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function encodeBigInts(value: unknown): unknown {
+  if (typeof value === "bigint") return { $u: value.toString() };
+  if (Array.isArray(value)) return value.map((item) => encodeBigInts(item));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) out[key] = encodeBigInts(item);
+    return out;
+  }
+  return value;
+}
+
+export function decodeBigInts(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => decodeBigInts(item));
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (typeof record.$u === "string" && Object.keys(record).length === 1) {
+      try {
+        return BigInt(record.$u);
+      } catch {
+        return value;
+      }
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(record)) out[key] = decodeBigInts(item);
+    return out;
+  }
+  return value;
+}
+
+function safeToken(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned.slice(0, 80) || "work-item";
+}

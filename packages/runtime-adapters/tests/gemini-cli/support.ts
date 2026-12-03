@@ -40,19 +40,9 @@ export function makeWorktree(): string {
 }
 
 export async function removeWorktree(dir: string): Promise<void> {
-  let last: unknown;
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-      return;
-    } catch (error) {
-      last = error;
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EBUSY" && code !== "ENOTEMPTY") throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-  throw last;
+  // Windows keeps the ConPTY directory locked briefly after the process tree exits.
+  // Node retries EPERM/EBUSY/ENOTEMPTY with linear backoff; the directory is still removed.
+  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 });
 }
 
 export interface Harness {

@@ -25,6 +25,9 @@ import {
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import { DevResumeController } from "../dev-resume/resume-controller.js";
+import { isDevResumeEnabled } from "../dev-resume/feature-flag.js";
+import type { ResumeStage } from "../dev-resume/checkpoint-store.js";
 import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { openResourceTelemetry, type ResourceTelemetryFeed } from "../diagnostics/live-telemetry.js";
 import {
@@ -676,6 +679,10 @@ export class HarnessDaemon {
     if (method === "plan.get") return this.planGetRpc(record);
     if (method === "plan.approveStart") return this.planApproveStartRpc(record);
     if (method === "plan.retry") return this.planRetryRpc(record);
+    if (isDevResumeEnabled() && method === "dev.resumeStatus") return this.devResumeStatusRpc();
+    if (isDevResumeEnabled() && method === "dev.resume") return this.devResumeRpc(record);
+    if (isDevResumeEnabled() && method === "dev.exportContextBundle") return this.devExportBundleRpc();
+    if (isDevResumeEnabled() && method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
@@ -959,6 +966,9 @@ export class HarnessDaemon {
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
         liveActivity: this.liveActivity.snapshot(activeProject?.projectId ?? runtime.projectId),
+        devResume: new DevResumeController(projectRuntime, orchestrator, coordinator).summary(
+          orchestrator.isRunning() || coordinator.isRunning,
+        ),
       },
       nextCursor: null,
     };
@@ -1141,6 +1151,43 @@ export class HarnessDaemon {
       triggered: "started" in res ? res.started : res.status === "plan_preview",
       ...res,
     };
+  }
+
+  private devResumeController(): DevResumeController {
+    return new DevResumeController(
+      this.requireProjectRuntime(),
+      this.requirePipelineOrchestrator(),
+      this.requireBuildCoordinator(),
+    );
+  }
+
+  private async devResumeStatusRpc(): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    void runtime;
+    return this.devResumeController().summary(this.requirePipelineOrchestrator().isRunning() || this.requireBuildCoordinator().isRunning) ?? {
+      enabled: false,
+      canResume: false,
+    };
+  }
+
+  private async devResumeRpc(params: Record<string, unknown>): Promise<unknown> {
+    const fromStage = isResumeStage(params.fromStage) ? params.fromStage : undefined;
+    const result = await this.devResumeController().resume({
+      ...(fromStage ? { fromStage } : {}),
+      freshArchitecture: params.freshArchitecture === true,
+      useContextBundle: params.useContextBundle === true,
+    });
+    return result;
+  }
+
+  private devExportBundleRpc(): unknown {
+    return this.devResumeController().exportBundle();
+  }
+
+  private devClearCheckpointsRpc(params: Record<string, unknown>): unknown {
+    const fromStage = isResumeStage(params.fromStage) ? params.fromStage : undefined;
+    this.devResumeController().clear(fromStage);
+    return { cleared: true };
   }
 
   private async buildResumeRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -1571,6 +1618,14 @@ export class HarnessDaemon {
     if (bundle.project.mode !== "readwrite") {
       const ephemeral: StoredEvent[] = [];
       for (const item of events) {
+        if (item.type === "pipeline.failed" || item.type === "pipeline.reopen_discovery") {
+          const projectId = typeof item.payload.projectId === "string" ? item.payload.projectId : "";
+          try {
+            this.liveActivity.failRunning(projectId);
+          } catch {
+            // Activity bookkeeping must not block the broadcast.
+          }
+        }
         const seq = this.rev;
         this.rev += 1;
         ephemeral.push({ seq, id: crypto.randomUUID(), type: item.type, payload: item.payload });
@@ -1580,9 +1635,13 @@ export class HarnessDaemon {
     }
     const stored: StoredEvent[] = [];
     for (const item of events) {
-      if (item.type === "pipeline.stage") {
+      if (item.type === "pipeline.stage" || item.type === "pipeline.failed" || item.type === "pipeline.reopen_discovery") {
         try {
-          this.liveActivity.applyPipelineStage(item.payload);
+          if (item.type === "pipeline.stage") this.liveActivity.applyPipelineStage(item.payload);
+          else {
+            const projectId = typeof item.payload.projectId === "string" ? item.payload.projectId : "";
+            this.liveActivity.failRunning(projectId);
+          }
         } catch {
           // Activity bookkeeping must not block the outbox write.
         }
@@ -1928,6 +1987,18 @@ export class HarnessDaemon {
     const line = token.length > 0 ? raw.replaceAll(token, "[redacted]") : raw;
     fs.appendFileSync(file, `${line}\n`);
   }
+}
+
+function isResumeStage(value: unknown): value is ResumeStage {
+  return (
+    value === "discovery" ||
+    value === "spec_expansion" ||
+    value === "research" ||
+    value === "architecture" ||
+    value === "planning" ||
+    value === "plan_preview" ||
+    value === "coding"
+  );
 }
 
 class RpcError extends Error {

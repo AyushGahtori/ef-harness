@@ -161,6 +161,38 @@ interface CachedAnswerResult {
 const ANSWER_DEDUP_WINDOW_MS = 10_000;
 
 /**
+ * Project-local critic questions are already written for this app. clarify@1
+ * would only rephrase them and add a round trip on every click.
+ */
+export function acceptRecommendedNotice(
+  delegatedCount: number,
+  held: readonly { readonly badge: string }[],
+): string {
+  const conflictCount = held.filter((item) => /conflict/i.test(item.badge)).length;
+  if (delegatedCount > 0) {
+    return `Delegated ${String(delegatedCount)} criterion(a) using recommended defaults.`;
+  }
+  if (conflictCount > 0) {
+    return `${String(conflictCount)} conflict question(s) require your explicit choice before proceeding.`;
+  }
+  if (held.length > 0) {
+    return `${String(held.length)} question(s) require your explicit choice before proceeding.`;
+  }
+  return "No recommended answers could be accepted.";
+}
+
+export function shouldInvokeClarify(
+  questionId: string,
+  isLead: boolean,
+  hasOrchestrator: boolean,
+  hasCatalogQuestion: boolean,
+  hasCriterionState: boolean,
+): boolean {
+  if (!isLead || !hasOrchestrator || !hasCatalogQuestion || !hasCriterionState) return false;
+  return !questionId.startsWith("Q-PROJ-");
+}
+
+/**
  * Coordinates the Phase 3 discovery question loop:
  * `opening-review@1` -> `opening-rubric-map` -> `ChosenForYouLedger` ->
  * silent `GreedyQuestionSelector` + `StageDepthController` + `batch-resolve@1` +
@@ -581,6 +613,7 @@ export class DiscoveryController {
     const result = depth.acceptAll.accept({
       scope: params.scope ?? (targetCriteria ? "batch" : "open"),
       ...(targetCriteria ? { criterionIds: targetCriteria } : {}),
+      ...(params.includeMustAsk === true ? { includeMustAsk: true } : {}),
     });
 
     if (card && result.held.length === 0) {
@@ -600,18 +633,13 @@ export class DiscoveryController {
       const nextCard = await this.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
       const snapshot = this.snapshotSectionSync();
-      if (result.delegatedCriterionIds.length > 0) {
-        this.projectRuntime.appendTurn({
-          role: "assistant",
-          text: formatActionChatReply(
-            `Delegated ${String(result.delegatedCriterionIds.length)} criterion(a) using recommended defaults.`,
-            nextCard,
-            snapshot.readiness,
-          ),
-          card: nextCard ?? null,
-          meta: { kind: "discovery_accept_recommended", readiness: snapshot.readiness },
-        });
-      }
+      const acceptNotice = acceptRecommendedNotice(result.delegatedCriterionIds.length, result.held);
+      this.projectRuntime.appendTurn({
+        role: "assistant",
+        text: formatActionChatReply(acceptNotice, nextCard, snapshot.readiness),
+        card: nextCard ?? null,
+        meta: { kind: "discovery_accept_recommended", readiness: snapshot.readiness },
+      });
       this.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
       return {
         delegatedCriterionIds: result.delegatedCriterionIds,
@@ -1566,7 +1594,13 @@ export class DiscoveryController {
       const catalogQuestion = findCatalogQuestion(catalogData.questions, snap.questionId, snap.primaryCriterionId);
       const primaryState = states.find((s) => s.id === snap.primaryCriterionId);
 
-      if (index === 0 && orchestrator && catalogQuestion && primaryState) {
+      if (
+        index === 0 &&
+        orchestrator &&
+        catalogQuestion &&
+        primaryState &&
+        shouldInvokeClarify(snap.questionId, true, true, true, true)
+      ) {
         const quotes = (decision?.fields.evidence ?? []).map((span) => span.quote).filter((q) => q.length > 0);
         const adjusted = await guard.adjustAsync(catalogQuestion, [primaryState], criterionIds, {
           ...(quotes.length > 0 ? { quotes } : {}),

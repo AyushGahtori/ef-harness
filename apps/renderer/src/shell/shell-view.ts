@@ -1,8 +1,10 @@
 import { createElement, type ReactNode } from "react";
 import { CenterWorkspaceTabs } from "./center-tabs.js";
+import { renderDevResumeControls } from "./dev-resume-controls.js";
 import { h, tone } from "./dom.js";
 import { CollapsibleInspectorShell } from "./inspector.js";
 import { LiveActivityPanel } from "./live-activity-panel.js";
+import { liveStageLabel } from "./live-activity-state.js";
 import { CollapsibleLeftRail } from "./left-rail.js";
 import { FixedTopBar } from "./top-bar.js";
 import type {
@@ -328,7 +330,7 @@ function renderReadinessMeter(
   const headlineText = planFailed
     ? `Planning stopped at ${model.plan?.stage ?? "pipeline"} — click Retry planning.`
     : canStart.ready && !planReady
-      ? `${canStart.headline} (Running ${model.plan?.stage ?? model.projectInfo?.phase ?? "spec_expansion"}...)`
+      ? `${canStart.headline} (Running ${liveStageLabel(model.liveActivity.stages.find((stage) => stage.status === "running")?.stage ?? model.plan?.stage ?? model.projectInfo?.phase ?? "spec_expansion")}...)`
       : canStart.headline;
 
   return h(
@@ -380,10 +382,11 @@ function renderReadinessMeter(
                 "data-command": "copy-plan-diagnostics",
                 "aria-label": "Copy diagnostics",
               },
-              "Copy diagnostics",
-            ),
-          )
+            "Copy diagnostics",
+          ),
+        )
         : null,
+      renderDevResumeControls(model),
     ),
     h(
       "div",

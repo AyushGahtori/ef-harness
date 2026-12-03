@@ -63,11 +63,15 @@ export class SystemArchitectureSynthesizer {
     }
 
     this.seed(input);
-    let lastDraftRaw = await this.complete(input, 0, [], "");
+    const seededDraft = input.initialDraftRaw?.trim() ?? "";
+    let passes = seededDraft.length > 0 ? 1 : 0;
+    let lastDraftRaw =
+      seededDraft.length > 0
+        ? await this.complete(input, 1, input.initialViolations ?? [], seededDraft)
+        : await this.complete(input, 0, [], "");
     let parsed = parseArchitectOutput(lastDraftRaw);
     let skeleton: SystemSkeleton | null = parsed.kind === "skeleton" ? parsed.skeleton : null;
     let blocking = this.openingViolations(parsed, input);
-    let passes = 0;
 
     if (parsed.kind === "skeleton" && !blocking.some((item) => isFatal(item.code))) {
       blocking = await this.persistAndCheck(parsed.skeleton, input);
@@ -115,6 +119,7 @@ export class SystemArchitectureSynthesizer {
             message: blocking.map((item) => item.message).join(" "),
           },
       refusal: null,
+      lastDraftRaw,
     };
   }
 

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import {
   PHASE0_FOUNDATION,
@@ -39,6 +40,16 @@ import {
 } from "./planning-stage.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import {
+  clearCheckpoint,
+  computeDecisionsHash,
+  loadCheckpoint,
+  patchStage,
+  shouldReuseStage,
+  type DevPipelineCheckpoint,
+  type ResumeStage,
+} from "../dev-resume/checkpoint-store.js";
+import { isDevResumeEnabled } from "../dev-resume/feature-flag.js";
 import { ResearchStage } from "./research-stage.js";
 import {
   SpecExpansionStage,
@@ -100,6 +111,13 @@ export interface PersistedPlanSnapshot {
   readonly error: string | null;
   readonly updatedAt: number | null;
   readonly failurePacketPath?: string | null;
+}
+
+export interface DevResumeRunOptions {
+  readonly useCheckpoints?: boolean;
+  readonly fromStage?: ResumeStage;
+  readonly useArchitectureDraftRepair?: boolean;
+  readonly contextBundleInjection?: string;
 }
 
 export type PipelineRunOutcome =
@@ -236,7 +254,18 @@ export class PipelineOrchestrator {
     return promise;
   }
 
-  async run(input: { readonly discoveryReadiness?: DiscoveryReadiness } = {}): Promise<PipelineRunOutcome> {
+  isRunning(): boolean {
+    return this.inFlight !== null;
+  }
+
+  async resumeFromCheckpoint(options: DevResumeRunOptions = {}): Promise<PipelineRunOutcome> {
+    return this.run({ resume: { useCheckpoints: true, useArchitectureDraftRepair: true, ...options } });
+  }
+
+  async run(input: {
+    readonly discoveryReadiness?: DiscoveryReadiness;
+    readonly resume?: DevResumeRunOptions;
+  } = {}): Promise<PipelineRunOutcome> {
     if (this.inFlight) {
       const existing = await this.inFlight;
       if (existing) return existing;
@@ -245,7 +274,7 @@ export class PipelineOrchestrator {
     if (!active) {
       throw new Error("No active project is open for pipeline orchestration.");
     }
-    const promise = this.executePipeline(active, input.discoveryReadiness).finally(() => {
+    const promise = this.executePipeline(active, input.discoveryReadiness, input.resume).finally(() => {
       if (this.inFlight === promise) this.inFlight = null;
     });
     this.inFlight = promise;
@@ -390,6 +419,7 @@ export class PipelineOrchestrator {
   private async executePipeline(
     runtime: ActiveProjectRuntime,
     discoveryReadiness?: DiscoveryReadiness,
+    resumeOptions?: DevResumeRunOptions,
   ): Promise<PipelineRunOutcome> {
     const stateDb = runtime.stateDb;
     if (this.disposed || stateDb.isClosed()) {
@@ -404,6 +434,7 @@ export class PipelineOrchestrator {
     const workItemId = runtime.workItemId;
     const projectId = runtime.projectId;
     const startedAt = this.now();
+    const dev = this.prepareDevResume(runtime, resumeOptions);
 
     this.savePlanSnapshot(stateDb, {
       ...emptyPlanSnapshot(),
@@ -437,16 +468,32 @@ export class PipelineOrchestrator {
     });
 
     let specResult: SpecExpansionResult;
-    try {
-      specResult = await specStage.run({
-        stateDb,
-        workItemId,
-        projectId,
-        title: runtime.title,
-        ...(discoveryReadiness ? { discoveryReadiness } : {}),
-      });
-    } catch (error) {
-      return this.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
+    if (dev.reuseSpec && dev.checkpoint?.stages.spec_expansion) {
+      specResult = {
+        status: "complete",
+        expandedSpec: dev.checkpoint.stages.spec_expansion.expandedSpec,
+        matrices: [],
+        readiness: { knownSettled: 0, openMustAsk: 0 },
+      } as unknown as SpecExpansionResult;
+      this.emit([
+        {
+          type: "pipeline.stage",
+          payload: { projectId, workItemId, stage: "spec_expansion", status: "complete", resumedFromCheckpoint: true, elapsedMs: 0 },
+        },
+      ]);
+    } else {
+      try {
+        specResult = await specStage.run({
+          stateDb,
+          workItemId,
+          projectId,
+          title: runtime.title,
+          ...(discoveryReadiness ? { discoveryReadiness } : {}),
+        });
+      } catch (error) {
+        this.noteDevFailure(dev, "spec_expansion", error);
+        return this.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
+      }
     }
 
     if (this.disposed || stateDb.isClosed()) {
@@ -476,6 +523,9 @@ export class PipelineOrchestrator {
       elapsedMs: specElapsedMs,
       requirements: specResult.expandedSpec.requirements.length,
     });
+    if (!dev.reuseSpec) {
+      this.noteDevStage(dev, "spec_expansion", { completedAt: this.now(), expandedSpec: specResult.expandedSpec });
+    }
     this.emit([
       {
         type: "pipeline.stage",
@@ -502,7 +552,15 @@ export class PipelineOrchestrator {
     });
 
     let researchCitations: readonly { readonly id: string; readonly title: string; readonly text: string }[] = [];
-    try {
+    if (dev.reuseResearch && dev.checkpoint?.stages.research) {
+      researchCitations = dev.checkpoint.stages.research.citations;
+      this.emit([
+        {
+          type: "pipeline.stage",
+          payload: { projectId, workItemId, stage: "research", status: "complete", resumedFromCheckpoint: true, elapsedMs: 0 },
+        },
+      ]);
+    } else try {
       const researchResult = await researchStage.run({
         stateDb,
         workItemId,
@@ -525,6 +583,9 @@ export class PipelineOrchestrator {
         elapsedMs: researchElapsedMs,
         citations: researchCitations.length,
       });
+      if (!dev.reuseResearch) {
+        this.noteDevStage(dev, "research", { completedAt: this.now(), citations: researchCitations });
+      }
       this.emit([
         {
           type: "pipeline.stage",
@@ -574,7 +635,20 @@ export class PipelineOrchestrator {
     });
 
     let archResult: ArchitectureStageAccepted | ArchitectureStageReopen | ArchitectureStageFailed;
-    try {
+    const cachedArchitecture = dev.checkpoint?.stages.architecture;
+    if (
+      dev.reuseArchitecture &&
+      cachedArchitecture?.accepted &&
+      stateDb.getMeta("skeleton_locked") === "true"
+    ) {
+      archResult = cachedArchitecture.accepted;
+      this.emit([
+        {
+          type: "pipeline.stage",
+          payload: { projectId, workItemId, stage: "architecture", status: "complete", resumedFromCheckpoint: true, elapsedMs: 0 },
+        },
+      ]);
+    } else try {
       const negativeConstraints = readNegativeConstraints(stateDb).filter((item) => item === "no_payments" || item === "no_paid_services");
       const userBrief = this.projectRuntime
         .listTurns()
@@ -614,8 +688,24 @@ export class PipelineOrchestrator {
                 },
               ]
             : []),
+          ...(dev.bundleText
+            ? [
+                {
+                  id: "D-dev-context-bundle",
+                  title: "Dev resume context bundle",
+                  text: dev.bundleText.slice(0, 4_000),
+                  basis: "explicit" as const,
+                },
+              ]
+            : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
+        ...(dev.useDraftRepair && cachedArchitecture?.lastDraftRaw
+          ? {
+              initialDraftRaw: cachedArchitecture.lastDraftRaw,
+              ...(cachedArchitecture.lastViolations ? { initialViolations: cachedArchitecture.lastViolations } : {}),
+            }
+          : {}),
         researchFacts: researchCitations,
         crossCuttingRules: specResult.expandedSpec.rules.map((rule) => ({
           id: rule.id,
@@ -638,6 +728,11 @@ export class PipelineOrchestrator {
     }
 
     if (archResult.status === "failed") {
+      this.noteDevStage(dev, "architecture", {
+        ...(archResult.lastDraftRaw ? { lastDraftRaw: archResult.lastDraftRaw } : {}),
+        lastViolations: archResult.violations,
+      });
+      this.noteDevFailure(dev, "architecture", archResult.message);
       return this.failPipeline(stateDb, projectId, workItemId, "architecture", archResult.message);
     }
 
@@ -664,6 +759,9 @@ export class PipelineOrchestrator {
       requirements: planningInputs.requirements.length,
       features: planningInputs.features.length,
     });
+    if (!dev.reuseArchitecture && archResult.status === "accepted") {
+      this.noteDevStage(dev, "architecture", { completedAt: this.now(), accepted: archResult });
+    }
     this.emit([
       {
         type: "pipeline.stage",
@@ -720,6 +818,10 @@ export class PipelineOrchestrator {
         entities: planningInputs.entities,
         stackOverview: `${runtime.title} (${projectKind})`,
         universalRules: specResult.expandedSpec.rules.map((rule) => `${rule.id}: ${rule.text}`),
+        ...(dev.checkpoint?.stages.planning ? { cachedPlanning: dev.checkpoint.stages.planning } : {}),
+        onFeatureCompleted: (featureId, data) => {
+          this.noteDevFeature(dev, featureId, data);
+        },
       });
     } catch (error) {
       return this.failPipeline(stateDb, projectId, workItemId, "planning", error);
@@ -756,6 +858,16 @@ export class PipelineOrchestrator {
       this.setPhaseSafe("discovering");
       this.emit([
         {
+          type: "pipeline.stage",
+          payload: {
+            projectId,
+            workItemId,
+            stage: "planning",
+            status: "failed",
+            elapsedMs: Math.max(0, this.now() - planningStartedAt),
+          },
+        },
+        {
           type: "pipeline.failed",
           payload: {
             projectId,
@@ -785,6 +897,10 @@ export class PipelineOrchestrator {
       preset: planResult.planPreview.preset,
     });
 
+    this.noteDevStage(dev, "planning", {
+      ...(dev.checkpoint?.stages.planning ?? {}),
+      completedAt: this.now(),
+    });
     this.savePlanSnapshot(stateDb, planSummary);
     this.onLog?.("info", "pipeline.stage.complete", {
       projectId,
@@ -1072,6 +1188,105 @@ export class PipelineOrchestrator {
     // `planPreview.preview` is a planner payload that carries bigint budget units; meta rows are
     // JSON text, so bigints are encoded as `{ $u: "<decimal>" }` (same shape PlanningStage uses).
     stateDb.setMeta(META_PIPELINE_PLAN, JSON.stringify(encodePlanBigInts(snapshot)));
+  }
+
+  private prepareDevResume(runtime: ActiveProjectRuntime, resume: DevResumeRunOptions | undefined): {
+    readonly enabled: boolean;
+    readonly dir: string;
+    readonly hash: string;
+    readonly checkpoint: DevPipelineCheckpoint | null;
+    readonly reuseSpec: boolean;
+    readonly reuseResearch: boolean;
+    readonly reuseArchitecture: boolean;
+    readonly useDraftRepair: boolean;
+    readonly bundleText: string;
+  } {
+    const empty = {
+      enabled: false,
+      dir: "",
+      hash: "",
+      checkpoint: null,
+      reuseSpec: false,
+      reuseResearch: false,
+      reuseArchitecture: false,
+      useDraftRepair: false,
+      bundleText: "",
+    };
+    if (!isDevResumeEnabled()) return empty;
+    const dir = path.dirname(runtime.stateDbPath);
+    const hash = computeDecisionsHash(
+      runtime.stateDb,
+      this.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text),
+    );
+    if (resume?.fromStage) clearCheckpoint(dir, runtime.workItemId, resume.fromStage);
+    const loaded = loadCheckpoint(dir, runtime.workItemId);
+    let checkpoint = loaded.ok ? loaded.checkpoint : null;
+    if (checkpoint && checkpoint.decisionsHash !== hash) {
+      clearCheckpoint(dir, runtime.workItemId, "spec_expansion");
+      checkpoint = null;
+    }
+    const use = resume?.useCheckpoints === true;
+    return {
+      enabled: true,
+      dir,
+      hash,
+      checkpoint,
+      reuseSpec: use && shouldReuseStage("spec_expansion", resume?.fromStage, checkpoint),
+      reuseResearch: use && shouldReuseStage("research", resume?.fromStage, checkpoint),
+      reuseArchitecture: use && shouldReuseStage("architecture", resume?.fromStage, checkpoint),
+      useDraftRepair: resume?.useArchitectureDraftRepair !== false,
+      bundleText: resume?.contextBundleInjection ?? "",
+    };
+  }
+
+  private noteDevStage(
+    dev: ReturnType<PipelineOrchestrator["prepareDevResume"]>,
+    stage: "spec_expansion" | "research" | "architecture" | "planning",
+    value: NonNullable<DevPipelineCheckpoint["stages"][typeof stage]>,
+  ): void {
+    if (!dev.enabled || dev.dir.length === 0) return;
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) return;
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+      stage,
+      value,
+      now: this.now(),
+      lastFailedStage: null,
+      lastError: null,
+    });
+  }
+
+  private noteDevFeature(
+    dev: ReturnType<PipelineOrchestrator["prepareDevResume"]>,
+    featureId: string,
+    feature: NonNullable<NonNullable<DevPipelineCheckpoint["stages"]["planning"]>["completedFeatures"]>[string],
+  ): void {
+    if (!dev.enabled || dev.dir.length === 0) return;
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) return;
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+      stage: "planning",
+      featureId,
+      feature,
+      now: this.now(),
+    });
+  }
+
+  private noteDevFailure(
+    dev: ReturnType<PipelineOrchestrator["prepareDevResume"]>,
+    stage: ResumeStage,
+    error: unknown,
+  ): void {
+    if (!dev.enabled || dev.dir.length === 0) return;
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) return;
+    const message = error instanceof Error ? error.message : String(error);
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+      stage: stage === "research" || stage === "architecture" || stage === "planning" || stage === "spec_expansion" ? stage : "planning",
+      lastFailedStage: stage,
+      lastError: message,
+      now: this.now(),
+    });
   }
 
   private emit(events: readonly PipelineBusEvent[]): void {

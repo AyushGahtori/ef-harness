@@ -1,0 +1,412 @@
+import {
+  FeaturePlanError,
+  FeaturePlannerV1Schema,
+  OracleAuthorV1Schema,
+  assertDiversePools,
+  assertRubrics,
+  isTouchTag,
+  lintHeldBack,
+  validateFeaturePlan,
+  type CompilationDiagnostic,
+  type CompilationInput,
+  type FeaturePlanDocument,
+  type PlanContext,
+  type PlanTask,
+  type PlannedTask,
+  type RequirementInput,
+} from "@ef-harness/planner";
+
+const MIN_FILES = 1;
+const MAX_FILES = 5;
+const SCOPE_REPAIR_CODES = new Set(["parallel_write_overlap", "windows_case_collision", "broad_leaf_wildcard"]);
+
+export interface FeaturePlanNormalizeContext {
+  readonly featureId: string;
+  readonly featureSlug: string;
+  readonly contracts: readonly { readonly id: string }[];
+  readonly entities: readonly { readonly id: string; readonly touches: readonly string[] }[];
+}
+
+export function featureSlugOf(featureId: string): string {
+  const cleaned = featureId.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
+  return cleaned.length > 0 ? cleaned : "feature";
+}
+
+export function formatFeaturePlanError(error: unknown): string {
+  if (error instanceof FeaturePlanError) {
+    const issues = error.details.issues;
+    const codes = Array.isArray(issues) ? issues.map((issue) => String(issue)).filter((issue) => issue.length > 0) : [];
+    return codes.length > 0 ? `${error.message} (${error.code}: ${codes.join(", ")})` : `${error.message} (${error.code})`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function planContextFromModelInput(input: unknown, fallbackFeatureId: string): PlanContext | null {
+  if (!isRecord(input) || !Array.isArray(input.requirements)) return null;
+  const featureId = typeof input.featureId === "string" && input.featureId.length > 0 ? input.featureId : fallbackFeatureId;
+  return {
+    featureId,
+    featureTitle: typeof input.featureTitle === "string" && input.featureTitle.length > 0 ? input.featureTitle : featureId,
+    architecture: { schema: "feature-architect@1", featureId, passed: true, failures: [] },
+    requirements: input.requirements as RequirementInput[],
+    contracts: Array.isArray(input.contracts) ? (input.contracts as PlanContext["contracts"]) : [],
+    entities: readEntities(input.entities),
+  };
+}
+
+export function oracleRequirementsFromModelInput(input: unknown): RequirementInput[] | null {
+  if (!isRecord(input) || !Array.isArray(input.requirements)) return null;
+  const requirements: RequirementInput[] = [];
+  for (const item of input.requirements) {
+    if (!isRecord(item) || typeof item.id !== "string" || item.id.length === 0) continue;
+    const kind = item.kind === "api" || item.kind === "ui" || item.kind === "unit" ? item.kind : "unit";
+    const nodeKind = item.nodeKind === "edge_case" || item.nodeKind === "rule" ? item.nodeKind : "spec_item";
+    requirements.push({
+      id: item.id,
+      title: typeof item.title === "string" ? item.title : item.id,
+      ears: typeof item.ears === "string" ? item.ears : "",
+      oracleSketch: typeof item.oracleSketch === "string" ? item.oracleSketch : "",
+      touches: [],
+      trivial: item.trivial === true,
+      nodeKind,
+      kind,
+      entryPoint: typeof item.entryPoint === "string" && item.entryPoint.length > 0 ? item.entryPoint : "index.ts",
+      files: [],
+      contractId: null,
+      entityId: null,
+      ruleId: typeof item.ruleId === "string" ? item.ruleId : null,
+    });
+  }
+  return requirements;
+}
+
+/**
+ * Mechanical cleanup for feature-planner@1 before schema parse: stringify example
+ * fields, pin write scopes to concrete files, and inherit entity tags.
+ */
+export function normalizeFeaturePlanPayload(raw: unknown, context: FeaturePlanNormalizeContext): unknown {
+  if (!isRecord(raw)) return raw;
+  const payload = structuredClone(raw);
+  stringifyExample(payload.journey_check);
+  const groups = ["tasks", "wiring_tasks"] as const;
+  const tasks: Record<string, unknown>[] = [];
+  for (const key of groups) {
+    const list = payload[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!isRecord(item)) continue;
+      tasks.push(item);
+    }
+  }
+  if (isRecord(payload.feature_integration)) tasks.push(payload.feature_integration);
+  for (const task of tasks) prepareTask(task, context);
+  deoverlapTasks(tasks, context.featureSlug);
+  const journey = payload.journey_check;
+  const integration = payload.feature_integration;
+  if (isRecord(journey) && isRecord(integration)) {
+    const journeyId = typeof journey.id === "string" ? journey.id : "";
+    const checks = Array.isArray(integration.checks) ? integration.checks : [];
+    const present = checks.some((check) => isRecord(check) && check.id === journeyId && journeyId.length > 0);
+    if (!present && journeyId.length > 0) integration.checks = [...checks, structuredClone(journey)];
+  }
+  return payload;
+}
+
+export function normalizeOracleAuthorPayload(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const payload = structuredClone(raw);
+  const held = Array.isArray(payload.held_back) ? payload.held_back : [];
+  const ids = new Set<string>();
+  for (const item of held) {
+    if (!isRecord(item)) continue;
+    if (typeof item.input !== "string") item.input = jsonString(item.input);
+    if (typeof item.expected !== "string") item.expected = jsonString(item.expected);
+    if (typeof item.assertion !== "string") item.assertion = jsonString(item.assertion);
+    if (typeof item.check_id === "string") ids.add(item.check_id);
+  }
+  if (Array.isArray(payload.rubrics)) {
+    payload.rubrics = payload.rubrics.filter((rubric) => isRecord(rubric) && typeof rubric.check_id === "string" && ids.has(rubric.check_id));
+  }
+  return payload;
+}
+
+export function assertPlannerCandidate(raw: unknown, featureId: string, context: PlanContext | null): void {
+  const doc = FeaturePlannerV1Schema.parse(raw, featureId);
+  if (context) validateFeaturePlan(doc, context);
+}
+
+export function assertOracleCandidate(raw: unknown, input: unknown, repair: boolean): void {
+  const doc = OracleAuthorV1Schema.parse(raw);
+  const issues: string[] = [];
+  const messages: string[] = [];
+  for (const item of doc.heldBack) {
+    const lint = lintHeldBack(item);
+    if (lint.length === 0) continue;
+    issues.push(...lint.map((issue) => issue.code));
+    messages.push(`Hidden check ${item.checkId} failed oracle lint (${lint.map((issue) => issue.code).join(", ")})`);
+  }
+  if (!repair) {
+    const requirements = oracleRequirementsFromModelInput(input);
+    if (requirements) {
+      try {
+        assertDiversePools(requirements, doc.heldBack);
+      } catch (error) {
+        messages.push(formatFeaturePlanError(error));
+      }
+    }
+    try {
+      assertRubrics(doc);
+    } catch (error) {
+      messages.push(formatFeaturePlanError(error));
+    }
+  }
+  if (messages.length > 0) {
+    throw new FeaturePlanError("oracle_lint", messages.join("; "), { issues });
+  }
+}
+
+export function repairParallelWriteScopes(
+  input: CompilationInput,
+  diagnostics: readonly CompilationDiagnostic[],
+): CompilationInput | null {
+  const relevant = diagnostics.filter((item) => SCOPE_REPAIR_CODES.has(item.code));
+  if (relevant.length === 0) return null;
+  const affected = new Set(relevant.flatMap((item) => item.taskIds));
+  const colliding = new Set(relevant.flatMap((item) => item.paths.map((file) => normalizePath(file).toLowerCase())));
+  const used = new Set<string>();
+  for (const task of input.tasks) {
+    for (const pattern of [...task.writeScope, ...task.primaryFiles]) {
+      const normalized = normalizePath(pattern);
+      if (shouldNamespace(task.id, normalized, affected, colliding)) continue;
+      used.add(normalized.toLowerCase());
+    }
+  }
+  const replacements = new Map<string, string>();
+  const replacementFor = (task: PlanTask): string => {
+    const existing = replacements.get(task.id);
+    if (existing) return existing;
+    const allocated = allocateConcreteFile(task, used);
+    replacements.set(task.id, allocated);
+    return allocated;
+  };
+  let changed = false;
+  const tasks = input.tasks.map((task) => {
+    const writeScope = task.writeScope.map((pattern) => rewritePath(task, pattern, affected, colliding, replacementFor, () => {
+      changed = true;
+    }));
+    const primaryFiles = task.primaryFiles.map((pattern) => rewritePath(task, pattern, affected, colliding, replacementFor, () => {
+      changed = true;
+    }));
+    if (writeScope.join("\n") === task.writeScope.join("\n") && primaryFiles.join("\n") === task.primaryFiles.join("\n")) {
+      return task;
+    }
+    return { ...task, writeScope, primaryFiles };
+  });
+  if (!changed) return null;
+  return { ...input, tasks };
+}
+
+export function syncFeaturePlanWriteScopes(plans: FeaturePlanDocument[], repaired: CompilationInput): void {
+  const byId = new Map(repaired.tasks.map((task) => [task.id, task]));
+  for (let index = 0; index < plans.length; index += 1) {
+    const plan = plans[index];
+    if (!plan) continue;
+    const mapTask = (task: PlannedTask): PlannedTask => {
+      const compiled = byId.get(task.id);
+      if (!compiled) return task;
+      const nextScope = compiled.writeScope;
+      const nextFiles = compiled.primaryFiles.length > 0 ? compiled.primaryFiles : compiled.writeScope;
+      if (sameList(task.writeScope, nextScope) && sameList(task.files, nextFiles)) return task;
+      return { ...task, writeScope: nextScope, files: nextFiles };
+    };
+    plans[index] = {
+      ...plan,
+      tasks: plan.tasks.map(mapTask),
+      integration: mapTask(plan.integration),
+    };
+  }
+}
+
+function prepareTask(task: Record<string, unknown>, context: FeaturePlanNormalizeContext): void {
+  stringifyExampleList(task.checks);
+  const taskId = typeof task.id === "string" && task.id.length > 0 ? task.id : "task";
+  const taskSlug = featureSlugOf(taskId);
+  const files = normalizeFiles(readStrings(task.files), context.featureSlug, taskSlug);
+  task.files = files;
+  const scope = readStrings(task.write_scope);
+  if (scope.length === 0 || scope.some((entry) => entry.includes("**") || isBareDirectory(entry, files))) {
+    task.write_scope = [...files];
+  } else {
+    task.write_scope = scope.map((entry) => (isConcreteFile(entry) ? normalizePath(entry) : `src/${context.featureSlug}/${taskSlug}.ts`));
+  }
+  const contracts = new Set(context.contracts.map((contract) => contract.id));
+  const entities = new Map(context.entities.map((entity) => [entity.id, entity]));
+  task.contract_ids = readStrings(task.contract_ids).filter((id) => contracts.has(id));
+  const entityIds = readStrings(task.entity_ids).filter((id) => entities.has(id));
+  task.entity_ids = entityIds;
+  const touches = new Set(readStrings(task.touches).filter((tag) => isTouchTag(tag)));
+  for (const entityId of entityIds) {
+    const entity = entities.get(entityId);
+    for (const tag of entity?.touches ?? []) {
+      if (isTouchTag(tag)) touches.add(tag);
+    }
+  }
+  if (touches.size === 0) touches.add("route");
+  task.touches = [...touches];
+  if (task.task_type === "feature_integration") task.integration_slot = "096";
+  else task.integration_slot = null;
+}
+
+function deoverlapTasks(tasks: readonly Record<string, unknown>[], featureSlug: string): void {
+  const used = new Set<string>();
+  for (const task of tasks) {
+    const taskId = typeof task.id === "string" && task.id.length > 0 ? task.id : "task";
+    const files = readStrings(task.files);
+    const next: string[] = [];
+    for (const file of files) {
+      const normalized = normalizePath(file);
+      if (!used.has(normalized.toLowerCase())) {
+        used.add(normalized.toLowerCase());
+        next.push(normalized);
+        continue;
+      }
+      const unique = allocateSlugFile(featureSlug, featureSlugOf(taskId), used);
+      next.push(unique);
+    }
+    const clamped = next.slice(0, MAX_FILES);
+    if (clamped.length < MIN_FILES) clamped.push(allocateSlugFile(featureSlug, featureSlugOf(taskId), used));
+    task.files = clamped;
+    task.write_scope = [...clamped];
+  }
+}
+
+function normalizeFiles(files: readonly string[], featureSlug: string, taskSlug: string): string[] {
+  const next = files.map((file) => namespaceFile(file, featureSlug, taskSlug));
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const file of next) {
+    const key = file.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(file);
+  }
+  if (unique.length > MAX_FILES) return unique.slice(0, MAX_FILES);
+  if (unique.length === 0) return [`src/${featureSlug}/${taskSlug}.ts`];
+  return unique;
+}
+
+function namespaceFile(file: string, featureSlug: string, taskSlug: string): string {
+  const normalized = normalizePath(file);
+  if (isConcreteFile(normalized)) return normalized;
+  const base = normalized.split("/").pop() || taskSlug;
+  const name = base.includes(".") ? base : `${base || taskSlug}.ts`;
+  return `src/${featureSlug}/${name}`;
+}
+
+function isConcreteFile(value: string): boolean {
+  if (value.includes("*") || !value.includes("/")) return false;
+  return /\.[A-Za-z0-9]+$/.test(value);
+}
+
+function isBareDirectory(entry: string, files: readonly string[]): boolean {
+  if (entry.includes("*")) return false;
+  const normalized = normalizePath(entry).toLowerCase();
+  return !files.some((file) => normalizePath(file).toLowerCase() === normalized);
+}
+
+function stringifyExampleList(value: unknown): void {
+  if (!Array.isArray(value)) return;
+  for (const check of value) stringifyExample(check);
+}
+
+function stringifyExample(value: unknown): void {
+  if (!isRecord(value)) return;
+  const example = value.example;
+  if (!isRecord(example)) return;
+  if (typeof example.input !== "string") example.input = jsonString(example.input);
+  if (typeof example.expected !== "string") example.expected = jsonString(example.expected);
+  if (typeof example.assertion !== "string") example.assertion = jsonString(example.assertion);
+}
+
+function jsonString(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === undefined || value === null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "";
+  }
+}
+
+function readStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function readEntities(value: unknown): PlanContext["entities"] {
+  if (!Array.isArray(value)) return [];
+  const entities: PlanContext["entities"][number][] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.id !== "string" || item.id.length === 0) continue;
+    const touches = Array.isArray(item.touches)
+      ? item.touches.filter((tag): tag is PlanContext["entities"][number]["touches"][number] => typeof tag === "string" && isTouchTag(tag))
+      : [];
+    entities.push({
+      id: item.id,
+      title: typeof item.title === "string" ? item.title : item.id,
+      touches,
+    });
+  }
+  return entities;
+}
+
+function normalizePath(value: string): string {
+  return value.replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+function shouldNamespace(
+  taskId: string,
+  pattern: string,
+  affected: ReadonlySet<string>,
+  colliding: ReadonlySet<string>,
+): boolean {
+  return affected.has(taskId) && (pattern.includes("**") || colliding.has(pattern.toLowerCase()));
+}
+
+function rewritePath(
+  task: PlanTask,
+  pattern: string,
+  affected: ReadonlySet<string>,
+  colliding: ReadonlySet<string>,
+  replacementFor: (task: PlanTask) => string,
+  mark: () => void,
+): string {
+  const normalized = normalizePath(pattern);
+  if (!shouldNamespace(task.id, normalized, affected, colliding)) return normalized;
+  mark();
+  return replacementFor(task);
+}
+
+function allocateConcreteFile(task: PlanTask, used: Set<string>): string {
+  return allocateSlugFile(featureSlugOf(task.featureId), featureSlugOf(task.id), used);
+}
+
+function allocateSlugFile(featureSlug: string, taskSlug: string, used: Set<string>): string {
+  let candidate = `src/${featureSlug}/${taskSlug}.ts`;
+  let suffix = 2;
+  while (used.has(candidate.toLowerCase())) {
+    candidate = `src/${featureSlug}/${taskSlug}-${String(suffix)}.ts`;
+    suffix += 1;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function sameList(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}

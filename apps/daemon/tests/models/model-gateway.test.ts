@@ -627,7 +627,7 @@ describe("ModelGateway", () => {
     const logs: string[] = [];
     const bodies: Array<Record<string, unknown>> = [];
     const apiKey = testApiKey("ceiling");
-    const leaked = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";
+    const leaked = "sk-fixture-redaction-token";
     const { FlightRecorder } = await import("../../src/diagnostics/flight-recorder.js");
     const gateway = createModelGateway({
       telemetry,

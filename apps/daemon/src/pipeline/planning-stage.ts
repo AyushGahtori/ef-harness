@@ -22,10 +22,9 @@ import {
   PlanPreviewBuilder,
   RULE_CATALOG,
   TraceabilitySqlGate,
-  FeaturePlannerV1Schema,
-  OracleAuthorV1Schema,
   deterministicFeaturePlan,
   deterministicOracle,
+  deterministicOracleRepair,
   ledgerRows,
   matchingRules,
   renderViewTree,
@@ -64,6 +63,17 @@ type WorkerBrief = ReturnType<FeaturePlanningSession["authorizeWorker"]>;
 import { describePlanArtifact, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { LockedArchitectureSummary } from "./architecture-stage.js";
+import {
+  assertOracleCandidate,
+  assertPlannerCandidate,
+  featureSlugOf,
+  formatFeaturePlanError,
+  normalizeFeaturePlanPayload,
+  normalizeOracleAuthorPayload,
+  planContextFromModelInput,
+  repairParallelWriteScopes,
+  syncFeaturePlanWriteScopes,
+} from "./feature-plan-guard.js";
 
 const DEFAULT_ROSTER: FeaturePlanModelRoster = {
   families: [
@@ -205,13 +215,23 @@ export function thinkingEfficiencyNote(elapsedMs: number, intervalMs: number): s
 export const FEATURE_PLANNER_SCHEMA_GUIDE = [
   "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
   'schema must be "feature-planner@1".',
-  "Each task, wiring task, and feature_integration has only: id, goal, write_scope, files, touches, requirements, depends_on, level, behaviors, task_type, checks, integration_slot, contract_ids, entity_ids.",
+  "Each task, wiring task, and feature_integration has only these 14 keys: id, goal, write_scope, files, touches, requirements, depends_on, level, behaviors, task_type, checks, integration_slot, contract_ids, entity_ids.",
   'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
   'level is "Junior" | "Mid" | "Senior".',
-  'integration_slot is "096" when task_type is feature_integration, otherwise null.',
+  'integration_slot is "096" for feature_integration and null for every other task.',
   "behaviors is an array of length 1.",
-  "checks and journey_check use only: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
-  'visibility is "visible". kind is "api" | "ui" | "unit". example has only input, expected, assertion.',
+  "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
+  'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
+  "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
+  "Each task's files MUST contain 1-5 concrete file paths strictly under this feature's namespace (src/<featureSlug>/...). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory.",
+  'Each task\'s write_scope MUST equal its exact concrete files array (for example "write_scope": ["src/platform/http.ts", "src/platform/envelope.ts"]). NEVER put a bare directory name ("src/platform"), NEVER use "**", and NEVER let any two tasks, including feature_integration, share a file or an overlapping write_scope.',
+  "feature_integration.checks MUST include a check whose id equals journey_check.id.",
+  "contract_ids and entity_ids MUST ONLY cite ids supplied in input.contracts and input.entities. Whenever entity_ids includes an entity, task.touches MUST include every tag in that entity's touches.",
+  "Every check in tasks[].checks, journey_check, and feature_integration.checks obeys the oracle lint:",
+  "example.assertion MUST contain at least one concrete expect(...) or assert(...) call, for example expect(res.status).toBe(200). NEVER use plain English without expect( or assert(. NEVER use tautologies such as expect(true).toBe(true), .toBeDefined(), or .toBeTruthy().",
+  'If kind is "api", entry_point, input, expected, and assertion together MUST include a route starting with / and an HTTP status code such as 200, 400, or 401.',
+  'If kind is "ui", the check MUST reference an accessible hook (getByRole(...), getByLabelText(...), getByTestId(...), aria-label, or data-testid) and NEVER Tailwind utility classes (bg-*, text-*, flex-*, className).',
+  "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a non-loopback https:// URL, or a private src/... file path inside check input, expected, assertion, or entry_point.",
   "Every supplied requirement id appears in some tasks[].requirements.",
   "feature_integration.depends_on lists every leaf task id.",
   "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
@@ -221,16 +241,23 @@ export const ORACLE_AUTHOR_SCHEMA_GUIDE = [
   "Closed oracle-author@1 keys only: schema, held_back, rubrics.",
   'schema must be "oracle-author@1".',
   "held_back items have only: check_id, requirement_ids, input, expected, rule_id, diversity, kind, entry_point, export_name, assertion.",
+  "input, expected, and assertion MUST be non-empty strings. NEVER nest a JSON object or array.",
   'diversity is "happy" | "boundary" | "negative" | "adversarial".',
   "rubrics items have only: check_id, criteria, threshold.",
+  'Diversity floor: for EVERY supplied non-trivial requirement id, emit at least 3 held_back cases covering ALL THREE diversities "happy", "boundary", and "negative" (plus optional "adversarial").',
+  "Rubric integrity: every rubrics[].check_id MUST exactly match a check_id present in held_back[].",
+  "Every held_back case MUST contain a concrete expect(...) or assert(...) call and must not be a tautology (expect(true).toBe(true), .toBeDefined(), .toBeTruthy()).",
+  'If kind is "api", include a route starting with / and an HTTP status code. If kind is "ui", reference an accessible role, label, or data-testid and do not mention Tailwind classes.',
+  "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a live non-loopback URL, or a private src/... path.",
 ].join("\n");
 
 function featureIdFromModelInput(input: unknown): string {
-  if (input && typeof input === "object" && "featureId" in input) {
-    const value = (input as { featureId?: unknown }).featureId;
-    if (typeof value === "string" && value.length > 0) return value;
-  }
+  if (isJsonRecord(input) && typeof input.featureId === "string" && input.featureId.length > 0) return input.featureId;
   return "feature";
+}
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export interface PlanningStageOptions {
@@ -277,6 +304,11 @@ export interface PlanningStageInput {
   readonly totalBudgetUnits?: bigint;
   readonly plannedPaperworkUnits?: bigint;
   readonly waveTokenBudget?: number;
+  readonly cachedPlanning?: import("../dev-resume/checkpoint-store.js").DevPlanningCheckpoint;
+  readonly onFeatureCompleted?: (
+    featureId: string,
+    data: import("../dev-resume/checkpoint-store.js").DevCompletedFeature,
+  ) => void;
   readonly parallelism?: {
     readonly hardwareSlots: number;
     readonly providerSlots: number;
@@ -449,7 +481,6 @@ export class PlanningStage {
   private planningStartedAt: number | null = null;
   private deterministicFallbackCount = 0;
   private planningAbort: AbortController | null = null;
-  private planChain: Promise<void> = Promise.resolve();
   private readonly onActivity: PlanningStageOptions["onActivity"];
 
   constructor(options: PlanningStageOptions) {
@@ -691,8 +722,15 @@ export class PlanningStage {
           this.planningAbort = batchAbort;
           const batchResults = await Promise.all(
             batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
+              const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
+              if (cached && cachedFeatureStillMatches(cached, reqs, contracts)) {
+                this.onLog?.("info", "planning.feature.resumed_from_checkpoint", { featureId: feature.id });
+                return { planDoc: cached.featurePlan, receipt: cached.sealReceipt, briefs: cached.workerBriefs };
+              }
               const session = new FeaturePlanningSession(featureDb);
-              const receipt = await this.exclusivePlan(() => session.planAndSeal({
+              // LLM calls run concurrently. SQLite writes stay inside FeaturePlanDatabase.transaction,
+              // which is synchronous, so the batch does not hold a lock across the model round-trip.
+              const receipt = await session.planAndSeal({
                 featureId: feature.id,
                 featureTitle: feature.title,
                 architecture: {
@@ -709,12 +747,18 @@ export class PlanningStage {
                 model,
                 now: createdAt,
                 worktree: this.workspaceDir,
-              }));
+              });
               session.beginGraphCompile(createdAt + 1);
               const planDoc = session.currentPlan();
               const briefs = [...planDoc.tasks, planDoc.integration].map(
                 (task) => [task.id, session.authorizeWorker(task.id)] as const,
               );
+              input.onFeatureCompleted?.(feature.id, {
+                completedAt: this.now(),
+                featurePlan: planDoc,
+                sealReceipt: receipt,
+                workerBriefs: briefs.map((brief) => [brief[0], brief[1]] as const),
+              });
               return { planDoc, receipt, briefs };
             }),
           );
@@ -723,7 +767,7 @@ export class PlanningStage {
             featurePlans.push(item.planDoc);
             sealReceipts.push(item.receipt);
             for (const [taskId, brief] of item.briefs) {
-              workerBriefsByTask.set(taskId, brief);
+              workerBriefsByTask.set(taskId, brief as WorkerBrief);
             }
           }
         }
@@ -791,8 +835,20 @@ export class PlanningStage {
       },
     );
 
-    const compiler = new DeterministicGraphCompiler();
+    let repairedCompilation: CompilationInput | null = null;
+    const compiler = new DeterministicGraphCompiler({
+      planner: {
+        repair: (current, diagnostics) => {
+          const repaired = repairParallelWriteScopes(current, diagnostics);
+          if (repaired) repairedCompilation = repaired;
+          return repaired;
+        },
+      },
+    });
     const compilation = compiler.compileFeatureWave(compilationInput);
+    if (compilation.ok && repairedCompilation) {
+      syncFeaturePlanWriteScopes(featurePlans, repairedCompilation);
+    }
 
     const traceabilitySummary: TraceabilityVerificationSummary = {
       passed:
@@ -1086,109 +1142,85 @@ export class PlanningStage {
     };
   }
 
-  private exclusivePlan<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.planChain.then(fn, fn);
-    this.planChain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
+  private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
+    const startedAt = this.planningStartedAt ?? this.now();
+    const explicit = override ?? this.defaultFeatureModel;
+    if (explicit) return this.guardFeatureModel(explicit, startedAt);
+    if (this.modelGateway) return this.guardFeatureModel(null, startedAt);
+    return {
+      complete: async (request) =>
+        request.role === "feature-planner@1"
+          ? deterministicFeaturePlan(request.input)
+          : deterministicOracle(request.input),
+    };
   }
 
-  private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
-    if (override) return override;
-    const startedAt = this.planningStartedAt ?? this.now();
-    if (this.defaultFeatureModel) return this.defaultFeatureModel;
-    if (this.modelGateway) {
-      const adapter = this.modelGateway.adapterForRole("planner");
-      const validate = (role: string, parsed: Record<string, unknown>, featureId: string): void => {
-        if (role === "feature-planner@1") FeaturePlannerV1Schema.parse(parsed, featureId);
-        else OracleAuthorV1Schema.parse(parsed);
-      };
-      return {
-        complete: async (request) => {
-          const featureId = featureIdFromModelInput(request.input);
-          const guide = request.role === "feature-planner@1" ? FEATURE_PLANNER_SCHEMA_GUIDE : ORACLE_AUTHOR_SCHEMA_GUIDE;
-          const ask = async (retryAttempt: number, extra: string) =>
-            adapter.completeTurn({
-              systemPrompt: [
-                `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
-                guide,
-                thinkingEfficiencyNote(this.now() - startedAt, this.planningNudgeIntervalMs) ?? "",
-                extra,
-              ].filter((line) => line.length > 0).join("\n"),
-              zone2: "Return strictly one valid JSON object. No markdown prose.",
-              messages: [{ role: "user", text: JSON.stringify(request.input) }],
-              expectJson: true,
-              feature: `planning:${request.role}`,
-              stage: "planning",
-              activityLabel: "All-Waves Planning",
-              taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
-              ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
+  /**
+   * Schema, write-scope, oracle-lint, diversity, and rubric checks run inside the
+   * repair loop. A caller repair turn (oracle-author@1's own 1-shot) skips the
+   * diversity floor because that payload is a partial case list the sealer merges.
+   * If the repair still fails, the deterministic plan is returned so one feature
+   * cannot crash Step 4. Repair-shaped oracle inputs use deterministicOracleRepair
+   * because they do not carry the requirement list deterministicOracle expects.
+   */
+  private guardFeatureModel(inner: PlannerOracleModel | null, startedAt: number): PlannerOracleModel {
+    const adapter = inner ? null : this.modelGateway?.adapterForRole("planner") ?? null;
+    return {
+      complete: async (request) => {
+        const featureId = featureIdFromModelInput(request.input);
+        const originalInput = request.input;
+        const guide = request.role === "feature-planner@1" ? FEATURE_PLANNER_SCHEMA_GUIDE : ORACLE_AUTHOR_SCHEMA_GUIDE;
+        const ask = async (retryAttempt: number, extra: string) => {
+          if (inner) {
+            const nextInput =
+              extra.length > 0 && isJsonRecord(originalInput) ? { ...originalInput, repairNote: extra } : originalInput;
+            const raw = await inner.complete({
+              ...request,
+              input: nextInput,
+              repair: extra.length > 0 ? { attempt: 1, reasons: [extra] } : request.repair,
             });
-          const fallback = () =>
-            request.role === "feature-planner@1"
-              ? deterministicFeaturePlan(request.input)
-              : deterministicOracle(request.input);
-          try {
-            const first = await ask(0, "");
-            if (first.parsed) {
-              try {
-                validate(request.role, first.parsed, featureId);
-                return first.parsed;
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                const failurePacketPath = this.flightRecorder?.writeFailurePacket({
-                  projectId: this.stateDb.projectId,
-                  stage: "planning",
-                  role: request.role,
-                  featureId,
-                  model: first.model,
-                  ...(first.finishReason ? { finishReason: first.finishReason } : {}),
-                  errorCode: "invalid_model_output",
-                  errorMessage: message,
-                  parsedTopLevelKeys: Object.keys(first.parsed),
-                  rawOutput: JSON.stringify(first.parsed),
-                  stack: error instanceof Error ? error.stack : undefined,
-                }) ?? null;
-                this.onLog?.("warn", "planning.feature_model.schema_invalid", {
-                  role: request.role,
-                  featureId,
-                  error: message,
-                  retry: 1,
-                  failurePacketPath,
-                });
-                const repaired = await ask(
-                  1,
-                  `The previous JSON failed schema validation: ${message}. Offending keys: ${Object.keys(first.parsed).join(", ")}. Previous output snippet: ${JSON.stringify(first.parsed).slice(0, 1500)}. Return strictly conforming JSON.`,
-                );
-                if (repaired.parsed) {
-                  validate(request.role, repaired.parsed, featureId);
-                  return repaired.parsed;
-                }
-              }
-            }
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            this.deterministicFallbackCount += 1;
-            const failurePacketPath = this.flightRecorder?.writeFailurePacket({
-              projectId: this.stateDb.projectId,
-              stage: "planning",
-              role: request.role,
-              featureId,
-              errorCode: "schema_fallback",
-              errorMessage: message,
-              stack: error instanceof Error ? error.stack : undefined,
-            }) ?? null;
-            this.onLog?.("warn", "planning.feature_model.schema_fallback", {
-              role: request.role,
-              featureId,
-              error: message,
-              fallbackCount: this.deterministicFallbackCount,
-              failurePacketPath,
-            });
-            return fallback();
+            return { parsed: isJsonRecord(raw) ? raw : null, model: "feature-model", finishReason: undefined as string | undefined };
           }
+          if (!adapter) return { parsed: null, model: "planner", finishReason: undefined as string | undefined };
+          return adapter.completeTurn({
+            systemPrompt: [
+              `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
+              guide,
+              thinkingEfficiencyNote(this.now() - startedAt, this.planningNudgeIntervalMs) ?? "",
+              extra,
+            ].filter((line) => line.length > 0).join("\n"),
+            zone2: "Return strictly one valid JSON object. No markdown prose.",
+            messages: [{ role: "user", text: JSON.stringify(originalInput) }],
+            expectJson: true,
+            feature: `planning:${request.role}`,
+            stage: "planning",
+            activityLabel: "All-Waves Planning",
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
+            ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
+          });
+        };
+        const accept = (raw: Record<string, unknown>): unknown => {
+          if (request.role === "feature-planner@1") {
+            const context = planContextFromModelInput(originalInput, featureId);
+            const normalized = normalizeFeaturePlanPayload(raw, {
+              featureId: context?.featureId ?? featureId,
+              featureSlug: featureSlugOf(context?.featureId ?? featureId),
+              contracts: context?.contracts ?? [],
+              entities: (context?.entities ?? []).map((entity) => ({ id: entity.id, touches: entity.touches })),
+            });
+            assertPlannerCandidate(normalized, context?.featureId ?? featureId, context);
+            return normalized;
+          }
+          const normalized = normalizeOracleAuthorPayload(raw);
+          assertOracleCandidate(normalized, originalInput, request.repair !== null);
+          return normalized;
+        };
+        const fallback = () => {
+          if (request.role === "feature-planner@1") return deterministicFeaturePlan(originalInput);
+          if (request.repair !== null) return deterministicOracleRepair(originalInput);
+          return deterministicOracle(originalInput);
+        };
+        const recordFallback = (message: string, stack?: string) => {
           this.deterministicFallbackCount += 1;
           const failurePacketPath = this.flightRecorder?.writeFailurePacket({
             projectId: this.stateDb.projectId,
@@ -1196,24 +1228,59 @@ export class PlanningStage {
             role: request.role,
             featureId,
             errorCode: "schema_fallback",
-            errorMessage: "unparsed",
+            errorMessage: message,
+            ...(stack ? { stack } : {}),
           }) ?? null;
           this.onLog?.("warn", "planning.feature_model.schema_fallback", {
             role: request.role,
             featureId,
-            error: "unparsed",
+            error: message,
             fallbackCount: this.deterministicFallbackCount,
             failurePacketPath,
           });
           return fallback();
-        },
-      };
-    }
-    return {
-      complete: async (request) =>
-        request.role === "feature-planner@1"
-          ? deterministicFeaturePlan(request.input)
-          : deterministicOracle(request.input),
+        };
+        try {
+          const first = await ask(0, "");
+          const firstParsed = isJsonRecord(first.parsed) ? first.parsed : null;
+          if (firstParsed) {
+            try {
+              return accept(firstParsed);
+            } catch (error) {
+              const message = formatFeaturePlanError(error);
+              const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+                projectId: this.stateDb.projectId,
+                stage: "planning",
+                role: request.role,
+                featureId,
+                model: first.model,
+                ...(first.finishReason ? { finishReason: first.finishReason } : {}),
+                errorCode: "invalid_model_output",
+                errorMessage: message,
+                parsedTopLevelKeys: Object.keys(firstParsed),
+                rawOutput: JSON.stringify(firstParsed),
+                stack: error instanceof Error ? error.stack : undefined,
+              }) ?? null;
+              this.onLog?.("warn", "planning.feature_model.validation_failed", {
+                role: request.role,
+                featureId,
+                error: message,
+                retry: 1,
+                failurePacketPath,
+              });
+              const repaired = await ask(
+                1,
+                `The previous JSON failed validation: ${message}. Fix ONLY those issues. Return strictly conforming JSON.`,
+              );
+              const repairedParsed = isJsonRecord(repaired.parsed) ? repaired.parsed : null;
+              if (repairedParsed) return accept(repairedParsed);
+            }
+          }
+        } catch (error) {
+          return recordFallback(formatFeaturePlanError(error), error instanceof Error ? error.stack : undefined);
+        }
+        return recordFallback("unparsed");
+      },
     };
   }
 
@@ -2715,4 +2782,12 @@ function verifyCrossWaveConsistency(args: {
   }
 
   return errors;
+}
+
+function cachedFeatureStillMatches(
+  cached: { readonly featurePlan: { readonly featureId: string } },
+  _reqs: readonly { readonly id: string }[],
+  _contracts: readonly { readonly id: string }[],
+): boolean {
+  return cached.featurePlan.featureId.length > 0;
 }

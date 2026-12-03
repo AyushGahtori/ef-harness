@@ -17,14 +17,7 @@ export function LiveActivityPanel(props: { readonly model: ShellViewModel }): Re
   const { model } = props;
   const activity = model.liveActivity;
   const expanded = activity.timelineExpanded;
-  const running = activity.isRunning;
-  const active = activeStage(activity);
-  const activeBlock = [...activity.thinkingBlocks].reverse().find((block) => block.status === "thinking") ?? null;
-  const header = running
-    ? `${liveStageLabel(active?.stage ?? activeBlock?.stage ?? "discovery")} · Thinking… ${String(liveSeconds(activity, active, activeBlock))}s`
-    : activity.totalElapsedMs > 0
-      ? `Completed in ${formatClock(activity.totalElapsedMs)}`
-      : "Pipeline";
+  const headline = liveActivityHeadline(activity);
   const caret = expanded ? "⌄" : "^";
   const showCoding =
     activity.stages.some((stage) => stage.stage === "coding" && stage.status !== "pending") ||
@@ -36,7 +29,7 @@ export function LiveActivityPanel(props: { readonly model: ShellViewModel }): Re
     {
       "aria-label": "Live activity",
       "data-zone": "live-activity",
-      "data-running": running ? "true" : "false",
+      "data-running": headline.pulsing ? "true" : "false",
       "data-expanded": expanded ? "true" : "false",
       "data-theme-name": model.tokens.name,
       ...tone(model.tokens.text, model.tokens.canvas),
@@ -48,10 +41,10 @@ export function LiveActivityPanel(props: { readonly model: ShellViewModel }): Re
         "data-command": "toggle-activity-timeline",
         "data-role": "activity-header",
         "aria-expanded": expanded ? "true" : "false",
-        "aria-label": header,
+        "aria-label": headline.text,
       },
-      running ? h("span", { "data-role": "activity-pulse", "aria-hidden": "true" }) : null,
-      h("span", { "data-role": "activity-header-text" }, `${header} ${caret}`),
+      headline.pulsing ? h("span", { "data-role": "activity-pulse", "aria-hidden": "true" }) : null,
+      h("span", { "data-role": "activity-header-text" }, `${headline.text} ${caret}`),
     ),
     expanded
       ? h(
@@ -180,7 +173,32 @@ function renderBlock(activity: LiveActivityViewModel, block: LiveThinkingBlockVi
           block.errorMessage ? `\n${block.errorMessage}` : "",
         )
       : null,
+    block.status === "thinking" && (block.outputChars ?? 0) > 0
+      ? h(
+          "p",
+          { "data-role": "thinking-output", "data-call-id": block.callId },
+          `Writing structured output… ${((block.outputChars ?? 0) / 1024).toFixed(1)} KB`,
+        )
+      : null,
   );
+}
+
+export function liveActivityHeadline(activity: LiveActivityViewModel): { readonly text: string; readonly pulsing: boolean } {
+  const activelyThinking = activity.thinkingBlocks.some((block) => block.status === "thinking");
+  const activeBlock = [...activity.thinkingBlocks].reverse().find((block) => block.status === "thinking") ?? null;
+  const active = activeStage(activity);
+  const autonomousRunning = activity.stages.some((stage) => stage.status === "running" && stage.stage !== "discovery");
+  const waitingForInput =
+    active?.stage === "discovery" && active.status === "running" && !activelyThinking && !autonomousRunning;
+  if (waitingForInput) return { text: "Discovery · Waiting for your input", pulsing: false };
+  if (activelyThinking || autonomousRunning) {
+    return {
+      text: `${liveStageLabel(active?.stage ?? activeBlock?.stage ?? "discovery")} · Thinking… ${String(liveSeconds(activity, active, activeBlock))}s`,
+      pulsing: true,
+    };
+  }
+  if (activity.totalElapsedMs > 0) return { text: `Completed in ${formatClock(activity.totalElapsedMs)}`, pulsing: false };
+  return { text: "Pipeline", pulsing: false };
 }
 
 function renderCreatedFiles(files: readonly LiveCreatedFileView[], copiedFilePath: string | null): ReactNode {

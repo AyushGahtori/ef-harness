@@ -229387,7 +229387,6 @@ Make sure that all grammar rule definitions are done before 'performSelfAnalysis
         tokens2.push(...terminalTokens);
         return tokens2;
       }
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       flushLexingReport(text4) {
         return { diagnostics: this.popDiagnostics() };
       }
@@ -229475,7 +229474,6 @@ Make sure that all grammar rule definitions are done before 'performSelfAnalysis
         }
         return input;
       }
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       runConverter(rule, input, cstNode) {
         switch (rule.name.toUpperCase()) {
           case "INT":
@@ -249337,7 +249335,6 @@ var init_sequenceDiagram_5NDRBG5M = __esm({
         }
         return void 0;
       }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-redundant-type-constituents
       apply(param) {
         if (Array.isArray(param)) {
           param.forEach((item) => {
@@ -293072,7 +293069,6 @@ var init_usecaseDiagram_AFA6YXN4 = __esm({
     };
     usecaseVisitor = new UsecaseVisitor();
     parser30 = {
-      // eslint-disable-next-line @typescript-eslint/require-await -- normalizes synchronous parser errors into rejected promises
       parse: /* @__PURE__ */ __name(async (input) => {
         db10.clear();
         usecaseParser.input = [];

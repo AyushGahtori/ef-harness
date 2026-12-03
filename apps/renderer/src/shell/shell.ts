@@ -342,6 +342,7 @@ export class SingleAppShell {
       planPresetOptions: CREW_PRESETS,
       previewUrl: daemon.previewUrl,
       liveActivity: daemon.liveActivity,
+      devResume: daemon.devResume,
     };
   }
 
@@ -598,6 +599,22 @@ export class SingleAppShell {
     }
     if (command === "plan-retry") {
       this.retryPlanning();
+      return;
+    }
+    if (command === "dev-resume") {
+      this.requestPlanRpc("dev.resume", {});
+      return;
+    }
+    if (command.startsWith("dev-resume-from:")) {
+      this.requestPlanRpc("dev.resume", { fromStage: command.slice("dev-resume-from:".length) });
+      return;
+    }
+    if (command === "dev-export-context") {
+      this.requestPlanRpc("dev.exportContextBundle", {});
+      return;
+    }
+    if (command === "dev-clear-checkpoints") {
+      this.requestPlanRpc("dev.clearCheckpoints", {});
       return;
     }
     if (command === "copy-plan-diagnostics") {
@@ -1163,6 +1180,7 @@ export class SingleAppShell {
       ...(workItemId ? { workItemId } : {}),
       ...(batchId ? { batchId } : {}),
       scope,
+      includeMustAsk: true,
     });
     this.refresh();
   }

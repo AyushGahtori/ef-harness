@@ -70,6 +70,7 @@ export const DiscoveryAcceptRecommendedParamsSchema = z
     workItemId: idSchema.optional(),
     batchId: idSchema.optional(),
     scope: z.enum(["batch", "open"]).optional(),
+    includeMustAsk: z.boolean().optional(),
   })
   .strict();
 export type DiscoveryAcceptRecommendedParams = z.infer<typeof DiscoveryAcceptRecommendedParamsSchema>;

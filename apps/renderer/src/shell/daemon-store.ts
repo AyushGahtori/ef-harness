@@ -284,6 +284,7 @@ export function createDaemonSnapshot(
     previewUrl: patch.previewUrl ?? null,
     sandboxStatus: patch.sandboxStatus ?? null,
     liveActivity: patch.liveActivity ? cloneLiveActivity(patch.liveActivity) : emptyLiveActivity(),
+    devResume: patch.devResume ?? null,
   };
 }
 
@@ -737,7 +738,7 @@ export class DaemonStore {
       const activity = readBuildActivity(event.type, payload, event.seq);
       const patch = readPipelineStatePatch(event.type, payload, this.viewState);
       const liveActivity =
-        event.type === "pipeline.stage"
+        event.type === "pipeline.stage" || event.type === "pipeline.failed" || event.type === "pipeline.reopen_discovery"
           ? reduceLiveActivity(this.viewState.liveActivity, event.type, payload)
           : this.viewState.liveActivity;
       this.viewState = {
@@ -927,6 +928,7 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     previewUrl: snapshot.previewUrl ?? null,
     sandboxStatus: snapshot.sandboxStatus ? { ...snapshot.sandboxStatus } : null,
     liveActivity: cloneLiveActivity(snapshot.liveActivity),
+    devResume: snapshot.devResume ?? null,
   };
 }
 

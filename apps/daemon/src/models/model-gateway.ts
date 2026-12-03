@@ -657,6 +657,88 @@ export class ModelGateway {
     }
   }
 
+  /**
+   * Offline suites install `overrideAdapters` for a role. Honor that script before resolving a
+   * provider key so Layer C and other completeTurn callers stay deterministic without a live model.
+   * Production calls with no override still resolve credentials and the task-model policy.
+   */
+  private async completeRoleTurnFromOverride(
+    role: GatewayRole,
+    input: GatewayTurnInput,
+    scripted: DiscoveryModelProtocolAdapter,
+  ): Promise<GatewayTurnResult> {
+    const started = this.now();
+    const prompt = input.messages.map((message) => message.text).join("\n");
+    const response = await scripted.complete({
+      role: role === "discoveryPrimary" ? "primary" : "stronger_reviewer",
+      promptId: "opening-review@1",
+      prompt,
+    } as ModelCompletionRequest);
+    const cleaned = stripReasoningAndFences(response.text);
+    let parsed: Record<string, unknown> | undefined;
+    let jsonError = false;
+    if ((input.expectJson || input.responseSchema) && cleaned.length > 0) {
+      try {
+        parsed = extractClosedJsonOutput(cleaned);
+      } catch (error) {
+        jsonError = true;
+        if (!input.allowUnparsedJson) {
+          throw new ModelGatewayError(
+            error instanceof Error ? error.message : "Model output was not a valid JSON object.",
+            "invalid_json",
+          );
+        }
+      }
+    }
+    const provider = this.detectActiveProvider() ?? "openai";
+    const model = this.modelForRole(provider, role);
+    const inputTokens = estimateOutputTokens(prompt);
+    const outputTokens = estimateOutputTokens(cleaned);
+    const usage = {
+      ...emptyTokenUsage(),
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+    };
+    const costMicroUsd = this.estimateCostMicroUsd(model, usage);
+    const empty = cleaned.length === 0;
+    this.recordReceipt({
+      role,
+      provider,
+      model,
+      inputTokens,
+      outputTokens,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      costMicroUsd,
+      pricingSource: "estimated",
+      ...(input.taskProfile?.kind ? { taskKind: input.taskProfile.kind } : {}),
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+      ...(input.feature ? { feature: input.feature } : {}),
+      finishReason: "stop",
+      contentTokens: outputTokens,
+      elapsedMs: Math.max(0, this.now() - started),
+      outcome: empty ? "empty_content" : jsonError ? "invalid_json" : "ok",
+    });
+    if ((empty || jsonError) && (input.expectJson || input.responseSchema) && !input.allowUnparsedJson && !parsed) {
+      throw new ModelGatewayError(
+        empty ? "The provider returned an empty reply." : "Model output was not a valid JSON object.",
+        empty ? "provider_error" : "invalid_json",
+      );
+    }
+    return {
+      role,
+      provider,
+      model,
+      text: cleaned,
+      ...(parsed ? { parsed } : {}),
+      usage,
+      costMicroUsd,
+      finishReason: "stop",
+      elapsedMs: Math.max(0, this.now() - started),
+    };
+  }
+
   async completeRoleTurn(role: GatewayRole, input: GatewayTurnInput): Promise<GatewayTurnResult> {
     const reservation = this.reserveBudget(input.reserveMicroUsd);
     const turnAbort = new AbortController();
@@ -678,6 +760,10 @@ export class ModelGateway {
       error?: unknown,
     ) => void = () => {};
     try {
+      const scripted = this.overrideAdapters[role];
+      if (scripted) {
+        return await this.completeRoleTurnFromOverride(role, input, scripted);
+      }
       const creds = await this.resolveCredentials();
       const redactor = createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
@@ -738,6 +824,29 @@ export class ModelGateway {
       const projectId = this.activeProjectId();
       let pendingReasoning = "";
       let lastFlushAt = callStartedAt;
+      let lastOutputEmitAt = 0;
+      let lastOutputChars = 0;
+      const noteOutput = (at: number): void => {
+        if (collectedText.length === 0) return;
+        if (collectedText.length === lastOutputChars) return;
+        if (lastOutputChars > 0 && at - lastOutputEmitAt < 250) return;
+        lastOutputEmitAt = at;
+        lastOutputChars = collectedText.length;
+        emitActivity(
+          {
+            type: "model.thinking.delta",
+            payload: {
+              callId,
+              projectId,
+              stage,
+              textDelta: "",
+              outputChars: collectedText.length,
+              elapsedMs: Math.max(0, at - callStartedAt),
+            },
+          },
+          { ephemeral: true },
+        );
+      };
       let activitySettled = false;
       const emitActivity = (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }): void => {
         try {
@@ -779,6 +888,7 @@ export class ModelGateway {
         if (activitySettled) return;
         activitySettled = true;
         flushReasoning();
+        noteOutput(this.now());
         const rawMessage = error instanceof Error ? error.message : status === "failed" ? "The model call failed." : "";
         const errorMessage = rawMessage.length > 0 ? redactChatText(redactor.redact(rawMessage)) : "";
         emitActivity({
@@ -851,6 +961,7 @@ export class ModelGateway {
           for await (const event of adapter.stream(turnRequest, callOptions)) {
             if (event.type === "text_delta") {
               collectedText += event.text;
+              noteOutput(this.now());
             } else if (event.type === "reasoning_delta") {
               noteReasoning(event.text);
             } else if (event.type === "structured_output") {

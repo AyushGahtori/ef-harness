@@ -6,7 +6,7 @@ export { FeaturePlanningSession } from "./feature-plan-session.js";
 export type { CompilePermit, ReplanInput, SessionInput } from "./feature-plan-session.js";
 export { HiddenCheckPoolStore, sealedPathIsOutsideWorktree } from "./hidden-check-pool-store.js";
 export type { ExportIntent } from "./hidden-check-pool-store.js";
-export { IndependentOracleAuthorSealer, assertDiversePools } from "./independent-oracle-author-sealer.js";
+export { IndependentOracleAuthorSealer, assertDiversePools, assertRubrics } from "./independent-oracle-author-sealer.js";
 export type { AuthoredOracles, SealAuthorInput } from "./independent-oracle-author-sealer.js";
 export { JitFeaturePlanner } from "./jit-feature-planner.js";
 export type { PlannerRun, ReplanRun } from "./jit-feature-planner.js";

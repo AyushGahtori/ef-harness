@@ -6,7 +6,7 @@
 
 export const THINKING_DELTA_CHAR_FLUSH = 80;
 export const THINKING_DELTA_INTERVAL_MS = 120;
-export const THINKING_TEXT_CAP = 32_768;
+export const THINKING_TEXT_CAP = 262_144;
 export const THINKING_BLOCK_CAP = 50;
 export const CREATED_FILE_CAP = 200;
 
@@ -45,6 +45,7 @@ export interface LiveThinkingDelta {
   readonly stage: LiveThinkingStage;
   readonly textDelta: string;
   readonly elapsedMs: number;
+  readonly outputChars?: number;
 }
 
 export interface LiveThinkingCompleted {
@@ -101,6 +102,7 @@ export interface LiveThinkingBlock {
   readonly reasoningText: string;
   readonly reasoningTokens: number;
   readonly outputTokens: number;
+  readonly outputChars?: number;
   readonly errorMessage?: string;
 }
 
@@ -155,6 +157,7 @@ interface MutableBlock {
   reasoningText: string;
   reasoningTokens: number;
   outputTokens: number;
+  outputChars?: number;
   errorMessage?: string;
 }
 
@@ -324,9 +327,9 @@ export class LiveActivityBuffer {
       if (stage.status === "running" && stage.startedAt !== null) return sum + Math.max(0, now - stage.startedAt);
       return sum + (stage.elapsedMs ?? 0);
     }, 0);
-    const isRunning =
-      stages.some((stage) => stage.status === "running") ||
-      project.thinkingBlocks.some((block) => block.status === "thinking");
+    const activelyThinking = project.thinkingBlocks.some((block) => block.status === "thinking");
+    const autonomousRunning = stages.some((stage) => stage.status === "running" && stage.stage !== "discovery");
+    const isRunning = activelyThinking || autonomousRunning;
     return {
       projectId,
       stages,
@@ -339,6 +342,21 @@ export class LiveActivityBuffer {
 
   reset(projectId: string): void {
     this.projects.delete(projectId);
+  }
+
+  failRunning(projectId: string): void {
+    if (projectId.length === 0) return;
+    const project = this.project(projectId);
+    const completedAt = this.now();
+    for (const stage of project.stages) {
+      if (stage.status !== "running") continue;
+      stage.status = "failed";
+      stage.completedAt = completedAt;
+      stage.elapsedMs = stage.elapsedMs ?? (stage.startedAt !== null ? Math.max(0, completedAt - stage.startedAt) : 0);
+    }
+    for (const block of project.thinkingBlocks) {
+      if (block.status === "thinking") block.status = "failed";
+    }
   }
 
   private project(projectId: string): ProjectActivity {
@@ -382,9 +400,17 @@ export class LiveActivityBuffer {
   private applyDelta(project: ProjectActivity, payload: LiveThinkingDelta): void {
     const block = project.thinkingBlocks.find((item) => item.callId === payload.callId);
     if (!block || block.status !== "thinking") return;
-    if (block.reasoningText.length < THINKING_TEXT_CAP && payload.textDelta.length > 0) {
-      const room = THINKING_TEXT_CAP - block.reasoningText.length;
-      block.reasoningText += payload.textDelta.slice(0, room);
+    if (payload.textDelta.length > 0) {
+      const combined = block.reasoningText + payload.textDelta;
+      if (combined.length > THINKING_TEXT_CAP) {
+        const marker = "… [earlier thinking trimmed] …\n";
+        block.reasoningText = marker + combined.slice(-(THINKING_TEXT_CAP - marker.length));
+      } else {
+        block.reasoningText = combined;
+      }
+    }
+    if (typeof payload.outputChars === "number" && Number.isFinite(payload.outputChars)) {
+      block.outputChars = Math.max(0, payload.outputChars);
     }
     block.elapsedMs = Math.max(0, payload.elapsedMs);
     const stage = isLivePipelineStage(payload.stage)

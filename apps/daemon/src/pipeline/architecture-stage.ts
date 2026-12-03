@@ -88,6 +88,8 @@ export interface ArchitectureStageInput {
   readonly observedSubsystems?: SynthesisInput["observedSubsystems"];
   readonly touchedSubsystemIds?: SynthesisInput["touchedSubsystemIds"];
   readonly model?: ArchitectModelPort;
+  readonly initialDraftRaw?: string;
+  readonly initialViolations?: SynthesisInput["initialViolations"];
 }
 
 export interface ArchitectureStageAccepted {
@@ -136,6 +138,7 @@ export interface ArchitectureStageFailed {
   readonly gateReport: GateReport | null;
   readonly lockedSkeleton: null;
   readonly canvasRevision: null;
+  readonly lastDraftRaw?: string;
 }
 
 export type ArchitectureStageResult =
@@ -261,6 +264,7 @@ export class ArchitectureStage {
             gateReport,
             lockedSkeleton: null,
             canvasRevision: null,
+            ...(synthesis.lastDraftRaw ? { lastDraftRaw: synthesis.lastDraftRaw } : {}),
           };
         }
 
@@ -449,6 +453,8 @@ export class ArchitectureStage {
       crossCuttingRules,
       ...(input.observedSubsystems ? { observedSubsystems: input.observedSubsystems } : {}),
       ...(input.touchedSubsystemIds ? { touchedSubsystemIds: input.touchedSubsystemIds } : {}),
+      ...(input.initialDraftRaw ? { initialDraftRaw: input.initialDraftRaw } : {}),
+      ...(input.initialViolations ? { initialViolations: input.initialViolations } : {}),
     };
   }
 

@@ -471,7 +471,8 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
       cyclic: true,
     });
     const badJson = JSON.stringify(badSkeleton);
-    const model = new FakeModelAdapter([badJson, badJson, badJson]);
+    // Initial draft plus MAX_REPAIR_PASSES (production policy stays 3).
+    const model = new FakeModelAdapter([badJson, badJson, badJson, badJson]);
     const stage = new ArchitectureStage({
       stateDb,
       canvasSession,
@@ -879,7 +880,8 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
       components: [{ id: "C1", name: "Web", responsibility: "wrong_key" }],
       contracts: [],
     });
-    const model = new FakeModelAdapter([wrongSchemaJson, wrongSchemaJson, wrongSchemaJson]);
+    // Initial draft plus MAX_REPAIR_PASSES (production policy stays 3).
+    const model = new FakeModelAdapter([wrongSchemaJson, wrongSchemaJson, wrongSchemaJson, wrongSchemaJson]);
     const stage = new ArchitectureStage({
       stateDb,
       canvasSession,

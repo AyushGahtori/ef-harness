@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { renderDevResumePill } from "./dev-resume-controls.js";
 import { focusedOutline, h, tone } from "./dom.js";
 import { governorColors } from "./theme.js";
 import { PHASES, type ShellViewModel } from "./types.js";
@@ -134,6 +135,7 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
       },
       governorName,
     ),
+    renderDevResumePill(model, model.pauseEnabled),
     h(
       "button",
       {

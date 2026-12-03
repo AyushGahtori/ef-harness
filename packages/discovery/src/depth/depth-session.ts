@@ -128,6 +128,7 @@ export class DepthSession {
     readonly scope?: "batch" | "open";
     readonly criterionIds?: readonly string[];
     readonly k?: number;
+    readonly includeMustAsk?: boolean;
   }): AcceptAllResult {
     return this.acceptAllAction.accept(input);
   }

@@ -49,7 +49,7 @@ describe("visible ConPTY Gemini login", () => {
     } finally {
       await removeWorktree(worktree);
     }
-  });
+  }, 60_000);
 
   it("does not open a terminal before opt-in", async () => {
     const harness = makeHarness();

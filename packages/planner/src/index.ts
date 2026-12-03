@@ -578,8 +578,13 @@ export {
   FeaturePlannerV1Schema,
   JitFeaturePlanner,
   OracleAuthorV1Schema,
+  assertDiversePools,
+  assertRubrics,
   deterministicFeaturePlan,
   deterministicOracle,
+  deterministicOracleRepair,
+  lintHeldBack,
+  validateFeaturePlan,
   featureJourneyTestPath,
   renderFeatureJourneyScript,
   splitModuleExport,
@@ -590,11 +595,14 @@ export type {
   ModelRoster as FeaturePlanModelRoster,
   OracleAuthorDocument,
   PlanContext,
+  PlannedTask,
   PlannerOracleModel,
+  RequirementInput,
   SealReceipt,
 } from "./feature-plan/index.js";
 export { DeterministicGraphCompiler, persistCompiledGraph, TraceabilitySqlGate } from "./graph-compiler/index.js";
 export type {
+  CompilationDiagnostic,
   CompilationInput,
   CompilationResult,
   PlanCheck,
