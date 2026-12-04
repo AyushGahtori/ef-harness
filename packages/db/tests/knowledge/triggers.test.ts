@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { QueryCatalogError, KnowledgeGraphRepo, loadQueryCatalog, openKnowledgeGraph, readQueriesSql } from "../../src/knowledge/index.js";
+import {
+  DuplicateLogicalNameError,
+  QueryCatalogError,
+  KnowledgeGraphRepo,
+  loadQueryCatalog,
+  openKnowledgeGraph,
+  readQueriesSql,
+} from "../../src/knowledge/index.js";
 import type { ChangeSetProposal } from "../../src/knowledge/index.js";
 
 let repo: KnowledgeGraphRepo | undefined;
@@ -108,5 +115,50 @@ describe("schema trigger guards", () => {
     expect(() => catalog.sql("not_a_query")).toThrow(QueryCatalogError);
     expect(() => catalog.all("allocate_id", {})).toThrow(QueryCatalogError);
     expect(() => catalog.all("allocate_id", { prefix: "T", extra: 1 })).toThrow(QueryCatalogError);
+  });
+
+  it("names the owner and the conflicting node when a logical name is claimed twice", () => {
+    const graph = openRepo();
+    graph.commitChangeSet(
+      proposal({
+        nodes: [
+          {
+            op: "create",
+            id: "F-Auth",
+            kind: "feature",
+            title: "Auth",
+            text: "",
+            fields: { names: [{ kind: "http_route", value: "POST /api/auth/magic-link" }] },
+          },
+        ],
+      }),
+    );
+    let caught: unknown;
+    try {
+      graph.commitChangeSet(
+        proposal({
+          nodes: [
+            {
+              op: "create",
+              id: "F-Onboarding",
+              kind: "feature",
+              title: "Onboarding",
+              text: "",
+              fields: { names: [{ kind: "http_route", value: "POST /api/auth/magic-link" }] },
+            },
+          ],
+        }),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DuplicateLogicalNameError);
+    const message = caught instanceof Error ? caught.message : "";
+    expect(message).toContain("UNIQUE constraint failed: names");
+    expect(message).toContain("http_route");
+    expect(message).toContain("POST /api/auth/magic-link");
+    expect(message).toContain("F-Auth");
+    expect(message).toContain("F-Onboarding");
+    expect(graph.getNode("F-Onboarding")).toBeNull();
   });
 });

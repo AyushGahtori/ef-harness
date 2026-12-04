@@ -631,6 +631,7 @@ export class PipelineOrchestrator {
       ...(this.architectModel ? { model: this.architectModel } : {}),
       ...(this.onActivity ? { onActivity: this.onActivity } : {}),
       ...(this.onLog ? { onLog: this.onLog } : {}),
+      ...(this.flightRecorder ? { flightRecorder: this.flightRecorder } : {}),
       now: this.now,
     });
 

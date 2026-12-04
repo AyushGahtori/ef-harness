@@ -95,7 +95,7 @@ describe("dev checkpoint store", () => {
 
   it("redacts secrets in the context bundle and keeps the hand-off sections", () => {
     const dir = tempDir();
-    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";
+    const secret = "sk-fixture-redaction-token";
     const bundle = buildDevContextBundle(
       {
         projectId: "proj",

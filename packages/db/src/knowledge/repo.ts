@@ -521,44 +521,53 @@ export class KnowledgeGraphRepo {
       return;
     }
     if (node.action === "create") {
-      this.cached(
-        "insert-node",
-        `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, owner_role, change_set, created_rev, updated_rev)
-         VALUES (:id, :kind, :version, :content_hash, :title, :text, :fields, :status, :owner_role, :change_set, :rev, :rev)`,
-      ).run({
-        id: node.id,
-        kind: node.kind,
-        version: node.version,
-        content_hash: node.contentHash,
-        title: node.title,
-        text: node.text,
-        fields: node.fieldsJson,
-        status: node.status,
-        owner_role: node.ownerRole,
-        change_set: changeSetId,
-        rev,
-      });
+      try {
+        this.cached(
+          "insert-node",
+          `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, owner_role, change_set, created_rev, updated_rev)
+           VALUES (:id, :kind, :version, :content_hash, :title, :text, :fields, :status, :owner_role, :change_set, :rev, :rev)`,
+        ).run({
+          id: node.id,
+          kind: node.kind,
+          version: node.version,
+          content_hash: node.contentHash,
+          title: node.title,
+          text: node.text,
+          fields: node.fieldsJson,
+          status: node.status,
+          owner_role: node.ownerRole,
+          change_set: changeSetId,
+          rev,
+        });
+      } catch (error) {
+        throw this.enrichDuplicateLogicalName(error, node);
+      }
     } else {
-      const updated = this.cached(
-        "update-node",
-        `UPDATE nodes
-            SET version = :version, content_hash = :content_hash, title = :title, text = :text,
-                fields = :fields, status = :status, owner_role = :owner_role,
-                change_set = :change_set, updated_rev = :rev
-          WHERE id = :id AND version = :previous_version`,
-      ).run({
-        id: node.id,
-        version: node.version,
-        previous_version: node.previousVersion,
-        content_hash: node.contentHash,
-        title: node.title,
-        text: node.text,
-        fields: node.fieldsJson,
-        status: node.status,
-        owner_role: node.ownerRole,
-        change_set: changeSetId,
-        rev,
-      });
+      let updated: { changes: number };
+      try {
+        updated = this.cached(
+          "update-node",
+          `UPDATE nodes
+              SET version = :version, content_hash = :content_hash, title = :title, text = :text,
+                  fields = :fields, status = :status, owner_role = :owner_role,
+                  change_set = :change_set, updated_rev = :rev
+            WHERE id = :id AND version = :previous_version`,
+        ).run({
+          id: node.id,
+          version: node.version,
+          previous_version: node.previousVersion,
+          content_hash: node.contentHash,
+          title: node.title,
+          text: node.text,
+          fields: node.fieldsJson,
+          status: node.status,
+          owner_role: node.ownerRole,
+          change_set: changeSetId,
+          rev,
+        });
+      } catch (error) {
+        throw this.enrichDuplicateLogicalName(error, node);
+      }
       if (updated.changes !== 1) throw new UnknownNodeError(node.id);
     }
     this.cached(
@@ -787,6 +796,41 @@ export class KnowledgeGraphRepo {
     if (typeof basis !== "string" || !isSettledBasis(basis)) {
       throw new InvalidBasisError(`fields.basis must be one of ${SETTLED_BASES.join(", ")}`);
     }
+  }
+
+  private enrichDuplicateLogicalName(error: unknown, node: PlannedNode): Error {
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    if (!/UNIQUE constraint failed: names/i.test(rawMessage)) {
+      return error instanceof Error ? error : new Error(rawMessage);
+    }
+    let fields: unknown;
+    try {
+      fields = JSON.parse(node.fieldsJson) as unknown;
+    } catch {
+      fields = undefined;
+    }
+    const names = isJsonObject(fields) && Array.isArray(fields.names) ? fields.names : [];
+    const seen = new Set<string>();
+    for (const entry of names) {
+      if (!isJsonObject(entry) || typeof entry.kind !== "string" || typeof entry.value !== "string") continue;
+      const key = `${entry.kind}\u0000${entry.value}`;
+      if (seen.has(key)) {
+        return new DuplicateLogicalNameError(
+          `${rawMessage} (${entry.kind} "${entry.value}" duplicated inside node ${node.id})`,
+        );
+      }
+      seen.add(key);
+      const owner = this.connection
+        .prepare("SELECT owner_node FROM names WHERE kind = :kind AND value = :value")
+        .get({ kind: entry.kind, value: entry.value });
+      const ownerNode = owner && typeof owner.owner_node === "string" ? owner.owner_node : null;
+      if (ownerNode && ownerNode !== node.id) {
+        return new DuplicateLogicalNameError(
+          `${rawMessage} (${entry.kind} "${entry.value}" already owned by ${ownerNode}; conflicting node ${node.id})`,
+        );
+      }
+    }
+    return new DuplicateLogicalNameError(`${rawMessage} (conflicting node ${node.id})`);
   }
 
   private immediate<T>(run: () => T): T {

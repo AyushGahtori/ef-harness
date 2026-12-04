@@ -386,6 +386,7 @@ describe("discovery and question card shell UI", () => {
       workItemId: "wi-horse",
       batchId: "batch-horse-1",
       scope: "batch",
+      includeMustAsk: true,
     });
 
     const autopilotRpc = client.sent.find(

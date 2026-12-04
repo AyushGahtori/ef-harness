@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { bindKnowledgeGraph, openProjectStateDb } from "@ef-harness/db";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bindKnowledgeGraph, KnowledgeGraphRepo, openProjectStateDb } from "@ef-harness/db";
 import {
   ArchitectureStore,
   DeterministicArchConsistencyGate,
@@ -15,6 +15,7 @@ import {
   dispatchCanvasDaemon,
   openCanvasDaemonSession,
 } from "../../src/canvas/session.js";
+import { FlightRecorder } from "../../src/diagnostics/flight-recorder.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
 import { buildArchitectureRequirements, buildPlanningInputs } from "../../src/pipeline/pipeline-orchestrator.js";
 import { DEFAULT_MAX_LEAF_TASKS_TOTAL, PlanningStage } from "../../src/pipeline/planning-stage.js";
@@ -958,3 +959,311 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     expect(fCore?.verticalSlice).toBe(true);
   });
 });
+
+describe("architecture persistence replaces a previous skeleton", () => {
+  it("lets a renamed architecture reclaim routes, tables, env vars, and events", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-arch-reclaim-"));
+    dirs.push(rootDir);
+    const stateDb = openProjectStateDb({ projectId: "horse-tinder", rootDir });
+    closers.unshift(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+    bindKnowledgeGraph(stateDb).commitChangeSet({
+      origin: "chat",
+      author: "tester",
+      summary: "seed discovery",
+      createdAt: 1,
+      nodes: [
+        {
+          op: "create",
+          id: "D-STACK",
+          kind: "decision",
+          title: "Browser Web App with LocalStorage",
+          text: "Simple mobile-first React website.",
+          fields: { basis: "delegated" },
+        },
+        {
+          op: "create",
+          id: "REQ-PROFILES",
+          kind: "spec_item",
+          title: "Seed profiles",
+          text: "Seed Buttercup and Duke.",
+          fields: { basis: "explicit" },
+        },
+        {
+          op: "create",
+          id: "REQ-SWIPE",
+          kind: "spec_item",
+          title: "Swipe",
+          text: "Record a swipe.",
+          fields: { basis: "explicit" },
+        },
+        {
+          op: "create",
+          id: "REQ-MATCHES",
+          kind: "spec_item",
+          title: "Matches",
+          text: "Show matches.",
+          fields: { basis: "explicit" },
+        },
+      ],
+    });
+
+    const first = createHorseTinderSkeleton();
+    first.routes = [
+      { kind: "page_route", value: "/onboarding", owner: "F-Profiles" },
+      { kind: "http_route", value: "POST /api/swipe", owner: "F-Swipe" },
+    ];
+    first.env_manifest = [{ name: "APP_SECRET", required: true, description: "App secret" }];
+    first.events = [{ id: "event:swipe.recorded", name: "swipe.recorded", owner: "F-Swipe" }];
+    const firstResult = await runArchitecture(stateDb, first, "rev-arch-1");
+    expect(firstResult.status).toBe("accepted");
+    expect(nameOwner(stateDb, "page_route", "/onboarding")).toBe("F-Profiles");
+    expect(nameOwner(stateDb, "http_route", "POST /api/swipe")).toBe("F-Swipe");
+    expect(nameOwner(stateDb, "db_table", "horse_profiles")).toBe("entity:HorseProfile");
+    expect(nameOwner(stateDb, "env_var", "APP_SECRET")).toBe("arch:env-manifest");
+    expect(nameOwner(stateDb, "event", "swipe.recorded")).toBe("event:swipe.recorded");
+
+    const second = createHorseTinderSkeleton();
+    second.feature_map = [
+      {
+        id: "F-Onboarding",
+        title: "Onboarding",
+        depends_on: [],
+        requirements: ["REQ-PROFILES"],
+        owns: ["entity:ProfileRecord"],
+      },
+      {
+        id: "F-Deck",
+        title: "Deck",
+        depends_on: ["F-Onboarding"],
+        requirements: ["REQ-SWIPE", "REQ-MATCHES"],
+        owns: ["entity:SwipeDecision", "entity:HorseMatch"],
+      },
+    ];
+    second.entities = [
+      {
+        id: "entity:ProfileRecord",
+        table: "horse_profiles",
+        owner: "F-Onboarding",
+        fields: [
+          { name: "id", type: "text", nullable: false },
+          { name: "name", type: "text", nullable: false },
+          { name: "breed", type: "text", nullable: false },
+        ],
+        relations: [],
+      },
+      {
+        id: "entity:SwipeDecision",
+        table: "swipe_decisions",
+        owner: "F-Deck",
+        fields: [
+          { name: "horse_id", type: "text", nullable: false },
+          { name: "direction", type: "text", nullable: false },
+        ],
+        relations: [{ target: "entity:ProfileRecord", kind: "references" }],
+      },
+      {
+        id: "entity:HorseMatch",
+        table: "horse_matches",
+        owner: "F-Deck",
+        fields: [
+          { name: "match_id", type: "text", nullable: false },
+          { name: "horse_id", type: "text", nullable: false },
+        ],
+        relations: [{ target: "entity:ProfileRecord", kind: "references" }],
+      },
+    ];
+    second.contracts = [
+      {
+        id: "contract:horse-feed",
+        producer: "F-Onboarding",
+        consumers: ["F-Deck"],
+        schema: "Horse profiles for the deck.",
+      },
+      {
+        id: "contract:swipe-recorded",
+        producer: "F-Deck",
+        consumers: ["F-Onboarding"],
+        schema: "{ horseId: string, direction: 'left' | 'right' }",
+      },
+    ];
+    second.seams = [
+      {
+        id: "seam:onboarding-deck",
+        from: "F-Onboarding",
+        to: "F-Deck",
+        contract_id: "contract:horse-feed",
+      },
+    ];
+    second.routes = [
+      { kind: "page_route", value: "/onboarding", owner: "F-Onboarding" },
+      { kind: "http_route", value: "POST /api/swipe", owner: "F-Deck" },
+    ];
+    second.env_manifest = [{ name: "APP_SECRET", required: true, description: "App secret" }];
+    second.events = [{ id: "event:swipe.recorded", name: "swipe.recorded", owner: "F-Deck" }];
+    const secondResult = await runArchitecture(stateDb, second, "rev-arch-2");
+    expect(secondResult.status).toBe("accepted");
+    expect(nodeStatus(stateDb, "F-Profiles")).toBe("superseded");
+    expect(nodeStatus(stateDb, "F-Swipe")).toBe("superseded");
+    expect(nodeStatus(stateDb, "F-Matches")).toBe("superseded");
+    expect(nodeStatus(stateDb, "entity:HorseProfile")).toBe("superseded");
+    expect(nodeStatus(stateDb, "F-Onboarding")).toBe("active");
+    expect(nodeStatus(stateDb, "F-Deck")).toBe("active");
+    expect(nameOwner(stateDb, "page_route", "/onboarding")).toBe("F-Onboarding");
+    expect(nameOwner(stateDb, "http_route", "POST /api/swipe")).toBe("F-Deck");
+    expect(nameOwner(stateDb, "db_table", "horse_profiles")).toBe("entity:ProfileRecord");
+    expect(nameOwner(stateDb, "db_column", "horse_profiles.id")).toBe("entity:ProfileRecord");
+    expect(nameOwner(stateDb, "env_var", "APP_SECRET")).toBe("arch:env-manifest");
+    expect(nameOwner(stateDb, "event", "swipe.recorded")).toBe("event:swipe.recorded");
+    expect(nodeStatus(stateDb, "D-STACK")).toBe("active");
+    expect(nodeStatus(stateDb, "REQ-PROFILES")).toBe("active");
+    expect(nodeStatus(stateDb, "REQ-SWIPE")).toBe("active");
+    expect(nodeStatus(stateDb, "REQ-MATCHES")).toBe("active");
+    const liveEdges = currentEdges(stateDb);
+    expect(liveEdges.some((edge) => edge.src === "F-Profiles" && edge.type === "implements")).toBe(false);
+  }, 60_000);
+
+  it("swaps logical names between surviving feature ids", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-arch-swap-"));
+    dirs.push(rootDir);
+    const stateDb = openProjectStateDb({ projectId: "horse-tinder", rootDir });
+    closers.unshift(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+    const first = await runArchitecture(stateDb, swapSkeleton("/login", "/onboarding"), "rev-swap-1");
+    expect(first.status).toBe("accepted");
+    expect(nameOwner(stateDb, "page_route", "/login")).toBe("F-Auth");
+    expect(nameOwner(stateDb, "page_route", "/onboarding")).toBe("F-UiShell");
+
+    const second = await runArchitecture(stateDb, swapSkeleton("/onboarding", "/login"), "rev-swap-2");
+    expect(second.status).toBe("accepted");
+    expect(nodeStatus(stateDb, "F-Auth")).toBe("active");
+    expect(nodeStatus(stateDb, "F-UiShell")).toBe("active");
+    expect(nameOwner(stateDb, "page_route", "/onboarding")).toBe("F-Auth");
+    expect(nameOwner(stateDb, "page_route", "/login")).toBe("F-UiShell");
+  }, 60_000);
+
+  it("returns the raw skeleton and writes a failure packet when persistence fails", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-arch-packet-"));
+    dirs.push(rootDir);
+    const stateDb = openProjectStateDb({ projectId: "horse-tinder", rootDir });
+    closers.unshift(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+    const original = KnowledgeGraphRepo.prototype.commitChangeSet;
+    const spy = vi.spyOn(KnowledgeGraphRepo.prototype, "commitChangeSet").mockImplementation(function (
+      this: KnowledgeGraphRepo,
+      proposal,
+    ) {
+      if (proposal.summary === "system architecture synthesis") {
+        throw new Error("forced architecture persist failure");
+      }
+      return original.call(this, proposal);
+    });
+    try {
+      const stage = new ArchitectureStage({
+        stateDb,
+        model: new FakeModelAdapter([JSON.stringify(createHorseTinderSkeleton())]),
+        flightRecorder: new FlightRecorder(rootDir),
+        now: () => 1_700_000_000_000,
+      });
+      const result = await stage.run({
+        projectId: "horse-tinder",
+        projectKind: "mobile_web",
+        revisionId: "rev-packet",
+        ...horseTinderStageInputs(),
+      });
+      expect(result.status).toBe("failed");
+      if (result.status !== "failed") return;
+      expect(result.lastDraftRaw).toContain("F-Profiles");
+      const packetDir = path.join(rootDir, "logs", "failures");
+      const packetName = fs.readdirSync(packetDir)[0];
+      expect(packetName).toBeTruthy();
+      const packet = JSON.parse(fs.readFileSync(path.join(packetDir, packetName ?? ""), "utf8")) as {
+        rawOutputHead: string;
+        errorCode: string;
+      };
+      expect(packet.errorCode).toBe("architecture_persist_failed");
+      expect(packet.rawOutputHead).toContain("F-Profiles");
+    } finally {
+      spy.mockRestore();
+    }
+  }, 60_000);
+});
+
+async function runArchitecture(
+  stateDb: ReturnType<typeof openProjectStateDb>,
+  skeleton: SystemSkeleton,
+  revisionId: string,
+) {
+  const stage = new ArchitectureStage({
+    stateDb,
+    model: new FakeModelAdapter([JSON.stringify(skeleton)]),
+    now: () => 1_700_000_000_000,
+  });
+  return stage.run({
+    projectId: "horse-tinder",
+    projectKind: "mobile_web",
+    revisionId,
+    ...horseTinderStageInputs(),
+  });
+}
+
+function swapSkeleton(authRoute: string, shellRoute: string): SystemSkeleton {
+  const skeleton = createHorseTinderSkeleton();
+  skeleton.feature_map = [
+    {
+      id: "F-Auth",
+      title: "Auth",
+      depends_on: [],
+      requirements: ["REQ-PROFILES"],
+      owns: [],
+    },
+    {
+      id: "F-UiShell",
+      title: "Shell",
+      depends_on: ["F-Auth"],
+      requirements: ["REQ-SWIPE", "REQ-MATCHES"],
+      owns: ["entity:HorseProfile", "entity:SwipeDecision", "entity:HorseMatch"],
+    },
+  ];
+  skeleton.entities = skeleton.entities.map((entity) => ({ ...entity, owner: "F-UiShell" }));
+  skeleton.contracts = [
+    {
+      id: "contract:horse-feed",
+      producer: "F-UiShell",
+      consumers: ["F-Auth"],
+      schema: "Profiles rendered by the shell.",
+    },
+  ];
+  skeleton.seams = [
+    { id: "seam:auth-shell", from: "F-Auth", to: "F-UiShell", contract_id: "contract:horse-feed" },
+  ];
+  skeleton.routes = [
+    { kind: "page_route", value: authRoute, owner: "F-Auth" },
+    { kind: "page_route", value: shellRoute, owner: "F-UiShell" },
+  ];
+  skeleton.events = [{ id: "event:swipe.recorded", name: "swipe.recorded", owner: "F-UiShell" }];
+  return skeleton;
+}
+
+function nameOwner(stateDb: ReturnType<typeof openProjectStateDb>, kind: string, value: string): string | null {
+  const rows = stateDb.writer.all("SELECT kind, value, owner_node FROM names") as readonly {
+    kind: string;
+    value: string;
+    owner_node: string;
+  }[];
+  return rows.find((row) => row.kind === kind && row.value === value)?.owner_node ?? null;
+}
+
+function nodeStatus(stateDb: ReturnType<typeof openProjectStateDb>, id: string): string | null {
+  const rows = stateDb.writer.all("SELECT id, status FROM nodes") as readonly { id: string; status: string }[];
+  return rows.find((row) => row.id === id)?.status ?? null;
+}
+
+function currentEdges(stateDb: ReturnType<typeof openProjectStateDb>): readonly { src: string; type: string; dst: string }[] {
+  return stateDb.writer.all(
+    "SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL",
+  ) as readonly { src: string; type: string; dst: string }[];
+}

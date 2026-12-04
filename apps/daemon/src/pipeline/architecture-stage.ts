@@ -21,6 +21,7 @@ import type {
   ArchitectureCanvasRevision,
   CanvasDaemonSession,
 } from "../canvas/session.js";
+import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
@@ -74,6 +75,7 @@ export interface ArchitectureStageOptions {
   readonly now?: () => number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  readonly flightRecorder?: FlightRecorder;
 }
 
 export interface ArchitectureStageInput {
@@ -166,6 +168,7 @@ export class ArchitectureStage {
     | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
     | undefined;
   private readonly onActivity: ArchitectureStageOptions["onActivity"];
+  private readonly flightRecorder: FlightRecorder | undefined;
 
   constructor(options: ArchitectureStageOptions) {
     this.stateDb = options.stateDb;
@@ -177,6 +180,7 @@ export class ArchitectureStage {
     this.now = options.now ?? (() => Date.now());
     this.onLog = options.onLog;
     this.onActivity = options.onActivity;
+    this.flightRecorder = options.flightRecorder;
   }
 
   async run(input: ArchitectureStageInput = {}): Promise<ArchitectureStageResult> {
@@ -294,7 +298,44 @@ export class ArchitectureStage {
       const nodes = store.listNodes();
       const edges = store.listEdges();
 
-      this.persistToStateDb(nodes, edges, timestamp);
+      try {
+        this.persistToStateDb(nodes, edges, timestamp);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const failurePacketPath = this.flightRecorder?.writeFailurePacket({
+          projectId,
+          stage: "architecture",
+          role: "system-architect@1",
+          errorCode: "architecture_persist_failed",
+          errorMessage: message,
+          ...(synthesis.lastDraftRaw ? { rawOutput: synthesis.lastDraftRaw } : {}),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+        this.onLog?.("error", "architecture persistence failed", {
+          projectId,
+          revisionId,
+          message,
+          hasLastDraft: Boolean(synthesis.lastDraftRaw),
+          ...(failurePacketPath ? { failurePacketPath } : {}),
+        });
+        return {
+          status: "failed",
+          accepted: false,
+          projectId,
+          revisionId,
+          reason: "synthesis_failed",
+          message,
+          issues: [],
+          violations: [],
+          nodes,
+          edges,
+          synthesis,
+          gateReport,
+          lockedSkeleton: null,
+          canvasRevision: null,
+          ...(synthesis.lastDraftRaw ? { lastDraftRaw: synthesis.lastDraftRaw } : {}),
+        };
+      }
 
       const lockedSkeleton = buildLockedSummary(projectId, input.projectKind ?? "web_saas", nodes);
       const canvasRevision = this.canvasSession
@@ -541,50 +582,111 @@ export class ArchitectureStage {
 
   private persistToStateDb(nodes: readonly SystemArchGraphNode[], edges: readonly GraphEdge[], now: number): void {
     const kg = bindKnowledgeGraph(this.stateDb);
-    const existingIds = new Set<string>();
-    const existingRows = this.stateDb.writer.all("SELECT id FROM nodes") as readonly Record<string, unknown>[];
-    for (const row of existingRows) {
-      if (typeof row.id === "string") existingIds.add(row.id);
+    const existingById = readExistingNodes(this.stateDb);
+    const nameRows = readNameRows(this.stateDb);
+    const incomingArchIds = new Set(nodes.filter((node) => VALID_NODE_KINDS.has(node.kind)).map((node) => node.id));
+    const incomingNames = new Set<string>();
+    for (const node of nodes) {
+      for (const name of extractLogicalNames(node.fields)) incomingNames.add(nameKey(name.kind, name.value));
     }
+    const activeNameOwners = new Set(nameRows.map((row) => row.ownerNode));
+    const collidingNameOwners = new Set(
+      nameRows.filter((row) => incomingNames.has(nameKey(row.kind, row.value))).map((row) => row.ownerNode),
+    );
 
-    const nodeMutations = nodes
-      .filter((node) => VALID_NODE_KINDS.has(node.kind) && !existingIds.has(node.id))
-      .map((node) => ({
-        op: "create" as const,
-        id: node.id,
-        kind: node.kind,
-        title: node.title,
-        text: node.text,
-        status: toNodeStatus(node.status),
-        fields: sanitizeFieldsForStateDb(node.fields),
-        ...(typeof node.fields.owner === "string" ? { ownerRole: node.fields.owner } : {}),
-      }));
-
-    const knownIds = new Set([...existingIds, ...nodeMutations.map((node) => node.id)]);
-    const existingEdges = new Set<string>();
-    const edgeRows = this.stateDb.writer.all(
-      "SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL",
-    ) as readonly Record<string, unknown>[];
-    for (const row of edgeRows) {
-      if (typeof row.src === "string" && typeof row.type === "string" && typeof row.dst === "string") {
-        existingEdges.add(`${row.src}\u0000${row.type}\u0000${row.dst}`);
+    const supersedeNodeIds = new Set<string>();
+    const replaceExistingArchIds = new Set<string>();
+    for (const existing of existingById.values()) {
+      if (existing.status !== "active") continue;
+      const managed = isArchitectureManagedNode(existing.kind, existing.fields);
+      if (!managed && !collidingNameOwners.has(existing.id)) continue;
+      if (incomingArchIds.has(existing.id)) {
+        replaceExistingArchIds.add(existing.id);
+        if (activeNameOwners.has(existing.id)) supersedeNodeIds.add(existing.id);
+      } else {
+        supersedeNodeIds.add(existing.id);
       }
     }
 
+    const retireEdgeMutations: Array<{ op: "retire"; src: string; type: string; dst: string }> = [];
+    const seenRetires = new Set<string>();
+    for (const edge of readCurrentEdges(this.stateDb)) {
+      if (!VALID_EDGE_TYPES.has(edge.type)) continue;
+      const srcLeaves = supersedeNodeIds.has(edge.src) || replaceExistingArchIds.has(edge.src);
+      const dstLeaves = supersedeNodeIds.has(edge.dst) && !incomingArchIds.has(edge.dst);
+      if (!srcLeaves && !dstLeaves) continue;
+      const key = `${edge.src}\u0000${edge.type}\u0000${edge.dst}`;
+      if (seenRetires.has(key)) continue;
+      seenRetires.add(key);
+      retireEdgeMutations.push({ op: "retire", src: edge.src, type: edge.type, dst: edge.dst });
+    }
+
+    if (supersedeNodeIds.size > 0 || retireEdgeMutations.length > 0) {
+      kg.commitChangeSet({
+        origin: "planner",
+        author: "system-architect@1",
+        summary: "supersede prior system architecture",
+        createdAt: now,
+        nodes: [...supersedeNodeIds].map((id) => ({ op: "retire" as const, id, status: "superseded" as const })),
+        edges: retireEdgeMutations,
+      });
+    }
+
+    const nodeMutations: Array<
+      | {
+          op: "create";
+          id: string;
+          kind: string;
+          title: string;
+          text: string;
+          status: "draft" | "active";
+          fields: Record<string, unknown>;
+          ownerRole?: string;
+        }
+      | {
+          op: "update";
+          id: string;
+          class: "compatible";
+          title: string;
+          text: string;
+          status: "draft" | "active";
+          fields: Record<string, unknown>;
+          ownerRole?: string;
+        }
+    > = [];
+    for (const node of nodes) {
+      if (!VALID_NODE_KINDS.has(node.kind)) continue;
+      const fields = sanitizeFieldsForStateDb(node.fields);
+      const ownerRole = typeof node.fields.owner === "string" ? node.fields.owner : undefined;
+      const shared = {
+        id: node.id,
+        title: node.title,
+        text: node.text,
+        status: toNodeStatus(node.status),
+        fields,
+        ...(ownerRole ? { ownerRole } : {}),
+      };
+      const existing = existingById.get(node.id);
+      if (!existing) {
+        nodeMutations.push({ op: "create", kind: node.kind, ...shared });
+        continue;
+      }
+      if (existing.kind === node.kind && isArchitectureManagedNode(node.kind, node.fields)) {
+        nodeMutations.push({ op: "update", class: "compatible", ...shared });
+      }
+    }
+
+    const knownIds = new Set<string>([...existingById.keys(), ...nodeMutations.map((node) => node.id)]);
+    const activeEdges = new Set(readCurrentEdges(this.stateDb).map((edge) => `${edge.src}\u0000${edge.type}\u0000${edge.dst}`));
     const edgeMutations: Array<{ op: "create"; src: string; type: string; dst: string }> = [];
     for (const edge of edges) {
       const normalizedType = edge.type === "justified_by" ? "cites" : edge.type;
       if (!VALID_EDGE_TYPES.has(normalizedType)) continue;
       if (!knownIds.has(edge.src) || !knownIds.has(edge.dst)) continue;
       const key = `${edge.src}\u0000${normalizedType}\u0000${edge.dst}`;
-      if (existingEdges.has(key)) continue;
-      existingEdges.add(key);
-      edgeMutations.push({
-        op: "create",
-        src: edge.src,
-        type: normalizedType,
-        dst: edge.dst,
-      });
+      if (activeEdges.has(key)) continue;
+      activeEdges.add(key);
+      edgeMutations.push({ op: "create", src: edge.src, type: normalizedType, dst: edge.dst });
     }
 
     if (nodeMutations.length > 0 || edgeMutations.length > 0) {
@@ -640,6 +742,77 @@ function buildLockedSummary(
     locked: true,
     tables,
   };
+}
+
+function isArchitectureManagedNode(kind: string, fields: Readonly<Record<string, unknown>>): boolean {
+  if (kind === "feature" || kind === "arch_node" || kind === "contract") return true;
+  return kind === "decision" && fields.adr === true;
+}
+
+function extractLogicalNames(fields: Readonly<Record<string, unknown>>): ReadonlyArray<{ kind: string; value: string }> {
+  const names = fields.names;
+  if (!Array.isArray(names)) return [];
+  const extracted: Array<{ kind: string; value: string }> = [];
+  for (const entry of names) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const kind = (entry as { kind?: unknown }).kind;
+    const value = (entry as { value?: unknown }).value;
+    if (typeof kind !== "string" || kind.length === 0 || typeof value !== "string" || value.length === 0) continue;
+    extracted.push({ kind, value });
+  }
+  return extracted;
+}
+
+function nameKey(kind: string, value: string): string {
+  return `${kind}\u0000${value}`;
+}
+
+interface StoredNodeRow {
+  readonly id: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly fields: Record<string, unknown>;
+}
+
+function readExistingNodes(stateDb: ConstructorParameters<typeof ArchitectureStage>[0]["stateDb"]): Map<string, StoredNodeRow> {
+  const existingById = new Map<string, StoredNodeRow>();
+  const rows = stateDb.writer.all("SELECT id, kind, status, fields FROM nodes") as readonly Record<string, unknown>[];
+  for (const row of rows) {
+    if (typeof row.id !== "string" || typeof row.kind !== "string" || typeof row.status !== "string") continue;
+    existingById.set(row.id, {
+      id: row.id,
+      kind: row.kind,
+      status: row.status,
+      fields: parseJsonRecord(row.fields),
+    });
+  }
+  return existingById;
+}
+
+function readNameRows(
+  stateDb: ConstructorParameters<typeof ArchitectureStage>[0]["stateDb"],
+): ReadonlyArray<{ kind: string; value: string; ownerNode: string }> {
+  const rows = stateDb.writer.all("SELECT kind, value, owner_node FROM names") as readonly Record<string, unknown>[];
+  const names: Array<{ kind: string; value: string; ownerNode: string }> = [];
+  for (const row of rows) {
+    if (typeof row.kind !== "string" || typeof row.value !== "string" || typeof row.owner_node !== "string") continue;
+    names.push({ kind: row.kind, value: row.value, ownerNode: row.owner_node });
+  }
+  return names;
+}
+
+function readCurrentEdges(
+  stateDb: ConstructorParameters<typeof ArchitectureStage>[0]["stateDb"],
+): ReadonlyArray<{ src: string; type: string; dst: string }> {
+  const rows = stateDb.writer.all(
+    "SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL",
+  ) as readonly Record<string, unknown>[];
+  const edges: Array<{ src: string; type: string; dst: string }> = [];
+  for (const row of rows) {
+    if (typeof row.src !== "string" || typeof row.type !== "string" || typeof row.dst !== "string") continue;
+    edges.push({ src: row.src, type: row.type, dst: row.dst });
+  }
+  return edges;
 }
 
 function isCanvasArchitectureNode(node: SystemArchGraphNode): boolean {

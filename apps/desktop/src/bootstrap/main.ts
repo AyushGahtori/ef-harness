@@ -464,7 +464,8 @@ async function ensureRunning(options: DesktopOptions, tokenFile: string): Promis
   logBoot(options.profileDir, "daemon_ensure_start");
   await ensureHarnessd({
     appVersion: options.appVersion,
-    timeoutMs: 120_000,
+    // A cold Electron-as-Node load of harnessd on Windows can pass 2 minutes before the pipe listens.
+    timeoutMs: 240_000,
     forceRestart: process.env.EF_HARNESS_FORCE_DAEMON_RESTART === "1",
     probe: () => probeDaemon(options.pipePath, tokenFile),
     parkAndExit: async () => {

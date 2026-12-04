@@ -723,7 +723,7 @@ export class PlanningStage {
           const batchResults = await Promise.all(
             batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
               const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
-              if (cached && cachedFeatureStillMatches(cached, reqs, contracts)) {
+              if (cached && cachedFeatureStillMatches(cached)) {
                 this.onLog?.("info", "planning.feature.resumed_from_checkpoint", { featureId: feature.id });
                 return { planDoc: cached.featurePlan, receipt: cached.sealReceipt, briefs: cached.workerBriefs };
               }
@@ -2784,10 +2784,6 @@ function verifyCrossWaveConsistency(args: {
   return errors;
 }
 
-function cachedFeatureStillMatches(
-  cached: { readonly featurePlan: { readonly featureId: string } },
-  _reqs: readonly { readonly id: string }[],
-  _contracts: readonly { readonly id: string }[],
-): boolean {
+function cachedFeatureStillMatches(cached: { readonly featurePlan: { readonly featureId: string } }): boolean {
   return cached.featurePlan.featureId.length > 0;
 }

@@ -90,7 +90,7 @@ export class DevResumeController {
       };
     }
     if (stage === "discovery") return this.resumeDiscovery(runtime);
-    if (stage === "plan_preview") return this.resumePreview(runtime);
+    if (stage === "plan_preview") return this.resumePreview();
     if (stage === "coding") return this.resumeCoding(runtime);
     const outcome = await this.pipeline.resumeFromCheckpoint({
       useCheckpoints: true,
@@ -131,7 +131,7 @@ export class DevResumeController {
     };
   }
 
-  private resumePreview(runtime: ActiveProjectRuntime): DevResumeResult {
+  private resumePreview(): DevResumeResult {
     this.projectRuntime.setPhase("plan_preview");
     return {
       resumed: true,
