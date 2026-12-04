@@ -1,0 +1,119 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { TelemetryDb } from "@ef-harness/db";
+import { apiKeys } from "@ef-harness/providers";
+import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
+import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
+import { insertUsageReceipts, loadUsageLedger } from "../../src/connections/usage-and-keys.js";
+import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION, repriceStaleDeepSeekReceipts } from "../../src/models/model-gateway.js";
+import { isDeepSeekOffPeakUtc } from "../../src/models/task-model-policy.js";
+
+const closers: Array<() => void> = [];
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("DeepSeek billing", () => {
+  it("reads prompt_cache_hit_tokens when prompt token details are absent", () => {
+    const usage = usageFromChat({ prompt_tokens: 100, completion_tokens: 40, prompt_cache_hit_tokens: 25, reasoning_tokens: 10 }, null);
+    expect(usage.cacheReadInputTokens).toBe(25);
+  });
+
+  it("bills deepseek-flash off-peak without charging reasoning or cache twice", () => {
+    const estimator = new apiKeys.VersionedPriceTableEstimator();
+    estimator.applyPolicyUpdate({
+      priceTableVersion: "test",
+      mode: "upsert",
+      models: [
+        {
+          modelId: "deepseek-flash",
+          provider: "deepseek",
+          inputMicroUsdPer1M: 300_000n,
+          outputMicroUsdPer1M: 1_200_000n,
+          cachedInputReadMicroUsdPer1M: 6_000n,
+          cacheWriteMicroUsdPer1M: 300_000n,
+          reasoningTokenMicroUsdPer1M: 1_200_000n,
+        },
+      ],
+    });
+    const cost = estimateRecordedCostMicroUsd(
+      estimator,
+      "deepseek",
+      "deepseek-flash",
+      {
+        inputTokens: 153675,
+        cacheReadInputTokens: 62336,
+        outputTokens: 471406,
+        reasoningTokens: 329249,
+        cacheCreationInputTokens: 0,
+      },
+      Date.parse("2026-12-04T11:00:00Z"),
+    );
+    expect(cost).toBeGreaterThan(290_000);
+    expect(cost).toBeLessThan(300_000);
+    expect(cost).not.toBe(955_200);
+  });
+
+  it("treats weekday peak hours as peak and weekends plus the gaps as off-peak", () => {
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T02:00:00Z"))).toBe(false);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T03:59:00Z"))).toBe(false);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T07:00:00Z"))).toBe(false);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T09:59:00Z"))).toBe(false);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T00:30:00Z"))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T04:30:00Z"))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T10:30:00Z"))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T17:00:00Z"))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-05T02:00:00Z"))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-06T08:00:00Z"))).toBe(true);
+  });
+
+  it("rewrites a stale estimated deepseek receipt once", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-reprice-"));
+    dirs.push(dir);
+    const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db"), now: () => Date.parse("2026-12-04T12:00:00Z") });
+    closers.push(() => telemetry.close());
+    const row: UsageReceiptInput = {
+      timestamp: Date.parse("2026-12-04T11:00:00Z"),
+      project: "proj-live",
+      feature: "F-Deck",
+      taskId: "task-deck",
+      role: "planner",
+      connection: "deepseek",
+      model: "deepseek-flash",
+      phase: "paperwork",
+      currency: "micro_usd",
+      inputTokens: 153675,
+      cachedTokens: 62336,
+      outputTokens: 471406,
+      reasoningTokens: 329249,
+      costMicroUsd: 955_200,
+      windowDeltaPpm: 0,
+      premiumRequests: 0,
+      tokPerSec: 0,
+      gpuMs: 0,
+      pricingSource: "estimated",
+      priceTableVersion: "2026.11-gateway",
+      provider: "deepseek",
+      kModel: "deepseek-flash",
+      windowKind: "5h",
+      allowanceUsedPpm: 0,
+      resetAt: 0,
+    };
+    insertUsageReceipts(telemetry, [row]);
+    expect(repriceStaleDeepSeekReceipts(telemetry)).toBe(1);
+    expect(repriceStaleDeepSeekReceipts(telemetry)).toBe(0);
+    const ledger = loadUsageLedger(telemetry);
+    const spent = ledger.apiAggregates().find((row) => row.axis === "project")?.microUsd ?? 0;
+    expect(spent).toBeGreaterThan(290_000);
+    expect(spent).toBeLessThan(300_000);
+    const stored = telemetry.readPage({ limit: 10 })[0];
+    const data = stored?.data as { receipt?: { priceTableVersion?: string; inputTokens?: number } };
+    expect(data.receipt?.priceTableVersion).toBe(GATEWAY_PRICE_TABLE_VERSION);
+    expect(data.receipt?.inputTokens).toBe(153675);
+  });
+});

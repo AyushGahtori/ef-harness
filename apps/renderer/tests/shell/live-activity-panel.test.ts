@@ -329,6 +329,26 @@ describe("live activity panel", () => {
     expect(html).toContain("All-Waves Planning · Thinking…");
     expect(liveStageLabel("planning")).toBe("All-Waves Planning");
   });
+
+  it("names the feature and role on a thinking block", () => {
+    const activity = reduceLiveActivity(emptyLiveActivity("proj-live"), "model.thinking.started", {
+      callId: "call-deck",
+      projectId: "proj-live",
+      stage: "planning",
+      role: "oracle-author@1",
+      feature: "F-Deck",
+      label: "F-Deck · oracle-author@1",
+      model: "deepseek-flash",
+      reasoningEffort: "max",
+      startedAt: 1,
+    });
+    const html = renderToStaticMarkup(
+      createElement(LiveActivityPanel, {
+        model: { liveActivity: activity, tokens: { name: "light", text: "#111", canvas: "#fff" } } as ShellViewModel,
+      }),
+    );
+    expect(html).toContain("^ Think · F-Deck · oracle-author@1");
+  });
 });
 
 function stage(seq: number, name: string, status: string, elapsedMs: number): DaemonEvent {

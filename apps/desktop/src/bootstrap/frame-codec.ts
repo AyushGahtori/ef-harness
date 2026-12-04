@@ -1,6 +1,6 @@
 const JSON_RPC_CHANNEL = 0;
 const BINARY_STREAM_CHANNEL = 1;
-const JSON_IPC_MAX_BYTES = 1_048_576;
+export const JSON_IPC_MAX_BYTES = 4_194_304;
 const BINARY_CHUNK_BYTES = 65_536;
 
 export class FrameTooLargeError extends Error {

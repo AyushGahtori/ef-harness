@@ -1,7 +1,7 @@
 /** Local stand-in for Task 031 channel numbers. Length on the wire is the payload size. */
 export const JSON_RPC_CHANNEL = 0 as const;
 export const BINARY_STREAM_CHANNEL = 1 as const;
-export const JSON_IPC_MAX_BYTES = 1_048_576;
+export const JSON_IPC_MAX_BYTES = 4_194_304;
 export const BINARY_CHUNK_BYTES = 65_536;
 export const SUPPORTED_PROTOCOLS = ["1.0", "1.1"] as const;
 export const CURRENT_PROTOCOL = "1.1";

@@ -572,7 +572,8 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     expect(result.traceability?.passed).toBe(false);
     expect(result.traceability?.unverifiedRequirements).toContain("REQ-PROFILES");
     expect(result.compilation?.ok).toBe(false);
-    expect(fs.existsSync(path.join(workspaceDir, ".ef-harness", "plans"))).toBe(false);
+    expect(fs.existsSync(path.join(workspaceDir, ".ef-harness", "plans", "master-plan.md"))).toBe(false);
+    expect(fs.readdirSync(path.join(workspaceDir, ".ef-harness", "plans", "features")).length).toBeGreaterThan(0);
   }, 60_000);
 
   it("enforces the paperwork budget cap on PlanningStage", async () => {

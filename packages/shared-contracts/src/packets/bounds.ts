@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** JSON-RPC request ceiling from the window protocol. */
-export const JSON_IPC_MAX_BYTES = 1_048_576;
+export const JSON_IPC_MAX_BYTES = 4_194_304;
 
 /** Snapshot view sections are paginated at 2 MB each. */
 export const SNAPSHOT_SECTION_MAX_BYTES = 2_097_152;

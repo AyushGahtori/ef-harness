@@ -2,7 +2,7 @@ import { createHash, type Hash } from "node:crypto";
 import { once } from "node:events";
 import net from "node:net";
 import { performance } from "node:perf_hooks";
-import { CHUNK_BYTES, MAX_CREDIT_GRANT } from "./constants.js";
+import { CHUNK_BYTES, JSON_IPC_MAX_BYTES, MAX_CREDIT_GRANT } from "./constants.js";
 import {
   ArtifactNotFoundError,
   CasBlobMissingError,
@@ -384,7 +384,7 @@ function asRpcError(value: unknown): Error {
     return new InvalidCreditError(data.chunks ?? 0, numberField(data.outstanding), message);
   }
   if (name === "PayloadExceedsJsonCapError") {
-    return new PayloadExceedsJsonCapError(numberField(data.byteLength), numberField(data.capBytes) || 1_048_576);
+    return new PayloadExceedsJsonCapError(numberField(data.byteLength), numberField(data.capBytes) || JSON_IPC_MAX_BYTES);
   }
   if (name === "CasBlobMissingError") return new CasBlobMissingError(hash);
   if (name === "CasIntegrityMismatchError") return new CasIntegrityMismatchError(hash, message);

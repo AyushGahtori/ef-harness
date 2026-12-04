@@ -233,11 +233,13 @@ class ChatTranslator implements SseTranslator {
   }
 }
 
-function usageFromChat(usage: Record<string, unknown>, fallbackCostMicroUsd: number | null): TokenUsage {
+export function usageFromChat(usage: Record<string, unknown>, fallbackCostMicroUsd: number | null): TokenUsage {
   const inputTokens = readIntegerField(usage, "prompt_tokens") ?? 0;
   const outputTokens = readIntegerField(usage, "completion_tokens") ?? 0;
   const cacheReadInputTokens =
-    readIntegerField(asRecord(usage.prompt_tokens_details), "cached_tokens") ?? 0;
+    readIntegerField(asRecord(usage.prompt_tokens_details), "cached_tokens") ??
+    readIntegerField(usage, "prompt_cache_hit_tokens") ??
+    0;
   const totalTokens = readIntegerField(usage, "total_tokens") ?? inputTokens + outputTokens;
   const costMicroUsd = parseUsageCostMicroUsd(usage.cost) ?? fallbackCostMicroUsd;
   const reasoningTokens =

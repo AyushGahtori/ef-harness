@@ -20,6 +20,7 @@ import {
   StreamEndNotificationSchema,
   StreamErrorNotificationSchema,
   TelemetryNotificationSchema,
+  JSON_IPC_MAX_BYTES,
   decodeFrameHeader,
 } from "../../src/index.js";
 
@@ -54,6 +55,7 @@ const mutatingParams = {
   "build.start": { project_id: "P1" },
   "build.pauseAll": { project_id: "P1" },
   "build.stop": { project_id: "P1" },
+  "build.resume": { project_id: "P1" },
   "task.retry": { task: "T07" },
   "task.takeOver": { task: "T07" },
   "inbox.resolve": { id: "IN-1", resolution: "answered" },
@@ -78,7 +80,7 @@ describe("window daemon RPC", () => {
   it("covers every documented method exactly once", () => {
     expect(new Set(RPC_METHODS).size).toBe(RPC_METHODS.length);
     expect(READ_ONLY_RPC_METHODS).toHaveLength(15);
-    expect(MUTATING_RPC_METHODS).toHaveLength(14);
+    expect(MUTATING_RPC_METHODS).toHaveLength(15);
     expect([...READ_ONLY_RPC_METHODS, ...MUTATING_RPC_METHODS].sort()).toEqual(
       [...RPC_METHODS].sort(),
     );
@@ -293,7 +295,7 @@ describe("window daemon RPC", () => {
     binary[4] = 1;
     view.setUint32(5, 7, false);
     expect(decodeFrameHeader(binary)).toEqual({ channel: 1, length: 65_536, stream_id: 7 });
-    expect(FrameHeaderSchema.safeParse({ channel: 0, length: 1_048_577 }).success).toBe(false);
+    expect(FrameHeaderSchema.safeParse({ channel: 0, length: JSON_IPC_MAX_BYTES + 1 }).success).toBe(false);
     expect(() => decodeFrameHeader(new Uint8Array([0, 0, 0, 1]))).toThrow(/shorter than 5 bytes/);
   });
 });

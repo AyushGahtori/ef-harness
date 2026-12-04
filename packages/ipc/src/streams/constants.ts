@@ -8,7 +8,7 @@ export const BINARY_STREAM_CHANNEL = 1 as const;
 export const CHUNK_BYTES = 65_536;
 
 /** Channel 0 JSON-RPC payload cap. Larger bodies must use `artifact.open`. */
-export const JSON_IPC_MAX_BYTES = 1_048_576;
+export const JSON_IPC_MAX_BYTES = 4_194_304;
 
 /** Alias used by the frame codec and the public barrel. */
 export const JSON_RPC_MAX_BYTES = JSON_IPC_MAX_BYTES;

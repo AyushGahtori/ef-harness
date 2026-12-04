@@ -190,9 +190,17 @@ export function taskProfileForWorkerBand(
   };
 }
 
-/** DeepSeek API off-peak window: 16:30 UTC to 00:30 UTC daily (50% pricing). */
+/**
+ * DeepSeek-V4.1-Flash (`deepseek-flash`) off-peak schedule (50% pricing):
+ * Peak (100%) is Mon-Fri 01:00-04:00 UTC and 06:00-10:00 UTC only.
+ * All other hours and all weekends (Sat/Sun UTC) are off-peak (50%).
+ */
 export function isDeepSeekOffPeakUtc(timestampMs: number): boolean {
   const date = new Date(timestampMs);
+  const day = date.getUTCDay();
+  if (day === 0 || day === 6) return true;
   const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
-  return minutes >= 16 * 60 + 30 || minutes < 30;
+  const inPeakWindow1 = minutes >= 1 * 60 && minutes < 4 * 60;
+  const inPeakWindow2 = minutes >= 6 * 60 && minutes < 10 * 60;
+  return !(inPeakWindow1 || inPeakWindow2);
 }

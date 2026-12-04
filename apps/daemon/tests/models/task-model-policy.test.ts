@@ -109,10 +109,13 @@ describe("task-model-policy", () => {
     });
   });
 
-  it("detects DeepSeek UTC off-peak pricing window (16:30–00:30 UTC)", () => {
-    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 16, 29))).toBe(false);
-    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 16, 30))).toBe(true);
+  it("detects the DeepSeek-V4.1-Flash weekday peak windows", () => {
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 2, 0))).toBe(false);
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 7, 0))).toBe(false);
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 0, 15))).toBe(true);
-    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 12, 0))).toBe(false);
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 4, 30))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 12, 0))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 16, 30))).toBe(true);
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 5, 2, 0))).toBe(true);
   });
 });

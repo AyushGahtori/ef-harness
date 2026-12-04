@@ -116,6 +116,7 @@ export interface PersistedPlanSnapshot {
 export interface DevResumeRunOptions {
   readonly useCheckpoints?: boolean;
   readonly fromStage?: ResumeStage;
+  readonly resetFromStage?: boolean;
   readonly useArchitectureDraftRepair?: boolean;
   readonly contextBundleInjection?: string;
 }
@@ -1219,7 +1220,8 @@ export class PipelineOrchestrator {
       runtime.stateDb,
       this.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text),
     );
-    if (resume?.fromStage) clearCheckpoint(dir, runtime.workItemId, resume.fromStage);
+    const resetFrom = resume?.resetFromStage === true ? resume.fromStage : undefined;
+    if (resetFrom) clearCheckpoint(dir, runtime.workItemId, resetFrom);
     const loaded = loadCheckpoint(dir, runtime.workItemId);
     let checkpoint = loaded.ok ? loaded.checkpoint : null;
     if (checkpoint && checkpoint.decisionsHash !== hash) {
@@ -1232,9 +1234,9 @@ export class PipelineOrchestrator {
       dir,
       hash,
       checkpoint,
-      reuseSpec: use && shouldReuseStage("spec_expansion", resume?.fromStage, checkpoint),
-      reuseResearch: use && shouldReuseStage("research", resume?.fromStage, checkpoint),
-      reuseArchitecture: use && shouldReuseStage("architecture", resume?.fromStage, checkpoint),
+      reuseSpec: use && shouldReuseStage("spec_expansion", resetFrom, checkpoint),
+      reuseResearch: use && shouldReuseStage("research", resetFrom, checkpoint),
+      reuseArchitecture: use && shouldReuseStage("architecture", resetFrom, checkpoint),
       useDraftRepair: resume?.useArchitectureDraftRepair !== false,
       bundleText: resume?.contextBundleInjection ?? "",
     };

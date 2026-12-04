@@ -11,6 +11,7 @@ import {
   type ApiKeyProviderId,
 } from "@ef-harness/providers";
 import {
+  USAGE_RECEIPT_SCHEMA,
   UsageReceiptLedger,
   extractFencedJson,
   type UsageReceiptInput,
@@ -239,7 +240,7 @@ const DEFAULT_PROVIDER_BASE_URLS: Readonly<Record<Exclude<ApiKeyProviderId, "cus
   gemini: "https://generativelanguage.googleapis.com/v1beta",
 };
 
-const GATEWAY_PRICE_TABLE_VERSION = "2026.11-gateway";
+export const GATEWAY_PRICE_TABLE_VERSION = "2026.12-deepseek-v41-fix";
 
 const EXTRA_MODEL_RATES: readonly apiKeys.ModelMicroUsdRates[] = [
   {
@@ -418,6 +419,104 @@ export function extractClosedJsonOutput(rawText: string): Record<string, unknown
   }
 }
 
+export function estimateRecordedCostMicroUsd(
+  estimator: apiKeys.VersionedPriceTableEstimator,
+  provider: string,
+  model: string,
+  usage: Pick<TokenUsage, "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheCreationInputTokens" | "reasoningTokens">,
+  timestampMs: number,
+): number {
+  const promptIncludesCache = provider !== "anthropic";
+  const completionIncludesReasoning = provider !== "anthropic";
+  const billableInputTokens = promptIncludesCache
+    ? Math.max(0, usage.inputTokens - usage.cacheReadInputTokens)
+    : usage.inputTokens;
+  const billableOutputTokens = completionIncludesReasoning
+    ? Math.max(0, usage.outputTokens - usage.reasoningTokens)
+    : usage.outputTokens;
+  const entry = estimator.estimate({
+    modelId: model,
+    inputTokens: BigInt(billableInputTokens),
+    outputTokens: BigInt(billableOutputTokens),
+    cachedReadTokens: BigInt(usage.cacheReadInputTokens),
+    cacheWriteTokens: BigInt(usage.cacheCreationInputTokens),
+    reasoningTokens: BigInt(usage.reasoningTokens),
+  });
+  const baseMicro = Number(entry.costMicroUsd);
+  if (provider === "deepseek" && model === DEEPSEEK_FLASH_MODEL && isDeepSeekOffPeakUtc(timestampMs)) {
+    return Math.round(baseMicro / 2);
+  }
+  return baseMicro;
+}
+
+/**
+ * Rewrites estimated DeepSeek receipts that were stored with an older price table.
+ * Raw token columns stay as the provider reported them. Only cost and the price-table
+ * version change. Already-repriced rows are left alone.
+ */
+export function repriceStaleDeepSeekReceipts(telemetry: TelemetryDb): number {
+  const estimator = new apiKeys.VersionedPriceTableEstimator();
+  estimator.applyPolicyUpdate({
+    priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
+    models: EXTRA_MODEL_RATES,
+    mode: "upsert",
+  });
+  const update = telemetry.writer.prepare("UPDATE telemetry SET data = ? WHERE id = ?");
+  let updated = 0;
+  let afterId = 0;
+  for (;;) {
+    const page = telemetry.readPage({ limit: 500, afterId });
+    if (page.length === 0) break;
+    for (const record of page) {
+      const next = repriceDeepSeekReceiptJson(record.data, estimator);
+      if (next === null) continue;
+      update.run([next, record.id]);
+      updated += 1;
+    }
+    const last = page[page.length - 1];
+    if (!last || page.length < 500) break;
+    afterId = last.id;
+  }
+  return updated;
+}
+
+function repriceDeepSeekReceiptJson(data: unknown, estimator: apiKeys.VersionedPriceTableEstimator): string | null {
+  if (!data || typeof data !== "object") return null;
+  const envelope = data as { schema?: unknown; receipt?: Record<string, unknown> };
+  if (envelope.schema !== USAGE_RECEIPT_SCHEMA || !envelope.receipt || typeof envelope.receipt !== "object") return null;
+  const receipt = envelope.receipt;
+  const provider = typeof receipt.provider === "string" ? receipt.provider : "";
+  const connection = typeof receipt.connection === "string" ? receipt.connection : "";
+  if (provider !== "deepseek" && connection !== "deepseek") return null;
+  if (receipt.pricingSource !== "estimated") return null;
+  if (receipt.priceTableVersion === GATEWAY_PRICE_TABLE_VERSION) return null;
+  const model = typeof receipt.model === "string" ? receipt.model : "";
+  const timestamp = typeof receipt.timestamp === "number" ? receipt.timestamp : 0;
+  const numberField = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  let costMicroUsd: number;
+  try {
+    costMicroUsd = estimateRecordedCostMicroUsd(
+      estimator,
+      "deepseek",
+      model,
+      {
+        inputTokens: numberField(receipt.inputTokens),
+        outputTokens: numberField(receipt.outputTokens),
+        cacheReadInputTokens: numberField(receipt.cachedTokens),
+        cacheCreationInputTokens: 0,
+        reasoningTokens: numberField(receipt.reasoningTokens),
+      },
+      timestamp,
+    );
+  } catch {
+    return null;
+  }
+  return JSON.stringify({
+    ...envelope,
+    receipt: { ...receipt, costMicroUsd, priceTableVersion: GATEWAY_PRICE_TABLE_VERSION },
+  });
+}
+
 export class ModelGateway {
   private readonly connectionsCtx: ConnectionKeyContext | undefined;
   private readonly telemetry: TelemetryDb | undefined;
@@ -543,7 +642,7 @@ export class ModelGateway {
         const model = this.modelForRole(provider, role);
         const inputTokens = estimateOutputTokens(request.prompt);
         const outputTokens = estimateOutputTokens(cleaned);
-        const costMicroUsd = this.estimateCostMicroUsd(model, {
+        const costMicroUsd = this.estimateCostMicroUsd(provider, model, {
           ...emptyTokenUsage(),
           inputTokens,
           outputTokens,
@@ -638,7 +737,7 @@ export class ModelGateway {
         yield event;
       }
       const resolvedUsage = finalizeTurnUsage(finalUsage, safeRequest, collectedText);
-      const costMicroUsd = this.estimateCostMicroUsd(model, resolvedUsage);
+      const costMicroUsd = this.estimateCostMicroUsd(creds.provider, model, resolvedUsage);
       this.recordReceipt({
         role,
         provider: creds.provider,
@@ -700,7 +799,7 @@ export class ModelGateway {
       outputTokens,
       totalTokens: inputTokens + outputTokens,
     };
-    const costMicroUsd = this.estimateCostMicroUsd(model, usage);
+    const costMicroUsd = this.estimateCostMicroUsd(provider, model, usage);
     const empty = cleaned.length === 0;
     this.recordReceipt({
       role,
@@ -1018,7 +1117,7 @@ export class ModelGateway {
       const cleanedText =
         input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
       const resolvedUsage = finalizeTurnUsage(finalUsage, activeRequest, rawOutput);
-      const costMicroUsd = this.estimateCostMicroUsd(model, resolvedUsage);
+      const costMicroUsd = this.estimateCostMicroUsd(creds.provider, model, resolvedUsage);
       const contentTokens = Math.max(0, resolvedUsage.outputTokens - resolvedUsage.reasoningTokens);
       const elapsedMs = Math.max(0, this.now() - callStartedAt);
       const truncated =
@@ -1279,21 +1378,9 @@ export class ModelGateway {
     this.reservedMicroUsd = Math.max(0, this.reservedMicroUsd - amount);
   }
 
-  private estimateCostMicroUsd(model: string, usage: TokenUsage): number {
+  private estimateCostMicroUsd(provider: string, model: string, usage: TokenUsage): number {
     if (usage.costMicroUsd !== null) return usage.costMicroUsd;
-    const entry = this.estimator.estimate({
-      modelId: model,
-      inputTokens: BigInt(usage.inputTokens),
-      outputTokens: BigInt(usage.outputTokens),
-      cachedReadTokens: BigInt(usage.cacheReadInputTokens),
-      cacheWriteTokens: BigInt(usage.cacheCreationInputTokens),
-      reasoningTokens: BigInt(usage.reasoningTokens),
-    });
-    const baseMicro = Number(entry.costMicroUsd);
-    if (model === DEEPSEEK_FLASH_MODEL && isDeepSeekOffPeakUtc(this.now())) {
-      return Math.round(baseMicro / 2);
-    }
-    return baseMicro;
+    return estimateRecordedCostMicroUsd(this.estimator, provider, model, usage, this.now());
   }
 
   private recordReceipt(input: {

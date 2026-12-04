@@ -2,11 +2,10 @@
 export const MAX_SNAPSHOT_SECTION_BYTES = 2 * 1024 * 1024;
 
 /**
- * Channel 0 carries one JSON-RPC frame. Task 031 rejects frames above 1 MB,
+ * Channel 0 carries one JSON-RPC frame. Frames above 4 MB are rejected,
  * so a snapshot page and an events.batch notification must fit in that frame.
- * 1 MB is inside the 2 MB section cap.
  */
-export const CHANNEL0_MAX_FRAME_BYTES = 1_048_576;
+export const CHANNEL0_MAX_FRAME_BYTES = 4_194_304;
 
 export const MAX_SNAPSHOT_FRAME_BYTES = CHANNEL0_MAX_FRAME_BYTES;
 

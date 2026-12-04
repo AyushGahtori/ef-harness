@@ -130,6 +130,14 @@ function groupedBlocks(activity: LiveActivityViewModel): ReactNode[] {
   return groups;
 }
 
+function thinkingHeading(block: LiveThinkingBlockView): string {
+  const titleParts = [
+    block.feature && !block.label.includes(block.feature) ? block.feature : "",
+    block.label && block.label !== "All-Waves Planning" ? block.label : "",
+  ].filter((part) => part.length > 0);
+  return titleParts.length > 0 ? `^ Think · ${titleParts.join(" · ")}` : "^ Think";
+}
+
 function renderBlock(activity: LiveActivityViewModel, block: LiveThinkingBlockView): ReactNode {
   const quiet = block.reasoningEffort === "off" && block.reasoningText.trim().length === 0 && block.status !== "thinking";
   if (quiet) {
@@ -158,7 +166,7 @@ function renderBlock(activity: LiveActivityViewModel, block: LiveThinkingBlockVi
         "data-role": "thinking-toggle",
         "aria-expanded": block.expanded ? "true" : "false",
       },
-      h("span", { "data-role": "thinking-caret" }, "^ Think"),
+      h("span", { "data-role": "thinking-caret" }, thinkingHeading(block)),
       h("span", { "data-role": "thinking-meta" }, [meta, formatClock(block.elapsedMs), tokens].filter((part) => part.length > 0).join(" · ")),
     ),
     block.expanded

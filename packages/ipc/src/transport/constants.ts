@@ -5,7 +5,7 @@ export const JSON_RPC_CHANNEL = 0 as const;
 export const BINARY_STREAM_CHANNEL = 1 as const;
 
 /** Channel 0 payload ceiling. Matches Task 008 `JSON_IPC_MAX_BYTES`. */
-export const JSON_IPC_MAX_BYTES = 1_048_576;
+export const JSON_IPC_MAX_BYTES = 4_194_304;
 
 /** Channel 1 chunk ceiling. Matches Task 008 `BINARY_CHUNK_BYTES`. */
 export const BINARY_CHUNK_BYTES = 65_536;

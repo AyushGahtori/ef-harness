@@ -21,7 +21,50 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): HarnessdOp
   };
 }
 
+export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): void {
+  const writeFatal = (kind: string, error: unknown, extra?: Record<string, unknown>): void => {
+    const err = error instanceof Error ? error : new Error(typeof error === "string" ? error : "fatal");
+    const memory = process.memoryUsage();
+    const line = `${JSON.stringify({
+      ts: Date.now(),
+      level: "fatal",
+      msg: kind,
+      pid: process.pid,
+      rss: memory.rss,
+      heapUsed: memory.heapUsed,
+      heapTotal: memory.heapTotal,
+      uptime: process.uptime(),
+      name: err.name,
+      message: err.message,
+      stack: err.stack,
+      ...extra,
+    })}\n`;
+    try {
+      const logs = path.join(profileDir, "logs");
+      fs.mkdirSync(logs, { recursive: true });
+      fs.appendFileSync(path.join(logs, "harnessd.jsonl"), line);
+      fs.appendFileSync(path.join(logs, "harnessd-fatal.log"), line);
+    } catch {
+      // A fatal record is best-effort when the profile directory cannot be written.
+    }
+  };
+  process.on("uncaughtException", (err, origin) => {
+    writeFatal("uncaughtException", err, { origin });
+    process.exit(1);
+  });
+  process.on("unhandledRejection", (reason) => {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    const recoverable = /FrameTooLarge|EPIPE|ECONNRESET|ECONNREFUSED/.test(message);
+    writeFatal("unhandledRejection", reason instanceof Error ? reason : new Error(message));
+    if (!recoverable) process.exit(1);
+  });
+  process.on("exit", (code) => {
+    if (code !== 0) writeFatal("process_exit_nonzero", new Error(`exit code ${code}`));
+  });
+}
+
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  installHarnessdCrashHandlers(env.EF_HARNESS_PROFILE && env.EF_HARNESS_PROFILE.length > 0 ? env.EF_HARNESS_PROFILE : defaultProfileDir(env));
   const daemon = createHarnessDaemon(optionsFromEnv(env));
   installShutdownSignals(daemon);
   await daemon.start();

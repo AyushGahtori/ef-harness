@@ -199,6 +199,7 @@ export interface DaemonEvent {
   topic: string;
   type: string;
   payload: unknown;
+  ephemeral?: boolean;
 }
 
 export type LiveActivityStageStatus = "pending" | "running" | "completed" | "failed";

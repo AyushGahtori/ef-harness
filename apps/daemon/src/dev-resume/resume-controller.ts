@@ -38,6 +38,7 @@ export class DevResumeController {
 
   async resume(options: {
     readonly fromStage?: ResumeStage;
+    readonly resetFromStage?: boolean;
     readonly freshArchitecture?: boolean;
     readonly useContextBundle?: boolean;
   } = {}): Promise<DevResumeResult> {
@@ -73,11 +74,12 @@ export class DevResumeController {
       };
     }
     const stage = options.fromStage ?? summary.nextStage;
+    const reset = options.resetFromStage === true && options.fromStage !== undefined;
     if (options.useContextBundle && loaded.ok) {
       const bundle = buildDevContextBundle(this.bundleRuntime(runtime), loaded.checkpoint);
       await this.pipeline.resumeFromCheckpoint({
         useCheckpoints: true,
-        fromStage: stage,
+        ...(reset ? { fromStage: options.fromStage, resetFromStage: true } : {}),
         useArchitectureDraftRepair: options.freshArchitecture !== true,
         contextBundleInjection: bundle.markdown,
       });
@@ -94,7 +96,7 @@ export class DevResumeController {
     if (stage === "coding") return this.resumeCoding(runtime);
     const outcome = await this.pipeline.resumeFromCheckpoint({
       useCheckpoints: true,
-      fromStage: stage,
+      ...(reset ? { fromStage: options.fromStage, resetFromStage: true } : {}),
       useArchitectureDraftRepair: options.freshArchitecture !== true,
     });
     return {

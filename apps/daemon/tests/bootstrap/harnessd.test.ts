@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { buildDetachedHarnessdSpawn } from "../../src/bootstrap/spawn.js";
+import { JSON_IPC_MAX_BYTES } from "../../src/bootstrap/constants.js";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";
 import { lockFilePath, profileFromLocalAppData, userPipePath } from "../../src/bootstrap/paths.js";
 import { readProcessStartTime } from "../../src/bootstrap/process-lock.js";
@@ -37,7 +38,7 @@ describe("bootstrap harnessd", () => {
     expect(Buffer.from(decoded[0]?.payload ?? []).toString("utf8")).toBe(payload.toString("utf8"));
     const hostile = new FrameCodec();
     const header = Buffer.alloc(4);
-    header.writeUInt32BE(2_000_000, 0);
+    header.writeUInt32BE(JSON_IPC_MAX_BYTES + 1, 0);
     expect(() => hostile.push(header)).toThrow(/exceeds/);
   });
 

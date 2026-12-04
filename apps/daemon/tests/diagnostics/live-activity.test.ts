@@ -104,8 +104,8 @@ describe("LiveActivityBuffer", () => {
     expect(snap.stages.filter((stage) => stage.stage !== "coding").every((stage) => stage.status === "completed")).toBe(true);
     expect(snap.stages.find((stage) => stage.stage === "coding")?.status).toBe("pending");
     expect(snap.thinkingBlocks).toHaveLength(1);
-    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(THINKING_TEXT_CAP);
-    expect(snap.thinkingBlocks[0]?.reasoningText.startsWith("… [earlier thinking trimmed] …")).toBe(true);
+    expect(snap.thinkingBlocks[0]?.status).toBe("thinking");
+    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(32_000);
     expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("more")).toBe(true);
     expect(snap.createdFiles).toHaveLength(1);
     expect(snap.createdFiles[0]?.createdAt).toBe(4_000);

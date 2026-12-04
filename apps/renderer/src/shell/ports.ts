@@ -160,6 +160,10 @@ export class EventStreamSubscriber {
       return;
     }
     for (const event of message.params.events) {
+      if (event.ephemeral === true) {
+        this.handlers.onEvent(event);
+        continue;
+      }
       if (event.streamEpoch !== this.epoch) {
         this.resync(event.streamEpoch, event.seq);
         return;

@@ -99,8 +99,9 @@ export class PipeClientBridge {
     const token = fs.readFileSync(file, "utf8").trim();
     const next = net.connect(this.options.pipePath);
     this.socket = next;
-    next.on("error", () => {
-      log(this.options.profileDir, "pipe error");
+    next.on("error", (err: NodeJS.ErrnoException) => {
+      const code = typeof err.code === "string" ? err.code : "";
+      log(this.options.profileDir, `pipe error ${code} ${err.message}`.trim());
     });
     next.on("connect", () => {
       const hello = {

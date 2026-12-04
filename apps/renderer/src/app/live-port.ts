@@ -321,6 +321,7 @@ function asEvents(value: unknown, streamEpoch: string): DaemonEvent[] {
       topic: typeof item.topic === "string" ? item.topic : "run",
       type: item.type,
       payload: item.payload ?? {},
+      ...(item.ephemeral === true ? { ephemeral: true } : {}),
     });
   }
   return events;

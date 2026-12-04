@@ -33,8 +33,8 @@ describe("snapshot.get", () => {
   it("pages a large project under 2 MB and reconstructs one consistent as_of_seq", async () => {
     expect(MAX_SNAPSHOT_SECTION_BYTES).toBe(2 * 1024 * 1024);
     expect(MAX_SNAPSHOT_FRAME_BYTES).toBe(CHANNEL0_MAX_FRAME_BYTES);
-    expect(MAX_SNAPSHOT_FRAME_BYTES).toBeLessThanOrEqual(MAX_SNAPSHOT_SECTION_BYTES);
-    const payload = "x".repeat(400_000);
+    expect(MAX_SNAPSHOT_SECTION_BYTES).toBeLessThanOrEqual(MAX_SNAPSHOT_FRAME_BYTES);
+    const payload = "x".repeat(1_100_000);
     const rows: SnapshotRow[] = [1, 2, 3].map((index) => ({
       id: `inbox-${index}`,
       kind: "fyi",
@@ -121,7 +121,7 @@ describe("snapshot.get", () => {
     const snapshots = new FrozenSnapshots("p", {
       epoch: "epoch-1",
       latest: 1,
-      rows: { inbox: [{ id: "huge", payload: "z".repeat(1_200_000) }] },
+      rows: { inbox: [{ id: "huge", payload: "z".repeat(MAX_SNAPSHOT_SECTION_BYTES + 50_000) }] },
     });
     const protocol = createSessionProtocol({
       writeQueue: new SerialQueue(),

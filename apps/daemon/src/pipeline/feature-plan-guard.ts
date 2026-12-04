@@ -125,7 +125,17 @@ export function normalizeOracleAuthorPayload(raw: unknown): unknown {
     if (typeof item.check_id === "string") ids.add(item.check_id);
   }
   if (Array.isArray(payload.rubrics)) {
-    payload.rubrics = payload.rubrics.filter((rubric) => isRecord(rubric) && typeof rubric.check_id === "string" && ids.has(rubric.check_id));
+    payload.rubrics = payload.rubrics
+      .filter((rubric) => isRecord(rubric) && typeof rubric.check_id === "string" && ids.has(rubric.check_id))
+      .map((rubric) => {
+        if (!isRecord(rubric)) return rubric;
+        const next = { ...rubric };
+        if (typeof next.threshold === "number" && Number.isFinite(next.threshold)) next.threshold = String(next.threshold);
+        if (Array.isArray(next.criteria)) {
+          next.criteria = next.criteria.filter((item): item is string => typeof item === "string" && item.length > 0).join("; ");
+        }
+        return next;
+      });
   }
   return payload;
 }

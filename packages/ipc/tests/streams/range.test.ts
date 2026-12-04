@@ -102,7 +102,7 @@ describe("viewport log and diff handlers", () => {
       readHunks: () => [{ ...header(0), lines: ["+".concat("x".repeat(200)).repeat(20)] }],
     };
     const overflowing = new RangeDiffHandler("proj-a", huge);
-    const lines = Array.from({ length: 8000 }, () => "x".repeat(200));
+    const lines = Array.from({ length: Math.ceil(JSON_RPC_MAX_BYTES / 200) + 80 }, () => "x".repeat(200));
     const fat: DiffSource = {
       summarize: () => ({
         projectId: "proj-a",

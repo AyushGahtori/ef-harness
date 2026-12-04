@@ -6,6 +6,7 @@ import { buildDevContextBundle } from "../../src/dev-resume/context-bundle.js";
 import {
   clearCheckpoint,
   computeDecisionsHash,
+  inspectResumeSummary,
   loadCheckpoint,
   saveAtomic,
   type DevPipelineCheckpoint,
@@ -136,5 +137,56 @@ describe("dev checkpoint store", () => {
     expect(bundle.markdown).toContain("Architecture");
     expect(bundle.markdown).toContain("[redacted-key]");
     expect(fs.existsSync(bundle.filePath)).toBe(true);
+  });
+
+  it("counts cached features against the architecture feature list", () => {
+    const dir = tempDir();
+    const featureIds = ["F-Platform", "F-Catalog", "F-Auth", "F-WebShell", "F-Onboarding", "F-Account", "F-Deck", "F-Checkout", "F-Matches", "F-Payments"];
+    const completedFeatures = Object.fromEntries(
+      featureIds.slice(0, 7).map((id) => [id, { completedAt: 1, featurePlan: { featureId: id, schema: "feature-planner@1", tasks: [], integration: { id: "i" } }, sealReceipt: { featureId: id }, workerBriefs: [] }]),
+    );
+    saveAtomic(dir, {
+      schema: "dev-checkpoint@1",
+      projectId: "proj",
+      workItemId: "WI-PROJECT",
+      decisionsHash: "abc",
+      updatedAt: 10,
+      lastFailedStage: null,
+      lastError: null,
+      stages: {
+        architecture: {
+          completedAt: 2,
+          accepted: {
+            status: "accepted",
+            accepted: true,
+            projectId: "proj",
+            revisionId: "rev",
+            nodes: [],
+            edges: [],
+            owners: {},
+            wordCount: 1,
+            synthesis: {} as never,
+            gateReport: {} as never,
+            lockedSkeleton: { schema: "system-architect@1", projectId: "proj", projectKind: "web_saas", featureIds, database: true, auth: true, locked: true, tables: [] },
+            canvasRevision: null,
+          },
+        },
+        planning: { completedFeatures },
+      },
+    } as unknown as DevPipelineCheckpoint);
+    const summary = inspectResumeSummary(
+      {
+        projectId: "proj",
+        workItemId: "WI-PROJECT",
+        stateDbPath: path.join(dir, "state.db"),
+        phase: "discovering",
+        stateDb: { getMeta: () => null, writer: { all: () => [] } },
+      },
+      false,
+    );
+    expect(summary.cachedFeatureCount).toBe(7);
+    expect(summary.totalFeatureCount).toBe(10);
+    expect(summary.nextStage).toBe("planning");
+    expect(summary.label).toContain("7/10");
   });
 });

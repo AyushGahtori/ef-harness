@@ -8,6 +8,7 @@ export const THINKING_DELTA_CHAR_FLUSH = 80;
 export const THINKING_DELTA_INTERVAL_MS = 120;
 export const THINKING_TEXT_CAP = 262_144;
 export const THINKING_BLOCK_CAP = 50;
+export const SNAPSHOT_THINKING_TOTAL_CHAR_BUDGET = 160_000;
 export const CREATED_FILE_CAP = 200;
 
 export const LIVE_PIPELINE_STAGES = [
@@ -251,6 +252,27 @@ export function dispatchLiveActivity(input: LiveActivityDispatch): void {
   else input.persist(item);
 }
 
+function snapshotThinkingBlocks(blocks: readonly LiveThinkingBlock[]): LiveThinkingBlock[] {
+  const completedIds = blocks.filter((block) => block.status !== "thinking").map((block) => block.callId);
+  const recent = new Set(completedIds.slice(-6));
+  let budget = SNAPSHOT_THINKING_TOTAL_CHAR_BUDGET;
+  const textById = new Map<string, string>();
+  for (const block of [...blocks].reverse()) {
+    const cap = Math.min(
+      budget,
+      block.status === "thinking" ? 32_000 : recent.has(block.callId) ? 8_000 : 2_000,
+    );
+    let text = block.reasoningText;
+    if (text.length > cap) {
+      const tail = text.slice(-Math.max(0, cap));
+      text = block.status === "thinking" || cap === 0 ? tail : `… [earlier thinking trimmed for snapshot] …\n${tail}`.slice(-cap);
+    }
+    budget = Math.max(0, budget - text.length);
+    textById.set(block.callId, text);
+  }
+  return blocks.map((block) => ({ ...block, reasoningText: textById.get(block.callId) ?? "" }));
+}
+
 function blankStages(): MutableStage[] {
   return LIVE_PIPELINE_STAGES.map((stage) => ({
     stage,
@@ -333,7 +355,7 @@ export class LiveActivityBuffer {
     return {
       projectId,
       stages,
-      thinkingBlocks: project.thinkingBlocks.map((block) => ({ ...block })),
+      thinkingBlocks: snapshotThinkingBlocks(project.thinkingBlocks),
       createdFiles: project.createdFiles.map((file) => ({ ...file })),
       totalElapsedMs,
       isRunning,

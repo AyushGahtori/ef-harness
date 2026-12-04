@@ -200,7 +200,8 @@ describe("zero-token full lifecycle simulation", () => {
       },
     });
     let snap = buffer.snapshot("swipematch");
-    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(200_000);
+    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(32_000);
+    expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("r")).toBe(true);
     buffer.applyEvent({
       type: "model.thinking.delta",
       payload: {
@@ -223,8 +224,7 @@ describe("zero-token full lifecycle simulation", () => {
       },
     });
     snap = buffer.snapshot("swipematch");
-    expect(snap.thinkingBlocks[0]?.reasoningText.length).toBe(262_144);
-    expect(snap.thinkingBlocks[0]?.reasoningText.startsWith("… [earlier thinking trimmed] …")).toBe(true);
+    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(32_000);
     expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("z")).toBe(true);
     expect(snap.thinkingBlocks[0]?.outputChars).toBe(40 * 1024);
     expect(snap.isRunning).toBe(true);

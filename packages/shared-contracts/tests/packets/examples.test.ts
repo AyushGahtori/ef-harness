@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CandidateV1Schema,
+  JSON_IPC_MAX_BYTES,
   CcrV1Schema,
   EventV1Schema,
   EvidenceLocatorSchema,
@@ -348,12 +349,12 @@ describe("closed packets and integer units", () => {
     ).toBe(false);
   });
 
-  it("rejects a note and a packet that exceed the 1 MB JSON IPC limit", () => {
+  it("rejects a note and a packet that exceed the JSON IPC limit", () => {
     expect(
       CandidateV1Schema.safeParse({ ...candidate, note: "n".repeat(65_537) }).success,
     ).toBe(false);
     const bulkyPath = "p".repeat(4_000);
-    const changed_paths = Array.from({ length: 300 }, () => bulkyPath);
+    const changed_paths = Array.from({ length: Math.ceil(JSON_IPC_MAX_BYTES / bulkyPath.length) + 8 }, () => bulkyPath);
     expect(CandidateV1Schema.safeParse({ ...candidate, changed_paths }).success).toBe(false);
   });
 });

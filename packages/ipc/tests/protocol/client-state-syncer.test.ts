@@ -254,7 +254,7 @@ describe("ClientStateSyncer", () => {
   });
 
   it("merges every snapshot page under 2 MB into one as_of_seq", async () => {
-    const payload = "x".repeat(400_000);
+    const payload = "x".repeat(1_100_000);
     const rows: SnapshotRow[] = [1, 2, 3].map((index) => ({
       id: `inbox-${index}`,
       kind: "fyi",

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ArchitectureViolation, FeaturePlanDocument, MasterPlan, Phase0Recipe, SealReceipt } from "@ef-harness/planner";
@@ -27,6 +27,7 @@ export interface DevCompletedFeature {
   readonly featurePlan: FeaturePlanDocument;
   readonly sealReceipt: SealReceipt;
   readonly workerBriefs: ReadonlyArray<readonly [string, unknown]>;
+  readonly hiddenChecks?: readonly unknown[];
 }
 
 export interface DevPlanningCheckpoint {
@@ -35,6 +36,7 @@ export interface DevPlanningCheckpoint {
   readonly phase0Recipes?: readonly Phase0Recipe[];
   readonly wave1ArchResult?: WaveArchitectureResult | null;
   readonly completedFeatures?: Readonly<Record<string, DevCompletedFeature>>;
+  readonly partialFeaturePlans?: Readonly<Record<string, unknown>>;
 }
 
 export interface DevPipelineCheckpoint {
@@ -134,6 +136,16 @@ export function computeDecisionsHash(
 
 export function loadCheckpoint(projectDataDir: string, workItemId: string): CheckpointLoad | CheckpointLoadFailure {
   const file = checkpointFile(projectDataDir, workItemId);
+  const primary = readCheckpointFile(file);
+  if (primary.ok) return primary;
+  if (primary.reason === "missing" || primary.reason === "corrupt") {
+    const backup = readCheckpointFile(`${file}.bak`);
+    if (backup.ok) return backup;
+  }
+  return primary;
+}
+
+function readCheckpointFile(file: string): CheckpointLoad | CheckpointLoadFailure {
   if (!fs.existsSync(file)) return { ok: false, reason: "missing" };
   let parsed: unknown;
   try {
@@ -151,10 +163,33 @@ export function loadCheckpoint(projectDataDir: string, workItemId: string): Chec
 export function saveAtomic(projectDataDir: string, checkpoint: DevPipelineCheckpoint): void {
   const file = checkpointFile(projectDataDir, checkpoint.workItemId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp.${process.pid}`;
+  if (fs.existsSync(file)) {
+    try {
+      fs.copyFileSync(file, `${file}.bak`);
+    } catch {
+      // The previous file remains the recovery copy when the backup copy is locked.
+    }
+  }
+  const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
   const body = JSON.stringify(encodeBigInts(redactCheckpoint(checkpoint)), null, 2);
   fs.writeFileSync(tmp, body, "utf8");
-  fs.renameSync(tmp, file);
+  renameReplacing(tmp, file);
+}
+
+function renameReplacing(from: string, to: string): void {
+  let last: unknown;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      last = error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  throw last instanceof Error ? last : new Error("checkpoint rename failed");
 }
 
 export function patchStage(
@@ -239,8 +274,14 @@ export function inspectResumeSummary(
   const counts = taskCounts(runtime.stateDb);
   const planRaw = runtime.stateDb.getMeta("pipeline_plan_snapshot");
   const plan = parseRecord(planRaw);
+  const accepted = checkpoint?.stages.architecture?.accepted;
+  const archFeatureCount =
+    accepted?.lockedSkeleton?.featureIds?.length ??
+    accepted?.nodes?.filter((node) => node.kind === "feature").length ??
+    0;
   const totalFeatureCount = Math.max(
     cachedFeatureCount,
+    archFeatureCount,
     Array.isArray(plan?.features) ? plan.features.length : 0,
   );
   const hasArchitectureDraftRepair = Boolean(
@@ -310,7 +351,7 @@ function resumeLabel(
   tasks: { done: number; total: number },
   repair: boolean,
 ): string {
-  if (stage === "planning" && total > 0) return `Planning (${cached}/${total} features cached — skips Architecture)`;
+  if (stage === "planning" && total > 0) return `Planning (${cached}/${total} features cached)`;
   if (stage === "architecture" && repair) return "Architecture (repair draft)";
   if (stage === "coding" && tasks.total > 0) return `Coding (Task ${tasks.done + 1}/${tasks.total})`;
   if (stage === "spec_expansion") return "Spec Expansion";

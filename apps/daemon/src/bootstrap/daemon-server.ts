@@ -34,6 +34,7 @@ import {
   BINARY_CHUNK_BYTES,
   CURRENT_PROTOCOL,
   INITIAL_STREAM_CREDITS,
+  JSON_IPC_MAX_BYTES,
   JSON_RPC_CHANNEL,
   MAX_CREDIT_GRANT,
   MAX_OUTSTANDING_CREDITS,
@@ -56,7 +57,7 @@ import {
 } from "./databases.js";
 import { daemonLockHeld, writeDaemonLock } from "./process-lock.js";
 import { FrameCodec } from "./frame-codec.js";
-import { PipeInUseError } from "./errors.js";
+import { FrameTooLargeError, PipeInUseError } from "./errors.js";
 import {
   globalDatabasePath,
   lockFilePath,
@@ -141,6 +142,7 @@ interface StoredEvent {
   readonly id: string;
   readonly type: string;
   readonly payload: M1View | Record<string, unknown>;
+  readonly ephemeral?: boolean;
 }
 
 interface StreamState {
@@ -563,15 +565,26 @@ export class HarnessDaemon {
     try {
       const result = this.dispatch(conn, method, paramsWithOperation(record), id);
       if (isPromise(result)) {
-        void result.then(
-          (value) => {
-            if (value === DEFERRED) return;
-            this.reply(conn, id, value);
-          },
-          (error: unknown) => {
-            this.replyFailure(conn, id, error);
-          },
-        );
+        void result
+          .then(
+            (value) => {
+              if (value === DEFERRED) return;
+              try {
+                this.reply(conn, id, value);
+              } catch (replyError) {
+                this.replyFailure(conn, id, replyError);
+              }
+            },
+            (error: unknown) => {
+              this.replyFailure(conn, id, error);
+            },
+          )
+          .catch((err: unknown) => {
+            this.log("error", "rpc.reply_unhandled", {
+              method,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
         return;
       }
       if (result === DEFERRED) return;
@@ -936,7 +949,7 @@ export class HarnessDaemon {
     const activeProject = projectRuntime.activeProjectSummary();
     const boardDb: SqlDb = this.opts.simTask ? this.requireState() : asSqlDb(runtime.stateDb);
     const sandboxStatus = await this.probeProjectSandbox(runtime);
-    return {
+    const payload = {
       as_of_seq: this.latestSeq(),
       stream_epoch: this.epoch,
       sections: {
@@ -972,6 +985,26 @@ export class HarnessDaemon {
       },
       nextCursor: null,
     };
+    this.compactSnapshotForFrame(payload);
+    return payload;
+  }
+
+  private compactSnapshotForFrame(payload: object): void {
+    const budget = Math.floor(JSON_IPC_MAX_BYTES * 0.85);
+    const live = (payload as { sections?: { liveActivity?: { thinkingBlocks?: Array<{ status?: string; reasoningText?: string }> } } }).sections
+      ?.liveActivity;
+    const blocks = live?.thinkingBlocks;
+    if (!blocks) return;
+    const measure = (): number => Buffer.byteLength(JSON.stringify(payload), "utf8");
+    if (measure() <= budget) return;
+    let stripped = 0;
+    for (const block of blocks) {
+      if (measure() <= budget) break;
+      if (block.status === "thinking" || !block.reasoningText) continue;
+      block.reasoningText = "";
+      stripped += 1;
+    }
+    this.log("warn", "snapshot.compacted_for_frame_budget", { bytes: measure(), budget, stripped });
   }
 
   private async openProjectRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -1173,7 +1206,7 @@ export class HarnessDaemon {
   private async devResumeRpc(params: Record<string, unknown>): Promise<unknown> {
     const fromStage = isResumeStage(params.fromStage) ? params.fromStage : undefined;
     const result = await this.devResumeController().resume({
-      ...(fromStage ? { fromStage } : {}),
+      ...(fromStage ? { fromStage, resetFromStage: params.resetFromStage === true || fromStage !== undefined } : {}),
       freshArchitecture: params.freshArchitecture === true,
       useContextBundle: params.useContextBundle === true,
     });
@@ -1597,10 +1630,11 @@ export class HarnessDaemon {
         broadcast: (item) => {
           this.broadcastEvents([
             {
-              seq: this.rev++,
+              seq: this.latestSeq(),
               id: crypto.randomUUID(),
               type: item.type,
               payload: item.payload,
+              ephemeral: true,
             },
           ]);
         },
@@ -1626,9 +1660,13 @@ export class HarnessDaemon {
             // Activity bookkeeping must not block the broadcast.
           }
         }
-        const seq = this.rev;
-        this.rev += 1;
-        ephemeral.push({ seq, id: crypto.randomUUID(), type: item.type, payload: item.payload });
+        ephemeral.push({
+          seq: this.latestSeq(),
+          id: crypto.randomUUID(),
+          type: item.type,
+          payload: item.payload,
+          ephemeral: true,
+        });
       }
       this.broadcastEvents(ephemeral);
       return;
@@ -1760,11 +1798,41 @@ export class HarnessDaemon {
     const first = events[0];
     const last = events.at(-1);
     if (!first || !last) return;
-    this.notify(conn, "events.batch", { from_seq: first.seq, to_seq: last.seq, events });
+    const params = { from_seq: first.seq, to_seq: last.seq, events };
+    try {
+      this.notify(conn, "events.batch", params);
+    } catch (error) {
+      const byteLength = Buffer.byteLength(JSON.stringify(params), "utf8");
+      this.log("error", "ipc.notify_frame_too_large", {
+        method: "events.batch",
+        eventCount: events.length,
+        byteLength,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (events.length > 1) {
+        const mid = Math.ceil(events.length / 2);
+        this.sendBatch(conn, events.slice(0, mid));
+        this.sendBatch(conn, events.slice(mid));
+      }
+    }
   }
 
   private notify(conn: Conn, method: string, params: unknown): void {
-    this.enqueue(conn, FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", method, params }))), true);
+    try {
+      this.enqueue(conn, FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", method, params }))), true);
+    } catch (error) {
+      if (error instanceof FrameTooLargeError && method !== "events.batch") {
+        const byteLength = Buffer.byteLength(JSON.stringify(params), "utf8");
+        this.log("error", "ipc.notify_frame_too_large", {
+          method,
+          eventCount: 1,
+          byteLength,
+          error: error.message,
+        });
+        return;
+      }
+      throw error;
+    }
   }
 
   private reply(conn: Conn, id: unknown, result: unknown): void {
@@ -1772,11 +1840,21 @@ export class HarnessDaemon {
   }
 
   private replyError(conn: Conn, id: unknown, code: number, message: string): void {
-    this.enqueue(
-      conn,
-      FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }))),
-      true,
-    );
+    const safeMessage = message.slice(0, 4_000);
+    try {
+      this.enqueue(
+        conn,
+        FrameCodec.encodeJson(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message: safeMessage } }))),
+        true,
+      );
+    } catch (error) {
+      this.log("error", "ipc.notify_frame_too_large", {
+        method: "rpc.error",
+        eventCount: 1,
+        byteLength: Buffer.byteLength(safeMessage, "utf8"),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private fail(conn: Conn, id: unknown, code: number, message: string): void {
@@ -1925,14 +2003,14 @@ export class HarnessDaemon {
       error: message.slice(0, 300),
     });
     if (error instanceof RpcError) {
-      this.replyError(conn, id, error.code, error.message);
+      this.replyError(conn, id, error.code, error.message.slice(0, 4_000));
       return;
     }
     if (error instanceof InspectorInboxError || error instanceof ZodError) {
-      this.replyError(conn, id, RPC_INVALID_REQUEST, error.message);
+      this.replyError(conn, id, RPC_INVALID_REQUEST, error.message.slice(0, 4_000));
       return;
     }
-    this.replyError(conn, id, RPC_INTERNAL_ERROR, message);
+    this.replyError(conn, id, RPC_INTERNAL_ERROR, message.slice(0, 4_000));
   }
 
   private requireBundle(): OpenDatabases {

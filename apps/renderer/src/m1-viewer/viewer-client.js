@@ -26,7 +26,7 @@
     const view = () => new DataView(codec.pending.buffer, codec.pending.byteOffset, codec.pending.byteLength);
     while (codec.pending.length >= 5) {
       const declared = view().getUint32(0, false);
-      if (declared > 1048576) throw new Error("frame too large");
+      if (declared > 4194304) throw new Error("frame too large");
       const channel = view().getUint8(4);
       if (channel === 0) {
         const total = 5 + declared;

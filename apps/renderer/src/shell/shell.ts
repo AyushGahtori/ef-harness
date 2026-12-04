@@ -606,7 +606,10 @@ export class SingleAppShell {
       return;
     }
     if (command.startsWith("dev-resume-from:")) {
-      this.requestPlanRpc("dev.resume", { fromStage: command.slice("dev-resume-from:".length) });
+      this.requestPlanRpc("dev.resume", {
+        fromStage: command.slice("dev-resume-from:".length),
+        resetFromStage: true,
+      });
       return;
     }
     if (command === "dev-export-context") {

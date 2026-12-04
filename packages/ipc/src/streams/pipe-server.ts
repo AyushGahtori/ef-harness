@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { CasBlobStore } from "@ef-harness/db";
-import { CHUNK_BYTES, JSON_RPC_CHANNEL } from "./constants.js";
+import { CHUNK_BYTES, JSON_RPC_CHANNEL, JSON_RPC_MAX_BYTES } from "./constants.js";
 import { parseStreamCancel, parseStreamCredit } from "./control.js";
 import {
   ArtifactNotFoundError,
@@ -340,7 +340,7 @@ class PipeSession {
 
   private async dispatch(event: StreamDecodeEvent): Promise<void> {
     if (event.kind === "rejected") {
-      const error = new PayloadExceedsJsonCapError(event.declared, event.channel === 0 ? 1_048_576 : CHUNK_BYTES);
+      const error = new PayloadExceedsJsonCapError(event.declared, event.channel === 0 ? JSON_RPC_MAX_BYTES : CHUNK_BYTES);
       this.reply(null, undefined, error);
       return;
     }

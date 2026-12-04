@@ -242,13 +242,26 @@ function parseHeldBack(value: unknown, index: number): HeldBackCase {
   };
 }
 
+function rubricCriteria(value: unknown): string {
+  if (Array.isArray(value)) {
+    const text = value.filter((item): item is string => typeof item === "string" && item.length > 0).join("; ");
+    return requireString(text, "criteria");
+  }
+  return requireString(value, "criteria");
+}
+
+function rubricThreshold(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return requireString(value, "threshold");
+}
+
 function parseRubric(value: unknown, index: number): OracleRubric {
   const record = asRecord(value, `rubrics[${index}]`);
   assertExactKeys(record, RUBRIC_KEYS, `rubrics[${index}]`);
   return {
     checkId: assertId(requireString(record.check_id, "check_id"), "check_id"),
-    criteria: requireString(record.criteria, "criteria"),
-    threshold: requireString(record.threshold, "threshold"),
+    criteria: rubricCriteria(record.criteria),
+    threshold: rubricThreshold(record.threshold),
   };
 }
 

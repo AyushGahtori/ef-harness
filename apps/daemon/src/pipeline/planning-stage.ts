@@ -37,6 +37,7 @@ import {
   type FeatureArchitecturePersistResult,
   type FeatureInput as FeatureArchFeatureInput,
   type FeaturePlanDocument,
+  type HeldBackCase,
   type FeaturePlanModelRoster,
   type MasterPlan,
   type MasterPlanFeatureInput,
@@ -212,6 +213,20 @@ export function thinkingEfficiencyNote(elapsedMs: number, intervalMs: number): s
   ].join(" ");
 }
 
+/** Keeps every fulfilled feature in a parallel planning batch, then reports the first rejection. */
+export function collectSettled<T>(settled: readonly PromiseSettledResult<T>[]): {
+  readonly fulfilled: T[];
+  readonly firstFailure: unknown;
+} {
+  const fulfilled: T[] = [];
+  let firstFailure: unknown;
+  for (const item of settled) {
+    if (item.status === "fulfilled") fulfilled.push(item.value);
+    else if (firstFailure === undefined) firstFailure = item.reason;
+  }
+  return { fulfilled, firstFailure };
+}
+
 export const FEATURE_PLANNER_SCHEMA_GUIDE = [
   "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
   'schema must be "feature-planner@1".',
@@ -244,6 +259,7 @@ export const ORACLE_AUTHOR_SCHEMA_GUIDE = [
   "input, expected, and assertion MUST be non-empty strings. NEVER nest a JSON object or array.",
   'diversity is "happy" | "boundary" | "negative" | "adversarial".',
   "rubrics items have only: check_id, criteria, threshold.",
+  'criteria is one non-empty string (join multiple sentences with "; "). threshold is a non-empty string such as "1.0" or "all checks pass", never a bare number.',
   'Diversity floor: for EVERY supplied non-trivial requirement id, emit at least 3 held_back cases covering ALL THREE diversities "happy", "boundary", and "negative" (plus optional "adversarial").',
   "Rubric integrity: every rubrics[].check_id MUST exactly match a check_id present in held_back[].",
   "Every held_back case MUST contain a concrete expect(...) or assert(...) call and must not be a tautology (expect(true).toBe(true), .toBeDefined(), .toBeTruthy()).",
@@ -680,10 +696,14 @@ export class PlanningStage {
     const featureSpecById = new Map(wave1Specs.map((spec) => [spec.id, spec]));
     const MAX_PARALLEL_FEATURE_PLANS = 3;
     try {
-      for (const wave of plannedWaves) {
-        const waveSpecs = wave.featureIds
-          .map((fid) => featureSpecById.get(fid))
-          .filter((spec): spec is PlanningFeatureSpec => Boolean(spec));
+        for (const wave of plannedWaves) {
+        const seenFeatureIds = new Set<string>();
+        const waveSpecs = wave.featureIds.flatMap((fid) => {
+          if (seenFeatureIds.has(fid)) return [];
+          seenFeatureIds.add(fid);
+          const spec = featureSpecById.get(fid);
+          return spec ? [spec] : [];
+        });
         for (let offset = 0; offset < waveSpecs.length; offset += MAX_PARALLEL_FEATURE_PLANS) {
           const batch = waveSpecs.slice(offset, offset + MAX_PARALLEL_FEATURE_PLANS);
           const batchPayloads = batch.map((feature) => {
@@ -720,11 +740,12 @@ export class PlanningStage {
 
           const batchAbort = new AbortController();
           this.planningAbort = batchAbort;
-          const batchResults = await Promise.all(
-            batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
+          const batchWork = batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
               const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
               if (cached && cachedFeatureStillMatches(cached)) {
+                this.rehydrateHiddenChecks(featureDb, feature.id, cached.hiddenChecks);
                 this.onLog?.("info", "planning.feature.resumed_from_checkpoint", { featureId: feature.id });
+                this.writeFeaturePlanFile(feature.id, cached.featurePlan);
                 return { planDoc: cached.featurePlan, receipt: cached.sealReceipt, briefs: cached.workerBriefs };
               }
               const session = new FeaturePlanningSession(featureDb);
@@ -758,10 +779,19 @@ export class PlanningStage {
                 featurePlan: planDoc,
                 sealReceipt: receipt,
                 workerBriefs: briefs.map((brief) => [brief[0], brief[1]] as const),
+                hiddenChecks: featureDb.listHidden(feature.id).map((row) => {
+                  try {
+                    return JSON.parse(row.contentJson) as unknown;
+                  } catch {
+                    return row;
+                  }
+                }),
               });
+              this.writeFeaturePlanFile(feature.id, planDoc);
               return { planDoc, receipt, briefs };
-            }),
-          );
+          });
+          const settled = await Promise.allSettled(batchWork);
+          const { fulfilled: batchResults, firstFailure } = collectSettled(settled);
 
           for (const item of batchResults) {
             featurePlans.push(item.planDoc);
@@ -770,6 +800,7 @@ export class PlanningStage {
               workerBriefsByTask.set(taskId, brief as WorkerBrief);
             }
           }
+          if (firstFailure !== undefined) throw firstFailure;
         }
       }
     } catch (error) {
@@ -1192,9 +1223,9 @@ export class PlanningStage {
             zone2: "Return strictly one valid JSON object. No markdown prose.",
             messages: [{ role: "user", text: JSON.stringify(originalInput) }],
             expectJson: true,
-            feature: `planning:${request.role}`,
+            feature: featureId,
             stage: "planning",
-            activityLabel: "All-Waves Planning",
+            activityLabel: `${featureId} · ${request.role}`,
             taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
             ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
           });
@@ -2194,6 +2225,31 @@ export class PlanningStage {
     };
   }
 
+  private rehydrateHiddenChecks(featureDb: FeaturePlanDatabase, featureId: string, hiddenChecks: readonly unknown[] | undefined): void {
+    if (!hiddenChecks || hiddenChecks.length === 0) return;
+    if (featureDb.listHidden(featureId).length > 0) return;
+    for (const item of hiddenChecks) {
+      if (!isHeldBackCase(item)) continue;
+      try {
+        featureDb.upsertHidden(item, featureId, this.now());
+      } catch {
+        // A stored check that no longer matches the sealer stays out of the fresh database.
+      }
+    }
+  }
+
+  private writeFeaturePlanFile(featureId: string, plan: FeaturePlanDocument): void {
+    try {
+      const dir = path.join(this.workspaceDir, ".ef-harness", "plans", "features");
+      fs.mkdirSync(dir, { recursive: true });
+      const filePath = path.join(dir, `${featureId}.json`);
+      fs.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
+      this.emitCreatedFile(filePath);
+    } catch {
+      // The checkpoint already holds the plan if the workspace file cannot be written.
+    }
+  }
+
   private emitCreatedFile(filePath: string): void {
     if (!this.onActivity) return;
     try {
@@ -2782,6 +2838,12 @@ function verifyCrossWaveConsistency(args: {
   }
 
   return errors;
+}
+
+function isHeldBackCase(value: unknown): value is HeldBackCase {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as { checkId?: unknown; requirementIds?: unknown };
+  return typeof record.checkId === "string" && Array.isArray(record.requirementIds);
 }
 
 function cachedFeatureStillMatches(cached: { readonly featurePlan: { readonly featureId: string } }): boolean {

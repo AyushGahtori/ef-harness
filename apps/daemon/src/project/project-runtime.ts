@@ -28,6 +28,7 @@ import {
   type QuestionCard,
 } from "@ef-harness/discovery";
 import { initializeNewRepo } from "@ef-harness/git-engine";
+import { repriceStaleDeepSeekReceipts } from "../models/model-gateway.js";
 
 export const PROJECT_PIPELINE_PHASES = [
   "discovering",
@@ -607,6 +608,14 @@ export class ProjectRuntimeManager {
       ? this.injectedTelemetry
       : TelemetryDb.open({ filePath: layout.projectTelemetryPath(input.projectId) });
     const ownsTelemetryDb = !useInjectedTelemetry;
+    if (ownsTelemetryDb && telemetryDb) {
+      try {
+        repriceStaleDeepSeekReceipts(telemetryDb);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`deepseek receipt reprice skipped: ${message}\n`);
+      }
+    }
 
     try {
       ensureChatTurnsTable(stateDb.writer);
