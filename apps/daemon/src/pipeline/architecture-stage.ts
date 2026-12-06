@@ -396,7 +396,7 @@ export class ArchitectureStage {
     if (this.defaultModel) return this.defaultModel;
     if (this.modelGateway) {
       const gateway = this.modelGateway;
-      const strongAdapter = gateway.adapterForRole("planner");
+      const strongAdapter = gateway.adapterForRole("architect");
       const sessionDb = sessionDbFromWriter(this.stateDb.writer);
       const sessions = hasSessionTables(sessionDb) ? gateway.sessions(new ModelSessionStore(sessionDb, this.now)) : undefined;
       let session: ModelSession | undefined;
@@ -429,7 +429,7 @@ export class ArchitectureStage {
                 stage: "architecture",
                 key: "system",
                 revision: revisionId,
-                role: "planner",
+                role: "architect",
                 rolePrompt: SYSTEM_ARCHITECT_PROMPT,
                 stageGuide: SYSTEM_ARCHITECT_ZONE2,
                 promptVersion: "system-architect@1",

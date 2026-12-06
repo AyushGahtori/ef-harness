@@ -46,6 +46,7 @@ import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   DEEPSEEK_FLASH_MODEL,
   DEEPSEEK_MAX_OUTPUT_TOKENS,
+  DEEPSEEK_PRO_MODEL,
   isDeepSeekOffPeakUtc,
   OUTPUT_CEILINGS,
   outputCeilingForProvider,
@@ -77,7 +78,19 @@ export const GATEWAY_ROLES = [
   "discoveryStrongerReviewer",
   "planner",
   "worker",
+  "architect",
+  "featurePlanner",
+  "taskAuthor",
+  "narrativeWriter",
 ] as const;
+
+/** Roles that plan and write the architecture and plan pack. They default to the strong model. */
+export const PLANNING_GATEWAY_ROLES: ReadonlySet<GatewayRole> = new Set<GatewayRole>([
+  "architect",
+  "featurePlanner",
+  "taskAuthor",
+  "narrativeWriter",
+]);
 
 export type GatewayRole = (typeof GATEWAY_ROLES)[number];
 
@@ -192,6 +205,8 @@ export interface ModelGatewayOptions {
   readonly providerOverride?: ProviderCredentialsOverride;
   readonly overrideAdapters?: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   readonly roleModels?: Partial<Record<GatewayRole, string>>;
+  /** Per-role model overrides read from the connection settings store at call time. Absent: ignored. */
+  readonly roleModelSettings?: () => Partial<Record<GatewayRole, string>> | undefined;
   readonly now?: () => number;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly onUsageRecorded?: (projectId: string) => void;
@@ -211,36 +226,60 @@ const DEFAULT_ROLE_MODELS: Readonly<Record<ApiKeyProviderId, Readonly<Record<Gat
     discoveryStrongerReviewer: DEEPSEEK_FLASH_MODEL,
     planner: DEEPSEEK_FLASH_MODEL,
     worker: DEEPSEEK_FLASH_MODEL,
+    architect: DEEPSEEK_PRO_MODEL,
+    featurePlanner: DEEPSEEK_PRO_MODEL,
+    taskAuthor: DEEPSEEK_PRO_MODEL,
+    narrativeWriter: DEEPSEEK_PRO_MODEL,
   },
   openai: {
     discoveryPrimary: "gpt-4o-mini",
     discoveryStrongerReviewer: "gpt-4o",
     planner: "gpt-4o",
     worker: "gpt-4o-mini",
+    architect: "gpt-4o",
+    featurePlanner: "gpt-4o",
+    taskAuthor: "gpt-4o",
+    narrativeWriter: "gpt-4o",
   },
   openrouter: {
     discoveryPrimary: "deepseek/deepseek-chat",
     discoveryStrongerReviewer: "deepseek/deepseek-r1",
     planner: "anthropic/claude-3.5-sonnet",
     worker: "deepseek/deepseek-chat",
+    architect: "anthropic/claude-3.5-sonnet",
+    featurePlanner: "anthropic/claude-3.5-sonnet",
+    taskAuthor: "anthropic/claude-3.5-sonnet",
+    narrativeWriter: "anthropic/claude-3.5-sonnet",
   },
   anthropic: {
     discoveryPrimary: "claude-3-5-haiku-latest",
     discoveryStrongerReviewer: "claude-3-5-sonnet-latest",
     planner: "claude-3-5-sonnet-latest",
     worker: "claude-3-5-haiku-latest",
+    architect: "claude-3-5-sonnet-latest",
+    featurePlanner: "claude-3-5-sonnet-latest",
+    taskAuthor: "claude-3-5-sonnet-latest",
+    narrativeWriter: "claude-3-5-sonnet-latest",
   },
   gemini: {
     discoveryPrimary: "gemini-2.0-flash",
     discoveryStrongerReviewer: "gemini-2.5-pro",
     planner: "gemini-2.5-pro",
     worker: "gemini-2.0-flash",
+    architect: "gemini-2.5-pro",
+    featurePlanner: "gemini-2.5-pro",
+    taskAuthor: "gemini-2.5-pro",
+    narrativeWriter: "gemini-2.5-pro",
   },
   custom: {
     discoveryPrimary: "custom-model",
     discoveryStrongerReviewer: "custom-model",
     planner: "custom-model",
     worker: "custom-model",
+    architect: "custom-model",
+    featurePlanner: "custom-model",
+    taskAuthor: "custom-model",
+    narrativeWriter: "custom-model",
   },
 };
 
@@ -394,6 +433,14 @@ const ROLE_SYSTEM_PROMPTS: Readonly<Record<GatewayRole, string>> = {
     "You are the EF Harness architecture and feature planner. Produce precise, grounded structured plans strictly following the system rules.",
   worker:
     "You are the EF Harness implementation worker. Follow scoped task constraints and return exact structured outputs.",
+  architect:
+    "You are the EF Harness system architect. Produce one precise, internally consistent architecture strictly following the system rules.",
+  featurePlanner:
+    "You are the EF Harness feature planner. Decompose one feature into bounded, verifiable tasks strictly following the system rules.",
+  taskAuthor:
+    "You are the EF Harness task author. Write concrete, specific task detail grounded only in the supplied context.",
+  narrativeWriter:
+    "You are the EF Harness narrative writer. Write clear architecture prose where every paragraph cites the supplied node ids.",
 };
 
 const BODY_CAP = 500_000;
@@ -556,6 +603,7 @@ export class ModelGateway {
   private readonly providerOverride: ProviderCredentialsOverride | undefined;
   private readonly overrideAdapters: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
+  private readonly roleModelSettings: (() => Partial<Record<GatewayRole, string>> | undefined) | undefined;
   private readonly now: () => number;
   private readonly onActivity: ModelGatewayOptions["onActivity"];
   private readonly onUsageRecorded: ((projectId: string) => void) | undefined;
@@ -584,6 +632,7 @@ export class ModelGateway {
     this.providerOverride = options.providerOverride;
     this.overrideAdapters = options.overrideAdapters ?? {};
     this.roleModelsOverride = options.roleModels ?? {};
+    this.roleModelSettings = options.roleModelSettings;
     this.now = options.now ?? Date.now;
     this.onActivity = options.onActivity;
     this.onUsageRecorded = options.onUsageRecorded;
@@ -937,16 +986,22 @@ export class ModelGateway {
               pressureLevel: input.taskProfile.pressureLevel ?? this.pressureLevel,
             })
           : null;
-      const roleOverride = this.roleModelsOverride[role];
+      // Planning roles name their model by role (a session must stay on one model to keep its cache);
+      // other roles let the task policy pick between flash and pro.
+      const planningRole = PLANNING_GATEWAY_ROLES.has(role);
+      const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
       const model =
         roleOverride && roleOverride.trim().length > 0
           ? roleOverride.trim()
-          : resolvedPolicy
+          : resolvedPolicy && !planningRole
             ? resolvedPolicy.model
             : this.modelForRole(creds.provider, role);
+      // Planning roles carry their own effort; only a patch repair drops to the policy's low effort.
+      const policyEffort =
+        planningRole && input.taskProfile?.kind !== "patch_repair" ? undefined : resolvedPolicy?.reasoningEffort;
       const baseEffort =
         input.reasoningEffort ??
-        resolvedPolicy?.reasoningEffort ??
+        policyEffort ??
         (creds.provider === "deepseek" ? defaultEffortForRole(role) : undefined);
       const outputCeiling = outputCeilingForProvider(creds.provider);
       const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : undefined;
@@ -1351,13 +1406,28 @@ export class ModelGateway {
       discoveryStrongerReviewer: this.modelForRole(provider, "discoveryStrongerReviewer"),
       planner: this.modelForRole(provider, "planner"),
       worker: this.modelForRole(provider, "worker"),
+      architect: this.modelForRole(provider, "architect"),
+      featurePlanner: this.modelForRole(provider, "featurePlanner"),
+      taskAuthor: this.modelForRole(provider, "taskAuthor"),
+      narrativeWriter: this.modelForRole(provider, "narrativeWriter"),
     };
   }
 
+  /** A fixed override wins, then one read from the connection settings, then the provider default. */
   private modelForRole(provider: ApiKeyProviderId, role: GatewayRole): string {
-    const override = this.roleModelsOverride[role];
+    const override = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
     if (override && override.trim().length > 0) return override.trim();
     return DEFAULT_ROLE_MODELS[provider][role];
+  }
+
+  /** Reads the per-role model from the settings store when one is wired; a missing or failing store is ignored. */
+  private settingsRoleModel(role: GatewayRole): string | undefined {
+    try {
+      return this.roleModelSettings?.()?.[role];
+    } catch {
+      // A broken settings read must never block a model call: fall back to the default.
+      return undefined;
+    }
   }
 
   private detectActiveProvider(): ApiKeyProviderId | null {
@@ -1867,8 +1937,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function defaultEffortForRole(role: GatewayRole): ReasoningEffort {
-  if (role === "planner" || role === "discoveryStrongerReviewer") return "max";
-  if (role === "worker") return "high";
+  if (role === "planner" || role === "discoveryStrongerReviewer" || role === "architect" || role === "featurePlanner") return "max";
+  if (role === "worker" || role === "taskAuthor" || role === "narrativeWriter") return "high";
   return "low";
 }
 

@@ -1,6 +1,8 @@
 import type { ReasoningEffort } from "@ef-harness/worker-loop";
 
 export const DEEPSEEK_FLASH_MODEL = "deepseek-flash" as const;
+/** The strong DeepSeek model the planning roles use by default. */
+export const DEEPSEEK_PRO_MODEL = "deepseek-v4-pro" as const;
 /** DeepSeek-V4.1-Flash documented maximum output (`max_output_tokens`). */
 export const DEEPSEEK_MAX_OUTPUT_TOKENS = 393_216 as const;
 export const OPENAI_MAX_OUTPUT_TOKENS = 128_000 as const;
