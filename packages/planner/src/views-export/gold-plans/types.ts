@@ -1,7 +1,27 @@
+import type { MasterPlan } from "../../master-plan/types.js";
+import type { TaskDetail } from "../../task-author/schema.js";
+
 export interface GoldColumn {
   readonly name: string;
   readonly type: string;
   readonly nullable: boolean;
+  readonly unique?: boolean;
+  readonly default?: string;
+  readonly enum?: readonly string[];
+  readonly references?: { readonly table: string; readonly column: string; readonly onDelete?: string };
+}
+
+export interface GoldStateMachine {
+  readonly column: string;
+  readonly states: readonly string[];
+  readonly transitions: readonly { readonly from: string; readonly to: string; readonly trigger: string; readonly guard?: string }[];
+}
+
+export interface GoldFlow {
+  readonly id: string;
+  readonly title: string;
+  readonly steps: readonly { readonly actor: string; readonly action: string; readonly contract?: string; readonly entity?: string }[];
+  readonly failureModes: readonly string[];
 }
 
 export interface GoldEntity {
@@ -10,6 +30,10 @@ export interface GoldEntity {
   readonly owner: string;
   readonly columns: readonly GoldColumn[];
   readonly relations: readonly { readonly target: string; readonly kind: string }[];
+  readonly appendOnly?: boolean;
+  readonly indexes?: readonly { readonly columns: readonly string[]; readonly unique?: boolean }[];
+  readonly uniqueTogether?: readonly (readonly string[])[];
+  readonly stateMachine?: GoldStateMachine;
 }
 
 export interface GoldContract {
@@ -18,6 +42,10 @@ export interface GoldContract {
   readonly consumers: readonly string[];
   readonly schema: string;
   readonly route: string;
+  readonly method?: string;
+  readonly requestType?: string;
+  readonly responseType?: string;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
 }
 
 export interface GoldCheck {
@@ -30,6 +58,14 @@ export interface GoldCheck {
   readonly assertion: string;
 }
 
+export type GoldTaskType = "leaf" | "wiring" | "feature_integration" | "phase0" | "completion";
+
+export interface GoldDependency {
+  readonly id: string;
+  /** The `Task NNN` number once assigned; null when the symbolic id matches no task. */
+  readonly number: number | null;
+}
+
 export interface GoldTask {
   readonly id: string;
   readonly title: string;
@@ -40,6 +76,23 @@ export interface GoldTask {
   readonly goal: string;
   readonly checks: readonly GoldCheck[];
   readonly wave: number;
+  readonly type?: GoldTaskType;
+  /** Phase 0 recipe steps and expected outputs; empty for feature tasks. */
+  readonly steps?: readonly string[];
+  readonly expectedOutputs?: readonly string[];
+  /** Assigned after sorting; every dependency number is lower than this one. */
+  readonly number?: number;
+  readonly deps?: readonly GoldDependency[];
+  /** From the feature plan; empty for Phase 0 and the completion task. */
+  readonly files?: readonly string[];
+  readonly behaviors?: readonly string[];
+  readonly contractIds?: readonly string[];
+  readonly entityIds?: readonly string[];
+  readonly requirementIds?: readonly string[];
+  readonly touches?: readonly string[];
+  readonly exports?: readonly string[];
+  /** The six authored sections. Stored in `task.fields.detail`, or derived offline by the renderer. */
+  readonly detail?: TaskDetail;
 }
 
 export interface GoldPlanInput {
@@ -63,4 +116,6 @@ export interface GoldPlanInput {
     readonly dependsOn: readonly string[];
   }[];
   readonly traceabilityPassed?: boolean;
+  /** Waves, Phase 0 recipes and the completion wave. Without it waves fall back to one wave. */
+  readonly masterPlan?: MasterPlan;
 }

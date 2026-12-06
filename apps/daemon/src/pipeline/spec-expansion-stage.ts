@@ -1,4 +1,6 @@
+import { DOMAIN_SPEC_PROMPT } from "../prompts/spec-expansion.js";
 import crypto from "node:crypto";
+import { describeError } from "../diagnostics/describe-error.js";
 import {
   bindKnowledgeGraph,
   type EdgeCreate,
@@ -62,6 +64,7 @@ import type { ModelGateway } from "../models/model-gateway.js";
 const META_EXPANDED_SPEC = "spec_expansion_artifact";
 const META_EXPANDED_MATRICES = "spec_expansion_matrices";
 const META_EXPANDED_READINESS = "spec_expansion_readiness";
+const META_EXPANDED_DEGRADED = "spec_expansion_degraded";
 const META_EXPANSION_STATUS = "spec_expansion_status";
 const META_EXPANSION_REOPEN_CRITERION = "spec_expansion_reopen_criterion";
 
@@ -150,6 +153,8 @@ export type SpecExpansionResult =
       readonly expandedSpec: ExpandedSpecArtifact;
       readonly matrices: readonly SpecExpansionMatrixSummary[];
       readonly readiness: ReadinessSnapshot;
+      /** Parts that fell back to a lower-quality default (for example `domain_outline`). Empty when nothing degraded. */
+      readonly degraded: readonly string[];
     };
 
 export interface SpecExpansionStageOptions {
@@ -159,6 +164,7 @@ export interface SpecExpansionStageOptions {
   readonly modelGateway?: ModelGateway;
   readonly now?: () => number;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
 export interface SpecExpansionRunInput {
@@ -176,7 +182,7 @@ export interface SpecExpansionRunInput {
   readonly z3TimeoutMs?: number;
 }
 
-interface ParsedDecisionInfo {
+export interface ParsedDecisionInfo {
   readonly nodeId: string;
   readonly criterionId: string;
   readonly title: string;
@@ -208,6 +214,7 @@ export class SpecExpansionStage {
   private readonly defaultModelGateway: ModelGateway | undefined;
   private readonly now: () => number;
   private readonly onActivity: SpecExpansionStageOptions["onActivity"];
+  private readonly onLog: SpecExpansionStageOptions["onLog"];
 
   constructor(options: SpecExpansionStageOptions = {}) {
     this.defaultDisableZ3Wasm = options.disableZ3Wasm ?? false;
@@ -216,6 +223,7 @@ export class SpecExpansionStage {
     this.defaultModelGateway = options.modelGateway;
     this.now = options.now ?? (() => Date.now());
     this.onActivity = options.onActivity;
+    this.onLog = options.onLog;
   }
 
   async run(input: SpecExpansionRunInput): Promise<SpecExpansionResult> {
@@ -280,11 +288,16 @@ export class SpecExpansionStage {
     // 3. Extract real domain entities/screens/roles/title from transcript + decisions, then build SettledProjectGraph.
     const developerTurnsText = readDeveloperTurnsText(input.stateDb);
     const modelGateway = input.modelGateway ?? this.defaultModelGateway;
+    const degraded: string[] = [];
     const domainOutline = await extractDomainOutline({
       title: rawTitle,
       decisions,
       developerTurnsText,
       modelGateway,
+      onDegraded: (part, error) => {
+        degraded.push(part);
+        this.onLog?.("warn", "spec-expansion-stage.extract_domain_outline.failed", error === undefined ? { part } : { part, ...describeError(error) });
+      },
     });
     const title = resolveProjectTitle(input.stateDb, input.workItemId, rawTitle, domainOutline, decisions, developerTurnsText);
 
@@ -433,11 +446,13 @@ export class SpecExpansionStage {
     input.stateDb.setMeta(META_EXPANDED_MATRICES, JSON.stringify(matrices));
     input.stateDb.setMeta(META_EXPANDED_READINESS, JSON.stringify(readiness));
 
+    if (degraded.length > 0) input.stateDb.setMeta(META_EXPANDED_DEGRADED, JSON.stringify(degraded));
     return {
       status: "complete",
       expandedSpec,
       matrices,
       readiness,
+      degraded,
     };
   }
 }
@@ -461,6 +476,7 @@ export function readPersistedExpandedSpec(stateDb: ProjectStateDb): {
       readiness: JSON.parse(readinessRaw) as ReadinessSnapshot,
     };
   } catch {
+    // A torn or older meta row reads as "nothing persisted"; callers then run the stage again.
     return null;
   }
 }
@@ -480,6 +496,7 @@ function findDecisionIdForCriterion(stateDb: ProjectStateDb, criterionId: string
     ) as { id?: unknown } | undefined;
     return typeof row?.id === "string" && row.id.length > 0 ? row.id : null;
   } catch {
+    // Isolated fixtures may lack the nodes table or the json_extract column; no decision id then.
     return null;
   }
 }
@@ -737,24 +754,7 @@ interface DomainExpansionOutline {
   readonly extraTouches: readonly TouchesTag[];
 }
 
-const DOMAIN_SPEC_SYSTEM_PROMPT = `You are domain-spec@1. Extract the concrete domain model from the settled project decisions and developer messages.
-Return ONLY a single strict JSON object with these exact top-level keys (no markdown fences, no commentary):
-{
-  "project_title": "Short 2-5 word product name (never 'Default Project')",
-  "profile": "web_saas" | "backend_api" | "headless_cli",
-  "roles": [{ "slug": "snake_case", "title": "Role Name", "admin": false, "unauthenticated": false }],
-  "entities": [{ "slug": "snake_case", "title": "PascalCaseEntity", "personal_data": false, "primary_field": "name" }],
-  "screens": [{ "slug": "snake_case", "title": "Screen Title", "form_input": false }],
-  "states": [{ "slug": "snake_case", "title": "state_label", "terminal": false }],
-  "transitions": [{ "from_slug": "state_slug", "to_slug": "state_slug", "kind": "valid" }],
-  "integrations": [{ "slug": "snake_case", "title": "Adapter Title" }],
-  "endpoints": [{ "slug": "snake_case", "method": "GET|POST|PUT|DELETE", "path": "/api/resource", "title": "Endpoint action" }],
-  "extra_touches": ["valid_touches_tag"]
-}
-Rules:
-- Use 2-4 concrete domain roles, 2-5 domain entities, 2-5 domain screens, 3-4 domain states with valid transitions between them, 2-6 HTTP endpoints for web_saas/backend_api, and 1-3 integrations.
-- Valid extra_touches tags: payment, authn, authz, migration, external_api, inbound_webhook, destructive_write, scheduled_job, file_upload, personal_data, credentials, interactive_ui, route, form_input, user_content, scheduling, time_display, realtime_subscription, config_env.
-- Strictly honor negative constraints: if free/local only or no payments is requested, NEVER include payments, subscriptions, billing, or payment touches.`;
+const DOMAIN_SPEC_SYSTEM_PROMPT = DOMAIN_SPEC_PROMPT.text;
 
 function sanitizeSlug(raw: unknown, fallback: string): string {
   if (typeof raw !== "string") return fallback;
@@ -777,6 +777,7 @@ function readDeveloperTurnsText(stateDb: ProjectStateDb): string {
       .filter((text) => text.length > 0)
       .join("\n");
   } catch {
+    // Isolated fixtures may lack the turns table; an empty transcript is the documented default.
     return "";
   }
 }
@@ -941,11 +942,13 @@ function parseDomainOutline(raw: unknown): DomainExpansionOutline | null {
   };
 }
 
-async function extractDomainOutline(input: {
+export async function extractDomainOutline(input: {
   readonly title: string;
   readonly decisions: readonly ParsedDecisionInfo[];
   readonly developerTurnsText: string;
   readonly modelGateway: ModelGateway | undefined;
+  /** Called when the model path failed or returned nothing usable, so the caller can mark the stage degraded. */
+  readonly onDegraded?: (part: string, error?: unknown) => void;
 }): Promise<DomainExpansionOutline | null> {
   if (!input.modelGateway) return null;
   try {
@@ -972,8 +975,12 @@ async function extractDomainOutline(input: {
       taskProfile: { kind: "spec_expansion" },
     });
     const outline = parseDomainOutline(response.parsed);
-    if (!outline) return null;
-    if (/\b(?:free and local only|no paid|no payments?|no billing|no subscription|without payment)\b/i.test(input.developerTurnsText)) {
+    if (!outline) {
+      input.onDegraded?.("domain_outline");
+      return null;
+    }
+    // Only a settled decision that explicitly excludes payments drops them. "Free" or "local" alone never does.
+    if (paymentsExcludedBySettledDecision(input.decisions)) {
       return {
         ...outline,
         entities: outline.entities.filter((e) => !/\b(payment|billing|subscription|invoice|stripe)\b/i.test(`${e.slug} ${e.title}`)),
@@ -982,9 +989,38 @@ async function extractDomainOutline(input: {
       };
     }
     return outline;
-  } catch {
+  } catch (error) {
+    input.onDegraded?.("domain_outline", error);
     return null;
   }
+}
+
+const PAYMENT_CRITERION = /\b(?:payments?|billing|monetization|monetisation|checkout|subscriptions?)\b/i;
+const PAYMENTS_EXCLUDED_VALUE =
+  /^\s*(?:none|no|n\/a|not applicable|disabled|off|false)\s*$|\b(?:no payments?|no billing|no subscriptions?|without payments?|payments? (?:are |is )?(?:out of scope|excluded|not needed|disabled))\b/i;
+
+/** True when a settled payment/billing decision says there are no payments. */
+export function paymentsExcludedBySettledDecision(decisions: readonly ParsedDecisionInfo[]): boolean {
+  return decisions.some(
+    (decision) =>
+      decision.status === "settled" &&
+      PAYMENT_CRITERION.test(`${decision.criterionId} ${decision.title}`) &&
+      PAYMENTS_EXCLUDED_VALUE.test(decision.value ?? decision.text),
+  );
+}
+
+/** Entity names listed by a settled `data.entities` decision ("A, B and C"), as outline seeds. */
+export function entitiesFromDecisions(decisions: readonly ParsedDecisionInfo[]): DomainEntitySpec[] {
+  const decision = decisions.find((item) => item.criterionId === "data.entities" && item.status === "settled");
+  const raw = decision?.value ?? "";
+  const names = raw
+    .split(/,|;|\band\b|\n/i)
+    .map((part) => part.replace(/\([^)]*\)/g, "").replace(/[^A-Za-z0-9 _-]/g, "").trim())
+    .filter((part) => part.length >= 2 && part.length <= 40);
+  return [...new Set(names)].slice(0, 12).map((name) => {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    return { slug, title: name.split(/[\s_-]+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(""), personalData: false, primaryField: "name" };
+  });
 }
 
 function isGenericTitle(value: string): boolean {
@@ -997,13 +1033,18 @@ function isGenericTitle(value: string): boolean {
   );
 }
 
-function inferTitleFromText(decisions: readonly ParsedDecisionInfo[], developerTurnsText: string): string | null {
+export function inferTitleFromText(decisions: readonly ParsedDecisionInfo[], developerTurnsText: string): string | null {
   const decisionValues = decisions.map((d) => d.value ?? d.text).join("\n");
   const combined = `${decisionValues}\n${developerTurnsText}`;
-  if (/\bhorses?\b/i.test(combined) && /\btinder\b|\bswipe\b/i.test(combined)) {
-    return "Horse Tinder";
-  }
-  const quotedOrNamed = /\bbuild(?:ing)?\s+(?:a|an|the)?\s*([a-z0-9][a-z0-9\s-]{2,36})/i.exec(combined);
+  const purpose = decisions.find((d) => d.criterionId === "product.purpose" && d.status === "settled")?.value;
+  const named = purpose === undefined || purpose === null ? null : titleFromPhrase(purpose);
+  if (named !== null) return named;
+  return titleFromPhrase(combined);
+}
+
+/** A short title from the first "build a ..." phrase in the text, or null. */
+function titleFromPhrase(text: string): string | null {
+  const quotedOrNamed = /\bbuild(?:ing)?\s+(?:a|an|the)?\s*([a-z0-9][a-z0-9\s-]{2,36})/i.exec(text);
   if (quotedOrNamed?.[1]) {
     const cleaned = quotedOrNamed[1]
       .replace(/\b(app|web\s+app|tool|platform|that|which|for|it|works)\b.*$/i, "")
@@ -1195,7 +1236,7 @@ function buildSettledProjectGraph(
   const entitiesToAdd: DomainEntitySpec[] =
     outline && outline.entities.length > 0
       ? [...outline.entities]
-      : inferFallbackEntities(combinedText, touchesSet.has("personal_data"));
+      : inferFallbackEntities(decisions, touchesSet.has("personal_data"));
 
   for (const entity of entitiesToAdd) {
     nodes.push({
@@ -1232,20 +1273,19 @@ function buildSettledProjectGraph(
         });
       }
     } else {
-      const isSwipeApp = /\b(tinder|swipe|match)\b/i.test(combinedText);
       nodes.push(
         {
-          nodeId: isSwipeApp ? "screen.swipe_deck" : "screen.primary",
+          nodeId: "screen.primary",
           kind: "screen",
-          title: isSwipeApp ? "Swipe Discovery Deck" : "Primary Browse Screen",
+          title: "Primary Browse Screen",
           touches: ["interactive_ui"],
           featureId: fid,
           attrs: {},
         },
         {
-          nodeId: isSwipeApp ? "screen.matches_list" : "screen.collection",
+          nodeId: "screen.collection",
           kind: "screen",
-          title: isSwipeApp ? "Matches & Likes List" : "Saved Collection Screen",
+          title: "Saved Collection Screen",
           touches: ["interactive_ui"],
           featureId: fid,
           attrs: {},
@@ -1253,9 +1293,9 @@ function buildSettledProjectGraph(
       );
       if (touchesSet.has("form_input")) {
         nodes.push({
-          nodeId: isSwipeApp ? "screen.profile_editor" : "screen.entry_form",
+          nodeId: "screen.entry_form",
           kind: "screen",
-          title: isSwipeApp ? "Profile Creation & Edit Form" : "Create / Edit Form",
+          title: "Create / Edit Form",
           touches: ["interactive_ui", "form_input"],
           featureId: fid,
           attrs: {},
@@ -1396,34 +1436,16 @@ function inferFallbackEndpoints(
   return endpoints;
 }
 
-function inferFallbackEntities(combinedText: string, hasPersonalData: boolean): DomainEntitySpec[] {
-  const isHorseTinder = /\bhorses?\b/i.test(combinedText) && /\btinder\b|\bswipe\b/i.test(combinedText);
-  if (isHorseTinder) {
-    return [
-      { slug: "horse_profile", title: "HorseProfile", personalData: true, primaryField: "name" },
-      { slug: "swipe", title: "Swipe", personalData: false, primaryField: "direction" },
-      { slug: "match", title: "Match", personalData: true, primaryField: "matched_at" },
-    ];
+export function inferFallbackEntities(
+  decisions: readonly ParsedDecisionInfo[],
+  hasPersonalData: boolean,
+): DomainEntitySpec[] {
+  // Seeds come only from the settled `data.entities` decision; with none, one generic record.
+  const fromDecision = entitiesFromDecisions(decisions);
+  if (fromDecision.length > 0) {
+    return fromDecision.map((entity, index) => (index === 0 ? { ...entity, personalData: hasPersonalData } : entity));
   }
-  const primaryEntityName = /\bhorses?\b/i.test(combinedText) ? "Horse" : "PrimaryRecord";
-  const entities: DomainEntitySpec[] = [
-    {
-      slug: primaryEntityName.toLowerCase(),
-      title: primaryEntityName,
-      personalData: hasPersonalData,
-      primaryField: "name",
-    },
-  ];
-  if (/\b(match|swipe|like|order)\b/i.test(combinedText)) {
-    const secondaryName = /\border\b/i.test(combinedText) ? "Order" : "Match";
-    entities.push({
-      slug: secondaryName.toLowerCase(),
-      title: secondaryName,
-      personalData: false,
-      primaryField: "status",
-    });
-  }
-  return entities;
+  return [{ slug: "primaryrecord", title: "PrimaryRecord", personalData: hasPersonalData, primaryField: "name" }];
 }
 
 function syncMaterializedSpecNodes(
@@ -2095,7 +2117,7 @@ async function preparePass3Model(
     feature: "spec-expansion:pass3",
     stage: "spec_expansion",
     activityLabel: "Spec Expansion",
-    taskProfile: { kind: "spec_expansion", retryAttempt: 1 },
+    taskProfile: { kind: "spec_expansion" },
   });
 
   return {

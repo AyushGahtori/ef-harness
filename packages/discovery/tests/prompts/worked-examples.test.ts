@@ -341,7 +341,14 @@ describe("discovery prompt runners", () => {
     expect(primary.calls.map((call) => call.role)).toEqual(["primary", "format_repair"]);
     expect(stronger.calls).toHaveLength(1);
     expect(primary.calls[1]?.prompt).toContain("Validator errors:");
-    expect(primary.calls[1]?.prompt).not.toContain("TRANSCRIPT-TOKEN");
+    // The repair and escalation calls reuse the primary call's stable bytes (transcript first); only
+    // the volatile part differs, so the transcript is a shared cache prefix.
+    expect(primary.calls[0]?.promptParts?.stable).toContain("TRANSCRIPT-TOKEN");
+    expect(primary.calls[1]?.promptParts?.stable).toBe(primary.calls[0]?.promptParts?.stable);
+    expect(stronger.calls[0]?.promptParts?.stable).toBe(primary.calls[0]?.promptParts?.stable);
+    expect(primary.calls[1]?.promptParts?.volatile).toContain("Validator errors:");
+    expect(primary.calls[1]?.promptParts?.volatile).not.toContain("TRANSCRIPT-TOKEN");
+    expect(stronger.calls[0]?.promptParts?.volatile).toContain("The cheap model failed schema validation");
     expect(result.ok).toBe(true);
     expect(result.escalated).toBe(true);
     expect(result.attempts).toBe(3);

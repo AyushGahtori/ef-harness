@@ -35,6 +35,17 @@ export interface SemanticEntailmentGateDeps {
   readonly metrics: EntailmentMetricSink;
 }
 
+interface PreparedCheck {
+  readonly request: EntailmentModelRequest;
+  readonly selected: { readonly family: string; readonly modelId: string };
+}
+
+interface QueuedCheck {
+  readonly index: number;
+  readonly claim: EntailmentClaim;
+  readonly prepared: PreparedCheck;
+}
+
 export interface EntailmentBatchResult {
   readonly results: readonly EntailmentClaimResult[];
 }
@@ -53,13 +64,66 @@ export class SemanticEntailmentGate {
     this.validator = new DerivationChainValidator(deps.graph, deps.catalog);
   }
 
+  /**
+   * Checks claims in order. When the adapter can batch, every claim that needs a model is queued and
+   * sent in ONE call; a claim derived from another claim of the same batch first flushes the queue so
+   * its premise is settled before it is validated. A single queued claim uses the single-call path.
+   */
   async checkAll(claims: readonly EntailmentClaim[]): Promise<EntailmentBatchResult> {
     const pending = claims.filter((claim) => claim.basis === "derived").map((claim) => toProposal(claim));
-    const results: EntailmentClaimResult[] = [];
-    for (const claim of claims) {
-      results.push(await this.check(claim, pending));
+    const results: EntailmentClaimResult[] = new Array<EntailmentClaimResult>(claims.length);
+    if (this.deps.adapter.completeBatch === undefined) {
+      for (const [index, claim] of claims.entries()) results[index] = await this.check(claim, pending);
+      return { results };
     }
+    const ids = new Set(claims.map((claim) => claim.decisionId));
+    let queue: QueuedCheck[] = [];
+    const flush = async (): Promise<void> => {
+      const batch = queue;
+      queue = [];
+      await this.flushQueue(batch, results);
+    };
+    for (const [index, claim] of claims.entries()) {
+      const dependsOnBatch = claim.basis === "derived" && claim.premises.some((id) => id !== claim.decisionId && ids.has(id));
+      if (dependsOnBatch) await flush();
+      const prepared = this.guard(claim, () => this.prepare(claim, pending));
+      if ("done" in prepared) results[index] = prepared.done;
+      else queue.push({ index, claim, prepared });
+    }
+    await flush();
     return { results };
+  }
+
+  private async flushQueue(queue: readonly QueuedCheck[], results: EntailmentClaimResult[]): Promise<void> {
+    const answers = new Map<string, EntailmentModelResponse>();
+    const batch = this.deps.adapter.completeBatch;
+    if (queue.length >= 2 && batch !== undefined) {
+      try {
+        const response = await batch.call(
+          this.deps.adapter,
+          queue.map((item) => ({ id: item.claim.decisionId, request: item.prepared.request })),
+        );
+        if (response.ok) for (const row of response.results) answers.set(row.id, { ok: true, body: row.body });
+      } catch {
+        // A failed batch falls back to single calls below.
+      }
+    }
+    for (const item of queue) {
+      // An id the batch left out gets exactly one single call.
+      const answer = answers.get(item.claim.decisionId) ?? (await this.complete(item.prepared.request));
+      results[item.index] = this.conclude(item.claim, item.prepared.selected, answer);
+    }
+  }
+
+  private guard(
+    claim: EntailmentClaim,
+    run: () => { done: EntailmentClaimResult } | PreparedCheck,
+  ): { done: EntailmentClaimResult } | PreparedCheck {
+    try {
+      return run();
+    } catch (error) {
+      return { done: this.rejected(claim, error) };
+    }
   }
 
   async check(claim: EntailmentClaim, pending: readonly DerivationProposal[] = []): Promise<EntailmentClaimResult> {
@@ -73,22 +137,40 @@ export class SemanticEntailmentGate {
         error instanceof UngroundedDerivationError ||
         error instanceof CostlyDerivationError;
       if (!known) throw error;
-      return {
-        decisionId: claim.decisionId,
-        criterion: claim.criterion,
-        outcome: "rejected",
-        basis: null,
-        verdict: null,
-        reason: error instanceof Error ? error.message : "rejected",
-        credit: false,
-        modelInvoked: false,
-        changeSummary: null,
-        errorName: error instanceof Error ? error.name : "Error",
-      };
+      return this.rejected(claim, error);
     }
   }
 
+  private rejected(claim: EntailmentClaim, error: unknown): EntailmentClaimResult {
+    const known =
+      error instanceof RuleNotAllowlistedError ||
+      error instanceof CyclicDerivationError ||
+      error instanceof UnsettledPremiseError ||
+      error instanceof UngroundedDerivationError ||
+      error instanceof CostlyDerivationError;
+    if (!known) throw error;
+    return {
+      decisionId: claim.decisionId,
+      criterion: claim.criterion,
+      outcome: "rejected",
+      basis: null,
+      verdict: null,
+      reason: error instanceof Error ? error.message : "rejected",
+      credit: false,
+      modelInvoked: false,
+      changeSummary: null,
+      errorName: error instanceof Error ? error.name : "Error",
+    };
+  }
+
   private async evaluate(claim: EntailmentClaim, pending: readonly DerivationProposal[]): Promise<EntailmentClaimResult> {
+    const prepared = this.prepare(claim, pending);
+    if ("done" in prepared) return prepared.done;
+    return this.conclude(claim, prepared.selected, await this.complete(prepared.request));
+  }
+
+  /** Everything before the model call: validation, quotes, hold, and the no-model settle. */
+  private prepare(claim: EntailmentClaim, pending: readonly DerivationProposal[]): { done: EntailmentClaimResult } | PreparedCheck {
     if (claim.basis === "derived") {
       const siblings = pending.filter((item) => item.decisionId !== claim.decisionId);
       this.validator.validate(toProposal(claim), siblings);
@@ -96,16 +178,16 @@ export class SemanticEntailmentGate {
     const quoted = this.verifyQuotes(claim);
     if (!quoted.ok) {
       this.persist(claim, "pending_verification", null, null, quoted.reason, null, []);
-      return result(claim, "pending_verification", null, null, quoted.reason, false, null, null);
+      return { done: result(claim, "pending_verification", null, null, quoted.reason, false, null, null) };
     }
     const held = this.confidence.assess({ proposedValue: claim.proposedValue, excerpts: claim.excerpts });
     if (held.held) {
       this.persist(claim, "open", null, null, held.summary ?? "held", held.summary, []);
-      return result(claim, "open", null, null, held.summary ?? "held", false, held.summary, null);
+      return { done: result(claim, "open", null, null, held.summary ?? "held", false, held.summary, null) };
     }
     if (!needsEntailmentCheck(claim)) {
       this.persist(claim, "settled", "explicit", null, "explicit quote established the value", null, []);
-      return result(claim, "settled", "explicit", null, "explicit quote established the value", true, null, null);
+      return { done: result(claim, "settled", "explicit", null, "explicit quote established the value", true, null, null) };
     }
     const selected = selectEntailmentModel(this.deps.models);
     const request: EntailmentModelRequest = {
@@ -123,7 +205,15 @@ export class SemanticEntailmentGate {
         premises: [...claim.premises],
       },
     };
-    const response = await this.complete(request);
+    return { request, selected };
+  }
+
+  /** Everything after the model call: parse the verdict, record metrics, persist, and report. */
+  private conclude(
+    claim: EntailmentClaim,
+    selected: { readonly family: string; readonly modelId: string },
+    response: EntailmentModelResponse,
+  ): EntailmentClaimResult {
     if (!response.ok) {
       const detail = response.statusCode === null ? response.failure : `${response.failure} ${response.statusCode}`;
       this.deps.metrics.record({

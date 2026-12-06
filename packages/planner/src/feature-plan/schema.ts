@@ -12,6 +12,8 @@ import {
 import {
   FEATURE_INTEGRATION_SLOT,
   FEATURE_PLANNER_SCHEMA,
+  MAX_BEHAVIORS,
+  MIN_BEHAVIORS,
   ORACLE_AUTHOR_SCHEMA,
   type CheckExample,
   type CheckKind,
@@ -47,6 +49,8 @@ const TASK_KEYS = [
   "integration_slot",
   "contract_ids",
   "entity_ids",
+  "exports",
+  "consumes",
 ] as const;
 const CHECK_KEYS = ["id", "kind", "requirement_ids", "visibility", "entry_point", "export_name", "example"] as const;
 const EXAMPLE_KEYS = ["input", "expected", "assertion"] as const;
@@ -80,15 +84,22 @@ export const FeaturePlannerV1Schema = {
     }
     const tasks = parseTasks(record.tasks, "tasks");
     const wiring = parseTasks(record.wiring_tasks, "wiring_tasks");
-    const integration = parseTask(asRecord(record.feature_integration, "feature_integration"), "feature_integration");
+    const integrationRecord = asRecord(record.feature_integration, "feature_integration");
+    const integrationDropsDependsOn = integrationRecord.depends_on === undefined;
+    const parsedIntegration = parseTask(integrationRecord, "feature_integration");
     const journey = parseCheck(asRecord(record.journey_check, "journey_check"), "journey_check");
     if (journey.visibility !== "visible") {
       throw new FeaturePlanError("invalid_model_output", "journey_check must be visible");
     }
+    const allTasks = [...tasks, ...wiring];
+    // The model no longer writes depends_on for the integration slot; code adds every leaf.
+    const integration = integrationDropsDependsOn
+      ? { ...parsedIntegration, dependsOn: allTasks.filter((task) => task.taskType === "leaf").map((task) => task.id) }
+      : parsedIntegration;
     return {
       schema: FEATURE_PLANNER_SCHEMA,
       featureId,
-      tasks: [...tasks, ...wiring],
+      tasks: allTasks,
       integration,
       journeyCheck: journey,
     };
@@ -134,7 +145,7 @@ function parseTask(record: Record<string, unknown>, label: string): PlannedTask 
   const integrationSlot = record.integration_slot;
   let slot: typeof FEATURE_INTEGRATION_SLOT | null = null;
   if (taskType === "feature_integration") {
-    if (integrationSlot !== FEATURE_INTEGRATION_SLOT) {
+    if (integrationSlot !== undefined && integrationSlot !== FEATURE_INTEGRATION_SLOT) {
       throw new FeaturePlanError(
         "missing_integration_slot",
         "Feature integration slot must be Task 096",
@@ -142,20 +153,16 @@ function parseTask(record: Record<string, unknown>, label: string): PlannedTask 
       );
     }
     slot = FEATURE_INTEGRATION_SLOT;
-  } else if (integrationSlot !== null) {
+  } else if (integrationSlot !== null && integrationSlot !== undefined) {
     throw new FeaturePlanError("invalid_model_output", `${label} must not carry an integration slot`);
   }
   const behaviors = requireStringArray(record.behaviors, `${label}.behaviors`);
-  if (behaviors.length !== 1) {
+  if (behaviors.length < MIN_BEHAVIORS || behaviors.length > MAX_BEHAVIORS) {
     throw new FeaturePlanError(
       "multiple_behaviors",
-      `${label} declares ${behaviors.length} behaviors; each task has exactly one verifiable behavior`,
+      `${label} declares ${behaviors.length} behaviors; each task declares ${MIN_BEHAVIORS} to ${MAX_BEHAVIORS} verifiable behaviors`,
       { count: behaviors.length },
     );
-  }
-  const behavior = behaviors[0];
-  if (!behavior) {
-    throw new FeaturePlanError("multiple_behaviors", `${label} is missing its behavior`);
   }
   const checks = parseChecks(record.checks, `${label}.checks`);
   for (const check of checks) {
@@ -167,22 +174,45 @@ function parseTask(record: Record<string, unknown>, label: string): PlannedTask 
       );
     }
   }
+  const files = requireStringArray(record.files, `${label}.files`);
+  // Code owns write_scope: it is the concrete file list. A model that still writes it is tolerated.
+  const writeScope = record.write_scope === undefined ? [...files] : requireStringArray(record.write_scope, `${label}.write_scope`);
+  const dependsOn =
+    record.depends_on === undefined && taskType === "feature_integration"
+      ? []
+      : requireStringArray(record.depends_on, `${label}.depends_on`).map((id) => assertId(id, id));
   return {
     id: assertId(requireString(record.id, `${label}.id`), `${label}.id`),
     goal: requireString(record.goal, `${label}.goal`),
-    writeScope: requireStringArray(record.write_scope, `${label}.write_scope`),
-    files: requireStringArray(record.files, `${label}.files`),
+    writeScope,
+    files,
     touches: parseTouches(record.touches, `${label}.touches`),
     requirementIds: requireStringArray(record.requirements, `${label}.requirements`).map((id) => assertId(id, id)),
-    dependsOn: requireStringArray(record.depends_on, `${label}.depends_on`).map((id) => assertId(id, id)),
+    dependsOn,
     level: parseEnum(record.level, LEVELS, `${label}.level`) as TaskLevel,
-    behaviors: [behavior],
+    behaviors,
     taskType,
     integrationSlot: slot,
     contractIds: requireStringArray(record.contract_ids, `${label}.contract_ids`).map((id) => assertId(id, id)),
     entityIds: requireStringArray(record.entity_ids, `${label}.entity_ids`).map((id) => assertId(id, id)),
+    exports: record.exports === undefined ? [] : requireStringArray(record.exports, `${label}.exports`),
+    consumes: record.consumes === undefined ? [] : parseConsumes(record.consumes, `${label}.consumes`),
     checks,
   };
+}
+
+function parseConsumes(value: unknown, label: string): { feature: string; export: string }[] {
+  if (!Array.isArray(value)) {
+    throw new FeaturePlanError("invalid_model_output", `${label} must be an array`);
+  }
+  return value.map((item, index) => {
+    const record = asRecord(item, `${label}[${index}]`);
+    assertExactKeys(record, ["feature", "export"], `${label}[${index}]`);
+    return {
+      feature: assertId(requireString(record.feature, `${label}[${index}].feature`), `${label}[${index}].feature`),
+      export: requireString(record.export, `${label}[${index}].export`),
+    };
+  });
 }
 
 function parseChecks(value: unknown, label: string): PlannedCheck[] {

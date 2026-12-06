@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   adaptiveLeafTaskBudget,
   DEFAULT_PLANNING_DEADLINE_MS,
-  DEFAULT_PLANNING_NUDGE_INTERVAL_MS,
-  thinkingEfficiencyNote,
   DEFAULT_MAX_LEAF_TASKS_TOTAL,
   MIN_LEAF_TASKS,
   SPECS_PER_LEAF_TASK,
@@ -33,19 +31,8 @@ describe("adaptive leaf-task budget", () => {
     expect(SPECS_PER_LEAF_TASK).toBe(6);
   });
 });
-describe("long-plan thinking nudges", () => {
-  it("stays silent before the first interval and nudges afterwards", () => {
-    expect(thinkingEfficiencyNote(60_000, DEFAULT_PLANNING_NUDGE_INTERVAL_MS)).toBeNull();
-    const first = thinkingEfficiencyNote(DEFAULT_PLANNING_NUDGE_INTERVAL_MS, DEFAULT_PLANNING_NUDGE_INTERVAL_MS);
-    expect(first).toContain("Think only as much as the output needs");
-    expect(first).toContain("still cover every requirement");
-  });
-
-  it("keeps nudging on later intervals and never shortens the plan", () => {
-    const later = thinkingEfficiencyNote(DEFAULT_PLANNING_NUDGE_INTERVAL_MS * 3, DEFAULT_PLANNING_NUDGE_INTERVAL_MS);
-    expect(later).toContain("reminder 3");
-    expect(later).toContain("stays complete");
-    expect(thinkingEfficiencyNote(10_000_000, 0)).toBeNull();
+describe("planning deadline", () => {
+  it("keeps the generous default and has no mid-run thinking nudge", () => {
     expect(DEFAULT_PLANNING_DEADLINE_MS).toBe(1_800_000);
   });
 });

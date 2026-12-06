@@ -15,6 +15,32 @@ function taskById(preview: PlanPreview, id: string) {
 describe("PlanPreviewBuilder", () => {
   const builder = new PlanPreviewBuilder();
 
+  it("carries the per-stage token summary into the preview when the request has one", () => {
+    const row = {
+      stage: "planning",
+      calls: 12,
+      inputTokens: 90_000,
+      cacheHitTokens: 72_000,
+      cacheMissTokens: 18_000,
+      outputTokens: 9_000,
+      reasoningTokens: 2_000,
+      costMicroUsd: 31_000,
+      cacheHitRatio: 0.8,
+    };
+    expect(builder.build({ ...samplePlan(), tokenSummary: [row] }).tokenSummary).toEqual([row]);
+    expect(builder.build(samplePlan()).tokenSummary).toBeUndefined();
+  });
+
+  it("shows the planned cost at peak and off-peak rates and when off-peak next starts", () => {
+    const request = { ...samplePlan(), connection: "api" as const };
+    const duringPeak = builder.build({ ...request, pricingAtMs: Date.parse("2026-12-07T02:30:00Z") }).offPeakPricing;
+    expect(duringPeak).toMatchObject({ peakNow: true, nextOffPeakStartIso: "2026-12-07T04:00:00.000Z" });
+    expect(duringPeak?.offPeakCostLabel).not.toBe(duringPeak?.peakCostLabel);
+    const offPeak = builder.build({ ...request, pricingAtMs: Date.parse("2026-12-07T05:00:00Z") }).offPeakPricing;
+    expect(offPeak).toMatchObject({ peakNow: false, nextOffPeakStartIso: "2026-12-07T05:00:00.000Z" });
+    expect(builder.build(request).offPeakPricing).toBeUndefined();
+  });
+
   it("separates exact Phase 0 + Wave 1 from projected ranges", () => {
     const preview = builder.build(samplePlan());
     expect(preview.phase0.steps.map((step) => step.step)).toEqual([

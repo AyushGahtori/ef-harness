@@ -1,8 +1,15 @@
 import { FeaturePlanError } from "./errors.js";
 import { lintOracleCase } from "./oracle-lint.js";
 import type { PlanContext } from "./ports.js";
-import { assertDisjointWriteScopes, assertTaskBounds } from "./scope.js";
-import type { FeaturePlanDocument, PlannedCheck, PlannedTask } from "./types.js";
+import {
+  assertDisjointWriteScopes,
+  assertTaskBounds,
+  assertWithinFeatureRoot,
+  describeEndpoints,
+  routeMatches,
+  routesInText,
+} from "./scope.js";
+import type { EndpointInput, FeaturePlanDocument, PlannedCheck, PlannedTask } from "./types.js";
 
 export function validateFeaturePlan(document: FeaturePlanDocument, context: PlanContext): void {
   if (document.integration.taskType !== "feature_integration" || document.integration.integrationSlot !== "096") {
@@ -88,6 +95,7 @@ export function validateFeaturePlan(document: FeaturePlanDocument, context: Plan
       }
     }
   }
+  assertArchitectureRules(all, document, context);
   const seenChecks = new Set<string>();
   for (const task of all) {
     for (const check of task.checks) {
@@ -153,4 +161,78 @@ function assertUnique(ids: readonly string[], message: string): void {
     }
     seen.add(id);
   }
+}
+
+const ENVELOPE_FIELDS = new Set(["data", "error", "code", "message", "details", "status", "ok", "length", "headers"]);
+
+/**
+ * Q04: only when the context carries an architecture. Every message names the file, route or field and
+ * what is allowed, because the T07 patch repair uses it to write the fix.
+ */
+function assertArchitectureRules(all: readonly PlannedTask[], document: FeaturePlanDocument, context: PlanContext): void {
+  const architecture = context.architectureContext;
+  if (!architecture) return;
+  const root = architecture.featureRoot;
+  if (root !== undefined && root.length > 0) {
+    for (const task of all) assertWithinFeatureRoot(task, root);
+  }
+  const endpoints: EndpointInput[] = [...(architecture.ownedEndpoints ?? []), ...(architecture.consumedEndpoints ?? [])];
+  if (endpoints.length === 0) return;
+  const responseTypes = new Map<string, string>();
+  for (const contract of context.contracts) {
+    if (contract.responseType !== undefined) responseTypes.set(contract.route, contract.responseType);
+  }
+  const checks = [...all.flatMap((task) => task.checks.map((check) => ({ task, check }))), { task: document.integration, check: document.journeyCheck }];
+  for (const { check } of checks) {
+    if (check.kind !== "api") continue;
+    const text = [check.entryPoint, check.example.input, check.example.expected, check.example.assertion].join(" ");
+    const routes = routesInText(text);
+    const unknown = routes.filter((route) => !endpoints.some((endpoint) => routeMatches(endpoint.route, route)));
+    if (unknown.length > 0) {
+      throw new FeaturePlanError(
+        "check_route_not_owned",
+        `Check ${check.id} calls ${unknown.join(", ")}, which is not an owned or consumed endpoint. Allowed: ${describeEndpoints(endpoints)}`,
+        { checkId: check.id, routes: unknown },
+      );
+    }
+    const called = endpoints.find((endpoint) => routes.some((route) => routeMatches(endpoint.route, route)));
+    const responseType = called === undefined ? undefined : (called.responseType ?? responseTypes.get(called.route));
+    const allowed = responseType === undefined ? [] : fieldsOfType(responseType);
+    if (called === undefined || allowed.length === 0) continue;
+    for (const field of fieldsRead(check.example.assertion)) {
+      if (ENVELOPE_FIELDS.has(field) || allowed.includes(field)) continue;
+      throw new FeaturePlanError(
+        "check_field_not_in_response",
+        `Check ${check.id} reads response field '${field}', which ${called.route} does not return. Response fields: ${allowed.join(", ")}`,
+        { checkId: check.id, field },
+      );
+    }
+  }
+}
+
+/** Property names declared in a TypeScript object type, for example `{ id: string; items?: Card[] }`. */
+export function fieldsOfType(typeText: string): string[] {
+  const names = new Set<string>();
+  for (const match of typeText.matchAll(/(?:^|[{;,\n])\s*(?:readonly\s+)?["']?([A-Za-z_][\w]*)["']?\??\s*:/g)) {
+    if (match[1] !== undefined) names.add(match[1]);
+  }
+  return [...names];
+}
+
+/** First-level fields an assertion reads off the response body: `body.x`, `body.data.x`, `json().x`. */
+function fieldsRead(assertion: string): string[] {
+  const names = new Set<string>();
+  const patterns = [
+    /\b(?:res|response|result|resp)\.body\.data\.([A-Za-z_]\w*)/g,
+    /\b(?:res|response|result|resp)\.body\.([A-Za-z_]\w*)/g,
+    /\bbody\.data\.([A-Za-z_]\w*)/g,
+    /\.json\(\)\)?\.data\.([A-Za-z_]\w*)/g,
+    /\.json\(\)\)?\.([A-Za-z_]\w*)/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of assertion.matchAll(pattern)) {
+      if (match[1] !== undefined) names.add(match[1]);
+    }
+  }
+  return [...names];
 }

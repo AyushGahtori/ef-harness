@@ -8,6 +8,8 @@ import { DiscoveryPromptOrchestrator } from "@ef-harness/discovery";
 import { normalizeModelProfile } from "@ef-harness/worker-loop";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { loadUsageLedger } from "../../src/connections/usage-and-keys.js";
+import { prefixHash } from "../../src/models/prompt-layout.js";
+import { OUTPUT_CEILINGS } from "../../src/models/task-model-policy.js";
 import {
   BudgetExceededError,
   DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD,
@@ -118,10 +120,11 @@ describe("ModelGateway", () => {
       messages?: Array<{ role?: string; content?: string }>;
     };
     expect(parsedBody.model).toBe("deepseek-flash");
-    expect((parsedBody as { max_tokens?: number }).max_tokens).toBe(393_216);
+    expect((parsedBody as { max_tokens?: number }).max_tokens).toBe(OUTPUT_CEILINGS.discovery_review);
     expect(parsedBody.messages?.[0]?.role).toBe("system");
     expect(parsedBody.messages?.[1]?.role).toBe("user");
-    expect(parsedBody.messages?.[1]?.content).toContain("<instruction>");
+    expect(parsedBody.messages?.[1]?.content).toContain("Build Horse Tinder for horse owners");
+    expect(parsedBody.messages?.at(-1)?.content).toContain("<instruction>");
 
     const ledger = loadUsageLedger(telemetry);
     expect(ledger.count({ currency: "micro_usd", search: "" })).toBe(1);
@@ -657,8 +660,9 @@ describe("ModelGateway", () => {
       }),
     ).rejects.toBeInstanceOf(ModelGatewayError);
 
-    expect(bodies[0]?.max_tokens).toBe(393_216);
+    expect(bodies[0]?.max_tokens).toBe(OUTPUT_CEILINGS.architecture);
     expect(bodies[0]?.reasoning_effort).toBe("max");
+    expect(logs).toContain("model.output_ceiling_hit");
     expect(logs).toContain("model call usage recorded");
     expect(logs).toContain("model.output_truncated");
     expect(logs).toContain("model.structured_output_failed");
@@ -670,5 +674,87 @@ describe("ModelGateway", () => {
     expect(packet).not.toContain(leaked);
     expect(packet).not.toContain(apiKey);
     expect(packet).toContain("[redacted-key]");
+  });
+
+  it("lets an explicit maxOutputTokens win over the per-kind ceiling", async () => {
+    const telemetry = openTempTelemetry();
+    const bodies: Array<Record<string, unknown>> = [];
+    const gateway = createModelGateway({
+      telemetry,
+      projectId: "proj-explicit",
+      providerOverride: { provider: "deepseek", apiKey: testApiKey("explicit") },
+      transport: {
+        async post(request) {
+          bodies.push(JSON.parse(request.body) as Record<string, unknown>);
+          return {
+            status: 200,
+            body: JSON.stringify({
+              choices: [{ finish_reason: "stop", message: { content: "{}" } }],
+              usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+            }),
+          };
+        },
+      },
+    });
+    await gateway.completeRoleTurn("planner", {
+      messages: [{ role: "user", text: "x" }],
+      expectJson: true,
+      maxOutputTokens: 1234,
+      taskProfile: { kind: "planning" },
+    });
+    await gateway.completeRoleTurn("planner", {
+      messages: [{ role: "user", text: "x" }],
+      expectJson: true,
+      taskProfile: { kind: "planning" },
+    });
+    expect(bodies[0]?.max_tokens).toBe(1234);
+    expect(bodies[1]?.max_tokens).toBe(OUTPUT_CEILINGS.planning);
+  });
+
+  it("uses a prompt layout when given and records its prefix hash on the receipt", async () => {
+    const telemetry = openTempTelemetry();
+    const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    const logs: Array<{ msg: string; fields: Record<string, unknown> }> = [];
+    const gateway = createModelGateway({
+      telemetry,
+      projectId: "proj-layout",
+      providerOverride: { provider: "deepseek", apiKey: testApiKey("layout") },
+      onLog: (_level, msg, fields) => logs.push({ msg, fields }),
+      transport: {
+        async post(request) {
+          bodies.push(JSON.parse(request.body));
+          return {
+            status: 200,
+            body: JSON.stringify({
+              choices: [{ finish_reason: "stop", message: { content: "{}" } }],
+              usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+            }),
+          };
+        },
+      },
+    });
+    const layout = {
+      role: "You are the planner.",
+      stageGuide: "Return one JSON object.",
+      snapshot: { revision: "r1", body: { z: 1, a: 2 } },
+      history: [],
+      volatile: [{ role: "user" as const, text: "plan F-Deck" }],
+    };
+    const result = await gateway.completeRoleTurn("planner", {
+      layout,
+      systemPrompt: "IGNORED",
+      messages: [{ role: "user", text: "IGNORED" }],
+      expectJson: true,
+      taskProfile: { kind: "planning" },
+    });
+    const messages = bodies[0]!.messages;
+    expect(messages[0]).toMatchObject({ role: "system" });
+    expect(messages[0]!.content).toContain("You are the planner.");
+    expect(messages.map((m) => m.content).join("\n")).not.toContain("IGNORED");
+    expect(messages.some((m) => m.content.includes('<project_snapshot revision="r1">\n{"a":2,"z":1}'))).toBe(true);
+    expect(messages.at(-1)!.content).toBe("plan F-Deck");
+    const hash = prefixHash(layout);
+    expect(result.prefixHash).toBe(hash);
+    expect(logs.find((entry) => entry.msg === "model call usage recorded")?.fields.prefixHash).toBe(hash);
   });
 });

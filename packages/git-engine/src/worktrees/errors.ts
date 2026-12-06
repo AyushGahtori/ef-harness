@@ -39,6 +39,29 @@ export class SlotBusyError extends WorktreeSlotError {
   }
 }
 
+/**
+ * A path stayed locked after every retry. On Windows the usual holder is a git child process, an
+ * editor or antivirus that still has the worktree (or its `index.lock`) open.
+ */
+export class PathBusyError extends SlotBusyError {
+  readonly path: string;
+  readonly holderHint: string;
+
+  constructor(target: string, code: string, attempts: number) {
+    super(["rm", target], {
+      exitCode: 1,
+      stdout: "",
+      stderr: `${code}: ${target}`,
+      durationMs: 0,
+    });
+    this.path = target;
+    this.holderHint =
+      "Another process still holds this path (a git child of the worktree, an editor, or antivirus). " +
+      "Wait for it to exit or close it, then retry.";
+    this.message = `${target} stayed locked (${code}) after ${String(attempts)} attempts. ${this.holderHint}`;
+  }
+}
+
 export class GitLfsFetchError extends WorktreeSlotError {
   constructor(message: string) {
     super("git_lfs_fetch_failed", message);

@@ -888,7 +888,7 @@ describe("Phases 5 & 6: SpecExpansionStage and ResearchStage", () => {
     expect(second.citations.every((c) => c.cacheHit === true)).toBe(true);
   }, 60_000);
 
-  it("extracts Horse Tinder entities/title and triggers ResearchStage for sqlite + local browser + signups", async () => {
+  it("expands a swipe brief generically (no invented product title) and triggers ResearchStage for sqlite + local browser + signups", async () => {
     const profileDir = makeTempDir("profile-combo");
     const workspaceDir = path.join(makeTempDir("ws-combo"), "horse-tinder-combo");
     const broker = GlobalBrokerDb.open({ root: profileDir });
@@ -958,7 +958,8 @@ describe("Phases 5 & 6: SpecExpansionStage and ResearchStage", () => {
     });
     expect(expansion.status).toBe("complete");
     if (expansion.status !== "complete") return;
-    expect(expansion.expandedSpec.title).toBe("Horse Tinder");
+    // No product-specific heuristics: a purpose without a "build a ..." phrase keeps the generic title.
+    expect(expansion.expandedSpec.title).toBe("Default Project");
     expect(expansion.expandedSpec.touches).toEqual(
       expect.arrayContaining(["migration", "personal_data", "authn"]),
     );

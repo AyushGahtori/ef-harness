@@ -1,5 +1,5 @@
 import { FeaturePlanError } from "./errors.js";
-import { MAX_LEAF_FILES, MIN_LEAF_FILES, type PlannedTask } from "./types.js";
+import { MAX_LEAF_FILES, MIN_LEAF_FILES, type EndpointInput, type PlannedTask } from "./types.js";
 
 export function normalizePath(value: string): string {
   return value.replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase();
@@ -105,4 +105,65 @@ function globToRegExp(pattern: string): RegExp {
     source += char ?? "";
   }
   return new RegExp(`^${source}$`, "i");
+}
+
+/** `src/features/deck` gives `deck`. */
+export function featureSlugFromRoot(featureRoot: string): string {
+  const parts = normalizePath(featureRoot).split("/").filter((part) => part.length > 0);
+  return parts[parts.length - 1] ?? "feature";
+}
+
+/**
+ * Every file a task writes lives under the feature's one root, or under `tests/<slug>/`.
+ * The message names the offending file and the allowed roots so the repair patch can fix it.
+ */
+export function assertWithinFeatureRoot(task: PlannedTask, featureRoot: string): void {
+  const root = normalizePath(featureRoot).replace(/\/+$/, "");
+  const tests = `tests/${featureSlugFromRoot(root)}`;
+  for (const file of task.files) {
+    const normalized = normalizePath(file);
+    if (normalized.startsWith(`${root}/`) || normalized.startsWith(`${tests}/`)) continue;
+    throw new FeaturePlanError(
+      "file_outside_feature_root",
+      `Task ${task.id} writes ${file}, which is outside ${featureRoot}/ and ${tests}/; move it under ${featureRoot}/`,
+      { taskId: task.id, file, featureRoot },
+    );
+  }
+}
+
+/** Turns `/api/orders/:id` and `/api/orders/{id}` into segments where `:` marks a parameter. */
+function routeSegments(route: string): string[] {
+  const path = route.split(/[?#]/)[0] ?? "";
+  return path
+    .split("/")
+    .filter((part) => part.length > 0)
+    .map((part) => (part.startsWith(":") || (part.startsWith("{") && part.endsWith("}")) ? ":" : part.toLowerCase()));
+}
+
+/** True when `actual` (a concrete or templated path) is the endpoint described by `pattern`. */
+export function routeMatches(pattern: string, actual: string): boolean {
+  const left = routeSegments(pattern);
+  const right = routeSegments(actual);
+  if (left.length !== right.length) return false;
+  return left.every((part, index) => part === ":" || right[index] === ":" || part === right[index]);
+}
+
+const ROUTE_IN_TEXT = /(?<![\w./-])(\/(?:[A-Za-z0-9_:{}-]+(?:\/[A-Za-z0-9_:{}.-]+)*)?)(?=[\s"'`)?#,;]|$)/g;
+
+/** Routes a check calls. File paths (a dot in the last segment, or a source extension) are not routes. */
+export function routesInText(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(ROUTE_IN_TEXT)) {
+    const route = match[1] ?? "";
+    if (route === "/" || /\.[A-Za-z0-9]{1,5}$/.test(route)) continue;
+    if (/^\/(?:src|tests|node_modules|packages|apps)(?:\/|$)/.test(route)) continue;
+    found.push(route);
+  }
+  return found;
+}
+
+export function describeEndpoints(endpoints: readonly EndpointInput[]): string {
+  return endpoints.length === 0
+    ? "none"
+    : endpoints.map((endpoint) => `${endpoint.method === undefined ? "" : `${endpoint.method} `}${endpoint.route}`).join(", ");
 }

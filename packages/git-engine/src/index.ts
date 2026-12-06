@@ -181,6 +181,7 @@ export {
   LOCKFILE_NAMES,
   SLOT_OWNER_MARKER_FILE,
   SecretConfigCopyRejectedError,
+  PathBusyError,
   SlotBusyError,
   SlotOwnershipError,
   WARM_DEPENDENCY_EXCLUDES,

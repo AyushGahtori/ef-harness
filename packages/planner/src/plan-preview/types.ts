@@ -168,7 +168,34 @@ export type SpendGuard =
   | { readonly connection: "api"; readonly haltMicroUsd: bigint }
   | { readonly connection: "subscription"; readonly haltWindowPpm: number };
 
+/** One pipeline stage's token and cache numbers, as the gateway's token ledger reports them. */
+export interface TokenSummaryRow {
+  readonly stage: string;
+  readonly calls: number;
+  readonly inputTokens: number;
+  readonly cacheHitTokens: number;
+  readonly cacheMissTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningTokens: number;
+  readonly costMicroUsd: number;
+  /** hit / (hit + miss); 0 when nothing was sent. */
+  readonly cacheHitRatio: number;
+}
+
+/** DeepSeek charges half price outside its peak windows; the preview shows both. */
+export interface OffPeakPricingView {
+  readonly peakCostLabel: string;
+  readonly offPeakCostLabel: string;
+  readonly peakNow: boolean;
+  /** ISO time the next off-peak window starts; the current time when it is already off-peak. */
+  readonly nextOffPeakStartIso: string;
+}
+
 export interface PlanPreviewRequest {
+  /** When set (API connections only), the preview adds an {@link OffPeakPricingView} computed at this time. */
+  readonly pricingAtMs?: number;
+  /** Optional per-stage token summary to carry into the preview. */
+  readonly tokenSummary?: readonly TokenSummaryRow[];
   readonly projectId: string;
   readonly workItemId: string;
   readonly revision: number;
@@ -406,6 +433,10 @@ export interface PlanPreview {
   readonly crewCounts: Readonly<Record<CrewLevel, number>>;
   readonly guard: GuardStatus;
   readonly explicitOverrides: readonly ExplicitOverride[];
+  /** Per-stage tokens, cache hits and cost for the planning run that produced this preview. */
+  readonly tokenSummary?: readonly TokenSummaryRow[];
+  /** Planned cost at DeepSeek peak and off-peak rates, and when off-peak next starts. */
+  readonly offPeakPricing?: OffPeakPricingView;
 }
 
 export interface ImpactPreviewInput {

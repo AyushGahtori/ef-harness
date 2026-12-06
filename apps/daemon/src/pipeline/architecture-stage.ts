@@ -1,17 +1,27 @@
+import { SYSTEM_ARCHITECT_PROMPT_ENTRY } from "../prompts/system-architect.js";
+import { SYSTEM_ARCHITECT_ZONE2_PROMPT } from "../prompts/system-architect.js";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { EDGE_TYPES, NODE_KINDS, bindKnowledgeGraph } from "@ef-harness/db";
 import {
   ArchitectureStore,
   DeterministicArchConsistencyGate,
+  NARRATIVE_PROMPT_VERSION,
+  NARRATIVE_ROLE_PROMPT,
+  NARRATIVE_SCHEMA_GUIDE,
+  NARRATIVE_STAGE_GUIDE,
   PHASE0_FOUNDATION,
   SkeletonLockEnforcer,
   SystemArchitectureSynthesizer,
   openArchitectureStore,
+  planNarrativeFacts,
+  writeNarrative,
   type ArchitectModelPort,
   type ArchitectModelRequest,
   type ArchitectureViolation,
   type GateReport,
   type GraphEdge,
+  type NarrativeNode,
+  type NarrativePort,
   type ProjectKind,
   type SystemArchGraphNode,
   type SynthesisInput,
@@ -21,25 +31,20 @@ import type {
   ArchitectureCanvasRevision,
   CanvasDaemonSession,
 } from "../canvas/session.js";
+import { describeError } from "../diagnostics/describe-error.js";
 import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
+import type { ModelSession } from "../models/model-session.js";
+import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../models/model-session-store.js";
+import type { ConversationMessage } from "@ef-harness/worker-loop";
 
 const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
 const VALID_EDGE_TYPES = new Set<string>(EDGE_TYPES.map((entry) => entry.type));
 
-const SYSTEM_ARCHITECT_PROMPT = [
-  "You are the EF Harness system architect.",
-  "Design a complete, thorough, cohesive, production-grade system architecture that faithfully implements every aspect of the user's product brief, settled decisions, requirements, and research facts.",
-  "Define concrete, normalized database entities with complete columns, types, nullability, and foreign-key relations (owned by exactly one feature).",
-  "Define concrete typed contracts (request/response shapes, auth guarantees, error semantics) across every feature boundary and seams connecting producers to consumers.",
-  "Define realistic routes (both http_route and page_route), domain events, env_manifest entries, operational risks, enforceable cross-cutting rules, and grounded adrs citing real decision/research IDs.",
-  "Ensure feature_map decomposes the product cleanly into cohesive vertical features with an acyclic depends_on graph where EVERY requirement ID is implemented by the feature that truly owns it.",
-  "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
-  "Required top-level keys: components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites.",
-  "Include both context and data_flow Mermaid diagrams.",
-  "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
-].join(" ");
+const SYSTEM_ARCHITECT_ZONE2 = SYSTEM_ARCHITECT_ZONE2_PROMPT.text;
+
+const SYSTEM_ARCHITECT_PROMPT = SYSTEM_ARCHITECT_PROMPT_ENTRY.text;
 
 export interface ArchitectureIssue {
   readonly code: string;
@@ -208,7 +213,7 @@ export class ArchitectureStage {
       };
     }
 
-    const model = this.resolveModel(input.model);
+    const model = this.resolveModel(input.model, projectId, revisionId);
     const ownsStore = this.injectedStore === undefined;
     const store = this.injectedStore ?? openArchitectureStore();
 
@@ -218,6 +223,7 @@ export class ArchitectureStage {
         model,
         store,
         now: this.now,
+        ...(this.onLog !== undefined ? { onLog: this.onLog } : {}),
       });
 
       const synthesis = await synthesizer.synthesize(synthesisInput);
@@ -337,6 +343,10 @@ export class ArchitectureStage {
         };
       }
 
+      if (input.model === undefined && this.defaultModel === undefined && this.modelGateway !== undefined) {
+        await this.writeNarrativeDocs(revisionId, synthesis.lastDraftRaw);
+      }
+
       const lockedSkeleton = buildLockedSummary(projectId, input.projectKind ?? "web_saas", nodes);
       const canvasRevision = this.canvasSession
         ? this.canvasSession.publishArchitectureRevision({
@@ -384,30 +394,200 @@ export class ArchitectureStage {
     }
   }
 
-  private resolveModel(override?: ArchitectModelPort): ArchitectModelPort {
+  /**
+   * Q08: after the skeleton is locked, the `narrativeWriter` role writes one cited section per topic
+   * (overview, each flow, auth, data model, API, payments) as `doc_section` nodes. The offline
+   * derivation fills in any section the model cannot cite correctly, and a failure here never fails
+   * the stage: the renderer derives the same sections from the plan.
+   */
+  private async writeNarrativeDocs(revisionId: string, draftRaw: string | undefined): Promise<void> {
+    const gateway = this.modelGateway;
+    if (gateway === undefined || typeof gateway.sessions !== "function") return;
+    try {
+      const sessionDb = sessionDbFromWriter(this.stateDb.writer);
+      if (!hasSessionTables(sessionDb)) return;
+      const sessions = gateway.sessions(new ModelSessionStore(sessionDb, this.now));
+      const rows = this.stateDb.writer.all(
+        `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
+      ) as readonly Record<string, unknown>[];
+      let draft: unknown = null;
+      try {
+        draft = draftRaw === undefined || draftRaw.length === 0 ? null : (JSON.parse(draftRaw) as unknown);
+      } catch (error) {
+        this.onLog?.("warn", "architecture-stage.narrative_draft.parse_failed", describeError(error));
+        draft = null;
+      }
+      const facts = planNarrativeFacts({
+        nodes: rows.map((row) => ({
+          id: String(row.id),
+          kind: String(row.kind),
+          title: String(row.title),
+          text: typeof row.text === "string" ? row.text : "",
+          status: String(row.status),
+          fields: parseJsonRecord(row.fields),
+        })),
+        draft,
+        featurePlans: [],
+        tasks: [],
+      });
+      const projectId = this.stateDb.projectId;
+      const port: NarrativePort = {
+        open: (shared) => {
+          const spec = {
+            projectId,
+            stage: "narrative",
+            key: "sections",
+            revision: revisionId,
+            role: "narrativeWriter",
+            rolePrompt: `${NARRATIVE_ROLE_PROMPT}\n${NARRATIVE_SCHEMA_GUIDE}`,
+            stageGuide: NARRATIVE_STAGE_GUIDE,
+            snapshot: shared,
+            promptVersion: NARRATIVE_PROMPT_VERSION,
+          } as const;
+          let parent = sessions.open(spec);
+          if (parent.history().length > 0) {
+            parent.close();
+            parent = sessions.open(spec);
+          }
+          const root = parent;
+          const wrap = (session: ModelSession): NarrativeNode => {
+            const common = (slug: string) =>
+              ({ feature: "system-architecture", stage: "architecture", activityLabel: `Narrative · ${slug}` }) as const;
+            return {
+              fork: (key) => {
+                let child = session.fork(key);
+                if (child.history().length > 0) {
+                  child.close();
+                  child = session.fork(key);
+                }
+                return wrap(child);
+              },
+              ask: async (instruction, meta) => {
+                const result = await session.ask({
+                  instruction,
+                  taskProfile: { kind: "architecture", criticality: "normal", retryAttempt: 0 },
+                  expectJson: true,
+                  ...common(meta.sectionSlug),
+                });
+                return result.parsed !== undefined && typeof result.parsed === "object" ? result.parsed : null;
+              },
+              repair: async (violations, meta) => {
+                const result = await session.repair({ violations: [...violations], schemaId: "narrative-writer@1", ...common(meta.sectionSlug) });
+                return result.parsed !== undefined && typeof result.parsed === "object" ? result.parsed : null;
+              },
+            };
+          };
+          return wrap(root);
+        },
+      };
+      const docs = await writeNarrative({
+        facts,
+        port,
+        onFallback: (slug, reason) => {
+          this.onLog?.("warn", "architecture.narrative.fallback", { slug, reason });
+        },
+      });
+      if (docs.length === 0) return;
+      const existing = new Set(
+        (this.stateDb.writer.all("SELECT id FROM nodes WHERE id LIKE ?", [`doc:${revisionId}:%`]) as readonly Record<string, unknown>[]).map((row) => String(row.id)),
+      );
+      bindKnowledgeGraph(this.stateDb).commitChangeSet({
+        origin: "planner",
+        author: "narrative-writer@1",
+        summary: `narrative for ${revisionId}`,
+        nodes: docs.map((doc) => {
+          const id = `doc:${revisionId}:${doc.slug}`;
+          const body = {
+            id,
+            title: doc.title,
+            text: doc.paragraphs.map((paragraph) => paragraph.text).join("\n\n"),
+            fields: {
+              arch_role: "doc_section",
+              section_kind: doc.kind,
+              slug: doc.slug,
+              order: doc.order,
+              narrative_basis: doc.basis,
+              paragraphs: doc.paragraphs.map((paragraph) => ({ text: paragraph.text, cites: [...paragraph.cites] })),
+            },
+          };
+          return existing.has(id)
+            ? { op: "update" as const, class: "compatible" as const, ...body }
+            : { op: "create" as const, kind: "arch_node", status: "active", ...body };
+        }),
+        edges: [],
+      });
+    } catch (error) {
+      this.onLog?.("warn", "architecture.narrative.failed", describeError(error));
+    }
+  }
+
+  private resolveModel(override: ArchitectModelPort | undefined, projectId: string, revisionId: string): ArchitectModelPort {
     if (override) return override;
     if (this.defaultModel) return this.defaultModel;
     if (this.modelGateway) {
-      const strongAdapter = this.modelGateway.adapterForRole("planner");
+      const gateway = this.modelGateway;
+      const strongAdapter = gateway.adapterForRole("architect");
+      const sessionDb = sessionDbFromWriter(this.stateDb.writer);
+      const sessions = hasSessionTables(sessionDb) ? gateway.sessions(new ModelSessionStore(sessionDb, this.now)) : undefined;
+      let session: ModelSession | undefined;
+      // Without the v3 tables the conversation is kept in memory for the length of the run.
+      const memory: ConversationMessage[] = [];
+      const profileFor = (request: ArchitectModelRequest) =>
+        request.kind === "repair"
+          ? ({ kind: "patch_repair" } as const)
+          : ({ kind: "architecture", criticality: "critical", retryAttempt: request.repairPass } as const);
+      const instructionFor = (request: ArchitectModelRequest): string =>
+        request.kind === "synthesis"
+          ? [request.synthesisInput, request.instruction].filter((part) => part !== undefined && part !== "").join("\n")
+          : (request.instruction ?? "");
       return {
         complete: async (request: ArchitectModelRequest): Promise<string> => {
-          const result = await strongAdapter.completeTurn({
-            systemPrompt: SYSTEM_ARCHITECT_PROMPT,
-            zone2:
-              "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.",
-            messages: [{ role: "user", text: request.prompt }],
+          const common = {
             expectJson: true,
             allowUnparsedJson: true,
             feature: "system-architecture",
             stage: "architecture",
             activityLabel: "Architecture",
-            taskProfile: {
-              kind: "architecture",
-              criticality: "critical",
-              retryAttempt: request.repairPass,
-            },
-          });
-          return result.parsed ? JSON.stringify(result.parsed) : result.text;
+          } as const;
+          const instruction = instructionFor(request);
+          let parsed: Record<string, unknown> | undefined;
+          let text: string;
+          if (sessions !== undefined) {
+            if (request.kind === "synthesis" || session === undefined) {
+              const spec = {
+                projectId,
+                stage: "architecture",
+                key: "system",
+                revision: revisionId,
+                role: "architect",
+                rolePrompt: SYSTEM_ARCHITECT_PROMPT,
+                stageGuide: SYSTEM_ARCHITECT_ZONE2,
+                promptVersion: "system-architect@1",
+              } as const;
+              session = sessions.open(spec);
+              // A re-run at the same revision starts a fresh conversation; the old one stays for audit.
+              if (session.history().length > 0) {
+                session.close();
+                session = sessions.open(spec);
+              }
+            }
+            const result = await session.ask({ instruction, taskProfile: profileFor(request), ...common });
+            parsed = result.parsed;
+            text = result.text;
+          } else {
+            const result = await strongAdapter.completeTurn({
+              systemPrompt: SYSTEM_ARCHITECT_PROMPT,
+              zone2: SYSTEM_ARCHITECT_ZONE2,
+              messages: [...(request.kind === "synthesis" ? [] : memory), { role: "user", text: instruction }],
+              taskProfile: profileFor(request),
+              ...common,
+            });
+            if (request.kind === "synthesis") memory.length = 0;
+            memory.push({ role: "user", text: instruction }, { role: "assistant", text: result.text });
+            parsed = result.parsed;
+            text = result.text;
+          }
+          return parsed ? JSON.stringify(parsed) : text;
         },
       };
     }
@@ -817,6 +997,7 @@ function readCurrentEdges(
 
 function isCanvasArchitectureNode(node: SystemArchGraphNode): boolean {
   if (node.status !== "active") return false;
+  if (node.fields.arch_role === "doc_section") return false;
   if (node.kind === "feature" || node.kind === "arch_node" || node.kind === "contract" || node.kind === "rule") {
     return true;
   }

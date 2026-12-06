@@ -17,6 +17,10 @@ export const VIOLATION_CODES = [
   "schema_invalid",
   "blocked",
   "unresolved_contradictions",
+  "column_reference_unknown",
+  "status_column_unconstrained",
+  "duplicate_contract_route",
+  "flow_step_unresolved",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
@@ -27,6 +31,10 @@ export const REPAIRABLE_CODES = [
   "invalid_mermaid",
   "over_word_budget",
   "schema_invalid",
+  "column_reference_unknown",
+  "status_column_unconstrained",
+  "duplicate_contract_route",
+  "flow_step_unresolved",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];
@@ -97,10 +105,39 @@ export interface ComponentSpec {
   readonly action: "keep" | "rewrite";
 }
 
+export interface ColumnReference {
+  readonly table: string;
+  readonly column: string;
+  readonly on_delete?: string;
+}
+
 export interface EntityFieldSpec {
   readonly name: string;
   readonly type: string;
   readonly nullable: boolean;
+  readonly unique?: boolean;
+  readonly default?: string;
+  /** Allowed values of a status or kind column. */
+  readonly enum?: readonly string[];
+  readonly references?: ColumnReference;
+}
+
+export interface EntityIndexSpec {
+  readonly columns: readonly string[];
+  readonly unique?: boolean;
+}
+
+export interface StateTransitionSpec {
+  readonly from: string;
+  readonly to: string;
+  readonly trigger: string;
+  readonly guard?: string;
+}
+
+export interface StateMachineSpec {
+  readonly column: string;
+  readonly states: readonly string[];
+  readonly transitions: readonly StateTransitionSpec[];
 }
 
 export interface EntityRelationSpec {
@@ -114,6 +151,17 @@ export interface EntitySpec {
   readonly fields: readonly EntityFieldSpec[];
   readonly relations: readonly EntityRelationSpec[];
   readonly owner: string;
+  readonly indexes?: readonly EntityIndexSpec[];
+  readonly unique_together?: readonly (readonly string[])[];
+  /** Rows are never updated or deleted, only appended. */
+  readonly append_only?: boolean;
+  readonly state_machine?: StateMachineSpec;
+}
+
+export interface ContractStatusSpec {
+  readonly code: number;
+  readonly error_code?: string;
+  readonly when: string;
 }
 
 export interface ContractSpec {
@@ -121,6 +169,28 @@ export interface ContractSpec {
   readonly producer: string;
   readonly consumers: readonly string[];
   readonly schema: string;
+  readonly method?: string;
+  readonly route?: string;
+  /** TypeScript text of the request body type. */
+  readonly request_type?: string;
+  /** TypeScript text of the response body type. */
+  readonly response_type?: string;
+  readonly statuses?: readonly ContractStatusSpec[];
+}
+
+export interface FlowStepSpec {
+  readonly actor: string;
+  readonly action: string;
+  /** A contract id; at least one of `contract` and `entity` must be present. */
+  readonly contract?: string;
+  readonly entity?: string;
+}
+
+export interface FlowSpec {
+  readonly id: string;
+  readonly title: string;
+  readonly steps: readonly FlowStepSpec[];
+  readonly failure_modes: readonly string[];
 }
 
 export interface RuleSpec {
@@ -139,6 +209,9 @@ export interface EnvVarSpec {
 export interface RiskSpec {
   readonly id: string;
   readonly text: string;
+  readonly impact?: string;
+  readonly mitigation?: string;
+  readonly owner_feature?: string;
 }
 
 export interface PackageSpec {
@@ -229,6 +302,8 @@ export interface SystemSkeleton {
   readonly error_envelope: string;
   readonly response_convention: string;
   readonly rewrites: readonly string[];
+  /** Named end-to-end journeys (optional). */
+  readonly flows?: readonly FlowSpec[];
 }
 
 export interface StructuredDiagnostic {
@@ -255,12 +330,27 @@ export interface SynthesisResult {
   readonly lastDraftRaw?: string;
 }
 
+/**
+ * `synthesis` starts the conversation (or re-seeds it from a given draft), `repair` asks for a JSON Patch
+ * against the last full draft, `regenerate` asks for one complete corrected draft after patches failed.
+ */
+export type ArchitectRequestKind = "synthesis" | "repair" | "regenerate";
+
 export interface ArchitectModelRequest {
   readonly attempt: string;
   readonly step: number;
   readonly contractId: "system-architect@1";
   readonly repairPass: number;
   readonly violations: readonly ArchitectureViolation[];
+  readonly kind: ArchitectRequestKind;
+  /** Stable part: guide, decisions, requirements, research, rules. Identical for every request of one run. */
+  readonly synthesisInput: string;
+  /** Volatile part: the repair or regeneration instruction, or a seeded draft. Absent on a plain first call. */
+  readonly instruction?: string;
+  /**
+   * `synthesisInput` followed by `instruction`, for ports that keep no conversation. It never holds the
+   * previous draft: a conversational port already has it as the last assistant turn.
+   */
   readonly prompt: string;
 }
 

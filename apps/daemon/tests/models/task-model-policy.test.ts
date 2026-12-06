@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DEEPSEEK_FLASH_MODEL,
+  OUTPUT_CEILINGS,
+  TASK_KINDS,
   isDeepSeekOffPeakUtc,
   resolveDeepSeekTaskPolicy,
   taskProfileForDiscoveryPrompt,
@@ -117,5 +119,28 @@ describe("task-model-policy", () => {
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 12, 0))).toBe(true);
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 16, 30))).toBe(true);
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 5, 2, 0))).toBe(true);
+  });
+
+  it("never raises effort on retry and routes patch repairs at low effort", () => {
+    for (const kind of ["spec_expansion", "ci_repair"] as const) {
+      const first = resolveDeepSeekTaskPolicy({ kind });
+      const retried = resolveDeepSeekTaskPolicy({ kind, retryAttempt: 3 });
+      expect(first.reasoningEffort).toBe("high");
+      expect(retried.reasoningEffort).toBe("high");
+    }
+    expect(resolveDeepSeekTaskPolicy({ kind: "patch_repair" })).toMatchObject({
+      model: DEEPSEEK_FLASH_MODEL,
+      reasoningEffort: "low",
+      thinkingEnabled: true,
+    });
+  });
+
+  it("has a positive output ceiling for every task kind", () => {
+    for (const kind of TASK_KINDS) {
+      expect(OUTPUT_CEILINGS[kind]).toBeGreaterThan(0);
+    }
+    expect(OUTPUT_CEILINGS.architecture).toBe(96_000);
+    expect(OUTPUT_CEILINGS.patch_repair).toBe(16_000);
+    expect(OUTPUT_CEILINGS.chat).toBe(8_000);
   });
 });

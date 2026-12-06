@@ -40,6 +40,8 @@ import {
   type DepthDecision,
   type DiscoveryTurn,
   type EntailmentClaim,
+  type EntailmentBatchEntry,
+  type EntailmentBatchResponse,
   type EntailmentModelPort,
   type EntailmentModelRequest,
   type EntailmentModelResponse,
@@ -1486,6 +1488,37 @@ export class DiscoveryController {
           return { ok: false, failure: "unavailable", statusCode: 503 };
         }
       },
+      /** One call for every check of a question batch; the gate re-asks singly for any id left out. */
+      async completeBatch(entries: readonly EntailmentBatchEntry[]): Promise<EntailmentBatchResponse> {
+        try {
+          const result = await strongAdapter.completeJson({
+            zone2:
+              'Each item is an entailment-checker@1 payload. Return one JSON object { "results": [{ "id": "<item id>", "verdict": "establishes"|"contradicts"|"leaves_open", "reason": "..." }] } with one entry per item id.',
+            messages: [
+              {
+                role: "user",
+                text: JSON.stringify(entries.map((entry) => ({ id: entry.id, payload: entry.request.payload }))),
+              },
+            ],
+            feature: "discovery:entailment",
+            taskProfile: { kind: "discovery_review" },
+          });
+          const rows = Array.isArray(result.parsed.results) ? (result.parsed.results as unknown[]) : [];
+          const results = rows.flatMap((row) => {
+            if (row === null || typeof row !== "object") return [];
+            const { id, verdict, reason } = row as Record<string, unknown>;
+            return typeof id === "string" ? [{ id, body: { verdict, reason } }] : [];
+          });
+          return { ok: true, results };
+        } catch (error) {
+          onLog?.("error", "discovery.entailment.batch_failed", {
+            errorName: error instanceof Error ? error.name : "Error",
+            errorMessage: error instanceof Error ? error.message : String(error),
+            size: entries.length,
+          });
+          return { ok: false, failure: "unavailable", statusCode: 503 };
+        }
+      },
     };
 
     const gate = new SemanticEntailmentGate({
@@ -2767,7 +2800,7 @@ function resolveActivatedPackIds(
       addDomain(d.pack);
     }
   }
-  if (/\b(?:web|browser|react|swipe|matching|profile|feed|tinder|chat|screen|page)\b/i.test(combined)) {
+  if (/\b(?:web|browser|react|screen|page)\b/i.test(combined)) {
     packs.add("web");
   }
   if (/\b(?:sign[- ]?up|sign[- ]?in|log[- ]?in|auth(?:entication|orization|n|z)?|oauth|sso|otp|password|magic link|account|role|permission|onboarding)\b/i.test(combined)) {

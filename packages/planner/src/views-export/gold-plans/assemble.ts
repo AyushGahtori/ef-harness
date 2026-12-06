@@ -1,19 +1,53 @@
-import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldPlanInput, GoldTask } from "./types.js";
+import {
+  authorAllDeterministic,
+  buildTaskContextPacket,
+  parseTaskDetail,
+  validateTaskDetail,
+  validationContextFor,
+  type AuthorTask,
+  type AuthorWorld,
+  type TaskDetail,
+} from "../../task-author/index.js";
+import type { NarrativeSectionDoc } from "../../system-arch/narrative-writer.js";
+import { narrativeOf } from "./narrative.js";
+import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
+
+export interface GoldFeature {
+  readonly id: string;
+  readonly title: string;
+  readonly dependsOn: readonly string[];
+  readonly journey: GoldCheck | null;
+}
 
 export interface AssembledPlan {
   readonly entities: readonly GoldEntity[];
   readonly contracts: readonly GoldContract[];
   readonly adrs: readonly { readonly id: string; readonly title: string; readonly choice: string }[];
   readonly env: readonly { readonly name: string; readonly required: boolean; readonly description: string }[];
-  readonly risks: readonly { readonly id: string; readonly text: string }[];
+  readonly risks: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly impact?: string;
+    readonly mitigation?: string;
+    readonly ownerFeature?: string;
+  }[];
+  readonly flows: readonly GoldFlow[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
   readonly topology: readonly string[];
   readonly diagrams: readonly { readonly slug: string; readonly source: string }[];
   readonly decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[];
-  readonly features: readonly { readonly id: string; readonly title: string }[];
+  readonly features: readonly GoldFeature[];
   readonly tasks: readonly GoldTask[];
   readonly conventions: readonly string[];
   readonly errorEnvelope: string;
+  /** Dependencies naming no task. Tests assert this is empty; the renderer prints an `unresolved:` marker. */
+  readonly unresolved: readonly { readonly task: string; readonly dependency: string }[];
+  /** Text behind every id an invariant can cite, so the renderer can print the full rule next to it. */
+  readonly sources: ReadonlyMap<string, string>;
+  /** What the task author may cite, kept so the daemon can run the model author on the same facts. */
+  readonly world: AuthorWorld;
+  /** Numbered narrative sections: the stored `doc_section` nodes, or the offline derivation. */
+  readonly narrative: readonly NarrativeSectionDoc[];
 }
 
 export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
@@ -39,30 +73,172 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       text: node.text,
       basis: typeof node.fields.basis === "string" ? node.fields.basis : "",
     }));
-  const features = featureIds(input).map((id) => ({ id, title: id }));
-  const tasks = assembleTasks(input, features.map((feature) => feature.id));
+  const features: GoldFeature[] = featureIds(input).map((id) => {
+    const planned = input.masterPlan?.features.find((feature) => feature.id === id);
+    const raw = input.featurePlans.find((plan) => isRecord(plan) && plan.featureId === id);
+    return {
+      id,
+      title: planned?.title ?? id,
+      dependsOn: planned ? [...planned.dependsOn] : [],
+      journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
+    };
+  });
+  const assembled = assembleTasks(input);
+  const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
-  return { entities, contracts, adrs, env, risks, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope };
+  const flows = mergeFlows(active);
+  const world = authorWorld({ tasks: assembled.tasks, contracts, entities, adrs, decisions, flows, conventions, errorEnvelope, stack, active });
+  const tasks = withDetails(assembled.tasks, world, active);
+  const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
+  const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
+  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative };
 }
 
-function assembleTasks(input: GoldPlanInput, featureIds: readonly string[]): GoldTask[] {
+const TYPE_RANK: Record<GoldTaskType, number> = {
+  phase0: 0,
+  leaf: 1,
+  wiring: 2,
+  feature_integration: 3,
+  completion: 4,
+};
+
+function assembleTasks(input: GoldPlanInput): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
+  const master = input.masterPlan;
   const fromPlans = tasksFromPlans(input.featurePlans);
-  const body = fromPlans.length > 0 ? fromPlans : input.tasks.map((task, index) => ({
-    id: task.id,
-    title: task.title,
-    featureId: task.featureId,
-    level: task.level,
-    writeScope: task.writeScope,
-    dependsOn: task.dependsOn,
-    goal: task.title,
-    checks: [],
-    wave: task.band === "phase0" ? 0 : index + 1,
+  const body: GoldTask[] =
+    fromPlans.length > 0
+      ? fromPlans
+      : input.tasks.map((task) => ({
+          id: task.id,
+          title: task.title,
+          featureId: task.featureId,
+          level: task.level,
+          writeScope: task.writeScope,
+          dependsOn: task.dependsOn,
+          goal: task.title,
+          checks: [],
+          wave: 1,
+          type: "leaf" as GoldTaskType,
+        }));
+  const isPhase0 = (task: GoldTask): boolean => task.featureId === "phase0-foundation" || task.id.startsWith("P0");
+  const featureTasks = body.filter((task) => !isPhase0(task));
+  const phase0: GoldTask[] = master
+    ? master.phase0.map((recipe) => ({
+        id: recipe.id,
+        title: recipe.title,
+        featureId: "phase0-foundation",
+        level: recipe.level,
+        writeScope: recipe.writeScope,
+        dependsOn: recipe.dependsOn,
+        goal: recipe.title,
+        checks: [],
+        wave: 0,
+        type: "phase0" as GoldTaskType,
+        steps: recipe.steps,
+        expectedOutputs: recipe.expectedOutputs,
+      }))
+    : body.filter(isPhase0).map((task) => ({ ...task, wave: 0, type: "phase0" as GoldTaskType }));
+
+  const featureWave = new Map<string, number>();
+  for (const wave of master?.waves ?? []) for (const featureId of wave.featureIds) featureWave.set(featureId, wave.index);
+  const withWave = featureTasks.map((task) => ({ ...task, wave: featureWave.get(task.featureId) ?? 1 }));
+
+  const integrationIds = withWave.filter((task) => task.type === "feature_integration").map((task) => task.id);
+  const maxWave = withWave.reduce((max, task) => Math.max(max, task.wave), 1);
+  const entryFiles = (master?.phase0.find((recipe) => recipe.id === "P0.1")?.expectedOutputs ?? []).filter(
+    (item) => /^src\/[^*]+\.[a-z]+$/.test(item),
+  );
+  const completion: GoldTask = {
+    id: "FI-APP",
+    title: "Full-application wiring, seed verification, and end-to-end journey",
+    featureId: "phase0-foundation",
+    level: "Senior",
+    writeScope: ["e2e/**", ...entryFiles],
+    dependsOn: integrationIds,
+    goal: "Wire every feature route into the app entry, apply schema.sql, seed fixtures, and run the end-to-end journey.",
+    checks: [
+      {
+        id: "CHK-E2E",
+        kind: "ui",
+        entryPoint: "e2e/journey.spec.ts",
+        exportName: "",
+        input: "shopper completes the primary journey",
+        expected: "the journey reaches the confirmation screen",
+        assertion: "expect(page.getByRole('status')).toBeVisible()",
+      },
+    ],
+    wave: master?.completionWave.index ?? maxWave + 1,
+    type: "completion",
+  };
+
+  const pool: GoldTask[] = [
+    ...phase0.map((task) => ({ ...task, type: "phase0" as GoldTaskType })),
+    ...withWave.map((task) => ({ ...task, type: task.type ?? ("leaf" as GoldTaskType) })),
+    completion,
+  ];
+  return numberTasks(pool);
+}
+
+/**
+ * Orders by wave, then dependencies (a task is placed only after everything it depends on), then
+ * leaf -> wiring -> feature_integration, then id. Numbers are assigned after sorting, so every
+ * dependency number is lower than the task's own.
+ */
+function numberTasks(pool: readonly GoldTask[]): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
+  const known = new Set(pool.map((task) => task.id));
+  const unresolved: { task: string; dependency: string }[] = [];
+  for (const task of pool) {
+    for (const dep of task.dependsOn) if (!known.has(dep)) unresolved.push({ task: task.id, dependency: dep });
+  }
+  const waveOfId = new Map(pool.map((task) => [task.id, task.wave]));
+  // A task never sits in an earlier wave than something it depends on.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const task of pool) {
+      for (const dep of task.dependsOn) {
+        const depWave = waveOfId.get(dep);
+        if (depWave !== undefined && depWave > (waveOfId.get(task.id) ?? 0)) {
+          waveOfId.set(task.id, depWave);
+          changed = true;
+        }
+      }
+    }
+  }
+  const placed: GoldTask[] = [];
+  const done = new Set<string>();
+  const remaining = new Set(pool);
+  const rank = (task: GoldTask): [number, number, string] => [
+    waveOfId.get(task.id) ?? task.wave,
+    TYPE_RANK[task.type ?? "leaf"],
+    task.id,
+  ];
+  const compare = (a: GoldTask, b: GoldTask): number => {
+    const left = rank(a);
+    const right = rank(b);
+    return left[0] - right[0] || left[1] - right[1] || left[2].localeCompare(right[2]);
+  };
+  while (remaining.size > 0) {
+    const ready = [...remaining].filter((task) => task.dependsOn.every((dep) => done.has(dep) || !known.has(dep)));
+    const candidates = ready.length > 0 ? ready : [...remaining]; // a cycle: place the best one anyway
+    candidates.sort(compare);
+    const next = candidates[0]!;
+    remaining.delete(next);
+    done.add(next.id);
+    placed.push(next);
+  }
+  const numberOf = new Map(placed.map((task, index) => [task.id, index + 1]));
+  const tasks = placed.map((task, index) => ({
+    ...task,
+    wave: waveOfId.get(task.id) ?? task.wave,
+    number: index + 1,
+    deps: task.dependsOn.map((id) => {
+      const number = numberOf.get(id) ?? null;
+      return { id, number: number !== null && number < index + 1 ? number : null };
+    }),
   }));
-  const phase0 = body.filter((task) => task.featureId === "phase0-foundation" || task.id.startsWith("P0"));
-  const rest = body.filter((task) => !phase0.includes(task));
-  const waves = waveOf(rest, featureIds);
-  return [...phase0.map((task) => ({ ...task, wave: 0 })), ...rest.map((task) => ({ ...task, wave: waves.get(task.featureId) ?? 1 }))];
+  return { tasks, unresolved };
 }
 
 function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
@@ -70,9 +246,16 @@ function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
   for (const plan of plans) {
     if (!isRecord(plan)) continue;
     const featureId = typeof plan.featureId === "string" ? plan.featureId : "";
-    const rows = [...arrayOf(plan.tasks), ...(isRecord(plan.integration) ? [plan.integration] : [])];
+    const integration = isRecord(plan.integration) ? plan.integration : null;
+    const rows = [...arrayOf(plan.tasks), ...(integration ? [integration] : [])];
     for (const row of rows) {
       if (!isRecord(row) || typeof row.id !== "string") continue;
+      const taskType: GoldTaskType =
+        row === integration || row.taskType === "feature_integration"
+          ? "feature_integration"
+          : row.taskType === "wiring"
+            ? "wiring"
+            : "leaf";
       tasks.push({
         id: row.id,
         title: typeof row.goal === "string" ? row.goal : row.id,
@@ -83,6 +266,14 @@ function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
         goal: typeof row.goal === "string" ? row.goal : row.id,
         checks: arrayOf(row.checks).flatMap(checkFrom),
         wave: 1,
+        type: taskType,
+        files: stringList(row.files),
+        behaviors: stringList(row.behaviors),
+        contractIds: stringList(row.contractIds),
+        entityIds: stringList(row.entityIds),
+        requirementIds: stringList(row.requirementIds),
+        touches: stringList(row.touches),
+        exports: stringList(row.exports),
       });
     }
   }
@@ -132,21 +323,101 @@ function entityFrom(id: string, title: string, fields: Record<string, unknown>):
       const kind = typeof item.kind === "string" ? item.kind : "ref";
       return target.length > 0 ? [{ target, kind }] : [];
     }),
+    ...(fields.append_only === true ? { appendOnly: true } : {}),
+    ...(Array.isArray(fields.indexes) ? { indexes: arrayOf(fields.indexes).flatMap(indexFrom) } : {}),
+    ...(Array.isArray(fields.unique_together) ? { uniqueTogether: arrayOf(fields.unique_together).map(stringList) } : {}),
+    ...machineFrom(fields.state_machine),
   };
+}
+
+function indexFrom(value: unknown): { columns: string[]; unique?: boolean }[] {
+  if (!isRecord(value)) return [];
+  const columns = stringList(value.columns);
+  return columns.length === 0 ? [] : [{ columns, ...(value.unique === true ? { unique: true } : {}) }];
+}
+
+function machineFrom(value: unknown): { stateMachine: GoldStateMachine } | Record<string, never> {
+  if (!isRecord(value) || typeof value.column !== "string") return {};
+  const states = stringList(value.states);
+  const transitions = arrayOf(value.transitions).flatMap((item) => {
+    if (!isRecord(item) || typeof item.from !== "string" || typeof item.to !== "string") return [];
+    return [{
+      from: item.from,
+      to: item.to,
+      trigger: typeof item.trigger === "string" ? item.trigger : "",
+      ...(typeof item.guard === "string" ? { guard: item.guard } : {}),
+    }];
+  });
+  return states.length < 2 ? {} : { stateMachine: { column: value.column, states, transitions } };
+}
+
+function mergeFlows(nodes: GoldPlanInput["nodes"]): GoldFlow[] {
+  return nodes.filter((node) => node.fields.arch_role === "flow").map((node) => ({
+    id: node.id,
+    title: node.title,
+    steps: arrayOf(node.fields.steps).flatMap((item) => {
+      if (!isRecord(item) || typeof item.actor !== "string" || typeof item.action !== "string") return [];
+      return [{
+        actor: item.actor,
+        action: item.action,
+        ...(typeof item.contract === "string" ? { contract: item.contract } : {}),
+        ...(typeof item.entity === "string" ? { entity: item.entity } : {}),
+      }];
+    }),
+    failureModes: stringList(node.fields.failure_modes),
+  }));
 }
 
 function columnFrom(value: unknown): GoldColumn[] {
   if (!isRecord(value) || typeof value.name !== "string") return [];
-  return [{ name: value.name, type: typeof value.type === "string" ? value.type : "TEXT", nullable: value.nullable !== false }];
+  const ref = value.references;
+  const references =
+    isRecord(ref) && typeof ref.table === "string"
+      ? {
+          table: ref.table,
+          column: typeof ref.column === "string" ? ref.column : "id",
+          ...(typeof ref.on_delete === "string" ? { onDelete: ref.on_delete } : {}),
+        }
+      : undefined;
+  const enumValues = stringList(value.enum);
+  return [{
+    name: value.name,
+    type: typeof value.type === "string" ? value.type : "TEXT",
+    nullable: value.nullable !== false,
+    ...(value.unique === true ? { unique: true } : {}),
+    ...(typeof value.default === "string" ? { default: value.default } : {}),
+    ...(enumValues.length > 0 ? { enum: enumValues } : {}),
+    ...(references !== undefined ? { references } : {}),
+  }];
 }
 
 function mergeContracts(nodes: GoldPlanInput["nodes"], raw: unknown): GoldContract[] {
   const fromNodes = nodes.filter((node) => node.kind === "contract").map((node) => ({
     id: node.id,
-    producer: typeof node.fields.owner === "string" ? node.fields.owner : "",
+    producer:
+      typeof node.fields.owner === "string"
+        ? node.fields.owner
+        : typeof node.fields.producer === "string"
+          ? node.fields.producer
+          : "",
     consumers: stringList(node.fields.consumers),
     schema: typeof node.fields.schema_text === "string" && node.fields.schema_text.length > 0 ? node.fields.schema_text : node.text,
     route: typeof node.fields.route === "string" ? node.fields.route : "",
+    ...(typeof node.fields.method === "string" ? { method: node.fields.method } : {}),
+    ...(typeof node.fields.request_type === "string" ? { requestType: node.fields.request_type } : {}),
+    ...(typeof node.fields.response_type === "string" ? { responseType: node.fields.response_type } : {}),
+    ...(Array.isArray(node.fields.statuses)
+      ? {
+          statuses: arrayOf(node.fields.statuses).flatMap((item) => {
+            if (!isRecord(item) || typeof item.code !== "number") return [];
+            return [{
+              code: item.code,
+              ...(typeof item.error_code === "string" ? { errorCode: item.error_code } : {}),
+              when: typeof item.when === "string" ? item.when : "",
+            }];
+          }),
+        }
+      : {}),
   }));
   if (fromNodes.length > 0) return fromNodes;
   return arrayOf(raw).flatMap((item) => {
@@ -189,16 +460,20 @@ function mergeEnv(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan["e
 }
 
 function mergeRisks(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan["risks"] {
-  const draft = arrayOf(raw).flatMap((item) => {
+  const read = (item: unknown): AssembledPlan["risks"] => {
     if (!isRecord(item) || typeof item.id !== "string") return [];
-    return [{ id: item.id, text: typeof item.text === "string" ? item.text : "" }];
-  });
+    return [{
+      id: item.id,
+      text: typeof item.text === "string" ? item.text : "",
+      ...(typeof item.impact === "string" ? { impact: item.impact } : {}),
+      ...(typeof item.mitigation === "string" ? { mitigation: item.mitigation } : {}),
+      ...(typeof item.owner_feature === "string" ? { ownerFeature: item.owner_feature } : {}),
+    }];
+  };
+  const draft = arrayOf(raw).flatMap(read);
   if (draft.length > 0) return draft;
   const node = nodes.find((item) => item.id === "arch:risks");
-  return arrayOf(node?.fields.risks).flatMap((item) => {
-    if (!isRecord(item) || typeof item.id !== "string") return [];
-    return [{ id: item.id, text: typeof item.text === "string" ? item.text : "" }];
-  });
+  return arrayOf(node?.fields.risks).flatMap(read);
 }
 
 function featureIds(input: GoldPlanInput): string[] {
@@ -210,13 +485,6 @@ function featureIds(input: GoldPlanInput): string[] {
     if (task.featureId.startsWith("F-")) ids.add(task.featureId);
   }
   return [...ids];
-}
-
-function waveOf(tasks: readonly GoldTask[], featureIds: readonly string[]): Map<string, number> {
-  const waves = new Map<string, number>();
-  featureIds.forEach((id, index) => waves.set(id, index + 1));
-  for (const task of tasks) if (!waves.has(task.featureId)) waves.set(task.featureId, 1);
-  return waves;
 }
 
 function stackRow(value: unknown): AssembledPlan["stack"] {
@@ -242,4 +510,146 @@ function arrayOf(value: unknown): unknown[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+
+/** Common directory of a feature's files: its root. Falls back to `src/<slug>`. */
+function commonRoot(files: readonly string[], featureId: string): string {
+  const dirs = files.filter((file) => file.includes("/")).map((file) => file.replace(/\/\*\*.*$/, "").split("/").slice(0, -1));
+  const first = dirs[0];
+  if (first === undefined) return `src/${featureId.replace(/^F-/, "").toLowerCase()}`;
+  let length = first.length;
+  for (const dir of dirs.slice(1)) {
+    let shared = 0;
+    while (shared < length && shared < dir.length && dir[shared] === first[shared]) shared += 1;
+    length = shared;
+  }
+  const root = first.slice(0, Math.max(length, 1)).join("/");
+  return root === "" ? `src/${featureId.replace(/^F-/, "").toLowerCase()}` : root;
+}
+
+function authorWorld(input: {
+  readonly tasks: readonly GoldTask[];
+  readonly contracts: readonly GoldContract[];
+  readonly entities: readonly GoldEntity[];
+  readonly adrs: AssembledPlan["adrs"];
+  readonly decisions: AssembledPlan["decisions"];
+  readonly flows: readonly GoldFlow[];
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string;
+  readonly stack: AssembledPlan["stack"];
+  readonly active: GoldPlanInput["nodes"];
+}): AuthorWorld {
+  const tasks: AuthorTask[] = input.tasks.map((task) => ({
+    id: task.id,
+    title: task.title,
+    featureId: task.featureId,
+    level: task.level,
+    type: task.type ?? "leaf",
+    goal: task.goal,
+    writeScope: task.writeScope,
+    files: task.files ?? [],
+    dependsOn: task.dependsOn,
+    checks: task.checks.map((check) => ({ id: check.id, kind: check.kind, entryPoint: check.entryPoint, input: check.input, expected: check.expected, assertion: check.assertion })),
+    behaviors: task.behaviors ?? [],
+    contractIds: task.contractIds ?? [],
+    entityIds: task.entityIds ?? [],
+    requirementIds: task.requirementIds ?? [],
+    touches: task.touches ?? [],
+    exports: task.exports ?? [],
+    seedSteps: task.steps ?? [],
+    expectedOutputs: task.expectedOutputs ?? [],
+  }));
+  const rootCache = new Map<string, string>();
+  const featureRootOf = (featureId: string): string => {
+    const cached = rootCache.get(featureId);
+    if (cached !== undefined) return cached;
+    const files = tasks.filter((task) => task.featureId === featureId && task.type !== "phase0" && task.type !== "completion").flatMap((task) => (task.files.length > 0 ? task.files : task.writeScope));
+    const root = commonRoot(files, featureId);
+    rootCache.set(featureId, root);
+    return root;
+  };
+  const rules = input.active
+    .filter((node) => node.kind === "rule" && node.fields.system_rule === true)
+    .map((node) => {
+      const scope = isRecord(node.fields.scope_predicate) ? node.fields.scope_predicate : {};
+      return { id: node.id, text: node.text, touches: [...stringList(scope.any), ...stringList(scope.all)] };
+    });
+  return {
+    tasks,
+    contracts: input.contracts.map((contract) => ({
+      id: contract.id,
+      producer: contract.producer,
+      consumers: contract.consumers,
+      schema: contract.schema,
+      route: contract.route,
+      ...(contract.method !== undefined ? { method: contract.method } : {}),
+      ...(contract.requestType !== undefined ? { requestType: contract.requestType } : {}),
+      ...(contract.responseType !== undefined ? { responseType: contract.responseType } : {}),
+      ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
+    })),
+    entities: input.entities.map((entity) => ({
+      id: entity.id,
+      table: entity.table,
+      owner: entity.owner,
+      columns: entity.columns.map((column) => ({
+        name: column.name,
+        type: column.type,
+        nullable: column.nullable,
+        ...(column.unique === true ? { unique: true } : {}),
+        ...(column.enum !== undefined ? { enum: column.enum } : {}),
+        ...(column.references !== undefined ? { references: { table: column.references.table, column: column.references.column } } : {}),
+      })),
+      ...(entity.appendOnly === true ? { appendOnly: true } : {}),
+      ...(entity.uniqueTogether !== undefined ? { uniqueTogether: entity.uniqueTogether } : {}),
+      ...(entity.stateMachine !== undefined ? { stateMachine: entity.stateMachine } : {}),
+    })),
+    rules,
+    adrs: input.adrs,
+    decisions: input.decisions.map((decision) => ({ id: decision.id, title: decision.title, text: decision.text })),
+    flows: input.flows.map((flow) => ({ id: flow.id, title: flow.title, steps: flow.steps, failureModes: flow.failureModes })),
+    conventions: input.conventions,
+    errorEnvelope: input.errorEnvelope,
+    stack: input.stack,
+    featureRootOf,
+  };
+}
+
+/**
+ * Attaches `detail` to every task: the stored one (`task.fields.detail`) when it parses and passes the lint,
+ * else the deterministic author's. The completion task also gets every flow.
+ */
+function withDetails(tasks: readonly GoldTask[], world: AuthorWorld, active: GoldPlanInput["nodes"]): GoldTask[] {
+  const derived = authorAllDeterministic(world);
+  const byId = new Map(active.map((node) => [node.id, node] as const));
+  return tasks.map((task) => {
+    const stored = byId.get(task.id)?.fields.detail;
+    let detail: TaskDetail | undefined;
+    if (stored !== undefined) {
+      const parsed = parseTaskDetail(stored);
+      if (parsed.detail !== null && validateTaskDetail(parsed.detail, validationContextFor(world, task.id)).length === 0) detail = parsed.detail;
+    }
+    const chosen = detail ?? derived.get(task.id);
+    return chosen === undefined ? task : { ...task, detail: chosen };
+  });
+}
+
+function sourceTexts(input: {
+  readonly contracts: readonly GoldContract[];
+  readonly entities: readonly GoldEntity[];
+  readonly adrs: AssembledPlan["adrs"];
+  readonly decisions: AssembledPlan["decisions"];
+  readonly world: AuthorWorld;
+}): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const task of input.world.tasks) {
+    const packet = buildTaskContextPacket(input.world, task.id);
+    for (const rule of packet.task.rules) out.set(rule.id, rule.text);
+  }
+  for (const rule of input.world.rules) out.set(rule.id, rule.text);
+  for (const adr of input.adrs) out.set(adr.id, `${adr.title}: ${adr.choice}`);
+  for (const decision of input.decisions) out.set(decision.id, `${decision.title}: ${decision.text}`);
+  for (const contract of input.contracts) out.set(contract.id, `${contract.method ?? ""} ${contract.route}`.trim());
+  for (const entity of input.entities) out.set(entity.id, `table ${entity.table}`);
+  return out;
 }

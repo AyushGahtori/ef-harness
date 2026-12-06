@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { GitCommandFailedError, SlotBusyError } from "./errors.js";
+import { GitCommandFailedError, PathBusyError, SlotBusyError } from "./errors.js";
 import type { GitExecResult, GitRunOptions, GitRunner } from "./git-runner.js";
 import { SLOT_OWNER_MARKER_FILE, WARM_DEPENDENCY_EXCLUDES } from "./types.js";
 
@@ -105,15 +105,30 @@ export function assertSafeRelativePath(value: string, label: string): void {
   }
 }
 
+/** Retry delays for locked Windows paths: 50, 100, 200, 400 and 800 ms. */
+export const WINDOWS_LOCK_RETRY_DELAYS_MS: readonly number[] = Object.freeze([50, 100, 200, 400, 800]);
+
+export interface RmWithRetryOptions {
+  /** Awaited before the first removal attempt, e.g. to wait for git children of the worktree to exit. */
+  readonly beforeCleanup?: () => Promise<void>;
+  /** Called with the final error before a typed {@link PathBusyError} is thrown, e.g. to kill the Job Object. */
+  readonly onGiveUp?: (target: string) => Promise<void>;
+  /** Overrides `fs.rm`; tests inject a failing filesystem. */
+  readonly rm?: (target: string) => Promise<void>;
+}
+
 export async function rmWithRetry(
   target: string,
   sleep: (ms: number) => Promise<void>,
   attempts: number,
   baseDelayMs: number,
+  options: RmWithRetryOptions = {},
 ): Promise<void> {
+  const rm = options.rm ?? ((path: string) => fs.rm(path, { recursive: true, force: true }));
+  if (options.beforeCleanup) await options.beforeCleanup();
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      await fs.rm(target, { recursive: true, force: true });
+      await rm(target);
       return;
     } catch (error) {
       const code = errnoCode(error);
@@ -122,13 +137,9 @@ export async function rmWithRetry(
         await sleep(baseDelayMs * 2 ** (attempt - 1));
         continue;
       }
-      if (code === "EBUSY" || code === "EPERM") {
-        throw new SlotBusyError(["rm", target], {
-          exitCode: 1,
-          stdout: "",
-          stderr: `${code}: ${target}`,
-          durationMs: 0,
-        });
+      if (code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") {
+        if (options.onGiveUp) await options.onGiveUp(target);
+        throw new PathBusyError(target, code, attempt);
       }
       throw error;
     }

@@ -1,0 +1,49 @@
+import { definePrompt } from "@ef-harness/shared-contracts";
+
+/** feature-planner.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
+const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
+  "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
+  'schema must be "feature-planner@1".',
+  "Each task, wiring task, and feature_integration has only these keys: id, goal, files, touches, requirements, depends_on, level, behaviors, task_type, checks, contract_ids, entity_ids, exports, consumes.",
+  'Code sets write_scope (it equals files), integration_slot ("096" for feature_integration, null otherwise) and the feature_integration depends_on (every leaf). Do NOT write write_scope, integration_slot, or depends_on on feature_integration.',
+  'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
+  'level is "Junior" | "Mid" | "Senior".',
+  "behaviors is an array of 1 to 6 short, individually verifiable behaviors. A task that covers several related behaviors lists each one.",
+  "exports lists the names this task makes public to later tasks (for example a function or type name). consumes is [{ \"feature\": \"F-Other\", \"export\": \"name\" }] and may only cite upstream exports supplied in input.architectureContext.upstreamExports.",
+  "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
+  'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
+  "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
+  "input.architectureContext.featureRoot is this feature's one root directory. Each task's files MUST be 1-5 concrete file paths strictly under that root (or under tests/<slug>/). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory. Use the featureRoot value verbatim; do not invent another root.",
+  'Every file in files is a concrete path ("src/features/deck/deck-service.ts"), never a bare directory and never "**". No two tasks, including feature_integration, share a file.',
+  "feature_integration.checks MUST include a check whose id equals journey_check.id.",
+  "contract_ids and entity_ids MUST ONLY cite ids supplied in input.contracts and input.entities. Whenever entity_ids includes an entity, task.touches MUST include every tag in that entity's touches.",
+  "A check of kind api may only call an endpoint listed in input.architectureContext.ownedEndpoints or consumedEndpoints, and its assertion may only read response fields named in that endpoint's response type.",
+  "Every check in tasks[].checks, journey_check, and feature_integration.checks obeys the oracle lint:",
+  "example.assertion MUST contain at least one concrete expect(...) or assert(...) call, for example expect(res.status).toBe(200). NEVER use plain English without expect( or assert(. NEVER use tautologies such as expect(true).toBe(true), .toBeDefined(), or .toBeTruthy().",
+  'If kind is "api", entry_point, input, expected, and assertion together MUST include a route starting with / and an HTTP status code such as 200, 400, or 401.',
+  'If kind is "ui", the check MUST reference an accessible hook (getByRole(...), getByLabelText(...), getByTestId(...), aria-label, or data-testid) and NEVER Tailwind utility classes (bg-*, text-*, flex-*, className).',
+  "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a non-loopback https:// URL, or a private src/... file path inside check input, expected, assertion, or entry_point.",
+  "Every supplied requirement id appears in some tasks[].requirements.",
+  "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
+].join("\n");
+
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.0.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+
+/** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
+const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [
+  "Closed oracle-author@1 keys only: schema, held_back, rubrics.",
+  'schema must be "oracle-author@1".',
+  "held_back items have only: check_id, requirement_ids, input, expected, rule_id, diversity, kind, entry_point, export_name, assertion.",
+  "input, expected, and assertion MUST be non-empty strings. NEVER nest a JSON object or array.",
+  'diversity is "happy" | "boundary" | "negative" | "adversarial".',
+  "rubrics items have only: check_id, criteria, threshold.",
+  'criteria is one non-empty string (join multiple sentences with "; "). threshold is a non-empty string such as "1.0" or "all checks pass", never a bare number.',
+  'Diversity floor: for EVERY supplied non-trivial requirement id, emit at least 3 held_back cases covering ALL THREE diversities "happy", "boundary", and "negative" (plus optional "adversarial").',
+  "Rubric integrity: every rubrics[].check_id MUST exactly match a check_id present in held_back[].",
+  "Every held_back case MUST contain a concrete expect(...) or assert(...) call and must not be a tautology (expect(true).toBe(true), .toBeDefined(), .toBeTruthy()).",
+  'If kind is "api", include a route starting with / and an HTTP status code. If kind is "ui", reference an accessible role, label, or data-testid and do not mention Tailwind classes.',
+  "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a live non-loopback URL, or a private src/... path.",
+].join("\n");
+
+export const ORACLE_AUTHOR_GUIDE_PROMPT = definePrompt({ id: "oracle-author.schema-guide", version: "1.0.0", text: ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT });
+

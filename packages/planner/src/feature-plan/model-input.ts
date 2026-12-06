@@ -1,6 +1,6 @@
 import { FeaturePlanError } from "./errors.js";
 import type { PlanContext } from "./ports.js";
-import type { ContractInput, RequirementInput, VisibleExample } from "./types.js";
+import { MAX_BEHAVIORS, type ArchitectureContext, type ContractInput, type RequirementInput, type VisibleExample } from "./types.js";
 
 const FORBIDDEN_ORACLE_KEYS = new Set([
   "tasks",
@@ -19,7 +19,26 @@ export interface PlannerModelInput {
   readonly contracts: readonly ContractInput[];
   readonly entities: readonly { readonly id: string; readonly title: string; readonly touches: readonly string[] }[];
   readonly impactedRequirementIds: readonly string[];
-  readonly limits: { readonly minFiles: 1; readonly maxFiles: 5; readonly maxBehaviors: 1; readonly integrationSlot: "096" };
+  /** Stack, feature root, owned endpoints, entity columns, upstream exports and ADRs (Q04). */
+  readonly architectureContext: ArchitectureContextView;
+  readonly limits: { readonly minFiles: 1; readonly maxFiles: 5; readonly maxBehaviors: typeof MAX_BEHAVIORS; readonly integrationSlot: "096" };
+}
+
+export interface ArchitectureContextView {
+  readonly featureRoot: string | null;
+  readonly stack: NonNullable<ArchitectureContext["stack"]>;
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string | null;
+  readonly ownedEndpoints: NonNullable<ArchitectureContext["ownedEndpoints"]>;
+  readonly consumedEndpoints: NonNullable<ArchitectureContext["consumedEndpoints"]>;
+  readonly entities: readonly {
+    readonly id: string;
+    readonly table: string | null;
+    readonly columns: readonly { readonly name: string; readonly type: string; readonly nullable: boolean }[];
+  }[];
+  readonly contracts: readonly { readonly id: string; readonly route: string; readonly schemaText: string | null; readonly responseType: string | null }[];
+  readonly upstreamExports: NonNullable<ArchitectureContext["upstreamExports"]>;
+  readonly adrs: NonNullable<ArchitectureContext["adrs"]>;
 }
 
 export interface OracleRequirementView {
@@ -54,7 +73,37 @@ export function buildPlannerModelInput(context: PlanContext, requirements: reado
       touches: entity.touches,
     })),
     impactedRequirementIds: requirements.map((requirement) => requirement.id),
-    limits: { minFiles: 1, maxFiles: 5, maxBehaviors: 1, integrationSlot: "096" },
+    architectureContext: buildArchitectureContextView(context),
+    limits: { minFiles: 1, maxFiles: 5, maxBehaviors: MAX_BEHAVIORS, integrationSlot: "096" },
+  };
+}
+
+/** Sorted, so the same architecture always serializes to the same bytes (prompt cache). */
+export function buildArchitectureContextView(context: PlanContext): ArchitectureContextView {
+  const architecture = context.architectureContext ?? {};
+  const byId = <T extends { readonly id: string }>(items: readonly T[]): T[] => [...items].sort((a, b) => a.id.localeCompare(b.id));
+  const byRoute = <T extends { readonly route: string; readonly method?: string }>(items: readonly T[]): T[] =>
+    [...items].sort((a, b) => `${a.route} ${a.method ?? ""}`.localeCompare(`${b.route} ${b.method ?? ""}`));
+  return {
+    featureRoot: architecture.featureRoot ?? null,
+    stack: architecture.stack ?? [],
+    conventions: architecture.conventions ?? [],
+    errorEnvelope: architecture.errorEnvelope ?? null,
+    ownedEndpoints: byRoute(architecture.ownedEndpoints ?? []),
+    consumedEndpoints: byRoute(architecture.consumedEndpoints ?? []),
+    entities: byId(context.entities).map((entity) => ({
+      id: entity.id,
+      table: entity.table ?? null,
+      columns: (entity.columns ?? []).map((column) => ({ name: column.name, type: column.type, nullable: column.nullable })),
+    })),
+    contracts: byId(context.contracts).map((contract) => ({
+      id: contract.id,
+      route: contract.route,
+      schemaText: contract.schemaText ?? null,
+      responseType: contract.responseType ?? null,
+    })),
+    upstreamExports: [...(architecture.upstreamExports ?? [])].sort((a, b) => a.feature.localeCompare(b.feature)),
+    adrs: byId(architecture.adrs ?? []),
   };
 }
 

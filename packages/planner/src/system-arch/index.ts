@@ -9,7 +9,12 @@ export { SkeletonLockEnforcer } from "./skeleton-lock.js";
 export type { LockDecision, SkeletonLockReader, SkeletonMutation } from "./skeleton-lock.js";
 export { ArchitectureStore, openArchitectureStore } from "./state-db.js";
 export type { ChangeSetDraft, EdgeDraft, GraphEdge, GraphNode, NameRecord, NodeDraft } from "./state-db.js";
-export { SystemArchitectureSynthesizer, graphContradictionEngine } from "./synthesizer.js";
+export {
+  SystemArchitectureSynthesizer,
+  buildRepairInstruction,
+  buildSynthesisInput,
+  graphContradictionEngine,
+} from "./synthesizer.js";
 export type { SynthesizerOptions } from "./synthesizer.js";
 export {
   MAX_REPAIR_PASSES,
@@ -20,6 +25,7 @@ export {
 export type {
   ArchitectModelPort,
   ArchitectModelRequest,
+  ArchitectRequestKind,
   ArchitectureViolation,
   SynthesisInput,
   SynthesisResult,

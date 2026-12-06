@@ -43,7 +43,17 @@ export interface ClosedSchema<T> {
 }
 
 export interface PromptEnvelope {
+  /**
+   * `stable + "\n" + volatile`. Kept for callers that send one message.
+   */
   readonly text: string;
+  /**
+   * The quoted transcript (`<user>`) and the data blocks that do not change between prompts of
+   * one batch. Always first, so it is a shared cache prefix.
+   */
+  readonly stable: string;
+  /** Per-prompt data blocks and the `<instruction>` block, always last. */
+  readonly volatile: string;
   readonly promptId: string;
   readonly promptVersion: string;
   readonly rubricVersion: string;
@@ -560,6 +570,8 @@ export function buildPromptEnvelope(input: {
   readonly rubricVersion: string;
   readonly ruleIds: readonly string[];
   readonly userText?: string;
+  /** Data blocks identical across the prompts of a batch (for example the turn list). They join the stable part. */
+  readonly stableData?: readonly { readonly source: string; readonly text: string }[];
   readonly data?: readonly { readonly source: string; readonly text: string }[];
 }): PromptEnvelope {
   const version = input.promptId.includes("@") ? (input.promptId.split("@")[1] ?? "1") : "1";
@@ -572,16 +584,22 @@ export function buildPromptEnvelope(input: {
     input.instruction,
     "</instruction>",
   ].join("\n");
-  const parts = [instruction];
-  if (input.userText !== undefined) {
-    parts.push(`<user>\n${escapeUntrusted(input.userText)}\n</user>`);
-  }
-  for (const block of input.data ?? []) {
+  const dataBlock = (block: { readonly source: string; readonly text: string }): string => {
     const source = escapeUntrusted(block.source).replaceAll('"', "&quot;");
-    parts.push(`<data source="${source}">\n${escapeUntrusted(block.text)}\n</data>`);
+    return `<data source="${source}">\n${escapeUntrusted(block.text)}\n</data>`;
+  };
+  const stableParts: string[] = [];
+  if (input.userText !== undefined) {
+    stableParts.push(`<user>\n${escapeUntrusted(input.userText)}\n</user>`);
   }
+  for (const block of input.stableData ?? []) stableParts.push(dataBlock(block));
+  const volatileParts = [...(input.data ?? []).map(dataBlock), instruction];
+  const stable = stableParts.join("\n");
+  const volatile = volatileParts.join("\n");
   return {
-    text: parts.join("\n"),
+    text: stable.length > 0 ? `${stable}\n${volatile}` : volatile,
+    stable,
+    volatile,
     promptId: input.promptId,
     promptVersion: version,
     rubricVersion: input.rubricVersion,

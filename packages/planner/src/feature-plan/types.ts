@@ -8,6 +8,8 @@ export const FEATURE_INTEGRATION_SLOT = "096" as const;
 export const MIN_LEAF_FILES = 1;
 export const MAX_LEAF_FILES = 5;
 export const MIN_ORACLE_CASES = 3;
+export const MIN_BEHAVIORS = 1;
+export const MAX_BEHAVIORS = 6;
 
 export const RELATION_KEYS = [
   "implements",
@@ -83,6 +85,43 @@ export interface ContractInput {
   readonly schemaText?: string;
   readonly consumers?: readonly string[];
   readonly method?: string;
+  /** TypeScript text of the success body; assertions may only read fields named here (Q04). */
+  readonly responseType?: string;
+  readonly requestType?: string;
+  readonly statuses?: readonly ContractStatusInput[];
+}
+
+export interface ContractStatusInput {
+  readonly code: number;
+  readonly errorCode?: string;
+  readonly when: string;
+}
+
+/** An endpoint a feature owns or consumes. Checks of kind `api` may only call these. */
+export interface EndpointInput {
+  readonly method?: string;
+  readonly route: string;
+  readonly contractId?: string;
+  readonly responseType?: string;
+  readonly statuses?: readonly ContractStatusInput[];
+}
+
+export interface UpstreamExportInput {
+  readonly feature: string;
+  readonly exports: readonly string[];
+}
+
+/** What the feature planner is told about the architecture (Q04). Every part is optional. */
+export interface ArchitectureContext {
+  readonly stack?: readonly { readonly name: string; readonly version?: string; readonly boundary?: string }[];
+  /** The one directory this feature may write under, for example `src/features/deck`. */
+  readonly featureRoot?: string;
+  readonly conventions?: readonly string[];
+  readonly errorEnvelope?: string;
+  readonly ownedEndpoints?: readonly EndpointInput[];
+  readonly consumedEndpoints?: readonly EndpointInput[];
+  readonly upstreamExports?: readonly UpstreamExportInput[];
+  readonly adrs?: readonly { readonly id: string; readonly title: string }[];
 }
 
 export interface EntityColumnInput {
@@ -126,11 +165,16 @@ export interface PlannedTask {
   readonly requirementIds: readonly string[];
   readonly dependsOn: readonly string[];
   readonly level: TaskLevel;
-  readonly behaviors: readonly [string];
+  /** One to six verifiable behaviors. Older cached plans carry exactly one. */
+  readonly behaviors: readonly string[];
   readonly taskType: TaskType;
   readonly integrationSlot: typeof FEATURE_INTEGRATION_SLOT | null;
   readonly contractIds: readonly string[];
   readonly entityIds: readonly string[];
+  /** Names this task makes public to later tasks. Absent on plans cached before Q04. */
+  readonly exports?: readonly string[];
+  /** Exports of other features this task uses. Absent on plans cached before Q04. */
+  readonly consumes?: readonly { readonly feature: string; readonly export: string }[];
   readonly checks: readonly PlannedCheck[];
 }
 

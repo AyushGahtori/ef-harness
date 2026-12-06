@@ -59,6 +59,7 @@ export class DeterministicArchConsistencyGate {
       ...orphanViolations(active, edges, byId),
       ...cycleViolations(active, edges),
       ...(await mermaidViolations(active)),
+      ...richSchemaViolations(active),
     ];
     const groups = hoistGroups(active);
     const hoisted = groups.length > 0 ? applyHoist(store, groups) : [];
@@ -307,6 +308,130 @@ async function mermaidViolations(active: readonly GraphNode[]): Promise<Architec
     const parsed = await verifyMermaidSyntax(node.text);
     if (parsed.ok) continue;
     violations.push(violation("invalid_mermaid", `${node.id} failed Mermaid parse: ${parsed.message}`, [node.id]));
+  }
+  return violations;
+}
+
+interface ColumnView {
+  readonly name: string;
+  readonly enum: readonly string[];
+  readonly references: { readonly table: string; readonly column: string } | null;
+}
+
+function columnsOf(node: GraphNode): ColumnView[] {
+  const raw = node.fields.columns;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): ColumnView[] => {
+    if (typeof item !== "object" || item === null) return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.name !== "string") return [];
+    const ref = record.references;
+    const references =
+      typeof ref === "object" && ref !== null && typeof (ref as Record<string, unknown>).table === "string"
+        ? {
+            table: String((ref as Record<string, unknown>).table),
+            column: String((ref as Record<string, unknown>).column ?? "id"),
+          }
+        : null;
+    return [{ name: record.name, enum: readStringList(record.enum), references }];
+  });
+}
+
+/** Columns that point outside the schema on purpose (a payment provider's id, a user's external account). */
+const EXTERNAL_COLUMN = /^(?:stripe|external|ext|provider|oauth|webhook)_/i;
+const STATUS_COLUMN = /^(?:status|state)$|_(?:status|state)$/i;
+
+function routeKey(method: string, route: string): string {
+  return `${method.toUpperCase()} ${route.replace(/:[A-Za-z_]\w*|\{[^}]+\}/g, ":p").replace(/\/+$/, "")}`;
+}
+
+/**
+ * Phase 1 checks. They only run for the parts a draft actually states, so a draft without the new
+ * optional keys is judged exactly as before: `*_id` and status columns are enforced once any entity
+ * uses `references`, `enum` or a state machine.
+ */
+function richSchemaViolations(active: readonly GraphNode[]): ArchitectureViolation[] {
+  const entities = active.filter((node) => node.fields.arch_role === "entity");
+  const tables = new Set(entities.map((node) => readString(node.fields, "table") ?? node.title));
+  const rich = entities.some(
+    (node) =>
+      node.fields.state_machine !== undefined ||
+      columnsOf(node).some((column) => column.references !== null || column.enum.length > 0),
+  );
+  const violations: ArchitectureViolation[] = [];
+
+  for (const entity of entities) {
+    const table = readString(entity.fields, "table") ?? entity.title;
+    const machine = entity.fields.state_machine;
+    const machineColumn =
+      typeof machine === "object" && machine !== null ? (machine as Record<string, unknown>).column : undefined;
+    for (const column of columnsOf(entity)) {
+      if (column.references !== null && !tables.has(column.references.table) && !EXTERNAL_COLUMN.test(column.references.table)) {
+        violations.push(
+          violation(
+            "column_reference_unknown",
+            `${table}.${column.name} references table '${column.references.table}', which no entity defines. Reference a known table or name the column with an external prefix such as stripe_.`,
+            [entity.id],
+          ),
+        );
+      }
+      if (rich && column.references === null && /_id$/i.test(column.name) && !EXTERNAL_COLUMN.test(column.name)) {
+        violations.push(
+          violation(
+            "column_reference_unknown",
+            `${table}.${column.name} ends in _id but has no references; add references to a known table or mark it external (for example stripe_customer_id).`,
+            [entity.id],
+          ),
+        );
+      }
+      if (rich && STATUS_COLUMN.test(column.name) && column.enum.length === 0 && machineColumn !== column.name) {
+        violations.push(
+          violation(
+            "status_column_unconstrained",
+            `${table}.${column.name} is a status column without an enum or a state_machine; list its allowed values.`,
+            [entity.id],
+          ),
+        );
+      }
+    }
+  }
+
+  const seenRoutes = new Map<string, string>();
+  for (const contract of active.filter((node) => node.kind === "contract")) {
+    const method = readString(contract.fields, "method");
+    const route = readString(contract.fields, "route");
+    if (method === undefined || route === undefined) continue;
+    const key = routeKey(method, route);
+    const first = seenRoutes.get(key);
+    if (first !== undefined && first !== contract.id) {
+      violations.push(
+        violation("duplicate_contract_route", `${key} is declared by both ${first} and ${contract.id}; each route has exactly one contract.`, [first, contract.id]),
+      );
+    } else {
+      seenRoutes.set(key, contract.id);
+    }
+  }
+
+  const contractIds = new Set(active.filter((node) => node.kind === "contract").map((node) => node.id));
+  const entityIds = new Set(entities.map((node) => node.id));
+  for (const flow of active.filter((node) => node.fields.arch_role === "flow")) {
+    const steps = Array.isArray(flow.fields.steps) ? flow.fields.steps : [];
+    steps.forEach((step, index) => {
+      const record = typeof step === "object" && step !== null ? (step as Record<string, unknown>) : {};
+      const contract = typeof record.contract === "string" ? record.contract : undefined;
+      const entity = typeof record.entity === "string" ? record.entity : undefined;
+      const where = `${flow.id} step ${String(index + 1)}`;
+      if (contract === undefined && entity === undefined) {
+        violations.push(violation("flow_step_unresolved", `${where} cites neither a contract nor an entity.`, [flow.id]));
+        return;
+      }
+      if (contract !== undefined && !contractIds.has(contract)) {
+        violations.push(violation("flow_step_unresolved", `${where} cites contract ${contract}, which does not exist.`, [flow.id, contract]));
+      }
+      if (entity !== undefined && !entityIds.has(entity)) {
+        violations.push(violation("flow_step_unresolved", `${where} cites entity ${entity}, which does not exist.`, [flow.id, entity]));
+      }
+    });
   }
   return violations;
 }

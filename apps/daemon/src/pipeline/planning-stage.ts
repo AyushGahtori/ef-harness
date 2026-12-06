@@ -1,3 +1,6 @@
+import { ORACLE_AUTHOR_GUIDE_PROMPT } from "../prompts/feature-planning.js";
+import { FEATURE_PLANNER_GUIDE_PROMPT } from "../prompts/feature-planning.js";
+import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -21,8 +24,17 @@ import {
   PaperworkBudgetEnvelopeAllocator,
   Phase0RecipeGenerator,
   PlanPreviewBuilder,
+  planRequestFromMasterPlan,
   RULE_CATALOG,
   TraceabilitySqlGate,
+  TASK_AUTHOR_PROMPT_VERSION,
+  TASK_AUTHOR_ROLE_PROMPT,
+  TASK_AUTHOR_SCHEMA_GUIDE,
+  TASK_AUTHOR_STAGE_GUIDE,
+  TASK_DETAIL_SCHEMA,
+  authorTasks,
+  buildOwnershipMap,
+  planAuthorWorld,
   deterministicFeaturePlan,
   deterministicOracle,
   deterministicOracleRepair,
@@ -30,8 +42,14 @@ import {
   matchingRules,
   renderGoldPlanPack,
   requiredScreenStates,
+  type ArchitectureContext,
+  type StoredTaskDetail,
+  type TaskAuthorCallMeta,
+  type TaskAuthorNode,
+  type TaskAuthorPort,
   type CompilationInput,
   type CompilationResult,
+  type EndpointInput,
   type CompiledTaskBrief,
   type CurrencyKind,
   type FeatureArchSynthesisResult,
@@ -44,6 +62,7 @@ import {
   type MasterPlanFeatureInput,
   type MasterPlanRequest,
   type MustBandOversizeRefusal,
+  type OwnershipMap,
   type Phase0Recipe,
   type PlanCheck,
   type PlanFeature,
@@ -64,6 +83,11 @@ import {
 type WorkerBrief = ReturnType<FeaturePlanningSession["authorizeWorker"]>;
 import { describePlanArtifact, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
+import type { ModelSession } from "../models/model-session.js";
+import { describeError } from "../diagnostics/describe-error.js";
+import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../models/model-session-store.js";
+import { serializeForPrompt } from "../models/prompt-serialize.js";
+import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import type { LockedArchitectureSummary } from "./architecture-stage.js";
 import {
   assertOracleCandidate,
@@ -150,6 +174,9 @@ export interface PlanningContractSpec {
   readonly schemaText?: string;
   readonly consumers?: readonly string[];
   readonly method?: string;
+  readonly responseType?: string;
+  readonly requestType?: string;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
 }
 
 export interface PlanningEntitySpec {
@@ -202,24 +229,6 @@ export function adaptiveLeafTaskBudget(specCount: number, featureCount: number, 
  */
 export const DEFAULT_PLANNING_DEADLINE_MS = 1_800_000;
 
-/**
- * Long plans get a nudge rather than a cut-off: every interval the planner is reminded to spend its
- * thinking where it changes the plan, while still covering the whole plan.
- */
-export const DEFAULT_PLANNING_NUDGE_INTERVAL_MS = 480_000;
-
-/** Returns the efficiency reminder for an elapsed planning time, or null before the first interval. */
-export function thinkingEfficiencyNote(elapsedMs: number, intervalMs: number): string | null {
-  if (intervalMs <= 0 || elapsedMs < intervalMs) return null;
-  const minutes = Math.round(elapsedMs / 60_000);
-  const rounds = Math.floor(elapsedMs / intervalMs);
-  return [
-    `Planning has been running for ${minutes} minutes (reminder ${rounds}).`,
-    "Think only as much as the output needs: keep the depth that changes the plan, drop repeated deliberation,",
-    "and still cover every requirement, contract, edge case and check so the plan stays complete.",
-  ].join(" ");
-}
-
 /** Keeps every fulfilled feature in a parallel planning batch, then reports the first rejection. */
 export function collectSettled<T>(settled: readonly PromiseSettledResult<T>[]): {
   readonly fulfilled: T[];
@@ -234,45 +243,108 @@ export function collectSettled<T>(settled: readonly PromiseSettledResult<T>[]): 
   return { fulfilled, firstFailure };
 }
 
-export const FEATURE_PLANNER_SCHEMA_GUIDE = [
-  "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
-  'schema must be "feature-planner@1".',
-  "Each task, wiring task, and feature_integration has only these 14 keys: id, goal, write_scope, files, touches, requirements, depends_on, level, behaviors, task_type, checks, integration_slot, contract_ids, entity_ids.",
-  'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
-  'level is "Junior" | "Mid" | "Senior".',
-  'integration_slot is "096" for feature_integration and null for every other task.',
-  "behaviors is an array of length 1.",
-  "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
-  'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
-  "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
-  "Each task's files MUST contain 1-5 concrete file paths strictly under the locked feature root from arch:topology (for example src/features/<featureSlug>/). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory.",
-  'Each task\'s write_scope MUST equal its exact concrete files array (for example "write_scope": ["src/platform/http.ts", "src/platform/envelope.ts"]). NEVER put a bare directory name ("src/platform"), NEVER use "**", and NEVER let any two tasks, including feature_integration, share a file or an overlapping write_scope.',
-  "feature_integration.checks MUST include a check whose id equals journey_check.id.",
-  "contract_ids and entity_ids MUST ONLY cite ids supplied in input.contracts and input.entities. Whenever entity_ids includes an entity, task.touches MUST include every tag in that entity's touches.",
-  "Every check in tasks[].checks, journey_check, and feature_integration.checks obeys the oracle lint:",
-  "example.assertion MUST contain at least one concrete expect(...) or assert(...) call, for example expect(res.status).toBe(200). NEVER use plain English without expect( or assert(. NEVER use tautologies such as expect(true).toBe(true), .toBeDefined(), or .toBeTruthy().",
-  'If kind is "api", entry_point, input, expected, and assertion together MUST include a route starting with / and an HTTP status code such as 200, 400, or 401.',
-  'If kind is "ui", the check MUST reference an accessible hook (getByRole(...), getByLabelText(...), getByTestId(...), aria-label, or data-testid) and NEVER Tailwind utility classes (bg-*, text-*, flex-*, className).',
-  "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a non-loopback https:// URL, or a private src/... file path inside check input, expected, assertion, or entry_point.",
-  "Every supplied requirement id appears in some tasks[].requirements.",
-  "feature_integration.depends_on lists every leaf task id.",
-  "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
-].join("\n");
+export const FEATURE_PLANNER_SCHEMA_GUIDE = FEATURE_PLANNER_GUIDE_PROMPT.text;
 
-export const ORACLE_AUTHOR_SCHEMA_GUIDE = [
-  "Closed oracle-author@1 keys only: schema, held_back, rubrics.",
-  'schema must be "oracle-author@1".',
-  "held_back items have only: check_id, requirement_ids, input, expected, rule_id, diversity, kind, entry_point, export_name, assertion.",
-  "input, expected, and assertion MUST be non-empty strings. NEVER nest a JSON object or array.",
-  'diversity is "happy" | "boundary" | "negative" | "adversarial".',
-  "rubrics items have only: check_id, criteria, threshold.",
-  'criteria is one non-empty string (join multiple sentences with "; "). threshold is a non-empty string such as "1.0" or "all checks pass", never a bare number.',
-  'Diversity floor: for EVERY supplied non-trivial requirement id, emit at least 3 held_back cases covering ALL THREE diversities "happy", "boundary", and "negative" (plus optional "adversarial").',
-  "Rubric integrity: every rubrics[].check_id MUST exactly match a check_id present in held_back[].",
-  "Every held_back case MUST contain a concrete expect(...) or assert(...) call and must not be a tautology (expect(true).toBe(true), .toBeDefined(), .toBeTruthy()).",
-  'If kind is "api", include a route starting with / and an HTTP status code. If kind is "ui", reference an accessible role, label, or data-testid and do not mention Tailwind classes.',
-  "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a live non-loopback URL, or a private src/... path.",
-].join("\n");
+export const ORACLE_AUTHOR_SCHEMA_GUIDE = ORACLE_AUTHOR_GUIDE_PROMPT.text;
+
+interface ArchitectureFacts {
+  readonly stack: readonly { readonly name: string; readonly version?: string; readonly boundary?: string }[];
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string | undefined;
+  readonly adrs: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** The feature's one root: its first write path without the trailing glob, else `src/<slug>`. */
+export function featureRootOf(feature: { readonly id: string; readonly slug?: string; readonly writePaths?: readonly string[] }): string {
+  const first = (feature.writePaths ?? []).find((entry) => entry.trim().length > 0);
+  const cleaned = first?.replaceAll("\\", "/").replace(/\/\*\*$/, "").replace(/\/\*$/, "").replace(/\/+$/, "");
+  if (cleaned !== undefined && cleaned.length > 0 && !/\.[A-Za-z0-9]+$/.test(cleaned)) return cleaned;
+  if (cleaned !== undefined && cleaned.length > 0) return cleaned.slice(0, Math.max(0, cleaned.lastIndexOf("/"))) || `src/${feature.slug ?? feature.id}`;
+  return `src/${feature.slug ?? feature.id.replace(/^F-/, "").toLowerCase()}`;
+}
+
+/** Features that must be built before this one: declared dependencies plus the ownership map's edges. */
+function upstreamFeaturesOf(feature: PlanningFeatureSpec, map: OwnershipMap | null): string[] {
+  const upstream = new Set(feature.dependsOn ?? []);
+  for (const edge of map?.featureEdges ?? []) {
+    if (edge.to === feature.id) upstream.add(edge.from);
+  }
+  upstream.delete(feature.id);
+  return [...upstream].sort();
+}
+
+function splitEndpoint(contract: PlanningContractSpec): { method: string | undefined; route: string } {
+  const match = /^(GET|POST|PUT|PATCH|DELETE)\s+(\/\S*)$/i.exec(contract.route.trim());
+  return match
+    ? { method: match[1]?.toUpperCase(), route: match[2] ?? contract.route }
+    : { method: contract.method?.toUpperCase(), route: contract.route.trim() };
+}
+
+function endpointOf(contract: PlanningContractSpec): EndpointInput | null {
+  const { method, route } = splitEndpoint(contract);
+  if (!route.startsWith("/")) return null;
+  return {
+    ...(method !== undefined ? { method } : {}),
+    route,
+    contractId: contract.id,
+    ...(contract.responseType !== undefined ? { responseType: contract.responseType } : {}),
+    ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
+  };
+}
+
+/**
+ * What the feature planner is told about the architecture: stack, its one root, conventions, the
+ * endpoints it owns and consumes (with statuses), and what upstream features export. Sorted for a
+ * stable prompt prefix.
+ */
+function buildFeatureArchitectureContext(input: {
+  readonly feature: PlanningFeatureSpec;
+  readonly contracts: readonly PlanningContractSpec[];
+  readonly facts: ArchitectureFacts;
+  readonly upstream: readonly string[];
+  readonly exportsByFeature: ReadonlyMap<string, readonly string[]>;
+}): ArchitectureContext {
+  const owned = input.contracts.filter((c) => c.featureId === input.feature.id).flatMap((c) => endpointOf(c) ?? []);
+  const consumed = input.contracts
+    .filter((c) => c.featureId !== input.feature.id && (c.consumers ?? []).includes(input.feature.id))
+    .flatMap((c) => endpointOf(c) ?? []);
+  const upstreamExports = input.upstream.map((featureId) => {
+    const produced = input.contracts.filter((c) => c.featureId === featureId).map((c) => c.schemaName);
+    const planned = input.exportsByFeature.get(featureId) ?? [];
+    return { feature: featureId, exports: [...new Set([...planned, ...produced])].sort() };
+  });
+  return {
+    featureRoot: featureRootOf(input.feature),
+    stack: input.facts.stack,
+    conventions: input.facts.conventions,
+    ...(input.facts.errorEnvelope !== undefined ? { errorEnvelope: input.facts.errorEnvelope } : {}),
+    ownedEndpoints: owned,
+    consumedEndpoints: consumed,
+    upstreamExports,
+    adrs: input.facts.adrs,
+  };
+}
+
+const MAX_FEATURE_REPAIRS = 2;
+
+interface FeatureSessionFactory {
+  sessionFor(role: string, featureId: string): ModelSession;
+}
+
+/**
+ * Applies a patch-shaped repair response to the previous output. A full replacement (it carries
+ * `schema`) is accepted as is. Returns the new output, or the reason it cannot be used.
+ */
+function applyPatchedOutput(response: Record<string, unknown> | undefined, base: Record<string, unknown>): Record<string, unknown> | string {
+  if (response === undefined) return "the response was not JSON";
+  if ("schema" in response && !("patch" in response)) return response;
+  try {
+    const next: unknown = applyJsonPatch(base, parsePatchResponse(response));
+    return isJsonRecord(next) ? next : "the patched output is not an object";
+  } catch (error) {
+    return error instanceof JsonPatchError ? error.message : error instanceof Error ? error.message : String(error);
+  }
+}
 
 function featureIdFromModelInput(input: unknown): string {
   if (isJsonRecord(input) && typeof input.featureId === "string" && input.featureId.length > 0) return input.featureId;
@@ -305,8 +377,6 @@ export interface PlanningStageOptions {
    * Planning time-box in milliseconds. Defaults to {@link DEFAULT_PLANNING_DEADLINE_MS}.
    */
   readonly planningDeadlineMs?: number;
-  /** How often a long plan receives an efficiency reminder. Zero disables it. */
-  readonly planningNudgeIntervalMs?: number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
@@ -351,8 +421,6 @@ export interface PlanningStageInput {
   readonly maxLeafTasksTotal?: number;
   /** Per-run override of {@link PlanningStageOptions.planningDeadlineMs}. */
   readonly planningDeadlineMs?: number;
-  /** How often a long plan receives an efficiency reminder. Zero disables it. */
-  readonly planningNudgeIntervalMs?: number;
 }
 
 export interface CompiledTaskSummary {
@@ -468,6 +536,7 @@ export interface PlanningStageFailure {
     | "traceability_gate_failed"
     | "oversized_must_task"
     | "feature_plan_rejected"
+    | "ownership_conflict"
     | "planning_deadline_exceeded";
   readonly message: string;
   readonly masterPlan: MasterPlan | null;
@@ -498,10 +567,11 @@ export class PlanningStage {
   private readonly maxLeafTasksPerFeature: number | undefined;
   private readonly maxLeafTasksTotal: number;
   private readonly planningDeadlineMs: number;
-  private readonly planningNudgeIntervalMs: number;
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
   private readonly flightRecorder: FlightRecorder | undefined;
   private planningStartedAt: number | null = null;
+  /** Set by `run`; carries `ownedEndpoints`, `ownedEntities` and `upstreamFeatures` to feature planning. */
+  private ownershipMap: OwnershipMap | null = null;
   private deterministicFallbackCount = 0;
   private planningAbort: AbortController | null = null;
   private readonly onActivity: PlanningStageOptions["onActivity"];
@@ -515,7 +585,6 @@ export class PlanningStage {
     this.now = options.now ?? (() => Date.now());
     this.maxLeafTasksPerFeature = resolveOptionalLeafTaskBound(options.maxLeafTasksPerFeature);
     this.maxLeafTasksTotal = resolveLeafTaskBound(options.maxLeafTasksTotal, DEFAULT_MAX_LEAF_TASKS_TOTAL);
-    this.planningNudgeIntervalMs = options.planningNudgeIntervalMs ?? DEFAULT_PLANNING_NUDGE_INTERVAL_MS;
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
     this.planningDeadlineMs = resolvePlanningDeadlineMs(
@@ -535,7 +604,7 @@ export class PlanningStage {
     const currency: CurrencyKind = input.currency ?? "usd";
     const totalUnits = input.totalBudgetUnits ?? 20_000_000n;
     const waveTokenBudget = input.waveTokenBudget ?? defaultWaveTokenBudget(input.requirements.length);
-    const parallelism = input.parallelism ?? { hardwareSlots: 4, providerSlots: 4, developerMax: 4 };
+    const parallelism = input.parallelism ?? { ...RUNTIME_LIMITS.planningParallelism };
     const maxLeafTasksTotal = resolveLeafTaskBound(input.maxLeafTasksTotal, this.maxLeafTasksTotal);
     const planningDeadlineMs = resolvePlanningDeadlineMs(input.planningDeadlineMs, this.planningDeadlineMs);
     const deadlineAt = createdAt + planningDeadlineMs;
@@ -569,7 +638,51 @@ export class PlanningStage {
       };
     });
 
+    // The ownership map runs before the wave schedule: its cross-feature edges decide the waves, so
+    // foundation features (store, envelope, session) land ahead of everyone who uses them.
+    const activeFeatures = input.features.filter((feature) => feature.active !== false);
+    const ownershipFeatures = activeFeatures.map((feature) => ({ id: feature.id, dependsOn: [...(feature.dependsOn ?? [])] }));
+    const ownership = buildOwnershipMap({
+      features: ownershipFeatures,
+      contracts: (input.contracts ?? []).map((contract) => ({
+        id: contract.id,
+        producer: contract.featureId,
+        consumers: [...(contract.consumers ?? [])],
+        route: contract.route,
+        ...(contract.method !== undefined ? { method: contract.method } : {}),
+        ...(contract.schemaText !== undefined ? { schemaText: contract.schemaText } : {}),
+      })),
+      entities: (input.entities ?? []).map((entity) => ({
+        id: entity.id,
+        table: entity.table ?? entity.title,
+        owner: entity.featureId,
+      })),
+      routes: activeFeatures.flatMap((feature) =>
+        (feature.endpoints ?? []).map((endpoint) => ({ route: endpoint.path, method: endpoint.method, owner: feature.id })),
+      ),
+    });
+    if (ownership.duplicates.length > 0) {
+      const lines = ownership.duplicates.map(
+        (duplicate) => `${duplicate.kind} ${duplicate.key} is claimed by ${duplicate.owners.join(" and ")}`,
+      );
+      return {
+        ok: false,
+        status: "rejected",
+        projectId,
+        reason: "ownership_conflict",
+        message: `Two features own the same thing: ${lines.join("; ")}. Give each endpoint, entity and contract exactly one owner.`,
+        masterPlan: null,
+        phase0Recipes,
+        featureArchitectures: null,
+        traceability: null,
+        compilation: null,
+        errors: lines,
+      };
+    }
+    this.ownershipMap = ownership;
+
     const masterRequest: MasterPlanRequest = {
+      featureEdges: ownership.featureEdges.map((edge) => ({ from: edge.from, to: edge.to })),
       projectId,
       architecture: {
         schema: "system-architect@1",
@@ -615,6 +728,7 @@ export class PlanningStage {
     }
 
     this.commitMasterPlanIdempotent(masterPlan);
+    this.storeOwnershipNode(ownership, masterPlan);
 
     const plannedWaves =
       masterPlan.waves.length > 0
@@ -689,7 +803,18 @@ export class PlanningStage {
     const featurePlans: FeaturePlanDocument[] = [];
     const sealReceipts: SealReceipt[] = [];
     const workerBriefsByTask = new Map<string, WorkerBrief>();
-    const model = this.resolveFeatureModel(input.featureModel);
+    const model = this.resolveFeatureModel(input.featureModel, {
+      features: [...input.features]
+        .map((feature) => ({ id: feature.id, title: feature.title }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+      contracts: [...(input.contracts ?? [])]
+        .map((c) => ({ id: c.id, title: c.title, featureId: c.featureId, route: c.route, schemaName: c.schemaName }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+      entities: [...(input.entities ?? [])]
+        .map((e) => ({ id: e.id, title: e.title, featureId: e.featureId }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+      limits: { minFiles: 1, maxFiles: 5, maxBehaviors: 6, integrationSlot: "096" },
+    });
     // Group ids are planner-internal: they never replace a requirement spec, they only let one leaf
     // task implement several specs. The member map restores per-requirement traceability below.
     const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
@@ -701,6 +826,10 @@ export class PlanningStage {
     );
 
     const featureSpecById = new Map(wave1Specs.map((spec) => [spec.id, spec]));
+    const architectureFacts = this.readArchitectureFacts();
+    const ownershipMap = this.ownershipMap;
+    /** Names each planned feature makes public; later waves read them as upstream exports. */
+    const exportsByFeature = new Map<string, readonly string[]>();
     const MAX_PARALLEL_FEATURE_PLANS = 3;
     try {
         for (const wave of plannedWaves) {
@@ -734,6 +863,11 @@ export class PlanningStage {
                 entryPoint: c.entryPoint,
                 schemaName: c.schemaName,
                 route: c.route,
+                ...(c.schemaText !== undefined ? { schemaText: c.schemaText } : {}),
+                ...(c.method !== undefined ? { method: c.method } : {}),
+                ...(c.responseType !== undefined ? { responseType: c.responseType } : {}),
+                ...(c.requestType !== undefined ? { requestType: c.requestType } : {}),
+                ...(c.statuses !== undefined ? { statuses: c.statuses } : {}),
               }));
             const entities = (input.entities ?? [])
               .filter((e) => e.featureId === feature.id)
@@ -741,13 +875,22 @@ export class PlanningStage {
                 id: e.id,
                 title: e.title,
                 touches: toTouchTags(e.touches ?? []),
+                ...(e.table !== undefined ? { table: e.table } : {}),
+                ...(e.columns !== undefined ? { columns: e.columns } : {}),
               }));
-            return { feature, reqs, contracts, entities };
+            const architectureContext = buildFeatureArchitectureContext({
+              feature,
+              contracts: input.contracts ?? [],
+              facts: architectureFacts,
+              upstream: upstreamFeaturesOf(feature, ownershipMap),
+              exportsByFeature,
+            });
+            return { feature, reqs, contracts, entities, architectureContext };
           });
 
           const batchAbort = new AbortController();
           this.planningAbort = batchAbort;
-          const batchWork = batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
+          const batchWork = batchPayloads.map(async ({ feature, reqs, contracts, entities, architectureContext }) => {
               const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
               if (cached && cachedFeatureStillMatches(cached)) {
                 this.rehydrateHiddenChecks(featureDb, feature.id, cached.hiddenChecks);
@@ -767,6 +910,7 @@ export class PlanningStage {
                   passed: true,
                   failures: [],
                 },
+                architectureContext,
                 requirements: reqs,
                 contracts,
                 entities,
@@ -778,6 +922,10 @@ export class PlanningStage {
               });
               session.beginGraphCompile(createdAt + 1);
               const planDoc = session.currentPlan();
+              exportsByFeature.set(
+                feature.id,
+                [...new Set([...planDoc.tasks, planDoc.integration].flatMap((task) => [...(task.exports ?? [])]))].sort(),
+              );
               const briefs = [...planDoc.tasks, planDoc.integration].map(
                 (task) => [task.id, session.authorizeWorker(task.id)] as const,
               );
@@ -789,7 +937,8 @@ export class PlanningStage {
                 hiddenChecks: featureDb.listHidden(feature.id).map((row) => {
                   try {
                     return JSON.parse(row.contentJson) as unknown;
-                  } catch {
+                  } catch (error) {
+                    this.warn("planning-stage.hidden_checks.parse_failed", error);
                     return row;
                   }
                 }),
@@ -834,6 +983,12 @@ export class PlanningStage {
     }
 
     this.restoreFeatureEdges(preservedFeatureEdges);
+
+    // Task author: runs once the feature plans are committed and before the graph compiles.
+    await this.authorTaskDetails(featurePlans, masterPlan, {
+      useModel: input.featureModel === undefined && this.defaultFeatureModel === undefined,
+      parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
+    });
 
     if (this.deadlineReached(deadlineAt)) {
       return this.deadlineFailure({
@@ -1180,11 +1335,10 @@ export class PlanningStage {
     };
   }
 
-  private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
-    const startedAt = this.planningStartedAt ?? this.now();
+  private resolveFeatureModel(override?: PlannerOracleModel, projectSnapshot?: unknown): PlannerOracleModel {
     const explicit = override ?? this.defaultFeatureModel;
-    if (explicit) return this.guardFeatureModel(explicit, startedAt);
-    if (this.modelGateway) return this.guardFeatureModel(null, startedAt);
+    if (explicit) return this.guardFeatureModel(explicit);
+    if (this.modelGateway) return this.guardFeatureModel(null, projectSnapshot);
     return {
       complete: async (request) =>
         request.role === "feature-planner@1"
@@ -1201,8 +1355,9 @@ export class PlanningStage {
    * cannot crash Step 4. Repair-shaped oracle inputs use deterministicOracleRepair
    * because they do not carry the requirement list deterministicOracle expects.
    */
-  private guardFeatureModel(inner: PlannerOracleModel | null, startedAt: number): PlannerOracleModel {
-    const adapter = inner ? null : this.modelGateway?.adapterForRole("planner") ?? null;
+  private guardFeatureModel(inner: PlannerOracleModel | null, projectSnapshot?: unknown): PlannerOracleModel {
+    const adapter = inner ? null : this.modelGateway?.adapterForRole("featurePlanner") ?? null;
+    const sessionFactory = inner ? undefined : this.featureSessionFactory(projectSnapshot);
     return {
       complete: async (request) => {
         const featureId = featureIdFromModelInput(request.input);
@@ -1221,14 +1376,17 @@ export class PlanningStage {
           }
           if (!adapter) return { parsed: null, model: "planner", finishReason: undefined as string | undefined };
           return adapter.completeTurn({
+            // The system prompt is byte-identical on every call of this role (cache prefix):
+            // repair notes go after the input as a second user message, never into the prompt.
             systemPrompt: [
               `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
               guide,
-              thinkingEfficiencyNote(this.now() - startedAt, this.planningNudgeIntervalMs) ?? "",
-              extra,
-            ].filter((line) => line.length > 0).join("\n"),
+            ].join("\n"),
             zone2: "Return strictly one valid JSON object. No markdown prose.",
-            messages: [{ role: "user", text: JSON.stringify(originalInput) }],
+            messages: [
+              { role: "user", text: serializeForPrompt(originalInput) },
+              ...(extra.length > 0 ? [{ role: "user" as const, text: extra }] : []),
+            ],
             expectJson: true,
             feature: featureId,
             stage: "planning",
@@ -1243,6 +1401,7 @@ export class PlanningStage {
             const normalized = normalizeFeaturePlanPayload(raw, {
               featureId: context?.featureId ?? featureId,
               featureSlug: featureSlugOf(context?.featureId ?? featureId),
+              ...(context?.architectureContext?.featureRoot !== undefined ? { featureRoot: context.architectureContext.featureRoot } : {}),
               contracts: context?.contracts ?? [],
               entities: (context?.entities ?? []).map((entity) => ({ id: entity.id, touches: entity.touches })),
             });
@@ -1278,7 +1437,53 @@ export class PlanningStage {
           });
           return fallback();
         };
+        const runWithSession = async (factory: FeatureSessionFactory): Promise<unknown> => {
+          const session = factory.sessionFor(request.role, featureId);
+          const common = {
+            feature: featureId,
+            stage: "planning",
+            activityLabel: `${featureId} · ${request.role}`,
+            ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
+          } as const;
+          const first = await session.ask({
+            instruction: serializeForPrompt(originalInput),
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+            expectJson: true,
+            ...common,
+          });
+          let base = isJsonRecord(first.parsed) ? first.parsed : null;
+          if (base === null) return recordFallback("unparsed");
+          let message: string;
+          try {
+            return accept(base);
+          } catch (error) {
+            message = formatFeaturePlanError(error);
+            this.onLog?.("warn", "planning.feature_model.validation_failed", {
+              role: request.role,
+              featureId,
+              error: message,
+              retry: 1,
+            });
+          }
+          // Repairs continue the same conversation and ask for a patch of the first output.
+          for (let attempt = 1; attempt <= MAX_FEATURE_REPAIRS; attempt += 1) {
+            const repaired = await session.repair({ violations: [message], schemaId: request.role, ...common });
+            const next = applyPatchedOutput(repaired.parsed, base);
+            if (typeof next === "string") {
+              message = `the patch was rejected: ${next}`;
+              continue;
+            }
+            base = next;
+            try {
+              return accept(base);
+            } catch (error) {
+              message = formatFeaturePlanError(error);
+            }
+          }
+          return recordFallback(message);
+        };
         try {
+          if (sessionFactory !== undefined) return await runWithSession(sessionFactory);
           const first = await ask(0, "");
           const firstParsed = isJsonRecord(first.parsed) ? first.parsed : null;
           if (firstParsed) {
@@ -1320,6 +1525,301 @@ export class PlanningStage {
         return recordFallback("unparsed");
       },
     };
+  }
+
+  /**
+   * One planning parent session per run (project-wide context as its snapshot), one fork per feature
+   * planner, and a separate, never-forked session per feature for the oracle author. Undefined when
+   * the gateway or the state database cannot hold sessions; the caller then sends single-shot prompts.
+   */
+  private featureSessionFactory(projectSnapshot: unknown): FeatureSessionFactory | undefined {
+    const gateway = this.modelGateway;
+    if (gateway === undefined || typeof gateway.sessions !== "function" || projectSnapshot === undefined) return undefined;
+    let db;
+    try {
+      db = sessionDbFromWriter(this.stateDb.writer);
+      if (!hasSessionTables(db)) return undefined;
+    } catch (error) {
+      this.warn("planning-stage.feature_session_factory.failed", error);
+      return undefined;
+    }
+    const sessions = gateway.sessions(new ModelSessionStore(db, this.now));
+    const revision = createHash("sha256").update(JSON.stringify(projectSnapshot)).digest("hex").slice(0, 16);
+    const projectId = this.stateDb.projectId;
+    const touched = new Set<string>();
+    let parent: ModelSession | undefined;
+    const rolePrompt = (role: string, guide: string): string =>
+      [`You are executing ${role}. Return strictly one JSON object matching the schema.`, guide].join("\n");
+    const stageGuide = "Return strictly one valid JSON object. No markdown prose.";
+    const fresh = (key: string, open: () => ModelSession): ModelSession => {
+      // A new planning run starts a fresh conversation; the previous one stays for audit.
+      let session = open();
+      if (!touched.has(key)) {
+        touched.add(key);
+        if (session.history().length > 0) {
+          session.close();
+          session = open();
+        }
+      }
+      return session;
+    };
+    return {
+      sessionFor: (role, featureId) => {
+        if (role === "feature-planner@1") {
+          parent ??= sessions.open({
+            projectId,
+            stage: "planning",
+            key: "features",
+            revision,
+            role: "featurePlanner",
+            rolePrompt: rolePrompt(role, FEATURE_PLANNER_SCHEMA_GUIDE),
+            stageGuide,
+            snapshot: projectSnapshot,
+            promptVersion: "feature-planner@1",
+          });
+          const root = parent;
+          return fresh(`planner:${featureId}`, () => root.fork(featureId));
+        }
+        return fresh(`oracle:${featureId}`, () =>
+          sessions.open({
+            projectId,
+            stage: "oracle",
+            key: featureId,
+            revision,
+            role: "planner",
+            rolePrompt: rolePrompt(role, ORACLE_AUTHOR_SCHEMA_GUIDE),
+            stageGuide,
+            promptVersion: "oracle-author@1",
+          }),
+        );
+      },
+    };
+  }
+
+  /** Stack rows, shared conventions and ADR titles from the locked architecture, read once per run. */
+  private readArchitectureFacts(): ArchitectureFacts {
+    const empty: ArchitectureFacts = { stack: [], conventions: [], errorEnvelope: undefined, adrs: [] };
+    try {
+      const rows = this.stateDb.writer.all(
+        `SELECT id, kind, title, text, fields FROM nodes WHERE status = 'active' AND kind = 'arch_node' ORDER BY id`,
+      ) as readonly Record<string, unknown>[];
+      const stack: ArchitectureFacts["stack"][number][] = [];
+      const adrs: { id: string; title: string }[] = [];
+      const conventions: string[] = [];
+      let errorEnvelope: string | undefined;
+      for (const row of rows) {
+        const fields = parseJsonRecord(row.fields);
+        const role = fields.arch_role;
+        if (role === "stack") {
+          stack.push({
+            name: String(row.title),
+            ...(typeof fields.version === "string" ? { version: fields.version } : {}),
+            ...(typeof fields.boundary === "string" ? { boundary: fields.boundary } : {}),
+          });
+        } else if (role === "convention" && row.id === "arch:conventions") {
+          if (typeof row.text === "string" && row.text.length > 0) conventions.push(row.text);
+          if (typeof fields.error_envelope === "string") errorEnvelope = fields.error_envelope;
+        } else if (role === "adr" || fields.adr === true) {
+          adrs.push({ id: String(row.id), title: String(row.title) });
+        }
+      }
+      return { stack, conventions, errorEnvelope, adrs };
+    } catch (error) {
+      this.warn("planning-stage.read_architecture_facts.failed", error);
+      return empty;
+    }
+  }
+
+  /**
+   * Writes the author's `task-detail@1` into `task.fields.detail` (with `detail_basis` and `detail_hash`) for
+   * every task of the plan, so exports and worker briefs read the same text. With a model gateway the
+   * `taskAuthor` role writes it through a session tree and a task whose packet hash is unchanged makes no
+   * call; otherwise, or when the model cannot produce a valid detail, the deterministic author's text is stored.
+   */
+  private async authorTaskDetails(
+    featurePlans: readonly FeaturePlanDocument[],
+    masterPlan: MasterPlan,
+    options: { readonly useModel: boolean; readonly parallelism: number },
+  ): Promise<void> {
+    try {
+      const nodeRows = this.stateDb.writer.all(
+        `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
+      ) as readonly Record<string, unknown>[];
+      const nodes = nodeRows.map((row) => ({
+        id: String(row.id),
+        kind: String(row.kind),
+        title: String(row.title),
+        text: typeof row.text === "string" ? row.text : "",
+        status: String(row.status),
+        fields: parseJsonRecord(row.fields),
+      }));
+      const world = planAuthorWorld({
+        nodes,
+        draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath), (event, error) => this.warn(event, error)),
+        featurePlans,
+        tasks: [],
+        masterPlan,
+      });
+      const stored = new Map<string, StoredTaskDetail>();
+      for (const node of nodes) {
+        if (node.fields.detail === undefined) continue;
+        stored.set(node.id, {
+          detail: node.fields.detail,
+          hash: typeof node.fields.detail_hash === "string" ? node.fields.detail_hash : undefined,
+          basis: typeof node.fields.detail_basis === "string" ? node.fields.detail_basis : undefined,
+        });
+      }
+      const authored = await authorTasks({
+        world,
+        port: (options.useModel ? this.taskAuthorPort() : undefined) ?? null,
+        stored,
+        parallelism: options.parallelism,
+        onFallback: (taskId, reason) => {
+          this.onLog?.("warn", "planning.task_author.fallback", { taskId, reason });
+        },
+      });
+      const kg = bindKnowledgeGraph(this.stateDb);
+      const mutations: Array<{ op: "update"; id: string; class: "compatible"; fields: Record<string, unknown> }> = [];
+      for (const node of nodes) {
+        const result = authored.get(node.id);
+        if (result === undefined || node.kind === "contract" || node.kind === "entity") continue;
+        if (result.cached && node.fields.detail_hash === result.hash) continue;
+        mutations.push({
+          op: "update",
+          id: node.id,
+          class: "compatible",
+          fields: { ...node.fields, detail: result.detail, detail_basis: result.basis, detail_hash: result.hash },
+        });
+      }
+      this.taskAuthorStats = {
+        tasks: authored.size,
+        cached: [...authored.values()].filter((item) => item.cached).length,
+        model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
+        calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0),
+      };
+      if (mutations.length === 0) return;
+      kg.commitChangeSet({
+        origin: "planner",
+        author: "task-author@1",
+        summary: `task detail for ${String(mutations.length)} tasks`,
+        nodes: mutations,
+      });
+    } catch (error) {
+      // The renderer derives the same detail offline, so a failed store only costs the cache.
+      this.onLog?.("warn", "planning.task_author.failed", { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** Counts from the last task-author pass, for tests and the run report. */
+  taskAuthorStats: { tasks: number; cached: number; model: number; calls: number } = { tasks: 0, cached: 0, model: 0, calls: 0 };
+
+  /**
+   * Session tree for the task author: a parent holding the plan-wide part as its snapshot, a fork per
+   * feature carrying the feature part, a fork per task carrying the task part. Undefined when the
+   * gateway or the state database cannot hold sessions.
+   */
+  private taskAuthorPort(): TaskAuthorPort | undefined {
+    const gateway = this.modelGateway;
+    if (gateway === undefined || typeof gateway.sessions !== "function") return undefined;
+    let db;
+    try {
+      db = sessionDbFromWriter(this.stateDb.writer);
+      if (!hasSessionTables(db)) return undefined;
+    } catch (error) {
+      this.warn("planning-stage.task_author_port.failed", error);
+      return undefined;
+    }
+    const sessions = gateway.sessions(new ModelSessionStore(db, this.now));
+    const projectId = this.stateDb.projectId;
+    const wrap = (session: ModelSession, open: (key: string) => ModelSession): TaskAuthorNode => {
+      const common = (meta: TaskAuthorCallMeta) =>
+        ({
+          taskId: meta.taskId,
+          feature: meta.featureId,
+          stage: "planning",
+          activityLabel: `${meta.taskId} · task-author`,
+          ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
+        }) as const;
+      return {
+        fork: (key) => {
+          // A new run starts a fresh conversation; the previous one stays for audit.
+          let child = open(key);
+          if (child.history().length > 0) {
+            child.close();
+            child = open(key);
+          }
+          return wrap(child, (inner) => child.fork(inner));
+        },
+        prime: (text) => session.prime(text),
+        ask: async (instruction, meta) => {
+          const result = await session.ask({
+            instruction,
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+            expectJson: true,
+            ...common(meta),
+          });
+          return isJsonRecord(result.parsed) ? result.parsed : null;
+        },
+        repair: async (violations, meta) => {
+          const result = await session.repair({ violations: [...violations], schemaId: TASK_DETAIL_SCHEMA, ...common(meta) });
+          return isJsonRecord(result.parsed) ? result.parsed : null;
+        },
+      };
+    };
+    return {
+      open: (shared) => {
+        const revision = createHash("sha256").update(JSON.stringify(shared)).update(TASK_AUTHOR_PROMPT_VERSION).digest("hex").slice(0, 16);
+        const parent = sessions.open({
+          projectId,
+          stage: "task-author",
+          key: "tasks",
+          revision,
+          role: "taskAuthor",
+          rolePrompt: `${TASK_AUTHOR_ROLE_PROMPT}\n${TASK_AUTHOR_SCHEMA_GUIDE}`,
+          stageGuide: TASK_AUTHOR_STAGE_GUIDE,
+          snapshot: shared,
+          promptVersion: TASK_AUTHOR_PROMPT_VERSION,
+        });
+        return wrap(parent, (key) => parent.fork(key));
+      },
+    };
+  }
+
+  /** Logs a swallowed failure at warn level with a redacted description of the error. */
+  private warn(event: string, error: unknown, extra: Record<string, unknown> = {}): void {
+    this.onLog?.("warn", event, { ...extra, ...describeError(error) });
+  }
+
+  /** Persists the ownership map as node `plan:ownership` so later stages and the renderer can read it. */
+  private storeOwnershipNode(map: OwnershipMap, plan: MasterPlan): void {
+    const kg = bindKnowledgeGraph(this.stateDb);
+    const exists = (
+      this.stateDb.writer.all("SELECT id FROM nodes WHERE id = ?", ["plan:ownership"]) as readonly unknown[]
+    ).length > 0;
+    if (exists) return;
+    kg.commitChangeSet({
+      origin: "planner",
+      author: "ownership-map@1",
+      summary: `ownership map for ${plan.planId}`,
+      nodes: [
+        {
+          op: "create",
+          id: "plan:ownership",
+          kind: "plan",
+          title: "Ownership map",
+          text: JSON.stringify({
+            endpointOwner: Object.fromEntries(map.endpointOwner),
+            entityWriter: Object.fromEntries(map.entityWriter),
+            featureEdges: map.featureEdges,
+            skippedEdges: map.skippedEdges,
+            foundation: map.foundation,
+          }),
+          status: "active",
+          fields: { record: "ownership_map", planId: plan.planId },
+        },
+      ],
+      edges: [],
+    });
   }
 
   private commitMasterPlanIdempotent(plan: MasterPlan): void {
@@ -1801,7 +2301,7 @@ export class PlanningStage {
           level,
           writeScope: task.writeScope,
           primaryFiles: task.files,
-          responsibilities: [task.behaviors[0]],
+          responsibilities: [...task.behaviors],
           touches: task.touches,
           mustBandTokens: 400,
           mustTokenAttribution: implementedRequirementIds.map((reqId) => ({ nodeId: reqId, tokens: 200 })),
@@ -1959,7 +2459,8 @@ export class PlanningStage {
       const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: this.workspaceDir, encoding: "utf8" });
       const sha = (result.stdout ?? "").trim();
       if (result.status === 0 && /^[0-9a-f]{40}$/i.test(sha)) return sha;
-    } catch {
+    } catch (error) {
+      this.warn("planning-stage.workspace_head.failed", error);
       return "HEAD";
     }
     return "HEAD";
@@ -2103,10 +2604,12 @@ export class PlanningStage {
       durationMinutes: task.taskId.startsWith("integration-") ? 25 : 20,
     }));
 
-    const preview = builder.buildFromMasterPlan(masterPlan, {
-      workItemId,
-      extraWave1Tasks,
+    const built = builder.build({
+      ...planRequestFromMasterPlan(masterPlan, { workItemId, extraWave1Tasks }),
+      pricingAtMs: this.now(),
     });
+    const tokenRows = this.modelGateway?.tokenLedger?.byStage() ?? [];
+    const preview = tokenRows.length > 0 ? { ...built, tokenSummary: tokenRows } : built;
 
     return {
       preset: preview.preset,
@@ -2189,7 +2692,7 @@ export class PlanningStage {
     const exportResult = await exporter.exportAll();
     const viewsDir = path.join(this.workspaceDir, ".harness", "views");
 
-    const savedPlans = readFeaturePlanFiles(path.join(args.plansExportDir, "features"));
+    const savedPlans = readFeaturePlanFiles(path.join(args.plansExportDir, "features"), (event, error) => this.warn(event, error));
     fs.rmSync(args.plansExportDir, { recursive: true, force: true });
     await mkdir(args.plansExportDir, { recursive: true });
     const written = renderGoldPlanPack(args.plansExportDir, {
@@ -2201,7 +2704,7 @@ export class PlanningStage {
         status: String(row.status),
         fields: parseJsonRecord(row.fields),
       })),
-      draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath)),
+      draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath), (event, error) => this.warn(event, error)),
       featurePlans: savedPlans,
       tasks: args.compiledTasks.map((task) => ({
         id: task.taskId,
@@ -2213,6 +2716,7 @@ export class PlanningStage {
         dependsOn: [...task.dependsOn],
       })),
       traceabilityPassed: args.traceability.passed,
+      masterPlan: args.masterPlan,
     });
     for (const filePath of written) this.emitCreatedFile(filePath);
 
@@ -2872,7 +3376,7 @@ function specItemId(id: string): string {
   return `SI-${id}`;
 }
 
-function readCheckpointDraft(projectDataDir: string): unknown {
+function readCheckpointDraft(projectDataDir: string, onWarn?: (event: string, error: unknown) => void): unknown {
   const file = path.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
   if (!fs.existsSync(file)) return null;
   try {
@@ -2880,20 +3384,22 @@ function readCheckpointDraft(projectDataDir: string): unknown {
     const raw = parsed.stages?.architecture?.accepted?.synthesis?.lastDraftRaw;
     if (typeof raw !== "string" || raw.length === 0) return null;
     return JSON.parse(raw) as unknown;
-  } catch {
+  } catch (error) {
+    onWarn?.("planning-stage.read_checkpoint_draft.failed", error);
     return null;
   }
 }
 
-function readFeaturePlanFiles(dir: string): unknown[] {
+function readFeaturePlanFiles(dir: string, onWarn?: (event: string, error: unknown) => void): unknown[] {
   if (!fs.existsSync(dir)) return [];
   const plans: unknown[] = [];
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith(".json")) continue;
     try {
       plans.push(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as unknown);
-    } catch {
+    } catch (error) {
       // A torn feature file is skipped; the checkpoint still holds the plan.
+      onWarn?.("planning-stage.read_feature_plan_files.failed", error);
     }
   }
   return plans;

@@ -8,6 +8,7 @@ export type { BundleFileName, DiagnosticsBundleRequest } from "./bundle-exporter
 export { runSafeCacheCleanup } from "./cache-cleanup.js";
 export { CrashDumpIndexer, LOCAL_CRASH_REPORTER } from "./crash-dump-indexer.js";
 export type { CrashDumpIndexerOptions } from "./crash-dump-indexer.js";
+export { describeError, type DescribedError } from "./describe-error.js";
 export { LocalPacketSecurityRedactor, REDACTED_SECRET } from "./local-redactor.js";
 export { ArrayLogReader } from "./log-reader.js";
 export { DiagnosticsMetricsAggregator } from "./metrics-aggregator.js";

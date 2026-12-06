@@ -1,0 +1,39 @@
+{
+  "stages": {
+    "narrativeWriter": {
+      "calls": 4,
+      "input": 1005,
+      "hit": 576,
+      "miss": 429,
+      "output": 16,
+      "reasoning": 0
+    },
+    "taskAuthor": {
+      "calls": 14,
+      "input": 11432,
+      "hit": 8832,
+      "miss": 2600,
+      "output": 4548,
+      "reasoning": 0
+    }
+  },
+  "missing": [],
+  "totalTokens": 17001,
+  "cacheHitRatio": {
+    "taskAuthor": 0.7725682295311407,
+    "narrativeWriter": 0.573134328358209
+  },
+  "targets": {
+    "fanOutHitRatio": 0.8,
+    "fixtureFloor": 0.75,
+    "rubricMean": 8
+  },
+  "rubric": {
+    "mean": 8.571428571428571,
+    "min": 8
+  },
+  "gates": {
+    "tasksParsed": 14,
+    "zeroMisses": true
+  }
+}

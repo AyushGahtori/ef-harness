@@ -290,7 +290,9 @@ describe("zero-token full lifecycle simulation", () => {
     expect(result.featurePlans).toHaveLength(10);
     expect(result.traceability.passed).toBe(true);
     expect(result.compilation.ok).toBe(true);
-    expect(result.compilation.repairRounds).toBeGreaterThan(0);
+    // Q04: a file outside the feature root is rejected while the plan is validated (and repaired), so
+    // the colliding src/shared/db.ts never reaches graph compilation.
+    expect(repairNotes.some((note) => note.includes("file_outside_feature_root") || note.includes("outside src/"))).toBe(true);
     expect(result.compiledTasks.length).toBeGreaterThan(0);
     expect(result.planPreview.preset.length).toBeGreaterThan(0);
     expect(fs.existsSync(result.exportedFiles.plansDir)).toBe(true);
@@ -298,6 +300,39 @@ describe("zero-token full lifecycle simulation", () => {
     expect(shared).toEqual([]);
     expect(repairNotes.some((note) => note.includes("zero_assertions"))).toBe(true);
     expect(maxInFlight).toBeGreaterThanOrEqual(2);
+  }, 120_000);
+
+  it("Q04: the deterministic planner writes only under src/features/<slug>/", async () => {
+    const specs = swipeMatchSpecs();
+    const features = specs.features.map((feature) => ({ ...feature, writePaths: [`src/features/${feature.slug}/**`] }));
+    const root = tempDir("ef-plan-roots-");
+    const stateDb = openProjectStateDb({ projectId: "swipematch", rootDir: root });
+    closers.push(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+    const planning = new PlanningStage({
+      stateDb,
+      workspaceDir: path.join(root, "workspace"),
+      now: () => 1_700_000_000_000,
+      flightRecorder: undefined,
+    });
+    const result = await planning.run({
+      projectId: "swipematch",
+      projectKind: "web_saas",
+      features,
+      requirements: specs.requirements,
+      maxLeafTasksTotal: 40,
+    });
+    if (!result.ok) throw new Error(`Planning rejected (${result.reason}): ${result.message}`);
+    const slugs = new Map(features.map((feature) => [feature.id, feature.slug]));
+    const outside: string[] = [];
+    for (const plan of result.featurePlans) {
+      const rootPrefix = `src/features/${slugs.get(plan.featureId) ?? ""}/`;
+      for (const task of [...plan.tasks, plan.integration]) {
+        for (const file of task.files) if (!file.startsWith(rootPrefix) && !file.startsWith(`tests/${slugs.get(plan.featureId) ?? ""}/`)) outside.push(file);
+      }
+    }
+    expect(outside).toEqual([]);
   }, 120_000);
 
   it("strips OpenCode token caps when DeepSeek thinking is enabled", async () => {

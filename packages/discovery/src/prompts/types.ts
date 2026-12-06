@@ -251,6 +251,11 @@ export interface ModelCompletionRequest {
   readonly role: ModelCallRole;
   readonly promptId: DiscoveryPromptId;
   readonly prompt: string;
+  /**
+   * The same prompt split for caching: `stable` (transcript first) and `volatile` (instruction
+   * last). `prompt` is their join. Gateways send them as two user messages.
+   */
+  readonly promptParts?: { readonly stable: string; readonly volatile: string };
 }
 
 export interface ModelCompletion {

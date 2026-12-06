@@ -1311,6 +1311,10 @@ export class PipelineOrchestrator {
     const status = typeof event.payload.status === "string" ? event.payload.status : "";
     const projectId = typeof event.payload.projectId === "string" ? event.payload.projectId : "";
     if (stage.length === 0) return event;
+    if (status === "complete" && event.payload.resumedFromCheckpoint !== true) {
+      // One `model.stage_tokens` log line per finished stage (a no-op when the stage made no model call).
+      (this.modelGateway as { endStage?: (stage: string) => unknown }).endStage?.(stage);
+    }
     const key = `${projectId}:${stage}`;
     if (status === "started") {
       if (!this.stageStartedAt.has(key)) this.stageStartedAt.set(key, this.now());
@@ -1590,11 +1594,7 @@ export function buildPlanningInputs(
             buildPlannedEndpoint(slug, route, epIdx),
           );
           const screenPaths = featureRoutes?.screens ?? [];
-          const writePaths = buildFeatureWritePaths(
-            slug,
-            topologyDirs,
-            endpoints.map((ep) => ep.path),
-          );
+          const writePaths = buildFeatureWritePaths(slug, topologyDirs);
           return {
             id: node.id,
             slug,
@@ -1615,7 +1615,7 @@ export function buildPlanningInputs(
             dependsOn: [],
             verticalSlice: true,
             surface,
-            writePaths: buildFeatureWritePaths("core", topologyDirs, []),
+            writePaths: buildFeatureWritePaths("core", topologyDirs),
           },
         ];
 
@@ -1993,14 +1993,14 @@ function collectRoutesByFeature(
   return result;
 }
 
-function buildFeatureWritePaths(
-  slug: string,
-  topologyDirs: readonly string[],
-  _endpoints: readonly string[],
-): string[] {
+/** The one directory a feature writes under, decided by the locked `arch:topology` directories. */
+export function featureRootFor(slug: string, topologyDirs: readonly string[]): string {
   const normalized = topologyDirs.map((dir) => dir.replace(/\\/g, "/"));
-  const featureRoot = normalized.find((dir) => dir.includes("src/features")) ? `src/features/${slug}` : `src/${slug}`;
-  return [`${featureRoot}/**`, `tests/${slug}/**`];
+  return normalized.find((dir) => dir.includes("src/features")) ? `src/features/${slug}` : `src/${slug}`;
+}
+
+function buildFeatureWritePaths(slug: string, topologyDirs: readonly string[]): string[] {
+  return [`${featureRootFor(slug, topologyDirs)}/**`];
 }
 
 export function planningContractFromNode(
@@ -2016,7 +2016,8 @@ export function planningContractFromNode(
   const ownerSlug = (features.find((feature) => feature.id === owner)?.slug ?? owner.replace(/^F-/, "")).toLowerCase();
   const schemaText = typeof node.fields.schema_text === "string" && node.fields.schema_text.length > 0 ? node.fields.schema_text : node.text;
   const route = realHttpRoute(node.fields, schemaText);
-  const method = route.match(/^(GET|POST|PUT|PATCH|DELETE)\b/)?.[1];
+  const declaredMethod = typeof node.fields.method === "string" ? node.fields.method.toUpperCase() : undefined;
+  const method = declaredMethod ?? route.match(/^(GET|POST|PUT|PATCH|DELETE)\b/)?.[1] ?? schemaText.match(/\b(GET|POST|PUT|PATCH|DELETE)\s+\//)?.[1];
   const usesFeatures = topologyDirs.some((dir) => dir.replace(/\\/g, "/").includes("src/features"));
   const platform = owner === "phase0-foundation" || owner === "F-Platform";
   const entryPoint = platform
@@ -2034,7 +2035,26 @@ export function planningContractFromNode(
     schemaText,
     ...(method ? { method } : {}),
     ...(Array.isArray(node.fields.consumers) ? { consumers: node.fields.consumers.filter((item): item is string => typeof item === "string") } : {}),
+    ...(typeof node.fields.response_type === "string" ? { responseType: node.fields.response_type } : {}),
+    ...(typeof node.fields.request_type === "string" ? { requestType: node.fields.request_type } : {}),
+    ...(readContractStatuses(node.fields.statuses).length > 0 ? { statuses: readContractStatuses(node.fields.statuses) } : {}),
   };
+}
+
+function readContractStatuses(value: unknown): { code: number; errorCode?: string; when: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.code !== "number" || typeof record.when !== "string") return [];
+    return [
+      {
+        code: record.code,
+        ...(typeof record.error_code === "string" ? { errorCode: record.error_code } : {}),
+        when: record.when,
+      },
+    ];
+  });
 }
 
 export function planningEntityFromNode(
@@ -2106,4 +2126,4 @@ function buildPlannedEndpoint(
     response: `${toPascalCase(slug || "Feature")}Response`,
     errors: ["400", "500"],
   };
-}
+}

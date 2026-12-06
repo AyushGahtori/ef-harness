@@ -108,13 +108,13 @@ export interface TurnLogRow {
 export type ContextMessage =
   | {
       readonly role: "system";
-      readonly zone: 1 | 2 | 3 | 4;
+      readonly zone: 1 | 2 | 3;
       readonly content: string;
     }
   | {
       readonly role: "user";
-      readonly zone: 5 | 6;
-      readonly kind: "history_marker" | "brief" | "progress_note" | "tail";
+      readonly zone: 4 | 5 | 6;
+      readonly kind: "working_memory" | "history_marker" | "brief" | "progress_note" | "tail";
       readonly content: string;
     }
   | {

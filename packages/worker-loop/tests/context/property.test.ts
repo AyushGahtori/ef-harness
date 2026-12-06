@@ -79,3 +79,76 @@ describe("atomic tool-pair compaction", () => {
     );
   });
 });
+
+describe("cache-prefix property", () => {
+  const builder = new WorkerContextBuilder();
+
+  function build(historyLength: number, salt: number, contextWindow: number, workingNote: string) {
+    const history: HistoryStep[] = Array.from({ length: historyLength }, (_, index) => {
+      const step = index + 1;
+      return {
+        step,
+        assistantText: `assistant ${step} ${salt}`,
+        reasoning: [{ kind: "reasoning" as const, opaque: `OPAQUE:${step}:${salt}` }],
+        toolCalls:
+          step % 3 === 0
+            ? []
+            : [
+                {
+                  id: `tool-${step}-0`,
+                  name: "read_file",
+                  input: { path: `src/f${step}.ts` },
+                  resultSummary: `summary ${step}`,
+                  content: `body ${step} ${salt}`,
+                  artifactIds: [`ART-${step}`],
+                },
+              ],
+      };
+    });
+    const result = builder.buildRequest({
+      packet: packet(),
+      modelProfile: profile(contextWindow),
+      workingMemory: memory({ learnedFacts: [workingNote] }),
+      history,
+      step: historyLength + 1,
+    });
+    if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+    return result;
+  }
+
+  /** Everything before working memory (zone 4) and the tail (zone 6). */
+  function historyPrefix(result: ReturnType<typeof build>): string[] {
+    const cut = result.messages.findIndex((message) => message.zone === 4);
+    return result.messages.slice(0, cut).map((message) => JSON.stringify(message));
+  }
+
+  it("step N+1 starts with step N up to the end of history, for 20 random histories", () => {
+    assert(
+      property(integer({ min: 1, max: 14 }), integer({ min: 0, max: 9_999 }), (stepCount, salt) => {
+        const first = build(stepCount, salt, 1_000_000, `note at step ${stepCount}`);
+        const second = build(stepCount + 1, salt, 1_000_000, `note at step ${stepCount + 1}`);
+        const a = historyPrefix(first);
+        const b = historyPrefix(second);
+        expect(b.slice(0, a.length)).toEqual(a);
+        expect(first.zones[3].text).not.toBe(second.zones[3].text);
+      }),
+      { numRuns: 20, seed: 9 },
+    );
+  });
+
+  it("rewrites the collapsed history prefix at most once per block, not on every step", () => {
+    const window = 1_000_000;
+    let rewrites = 0;
+    let previous: string[] | null = null;
+    for (let count = 1; count <= 40; count += 1) {
+      const current = historyPrefix(build(count, 7, window, `n${count}`));
+      if (previous !== null && JSON.stringify(current.slice(0, previous.length)) !== JSON.stringify(previous)) {
+        rewrites += 1;
+      }
+      previous = current;
+    }
+    // 40 steps, verbatim window 16 on a 1M model, blocks of 8: at most (40-16)/8 = 3 rewrites.
+    expect(rewrites).toBeLessThanOrEqual(3);
+    expect(rewrites).toBeGreaterThan(0);
+  });
+});

@@ -1,4 +1,4 @@
-import type { ContractInput, DiagnosticEntry, EntityInput, RequirementInput } from "./types.js";
+import type { ArchitectureContext, ContractInput, DiagnosticEntry, EntityInput, RequirementInput } from "./types.js";
 
 /**
  * Local port for Task 084 `JitFeatureArchitectureSynthesizer`.
@@ -48,4 +48,6 @@ export interface PlanContext {
   readonly requirements: readonly RequirementInput[];
   readonly contracts: readonly ContractInput[];
   readonly entities: readonly EntityInput[];
+  /** Optional (Q04). When set, validation also enforces the feature root and the endpoint rules. */
+  readonly architectureContext?: ArchitectureContext;
 }

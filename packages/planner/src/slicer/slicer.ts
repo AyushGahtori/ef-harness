@@ -105,11 +105,13 @@ export class KnowledgePacketSlicer implements SlicerPromotionHook {
       collected.effectiveTags,
       graph.epoch,
     );
-    const must = promoted.filter((item) => item.band === "must");
+    let must = promoted.filter((item) => item.band === "must");
+    // The task detail is part of MUST for layout, but it never decides a split recommendation:
+    // the refusal guard sees the plan facts only, and the detail yields below if the brief is too long.
     const refusal = this.guard.inspect({
       taskId: graph.taskId,
       level,
-      sources: must.map((item) => ({ id: item.id, title: item.title, tokens: countTokens(item.text) })),
+      sources: must.filter((item) => !item.kind.startsWith("task_")).map((item) => ({ id: item.id, title: item.title, tokens: countTokens(item.text) })),
     });
     if (refusal) throw refusal;
 
@@ -153,7 +155,15 @@ export class KnowledgePacketSlicer implements SlicerPromotionHook {
       could = mergeCould(baseCould, dropped);
       text = this.render(level, request.project, collected, must, kept, could, headers);
     }
-    const total = countTokens(text);
+    let total = countTokens(text);
+    // Steps and edge cases are never trimmed; the invariant rule text and handoffs are the first to go.
+    for (const kind of ["task_handoffs", "task_invariants"]) {
+      if (total <= LEVEL_BUDGETS[level].hardCeiling) break;
+      if (!must.some((item) => item.kind === kind)) continue;
+      must = must.filter((item) => item.kind !== kind);
+      text = this.render(level, request.project, collected, must, kept, could, headers);
+      total = countTokens(text);
+    }
     if (total > LEVEL_BUDGETS[level].hardCeiling) {
       const overflow = this.guard.inspect({
         taskId: graph.taskId,

@@ -1268,3 +1268,88 @@ function currentEdges(stateDb: ReturnType<typeof openProjectStateDb>): readonly 
     "SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL",
   ) as readonly { src: string; type: string; dst: string }[];
 }
+
+describe("ArchitectureStage conversation and patch repair", () => {
+  it("repairs by patch inside one persisted session whose repair request starts with the first request's bytes", async () => {
+    const { ModelSessions } = await import("../../src/models/model-session.js");
+    const { layoutToTurn } = await import("../../src/models/prompt-layout.js");
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-arch-session-"));
+    dirs.push(rootDir);
+    const stateDb = openProjectStateDb({ projectId: "horse-tinder", rootDir });
+    closers.unshift(() => {
+      if (!stateDb.isClosed()) stateDb.close();
+    });
+
+    const broken = createHorseTinderSkeleton({ omitRequirements: ["REQ-SWIPE"] });
+    const swipeIndex = broken.feature_map.findIndex((entry) => entry.id === "F-Swipe");
+    const script = [
+      JSON.stringify(broken),
+      JSON.stringify({
+        patch: [{ op: "add", path: `/feature_map/${String(swipeIndex)}/requirements/-`, value: "REQ-SWIPE" }],
+      }),
+    ];
+    const seen: Array<{ role: string; input: { layout?: { role: string; history: unknown[] }; taskProfile?: { kind: string } } }> = [];
+    const gateway = {
+      adapterForRole: () => ({ completeTurn: () => Promise.reject(new Error("sessions must be used")) }),
+      sessions: (store: ConstructorParameters<typeof ModelSessions>[1]) =>
+        new ModelSessions(
+          {
+            async completeRoleTurn(role, input) {
+              seen.push({ role, input: input as never });
+              const text = script[seen.length - 1] ?? "{}";
+              return {
+                role,
+                provider: "deepseek",
+                model: "fake",
+                text,
+                parsed: JSON.parse(text) as Record<string, unknown>,
+                usage: {
+                  inputTokens: 100,
+                  outputTokens: 10,
+                  cacheCreationInputTokens: 0,
+                  cacheReadInputTokens: seen.length === 1 ? 0 : 80,
+                  reasoningTokens: 0,
+                  totalTokens: 110,
+                  costMicroUsd: 1,
+                },
+                costMicroUsd: 1,
+              } as never;
+            },
+          },
+          store,
+        ),
+    };
+    const stage = new ArchitectureStage({
+      stateDb,
+      modelGateway: gateway as never,
+      now: () => 1_700_000_000_000,
+    });
+
+    const result = await stage.run({ projectId: "horse-tinder", revisionId: "rev-sess", ...horseTinderStageInputs() });
+    expect(result.status).toBe("accepted");
+    // Q08: after the lock the narrative writer asks on its own sessions and its own role.
+    expect(seen.slice(2).every((call) => call.role === "narrativeWriter")).toBe(true);
+    expect(seen.slice(0, 2).every((call) => call.role === "architect")).toBe(true);
+    expect(seen[1]?.input.taskProfile).toEqual({ kind: "patch_repair" });
+
+    // The repair request's messages start with the first request's messages plus the draft.
+    const firstTurn = layoutToTurn(seen[0]!.input.layout as never);
+    const repairTurn = layoutToTurn(seen[1]!.input.layout as never);
+    expect(repairTurn.systemPrompt).toBe(firstTurn.systemPrompt);
+    expect(repairTurn.messages.slice(0, 1)).toEqual(firstTurn.messages);
+    expect(repairTurn.messages[1]).toEqual({ role: "assistant", text: script[0] });
+    expect(repairTurn.messages).toHaveLength(3);
+    expect(repairTurn.messages[2]?.text).toContain("RFC 6902");
+    expect(repairTurn.messages.map((m) => m.text).join("\n")).not.toContain("previous architecture JSON below");
+
+    // The conversation is on disk, with the cache numbers of the repair turn.
+    const turns = stateDb.writer.all(
+      `SELECT t.seq, t.role, t.cache_hit_tokens, t.cache_miss_tokens FROM model_session_turns t
+         JOIN model_sessions s ON s.id = t.session_id WHERE s.stage = 'architecture' ORDER BY t.seq`,
+    ) as Array<{ seq: number; role: string; cache_hit_tokens: number | null; cache_miss_tokens: number | null }>;
+    expect(turns.map((turn) => turn.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(turns[3]).toMatchObject({ cache_hit_tokens: 80, cache_miss_tokens: 20 });
+    const sessionRows = stateDb.writer.all("SELECT stage, key, revision FROM model_sessions WHERE stage = 'architecture'") as Array<Record<string, unknown>>;
+    expect(sessionRows).toEqual([{ stage: "architecture", key: "system", revision: "rev-sess" }]);
+  });
+});

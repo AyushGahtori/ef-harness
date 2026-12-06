@@ -185,6 +185,9 @@ export {
   parseManifest,
   renameReplacing,
   renderGoldPlanPack,
+  authorPlanDetails,
+  planAuthorWorld,
+  planNarrativeFacts,
   renderViewTree,
   retryDelayMs,
   serializeManifest,
@@ -557,9 +560,13 @@ export {
   MasterPlanStore,
   PaperworkBudgetEnvelopeAllocator,
   Phase0RecipeGenerator,
+  buildOwnershipMap,
   ledgerRows,
+  mergeFeatureEdges,
+  ownershipFor,
   validateMasterPlan,
 } from "./master-plan/index.js";
+export type { OwnershipDuplicate, OwnershipMap } from "./master-plan/index.js";
 export type {
   CurrencyKind,
   FeatureInput as MasterPlanFeatureInput,
@@ -589,8 +596,14 @@ export {
   featureJourneyTestPath,
   renderFeatureJourneyScript,
   splitModuleExport,
+  MAX_BEHAVIORS,
+  buildArchitectureContextView,
 } from "./feature-plan/index.js";
 export type {
+  ArchitectureContext,
+  ContractStatusInput,
+  EndpointInput,
+  UpstreamExportInput,
   FeaturePlanDocument,
   HeldBackCase,
   ModelRoster as FeaturePlanModelRoster,
@@ -1182,3 +1195,53 @@ export type {
   RevisionRoute,
   SpendGuard,
 } from "./plan-preview/index.js";
+export * from "./plan-quality/index.js";
+export { PLANNER_PROMPTS } from "./prompts/index.js";
+export {
+  MAX_NARRATIVE_REPAIRS,
+  NARRATIVE_PROMPT_VERSION,
+  deriveNarrative,
+  knownIdsOf as narrativeKnownIds,
+  narrativeSections,
+  validateNarrative,
+  writeNarrative,
+} from "./system-arch/narrative-writer.js";
+export type {
+  NarrativeFacts,
+  NarrativeNode,
+  NarrativeParagraph,
+  NarrativePort,
+  NarrativeSectionDoc,
+  NarrativeSectionKind,
+  NarrativeSectionPlan,
+  WriteNarrativeInput,
+} from "./system-arch/narrative-writer.js";
+export { NARRATIVE_ROLE_PROMPT, NARRATIVE_SCHEMA_GUIDE, NARRATIVE_STAGE_GUIDE } from "./system-arch/narrative-prompt.js";
+export {
+  AUTHOR_BLOCKLIST,
+  MAX_TASK_AUTHOR_REPAIRS,
+  TASK_AUTHOR_PROMPT_VERSION,
+  TASK_AUTHOR_ROLE_PROMPT,
+  TASK_AUTHOR_SCHEMA_GUIDE,
+  TASK_AUTHOR_STAGE_GUIDE,
+  authorTasks,
+  taskDetailHash,
+  TASK_DETAIL_LIMITS,
+  TASK_DETAIL_SCHEMA,
+  buildTaskContextPacket,
+  deterministicTaskDetail,
+  parseTaskDetail,
+  validateTaskDetail,
+  validationContextFor,
+} from "./task-author/index.js";
+export type {
+  AuthoredTask,
+  AuthorTasksInput,
+  AuthorWorld,
+  StoredTaskDetail,
+  TaskAuthorCallMeta,
+  TaskAuthorNode,
+  TaskAuthorPort,
+  TaskContextPacket,
+  TaskDetail,
+} from "./task-author/index.js";

@@ -199,8 +199,10 @@ export function renderContext(assembly: Assembly): RenderedContext {
     { role: "system", zone: 1, content: zone1 },
     { role: "system", zone: 2, content: zone2 },
     { role: "system", zone: 3, content: zone3 },
-    { role: "system", zone: 4, content: zone4 },
+    // History comes before working memory: working memory changes every step, so placing it
+    // after the append-only history keeps everything up to the end of history a cache prefix.
     ...history.messages,
+    { role: "user", zone: 4, kind: "working_memory", content: zone4 },
     { role: "user", zone: 6, kind: "tail", content: zone6 },
   ];
   const prefixText = `${zone1}\n${zone2}`;
@@ -209,7 +211,8 @@ export function renderContext(assembly: Assembly): RenderedContext {
     messages,
     prefixText,
     prefixHash: sha256Hex(prefixText),
-    text: zones.map((item) => item.text).join("\n"),
+    // Text follows message order: 1, 2, 3, 5 (history), 4 (working memory), 6.
+    text: [zone1, zone2, zone3, history.text, zone4, zone6].join("\n"),
     verbatimStepNumbers: assembly.steps.filter((step) => step.mode === "verbatim").map((step) => step.step),
   };
 }

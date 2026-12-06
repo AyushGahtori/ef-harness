@@ -465,6 +465,7 @@ export {
   parseContractOutput,
   withHonestExit,
 } from "./prompts/index.js";
+export { definePrompt, promptHashTable, promptTextHash, promptVersionId, type PromptEntry } from "./prompts/prompt-entry.js";
 export type {
   ApprovedBasis,
   AskOwnerResponderV1,
@@ -724,3 +725,11 @@ export type {
   WindowKind as UsageWindowKind,
   PricingSource as UsagePricingSource,
 } from "./usage-receipt-ledger.js";
+export {
+  JsonPatchError,
+  applyJsonPatch,
+  escapePointerToken,
+  parsePatchResponse,
+  parsePointer,
+} from "./json-patch/index.js";
+export type { JsonPatchOp, JsonValue } from "./json-patch/index.js";

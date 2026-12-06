@@ -1,3 +1,4 @@
+import { parseTaskDetail } from "../task-author/schema.js";
 import { hashCanonical } from "./canonical.js";
 import { compareText } from "./tokens.js";
 import { leakAssertion, isSealedOracle } from "./oracle.js";
@@ -17,6 +18,10 @@ import {
 const KIND_ORDER = [
   "task",
   "scope",
+  "task_steps",
+  "task_edge_cases",
+  "task_invariants",
+  "task_handoffs",
   "spec_item",
   "edge_case",
   "entity",
@@ -65,6 +70,7 @@ export function collectSlice(graph: SliceGraph, catalog: readonly RuleSpec[]): C
     raw.push(scopeItem("write-scope", "write scope", writeScope.join(" ")));
   }
   raw.push(scopeItem("read-boundary", "read boundary", readScope.join(" ")));
+  raw.push(...detailItems(task, graph.nodes));
 
   for (const edge of graph.edges) {
     const otherId = otherEnd(edge, task.id);
@@ -177,6 +183,37 @@ export function collectSlice(graph: SliceGraph, catalog: readonly RuleSpec[]): C
   };
 }
 
+/**
+ * Q09: when the task carries `fields.detail`, four extra MUST sections reach the worker:
+ * steps, edge cases, invariants (with the expanded source rule text) and handoffs.
+ * They are MUST so the should-band trim never removes them.
+ */
+function detailItems(task: SliceNode, nodes: readonly SliceNode[]): SliceItem[] {
+  if (task.fields.detail === undefined) return [];
+  const detail = parseTaskDetail(task.fields.detail).detail;
+  if (!detail) return [];
+  const byId = new Map(nodes.map((node) => [node.id, node] as const));
+  const section = (id: string, title: string, lines: readonly string[]): SliceItem[] =>
+    lines.length === 0 ? [] : [scopeItem(`${task.id}:${id}`, title, lines.join("\n"), `task_${id}`, ["task-detail"])];
+  const steps = detail.scope_steps.map((step, index) => `${index + 1}. ${step.title} (${step.file}): ${step.detail}`);
+  const edges = detail.edge_cases.map((item) => `- ${item.case}: ${item.handling}`);
+  const invariants = detail.invariants.map((item) => {
+    const source = byId.get(item.source_id);
+    const expanded = source && source.text.trim() ? ` [${item.source_id}] ${source.text.trim()}` : ` [${item.source_id}]`;
+    return `- ${item.name}: ${item.rule}${expanded}`;
+  });
+  const handoffs = [
+    ...detail.exports.map((item) => `- exports ${item.kind} ${item.name}: ${item.signature}`),
+    ...detail.handoff_to.map((item) => `- hands to ${item.task}: ${item.what}`),
+  ];
+  return [
+    ...section("steps", "scope steps", steps),
+    ...section("edge_cases", "edge cases", edges),
+    ...section("invariants", "invariants", invariants),
+    ...section("handoffs", "handoffs", handoffs),
+  ];
+}
+
 function includeDirect(edge: SliceEdge, other: SliceNode, tags: readonly string[]): SliceItem | null {
   if (edge.type === "implements" || edge.type === "handles_edge_case") {
     return itemFromNode(other, normalizeKind(other), "must", ["direct-edge"], relevance(other, 90), null);
@@ -280,16 +317,16 @@ function syntheticRule(spec: RuleSpec, reasons: readonly string[]): SliceItem {
   };
 }
 
-function scopeItem(id: string, title: string, text: string): SliceItem {
+function scopeItem(id: string, title: string, text: string, kind = "scope", reasons: readonly string[] = ["write-boundary"]): SliceItem {
   return {
     id,
-    kind: "scope",
+    kind,
     title,
     text,
     band: "must",
     version: 1,
     contentHash: hashCanonical({ id, text }),
-    reasons: ["write-boundary"],
+    reasons: [...reasons],
     relevance: 100,
     contractRole: null,
     synthetic: true,
