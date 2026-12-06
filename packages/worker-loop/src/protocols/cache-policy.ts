@@ -22,6 +22,25 @@ export interface CachePolicy {
 /** The Anthropic API allows at most four `cache_control` breakpoints per request. */
 export const ANTHROPIC_MAX_CACHE_BREAKPOINTS = 4;
 
+/** Enforces Anthropic's 4-breakpoint cap across system, tools, and messages (matching `@opencode/ai` lowering). */
+export class AnthropicBreakpointBudget {
+  private remaining: number;
+
+  constructor(limit = ANTHROPIC_MAX_CACHE_BREAKPOINTS) {
+    this.remaining = Math.max(0, Math.floor(limit));
+  }
+
+  take(): boolean {
+    if (this.remaining <= 0) return false;
+    this.remaining -= 1;
+    return true;
+  }
+
+  get left(): number {
+    return this.remaining;
+  }
+}
+
 export function cachingEnabled(policy: CachePolicy | undefined): boolean {
   return policy?.mode !== "off";
 }

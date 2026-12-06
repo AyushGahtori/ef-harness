@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AnthropicBreakpointBudget,
   openAiCacheBodyFields,
   prepareAnthropicMessages,
   prepareOpenAICompatibleChat,
@@ -167,5 +168,29 @@ describe("blank prefix zones", () => {
     );
     const messages = (prepared.body as unknown as { messages: Array<{ role: string; content: string }> }).messages;
     expect(messages[0]).toEqual({ role: "system", content: "Kernel rules." });
+  });
+});
+
+describe("Caching K2 parity with @opencode/ai", () => {
+  it("enforces the 4-breakpoint budget via AnthropicBreakpointBudget", () => {
+    const budget = new AnthropicBreakpointBudget();
+    expect([budget.take(), budget.take(), budget.take(), budget.take(), budget.take()]).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(budget.left).toBe(0);
+  });
+
+  it("includes anthropic-beta interleaved-thinking header and keeps breakpoints <= 4", () => {
+    const prepared = prepareAnthropicMessages(
+      request({ model: "claude-sonnet", profile: roster["claude-sonnet"]!, route: "api_key", tools: toolDefinitions }),
+      options,
+    );
+    expect(prepared.headers["anthropic-version"]).toBe("2023-06-01");
+    expect(prepared.headers["anthropic-beta"]).toContain("interleaved-thinking-2025-05-14");
+    expect(countBreakpoints(prepared.body as unknown as AnthropicBody)).toBeLessThanOrEqual(4);
   });
 });

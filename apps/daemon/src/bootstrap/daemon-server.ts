@@ -102,6 +102,7 @@ import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../project/project-c
 import { runInProject, scopedProjectId, scopedTo } from "../project/project-scope.js";
 import { summarizeProjects } from "../project/projects-summary.js";
 import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
+import { HostBridge, type HostConnection } from "../host/host-bridge.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
@@ -180,6 +181,7 @@ interface Conn {
   readonly buffered: StoredEvent[];
   readonly streams: Map<number, StreamState>;
   dead: boolean;
+  readonly hostConn: HostConnection;
   /** `events.subscribe {projectIds}`: only these projects' events (daemon-wide events always pass). Null = all. */
   projectFilter: ReadonlySet<string> | null;
 }
@@ -249,6 +251,7 @@ export class HarnessDaemon {
   /** Ops this process is running right now (live requests and recovery runs). */
   private readonly liveOps = new Set<string>();
   private readonly recoveredProjects = new Set<string>();
+  private readonly hostBridge = new HostBridge();
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -317,6 +320,15 @@ export class HarnessDaemon {
         projectId: M1_PROJECT_ID,
         // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
         roleModelSettings: () => readRoleModels(opened.broker),
+        hostBridge: {
+          hasHost: (capability?: string) => this.hostBridge.hasHost(capability),
+          requestModel: (payload, options) =>
+            this.hostBridge.request("models.generate", payload, {
+              capability: "models",
+              ...(options?.signal ? { signal: options.signal } : {}),
+              ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+            }),
+        },
         resolveTelemetry: () => this.telemetryOverride ?? this.projectRuntime?.activeProject()?.telemetryDb ?? opened.telemetry,
         resolveProjectId: () => this.projectRuntime?.activeProject()?.projectId ?? M1_PROJECT_ID,
         // The settled decisions are the project tier of discovery and chat prompts. Later decisions
@@ -512,6 +524,7 @@ export class HarnessDaemon {
       this.insertEvent("task.parked");
     }
     for (const conn of [...this.clients]) this.drop(conn);
+    this.hostBridge.dispose();
     // Every project's pipeline and build stops, not only the foreground one.
     const contexts = this.contexts;
     if (contexts) {
@@ -646,6 +659,13 @@ export class HarnessDaemon {
       buffered: [],
       streams: new Map(),
       dead: false,
+      hostConn: {
+        id: crypto.randomUUID(),
+        isAlive: () => !conn.dead && !socket.destroyed,
+        sendNotification: (method: string, params: unknown) => {
+          this.notify(conn, method, params);
+        },
+      },
     };
     this.clients.add(conn);
     conn.handshake = setTimeout(() => {
@@ -669,6 +689,7 @@ export class HarnessDaemon {
     });
     socket.on("close", () => {
       conn.dead = true;
+      this.hostBridge.unregister(conn.hostConn);
       this.clients.delete(conn);
       this.touchIdle();
     });
@@ -755,7 +776,7 @@ export class HarnessDaemon {
       daemonVersion: this.opts.daemonVersion,
       protocol: CURRENT_PROTOCOL,
       pid: process.pid,
-      capabilities: ["m1", "events", "diff", "build.stop"],
+      capabilities: ["m1", "events", "diff", "build.stop", "host"],
     });
     this.touchIdle();
   }
@@ -882,6 +903,8 @@ export class HarnessDaemon {
     const integrated = handleIntegratedMethod(method, record, this.integrationContext());
     if (integrated.handled) return integrated.result;
     if (method === "session.ping") return { ok: true };
+    if (method === "host.register") return this.hostBridge.register(conn.hostConn, record);
+    if (method === "host.respond") return this.hostBridge.respond(record);
     if (method === "daemon.status") return this.statusBody();
     if (method === "snapshot.get") return this.snapshot();
     if (method === "cockpit.explain") return this.explain(record);
@@ -2633,6 +2656,7 @@ export class HarnessDaemon {
   private drop(conn: Conn): void {
     if (conn.dead) return;
     conn.dead = true;
+    this.hostBridge.unregister(conn.hostConn);
     if (conn.handshake) clearTimeout(conn.handshake);
     this.clients.delete(conn);
     conn.socket.destroy();

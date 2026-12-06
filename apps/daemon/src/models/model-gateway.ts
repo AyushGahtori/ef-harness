@@ -57,8 +57,10 @@ import {
   isDeepSeekOffPeakUtc,
   OUTPUT_CEILINGS,
   outputCeilingForProvider,
+  parseOpenCodeHostModel,
   resolveDeepSeekTaskPolicy,
   taskProfileForDiscoveryPrompt,
+  type ParsedHostModelRef,
   type PolicyPressureLevel,
   type TaskProfile,
 } from "./task-model-policy.js";
@@ -226,6 +228,68 @@ export interface GatewayRoleAdapter extends DiscoveryModelProtocolAdapter, Worke
   completeJson(input: Omit<GatewayTurnInput, "expectJson">): Promise<GatewayTurnResult & { readonly parsed: Record<string, unknown> }>;
 }
 
+export interface HostModelRequest {
+  readonly role: GatewayRole;
+  readonly providerID: string;
+  readonly modelID: string;
+  readonly layout: PromptLayout;
+  readonly lineageKey?: string;
+  readonly maxOutputTokens?: number;
+  readonly temperature?: number;
+  readonly expectJson?: boolean;
+  readonly responseSchema?: Record<string, unknown>;
+  readonly reasoningEffort?: ReasoningEffort;
+}
+
+export interface HostModelResponse {
+  readonly text: string;
+  readonly reasoning?: string;
+  readonly finishReason?: string;
+  readonly sessionId?: string;
+  readonly tokens?: {
+    readonly input?: number;
+    readonly output?: number;
+    readonly reasoning?: number;
+    readonly cacheRead?: number;
+    readonly cacheWrite?: number;
+  };
+  readonly costMicroUsd?: number;
+  readonly costUsd?: number;
+}
+
+export interface HostModelBridge {
+  hasHost?(capability?: string): boolean;
+  requestModel(
+    payload: HostModelRequest,
+    options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
+  ): Promise<HostModelResponse>;
+}
+
+/**
+ * Adapter that routes `opencode:<providerID>/<modelID>` calls through a connected host
+ * (OpenCode plugin hidden-session gateway) over the reverse channel (Fusion H5).
+ */
+export class HostModelAdapter {
+  constructor(private readonly bridge: HostModelBridge) {}
+
+  isAvailable(): boolean {
+    return this.bridge.hasHost ? this.bridge.hasHost("models") : true;
+  }
+
+  complete(
+    payload: HostModelRequest,
+    options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
+  ): Promise<HostModelResponse> {
+    if (!this.isAvailable()) {
+      throw new ModelGatewayError(
+        `No connected OpenCode host available for opencode:${payload.providerID}/${payload.modelID}.`,
+        "provider_error",
+      );
+    }
+    return this.bridge.requestModel(payload, options);
+  }
+}
+
 export interface ModelGatewayOptions {
   readonly connectionsCtx?: ConnectionKeyContext;
   readonly telemetry?: TelemetryDb;
@@ -253,6 +317,7 @@ export interface ModelGatewayOptions {
   readonly onUsageRecorded?: (projectId: string) => void;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
+  readonly hostBridge?: HostModelBridge;
 }
 
 interface ProviderResolved {
@@ -654,6 +719,7 @@ export class ModelGateway {
   private readonly onUsageRecorded: ((projectId: string) => void) | undefined;
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
   private readonly flightRecorder: FlightRecorder | undefined;
+  private readonly hostAdapter: HostModelAdapter | undefined;
   private readonly estimator: apiKeys.VersionedPriceTableEstimator;
   private readonly memoryLedger = new UsageReceiptLedger();
   /** Per-stage and per-feature token and cache numbers for this process. */
@@ -684,6 +750,7 @@ export class ModelGateway {
     this.onUsageRecorded = options.onUsageRecorded;
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
+    this.hostAdapter = options.hostBridge ? new HostModelAdapter(options.hostBridge) : undefined;
     this.estimator = new apiKeys.VersionedPriceTableEstimator();
     this.estimator.applyPolicyUpdate({
       priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
@@ -823,6 +890,65 @@ export class ModelGateway {
     const reservation = this.reserveBudget();
     let redactor = options?.redactor ?? createLocalSecretRedactor();
     try {
+      const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
+      const hostModel = parseOpenCodeHostModel(request.model) ?? parseOpenCodeHostModel(roleOverride);
+      if (hostModel) {
+        if (!this.hostAdapter) {
+          throw new ModelGatewayError(
+            `No OpenCode host bridge configured for ${hostModel.raw}.`,
+            "unsupported_provider",
+          );
+        }
+        const layout = layoutFromLegacy({
+          role: request.prefix.zone1,
+          stageGuide: request.prefix.zone2,
+          messages: request.messages,
+        });
+        const response = await this.hostAdapter.complete(
+          {
+            role,
+            providerID: hostModel.providerID,
+            modelID: hostModel.modelID,
+            layout,
+            ...(request.cache?.lineageKey !== undefined ? { lineageKey: request.cache.lineageKey } : {}),
+            ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+            ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+            ...(request.expectJson ? { expectJson: true } : {}),
+            ...(request.responseSchema ? { responseSchema: request.responseSchema } : {}),
+            ...(request.reasoningEffort !== undefined ? { reasoningEffort: request.reasoningEffort } : {}),
+          },
+          { ...(options?.signal ? { signal: options.signal } : {}) },
+        );
+        if (response.reasoning && response.reasoning.length > 0) {
+          yield { type: "reasoning_delta", text: response.reasoning };
+        }
+        if (response.text.length > 0) {
+          yield { type: "text_delta", text: response.text };
+        }
+        const usage = normalizeHostUsage(response, request.messages.map((m) => m.text).join("\n"));
+        const costMicroUsd = resolveHostCostMicroUsd(
+          response,
+          () => this.estimateCostMicroUsd(hostModel.providerID, hostModel.modelID, usage, request.cache?.ttl),
+        );
+        yield { type: "usage", usage: { ...usage, costMicroUsd } };
+        yield { type: "stop", stopReason: normalizeHostStopReason(response.finishReason) };
+        this.recordReceipt({
+          role,
+          provider: toGatewayProvider(hostModel.providerID),
+          model: hostModel.raw,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cachedTokens: usage.cacheReadInputTokens,
+          cacheWriteTokens: usage.cacheCreationInputTokens,
+          promptTokens: promptTokensOf(hostModel.providerID, usage),
+          ...(request.cache?.ttl !== undefined ? { cacheTtl: request.cache.ttl } : {}),
+          ...(request.cache?.lineageKey !== undefined ? { lineageKey: request.cache.lineageKey } : {}),
+          reasoningTokens: usage.reasoningTokens,
+          costMicroUsd,
+          pricingSource: hasReportedHostCost(response) ? "provider_reported" : "estimated",
+        });
+        return;
+      }
       const creds = await this.resolveCredentials();
       redactor = options?.redactor ?? createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
@@ -1089,6 +1215,11 @@ export class ModelGateway {
       if (scripted) {
         return await this.completeRoleTurnFromOverride(role, input, scripted);
       }
+      const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
+      const hostModel = parseOpenCodeHostModel(roleOverride);
+      if (hostModel) {
+        return await this.completeRoleTurnViaHost(role, rawInput, input, hostModel, promptVersion, turnAbort.signal);
+      }
       const creds = await this.resolveCredentials();
       const redactor = createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
@@ -1105,7 +1236,6 @@ export class ModelGateway {
       // Planning roles name their model by role (a session must stay on one model to keep its cache);
       // other roles let the task policy pick between flash and pro.
       const planningRole = PLANNING_GATEWAY_ROLES.has(role);
-      const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
       const model =
         roleOverride && roleOverride.trim().length > 0
           ? roleOverride.trim()
@@ -1500,6 +1630,201 @@ export class ModelGateway {
       this.releaseReservation(reservation);
     }
   }
+  private async completeRoleTurnViaHost(
+    role: GatewayRole,
+    rawInput: GatewayTurnInput,
+    input: GatewayTurnInput,
+    hostModel: ParsedHostModelRef,
+    promptVersion: string,
+    signal: AbortSignal,
+  ): Promise<GatewayTurnResult> {
+    if (!this.hostAdapter) {
+      throw new ModelGatewayError(
+        `No OpenCode host bridge configured for ${hostModel.raw}.`,
+        "unsupported_provider",
+      );
+    }
+    const cachePolicy = cachePolicyFor({
+      provider: hostModel.providerID,
+      role,
+      projectId: this.activeProjectId(),
+      ...(input.lineageKey !== undefined ? { lineageKey: input.lineageKey } : {}),
+    });
+    const layout = this.layoutForCall(role, rawInput, cacheLifetimeMs(hostModel.providerID, cachePolicy));
+    const turn = layoutToTurn(layout, { check: rawInput.layout !== undefined });
+    const layoutPrefixHash = prefixHash(layout);
+    const layoutLayers = layerHashes(layout);
+    const outputCeiling = outputCeilingForProvider(hostModel.providerID);
+    const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : undefined;
+    const effectiveMaxOutputTokens = input.maxOutputTokens ?? kindCeiling;
+    const callStartedAt = this.now();
+    const callId = crypto.randomUUID();
+    const stage = inferLiveThinkingStage(input);
+    const projectId = this.activeProjectId();
+
+    try {
+      this.onActivity?.({
+        type: "model.thinking.started",
+        payload: {
+          callId,
+          projectId,
+          stage,
+          role,
+          feature: input.feature ?? null,
+          label: input.activityLabel?.trim() || input.feature || role,
+          model: hostModel.raw,
+          reasoningEffort: input.reasoningEffort ?? "off",
+          startedAt: callStartedAt,
+        },
+      });
+    } catch {
+      // Ignore activity listener errors.
+    }
+
+    let response: HostModelResponse;
+    try {
+      response = await this.hostAdapter.complete(
+        {
+          role,
+          providerID: hostModel.providerID,
+          modelID: hostModel.modelID,
+          layout,
+          ...(cachePolicy.lineageKey !== undefined ? { lineageKey: cachePolicy.lineageKey } : {}),
+          ...(effectiveMaxOutputTokens !== undefined ? { maxOutputTokens: effectiveMaxOutputTokens } : {}),
+          ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+          ...(input.expectJson ? { expectJson: true } : {}),
+          ...(input.responseSchema ? { responseSchema: input.responseSchema } : {}),
+          ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+        },
+        { signal },
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: hostModel.raw,
+            reasoningEffort: input.reasoningEffort ?? "off",
+            elapsedMs: Math.max(0, this.now() - callStartedAt),
+            reasoningTokens: 0,
+            outputTokens: 0,
+            status: "failed",
+            errorMessage: message,
+          },
+        });
+      } catch {
+        // Ignore activity listener errors.
+      }
+      if (error instanceof ModelGatewayError) throw error;
+      throw new ModelGatewayError(message, "provider_error");
+    }
+
+    const rawOutput = response.text.trim();
+    const cleanedText =
+      input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
+    const resolvedUsage = normalizeHostUsage(
+      response,
+      turn.messages.map((m) => m.text).join("\n"),
+    );
+    const costMicroUsd = resolveHostCostMicroUsd(
+      response,
+      () => this.estimateCostMicroUsd(hostModel.providerID, hostModel.modelID, resolvedUsage, cachePolicy.ttl),
+    );
+    const contentTokens = Math.max(0, resolvedUsage.outputTokens - resolvedUsage.reasoningTokens);
+    const elapsedMs = Math.max(0, this.now() - callStartedAt);
+    const stopReason = response.finishReason ?? "end_turn";
+
+    let parsed: Record<string, unknown> | undefined;
+    let jsonError: string | undefined;
+    if (cleanedText.length > 0 && (input.expectJson || input.responseSchema)) {
+      try {
+        parsed = extractClosedJsonOutput(cleanedText);
+      } catch (error) {
+        jsonError = error instanceof Error ? error.message : String(error);
+        parsed = undefined;
+      }
+    }
+
+    const empty = cleanedText.length === 0;
+    const outcome = empty ? "empty_content" : jsonError ? "invalid_json" : "ok";
+    this.recordReceipt({
+      role,
+      provider: toGatewayProvider(hostModel.providerID),
+      model: hostModel.raw,
+      inputTokens: resolvedUsage.inputTokens,
+      outputTokens: resolvedUsage.outputTokens,
+      cachedTokens: resolvedUsage.cacheReadInputTokens,
+      cacheWriteTokens: resolvedUsage.cacheCreationInputTokens,
+      promptTokens: promptTokensOf(hostModel.providerID, resolvedUsage),
+      cacheTtl: cachePolicy.ttl ?? "default",
+      lineageKey: cachePolicy.lineageKey ?? "",
+      ...(layoutLayers ?? {}),
+      reasoningTokens: resolvedUsage.reasoningTokens,
+      costMicroUsd,
+      pricingSource: hasReportedHostCost(response) ? "provider_reported" : "estimated",
+      ...(input.taskProfile?.kind ? { taskKind: input.taskProfile.kind } : {}),
+      ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+      ...(input.feature ? { feature: input.feature } : {}),
+      finishReason: stopReason,
+      contentTokens,
+      maxOutputTokens: effectiveMaxOutputTokens ?? null,
+      elapsedMs,
+      outcome,
+      ...(input.stage !== undefined ? { stage: input.stage } : {}),
+      ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
+      promptVersion,
+    });
+
+    if (empty || jsonError) {
+      const message = empty ? "The host model returned an empty reply." : (jsonError ?? "invalid JSON");
+      if (empty || !input.allowUnparsedJson) {
+        throw new ModelGatewayError(message, empty ? "provider_error" : "invalid_json");
+      }
+    }
+
+    try {
+      this.onActivity?.({
+        type: "model.thinking.completed",
+        payload: {
+          callId,
+          projectId,
+          stage,
+          role,
+          feature: input.feature ?? null,
+          model: hostModel.raw,
+          reasoningEffort: input.reasoningEffort ?? "off",
+          elapsedMs,
+          reasoningTokens: resolvedUsage.reasoningTokens,
+          outputTokens: resolvedUsage.outputTokens,
+          status: "completed",
+        },
+      });
+    } catch {
+      // Ignore activity listener errors.
+    }
+
+    return {
+      role,
+      provider: toGatewayProvider(hostModel.providerID),
+      model: hostModel.raw,
+      text: cleanedText,
+      ...(parsed ? { parsed } : {}),
+      usage: { ...resolvedUsage, costMicroUsd },
+      costMicroUsd,
+      finishReason: stopReason,
+      elapsedMs,
+      ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
+      promptVersion,
+    };
+  }
+
   /**
    * Per-role cache report for the active project, built from the persisted receipts so it is the same
    * after a restart. Returns undefined when no telemetry database is attached (in-memory runs).
@@ -1540,7 +1865,10 @@ export class ModelGateway {
     const roles = this.rolesMap(activeProvider ?? "openai");
     return {
       activeProvider,
-      configured: activeProvider !== null,
+      configured:
+        activeProvider !== null ||
+        ((this.hostAdapter?.isAvailable() ?? false) &&
+          Object.values(roles).some((model) => parseOpenCodeHostModel(model) !== null)),
       roles,
       spentMicroUsd: this.spentMicroUsd(),
       reservedMicroUsd: this.reservedMicroUsd,
@@ -2172,4 +2500,80 @@ function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+function normalizeHostUsage(response: HostModelResponse, fallbackPromptText: string): TokenUsage {
+  const inputTokens =
+    typeof response.tokens?.input === "number" && Number.isFinite(response.tokens.input)
+      ? Math.max(0, Math.round(response.tokens.input))
+      : estimateOutputTokens(fallbackPromptText);
+  const outputTokens =
+    typeof response.tokens?.output === "number" && Number.isFinite(response.tokens.output)
+      ? Math.max(0, Math.round(response.tokens.output))
+      : estimateOutputTokens(response.text);
+  const reasoningTokens =
+    typeof response.tokens?.reasoning === "number" && Number.isFinite(response.tokens.reasoning)
+      ? Math.max(0, Math.round(response.tokens.reasoning))
+      : 0;
+  const cacheReadInputTokens =
+    typeof response.tokens?.cacheRead === "number" && Number.isFinite(response.tokens.cacheRead)
+      ? Math.max(0, Math.round(response.tokens.cacheRead))
+      : 0;
+  const cacheCreationInputTokens =
+    typeof response.tokens?.cacheWrite === "number" && Number.isFinite(response.tokens.cacheWrite)
+      ? Math.max(0, Math.round(response.tokens.cacheWrite))
+      : 0;
+  return {
+    ...emptyTokenUsage(),
+    inputTokens,
+    outputTokens,
+    reasoningTokens,
+    cacheReadInputTokens,
+    cacheCreationInputTokens,
+    totalTokens: inputTokens + outputTokens,
+  };
+}
+
+function hasReportedHostCost(response: HostModelResponse): boolean {
+  return (
+    (typeof response.costMicroUsd === "number" && Number.isFinite(response.costMicroUsd)) ||
+    (typeof response.costUsd === "number" && Number.isFinite(response.costUsd))
+  );
+}
+
+function resolveHostCostMicroUsd(response: HostModelResponse, estimateFallback: () => number): number {
+  if (typeof response.costMicroUsd === "number" && Number.isFinite(response.costMicroUsd)) {
+    return Math.max(0, Math.round(response.costMicroUsd));
+  }
+  if (typeof response.costUsd === "number" && Number.isFinite(response.costUsd)) {
+    return Math.max(0, Math.round(response.costUsd * 1_000_000));
+  }
+  return estimateFallback();
+}
+
+function normalizeHostStopReason(reason: string | undefined): "end_turn" | "tool_use" | "max_tokens" | "output_budget_cutoff" | "stop" {
+  if (
+    reason === "end_turn" ||
+    reason === "tool_use" ||
+    reason === "max_tokens" ||
+    reason === "output_budget_cutoff" ||
+    reason === "stop"
+  ) {
+    return reason;
+  }
+  return "end_turn";
+}
+
+function toGatewayProvider(providerID: string): ApiKeyProviderId {
+  if (
+    providerID === "deepseek" ||
+    providerID === "openai" ||
+    providerID === "openrouter" ||
+    providerID === "anthropic" ||
+    providerID === "gemini" ||
+    providerID === "custom"
+  ) {
+    return providerID;
+  }
+  return "custom";
 }

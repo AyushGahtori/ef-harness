@@ -1,6 +1,7 @@
 export { AnthropicMessagesAdapter, prepareAnthropicMessages } from "./anthropic-messages.js";
 export {
   ANTHROPIC_MAX_CACHE_BREAKPOINTS,
+  AnthropicBreakpointBudget,
   anthropicCacheControl,
   cachingEnabled,
   openAiCacheBodyFields,

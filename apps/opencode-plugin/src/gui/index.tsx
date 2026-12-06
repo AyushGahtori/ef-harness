@@ -153,9 +153,16 @@ function SettingsView(props: {
       const seen = new Set<string>();
       const options: Array<{ value: string; label: string }> = [];
       for (const model of list.data) {
-        if (seen.has(model.modelID)) continue;
-        seen.add(model.modelID);
-        options.push({ value: model.modelID, label: `${model.name} (${model.providerID})` });
+        if (model.providerID === "ef-harness") continue;
+        const hostValue = `opencode:${model.providerID}/${model.modelID}`;
+        if (!seen.has(hostValue)) {
+          seen.add(hostValue);
+          options.push({ value: hostValue, label: `${model.name} (OpenCode: ${model.providerID})` });
+        }
+        if ((KEY_PROVIDERS as readonly string[]).includes(model.providerID) && !seen.has(model.modelID)) {
+          seen.add(model.modelID);
+          options.push({ value: model.modelID, label: `${model.name} (${model.providerID} API key)` });
+        }
       }
       setModels(options);
     } catch {

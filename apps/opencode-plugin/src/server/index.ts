@@ -14,6 +14,7 @@ import { ProjectMap } from "./project-map.js";
 import { EfTurns, type Storage } from "./turn.js";
 import { EfRpc } from "../rpc.js";
 import { NeedsYouWatcher } from "./needs-you.js";
+import { HostModelGateway, registerGatewayAgent } from "./models.js";
 import { changesStatus, createRpcHandlers } from "./rpc-handlers.js";
 
 const here = (() => {
@@ -117,6 +118,14 @@ export default Plugin.define({
 
     await registerBrainProvider(ctx as never, BRAIN_PACKAGE);
     await registerEfAgent(ctx as never);
+    await registerGatewayAgent(ctx as never);
+    const hostModels = new HostModelGateway(ctx as never, log);
+    await ctx.session.hook("context", (event) => {
+      hostModels.applyContext(event as never);
+    });
+    client.registerHost({ kind: "opencode", capabilities: ["models"] }, (method, params) =>
+      hostModels.handleRequest(method, params),
+    );
     await ctx.aisdk.hook(
       "sdk",
       (event) => {
