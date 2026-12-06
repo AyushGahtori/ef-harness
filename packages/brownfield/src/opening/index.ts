@@ -9,6 +9,14 @@ export { MixedRequestWorkItemSplitter, dbKindForDraft } from "./mixed-request-wo
 export { ObservedStackPresettler } from "./observed-stack-presettler.js";
 export { AntiRewriteScopeFence } from "./scope-fence.js";
 export { TodayVsChangeConfirmationBuilder } from "./today-vs-change-confirmation-builder.js";
+export {
+  extractWorkItemsFromVisionReconciler,
+  type ExtractedVisionWork,
+  type VisionReconcilerArea,
+  type VisionReconcilerOutput,
+  type VisionReconcilerWorkItem,
+  type VisionTriageDisposition,
+} from "./vision-reconciler-extractor.js";
 export { InMemoryWorkItemStore } from "./work-item-store.js";
 export { SqliteWorkItemStore, type SqliteWorkItemStoreOptions } from "./sqlite-work-item-store.js";
 export {

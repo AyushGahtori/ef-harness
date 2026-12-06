@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { l0Scan, l1Codemap, l2Cards, opening, repoProfile } from "@ef-harness/brownfield";
+import { l0Scan, l1Codemap, l2Cards, opening, repoProfile, xray } from "@ef-harness/brownfield";
 import { CodeIndexDb, bindKnowledgeGraph, bindNameRegistry, type ProjectStateDb } from "@ef-harness/db";
 import { BASELINE_DEBT_SCAN_VERSION, readBaselineDebt, scanBaselineDebt, storeBaselineDebt } from "./baseline-debt.js";
 import {
@@ -12,6 +12,7 @@ import {
   type BrownfieldTestHealthPort,
 } from "./baseline-test-health.js";
 import { createWorkspaceGit, type WorkspaceGit } from "./workspace-git.js";
+import { buildAndPersistXray, readBrownfieldXray } from "./xray-service.js";
 
 export const BROWNFIELD_STATE_META_KEY = "brownfield.b1.state" as const;
 export const BROWNFIELD_ASSETS_META_KEY = "brownfield.assets" as const;
@@ -142,6 +143,28 @@ export class BrownfieldService {
     });
     this.running = pass;
     return pass;
+  }
+
+  /** Reads the latest persisted brownfield X-Ray snapshot for this project. */
+  readXray(): xray.BrownfieldXraySnapshot | null {
+    return readBrownfieldXray(this.options.stateDb);
+  }
+
+  private recordXray(indexKey: string, health: BrownfieldServiceSummary["testHealth"]): xray.BrownfieldXraySnapshot {
+    const testHealth = typeof health === "object" && health !== null ? health : null;
+    const snapshot = buildAndPersistXray({
+      stateDb: this.options.stateDb,
+      codeIndexPath: this.options.codeIndexPath,
+      indexKey,
+      testHealth,
+      now: this.now,
+    });
+    this.options.emit("brownfield.xray.updated", {
+      projectId: this.options.projectId,
+      areas: snapshot.summary.totalAreas,
+      anomalies: snapshot.summary.totalAnomalies,
+    });
+    return snapshot;
   }
 
   /**
@@ -281,6 +304,7 @@ export class BrownfieldService {
         completedAtMs: this.now(),
       });
       await this.step("l2_estimate", failedSteps, () => this.recordL2Estimate());
+      await this.step("xray", failedSteps, () => this.recordXray(indexKey, health));
     }
 
     const summary: BrownfieldServiceSummary = {

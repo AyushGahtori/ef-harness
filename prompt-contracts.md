@@ -44,6 +44,8 @@ Each model role has a versioned prompt contract: who runs it, what slice of the 
 | 30 | `taste-reviewer@1` | Mid with vision | UI review (advisory) |
 | 31 | `turn-summarizer@1` | Cheap | Worker loop compaction |
 | 32 | `cockpit-explainer@1` | Cheap | Cockpit “Explain” |
+| 33 | `vision-reconciler@1` | Senior | Brownfield reconciliation |
+| 34 | `capability-clusterer@1` | Cheap | Brownfield clustering |
 
 ## Discovery prompt schemas
 

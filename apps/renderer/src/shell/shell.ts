@@ -349,6 +349,7 @@ export class SingleAppShell {
       planPresetOptions: CREW_PRESETS,
       previewUrl: daemon.previewUrl,
       liveActivity: daemon.liveActivity,
+      xray: daemon.xray,
       devResume: daemon.devResume,
     };
   }

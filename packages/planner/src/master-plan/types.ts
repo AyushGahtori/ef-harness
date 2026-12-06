@@ -43,6 +43,8 @@ export interface Phase0Capabilities {
   readonly database: boolean;
   readonly auth: boolean;
   readonly ui: boolean;
+  readonly stabilize?: boolean;
+  readonly capabilityGapIds?: readonly string[];
 }
 
 export interface Phase0Recipe {
@@ -185,4 +187,5 @@ export interface MasterPlan {
   readonly features: readonly PlannedFeature[];
   readonly inactiveFeatureIds: readonly string[];
   readonly allocation: ProjectAllocation;
+  readonly authorizedRewriteSubsystemIds?: readonly string[];
 }

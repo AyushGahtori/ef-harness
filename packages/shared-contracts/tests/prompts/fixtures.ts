@@ -421,4 +421,46 @@ export const VALID_OUTPUTS: Record<PromptContractId, object> = {
   "cockpit-explainer@1": {
     text: "The worker is editing the kitchen print view. A failing receipt test is blocking progress.",
   },
+  "vision-reconciler@1": {
+    reconciled_areas: [
+      {
+        area_id: "area-auth",
+        disposition: "keep_verified",
+        fulfillment: "fulfilled",
+        rationale: "Existing auth passes all checks.",
+        affected_paths: ["src/auth/login.ts"],
+      },
+    ],
+    work_items: [
+      {
+        id: "wi-1",
+        title: "Complete billing webhook",
+        kind: "new_feature",
+        disposition: "partial_complete",
+        target_area_ids: ["area-billing"],
+        focus_paths: ["src/billing/webhook.ts"],
+        summary: "Verify Stripe signature and persist invoice status.",
+      },
+    ],
+    capability_gaps: [
+      {
+        id: "gap-1",
+        title: "Add database migrations",
+        severity: "medium",
+        summary: "Missing migration runner.",
+        recommended_phase0: true,
+      },
+    ],
+  },
+  "capability-clusterer@1": {
+    clusters: [
+      {
+        area_id: "area-auth",
+        name: "auth",
+        paths: ["src/auth/login.ts"],
+        summary: "Authentication and session handling.",
+        health: "healthy",
+      },
+    ],
+  },
 };

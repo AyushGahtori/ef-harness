@@ -65,20 +65,24 @@ export {
 } from "./schemas/steering.js";
 export type { ContradictionCheckV1, RouterV1, SpecExpanderV1 } from "./schemas/steering.js";
 export {
+  CapabilityClustererV1Schema,
   FeatureArchitectV1Schema,
   FeaturePlannerV1Schema,
   FeatureResearcherV1Schema,
   MasterPlannerV1Schema,
   OracleAuthorV1Schema,
   SystemArchitectV1Schema,
+  VisionReconcilerV1Schema,
 } from "./schemas/planning.js";
 export type {
+  CapabilityClustererV1,
   FeatureArchitectV1,
   FeaturePlannerV1,
   FeatureResearcherV1,
   MasterPlannerV1,
   OracleAuthorV1,
   SystemArchitectV1,
+  VisionReconcilerV1,
 } from "./schemas/planning.js";
 export {
   BlindBinderV1Schema,

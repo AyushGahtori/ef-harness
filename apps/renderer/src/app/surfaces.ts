@@ -48,6 +48,7 @@ import { LivePreloadPort, type FramePort } from "./live-port.js";
 import { renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js";
 import type { EmbedParams } from "./embed.js";
 import { ProjectsSurface } from "./projects-surface.js";
+import { renderXrayTabSurface } from "./xray-surface.js";
 
 function liveEnvironment(
   shell: SingleAppShell,
@@ -274,6 +275,10 @@ function mountSlots(
       projects: {
         ownerTask: "Fusion M1",
         render: () => htmlSection("all-projects", projects.render(), { "data-projects-loaded": String(projects.loaded) }),
+      },
+      xray: {
+        ownerTask: "Brownfield B3",
+        render: (model) => htmlSection("xray", renderXrayTabSurface(model.xray)),
       },
       diagnostics: {
         ownerTask: diagnostics.ownerTask,

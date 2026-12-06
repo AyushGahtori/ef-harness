@@ -254,6 +254,10 @@ export class MasterPlanOrchestrator {
       ...(request.architecture.database === undefined ? {} : { database: request.architecture.database }),
       ...(request.architecture.auth === undefined ? {} : { auth: request.architecture.auth }),
       ...(request.architecture.brownfield === undefined ? {} : { brownfield: request.architecture.brownfield }),
+      ...(request.architecture.stabilize === undefined ? {} : { stabilize: request.architecture.stabilize }),
+      ...(request.architecture.capabilityGaps === undefined
+        ? {}
+        : { capabilityGaps: request.architecture.capabilityGaps }),
     });
     const costPerLeafUnits = request.budget.costPerLeafUnits ?? defaultCostPerLeaf(request.budget.currency);
     if (costPerLeafUnits < 0n) {
@@ -308,6 +312,9 @@ export class MasterPlanOrchestrator {
       features: skeleton.features,
       inactiveFeatureIds,
       allocation,
+      ...(request.architecture.authorizedRewriteSubsystemIds === undefined
+        ? {}
+        : { authorizedRewriteSubsystemIds: [...request.architecture.authorizedRewriteSubsystemIds] }),
     };
     parseMasterPlannerV1(toMasterPlannerV1(plan));
     validateMasterPlan(plan);

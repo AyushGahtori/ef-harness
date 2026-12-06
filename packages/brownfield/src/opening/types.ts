@@ -34,6 +34,20 @@ export const BROWNFIELD_QUICK_PROMPTS = [
     defaultWorkKind: "sweep" as const,
     routeHint: "safe_sweep" as const,
   },
+  {
+    id: "finish_project",
+    label: "Finish this semi-built project",
+    description: "Reconciles existing code against your vision and completes missing parts",
+    defaultWorkKind: "new_feature" as const,
+    routeHint: "vision_reconcile" as const,
+  },
+  {
+    id: "stabilize",
+    label: "Stabilize & fix baseline defects",
+    description: "Fixes failing tests, broken builds, and baseline debt before new work",
+    defaultWorkKind: "bug_fix" as const,
+    routeHint: "stabilize" as const,
+  },
 ] as const;
 
 export type BrownfieldQuickPromptId = (typeof BROWNFIELD_QUICK_PROMPTS)[number]["id"];

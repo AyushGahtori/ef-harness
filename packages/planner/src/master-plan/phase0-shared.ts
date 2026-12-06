@@ -8,6 +8,8 @@ export interface Phase0SelectionInput {
   readonly brownfield?: boolean;
   readonly database?: boolean;
   readonly auth?: boolean;
+  readonly stabilize?: boolean;
+  readonly capabilityGaps?: readonly string[];
 }
 
 export interface PlanningProfile {
@@ -32,7 +34,14 @@ const GREENFIELD_IDS = ["P0.1", "P0.2", "P0.3", "P0.4", "P0.5", "P0.6", "P0.7", 
 export function resolvePhase0Capabilities(input: Phase0SelectionInput): Phase0Capabilities {
   const profile = planningProfile(input.projectKind, input.brownfield);
   if (profile.brownfield) {
-    return { database: false, auth: false, ui: false };
+    const gaps = new Set(input.capabilityGaps ?? []);
+    return {
+      database: gaps.has("database"),
+      auth: gaps.has("auth"),
+      ui: gaps.has("ui"),
+      ...(input.stabilize === true ? { stabilize: true } : {}),
+      ...(gaps.size > 0 ? { capabilityGapIds: [...gaps].sort() } : {}),
+    };
   }
   return {
     database: input.database !== false,
@@ -42,7 +51,14 @@ export function resolvePhase0Capabilities(input: Phase0SelectionInput): Phase0Ca
 }
 
 export function expectedPhase0Ids(profile: PlanningProfile, capabilities: Phase0Capabilities): string[] {
-  if (profile.brownfield) return ["P0.B1", "P0.B2"];
+  if (profile.brownfield) {
+    const ids = ["P0.B1", "P0.B2"];
+    if (capabilities.stabilize === true) ids.push("P0.B-Stabilize");
+    if (capabilities.database) ids.push("P0.2");
+    if (capabilities.auth) ids.push("P0.3");
+    if (capabilities.ui) ids.push("P0.4");
+    return ids;
+  }
   const ids = ["P0.1"];
   if (capabilities.database) ids.push("P0.2");
   if (capabilities.auth) ids.push("P0.3");
@@ -50,6 +66,13 @@ export function expectedPhase0Ids(profile: PlanningProfile, capabilities: Phase0
   ids.push("P0.5", "P0.6", "P0.7");
   if (capabilities.ui) ids.push("P0.8");
   return ids;
+}
+
+export function isSubsystemRewriteAuthorized(
+  authorizedRewriteSubsystemIds: readonly string[] | undefined,
+  subsystemId: string,
+): boolean {
+  return Array.isArray(authorizedRewriteSubsystemIds) && authorizedRewriteSubsystemIds.includes(subsystemId);
 }
 
 export function omissionReason(id: string, profile: PlanningProfile, capabilities: Phase0Capabilities): string {

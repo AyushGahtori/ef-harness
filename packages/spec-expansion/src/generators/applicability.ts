@@ -27,25 +27,36 @@ function nodesOf(nodes: readonly AxisNode[], kind: AxisNode["kind"]): AxisNode[]
   return nodes.filter((node) => node.kind === kind);
 }
 
+export function isKeepVerifiedNode(node: AxisNode): boolean {
+  const attrs = node.attrs as Record<string, unknown>;
+  return (
+    attrs.triageDisposition === "keep_verified" ||
+    attrs.disposition === "keep_verified" ||
+    attrs.keepVerified === true ||
+    attrs.fulfillment === "already_fulfilled"
+  );
+}
+
 export function buildApplicabilityContext(
   graph: SettledProjectGraph,
   settled: readonly AxisNode[],
 ): ApplicabilityContext {
+  const activeNodes = settled.filter((node) => !isKeepVerifiedNode(node));
   const touches = new Set<TouchesTag>(graph.touches);
-  for (const node of settled) {
+  for (const node of activeNodes) {
     for (const tag of node.touches) touches.add(tag);
   }
-  const roles = nodesOf(settled, "role");
+  const roles = nodesOf(activeNodes, "role");
   return {
     roles,
     authenticatedRoles: roles.filter((role) => permissionClass(role) !== "unauthenticated"),
-    entities: nodesOf(settled, "entity"),
-    screens: nodesOf(settled, "screen"),
-    endpoints: nodesOf(settled, "endpoint"),
-    fields: nodesOf(settled, "field"),
-    states: nodesOf(settled, "state"),
-    integrations: nodesOf(settled, "integration"),
-    notifications: nodesOf(settled, "notification"),
+    entities: nodesOf(activeNodes, "entity"),
+    screens: nodesOf(activeNodes, "screen"),
+    endpoints: nodesOf(activeNodes, "endpoint"),
+    fields: nodesOf(activeNodes, "field"),
+    states: nodesOf(activeNodes, "state"),
+    integrations: nodesOf(activeNodes, "integration"),
+    notifications: nodesOf(activeNodes, "notification"),
     touches,
   };
 }

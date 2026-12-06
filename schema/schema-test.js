@@ -222,6 +222,16 @@ const noCheck = q('requirements_without_check').all().map(r => r.id);
 check('coverage: rule R17 without a check is flagged, SI-212 is not', noCheck.length === 1 && noCheck[0] === 'R17');
 check('coverage: tasks without requirement found (T03)', q('tasks_without_requirement').all().some(r => r.task === 'T03'));
 
+// F-SB-03: already-fulfilled requirement needs no coding task
+{
+  const rFulfilled = changeSet('CS-FULFILLED');
+  addNode('CS-FULFILLED', rFulfilled, 'R-FULFILLED', 'rule', 'Already implemented auth check', {
+    feature: 'F14',
+    fulfillment: 'already_fulfilled',
+  });
+}
+check('F-SB-03: already_fulfilled requirement is excluded from requirements_without_task', !q('requirements_without_task').all().some(r => r.id === 'R-FULFILLED'));
+
 // rollups
 check('rollup matches recount', q('rollup_drift').all().length === 0);
 db.exec("UPDATE task_runtime SET state='CODING' WHERE task='T07'");

@@ -27,12 +27,14 @@ import {
   ReviewerV1Schema,
 } from "./schemas/execution.js";
 import {
+  CapabilityClustererV1Schema,
   FeatureArchitectV1Schema,
   FeaturePlannerV1Schema,
   FeatureResearcherV1Schema,
   MasterPlannerV1Schema,
   OracleAuthorV1Schema,
   SystemArchitectV1Schema,
+  VisionReconcilerV1Schema,
 } from "./schemas/planning.js";
 import {
   ContradictionCheckV1Schema,
@@ -410,6 +412,26 @@ export const PROMPT_CONTRACTS = promptContracts({
     independentFamily: false,
     toolAccess: "none",
     output: CockpitExplainerV1Schema,
+  },
+  "vision-reconciler@1": {
+    contractId: "vision-reconciler@1",
+    level: "Senior",
+    defaultLevel: "Senior",
+    allowedLevels: ["Mid", "Senior"],
+    stage: "Brownfield reconciliation",
+    independentFamily: false,
+    toolAccess: "none",
+    output: VisionReconcilerV1Schema,
+  },
+  "capability-clusterer@1": {
+    contractId: "capability-clusterer@1",
+    level: "Cheap",
+    defaultLevel: "Cheap",
+    allowedLevels: CHEAP_OR_MID,
+    stage: "Brownfield clustering",
+    independentFamily: false,
+    toolAccess: "none",
+    output: CapabilityClustererV1Schema,
   },
 });
 

@@ -38,9 +38,9 @@ describe("PROMPT_CONTRACTS inventory", () => {
     fs.readFileSync(path.join(root, "prompt-contracts.md"), "utf8"),
   );
 
-  it("matches all 32 contracts in prompt-contracts.md", () => {
-    expect(entries).toHaveLength(32);
-    expect(Object.keys(PROMPT_CONTRACTS)).toHaveLength(32);
+  it("matches all 34 contracts in prompt-contracts.md", () => {
+    expect(entries).toHaveLength(34);
+    expect(Object.keys(PROMPT_CONTRACTS)).toHaveLength(34);
     expect(PROMPT_CONTRACT_IDS).toEqual(entries.map((entry) => entry.id));
     for (const entry of entries) {
       const contract = PROMPT_CONTRACTS[entry.id as keyof typeof PROMPT_CONTRACTS];

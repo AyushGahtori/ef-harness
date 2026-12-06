@@ -109,6 +109,7 @@ import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
 import { BrownfieldServiceHost } from "../brownfield/brownfield-service-host.js";
+import { readBrownfieldXray } from "../brownfield/xray-service.js";
 import { ingestAttachmentsToCas, maybeRunBrownfieldOnOpen } from "./m5-wiring.js";
 import { deriveApprovals, type ChatEnvelope } from "../durable/chat-envelope.js";
 import { linksGet, linksPut } from "../durable/links-rpc.js";
@@ -1266,6 +1267,7 @@ export class HarnessDaemon {
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
         liveActivity: this.liveActivity.snapshot(activeProject?.projectId ?? runtime.projectId),
+        xray: readBrownfieldXray(runtime.stateDb),
         devResume: new ResumeController(projectRuntime, orchestrator, coordinator).summary(
           orchestrator.isRunning() || coordinator.isRunning,
         ),

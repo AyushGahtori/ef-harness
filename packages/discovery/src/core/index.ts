@@ -79,3 +79,29 @@ export {
   type CriterionStatus,
   type SettledBasis,
 } from "./vocabularies.js";
+export {
+  BROWNFIELD_INTENTS,
+  CONVENTIONS_POLICIES,
+  RESCUE_PROMPTS,
+  RESCUE_PROMPT_IDS,
+  buildBrownfieldIntentForm,
+  isBrownfieldIntent,
+  isConventionsPolicy,
+  rescuePromptsForIntent,
+  resolveConventionsPolicy,
+  type BrownfieldIntent,
+  type BrownfieldIntentForm,
+  type BrownfieldIntentFormInput,
+  type ConventionsPolicy,
+  type RescuePrompt,
+  type RescuePromptId,
+} from "./brownfield-intent.js";
+export {
+  TRIAGE_DISPOSITIONS,
+  isTriageDisposition,
+  recordTriageDecisions,
+  triageDecisionNodeId,
+  type RecordedTriageDecision,
+  type TriageDisposition,
+  type TriageFormEntry,
+} from "./brownfield-triage.js";

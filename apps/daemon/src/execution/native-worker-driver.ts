@@ -6,6 +6,7 @@ import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import type { GitWorkspace } from "@ef-harness/planner";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
+import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { cachePolicyFor } from "../models/cache-policy.js";
 import { outputCeilingForProvider } from "../models/task-model-policy.js";
 import {
@@ -23,6 +24,8 @@ import {
   createLocalSecretRedactor,
   executorEmptyWorkingMemory,
   normalizeModelProfile,
+  renderShiftLeftFeedback,
+  runShiftLeftGate,
   type AdapterCallOptions,
   type AttemptExecutionResult,
   type CheckpointRow,
@@ -960,6 +963,24 @@ export async function runNativeWorkerLoopAttempt(
     },
     submit: {
       async submit(sub) {
+        const baselineFingerprints = new Set(
+          readBaselineDebt(input.stateDb).map((row) => row.fingerprint),
+        );
+        const gate = await runShiftLeftGate({
+          worktree: input.worktreePath,
+          baseRef: input.baseCommitSha,
+          baselineFingerprints,
+          requireCleanWorktree: true,
+        });
+        if (!gate.ok) {
+          const message = renderShiftLeftFeedback(gate);
+          return makeToolBody({
+            ok: false,
+            summary: message,
+            output: message,
+            changedFiles: [...sub.changedPaths],
+          });
+        }
         return makeToolBody({
           ok: true,
           summary: `submitted (${String(sub.changedPaths.length)} files)`,

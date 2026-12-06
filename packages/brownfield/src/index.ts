@@ -14,3 +14,4 @@ export * as l2Cards from "./l2-cards/index.js";
 export * as opening from "./opening/index.js";
 export * as repoProfile from "./repo-profile/index.js";
 export * as testHealth from "./test-health/index.js";
+export * as xray from "./xray/index.js";

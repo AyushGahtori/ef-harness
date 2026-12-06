@@ -19,6 +19,7 @@ import {
 } from "@ef-harness/integrator";
 import { GitWorkspace } from "@ef-harness/planner";
 import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
+import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { openEnforcingSelector } from "./host-sandbox.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
@@ -136,6 +137,9 @@ export async function landAcceptedFeatures(
     self.sandboxChoice ??
     (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
   self.sandboxChoice = choice;
+  const baselineFingerprints = new Set(
+    readBaselineDebt(runtime.stateDb).map((row) => row.fingerprint),
+  );
   const queue = new ProjectMergeQueue({
     repo: runtime.workspaceDir,
     stateFile: runtime.stateDbPath,
@@ -144,6 +148,11 @@ export async function landAcceptedFeatures(
     artifactRoot: path.join(dataDir, "check-artifacts"),
     isolation: choice.selector,
     onCommitted: () => runtime.stateDb.adoptDataVersion(),
+    stage0: {
+      enabled: true,
+      radarPolicy: "record",
+      baselineFingerprints,
+    },
   });
   try {
     // `recover()` also drops the ref lease and requeues STAGING rows; per the queue contract it
