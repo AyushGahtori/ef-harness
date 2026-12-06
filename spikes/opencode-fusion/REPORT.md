@@ -14,7 +14,7 @@ Each spike has a driver script and a machine-written result in `results/`.
 | S3 `synthetic({resume:false})`                               | **Pass**, with a caveat                       | Zero model requests for ten items; they sit in the inbox and are delivered with the next run                                |
 | S4 embed OpenCode UI in a `WebContentsView`                  | **Pass** for embedding, preload and pipe port | Renders in the repo's pinned Electron; the "live worker sprites" Office tab itself is Phase 1 work                          |
 | S5 plugin reads a connected provider key                     | **Pass**                                      | `integration.connection.resolve()` yields the key: **choose "resolve", skip dual-write**                                    |
-| S6 v2 ACP engine runs an EF worker attempt                   | **Partly done, live part blocked**            | ACP handshake on v2.4.5 passes; the live `build.task_accepted` run needs a model key and the H6 port                        |
+| S6 v2 ACP engine runs an EF worker attempt                   | **Pass** (live, DeepSeek)                     | `build.task_accepted` reached on stock v2.4.5; H6 must fix usage parsing, config keys, version pin; leased MCP unproven     |
 | S7 plugin can veto `session.revert.stage`                    | **Documented: no**                            | Observable after the fact only; **a fork hook is needed** if a veto is required                                             |
 | S8 harnessd can import OpenCode's request builders           | **Pass**                                      | `@opencode/ai@2.4.5` imports in Node 24; DeepSeek, OpenAI and Anthropic request bodies are byte-identical to stock OpenCode |
 
@@ -145,19 +145,38 @@ not the project configuration.
 
 ## S6: does the v2 ACP engine run an EF worker attempt
 
-**Partly done; the live part is blocked.**
+**Pass on the live criterion, with a list of what the H6 port must still change.** Run with the DeepSeek test key
+Ayush supplied (never printed or committed), in a sandbox (XDG and test-home folders redirected, temp profile), with
+`OPENCODE_BIN` pointing at the stock v2.4.5 binary, so the installed app was not involved. The loopback relay is the
+only path to DeepSeek.
 
-Done (no key needed): `opencode acp` on stock v2.4.5 answers `initialize` (protocol version 1, agent `OpenCode`
-2.4.5; capabilities: `loadSession`, http MCP, embedded context, images, and session list/fork/resume/close/delete),
-creates a session with `session/new`, and a `session/prompt` with no provider connected fails in about 0.8 seconds with
-a clean `-32000 "Authentication required: provider authentication required"` rather than hanging.
+- `PROBE_STAGE=agent`: session started, one permission request for `edit` decided "allow" by the write-scope rule, `src/hello.ts`
+  written, turn ended `end_turn`.
+- `PROBE_STAGE=build`: runtime probe reported v2.4.5 with `supportsAcp:true`; Gate 0 passed; `build.task_started`, 13 relay calls to
+  DeepSeek (all 200, 0.5 to 0.9 s each), audit passed, red-before-green, `build.check_executed` pass,
+  **`build.task_accepted`**, `build.feature_landed`, `build.completed` (1 accepted, 122 s). `harness/integration` contains the
+  generated `src/hello.ts`. The first attempt died in Gate 0 on a one-off headless Chromium screenshot error and passed on retry.
+- Keyless handshake (`s6-acp-handshake.mjs`): `initialize`, `session/new`, and a clean `-32000` auth error with no provider.
 
-Blocked: the pass criterion is `probe-live-opencode.mts` with `PROBE_STAGE=build` reaching `build.task_accepted` on
-v2.4.5. That probe drives a **real model** through the provider relay, and it is documented as running "after the H6
-port" (`packages/runtime-adapters/src/opencode/config-generator.ts` and friends are still certified on 1.19.6). I did
-not use Ayush's key or read the live vault in his profile. **What is needed from Ayush:** a DeepSeek key exported as
-`DEEPSEEK_API_KEY` for a one-off run (the probe never prints or stores it), and agreement on who does the H6 port first
-(Wave 2 work). Until then the risk "v2 ACP worker regression" stays **High** in the plan.
+**What the H6 port must change (found, not done; the port belongs to Phase 5):**
+
+1. **Usage and cost accounting.** v2 reports `usage_update` as `{used, size, cost:{amount, currency:"USD"}}` (total tokens only).
+   The adapter parses an input/output split and `costMicroUsd`/`cost.usd`, so the live run's `usage_reported` was all zeros.
+   Parse `used` and `cost.amount`, or take usage from the relay, which sees the real response bodies.
+2. **Config keys.** `config-generator.ts` writes v1 keys (`provider.<id>.options.baseURL`, `tools`, `permission`, `mcp`,
+   `compaction.auto`). v2 migrates them: baseURL honoured (model list showed the loopback URL), `edit: ask` honoured, the
+   `ef-harness` MCP server is attempted. Move to native v2 keys so nothing depends on the migration layer. Only DeepSeek was
+   verified live; S8 saw built-in OpenAI and Anthropic ignore a native-key `baseURL` override, so **verify per provider and keep
+   the loopback assertion**.
+3. **Version gate.** `DEFAULT_OPENCODE_MIN_VERSION = "1.0.0"` with no upper bound let 2.4.5 through unchecked. Pin the bundled
+   version and add a tested 2.x range.
+4. **Leased MCP tools unverified.** No `kb.*` or `harness.*` tool call appeared in either live run, so v2 actually using the leased
+   `ef-harness` MCP server is not yet proven. The H6 conformance run must cover it.
+5. **ACP tool kind.** The adapter comment says 1.19 reports kind `edit` for both `edit` and `write`; v2 showed `edit` for the
+   file creation here, but `write` was not separately exercised.
+6. Minor: a Node `DEP0190` warning (args with `shell:true`) from the Windows spawn path.
+
+The plan's risk "v2 ACP worker regression" drops from High to Medium: the happy path works unchanged on stock v2.4.5.
 
 ## What Phase 1 can rely on
 
@@ -168,7 +187,7 @@ not use Ayush's key or read the live vault in his profile. **What is needed from
 
 ## What is blocked or open
 
-- S6 live run (needs a model key and the H6 port).
+- H6 port items from S6 (usage parsing, native v2 config keys, version pin, leased-MCP proof): Phase 5.
 - A veto on revert requires one fork hook (S7); decide whether it is needed.
 - `NamedPipeClient` does not work against the current daemon (S1 finding).
 - Milestone items added with `resume:false` are not in the transcript until the next run (S3).
