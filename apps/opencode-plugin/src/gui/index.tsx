@@ -157,7 +157,7 @@ function SettingsView(props: {
         const hostValue = `opencode:${model.providerID}/${model.modelID}`;
         if (!seen.has(hostValue)) {
           seen.add(hostValue);
-          options.push({ value: hostValue, label: `${model.name} (OpenCode: ${model.providerID})` });
+          options.push({ value: hostValue, label: `${model.name} (Host subscription: ${model.providerID})` });
         }
         if ((KEY_PROVIDERS as readonly string[]).includes(model.providerID) && !seen.has(model.modelID)) {
           seen.add(model.modelID);

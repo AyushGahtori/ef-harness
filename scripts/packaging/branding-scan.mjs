@@ -71,6 +71,9 @@ function isAllowedOccurrence(line, match, index, filePath) {
   if (token.toLowerCase().startsWith("opencode://")) {
     return false;
   }
+  if (/^opencode:(?!\/\/)\S/.test(line.slice(index))) {
+    return true;
+  }
   if (RUNTIME_ID_COMPARISON_RE.test(line)) {
     return true;
   }
