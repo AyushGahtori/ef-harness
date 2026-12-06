@@ -349,6 +349,16 @@ describe("discovery prompt runners", () => {
     expect(primary.calls[1]?.promptParts?.volatile).toContain("Validator errors:");
     expect(primary.calls[1]?.promptParts?.volatile).not.toContain("TRANSCRIPT-TOKEN");
     expect(stronger.calls[0]?.promptParts?.volatile).toContain("The cheap model failed schema validation");
+    // The prompt's own instruction is the same on all three calls and is not repeated in the tail,
+    // so a gateway can send it ahead of the transcript where it is cached across turns.
+    const instruction = primary.calls[0]?.promptParts?.instruction;
+    expect(instruction).toContain("prompt_id: batch-resolve@1");
+    expect(primary.calls[1]?.promptParts?.instruction).toBe(instruction);
+    expect(stronger.calls[0]?.promptParts?.instruction).toBe(instruction);
+    expect(primary.calls[0]?.promptParts?.volatile).not.toContain("prompt_id: batch-resolve@1");
+    expect(primary.calls[1]?.promptParts?.volatile).not.toContain("<instruction>");
+    // The single-text form keeps the old order: transcript, data, then the instruction last.
+    expect(primary.calls[0]?.prompt.endsWith("</instruction>")).toBe(true);
     expect(result.ok).toBe(true);
     expect(result.escalated).toBe(true);
     expect(result.attempts).toBe(3);
