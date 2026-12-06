@@ -14,7 +14,9 @@ export { materialize } from "./materialize.js";
 export { selectOracleAuthor, selectPlannerModel } from "./model-family.js";
 export type { OracleSelection } from "./model-family.js";
 export { assertOracleInputClean, buildOracleAuthorInput, buildPlannerModelInput } from "./model-input.js";
-export { lintHeldBack, lintOracleCase, isLoopback } from "./oracle-lint.js";
+export { fieldBindIssue } from "./field-bind.js";
+export type { BoundCheck } from "./field-bind.js";
+export { lintHeldBack, lintOracleCase, isLoopback, isTautology } from "./oracle-lint.js";
 export type { LintIssue } from "./oracle-lint.js";
 export { MemoryDiagnosticLog } from "./ports.js";
 export type {

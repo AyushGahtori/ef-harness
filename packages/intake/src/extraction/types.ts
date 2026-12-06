@@ -1,3 +1,5 @@
+import type { DescribedResponse } from "@ef-harness/shared-contracts";
+
 /**
  * Local shapes for intake extraction.
  * Sibling packages are not on this branch. The handoff names the swap.
@@ -320,6 +322,9 @@ export interface ImportedContract {
   readonly parameters: readonly ImportedField[];
   readonly requestFields: readonly ImportedField[];
   readonly responseType: string | null;
+  readonly response: DescribedResponse;
+  readonly queryFields: readonly string[];
+  readonly bodyFields: readonly string[];
   readonly pointer: string;
   readonly sourceName: string;
 }

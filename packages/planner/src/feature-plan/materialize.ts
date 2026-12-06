@@ -97,6 +97,16 @@ function contractNode(contract: ContractInput, featureId: string): RelationSourc
       schema_name: contract.schemaName,
       route: contract.route,
       belongs_to: [featureId],
+      ...(contract.response
+        ? {
+            response_fields: contract.response.fields,
+            response_shape: contract.response.shape,
+            collection_field: contract.response.collectionField,
+          }
+        : {}),
+      ...(contract.queryFields ? { query_fields: contract.queryFields } : {}),
+      ...(contract.bodyFields ? { body_fields: contract.bodyFields } : {}),
+      ...(contract.errorResponse ? { error_response_fields: contract.errorResponse.fields } : {}),
     },
   };
 }

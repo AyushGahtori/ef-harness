@@ -646,3 +646,16 @@ export type {
   WindowKind as UsageWindowKind,
   PricingSource as UsagePricingSource,
 } from "./usage-receipt-ledger.js";
+export {
+  assertionFieldReads,
+  bodyFieldMismatch,
+  buildCreateAssertion,
+  buildGetAssertion,
+  buildListAssertion,
+  buildUnauthorizedAssertion,
+  buildUpdateAssertion,
+  describeResponse,
+  queryFieldMismatch,
+  responseFieldMismatch,
+} from "./http/response-fields.js";
+export type { AssertionFieldReads, DescribedResponse, ResponseShape } from "./http/response-fields.js";
