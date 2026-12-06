@@ -21,6 +21,7 @@ import {
   PaperworkBudgetEnvelopeAllocator,
   Phase0RecipeGenerator,
   PlanPreviewBuilder,
+  planRequestFromMasterPlan,
   RULE_CATALOG,
   TraceabilitySqlGate,
   buildOwnershipMap,
@@ -2313,9 +2314,9 @@ export class PlanningStage {
       durationMinutes: task.taskId.startsWith("integration-") ? 25 : 20,
     }));
 
-    const built = builder.buildFromMasterPlan(masterPlan, {
-      workItemId,
-      extraWave1Tasks,
+    const built = builder.build({
+      ...planRequestFromMasterPlan(masterPlan, { workItemId, extraWave1Tasks }),
+      pricingAtMs: this.now(),
     });
     const tokenRows = this.modelGateway?.tokenLedger?.byStage() ?? [];
     const preview = tokenRows.length > 0 ? { ...built, tokenSummary: tokenRows } : built;

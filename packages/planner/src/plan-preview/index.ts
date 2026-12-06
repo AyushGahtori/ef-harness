@@ -142,6 +142,7 @@ export type {
   PaperworkView,
   Phase0Step,
   PlanDelta,
+  OffPeakPricingView,
   PlanPreview,
   TokenSummaryRow,
   PlanPreviewRequest,

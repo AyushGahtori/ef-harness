@@ -252,7 +252,18 @@ const DEFAULT_PROVIDER_BASE_URLS: Readonly<Record<Exclude<ApiKeyProviderId, "cus
   gemini: "https://generativelanguage.googleapis.com/v1beta",
 };
 
-export const GATEWAY_PRICE_TABLE_VERSION = "2026.12-deepseek-v41-fix";
+export const GATEWAY_PRICE_TABLE_VERSION = "2026.12-deepseek-offpeak";
+
+/**
+ * Rates above are DeepSeek's PEAK prices. Off-peak is exactly half of each component
+ * (published: flash 0.003/0.15/0.60, v4-pro 0.022/0.66/1.98 USD per 1M tokens).
+ */
+export const DEEPSEEK_OFF_PEAK_FACTOR_DEN = 2n;
+
+/** True during DeepSeek's peak windows (Mon-Fri 01:00-04:00 and 06:00-10:00 UTC). Holidays are ignored. */
+export function isDeepSeekPeak(date: Date): boolean {
+  return !isDeepSeekOffPeakUtc(date.getTime());
+}
 
 const EXTRA_MODEL_RATES: readonly apiKeys.ModelMicroUsdRates[] = [
   {
@@ -455,8 +466,9 @@ export function estimateRecordedCostMicroUsd(
     reasoningTokens: BigInt(usage.reasoningTokens),
   });
   const baseMicro = Number(entry.costMicroUsd);
-  if (provider === "deepseek" && model === DEEPSEEK_FLASH_MODEL && isDeepSeekOffPeakUtc(timestampMs)) {
-    return Math.round(baseMicro / 2);
+  // The table holds peak rates; every DeepSeek model is half price off-peak.
+  if (provider === "deepseek" && !isDeepSeekPeak(new Date(timestampMs))) {
+    return Math.round(baseMicro / Number(DEEPSEEK_OFF_PEAK_FACTOR_DEN));
   }
   return baseMicro;
 }

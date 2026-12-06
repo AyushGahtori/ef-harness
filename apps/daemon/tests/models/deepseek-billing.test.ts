@@ -7,7 +7,7 @@ import { apiKeys } from "@ef-harness/providers";
 import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
 import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
 import { insertUsageReceipts, loadUsageLedger } from "../../src/connections/usage-and-keys.js";
-import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION, repriceStaleDeepSeekReceipts } from "../../src/models/model-gateway.js";
+import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION, isDeepSeekPeak, repriceStaleDeepSeekReceipts } from "../../src/models/model-gateway.js";
 import { isDeepSeekOffPeakUtc } from "../../src/models/task-model-policy.js";
 
 const closers: Array<() => void> = [];
@@ -70,6 +70,44 @@ describe("DeepSeek billing", () => {
     expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-07T17:00:00Z"))).toBe(true);
     expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-05T02:00:00Z"))).toBe(true);
     expect(isDeepSeekOffPeakUtc(Date.parse("2026-12-06T08:00:00Z"))).toBe(true);
+  });
+
+  it("isDeepSeekPeak is exact at the window boundaries (Monday 2026-12-07 UTC) and false on a Saturday", () => {
+    const at = (time: string) => isDeepSeekPeak(new Date(`2026-12-07T${time}:00Z`));
+    expect(at("00:59")).toBe(false);
+    expect(at("01:00")).toBe(true);
+    expect(at("03:59")).toBe(true);
+    expect(at("04:00")).toBe(false);
+    expect(at("05:59")).toBe(false);
+    expect(at("06:00")).toBe(true);
+    expect(at("09:59")).toBe(true);
+    expect(at("10:00")).toBe(false);
+    expect(isDeepSeekPeak(new Date("2026-12-05T02:00:00Z"))).toBe(false);
+  });
+
+  it("charges exactly half off-peak for both published models and the peak rate in the windows", () => {
+    const estimator = new apiKeys.VersionedPriceTableEstimator();
+    estimator.applyPolicyUpdate({
+      priceTableVersion: "test",
+      mode: "upsert",
+      models: [
+        { modelId: "deepseek-flash", provider: "deepseek", inputMicroUsdPer1M: 300_000n, outputMicroUsdPer1M: 1_200_000n, cachedInputReadMicroUsdPer1M: 6_000n, cacheWriteMicroUsdPer1M: 300_000n, reasoningTokenMicroUsdPer1M: 1_200_000n },
+        { modelId: "deepseek-v4-pro", provider: "deepseek", inputMicroUsdPer1M: 1_320_000n, outputMicroUsdPer1M: 3_960_000n, cachedInputReadMicroUsdPer1M: 44_000n, cacheWriteMicroUsdPer1M: 1_320_000n, reasoningTokenMicroUsdPer1M: 3_960_000n },
+      ],
+    });
+    const usage = { inputTokens: 1_000_000, cacheReadInputTokens: 0, outputTokens: 1_000_000, reasoningTokens: 0, cacheCreationInputTokens: 0 };
+    const peak = Date.parse("2026-12-07T02:00:00Z");
+    const offPeak = Date.parse("2026-12-07T04:00:00Z");
+    // Published per 1M tokens: flash 0.30 + 1.20 peak, 0.15 + 0.60 off-peak; pro 1.32 + 3.96 peak, 0.66 + 1.98 off-peak.
+    expect(estimateRecordedCostMicroUsd(estimator, "deepseek", "deepseek-flash", usage, peak)).toBe(1_500_000);
+    expect(estimateRecordedCostMicroUsd(estimator, "deepseek", "deepseek-flash", usage, offPeak)).toBe(750_000);
+    expect(estimateRecordedCostMicroUsd(estimator, "deepseek", "deepseek-v4-pro", usage, peak)).toBe(5_280_000);
+    expect(estimateRecordedCostMicroUsd(estimator, "deepseek", "deepseek-v4-pro", usage, offPeak)).toBe(2_640_000);
+    const cacheHit = { ...usage, inputTokens: 1_000_000, cacheReadInputTokens: 1_000_000, outputTokens: 0 };
+    expect(estimateRecordedCostMicroUsd(estimator, "deepseek", "deepseek-flash", cacheHit, offPeak)).toBe(3_000);
+    expect(estimateRecordedCostMicroUsd(estimator, "deepseek", "deepseek-v4-pro", cacheHit, offPeak)).toBe(22_000);
+    // Other providers are never discounted.
+    expect(estimateRecordedCostMicroUsd(estimator, "openai", "deepseek-flash", usage, offPeak)).toBe(1_500_000);
   });
 
   it("rewrites a stale estimated deepseek receipt once", () => {

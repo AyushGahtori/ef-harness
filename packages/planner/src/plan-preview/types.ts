@@ -182,7 +182,18 @@ export interface TokenSummaryRow {
   readonly cacheHitRatio: number;
 }
 
+/** DeepSeek charges half price outside its peak windows; the preview shows both. */
+export interface OffPeakPricingView {
+  readonly peakCostLabel: string;
+  readonly offPeakCostLabel: string;
+  readonly peakNow: boolean;
+  /** ISO time the next off-peak window starts; the current time when it is already off-peak. */
+  readonly nextOffPeakStartIso: string;
+}
+
 export interface PlanPreviewRequest {
+  /** When set (API connections only), the preview adds an {@link OffPeakPricingView} computed at this time. */
+  readonly pricingAtMs?: number;
   /** Optional per-stage token summary to carry into the preview. */
   readonly tokenSummary?: readonly TokenSummaryRow[];
   readonly projectId: string;
@@ -424,6 +435,8 @@ export interface PlanPreview {
   readonly explicitOverrides: readonly ExplicitOverride[];
   /** Per-stage tokens, cache hits and cost for the planning run that produced this preview. */
   readonly tokenSummary?: readonly TokenSummaryRow[];
+  /** Planned cost at DeepSeek peak and off-peak rates, and when off-peak next starts. */
+  readonly offPeakPricing?: OffPeakPricingView;
 }
 
 export interface ImpactPreviewInput {

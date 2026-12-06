@@ -41,6 +41,28 @@ import {
   type RevisionRoute,
 } from "./types.js";
 
+/**
+ * DeepSeek peak windows: Monday-Friday 01:00-04:00 and 06:00-10:00 UTC. Everything else, weekends
+ * included, is off-peak at half price. Chinese public holidays are ignored (no calendar is bundled).
+ * The daemon's `isDeepSeekPeak` uses the same windows.
+ */
+export function isDeepSeekPeakUtc(ms: number): boolean {
+  const date = new Date(ms);
+  const day = date.getUTCDay();
+  if (day === 0 || day === 6) return false;
+  const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
+  return (minutes >= 60 && minutes < 240) || (minutes >= 360 && minutes < 600);
+}
+
+/** The first minute at or after `ms` that is off-peak. */
+export function nextDeepSeekOffPeakStartMs(ms: number): number {
+  if (!isDeepSeekPeakUtc(ms)) return ms;
+  const minute = 60_000;
+  let cursor = Math.floor(ms / minute) * minute;
+  while (isDeepSeekPeakUtc(cursor)) cursor += minute;
+  return cursor;
+}
+
 function route(label: "Change" | "Override", entry: ChosenForYouEntry): RevisionRoute {
   return {
     label,
@@ -189,6 +211,16 @@ export class PlanPreviewBuilder {
       guard,
       explicitOverrides: request.explicitOverrides,
       ...(request.tokenSummary !== undefined ? { tokenSummary: request.tokenSummary } : {}),
+      ...(request.pricingAtMs !== undefined && request.connection === "api"
+        ? {
+            offPeakPricing: {
+              peakCostLabel: honestShortLabel("api", plannedMicro, plannedPpm),
+              offPeakCostLabel: honestShortLabel("api", plannedMicro / 2n, plannedPpm),
+              peakNow: isDeepSeekPeakUtc(request.pricingAtMs),
+              nextOffPeakStartIso: new Date(nextDeepSeekOffPeakStartMs(request.pricingAtMs)).toISOString(),
+            },
+          }
+        : {}),
     };
   }
 
