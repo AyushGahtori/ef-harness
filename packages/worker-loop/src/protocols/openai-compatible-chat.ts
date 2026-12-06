@@ -44,7 +44,7 @@ export function prepareOpenAICompatibleChat(
   const messages: unknown[] = [
     {
       role: "system",
-      content: `${request.prefix.zone1}\n\n${request.prefix.zone2}`,
+      content: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n\n"),
     },
   ];
   for (const message of request.messages) messages.push(toChatMessage(message));

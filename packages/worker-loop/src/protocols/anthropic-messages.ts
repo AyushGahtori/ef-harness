@@ -53,10 +53,11 @@ export function prepareAnthropicMessages(
     model: request.model,
     max_tokens: request.maxOutputTokens ?? request.profile.maxOutputTokens,
     stream: true,
-    system: [
-      { type: "text", text: request.prefix.zone1, ...(caching ? { cache_control: control } : {}) },
-      { type: "text", text: request.prefix.zone2, ...(caching ? { cache_control: control } : {}) },
-    ],
+    // Anthropic rejects an empty text block, and a breakpoint on one would waste a slot, so a blank
+    // zone is left out. The other zone keeps its breakpoint.
+    system: [request.prefix.zone1, request.prefix.zone2]
+      .filter((text) => text.trim().length > 0)
+      .map((text) => ({ type: "text", text, ...(caching ? { cache_control: control } : {}) })),
     messages: request.messages
       .filter((message) => message.role !== "system")
       .map((message) => toAnthropicMessage(message, opaque)),

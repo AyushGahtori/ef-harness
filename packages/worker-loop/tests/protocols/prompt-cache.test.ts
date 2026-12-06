@@ -152,3 +152,20 @@ describe("OpenAI prompt cache fields", () => {
     expect(promptCacheKeyOf("proj:abc")).toBe("proj:abc");
   });
 });
+
+describe("blank prefix zones", () => {
+  it("leaves a blank zone out of the Anthropic system blocks so no empty block or wasted breakpoint is sent", () => {
+    const body = anthropicBody({ prefix: { zone1: "Kernel rules.", zone2: "   " }, cache: { mode: "auto" } });
+    expect(body.system).toHaveLength(1);
+    expect(body.system[0]?.cache_control).toEqual({ type: "ephemeral" });
+  });
+
+  it("sends the chat system prompt without a dangling separator when zone 2 is blank", () => {
+    const prepared = prepareOpenAICompatibleChat(
+      request({ model: "deepseek-chat", profile: openAiProfile("deepseek"), route: "api_key", prefix: { zone1: "Kernel rules.", zone2: "" } }),
+      options,
+    );
+    const messages = (prepared.body as unknown as { messages: Array<{ role: string; content: string }> }).messages;
+    expect(messages[0]).toEqual({ role: "system", content: "Kernel rules." });
+  });
+});
