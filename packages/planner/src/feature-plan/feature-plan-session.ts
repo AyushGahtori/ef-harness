@@ -11,6 +11,7 @@ import { MemoryDiagnosticLog, type DiagnosticLog, type PlanContext } from "./por
 import { RelationsToEdgesNormalizer } from "./relations-to-edges-normalizer.js";
 import type { FeaturePlanDatabase } from "./state-db.js";
 import type {
+  ArchitectureContext,
   ContractInput,
   EntityInput,
   FeaturePlanDocument,
@@ -28,6 +29,8 @@ export interface SessionInput {
   readonly featureId: string;
   readonly featureTitle: string;
   readonly architecture: FeatureArchitectureConsistency;
+  /** Q04: stack, feature root, owned endpoints, upstream exports. Optional; older callers omit it. */
+  readonly architectureContext?: ArchitectureContext;
   readonly requirements: readonly RequirementInput[];
   readonly contracts: readonly ContractInput[];
   readonly entities: readonly EntityInput[];
@@ -69,6 +72,7 @@ export class FeaturePlanningSession {
   private buildWorker: ModelAssignment | null = null;
   private model: PlannerOracleModel | null = null;
   private architecture: FeatureArchitectureConsistency | null = null;
+  private architectureContext: ArchitectureContext | undefined;
   private compileStartedAt: number | null = null;
   private worktreePath = "";
 
@@ -132,6 +136,7 @@ export class FeaturePlanningSession {
       requirements: input.requirements,
       contracts: this.contracts,
       entities: this.entities,
+      ...(this.architectureContext !== undefined ? { architectureContext: this.architectureContext } : {}),
     };
     const plan = await this.planner.replan({
       context,
@@ -232,6 +237,7 @@ export class FeaturePlanningSession {
       requirements: input.requirements,
       contracts: input.contracts,
       entities: input.entities,
+      ...(input.architectureContext !== undefined ? { architectureContext: input.architectureContext } : {}),
     };
   }
 
@@ -246,6 +252,7 @@ export class FeaturePlanningSession {
     this.buildWorker = input.buildWorker;
     this.model = input.model;
     this.architecture = input.architecture;
+    this.architectureContext = input.architectureContext;
     this.worktreePath = input.worktree;
   }
 

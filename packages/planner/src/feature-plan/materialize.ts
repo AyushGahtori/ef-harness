@@ -146,6 +146,9 @@ function taskNode(task: PlannedTask, featureId: string): RelationSource {
     level: task.level,
     task_type: task.taskType,
     behavior: task.behaviors[0],
+    behaviors: task.behaviors,
+    exports: task.exports ?? [],
+    consumes: task.consumes ?? [],
     feature: featureId,
     implements: task.requirementIds,
     depends_on: task.dependsOn,
@@ -158,7 +161,7 @@ function taskNode(task: PlannedTask, featureId: string): RelationSource {
     id: task.id,
     kind: "task",
     title: task.goal,
-    text: task.behaviors[0],
+    text: task.behaviors.join("; "),
     featureId,
     fields,
   };

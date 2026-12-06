@@ -14,7 +14,8 @@ export { featureJourneyTestPath, renderFeatureJourneyScript, splitModuleExport }
 export { materialize } from "./materialize.js";
 export { selectOracleAuthor, selectPlannerModel } from "./model-family.js";
 export type { OracleSelection } from "./model-family.js";
-export { assertOracleInputClean, buildOracleAuthorInput, buildPlannerModelInput } from "./model-input.js";
+export { assertOracleInputClean, buildArchitectureContextView, buildOracleAuthorInput, buildPlannerModelInput } from "./model-input.js";
+export type { ArchitectureContextView, PlannerModelInput } from "./model-input.js";
 export { lintHeldBack, lintOracleCase, isLoopback } from "./oracle-lint.js";
 export type { LintIssue } from "./oracle-lint.js";
 export { MemoryDiagnosticLog } from "./ports.js";
@@ -39,11 +40,17 @@ export {
   MIN_LEAF_FILES,
   MIN_ORACLE_CASES,
   ORACLE_AUTHOR_SCHEMA,
+  MAX_BEHAVIORS,
+  MIN_BEHAVIORS,
   RELATION_KEYS,
 } from "./types.js";
 export type {
+  ArchitectureContext,
   CheckKind,
   ContractInput,
+  ContractStatusInput,
+  EndpointInput,
+  UpstreamExportInput,
   Diversity,
   EdgeType,
   EntityInput,

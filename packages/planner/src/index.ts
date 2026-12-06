@@ -593,8 +593,14 @@ export {
   featureJourneyTestPath,
   renderFeatureJourneyScript,
   splitModuleExport,
+  MAX_BEHAVIORS,
+  buildArchitectureContextView,
 } from "./feature-plan/index.js";
 export type {
+  ArchitectureContext,
+  ContractStatusInput,
+  EndpointInput,
+  UpstreamExportInput,
   FeaturePlanDocument,
   HeldBackCase,
   ModelRoster as FeaturePlanModelRoster,

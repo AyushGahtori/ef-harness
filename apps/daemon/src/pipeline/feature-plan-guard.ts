@@ -7,13 +7,16 @@ import {
   isTouchTag,
   lintHeldBack,
   validateFeaturePlan,
+  type ArchitectureContext,
   type CompilationDiagnostic,
   type CompilationInput,
+  type EndpointInput,
   type FeaturePlanDocument,
   type PlanContext,
   type PlanTask,
   type PlannedTask,
   type RequirementInput,
+  type UpstreamExportInput,
 } from "@ef-harness/planner";
 
 const MIN_FILES = 1;
@@ -23,8 +26,15 @@ const SCOPE_REPAIR_CODES = new Set(["parallel_write_overlap", "windows_case_coll
 export interface FeaturePlanNormalizeContext {
   readonly featureId: string;
   readonly featureSlug: string;
+  /** The feature's one root directory (for example `src/features/deck`). Falls back to `src/<slug>`. */
+  readonly featureRoot?: string;
   readonly contracts: readonly { readonly id: string }[];
   readonly entities: readonly { readonly id: string; readonly touches: readonly string[] }[];
+}
+
+function rootOf(context: { readonly featureRoot?: string; readonly featureSlug: string }): string {
+  const declared = context.featureRoot?.replaceAll("\\", "/").replace(/\/+$/, "") ?? "";
+  return declared.length > 0 ? declared : `src/${context.featureSlug}`;
 }
 
 export function featureSlugOf(featureId: string): string {
@@ -51,6 +61,25 @@ export function planContextFromModelInput(input: unknown, fallbackFeatureId: str
     requirements: input.requirements as RequirementInput[],
     contracts: Array.isArray(input.contracts) ? (input.contracts as PlanContext["contracts"]) : [],
     entities: readEntities(input.entities),
+    ...architectureContextFromInput(input.architectureContext),
+  };
+}
+
+/** Rebuilds the optional `architectureContext` from the serialized model input (null fields mean unset). */
+function architectureContextFromInput(value: unknown): { architectureContext?: ArchitectureContext } {
+  if (!isRecord(value)) return {};
+  const list = <T>(item: unknown): T[] | undefined => (Array.isArray(item) ? (item as T[]) : undefined);
+  const featureRoot = typeof value.featureRoot === "string" && value.featureRoot.length > 0 ? value.featureRoot : undefined;
+  const owned = list<EndpointInput>(value.ownedEndpoints);
+  const consumed = list<EndpointInput>(value.consumedEndpoints);
+  const upstream = list<UpstreamExportInput>(value.upstreamExports);
+  return {
+    architectureContext: {
+      ...(featureRoot !== undefined ? { featureRoot } : {}),
+      ...(owned !== undefined ? { ownedEndpoints: owned } : {}),
+      ...(consumed !== undefined ? { consumedEndpoints: consumed } : {}),
+      ...(upstream !== undefined ? { upstreamExports: upstream } : {}),
+    },
   };
 }
 
@@ -100,9 +129,18 @@ export function normalizeFeaturePlanPayload(raw: unknown, context: FeaturePlanNo
   }
   if (isRecord(payload.feature_integration)) tasks.push(payload.feature_integration);
   for (const task of tasks) prepareTask(task, context);
-  deoverlapTasks(tasks, context.featureSlug);
+  deoverlapTasks(tasks, context);
   const journey = payload.journey_check;
   const integration = payload.feature_integration;
+  if (isRecord(integration)) {
+    // Code owns the integration dependencies: the slot waits for every leaf and wiring task.
+    const integrationId = typeof integration.id === "string" ? integration.id : "";
+    const upstream = tasks
+      .filter((task) => task !== integration && task.task_type !== "feature_integration")
+      .map((task) => (typeof task.id === "string" ? task.id : ""))
+      .filter((id) => id.length > 0 && id !== integrationId);
+    integration.depends_on = [...new Set([...readStrings(integration.depends_on), ...upstream])];
+  }
   if (isRecord(journey) && isRecord(integration)) {
     const journeyId = typeof journey.id === "string" ? journey.id : "";
     const checks = Array.isArray(integration.checks) ? integration.checks : [];
@@ -241,14 +279,12 @@ function prepareTask(task: Record<string, unknown>, context: FeaturePlanNormaliz
   stringifyExampleList(task.checks);
   const taskId = typeof task.id === "string" && task.id.length > 0 ? task.id : "task";
   const taskSlug = featureSlugOf(taskId);
-  const files = normalizeFiles(readStrings(task.files), context.featureSlug, taskSlug);
+  const files = normalizeFiles(readStrings(task.files), rootOf(context), taskSlug);
   task.files = files;
-  const scope = readStrings(task.write_scope);
-  if (scope.length === 0 || scope.some((entry) => entry.includes("**") || isBareDirectory(entry, files))) {
-    task.write_scope = [...files];
-  } else {
-    task.write_scope = scope.map((entry) => (isConcreteFile(entry) ? normalizePath(entry) : `src/${context.featureSlug}/${taskSlug}.ts`));
-  }
+  // The model no longer writes write_scope; code pins it to the concrete files.
+  task.write_scope = [...files];
+  if (!Array.isArray(task.exports)) task.exports = [];
+  if (!Array.isArray(task.consumes)) task.consumes = [];
   const contracts = new Set(context.contracts.map((contract) => contract.id));
   const entities = new Map(context.entities.map((entity) => [entity.id, entity]));
   task.contract_ids = readStrings(task.contract_ids).filter((id) => contracts.has(id));
@@ -267,7 +303,8 @@ function prepareTask(task: Record<string, unknown>, context: FeaturePlanNormaliz
   else task.integration_slot = null;
 }
 
-function deoverlapTasks(tasks: readonly Record<string, unknown>[], featureSlug: string): void {
+function deoverlapTasks(tasks: readonly Record<string, unknown>[], context: FeaturePlanNormalizeContext): void {
+  const root = rootOf(context);
   const used = new Set<string>();
   for (const task of tasks) {
     const taskId = typeof task.id === "string" && task.id.length > 0 ? task.id : "task";
@@ -280,18 +317,18 @@ function deoverlapTasks(tasks: readonly Record<string, unknown>[], featureSlug: 
         next.push(normalized);
         continue;
       }
-      const unique = allocateSlugFile(featureSlug, featureSlugOf(taskId), used);
+      const unique = allocateSlugFile(root, featureSlugOf(taskId), used);
       next.push(unique);
     }
     const clamped = next.slice(0, MAX_FILES);
-    if (clamped.length < MIN_FILES) clamped.push(allocateSlugFile(featureSlug, featureSlugOf(taskId), used));
+    if (clamped.length < MIN_FILES) clamped.push(allocateSlugFile(root, featureSlugOf(taskId), used));
     task.files = clamped;
     task.write_scope = [...clamped];
   }
 }
 
-function normalizeFiles(files: readonly string[], featureSlug: string, taskSlug: string): string[] {
-  const next = files.map((file) => namespaceFile(file, featureSlug, taskSlug));
+function normalizeFiles(files: readonly string[], root: string, taskSlug: string): string[] {
+  const next = files.map((file) => namespaceFile(file, root, taskSlug));
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const file of next) {
@@ -301,16 +338,16 @@ function normalizeFiles(files: readonly string[], featureSlug: string, taskSlug:
     unique.push(file);
   }
   if (unique.length > MAX_FILES) return unique.slice(0, MAX_FILES);
-  if (unique.length === 0) return [`src/${featureSlug}/${taskSlug}.ts`];
+  if (unique.length === 0) return [`${root}/${taskSlug}.ts`];
   return unique;
 }
 
-function namespaceFile(file: string, featureSlug: string, taskSlug: string): string {
+function namespaceFile(file: string, root: string, taskSlug: string): string {
   const normalized = normalizePath(file);
   if (isConcreteFile(normalized)) return normalized;
   const base = normalized.split("/").pop() || taskSlug;
   const name = base.includes(".") ? base : `${base || taskSlug}.ts`;
-  return `src/${featureSlug}/${name}`;
+  return `${root}/${name}`;
 }
 
 function isConcreteFile(value: string): boolean {
@@ -399,14 +436,14 @@ function rewritePath(
 }
 
 function allocateConcreteFile(task: PlanTask, used: Set<string>): string {
-  return allocateSlugFile(featureSlugOf(task.featureId), featureSlugOf(task.id), used);
+  return allocateSlugFile(`src/${featureSlugOf(task.featureId)}`, featureSlugOf(task.id), used);
 }
 
-function allocateSlugFile(featureSlug: string, taskSlug: string, used: Set<string>): string {
-  let candidate = `src/${featureSlug}/${taskSlug}.ts`;
+function allocateSlugFile(root: string, taskSlug: string, used: Set<string>): string {
+  let candidate = `${root}/${taskSlug}.ts`;
   let suffix = 2;
   while (used.has(candidate.toLowerCase())) {
-    candidate = `src/${featureSlug}/${taskSlug}-${String(suffix)}.ts`;
+    candidate = `${root}/${taskSlug}-${String(suffix)}.ts`;
     suffix += 1;
   }
   used.add(candidate.toLowerCase());

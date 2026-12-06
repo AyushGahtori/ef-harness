@@ -12,6 +12,14 @@ function slug(featureId: string): string {
   return safe(featureId).toLowerCase();
 }
 
+/** The one root the feature may write under: the architecture's, else `src/<slug>`. */
+function rootOf(plan: PlannerModelInput): string {
+  const declared = plan.architectureContext?.featureRoot;
+  return declared !== undefined && declared !== null && declared.length > 0
+    ? declared.replace(/\\/g, "/").replace(/\/+$/, "")
+    : `src/${slug(plan.featureId)}`;
+}
+
 function readPlannerInput(input: unknown): PlannerModelInput {
   const record = asRecord(input, "planner input");
   return record as unknown as PlannerModelInput;
@@ -36,8 +44,8 @@ export function deterministicFeaturePlan(input: unknown): unknown {
     feature_integration: {
       id: integrationId,
       goal: `Integrate ${plan.featureTitle}`,
-      write_scope: [`src/${slug(featureId)}/wiring.ts`],
-      files: [`src/${slug(featureId)}/wiring.ts`],
+      write_scope: [`${rootOf(plan)}/wiring.ts`],
+      files: [`${rootOf(plan)}/wiring.ts`],
       touches: ["route"],
       requirements: [],
       depends_on: leaves.map((leaf) => leaf.id),
@@ -53,10 +61,17 @@ export function deterministicFeaturePlan(input: unknown): unknown {
 }
 
 function leafTask(featureId: string, requirement: RequirementInput, plan: PlannerModelInput): Record<string, unknown> {
+  const root = rootOf(plan);
+  const inRoot = requirement.files.filter((file) => file.replace(/\\/g, "/").startsWith(`${root}/`));
+  const declaredRoot = plan.architectureContext?.featureRoot;
   const files =
-    requirement.files.length > 0
-      ? [...requirement.files]
-      : [`src/${slug(featureId)}/${safe(requirement.id)}.ts`];
+    declaredRoot !== undefined && declaredRoot !== null && declaredRoot.length > 0
+      ? inRoot.length > 0
+        ? inRoot
+        : [`${root}/${safe(requirement.id)}.ts`]
+      : requirement.files.length > 0
+        ? [...requirement.files]
+        : [`${root}/${safe(requirement.id)}.ts`];
   const entity = requirement.entityId
     ? plan.entities.find((item) => item.id === requirement.entityId)
     : undefined;

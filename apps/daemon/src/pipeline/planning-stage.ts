@@ -32,8 +32,10 @@ import {
   matchingRules,
   renderGoldPlanPack,
   requiredScreenStates,
+  type ArchitectureContext,
   type CompilationInput,
   type CompilationResult,
+  type EndpointInput,
   type CompiledTaskBrief,
   type CurrencyKind,
   type FeatureArchSynthesisResult,
@@ -69,6 +71,7 @@ import { describePlanArtifact, type LiveActivityEvent } from "../diagnostics/liv
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { ModelSession } from "../models/model-session.js";
 import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../models/model-session-store.js";
+import { serializeForPrompt } from "../models/prompt-serialize.js";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import type { LockedArchitectureSummary } from "./architecture-stage.js";
 import {
@@ -156,6 +159,9 @@ export interface PlanningContractSpec {
   readonly schemaText?: string;
   readonly consumers?: readonly string[];
   readonly method?: string;
+  readonly responseType?: string;
+  readonly requestType?: string;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
 }
 
 export interface PlanningEntitySpec {
@@ -225,25 +231,26 @@ export function collectSettled<T>(settled: readonly PromiseSettledResult<T>[]): 
 export const FEATURE_PLANNER_SCHEMA_GUIDE = [
   "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
   'schema must be "feature-planner@1".',
-  "Each task, wiring task, and feature_integration has only these 14 keys: id, goal, write_scope, files, touches, requirements, depends_on, level, behaviors, task_type, checks, integration_slot, contract_ids, entity_ids.",
+  "Each task, wiring task, and feature_integration has only these keys: id, goal, files, touches, requirements, depends_on, level, behaviors, task_type, checks, contract_ids, entity_ids, exports, consumes.",
+  'Code sets write_scope (it equals files), integration_slot ("096" for feature_integration, null otherwise) and the feature_integration depends_on (every leaf). Do NOT write write_scope, integration_slot, or depends_on on feature_integration.',
   'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
   'level is "Junior" | "Mid" | "Senior".',
-  'integration_slot is "096" for feature_integration and null for every other task.',
-  "behaviors is an array of length 1.",
+  "behaviors is an array of 1 to 6 short, individually verifiable behaviors. A task that covers several related behaviors lists each one.",
+  "exports lists the names this task makes public to later tasks (for example a function or type name). consumes is [{ \"feature\": \"F-Other\", \"export\": \"name\" }] and may only cite upstream exports supplied in input.architectureContext.upstreamExports.",
   "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
   'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
   "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
-  "Each task's files MUST contain 1-5 concrete file paths strictly under the locked feature root from arch:topology (for example src/features/<featureSlug>/). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory.",
-  'Each task\'s write_scope MUST equal its exact concrete files array (for example "write_scope": ["src/platform/http.ts", "src/platform/envelope.ts"]). NEVER put a bare directory name ("src/platform"), NEVER use "**", and NEVER let any two tasks, including feature_integration, share a file or an overlapping write_scope.',
+  "input.architectureContext.featureRoot is this feature's one root directory. Each task's files MUST be 1-5 concrete file paths strictly under that root (or under tests/<slug>/). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory. Use the featureRoot value verbatim; do not invent another root.",
+  'Every file in files is a concrete path ("src/features/deck/deck-service.ts"), never a bare directory and never "**". No two tasks, including feature_integration, share a file.',
   "feature_integration.checks MUST include a check whose id equals journey_check.id.",
   "contract_ids and entity_ids MUST ONLY cite ids supplied in input.contracts and input.entities. Whenever entity_ids includes an entity, task.touches MUST include every tag in that entity's touches.",
+  "A check of kind api may only call an endpoint listed in input.architectureContext.ownedEndpoints or consumedEndpoints, and its assertion may only read response fields named in that endpoint's response type.",
   "Every check in tasks[].checks, journey_check, and feature_integration.checks obeys the oracle lint:",
   "example.assertion MUST contain at least one concrete expect(...) or assert(...) call, for example expect(res.status).toBe(200). NEVER use plain English without expect( or assert(. NEVER use tautologies such as expect(true).toBe(true), .toBeDefined(), or .toBeTruthy().",
   'If kind is "api", entry_point, input, expected, and assertion together MUST include a route starting with / and an HTTP status code such as 200, 400, or 401.',
   'If kind is "ui", the check MUST reference an accessible hook (getByRole(...), getByLabelText(...), getByTestId(...), aria-label, or data-testid) and NEVER Tailwind utility classes (bg-*, text-*, flex-*, className).',
   "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a non-loopback https:// URL, or a private src/... file path inside check input, expected, assertion, or entry_point.",
   "Every supplied requirement id appears in some tasks[].requirements.",
-  "feature_integration.depends_on lists every leaf task id.",
   "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
 ].join("\n");
 
@@ -261,6 +268,84 @@ export const ORACLE_AUTHOR_SCHEMA_GUIDE = [
   'If kind is "api", include a route starting with / and an HTTP status code. If kind is "ui", reference an accessible role, label, or data-testid and do not mention Tailwind classes.',
   "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a live non-loopback URL, or a private src/... path.",
 ].join("\n");
+
+interface ArchitectureFacts {
+  readonly stack: readonly { readonly name: string; readonly version?: string; readonly boundary?: string }[];
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string | undefined;
+  readonly adrs: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** The feature's one root: its first write path without the trailing glob, else `src/<slug>`. */
+export function featureRootOf(feature: { readonly id: string; readonly slug?: string; readonly writePaths?: readonly string[] }): string {
+  const first = (feature.writePaths ?? []).find((entry) => entry.trim().length > 0);
+  const cleaned = first?.replaceAll("\\", "/").replace(/\/\*\*$/, "").replace(/\/\*$/, "").replace(/\/+$/, "");
+  if (cleaned !== undefined && cleaned.length > 0 && !/\.[A-Za-z0-9]+$/.test(cleaned)) return cleaned;
+  if (cleaned !== undefined && cleaned.length > 0) return cleaned.slice(0, Math.max(0, cleaned.lastIndexOf("/"))) || `src/${feature.slug ?? feature.id}`;
+  return `src/${feature.slug ?? feature.id.replace(/^F-/, "").toLowerCase()}`;
+}
+
+/** Features that must be built before this one: declared dependencies plus the ownership map's edges. */
+function upstreamFeaturesOf(feature: PlanningFeatureSpec, map: OwnershipMap | null): string[] {
+  const upstream = new Set(feature.dependsOn ?? []);
+  for (const edge of map?.featureEdges ?? []) {
+    if (edge.to === feature.id) upstream.add(edge.from);
+  }
+  upstream.delete(feature.id);
+  return [...upstream].sort();
+}
+
+function splitEndpoint(contract: PlanningContractSpec): { method: string | undefined; route: string } {
+  const match = /^(GET|POST|PUT|PATCH|DELETE)\s+(\/\S*)$/i.exec(contract.route.trim());
+  return match
+    ? { method: match[1]?.toUpperCase(), route: match[2] ?? contract.route }
+    : { method: contract.method?.toUpperCase(), route: contract.route.trim() };
+}
+
+function endpointOf(contract: PlanningContractSpec): EndpointInput | null {
+  const { method, route } = splitEndpoint(contract);
+  if (!route.startsWith("/")) return null;
+  return {
+    ...(method !== undefined ? { method } : {}),
+    route,
+    contractId: contract.id,
+    ...(contract.responseType !== undefined ? { responseType: contract.responseType } : {}),
+    ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
+  };
+}
+
+/**
+ * What the feature planner is told about the architecture: stack, its one root, conventions, the
+ * endpoints it owns and consumes (with statuses), and what upstream features export. Sorted for a
+ * stable prompt prefix.
+ */
+function buildFeatureArchitectureContext(input: {
+  readonly feature: PlanningFeatureSpec;
+  readonly contracts: readonly PlanningContractSpec[];
+  readonly facts: ArchitectureFacts;
+  readonly upstream: readonly string[];
+  readonly exportsByFeature: ReadonlyMap<string, readonly string[]>;
+}): ArchitectureContext {
+  const owned = input.contracts.filter((c) => c.featureId === input.feature.id).flatMap((c) => endpointOf(c) ?? []);
+  const consumed = input.contracts
+    .filter((c) => c.featureId !== input.feature.id && (c.consumers ?? []).includes(input.feature.id))
+    .flatMap((c) => endpointOf(c) ?? []);
+  const upstreamExports = input.upstream.map((featureId) => {
+    const produced = input.contracts.filter((c) => c.featureId === featureId).map((c) => c.schemaName);
+    const planned = input.exportsByFeature.get(featureId) ?? [];
+    return { feature: featureId, exports: [...new Set([...planned, ...produced])].sort() };
+  });
+  return {
+    featureRoot: featureRootOf(input.feature),
+    stack: input.facts.stack,
+    conventions: input.facts.conventions,
+    ...(input.facts.errorEnvelope !== undefined ? { errorEnvelope: input.facts.errorEnvelope } : {}),
+    ownedEndpoints: owned,
+    consumedEndpoints: consumed,
+    upstreamExports,
+    adrs: input.facts.adrs,
+  };
+}
 
 const MAX_FEATURE_REPAIRS = 2;
 
@@ -750,7 +835,7 @@ export class PlanningStage {
       entities: [...(input.entities ?? [])]
         .map((e) => ({ id: e.id, title: e.title, featureId: e.featureId }))
         .sort((a, b) => a.id.localeCompare(b.id)),
-      limits: { minFiles: 1, maxFiles: 5, maxBehaviors: 1, integrationSlot: "096" },
+      limits: { minFiles: 1, maxFiles: 5, maxBehaviors: 6, integrationSlot: "096" },
     });
     // Group ids are planner-internal: they never replace a requirement spec, they only let one leaf
     // task implement several specs. The member map restores per-requirement traceability below.
@@ -763,6 +848,10 @@ export class PlanningStage {
     );
 
     const featureSpecById = new Map(wave1Specs.map((spec) => [spec.id, spec]));
+    const architectureFacts = this.readArchitectureFacts();
+    const ownershipMap = this.ownershipMap;
+    /** Names each planned feature makes public; later waves read them as upstream exports. */
+    const exportsByFeature = new Map<string, readonly string[]>();
     const MAX_PARALLEL_FEATURE_PLANS = 3;
     try {
         for (const wave of plannedWaves) {
@@ -796,6 +885,11 @@ export class PlanningStage {
                 entryPoint: c.entryPoint,
                 schemaName: c.schemaName,
                 route: c.route,
+                ...(c.schemaText !== undefined ? { schemaText: c.schemaText } : {}),
+                ...(c.method !== undefined ? { method: c.method } : {}),
+                ...(c.responseType !== undefined ? { responseType: c.responseType } : {}),
+                ...(c.requestType !== undefined ? { requestType: c.requestType } : {}),
+                ...(c.statuses !== undefined ? { statuses: c.statuses } : {}),
               }));
             const entities = (input.entities ?? [])
               .filter((e) => e.featureId === feature.id)
@@ -803,13 +897,22 @@ export class PlanningStage {
                 id: e.id,
                 title: e.title,
                 touches: toTouchTags(e.touches ?? []),
+                ...(e.table !== undefined ? { table: e.table } : {}),
+                ...(e.columns !== undefined ? { columns: e.columns } : {}),
               }));
-            return { feature, reqs, contracts, entities };
+            const architectureContext = buildFeatureArchitectureContext({
+              feature,
+              contracts: input.contracts ?? [],
+              facts: architectureFacts,
+              upstream: upstreamFeaturesOf(feature, ownershipMap),
+              exportsByFeature,
+            });
+            return { feature, reqs, contracts, entities, architectureContext };
           });
 
           const batchAbort = new AbortController();
           this.planningAbort = batchAbort;
-          const batchWork = batchPayloads.map(async ({ feature, reqs, contracts, entities }) => {
+          const batchWork = batchPayloads.map(async ({ feature, reqs, contracts, entities, architectureContext }) => {
               const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
               if (cached && cachedFeatureStillMatches(cached)) {
                 this.rehydrateHiddenChecks(featureDb, feature.id, cached.hiddenChecks);
@@ -829,6 +932,7 @@ export class PlanningStage {
                   passed: true,
                   failures: [],
                 },
+                architectureContext,
                 requirements: reqs,
                 contracts,
                 entities,
@@ -840,6 +944,10 @@ export class PlanningStage {
               });
               session.beginGraphCompile(createdAt + 1);
               const planDoc = session.currentPlan();
+              exportsByFeature.set(
+                feature.id,
+                [...new Set([...planDoc.tasks, planDoc.integration].flatMap((task) => [...(task.exports ?? [])]))].sort(),
+              );
               const briefs = [...planDoc.tasks, planDoc.integration].map(
                 (task) => [task.id, session.authorizeWorker(task.id)] as const,
               );
@@ -1291,7 +1399,7 @@ export class PlanningStage {
             ].join("\n"),
             zone2: "Return strictly one valid JSON object. No markdown prose.",
             messages: [
-              { role: "user", text: JSON.stringify(originalInput) },
+              { role: "user", text: serializeForPrompt(originalInput) },
               ...(extra.length > 0 ? [{ role: "user" as const, text: extra }] : []),
             ],
             expectJson: true,
@@ -1308,6 +1416,7 @@ export class PlanningStage {
             const normalized = normalizeFeaturePlanPayload(raw, {
               featureId: context?.featureId ?? featureId,
               featureSlug: featureSlugOf(context?.featureId ?? featureId),
+              ...(context?.architectureContext?.featureRoot !== undefined ? { featureRoot: context.architectureContext.featureRoot } : {}),
               contracts: context?.contracts ?? [],
               entities: (context?.entities ?? []).map((entity) => ({ id: entity.id, touches: entity.touches })),
             });
@@ -1352,7 +1461,7 @@ export class PlanningStage {
             ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
           } as const;
           const first = await session.ask({
-            instruction: JSON.stringify(originalInput),
+            instruction: serializeForPrompt(originalInput),
             taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
             expectJson: true,
             ...common,
@@ -1499,6 +1608,39 @@ export class PlanningStage {
         );
       },
     };
+  }
+
+  /** Stack rows, shared conventions and ADR titles from the locked architecture, read once per run. */
+  private readArchitectureFacts(): ArchitectureFacts {
+    const empty: ArchitectureFacts = { stack: [], conventions: [], errorEnvelope: undefined, adrs: [] };
+    try {
+      const rows = this.stateDb.writer.all(
+        `SELECT id, kind, title, text, fields FROM nodes WHERE status = 'active' AND kind = 'arch_node' ORDER BY id`,
+      ) as readonly Record<string, unknown>[];
+      const stack: ArchitectureFacts["stack"][number][] = [];
+      const adrs: { id: string; title: string }[] = [];
+      const conventions: string[] = [];
+      let errorEnvelope: string | undefined;
+      for (const row of rows) {
+        const fields = parseJsonRecord(row.fields);
+        const role = fields.arch_role;
+        if (role === "stack") {
+          stack.push({
+            name: String(row.title),
+            ...(typeof fields.version === "string" ? { version: fields.version } : {}),
+            ...(typeof fields.boundary === "string" ? { boundary: fields.boundary } : {}),
+          });
+        } else if (role === "convention" && row.id === "arch:conventions") {
+          if (typeof row.text === "string" && row.text.length > 0) conventions.push(row.text);
+          if (typeof fields.error_envelope === "string") errorEnvelope = fields.error_envelope;
+        } else if (role === "adr" || fields.adr === true) {
+          adrs.push({ id: String(row.id), title: String(row.title) });
+        }
+      }
+      return { stack, conventions, errorEnvelope, adrs };
+    } catch {
+      return empty;
+    }
   }
 
   /** Persists the ownership map as node `plan:ownership` so later stages and the renderer can read it. */
@@ -2012,7 +2154,7 @@ export class PlanningStage {
           level,
           writeScope: task.writeScope,
           primaryFiles: task.files,
-          responsibilities: [task.behaviors[0]],
+          responsibilities: [...task.behaviors],
           touches: task.touches,
           mustBandTokens: 400,
           mustTokenAttribution: implementedRequirementIds.map((reqId) => ({ nodeId: reqId, tokens: 200 })),

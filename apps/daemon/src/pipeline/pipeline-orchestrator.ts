@@ -1997,14 +1997,18 @@ function collectRoutesByFeature(
   return result;
 }
 
+/** The one directory a feature writes under, decided by the locked `arch:topology` directories. */
+export function featureRootFor(slug: string, topologyDirs: readonly string[]): string {
+  const normalized = topologyDirs.map((dir) => dir.replace(/\\/g, "/"));
+  return normalized.find((dir) => dir.includes("src/features")) ? `src/features/${slug}` : `src/${slug}`;
+}
+
 function buildFeatureWritePaths(
   slug: string,
   topologyDirs: readonly string[],
   _endpoints: readonly string[],
 ): string[] {
-  const normalized = topologyDirs.map((dir) => dir.replace(/\\/g, "/"));
-  const featureRoot = normalized.find((dir) => dir.includes("src/features")) ? `src/features/${slug}` : `src/${slug}`;
-  return [`${featureRoot}/**`, `tests/${slug}/**`];
+  return [`${featureRootFor(slug, topologyDirs)}/**`];
 }
 
 export function planningContractFromNode(
@@ -2020,7 +2024,8 @@ export function planningContractFromNode(
   const ownerSlug = (features.find((feature) => feature.id === owner)?.slug ?? owner.replace(/^F-/, "")).toLowerCase();
   const schemaText = typeof node.fields.schema_text === "string" && node.fields.schema_text.length > 0 ? node.fields.schema_text : node.text;
   const route = realHttpRoute(node.fields, schemaText);
-  const method = route.match(/^(GET|POST|PUT|PATCH|DELETE)\b/)?.[1];
+  const declaredMethod = typeof node.fields.method === "string" ? node.fields.method.toUpperCase() : undefined;
+  const method = declaredMethod ?? route.match(/^(GET|POST|PUT|PATCH|DELETE)\b/)?.[1] ?? schemaText.match(/\b(GET|POST|PUT|PATCH|DELETE)\s+\//)?.[1];
   const usesFeatures = topologyDirs.some((dir) => dir.replace(/\\/g, "/").includes("src/features"));
   const platform = owner === "phase0-foundation" || owner === "F-Platform";
   const entryPoint = platform
@@ -2038,7 +2043,26 @@ export function planningContractFromNode(
     schemaText,
     ...(method ? { method } : {}),
     ...(Array.isArray(node.fields.consumers) ? { consumers: node.fields.consumers.filter((item): item is string => typeof item === "string") } : {}),
+    ...(typeof node.fields.response_type === "string" ? { responseType: node.fields.response_type } : {}),
+    ...(typeof node.fields.request_type === "string" ? { requestType: node.fields.request_type } : {}),
+    ...(readContractStatuses(node.fields.statuses).length > 0 ? { statuses: readContractStatuses(node.fields.statuses) } : {}),
   };
+}
+
+function readContractStatuses(value: unknown): { code: number; errorCode?: string; when: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.code !== "number" || typeof record.when !== "string") return [];
+    return [
+      {
+        code: record.code,
+        ...(typeof record.error_code === "string" ? { errorCode: record.error_code } : {}),
+        when: record.when,
+      },
+    ];
+  });
 }
 
 export function planningEntityFromNode(
