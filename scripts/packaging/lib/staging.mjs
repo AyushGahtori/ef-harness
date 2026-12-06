@@ -17,7 +17,7 @@ import { writeSbomAndChecksums } from "./sbom.mjs";
 const INSTALLER_BUDGET_BYTES = 180 * 1024 * 1024;
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 
-function copyFiltered(src, dest) {
+export function copyFiltered(src, dest) {
   fs.cpSync(src, dest, {
     recursive: true,
     force: true,
@@ -28,7 +28,7 @@ function copyFiltered(src, dest) {
   });
 }
 
-function assertNonEmptyDir(abs, label) {
+export function assertNonEmptyDir(abs, label) {
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
     throw new Error(`missing ${label} at ${abs}`);
   }
@@ -53,7 +53,7 @@ function assertWasmFile(filePath, label) {
   }
 }
 
-function packageRoots(name) {
+export function packageRoots(name) {
   const roots = [];
   const direct = path.join(repoRoot(), "node_modules", name);
   if (fs.existsSync(direct)) roots.push(direct);
@@ -110,7 +110,7 @@ function readToolVersion(binary) {
   return (result.stdout || result.stderr || "").trim().split(/\r?\n/)[0] ?? "";
 }
 
-function copyCorpus(resourcesRoot) {
+export function copyCorpus(resourcesRoot) {
   const parts = ["packs", "elaborations", "rules-seams", "policies", "skills"];
   for (const part of parts) {
     const src = path.join(repoRoot(), "corpus", part);
@@ -123,7 +123,7 @@ function copyCorpus(resourcesRoot) {
   }
 }
 
-function copyOffice(resourcesRoot) {
+export function copyOffice(resourcesRoot) {
   const src = path.join(repoRoot(), "apps", "renderer", "assets", "office");
   assertNonEmptyDir(src, "apps/renderer/assets/office");
   copyFiltered(src, path.join(resourcesRoot, "office"));
@@ -133,7 +133,7 @@ function copyOffice(resourcesRoot) {
   }
 }
 
-function copyWasm(resourcesRoot) {
+export function copyWasm(resourcesRoot) {
   const dest = path.join(resourcesRoot, "wasm");
   ensureDir(dest);
   const grammars = path.join(repoRoot(), "packages", "brownfield", "grammars");
@@ -155,7 +155,7 @@ function copyWasm(resourcesRoot) {
   fs.copyFileSync(z3.full, path.join(dest, "z3.wasm"));
 }
 
-function copyPolicy(resourcesRoot) {
+export function copyPolicy(resourcesRoot) {
   const src = path.join(repoRoot(), "packages", "providers", "src", "policy", "provider-policy.json");
   if (!fs.existsSync(src) || fs.statSync(src).size === 0) {
     throw new Error("signed provider policy is missing");
