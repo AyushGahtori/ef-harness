@@ -2,6 +2,7 @@
 import path from "node:path";
 import { auditPackagedOutput } from "./lib/asar-audit.mjs";
 import { MissingCodeSigningCredentialsError } from "./lib/integrity-manifest.mjs";
+import { buildFusionNsisInclude, writeFusionNsisInclude } from "./lib/nsis-fusion.mjs";
 import { defaultOutputRoot } from "./lib/paths.mjs";
 import { assertReleaseSigningCredentials, signPeFiles } from "./lib/signing.mjs";
 import { stageWindowsPackage } from "./lib/staging.mjs";
@@ -9,28 +10,34 @@ import { stageWindowsPackage } from "./lib/staging.mjs";
 function parseArgs(argv) {
   let mode = "unsigned-dev";
   let dirOnly = false;
+  let fusionNsis = false;
   let outputRoot;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--unsigned-dev") mode = "unsigned-dev";
     else if (arg === "--release") mode = "release";
     else if (arg === "--dir") dirOnly = true;
+    else if (arg === "--fusion-nsis") fusionNsis = true;
     else if ((arg === "--output" || arg === "--outputRoot") && argv[i + 1]) {
       outputRoot = path.resolve(argv[i + 1]);
       i += 1;
     }
   }
-  return { mode, dirOnly, outputRoot };
+  return { mode, dirOnly, fusionNsis, outputRoot };
 }
 
 async function main() {
-  const { mode, dirOnly, outputRoot } = parseArgs(process.argv.slice(2));
+  const { mode, dirOnly, fusionNsis, outputRoot } = parseArgs(process.argv.slice(2));
   try {
     assertReleaseSigningCredentials(mode);
+    const resolvedOutput = outputRoot ?? defaultOutputRoot();
+    const nsisInfo = fusionNsis
+      ? writeFusionNsisInclude(path.join(resolvedOutput, "fusion-installer.nsh"))
+      : null;
     const staged = await stageWindowsPackage({
       mode,
       dirOnly,
-      outputRoot: outputRoot ?? defaultOutputRoot(),
+      outputRoot: resolvedOutput,
     });
     for (const note of staged.notes ?? []) {
       console.error(`build-win-nsis: ${note}`);
@@ -55,6 +62,7 @@ async function main() {
           unpacked: staged.unpacked,
           unpackedBytes: staged.unpackedBytes,
           installer: staged.installer ?? null,
+          nsisIncludePath: nsisInfo?.nsisIncludePath ?? null,
           notes: staged.notes ?? [],
         },
         null,
@@ -79,3 +87,4 @@ main().catch((error) => {
 export { stageWindowsPackage } from "./lib/staging.mjs";
 export { verifyBundledBinaryIntegrity } from "./lib/integrity-manifest.mjs";
 export { auditAsarFile, resolveAsarPath } from "./lib/asar-audit.mjs";
+export { buildFusionNsisInclude, writeFusionNsisInclude } from "./lib/nsis-fusion.mjs";

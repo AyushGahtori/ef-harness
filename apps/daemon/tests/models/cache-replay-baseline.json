@@ -1,0 +1,10 @@
+{
+  "schema": "cache-replay-baseline@1",
+  "fixture": "p07-role-replay",
+  "tolerancePoints": 5,
+  "hitRatio": {
+    "discoveryPrimary": 0.758,
+    "planner": 0.758,
+    "worker": 0.7658
+  }
+}
