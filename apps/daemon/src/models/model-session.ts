@@ -45,6 +45,9 @@ export interface RepairInput {
   readonly schemaId: string;
   readonly effort?: ReasoningEffort;
   readonly taskId?: string;
+  readonly feature?: string;
+  readonly stage?: LiveThinkingStage;
+  readonly activityLabel?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -169,6 +172,9 @@ export class ModelSession {
       expectJson: true,
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+      ...(input.feature !== undefined ? { feature: input.feature } : {}),
+      ...(input.stage !== undefined ? { stage: input.stage } : {}),
+      ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     });
   }

@@ -66,6 +66,9 @@ import {
 type WorkerBrief = ReturnType<FeaturePlanningSession["authorizeWorker"]>;
 import { describePlanArtifact, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
+import type { ModelSession } from "../models/model-session.js";
+import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../models/model-session-store.js";
+import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import type { LockedArchitectureSummary } from "./architecture-stage.js";
 import {
   assertOracleCandidate,
@@ -257,6 +260,27 @@ export const ORACLE_AUTHOR_SCHEMA_GUIDE = [
   'If kind is "api", include a route starting with / and an HTTP status code. If kind is "ui", reference an accessible role, label, or data-testid and do not mention Tailwind classes.',
   "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a live non-loopback URL, or a private src/... path.",
 ].join("\n");
+
+const MAX_FEATURE_REPAIRS = 2;
+
+interface FeatureSessionFactory {
+  sessionFor(role: string, featureId: string): ModelSession;
+}
+
+/**
+ * Applies a patch-shaped repair response to the previous output. A full replacement (it carries
+ * `schema`) is accepted as is. Returns the new output, or the reason it cannot be used.
+ */
+function applyPatchedOutput(response: Record<string, unknown> | undefined, base: Record<string, unknown>): Record<string, unknown> | string {
+  if (response === undefined) return "the response was not JSON";
+  if ("schema" in response && !("patch" in response)) return response;
+  try {
+    const next: unknown = applyJsonPatch(base, parsePatchResponse(response));
+    return isJsonRecord(next) ? next : "the patched output is not an object";
+  } catch (error) {
+    return error instanceof JsonPatchError ? error.message : error instanceof Error ? error.message : String(error);
+  }
+}
 
 function featureIdFromModelInput(input: unknown): string {
   if (isJsonRecord(input) && typeof input.featureId === "string" && input.featureId.length > 0) return input.featureId;
@@ -715,7 +739,18 @@ export class PlanningStage {
     const featurePlans: FeaturePlanDocument[] = [];
     const sealReceipts: SealReceipt[] = [];
     const workerBriefsByTask = new Map<string, WorkerBrief>();
-    const model = this.resolveFeatureModel(input.featureModel);
+    const model = this.resolveFeatureModel(input.featureModel, {
+      features: [...input.features]
+        .map((feature) => ({ id: feature.id, title: feature.title }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+      contracts: [...(input.contracts ?? [])]
+        .map((c) => ({ id: c.id, title: c.title, featureId: c.featureId, route: c.route, schemaName: c.schemaName }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+      entities: [...(input.entities ?? [])]
+        .map((e) => ({ id: e.id, title: e.title, featureId: e.featureId }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+      limits: { minFiles: 1, maxFiles: 5, maxBehaviors: 1, integrationSlot: "096" },
+    });
     // Group ids are planner-internal: they never replace a requirement spec, they only let one leaf
     // task implement several specs. The member map restores per-requirement traceability below.
     const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
@@ -1206,10 +1241,10 @@ export class PlanningStage {
     };
   }
 
-  private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
+  private resolveFeatureModel(override?: PlannerOracleModel, projectSnapshot?: unknown): PlannerOracleModel {
     const explicit = override ?? this.defaultFeatureModel;
     if (explicit) return this.guardFeatureModel(explicit);
-    if (this.modelGateway) return this.guardFeatureModel(null);
+    if (this.modelGateway) return this.guardFeatureModel(null, projectSnapshot);
     return {
       complete: async (request) =>
         request.role === "feature-planner@1"
@@ -1226,8 +1261,9 @@ export class PlanningStage {
    * cannot crash Step 4. Repair-shaped oracle inputs use deterministicOracleRepair
    * because they do not carry the requirement list deterministicOracle expects.
    */
-  private guardFeatureModel(inner: PlannerOracleModel | null): PlannerOracleModel {
+  private guardFeatureModel(inner: PlannerOracleModel | null, projectSnapshot?: unknown): PlannerOracleModel {
     const adapter = inner ? null : this.modelGateway?.adapterForRole("planner") ?? null;
+    const sessionFactory = inner ? undefined : this.featureSessionFactory(projectSnapshot);
     return {
       complete: async (request) => {
         const featureId = featureIdFromModelInput(request.input);
@@ -1306,7 +1342,53 @@ export class PlanningStage {
           });
           return fallback();
         };
+        const runWithSession = async (factory: FeatureSessionFactory): Promise<unknown> => {
+          const session = factory.sessionFor(request.role, featureId);
+          const common = {
+            feature: featureId,
+            stage: "planning",
+            activityLabel: `${featureId} · ${request.role}`,
+            ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
+          } as const;
+          const first = await session.ask({
+            instruction: JSON.stringify(originalInput),
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+            expectJson: true,
+            ...common,
+          });
+          let base = isJsonRecord(first.parsed) ? first.parsed : null;
+          if (base === null) return recordFallback("unparsed");
+          let message: string;
+          try {
+            return accept(base);
+          } catch (error) {
+            message = formatFeaturePlanError(error);
+            this.onLog?.("warn", "planning.feature_model.validation_failed", {
+              role: request.role,
+              featureId,
+              error: message,
+              retry: 1,
+            });
+          }
+          // Repairs continue the same conversation and ask for a patch of the first output.
+          for (let attempt = 1; attempt <= MAX_FEATURE_REPAIRS; attempt += 1) {
+            const repaired = await session.repair({ violations: [message], schemaId: request.role, ...common });
+            const next = applyPatchedOutput(repaired.parsed, base);
+            if (typeof next === "string") {
+              message = `the patch was rejected: ${next}`;
+              continue;
+            }
+            base = next;
+            try {
+              return accept(base);
+            } catch (error) {
+              message = formatFeaturePlanError(error);
+            }
+          }
+          return recordFallback(message);
+        };
         try {
+          if (sessionFactory !== undefined) return await runWithSession(sessionFactory);
           const first = await ask(0, "");
           const firstParsed = isJsonRecord(first.parsed) ? first.parsed : null;
           if (firstParsed) {
@@ -1346,6 +1428,74 @@ export class PlanningStage {
           return recordFallback(formatFeaturePlanError(error), error instanceof Error ? error.stack : undefined);
         }
         return recordFallback("unparsed");
+      },
+    };
+  }
+
+  /**
+   * One planning parent session per run (project-wide context as its snapshot), one fork per feature
+   * planner, and a separate, never-forked session per feature for the oracle author. Undefined when
+   * the gateway or the state database cannot hold sessions; the caller then sends single-shot prompts.
+   */
+  private featureSessionFactory(projectSnapshot: unknown): FeatureSessionFactory | undefined {
+    const gateway = this.modelGateway;
+    if (gateway === undefined || typeof gateway.sessions !== "function" || projectSnapshot === undefined) return undefined;
+    let db;
+    try {
+      db = sessionDbFromWriter(this.stateDb.writer);
+      if (!hasSessionTables(db)) return undefined;
+    } catch {
+      return undefined;
+    }
+    const sessions = gateway.sessions(new ModelSessionStore(db, this.now));
+    const revision = createHash("sha256").update(JSON.stringify(projectSnapshot)).digest("hex").slice(0, 16);
+    const projectId = this.stateDb.projectId;
+    const touched = new Set<string>();
+    let parent: ModelSession | undefined;
+    const rolePrompt = (role: string, guide: string): string =>
+      [`You are executing ${role}. Return strictly one JSON object matching the schema.`, guide].join("\n");
+    const stageGuide = "Return strictly one valid JSON object. No markdown prose.";
+    const fresh = (key: string, open: () => ModelSession): ModelSession => {
+      // A new planning run starts a fresh conversation; the previous one stays for audit.
+      let session = open();
+      if (!touched.has(key)) {
+        touched.add(key);
+        if (session.history().length > 0) {
+          session.close();
+          session = open();
+        }
+      }
+      return session;
+    };
+    return {
+      sessionFor: (role, featureId) => {
+        if (role === "feature-planner@1") {
+          parent ??= sessions.open({
+            projectId,
+            stage: "planning",
+            key: "features",
+            revision,
+            role: "planner",
+            rolePrompt: rolePrompt(role, FEATURE_PLANNER_SCHEMA_GUIDE),
+            stageGuide,
+            snapshot: projectSnapshot,
+            promptVersion: "feature-planner@1",
+          });
+          const root = parent;
+          return fresh(`planner:${featureId}`, () => root.fork(featureId));
+        }
+        return fresh(`oracle:${featureId}`, () =>
+          sessions.open({
+            projectId,
+            stage: "oracle",
+            key: featureId,
+            revision,
+            role: "planner",
+            rolePrompt: rolePrompt(role, ORACLE_AUTHOR_SCHEMA_GUIDE),
+            stageGuide,
+            promptVersion: "oracle-author@1",
+          }),
+        );
       },
     };
   }
