@@ -4,7 +4,7 @@ import readline from "node:readline";
 
 const args = process.argv.slice(2);
 if (args[0] === "--version") {
-  process.stdout.write("opencode 1.2.3\n");
+  process.stdout.write("opencode 2.4.5\n");
   process.exit(0);
 }
 if (args[0] === "acp" && args.includes("--help")) {
@@ -33,6 +33,7 @@ const cancelWaiters = [];
  */
 let sessionBrief = "";
 let agentWrites = 0;
+let leasedMcp = null;
 
 function writeAgentFiles() {
   if (!sessionBrief.includes("[ef-write]")) return;
@@ -105,14 +106,65 @@ async function runPrompt(id, text) {
     return;
   }
   const high = text.includes("MODE:usage-high");
-  notify({
-    sessionUpdate: "usage_update",
-    input: high ? 780 : 1200,
-    output: high ? 0 : 300,
-    cacheRead: high ? 0 : 40,
-    cacheWrite: high ? 0 : 15,
-    reasoning: high ? 0 : 80,
-  });
+  const v2Usage = text.includes("MODE:usage-v2");
+  if (v2Usage) {
+    notify({
+      sessionUpdate: "usage_update",
+      used: 1500,
+      size: 128000,
+      cost: { amount: 0.0042, currency: "USD" },
+    });
+  } else {
+    notify({
+      sessionUpdate: "usage_update",
+      input: high ? 780 : 1200,
+      output: high ? 0 : 300,
+      cacheRead: high ? 0 : 40,
+      cacheWrite: high ? 0 : 15,
+      reasoning: high ? 0 : 80,
+    });
+  }
+  if (text.includes("MODE:mcp-call") && leasedMcp?.url) {
+    const authHeader = Array.isArray(leasedMcp.headers)
+      ? leasedMcp.headers.find((h) => h.name === "Authorization")?.value
+      : undefined;
+    const headers = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(authHeader ? { authorization: authHeader } : {}),
+    };
+    let mcpSessionId = null;
+    const callMcp = async (method, params, reqId) => {
+      const res = await fetch(leasedMcp.url, {
+        method: "POST",
+        headers: {
+          ...headers,
+          ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          ...(reqId !== undefined ? { id: reqId } : {}),
+          method,
+          params,
+        }),
+      });
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) mcpSessionId = sid;
+      const bodyText = await res.text();
+      return { status: res.status, body: bodyText };
+    };
+    const initRes = await callMcp(
+      "initialize",
+      { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "fake-oc", version: "2.4.5" } },
+      101,
+    );
+    await callMcp("notifications/initialized", {});
+    const kbRes = await callMcp("tools/call", { name: "kb.search", arguments: { query: "hello" } }, 102);
+    const harnessRes = await callMcp("tools/call", { name: "harness.read_result", arguments: { artifactId: "art-1" } }, 103);
+    process.stderr.write(`MCP_INIT:${initRes.status}\n`);
+    process.stderr.write(`MCP_KB:${kbRes.status}:${kbRes.body}\n`);
+    process.stderr.write(`MCP_HARNESS:${harnessRes.status}:${harnessRes.body}\n`);
+  }
   notify({
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text },
@@ -170,7 +222,7 @@ rl.on("line", (line) => {
         result: {
           protocolVersion: 1,
           agentCapabilities: { loadSession: true, mcp: true },
-          agentInfo: { name: "opencode", version: "1.2.3" },
+          agentInfo: { name: "opencode", version: "2.4.5" },
         },
       });
       return;
@@ -178,6 +230,8 @@ rl.on("line", (line) => {
     if (msg.method === "session/new") {
       sessionId = "oc-session-1";
       sessionBrief = JSON.stringify(msg.params ?? {});
+      const servers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
+      leasedMcp = servers[0] ?? null;
       process.stderr.write(`SESSION_NEW:${JSON.stringify(msg.params)}\n`);
       send({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
       return;

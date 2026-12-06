@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
 import type { ReasoningEffort } from "@ef-harness/worker-loop";
+import { waveLineageKey } from "./cache-policy.js";
 
 /**
  * Loopback provider relay for foreign coding runtimes.
@@ -24,6 +25,9 @@ export interface ProviderRelay {
 export interface RelayAttemptPolicy {
   readonly model?: string;
   readonly reasoningEffort?: ReasoningEffort;
+  readonly projectId?: string;
+  readonly waveId?: string;
+  readonly promptCacheKey?: string;
 }
 
 export interface ProviderRelayOptions {
@@ -63,6 +67,7 @@ const FORWARDED_REQUEST_HEADERS = [
   "anthropic-beta",
   "openai-organization",
   "x-stainless-lang",
+  "x-session-affinity",
   "user-agent",
 ] as const;
 
@@ -208,6 +213,7 @@ export function providerRoute(provider: string): { readonly upstreamBaseUrl: str
 function isAllowedEndpoint(suffix: string): boolean {
   return (
     suffix === "/chat/completions" ||
+    suffix === "/responses" ||
     suffix === "/messages" ||
     suffix.endsWith(":generateContent") ||
     suffix === "/models" ||
@@ -232,10 +238,19 @@ function applyAttemptPolicyToBody(
   provider: string,
   policy: RelayAttemptPolicy | null,
 ): Buffer {
-  if (!policy || method !== "POST" || suffix !== "/chat/completions" || rawBody.byteLength === 0) {
+  if (!policy || method !== "POST" || (suffix !== "/chat/completions" && suffix !== "/responses") || rawBody.byteLength === 0) {
     return rawBody;
   }
-  if (provider !== "deepseek" && !policy.model && !policy.reasoningEffort) {
+  const cacheKey =
+    policy.promptCacheKey?.trim() ||
+    (policy.projectId && policy.waveId ? waveLineageKey(policy.projectId, policy.waveId) : "");
+  const isOpenAiFamily = provider === "openai" || provider === "openrouter";
+  if (
+    provider !== "deepseek" &&
+    !policy.model &&
+    !policy.reasoningEffort &&
+    !(isOpenAiFamily && cacheKey.length > 0)
+  ) {
     return rawBody;
   }
   let parsed: unknown;
@@ -251,6 +266,9 @@ function applyAttemptPolicyToBody(
   const body = parsed as Record<string, unknown>;
   if (policy.model && policy.model.trim().length > 0) {
     body.model = policy.model.trim();
+  }
+  if (isOpenAiFamily && cacheKey.length > 0 && body.prompt_cache_key === undefined) {
+    body.prompt_cache_key = cacheKey;
   }
   if (provider === "deepseek" && policy.reasoningEffort !== undefined) {
     if (policy.reasoningEffort === "off") {

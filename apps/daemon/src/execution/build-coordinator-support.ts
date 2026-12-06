@@ -54,14 +54,7 @@ export interface PlannedTaskRow {
 }
 
 export function defaultOpenCodeBinaryPath(configured?: string): string {
-  if (configured && configured.trim().length > 0) return configured.trim();
-  const fromEnv = process.env.OPENCODE_BINARY?.trim();
-  if (fromEnv && fromEnv.length > 0) return fromEnv;
-  if (process.platform !== "win32") return "opencode";
-  const npmGlobal = process.env.APPDATA?.trim();
-  return npmGlobal && npmGlobal.length > 0
-    ? path.join(npmGlobal, "npm", "opencode.cmd")
-    : "opencode";
+  return opencode.resolveOpenCodeBinaryPath(configured);
 }
 
 export function toProviderId(provider: string): opencode.ProviderId {

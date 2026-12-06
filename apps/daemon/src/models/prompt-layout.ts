@@ -27,6 +27,11 @@ export interface PromptLayout {
   readonly globalPack?: string;
   /** T1: the project snapshot at its epoch baseline. Not rewritten when the project changes: use `deltas`. */
   readonly snapshot?: { readonly revision: string; readonly body: unknown };
+  /**
+   * T2 shared wave pack: common wave invariants/brief shared across all tasks in a wave,
+   * placed before per-task history so parallel workers share the exact same T0+T1+role+wavePack prefix.
+   */
+  readonly wavePack?: string;
   readonly history: readonly ConversationMessage[];
   /**
    * T2: project changes since the baseline, oldest first. A delta with `atHistoryIndex` sits before
@@ -85,11 +90,98 @@ export function roleMessage(layout: Pick<PromptLayout, "role" | "stageGuide">): 
   return { role: "user", text: `${ROLE_OPEN_TAG}\n${parts.join("\n\n")}\n${ROLE_CLOSE_TAG}` };
 }
 
+export function wavePackMessage(layout: Pick<PromptLayout, "wavePack">): ConversationMessage | null {
+  const pack = layout.wavePack?.trim() ?? "";
+  if (pack.length === 0) return null;
+  return { role: "user", text: `<wave_shared_pack>\n${pack}\n</wave_shared_pack>` };
+}
+
+/**
+ * Orders a wave-level shared pack and a task-specific brief so the shared pack sits in T2
+ * (shared across every task in the wave) and only the task-specific brief sits in T3 (volatile).
+ */
+export function orderWaveSharedPackBrief(input: {
+  readonly sharedPack: string;
+  readonly taskBrief: string;
+}): { readonly wavePack: string; readonly volatile: readonly ConversationMessage[] } {
+  return {
+    wavePack: input.sharedPack.trim(),
+    volatile: [{ role: "user", text: input.taskBrief.trim() }],
+  };
+}
+
+export interface CacheAwareCompactionOptions {
+  readonly maxTokens: number;
+  readonly pinnedPrefixTurns?: number;
+  readonly keepRecentTurns?: number;
+  readonly summarize?: (dropped: readonly ConversationMessage[]) => string;
+}
+
+export interface CacheAwareCompactionResult {
+  readonly messages: readonly ConversationMessage[];
+  readonly compacted: boolean;
+  readonly preservedPrefixCount: number;
+  readonly droppedCount: number;
+}
+
+function estimateTokens(messages: readonly ConversationMessage[]): number {
+  let chars = 0;
+  for (const m of messages) chars += m.text.length + m.role.length + 8;
+  return Math.ceil(chars / 4);
+}
+
+/**
+ * T2 cache-aware compaction: keeps the leading `pinnedPrefixTurns` byte-identical so the
+ * provider's prefix cache stays warm, keeps `keepRecentTurns` at the tail, and compacts only
+ * the middle window into a single `<t2_compaction_summary>` message.
+ */
+export function compactHistoryCacheAware(
+  history: readonly ConversationMessage[],
+  options: CacheAwareCompactionOptions,
+): CacheAwareCompactionResult {
+  if (estimateTokens(history) <= options.maxTokens) {
+    return {
+      messages: history,
+      compacted: false,
+      preservedPrefixCount: history.length,
+      droppedCount: 0,
+    };
+  }
+  const pinnedCount = Math.max(0, Math.min(options.pinnedPrefixTurns ?? 2, history.length));
+  const recentCount = Math.max(0, Math.min(options.keepRecentTurns ?? 2, history.length - pinnedCount));
+  const middleEnd = history.length - recentCount;
+  if (middleEnd <= pinnedCount) {
+    return {
+      messages: history,
+      compacted: false,
+      preservedPrefixCount: history.length,
+      droppedCount: 0,
+    };
+  }
+  const prefix = history.slice(0, pinnedCount);
+  const dropped = history.slice(pinnedCount, middleEnd);
+  const tail = history.slice(middleEnd);
+  const summaryBody = options.summarize
+    ? options.summarize(dropped)
+    : dropped.map((m, i) => `[${String(i + 1)}] ${m.role}: ${m.text.slice(0, 120)}`).join("\n");
+  const summaryMessage: ConversationMessage = {
+    role: "user",
+    text: `<t2_compaction_summary dropped="${String(dropped.length)}">\n${summaryBody}\n</t2_compaction_summary>`,
+  };
+  return {
+    messages: [...prefix, summaryMessage, ...tail],
+    compacted: true,
+    preservedPrefixCount: prefix.length,
+    droppedCount: dropped.length,
+  };
+}
+
 function assertStable(layout: PromptLayout): void {
   if (process.env.NODE_ENV === "production") return;
   assertNoVolatileText(layout.role, "role");
   assertNoVolatileText(layout.stageGuide, "stageGuide");
   if (layout.globalPack) assertNoVolatileText(layout.globalPack, "globalPack");
+  if (layout.wavePack) assertNoVolatileText(layout.wavePack, "wavePack");
   if (layout.snapshot) assertNoVolatileText(snapshotText(layout.snapshot), "snapshot");
 }
 
@@ -114,10 +206,11 @@ export function historyWithDeltas(layout: Pick<PromptLayout, "history" | "deltas
  */
 export function layoutToTurn(layout: PromptLayout, options: { readonly check?: boolean } = {}): LayoutTurn {
   if (options.check !== false) assertStable(layout);
+  const waveMsg = wavePackMessage(layout);
   return {
     systemPrompt: globalText(layout),
     zone2: layout.snapshot ? snapshotText(layout.snapshot) : "",
-    messages: [roleMessage(layout), ...historyWithDeltas(layout), ...layout.volatile],
+    messages: [roleMessage(layout), ...(waveMsg ? [waveMsg] : []), ...historyWithDeltas(layout), ...layout.volatile],
   };
 }
 
@@ -125,10 +218,12 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
 
 /** SHA-256 over every tier before the volatile part: the whole cacheable prefix. */
 export function prefixHash(layout: PromptLayout): string {
+  const waveMsg = wavePackMessage(layout);
   const parts = [
     globalText(layout),
     layout.snapshot ? snapshotText(layout.snapshot) : "",
     roleMessage(layout).text,
+    ...(waveMsg ? [waveMsg.text] : []),
     serializeForPrompt(historyWithDeltas(layout)),
   ];
   return sha256(parts.join("\u0000"));
@@ -145,10 +240,15 @@ export interface LayerHashes {
 }
 
 export function layerHashes(layout: PromptLayout): LayerHashes {
+  const waveMsg = wavePackMessage(layout);
   return {
     t0Hash: sha256(globalText(layout)),
     t1Hash: sha256(layout.snapshot ? snapshotText(layout.snapshot) : ""),
-    t2Hash: sha256([roleMessage(layout).text, serializeForPrompt(historyWithDeltas(layout))].join("\u0000")),
+    t2Hash: sha256(
+      [roleMessage(layout).text, ...(waveMsg ? [waveMsg.text] : []), serializeForPrompt(historyWithDeltas(layout))].join(
+        "\u0000",
+      ),
+    ),
   };
 }
 

@@ -70,6 +70,7 @@ function spec(paths: { worktree: string; configDir: string }): StartSessionSpec 
 function build(): OpenCodeRuntimeAdapter {
   return new OpenCodeRuntimeAdapter({
     binaryPath: fake,
+    versionPolicy: { minVersion: "1.19.0", denylist: [] },
     connection: openai(),
     // Real Win32 job objects are not assignable on this Windows host; in-memory is the
     // documented substitute and keeps these replay tests free of ambient job-object noise.

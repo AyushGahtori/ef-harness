@@ -44,26 +44,23 @@ describe("OpenCodeConfigGenerator", () => {
     for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("emits ordered denials, disables auto compaction, and attaches only the leased MCP server", () => {
+  it("emits v2 permissions, plugins, disables auto compaction, and attaches only the leased MCP server", () => {
     const root = tempRoot();
     roots.push(root);
     const generated = generator.generate(input(root));
     const document = generated.document;
+    expect(document.plugins).toEqual([]);
     expect(document.compaction.auto).toBe(false);
-    expect(document.permission.bash).toBe("deny");
-    expect(document.permission.shell).toBe("deny");
-    expect(document.permission.webfetch).toBe("deny");
-    expect(document.permission.websearch).toBe("deny");
-    expect(document.permission.external_directory).toBe("deny");
-    expect(document.permission.doom_loop).toBe("deny");
-    expect(document.permission.edit).toBe("ask");
-    expect(document.permission.write).toBe("ask");
+    expect(Array.isArray(document.permission)).toBe(true);
+    expect(document.permission).toContainEqual({ action: "edit", resource: "*", effect: "ask" });
+    expect(document.permission).toContainEqual({ action: "write", resource: "*", effect: "ask" });
     expect(document.tools.bash).toBe(false);
     expect(document.tools.webfetch).toBe(false);
     expect(document.tools.websearch).toBe(false);
     expect(Object.keys(document.mcp)).toEqual(["ef-harness"]);
     expect(document.mcp["ef-harness"].headers.Authorization).toBe("Bearer attempt-bearer-149");
     expect(document.mcp["ef-harness"].url).toBe("http://127.0.0.1:19777/mcp");
+    expect(document.provider.openai?.settings.baseURL).toBe("http://127.0.0.1:18080/v1");
     expect(generated.env.OPENCODE_CONFIG).toBeUndefined();
     expect(fs.readFileSync(generated.configPath, "utf8")).toContain('"auto": false');
     for (const [action, resource] of [
@@ -113,8 +110,8 @@ describe("OpenCodeConfigGenerator", () => {
     });
     expect(fs.readFileSync(userFile, "utf8")).toBe(userText);
     expect(fs.readFileSync(repoFile, "utf8")).toBe(repoText);
-    expect(generated.document.permission.bash).toBe("deny");
-    expect(generated.document.permission.webfetch).toBe("deny");
+    expect(evaluatePermission(generated.document.permission, "bash", "ls")).toBe("deny");
+    expect(evaluatePermission(generated.document.permission, "webfetch", "https://example.com")).toBe("deny");
     expect(Object.keys(generated.document.mcp)).toEqual(["ef-harness"]);
     expect(JSON.stringify(generated.document)).not.toContain("rogue");
     expect(JSON.stringify(generated.document)).not.toContain("personal");
@@ -136,10 +133,10 @@ describe("OpenCodeConfigGenerator", () => {
         }),
       }),
     });
-    expect(stripped.document.permission.edit).toBe("deny");
-    expect(stripped.document.permission.write).toBe("deny");
+    expect(evaluatePermission(stripped.document.permission, "edit", "src/a.ts")).toBe("deny");
+    expect(evaluatePermission(stripped.document.permission, "write", "src/a.ts")).toBe("deny");
     expect(stripped.document.tools.edit).toBe(false);
-    expect(stripped.document.provider.ollama?.options.baseURL).toBe("http://127.0.0.1:11434");
+    expect(stripped.document.provider.ollama?.settings.baseURL).toBe("http://127.0.0.1:11434");
   });
 
   it("rejects a provider base URL that leaves the loopback proxy", () => {

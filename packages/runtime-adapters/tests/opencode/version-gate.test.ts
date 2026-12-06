@@ -26,19 +26,22 @@ describe("CliMinVersionGate probe", () => {
     expect(probed.version).toBe("1.2.3");
   });
 
-  it("blocks old, denylisted, and acp-incapable binaries", () => {
-    const old = probeOpenCodeBinary("opencode", { minVersion: "1.0.0", denylist: [] }, runner("0.1.0"));
+  it("blocks old, denylisted, out-of-range 3.x, and acp-incapable binaries", () => {
+    const old = probeOpenCodeBinary("opencode", { minVersion: "2.4.5", maxVersion: "2.99.99", denylist: [] }, runner("2.4.0"));
     expect(old.trust).toBe("disabled");
-    expect(old.message).toBe("Update opencode to >= 1.0.0");
-    const denied = probeOpenCodeBinary("opencode", { minVersion: "1.0.0", denylist: ["1.2.3"] }, runner("1.2.3"));
+    expect(old.message).toBe("Update opencode to >= 2.4.5");
+    const tooNew = probeOpenCodeBinary("opencode", { minVersion: "2.4.5", maxVersion: "2.99.99", denylist: [] }, runner("3.0.0"));
+    expect(tooNew.trust).toBe("disabled");
+    expect(tooNew.message).toContain("outside tested 2.x range");
+    const denied = probeOpenCodeBinary("opencode", { minVersion: "2.4.5", denylist: ["2.4.5"] }, runner("2.4.5"));
     expect(denied.trust).toBe("disabled");
     expect(denied.message).toContain("denylisted");
-    const noAcp = probeOpenCodeBinary("opencode", { minVersion: "1.0.0", denylist: [] }, runner("1.2.3", false));
+    const noAcp = probeOpenCodeBinary("opencode", { minVersion: "2.4.5", denylist: [] }, runner("2.4.5", false));
     expect(noAcp.supportsAcp).toBe(false);
     expect(noAcp.trust).toBe("disabled");
     const missing = probeOpenCodeBinary(
       "opencode",
-      { minVersion: "1.0.0", denylist: [] },
+      { minVersion: "2.4.5", denylist: [] },
       { run: () => ({ status: null, stdout: "", stderr: "not found" }) },
     );
     expect(missing.installed).toBe(false);
@@ -48,7 +51,7 @@ describe("CliMinVersionGate probe", () => {
   it("probes the fake opencode binary for version and acp help", () => {
     const probed = probeOpenCodeBinary(fake);
     expect(probed.trust).toBe("conformance_verified");
-    expect(probed.version).toBe("1.2.3");
+    expect(probed.version).toBe("2.4.5");
     expect(probed.supportsAcp).toBe(true);
   });
 });

@@ -16,11 +16,23 @@ export interface ProjectContextParts {
 /** The key of the context used while no project is open at all (daemon-wide probes, the very first call). */
 export const NO_PROJECT_CONTEXT = "";
 
+export interface ProjectContextRegistryOptions<C extends ProjectContextParts> {
+  readonly isActive?: (context: C, projectId: string) => boolean;
+  readonly now?: () => number;
+}
+
 export class ProjectContextRegistry<C extends ProjectContextParts> {
   private readonly contexts = new Map<string, C>();
+  private readonly lastAccess = new Map<string, number>();
+  private readonly now: () => number;
   private closed = false;
 
-  constructor(private readonly create: (projectId: string) => C) {}
+  constructor(
+    private readonly create: (projectId: string) => C,
+    private readonly options: ProjectContextRegistryOptions<C> = {},
+  ) {
+    this.now = options.now ?? (() => Date.now());
+  }
 
   /** The context of a project, created on first use. */
   get(projectId: string): C {
@@ -30,12 +42,46 @@ export class ProjectContextRegistry<C extends ProjectContextParts> {
       context = this.create(projectId);
       this.contexts.set(projectId, context);
     }
+    this.lastAccess.set(projectId, this.now());
     return context;
+  }
+
+  /** Records an access timestamp for an existing context without creating one. */
+  touch(projectId: string): void {
+    if (this.contexts.has(projectId)) {
+      this.lastAccess.set(projectId, this.now());
+    }
+  }
+
+  /** Last recorded access timestamp for a project context, if present. */
+  lastAccessAt(projectId: string): number | undefined {
+    return this.lastAccess.get(projectId);
   }
 
   /** The context of a project if one exists, without creating it. */
   peek(projectId: string): C | undefined {
     return this.contexts.get(projectId);
+  }
+
+  /** Closes and removes project contexts that have been idle for at least `idleMs` and are not active. */
+  async evictIdle(idleMs: number, now = this.now()): Promise<readonly string[]> {
+    const evicted: string[] = [];
+    const toClose: Array<{ readonly projectId: string; readonly context: C }> = [];
+    for (const [projectId, context] of this.contexts.entries()) {
+      if (projectId === NO_PROJECT_CONTEXT) continue;
+      if (this.options.isActive?.(context, projectId)) continue;
+      const last = this.lastAccess.get(projectId) ?? 0;
+      if (now - last >= idleMs) {
+        this.contexts.delete(projectId);
+        this.lastAccess.delete(projectId);
+        toClose.push({ projectId, context });
+      }
+    }
+    for (const entry of toClose) {
+      await entry.context.close();
+      evicted.push(entry.projectId);
+    }
+    return evicted;
   }
 
   /** Every project context (the no-project context excluded). */
@@ -52,6 +98,7 @@ export class ProjectContextRegistry<C extends ProjectContextParts> {
     this.closed = true;
     const contexts = [...this.contexts.values()];
     this.contexts.clear();
+    this.lastAccess.clear();
     await Promise.allSettled(contexts.map((context) => context.close()));
   }
 }

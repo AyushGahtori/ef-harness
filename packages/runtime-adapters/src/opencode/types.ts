@@ -2,7 +2,9 @@ export const OPENCODE_ADAPTER_ID = "opencode" as const;
 
 export const OPENCODE_COMPACTION_THRESHOLD = 0.75;
 
-export const DEFAULT_OPENCODE_MIN_VERSION = "1.0.0";
+export const DEFAULT_OPENCODE_MIN_VERSION = "2.4.5";
+
+export const DEFAULT_OPENCODE_MAX_VERSION = "2.99.99";
 
 export const LABELED_WIP_HEADER = "[PRIOR UNVERIFIED WIP DIFF — REVIEW & FINISH]";
 
@@ -132,6 +134,7 @@ export interface VersionProbe {
 
 export interface CliVersionPolicy {
   readonly minVersion: string;
+  readonly maxVersion?: string;
   readonly denylist: readonly string[];
 }
 

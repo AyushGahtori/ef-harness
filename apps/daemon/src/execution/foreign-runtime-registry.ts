@@ -66,15 +66,33 @@ export interface ForeignRuntimeDispatchInput {
   readonly onOpenCodeSession?: (sessionId: string, mode: "wrapped" | "stripped", pid: number) => void;
 }
 
+function resolveCliInvocation(
+  command: string,
+  args: readonly string[],
+): { readonly command: string; readonly args: string[] } {
+  const invoked = opencode.commandForBinary(command, args);
+  if (process.platform === "win32" && invoked.command === command) {
+    const lower = command.toLowerCase();
+    // Bare CLI names (e.g. "codex", "gh") may resolve to .cmd/.bat shims on Windows PATH;
+    // invoke via ComSpec with shell: false to avoid Node DEP0190 (args with shell: true).
+    if (!lower.endsWith(".exe")) {
+      const comspec = process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
+      return { command: comspec, args: ["/d", "/s", "/c", command, ...args] };
+    }
+  }
+  return invoked;
+}
+
 function safeCliSpawn(
   command: string,
   args: readonly string[],
   options: SpawnOptions,
 ): ReturnType<typeof spawn> {
-  const child = spawn(command, [...args], {
+  const invoked = resolveCliInvocation(command, args);
+  const child = spawn(invoked.command, invoked.args, {
     ...options,
     windowsHide: true,
-    shell: process.platform === "win32",
+    shell: false,
   });
   child.on("error", () => {
     // Prevent uncaught ENOENT when a CLI binary is not installed.
@@ -84,11 +102,12 @@ function safeCliSpawn(
 
 function readCliVersion(binary: string, args: readonly string[] = ["--version"]): string | null {
   try {
-    const res = spawnSync(binary, [...args], {
+    const invoked = resolveCliInvocation(binary, args);
+    const res = spawnSync(invoked.command, invoked.args, {
       encoding: "utf8",
       timeout: 3_000,
       windowsHide: true,
-      shell: process.platform === "win32",
+      shell: false,
     });
     if (res.status !== 0) return null;
     const out = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim();
@@ -127,7 +146,7 @@ export async function probeAllForeignRuntimes(
   input: ForeignRuntimeProbeInput,
 ): Promise<Readonly<Record<ForeignRuntimeKey, ForeignRuntimeProbeEntry>>> {
   const openCodeAdapter = new opencode.OpenCodeRuntimeAdapter({
-    binaryPath: input.openCodeBinaryPath,
+    binaryPath: opencode.resolveOpenCodeBinaryPath(input.openCodeBinaryPath),
     commandRunner: createWindowsCompatibleCommandRunner(),
     spawnAcp: createWindowsCompatibleAcpSpawner(),
     jobs: input.openCodeJobs,
@@ -298,7 +317,7 @@ export async function dispatchForeignRuntimeAttempt(
 ): Promise<{ readonly sessionId: string; readonly mode: "wrapped" | "stripped"; readonly pid: number }> {
   if (input.runtime === "opencode") {
     const adapter = new opencode.OpenCodeRuntimeAdapter({
-      binaryPath: input.openCodeBinaryPath,
+      binaryPath: opencode.resolveOpenCodeBinaryPath(input.openCodeBinaryPath),
       commandRunner: createWindowsCompatibleCommandRunner(),
       spawnAcp: createWindowsCompatibleAcpSpawner(),
       jobs: input.openCodeJobs,

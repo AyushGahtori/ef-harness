@@ -10,6 +10,7 @@ import {
   type GateStaticAuditReport,
 } from "@ef-harness/completeness-gate";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
+import type { broker as portabilityBroker } from "@ef-harness/portability";
 import { GitWorkspace, type SliceGraph } from "@ef-harness/planner";
 import { opencode } from "@ef-harness/runtime-adapters";
 import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
@@ -81,6 +82,16 @@ export async function runSingleTask(
   const slotName = `wt-${task.taskId}-${attemptId}`;
 
   await governor.admitThinking(task.taskId);
+  const slotToken: portabilityBroker.SlotToken | null = self.opts.multiProjectBroker
+    ? await self.opts.multiProjectBroker.acquireExecutionSlot({
+        requestId: attemptId,
+        projectId: runtime.projectId,
+        priorityClass: options.priorityClass ?? "foreground",
+        enqueuedAtMs: self.now(),
+        executionRole: "worker",
+        needsHeavyLane: false,
+      })
+    : null;
   const configDir = path.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
   let worktreePath = "";
   let releaseMcp: (() => Promise<void>) | null = null;
@@ -717,6 +728,7 @@ export async function runSingleTask(
         // The MCP lease is loopback-only; a failed close must not fail the task.
       }
     }
+    slotToken?.release();
     governor.releaseThinking(task.taskId);
   }
 }

@@ -21,18 +21,56 @@ export function parseAcpUsageUpdate(payload: unknown): UsageTotals | null {
   if (!isRecord(payload)) return null;
   const nested = isRecord(payload.usage) ? payload.usage : isRecord(payload.update) ? payload.update : payload;
   const marker = nested.sessionUpdate ?? payload.sessionUpdate;
+  const explicitInput = pickNumber(nested, ["input", "inputTokens"]);
+  const explicitOutput = pickNumber(nested, ["output", "outputTokens"]);
+  const used = pickNumber(nested, ["used"]);
   const looksLikeUsage =
     marker === "usage_update" ||
-    pickNumber(nested, ["input", "inputTokens"]) !== null ||
-    pickNumber(nested, ["output", "outputTokens"]) !== null;
+    explicitInput !== null ||
+    explicitOutput !== null ||
+    used !== null;
   if (!looksLikeUsage) return null;
+  const input = explicitInput ?? (explicitOutput === null && used !== null ? used : 0);
+  const output = explicitOutput ?? 0;
   return {
-    input: pickNumber(nested, ["input", "inputTokens"]) ?? 0,
-    output: pickNumber(nested, ["output", "outputTokens"]) ?? 0,
+    input,
+    output,
     cacheRead: pickNumber(nested, ["cacheRead", "cache_read", "cachedInputTokens"]) ?? 0,
     cacheWrite: pickNumber(nested, ["cacheWrite", "cache_write"]) ?? 0,
     reasoning: pickNumber(nested, ["reasoning", "reasoningTokens"]) ?? 0,
   };
+}
+
+export function parseRelayUsage(payload: unknown): UsageTotals | null {
+  if (!isRecord(payload)) return null;
+  const usage = isRecord(payload.usage) ? payload.usage : payload;
+  const input = pickNumber(usage, ["prompt_tokens", "input_tokens", "input", "inputTokens"]);
+  const output = pickNumber(usage, ["completion_tokens", "output_tokens", "output", "outputTokens"]);
+  if (input === null && output === null) return null;
+  const promptDetails = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : null;
+  const completionDetails = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : null;
+  return {
+    input: input ?? 0,
+    output: output ?? 0,
+    cacheRead:
+      pickNumber(usage, ["cache_read_input_tokens", "cacheRead", "cache_read", "cachedInputTokens"]) ??
+      (promptDetails ? pickNumber(promptDetails, ["cached_tokens"]) : null) ??
+      0,
+    cacheWrite: pickNumber(usage, ["cache_creation_input_tokens", "cacheWrite", "cache_write"]) ?? 0,
+    reasoning:
+      pickNumber(usage, ["reasoning_tokens", "reasoning", "reasoningTokens"]) ??
+      (completionDetails ? pickNumber(completionDetails, ["reasoning_tokens"]) : null) ??
+      0,
+  };
+}
+
+export function mergeUsageWithRelay(acpUsage: UsageTotals, relayUsage: UsageTotals | null | undefined): UsageTotals {
+  if (!relayUsage) return acpUsage;
+  // v2 ACP `usage_update` only reports total `used` with output=0; prefer the relay's exact split when present.
+  if (acpUsage.output === 0 && (relayUsage.input > 0 || relayUsage.output > 0)) {
+    return relayUsage;
+  }
+  return acpUsage;
 }
 
 export function readCostMicroUsd(payload: unknown, provider: ProviderId): number {
@@ -45,6 +83,11 @@ export function readCostMicroUsd(payload: unknown, provider: ProviderId): number
     if (micro !== null) return micro;
     const usd = readNumber(payload.cost.usd);
     if (usd !== null) return Math.round(usd * 1_000_000);
+    const amount = readNumber(payload.cost.amount);
+    if (amount !== null) {
+      const currency = typeof payload.cost.currency === "string" ? payload.cost.currency.toUpperCase() : "USD";
+      if (currency === "USD") return Math.round(amount * 1_000_000);
+    }
   }
   return 0;
 }

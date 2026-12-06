@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { commandForBinary } from "./spawn.js";
 import {
+  DEFAULT_OPENCODE_MAX_VERSION,
   DEFAULT_OPENCODE_MIN_VERSION,
   type CliVersionPolicy,
   type CommandResult,
@@ -50,7 +51,11 @@ export function defaultCommandRunner(): CommandRunner {
  */
 export function probeOpenCodeBinary(
   binaryPath: string,
-  policy: CliVersionPolicy = { minVersion: DEFAULT_OPENCODE_MIN_VERSION, denylist: [] },
+  policy: CliVersionPolicy = {
+    minVersion: DEFAULT_OPENCODE_MIN_VERSION,
+    maxVersion: DEFAULT_OPENCODE_MAX_VERSION,
+    denylist: [],
+  },
   runner: CommandRunner = defaultCommandRunner(),
 ): VersionProbe {
   const versionRun = runner.run(binaryPath, ["--version"]);
@@ -93,6 +98,15 @@ export function probeOpenCodeBinary(
       supportsAcp: true,
       trust: "disabled",
       message: `Update opencode to >= ${policy.minVersion}`,
+    };
+  }
+  if (policy.maxVersion && compareSemver(version, policy.maxVersion) > 0) {
+    return {
+      installed: true,
+      version,
+      supportsAcp: true,
+      trust: "disabled",
+      message: `opencode ${version} is outside tested 2.x range (<= ${policy.maxVersion})`,
     };
   }
   return {
