@@ -6,7 +6,7 @@ import path from "node:path";
 /**
  * A half-built "vibe-coded" app on disk with a real git history: a Next.js + Prisma orders app whose
  * UI is wired up but whose backend is mostly stubs. It carries the kinds of debt the baseline scan
- * must record (TODO markers, a stubbed handler, a dead button, a swallowed error, placeholder copy),
+ * must record (deferral markers, a stubbed handler, a dead button, a swallowed error, placeholder copy),
  * ships media in `public/`, and has no tests. Tests build it instead of hand-writing scan results.
  */
 

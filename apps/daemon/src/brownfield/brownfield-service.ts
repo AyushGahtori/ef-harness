@@ -6,6 +6,7 @@ import { CodeIndexDb, bindKnowledgeGraph, bindNameRegistry, type ProjectStateDb 
 import { readBaselineDebt, scanBaselineDebt, storeBaselineDebt } from "./baseline-debt.js";
 import {
   isBaselineGreen,
+  isSkipped,
   withBaselineGreen,
   type BaselineTestHealthSummary,
   type BrownfieldTestHealthPort,
@@ -539,6 +540,10 @@ export class BrownfieldService {
     }
     emit("brownfield.test_health.started", { projectId, baselineCommit });
     const summary = await testHealth.run({ repoRoot: workspaceDir, baselineCommit });
+    if (isSkipped(summary)) {
+      emit("brownfield.test_health.skipped", { projectId, reason: summary.skipped });
+      return "skipped";
+    }
     stateDb.setMeta(BROWNFIELD_TEST_HEALTH_META_KEY, JSON.stringify(summary));
     repoProfile.writeRepoProfile(stateDb, withBaselineGreen(profile, isBaselineGreen(summary)));
     emit("brownfield.test_health.completed", {

@@ -19,8 +19,32 @@ export interface BaselineTestHealthSummary {
   readonly quarantineSummary: string;
 }
 
+/** The run could not happen (not a failure of the repo). `reason` is shown to the user. */
+export interface BaselineTestHealthSkipped {
+  readonly skipped: string;
+}
+
 export interface BrownfieldTestHealthPort {
-  run(input: { readonly repoRoot: string; readonly baselineCommit: string }): Promise<BaselineTestHealthSummary>;
+  run(input: {
+    readonly repoRoot: string;
+    readonly baselineCommit: string;
+  }): Promise<BaselineTestHealthSummary | BaselineTestHealthSkipped>;
+}
+
+export function isSkipped(value: BaselineTestHealthSummary | BaselineTestHealthSkipped): value is BaselineTestHealthSkipped {
+  return "skipped" in value;
+}
+
+function declaresDependencies(repoRoot: string): boolean {
+  try {
+    const json = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    return Object.keys(json.dependencies ?? {}).length + Object.keys(json.devDependencies ?? {}).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** The known-failing list lives in `state.db` (`quarantined_tests`), next to the rest of the project. */
@@ -103,6 +127,12 @@ export interface BaselineTestHealthWiring {
   readonly worktrees?: testHealth.WorktreeSlotPoolPort;
   readonly harness?: testHealth.HarnessRunEnginePort;
   readonly git?: l0Scan.MinGitCommandRunner;
+  /**
+   * True once the isolated checkout gets its dependencies installed before the scripts run. Until
+   * then a repo that declares dependencies is skipped: its scripts would fail in a bare checkout,
+   * and a baseline that merely lacks `node_modules` must not read as a broken build.
+   */
+  readonly dependenciesProvisioned?: boolean;
 }
 
 /**
@@ -113,6 +143,12 @@ export interface BaselineTestHealthWiring {
 export function createBaselineTestHealthPort(wiring: BaselineTestHealthWiring): BrownfieldTestHealthPort {
   return {
     async run(input) {
+      if (wiring.dependenciesProvisioned !== true && declaresDependencies(input.repoRoot)) {
+        return {
+          skipped:
+            "the repo declares dependencies and a bare checkout of the baseline has none installed, so its scripts cannot run there yet",
+        };
+      }
       let engine: HarnessRunEngine | null = null;
       try {
         const runner = wiring.git ?? l0Scan.createMinGitRepoInspector().runner;

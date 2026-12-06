@@ -859,4 +859,14 @@ describe("empty and omitted fields.names", () => {
     const fields = String(db.prepare("SELECT fields FROM nodes WHERE id = 'T-SERVICE-NULL'").get()?.["fields"]);
     expect(JSON.parse(fields)).toEqual({ feature: "F12" });
   });
+
+  it("advances meta.last_rev so the knowledge graph's next commit does not reuse the revision", () => {
+    const { db, service } = setup();
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_rev', '0')").run();
+    service.publishNode({ id: "T-REV-1", nodeKind: "task", title: "one", feature: "F12" });
+    service.publishNode({ id: "T-REV-2", nodeKind: "task", title: "two", feature: "F12" });
+    const last = String(db.prepare("SELECT value FROM meta WHERE key = 'last_rev'").get()?.["value"]);
+    expect(Number(last)).toBe(count(db, "SELECT MAX(rev) AS c FROM change_sets"));
+    expect(Number(last)).toBe(2);
+  });
 });
