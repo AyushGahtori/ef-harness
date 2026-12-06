@@ -8,6 +8,7 @@ import { DiscoveryPromptOrchestrator } from "@ef-harness/discovery";
 import { normalizeModelProfile } from "@ef-harness/worker-loop";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { loadUsageLedger } from "../../src/connections/usage-and-keys.js";
+import { prefixHash } from "../../src/models/prompt-layout.js";
 import { OUTPUT_CEILINGS } from "../../src/models/task-model-policy.js";
 import {
   BudgetExceededError,
@@ -707,5 +708,52 @@ describe("ModelGateway", () => {
     });
     expect(bodies[0]?.max_tokens).toBe(1234);
     expect(bodies[1]?.max_tokens).toBe(OUTPUT_CEILINGS.planning);
+  });
+
+  it("uses a prompt layout when given and records its prefix hash on the receipt", async () => {
+    const telemetry = openTempTelemetry();
+    const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    const logs: Array<{ msg: string; fields: Record<string, unknown> }> = [];
+    const gateway = createModelGateway({
+      telemetry,
+      projectId: "proj-layout",
+      providerOverride: { provider: "deepseek", apiKey: testApiKey("layout") },
+      onLog: (_level, msg, fields) => logs.push({ msg, fields }),
+      transport: {
+        async post(request) {
+          bodies.push(JSON.parse(request.body));
+          return {
+            status: 200,
+            body: JSON.stringify({
+              choices: [{ finish_reason: "stop", message: { content: "{}" } }],
+              usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+            }),
+          };
+        },
+      },
+    });
+    const layout = {
+      role: "You are the planner.",
+      stageGuide: "Return one JSON object.",
+      snapshot: { revision: "r1", body: { z: 1, a: 2 } },
+      history: [],
+      volatile: [{ role: "user" as const, text: "plan F-Deck" }],
+    };
+    const result = await gateway.completeRoleTurn("planner", {
+      layout,
+      systemPrompt: "IGNORED",
+      messages: [{ role: "user", text: "IGNORED" }],
+      expectJson: true,
+      taskProfile: { kind: "planning" },
+    });
+    const messages = bodies[0]!.messages;
+    expect(messages[0]).toMatchObject({ role: "system" });
+    expect(messages[0]!.content).toContain("You are the planner.");
+    expect(messages.map((m) => m.content).join("\n")).not.toContain("IGNORED");
+    expect(messages.some((m) => m.content.includes('<project_snapshot revision="r1">\n{"a":2,"z":1}'))).toBe(true);
+    expect(messages.at(-1)!.content).toBe("plan F-Deck");
+    const hash = prefixHash(layout);
+    expect(result.prefixHash).toBe(hash);
+    expect(logs.find((entry) => entry.msg === "model call usage recorded")?.fields.prefixHash).toBe(hash);
   });
 });

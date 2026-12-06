@@ -38,6 +38,7 @@ import {
   type TokenUsage,
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
+import { layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   DEEPSEEK_FLASH_MODEL,
@@ -128,6 +129,11 @@ export interface ModelRoutingSummary {
 }
 
 export interface GatewayTurnInput {
+  /**
+   * Four-layer prompt layout. When set, `systemPrompt`, `zone2` and `messages` are ignored and
+   * derived from the layout, and the receipt records the prefix hash.
+   */
+  readonly layout?: PromptLayout;
   readonly systemPrompt?: string;
   readonly zone2?: string;
   readonly messages: readonly ConversationMessage[];
@@ -158,6 +164,8 @@ export interface GatewayTurnResult {
   readonly costMicroUsd: number;
   readonly finishReason?: string;
   readonly elapsedMs?: number;
+  /** Hash of the cache-stable prefix when the call used a {@link PromptLayout}. */
+  readonly prefixHash?: string;
 }
 
 export interface GatewayRoleAdapter extends DiscoveryModelProtocolAdapter, WorkerModelProtocolAdapter {
@@ -631,7 +639,7 @@ export class ModelGateway {
 
   private async completeDiscoveryRole(
     role: GatewayRole,
-    request: ModelCompletionRequest,
+    request: ModelCompletionRequest & { readonly promptParts?: { readonly stable: string; readonly volatile: string } },
   ): Promise<{ readonly text: string }> {
     const override = this.overrideAdapters[role];
     if (override) {
@@ -670,7 +678,13 @@ export class ModelGateway {
       systemPrompt: ROLE_SYSTEM_PROMPTS[role],
       zone2:
         "Return exactly one valid JSON object matching the closed schema in <instruction>. Do not include reasoning, prose, or markdown fences.",
-      messages: [{ role: "user", text: request.prompt }],
+      // Stable transcript first, volatile instruction last: two user messages keep the first one a cache prefix.
+      messages: request.promptParts
+        ? [
+            { role: "user", text: request.promptParts.stable },
+            { role: "user", text: request.promptParts.volatile },
+          ]
+        : [{ role: "user", text: request.prompt }],
       expectJson: true,
       allowUnparsedJson: true,
       feature: `discovery:${request.promptId}`,
@@ -839,7 +853,11 @@ export class ModelGateway {
     };
   }
 
-  async completeRoleTurn(role: GatewayRole, input: GatewayTurnInput): Promise<GatewayTurnResult> {
+  async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
+    const layoutPrefixHash = rawInput.layout ? prefixHash(rawInput.layout) : undefined;
+    const input: GatewayTurnInput = rawInput.layout
+      ? { ...rawInput, ...layoutToTurn(rawInput.layout) }
+      : rawInput;
     const reservation = this.reserveBudget(input.reserveMicroUsd);
     const turnAbort = new AbortController();
     const onCallerAbort = (): void => {
@@ -1162,6 +1180,7 @@ export class ModelGateway {
         maxOutputTokens: effectiveMaxOutputTokens ?? null,
         elapsedMs,
         outcome,
+        ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
       });
 
       if (stopReason === "max_tokens" && input.maxOutputTokens === undefined && input.taskProfile) {
@@ -1242,6 +1261,7 @@ export class ModelGateway {
         costMicroUsd,
         finishReason: stopReason ?? "unknown",
         elapsedMs,
+        ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
       };
     } catch (error) {
       settleActivity("failed", activityUsage, error);
@@ -1413,6 +1433,8 @@ export class ModelGateway {
     readonly maxOutputTokens?: number | null;
     readonly elapsedMs?: number;
     readonly outcome?: "ok" | "empty_content" | "truncated" | "invalid_json";
+    /** Receipt field: hash of the cache-stable prefix (see prompt-layout.ts). */
+    readonly prefixHash?: string;
   }): void {
     const projectId = this.activeProjectId();
     const telemetry = this.activeTelemetry();
@@ -1468,6 +1490,7 @@ export class ModelGateway {
       ...(input.finishReason !== undefined ? { finishReason: input.finishReason } : {}),
       ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
       ...(input.elapsedMs !== undefined ? { elapsedMs: input.elapsedMs } : {}),
+      ...(input.prefixHash !== undefined ? { prefixHash: input.prefixHash } : {}),
       ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
       costMicroUsd: input.costMicroUsd,
     });
