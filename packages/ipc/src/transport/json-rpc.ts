@@ -40,6 +40,9 @@ export interface SessionHello {
 export interface SessionHelloResult {
   readonly protocol: ProtocolVersion;
   readonly daemonVersion: string;
+  /** Feature tags when the peer reports `capabilities` as a string list (harnessd does); empty otherwise. */
+  readonly features: readonly string[];
+  readonly pid?: number;
   readonly capabilities: {
     readonly jsonRpc: true;
     readonly binaryStreams: true;
@@ -174,18 +177,37 @@ export function readHelloResult(value: unknown): SessionHelloResult | undefined 
   if (!isRecord(value)) return undefined;
   if (typeof value.protocol !== "string" || !isProtocolVersion(value.protocol)) return undefined;
   if (typeof value.daemonVersion !== "string" || value.daemonVersion.length === 0) return undefined;
-  if (!isRecord(value.capabilities)) return undefined;
+  // The wire has two shapes: the transport server answers an object of limits, harnessd answers a list of
+  // feature tags. Both are valid; anything else is not.
+  const raw = value.capabilities;
+  const limits = isRecord(raw) ? raw : {};
+  const features = Array.isArray(raw) && raw.every((item) => typeof item === "string") ? (raw as string[]) : [];
+  if (!isRecord(raw) && !Array.isArray(raw)) return undefined;
+  if (Array.isArray(raw) && features.length !== raw.length) return undefined;
   return {
     protocol: value.protocol,
     daemonVersion: value.daemonVersion,
+    features,
+    ...(typeof value.pid === "number" ? { pid: value.pid } : {}),
     capabilities: {
       jsonRpc: true,
       binaryStreams: true,
-      maxJsonBytes: typeof value.capabilities.maxJsonBytes === "number" ? value.capabilities.maxJsonBytes : 0,
-      maxBinaryChunkBytes:
-        typeof value.capabilities.maxBinaryChunkBytes === "number" ? value.capabilities.maxBinaryChunkBytes : 0,
+      maxJsonBytes: typeof limits.maxJsonBytes === "number" ? limits.maxJsonBytes : 0,
+      maxBinaryChunkBytes: typeof limits.maxBinaryChunkBytes === "number" ? limits.maxBinaryChunkBytes : 0,
       protocolVersions: SUPPORTED_PROTOCOLS,
       currentProtocol: "1.1",
     },
   };
+}
+
+export interface JsonRpcNotification {
+  readonly method: string;
+  readonly params: unknown;
+}
+
+/** A server push: a method and no id. harnessd sends `events.batch` this way. */
+export function readNotification(value: unknown): JsonRpcNotification | undefined {
+  if (!isRecord(value) || value.jsonrpc !== "2.0" || "id" in value) return undefined;
+  if (typeof value.method !== "string" || value.method.length === 0) return undefined;
+  return { method: value.method, params: "params" in value ? value.params : {} };
 }

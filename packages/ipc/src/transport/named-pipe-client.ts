@@ -18,6 +18,7 @@ import {
   encodeJsonRpc,
   isFailure,
   readHelloResult,
+  readNotification,
   readResponse,
   type SessionHelloResult,
 } from "./json-rpc.js";
@@ -40,6 +41,12 @@ export interface NamedPipeClientOptions {
   readonly maxRetries?: number;
   readonly bridge?: MessagePortBridge;
   readonly maxOutboundBytes?: number;
+  /**
+   * Also write `op_id` into the params of a call that has one. harnessd reads it there and answers "op_id required"
+   * otherwise; the session protocol router of this package validates params strictly and would reject the extra key,
+   * so this stays off unless the peer is harnessd.
+   */
+  readonly opIdInParams?: boolean;
 }
 
 interface PendingRequest {
@@ -79,6 +86,7 @@ export class NamedPipeClient extends EventEmitter {
   private readonly maxRetries: number;
   private readonly bridge: MessagePortBridge | undefined;
   private readonly maxOutboundBytes: number;
+  private readonly opIdInParams: boolean;
   private socket: net.Socket | undefined;
   private writer: SocketWriter | undefined;
   private codec = new FrameCodec();
@@ -113,6 +121,7 @@ export class NamedPipeClient extends EventEmitter {
     this.maxRetries = options.maxRetries ?? Number.POSITIVE_INFINITY;
     this.bridge = options.bridge;
     this.maxOutboundBytes = options.maxOutboundBytes ?? DEFAULT_MAX_OUTBOUND_BYTES;
+    this.opIdInParams = options.opIdInParams ?? false;
     this.firstConnected = new Promise((resolve, reject) => {
       this.firstResolve = resolve;
       this.firstReject = reject;
@@ -128,25 +137,31 @@ export class NamedPipeClient extends EventEmitter {
     return this.firstConnected;
   }
 
-  async request(method: string, params: unknown = {}, opId?: string): Promise<unknown> {
+  async request(method: string, params: unknown = {}, opId?: string, timeoutMs?: number): Promise<unknown> {
     const writer = this.writer;
     if (!this.authed || !writer) throw new ConnectionClosedError("not connected");
     const id = this.nextId;
     this.nextId += 1;
+    // harnessd reads `op_id` from the params of a mutating call (opt in), the envelope field is kept for peers
+    // that read it there. Never overwrite an `op_id` the caller already put in the params.
+    const sent =
+      this.opIdInParams && opId !== undefined && isPlainRecord(params) && params.op_id === undefined
+        ? { ...params, op_id: opId }
+        : params;
     const message: {
       jsonrpc: "2.0";
       id: number;
       method: string;
       params: unknown;
       op_id?: string;
-    } = { jsonrpc: "2.0", id, method, params };
+    } = { jsonrpc: "2.0", id, method, params: sent };
     if (opId !== undefined) message.op_id = opId;
     const frame = encodeJsonRpc(message);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`request ${method} timed out`));
-      }, this.requestTimeoutMs);
+      }, timeoutMs ?? this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       writer.write(frame).catch((error: unknown) => {
         clearTimeout(timer);
@@ -285,6 +300,12 @@ export class NamedPipeClient extends EventEmitter {
       } catch {
         continue;
       }
+      const notification = readNotification(parsed);
+      if (notification) {
+        this.emit("notification", notification);
+        if (notification.method === "events.batch") this.emit("events", notification.params);
+        continue;
+      }
       const response = readResponse(parsed);
       if (!response || response.id === null || typeof response.id !== "number") continue;
       const waiter = this.pending.get(response.id);
@@ -364,6 +385,10 @@ export class NamedPipeClient extends EventEmitter {
     this.firstResolve = undefined;
     this.firstReject = undefined;
   }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function protocolFrom(data: unknown): string {
