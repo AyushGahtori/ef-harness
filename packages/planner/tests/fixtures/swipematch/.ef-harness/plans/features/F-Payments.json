@@ -1,0 +1,403 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Payments",
+  "tasks": [
+    {
+      "id": "payments-leaf-1-webhook-signature",
+      "goal": "Verify Stripe webhook signatures and normalize only signed events for fulfillment.",
+      "writeScope": [
+        "src/payments/webhook-signature.ts"
+      ],
+      "files": [
+        "src/payments/webhook-signature.ts"
+      ],
+      "touches": [
+        "inbound_webhook",
+        "credentials",
+        "external_api",
+        "user_content",
+        "authn"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-012"
+      ],
+      "dependsOn": [],
+      "level": "Senior",
+      "behaviors": [
+        "Valid Stripe signatures are accepted, invalid signatures are rejected, and fulfillment input is derived only from the verified event payload."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:payment-webhook"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-webhook-signature",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-012"
+          ],
+          "visibility": "visible",
+          "entryPoint": "verifyStripeEvent",
+          "exportName": "verifyStripeEvent",
+          "example": {
+            "input": "Raw Stripe payload with a valid stripe-signature header and the same payload with a corrupted signature",
+            "expected": "The verifier returns the parsed event for the valid signature and rejects the corrupted signature",
+            "assertion": "expect(verifyStripeEvent(validPayload, validHeader)).toMatchObject({ id: 'evt_1' }); expect(verifyStripeEvent(validPayload, 'bad')).toBeNull()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "payments-leaf-2-order-events",
+      "goal": "Apply order_events idempotency and perform the pending-to-paid transition only once.",
+      "writeScope": [
+        "src/payments/order-events.service.ts"
+      ],
+      "files": [
+        "src/payments/order-events.service.ts"
+      ],
+      "touches": [
+        "user_content",
+        "migration",
+        "destructive_write"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-012"
+      ],
+      "dependsOn": [
+        "payments-leaf-1-webhook-signature"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Persisting a Stripe event id inserts order_events at most once and marks the associated pending order paid only on the first paid event."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:payment-webhook"
+      ],
+      "entityIds": [
+        "entity:OrderEvent"
+      ],
+      "checks": [
+        {
+          "id": "chk-order-event-idempotency",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-012"
+          ],
+          "visibility": "visible",
+          "entryPoint": "applyPaidEvent",
+          "exportName": "applyPaidEvent",
+          "example": {
+            "input": "Two deliveries of the same checkout.session.completed event id for a pending order",
+            "expected": "The first delivery inserts one order_events row and marks the order paid; the duplicate is ignored without changing state",
+            "assertion": "expect(first.inserted).toBe(true); expect(first.order.status).toBe('paid'); expect(second.inserted).toBe(false); expect(second.order.status).toBe('paid'); expect(orderEvents).toHaveLength(1)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "payments-leaf-3-refunds",
+      "goal": "Implement server-side partial refunds bounded by the captured total in minor units.",
+      "writeScope": [
+        "src/payments/refunds.service.ts"
+      ],
+      "files": [
+        "src/payments/refunds.service.ts"
+      ],
+      "touches": [
+        "user_content",
+        "external_api",
+        "credentials",
+        "authz",
+        "destructive_write",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-012"
+      ],
+      "dependsOn": [
+        "payments-leaf-2-order-events"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "An authorized server-side refund call can refund a minor-unit amount up to the captured total and never beyond it."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:refund-request"
+      ],
+      "entityIds": [
+        "entity:Refund"
+      ],
+      "checks": [
+        {
+          "id": "chk-refund-bounds",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-012"
+          ],
+          "visibility": "visible",
+          "entryPoint": "createPartialRefund",
+          "exportName": "createPartialRefund",
+          "example": {
+            "input": "Captured total 2500 minor units with a requested partial refund of 1000 minor units and then a request for 3000 minor units",
+            "expected": "The first refund is accepted with 1500 remaining and the over-captured request is rejected",
+            "assertion": "expect(refund.amount).toBe(1000); expect(refund.remainingCaptured).toBe(1500); expect(() => createPartialRefund({ captured: 2500, amount: 3000 })).toThrow('amount_exceeds_captured')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "payments-leaf-4-status-poller",
+      "goal": "Render a browser status poller that reflects order state without acting as a money authority.",
+      "writeScope": [
+        "src/payments/order-status-poller.tsx"
+      ],
+      "files": [
+        "src/payments/order-status-poller.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "user_content",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-012"
+      ],
+      "dependsOn": [
+        "payments-leaf-2-order-events"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "The browser return page polls order status and renders a confirmation status without marking orders paid."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-status-poller",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-012"
+          ],
+          "visibility": "visible",
+          "entryPoint": "role=main[name=payments]",
+          "exportName": "OrderStatusPoller",
+          "example": {
+            "input": "A pending order page rendered while a signed webhook fulfillment is in progress",
+            "expected": "The accessible order status region renders Paid after polling observes the webhook transition",
+            "assertion": "const status = getByRole('status', { name: /order status/i }); expect(status.textContent).toContain('Paid')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "payments-wiring-1-webhook-route",
+      "goal": "Expose the signed Stripe webhook endpoint and connect verification to idempotent fulfillment.",
+      "writeScope": [
+        "src/payments/webhook-route.ts"
+      ],
+      "files": [
+        "src/payments/webhook-route.ts"
+      ],
+      "touches": [
+        "route",
+        "inbound_webhook",
+        "credentials",
+        "external_api",
+        "user_content",
+        "authn",
+        "authz"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-012"
+      ],
+      "dependsOn": [
+        "payments-leaf-1-webhook-signature",
+        "payments-leaf-2-order-events"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "POST /api/payment-webhook returns 401 for missing or invalid Stripe signatures and passes verified events to fulfillment."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:payment-webhook"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-webhook-route-401",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-012"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/payment-webhook",
+          "exportName": "handlePaymentWebhook",
+          "example": {
+            "input": "POST /api/payment-webhook without a stripe-signature header",
+            "expected": "HTTP 401 with an invalid signature error",
+            "assertion": "expect(res.status).toBe(401); expect(await res.json()).toMatchObject({ error: 'invalid_signature' })"
+          }
+        }
+      ]
+    },
+    {
+      "id": "payments-wiring-2-refund-route",
+      "goal": "Expose the authorized server-side refund endpoint and connect it to bounded refund logic.",
+      "writeScope": [
+        "src/payments/refund-route.ts"
+      ],
+      "files": [
+        "src/payments/refund-route.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "user_content",
+        "personal_data",
+        "destructive_write",
+        "external_api",
+        "credentials"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-012"
+      ],
+      "dependsOn": [
+        "payments-leaf-3-refunds"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "POST /api/refund-request authorizes server callers and returns 200 for a valid partial refund while rejecting over-captured amounts."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:refund-request"
+      ],
+      "entityIds": [
+        "entity:Refund"
+      ],
+      "checks": [
+        {
+          "id": "chk-refund-route-200",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-012"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/refund-request",
+          "exportName": "handleRefundRequest",
+          "example": {
+            "input": "POST /api/refund-request with an authorized server caller, captured 2500 minor units, and refund amount 1000",
+            "expected": "HTTP 200 with amount 1000 and remainingCaptured 1500",
+            "assertion": "expect(res.status).toBe(200); expect(await res.json()).toMatchObject({ amount: 1000, remainingCaptured: 1500 })"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "payments-feature-integration-096",
+    "goal": "Integrate signed webhook fulfillment, idempotent order_events, pending-to-paid transition, and server-side partial refunds behind payment APIs and the status poller.",
+    "writeScope": [
+      "src/payments/feature-integration-096.ts"
+    ],
+    "files": [
+      "src/payments/feature-integration-096.ts"
+    ],
+    "touches": [
+      "interactive_ui",
+      "route",
+      "authz",
+      "user_content",
+      "personal_data",
+      "external_api",
+      "inbound_webhook",
+      "credentials",
+      "migration",
+      "destructive_write"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-012"
+    ],
+    "dependsOn": [
+      "payments-leaf-1-webhook-signature",
+      "payments-leaf-2-order-events",
+      "payments-leaf-3-refunds",
+      "payments-leaf-4-status-poller"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "The combined payment flow proves signed webhook fulfillment is idempotent, orders transition pending to paid once, refunds are server-authorized and bounded, and the browser only polls status."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:payment-webhook",
+      "contract:refund-request"
+    ],
+    "entityIds": [
+      "entity:OrderEvent",
+      "entity:Refund"
+    ],
+    "checks": [
+      {
+        "id": "chk-journey-webhook-to-paid",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-012"
+        ],
+        "visibility": "visible",
+        "entryPoint": "/api/payment-webhook",
+        "exportName": "handlePaymentWebhook",
+        "example": {
+          "input": "POST /api/payment-webhook with a valid signed checkout.session.completed event for pending order ord_1, then repeat the same event id, then request the order status",
+          "expected": "Both webhook deliveries return HTTP 200, order ord_1 is paid, and order_events has one row for the event id",
+          "assertion": "expect(first.status).toBe(200); expect(second.status).toBe(200); expect(order.status).toBe('paid'); expect(orderEvents).toHaveLength(1)"
+        }
+      },
+      {
+        "id": "chk-feature-refund-bounds",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-012"
+        ],
+        "visibility": "visible",
+        "entryPoint": "/api/refund-request",
+        "exportName": "handleRefundRequest",
+        "example": {
+          "input": "POST /api/refund-request with an authorized server caller, captured total 2500 minor units, and refund amount 3000 minor units",
+          "expected": "HTTP 400 with an amount exceeds captured error and no refunds row",
+          "assertion": "expect(res.status).toBe(400); expect(await res.json()).toMatchObject({ error: 'amount_exceeds_captured' }); expect(refundCount).toBe(0)"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "chk-journey-webhook-to-paid",
+    "kind": "api",
+    "requirementIds": [
+      "LEAFGROUP-012"
+    ],
+    "visibility": "visible",
+    "entryPoint": "/api/payment-webhook",
+    "exportName": "handlePaymentWebhook",
+    "example": {
+      "input": "POST /api/payment-webhook with a valid signed checkout.session.completed event for pending order ord_1, then repeat the same event id, then request the order status",
+      "expected": "Both webhook deliveries return HTTP 200, order ord_1 is paid, and order_events has one row for the event id",
+      "assertion": "expect(first.status).toBe(200); expect(second.status).toBe(200); expect(order.status).toBe('paid'); expect(orderEvents).toHaveLength(1)"
+    }
+  }
+}

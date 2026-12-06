@@ -1,0 +1,180 @@
+flowchart LR
+  account_profile_settings[account-profile-settings]
+  account_privacy_export[account-privacy-export]
+  account_soft_delete[account-soft-delete]
+  account_routes_wiring[account-routes-wiring]
+  account_profile_settings --> account_routes_wiring
+  account_privacy_export --> account_routes_wiring
+  account_soft_delete --> account_routes_wiring
+  account_feature_integration[account-feature-integration]
+  account_profile_settings --> account_feature_integration
+  account_privacy_export --> account_feature_integration
+  account_soft_delete --> account_feature_integration
+  account_routes_wiring --> account_feature_integration
+  auth_leaf_001[auth-leaf-001]
+  auth_leaf_002[auth-leaf-002]
+  auth_leaf_001 --> auth_leaf_002
+  auth_wiring_001[auth-wiring-001]
+  auth_leaf_001 --> auth_wiring_001
+  auth_leaf_002 --> auth_wiring_001
+  auth_feature_integration[auth-feature-integration]
+  auth_leaf_001 --> auth_feature_integration
+  auth_leaf_002 --> auth_feature_integration
+  leaf_catalog_seed[leaf-catalog-seed]
+  leaf_catalog_query[leaf-catalog-query]
+  leaf_catalog_seed --> leaf_catalog_query
+  leaf_catalog_route[leaf-catalog-route]
+  leaf_catalog_seed --> leaf_catalog_route
+  leaf_catalog_query --> leaf_catalog_route
+  leaf_catalog_ui[leaf-catalog-ui]
+  leaf_catalog_seed --> leaf_catalog_ui
+  leaf_catalog_query --> leaf_catalog_ui
+  fi_catalog_public[fi-catalog-public]
+  leaf_catalog_seed --> fi_catalog_public
+  leaf_catalog_query --> fi_catalog_public
+  leaf_catalog_route --> fi_catalog_public
+  leaf_catalog_ui --> fi_catalog_public
+  task_leaf_checkout_buy_now[task-leaf-checkout-buy-now]
+  task_wiring_checkout_api[task-wiring-checkout-api]
+  task_leaf_checkout_buy_now --> task_wiring_checkout_api
+  task_checkout_feature_integration_096[task-checkout-feature-integration-096]
+  task_leaf_checkout_buy_now --> task_checkout_feature_integration_096
+  task_wiring_checkout_api --> task_checkout_feature_integration_096
+  leaf_deck_cards_projection[leaf-deck-cards-projection]
+  leaf_swipe_budget_persistence[leaf-swipe-budget-persistence]
+  leaf_deck_cards_projection --> leaf_swipe_budget_persistence
+  leaf_deck_reset_exhausted[leaf-deck-reset-exhausted]
+  leaf_deck_cards_projection --> leaf_deck_reset_exhausted
+  leaf_swipe_budget_persistence --> leaf_deck_reset_exhausted
+  leaf_lifecycle_authz[leaf-lifecycle-authz]
+  leaf_deck_cards_projection --> leaf_lifecycle_authz
+  leaf_deck_ui[leaf-deck-ui]
+  leaf_deck_cards_projection --> leaf_deck_ui
+  leaf_swipe_budget_persistence --> leaf_deck_ui
+  leaf_deck_reset_exhausted --> leaf_deck_ui
+  leaf_matched_price[leaf-matched-price]
+  leaf_deck_cards_projection --> leaf_matched_price
+  leaf_swipe_budget_persistence --> leaf_matched_price
+  wiring_deck_cards_route[wiring-deck-cards-route]
+  leaf_deck_cards_projection --> wiring_deck_cards_route
+  leaf_lifecycle_authz --> wiring_deck_cards_route
+  wiring_swipe_submit_route[wiring-swipe-submit-route]
+  leaf_swipe_budget_persistence --> wiring_swipe_submit_route
+  leaf_lifecycle_authz --> wiring_swipe_submit_route
+  wiring_deck_reset_route[wiring-deck-reset-route]
+  leaf_deck_reset_exhausted --> wiring_deck_reset_route
+  leaf_lifecycle_authz --> wiring_deck_reset_route
+  feature_integration_deck[feature-integration-deck]
+  leaf_deck_cards_projection --> feature_integration_deck
+  leaf_swipe_budget_persistence --> feature_integration_deck
+  leaf_deck_reset_exhausted --> feature_integration_deck
+  leaf_lifecycle_authz --> feature_integration_deck
+  leaf_deck_ui --> feature_integration_deck
+  leaf_matched_price --> feature_integration_deck
+  wiring_deck_cards_route --> feature_integration_deck
+  wiring_swipe_submit_route --> feature_integration_deck
+  wiring_deck_reset_route --> feature_integration_deck
+  task_matches_list_ui[task-matches-list-ui]
+  task_match_detail_price_reveal[task-match-detail-price-reveal]
+  task_match_soft_delete[task-match-soft-delete]
+  task_matches_api_client[task-matches-api-client]
+  wiring_matches_list_to_api[wiring-matches-list-to-api]
+  task_matches_list_ui --> wiring_matches_list_to_api
+  task_matches_api_client --> wiring_matches_list_to_api
+  wiring_match_detail_price_reveal[wiring-match-detail-price-reveal]
+  task_match_detail_price_reveal --> wiring_match_detail_price_reveal
+  task_matches_api_client --> wiring_match_detail_price_reveal
+  wiring_match_soft_delete[wiring-match-soft-delete]
+  task_match_soft_delete --> wiring_match_soft_delete
+  task_matches_list_ui --> wiring_match_soft_delete
+  wiring_matches_routes[wiring-matches-routes]
+  task_matches_api_client --> wiring_matches_routes
+  feature_integration_matches[feature-integration-matches]
+  task_matches_list_ui --> feature_integration_matches
+  task_match_detail_price_reveal --> feature_integration_matches
+  task_match_soft_delete --> feature_integration_matches
+  task_matches_api_client --> feature_integration_matches
+  task_city_scope[task-city-scope]
+  task_tag_taxonomy[task-tag-taxonomy]
+  task_budget_validation[task-budget-validation]
+  task_empty_state[task-empty-state]
+  task_city_scope --> task_empty_state
+  task_tag_taxonomy --> task_empty_state
+  task_onboarding_form[task-onboarding-form]
+  task_city_scope --> task_onboarding_form
+  task_tag_taxonomy --> task_onboarding_form
+  task_budget_validation --> task_onboarding_form
+  task_city_switch_history[task-city-switch-history]
+  task_city_scope --> task_city_switch_history
+  task_wire_profile_route[task-wire-profile-route]
+  task_city_scope --> task_wire_profile_route
+  task_tag_taxonomy --> task_wire_profile_route
+  task_budget_validation --> task_wire_profile_route
+  task_wire_onboarding_ui[task-wire-onboarding-ui]
+  task_onboarding_form --> task_wire_onboarding_ui
+  task_city_scope --> task_wire_onboarding_ui
+  task_tag_taxonomy --> task_wire_onboarding_ui
+  task_budget_validation --> task_wire_onboarding_ui
+  task_empty_state --> task_wire_onboarding_ui
+  task_city_switch_history --> task_wire_onboarding_ui
+  task_feature_integration[task-feature-integration]
+  task_city_scope --> task_feature_integration
+  task_tag_taxonomy --> task_feature_integration
+  task_budget_validation --> task_feature_integration
+  task_empty_state --> task_feature_integration
+  task_onboarding_form --> task_feature_integration
+  task_city_switch_history --> task_feature_integration
+  payments_leaf_1_webhook_signature[payments-leaf-1-webhook-signature]
+  payments_leaf_2_order_events[payments-leaf-2-order-events]
+  payments_leaf_1_webhook_signature --> payments_leaf_2_order_events
+  payments_leaf_3_refunds[payments-leaf-3-refunds]
+  payments_leaf_2_order_events --> payments_leaf_3_refunds
+  payments_leaf_4_status_poller[payments-leaf-4-status-poller]
+  payments_leaf_2_order_events --> payments_leaf_4_status_poller
+  payments_wiring_1_webhook_route[payments-wiring-1-webhook-route]
+  payments_leaf_1_webhook_signature --> payments_wiring_1_webhook_route
+  payments_leaf_2_order_events --> payments_wiring_1_webhook_route
+  payments_wiring_2_refund_route[payments-wiring-2-refund-route]
+  payments_leaf_3_refunds --> payments_wiring_2_refund_route
+  payments_feature_integration_096[payments-feature-integration-096]
+  payments_leaf_1_webhook_signature --> payments_feature_integration_096
+  payments_leaf_2_order_events --> payments_feature_integration_096
+  payments_leaf_3_refunds --> payments_feature_integration_096
+  payments_leaf_4_status_poller --> payments_feature_integration_096
+  T_096_01_sqlite_store[T-096-01-sqlite-store]
+  T_096_02_migrations_lock[T-096-02-migrations-lock]
+  T_096_01_sqlite_store --> T_096_02_migrations_lock
+  T_096_03_http_envelope[T-096-03-http-envelope]
+  T_096_01_sqlite_store --> T_096_03_http_envelope
+  T_096_04_logging_audit[T-096-04-logging-audit]
+  T_096_01_sqlite_store --> T_096_04_logging_audit
+  T_096_02_migrations_lock --> T_096_04_logging_audit
+  W_096_05_http_wiring[W-096-05-http-wiring]
+  T_096_01_sqlite_store --> W_096_05_http_wiring
+  T_096_02_migrations_lock --> W_096_05_http_wiring
+  T_096_03_http_envelope --> W_096_05_http_wiring
+  T_096_04_logging_audit --> W_096_05_http_wiring
+  FI_096_platform_foundation[FI-096-platform-foundation]
+  T_096_01_sqlite_store --> FI_096_platform_foundation
+  T_096_02_migrations_lock --> FI_096_platform_foundation
+  T_096_03_http_envelope --> FI_096_platform_foundation
+  T_096_04_logging_audit --> FI_096_platform_foundation
+  W_096_05_http_wiring --> FI_096_platform_foundation
+  task_webshell_design_tokens[task-webshell-design-tokens]
+  task_webshell_app_shell[task-webshell-app-shell]
+  task_webshell_design_tokens --> task_webshell_app_shell
+  task_webshell_responsive_viewports[task-webshell-responsive-viewports]
+  task_webshell_design_tokens --> task_webshell_responsive_viewports
+  task_webshell_ui_state_primitives[task-webshell-ui-state-primitives]
+  task_webshell_design_tokens --> task_webshell_ui_state_primitives
+  task_webshell_ui_state_edge_states[task-webshell-ui-state-edge-states]
+  task_webshell_ui_state_primitives --> task_webshell_ui_state_edge_states
+  task_webshell_ui_state_contract_adapter[task-webshell-ui-state-contract-adapter]
+  task_webshell_ui_state_primitives --> task_webshell_ui_state_contract_adapter
+  task_webshell_feature_integration[task-webshell-feature-integration]
+  task_webshell_design_tokens --> task_webshell_feature_integration
+  task_webshell_app_shell --> task_webshell_feature_integration
+  task_webshell_responsive_viewports --> task_webshell_feature_integration
+  task_webshell_ui_state_primitives --> task_webshell_feature_integration
+  task_webshell_ui_state_edge_states --> task_webshell_feature_integration
+  task_webshell_ui_state_contract_adapter --> task_webshell_feature_integration

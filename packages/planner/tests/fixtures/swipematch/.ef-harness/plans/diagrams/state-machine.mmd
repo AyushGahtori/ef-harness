@@ -1,0 +1,19 @@
+stateDiagram-v2
+  [*] --> card_available
+  card_available --> matched: right swipe within budget
+  card_available --> over_budget: right swipe above budget
+  card_available --> skipped: left swipe
+  matched --> purchased: verified webhook paid
+  over_budget --> [*]
+  skipped --> [*]
+  purchased --> [*]
+  [*] --> pending
+  pending --> paid: checkout.session.completed
+  pending --> failed: payment_intent.payment_failed
+  pending --> canceled: session expired
+  paid --> partially_refunded: partial refund
+  paid --> refunded: full refund
+  partially_refunded --> refunded: remaining refunded
+  refunded --> [*]
+  failed --> [*]
+  canceled --> [*]

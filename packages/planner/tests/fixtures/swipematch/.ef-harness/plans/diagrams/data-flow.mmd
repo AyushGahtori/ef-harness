@@ -1,0 +1,14 @@
+flowchart TD
+  A["Onboarding profile (city, likes/dislikes, budget)"] --> B["Deck query: city + national fallback, dislikes excluded, swiped excluded, price stripped"]
+  B --> C["Swipe decision"]
+  C -->|"left"| D["Swipe row persisted (skipped)"]
+  C -->|"right, price above budget"| E["Over-budget rejection payload (price revealed, no match)"]
+  C -->|"right, price within budget"| F["Match row (price snapshot saved)"]
+  F --> G["Liked/Matches tab (price visible)"]
+  G --> H["Buy Now order pending + shipping address"]
+  H --> I["Stripe Checkout Session"]
+  I --> J["Signed webhook verified and deduplicated"]
+  J --> K["Order paid + match marked purchased"]
+  K --> L["Success page polls order status"]
+  E --> M["Raise budget CTA"]
+  M --> B

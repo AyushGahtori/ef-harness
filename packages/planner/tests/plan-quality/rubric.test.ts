@@ -6,7 +6,6 @@ import { RUBRIC_CRITERIA, parseTaskMarkdown, scorePlan, scoreTask } from "../../
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const gold = fs.readFileSync(path.join(here, "../fixtures/gold/tasks-003-005.md"), "utf8");
-const swipematchFixture = path.join(here, "../fixtures/swipematch/WI-PROJECT.json");
 
 /** The shape today's renderer produces for a feature task: generic lines, no contract header, no handoff. */
 export function genericTask(number: number, title: string, extra: { steps?: string[]; edge?: string[] } = {}): string {
@@ -144,11 +143,5 @@ describe("plan-quality rubric", () => {
     });
   });
 
-  // Calibrated against the real SwipeMatch plan once the human places the fixture
-  // (`tests/fixtures/swipematch/WI-PROJECT.json` and `.ef-harness/plans/`).
-  describe.skipIf(!fs.existsSync(swipematchFixture))("SwipeMatch fixture", () => {
-    it("is present", () => {
-      expect(fs.existsSync(swipematchFixture)).toBe(true);
-    });
-  });
+  // The calibration against the real SwipeMatch plan lives in swipematch-calibration.test.ts.
 });

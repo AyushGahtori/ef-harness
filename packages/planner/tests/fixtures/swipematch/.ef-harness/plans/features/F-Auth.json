@@ -1,0 +1,312 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Auth",
+  "tasks": [
+    {
+      "id": "auth-leaf-001",
+      "goal": "Implement magic-link request creation with normalized email validation, hashed token persistence, and non-disclosing responses.",
+      "writeScope": [
+        "src/auth/request-magic-link.ts"
+      ],
+      "files": [
+        "src/auth/request-magic-link.ts"
+      ],
+      "touches": [
+        "route",
+        "authn",
+        "form_input",
+        "personal_data",
+        "external_api",
+        "credentials",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-003"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Shoppers can submit an email to request a magic link; the email is trimmed and validated, the token is stored hashed, and the response is generic whether or not an account exists."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:magic-link"
+      ],
+      "entityIds": [
+        "entity:MagicLinkToken",
+        "entity:User"
+      ],
+      "checks": [
+        {
+          "id": "auth-leaf-001-api-generic-response",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-003"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/magic-link",
+          "exportName": "handleRequestMagicLink",
+          "example": {
+            "input": "POST /api/magic-link with email shopper@example.com",
+            "expected": "HTTP 200 with a generic message and no account-existence disclosure",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.message).toBe('Check your email'); expect(res.body).not.toHaveProperty('exists');"
+          }
+        },
+        {
+          "id": "auth-leaf-001-api-invalid-email",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-003"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/magic-link",
+          "exportName": "handleRequestMagicLink",
+          "example": {
+            "input": "POST /api/magic-link with blank email",
+            "expected": "HTTP 400 invalid email response",
+            "assertion": "expect(res.status).toBe(400); expect(res.body.error).toBe('invalid_email');"
+          }
+        }
+      ]
+    },
+    {
+      "id": "auth-leaf-002",
+      "goal": "Implement magic-link consumption, session-cookie issuance, authz matrix enforcement, and resilient mailer failure UI.",
+      "writeScope": [
+        "src/auth/consume-magic-link.ts",
+        "src/auth/session-cookie.ts"
+      ],
+      "files": [
+        "src/auth/consume-magic-link.ts",
+        "src/auth/session-cookie.ts"
+      ],
+      "touches": [
+        "route",
+        "authn",
+        "authz",
+        "interactive_ui",
+        "user_content",
+        "personal_data",
+        "credentials"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-003",
+        "LEAFGROUP-004"
+      ],
+      "dependsOn": [
+        "auth-leaf-001"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Authenticated shoppers can consume a hashed token to receive a session cookie, while unauthenticated actions are denied and mailer failures show a retryable banner."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:auth-session"
+      ],
+      "entityIds": [
+        "entity:Session",
+        "entity:User"
+      ],
+      "checks": [
+        {
+          "id": "auth-leaf-002-api-session",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-004"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/auth-session",
+          "exportName": "handleSessionFromMagicLink",
+          "example": {
+            "input": "GET /api/auth-session with a valid magic-link token and no session cookie",
+            "expected": "HTTP 200 and a session cookie set",
+            "assertion": "expect(res.status).toBe(200); expect(res.headers['set-cookie']).toContain('session='); expect(res.body.user.email).toBe('shopper@example.com');"
+          }
+        },
+        {
+          "id": "auth-leaf-002-ui-mailer-retry",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-003",
+            "LEAFGROUP-004"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('main', { name: 'auth' })",
+          "exportName": "MagicLinkForm",
+          "example": {
+            "input": "User submits email while the magic-link mailer returns a timeout",
+            "expected": "Visible error banner and retry control without crashing",
+            "assertion": "expect(screen.getByRole('alert')).toHaveTextContent('Could not send link'); expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();"
+          }
+        },
+        {
+          "id": "auth-leaf-002-unit-authz",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-003"
+          ],
+          "visibility": "visible",
+          "entryPoint": "authorizeEntityAction",
+          "exportName": "authorizeEntityAction",
+          "example": {
+            "input": "actor role guest, authenticated false, action read on entity match",
+            "expected": "deny_unauthenticated",
+            "assertion": "expect(authorizeEntityAction({ authenticated: false, role: 'guest', action: 'read', entity: 'match' })).toBe('deny_unauthenticated');"
+          }
+        }
+      ]
+    },
+    {
+      "id": "auth-wiring-001",
+      "goal": "Wire auth HTTP routes to request and consume handlers, session-cookie middleware, and the mailer adapter retry behavior.",
+      "writeScope": [
+        "src/auth/routes.ts"
+      ],
+      "files": [
+        "src/auth/routes.ts"
+      ],
+      "touches": [
+        "route",
+        "authn",
+        "authz",
+        "external_api",
+        "user_content",
+        "credentials"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-003",
+        "LEAFGROUP-004"
+      ],
+      "dependsOn": [
+        "auth-leaf-001",
+        "auth-leaf-002"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "The auth feature exposes /api/magic-link and /api/auth-session through one router with session-cookie and mailer-adapter wiring."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:magic-link",
+        "contract:auth-session"
+      ],
+      "entityIds": [
+        "entity:MagicLinkToken",
+        "entity:Session"
+      ],
+      "checks": [
+        {
+          "id": "auth-wiring-001-api-unauthenticated",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-003",
+            "LEAFGROUP-004"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/auth-session",
+          "exportName": "createAuthRouter",
+          "example": {
+            "input": "GET /api/auth-session without a session cookie",
+            "expected": "HTTP 401 unauthenticated",
+            "assertion": "expect(res.status).toBe(401); expect(res.body.error).toBe('unauthenticated');"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "auth-feature-integration",
+    "goal": "Prove end-to-end magic-link sign-in, generic response, session-cookie issuance, and retryable mailer failure UI.",
+    "writeScope": [
+      "src/auth/feature-integration.ts"
+    ],
+    "files": [
+      "src/auth/feature-integration.ts"
+    ],
+    "touches": [
+      "route",
+      "authn",
+      "authz",
+      "interactive_ui",
+      "user_content",
+      "external_api",
+      "credentials"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-003",
+      "LEAFGROUP-004"
+    ],
+    "dependsOn": [
+      "auth-leaf-001",
+      "auth-leaf-002"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "A shopper requests a magic link, completes sign-in through the link, receives a session cookie, and can retry from a visible banner when the mailer fails."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:magic-link",
+      "contract:auth-session"
+    ],
+    "entityIds": [
+      "entity:MagicLinkToken",
+      "entity:Session",
+      "entity:User"
+    ],
+    "checks": [
+      {
+        "id": "journey-auth-magic-link",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-003",
+          "LEAFGROUP-004"
+        ],
+        "visibility": "visible",
+        "entryPoint": "/api/magic-link",
+        "exportName": "authJourney",
+        "example": {
+          "input": "POST /api/magic-link with email shopper@example.com, then GET /api/auth-session with the returned token",
+          "expected": "HTTP 200 request and HTTP 200 session with Set-Cookie",
+          "assertion": "expect(requestRes.status).toBe(200); expect(sessionRes.status).toBe(200); expect(sessionRes.headers['set-cookie']).toContain('session=');"
+        }
+      },
+      {
+        "id": "auth-integration-ui-mailer-retry",
+        "kind": "ui",
+        "requirementIds": [
+          "LEAFGROUP-004"
+        ],
+        "visibility": "visible",
+        "entryPoint": "getByRole('main', { name: 'auth' })",
+        "exportName": "AuthJourney",
+        "example": {
+          "input": "User submits email during a mailer 5xx outage",
+          "expected": "Visible error banner with an enabled retry button",
+          "assertion": "expect(screen.getByRole('alert')).toHaveTextContent('Could not send link'); expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "journey-auth-magic-link",
+    "kind": "api",
+    "requirementIds": [
+      "LEAFGROUP-003",
+      "LEAFGROUP-004"
+    ],
+    "visibility": "visible",
+    "entryPoint": "/api/magic-link",
+    "exportName": "authJourney",
+    "example": {
+      "input": "POST /api/magic-link with email shopper@example.com, then GET /api/auth-session with the returned token",
+      "expected": "HTTP 200 request and HTTP 200 session with Set-Cookie",
+      "assertion": "expect(requestRes.status).toBe(200); expect(sessionRes.status).toBe(200); expect(sessionRes.headers['set-cookie']).toContain('session=');"
+    }
+  }
+}

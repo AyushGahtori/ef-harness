@@ -3,7 +3,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { renderSchemaSql, resolveParentTable } from "../../src/views-export/gold-plans/render-schema-sql.js";
-import type { GoldEntity } from "../../src/views-export/gold-plans/types.js";
+import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js";
+import type { GoldEntity, GoldPlanInput } from "../../src/views-export/gold-plans/types.js";
 
 const col = (name: string, type = "TEXT", nullable = false, extra: Record<string, unknown> = {}) =>
   ({ name, type, nullable, ...extra }) as GoldEntity["columns"][number];
@@ -94,8 +95,28 @@ describe("renderSchemaSql", () => {
   });
 
   const fixture = path.resolve(__dirname, "../fixtures/swipematch/WI-PROJECT.json");
-  it.skipIf(!fs.existsSync(fixture))("has zero unresolved internal FKs on the real SwipeMatch fixture", () => {
-    // Enabled once packages/planner/tests/fixtures/swipematch/WI-PROJECT.json is committed.
-    expect(fs.existsSync(fixture)).toBe(true);
+  it("has zero unresolved internal FKs on the real SwipeMatch fixture", () => {
+    const checkpoint = JSON.parse(fs.readFileSync(fixture, "utf8")) as {
+      stages: { architecture: { accepted: { nodes: GoldPlanInput["nodes"]; synthesis?: { lastDraftRaw?: string } } } };
+    };
+    const accepted = checkpoint.stages.architecture.accepted;
+    const draftRaw = accepted.synthesis?.lastDraftRaw;
+    const plan = assembleGoldPlan({
+      nodes: accepted.nodes,
+      draft: typeof draftRaw === "string" ? (JSON.parse(draftRaw) as unknown) : null,
+      featurePlans: [],
+      tasks: [],
+    });
+    expect(plan.entities.length).toBeGreaterThanOrEqual(15);
+    const sql = renderSchemaSql(plan.entities);
+    expect(sql).not.toContain("-- cycle:");
+    const db = new DatabaseSync(":memory:");
+    db.exec(sql);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    for (const { table, column } of internalIdColumns(plan.entities)) {
+      const fks = db.prepare(`PRAGMA foreign_key_list(${table})`).all() as { from: string }[];
+      expect(fks.map((f) => f.from), `${table}.${column}`).toContain(column);
+    }
+    db.close();
   });
 });

@@ -1,0 +1,363 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Account",
+  "tasks": [
+    {
+      "id": "account-profile-settings",
+      "goal": "Add profile settings UI for email, budget, and city updates with confirmation status.",
+      "writeScope": [
+        "src/account/profile-settings.tsx",
+        "src/account/profile-settings.test.tsx"
+      ],
+      "files": [
+        "src/account/profile-settings.tsx",
+        "src/account/profile-settings.test.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "form_input",
+        "personal_data",
+        "authz",
+        "authn",
+        "route",
+        "user_content",
+        "file_upload"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-009"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Profile settings page accepts budget and city updates and displays a confirmation status."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:account-profile"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-account-profile-ui",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('main', { name: 'account' })",
+          "exportName": "ProfileSettings",
+          "example": {
+            "input": "user edits budget to 2500 and city to Lisbon and submits the profile settings form",
+            "expected": "the profile settings page shows email, budget, city fields and a Profile updated confirmation",
+            "assertion": "expect(screen.getByRole('status').textContent).toBe('Profile updated')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "account-privacy-export",
+      "goal": "Add privacy export UI and API that produce a redacted plain export with job confirmation.",
+      "writeScope": [
+        "src/account/privacy-export.tsx",
+        "src/account/privacy-export.test.tsx"
+      ],
+      "files": [
+        "src/account/privacy-export.tsx",
+        "src/account/privacy-export.test.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "authz",
+        "personal_data",
+        "external_api",
+        "credentials",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-009"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Privacy export creates a redacted plain export and reports a job confirmation."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:privacy-data"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-account-privacy-export-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/privacy-data/export",
+          "exportName": "handlePrivacyExport",
+          "example": {
+            "input": "POST /api/privacy-data/export with {\"userId\":\"u_42\",\"format\":\"json\"}",
+            "expected": "HTTP 202 Accepted with a job id",
+            "assertion": "expect(res.status).toBe(202); expect(res.body.jobId).toBe('job_42')"
+          }
+        },
+        {
+          "id": "check-account-privacy-export-ui",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('button', { name: 'Export my data' })",
+          "exportName": "PrivacyExportPanel",
+          "example": {
+            "input": "user clicks the Export my data button",
+            "expected": "status text Export ready with job id",
+            "assertion": "expect(screen.getByRole('status').textContent).toContain('Export ready')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "account-soft-delete",
+      "goal": "Implement soft delete that hides the account immediately and schedules personal-field purge after 30 days.",
+      "writeScope": [
+        "src/account/soft-delete.ts",
+        "src/account/soft-delete.test.ts"
+      ],
+      "files": [
+        "src/account/soft-delete.ts",
+        "src/account/soft-delete.test.ts"
+      ],
+      "touches": [
+        "destructive_write",
+        "personal_data",
+        "user_content",
+        "route",
+        "authz",
+        "migration",
+        "external_api",
+        "authn",
+        "inbound_webhook"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-009"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Account deletion hides the account immediately and schedules personal-field purge after 30 days."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:account-profile"
+      ],
+      "entityIds": [
+        "entity:AccountDeletionRequest"
+      ],
+      "checks": [
+        {
+          "id": "check-account-soft-delete-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/account-profile/delete",
+          "exportName": "handleAccountDeletion",
+          "example": {
+            "input": "POST /api/account-profile/delete with {\"userId\":\"u_42\",\"reason\":\"privacy\"}",
+            "expected": "HTTP 202 Accepted with purgeAfterDays 30",
+            "assertion": "expect(res.status).toBe(202); expect(res.body.purgeAfterDays).toBe(30)"
+          }
+        },
+        {
+          "id": "check-account-soft-delete-unit",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "softDeleteAccount()",
+          "exportName": "softDeleteAccount",
+          "example": {
+            "input": "softDeleteAccount({ userId: 'u_42' })",
+            "expected": "account visibility hidden and purgeAfterDays 30",
+            "assertion": "expect(result.visibility).toBe('hidden'); expect(result.purgeAfterDays).toBe(30)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "account-routes-wiring",
+      "goal": "Wire account profile, privacy export, and deletion endpoints into the authenticated account router.",
+      "writeScope": [
+        "src/account/routes.ts",
+        "src/account/routes.test.ts"
+      ],
+      "files": [
+        "src/account/routes.ts",
+        "src/account/routes.test.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "interactive_ui",
+        "personal_data",
+        "user_content",
+        "authn",
+        "credentials",
+        "inbound_webhook"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-009"
+      ],
+      "dependsOn": [
+        "account-profile-settings",
+        "account-privacy-export",
+        "account-soft-delete"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Account routes for profile reads, privacy export, and soft delete are registered behind authentication."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:account-profile",
+        "contract:privacy-data"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-account-routes-profile-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/account-profile",
+          "exportName": "accountProfileRoute",
+          "example": {
+            "input": "GET /api/account-profile for authenticated user u_42",
+            "expected": "HTTP 200 with the user's profile",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.profile.userId).toBe('u_42')"
+          }
+        },
+        {
+          "id": "check-account-routes-privacy-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-009"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/privacy-data/export",
+          "exportName": "privacyExportRoute",
+          "example": {
+            "input": "POST /api/privacy-data/export with authenticated user u_42",
+            "expected": "HTTP 202 Accepted with export job id",
+            "assertion": "expect(res.status).toBe(202); expect(res.body.jobId).toBe('job_42')"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "account-feature-integration",
+    "goal": "Integrate profile settings, privacy export, and 30-day soft-delete so the account lifecycle UI and APIs work together.",
+    "writeScope": [
+      "src/account/feature-integration.ts",
+      "src/account/feature-integration.test.ts"
+    ],
+    "files": [
+      "src/account/feature-integration.ts",
+      "src/account/feature-integration.test.ts"
+    ],
+    "touches": [
+      "interactive_ui",
+      "route",
+      "authz",
+      "personal_data",
+      "destructive_write",
+      "user_content",
+      "form_input",
+      "file_upload",
+      "external_api",
+      "migration"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-009"
+    ],
+    "dependsOn": [
+      "account-profile-settings",
+      "account-privacy-export",
+      "account-soft-delete",
+      "account-routes-wiring"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "Profile settings, privacy export, and soft delete operate together with the expected account lifecycle confirmation."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:account-profile",
+      "contract:privacy-data"
+    ],
+    "entityIds": [
+      "entity:AccountDeletionRequest"
+    ],
+    "checks": [
+      {
+        "id": "journey-account-privacy-lifecycle",
+        "kind": "ui",
+        "requirementIds": [
+          "LEAFGROUP-009"
+        ],
+        "visibility": "visible",
+        "entryPoint": "getByRole('main', { name: 'account' })",
+        "exportName": "AccountPrivacyLifecycle",
+        "example": {
+          "input": "user updates profile settings, exports privacy data, and requests account deletion",
+          "expected": "profile confirmation, export job id, and Account deletion scheduled status",
+          "assertion": "expect(screen.getByRole('status').textContent).toBe('Account deletion scheduled')"
+        }
+      },
+      {
+        "id": "check-account-integration-delete-api",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-009"
+        ],
+        "visibility": "visible",
+        "entryPoint": "POST /api/account-profile/delete",
+        "exportName": "AccountLifecycleApi",
+        "example": {
+          "input": "POST /api/account-profile/delete with {\"userId\":\"u_42\"}",
+          "expected": "HTTP 202 Accepted with purgeAfterDays 30",
+          "assertion": "expect(res.status).toBe(202); expect(res.body.purgeAfterDays).toBe(30)"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "journey-account-privacy-lifecycle",
+    "kind": "ui",
+    "requirementIds": [
+      "LEAFGROUP-009"
+    ],
+    "visibility": "visible",
+    "entryPoint": "getByRole('main', { name: 'account' })",
+    "exportName": "AccountPrivacyLifecycle",
+    "example": {
+      "input": "user updates profile settings, exports privacy data, and requests account deletion",
+      "expected": "profile confirmation, export job id, and Account deletion scheduled status",
+      "assertion": "expect(screen.getByRole('status').textContent).toBe('Account deletion scheduled')"
+    }
+  }
+}
