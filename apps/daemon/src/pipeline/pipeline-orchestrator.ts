@@ -527,7 +527,9 @@ export class PipelineOrchestrator {
       clearCheckpoint(dir, runtime.workItemId, "spec_expansion");
       checkpoint = null;
     }
-    const use = resume?.useCheckpoints === true;
+    // Automatic runs and plain Retry pass no resume options. They must still reuse stages whose
+    // decisions hash matches, otherwise every app restart re-spends the spec/research/architecture calls.
+    const use = resume === undefined ? true : resume.useCheckpoints === true;
     return {
       enabled: true,
       dir,
