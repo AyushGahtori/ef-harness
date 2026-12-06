@@ -105,7 +105,13 @@ export async function synthesizeSingleWaveArchitecture(
   const waveIds = new Set(waveSpecs.map((f) => f.id));
   const features: FeatureArchFeatureInput[] = waveSpecs.map((feature) => {
     const slug = (feature.slug ?? feature.id.replace(/^F-/, "")).toLowerCase();
-    const featReqs = requirements.filter((req) => req.featureId === feature.id);
+    // A requirement id is a graph node id, so a repeated id would be emitted as a duplicate node.
+    const seenReqIds = new Set<string>();
+    const featReqs = requirements.filter((req) => {
+      if (req.featureId !== feature.id || seenReqIds.has(req.id)) return false;
+      seenReqIds.add(req.id);
+      return true;
+    });
     const featContracts = contracts.filter((c) => c.featureId === feature.id);
     const surface = feature.surface ?? "web";
     const endpoints: FeatureArchFeatureInput["endpoints"] =
@@ -221,8 +227,13 @@ export async function synthesizeSingleWaveArchitecture(
     };
   });
 
+  const catalogSeen = new Set<string>();
   const catalogRequirements = requirements
-    .filter((req) => waveIds.has(req.featureId))
+    .filter((req) => {
+      if (!waveIds.has(req.featureId) || catalogSeen.has(req.id)) return false;
+      catalogSeen.add(req.id);
+      return true;
+    })
     .map((req) => ({ id: req.id, text: req.ears }));
   const request = {
     mergedWave: Math.max(0, waveIndex - 1),

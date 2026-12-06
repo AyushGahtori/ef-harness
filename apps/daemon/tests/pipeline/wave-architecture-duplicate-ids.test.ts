@@ -104,4 +104,40 @@ describe("per-wave feature architecture", () => {
     expect(new Set(keys).size).toBe(keys.length);
     for (const id of ids) expect(implemented.some((edge) => edge.dst === id)).toBe(true);
   });
+
+  it("emits a requirement node once even when the same requirement id is passed twice", async () => {
+    const stateDb = openState();
+    const feature: PlanningFeatureSpec = {
+      id: "F-Core",
+      slug: "core",
+      title: "Core",
+      surface: "web",
+      writePaths: ["src/core/index.ts"],
+    };
+    const requirements = [
+      requirement("rule:M02:life-normal-archive:open_lifecycle-", feature.id),
+      requirement("rule:M02:life-normal-archive:open_lifecycle-", feature.id),
+      requirement("REQ-plain", feature.id),
+      requirement("REQ-plain", feature.id),
+    ];
+    const self = {
+      stateDb,
+      snapshotFeatureEdges: (featureIds: readonly string[]) =>
+        snapshotFeatureEdges(self as unknown as PlanningStage, featureIds),
+      restoreFeatureEdges: (saved: Parameters<typeof restoreFeatureEdges>[1]) =>
+        restoreFeatureEdges(self as unknown as PlanningStage, saved),
+    };
+    const result = await synthesizeSingleWaveArchitecture(
+      self as unknown as PlanningStage,
+      1,
+      [feature],
+      [],
+      requirements,
+      [],
+      undefined,
+      1_000_000,
+    );
+    expect(result!.drafted.issues.filter((issue) => issue.code === "duplicate_id")).toEqual([]);
+    expect(result!.drafted.status).toBe("accepted");
+  });
 });
