@@ -1,0 +1,216 @@
+import type { ConversationMessage, ReasoningEffort } from "@ef-harness/worker-loop";
+import type { GatewayRole, GatewayTurnInput, GatewayTurnResult } from "./model-gateway.js";
+import { snapshotText, type PromptLayout } from "./prompt-layout.js";
+import { sha256Hex, type ModelSessionStore, type SessionRecord, type SessionTurn } from "./model-session-store.js";
+import type { TaskProfile } from "./task-model-policy.js";
+
+/** The one gateway method sessions need. */
+export interface SessionGateway {
+  completeRoleTurn(role: GatewayRole, input: GatewayTurnInput): Promise<GatewayTurnResult>;
+}
+
+export interface OpenSessionInput {
+  readonly projectId: string;
+  readonly stage: string;
+  readonly key: string;
+  /** The project revision L1 describes. A new revision means a new session. */
+  readonly revision: string;
+  readonly role: GatewayRole;
+  /** L0 role system prompt. */
+  readonly rolePrompt: string;
+  /** L0 stage schema guide. */
+  readonly stageGuide: string;
+  /** L1 snapshot, serialized as canonical JSON. */
+  readonly snapshot?: unknown;
+  readonly promptVersion?: string;
+}
+
+export interface AskInput {
+  readonly instruction: string;
+  readonly taskProfile: TaskProfile;
+  readonly effort?: ReasoningEffort;
+  readonly maxOutputTokens?: number;
+  readonly expectJson?: boolean;
+  readonly taskId?: string;
+  readonly feature?: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface RepairInput {
+  readonly violations: readonly string[];
+  readonly schemaId: string;
+  readonly effort?: ReasoningEffort;
+  readonly taskId?: string;
+  readonly signal?: AbortSignal;
+}
+
+export function roleHashOf(input: Pick<OpenSessionInput, "role" | "rolePrompt" | "stageGuide">): string {
+  return sha256Hex([input.role, input.rolePrompt, input.stageGuide].join("\u0000"));
+}
+
+export function patchRepairInstruction(input: Pick<RepairInput, "violations" | "schemaId">): string {
+  return [
+    `Your previous output failed validation against ${input.schemaId}.`,
+    "Violations:",
+    ...input.violations.map((violation, index) => `${index + 1}. ${violation}`),
+    "",
+    'Reply with only a JSON object {"patch": [...]} holding RFC 6902 operations (add, remove, replace, move, copy, test).',
+    "Touch only the failing paths. Do not repeat the parts of the output that are already valid.",
+  ].join("\n");
+}
+
+/**
+ * One append-only conversation with a model. L0 (role, guide) and L1 (snapshot) are fixed at
+ * open time; every turn is persisted so a restarted process resends the same bytes.
+ */
+export class ModelSession {
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private constructor(
+    private readonly gateway: SessionGateway,
+    private readonly store: ModelSessionStore,
+    private readonly record: SessionRecord,
+    private readonly spec: OpenSessionInput,
+  ) {}
+
+  /** Re-opens the open session with the same identity, or creates one. */
+  static open(input: OpenSessionInput & { gateway: SessionGateway; store: ModelSessionStore }): ModelSession {
+    const { gateway, store, ...spec } = input;
+    const roleHash = roleHashOf(spec);
+    const identity = {
+      projectId: spec.projectId,
+      stage: spec.stage,
+      key: spec.key,
+      revision: spec.revision,
+      roleHash,
+    };
+    const record =
+      store.findOpen(identity) ??
+      store.create({
+        ...identity,
+        snapshotSha256: spec.snapshot === undefined ? null : sha256Hex(snapshotText({ revision: spec.revision, body: spec.snapshot })),
+      });
+    return new ModelSession(gateway, store, record, spec);
+  }
+
+  get id(): string {
+    return this.record.id;
+  }
+
+  get key(): string {
+    return this.record.key;
+  }
+
+  history(): SessionTurn[] {
+    return this.store.listTurns(this.record.id);
+  }
+
+  /** The layout the next call would send, for a given volatile tail. */
+  layout(volatile: readonly ConversationMessage[] = []): PromptLayout {
+    return {
+      role: this.spec.rolePrompt,
+      stageGuide: this.spec.stageGuide,
+      ...(this.spec.snapshot === undefined
+        ? {}
+        : { snapshot: { revision: this.spec.revision, body: this.spec.snapshot } }),
+      history: this.history().map((turn) => ({ role: turn.role, text: turn.content })),
+      volatile,
+    };
+  }
+
+  /** Appends the instruction, calls the model, appends the answer, and records token and cache numbers. */
+  ask(input: AskInput): Promise<GatewayTurnResult> {
+    return this.serial(async () => {
+      const result = await this.gateway.completeRoleTurn(this.spec.role, {
+        layout: this.layout([{ role: "user", text: input.instruction }]),
+        messages: [],
+        taskProfile: input.taskProfile,
+        ...(input.expectJson === true ? { expectJson: true } : {}),
+        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        ...(input.effort !== undefined ? { reasoningEffort: input.effort } : {}),
+        ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+        ...(input.feature !== undefined ? { feature: input.feature } : {}),
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      });
+      // Both turns are written only after a successful call, so a failure leaves no dangling user turn.
+      const promptVersion = this.spec.promptVersion;
+      this.store.appendTurn(this.record.id, {
+        role: "user",
+        content: input.instruction,
+        ...(promptVersion !== undefined ? { promptVersion } : {}),
+      });
+      const usage = result.usage;
+      this.store.appendTurn(this.record.id, {
+        role: "assistant",
+        content: result.text,
+        ...(promptVersion !== undefined ? { promptVersion } : {}),
+        inputTokens: usage.inputTokens,
+        cacheHitTokens: usage.cacheReadInputTokens,
+        cacheMissTokens: Math.max(0, usage.inputTokens - usage.cacheReadInputTokens),
+        outputTokens: usage.outputTokens,
+        reasoningTokens: usage.reasoningTokens,
+      });
+      return result;
+    });
+  }
+
+  /** Continues this session with a request for a JSON Patch of only the failing paths. */
+  repair(input: RepairInput): Promise<GatewayTurnResult> {
+    return this.ask({
+      instruction: patchRepairInstruction(input),
+      taskProfile: { kind: "patch_repair" },
+      expectJson: true,
+      ...(input.effort !== undefined ? { effort: input.effort } : {}),
+      ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+  }
+
+  /** A child that shares this session's whole history so far as its prefix. Children never see each other. */
+  fork(key: string): ModelSession {
+    const parentSeq = this.store.lastSeq(this.record.id);
+    const identity = {
+      projectId: this.record.projectId,
+      stage: this.record.stage,
+      key,
+      revision: this.record.revision,
+      roleHash: this.record.roleHash,
+    };
+    const existing = this.store.findOpen(identity);
+    const reusable =
+      existing !== undefined && existing.parentId === this.record.id && existing.parentSeq === parentSeq
+        ? existing
+        : undefined;
+    const record =
+      reusable ??
+      this.store.create({
+        ...identity,
+        snapshotSha256: this.record.snapshotSha256,
+        parentId: this.record.id,
+        parentSeq,
+      });
+    return new ModelSession(this.gateway, this.store, record, this.spec);
+  }
+
+  close(): void {
+    this.store.close(this.record.id);
+  }
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(work, work);
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+}
+
+/** Factory bound to a gateway and store, so stages never construct sessions by hand. */
+export class ModelSessions {
+  constructor(
+    private readonly gateway: SessionGateway,
+    private readonly store: ModelSessionStore,
+  ) {}
+
+  open(input: OpenSessionInput): ModelSession {
+    return ModelSession.open({ ...input, gateway: this.gateway, store: this.store });
+  }
+}

@@ -39,6 +39,8 @@ import {
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
 import { layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
+import { ModelSessions } from "./model-session.js";
+import type { ModelSessionStore } from "./model-session-store.js";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   DEEPSEEK_FLASH_MODEL,
@@ -851,6 +853,11 @@ export class ModelGateway {
       finishReason: "stop",
       elapsedMs: Math.max(0, this.now() - started),
     };
+  }
+
+  /** Session factory bound to this gateway: stages open sessions here instead of building them by hand. */
+  sessions(store: ModelSessionStore): ModelSessions {
+    return new ModelSessions(this, store);
   }
 
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {

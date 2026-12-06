@@ -123,7 +123,8 @@ describe("ModelGateway", () => {
     expect((parsedBody as { max_tokens?: number }).max_tokens).toBe(OUTPUT_CEILINGS.discovery_review);
     expect(parsedBody.messages?.[0]?.role).toBe("system");
     expect(parsedBody.messages?.[1]?.role).toBe("user");
-    expect(parsedBody.messages?.[1]?.content).toContain("<instruction>");
+    expect(parsedBody.messages?.[1]?.content).toContain("Build Horse Tinder for horse owners");
+    expect(parsedBody.messages?.at(-1)?.content).toContain("<instruction>");
 
     const ledger = loadUsageLedger(telemetry);
     expect(ledger.count({ currency: "micro_usd", search: "" })).toBe(1);
