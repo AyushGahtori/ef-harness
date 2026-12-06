@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { bindProductPage, type ProductPageUpdate } from "./app/bind-page.js";
+import { parseEmbedParams, readThemeMessage } from "./app/embed.js";
 import { createProductShell } from "./app/surfaces.js";
 import "./app/shell.css";
 
@@ -8,6 +9,16 @@ function updateBridge(): ProductPageUpdate | null {
   const host = window as Window & { efHarnessUpdate?: ProductPageUpdate };
   return host.efHarnessUpdate ?? null;
 }
+
+/** What an embedding host (the OpenCode plugin's preload) offers: open a project's EF session. */
+function embedHost(): { openProject?: (projectId: string) => void } | null {
+  const host = window as Window & { efHost?: { openProject?: (projectId: string) => void } };
+  return host.efHost ?? null;
+}
+
+/** Embed mode (`?embed=1&tab=office&project=<id>`): one surface for an OpenCode side panel. */
+const embed = parseEmbedParams(window.location.search);
+if (embed) document.documentElement.dataset.embed = embed.tab;
 
 /**
  * The product shell is mounted **once** into one React root. React owns the root; the string shell
@@ -20,14 +31,30 @@ function ProductHost() {
   useEffect(() => {
     const host = hostRef.current;
     if (host === null) return undefined;
+    let shell: { setSystemTheme(theme: "light" | "dark"): void } | null = null;
+    let repaint: () => void = () => undefined;
     const onMessage = (event: MessageEvent): void => {
+      const theme = readThemeMessage(event.data);
+      if (theme !== null) {
+        shell?.setSystemTheme(theme);
+        repaint();
+        return;
+      }
       if (event.data !== "ef-port") return;
       const port = event.ports[0];
       if (!port) return;
       const paintHolder: { run: () => void } = { run() {} };
-      const mounted = createProductShell(port, () => {
+      const mounted = createProductShell(
+        port,
+        () => {
+          paintHolder.run();
+        },
+        { embed, host: embedHost() },
+      );
+      shell = mounted.shell;
+      repaint = () => {
         paintHolder.run();
-      });
+      };
       paintHolder.run = bindProductPage(host, {
         shell: mounted.shell,
         live: mounted.live,

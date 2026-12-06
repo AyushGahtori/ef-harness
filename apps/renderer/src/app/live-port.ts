@@ -21,7 +21,19 @@ export interface FramePort {
   addEventListener(type: "message", listener: (event: { data?: unknown }) => void): void;
 }
 
-const LIVE_PROJECT = { id: "m1", name: "EF Harness", branch: "harness/integration" } as const;
+/**
+ * The badge shown before harnessd names the project. The real identity comes from `sections.project` (fusion M1
+ * removed the hard-wired `m1` project, gap G7): the shell shows whatever project the snapshot is for.
+ */
+const UNKNOWN_PROJECT = { id: "m1", name: "EF Harness", branch: "connecting" } as const;
+
+/** Calls that act on one project (harnessd `isProjectScoped`): an embed pinned to a project names it on each. */
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev."];
+const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+
+export function isProjectScopedMethod(method: string): boolean {
+  return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
 
 /**
  * RPC replies the shell needs to act on. `snapshot.get` is handled separately (it rebuilds the
@@ -101,6 +113,8 @@ const FORWARDED_RPC_METHODS = new Set([
   "portability.orangeSlots",
   "portability.grant",
   "portability.rehydrate",
+  "projects.summary",
+  "projects.setForeground",
 ]);
 
 /**
@@ -109,11 +123,18 @@ const FORWARDED_RPC_METHODS = new Set([
  * setup marks the pipe connected, so the first subscribe is not dropped.
  */
 export class LivePreloadPort implements PreloadMessagePort {
+  /**
+   * The project this page is pinned to (an embedded panel opened with `&project=<id>`), or null to follow
+   * harnessd's foreground project as the desktop window always did.
+   */
+  readonly projectId: string | null;
   sentMethods: string[] = [];
   snapshotApplied = false;
   subscribeStatus = "pending";
   onActivity: (() => void) | null = null;
   onRpcResult: ((method: string, body: unknown) => void) | null = null;
+  /** Extra listeners for forwarded RPC results (surfaces that own their own calls, such as All projects). */
+  readonly rpcTaps = new Set<(method: string, body: unknown) => void>();
 
   private connected = false;
   private port: FramePort | null = null;
@@ -122,6 +143,10 @@ export class LivePreloadPort implements PreloadMessagePort {
   private methods = new Map<number, string>();
   private listeners = new Set<(message: ShellPortMessage) => void>();
   private epoch = "1";
+
+  constructor(options: { readonly projectId?: string | null } = {}) {
+    this.projectId = options.projectId ?? null;
+  }
 
   attach(port: FramePort): void {
     this.port = port;
@@ -148,7 +173,8 @@ export class LivePreloadPort implements PreloadMessagePort {
     if (!this.connected || !port || this.outbound.length === 0) return;
     const queued = this.outbound;
     this.outbound = [];
-    for (const message of queued) {
+    for (const queuedMessage of queued) {
+      const message = this.pinToProject(queuedMessage);
       const request = requestId(message);
       if (request) {
         this.methods.set(request.id, request.method);
@@ -158,6 +184,22 @@ export class LivePreloadPort implements PreloadMessagePort {
       port.postMessage(`bytes:${encodeBase64(encodeJsonFrame(body))}`);
     }
     this.onActivity?.();
+  }
+
+  /**
+   * Adds the pinned project to a project-scoped call (`projectId`) and to the event subscription (`projectIds`),
+   * so harnessd answers for this panel's project whatever the foreground is (plan section 15.4 B).
+   */
+  private pinToProject(message: ShellPortMessage): ShellPortMessage {
+    const projectId = this.projectId;
+    if (projectId === null || !("method" in message) || typeof message.method !== "string") return message;
+    const record = message as unknown as Record<string, unknown>;
+    const params = isRecord(record.params) ? record.params : {};
+    if (message.method === "events.subscribe") {
+      return { ...record, params: { ...params, projectIds: [projectId] } } as unknown as ShellPortMessage;
+    }
+    if (!isProjectScopedMethod(message.method) || typeof params.projectId === "string") return message;
+    return { ...record, params: { ...params, projectId } } as unknown as ShellPortMessage;
   }
 
   private onPortMessage(data: unknown): void {
@@ -217,7 +259,9 @@ export class LivePreloadPort implements PreloadMessagePort {
       }
     }
     if (method && FORWARDED_RPC_METHODS.has(method)) {
-      this.onRpcResult?.(method, "result" in message ? message.result : "error" in message ? message.error : null);
+      const body = "result" in message ? message.result : "error" in message ? message.error : null;
+      this.onRpcResult?.(method, body);
+      for (const tap of this.rpcTaps) tap(method, body);
     }
     if (method === "events.subscribe" && isRecord(message.result)) {
       const status = message.result.status;
@@ -256,12 +300,22 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
   const epochRaw = result.stream_epoch;
   const streamEpoch = typeof epochRaw === "number" || typeof epochRaw === "string" ? String(epochRaw) : "1";
   const sections = isRecord(result.sections) ? result.sections : {};
+  // `sections.m1` is the simulated task's run view; it only tells whether something runs, never which project.
   const view = isRecord(sections.m1) ? sections.m1 : {};
   const state = typeof view.state === "string" ? view.state : "";
+  const info = isRecord(sections.project) ? sections.project : null;
+  const project =
+    info && typeof info.projectId === "string"
+      ? {
+          id: info.projectId,
+          name: typeof info.title === "string" ? info.title : info.projectId,
+          branch: typeof info.phase === "string" ? info.phase : "",
+        }
+      : UNKNOWN_PROJECT;
   return createDaemonSnapshot({
     asOfSeq: seq,
     streamEpoch,
-    project: LIVE_PROJECT,
+    project,
     run: runMode(state, view.live === true),
     inbox: inboxFromChat(sections.chat),
     projectInfo: sections.project === undefined ? null : parseProjectInfo(sections.project),

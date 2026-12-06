@@ -30,11 +30,11 @@ export function CenterWorkspaceTabs(props: {
         ),
       ),
     ),
-    ...CENTER_TABS.map((tab) => renderPanel(tab.id, model, slots)),
+    ...CENTER_TABS.map((tab) => renderCenterPanel(tab.id, model, slots)),
   );
 }
 
-function renderPanel(id: CenterTabId, model: ShellViewModel, slots: ShellSlotRegistry): ReactNode {
+export function renderCenterPanel(id: CenterTabId, model: ShellViewModel, slots: ShellSlotRegistry): ReactNode {
   const tab = centerTabById(id);
   const slot = slots.center?.[id];
   const active = model.centerTab === id;

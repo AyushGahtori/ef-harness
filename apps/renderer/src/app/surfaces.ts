@@ -46,6 +46,8 @@ import type { ShellSlotRegistry, ShellViewModel } from "../shell/types.js";
 import { escapeHtml } from "./escape.js";
 import { LivePreloadPort, type FramePort } from "./live-port.js";
 import { renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js";
+import type { EmbedParams } from "./embed.js";
+import { ProjectsSurface } from "./projects-surface.js";
 
 function liveEnvironment(
   shell: SingleAppShell,
@@ -69,8 +71,20 @@ export interface MountedProductShell {
   readonly live: LivePreloadPort;
 }
 
-export function createProductShell(port: FramePort, onActivity: () => void): MountedProductShell {
-  const live = new LivePreloadPort();
+export interface ProductShellOptions {
+  /** Embed mode (fusion plan D8): one tab, pinned to one project, in the host's theme. */
+  readonly embed?: EmbedParams | null;
+  /** What the embedding host offers the page (the plugin's preload exposes it as `window.efHost`). */
+  readonly host?: { openProject?: (projectId: string) => void } | null;
+}
+
+export function createProductShell(
+  port: FramePort,
+  onActivity: () => void,
+  options: ProductShellOptions = {},
+): MountedProductShell {
+  const embed = options.embed ?? null;
+  const live = new LivePreloadPort({ projectId: embed?.projectId ?? null });
   live.onActivity = onActivity;
   live.attach(port);
   const clock = createHostClock({
@@ -102,21 +116,33 @@ export function createProductShell(port: FramePort, onActivity: () => void): Mou
     heartbeatSink: new MemoryLatencySink(),
     preferences,
     initialSnapshot: createDaemonSnapshot({
-      project: { id: "m1", name: "EF Harness", branch: "harness/integration" },
+      // Replaced by the snapshot's `sections.project` as soon as harnessd answers (gap G7: no hard-wired m1).
+      project: { id: embed?.projectId ?? "m1", name: "EF Harness", branch: "connecting" },
       streamEpoch: "1",
     }),
     viewport: { width: 1280, height: 800 },
-    systemTheme: "light",
-    projects: [{ id: "m1", name: "EF Harness", branch: "harness/integration" }],
+    systemTheme: embed?.theme ?? "light",
+    ...(embed ? { embed: { tab: embed.tab } } : {}),
   });
   shell.stream.requestSnapshot();
-  const slots = mountSlots(shell, pressure);
+  const projects = new ProjectsSurface(live, () => shell.refreshView(), options.host ?? null);
+  live.rpcTaps.add((method, body) => {
+    if (method === "projects.summary") projects.accept(body);
+  });
+  shell.setCommandInterceptor((command) => projects.activate(command));
+  // Only a page that shows the All projects tab polls the summary.
+  if (embed === null || embed.tab === "projects") projects.start();
+  const slots = mountSlots(shell, pressure, projects);
   shell.registerSlots(slots);
   shell.openInspector({ kind: "worker", id: "m1-worker", title: "Worker" });
   return { shell, live };
 }
 
-function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): ShellSlotRegistry {
+function mountSlots(
+  shell: SingleAppShell,
+  pressure: MemoryPressureHysteresis,
+  projects: ProjectsSurface,
+): ShellSlotRegistry {
   const presets = new PhaseLayoutPresetManager();
   const environment = liveEnvironment(shell, pressure);
   const discovery = presets.apply("discover", environment);
@@ -244,6 +270,10 @@ function mountSlots(shell: SingleAppShell, pressure: MemoryPressureHysteresis): 
             ),
             htmlSection("connections", renderConnectionsHtml(connections.snapshot())),
           ),
+      },
+      projects: {
+        ownerTask: "Fusion M1",
+        render: () => htmlSection("all-projects", projects.render(), { "data-projects-loaded": String(projects.loaded) }),
       },
       diagnostics: {
         ownerTask: diagnostics.ownerTask,
