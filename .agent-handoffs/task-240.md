@@ -21,7 +21,8 @@ commit_only_never_merged: true
   `Plugin.define({ id: "ef-harness" })` entry; `scripts/bundle.mjs` builds `dist/ef-harness.plugin.js`, one ESM file
   that stock OpenCode loads from `<global config>/opencode/plugins/` (or a project's `.opencode/plugins/`).
 - `@ef-harness/ipc`: `NamedPipeClient` now completes `session.hello` against harnessd, emits `notification` and
-  `events` for `events.batch` pushes, writes `op_id` into params, and `request()` takes an optional per-call timeout.
+  `events` for `events.batch` pushes, writes `op_id` into params when the new `opIdInParams` option is on (off by default: the
+  session-protocol router in this package validates params strictly), and `request()` takes an optional per-call timeout.
 
 ## Shared Wiring Needs (Root / Index Barrels)
 

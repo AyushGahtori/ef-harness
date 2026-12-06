@@ -41,7 +41,9 @@ describe.skipIf(!runnable)("EF plugin in stock OpenCode v2.4.5, no provider key"
     const text = JSON.stringify(assistant?.content);
     expect(text).toMatch(/provider key/i);
     // peer data: the turn is a row in harnessd's own database, not a local flag
-    const rows = live.stateDb().prepare("SELECT role, text FROM chat_turns ORDER BY created_at").all() as { role: string; text: string }[];
-    expect(rows.some((row) => row.role === "user" && row.text.includes("lunch-order"))).toBe(true);
+    await until("the user turn is stored by harnessd", () => {
+      const rows = live.stateDb().prepare("SELECT role, text FROM chat_turns ORDER BY created_at").all() as { role: string; text: string }[];
+      return rows.some((row) => row.role === "user" && row.text.includes("lunch-order"));
+    }, 10_000);
   });
 });

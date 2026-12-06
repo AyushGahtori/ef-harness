@@ -180,17 +180,23 @@ export async function startLive(options: LiveOptions = {}): Promise<Live> {
     openCodeOutput: () => fs.readFileSync(serverOut, "utf8"),
     daemonPid,
     stateDb() {
-      // The project's own database holds `chat_turns`; `projects/m1` is the daemon's built-in simulation bundle.
+      // The project's own database holds `chat_turns`. The daemon also keeps an empty bootstrap project and
+      // `projects/m1` (its built-in simulation bundle), so pick the database that actually holds turns.
       const projects = path.join(dirs.profile!, "projects");
+      let best: { db: DatabaseSync; rows: number } | undefined;
       for (const name of fs.existsSync(projects) ? fs.readdirSync(projects) : []) {
         const file = path.join(projects, name, "state.db");
         if (!fs.existsSync(file)) continue;
         const db = new DatabaseSync(file, { readOnly: true });
         const has = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name = 'chat_turns'").get();
-        if (has) return db;
-        db.close();
+        const rows = has ? Number((db.prepare("SELECT COUNT(*) AS n FROM chat_turns").get() as { n: number }).n) : -1;
+        if (rows > (best?.rows ?? -1)) {
+          best?.db.close();
+          best = { db, rows };
+        } else db.close();
       }
-      throw new Error("no project state.db with chat_turns yet");
+      if (!best) throw new Error("no project state.db with chat_turns yet");
+      return best.db;
     },
     async stop() {
       if (!exited) {
@@ -230,7 +236,7 @@ export async function startRealDaemon(options: { sim?: boolean } = {}): Promise<
       EF_HARNESS_PROFILE: root,
       EF_HARNESS_PIPE: pipePath,
       EF_HARNESS_IDLE_MS: "3600000",
-      ...(options.sim ? { EF_HARNESS_SIM_TASK: "1", EF_HARNESS_SIM_STEP_MS: "50" } : {}),
+      ...(options.sim ? { EF_HARNESS_SIM_TASK: "1", EF_HARNESS_SIM_STEP_MS: "700" } : {}),
     },
     stdio: "ignore",
   });

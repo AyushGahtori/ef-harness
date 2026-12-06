@@ -42,6 +42,7 @@ export class HarnessdClient extends EventEmitter {
       pipePath: config.pipePath,
       tokenPath: config.tokenPath,
       clientName: "opencode-plugin",
+      opIdInParams: true,
       clientVersion: "0.0.0",
       requestTimeoutMs: 15_000,
       backoffBaseMs: 100,

@@ -41,6 +41,12 @@ export interface NamedPipeClientOptions {
   readonly maxRetries?: number;
   readonly bridge?: MessagePortBridge;
   readonly maxOutboundBytes?: number;
+  /**
+   * Also write `op_id` into the params of a call that has one. harnessd reads it there and answers "op_id required"
+   * otherwise; the session protocol router of this package validates params strictly and would reject the extra key,
+   * so this stays off unless the peer is harnessd.
+   */
+  readonly opIdInParams?: boolean;
 }
 
 interface PendingRequest {
@@ -80,6 +86,7 @@ export class NamedPipeClient extends EventEmitter {
   private readonly maxRetries: number;
   private readonly bridge: MessagePortBridge | undefined;
   private readonly maxOutboundBytes: number;
+  private readonly opIdInParams: boolean;
   private socket: net.Socket | undefined;
   private writer: SocketWriter | undefined;
   private codec = new FrameCodec();
@@ -114,6 +121,7 @@ export class NamedPipeClient extends EventEmitter {
     this.maxRetries = options.maxRetries ?? Number.POSITIVE_INFINITY;
     this.bridge = options.bridge;
     this.maxOutboundBytes = options.maxOutboundBytes ?? DEFAULT_MAX_OUTBOUND_BYTES;
+    this.opIdInParams = options.opIdInParams ?? false;
     this.firstConnected = new Promise((resolve, reject) => {
       this.firstResolve = resolve;
       this.firstReject = reject;
@@ -134,10 +142,12 @@ export class NamedPipeClient extends EventEmitter {
     if (!this.authed || !writer) throw new ConnectionClosedError("not connected");
     const id = this.nextId;
     this.nextId += 1;
-    // harnessd reads `op_id` from the params of a mutating call, the envelope field is kept for peers that
-    // read it there. Never overwrite an `op_id` the caller already put in the params.
+    // harnessd reads `op_id` from the params of a mutating call (opt in), the envelope field is kept for peers
+    // that read it there. Never overwrite an `op_id` the caller already put in the params.
     const sent =
-      opId !== undefined && isPlainRecord(params) && params.op_id === undefined ? { ...params, op_id: opId } : params;
+      this.opIdInParams && opId !== undefined && isPlainRecord(params) && params.op_id === undefined
+        ? { ...params, op_id: opId }
+        : params;
     const message: {
       jsonrpc: "2.0";
       id: number;

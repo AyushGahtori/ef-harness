@@ -12,7 +12,7 @@ describe.skipIf(!builtDaemonPresent())("NamedPipeClient against a real harnessd 
 
   beforeAll(async () => {
     daemon = await startRealDaemon({ sim: true });
-    client = new NamedPipeClient({ pipePath: daemon.pipePath, tokenPath: daemon.tokenPath, clientName: "pipe-client-live", requestTimeoutMs: 15_000 });
+    client = new NamedPipeClient({ pipePath: daemon.pipePath, tokenPath: daemon.tokenPath, clientName: "pipe-client-live", opIdInParams: true, requestTimeoutMs: 15_000 });
     client.on("events", (batch: { events: { seq: number; type: string }[] }) => pushed.push(...batch.events));
     await client.start();
   }, 60_000);
