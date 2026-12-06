@@ -252,6 +252,7 @@ function helloResult(protocol: ProtocolVersion, daemonVersion: string): SessionH
   return {
     protocol,
     daemonVersion,
+    features: [],
     capabilities: {
       jsonRpc: true,
       binaryStreams: true,
