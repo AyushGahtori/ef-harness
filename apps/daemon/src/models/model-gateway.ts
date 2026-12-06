@@ -42,9 +42,11 @@ import {
   type TokenUsage,
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
-import { layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
+import { buildCacheDiagnostics, type CacheDiagnostics } from "./cache-diagnostics.js";
+import { cachePolicyFor } from "./cache-policy.js";
+import { layerHashes, layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
 import { ModelSessions } from "./model-session.js";
-import { TokenLedger, type TokenRow } from "./token-ledger.js";
+import { TokenLedger, promptTokensOf, type TokenRow } from "./token-ledger.js";
 import type { ModelSessionStore } from "./model-session-store.js";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
@@ -70,6 +72,7 @@ import {
 import {
   insertUsageReceipts,
   loadUsageLedger,
+  readUsageReceiptRows,
   readNewestEnabledProviderKey,
   type ConnectionKeyContext,
 } from "../connections/usage-and-keys.js";
@@ -174,6 +177,11 @@ export interface GatewayTurnInput {
   readonly activityLabel?: string;
   /** `id@version` of the prompt this call sends. Defaults to the role's own prompt entry. */
   readonly promptVersion?: string;
+  /**
+   * Groups related calls (a session, its forks, one wave of workers) so a provider that routes by
+   * cache key sends them to the same cache. Defaults to `<projectId>:<role>`.
+   */
+  readonly lineageKey?: string;
 }
 
 export interface GatewayTurnResult {
@@ -489,12 +497,21 @@ export function extractClosedJsonOutput(rawText: string): Record<string, unknown
   }
 }
 
+/**
+ * Anthropic charges 1.25x the input price to write a 5-minute cache entry and 2x for the 1-hour
+ * one. The price table holds the 5-minute rate, so 1-hour writes are scaled by 2 / 1.25 = 1.6.
+ */
+function billableCacheWriteTokens(provider: string, written: number, ttl: string | undefined): number {
+  return provider === "anthropic" && ttl === "1h" ? Math.ceil(written * 1.6) : written;
+}
+
 export function estimateRecordedCostMicroUsd(
   estimator: apiKeys.VersionedPriceTableEstimator,
   provider: string,
   model: string,
   usage: Pick<TokenUsage, "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheCreationInputTokens" | "reasoningTokens">,
   timestampMs: number,
+  options?: { readonly cacheTtl?: string },
 ): number {
   const promptIncludesCache = provider !== "anthropic";
   const completionIncludesReasoning = provider !== "anthropic";
@@ -509,7 +526,7 @@ export function estimateRecordedCostMicroUsd(
     inputTokens: BigInt(billableInputTokens),
     outputTokens: BigInt(billableOutputTokens),
     cachedReadTokens: BigInt(usage.cacheReadInputTokens),
-    cacheWriteTokens: BigInt(usage.cacheCreationInputTokens),
+    cacheWriteTokens: BigInt(billableCacheWriteTokens(provider, usage.cacheCreationInputTokens, options?.cacheTtl)),
     reasoningTokens: BigInt(usage.reasoningTokens),
   });
   const baseMicro = Number(entry.costMicroUsd);
@@ -819,7 +836,7 @@ export class ModelGateway {
         yield event;
       }
       const resolvedUsage = finalizeTurnUsage(finalUsage, safeRequest, collectedText);
-      const costMicroUsd = this.estimateCostMicroUsd(creds.provider, model, resolvedUsage);
+      const costMicroUsd = this.estimateCostMicroUsd(creds.provider, model, resolvedUsage, safeRequest.cache?.ttl);
       this.recordReceipt({
         role,
         provider: creds.provider,
@@ -827,6 +844,10 @@ export class ModelGateway {
         inputTokens: resolvedUsage.inputTokens,
         outputTokens: resolvedUsage.outputTokens,
         cachedTokens: resolvedUsage.cacheReadInputTokens,
+        cacheWriteTokens: resolvedUsage.cacheCreationInputTokens,
+        promptTokens: promptTokensOf(creds.provider, resolvedUsage),
+        ...(safeRequest.cache?.ttl !== undefined ? { cacheTtl: safeRequest.cache.ttl } : {}),
+        ...(safeRequest.cache?.lineageKey !== undefined ? { lineageKey: safeRequest.cache.lineageKey } : {}),
         reasoningTokens: resolvedUsage.reasoningTokens,
         costMicroUsd,
         pricingSource: resolvedUsage.costMicroUsd !== null ? "provider_reported" : "estimated",
@@ -947,6 +968,7 @@ export class ModelGateway {
 
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
     const layoutPrefixHash = rawInput.layout ? prefixHash(rawInput.layout) : undefined;
+    const layoutLayers = rawInput.layout ? layerHashes(rawInput.layout) : undefined;
     const promptVersion = rawInput.promptVersion ?? promptVersionId(ROLE_PROMPT_ENTRIES[role]);
     const input: GatewayTurnInput = rawInput.layout
       ? { ...rawInput, ...layoutToTurn(rawInput.layout) }
@@ -1022,6 +1044,12 @@ export class ModelGateway {
         maxOutputTokens: outputCeiling,
       });
 
+      const cachePolicy = cachePolicyFor({
+        provider: creds.provider,
+        role,
+        projectId: this.activeProjectId(),
+        ...(input.lineageKey !== undefined ? { lineageKey: input.lineageKey } : {}),
+      });
       const systemZone1 = input.systemPrompt?.trim() || ROLE_SYSTEM_PROMPTS[role];
       const systemZone2 =
         input.zone2?.trim() ||
@@ -1152,6 +1180,7 @@ export class ModelGateway {
           messages: input.messages,
           tools,
           replayItems: [],
+          cache: cachePolicy,
           reservedOutputTokens: effectiveMaxOutputTokens ?? profile.maxOutputTokens,
           clientRequestId: requestId,
           idempotencyKey: requestId,
@@ -1236,7 +1265,7 @@ export class ModelGateway {
       const cleanedText =
         input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
       const resolvedUsage = finalizeTurnUsage(finalUsage, activeRequest, rawOutput);
-      const costMicroUsd = this.estimateCostMicroUsd(creds.provider, model, resolvedUsage);
+      const costMicroUsd = this.estimateCostMicroUsd(creds.provider, model, resolvedUsage, cachePolicy.ttl);
       const contentTokens = Math.max(0, resolvedUsage.outputTokens - resolvedUsage.reasoningTokens);
       const elapsedMs = Math.max(0, this.now() - callStartedAt);
       const truncated =
@@ -1267,6 +1296,11 @@ export class ModelGateway {
         inputTokens: resolvedUsage.inputTokens,
         outputTokens: resolvedUsage.outputTokens,
         cachedTokens: resolvedUsage.cacheReadInputTokens,
+        cacheWriteTokens: resolvedUsage.cacheCreationInputTokens,
+        promptTokens: promptTokensOf(creds.provider, resolvedUsage),
+        cacheTtl: cachePolicy.ttl ?? "default",
+        lineageKey: cachePolicy.lineageKey ?? "",
+        ...(layoutLayers ?? {}),
         reasoningTokens: resolvedUsage.reasoningTokens,
         costMicroUsd,
         pricingSource: resolvedUsage.costMicroUsd !== null ? "provider_reported" : "estimated",
@@ -1374,6 +1408,24 @@ export class ModelGateway {
       this.releaseReservation(reservation);
     }
   }
+  /**
+   * Per-role cache report for the active project, built from the persisted receipts so it is the same
+   * after a restart. Returns undefined when no telemetry database is attached (in-memory runs).
+   */
+  cacheDiagnostics(): CacheDiagnostics | undefined {
+    const telemetry = this.activeTelemetry();
+    if (!telemetry) return undefined;
+    const projectId = this.activeProjectId();
+    return buildCacheDiagnostics(
+      readUsageReceiptRows(telemetry, { project: projectId }),
+      (provider, model, usage, timestampMs, cacheTtl) =>
+        estimateRecordedCostMicroUsd(this.estimator, provider, model, usage, timestampMs, {
+          ...(cacheTtl !== undefined ? { cacheTtl } : {}),
+        }),
+      projectId,
+    );
+  }
+
   spentMicroUsd(): number {
     const telemetry = this.activeTelemetry();
     const projectId = this.activeProjectId();
@@ -1528,9 +1580,11 @@ export class ModelGateway {
     this.reservedMicroUsd = Math.max(0, this.reservedMicroUsd - amount);
   }
 
-  private estimateCostMicroUsd(provider: string, model: string, usage: TokenUsage): number {
+  private estimateCostMicroUsd(provider: string, model: string, usage: TokenUsage, cacheTtl?: string): number {
     if (usage.costMicroUsd !== null) return usage.costMicroUsd;
-    return estimateRecordedCostMicroUsd(this.estimator, provider, model, usage, this.now());
+    return estimateRecordedCostMicroUsd(this.estimator, provider, model, usage, this.now(), {
+      ...(cacheTtl !== undefined ? { cacheTtl } : {}),
+    });
   }
 
   private recordReceipt(input: {
@@ -1540,6 +1594,15 @@ export class ModelGateway {
     readonly inputTokens: number;
     readonly outputTokens: number;
     readonly cachedTokens: number;
+    /** Prompt tokens the provider wrote into its cache (Anthropic and Bedrock). */
+    readonly cacheWriteTokens?: number;
+    /** Whole prompt size for the ledger. Differs from `inputTokens` on Anthropic, which reports only the new part. */
+    readonly promptTokens?: number;
+    readonly cacheTtl?: string;
+    readonly lineageKey?: string;
+    readonly t0Hash?: string;
+    readonly t1Hash?: string;
+    readonly t2Hash?: string;
     readonly reasoningTokens: number;
     readonly costMicroUsd: number;
     readonly pricingSource: "estimated" | "provider_reported";
@@ -1559,11 +1622,14 @@ export class ModelGateway {
     /** `id@version` of the prompt the call was made with; printed in the usage log. */
     readonly promptVersion?: string;
   }): void {
+    const ledgerStage = input.stage ?? input.taskKind ?? input.role;
     this.tokenLedger.record({
-      stage: input.stage ?? input.taskKind ?? input.role,
+      stage: ledgerStage,
       feature: input.feature ?? null,
-      inputTokens: input.inputTokens,
+      role: input.role,
+      inputTokens: input.promptTokens ?? input.inputTokens,
       cacheHitTokens: input.cachedTokens,
+      cacheWriteTokens: input.cacheWriteTokens ?? 0,
       outputTokens: input.outputTokens,
       reasoningTokens: input.reasoningTokens,
       costMicroUsd: input.costMicroUsd,
@@ -1596,6 +1662,14 @@ export class ModelGateway {
       windowKind: "5h",
       allowanceUsedPpm: 0,
       resetAt: 0,
+      stage: ledgerStage,
+      ...(input.cacheWriteTokens !== undefined ? { cacheWriteTokens: input.cacheWriteTokens } : {}),
+      ...(input.cacheTtl !== undefined ? { cacheTtl: input.cacheTtl } : {}),
+      ...(input.lineageKey !== undefined && input.lineageKey.length > 0 ? { lineageKey: input.lineageKey } : {}),
+      ...(input.prefixHash !== undefined ? { prefixHash: input.prefixHash } : {}),
+      ...(input.t0Hash !== undefined ? { t0Hash: input.t0Hash } : {}),
+      ...(input.t1Hash !== undefined ? { t1Hash: input.t1Hash } : {}),
+      ...(input.t2Hash !== undefined ? { t2Hash: input.t2Hash } : {}),
     };
     if (telemetry) {
       insertUsageReceipts(telemetry, [receipt]);
@@ -1618,6 +1692,8 @@ export class ModelGateway {
         : {}),
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
+      cachedTokens: input.cachedTokens,
+      ...(input.cacheWriteTokens !== undefined ? { cacheWriteTokens: input.cacheWriteTokens } : {}),
       reasoningTokens: input.reasoningTokens,
       ...(input.contentTokens !== undefined ? { contentTokens: input.contentTokens } : {}),
       ...(input.finishReason !== undefined ? { finishReason: input.finishReason } : {}),
@@ -1793,7 +1869,11 @@ function finalizeTurnUsage(
     request.prefix.zone1.length +
     request.prefix.zone2.length +
     request.messages.reduce((sum, message) => sum + message.text.length, 0);
-  const inputTokens = base.inputTokens > 0 ? base.inputTokens : estimateOutputTokens("x".repeat(promptChars));
+  // A reply served entirely from the cache can report zero new input tokens. Estimating the prompt
+  // from its characters then would invent input tokens the provider never counted.
+  const reportedCache = base.cacheReadInputTokens + base.cacheCreationInputTokens;
+  const inputTokens =
+    base.inputTokens > 0 || reportedCache > 0 ? base.inputTokens : estimateOutputTokens("x".repeat(promptChars));
   const outputTokens = base.outputTokens > 0 ? base.outputTokens : estimateOutputTokens(outputText);
   const totalTokens =
     base.totalTokens > 0

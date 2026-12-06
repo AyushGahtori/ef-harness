@@ -6,6 +6,7 @@ import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import type { GitWorkspace } from "@ef-harness/planner";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
+import { cachePolicyFor } from "../models/cache-policy.js";
 import { outputCeilingForProvider } from "../models/task-model-policy.js";
 import {
   AnthropicMessagesAdapter,
@@ -414,6 +415,12 @@ function createProtocolModelStream(input: {
         }
       }
       const messages: ConversationMessage[] = [{ role: "user", text: request.body }];
+      const workerCachePolicy = cachePolicyFor({
+        provider: input.provider,
+        role: "worker",
+        projectId: input.projectId ?? "worker",
+        lineageKey: `${input.projectId ?? "worker"}:task:${input.taskId ?? "worker"}`,
+      });
       const maxAttempts = 2;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const effort = input.reasoningEffort;
@@ -430,6 +437,8 @@ function createProtocolModelStream(input: {
           clientRequestId: attempt === 0 ? request.clientRequestId : `${request.clientRequestId}-retry${String(attempt)}`,
           idempotencyKey: attempt === 0 ? request.idempotencyKey : `${request.idempotencyKey}-retry${String(attempt)}`,
           store: false,
+          // One cache key per task, so every step of a tool loop routes to the cache the last step filled.
+          cache: workerCachePolicy,
           ...(effort !== undefined ? { reasoningEffort: effort } : {}),
         };
         const callOptions: AdapterCallOptions = {
@@ -508,6 +517,10 @@ function createProtocolModelStream(input: {
                     windowKind: "5h",
                     allowanceUsedPpm: 0,
                     resetAt: 0,
+                    stage: "worker",
+                    ...(event.usage.cacheCreationInputTokens > 0 ? { cacheWriteTokens: event.usage.cacheCreationInputTokens } : {}),
+                    ...(workerCachePolicy.ttl !== undefined ? { cacheTtl: workerCachePolicy.ttl } : {}),
+                    ...(workerCachePolicy.lineageKey !== undefined ? { lineageKey: workerCachePolicy.lineageKey } : {}),
                   },
                 ]);
               } catch {

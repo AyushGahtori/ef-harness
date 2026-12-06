@@ -54,3 +54,24 @@ export function prefixHash(layout: PromptLayout): string {
   ];
   return createHash("sha256").update(parts.join("\u0000")).digest("hex");
 }
+
+/**
+ * One hash per cache layer, so the ledger can show which layer changed when a call missed.
+ * Today the layers are role + stage guide (`t0Hash`), project snapshot (`t1Hash`) and session
+ * history (`t2Hash`). The prefix-tree work (K1) reorders the layers and keeps these field names.
+ */
+export interface LayerHashes {
+  readonly t0Hash: string;
+  readonly t1Hash: string;
+  readonly t2Hash: string;
+}
+
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+export function layerHashes(layout: PromptLayout): LayerHashes {
+  return {
+    t0Hash: sha256([layout.role, layout.stageGuide].join("\u0000")),
+    t1Hash: sha256(layout.snapshot ? snapshotText(layout.snapshot) : ""),
+    t2Hash: sha256(serializeForPrompt(layout.history)),
+  };
+}

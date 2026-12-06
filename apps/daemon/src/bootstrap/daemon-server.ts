@@ -1414,6 +1414,8 @@ export class HarnessDaemon {
       api: ledger.apiAggregates(),
       windows: ledger.windowAggregates(),
       local: ledger.localAggregate(),
+      // Per-role prompt-cache report for the active project, rebuilt from the persisted receipts.
+      cache: this.modelGateway?.cacheDiagnostics() ?? null,
     };
   }
 

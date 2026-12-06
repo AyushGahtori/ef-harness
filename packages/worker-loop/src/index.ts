@@ -9,6 +9,7 @@ export function packageIdentity(): {
 }
 
 export {
+  ANTHROPIC_MAX_CACHE_BREAKPOINTS,
   AnthropicMessagesAdapter,
   CurrencyParseError,
   EDIT_FORMATS,
@@ -30,7 +31,9 @@ export {
   TOOL_CALL_RELIABILITY_TIERS,
   UnknownOutcomeTimeoutError,
   assertModelTurnRequest,
+  anthropicCacheControl,
   assertSiwcCompliantBody,
+  cachingEnabled,
   classifyProviderFailure,
   createDefaultModelProfileRegistry,
   createFakeScheduler,
@@ -44,6 +47,7 @@ export {
   malformedToolArgs,
   mergeTokenUsage,
   normalizeModelProfile,
+  openAiCacheBodyFields,
   opaqueReplayItem,
   parseDelayMs,
   parseRateLimitHeaders,
@@ -53,13 +57,18 @@ export {
   prepareGemini,
   prepareOpenAICompatibleChat,
   prepareOpenAIResponses,
+  promptCacheKeyOf,
   readOpaqueReplayItem,
   reasoningItemHasEncryptedContent,
+  supportsPromptCacheKey,
+  supportsPromptCacheRetention,
   usdToMicroUnits,
 } from "./protocols/index.js";
 export type {
   AdapterCallOptions,
   AssistantToolCall,
+  CachePolicy,
+  CacheTtl,
   ConversationMessage,
   EditFormat,
   EncryptedReasoningProbeResult,

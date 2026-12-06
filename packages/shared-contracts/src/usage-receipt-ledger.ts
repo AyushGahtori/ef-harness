@@ -29,6 +29,21 @@ export interface UsageReceiptInput {
   readonly windowKind: WindowKind;
   readonly allowanceUsedPpm: number;
   readonly resetAt: number;
+  /**
+   * Prompt-cache fields. All optional: receipts stored before they existed simply lack them.
+   * `cacheWriteTokens` are prompt tokens the provider wrote into its cache; `cacheTtl` is the
+   * lifetime asked for; `lineageKey` groups related calls; `prefixHash` and `t0Hash`..`t2Hash`
+   * fingerprint the cache-stable prompt so a miss can be traced to the layer that changed.
+   */
+  readonly cacheWriteTokens?: number;
+  readonly cacheTtl?: string;
+  readonly lineageKey?: string;
+  readonly prefixHash?: string;
+  readonly t0Hash?: string;
+  readonly t1Hash?: string;
+  readonly t2Hash?: string;
+  /** Pipeline stage the call belonged to, so a rebuilt ledger can group it like the live one. */
+  readonly stage?: string;
   readonly rawSecret?: string;
   readonly vaultRef?: string;
 }
@@ -59,6 +74,21 @@ export interface UsageReceiptRow {
   readonly windowKind: WindowKind;
   readonly allowanceUsedPpm: number;
   readonly resetAt: number;
+  /**
+   * Prompt-cache fields. All optional: receipts stored before they existed simply lack them.
+   * `cacheWriteTokens` are prompt tokens the provider wrote into its cache; `cacheTtl` is the
+   * lifetime asked for; `lineageKey` groups related calls; `prefixHash` and `t0Hash`..`t2Hash`
+   * fingerprint the cache-stable prompt so a miss can be traced to the layer that changed.
+   */
+  readonly cacheWriteTokens?: number;
+  readonly cacheTtl?: string;
+  readonly lineageKey?: string;
+  readonly prefixHash?: string;
+  readonly t0Hash?: string;
+  readonly t1Hash?: string;
+  readonly t2Hash?: string;
+  /** Pipeline stage the call belonged to, so a rebuilt ledger can group it like the live one. */
+  readonly stage?: string;
 }
 
 export interface UsageApiAggregate {
@@ -140,6 +170,14 @@ export function publicUsageReceipt(receipt: UsageReceiptInput): UsageReceiptRow 
     windowKind: receipt.windowKind,
     allowanceUsedPpm: receipt.allowanceUsedPpm,
     resetAt: receipt.resetAt,
+    ...(receipt.cacheWriteTokens !== undefined ? { cacheWriteTokens: receipt.cacheWriteTokens } : {}),
+    ...(receipt.cacheTtl !== undefined ? { cacheTtl: receipt.cacheTtl } : {}),
+    ...(receipt.lineageKey !== undefined ? { lineageKey: receipt.lineageKey } : {}),
+    ...(receipt.prefixHash !== undefined ? { prefixHash: receipt.prefixHash } : {}),
+    ...(receipt.t0Hash !== undefined ? { t0Hash: receipt.t0Hash } : {}),
+    ...(receipt.t1Hash !== undefined ? { t1Hash: receipt.t1Hash } : {}),
+    ...(receipt.t2Hash !== undefined ? { t2Hash: receipt.t2Hash } : {}),
+    ...(receipt.stage !== undefined ? { stage: receipt.stage } : {}),
   };
 }
 

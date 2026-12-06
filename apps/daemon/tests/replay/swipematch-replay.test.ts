@@ -17,6 +17,7 @@ import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
 import { parseTaskMarkdown, scorePlan } from "../../../../packages/planner/src/plan-quality/index.js";
 import { swipeFixture } from "../../../../packages/planner/tests/task-author/fixture.js";
 import { CassetteGateway, type CassetteEntry } from "./cassette-gateway.js";
+import { cacheRegressions, readCacheBaseline, writeCacheBaseline } from "./cache-baseline.js";
 import { PrefixCacheSimulator, tokenize } from "./prefix-cache-simulator.js";
 
 const dirs: string[] = [];
@@ -122,6 +123,29 @@ function ratioOf(row: { hit: number; miss: number } | undefined): number {
   return row === undefined || row.hit + row.miss === 0 ? 0 : row.hit / (row.hit + row.miss);
 }
 
+describe("cache baseline gate", () => {
+  const baseline = { schema: "cache-replay-baseline@1" as const, fixture: "f", tolerancePoints: 5, hitRatio: { taskAuthor: 0.8, narrativeWriter: 0.6 } };
+
+  it("passes at the baseline, inside the tolerance, and on any improvement", () => {
+    expect(cacheRegressions(baseline, { taskAuthor: 0.8, narrativeWriter: 0.6 })).toEqual([]);
+    expect(cacheRegressions(baseline, { taskAuthor: 0.76, narrativeWriter: 0.55 })).toEqual([]);
+    expect(cacheRegressions(baseline, { taskAuthor: 0.95, narrativeWriter: 0.9, extraRole: 0.1 })).toEqual([]);
+  });
+
+  it("fails when a role drops more than 5 points or disappears", () => {
+    const problems = cacheRegressions(baseline, { taskAuthor: 0.74 });
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatch(/^taskAuthor: simulated cache hit ratio fell to 74\.0% from the 80\.0% baseline/);
+    expect(problems[1]).toMatch(/^narrativeWriter: no longer appears/);
+  });
+
+  it("has a committed baseline for every replayed role", () => {
+    const committed = readCacheBaseline();
+    expect(committed.schema).toBe("cache-replay-baseline@1");
+    expect(Object.keys(committed.hitRatio).sort()).toEqual(["narrativeWriter", "taskAuthor"]);
+  });
+});
+
 describe("swipematch replay (offline)", () => {
   it("records once, then replays with zero misses, simulated cache hits and a report", async () => {
     const recorded = await replay([], true);
@@ -142,6 +166,11 @@ describe("swipematch replay (offline)", () => {
     // first call of each feature (a cache write) weighs more; it must still stay above 75%.
     expect(hitRatio).toBeGreaterThanOrEqual(0.75);
     expect(replayed.score.mean).toBeGreaterThanOrEqual(8);
+
+    // CI gate: no role may lose more than 5 points of simulated cache hits against the committed baseline.
+    const measured = Object.fromEntries(Object.entries(report.stages).map(([role, stage]) => [role, ratioOf(stage)]));
+    if (process.env.EF_UPDATE_CACHE_BASELINE === "1") writeCacheBaseline(measured, { fixture: "swipematch" });
+    expect(cacheRegressions(readCacheBaseline(), measured)).toEqual([]);
 
     const out = process.env.EF_REPLAY_REPORT;
     if (out !== undefined && out.length > 0) {

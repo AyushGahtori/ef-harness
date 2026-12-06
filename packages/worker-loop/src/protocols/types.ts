@@ -1,3 +1,4 @@
+import type { CachePolicy } from "./cache-policy.js";
 import type { NormalizedModelError } from "./model-error.js";
 import type { LocalTracerPort, SecretRedactorPort } from "./telemetry-port.js";
 import type { TokenUsage } from "./usage.js";
@@ -172,6 +173,8 @@ export interface ModelTurnRequest {
   readonly expectJson?: boolean;
   readonly reasoningEffort?: ReasoningEffort;
   readonly includeEncryptedReasoning?: boolean;
+  /** Prompt-cache policy. Absent means `{ mode: "auto" }` with no TTL or lineage key. */
+  readonly cache?: CachePolicy;
 }
 
 export interface AdapterCallOptions {

@@ -1,3 +1,4 @@
+import { openAiCacheBodyFields } from "./cache-policy.js";
 import { assertRoute } from "./profiles.js";
 import { assertSiwcCompliantBody, classifyProviderFailure } from "./errors.js";
 import { SiwcHostedToolError } from "./model-error.js";
@@ -106,6 +107,10 @@ export function prepareOpenAIResponses(
       body.previous_response_id = request.previousResponseId;
     if (request.store === true) body.store = true;
   }
+  Object.assign(
+    body,
+    openAiCacheBodyFields(request.cache, request.profile.provider, request.route, request.model),
+  );
   const tools = request.tools
     .filter((tool) => tool.kind !== "hosted" || request.route !== "siwc")
     .map(toResponsesTool);

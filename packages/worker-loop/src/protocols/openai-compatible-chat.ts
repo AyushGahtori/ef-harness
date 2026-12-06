@@ -1,3 +1,4 @@
+import { openAiCacheBodyFields } from "./cache-policy.js";
 import { usdToMicroUnits } from "./currency-port.js";
 import { assertRoute } from "./profiles.js";
 import { asRecord, asString, parseJsonRecord, type SseFrame } from "./sse.js";
@@ -43,7 +44,7 @@ export function prepareOpenAICompatibleChat(
   const messages: unknown[] = [
     {
       role: "system",
-      content: `${request.prefix.zone1}\n\n${request.prefix.zone2}`,
+      content: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n\n"),
     },
   ];
   for (const message of request.messages) messages.push(toChatMessage(message));
@@ -52,6 +53,10 @@ export function prepareOpenAICompatibleChat(
     stream: true,
     messages,
   };
+  Object.assign(
+    body,
+    openAiCacheBodyFields(request.cache, request.profile.provider, request.route, request.model),
+  );
   const localRoute = request.route === "ollama" || request.route === "lm_studio";
   if (!localRoute) body.stream_options = { include_usage: true };
   if (

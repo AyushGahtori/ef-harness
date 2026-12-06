@@ -29,6 +29,7 @@ export function request(overrides: {
   readonly store?: boolean;
   readonly responseSchema?: ModelTurnRequest["responseSchema"];
   readonly includeEncryptedReasoning?: boolean;
+  readonly cache?: ModelTurnRequest["cache"];
 }): ModelTurnRequest {
   let next: ModelTurnRequest = {
     model: overrides.model,
@@ -57,6 +58,7 @@ export function request(overrides: {
   if (overrides.includeEncryptedReasoning !== undefined) {
     next = { ...next, includeEncryptedReasoning: overrides.includeEncryptedReasoning };
   }
+  if (overrides.cache !== undefined) next = { ...next, cache: overrides.cache };
   return next;
 }
 
