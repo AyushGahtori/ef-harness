@@ -141,3 +141,49 @@ describe("per-wave feature architecture", () => {
     expect(result!.drafted.status).toBe("accepted");
   });
 });
+
+describe("per-wave feature architecture with a real checkpoint's requirement ids", () => {
+  it("is accepted with no duplicate node ids, even when a stale checkpoint repeats ids", async () => {
+    const fixture = JSON.parse(
+      fs.readFileSync(
+        path.join(import.meta.dirname, "fixtures", "checkpoint-requirement-ids.json"),
+        "utf8",
+      ),
+    ) as { requirementIds: string[] };
+    const ids = fixture.requirementIds;
+    expect(ids.some((id) => id.startsWith("rule:"))).toBe(true);
+    expect(ids.some((id) => id.startsWith("spec:WI-PROJECT:"))).toBe(true);
+    expect(ids.some((id) => id.startsWith("SI-"))).toBe(true);
+    const stateDb = openState();
+    const feature: PlanningFeatureSpec = {
+      id: "F-Core",
+      slug: "core",
+      title: "Core",
+      surface: "web",
+      writePaths: ["src/core/index.ts"],
+    };
+    // Repeat every id to model a checkpoint produced under the old buggy code.
+    const requirements = [...ids, ...ids].map((id) => requirement(id, feature.id));
+    const self = {
+      stateDb,
+      snapshotFeatureEdges: (featureIds: readonly string[]) =>
+        snapshotFeatureEdges(self as unknown as PlanningStage, featureIds),
+      restoreFeatureEdges: (saved: Parameters<typeof restoreFeatureEdges>[1]) =>
+        restoreFeatureEdges(self as unknown as PlanningStage, saved),
+    };
+    const result = await synthesizeSingleWaveArchitecture(
+      self as unknown as PlanningStage,
+      1,
+      [feature],
+      [],
+      requirements,
+      [],
+      undefined,
+      1_000_000_000,
+    );
+    expect(result!.drafted.issues.filter((issue) => issue.code === "duplicate_id")).toEqual([]);
+    expect(result!.drafted.status).toBe("accepted");
+    const nodeIds = result!.drafted.nodes.map((node) => node.id);
+    expect(new Set(nodeIds).size).toBe(nodeIds.length);
+  });
+});
