@@ -1,0 +1,31 @@
+{
+  "name": "@ef-harness/opencode-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "EF Harness server plugin for OpenCode v2: EF Company agent, EF Brain virtual model, question bridge, progress and slash commands, all backed by harnessd.",
+  "exports": {
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --pretty false && node scripts/bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
+    "lint": "eslint .",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@ef-harness/ipc": "workspace:*"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.4.5",
+    "@types/node": "catalog:",
+    "esbuild": "*",
+    "eslint": "catalog:",
+    "effect": "4.1.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

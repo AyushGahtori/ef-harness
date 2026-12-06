@@ -13,21 +13,49 @@ status: "in_progress"
 commit_only_never_merged: true
 ---
 
-# Task 240 handoff (WIP): Fusion Phase 1 plugin bridge
+# Task 240 handoff: Fusion Phase 1 plugin bridge (cloud session, Linux)
 
-## Done
+## Exports Provided
 
-- NamedPipeClient fix (S1 finding): `readHelloResult` accepts harnessd's string-list `capabilities` (new `features`, `pid`),
-  the client emits `notification` and `events` for `events.batch` pushes, and `request(method, params, opId)` also puts
-  `op_id` into params (harnessd reads it there). New `readNotification`. Quick tests: ipc `hello-shapes` + `named-pipe` pass (12/12).
+- `apps/opencode-plugin` (`@ef-harness/opencode-plugin`): the server plugin. `src/server/index.ts` is the
+  `Plugin.define({ id: "ef-harness" })` entry; `scripts/bundle.mjs` builds `dist/ef-harness.plugin.js`, one ESM file
+  that stock OpenCode loads from `<global config>/opencode/plugins/` (or a project's `.opencode/plugins/`).
+- `@ef-harness/ipc`: `NamedPipeClient` now completes `session.hello` against harnessd, emits `notification` and
+  `events` for `events.batch` pushes, writes `op_id` into params, and `request()` takes an optional per-call timeout.
 
-## Not started
+## Shared Wiring Needs (Root / Index Barrels)
 
-- `apps/opencode-plugin` package (server part per plan section 7), live tests against stock OpenCode v2.4.5 and real harnessd.
-- Live test against the real daemon for the client fix (`pipe-client.live.test.ts`).
+Frozen paths cannot be committed from a task branch, so the new package ships its manifests under proposed names.
+**The integration maintainer must rename these three files** (and run `pnpm install` to update `pnpm-lock.yaml`):
 
-## Next steps
+- `apps/opencode-plugin/package.proposed.json` -> `apps/opencode-plugin/package.json`
+- `apps/opencode-plugin/tsconfig.proposed.json` -> `apps/opencode-plugin/tsconfig.json`
+- `apps/opencode-plugin/vitest.proposed.config.ts` -> `apps/opencode-plugin/vitest.config.ts`
+- root `tsconfig.json`: add `{ "path": "apps/opencode-plugin" }` to `references`
+- `scripts/layers.mjs`: add `opencode-plugin` as a layer-5 app (`["opencode-plugin", 5, "apps/opencode-plugin"]`) and a `DAG_RANK` entry after `ipc`
+- `pnpm-workspace.yaml` already covers `apps/*`
 
-1. Scaffold apps/opencode-plugin (package.json and tsconfig.json are harmony-frozen paths: request wiring here).
-2. harnessd/launch.ts + client.ts (use fixed NamedPipeClient), project-map, brain-model, question-bridge, progress, commands.
-3. Needs Ayush: approval to download official opencode-windows-x64.zip v2.4.5 (sha256 81c16317...04c20) into scratch.
+For local work, `node apps/opencode-plugin/scripts/wire-local.mjs` copies the three files to their real names and lists them
+in `.git/info/exclude` so they cannot be committed by accident.
+
+## Dependency Intents (New Packages Requested)
+
+- `@opencode/plugin@2.4.5` and `effect@4.1.0` (dev, types only; OpenCode provides both at runtime, the bundle keeps them external)
+- `esbuild` (dev, already in the workspace) for `scripts/bundle.mjs`
+- `@ef-harness/ipc` (workspace) bundled into the plugin; `scripts/bundle.mjs` stubs `@ef-harness/db` (a transitive import of the ipc barrel) so the Bun sidecar never loads `node:sqlite`
+
+## Contract Change Requests
+
+None to shared-contracts. Requests to the harnessd owners (not done here, other threads own them):
+
+- H3: add `chat.send`, `discovery.answer`, `discovery.acceptRecommended`, `discovery.skipOrDefer` and `plan.approveStart` to `MUTATING`. The plugin already sends a stable `op_id` (and caches outcomes itself so a retried model call is a no-op on the plugin side).
+- H4: one structured `chat.send` shape in every phase. The plugin tolerates today's two shapes.
+- Key vault on non-Windows: `connections.saveKey` throws "Windows DPAPI is only available on Windows" on Linux, so a Linux daemon cannot hold a provider key. See the PR for what that means for live runs.
+
+## Exact Verification Commands & Results
+
+(filled in before the PR is opened)
+
+## Known Limitations / Follow-Ups
+
+(filled in before the PR is opened)

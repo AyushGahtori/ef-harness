@@ -1,0 +1,135 @@
+import { EventEmitter } from "node:events";
+import { NamedPipeClient } from "@ef-harness/ipc";
+import type { EfPluginConfig } from "../config.js";
+import type { PluginLog } from "../log.js";
+
+/** One row of harnessd's durable event stream, as delivered inside an `events.batch` notification. */
+export interface HarnessdEvent {
+  readonly seq: number;
+  readonly type: string;
+  readonly payload: Record<string, unknown>;
+  readonly [key: string]: unknown;
+}
+
+export interface CallOptions {
+  /** Mutating methods carry an op id so a retried call is a no-op on the daemon. */
+  readonly opId?: string;
+  readonly timeoutMs?: number;
+}
+
+/**
+ * The plugin's one connection to harnessd. It owns the `NamedPipeClient` (hello, heartbeat, reconnect) and adds
+ * what the plugin needs on top: `events.subscribe` that resumes from the last seen sequence after every
+ * reconnect, and a re-snapshot when the daemon answers `resync_required` (restarted daemon, new stream epoch).
+ *
+ * Emits: `event` (HarnessdEvent), `connected`, `disconnected`, `resync`.
+ */
+export class HarnessdClient extends EventEmitter {
+  private readonly pipe: NamedPipeClient;
+  private lastSeq = 0;
+  private epoch = 0;
+  private subscribed = false;
+  private closed = false;
+  /** Awaited before every public call: lets the plugin start harnessd lazily and retry a failed start. */
+  gate: (() => Promise<void>) | undefined;
+
+  constructor(
+    private readonly config: EfPluginConfig,
+    private readonly log: PluginLog,
+  ) {
+    super();
+    this.pipe = new NamedPipeClient({
+      pipePath: config.pipePath,
+      tokenPath: config.tokenPath,
+      clientName: "opencode-plugin",
+      clientVersion: "0.0.0",
+      requestTimeoutMs: 15_000,
+      backoffBaseMs: 100,
+      backoffMaxMs: 2_000,
+    });
+    this.pipe.on("events", (params: unknown) => this.onBatch(params));
+    this.pipe.on("connected", () => {
+      this.subscribed = false;
+      this.emit("connected");
+      void this.subscribe().catch((error: unknown) => {
+        this.log("client.subscribe_failed", { error: String(error) });
+      });
+    });
+    this.pipe.on("disconnected", () => {
+      this.subscribed = false;
+      this.emit("disconnected");
+    });
+  }
+
+  get connected(): boolean {
+    return this.pipe.connected;
+  }
+
+  get sequence(): number {
+    return this.lastSeq;
+  }
+
+  get streamEpoch(): number {
+    return this.epoch;
+  }
+
+  /** Resolves once the daemon accepted `session.hello`. */
+  async connect(): Promise<void> {
+    await this.pipe.start();
+  }
+
+  async call<T = unknown>(method: string, params: Record<string, unknown> = {}, options: CallOptions = {}): Promise<T> {
+    if (this.gate) await this.gate();
+    return this.rawCall<T>(method, params, options);
+  }
+
+  private async rawCall<T>(method: string, params: Record<string, unknown>, options: CallOptions = {}): Promise<T> {
+    return (await this.pipe.request(method, params, options.opId, options.timeoutMs ?? this.config.turnTimeoutMs)) as T;
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    await this.pipe.close();
+  }
+
+  /** Subscribe from "now" the first time, from the last seen sequence after a reconnect. */
+  private async subscribe(): Promise<void> {
+    if (this.closed || this.subscribed) return;
+    if (this.epoch === 0) await this.rebase();
+    let result = (await this.rawCall<Record<string, unknown>>("events.subscribe", {
+      since_seq: this.lastSeq,
+      stream_epoch: this.epoch,
+    })) as { status?: string };
+    if (result.status === "resync_required") {
+      this.log("client.resync", { lastSeq: this.lastSeq, epoch: this.epoch });
+      await this.rebase();
+      this.emit("resync");
+      result = (await this.rawCall("events.subscribe", { since_seq: this.lastSeq, stream_epoch: this.epoch })) as {
+        status?: string;
+      };
+    }
+    this.subscribed = result.status === "live";
+    this.log("client.subscribed", { status: result.status, from: this.lastSeq, epoch: this.epoch });
+  }
+
+  private async rebase(): Promise<void> {
+    const snapshot = await this.rawCall<{ as_of_seq?: number; stream_epoch?: number }>("snapshot.get", {});
+    this.lastSeq = typeof snapshot.as_of_seq === "number" ? snapshot.as_of_seq : 0;
+    this.epoch = typeof snapshot.stream_epoch === "number" ? snapshot.stream_epoch : 0;
+  }
+
+  private onBatch(params: unknown): void {
+    const events = (params as { events?: unknown } | null)?.events;
+    if (!Array.isArray(events)) return;
+    for (const raw of events) {
+      const event = raw as HarnessdEvent;
+      if (typeof event?.seq !== "number" || event.seq <= this.lastSeq) continue;
+      this.lastSeq = event.seq;
+      try {
+        this.emit("event", event);
+      } catch (error) {
+        this.log("client.listener_failed", { type: event.type, error: String(error) });
+      }
+    }
+  }
+}

@@ -129,7 +129,7 @@ export class NamedPipeClient extends EventEmitter {
     return this.firstConnected;
   }
 
-  async request(method: string, params: unknown = {}, opId?: string): Promise<unknown> {
+  async request(method: string, params: unknown = {}, opId?: string, timeoutMs?: number): Promise<unknown> {
     const writer = this.writer;
     if (!this.authed || !writer) throw new ConnectionClosedError("not connected");
     const id = this.nextId;
@@ -151,7 +151,7 @@ export class NamedPipeClient extends EventEmitter {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`request ${method} timed out`));
-      }, this.requestTimeoutMs);
+      }, timeoutMs ?? this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       writer.write(frame).catch((error: unknown) => {
         clearTimeout(timer);
