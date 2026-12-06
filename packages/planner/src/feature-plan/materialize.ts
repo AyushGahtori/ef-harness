@@ -148,7 +148,6 @@ function taskNode(task: PlannedTask, featureId: string): RelationSource {
     behavior: task.behaviors[0],
     behaviors: task.behaviors,
     exports: task.exports ?? [],
-    consumes: task.consumes ?? [],
     feature: featureId,
     implements: task.requirementIds,
     depends_on: task.dependsOn,
@@ -156,6 +155,10 @@ function taskNode(task: PlannedTask, featureId: string): RelationSource {
     consumes_contract: task.contractIds,
     touches_entity: task.entityIds,
   };
+  // Cross-feature { feature, export } uses must not be stored under `consumes`: that key is a
+  // reserved relation list of node ids (RELATION_KEYS), and the normalizer rejects objects there
+  // with "consumes must be an array of node ids".
+  if (task.consumes && task.consumes.length > 0) fields.consumed_exports = task.consumes;
   if (task.integrationSlot) fields.integration_slot = task.integrationSlot;
   return {
     id: task.id,
