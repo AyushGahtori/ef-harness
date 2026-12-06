@@ -19,9 +19,9 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
     fs.writeFileSync(file, body, "utf8");
     written.push(file);
   };
-  write(path.join(dir, "ARCHITECTURE.md"), scrubInternalTasks(renderArchitectureMd(plan)));
+  write(path.join(dir, "ARCHITECTURE.md"), renderArchitectureMd(plan));
   write(path.join(dir, "schema.sql"), renderSchemaSql(plan.entities));
-  write(path.join(dir, "IMPLEMENTATION_TASKS.md"), scrubInternalTasks(renderImplementationTasks(plan)));
+  write(path.join(dir, "IMPLEMENTATION_TASKS.md"), renderImplementationTasks(plan));
   write(path.join(dir, "DECISIONS.md"), renderDecisions(plan.decisions));
   write(path.join(dir, "master-plan.md"), renderMaster(plan));
   const diagramFiles = new Map(plan.diagrams.map((diagram) => [diagram.slug, diagram.source]));
@@ -31,7 +31,7 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
   write(path.join(diagrams, "architecture-overview.mmd"), overview(plan));
   write(path.join(diagrams, "dependency-graph.mmd"), dependency(plan));
   for (const feature of plan.features) {
-    write(path.join(features, `${feature.id}.md`), scrubInternalTasks(`# ${feature.id}\n\n${feature.title}\n`));
+    write(path.join(features, `${feature.id}.md`), `# ${feature.id}\n\n${feature.title}\n`);
   }
   for (const raw of input.featurePlans) {
     if (!raw || typeof raw !== "object" || !("featureId" in raw)) continue;
@@ -77,10 +77,6 @@ function dependency(plan: ReturnType<typeof assembleGoldPlan>): string {
     for (const dep of task.dependsOn) lines.push(`  ${safe(dep)} --> ${safe(task.id)}`);
   }
   return lines.join("\n") + "\n";
-}
-
-function scrubInternalTasks(body: string): string {
-  return body.replaceAll(/Task 048|Task 052|Task 094|Task 099|Task 160|Task 161|test-environments\.md/g, "the target app foundation");
 }
 
 function safe(value: string): string {

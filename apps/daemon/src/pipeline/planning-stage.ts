@@ -2191,6 +2191,7 @@ export class PlanningStage {
         dependsOn: [...task.dependsOn],
       })),
       traceabilityPassed: args.traceability.passed,
+      masterPlan: args.masterPlan,
     });
     for (const filePath of written) this.emitCreatedFile(filePath);
 
