@@ -194,7 +194,12 @@ export async function synthesizeSingleWaveArchitecture(
       title: feature.title,
       surface,
       requirements: featReqs.map((r) => r.id),
-      specItems: featReqs.map((r) => ({ id: specItemId(r.id), text: r.ears })),
+      // `specItemId` passes spec-expansion ids (`SI-`, `rule:`, `spec:`) through unchanged. Those are
+      // already emitted as catalog requirement nodes below, so a second spec item with the same
+      // id would be a duplicate node (and a duplicate `implements` edge).
+      specItems: featReqs
+        .filter((r) => specItemId(r.id) !== r.id)
+        .map((r) => ({ id: specItemId(r.id), text: r.ears })),
       edgeCases: [],
       writePaths: [...(feature.writePaths ?? [`src/${slug}/index.ts`])],
       schemaDeltas: [...(feature.schemaDeltas ?? [])],
