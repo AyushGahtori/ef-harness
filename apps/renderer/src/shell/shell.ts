@@ -45,6 +45,7 @@ import {
 import { commandForKey, type KeyInput } from "./shortcuts.js";
 import { diagnosticsHealthSlot } from "../diagnostics/mount.js";
 import { SingleAppShellView } from "./shell-view.js";
+import { EmbeddedSurfaceView } from "./embedded-view.js";
 import { resolveTheme } from "./theme.js";
 import type { AppliedPhasePreset, CenterTab, LifecyclePhase } from "../presets/types.js";
 import {
@@ -90,6 +91,8 @@ export interface SingleAppShellOptions {
   onComposerSubmit?: (draft: string) => void;
   slots?: ShellSlotRegistry;
   settingsOpen?: boolean;
+  /** Embed mode (fusion plan D8): draw only this center tab, for an OpenCode side panel. */
+  embed?: { readonly tab: CenterTabId };
 }
 
 export class SingleAppShell {
@@ -121,6 +124,8 @@ export class SingleAppShell {
   private composerTarget: string;
   private phase: PhaseId = "discover";
   private centerTab: CenterTabId = "office";
+  private readonly embedTab: CenterTabId | null;
+  private commandInterceptor: ((command: string) => boolean) | null = null;
   private tabScratch = emptyTabScratch();
   private connection: ConnectionState = "live";
   private themePreference: ThemePreference;
@@ -177,6 +182,8 @@ export class SingleAppShell {
 
   constructor(options: SingleAppShellOptions) {
     this.windowId = options.windowId ?? "main";
+    this.embedTab = options.embed?.tab ?? null;
+    if (this.embedTab !== null) this.centerTab = this.embedTab;
     this.clock = options.clock;
     this.preferences = options.preferences;
     this.stop =
@@ -357,7 +364,16 @@ export class SingleAppShell {
     this.activate(command);
   }
 
+  /** A surface that owns its own commands (All projects) sees each command first; true means it handled it. */
+  setCommandInterceptor(handler: ((command: string) => boolean) | null): void {
+    this.commandInterceptor = handler;
+  }
+
   activate(command: string): void {
+    if (this.commandInterceptor?.(command) === true) {
+      this.refresh();
+      return;
+    }
     if (command === "dismiss") {
       this.dismiss();
       return;
@@ -1356,6 +1372,11 @@ export class SingleAppShell {
     this.refresh();
   }
 
+  /** Re-renders after a surface's own data changed (the page repaints on the port's next activity). */
+  refreshView(): void {
+    this.refresh();
+  }
+
   registerSlots(slots: ShellSlotRegistry): void {
     this.slots = slots;
     this.refresh();
@@ -1369,7 +1390,8 @@ export class SingleAppShell {
   applyLayoutPreset(preset: AppliedPhasePreset): void {
     if (isPhaseId(preset.phase)) this.phase = preset.phase;
     const tab = shellTabForPreset(preset.center.primaryTab);
-    if (tab) this.centerTab = tab;
+    // An embedded panel shows one tab for good; phase presets only move the full shell's tabs.
+    if (tab && this.embedTab === null) this.centerTab = tab;
     this.userLeftCollapsed = preset.leftRail.presentation === "compact";
     this.userInspectorCollapsed = preset.inspector.collapsed;
     this.persist();
@@ -1547,6 +1569,7 @@ export class SingleAppShell {
   }
 
   private selectTab(tab: CenterTabId): void {
+    if (this.embedTab !== null) return;
     this.centerTab = tab;
     this.focusZone = "tablist";
     this.focusId = `tab-${tab}`;
@@ -1604,7 +1627,9 @@ export class SingleAppShell {
     this.reactCommitCount += 1;
     this.syncActivityClock();
     this.cachedHtml = renderToStaticMarkup(
-      createElement(SingleAppShellView, { model: this.viewModel(), slots: this.slots }),
+      this.embedTab !== null
+        ? createElement(EmbeddedSurfaceView, { model: this.viewModel(), slots: this.slots, tab: this.embedTab })
+        : createElement(SingleAppShellView, { model: this.viewModel(), slots: this.slots }),
     );
   }
 

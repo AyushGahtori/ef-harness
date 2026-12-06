@@ -1,18 +1,20 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
-import { Schema } from "effect";
 import { AGENT_ID, PROVIDER_ID, registerBrainProvider, registerEfAgent } from "./agent.js";
 import { BRAIN_PACKAGE, HarnessdBrainModel } from "./brain-model.js";
 import { registerCommands, statusText } from "./commands.js";
 import { resolveConfig } from "./config.js";
 import { PlanForms } from "./forms.js";
-import { HarnessdClient } from "./harnessd/client.js";
+import { HarnessdClient, type HarnessdEvent } from "./harnessd/client.js";
 import { ensureHarnessd } from "./harnessd/launch.js";
 import { createLog } from "./log.js";
 import { ProgressFeed } from "./progress.js";
 import { ProjectMap } from "./project-map.js";
 import { EfTurns, type Storage } from "./turn.js";
+import { EfRpc } from "../rpc.js";
+import { NeedsYouWatcher } from "./needs-you.js";
+import { changesStatus, createRpcHandlers } from "./rpc-handlers.js";
 
 const here = (() => {
   try {
@@ -35,7 +37,11 @@ export default Plugin.define({
     const client = new HarnessdClient(config, log);
     const storage = ctx.storage as unknown as Storage;
     const projects = new ProjectMap(client, ctx.location.directory, log);
+    // Fusion M1: every project-scoped harnessd call from this folder names this folder's project.
+    client.projectScope = () => projects.projectId;
     const turns = new EfTurns(client, projects, storage, log);
+    const ours = (event: HarnessdEvent): boolean =>
+      event.projectId === null || event.projectId === undefined || event.projectId === projects.projectId;
 
     // Start harnessd lazily and retry a failed start on the next call instead of failing OpenCode's startup.
     let ready: Promise<void> | undefined;
@@ -79,6 +85,16 @@ export default Plugin.define({
     };
     const say = (sessionID: string, text: string): Promise<void> => speak(sessionID, { text });
 
+    // RPC events to the GUI and TUI parts; a no-op until the contract is registered below.
+    const emitter: { emit?: (name: string, data: Record<string, unknown>) => Promise<void> } = {};
+    const emitEvent = async (name: "status" | "milestone" | "needsYou" | "openPanel", data: Record<string, unknown>): Promise<void> => {
+      try {
+        await emitter.emit?.(name, data);
+      } catch (error) {
+        log("rpc.emit_failed", { name, error: String(error) });
+      }
+    };
+
     const forms = new PlanForms(client, { create: (input) => ctx.session.form.create(input as never) }, say, log);
     const feed = new ProgressFeed(
       client,
@@ -93,7 +109,9 @@ export default Plugin.define({
         } else if (milestone.type === "pipeline.failed") {
           void forms.offerRetry(session, event.seq, milestone.text).catch((error: unknown) => log("form.retry_offer_failed", { error: String(error) }));
         }
+        void emitEvent("milestone", { type: milestone.type, text: milestone.text, seq: event.seq, projectId: projects.projectId });
       },
+      ours,
     );
     feed.start();
 
@@ -122,7 +140,14 @@ export default Plugin.define({
       { providerID: PROVIDER_ID },
     );
     await ctx.command.transform((editor) =>
-      registerCommands(editor as never, { client, turns, log, ensureProject: (sessionID) => projects.ensureOpen(sessionID), speak }),
+      registerCommands(editor as never, {
+        client,
+        turns,
+        log,
+        ensureProject: (sessionID) => projects.ensureOpen(sessionID),
+        speak,
+        openPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
+      }),
     );
 
     let disposed = false;
@@ -137,28 +162,67 @@ export default Plugin.define({
       }
     })();
 
-    await ctx.rpc.register(
+    const handlers = createRpcHandlers({
+      client,
+      projects,
+      log,
+      directory: ctx.location.directory,
+      ensureProject: () => projects.ensureKnown(),
+      emitOpenPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
+    });
+    const registration = await ctx.rpc.register(EfRpc, {
+      status: async () => (await handlers.status()) as never,
+      snapshot: async () => (await handlers.snapshot()) as never,
+      projects: async () => (await handlers.projects()) as never,
+      setForeground: async () => (await handlers.setForeground()) as never,
+      openPanel: async (input) => (await handlers.openPanel(input)) as never,
+      roleModels: async () => (await handlers.roleModels()) as never,
+      setRoleModels: async (input) => (await handlers.setRoleModels(input)) as never,
+      saveKey: async (input) => (await handlers.saveKey(input)) as never,
+      approvePlan: async () => (await handlers.approvePlan()) as never,
+      buildControl: async (input) => (await handlers.buildControl(input)) as never,
+    });
+    emitter.emit = registration.events.emit as unknown as (name: string, data: Record<string, unknown>) => Promise<void>;
+
+    // The header slot follows this folder's status: pushed on connection changes and on events that move it.
+    let statusTimer: ReturnType<typeof setTimeout> | undefined;
+    const pushStatus = (): void => {
+      if (statusTimer) return;
+      statusTimer = setTimeout(() => {
+        statusTimer = undefined;
+        void handlers
+          .status()
+          .then((value) => emitEvent("status", value as unknown as Record<string, unknown>))
+          .catch((error: unknown) => log("rpc.status_push_failed", { error: String(error) }));
+      }, 500);
+    };
+    client.on("connected", pushStatus);
+    client.on("disconnected", pushStatus);
+    client.on("event", (event: HarnessdEvent) => {
+      if (ours(event) && changesStatus(event)) pushStatus();
+    });
+
+    const needsYou = new NeedsYouWatcher(
+      client,
       {
-        id: "ef-harness",
-        methods: { status: { input: Schema.Unknown as never, output: Schema.Unknown as never } },
-        events: {},
+        projectId: () => projects.projectId,
+        projectTitle: () => projects.project?.title ?? "EF project",
+        sessions: () => projects.sessionIDs,
+        busy: () => turns.busy,
+        lastTurnEndedAt: () => turns.lastTurnEndedAt,
+        postSynthetic: (input) => ctx.session.synthetic(input as never),
+        emit: (notice) => emitEvent("needsYou", notice as unknown as Record<string, unknown>),
       },
-      {
-        status: async () =>
-          ({
-            connected: client.connected,
-            pipePath: config.pipePath,
-            project: projects.project,
-            sequence: client.sequence,
-            milestones: feed.milestones.length,
-          }) as never,
-      },
+      log,
     );
+    needsYou.start();
 
     log("setup.done", { directory: ctx.location.directory, pipePath: config.pipePath });
     return async () => {
       disposed = true;
       feed.stop();
+      needsYou.stop();
+      if (statusTimer) clearTimeout(statusTimer);
       await client.close().catch(() => undefined);
       log("cleanup");
     };

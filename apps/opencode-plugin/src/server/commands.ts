@@ -27,6 +27,8 @@ export interface CommandHost {
   ensureProject(sessionID: string): Promise<unknown>;
   /** Make the EF agent say `outcome` in `sessionID` without a model call. */
   speak(sessionID: string, outcome: TurnOutcome): Promise<void>;
+  /** Asks the desktop window to show an EF panel (the GUI part listens); absent in a plain TUI setup. */
+  openPanel?(panel: "office" | "board" | "canvas" | "projects"): Promise<void>;
 }
 
 const opId = (name: string): string => `cmd-${name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -101,4 +103,18 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
     return typeof result.resumedBuildStatus === "string" ? `Build ${result.resumedBuildStatus}.` : "Resume requested.";
   });
   define("status", "Show where the project stands", () => statusText(client));
+  // Plan D3: /office, /board and /canvas open the embedded panels in the desktop app (Phase 2).
+  const panels = [
+    ["office", "Office"],
+    ["board", "Board"],
+    ["canvas", "Canvas"],
+    ["projects", "All projects"],
+  ] as const;
+  for (const [panel, title] of panels) {
+    define(panel, `Open the ${title} panel`, async () => {
+      if (!host.openPanel) return `The ${title} panel opens in the EF Harness desktop app.`;
+      await host.openPanel(panel);
+      return `Opened ${title} in the side panel.`;
+    });
+  }
 }

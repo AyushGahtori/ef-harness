@@ -9,18 +9,6 @@ export interface ProjectRef {
   readonly phase: string;
 }
 
-/** Another EF project in a different folder has a build running, and harnessd has one active project (D9). */
-export class ProjectConflictError extends Error {
-  constructor(
-    readonly running: ProjectRef,
-    readonly wanted: string,
-  ) {
-    super(`A build is running in "${running.title}" (${running.workspaceDir}). Finish or stop it, then use EF Company here.`);
-    this.name = "ProjectConflictError";
-  }
-}
-
-const BUSY_PHASES = new Set(["building", "verifying"]);
 const normalize = (dir: string): string => {
   const resolved = path.resolve(dir);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -39,10 +27,11 @@ function readProject(value: unknown): ProjectRef | null {
 }
 
 /**
- * One OpenCode project directory is one EF project. On the first EF turn the plugin opens the folder in
- * harnessd (`project.open`), or creates the project when the folder has none yet (`project.create`).
- * Until multi-project support lands in harnessd there is a single active project, so switching folders
- * calls `project.open` again, and is refused while a build runs in the other folder.
+ * One OpenCode project directory is one EF project (plan section 5 D9). Since milestone M1 harnessd keeps every
+ * project's work running side by side, so this map no longer switches harnessd's single active project: it finds the
+ * folder's project in `projects.summary` (or opens / creates it the first time), and from then on every
+ * project-scoped call this plugin instance makes names it (`projectId`, see `HarnessdClient.projectScope`). Typing in
+ * an EF session makes its project harnessd's foreground, which only changes what an unnamed call means.
  */
 export class ProjectMap {
   private current: ProjectRef | null = null;
@@ -59,6 +48,11 @@ export class ProjectMap {
     return this.current;
   }
 
+  /** The EF project id calls from this folder name, once it is known. */
+  get projectId(): string | null {
+    return this.current?.projectId ?? null;
+  }
+
   /** EF sessions in this folder: the progress feed and the plan form are posted into these. */
   get sessionIDs(): readonly string[] {
     return [...this.sessions];
@@ -70,17 +64,41 @@ export class ProjectMap {
 
   async ensureOpen(sessionID: string): Promise<ProjectRef> {
     this.noteSession(sessionID);
+    return this.ensureKnown();
+  }
+
+  /** Finds or opens this folder's project without tying it to a session (the GUI asking before any EF turn). */
+  async ensureKnown(): Promise<ProjectRef> {
     const now = Date.now();
     if (this.current && now - this.verifiedAt < 3_000) return this.current;
-    const snapshot = await this.client.call<{ sections?: { project?: unknown } }>("snapshot.get", {}, { timeoutMs: 30_000 });
-    const active = readProject(snapshot.sections?.project);
-    if (active && normalize(active.workspaceDir) === normalize(this.directory)) {
-      this.current = active;
-      this.verifiedAt = now;
-      return active;
+    const known = await this.findInRegistry();
+    const project = known ?? (await this.open());
+    this.current = project;
+    this.verifiedAt = Date.now();
+    // The person is working here now: unnamed calls (the desktop window, older clients) mean this project.
+    await this.client.call("projects.setForeground", { projectId: project.projectId }).catch((error: unknown) => {
+      this.log("project.foreground_failed", { error: String(error) });
+    });
+    return project;
+  }
+
+  /** The folder's project as harnessd's registry lists it, without opening or switching anything. */
+  private async findInRegistry(): Promise<ProjectRef | null> {
+    let summary: { projects?: unknown };
+    try {
+      summary = await this.client.call<{ projects?: unknown }>("projects.summary", {}, { timeoutMs: 30_000 });
+    } catch (error) {
+      this.log("project.summary_failed", { error: String(error) });
+      return null;
     }
-    if (active && BUSY_PHASES.has(active.phase)) throw new ProjectConflictError(active, this.directory);
-    return this.open();
+    const rows = Array.isArray(summary.projects) ? summary.projects : [];
+    for (const row of rows) {
+      const record = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
+      if (typeof record.workspaceDir !== "string" || normalize(record.workspaceDir) !== normalize(this.directory)) continue;
+      const project = readProject({ ...record, phase: record.phase ?? "discovering" });
+      if (project) return project;
+    }
+    return null;
   }
 
   private async open(): Promise<ProjectRef> {
@@ -101,8 +119,6 @@ export class ProjectMap {
     }
     const project = readProject(response.project);
     if (!project) throw new Error("harnessd opened the project but returned no project summary");
-    this.current = project;
-    this.verifiedAt = Date.now();
     return project;
   }
 

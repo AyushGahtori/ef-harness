@@ -76,6 +76,14 @@ export class EfTurns {
     private readonly log: PluginLog,
   ) {}
 
+  /** When the last turn of this plugin instance finished (ms epoch); 0 before any. */
+  lastTurnEndedAt = 0;
+
+  /** True while a turn is talking to harnessd: a question card it raises arrives as the turn's own answer. */
+  get busy(): boolean {
+    return this.inFlight.size > 0;
+  }
+
   private once(key: string, run: () => Promise<TurnOutcome>): Promise<TurnOutcome> {
     const cached = this.cache.get(key);
     if (cached) return Promise.resolve(cached);
@@ -86,7 +94,10 @@ export class EfTurns {
         this.cache.set(key, outcome);
         return outcome;
       })
-      .finally(() => this.inFlight.delete(key));
+      .finally(() => {
+        this.inFlight.delete(key);
+        this.lastTurnEndedAt = Date.now();
+      });
     this.inFlight.set(key, started);
     return started;
   }

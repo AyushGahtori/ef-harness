@@ -28,6 +28,7 @@ import {
   type QuestionCard,
 } from "@ef-harness/discovery";
 import { initializeNewRepo } from "@ef-harness/git-engine";
+import { scopedProjectId } from "./project-scope.js";
 import { repriceStaleDeepSeekReceipts } from "../models/model-gateway.js";
 
 export const PROJECT_PIPELINE_PHASES = [
@@ -292,7 +293,10 @@ export class ProjectRuntimeManager {
     return this.snapshotOf(handle);
   }
 
-  async openProject(input: OpenProjectInput): Promise<ActiveProjectRuntime> {
+  async openProject(
+    input: OpenProjectInput,
+    options: { readonly foreground?: boolean } = {},
+  ): Promise<ActiveProjectRuntime> {
     this.assertOpen();
     const resolvedWorkspace = validateWorkspaceInput(input.workspaceDir);
     if (!fs.existsSync(resolvedWorkspace) || !fs.statSync(resolvedWorkspace).isDirectory()) {
@@ -333,15 +337,14 @@ export class ProjectRuntimeManager {
       });
     }
 
-    this.markActive(handle, broker);
+    if (options.foreground !== false) this.markActive(handle, broker);
     return this.snapshotOf(handle);
   }
 
   async ensureActiveProject(input: EnsureActiveProjectInput): Promise<ActiveProjectRuntime> {
     this.assertOpen();
-    if (this.activeHandle && !this.activeHandle.stateDb.isClosed()) {
-      return this.snapshotOf(this.activeHandle);
-    }
+    const current = this.currentHandle();
+    if (current) return this.snapshotOf(current);
 
     const broker = this.requireBroker();
     const activeId = broker.getSetting(SETTING_ACTIVE_PROJECT_ID);
@@ -380,16 +383,70 @@ export class ProjectRuntimeManager {
     return this.createProject({ workspaceDir: defaultWorkspaceDir, title });
   }
 
+  /** The project of the current scope (see project-scope.ts), else the foreground project. */
   activeProject(): ActiveProjectRuntime | null {
     this.assertOpen();
-    if (!this.activeHandle || this.activeHandle.stateDb.isClosed()) return null;
-    return this.snapshotOf(this.activeHandle);
+    const handle = this.currentHandle();
+    return handle ? this.snapshotOf(handle) : null;
   }
 
   activeProjectSummary(): ActiveProjectSummary | null {
     this.assertOpen();
-    const handle = this.activeHandle;
+    const handle = this.currentHandle();
+    if (!handle) return null;
+    return this.summaryOf(handle);
+  }
+
+  /** The summary of one open project, whatever the foreground is. Null when it is not open. */
+  projectSummary(projectId: string): ActiveProjectSummary | null {
+    this.assertOpen();
+    const handle = this.openHandles.get(projectId);
     if (!handle || handle.stateDb.isClosed()) return null;
+    return this.summaryOf(handle);
+  }
+
+  /** The project the person looks at: what a call without a project id means. */
+  foregroundProjectId(): string | null {
+    this.assertOpen();
+    const handle = this.activeHandle;
+    return handle && !handle.stateDb.isClosed() ? handle.projectId : null;
+  }
+
+  /** Every project with an open `state.db` in this process. */
+  openProjectIds(): readonly string[] {
+    this.assertOpen();
+    return [...this.openHandles.values()].filter((h) => !h.stateDb.isClosed()).map((h) => h.projectId);
+  }
+
+  isProjectOpen(projectId: string): boolean {
+    this.assertOpen();
+    const handle = this.openHandles.get(projectId);
+    return handle !== undefined && !handle.stateDb.isClosed();
+  }
+
+  /**
+   * Opens a registered project by id without changing the foreground, so a call that names a background project
+   * can reach it. Throws for an id the registry does not know.
+   */
+  async openProjectById(projectId: string): Promise<ActiveProjectRuntime> {
+    this.assertOpen();
+    const open = this.openHandles.get(projectId);
+    if (open && !open.stateDb.isClosed()) return this.snapshotOf(open);
+    const record = this.requireBroker().getProject(projectId);
+    if (!record || record.status === "removed") throw new Error(`Unknown project: ${projectId}`);
+    return this.openProject({ workspaceDir: record.path }, { foreground: false });
+  }
+
+  /** Makes an open (or registered) project the foreground. Nothing else changes: other projects keep running. */
+  async setForeground(projectId: string): Promise<ActiveProjectRuntime> {
+    const runtime = await this.openProjectById(projectId);
+    const handle = this.openHandles.get(runtime.projectId);
+    if (!handle) throw new Error(`Project ${projectId} did not open.`);
+    this.markActive(handle, this.requireBroker());
+    return this.snapshotOf(handle);
+  }
+
+  private summaryOf(handle: InternalProjectHandle): ActiveProjectSummary {
     const activeCard = readActiveCard(handle.stateDb);
     return {
       projectId: handle.projectId,
@@ -486,8 +543,8 @@ export class ProjectRuntimeManager {
 
   /** Saves what has streamed so far (visible text and/or live thinking) on the streaming assistant row. */
   checkpointAssistantTurn(opId: string, patch: { readonly text?: string; readonly thinking?: string }): void {
-    const handle = this.activeHandle;
-    if (!handle || handle.stateDb.isClosed()) return;
+    const handle = this.currentHandle();
+    if (!handle) return;
     const id = assistantTurnId(opId);
     const row = handle.stateDb.writer.get("SELECT meta_json, status FROM chat_turns WHERE id = ?", [id]) as
       | { meta_json?: string | null; status?: string }
@@ -562,8 +619,8 @@ export class ProjectRuntimeManager {
 
   /** Marks every row still `streaming` as `interrupted`: after a restart nothing is streaming any more. */
   markStreamingTurnsInterrupted(exceptOpIds: ReadonlySet<string> = new Set()): number {
-    const handle = this.activeHandle;
-    if (!handle || handle.stateDb.isClosed()) return 0;
+    const handle = this.currentHandle();
+    if (!handle) return 0;
     const rows = handle.stateDb.writer.all("SELECT id, op_id FROM chat_turns WHERE status = 'streaming'") as {
       id: string;
       op_id: string | null;
@@ -624,8 +681,7 @@ export class ProjectRuntimeManager {
 
   activeProjectId(): string | null {
     this.assertOpen();
-    const handle = this.activeHandle;
-    return handle && !handle.stateDb.isClosed() ? handle.projectId : null;
+    return this.currentHandle()?.projectId ?? null;
   }
 
   listTurns(options: ListTurnsOptions = {}): PersistedChatTurn[] {
@@ -664,7 +720,8 @@ export class ProjectRuntimeManager {
     const handle = this.requireActiveHandle();
     const { projectId, workspaceDir, title, stateDbPath, ownsStateDb, ownsTelemetryDb } = handle;
     this.openHandles.delete(projectId);
-    if (this.activeHandle === handle) {
+    const wasForeground = this.activeHandle === handle;
+    if (wasForeground) {
       this.activeHandle = null;
     }
     if (ownsTelemetryDb) {
@@ -703,7 +760,8 @@ export class ProjectRuntimeManager {
       title,
       allowCreateWorkItem: true,
     });
-    this.markActive(next, broker);
+    // Resetting a background project leaves the foreground where it is.
+    if (wasForeground) this.markActive(next, broker);
     return this.snapshotOf(next);
   }
 
@@ -739,12 +797,28 @@ export class ProjectRuntimeManager {
     return this.ownedBroker;
   }
 
+  /**
+   * The handle every "active project" call means: the project of the current scope when there is one (a call or
+   * background run for that project), else the foreground project.
+   */
+  private currentHandle(): InternalProjectHandle | null {
+    const scoped = scopedProjectId();
+    if (scoped !== null) {
+      const handle = this.openHandles.get(scoped);
+      return handle && !handle.stateDb.isClosed() ? handle : null;
+    }
+    const active = this.activeHandle;
+    return active && !active.stateDb.isClosed() ? active : null;
+  }
+
   private requireActiveHandle(): InternalProjectHandle {
     this.assertOpen();
-    if (!this.activeHandle || this.activeHandle.stateDb.isClosed()) {
-      throw new Error("No active project is open.");
+    const handle = this.currentHandle();
+    if (!handle) {
+      const scoped = scopedProjectId();
+      throw new Error(scoped !== null ? `Project ${scoped} is not open.` : "No active project is open.");
     }
-    return this.activeHandle;
+    return handle;
   }
 
   private markActive(handle: InternalProjectHandle, broker: GlobalBrokerDb): void {

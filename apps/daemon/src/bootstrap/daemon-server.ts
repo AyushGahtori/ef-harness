@@ -90,7 +90,7 @@ import {
   type DiscoveryBusEvent,
 } from "../discovery/discovery-controller.js";
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
-import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
+import { createModelGateway, GATEWAY_ROLES, type ModelGateway } from "../models/model-gateway.js";
 import { settledDecisionsSnapshot } from "../discovery/settled-snapshot.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
 import { openEnforcingSelector } from "../execution/host-sandbox.js";
@@ -98,6 +98,10 @@ import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/project-runtime.js";
 import { SteeringHandler } from "../steering/steering-handler.js";
+import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../project/project-context-registry.js";
+import { runInProject, scopedProjectId, scopedTo } from "../project/project-scope.js";
+import { summarizeProjects } from "../project/projects-summary.js";
+import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
@@ -176,6 +180,8 @@ interface Conn {
   readonly buffered: StoredEvent[];
   readonly streams: Map<number, StreamState>;
   dead: boolean;
+  /** `events.subscribe {projectIds}`: only these projects' events (daemon-wide events always pass). Null = all. */
+  projectFilter: ReadonlySet<string> | null;
 }
 
 const MUTATING = new Set(["build.stop", "build.start", "build.pauseAll", "daemon.parkAndExit", "daemon.shutdown"]);
@@ -194,6 +200,24 @@ const DEDUPED = new Set([
 const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry"]);
 const DEFERRED = Symbol("deferred");
 
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev."];
+const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+
+/** Calls that act on one project and accept an optional `projectId` (plan section 15.4 B). */
+function isProjectScoped(method: string): boolean {
+  return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
+/** One project's controllers (fusion M1). */
+interface ProjectContext {
+  readonly projectId: string;
+  readonly discovery: DiscoveryController;
+  readonly pipeline: PipelineOrchestrator;
+  readonly build: BuildCoordinator;
+  readonly steering: SteeringHandler;
+  close(): Promise<void>;
+}
+
 export class HarnessDaemon {
   private readonly task: SimulatedTask;
   private server: net.Server | null = null;
@@ -209,10 +233,8 @@ export class HarnessDaemon {
   private telemetryOverride: TelemetryDb | null = null;
   private modelGateway: ModelGateway | null = null;
   private projectRuntime: ProjectRuntimeManager | null = null;
-  private discoveryController: DiscoveryController | null = null;
-  private pipelineOrchestrator: PipelineOrchestrator | null = null;
-  private buildCoordinator: BuildCoordinator | null = null;
-  private steeringHandler: SteeringHandler | null = null;
+  /** Per-project controllers (fusion M1); see project/project-context-registry.ts. */
+  private contexts: ProjectContextRegistry<ProjectContext> | null = null;
   private resourceTelemetry: ResourceTelemetryFeed | null = null;
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
@@ -293,6 +315,8 @@ export class HarnessDaemon {
         },
         telemetry: opened.telemetry,
         projectId: M1_PROJECT_ID,
+        // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
+        roleModelSettings: () => readRoleModels(opened.broker),
         resolveTelemetry: () => this.telemetryOverride ?? this.projectRuntime?.activeProject()?.telemetryDb ?? opened.telemetry,
         resolveProjectId: () => this.projectRuntime?.activeProject()?.projectId ?? M1_PROJECT_ID,
         // The settled decisions are the project tier of discovery and chat prompts. Later decisions
@@ -326,52 +350,7 @@ export class HarnessDaemon {
       });
     const defaultProjectsRoot =
       this.opts.defaultProjectsRoot ?? path.join(this.opts.profileDir, "workspaces");
-    this.discoveryController = new DiscoveryController({
-      projectRuntime: this.projectRuntime,
-      modelGateway: this.modelGateway,
-      defaultProjectsRoot,
-      onEvents: (events) => this.publishDiscoveryEvents(events),
-      onLog: (level, msg, fields) => this.log(level, msg, fields),
-      flightRecorder,
-    });
-    this.pipelineOrchestrator = new PipelineOrchestrator({
-      projectRuntime: this.projectRuntime,
-      modelGateway: this.modelGateway,
-      canvasSessionFor: (runtime) => this.canvasSessionForProject(runtime),
-      onEvents: (events) => this.publishBusEvents(events),
-      onActivity: (event, opts) => this.publishActivityEvent(event, opts),
-      onLog: (level, msg, fields) => this.log(level, msg, fields),
-      flightRecorder,
-      runClaims: {
-        begin: (runtime) => {
-          const claims = new RunClaimStore(runtime.stateDb);
-          const existing = claims.listOpen(runtime.projectId).find((claim) => claim.kind === "pipeline_stage");
-          if (existing) return existing.id;
-          return claims.open({ projectId: runtime.projectId, kind: "pipeline_stage", opId: null }).id;
-        },
-        end: (token, outcome) => {
-          const runtime = this.projectRuntime?.activeProject();
-          if (!token || !runtime) return;
-          new RunClaimStore(runtime.stateDb).release(token, outcome);
-        },
-      },
-    });
-    this.buildCoordinator = new BuildCoordinator({
-      projectRuntime: this.projectRuntime,
-      modelGateway: this.modelGateway,
-      pipelineOrchestrator: this.pipelineOrchestrator,
-      profileDir: this.opts.profileDir,
-      getBroker: () => this.bundle?.broker ?? null,
-      ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
-      onEvents: (events) => this.publishBusEvents(events),
-      onActivity: (event, opts) => this.publishActivityEvent(event, opts),
-    });
-    this.steeringHandler = new SteeringHandler({
-      projectRuntime: this.projectRuntime,
-      modelGateway: this.modelGateway,
-      buildCoordinator: this.buildCoordinator,
-      onEvents: (events) => this.publishBusEvents(events),
-    });
+    this.contexts = new ProjectContextRegistry((projectId) => this.createProjectContext(projectId, defaultProjectsRoot, flightRecorder));
     this.opDeduper = new OpDeduper(
       {
         read: (opId) => this.readOp(opId),
@@ -412,12 +391,108 @@ export class HarnessDaemon {
     this.log("info", "harnessd listening");
     this.touchIdle();
     if (!this.opts.simTask && this.opts.probeOnStartup !== false) {
-      void this.buildCoordinator.probeRuntime().catch((err) => {
+      void this.currentContext()?.build.probeRuntime().catch((err: unknown) => {
         this.log("warn", "startup runtime probe failed", {
           cause: err instanceof Error ? err.message : "unknown",
         });
       });
     }
+  }
+
+  /**
+   * Builds one project's controllers (fusion M1). They see the shared project runtime through a view pinned to
+   * their project, and their events are tagged with it, so nothing they do can land in another project.
+   */
+  private createProjectContext(projectId: string, defaultProjectsRoot: string, flightRecorder: FlightRecorder): ProjectContext {
+    const shared = this.requireProjectRuntime();
+    const projectRuntime = projectId === NO_PROJECT_CONTEXT ? shared : scopedTo(shared, projectId);
+    const modelGateway = this.requireModelGateway();
+    const inProject = <T>(fn: () => T): T => (projectId === NO_PROJECT_CONTEXT ? fn() : runInProject(projectId, fn));
+    const discovery = new DiscoveryController({
+      projectRuntime,
+      modelGateway,
+      defaultProjectsRoot,
+      onEvents: (events) => inProject(() => this.publishDiscoveryEvents(events)),
+      onLog: (level, msg, fields) => this.log(level, msg, fields),
+      flightRecorder,
+    });
+    const pipeline = new PipelineOrchestrator({
+      projectRuntime,
+      modelGateway,
+      canvasSessionFor: (runtime) => this.canvasSessionForProject(runtime),
+      onEvents: (events) => inProject(() => this.publishBusEvents(events)),
+      onActivity: (event, opts) => inProject(() => this.publishActivityEvent(event, opts)),
+      onLog: (level, msg, fields) => this.log(level, msg, fields),
+      flightRecorder,
+      runClaims: {
+        begin: (runtime) => {
+          const claims = new RunClaimStore(runtime.stateDb);
+          const existing = claims.listOpen(runtime.projectId).find((claim) => claim.kind === "pipeline_stage");
+          if (existing) return existing.id;
+          return claims.open({ projectId: runtime.projectId, kind: "pipeline_stage", opId: null }).id;
+        },
+        end: (token, outcome) => {
+          const runtime = projectRuntime.activeProject();
+          if (!token || !runtime) return;
+          new RunClaimStore(runtime.stateDb).release(token, outcome);
+        },
+      },
+    });
+    const build = new BuildCoordinator({
+      projectRuntime,
+      modelGateway,
+      pipelineOrchestrator: pipeline,
+      profileDir: this.opts.profileDir,
+      getBroker: () => this.bundle?.broker ?? null,
+      ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
+      onEvents: (events) => inProject(() => this.publishBusEvents(events)),
+      onActivity: (event, opts) => inProject(() => this.publishActivityEvent(event, opts)),
+    });
+    const steering = new SteeringHandler({
+      projectRuntime,
+      modelGateway,
+      buildCoordinator: build,
+      onEvents: (events) => inProject(() => this.publishBusEvents(events)),
+    });
+    return {
+      projectId,
+      discovery,
+      pipeline,
+      build,
+      steering,
+      close: async () => {
+        await inProject(async () => {
+          await pipeline.abortAndAwait();
+          await build.stop(null, "daemon_shutdown");
+          steering.close();
+        });
+      },
+    };
+  }
+
+  /** The context of the current scope's project, else the foreground project's, else the no-project context. */
+  private currentContext(): ProjectContext | null {
+    const contexts = this.contexts;
+    const runtime = this.projectRuntime;
+    if (!contexts || !runtime || this.stopped) return null;
+    const projectId = scopedProjectId() ?? runtime.foregroundProjectId() ?? NO_PROJECT_CONTEXT;
+    return contexts.get(projectId);
+  }
+
+  private get discoveryController(): DiscoveryController | null {
+    return this.currentContext()?.discovery ?? null;
+  }
+
+  private get pipelineOrchestrator(): PipelineOrchestrator | null {
+    return this.currentContext()?.pipeline ?? null;
+  }
+
+  private get buildCoordinator(): BuildCoordinator | null {
+    return this.currentContext()?.build ?? null;
+  }
+
+  private get steeringHandler(): SteeringHandler | null {
+    return this.currentContext()?.steering ?? null;
   }
 
   async shutdown(reason: string): Promise<ShutdownReceipt> {
@@ -437,14 +512,17 @@ export class HarnessDaemon {
       this.insertEvent("task.parked");
     }
     for (const conn of [...this.clients]) this.drop(conn);
-    if (this.pipelineOrchestrator) {
-      await this.pipelineOrchestrator.abortAndAwait();
-    }
-    if (this.buildCoordinator) {
-      await this.buildCoordinator.stop(null, "daemon_shutdown");
-    }
-    if (this.steeringHandler) {
-      this.steeringHandler.close();
+    // Every project's pipeline and build stops, not only the foreground one.
+    const contexts = this.contexts;
+    if (contexts) {
+      for (const context of contexts.all()) {
+        await context.close().catch((err: unknown) => {
+          this.log("warn", "project context close failed", {
+            projectId: context.projectId,
+            cause: err instanceof Error ? err.message : "unknown",
+          });
+        });
+      }
     }
     const telemetry = this.resourceTelemetry ?? (this.resourceTelemetryPromise ? await this.resourceTelemetryPromise : null);
     await telemetry?.close();
@@ -474,10 +552,10 @@ export class HarnessDaemon {
       this.projectRuntime.close();
       this.projectRuntime = null;
     }
-    this.steeringHandler = null;
-    this.buildCoordinator = null;
-    this.pipelineOrchestrator = null;
-    this.discoveryController = null;
+    if (this.contexts) {
+      await this.contexts.closeAll();
+      this.contexts = null;
+    }
     this.modelGateway = null;
     if (bundle) {
       bundle.broker.close();
@@ -563,6 +641,7 @@ export class HarnessDaemon {
       binary: [],
       pumping: false,
       subscribed: false,
+      projectFilter: null,
       capturing: false,
       buffered: [],
       streams: new Map(),
@@ -681,8 +760,81 @@ export class HarnessDaemon {
     this.touchIdle();
   }
 
+  /**
+   * Routes a call to its project (fusion M1, plan section 15.4 B). A project-scoped call may name `projectId`; without
+   * one it means the foreground project. The whole call, and any work it leaves running, then runs in that project's
+   * scope, so a later switch of the foreground cannot redirect it.
+   */
   private async dispatch(conn: Conn, method: string, params: unknown, id: unknown): Promise<unknown> {
     const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
+    if (method === "projects.summary") return this.projectsSummaryRpc();
+    if (method === "projects.setForeground") return this.setForegroundRpc(record);
+    if (method === "models.roles.get") return { roles: readRoleModels(this.requireBundle().broker), available: [...GATEWAY_ROLES] };
+    if (method === "models.roles.set") {
+      try {
+        return { roles: writeRoleModels(this.requireBundle().broker, withoutOperation(record)) };
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid roles");
+      }
+    }
+    if (!isProjectScoped(method)) return this.dispatchInProject(conn, method, record, id);
+    const named = typeof record.projectId === "string" && record.projectId.length > 0 ? record.projectId : null;
+    const rest = { ...record };
+    delete rest.projectId;
+    const projectId = await this.resolveCallProject(method, named);
+    if (projectId === null) return this.dispatchInProject(conn, method, rest, id);
+    return runInProject(projectId, async () => {
+      this.assertSingleBuild(method, projectId);
+      return this.dispatchInProject(conn, method, rest, id);
+    });
+  }
+
+  /** The project a scoped call runs in: the named one (opened in the background if needed), else the foreground. */
+  private async resolveCallProject(method: string, named: string | null): Promise<string | null> {
+    const runtime = this.requireProjectRuntime();
+    if (named !== null) {
+      if (WAITS_FOR_RECOVERY.has(method)) await this.recoveryGate;
+      try {
+        const opened = await runtime.openProjectById(named);
+        if (!this.recoveredProjects.has(opened.projectId)) {
+          runInProject(opened.projectId, () => this.recoverProject(opened));
+        }
+        return opened.projectId;
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "unknown project");
+      }
+    }
+    const foreground = runtime.foregroundProjectId();
+    if (foreground !== null) return foreground;
+    // Nothing open yet. Chat, discovery and the snapshot opened the last project (or the default one) before M1, so
+    // they still do, now before the call so it runs in that project's scope. Everything else keeps its old meaning.
+    if (!(method.startsWith("chat.") || method.startsWith("discovery.") || method === "snapshot.get")) return null;
+    if (WAITS_FOR_RECOVERY.has(method)) await this.recoveryGate;
+    try {
+      const opened = await this.requireDiscoveryController().ensureProject();
+      return opened.projectId;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Milestone M1 runs one build at a time across projects (several at once is M2, with broker slot grants). Starting
+   * a build in a second project while one runs fails with a clear message instead of oversubscribing the machine.
+   */
+  private assertSingleBuild(method: string, projectId: string): void {
+    if (method !== "build.start" && method !== "build.resume" && method !== "plan.approveStart") return;
+    for (const [otherId, context] of this.contexts?.entries() ?? []) {
+      if (otherId === projectId || !context.build.isRunning) continue;
+      const title = this.requireProjectRuntime().projectSummary(otherId)?.title ?? otherId;
+      throw new RpcError(
+        RPC_INVALID_REQUEST,
+        `A build is running in ${title}. One build runs at a time for now; pause or stop it first.`,
+      );
+    }
+  }
+
+  private async dispatchInProject(conn: Conn, method: string, record: Record<string, unknown>, id: unknown): Promise<unknown> {
     if (WAITS_FOR_RECOVERY.has(method)) await this.recoveryGate;
     if (MUTATING.has(method)) {
       const op = typeof record.op_id === "string" ? record.op_id : "";
@@ -862,14 +1014,11 @@ export class HarnessDaemon {
   private canvasSessionValue: CanvasDaemonSession | null = null;
 
   private canvasSession(): CanvasDaemonSession {
-    if (this.canvasSessionValue) return this.canvasSessionValue;
-    // The canvas belongs to the project the user is actually working in; the m1 bundle is only a
-    // fallback for the simulated task. Reading m1 made every canvas RPC describe the wrong project.
+    // The canvas belongs to the project of the call (or the foreground one); the m1 bundle is only a
+    // fallback for the simulated task. Each project keeps its own session in projectCanvasSessions.
     const runtime = this.projectRuntime?.activeProject();
-    if (runtime) {
-      this.canvasSessionValue = this.canvasSessionForProject(runtime);
-      return this.canvasSessionValue;
-    }
+    if (runtime) return this.canvasSessionForProject(runtime);
+    if (this.canvasSessionValue) return this.canvasSessionValue;
     const bundle = this.requireBundle();
     this.canvasSessionValue = openCanvasDaemonSession({
       state: bundle.project,
@@ -904,12 +1053,19 @@ export class HarnessDaemon {
 
   private statusBody(): unknown {
     const view = this.task.view(this.windowCount());
+    // Fusion M1: a build in any project keeps the daemon busy, not only the foreground one.
+    const anyBuild = (this.contexts?.all() ?? []).some((context) => context.build.isRunning);
     return {
       daemonVersion: this.opts.daemonVersion,
       pid: process.pid,
       pipe: this.opts.pipePath,
       sandbox: view.sandbox,
       windows: this.windowCount(),
+      // Where the event stream stands, so a client can subscribe from "now" without a snapshot (which would open
+      // a project when none is open yet).
+      latestSeq: this.latestSeq(),
+      streamEpoch: this.epoch,
+      anyBuildRunning: anyBuild,
       // The simulated task is not the whole story: a real build or a running pipeline stage means the
       // daemon is busy, and the shell enables Pause/Stop from this field.
       buildRunning: this.buildCoordinator?.isRunning === true,
@@ -1103,29 +1259,33 @@ export class HarnessDaemon {
   private async openProjectRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = ProjectOpenParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireProjectRuntime().openProject(parsed);
-    if (!this.recoveredProjects.has(runtime.projectId)) this.recoverProject(runtime);
-    const brownfield = maybeRunBrownfieldOnOpen(
-      runtime,
-      this.canvasSessionForProject(runtime),
-      (type, payload) => this.publishBusEvents([{ type, payload }]),
-    );
-    // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
-    this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
-    const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
-    const controller = this.requireDiscoveryController();
-    const active = this.requireProjectRuntime().activeProjectSummary();
-    return {
-      project: active ?? {
-        projectId: runtime.projectId,
-        workItemId: runtime.workItemId,
-        workspaceDir: runtime.workspaceDir,
-        title: runtime.title,
-        phase: runtime.phase,
-      },
-      discovery: controller.snapshotSectionSync(),
-      welcomeBack,
-      ...(brownfield ? { brownfield } : {}),
-    };
+    // The rest runs in the opened project's scope (fusion M1): it is the foreground now, but a later switch
+    // must not redirect what this call started.
+    return runInProject(runtime.projectId, () => {
+      if (!this.recoveredProjects.has(runtime.projectId)) this.recoverProject(runtime);
+      const brownfield = maybeRunBrownfieldOnOpen(
+        runtime,
+        this.canvasSessionForProject(runtime),
+        (type, payload) => this.publishBusEvents([{ type, payload }]),
+      );
+      // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
+      this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
+      const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
+      const controller = this.requireDiscoveryController();
+      const active = this.requireProjectRuntime().activeProjectSummary();
+      return {
+        project: active ?? {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          workspaceDir: runtime.workspaceDir,
+          title: runtime.title,
+          phase: runtime.phase,
+        },
+        discovery: controller.snapshotSectionSync(),
+        welcomeBack,
+        ...(brownfield ? { brownfield } : {}),
+      };
+    });
   }
 
   private async createProjectRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -1135,30 +1295,34 @@ export class HarnessDaemon {
       title: parsed.title,
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
     });
-    this.liveActivity.reset(runtime.projectId);
-    // A project created over a folder that already holds code is an existing repo from the start.
-    const brownfield = maybeRunBrownfieldOnOpen(
-      runtime,
-      this.canvasSessionForProject(runtime),
-      (type, payload) => this.publishBusEvents([{ type, payload }]),
-    );
-    // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
-    this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
-    const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
-    const controller = this.requireDiscoveryController();
-    const active = this.requireProjectRuntime().activeProjectSummary();
-    return {
-      project: active ?? {
-        projectId: runtime.projectId,
-        workItemId: runtime.workItemId,
-        workspaceDir: runtime.workspaceDir,
-        title: runtime.title,
-        phase: runtime.phase,
-      },
-      discovery: controller.snapshotSectionSync(),
-      welcomeBack,
-      ...(brownfield ? { brownfield } : {}),
-    };
+    // The rest runs in the opened project's scope (fusion M1): it is the foreground now, but a later switch
+    // must not redirect what this call started.
+    return runInProject(runtime.projectId, () => {
+      this.liveActivity.reset(runtime.projectId);
+      // A project created over a folder that already holds code is an existing repo from the start.
+      const brownfield = maybeRunBrownfieldOnOpen(
+        runtime,
+        this.canvasSessionForProject(runtime),
+        (type, payload) => this.publishBusEvents([{ type, payload }]),
+      );
+      // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
+      this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
+      const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
+      const controller = this.requireDiscoveryController();
+      const active = this.requireProjectRuntime().activeProjectSummary();
+      return {
+        project: active ?? {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          workspaceDir: runtime.workspaceDir,
+          title: runtime.title,
+          phase: runtime.phase,
+        },
+        discovery: controller.snapshotSectionSync(),
+        welcomeBack,
+        ...(brownfield ? { brownfield } : {}),
+      };
+    });
   }
 
   private async resetSessionRpc(): Promise<unknown> {
@@ -1685,7 +1849,7 @@ export class HarnessDaemon {
       const workspaceDir = broker.getSetting("active_workspace_dir");
       if (typeof workspaceDir !== "string" || workspaceDir.length === 0 || !fs.existsSync(workspaceDir)) return;
       const runtime = await projectRuntime.openProject({ workspaceDir });
-      this.recoverProject(runtime);
+      runInProject(runtime.projectId, () => this.recoverProject(runtime));
     } catch (error) {
       this.log("warn", "startup recovery skipped", { cause: error instanceof Error ? error.message : "unknown" });
     }
@@ -1753,8 +1917,18 @@ export class HarnessDaemon {
     const active = this.projectRuntime?.activeProjectSummary();
     const knownProject =
       project === M1_PROJECT_ID ||
-      (active !== null && active !== undefined && (project === active.projectId || project === active.workItemId));
+      (active !== null && active !== undefined && (project === active.projectId || project === active.workItemId)) ||
+      this.isRegisteredProject(project);
     if (!knownProject) throw new RpcError(RPC_INVALID_REQUEST, "unknown project");
+    // Fusion M1: a client may follow a set of projects (an embedded panel follows one, the plugin all).
+    if (params.projectIds !== undefined) {
+      if (!Array.isArray(params.projectIds) || params.projectIds.some((value) => typeof value !== "string")) {
+        throw new RpcError(RPC_INVALID_REQUEST, "projectIds must be a list of project ids");
+      }
+      conn.projectFilter = new Set(params.projectIds as string[]);
+    } else {
+      conn.projectFilter = null;
+    }
     const since = typeof params.since_seq === "number" ? params.since_seq : 0;
     const requestedEpoch = typeof params.stream_epoch === "number" ? params.stream_epoch : this.epoch;
     const latest = this.latestSeq();
@@ -2142,10 +2316,16 @@ export class HarnessDaemon {
     return Number(row?.maxSeq ?? 0);
   }
 
-  private sendBatch(conn: Conn, events: readonly StoredEvent[]): void {
-    const first = events[0];
-    const last = events.at(-1);
+  private sendBatch(conn: Conn, all: readonly StoredEvent[]): void {
+    const first = all[0];
+    const last = all.at(-1);
     if (!first || !last) return;
+    // A project filter skips other projects' events but keeps the batch's seq range, so the client's cursor still
+    // advances (envelopes may skip seqs inside [from_seq, to_seq], see packages/ipc reduce-batch.ts).
+    const filter = conn.projectFilter;
+    const events = filter
+      ? all.filter((event) => event.projectId === null || event.projectId === undefined || filter.has(event.projectId))
+      : all;
     const params = { from_seq: first.seq, to_seq: last.seq, events };
     try {
       this.notify(conn, "events.batch", params);
@@ -2364,6 +2544,60 @@ export class HarnessDaemon {
   private requireBundle(): OpenDatabases {
     if (!this.bundle) throw new RpcError(RPC_INTERNAL_ERROR, "state database is closed");
     return this.bundle;
+  }
+
+  private isRegisteredProject(projectId: string): boolean {
+    try {
+      const record = this.bundle?.broker.getProject(projectId);
+      return record !== null && record !== undefined && record.status !== "removed";
+    } catch {
+      return false;
+    }
+  }
+
+  /** `projects.summary` (plan section 15.4 B): one row per EF project, for sidebar badges and the All projects panel. */
+  private projectsSummaryRpc(): unknown {
+    const runtime = this.requireProjectRuntime();
+    const broker = this.requireBundle().broker;
+    const gateway = this.modelGateway;
+    return {
+      foregroundProjectId: runtime.foregroundProjectId(),
+      projects: summarizeProjects({
+        records: broker.listProjects(),
+        profileDir: this.opts.profileDir,
+        foregroundProjectId: runtime.foregroundProjectId(),
+        open: (projectId) =>
+          runInProject(projectId, () => {
+            const project = runtime.activeProject();
+            if (!project) return null;
+            const context = this.contexts?.peek(projectId);
+            return {
+              stateDb: project.stateDb,
+              title: project.title,
+              workers: context?.build.activeSessions.size ?? 0,
+              building: context?.build.isRunning ?? false,
+              spentMicroUsd: gateway ? gateway.spentMicroUsd() : null,
+            };
+          }),
+      }),
+    };
+  }
+
+  /** `projects.setForeground {projectId}`: a pure switch. Work in every other project keeps running. */
+  private async setForegroundRpc(params: Record<string, unknown>): Promise<unknown> {
+    const projectId = typeof params.projectId === "string" ? params.projectId : "";
+    if (projectId.length === 0) throw new RpcError(RPC_INVALID_REQUEST, "projectId required");
+    if (WAITS_FOR_RECOVERY.has("project.open")) await this.recoveryGate;
+    let runtime: ActiveProjectRuntime;
+    try {
+      runtime = await this.requireProjectRuntime().setForeground(projectId);
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "unknown project");
+    }
+    if (!this.recoveredProjects.has(runtime.projectId)) {
+      runInProject(runtime.projectId, () => this.recoverProject(runtime));
+    }
+    return { foregroundProjectId: runtime.projectId, title: runtime.title, phase: runtime.phase };
   }
 
   private requireProjectRuntime(): ProjectRuntimeManager {

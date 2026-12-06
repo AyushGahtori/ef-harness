@@ -1,0 +1,175 @@
+import type { MainContext } from "@opencode/plugin/gui/main";
+import type { MessagePortMain, WebContentsView } from "electron";
+import { EfEmbeds } from "./contract.js";
+import type { EmbedRequest } from "./embed-request.js";
+import { EmbedPipeBridge, type BridgePort, type BridgeSocket, type EmbedBridgeIo } from "./embed-bridge.js";
+import { EmbedRegistry, type EmbedHandle } from "./embed-registry.js";
+import { checkRequest, embedQuery, PROJECT_ID } from "./embed-request.js";
+import { resolveEmbedPaths, type EmbedPaths } from "./paths.js";
+import { EMBED_CHANNELS, EMBED_PRELOAD_CJS } from "./preload.js";
+
+/**
+ * The EF plugin's Electron-main part (fusion plan D8, `src/gui/main.ts`). For each EF panel a window shows, it
+ * creates one `WebContentsView` that loads the unchanged EF renderer in embed mode
+ * (`index.html?embed=1&tab=<panel>&project=<id>&theme=<mode>`), with our own sandboxed preload, and hands the page a
+ * `MessagePort` bridged to harnessd's pipe. The view is placed in the window's layout with `ctx.embeds.create`.
+ *
+ * Node built-ins and Electron load lazily inside `main`: the same bundle also loads in every window.
+ */
+
+function missingRendererPage(): string {
+  const body =
+    "<!doctype html><meta charset=utf-8><title>EF Harness</title>" +
+    "<body style=\"font:14px system-ui;padding:24px\"><p>The EF Harness renderer build was not found.</p>" +
+    "<p>Build it with <code>pnpm --filter @ef-harness/renderer build</code>, or set the plugin option <code>rendererDir</code>.</p></body>";
+  return `data:text/html;charset=utf-8,${encodeURIComponent(body)}`;
+}
+
+export async function main(ctx: MainContext): Promise<void> {
+  const electron = await load<typeof import("electron")>("electron");
+  const fs = await load<typeof import("node:fs")>("node:fs");
+  const net = await load<typeof import("node:net")>("node:net");
+  const os = await load<typeof import("node:os")>("node:os");
+  const path = await load<typeof import("node:path")>("node:path");
+  const here = typeof __dirname === "string" ? __dirname : process.cwd();
+  const startDirs = [here, path.dirname(process.execPath), process.resourcesPath ?? here, process.cwd()];
+  const paths: EmbedPaths = resolveEmbedPaths(
+    ctx.options,
+    process.env,
+    {
+      platform: process.platform,
+      homedir: os.homedir(),
+      username: safeUsername(os),
+      join: path.join,
+      dirname: path.dirname,
+      exists: (file) => fs.existsSync(file),
+    },
+    startDirs,
+  );
+  const log = (message: string, data?: Record<string, unknown>): void => ctx.log.write("info", message, data);
+  if (!paths.rendererIndex) ctx.log.write("warn", "ef-harness renderer build not found", { startDirs });
+
+  fs.mkdirSync(paths.profileDir, { recursive: true });
+  const preloadPath = path.join(paths.profileDir, "opencode-embed-preload.cjs");
+  fs.writeFileSync(preloadPath, EMBED_PRELOAD_CJS);
+
+  const io: EmbedBridgeIo = {
+    connect: (pipePath) => net.connect(pipePath) as unknown as BridgeSocket,
+    readToken: (tokenPath) => {
+      try {
+        const token = fs.readFileSync(tokenPath, "utf8").trim();
+        return token.length > 0 ? token : null;
+      } catch {
+        return null;
+      }
+    },
+    log,
+  };
+
+  const registry = new EmbedRegistry<EmbedHandle>();
+  let counter = 0;
+
+  const createEmbed = (request: EmbedRequest, windowId: number): EmbedHandle => {
+    const window = ctx.windows.get(windowId);
+    if (!window) throw new Error("the calling window is gone");
+    const view: WebContentsView = new electron.WebContentsView({
+      webPreferences: {
+        preload: preloadPath,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        partition: "persist:ef-harness",
+      },
+    });
+    const contents = view.webContents;
+    let bridge: EmbedPipeBridge | null = null;
+    let theme: "light" | "dark" = request.theme;
+    const attachPort = (): void => {
+      bridge?.stop();
+      const channel = new electron.MessageChannelMain();
+      bridge = new EmbedPipeBridge(electronPort(channel.port1), io, {
+        pipePath: paths.pipePath,
+        tokenPath: paths.tokenPath,
+        clientName: `ef-opencode-${request.panel}`,
+      });
+      bridge.start();
+      contents.postMessage(EMBED_CHANNELS.port, null, [channel.port2]);
+      contents.send(EMBED_CHANNELS.theme, theme);
+    };
+    // A reload (or a renderer crash and reload) gets a fresh port and a fresh harnessd session.
+    contents.on("did-finish-load", attachPort);
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("will-navigate", (event) => event.preventDefault());
+    contents.ipc.on(EMBED_CHANNELS.openProject, (_event, projectId: unknown) => {
+      if (typeof projectId !== "string" || !PROJECT_ID.test(projectId)) return;
+      provider.emit("openProject", projectId, windowId);
+    });
+    if (paths.rendererIndex) void contents.loadFile(paths.rendererIndex, { search: embedQuery({ ...request, theme }) });
+    else void contents.loadURL(missingRendererPage());
+    const embed = ctx.embeds.create(view, window);
+    embed.show(true);
+    counter += 1;
+    log("ef-harness embed created", { panel: request.panel, count: counter });
+    return {
+      id: embed.id,
+      setTheme(next) {
+        theme = next;
+        if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.theme, next);
+      },
+      dispose() {
+        bridge?.stop();
+        bridge = null;
+        embed.dispose();
+        if (!contents.isDestroyed()) contents.close();
+      },
+    };
+  };
+
+  const provider = ctx.provide(EfEmbeds, {
+    open: (input, caller) => {
+      const request = checkRequest(input);
+      return registry.open({ window: caller.window, panel: request.panel, projectId: request.projectId }, () => createEmbed(request, caller.window)).id;
+    },
+    release: (input, caller) => {
+      registry.release({ window: caller.window, panel: input.panel, projectId: input.projectId });
+    },
+    theme: (mode, caller) => {
+      for (const handle of registry.forWindow(caller.window)) handle.setTheme(mode);
+    },
+  });
+
+  ctx.windows.on("close", (window) => {
+    registry.releaseWindow(window.id);
+  });
+  ctx.onCleanup(() => registry.disposeAll());
+}
+
+/**
+ * Loads Electron or a Node built-in when `main` runs, never when the bundle loads (the window loads it too). The app
+ * loads this CommonJS bundle with a `require`; `import()` is the fallback outside it.
+ */
+async function load<T>(id: string): Promise<T> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- a lazy require is the point: see above
+  if (typeof require === "function") return require(id) as T;
+  return (await import(/* @vite-ignore */ id)) as T;
+}
+
+/** Electron's `MessagePortMain` as the bridge's port. */
+function electronPort(port: MessagePortMain): BridgePort {
+  return {
+    start: () => port.start(),
+    postMessage: (message) => port.postMessage(message),
+    onMessage: (listener) => port.on("message", (event) => listener(event.data)),
+    onClose: (listener) => port.on("close", listener),
+    close: () => port.close(),
+  };
+}
+
+function safeUsername(os: typeof import("node:os")): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return "user";
+  }
+}
+
