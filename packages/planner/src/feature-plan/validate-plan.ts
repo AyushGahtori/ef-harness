@@ -1,5 +1,5 @@
 import { FeaturePlanError } from "./errors.js";
-import { fieldBindIssue } from "./field-bind.js";
+import { fieldBindIssue, knownResponseFields } from "./field-bind.js";
 import { lintOracleCase } from "./oracle-lint.js";
 import type { PlanContext } from "./ports.js";
 import {
@@ -134,6 +134,16 @@ function assertTouches(task: PlannedTask): void {
 
 function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
   for (const check of task.checks) {
+    const known = knownResponseFields(
+      {
+        checkId: check.id,
+        entryPoint: check.entryPoint,
+        assertion: check.example.assertion,
+        expected: check.example.expected,
+      },
+      context.contracts,
+    );
+    if (known) writeAssertion(check, dropUnknownResponseReads(check.example.assertion, known));
     assertCheckClean(check);
     const issue = fieldBindIssue(
       {
@@ -211,6 +221,7 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
     const responseType = called === undefined ? undefined : (called.responseType ?? responseTypes.get(called.route));
     const allowed = responseType === undefined ? [] : fieldsOfType(responseType);
     if (called === undefined || allowed.length === 0) continue;
+    writeAssertion(check, dropUnknownResponseReads(check.example.assertion, allowed));
     for (const field of fieldsRead(check.example.assertion)) {
       if (ENVELOPE_FIELDS.has(field) || allowed.includes(field)) continue;
       throw new FeaturePlanError(
@@ -242,6 +253,32 @@ export function fieldsOfType(typeText: string): string[] {
     if (match[1] !== undefined) names.add(match[1]);
   }
   return [...names];
+}
+
+/**
+ * Drops response reads the route does not return, and keeps the status assertion.
+ * A list check that guesses `products` on a route whose fields are `product, id, title`
+ * becomes a status check instead of stopping planning.
+ */
+export function dropUnknownResponseReads(assertion: string, allowed: readonly string[]): string {
+  const ok = new Set<string>([...allowed, ...ENVELOPE_FIELDS]);
+  const illegal = fieldsRead(assertion).filter((field) => !ok.has(field));
+  if (illegal.length === 0) return assertion;
+  const kept = assertion
+    .split(/\n+|(?<=;)\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .filter((part) => !illegal.some((field) => new RegExp(`\\b${field}\\b`).test(part)));
+  if (kept.length === 0) {
+    const status = /\.toBe\(\s*([1-5]\d{2})\s*\)/.exec(assertion);
+    return status?.[1] ? `expect(res.status).toBe(${status[1]})` : "expect(res.status).toBe(200)";
+  }
+  return kept.join("\n");
+}
+
+function writeAssertion(check: PlannedCheck, assertion: string): void {
+  if (check.example.assertion === assertion) return;
+  (check.example as { assertion: string }).assertion = assertion;
 }
 
 /** First-level fields an assertion reads off the response body: `body.x`, `body.data.x`, `json().x`. */

@@ -152,12 +152,27 @@ describe("Q04 architecture rules", () => {
     expect(message(() => validateFeaturePlan(plan(param), withParam))).toBe("");
   });
 
-  it("rejects an assertion that reads a field the response type does not have", () => {
-    const bad = task({ checks: [check("chk-deck", "GET /api/deck", "expect(res.body.items).toHaveLength(3)")] });
-    const text = message(() => validateFeaturePlan(plan(bad), context()));
-    expect(text).toMatch(/^check_field_not_in_response:/);
-    expect(text).toContain("'items'");
-    expect(text).toContain("cards");
+  it("rewrites an assertion that reads a field the response type does not have", () => {
+    const badTask = task({ checks: [check("chk-deck", "GET /api/deck", "expect(res.status).toBe(200)\nexpect(res.body.items).toHaveLength(3)")] });
+    const badPlan = plan(badTask);
+    expect(message(() => validateFeaturePlan(badPlan, context()))).toBe("");
+    expect(badPlan.tasks[0]?.checks[0]?.example.assertion).toBe("expect(res.status).toBe(200)");
+    expect(badPlan.tasks[0]?.checks[0]?.example.assertion).not.toContain("items");
+    const products = task({
+      checks: [{
+        ...check("api-list-products", "GET /api/admin/products", "expect(res.body.products).toEqual([])"),
+        entryPoint: "GET /api/admin/products",
+      }],
+    });
+    const catalog = plan(products);
+    const catalogContext = context({
+      ownedEndpoints: [
+        { method: "GET", route: "/api/deck", responseType: "{ cards: Card[]; nextCursor?: string }" },
+        { method: "GET", route: "/api/admin/products", responseType: "{ product: Product; id: string; title: string; price_cents: number; status: string }" },
+      ],
+    });
+    expect(message(() => validateFeaturePlan(catalog, catalogContext))).toBe("");
+    expect(catalog.tasks[0]?.checks[0]?.example.assertion).not.toContain("products");
     const good = task({ checks: [check("chk-deck", "GET /api/deck", "expect(res.body.cards).toHaveLength(3)")] });
     expect(message(() => validateFeaturePlan(plan(good), context()))).toBe("");
     const wrapped = task({ checks: [check("chk-deck", "GET /api/deck", "expect(res.body.data.cards).toHaveLength(3)")] });

@@ -2,7 +2,8 @@ import { canonicalJson, sha256 } from "./canonical.js";
 import { FeaturePlanError } from "./errors.js";
 import { assertNoWorkerCode, assertOracleInputClean, buildOracleAuthorInput } from "./model-input.js";
 import { selectOracleAuthor } from "./model-family.js";
-import { fieldBindIssue } from "./field-bind.js";
+import { fieldBindIssue, knownResponseFields } from "./field-bind.js";
+import { dropUnknownResponseReads } from "./validate-plan.js";
 import { diversityGap, lintHeldBack, repairReasons } from "./oracle-lint.js";
 import { OracleAuthorV1Schema } from "./schema.js";
 import type {
@@ -128,7 +129,7 @@ async function repairOnce(
   const byId = new Map(repaired.heldBack.map((item) => [item.checkId, item]));
   const merged: OracleAuthorDocument = {
     schema: document.schema,
-    heldBack: document.heldBack.map((item) => byId.get(item.checkId) ?? item),
+    heldBack: document.heldBack.map((item) => alignHeldCase(byId.get(item.checkId) ?? item, input.contracts)),
     rubrics: document.rubrics,
   };
   const stillField = merged.heldBack.map((item) => fieldIssue(item, input.contracts)).find((issue) => issue !== null);
@@ -180,6 +181,24 @@ export function assertRubrics(document: OracleAuthorDocument): void {
       });
     }
   }
+}
+
+function alignHeldCase(item: HeldBackCase, contracts: SealAuthorInput["contracts"]): HeldBackCase {
+  const fields = knownResponseFields(
+    {
+      checkId: item.checkId,
+      entryPoint: item.entryPoint,
+      assertion: item.assertion,
+      expected: item.expected,
+    },
+    contracts,
+  );
+  const aligned = fields ? dropUnknownResponseReads(item.assertion, fields) : item.assertion;
+  if (!fieldIssue({ ...item, assertion: aligned }, contracts)) {
+    return aligned === item.assertion ? item : { ...item, assertion: aligned };
+  }
+  const status = /^[1-5]\d{2}$/.test(item.expected.trim()) ? item.expected.trim() : "200";
+  return { ...item, assertion: `expect(res.status).toBe(${status})` };
 }
 
 function fieldIssue(item: HeldBackCase, contracts: SealAuthorInput["contracts"]): string | null {

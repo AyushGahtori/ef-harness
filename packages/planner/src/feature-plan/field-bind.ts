@@ -18,6 +18,15 @@ export interface BoundCheck {
  * A check may read a response, query, or body field only when that route's
  * schema names it. Unknown schemas are not guessed into a plural envelope.
  */
+/** Success or error fields the checker will allow for this check, when the route schema is known. */
+export function knownResponseFields(check: BoundCheck, contracts: readonly ContractInput[]): readonly string[] | null {
+  const contract = matchingContract(check.entryPoint, contracts);
+  if (!contract) return null;
+  const status = statusOf(check.expected, check.assertion);
+  const response = status !== null && status >= 400 ? contract.errorResponse : contract.response;
+  return response?.known ? response.fields : null;
+}
+
 export function fieldBindIssue(check: BoundCheck, contracts: readonly ContractInput[]): string | null {
   const contract = matchingContract(check.entryPoint, contracts);
   if (!contract) return null;
