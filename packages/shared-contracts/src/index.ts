@@ -465,6 +465,7 @@ export {
   parseContractOutput,
   withHonestExit,
 } from "./prompts/index.js";
+export { definePrompt, promptHashTable, promptTextHash, promptVersionId, type PromptEntry } from "./prompts/prompt-entry.js";
 export type {
   ApprovedBasis,
   AskOwnerResponderV1,

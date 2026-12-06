@@ -136,3 +136,5 @@ export {
   countSentences,
   estimatePromptTokens,
 } from "./text-bounds.js";
+
+export { definePrompt, promptHashTable, promptTextHash, promptVersionId, type PromptEntry } from "./prompt-entry.js";

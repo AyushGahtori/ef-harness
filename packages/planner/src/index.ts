@@ -1196,6 +1196,7 @@ export type {
   SpendGuard,
 } from "./plan-preview/index.js";
 export * from "./plan-quality/index.js";
+export { PLANNER_PROMPTS } from "./prompts/index.js";
 export {
   MAX_NARRATIVE_REPAIRS,
   NARRATIVE_PROMPT_VERSION,

@@ -141,6 +141,7 @@ export class ModelSession {
         ...(input.stage !== undefined ? { stage: input.stage } : {}),
         ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        ...(this.spec.promptVersion !== undefined ? { promptVersion: this.spec.promptVersion } : {}),
       });
       // Both turns are written only after a successful call, so a failure leaves no dangling user turn.
       const promptVersion = this.spec.promptVersion;

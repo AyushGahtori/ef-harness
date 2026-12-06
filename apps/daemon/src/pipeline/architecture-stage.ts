@@ -1,3 +1,5 @@
+import { SYSTEM_ARCHITECT_PROMPT_ENTRY } from "../prompts/system-architect.js";
+import { SYSTEM_ARCHITECT_ZONE2_PROMPT } from "../prompts/system-architect.js";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { EDGE_TYPES, NODE_KINDS, bindKnowledgeGraph } from "@ef-harness/db";
 import {
@@ -40,21 +42,9 @@ import type { ConversationMessage } from "@ef-harness/worker-loop";
 const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
 const VALID_EDGE_TYPES = new Set<string>(EDGE_TYPES.map((entry) => entry.type));
 
-const SYSTEM_ARCHITECT_ZONE2 =
-  "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.";
+const SYSTEM_ARCHITECT_ZONE2 = SYSTEM_ARCHITECT_ZONE2_PROMPT.text;
 
-const SYSTEM_ARCHITECT_PROMPT = [
-  "You are the EF Harness system architect.",
-  "Design a complete, thorough, cohesive, production-grade system architecture that faithfully implements every aspect of the user's product brief, settled decisions, requirements, and research facts.",
-  "Define concrete, normalized database entities with complete columns, types, nullability, and foreign-key relations (owned by exactly one feature).",
-  "Define concrete typed contracts (request/response shapes, auth guarantees, error semantics) across every feature boundary and seams connecting producers to consumers.",
-  "Define realistic routes (both http_route and page_route), domain events, env_manifest entries, operational risks, enforceable cross-cutting rules, and grounded adrs citing real decision/research IDs.",
-  "Ensure feature_map decomposes the product cleanly into cohesive vertical features with an acyclic depends_on graph where EVERY requirement ID is implemented by the feature that truly owns it.",
-  "Return strictly ONE valid JSON object matching the closed system-architect@1 skeleton contract (no markdown prose, no extra keys).",
-  "Required top-level keys: components, entities, contracts, rules, conventions, env_manifest, risks, topology, stack, auth, feature_map, seams, diagrams, adrs, events, routes, error_envelope, response_convention, rewrites.",
-  "Include both context and data_flow Mermaid diagrams.",
-  "Honor explicit negative scope constraints strictly. Do not invent negative constraints from delegated defaults.",
-].join(" ");
+const SYSTEM_ARCHITECT_PROMPT = SYSTEM_ARCHITECT_PROMPT_ENTRY.text;
 
 export interface ArchitectureIssue {
   readonly code: string;

@@ -339,7 +339,7 @@ function dedupe(violations: readonly ArchitectureViolation[]): ArchitectureViola
   return unique;
 }
 
-const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
+export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   "Return strictly ONE JSON object (no markdown prose, no extra keys anywhere).",
   "Closed top-level schema (19 required keys plus the optional flows key; all required unless returning honest blocked exit):",
   "{",

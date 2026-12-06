@@ -1,0 +1,54 @@
+{
+  "domain-spec.system": {
+    "version": "1.0.0",
+    "sha256": "cef05b0ece180d549f746bc4e06468e1eadabd13c701a7deb280c405215d5731"
+  },
+  "feature-planner.schema-guide": {
+    "version": "1.0.0",
+    "sha256": "fa79fcdbf2d1922005f30ec94ee38046e0791063aac57af17bd8fffe83639a95"
+  },
+  "oracle-author.schema-guide": {
+    "version": "1.0.0",
+    "sha256": "253bdd34a1c50b81a5833483f1f87ff32dea9f67a710d91c8284722558538c47"
+  },
+  "role.architect": {
+    "version": "1.0.0",
+    "sha256": "1d3139a333a2ba47eb82e47e1fd980a2752dd7e90058ca7e876c1eefbe77d597"
+  },
+  "role.discoveryPrimary": {
+    "version": "1.0.0",
+    "sha256": "eb17dc5d7c9469f004484c9c4d279e61f7fc068b27eb116d5d04e0ae32622fbb"
+  },
+  "role.discoveryStrongerReviewer": {
+    "version": "1.0.0",
+    "sha256": "124fca7efbce791ba8861c473ad451115910e0c6bffe6e556c2720f317fd70fb"
+  },
+  "role.featurePlanner": {
+    "version": "1.0.0",
+    "sha256": "9858f67b53bd14e78e92b43a59c72e0d3cd67fae2d4482450355bb8b64ebd720"
+  },
+  "role.narrativeWriter": {
+    "version": "1.0.0",
+    "sha256": "c80fd3ec7829ee5e1fdd472ce39ae797bd0e66aaac3862d3a3f260f1ee99d9ec"
+  },
+  "role.planner": {
+    "version": "1.0.0",
+    "sha256": "112e0bb5f247c6b077999acd21350d97b9af446086293fe5025fd7860ab03758"
+  },
+  "role.taskAuthor": {
+    "version": "1.0.0",
+    "sha256": "8e6936d2877edf1c9ba3d6cb449da38ae15d6f69aaabb0c736f22d143c9e4411"
+  },
+  "role.worker": {
+    "version": "1.0.0",
+    "sha256": "af90e6355688b06fa0b9a1371c096b88ed278181162b4b01ebbb41eb0efbdf76"
+  },
+  "system-architect.role": {
+    "version": "1.0.0",
+    "sha256": "23abd45fa32a8de30b49507cd9e647f201d35d4beb4bd12352c45400e510325f"
+  },
+  "system-architect.zone2": {
+    "version": "1.0.0",
+    "sha256": "f393644e0fe621e88899add44a4b5bd84bf0a9211526af5e76dffd61773c9da1"
+  }
+}

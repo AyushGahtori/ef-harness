@@ -1,0 +1,30 @@
+{
+  "narrative-writer.role": {
+    "version": "1.0.0",
+    "sha256": "3e24d8e952384bbf540a7786afba802efcbab4d62ba78c8d05d4ef25fd62814c"
+  },
+  "narrative-writer.schema-guide": {
+    "version": "1.0.0",
+    "sha256": "59f441bb2e2fb63213cc2352b841bb8f5efe94da32a20458f30f2231c16df3b4"
+  },
+  "narrative-writer.stage-guide": {
+    "version": "1.0.0",
+    "sha256": "a62262e8666cefe08543103dc010bef9cd2e5183297ae632181833e5b1bd87be"
+  },
+  "system-architect.schema-guide": {
+    "version": "1.0.0",
+    "sha256": "c6e5e77f8609e58da126f474655dc0c80a636d5917eceb73b41e658388bbc9e7"
+  },
+  "task-author.role": {
+    "version": "1.0.0",
+    "sha256": "747fa78269f7dbd022b9a8454f13cfe7375506fa756246a7de7f5c25b5b76843"
+  },
+  "task-author.schema-guide": {
+    "version": "1.0.0",
+    "sha256": "a95cac5d8749667d332652cf99c45dd749c03b49dd8b3538cd6646b44a4469be"
+  },
+  "task-author.stage-guide": {
+    "version": "1.0.0",
+    "sha256": "a62262e8666cefe08543103dc010bef9cd2e5183297ae632181833e5b1bd87be"
+  }
+}
