@@ -1053,12 +1053,19 @@ export class HarnessDaemon {
 
   private statusBody(): unknown {
     const view = this.task.view(this.windowCount());
+    // Fusion M1: a build in any project keeps the daemon busy, not only the foreground one.
+    const anyBuild = (this.contexts?.all() ?? []).some((context) => context.build.isRunning);
     return {
       daemonVersion: this.opts.daemonVersion,
       pid: process.pid,
       pipe: this.opts.pipePath,
       sandbox: view.sandbox,
       windows: this.windowCount(),
+      // Where the event stream stands, so a client can subscribe from "now" without a snapshot (which would open
+      // a project when none is open yet).
+      latestSeq: this.latestSeq(),
+      streamEpoch: this.epoch,
+      anyBuildRunning: anyBuild,
       // The simulated task is not the whole story: a real build or a running pipeline stage means the
       // daemon is busy, and the shell enables Pause/Stop from this field.
       buildRunning: this.buildCoordinator?.isRunning === true,

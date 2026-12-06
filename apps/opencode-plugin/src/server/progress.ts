@@ -76,6 +76,8 @@ export class ProgressFeed {
     private readonly post: SyntheticPoster,
     private readonly log: PluginLog,
     private readonly onMilestone?: (milestone: Milestone, event: HarnessdEvent) => void,
+    /** Fusion M1: only this folder's project's events (and daemon-wide ones) belong in this folder's sessions. */
+    private readonly accepts: (event: HarnessdEvent) => boolean = () => true,
   ) {}
 
   start(): void {
@@ -92,6 +94,7 @@ export class ProgressFeed {
   }
 
   private onEvent(event: HarnessdEvent): void {
+    if (!this.accepts(event)) return;
     const milestone = milestoneFor(event);
     if (!milestone || this.posted.has(milestone.key)) return;
     this.posted.add(milestone.key);

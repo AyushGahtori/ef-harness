@@ -11,6 +11,20 @@ export interface HarnessdEvent {
   readonly [key: string]: unknown;
 }
 
+/** harnessd's project-scoped calls (`isProjectScoped` in apps/daemon/src/bootstrap/daemon-server.ts). */
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev."];
+const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+
+export function isProjectScoped(method: string): boolean {
+  return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
+/** Adds `projectId` to a project-scoped call unless the caller already named one. */
+export function withProject(method: string, params: Record<string, unknown>, projectId: string | null): Record<string, unknown> {
+  if (projectId === null || !isProjectScoped(method) || typeof params.projectId === "string") return params;
+  return { ...params, projectId };
+}
+
 export interface CallOptions {
   /** Mutating methods carry an op id so a retried call is a no-op on the daemon. */
   readonly opId?: string;
@@ -32,6 +46,11 @@ export class HarnessdClient extends EventEmitter {
   private closed = false;
   /** Awaited before every public call: lets the plugin start harnessd lazily and retry a failed start. */
   gate: (() => Promise<void>) | undefined;
+  /**
+   * The EF project this plugin instance works on (fusion M1). When it returns an id, every project-scoped call
+   * names it, so harnessd answers for this folder's project whatever its foreground project is.
+   */
+  projectScope: (() => string | null) | undefined;
 
   constructor(
     private readonly config: EfPluginConfig,
@@ -90,7 +109,7 @@ export class HarnessdClient extends EventEmitter {
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}, options: CallOptions = {}): Promise<T> {
     if (this.gate) await this.gate();
-    return this.rawCall<T>(method, params, options);
+    return this.rawCall<T>(method, withProject(method, params, this.projectScope?.() ?? null), options);
   }
 
   private async rawCall<T>(method: string, params: Record<string, unknown>, options: CallOptions = {}): Promise<T> {
@@ -123,6 +142,14 @@ export class HarnessdClient extends EventEmitter {
   }
 
   private async rebase(): Promise<void> {
+    // daemon.status names the stream position without opening a project (fusion M1); older daemons do not, so
+    // the snapshot stays the fallback.
+    const status = await this.rawCall<{ latestSeq?: number; streamEpoch?: number }>("daemon.status", {}).catch(() => null);
+    if (status && typeof status.latestSeq === "number" && typeof status.streamEpoch === "number") {
+      this.lastSeq = status.latestSeq;
+      this.epoch = status.streamEpoch;
+      return;
+    }
     const snapshot = await this.rawCall<{ as_of_seq?: number; stream_epoch?: number }>("snapshot.get", {});
     this.lastSeq = typeof snapshot.as_of_seq === "number" ? snapshot.as_of_seq : 0;
     this.epoch = typeof snapshot.stream_epoch === "number" ? snapshot.stream_epoch : 0;
