@@ -1,3 +1,4 @@
+import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import {
   TOUCHES_TAGS,
   countSkeletonWords,
@@ -13,6 +14,7 @@ import {
   MAX_REPAIR_PASSES,
   PHASE0_FOUNDATION,
   type ArchitectModelPort,
+  type ArchitectRequestKind,
   type ArchitectureViolation,
   type SynthesisInput,
   type SynthesisResult,
@@ -26,6 +28,7 @@ export interface SynthesizerOptions {
   readonly store?: ArchitectureStore;
   readonly contradictions?: { activeConflictCount(store: ArchitectureStore): number };
   readonly now?: () => number;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
 export class SystemArchitectureSynthesizer {
@@ -33,6 +36,7 @@ export class SystemArchitectureSynthesizer {
   private readonly model: ArchitectModelPort;
   private readonly contradictions: { activeConflictCount(store: ArchitectureStore): number };
   private readonly now: () => number;
+  private readonly onLog: SynthesizerOptions["onLog"];
   private readonly gate = new DeterministicArchConsistencyGate();
 
   constructor(options: SynthesizerOptions) {
@@ -40,6 +44,7 @@ export class SystemArchitectureSynthesizer {
     this.store = options.store ?? openArchitectureStore();
     this.contradictions = options.contradictions ?? graphContradictionEngine();
     this.now = options.now ?? (() => 1_700_000_000_000);
+    this.onLog = options.onLog;
   }
 
   async synthesize(input: SynthesisInput): Promise<SynthesisResult> {
@@ -67,8 +72,14 @@ export class SystemArchitectureSynthesizer {
     let passes = seededDraft.length > 0 ? 1 : 0;
     let lastDraftRaw =
       seededDraft.length > 0
-        ? await this.complete(input, 1, input.initialViolations ?? [], seededDraft)
-        : await this.complete(input, 0, [], "");
+        ? await this.complete(input, {
+            kind: "synthesis",
+            repairPass: 1,
+            violations: input.initialViolations ?? [],
+            instruction: buildSeededInstruction(input.initialViolations ?? [], seededDraft),
+          })
+        : await this.complete(input, { kind: "synthesis", repairPass: 0, violations: [] });
+    let baseDraft = isJsonObject(lastDraftRaw) ? lastDraftRaw : "";
     let parsed = parseArchitectOutput(lastDraftRaw);
     let skeleton: SystemSkeleton | null = parsed.kind === "skeleton" ? parsed.skeleton : null;
     let blocking = this.openingViolations(parsed, input);
@@ -79,7 +90,8 @@ export class SystemArchitectureSynthesizer {
 
     while (passes < MAX_REPAIR_PASSES && blocking.some((item) => isRepairable(item.code))) {
       passes += 1;
-      lastDraftRaw = await this.complete(input, passes, blocking, lastDraftRaw);
+      lastDraftRaw = await this.repairDraft(input, passes, blocking, baseDraft);
+      if (isJsonObject(lastDraftRaw)) baseDraft = lastDraftRaw;
       parsed = parseArchitectOutput(lastDraftRaw);
       if (parsed.kind === "blocked") {
         blocking = [...parsed.violations];
@@ -155,17 +167,66 @@ export class SystemArchitectureSynthesizer {
 
   private async complete(
     input: SynthesisInput,
-    repairPass: number,
-    violations: readonly ArchitectureViolation[],
-    previousDraft: string,
+    request: {
+      readonly kind: ArchitectRequestKind;
+      readonly repairPass: number;
+      readonly violations: readonly ArchitectureViolation[];
+      readonly instruction?: string;
+    },
   ): Promise<string> {
+    const synthesisInput = buildSynthesisInput(input);
     return this.model.complete({
       attempt: "system-architect@1",
-      step: repairPass,
+      step: request.repairPass,
       contractId: "system-architect@1",
+      repairPass: request.repairPass,
+      violations: request.violations,
+      kind: request.kind,
+      synthesisInput,
+      ...(request.instruction !== undefined ? { instruction: request.instruction } : {}),
+      prompt: request.instruction === undefined ? synthesisInput : `${synthesisInput}\n${request.instruction}`,
+    });
+  }
+
+  /**
+   * One repair pass. The model is asked for a JSON Patch against its own last draft (already in the
+   * conversation). A patch that fails to parse or apply gets one corrected retry, then one full
+   * regeneration. A response that is not patch-shaped is taken as a full draft, as before.
+   * Returns the full draft text.
+   */
+  private async repairDraft(
+    input: SynthesisInput,
+    repairPass: number,
+    violations: readonly ArchitectureViolation[],
+    baseDraft: string,
+  ): Promise<string> {
+    if (baseDraft === "") {
+      return this.regenerate(input, repairPass, violations, "the previous output was not a JSON object");
+    }
+    let instruction = buildRepairInstruction(violations, repairPass);
+    let lastReason = "";
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const raw = await this.complete(input, { kind: "repair", repairPass, violations, instruction });
+      const outcome = applyRepairResponse(raw, baseDraft);
+      if (outcome.kind === "draft") return outcome.draft;
+      lastReason = outcome.reason;
+      instruction = buildPatchRetryInstruction(outcome.reason);
+    }
+    return this.regenerate(input, repairPass, violations, lastReason);
+  }
+
+  private async regenerate(
+    input: SynthesisInput,
+    repairPass: number,
+    violations: readonly ArchitectureViolation[],
+    reason: string,
+  ): Promise<string> {
+    this.onLog?.("warn", "architecture.repair.full_regeneration", { repairPass, reason });
+    return this.complete(input, {
+      kind: "regenerate",
       repairPass,
       violations,
-      prompt: buildPrompt(input, repairPass, violations, previousDraft),
+      instruction: buildRegenerationInstruction(violations, repairPass),
     });
   }
 
@@ -313,12 +374,8 @@ const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   "- Every adr.justified_by must be non-empty and cite supplied decision or research IDs.",
 ].join("\n");
 
-function buildPrompt(
-  input: SynthesisInput,
-  repairPass: number,
-  violations: readonly ArchitectureViolation[],
-  previousDraft: string,
-): string {
+/** The stable part of every request of one run: guide, decisions, requirements, research, rules. */
+export function buildSynthesisInput(input: SynthesisInput): string {
   const lines = [
     "contract: system-architect@1",
     "Design a complete, thorough, cohesive, production-grade system architecture that faithfully implements every aspect of the user's product brief, settled decisions, requirements, and research facts.",
@@ -354,18 +411,73 @@ function buildPrompt(
       `observed: ${(input.observedSubsystems ?? []).map((item) => `${item.id} ${item.level} ${item.path}`).join("; ")}`,
     );
   }
-  if (repairPass > 0) {
-    lines.push(`repair pass ${repairPass} of ${MAX_REPAIR_PASSES}`);
-    lines.push(`violations: ${JSON.stringify(violations)}`);
-    const prior = previousDraft.length > 40_000 ? previousDraft.slice(0, 40_000) : previousDraft;
-    if (prior.trim().length > 0) {
-      lines.push(
-        "Repair ONLY the listed violations in your previous architecture JSON below. Preserve all valid components, entities, contracts, routes, events, ADRs, and diagrams — do not shrink or degrade the architecture.",
-      );
-      lines.push(prior);
-    }
-  }
   return lines.join("\n");
+}
+
+/** The volatile repair turn: violations plus a request for a patch, never the draft itself. */
+export function buildRepairInstruction(violations: readonly ArchitectureViolation[], repairPass: number): string {
+  return [
+    `repair pass ${repairPass} of ${MAX_REPAIR_PASSES}`,
+    `violations: ${JSON.stringify(violations)}`,
+    'Reply with ONLY one JSON object { "patch": [ ... ] } holding RFC 6902 operations (add, remove, replace, move, copy, test) against your previous architecture JSON (the last full draft in this conversation).',
+    "Touch only the paths the violations name. Do not resend the architecture and do not shrink or degrade anything that is already valid.",
+  ].join("\n");
+}
+
+function buildPatchRetryInstruction(reason: string): string {
+  return [
+    `Your patch could not be used: ${reason}`,
+    'Reply again with ONLY one JSON object { "patch": [ ... ] } of RFC 6902 operations whose paths exist in your previous architecture JSON.',
+  ].join("\n");
+}
+
+function buildRegenerationInstruction(violations: readonly ArchitectureViolation[], repairPass: number): string {
+  return [
+    `repair pass ${repairPass} of ${MAX_REPAIR_PASSES}: patching failed, so return the complete corrected architecture now.`,
+    `violations: ${JSON.stringify(violations)}`,
+    "Return ONE full JSON object matching system-architect@1 (not a patch) that fixes the violations. Preserve all valid components, entities, contracts, routes, events, ADRs, and diagrams.",
+  ].join("\n");
+}
+
+function buildSeededInstruction(violations: readonly ArchitectureViolation[], draft: string): string {
+  return [
+    "repair pass 1 (seeded draft)",
+    `violations: ${JSON.stringify(violations)}`,
+    "Repair ONLY the listed violations in the architecture JSON below. Preserve all valid components, entities, contracts, routes, events, ADRs, and diagrams — do not shrink or degrade the architecture.",
+    draft,
+  ].join("\n");
+}
+
+function isJsonObject(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+type RepairOutcome = { readonly kind: "draft"; readonly draft: string } | { readonly kind: "failed"; readonly reason: string };
+
+/** Applies a patch-shaped response to the base draft; anything else is passed through as a full draft. */
+export function applyRepairResponse(raw: string, baseDraft: string): RepairOutcome {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return { kind: "draft", draft: raw };
+  }
+  const isPatchShaped =
+    Array.isArray(value) ||
+    (typeof value === "object" && value !== null && "patch" in value && !("components" in value));
+  if (!isPatchShaped) return { kind: "draft", draft: raw };
+  try {
+    const ops = parsePatchResponse(value);
+    return { kind: "draft", draft: JSON.stringify(applyJsonPatch(JSON.parse(baseDraft) as unknown, ops)) };
+  } catch (error) {
+    const reason = error instanceof JsonPatchError ? error.message : error instanceof Error ? error.message : String(error);
+    return { kind: "failed", reason };
+  }
 }
 
 function truncatePromptText(value: string, maxChars: number): string {

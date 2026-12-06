@@ -1,4 +1,5 @@
 import type { ConversationMessage, ReasoningEffort } from "@ef-harness/worker-loop";
+import type { LiveThinkingStage } from "../diagnostics/live-activity.js";
 import type { GatewayRole, GatewayTurnInput, GatewayTurnResult } from "./model-gateway.js";
 import { snapshotText, type PromptLayout } from "./prompt-layout.js";
 import { sha256Hex, type ModelSessionStore, type SessionRecord, type SessionTurn } from "./model-session-store.js";
@@ -33,6 +34,9 @@ export interface AskInput {
   readonly expectJson?: boolean;
   readonly taskId?: string;
   readonly feature?: string;
+  readonly allowUnparsedJson?: boolean;
+  readonly stage?: LiveThinkingStage;
+  readonly activityLabel?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -130,6 +134,9 @@ export class ModelSession {
         ...(input.effort !== undefined ? { reasoningEffort: input.effort } : {}),
         ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
         ...(input.feature !== undefined ? { feature: input.feature } : {}),
+        ...(input.allowUnparsedJson === true ? { allowUnparsedJson: true } : {}),
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
+        ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
       });
       // Both turns are written only after a successful call, so a failure leaves no dangling user turn.

@@ -24,9 +24,15 @@ import type {
 import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
+import type { ModelSession } from "../models/model-session.js";
+import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../models/model-session-store.js";
+import type { ConversationMessage } from "@ef-harness/worker-loop";
 
 const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
 const VALID_EDGE_TYPES = new Set<string>(EDGE_TYPES.map((entry) => entry.type));
+
+const SYSTEM_ARCHITECT_ZONE2 =
+  "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.";
 
 const SYSTEM_ARCHITECT_PROMPT = [
   "You are the EF Harness system architect.",
@@ -208,7 +214,7 @@ export class ArchitectureStage {
       };
     }
 
-    const model = this.resolveModel(input.model);
+    const model = this.resolveModel(input.model, projectId, revisionId);
     const ownsStore = this.injectedStore === undefined;
     const store = this.injectedStore ?? openArchitectureStore();
 
@@ -218,6 +224,7 @@ export class ArchitectureStage {
         model,
         store,
         now: this.now,
+        ...(this.onLog !== undefined ? { onLog: this.onLog } : {}),
       });
 
       const synthesis = await synthesizer.synthesize(synthesisInput);
@@ -384,30 +391,73 @@ export class ArchitectureStage {
     }
   }
 
-  private resolveModel(override?: ArchitectModelPort): ArchitectModelPort {
+  private resolveModel(override: ArchitectModelPort | undefined, projectId: string, revisionId: string): ArchitectModelPort {
     if (override) return override;
     if (this.defaultModel) return this.defaultModel;
     if (this.modelGateway) {
-      const strongAdapter = this.modelGateway.adapterForRole("planner");
+      const gateway = this.modelGateway;
+      const strongAdapter = gateway.adapterForRole("planner");
+      const sessionDb = sessionDbFromWriter(this.stateDb.writer);
+      const sessions = hasSessionTables(sessionDb) ? gateway.sessions(new ModelSessionStore(sessionDb, this.now)) : undefined;
+      let session: ModelSession | undefined;
+      // Without the v3 tables the conversation is kept in memory for the length of the run.
+      const memory: ConversationMessage[] = [];
+      const profileFor = (request: ArchitectModelRequest) =>
+        request.kind === "repair"
+          ? ({ kind: "patch_repair" } as const)
+          : ({ kind: "architecture", criticality: "critical", retryAttempt: request.repairPass } as const);
+      const instructionFor = (request: ArchitectModelRequest): string =>
+        request.kind === "synthesis"
+          ? [request.synthesisInput, request.instruction].filter((part) => part !== undefined && part !== "").join("\n")
+          : (request.instruction ?? "");
       return {
         complete: async (request: ArchitectModelRequest): Promise<string> => {
-          const result = await strongAdapter.completeTurn({
-            systemPrompt: SYSTEM_ARCHITECT_PROMPT,
-            zone2:
-              "Output strictly one valid JSON object matching system-architect@1. Do not emit markdown prose.",
-            messages: [{ role: "user", text: request.prompt }],
+          const common = {
             expectJson: true,
             allowUnparsedJson: true,
             feature: "system-architecture",
             stage: "architecture",
             activityLabel: "Architecture",
-            taskProfile: {
-              kind: "architecture",
-              criticality: "critical",
-              retryAttempt: request.repairPass,
-            },
-          });
-          return result.parsed ? JSON.stringify(result.parsed) : result.text;
+          } as const;
+          const instruction = instructionFor(request);
+          let parsed: Record<string, unknown> | undefined;
+          let text: string;
+          if (sessions !== undefined) {
+            if (request.kind === "synthesis" || session === undefined) {
+              const spec = {
+                projectId,
+                stage: "architecture",
+                key: "system",
+                revision: revisionId,
+                role: "planner",
+                rolePrompt: SYSTEM_ARCHITECT_PROMPT,
+                stageGuide: SYSTEM_ARCHITECT_ZONE2,
+                promptVersion: "system-architect@1",
+              } as const;
+              session = sessions.open(spec);
+              // A re-run at the same revision starts a fresh conversation; the old one stays for audit.
+              if (session.history().length > 0) {
+                session.close();
+                session = sessions.open(spec);
+              }
+            }
+            const result = await session.ask({ instruction, taskProfile: profileFor(request), ...common });
+            parsed = result.parsed;
+            text = result.text;
+          } else {
+            const result = await strongAdapter.completeTurn({
+              systemPrompt: SYSTEM_ARCHITECT_PROMPT,
+              zone2: SYSTEM_ARCHITECT_ZONE2,
+              messages: [...(request.kind === "synthesis" ? [] : memory), { role: "user", text: instruction }],
+              taskProfile: profileFor(request),
+              ...common,
+            });
+            if (request.kind === "synthesis") memory.length = 0;
+            memory.push({ role: "user", text: instruction }, { role: "assistant", text: result.text });
+            parsed = result.parsed;
+            text = result.text;
+          }
+          return parsed ? JSON.stringify(parsed) : text;
         },
       };
     }

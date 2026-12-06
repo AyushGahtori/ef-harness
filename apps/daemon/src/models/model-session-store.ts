@@ -231,3 +231,31 @@ export class ModelSessionStore {
     this.db.prepare("UPDATE model_sessions SET status = 'closed' WHERE id = ?").run(sessionId);
   }
 }
+
+/** Adapts a state.db driver connection (`get`/`all`/`run` taking a params array) to {@link SessionDb}. */
+type DriverValue = string | number | bigint | null | Uint8Array;
+
+export function sessionDbFromWriter(writer: {
+  get(sql: string, params?: readonly DriverValue[]): unknown;
+  all(sql: string, params?: readonly DriverValue[]): unknown[];
+  run(sql: string, params?: readonly DriverValue[]): unknown;
+}): SessionDb {
+  return {
+    prepare: (sql) => ({
+      run: (...params) => writer.run(sql, params as DriverValue[]),
+      get: (...params) => writer.get(sql, params as DriverValue[]) as Record<string, unknown> | undefined,
+      all: (...params) => writer.all(sql, params as DriverValue[]) as Record<string, unknown>[],
+    }),
+  };
+}
+
+/** True when the connection has the v3 session tables. */
+export function hasSessionTables(db: SessionDb): boolean {
+  try {
+    db.prepare("SELECT 1 FROM model_sessions LIMIT 1").get();
+    db.prepare("SELECT 1 FROM model_session_turns LIMIT 1").get();
+    return true;
+  } catch {
+    return false;
+  }
+}

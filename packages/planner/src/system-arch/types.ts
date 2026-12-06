@@ -255,12 +255,27 @@ export interface SynthesisResult {
   readonly lastDraftRaw?: string;
 }
 
+/**
+ * `synthesis` starts the conversation (or re-seeds it from a given draft), `repair` asks for a JSON Patch
+ * against the last full draft, `regenerate` asks for one complete corrected draft after patches failed.
+ */
+export type ArchitectRequestKind = "synthesis" | "repair" | "regenerate";
+
 export interface ArchitectModelRequest {
   readonly attempt: string;
   readonly step: number;
   readonly contractId: "system-architect@1";
   readonly repairPass: number;
   readonly violations: readonly ArchitectureViolation[];
+  readonly kind: ArchitectRequestKind;
+  /** Stable part: guide, decisions, requirements, research, rules. Identical for every request of one run. */
+  readonly synthesisInput: string;
+  /** Volatile part: the repair or regeneration instruction, or a seeded draft. Absent on a plain first call. */
+  readonly instruction?: string;
+  /**
+   * `synthesisInput` followed by `instruction`, for ports that keep no conversation. It never holds the
+   * previous draft: a conversational port already has it as the last assistant turn.
+   */
   readonly prompt: string;
 }
 
