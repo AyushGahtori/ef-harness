@@ -1,0 +1,898 @@
+/** BuildCoordinator: one task attempt, from brief to verified candidate. */
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  CompletenessGateRunner,
+  createCompletenessGateRunner,
+  type ChangedFile,
+  type GateStaticAuditReport,
+} from "@ef-harness/completeness-gate";
+import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
+import { GitWorkspace, type SliceGraph } from "@ef-harness/planner";
+import { opencode } from "@ef-harness/runtime-adapters";
+import { sha256Hex, verifierLeafAudit, type HintLadderPayload } from "@ef-harness/verifier";
+import {
+  resolveDeepSeekTaskPolicy,
+  taskProfileForWorkerBand,
+} from "../models/task-model-policy.js";
+import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
+import { dispatchForeignRuntimeAttempt } from "./foreign-runtime-registry.js";
+import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
+import {
+  buildCheckCommand,
+  collectAcceptancePlan,
+  proveRedBeforeGreen,
+  type AcceptanceCheckSpec,
+  type AcceptancePlan,
+} from "./acceptance-checks.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { BuildCoordinator, BuildRunOptions, RuntimeProbeRecord } from "./build-coordinator.js";
+import {
+  assertAttemptContainment,
+  buildScopeAcceptanceScript,
+  normalizePosixRel,
+  type PlannedTaskRow,
+  projectDataDirOf,
+  randomHex,
+  readChangedWorkspaceFiles,
+  readPorcelain,
+  removeDirectoryWithRetry,
+  sqlAll,
+  sqlRun,
+  taskBandForPlannedTask,
+  toWorkerLevel,
+} from "./build-coordinator-support.js";
+
+export async function runSingleTask(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  governor: ThreePoolCapacityScheduler,
+  probe: RuntimeProbeRecord,
+  task: PlannedTaskRow,
+  options: BuildRunOptions,
+  retryCounts: Map<string, number>,
+): Promise<{
+  readonly taskId: string;
+  readonly outcome: "accepted" | "retry" | "failed" | "held";
+  readonly integrationSha?: string;
+}> {
+  if (self.paused || self.stopped || self.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
+    return { taskId: task.taskId, outcome: "held" };
+  }
+  if (task.writeScope.length === 0) {
+    self.emit([
+      {
+        type: "build.task_failed",
+        payload: { taskId: task.taskId, reason: "missing_write_scope" },
+      },
+    ]);
+    return { taskId: task.taskId, outcome: "failed" };
+  }
+
+  const attemptNumber = (retryCounts.get(task.taskId) ?? 0) + 1;
+  retryCounts.set(task.taskId, attemptNumber);
+  const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
+  const baseCommitSha = git.head("harness/integration");
+  const branchName = `harness/t/${task.taskId}/${attemptId}`;
+  const slotName = `wt-${task.taskId}-${attemptId}`;
+
+  await governor.admitThinking(task.taskId);
+  const configDir = path.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
+  let worktreePath = "";
+  let releaseMcp: (() => Promise<void>) | null = null;
+  const adapterRef: { current: opencode.OpenCodeRuntimeAdapter | null } = { current: null };
+  let sessionId: string | null = null;
+
+  try {
+    git.branch(branchName, baseCommitSha);
+    worktreePath = git.checkout(branchName, slotName);
+    self.ensureFeatureBranch(git, task.featureId, baseCommitSha);
+    // Create the directories the write scope names before the worker starts: opencode writes
+    // relative to the worktree root, and with no src/ directory it put the file next to README.md,
+    // outside the planned path, so every acceptance check then looked for a missing file.
+    for (const scopeEntry of task.writeScope) {
+      if (scopeEntry.includes("*")) continue;
+      const absoluteScope = path.join(worktreePath, scopeEntry);
+      const scopeDirectory =
+        path.extname(absoluteScope) === "" ? absoluteScope : path.dirname(absoluteScope);
+      try {
+        fs.mkdirSync(scopeDirectory, { recursive: true });
+      } catch {
+        // An entry outside the worktree is rejected by the completeness gate, not here.
+      }
+    }
+
+    // Capture the main repository state before the turn so a write that escapes the attempt
+    // worktree can be detected as a containment breach rather than silently ignored.
+    const mainRepoBaseline = readPorcelain(runtime.workspaceDir) ?? [];
+    self.recordAttemptClaim(
+      runtime.stateDb,
+      task,
+      attemptId,
+      attemptNumber,
+      probe.activeRuntime,
+      worktreePath,
+      baseCommitSha,
+    );
+    if (self.codingStartedAt === null) {
+      self.codingStartedAt = self.now();
+      self.emit([
+        {
+          type: "pipeline.stage",
+          payload: {
+            projectId: runtime.projectId,
+            workItemId: runtime.workItemId,
+            stage: "coding",
+            status: "started",
+            elapsedMs: 0,
+          },
+        },
+      ]);
+    }
+    self.emit([
+      { type: "build.task_started", payload: { taskId: task.taskId, attemptId, attemptNumber } },
+    ]);
+
+    const compiledBrief = self.compileNarrowBrief(
+      runtime,
+      task,
+      attemptId,
+      baseCommitSha,
+      retryCounts.get(`${task.taskId}:hint`),
+    );
+    const explicitSpec = options.sealedChecksProvider
+      ? await options.sealedChecksProvider({
+          taskId: task.taskId,
+          featureId: task.featureId,
+          worktreePath,
+        })
+      : {};
+    // Real checks come from `state.db`: visible `check` nodes reached through `verifies` edges and
+    // sealed held-back cases from the feature's hidden pool. The file-existence acceptance script
+    // exists only for a task that is explicitly smoke/phase0 scaffolding.
+    const plan = self.resolveAcceptancePlan(runtime, task, explicitSpec.checks);
+    const hasRealCheck =
+      plan.checks.length > 0 ||
+      explicitSpec.checkCommand !== undefined ||
+      explicitSpec.passCondition !== undefined;
+    const allowSmokeFallback = task.surface === "smoke";
+    if (!hasRealCheck && !allowSmokeFallback) {
+      self.emit([
+        {
+          type: "build.task_failed",
+          payload: {
+            taskId: task.taskId,
+            attemptId,
+            reason: "missing_required_checks",
+            requirements: task.implementsRequirementIds,
+            skipped: plan.skipped,
+          },
+        },
+      ]);
+      self.activeSessions.delete(attemptId);
+      return { taskId: task.taskId, outcome: "failed" };
+    }
+
+    const firstSpec = plan.checks[0];
+    const checkId = firstSpec?.checkId ?? explicitSpec.checkId ?? `chk-${task.taskId}-leaf`;
+    const requirementId =
+      firstSpec?.requirementId ??
+      explicitSpec.requirementId ??
+      task.implementsRequirementIds[0] ??
+      `req-${task.taskId}`;
+    const pinnedCommand =
+      firstSpec !== undefined
+        ? buildCheckCommand(firstSpec)
+        : (explicitSpec.checkCommand ?? [
+            process.execPath,
+            "-e",
+            buildScopeAcceptanceScript(task.writeScope),
+          ]);
+
+    const keyInfo = await self.readVaultKeyInMemory(runtime);
+    const baseConnection = await self.providerConnection(runtime, keyInfo);
+    // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
+    const attemptToken = crypto.randomBytes(16).toString("hex");
+    self.attemptTokens.set(attemptId, attemptToken);
+    const workerPolicy =
+      keyInfo?.provider === "deepseek"
+        ? resolveDeepSeekTaskPolicy(
+            taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
+          )
+        : null;
+    if (workerPolicy) {
+      self.attemptPolicies.set(attemptToken, {
+        model: workerPolicy.model,
+        reasoningEffort: workerPolicy.reasoningEffort,
+      });
+    }
+    const connection: opencode.ProviderConnection = keyInfo
+      ? {
+          ...baseConnection,
+          ...(workerPolicy ? { model: workerPolicy.model } : {}),
+          apiKey: attemptToken,
+        }
+      : baseConnection;
+
+    // One sandbox per attempt: it serves the leased `harness.run` tool, the red-before-green
+    // proof, and candidate verification.
+    const sandbox = await self.createCheckSandbox(runtime);
+    const mcpLease = await runtimeAcp.openAttemptMcpLease({
+      projectId: runtime.projectId,
+      taskId: task.taskId,
+      attemptId,
+      epoch: attemptNumber,
+      worktreePath,
+      baseCommit: baseCommitSha,
+      goal: task.title,
+      writeScope: task.writeScope,
+      tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
+      dependencies: runtimeAcp.createAttemptToolbox({
+        stateDb: runtime.stateDb,
+        projectId: runtime.projectId,
+        taskId: task.taskId,
+        attemptId,
+        epoch: attemptNumber,
+        worktreePath,
+        engine: sandbox.engine,
+        artifacts: sandbox.artifacts,
+        unsandboxedOptIn: self.sandboxChoice?.unsandboxedOptIn === true,
+      }),
+    });
+    releaseMcp = () => mcpLease.close();
+    // A real leased MCP endpoint per attempt: the old placeholder
+    // (http://127.0.0.1:18081/mcp) accepted nothing, so a live runtime stalled attaching to it.
+    const mcp: opencode.LeasedMcpAttachment = {
+      url: mcpLease.url,
+      bearerToken: mcpLease.bearerToken,
+    };
+
+    if (probe.activeRuntime !== "worker-loop") {
+      if (probe.activeRuntime === "opencode") {
+        fs.mkdirSync(configDir, { recursive: true });
+      }
+      const dispatched = await dispatchForeignRuntimeAttempt({
+        runtime: probe.activeRuntime,
+        attemptId,
+        taskId: task.taskId,
+        worktreePath,
+        configDir,
+        brief: compiledBrief,
+        writeScope: task.writeScope,
+        mustChecklist: [task.title, ...task.implementsRequirementIds],
+        pinnedBaseCommitSha: baseCommitSha,
+        connection,
+        mcp,
+        openCodeBinaryPath: probe.binaryPath,
+        openCodeJobs: self.jobs,
+        ...(options.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+        onOpenCodeAdapter: (created) => {
+          adapterRef.current = created;
+          self.activeAdapters.add(created);
+        },
+        onOpenCodeSession: (sid, mode, pid) => {
+          sessionId = sid;
+          self.notifyJobDegradation();
+          self.activeSessions.set(attemptId, {
+            sessionId: sid,
+            taskId: task.taskId,
+            attemptId,
+            mode,
+            status: "running",
+            pid,
+            worktreePath,
+            branchName,
+            adapter: adapterRef.current,
+          });
+          self.recordOpenCodeSessionId(runtime.stateDb, attemptId, sid, mode);
+        },
+      });
+      sessionId = dispatched.sessionId;
+
+      if (adapterRef.current !== null && sessionId !== null) {
+        const inspected = adapterRef.current.inspect(sessionId) as unknown as {
+          readonly decisions?: readonly unknown[];
+          readonly events?: readonly { readonly type?: string; readonly text?: string }[];
+          readonly stderr?: string;
+          readonly childEnv?: Readonly<Record<string, string>>;
+        };
+        const assistantText = (inspected.events ?? [])
+          .filter((event) => event.type === "assistant_delta")
+          .map((event) => event.text ?? "")
+          .join("");
+        self.emit([
+          {
+            type: "build.task_debug",
+            payload: {
+              taskId: task.taskId,
+              attemptId,
+              decisions: (inspected.decisions ?? []).length,
+              events: (inspected.events ?? []).length,
+              assistant: assistantText.slice(0, 400),
+              stderr: (inspected.stderr ?? "").slice(-400),
+            },
+          },
+        ]);
+
+        if (options.taskExecutor) {
+          await options.taskExecutor({
+            taskId: task.taskId,
+            featureId: task.featureId,
+            attemptId,
+            worktreePath,
+            brief: compiledBrief,
+            writeScope: task.writeScope,
+            baseCommitSha,
+            runtimeMode: probe.activeRuntime,
+            sessionId,
+            ...(inspected.childEnv !== undefined ? { childEnv: inspected.childEnv } : {}),
+          });
+        }
+      } else if (options.taskExecutor) {
+        await options.taskExecutor({
+          taskId: task.taskId,
+          featureId: task.featureId,
+          attemptId,
+          worktreePath,
+          brief: compiledBrief,
+          writeScope: task.writeScope,
+          baseCommitSha,
+          runtimeMode: probe.activeRuntime,
+          sessionId,
+        });
+      }
+
+      // Containment is asserted after every write path, including the injected test executor:
+      // a write that escapes the attempt worktree into the main repository must fail the attempt
+      // no matter which seam produced it.
+      const containment = assertAttemptContainment({
+        worktreePath,
+        mainRepoPath: runtime.workspaceDir,
+        mainRepoBaseline,
+        writeScope: task.writeScope,
+      });
+      if (containment !== null) {
+        self.emit([
+          {
+            type: "build.task_failed",
+            payload: {
+              taskId: task.taskId,
+              attemptId,
+              reason: containment.reason,
+              ...containment.detail,
+            },
+          },
+        ]);
+        self.activeSessions.delete(attemptId);
+        return { taskId: task.taskId, outcome: "failed" };
+      }
+    } else {
+      const worker = options.fallbackWorker ?? self.opts.fallbackWorker;
+
+      if (options.taskExecutor) {
+        await options.taskExecutor({
+          taskId: task.taskId,
+          featureId: task.featureId,
+          attemptId,
+          worktreePath,
+          brief: compiledBrief,
+          writeScope: task.writeScope,
+          baseCommitSha,
+          runtimeMode: "worker-loop",
+          sessionId: null,
+        });
+      } else if (worker) {
+        const fallbackRes = await worker.executeTask({
+          taskId: task.taskId,
+          featureId: task.featureId,
+          attemptId,
+          worktreePath,
+          brief: compiledBrief,
+          writeScope: task.writeScope,
+          baseCommitSha,
+          runtimeMode: "worker-loop",
+          sessionId: null,
+        });
+        if (!fallbackRes.ok) {
+          self.markAttemptOutcome(
+            runtime.stateDb,
+            task.taskId,
+            attemptId,
+            "CODING",
+            "rejected",
+            fallbackRes.summary,
+          );
+          return { taskId: task.taskId, outcome: "retry" };
+        }
+      } else {
+        await runNativeWorkerLoopAttempt({
+          stateDb: runtime.stateDb,
+          telemetryDb: runtime.telemetryDb,
+          git,
+          sandboxEngine: sandbox.engine,
+          sandboxArtifacts: sandbox.artifacts,
+          worktreePath,
+          taskId: task.taskId,
+          featureId: task.featureId,
+          attemptId,
+          attemptNumber,
+          epoch: attemptNumber,
+          baseCommitSha,
+          title: task.title,
+          brief: compiledBrief,
+          writeScope: task.writeScope,
+          requirements: task.implementsRequirementIds,
+          level: task.level,
+          provider: baseConnection.provider,
+          model: workerPolicy ? workerPolicy.model : baseConnection.model,
+          ...(workerPolicy ? { reasoningEffort: workerPolicy.reasoningEffort } : {}),
+          baseUrl: baseConnection.baseUrl,
+          apiKey: connection.apiKey ?? "",
+          now: self.now,
+        });
+      }
+    }
+
+    if (self.paused || self.stopped || self.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
+      git.commitAll(worktreePath, `WIP checkpoint ${task.taskId} (${attemptId})`);
+      return { taskId: task.taskId, outcome: "held" };
+    }
+
+    const candidateSha = git.commitAll(
+      worktreePath,
+      `feat(${task.featureId}): ${task.title}\n\nEF-Feature: ${task.featureId}\nEF-Task: ${task.taskId}`,
+    );
+    if (candidateSha === null || candidateSha === baseCommitSha) {
+      // An empty candidate diff must never reach the static audit as a pass.
+      self.emit([
+        {
+          type: "build.task_failed",
+          payload: { taskId: task.taskId, attemptId, reason: "empty_candidate_diff" },
+        },
+      ]);
+      self.activeSessions.delete(attemptId);
+      return { taskId: task.taskId, outcome: "failed" };
+    }
+
+    const { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(
+      git,
+      baseCommitSha,
+      candidateSha,
+      worktreePath,
+    );
+    self.emitCodedFiles(runtime, worktreePath, task.title, changedFiles);
+    self.recordCandidateAndDiff(runtime.stateDb, task.taskId, attemptId, candidateSha, diffText);
+
+    // Completeness Gate static audit on candidate diff.
+    self.updateTaskState(runtime.stateDb, task.taskId, "STATIC_AUDIT", attemptId, true);
+    const gateRunner: CompletenessGateRunner = createCompletenessGateRunner();
+    const staticAuditReport: GateStaticAuditReport = gateRunner.runLeafStaticAudit(
+      verifierLeafAudit({
+        taskId: task.taskId,
+        featureId: task.featureId,
+        baseRef: baseCommitSha,
+        candidateRef: candidateSha,
+        writeScope: [...task.writeScope],
+        files: changedFiles,
+        workspaceFiles,
+        vaultSecrets: keyInfo ? [keyInfo.apiKey] : [],
+      }),
+    );
+    self.emit([
+      {
+        type: "build.task_audit",
+        payload: {
+          taskId: task.taskId,
+          attemptId,
+          passed: staticAuditReport.passed,
+          findingsCount: staticAuditReport.findings.length,
+        },
+      },
+    ]);
+
+    if (!staticAuditReport.passed) {
+      const findingSummary = staticAuditReport.findings
+        .map((f) => `${f.ruleId} ${f.file}:${String(f.line)} ${f.message}`)
+        .join("; ");
+      self.recordInboxFinding(
+        runtime.stateDb,
+        task.taskId,
+        "Completeness gate rejected candidate",
+        findingSummary,
+      );
+      self.markAttemptOutcome(
+        runtime.stateDb,
+        task.taskId,
+        attemptId,
+        "CODING",
+        "rejected",
+        findingSummary,
+      );
+      retryCounts.set(`${task.taskId}:hint`, 1);
+      self.emit([
+        {
+          type: "build.task_failed",
+          payload: {
+            taskId: task.taskId,
+            attemptId,
+            stage: "completeness_gate",
+            findings: staticAuditReport.findings,
+          },
+        },
+      ]);
+      return { taskId: task.taskId, outcome: "retry" };
+    }
+
+    // Red-before-green: a candidate may only be accepted when the same check is genuinely red on
+    // the untouched base commit. The base runs in its own immutable slot, which is always released.
+    if (plan.checks.length > 0) {
+      let baseSlot = "";
+      let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
+      try {
+        baseSlot = git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
+        verdict = await proveRedBeforeGreen({
+          checks: plan.checks,
+          runner: sandbox.runner,
+          baseCheckoutPath: baseSlot,
+          attemptId,
+        });
+      } finally {
+        if (baseSlot.length > 0) git.removeSlot(baseSlot);
+      }
+      if (!verdict.ok) {
+        const detail = `${verdict.reason}: ${verdict.detail}`;
+        self.recordInboxFinding(
+          runtime.stateDb,
+          task.taskId,
+          "Red-before-green refused the check",
+          detail,
+        );
+        self.markAttemptOutcome(
+          runtime.stateDb,
+          task.taskId,
+          attemptId,
+          "CODING",
+          "rejected",
+          detail,
+        );
+        self.emit([
+          {
+            type: "build.task_failed",
+            payload: {
+              taskId: task.taskId,
+              attemptId,
+              stage: "red_before_green",
+              reason: verdict.reason,
+              checkId: verdict.checkId,
+              failure: verdict.failure,
+              detail: verdict.detail,
+              stubs: verdict.stubs,
+            },
+          },
+        ]);
+        // A check that is already green, or that fails without proving behavior, is a defect in the
+        // check rather than in the worker: fail loudly instead of burning retries and tokens.
+        return { taskId: task.taskId, outcome: "failed" };
+      }
+      self.emit([
+        {
+          type: "build.task_red_before_green",
+          payload: { taskId: task.taskId, attemptId, checks: verdict.reds, stubs: verdict.stubs },
+        },
+      ]);
+    } else {
+      self.emit([
+        {
+          type: "build.task_red_before_green",
+          payload: { taskId: task.taskId, attemptId, checks: [], smoke: true },
+        },
+      ]);
+    }
+
+    // Clean Verifier in isolated clean worktree slot + hint ladder.
+    self.updateTaskState(runtime.stateDb, task.taskId, "CLEAN_VERIFY", attemptId, true);
+    const verification = await self.verifyInCleanCheckout(
+      runtime,
+      git,
+      governor,
+      task,
+      attemptId,
+      worktreePath,
+      candidateSha,
+      plan,
+      checkId,
+      requirementId,
+      pinnedCommand,
+      workspaceFiles,
+      changedFiles,
+      keyInfo ? [keyInfo.apiKey] : [],
+      sandbox,
+      explicitSpec.passCondition,
+    );
+
+    self.emit([
+      {
+        type: "build.task_verified",
+        payload: {
+          taskId: task.taskId,
+          attemptId,
+          accepted: verification.accepted,
+          requirementResolution: verification.requirementResolution,
+        },
+      },
+    ]);
+
+    if (!verification.accepted) {
+      const ladderSummary = self.buildHintLadderFeedback(
+        verification.sealedHintLadder,
+        attemptNumber,
+      );
+      self.markAttemptOutcome(
+        runtime.stateDb,
+        task.taskId,
+        attemptId,
+        "CODING",
+        "rejected",
+        ladderSummary || verification.workerFacing.summary,
+      );
+      retryCounts.set(`${task.taskId}:hint`, attemptNumber);
+      return { taskId: task.taskId, outcome: "retry" };
+    }
+
+    // Squash the verified leaf onto harness/f/<feature>. Integration is a separate, queued step.
+    const screenBearing = plan.checks.some(
+      (check) => check.surface === "browser" || check.kind === "ui",
+    );
+    const integration = await self.integrateLeafCommit(
+      runtime.workspaceDir,
+      task,
+      candidateSha,
+      checkId,
+      requirementId,
+      workspaceFiles,
+      { accepted: verification.accepted, screenBearing },
+    );
+
+    if (integration.status === "blocked" || integration.commitSha === null) {
+      const msg = `Integrator blocked ${task.taskId}: ${integration.failedConditions.join(",")}`;
+      self.markAttemptOutcome(runtime.stateDb, task.taskId, attemptId, "CODING", "rejected", msg);
+      return { taskId: task.taskId, outcome: "failed" };
+    }
+
+    const featureSha = integration.commitSha;
+    self.updateTaskState(runtime.stateDb, task.taskId, "MERGED_TO_FEATURE", null, false);
+    sqlRun(
+      runtime.stateDb,
+      "UPDATE attempts SET state = 'accepted', ended_at = ?, outcome = ? WHERE id = ?",
+      [self.now(), `merged_to_feature:${featureSha}`, attemptId],
+    );
+    self.emit([
+      {
+        type: "build.task_accepted",
+        payload: {
+          taskId: task.taskId,
+          attemptId,
+          commitSha: candidateSha,
+          featureSha,
+          checkId,
+          requirementId,
+        },
+      },
+    ]);
+    return { taskId: task.taskId, outcome: "accepted", integrationSha: featureSha };
+  } finally {
+    // Retire the attempt credential so a finished attempt can never keep spending.
+    const retiredToken = self.attemptTokens.get(attemptId);
+    if (retiredToken) self.attemptPolicies.delete(retiredToken);
+    self.attemptTokens.delete(attemptId);
+    self.activeSessions.delete(attemptId);
+    if (adapterRef.current && sessionId) {
+      try {
+        await adapterRef.current.terminate(sessionId);
+      } catch {
+        // Ignore teardown error if process already exited.
+      }
+      await adapterRef.current.closeSession(sessionId).catch(() => undefined);
+      self.activeAdapters.delete(adapterRef.current);
+    }
+    if (worktreePath) {
+      try {
+        git.removeSlot(worktreePath);
+      } catch {
+        // Worktree slot cleanup best-effort on stop.
+      }
+    }
+    // The ACP child can still hold the config directory for a moment after terminate() on
+    // Windows; a bare rmSync here threw EPERM and masked the task outcome.
+    removeDirectoryWithRetry(configDir);
+    if (releaseMcp !== null) {
+      try {
+        await releaseMcp();
+      } catch {
+        // The MCP lease is loopback-only; a failed close must not fail the task.
+      }
+    }
+    governor.releaseThinking(task.taskId);
+  }
+}
+
+/**
+ * Reads the task's executable checks from `state.db`. An explicit provider (tests) wins; otherwise
+ * visible `check` nodes and sealed held-back cases for the feature are used.
+ */
+export function resolveAcceptancePlan(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  task: PlannedTaskRow,
+  override?: readonly AcceptanceCheckSpec[],
+): AcceptancePlan {
+  if (override !== undefined && override.length > 0) {
+    return {
+      taskId: task.taskId,
+      featureId: task.featureId,
+      checks: override,
+      requirementIds: [...new Set(override.map((check) => check.requirementId))],
+      skipped: [],
+    };
+  }
+  try {
+    const plan = collectAcceptancePlan({
+      stateDb: runtime.stateDb,
+      taskId: task.taskId,
+      featureId: task.featureId,
+      requirementIds: task.implementsRequirementIds,
+    });
+    self.emit([
+      {
+        type: "build.task_debug",
+        payload: {
+          taskId: task.taskId,
+          acceptanceChecks: plan.checks.map((check) => ({
+            checkId: check.checkId,
+            requirementId: check.requirementId,
+            visibility: check.visibility,
+            entryPoint: check.entryPoint,
+            surface: check.surface,
+          })),
+          skipped: plan.skipped,
+        },
+      },
+    ]);
+    return plan;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    self.emit([
+      { type: "build.task_debug", payload: { taskId: task.taskId, acceptancePlanError: message } },
+    ]);
+    return {
+      taskId: task.taskId,
+      featureId: task.featureId,
+      checks: [],
+      requirementIds: [],
+      skipped: [message],
+    };
+  }
+}
+
+export function buildHintLadderFeedback(
+  self: BuildCoordinator,
+  ladder: readonly HintLadderPayload[],
+  stepNumber: number,
+): string {
+  const first = ladder[0];
+  if (!first) return "";
+  if (stepNumber <= 1) {
+    return `Hint Step 1: check ${first.checkId} failed (${first.failureType}).`;
+  }
+  return `Hint Step 2: check ${first.checkId} expected=${JSON.stringify(first.expected)} observed=${JSON.stringify(first.observed)}.`;
+}
+
+export function compileNarrowBrief(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  task: PlannedTaskRow,
+  attemptId: string,
+  baseCommit: string,
+  hintStep?: number,
+): string {
+  const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ")}.`;
+  let persistedCompiledBrief = "";
+  try {
+    const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [
+      task.taskId,
+    ])[0] as { fields?: unknown } | undefined;
+    if (typeof nodeRow?.fields === "string") {
+      const parsedFields = JSON.parse(nodeRow.fields) as { compiled_brief_text?: unknown };
+      if (typeof parsedFields.compiled_brief_text === "string") {
+        persistedCompiledBrief = parsedFields.compiled_brief_text.trim();
+      }
+    }
+  } catch {
+    // Ignore malformed stored brief metadata and compile fresh slice brief below.
+  }
+  if (persistedCompiledBrief.length > 0) {
+    const compactBrief = persistedCompiledBrief.replace(/\n{3,}/g, "\n\n");
+    return hintStep
+      ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.`
+      : compactBrief;
+  }
+  const sliceGraph: SliceGraph = {
+    taskId: task.taskId,
+    nodes: [
+      {
+        id: task.taskId,
+        kind: "task",
+        version: 1,
+        contentHash: sha256Hex(taskText),
+        title: task.title,
+        text: taskText,
+        status: "active",
+        fields: {
+          write_scope: [...task.writeScope],
+          implements: [...task.implementsRequirementIds],
+        },
+      },
+    ],
+    edges: [],
+    writeScope: [...task.writeScope],
+    readScope: [],
+    moduleCards: [],
+    level: toWorkerLevel(task.level),
+    featureId: task.featureId,
+    baseBranch: "harness/integration",
+    baseCommit,
+    epoch: 1,
+  };
+  const workerLevel = toWorkerLevel(task.level);
+  const compiled = self.slicer.compileTaskBrief({
+    graph: sliceGraph,
+    project: {
+      projectId: runtime.projectId,
+      stackOverview: "TypeScript workspace",
+      universalRules: ["Pass static audit and clean verifier checks."],
+    },
+    attemptId,
+    role: "worker",
+    level: workerLevel,
+  });
+  const rawText = "text" in compiled ? compiled.text : `Task ${task.taskId}: ${task.title}`;
+  // The attempt MCP lease serves kb.get/kb.search and harness.run, so the brief advertises them.
+  const baseText = rawText.replace(/\n{3,}/g, "\n\n");
+  return hintStep
+    ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.`
+    : baseText;
+}
+
+export function emitCodedFiles(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  worktreePath: string,
+  taskTitle: string,
+  changedFiles: readonly ChangedFile[],
+): void {
+  if (!self.opts.onActivity || changedFiles.length === 0) return;
+  const createdAt = self.now();
+  for (const file of changedFiles) {
+    try {
+      const relativePath = normalizePosixRel(file.path);
+      const filePath = path.resolve(worktreePath, file.path);
+      self.opts.onActivity({
+        type: "artifact.file_created",
+        payload: {
+          projectId: runtime.projectId,
+          stage: "coding",
+          kind: "code",
+          filePath,
+          relativePath,
+          label: taskTitle,
+          createdAt,
+        },
+      });
+    } catch {
+      // A file-list listener must not stall the worker.
+    }
+  }
+}

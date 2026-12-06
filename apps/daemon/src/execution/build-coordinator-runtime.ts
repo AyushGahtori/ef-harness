@@ -1,0 +1,344 @@
+/** BuildCoordinator: OpenCode runtime wiring (probe, provider relay, live sessions, adapter disposal). */
+
+import { opencode } from "@ef-harness/runtime-adapters";
+import { type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
+import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
+import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
+import { probeAllForeignRuntimes, type RuntimeSelectionMode } from "./foreign-runtime-registry.js";
+import {
+  createWindowsCompatibleAcpSpawner,
+  createWindowsCompatibleCommandRunner,
+} from "./opencode-windows.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { BuildCoordinator, RuntimeProbeRecord } from "./build-coordinator.js";
+import {
+  defaultOpenCodeBinaryPath,
+  FALLBACK_PROBE_BASE_URL,
+  META_RUNTIME_PROBE,
+  sqlRun,
+  toProviderId,
+} from "./build-coordinator-support.js";
+
+/**
+ * Probes OpenCode CLI & ACP support (wrapping Windows `.cmd` cleanly). If OpenCode
+ * is missing or non-compliant, switches to `@ef-harness/worker-loop` fallback with
+ * an explicit user-visible `fallbackNotice`.
+ */
+export async function probeRuntime(
+  self: BuildCoordinator,
+  overrideBinaryPath?: string,
+  explicitRuntime?: ActiveProjectRuntime | null,
+  options?: { readonly preferredRuntime?: RuntimeSelectionMode; readonly geminiOptIn?: boolean },
+): Promise<RuntimeProbeRecord> {
+  const runtime = explicitRuntime ?? self.opts.projectRuntime.activeProject();
+  const binaryPath = defaultOpenCodeBinaryPath(overrideBinaryPath ?? self.opts.openCodeBinaryPath);
+  const keyInfo = runtime ? await self.readVaultKeyInMemory(runtime) : null;
+
+  const probeConnection: opencode.ProviderConnection = runtime
+    ? await self.providerConnection(runtime, keyInfo)
+    : {
+        connectionId: "conn-none",
+        provider: "openai",
+        model: "gpt-4o",
+        baseUrl: FALLBACK_PROBE_BASE_URL,
+        paid: false,
+      };
+
+  const adapter = new opencode.OpenCodeRuntimeAdapter({
+    binaryPath,
+    commandRunner: createWindowsCompatibleCommandRunner(),
+    spawnAcp: createWindowsCompatibleAcpSpawner(),
+    jobs: self.jobs,
+    connection: probeConnection,
+  });
+
+  const probe = await adapter.probe();
+  const auth = await adapter.authStatus();
+  const foreignRuntimes = await probeAllForeignRuntimes({
+    broker: self.opts.getBroker(),
+    openCodeBinaryPath: binaryPath,
+    openCodeConnection: probeConnection,
+    openCodeJobs: self.jobs,
+    ...(options?.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+  });
+
+  const openCodeReady =
+    probe.installed && probe.supportsAcp && probe.trust === "conformance_verified";
+  const preferred = options?.preferredRuntime;
+  let activeRuntime: RuntimeSelectionMode = openCodeReady ? "opencode" : "worker-loop";
+  if (preferred === "worker-loop") {
+    activeRuntime = "worker-loop";
+  } else if (preferred !== undefined) {
+    const entry = foreignRuntimes[preferred];
+    activeRuntime =
+      entry.enabled && entry.optedIn && entry.installed && entry.compliant
+        ? preferred
+        : "worker-loop";
+  }
+
+  const fallbackActive = activeRuntime === "worker-loop";
+  const fallbackNotice = fallbackActive
+    ? `OpenCode probe unavailable at "${binaryPath}" (${probe.message}); falling back to @ef-harness/worker-loop.`
+    : null;
+
+  const record: RuntimeProbeRecord = {
+    binaryPath,
+    activeRuntime,
+    fallbackActive,
+    fallbackNotice,
+    foreignRuntimes,
+    probe: {
+      installed: probe.installed,
+      version: probe.version,
+      supportsAcp: probe.supportsAcp,
+      trust: probe.trust,
+      status: probe.status,
+      compliant: probe.compliant,
+      gateReason: probe.gateReason,
+      message: probe.message,
+    },
+    auth: {
+      signedIn: auth.signedIn,
+      provider: auth.provider,
+      source: auth.source,
+    },
+    lastProbedAt: self.now(),
+  };
+
+  self.lastProbe = record;
+  if (runtime && runtime.stateDb.mode === "readwrite") {
+    runtime.stateDb.setMeta(META_RUNTIME_PROBE, JSON.stringify(record));
+  }
+  self.emit([
+    {
+      type: "runtime.probed",
+      payload: {
+        activeRuntime: record.activeRuntime,
+        fallbackActive: record.fallbackActive,
+        fallbackNotice: record.fallbackNotice,
+        binaryPath: record.binaryPath,
+        probe: record.probe,
+      },
+    },
+  ]);
+  return record;
+}
+
+export function runtimeSnapshotSection(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime | null,
+): RuntimeSnapshotSection {
+  let record = self.lastProbe;
+  if (!record && runtime) {
+    const persisted = runtime.stateDb.getMeta(META_RUNTIME_PROBE);
+    if (persisted) {
+      try {
+        record = JSON.parse(persisted) as RuntimeProbeRecord;
+      } catch {
+        record = null;
+      }
+    }
+  }
+  return {
+    activeRuntime: record
+      ? record.activeRuntime === "opencode"
+        ? "opencode"
+        : "worker-loop"
+      : "none",
+    fallbackActive: record?.fallbackActive ?? false,
+    fallbackNotice: record?.fallbackNotice ?? null,
+    binaryPath: record?.binaryPath ?? null,
+    probe: record?.probe ?? null,
+    auth: record?.auth ?? null,
+    activeSessions: [...self.activeSessions.values()].map((s) => ({
+      sessionId: s.sessionId,
+      taskId: s.taskId,
+      attemptId: s.attemptId,
+      mode: s.mode,
+      status: s.status,
+      pid: s.pid,
+    })),
+    paused: self.paused,
+    stopped: self.stopped,
+    lastProbedAt: record?.lastProbedAt ?? null,
+  };
+}
+
+export async function readVaultKeyInMemory(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+): Promise<{ readonly provider: string; readonly apiKey: string } | null> {
+  const broker = self.opts.getBroker();
+  if (!broker) return null;
+  const fromVault = await readNewestEnabledProviderKey({
+    broker,
+    project: runtime.stateDb,
+    profileDir: self.opts.profileDir,
+  });
+  if (fromVault) return fromVault;
+  return null;
+}
+
+/**
+ * Provider connection handed to the OpenCode child: a loopback relay URL (never the real origin),
+ * the model that matches the saved provider, and the vault key for the child env only.
+ */
+export async function providerConnection(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  keyInfo: { readonly provider: string; readonly apiKey: string } | null,
+): Promise<opencode.ProviderConnection> {
+  if (!keyInfo) {
+    return {
+      connectionId: "conn-local",
+      provider: "openai",
+      model: "gpt-4o",
+      baseUrl: FALLBACK_PROBE_BASE_URL,
+      paid: false,
+    };
+  }
+  void runtime;
+  const route = providerRoute(keyInfo.provider);
+  const relay = await self.ensureProviderRelay(keyInfo.provider, keyInfo.apiKey);
+  return {
+    connectionId: `conn-${keyInfo.provider}`,
+    provider: toProviderId(keyInfo.provider),
+    model: route.model,
+    baseUrl: relay.baseUrl,
+    apiKey: keyInfo.apiKey,
+    paid: true,
+  };
+}
+
+/**
+ * Surfaces a degraded containment state once per run. The real Win32 job object is the normal
+ * path; when it cannot be installed (ERROR_NOT_SUPPORTED inside a foreign job) Stop/Pause still
+ * works, but only through the `taskkill /T /F` backstop, and the UI must say so.
+ */
+export function notifyJobDegradation(self: BuildCoordinator): void {
+  if (self.degradedNotified) return;
+  const reason = self.jobs.degradedReason?.() ?? null;
+  if (reason === null) return;
+  self.degradedNotified = true;
+  self.emit([
+    {
+      type: "build.runtime_degraded",
+      payload: { capability: "job_object", reason, backstop: "taskkill /T /F" },
+    },
+  ]);
+}
+
+export async function ensureProviderRelay(
+  self: BuildCoordinator,
+  provider: string,
+  apiKey: string,
+): Promise<ProviderRelay> {
+  if (self.relayState !== null && self.relayState.provider === provider)
+    return self.relayState.relay;
+  if (self.relayState !== null) {
+    await self.relayState.relay.close();
+    self.relayState = null;
+  }
+  const route = providerRoute(provider);
+  const relay = await startProviderRelay({
+    provider,
+    apiKey,
+    upstreamBaseUrl: self.opts.relayUpstreamBaseUrl ?? route.upstreamBaseUrl,
+    basePath: route.basePath,
+    attemptTokens: () => [...self.attemptTokens.values()],
+    attemptPolicy: (token) => self.attemptPolicies.get(token) ?? null,
+    onUpstream: (info) => {
+      const forwardedModel = info.model ?? route.model;
+      // Proves the model id was accepted upstream without ever logging the key.
+      self.emit([
+        {
+          type: "build.relay_call",
+          payload: {
+            provider,
+            model: forwardedModel,
+            path: info.path,
+            status: info.status,
+            elapsedMs: info.elapsedMs,
+          },
+        },
+      ]);
+      void self.getAllowancePacing().observeProviderResponse({
+        connectionId: `conn-${provider}`,
+        provider,
+        modelId: forwardedModel,
+        status: info.status,
+        ...(info.headers !== undefined ? { headers: info.headers } : {}),
+      });
+    },
+  });
+  self.relayState = { provider, relay };
+  self.emit([{ type: "build.runtime_relay", payload: { provider, upstream: relay.upstream } }]);
+  return relay;
+}
+
+export async function terminateLiveSessions(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime | null,
+  attemptState: "parked" | "fenced",
+  reason: string,
+): Promise<void> {
+  const entries = [...self.activeSessions.entries()];
+  for (const [attemptId, session] of entries) {
+    if (session.adapter) {
+      try {
+        await session.adapter.interrupt(session.sessionId);
+      } catch {
+        // Interrupt best-effort before terminate.
+      }
+      try {
+        await session.adapter.terminate(session.sessionId);
+      } catch {
+        // Terminate best-effort.
+      }
+    }
+    if (runtime) {
+      try {
+        sqlRun(
+          runtime.stateDb,
+          "UPDATE attempts SET state = ?, ended_at = ?, outcome = ? WHERE id = ? AND state = 'running'",
+          [attemptState, self.now(), reason, attemptId],
+        );
+      } catch {
+        // Database might already be closed during shutdown.
+      }
+    }
+    self.activeSessions.delete(attemptId);
+  }
+  await self.disposeAdapters();
+}
+
+/** Closes every sandbox engine opened for check execution (telemetry handles included). */
+export function disposeCheckSandboxes(self: BuildCoordinator): void {
+  while (self.checkSandboxes.length > 0) {
+    const engine = self.checkSandboxes.pop();
+    try {
+      engine?.close();
+    } catch {
+      // Telemetry may already be closed during shutdown; closing is best effort.
+    }
+  }
+}
+
+export async function disposeAdapters(self: BuildCoordinator): Promise<void> {
+  for (const adapter of self.activeAdapters) {
+    try {
+      await adapter.dispose();
+    } catch {
+      // Dispose best-effort.
+    }
+  }
+  self.activeAdapters.clear();
+  if (self.relayState !== null) {
+    try {
+      await self.relayState.relay.close();
+    } catch {
+      // The relay is a loopback listener; a failed close must not block shutdown.
+    }
+    self.relayState = null;
+  }
+}
