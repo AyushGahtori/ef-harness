@@ -8,6 +8,7 @@ export {
   IntegrationRefMissingError,
   IntegrationWorktreeExclusivityError,
   SecretConfigCopyRejectedError,
+  PathBusyError,
   SlotBusyError,
   SlotOwnershipError,
   WorktreeSlotError,

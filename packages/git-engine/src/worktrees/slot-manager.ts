@@ -141,7 +141,7 @@ export class WorktreeSlotManager {
     this.slowWorktreeThresholdMs = options.slowWorktreeThresholdMs ?? DEFAULT_SLOW_WORKTREE_MS;
     this.defaultRecommendedParallelism = options.defaultRecommendedParallelism ?? DEFAULT_RECOMMENDED_PARALLELISM;
     this.failedSlotRetentionMs = options.failedSlotRetentionMs ?? FAILED_SLOT_RETENTION_MS;
-    this.busyAttempts = options.busyAttempts ?? 5;
+    this.busyAttempts = options.busyAttempts ?? 6;
     this.busyBaseDelayMs = options.busyBaseDelayMs ?? 50;
     this.consentToken = options.userExplicitConsentToken;
   }

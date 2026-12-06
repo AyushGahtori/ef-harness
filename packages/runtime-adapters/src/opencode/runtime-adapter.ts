@@ -1,3 +1,4 @@
+import { DEFAULT_IDLE_PING_GRACE_MS, idleTimeoutForEffort, watchTurnIdle } from "./idle-watchdog.js";
 import fs from "node:fs";
 import { assertAgentRuntimeAdapter } from "../core/interface.js";
 import type { PermissionReply } from "../core/types.js";
@@ -96,6 +97,10 @@ export interface OpenCodeRuntimeAdapterOptions {
    * is stalled, so it is cancelled and its tree terminated instead of occupying the slot.
    */
   readonly idleTimeoutMs?: number;
+  /** Sets the default idle budget by effort (off/low 120 s, high 240 s, max 480 s). */
+  readonly reasoningEffort?: string;
+  /** How long to wait for the single status ping before a silent turn is failed. Default 30 s. */
+  readonly idlePingGraceMs?: number;
 }
 
 interface ParsedPermission {
@@ -234,8 +239,6 @@ function acpPermissionResult(decision: PolicyDecision, options: ParsedPermission
 }
 /** Wall-clock budget for one agent turn; Stop/Pause still terminates the child immediately. */
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
-/** Silence budget inside a live turn: a real session keeps emitting ACP notifications. */
-const DEFAULT_TURN_IDLE_TIMEOUT_MS = 120_000;
 
 export class OpenCodeRuntimeAdapter {
   readonly runtime = "opencode" as const;
@@ -259,7 +262,9 @@ export class OpenCodeRuntimeAdapter {
   private readonly sessions = new Map<string, LiveSession>();
   private readonly connection: ProviderConnection | undefined;
   private readonly turnTimeoutMs: number;
-  private readonly turnIdleTimeoutMs: number;
+  private readonly explicitIdleTimeoutMs: number | undefined;
+  private readonly reasoningEffort: string | undefined;
+  private readonly idlePingGraceMs: number;
 
   constructor(options: OpenCodeRuntimeAdapterOptions = {}) {
     this.binaryPath = options.binaryPath ?? "opencode";
@@ -275,7 +280,9 @@ export class OpenCodeRuntimeAdapter {
     this.hostEnv = options.hostEnv ?? process.env;
     this.spawnAcp = options.spawnAcp;
     this.turnTimeoutMs = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
-    this.turnIdleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_TURN_IDLE_TIMEOUT_MS;
+    this.explicitIdleTimeoutMs = options.idleTimeoutMs;
+    this.reasoningEffort = options.reasoningEffort;
+    this.idlePingGraceMs = options.idlePingGraceMs ?? DEFAULT_IDLE_PING_GRACE_MS;
     this.connection = options.connection;
   }
 
@@ -914,30 +921,51 @@ export class OpenCodeRuntimeAdapter {
       { sessionId, prompt: [{ type: "text", text: prompt }] },
       this.turnTimeoutMs,
     );
-    let timer: NodeJS.Timeout | null = null;
-    const watchdog = new Promise<never>((_resolve, reject) => {
-      timer = setInterval(() => {
-        if (session.settled || session.interrupted) return;
-        const idleMs = Date.now() - session.lastActivityAt;
-        if (idleMs < this.turnIdleTimeoutMs) return;
-        if (timer) clearInterval(timer);
-        timer = null;
+    let cancelled = false;
+    const watchdog = watchTurnIdle({
+      now: () => Date.now(),
+      sleep: (ms) =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, ms).unref();
+        }),
+      pollMs: 500,
+      idleTimeoutMs: this.idleTimeoutFor(session),
+      pingGraceMs: this.idlePingGraceMs,
+      lastActivityAt: () => session.lastActivityAt,
+      markActive: (at) => {
+        session.lastActivityAt = at;
+      },
+      ping: async () => {
+        try {
+          await session.connection.request("session/ping", {}, this.idlePingGraceMs);
+        } catch (error) {
+          // A JSON-RPC error reply (for example "method not found") still proves the process is
+          // alive. Only a timeout or an exited process counts as no answer.
+          const message = error instanceof Error ? error.message : "";
+          if (/timed out|exited/.test(message)) throw error;
+        }
+      },
+      done: () => cancelled || session.settled || session.interrupted,
+      onIdle: (idleMs) => {
         this.push(session, {
           type: "session_error",
           sessionId,
           message: `turn idle for ${String(idleMs)} ms; cancelling and reaping the process tree`,
         });
         void this.interrupt(sessionId).catch(() => undefined);
-        reject(new OpenCodeAdapterError("turn_idle", `session/prompt idle for ${String(idleMs)} ms`));
-      }, 500);
-      timer.unref();
-    });
+      },
+    }).then(() => new Promise<never>(() => undefined));
     try {
       return await Promise.race([request, watchdog]);
     } finally {
-      if (timer) clearInterval(timer);
+      cancelled = true;
       request.catch(() => undefined);
+      watchdog.catch(() => undefined);
     }
+  }
+
+  private idleTimeoutFor(session: LiveSession): number {
+    return this.explicitIdleTimeoutMs ?? idleTimeoutForEffort(session.spec.reasoningEffort ?? this.reasoningEffort);
   }
 
   private require(sessionId: string): LiveSession {

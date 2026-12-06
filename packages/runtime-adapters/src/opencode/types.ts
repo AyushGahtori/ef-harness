@@ -56,6 +56,8 @@ export interface StartSessionSpec {
   readonly userConfig?: unknown;
   readonly repoConfig?: unknown;
   readonly preservePaths?: readonly string[];
+  /** Selects the idle budget for this session's turns. */
+  readonly reasoningEffort?: string;
 }
 
 export interface UsageTotals {
