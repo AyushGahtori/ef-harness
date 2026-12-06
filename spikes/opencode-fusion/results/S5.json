@@ -1,0 +1,93 @@
+{
+  "spike": "S5",
+  "verdict": "pass",
+  "at": "2026-12-06T14:51:58.422Z",
+  "checks": [
+    {
+      "name": "key connected through OpenCode's own connect route",
+      "ok": true,
+      "detail": {
+        "status": 204,
+        "body": ""
+      }
+    },
+    {
+      "name": "integration view as any client sees it (does it expose the secret?)",
+      "ok": null,
+      "detail": {
+        "location": {
+          "directory": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-dF5GXN\\project"
+        },
+        "data": {
+          "id": "deepseek",
+          "name": "DeepSeek",
+          "methods": [
+            {
+              "type": "key"
+            },
+            {
+              "type": "env",
+              "names": ["DEEPSEEK_API_KEY"]
+            }
+          ],
+          "connections": [
+            {
+              "type": "credential",
+              "id": "cred_24bd71c26001KN9h8tfFOA7sj6",
+              "label": "spike",
+              "method": "key"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "SECURITY: GET /api/credential (password-protected) returns the stored key in clear text",
+      "ok": null,
+      "detail": {
+        "exposesSecret": true
+      }
+    },
+    {
+      "name": "plugin RPC reached",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "body": "{\"output\":{\"providerID\":\"deepseek\",\"active\":{\"type\":\"credential\",\"id\":\"cred_24bd71c26001KN9h8tfFOA7sj6\",\"label\":\"spike\",\"method\":\"key\"},\"resolved\":{\"type\":\"key\",\"key\":\"sk-ef-spike-NOT-A-REAL-KEY-0000\"}}}"
+      }
+    },
+    {
+      "name": "plugin view of the connection",
+      "ok": null,
+      "detail": {
+        "providerID": "deepseek",
+        "active": {
+          "type": "credential",
+          "id": "cred_24bd71c26001KN9h8tfFOA7sj6",
+          "label": "spike",
+          "method": "key"
+        },
+        "resolved": {
+          "type": "key",
+          "key": "sk-ef-spike-NOT-A-REAL-KEY-0000"
+        }
+      }
+    },
+    {
+      "name": "active() returns the connection the user just made",
+      "ok": true,
+      "detail": {
+        "type": "credential",
+        "id": "cred_24bd71c26001KN9h8tfFOA7sj6",
+        "label": "spike",
+        "method": "key"
+      }
+    },
+    {
+      "name": "S5 decision input: connection.resolve() yields the API key to the plugin",
+      "ok": true,
+      "detail": "{\"type\":\"key\",\"key\":\"sk-ef-spike-NOT-A-REAL-KEY-0000\"}"
+    }
+  ],
+  "opencode": "v2.4.5 stock"
+}

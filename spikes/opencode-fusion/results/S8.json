@@ -1,0 +1,188 @@
+{
+  "spike": "S8",
+  "verdict": "pass",
+  "at": "2026-12-06T15:23:16.255Z",
+  "checks": [
+    {
+      "name": "@opencode/ai imports under Node 24 (plain ESM, no Bun)",
+      "ok": true,
+      "detail": {
+        "node": "v24.16.0",
+        "version": "2.4.5"
+      }
+    },
+    {
+      "name": "deepseek: config model routes to the loopback capture server (nothing can leave the machine)",
+      "ok": true,
+      "detail": {
+        "baseURL": "http://127.0.0.1:50102/v1",
+        "package": "@opencode/ai/providers/deepseek"
+      }
+    },
+    {
+      "name": "deepseek: the library built a request in Node 24",
+      "ok": true,
+      "detail": "/v1/chat/completions"
+    },
+    {
+      "name": "deepseek: same endpoint path (query string ignored)",
+      "ok": true,
+      "detail": {
+        "opencode": "/v1/chat/completions",
+        "library": "/v1/chat/completions"
+      }
+    },
+    {
+      "name": "deepseek: request body byte-identical to stock OpenCode",
+      "ok": true,
+      "detail": {
+        "bytes": 132
+      }
+    },
+    {
+      "name": "openai: config model routes to the loopback capture server (nothing can leave the machine)",
+      "ok": true,
+      "detail": {
+        "baseURL": "http://127.0.0.1:50102/v1",
+        "package": "@opencode/ai/providers/openai/responses"
+      }
+    },
+    {
+      "name": "openai: the library built a request in Node 24",
+      "ok": true,
+      "detail": "/v1/responses"
+    },
+    {
+      "name": "openai: same endpoint path (query string ignored)",
+      "ok": true,
+      "detail": {
+        "opencode": "/v1/responses",
+        "library": "/v1/responses"
+      }
+    },
+    {
+      "name": "openai: request body byte-identical to stock OpenCode",
+      "ok": true,
+      "detail": {
+        "bytes": 190
+      }
+    },
+    {
+      "name": "anthropic: config model routes to the loopback capture server (nothing can leave the machine)",
+      "ok": true,
+      "detail": {
+        "baseURL": "http://127.0.0.1:50102/v1",
+        "package": "@opencode/ai/providers/anthropic"
+      }
+    },
+    {
+      "name": "anthropic: the library built a request in Node 24",
+      "ok": true,
+      "detail": "/v1/messages?beta=true"
+    },
+    {
+      "name": "anthropic: same endpoint path (query string ignored)",
+      "ok": true,
+      "detail": {
+        "opencode": "/v1/messages",
+        "library": "/v1/messages?beta=true"
+      }
+    },
+    {
+      "name": "anthropic: request body byte-identical to stock OpenCode",
+      "ok": true,
+      "detail": {
+        "bytes": 175
+      }
+    }
+  ],
+  "opencode": "v2.4.5 stock",
+  "library": "@opencode/ai@2.4.5",
+  "detail": {
+    "deepseek": {
+      "modelID": "deepseek-flash",
+      "package": "@opencode/ai/providers/deepseek",
+      "openCodeStatus": 502,
+      "opencode": {
+        "path": "/v1/chat/completions",
+        "bytes": 132,
+        "body": "{\"model\":\"deepseek-flash\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+      },
+      "library": {
+        "path": "/v1/chat/completions",
+        "bytes": 132,
+        "body": "{\"model\":\"deepseek-flash\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+      },
+      "headers": {
+        "opencode": {
+          "content-type": "application/json",
+          "authorization": "<redacted>",
+          "user-agent": "opencode/latest/2.4.5/cli"
+        },
+        "library": {
+          "content-type": "application/json",
+          "authorization": "<redacted>",
+          "user-agent": "node"
+        }
+      }
+    },
+    "openai": {
+      "modelID": "gpt-4o-mini",
+      "package": "@opencode/ai/providers/openai/responses",
+      "openCodeStatus": 502,
+      "opencode": {
+        "path": "/v1/responses",
+        "bytes": 190,
+        "body": "{\"model\":\"gpt-4o-mini\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Say hello.\"}]}],\"stream\":true,\"store\":false,\"include\":[\"reasoning.encrypted_content\"]}"
+      },
+      "library": {
+        "path": "/v1/responses",
+        "bytes": 190,
+        "body": "{\"model\":\"gpt-4o-mini\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Say hello.\"}]}],\"stream\":true,\"store\":false,\"include\":[\"reasoning.encrypted_content\"]}"
+      },
+      "headers": {
+        "opencode": {
+          "content-type": "application/json",
+          "authorization": "<redacted>",
+          "user-agent": "opencode/latest/2.4.5/cli"
+        },
+        "library": {
+          "content-type": "application/json",
+          "authorization": "<redacted>",
+          "user-agent": "node"
+        }
+      }
+    },
+    "anthropic": {
+      "modelID": "claude-haiku-4-5",
+      "package": "@opencode/ai/providers/anthropic",
+      "openCodeStatus": 502,
+      "opencode": {
+        "path": "/v1/messages",
+        "bytes": 175,
+        "body": "{\"model\":\"claude-haiku-4-5\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Say hello.\",\"cache_control\":{\"type\":\"ephemeral\"}}]}],\"stream\":true,\"max_tokens\":32000}"
+      },
+      "library": {
+        "path": "/v1/messages?beta=true",
+        "bytes": 175,
+        "body": "{\"model\":\"claude-haiku-4-5\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Say hello.\",\"cache_control\":{\"type\":\"ephemeral\"}}]}],\"stream\":true,\"max_tokens\":32000}"
+      },
+      "headers": {
+        "opencode": {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "anthropic-beta": "interleaved-thinking-2025-05-14",
+          "x-api-key": "<redacted>",
+          "user-agent": "opencode/latest/2.4.5/cli"
+        },
+        "library": {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "anthropic-beta": "interleaved-thinking-2025-05-14",
+          "x-api-key": "<redacted>",
+          "user-agent": "node"
+        }
+      }
+    }
+  }
+}

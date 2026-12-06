@@ -1,0 +1,298 @@
+{
+  "spike": "S6-handshake",
+  "verdict": "pass",
+  "at": "2026-12-06T15:44:32.824Z",
+  "checks": [
+    {
+      "name": "initialize answers with a result",
+      "ok": true,
+      "detail": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "OpenCode",
+          "version": "2.4.5"
+        }
+      }
+    },
+    {
+      "name": "agent capabilities",
+      "ok": null,
+      "detail": {
+        "loadSession": true,
+        "mcpCapabilities": {
+          "http": true,
+          "sse": false
+        },
+        "promptCapabilities": {
+          "embeddedContext": true,
+          "image": true
+        },
+        "sessionCapabilities": {
+          "additionalDirectories": {},
+          "close": {},
+          "delete": {},
+          "fork": {},
+          "list": {},
+          "resume": {}
+        },
+        "_meta": {
+          "opencode/child-session-updates": true
+        }
+      }
+    },
+    {
+      "name": "auth methods",
+      "ok": null,
+      "detail": [
+        {
+          "id": "opencode-login",
+          "name": "Login with opencode"
+        }
+      ]
+    },
+    {
+      "name": "session/new yields a session id",
+      "ok": true,
+      "detail": {
+        "sessionId": "ses_db3f8c710ffeY212B320fEl04C"
+      }
+    },
+    {
+      "name": "session/prompt with no provider connected",
+      "ok": null,
+      "detail": {
+        "ms": 819,
+        "outcome": {
+          "code": -32000,
+          "message": "Authentication required: provider authentication required",
+          "data": {}
+        }
+      }
+    }
+  ],
+  "opencode": "v2.4.5 stock",
+  "details": {
+    "initialize": {
+      "protocolVersion": 1,
+      "agentCapabilities": {
+        "loadSession": true,
+        "mcpCapabilities": {
+          "http": true,
+          "sse": false
+        },
+        "promptCapabilities": {
+          "embeddedContext": true,
+          "image": true
+        },
+        "sessionCapabilities": {
+          "additionalDirectories": {},
+          "close": {},
+          "delete": {},
+          "fork": {},
+          "list": {},
+          "resume": {}
+        },
+        "_meta": {
+          "opencode/child-session-updates": true
+        }
+      },
+      "authMethods": [
+        {
+          "description": "Run `opencode auth login` in the terminal",
+          "name": "Login with opencode",
+          "id": "opencode-login"
+        }
+      ],
+      "_meta": {
+        "steering": {
+          "supported": true
+        }
+      },
+      "agentInfo": {
+        "name": "OpenCode",
+        "version": "2.4.5"
+      }
+    },
+    "sessionNew": {
+      "sessionId": "ses_db3f8c710ffeY212B320fEl04C",
+      "configOptions": [
+        {
+          "id": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "opencode/tinsel-alpha-free",
+          "options": [
+            {
+              "value": "google/deep-research-max-preview-04-2026",
+              "name": "Google / Deep Research Max Preview (Apr-21-2026)"
+            },
+            {
+              "value": "google/deep-research-preview-04-2026",
+              "name": "Google / Deep Research Preview (Apr-21-2026)"
+            },
+            {
+              "value": "google/gemini-2.5-flash-lite",
+              "name": "Google / Gemini 2.5 Flash-Lite"
+            },
+            {
+              "value": "google/gemini-3-flash-preview",
+              "name": "Google / Gemini 3 Flash Preview"
+            },
+            {
+              "value": "google/gemini-3.1-pro-preview",
+              "name": "Google / Gemini 3.1 Pro Preview"
+            },
+            {
+              "value": "google/gemini-3.1-pro-preview-customtools",
+              "name": "Google / Gemini 3.1 Pro Preview Custom Tools"
+            },
+            {
+              "value": "google/gemini-3.5-flash-lite",
+              "name": "Google / Gemini 3.5 Flash Lite"
+            },
+            {
+              "value": "google/gemini-3.6-flash",
+              "name": "Google / Gemini 3.6 Flash"
+            },
+            {
+              "value": "google/gemini-3.8-flash",
+              "name": "Google / Gemini 3.8 Flash"
+            },
+            {
+              "value": "google/gemini-4-carbon",
+              "name": "Google / Gemini 4 Carbon"
+            },
+            {
+              "value": "google/gemini-4-hydrogen",
+              "name": "Google / Gemini 4 Hydrogen"
+            },
+            {
+              "value": "google/gemini-4-neon",
+              "name": "Google / Gemini 4 Neon"
+            },
+            {
+              "value": "google/gemini-flash-latest",
+              "name": "Google / Gemini Flash Latest"
+            },
+            {
+              "value": "google/gemini-flash-lite-latest",
+              "name": "Google / Gemini Flash-Lite Latest"
+            },
+            {
+              "value": "google/gemini-pro-latest",
+              "name": "Google / Gemini Pro Latest"
+            },
+            {
+              "value": "google/gemini-robotics-er-2-preview",
+              "name": "Google / Gemini Robotics-ER 2 Preview"
+            },
+            {
+              "value": "google/gemma-4-26b-a4b-it",
+              "name": "Google / Gemma 4 26B A4B IT"
+            },
+            {
+              "value": "google/gemma-4-31b-it",
+              "name": "Google / Gemma 4 31B IT"
+            },
+            {
+              "value": "opencode/big-pickle",
+              "name": "OpenCode / Big Pickle"
+            },
+            {
+              "value": "opencode/deepseek-v4.1-flash-free",
+              "name": "OpenCode / DeepSeek V4.1 Flash Free"
+            },
+            {
+              "value": "opencode/flint-40b-free",
+              "name": "OpenCode / Flint 40B Free"
+            },
+            {
+              "value": "opencode/hy4-flash-free",
+              "name": "OpenCode / Hy4 flash Free"
+            },
+            {
+              "value": "opencode/iceman-free",
+              "name": "OpenCode / Iceman Free"
+            },
+            {
+              "value": "opencode/mimo-v2.6-flash-free",
+              "name": "OpenCode / MiMo-V2.6-Flash Free"
+            },
+            {
+              "value": "opencode/nemotron-3.5-lightning-free",
+              "name": "OpenCode / Nemotron 3.5 Lightning Free"
+            },
+            {
+              "value": "opencode/nemotron-3.5-super-vl-free",
+              "name": "OpenCode / Nemotron 3.5 Super VL Free"
+            },
+            {
+              "value": "opencode/seaglass-alpha-free",
+              "name": "OpenCode / Seaglass Alpha Free"
+            },
+            {
+              "value": "opencode/subq-savant-1.4-free",
+              "name": "OpenCode / SubQ Savant 1.4 Free"
+            },
+            {
+              "value": "opencode/tidepool-alpha-free",
+              "name": "OpenCode / Tidepool Alpha Free"
+            },
+            {
+              "value": "opencode/tinsel-alpha-free",
+              "name": "OpenCode / Tinsel Alpha Free"
+            }
+          ]
+        },
+        {
+          "id": "effort",
+          "name": "Effort",
+          "description": "Available effort levels for this model",
+          "category": "thought_level",
+          "type": "select",
+          "currentValue": "default",
+          "options": [
+            {
+              "value": "max",
+              "name": "Max"
+            },
+            {
+              "value": "default",
+              "name": "Default"
+            }
+          ]
+        },
+        {
+          "id": "mode",
+          "name": "Session Mode",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "build",
+          "options": [
+            {
+              "value": "build",
+              "name": "Build",
+              "description": "The default agent. Executes tools based on configured permissions."
+            },
+            {
+              "value": "plan",
+              "name": "Plan",
+              "description": "Read-only agent for exploring the codebase and planning work before implementation."
+            }
+          ]
+        }
+      ]
+    },
+    "promptWithoutKey": {
+      "ms": 819,
+      "outcome": {
+        "code": -32000,
+        "message": "Authentication required: provider authentication required",
+        "data": {}
+      }
+    }
+  },
+  "stderrTail": "ionRunner.drain (B:/~BUN/root/chunk-zngfvnyf.js:498:7574)\\n    at SessionRunner.drain (definition) (B:/~BUN/root/chunk-zngfvnyf.js:498:616)\\n    at ServerProcess.start (B:/~BUN/root/chunk-cw1sgj96.js:3:6218)\\n    at ServerProcess.start (definition) (B:/~BUN/root/chunk-zngfvnyf.js:684:47348) {\\n  [cause]: AI.Error.Authentication: This model is not available in your country\\n      at Na (B:/~BUN/root/chunk-v51vd8ab.js:3:757)\\n      at FLH (B:/~BUN/root/chunk-v51vd8ab.js:3:3231)\\n      at <anonymous> (B:/~BUN/root/chunk-v51vd8ab.js:3:2913)\\n}\" role=server sessionID=ses_db3f8c710ffeY212B320fEl04C\n",
+  "notificationCount": 1
+}

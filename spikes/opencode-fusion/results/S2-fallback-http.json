@@ -1,0 +1,270 @@
+{
+  "spike": "S2-fallback-http",
+  "verdict": "pass",
+  "at": "2026-12-06T14:51:11.759Z",
+  "checks": [
+    {
+      "name": "location",
+      "ok": null,
+      "detail": {
+        "directory": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project",
+        "project": {
+          "id": "d39febcb935c6d2a946086b239b7f0fab57ef0e9",
+          "directory": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project",
+          "canonical": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-oc-laDqDh\\project"
+        }
+      }
+    },
+    {
+      "name": "plugin loaded from .opencode/plugins/ in stock v2.4.5",
+      "ok": true,
+      "detail": {
+        "t": 1796568665906,
+        "kind": "setup",
+        "mode": "http",
+        "runtime": "bun 1.4.4"
+      }
+    },
+    {
+      "name": "EF agent registered with model pinned to the virtual provider",
+      "ok": true,
+      "detail": {
+        "id": "ef-company",
+        "name": "EF Company",
+        "model": {
+          "id": "brain",
+          "providerID": "ef-http"
+        },
+        "request": {
+          "settings": {},
+          "headers": {},
+          "body": {}
+        },
+        "description": "EF Harness spike agent: answers come from harnessd, not an LLM",
+        "mode": "primary",
+        "hidden": false,
+        "permissions": [
+          {
+            "action": "*",
+            "resource": "*",
+            "effect": "deny"
+          },
+          {
+            "action": "question",
+            "resource": "*",
+            "effect": "allow"
+          },
+          {
+            "action": "browser",
+            "resource": "*",
+            "effect": "deny"
+          },
+          {
+            "action": "skill",
+            "resource": "browser",
+            "effect": "deny"
+          }
+        ]
+      }
+    },
+    {
+      "name": "agents",
+      "ok": null,
+      "detail": [
+        "ef-company",
+        "build",
+        "general",
+        "explore",
+        "compaction",
+        "title",
+        "summary",
+        "plan"
+      ]
+    },
+    {
+      "name": "virtual model visible in OpenCode's model catalog",
+      "ok": true,
+      "detail": {
+        "id": "brain",
+        "providerID": "ef-http"
+      }
+    },
+    {
+      "name": "session created",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "session.agent as returned by create (default agent resolves lazily at run time)",
+      "ok": null,
+      "detail": null
+    },
+    {
+      "name": "prompt accepted",
+      "ok": true,
+      "detail": "{\"data\":{\"id\":\"msg_24bd64f9f001OFa4AByN7bNc5x\",\"sessionID\":\"ses_db429b071ffecY1hOCnOgCfpEn\",\"time\":{\"created\":1796568666242},\"type\":\"user\",\"payload\":{\"text\":\"hello brain\"},\"delivery\":\"steer\"}}"
+    },
+    {
+      "name": "assistant text streamed from the virtual model (ECHO hello brain)",
+      "ok": true,
+      "detail": "{\"data\":[{\"id\":\"msg_24bd650f2001ZWgpymaW71ZioD\",\"time\":{\"created\":1796568666355},\"type\":\"idle\",\"outcome\":\"succeeded\"},{\"id\":\"msg_24bd650ac001OiKsMaE2C0xUjZ\",\"time\":{\"created\":1796568666292,\"firstToken\":1796568666318,\"streamed\":1796568666335,\"completed\":1796568666339},\"type\":\"assistant\",\"agent\":\"ef-company\",\"model\":{\"id\":\"brain\",\"providerID\":\"ef-http\"},\"content\":[{\"type\":\"reasoning\",\"text\":\"Reviewi"
+    },
+    {
+      "name": "reasoning part streamed (progress shows as Thinking)",
+      "ok": true
+    },
+    {
+      "name": "EF agent is the DEFAULT agent: the first turn of a fresh session ran as ef-company on ef-harness/brain",
+      "ok": true,
+      "detail": {
+        "agent": "ef-company",
+        "model": {
+          "id": "brain",
+          "providerID": "ef-http"
+        }
+      }
+    },
+    {
+      "name": "question prompt accepted",
+      "ok": true,
+      "detail": "{\"data\":{\"id\":\"msg_24bd651d100107zClN6MRF6SFz\",\"sessionID\":\"ses_db429b071ffecY1hOCnOgCfpEn\",\"time\":{\"created\":1796568666581},\"type\":\"user\",\"payload\":{\"text\":\"QUESTION please\"},\"delivery\":\"steer\"}}"
+    },
+    {
+      "name": "native question form is pending (rendered by desktop/TUI/web)",
+      "ok": true,
+      "detail": {
+        "id": "frm_24bd65267001I7Ku674PR3OOZB",
+        "title": "Questions",
+        "metadata": {
+          "kind": "question",
+          "tool": {
+            "messageID": "msg_24bd651fa001EeQ3k7SSNLqshi",
+            "id": "call-q-2"
+          }
+        }
+      }
+    },
+    {
+      "name": "form has two fields mapped from the two questions",
+      "ok": true,
+      "detail": [
+        {
+          "key": "q0",
+          "type": "string",
+          "title": "Required: Platform",
+          "options": ["Web (Recommended)", "Desktop"]
+        },
+        {
+          "key": "q1",
+          "type": "multiselect",
+          "title": "Auth",
+          "options": ["Email", "Google"]
+        }
+      ]
+    },
+    {
+      "name": "question 1 is single-select with a recommended option first",
+      "ok": true,
+      "detail": [
+        {
+          "value": "Web (Recommended)",
+          "label": "Web (Recommended)",
+          "description": "Runs in the browser"
+        },
+        {
+          "value": "Desktop",
+          "label": "Desktop",
+          "description": "Electron shell"
+        }
+      ]
+    },
+    {
+      "name": "question 2 is multiselect",
+      "ok": true,
+      "detail": "multiselect"
+    },
+    {
+      "name": "free-text answer is automatic (custom:true)",
+      "ok": true,
+      "detail": [true, true]
+    },
+    {
+      "name": "form reply accepted",
+      "ok": true,
+      "detail": {
+        "status": 204,
+        "text": ""
+      }
+    },
+    {
+      "name": "next model request carried the question's answers back to the virtual model",
+      "ok": true,
+      "detail": {
+        "t": 1796568666938,
+        "kind": "http.request",
+        "n": 3,
+        "requestKind": "primary",
+        "decision": "tool-result"
+      }
+    },
+    {
+      "name": "answers are readable in the tool result the brain received",
+      "ok": true,
+      "detail": "{\"data\":[{\"id\":\"msg_24bd65cbe001zUHLom0RYcKA3u\",\"time\":{\"created\":1796568669374},\"type\":\"idle\",\"outcome\":\"succeeded\"},{\"id\":\"msg_24bd6532c001pm2BSDHPciOaS0\",\"time\":{\"created\":1796568666935,\"firstToken\":1796568669355,\"streamed\":1796568669366,\"completed\":1796568669367},\"type\":\"assistant\",\"agent\":\"ef-company\",\"model\":{\"id\":\"brain\",\"providerID\":\"ef-http\"},\"content\":[{\"type\":\"reasoning\",\"text\":\"Reviewing your requirements\",\"native\":{\"reasoningField\":\"reasoning_content\"},\"time\":{\"created\":1796568669357,\"completed\":1796568669361}},{\"type\":\"text\",\"text\":\"ANSWERS-RECEIVED 1\"}],\"finish\":\"stop\",\"rawFinis"
+    },
+    {
+      "name": "virtual model's follow-up text (ANSWERS-RECEIVED) reached the transcript",
+      "ok": true
+    },
+    {
+      "name": "model calls during question exchange",
+      "ok": null,
+      "detail": 2
+    },
+    {
+      "name": "question form can be dismissed",
+      "ok": true,
+      "detail": 204
+    },
+    {
+      "name": "dismissed question ends the turn cleanly: no further model call after the dismissal",
+      "ok": true,
+      "detail": {
+        "calls": 1
+      }
+    },
+    {
+      "name": "newest idle marker after dismissal",
+      "ok": null,
+      "detail": {
+        "id": "msg_24bd65ee0001LGvxjaA8HTTG5E",
+        "time": {
+          "created": 1796568669920
+        },
+        "type": "idle",
+        "outcome": "interrupted"
+      }
+    }
+  ],
+  "mode": "http",
+  "opencode": "v2.4.5 stock",
+  "serverTail": [
+    "timestamp=2026-12-06T14:51:06.098Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skill\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.099Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skill\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.100Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skills\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.100Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\.opencode\\\\skills\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.101Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skill\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.103Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skill\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.104Z level=INFO run=b11d8f2e message=\"watcher subscribe\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skills\" type=file ignores=0",
+    "timestamp=2026-12-06T14:51:06.105Z level=INFO run=b11d8f2e message=\"watcher started\" path=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\\\\.opencode\\\\skills\" type=file backend=node ignores=0 role=server",
+    "timestamp=2026-12-06T14:51:06.134Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65016001AH3MiEFqOcLsQh event.created=1796568666134 event.type=provider.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=923 role=server",
+    "timestamp=2026-12-06T14:51:06.150Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65026001az5bLh3qbAtJRT event.created=1796568666150 event.type=model.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=939 role=server",
+    "timestamp=2026-12-06T14:51:06.156Z level=INFO run=b11d8f2e message=event event.id=evt_24bd6502c001aMoNErvqaoCAan event.created=1796568666156 event.type=agent.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=945 role=server",
+    "timestamp=2026-12-06T14:51:06.157Z level=INFO run=b11d8f2e message=event event.id=evt_24bd6502c0027wwLB81y5cBhb0 event.created=1796568666156 event.type=command.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=946 role=server",
+    "timestamp=2026-12-06T14:51:09.333Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65c95001BbMzw1roY4N0Bq event.created=1796568669333 event.type=provider.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={}",
+    "timestamp=2026-12-06T14:51:09.345Z level=INFO run=b11d8f2e message=event event.id=evt_24bd65ca1001N7yGUpYQzkYDHo event.created=1796568669345 event.type=model.updated event.location.directory=\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-oc-laDqDh\\\\project\" event.location.workspaceID=undefined event.data={} http.span=4134 role=server",
+    ""
+  ]
+}

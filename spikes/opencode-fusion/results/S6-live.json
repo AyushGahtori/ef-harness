@@ -1,0 +1,27 @@
+{
+  "spike": "S6-live",
+  "verdict": "pass",
+  "at": "2026-12-06T16:01:12.681Z",
+  "opencode": "v2.4.5 stock",
+  "provider": "deepseek via loopback relay",
+  "agent": {
+    "stopReason": "end_turn",
+    "permission": "edit allow (write_scope)",
+    "file": "src/hello.ts"
+  },
+  "build": {
+    "gate0": "gate0_pass",
+    "relayCalls": 13,
+    "relayStatuses": "all 200",
+    "accepted": ["build.task_accepted", "build.feature_landed", "build.completed"],
+    "elapsedMs": 122454,
+    "firstAttempt": "failed in Gate 0 headless Chromium screenshot, passed on retry"
+  },
+  "h6Findings": [
+    "usage_update shape {used,size,cost.amount USD} not parsed -> zero usage",
+    "v1 config keys rely on v2 migration",
+    "version gate has no upper bound",
+    "leased MCP tool use unverified",
+    "per-provider baseURL override only verified for deepseek"
+  ]
+}

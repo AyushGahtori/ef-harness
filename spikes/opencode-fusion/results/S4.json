@@ -1,0 +1,180 @@
+{
+  "spike": "S4",
+  "verdict": "pass",
+  "at": "2026-12-06T15:42:45.877Z",
+  "checks": [
+    {
+      "name": "electron executable (repo-pinned, worktree node_modules)",
+      "ok": null,
+      "detail": {
+        "electronExe": "C:\\Users\\Ayush\\Desktop\\ef-wt\\task-208-opencode-spikes\\node_modules\\.pnpm\\electron@45.3.4\\node_modules\\electron\\dist\\electron.exe"
+      }
+    },
+    {
+      "name": "electron probe exited cleanly",
+      "ok": true,
+      "detail": {
+        "code": 0,
+        "stderr": ""
+      }
+    },
+    {
+      "name": "probe progress",
+      "ok": null,
+      "detail": [
+        "ready",
+        "loading http://127.0.0.1:57894",
+        "dom-ready",
+        "before dom read",
+        "after dom read",
+        "after port",
+        "after shell read",
+        "before capture"
+      ]
+    },
+    {
+      "name": "probe wrote a result",
+      "ok": true
+    },
+    {
+      "name": "electron/chromium",
+      "ok": null,
+      "detail": {
+        "electron": "45.3.4",
+        "chrome": "156.0.8078.100"
+      }
+    },
+    {
+      "name": "OpenCode UI loaded into a WebContentsView without load errors",
+      "ok": true,
+      "detail": {
+        "ms": 708,
+        "title": "OpenCode",
+        "url": "http://127.0.0.1:57894/",
+        "loadErrors": []
+      }
+    },
+    {
+      "name": "embedded page rendered a DOM (not blank)",
+      "ok": true,
+      "detail": {
+        "bodyText": "Projects\nAdd project\nAutomations\nSettings\nHelp\nNothing here yet\n\nCreate a session to get started",
+        "rootChildren": 4,
+        "hasRoot": true,
+        "title": "OpenCode",
+        "finishLoadFired": true
+      }
+    },
+    {
+      "name": "our preload runs on the stock OpenCode page and a MessagePort round-trips main <-> preload",
+      "ok": true,
+      "detail": {
+        "exposedToStockPage": true,
+        "portEcho": {
+          "echo": {
+            "ping": 1
+          },
+          "received": 1
+        },
+        "receivedInPreload": 1
+      }
+    },
+    {
+      "name": "shell content independent of the embedded view",
+      "ok": true
+    },
+    {
+      "name": "view bounds follow resize",
+      "ok": true,
+      "detail": {
+        "x": 0,
+        "y": 40,
+        "width": 1000,
+        "height": 660
+      }
+    },
+    {
+      "name": "embedded view uses its own session partition",
+      "ok": true,
+      "detail": {
+        "defaultSessionSameAsOpenCode": false,
+        "shellPartition": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-electron-0HDh1z\\userData"
+      }
+    },
+    {
+      "name": "screenshot of the embedded view captured",
+      "ok": true,
+      "detail": {
+        "file": "s4-opencode-embedded.png",
+        "width": 1250,
+        "height": 825,
+        "bytes": 23039
+      }
+    },
+    {
+      "name": "auth injection",
+      "ok": null,
+      "detail": {
+        "requestsWithInjectedAuth": 388,
+        "requestsTotal": 388
+      }
+    },
+    {
+      "name": "console errors in embedded page",
+      "ok": null,
+      "detail": []
+    }
+  ],
+  "opencode": "v2.4.5 stock",
+  "detail": {
+    "electron": "45.3.4",
+    "chrome": "156.0.8078.100",
+    "steps": {
+      "load": {
+        "ms": 708,
+        "title": "OpenCode",
+        "url": "http://127.0.0.1:57894/",
+        "loadErrors": []
+      },
+      "dom": {
+        "bodyText": "Projects\nAdd project\nAutomations\nSettings\nHelp\nNothing here yet\n\nCreate a session to get started",
+        "rootChildren": 4,
+        "hasRoot": true,
+        "title": "OpenCode",
+        "finishLoadFired": true
+      },
+      "auth": {
+        "requestsWithInjectedAuth": 388,
+        "requestsTotal": 388
+      },
+      "preload": {
+        "exposedToStockPage": true,
+        "portEcho": {
+          "echo": {
+            "ping": 1
+          },
+          "received": 1
+        },
+        "receivedInPreload": 1
+      },
+      "shellIntact": true,
+      "resize": {
+        "x": 0,
+        "y": 40,
+        "width": 1000,
+        "height": 660
+      },
+      "screenshot": {
+        "file": "s4-opencode-embedded.png",
+        "width": 1250,
+        "height": 825,
+        "bytes": 23039
+      },
+      "partitionIsolation": {
+        "defaultSessionSameAsOpenCode": false,
+        "shellPartition": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-electron-0HDh1z\\userData"
+      }
+    },
+    "consoleErrors": []
+  }
+}

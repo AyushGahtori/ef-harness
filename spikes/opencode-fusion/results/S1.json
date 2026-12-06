@@ -1,0 +1,137 @@
+{
+  "spike": "S1",
+  "verdict": "pass",
+  "at": "2026-12-06T15:19:22.230Z",
+  "checks": [
+    {
+      "name": "bridge source present (imports the repo's real FrameCodec and JSON-RPC helpers)",
+      "ok": true
+    },
+    {
+      "name": "isolated harnessd is up on its own pipe and profile (not the installed app's)",
+      "ok": true,
+      "detail": {
+        "pipePath": "\\\\.\\pipe\\efharness-spike-b96bb21ac3",
+        "profileDir": "C:\\Users\\Ayush\\AppData\\Local\\Temp\\ef-spike-profile-eqMAPb"
+      }
+    },
+    {
+      "name": "FINDING: @ef-harness/ipc NamedPipeClient against the current daemon",
+      "ok": null,
+      "detail": {
+        "result": "failed: ConnectionClosedError: reconnect attempts exhausted",
+        "errors": [
+          "Error: session.hello result is invalid",
+          "Error: session.hello result is invalid"
+        ]
+      }
+    },
+    {
+      "name": "Node generator client: session.hello accepted",
+      "ok": true,
+      "detail": {
+        "daemonVersion": "0.0.0+mxby8l98.279",
+        "protocol": "1.1",
+        "pid": 10776,
+        "capabilities": ["m1", "events", "diff", "build.stop"]
+      }
+    },
+    {
+      "name": "daemon seq before the run",
+      "ok": null,
+      "detail": {
+        "as_of_seq": 1,
+        "epoch": 1
+      }
+    },
+    {
+      "name": "the pipe is held by the Bun sidecar of stock OpenCode (not Node)",
+      "ok": true,
+      "detail": "bun 1.4.4"
+    },
+    {
+      "name": "Bun can connect to a Windows named pipe",
+      "ok": true,
+      "detail": {
+        "pipePath": "\\\\.\\pipe\\efharness-spike-b96bb21ac3",
+        "runtime": "bun 1.4.4",
+        "connected": true
+      }
+    },
+    {
+      "name": "soak started inside the sidecar",
+      "ok": true,
+      "detail": "{\"output\":{\"started\":true}}"
+    },
+    {
+      "name": "generator toggles issued",
+      "ok": null,
+      "detail": 8308
+    },
+    {
+      "name": "soak finished and reported",
+      "ok": true,
+      "detail": "done"
+    },
+    {
+      "name": "session.hello + snapshot.get + events.subscribe(live) succeeded in Bun",
+      "ok": true,
+      "detail": ["live", "live"]
+    },
+    {
+      "name": "no gap in event seq across the whole run",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "no duplicated event delivered",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "forced outage (pipe closed, events keep flowing) resumed from the last seen seq without loss",
+      "ok": true,
+      "detail": ["live", "live"]
+    },
+    {
+      "name": "every event the daemon produced reached the plugin: count matches the daemon's own seq",
+      "ok": true,
+      "detail": {
+        "plugin": {
+          "received": 8298,
+          "lastSeq": 8308
+        },
+        "daemon": {
+          "startSeq": 10,
+          "finalSeq": 8308,
+          "expected": 8298
+        }
+      }
+    },
+    {
+      "name": "heartbeat pings survived",
+      "ok": true,
+      "detail": {
+        "pings": 19,
+        "failures": 0
+      }
+    },
+    {
+      "name": "run",
+      "ok": null,
+      "detail": {
+        "runtime": "bun 1.4.4",
+        "elapsedMs": 601736,
+        "eventsReceived": 8298,
+        "maxBatch": 24,
+        "durationSeconds": 600,
+        "eventsPerSecond": 20
+      }
+    }
+  ],
+  "opencode": "v2.4.5 stock",
+  "daemonTail": [
+    "{\"ts\":\"2026-12-06T15:08:59.669Z\",\"level\":\"info\",\"component\":\"state-db\",\"msg\":\"initialized state.db\",\"fields\":{\"event\":\"state_db.bootstrap\",\"projectId\":\"proj-cf90f94e5ca6775d\",\"path\":\"C:\\\\Users\\\\Ayush\\\\AppData\\\\Local\\\\Temp\\\\ef-spike-profile-eqMAPb\\\\projects\\\\proj-cf90f94e5ca6775d\\\\state.db\"}}",
+    ""
+  ]
+}
