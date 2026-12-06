@@ -28,8 +28,7 @@ import {
   shouldReuseStage,
   type DevPipelineCheckpoint,
   type ResumeStage,
-} from "../dev-resume/checkpoint-store.js";
-import { isDevResumeEnabled } from "../dev-resume/feature-flag.js";
+} from "../resume/checkpoint-store.js";
 import { encodePlanBigInts } from "./pipeline-planning-inputs.js";
 import {
   emptyPlanPreviewSection,
@@ -527,18 +526,6 @@ export class PipelineOrchestrator {
     readonly useDraftRepair: boolean;
     readonly bundleText: string;
   } {
-    const empty = {
-      enabled: false,
-      dir: "",
-      hash: "",
-      checkpoint: null,
-      reuseSpec: false,
-      reuseResearch: false,
-      reuseArchitecture: false,
-      useDraftRepair: false,
-      bundleText: "",
-    };
-    if (!isDevResumeEnabled()) return empty;
     const dir = path.dirname(runtime.stateDbPath);
     const hash = computeDecisionsHash(
       runtime.stateDb,

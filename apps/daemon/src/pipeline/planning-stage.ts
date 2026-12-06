@@ -196,10 +196,10 @@ export interface PlanningStageInput {
   readonly totalBudgetUnits?: bigint;
   readonly plannedPaperworkUnits?: bigint;
   readonly waveTokenBudget?: number;
-  readonly cachedPlanning?: import("../dev-resume/checkpoint-store.js").DevPlanningCheckpoint;
+  readonly cachedPlanning?: import("../resume/checkpoint-store.js").DevPlanningCheckpoint;
   readonly onFeatureCompleted?: (
     featureId: string,
-    data: import("../dev-resume/checkpoint-store.js").DevCompletedFeature,
+    data: import("../resume/checkpoint-store.js").DevCompletedFeature,
   ) => void;
   readonly parallelism?: {
     readonly hardwareSlots: number;

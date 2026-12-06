@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildDevContextBundle } from "../../src/dev-resume/context-bundle.js";
+import { buildDevContextBundle } from "../../src/resume/context-bundle.js";
 import {
   clearCheckpoint,
   computeDecisionsHash,
@@ -10,7 +10,7 @@ import {
   loadCheckpoint,
   saveAtomic,
   type DevPipelineCheckpoint,
-} from "../../src/dev-resume/checkpoint-store.js";
+} from "../../src/resume/checkpoint-store.js";
 
 const dirs: string[] = [];
 

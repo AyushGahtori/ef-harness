@@ -25,9 +25,8 @@ import {
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
-import { DevResumeController } from "../dev-resume/resume-controller.js";
-import { isDevResumeEnabled } from "../dev-resume/feature-flag.js";
-import type { ResumeStage } from "../dev-resume/checkpoint-store.js";
+import { ResumeController } from "../resume/resume-controller.js";
+import type { ResumeStage } from "../resume/checkpoint-store.js";
 import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { openResourceTelemetry, type ResourceTelemetryFeed } from "../diagnostics/live-telemetry.js";
 import {
@@ -750,10 +749,17 @@ export class HarnessDaemon {
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
     if (method === "plan.retry") return this.planRetryRpc(record);
-    if (isDevResumeEnabled() && method === "dev.resumeStatus") return this.devResumeStatusRpc();
-    if (isDevResumeEnabled() && method === "dev.resume") return this.devResumeRpc(record);
-    if (isDevResumeEnabled() && method === "dev.exportContextBundle") return this.devExportBundleRpc();
-    if (isDevResumeEnabled() && method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
+    // Resume is a product feature: checkpoints are always kept and the person can resume interrupted planning.
+    if (method === "resume.status") return this.devResumeStatusRpc();
+    if (method === "resume.run") return this.devResumeRpc(record);
+    if (method === "resume.exportContextBundle") return this.devExportBundleRpc();
+    // The old dev.* names and the checkpoint reset stay behind the developer setting.
+    if (method.startsWith("dev.") && this.developerModeEnabled()) {
+      if (method === "dev.resumeStatus") return this.devResumeStatusRpc();
+      if (method === "dev.resume") return this.devResumeRpc(record);
+      if (method === "dev.exportContextBundle") return this.devExportBundleRpc();
+      if (method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
+    }
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
@@ -1058,7 +1064,7 @@ export class HarnessDaemon {
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
         liveActivity: this.liveActivity.snapshot(activeProject?.projectId ?? runtime.projectId),
-        devResume: new DevResumeController(projectRuntime, orchestrator, coordinator).summary(
+        devResume: new ResumeController(projectRuntime, orchestrator, coordinator).summary(
           orchestrator.isRunning() || coordinator.isRunning,
         ),
       },
@@ -1266,8 +1272,18 @@ export class HarnessDaemon {
     };
   }
 
-  private devResumeController(): DevResumeController {
-    return new DevResumeController(
+  /** The developer setting (`developer_mode` in global.db settings, or EF_HARNESS_DEVELOPER=1). Off by default. */
+  private developerModeEnabled(): boolean {
+    if (process.env.EF_HARNESS_DEVELOPER === "1") return true;
+    try {
+      return this.bundle?.broker.getSetting("developer_mode") === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private devResumeController(): ResumeController {
+    return new ResumeController(
       this.requireProjectRuntime(),
       this.requirePipelineOrchestrator(),
       this.requireBuildCoordinator(),
