@@ -557,9 +557,13 @@ export {
   MasterPlanStore,
   PaperworkBudgetEnvelopeAllocator,
   Phase0RecipeGenerator,
+  buildOwnershipMap,
   ledgerRows,
+  mergeFeatureEdges,
+  ownershipFor,
   validateMasterPlan,
 } from "./master-plan/index.js";
+export type { OwnershipDuplicate, OwnershipMap } from "./master-plan/index.js";
 export type {
   CurrencyKind,
   FeatureInput as MasterPlanFeatureInput,

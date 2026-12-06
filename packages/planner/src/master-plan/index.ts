@@ -13,6 +13,18 @@ export {
   UNIT_SCALE,
   usdDecimalToMicroUnits,
 } from "./integer-budget.js";
+export { buildOwnershipMap, mergeFeatureEdges, ownershipFor, routeKey } from "./ownership-map.js";
+export type {
+  FeatureEdge,
+  FeatureEdgeReason,
+  OwnershipContract,
+  OwnershipDuplicate,
+  OwnershipEntity,
+  OwnershipFeature,
+  OwnershipInput,
+  OwnershipMap,
+  OwnershipRoute,
+} from "./ownership-map.js";
 export { MasterPlanOrchestrator } from "./master-plan-orchestrator.js";
 export type { MasterPlanOrchestratorDeps, MasterPlannerModel } from "./master-plan-orchestrator.js";
 export { PaperworkBudgetEnvelopeAllocator } from "./paperwork-budget-envelope-allocator.js";

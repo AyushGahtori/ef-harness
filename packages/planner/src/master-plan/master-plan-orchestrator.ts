@@ -8,6 +8,7 @@ import { PaperworkBudgetEnvelopeAllocator } from "./paperwork-budget-envelope-al
 import { validateMasterPlan } from "./sanity-validator.js";
 import { assertNoPrematureLeafPayload, assertNoProposedLeaves, parseMasterPlannerV1 } from "./schema.js";
 import type { MasterPlannerV1Document } from "./schema.js";
+import { mergeFeatureEdges } from "./ownership-map.js";
 import { MasterPlanStore } from "./state-db.js";
 import type { FeatureInput, MasterPlan, PlannedFeature } from "./types.js";
 import { allocationWeights, WaveDagBuilder } from "./wave-dag-builder.js";
@@ -238,7 +239,16 @@ export class MasterPlanOrchestrator {
       }
       active.push(normalizeFeature(feature));
     }
-    const skeleton = designateSkeleton(active);
+    const designated = designateSkeleton(active);
+    // Derived cross-feature edges never add a dependency to the walking skeleton: Wave 1 must stay
+    // immediately buildable. Everything else inherits them before waves are computed.
+    const skeleton = {
+      ...designated,
+      features: mergeFeatureEdges(
+        designated.features,
+        (request.featureEdges ?? []).filter((edge) => edge.to !== designated.walkingSkeletonFeatureId),
+      ),
+    };
     const phase0 = this.recipes.generate({
       projectKind: request.architecture.projectKind,
       ...(request.architecture.database === undefined ? {} : { database: request.architecture.database }),

@@ -67,6 +67,11 @@ export interface MasterPlanRequest {
   readonly proposedLeafTasks?: Readonly<Record<string, readonly { readonly id: string }[]>>;
   readonly modelOutput?: unknown;
   readonly createdAt?: number;
+  /**
+   * Cross-feature edges from the ownership map (`to` starts after `from`). They are merged into the
+   * features' `dependsOn` before waves are computed, so foundation features land in early waves.
+   */
+  readonly featureEdges?: readonly { readonly from: string; readonly to: string }[];
   readonly graph?: KnowledgeGraphRepoPort;
   readonly ledger?: BudgetLedgerPort;
 }

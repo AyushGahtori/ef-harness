@@ -23,6 +23,7 @@ import {
   PlanPreviewBuilder,
   RULE_CATALOG,
   TraceabilitySqlGate,
+  buildOwnershipMap,
   deterministicFeaturePlan,
   deterministicOracle,
   deterministicOracleRepair,
@@ -44,6 +45,7 @@ import {
   type MasterPlanFeatureInput,
   type MasterPlanRequest,
   type MustBandOversizeRefusal,
+  type OwnershipMap,
   type Phase0Recipe,
   type PlanCheck,
   type PlanFeature,
@@ -446,6 +448,7 @@ export interface PlanningStageFailure {
     | "traceability_gate_failed"
     | "oversized_must_task"
     | "feature_plan_rejected"
+    | "ownership_conflict"
     | "planning_deadline_exceeded";
   readonly message: string;
   readonly masterPlan: MasterPlan | null;
@@ -479,6 +482,8 @@ export class PlanningStage {
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
   private readonly flightRecorder: FlightRecorder | undefined;
   private planningStartedAt: number | null = null;
+  /** Set by `run`; carries `ownedEndpoints`, `ownedEntities` and `upstreamFeatures` to feature planning. */
+  private ownershipMap: OwnershipMap | null = null;
   private deterministicFallbackCount = 0;
   private planningAbort: AbortController | null = null;
   private readonly onActivity: PlanningStageOptions["onActivity"];
@@ -545,7 +550,51 @@ export class PlanningStage {
       };
     });
 
+    // The ownership map runs before the wave schedule: its cross-feature edges decide the waves, so
+    // foundation features (store, envelope, session) land ahead of everyone who uses them.
+    const activeFeatures = input.features.filter((feature) => feature.active !== false);
+    const ownershipFeatures = activeFeatures.map((feature) => ({ id: feature.id, dependsOn: [...(feature.dependsOn ?? [])] }));
+    const ownership = buildOwnershipMap({
+      features: ownershipFeatures,
+      contracts: (input.contracts ?? []).map((contract) => ({
+        id: contract.id,
+        producer: contract.featureId,
+        consumers: [...(contract.consumers ?? [])],
+        route: contract.route,
+        ...(contract.method !== undefined ? { method: contract.method } : {}),
+        ...(contract.schemaText !== undefined ? { schemaText: contract.schemaText } : {}),
+      })),
+      entities: (input.entities ?? []).map((entity) => ({
+        id: entity.id,
+        table: entity.table ?? entity.title,
+        owner: entity.featureId,
+      })),
+      routes: activeFeatures.flatMap((feature) =>
+        (feature.endpoints ?? []).map((endpoint) => ({ route: endpoint.path, method: endpoint.method, owner: feature.id })),
+      ),
+    });
+    if (ownership.duplicates.length > 0) {
+      const lines = ownership.duplicates.map(
+        (duplicate) => `${duplicate.kind} ${duplicate.key} is claimed by ${duplicate.owners.join(" and ")}`,
+      );
+      return {
+        ok: false,
+        status: "rejected",
+        projectId,
+        reason: "ownership_conflict",
+        message: `Two features own the same thing: ${lines.join("; ")}. Give each endpoint, entity and contract exactly one owner.`,
+        masterPlan: null,
+        phase0Recipes,
+        featureArchitectures: null,
+        traceability: null,
+        compilation: null,
+        errors: lines,
+      };
+    }
+    this.ownershipMap = ownership;
+
     const masterRequest: MasterPlanRequest = {
+      featureEdges: ownership.featureEdges.map((edge) => ({ from: edge.from, to: edge.to })),
       projectId,
       architecture: {
         schema: "system-architect@1",
@@ -591,6 +640,7 @@ export class PlanningStage {
     }
 
     this.commitMasterPlanIdempotent(masterPlan);
+    this.storeOwnershipNode(ownership, masterPlan);
 
     const plannedWaves =
       masterPlan.waves.length > 0
@@ -1298,6 +1348,38 @@ export class PlanningStage {
         return recordFallback("unparsed");
       },
     };
+  }
+
+  /** Persists the ownership map as node `plan:ownership` so later stages and the renderer can read it. */
+  private storeOwnershipNode(map: OwnershipMap, plan: MasterPlan): void {
+    const kg = bindKnowledgeGraph(this.stateDb);
+    const exists = (
+      this.stateDb.writer.all("SELECT id FROM nodes WHERE id = ?", ["plan:ownership"]) as readonly unknown[]
+    ).length > 0;
+    if (exists) return;
+    kg.commitChangeSet({
+      origin: "planner",
+      author: "ownership-map@1",
+      summary: `ownership map for ${plan.planId}`,
+      nodes: [
+        {
+          op: "create",
+          id: "plan:ownership",
+          kind: "plan",
+          title: "Ownership map",
+          text: JSON.stringify({
+            endpointOwner: Object.fromEntries(map.endpointOwner),
+            entityWriter: Object.fromEntries(map.entityWriter),
+            featureEdges: map.featureEdges,
+            skippedEdges: map.skippedEdges,
+            foundation: map.foundation,
+          }),
+          status: "active",
+          fields: { record: "ownership_map", planId: plan.planId },
+        },
+      ],
+      edges: [],
+    });
   }
 
   private commitMasterPlanIdempotent(plan: MasterPlan): void {
