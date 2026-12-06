@@ -81,4 +81,25 @@ describe("architecture invariants", () => {
     expect(rejected.violations[0]?.code).toBe("brownfield_rewrite");
     expect(store.getNode("legacy:billing")?.text).toBe("export function charge(): void");
   }, 60_000);
+
+  it("allows a rewrite only for a subsystem the user authorized, with the decision recorded", async () => {
+    store = openArchitectureStore();
+    const model = new FakeModelAdapter([kitchenJson({ rewriteObservedId: "legacy:billing" })]);
+    const accepted = await new SystemArchitectureSynthesizer({ model, store, now: () => 1 }).synthesize({
+      ...kitchenInput(true),
+      authorizedRewrites: [{ subsystemId: "legacy:billing", decisionId: "D-triage-billing", userTurn: "turn-7" }],
+    });
+    expect(accepted.accepted).toBe(true);
+    store.close();
+
+    // Authorizing a different subsystem does not open the door for this one.
+    store = openArchitectureStore();
+    const other = new FakeModelAdapter([kitchenJson({ rewriteObservedId: "legacy:billing" })]);
+    const rejected = await new SystemArchitectureSynthesizer({ model: other, store, now: () => 1 }).synthesize({
+      ...kitchenInput(true),
+      authorizedRewrites: [{ subsystemId: "legacy:other", decisionId: "D-triage-other", userTurn: "turn-8" }],
+    });
+    expect(rejected.accepted).toBe(false);
+    expect(rejected.violations[0]?.code).toBe("brownfield_rewrite");
+  }, 60_000);
 });

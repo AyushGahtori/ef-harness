@@ -94,6 +94,7 @@ export interface ArchitectureStageInput {
   readonly crossCuttingRules?: SynthesisInput["crossCuttingRules"];
   readonly observedSubsystems?: SynthesisInput["observedSubsystems"];
   readonly touchedSubsystemIds?: SynthesisInput["touchedSubsystemIds"];
+  readonly authorizedRewrites?: SynthesisInput["authorizedRewrites"];
   readonly model?: ArchitectModelPort;
   readonly initialDraftRaw?: string;
   readonly initialViolations?: SynthesisInput["initialViolations"];
@@ -674,6 +675,7 @@ export class ArchitectureStage {
       crossCuttingRules,
       ...(input.observedSubsystems ? { observedSubsystems: input.observedSubsystems } : {}),
       ...(input.touchedSubsystemIds ? { touchedSubsystemIds: input.touchedSubsystemIds } : {}),
+      ...(input.authorizedRewrites ? { authorizedRewrites: input.authorizedRewrites } : {}),
       ...(input.initialDraftRaw ? { initialDraftRaw: input.initialDraftRaw } : {}),
       ...(input.initialViolations ? { initialViolations: input.initialViolations } : {}),
     };

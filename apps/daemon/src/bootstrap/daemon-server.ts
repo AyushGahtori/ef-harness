@@ -1040,6 +1040,12 @@ export class HarnessDaemon {
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
     });
     this.liveActivity.reset(runtime.projectId);
+    // A project created over a folder that already holds code is an existing repo from the start.
+    const brownfield = maybeRunBrownfieldOnOpen(
+      runtime,
+      this.canvasSessionForProject(runtime),
+      (type, payload) => this.publishBusEvents([{ type, payload }]),
+    );
     const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
@@ -1053,6 +1059,7 @@ export class HarnessDaemon {
       },
       discovery: controller.snapshotSectionSync(),
       welcomeBack,
+      ...(brownfield ? { brownfield } : {}),
     };
   }
 

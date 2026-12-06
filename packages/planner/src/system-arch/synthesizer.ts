@@ -553,6 +553,12 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     lines.push(
       `observed: ${(input.observedSubsystems ?? []).map((item) => `${item.id} ${item.level} ${item.path}`).join("; ")}`,
     );
+    const authorized = (input.authorizedRewrites ?? []).map((item) => item.subsystemId);
+    lines.push(
+      authorized.length > 0
+        ? `rewrite policy: observed subsystems are existing code; keep them unless the id is authorized for rewrite: ${authorized.join(", ")}`
+        : "rewrite policy: observed subsystems are existing code; every one must stay action keep, build new work beside them",
+    );
   }
   return lines.join("\n");
 }

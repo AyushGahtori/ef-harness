@@ -2,13 +2,16 @@
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { repoProfile } from "@ef-harness/brownfield";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
   GitWorkspace,
+  NodeCommandRunner,
   Phase0ExecutionController,
   createPhase0Stack,
   type Phase0RunResult,
 } from "@ef-harness/planner";
+import { RepoBaselineRunner } from "../brownfield/repo-baseline-runner.js";
 import { providerRoute } from "../models/provider-relay.js";
 import { openEnforcingSelector } from "./host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
@@ -398,12 +401,21 @@ export async function runPhase0IfNeeded(
     self.sandboxChoice ??
     (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
   self.sandboxChoice = choice;
+  // An existing repo runs the additive brownfield Phase 0 and its own scripts, never the scaffold.
+  const profile = repoProfile.readRepoProfile(runtime.stateDb);
+  const existingRepo = repoProfile.isExistingRepo(profile) ? profile : null;
+  const commandRunner = existingRepo
+    ? new NodeCommandRunner({ runUnsandboxed: choice.unsandboxedOptIn })
+    : null;
   const stack = await createPhase0Stack({
     root: phase0Root,
     statePath: path.join(dataDir, "phase0-state.json"),
     slotsRoot: path.join(dataDir, "phase0-slots"),
     initRepo: false,
-    baseline: null,
+    baseline:
+      existingRepo && commandRunner
+        ? new RepoBaselineRunner({ commands: commandRunner, profile: existingRepo })
+        : null,
     now: self.now,
     runUnsandboxed: choice.unsandboxedOptIn,
     stackOverview: `${runtime.title} ${planSnapshot.projectKind ?? ""}`.trim(),
@@ -412,7 +424,7 @@ export async function runPhase0IfNeeded(
     const controller: Phase0ExecutionController = stack.controller;
     const result = await controller.run({
       projectId: runtime.projectId,
-      projectKind: toProjectKind(planSnapshot.projectKind),
+      projectKind: existingRepo ? "brownfield" : toProjectKind(planSnapshot.projectKind),
     });
     runtime.stateDb.setMeta("phase0_gate0_status", result.status);
     self.emit([
@@ -423,6 +435,7 @@ export async function runPhase0IfNeeded(
     ]);
     return result;
   } finally {
+    commandRunner?.close();
     await stack.dispose();
     if (added.status === 0) {
       spawnSync(

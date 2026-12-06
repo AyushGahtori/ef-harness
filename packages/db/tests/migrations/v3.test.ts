@@ -23,7 +23,7 @@ describe("state v3 migration (model sessions)", () => {
     expect(() => validateMigrationRegistry(productionMigrations)).not.toThrow();
     expect(stateV3Migration.version).toBe(3);
     expect(stateV3Migration.kind).toBe("additive");
-    expect(productionMigrations.at(-1)).toBe(stateV3Migration);
+    expect(productionMigrations).toContain(stateV3Migration);
   });
 
   it("creates the session tables on a v1 database and is idempotent", async () => {
@@ -53,7 +53,7 @@ describe("state v3 migration (model sessions)", () => {
       await runner.migrateOnStartup();
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
-      expect(userVersion(statePath, "state")).toBe(3);
+      expect(userVersion(statePath, "state")).toBe(4);
       withConnection(statePath, "state", false, (conn) => {
         expect(scalar(conn, "SELECT count(*) AS c FROM model_sessions")).toBe(0);
         expect(scalar(conn, "SELECT count(*) AS c FROM model_session_turns")).toBe(0);

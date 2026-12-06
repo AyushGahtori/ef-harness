@@ -9,6 +9,7 @@ import { FTS_PENDING_META_KEY } from "../../src/migrations/rebuild.js";
 import { rehearseMigration } from "../../src/migrations/rehearse.js";
 import { MigrationRunner } from "../../src/migrations/runner.js";
 import { STATE_V3_MIGRATION_NAME } from "../../src/migrations/v3.js";
+import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
 import {
   CODE_INDEX_V2_MIGRATION_NAME,
   GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME,
@@ -279,6 +280,7 @@ describe("forward-only migration", () => {
         `code-index:2:${CODE_INDEX_V2_MIGRATION_NAME}`,
         `global:2:${GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME}`,
         `state:3:${STATE_V3_MIGRATION_NAME}`,
+        `state:4:${STATE_V4_MIGRATION_NAME}`,
       ]);
       const runner = new MigrationRunner({
         globalDbPath: globalPath,
@@ -295,10 +297,14 @@ describe("forward-only migration", () => {
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
       if (!opened.ok) return;
-      expect(opened.toVersion).toBe(3);
-      expect(opened.applied.map((row) => row.name)).toEqual([STATE_V2_MIGRATION_NAME, STATE_V3_MIGRATION_NAME]);
+      expect(opened.toVersion).toBe(4);
+      expect(opened.applied.map((row) => row.name)).toEqual([
+        STATE_V2_MIGRATION_NAME,
+        STATE_V3_MIGRATION_NAME,
+        STATE_V4_MIGRATION_NAME,
+      ]);
       expect(opened.backupPath).not.toBeNull();
-      expect(userVersion(statePath, "state")).toBe(3);
+      expect(userVersion(statePath, "state")).toBe(4);
       withConnection(statePath, "state", true, (conn) => {
         for (const table of ["model_sessions", "model_session_turns"]) {
           expect(scalar(conn, `SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)).toBe(1);

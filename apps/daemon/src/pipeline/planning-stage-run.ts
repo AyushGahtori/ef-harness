@@ -75,8 +75,10 @@ export async function run(
   const deadlineAt = createdAt + planningDeadlineMs;
 
   const recipeGenerator = new Phase0RecipeGenerator();
+  const existingRepo = input.existingRepo;
   const phase0Plan = recipeGenerator.generate({
     projectKind,
+    ...(existingRepo ? { brownfield: true } : {}),
     database: input.architecture?.database ?? true,
     auth: input.architecture?.auth ?? false,
   });
@@ -167,6 +169,7 @@ export async function run(
       featureIds: input.features.filter((f) => f.active !== false).map((f) => f.id),
       database: input.architecture?.database ?? true,
       auth: input.architecture?.auth ?? false,
+      ...(existingRepo ? { brownfield: true } : {}),
     },
     features: masterFeatures,
     budget: {
@@ -523,6 +526,7 @@ export async function run(
     compiledAt,
     omittedChecks,
     requirementGroups: memberIdsByRequirementGroup,
+    brownfieldNames: existingRepo?.names ?? [],
   });
 
   const traceabilityReport = new TraceabilitySqlGate().check(

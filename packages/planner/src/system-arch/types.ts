@@ -86,6 +86,16 @@ export interface ObservedSubsystem {
   readonly signature: string;
 }
 
+/**
+ * The user said, in a recorded decision, that this existing subsystem may be rebuilt. Only these
+ * ids may carry a rewrite; the decision and turn are kept so the permission can be audited.
+ */
+export interface RewriteAuthorization {
+  readonly subsystemId: string;
+  readonly decisionId: string;
+  readonly userTurn: string;
+}
+
 export interface SynthesisInput {
   readonly mode: "greenfield" | "brownfield";
   readonly decisions: readonly SettledDecision[];
@@ -94,6 +104,7 @@ export interface SynthesisInput {
   readonly crossCuttingRules: readonly CrossCuttingRuleInput[];
   readonly observedSubsystems?: readonly ObservedSubsystem[];
   readonly touchedSubsystemIds?: readonly string[];
+  readonly authorizedRewrites?: readonly RewriteAuthorization[];
   readonly initialDraftRaw?: string;
   readonly initialViolations?: readonly ArchitectureViolation[];
 }

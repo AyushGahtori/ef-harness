@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { l0Scan } from "@ef-harness/brownfield";
+import { l0Scan, repoProfile } from "@ef-harness/brownfield";
 import { CasBlobStore, bindKnowledgeGraph, type GlobalBrokerDb } from "@ef-harness/db";
 import { DbCasBlobStoreAdapter, createHarnessDocumentConverter } from "@ef-harness/intake";
 import type { ArchitectureCanvasNodeInput, CanvasDaemonSession } from "../canvas/session.js";
@@ -15,6 +15,8 @@ export interface IntakeAttachmentPayload {
 
 export interface BrownfieldOpenSummary {
   readonly scanned: boolean;
+  /** How the rest of the pipeline treats this folder. Absent only when no profile could be derived. */
+  readonly mode?: repoProfile.RepoMode;
   readonly fileCount: number;
   readonly nodeCount: number;
   readonly frameworks: readonly string[];
@@ -49,16 +51,17 @@ export function maybeRunBrownfieldOnOpen(
   emit: (type: string, payload: Record<string, unknown>) => void,
 ): BrownfieldOpenSummary | null {
   if (!isNonEmptyRepo(runtime.workspaceDir)) return null;
-  if (canvasSession.architectureSnapshot().revision !== null) return null;
+  if (canvasSession.architectureSnapshot().revision !== null) {
+    backfillRepoProfile(runtime);
+    return null;
+  }
 
   emit("brownfield.scan.started", {
     projectId: runtime.projectId,
     workspaceDir: runtime.workspaceDir,
   });
 
-  runtime.stateDb.writer.exec(
-    "INSERT OR IGNORE INTO node_kinds(kind, is_requirement) VALUES ('component', 0)",
-  );
+  // The 'component' node kind comes from state migration v4; nothing mutates the schema here.
   const kgRepo = bindKnowledgeGraph(runtime.stateDb);
   try {
     const graphPort: l0Scan.KnowledgeGraphRepoPort = {
@@ -152,16 +155,22 @@ export function maybeRunBrownfieldOnOpen(
       edges: [],
     });
 
+    // One profile for every later stage. Written after the revision so a crash in between re-scans.
+    const profile = repoProfile.deriveRepoProfile(result);
+    repoProfile.writeRepoProfile(runtime.stateDb, profile);
+
     emit("brownfield.scan.completed", {
       projectId: runtime.projectId,
       fileCount: result.files.length,
       nodeCount: nodes.length,
       frameworks: result.stack.frameworks.frameworks,
       durationMs: Math.round(result.durationMs),
+      mode: profile.mode,
     });
 
     return {
       scanned: true,
+      mode: profile.mode,
       fileCount: result.files.length,
       nodeCount: nodes.length,
       frameworks: result.stack.frameworks.frameworks,
@@ -169,6 +178,31 @@ export function maybeRunBrownfieldOnOpen(
   } finally {
     kgRepo.close();
   }
+}
+
+/**
+ * Projects scanned before the repo profile existed have the L0 scan's observed facts but no
+ * profile, so every stage would still plan them as greenfield. Derive the profile once from the
+ * cached L0 scan. A project the harness built itself has no L0 facts and is left alone: its code
+ * is the harness's own output, not code that was already there.
+ */
+function backfillRepoProfile(runtime: ActiveProjectRuntime): void {
+  if (repoProfile.readRepoProfile(runtime.stateDb) !== null) return;
+  // The L0 scan persists its stack fact into the knowledge graph; only a scanned project has it.
+  const observed = runtime.stateDb.writer.get(
+    "SELECT 1 AS present FROM nodes WHERE id = 'brownfield:l0:stack' AND status = 'active' LIMIT 1",
+  );
+  if (observed === undefined) return;
+  const metaPort: l0Scan.StateMetaStore = {
+    get: (key) => runtime.stateDb.getMeta(key),
+    set: (key, value) => runtime.stateDb.setMeta(key, value),
+  };
+  const scanner = new l0Scan.BrownfieldL0RepoScanner({
+    graph: { upsertObservedNode: () => undefined, listObserved: () => [] },
+    meta: metaPort,
+  });
+  const result = scanner.scan({ repoRoot: runtime.workspaceDir, useCache: true });
+  repoProfile.writeRepoProfile(runtime.stateDb, repoProfile.deriveRepoProfile(result));
 }
 
 /**

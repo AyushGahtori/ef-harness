@@ -12,6 +12,8 @@ export interface LockedSystemArchitecture {
   readonly featureIds: readonly string[];
   readonly database?: boolean;
   readonly auth?: boolean;
+  /** The project folder already held code when it was opened. Phase 0 then never scaffolds. */
+  readonly brownfield?: boolean;
 }
 
 /**

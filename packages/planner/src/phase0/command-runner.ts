@@ -24,7 +24,7 @@ export class NodeCommandRunner implements CommandRunner {
         worktreePath: cwd,
         cwd,
         command: argv,
-        timeoutMs: 15_000,
+        timeoutMs: request.timeoutMs ?? 15_000,
         priority: "verifier",
       });
       return {
