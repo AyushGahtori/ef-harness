@@ -44,7 +44,10 @@ export type {
 } from "./ast-scanners/index.js";
 export {
   CompletenessGateRunner,
+  baselineDebtFingerprint,
   computeStaticAuditFingerprint as gateComputeStaticAuditFingerprint,
+  partitionBaselineDebt,
+  scanBaselineDebtFindings,
   bindGitSafetyScanner,
   bindNameRegistryService,
   createCompletenessGateRunner,
@@ -56,6 +59,9 @@ export {
 } from "./gate/index.js";
 export type {
   AllowedEscape,
+  BaselineDebtPort,
+  BaselineScanFile,
+  DebtPartition,
   AstScanContext,
   AstScanResult,
   AuditActor,

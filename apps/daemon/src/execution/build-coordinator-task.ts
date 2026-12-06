@@ -12,6 +12,7 @@ import {
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import { GitWorkspace, type SliceGraph } from "@ef-harness/planner";
 import { opencode } from "@ef-harness/runtime-adapters";
+import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import { sha256Hex, verifierLeafAudit, type HintLadderPayload } from "@ef-harness/verifier";
 import {
   resolveDeepSeekTaskPolicy,
@@ -479,6 +480,7 @@ export async function runSingleTask(
         files: changedFiles,
         workspaceFiles,
         vaultSecrets: keyInfo ? [keyInfo.apiKey] : [],
+        ...brownfieldLeafAuditFields(brownfieldGateInput(runtime)),
       }),
     );
     self.emit([

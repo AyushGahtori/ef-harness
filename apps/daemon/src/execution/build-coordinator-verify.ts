@@ -10,6 +10,7 @@ import {
 } from "@ef-harness/completeness-gate";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import { GitWorkspace } from "@ef-harness/planner";
+import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import {
   CROSS_CUTTING_RULE_IDS,
   CleanVerifierRunner,
@@ -310,6 +311,7 @@ export async function verifyInCleanCheckout(
       files: changedFiles,
       workspaceFiles,
       vaultSecrets,
+      ...brownfieldLeafAuditFields(brownfieldGateInput(runtime)),
     }),
   );
 

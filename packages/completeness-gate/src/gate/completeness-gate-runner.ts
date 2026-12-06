@@ -4,6 +4,7 @@ import { scanReachability } from "./check-reachability.js";
 import { scanOutOfScope } from "./check-scope.js";
 import { scanTestTampering } from "./check-test-tampering.js";
 import { scanTypeEscapes } from "./check-type-escapes.js";
+import { partitionBaselineDebt } from "./baseline-debt.js";
 import { diffAddedLines, unifiedAdditions, type AddedLine } from "./diff-lines.js";
 import { makeFinding } from "./findings.js";
 import { computeStaticAuditFingerprint } from "./fingerprint.js";
@@ -112,6 +113,20 @@ export class CompletenessGateRunner {
       }),
     );
     const exportRoots = (level === "feature" ? corpus.map((file) => file.path) : diffFiles.map((file) => file.path));
+    const reachability = brownfieldScopedReachability(
+      scanReachability(corpus, {
+        level,
+        featureClosed,
+        produces: input.produces,
+        schemaFields: input.schemaFields,
+        entryPoints: input.entryPoints,
+        generated: input.excludedGeneratedPaths,
+        seeds: input.seedFixturePaths,
+        exportRoots,
+      }),
+      input.baselineDebt !== undefined,
+      diffFiles,
+    );
     const hard = [
       ...ast.findings,
       ...scanHardcodedData(textFiles, input.staticData, input.excludedGeneratedPaths, input.seedFixturePaths),
@@ -123,16 +138,7 @@ export class CompletenessGateRunner {
         input.verificationScopeGrant,
       ),
       ...escapes.findings,
-      ...scanReachability(corpus, {
-        level,
-        featureClosed,
-        produces: input.produces,
-        schemaFields: input.schemaFields,
-        entryPoints: input.entryPoints,
-        generated: input.excludedGeneratedPaths,
-        seeds: input.seedFixturePaths,
-        exportRoots,
-      }),
+      ...reachability,
       ...scanNamesAndAssets(
         textFiles,
         input.featureId,
@@ -156,8 +162,18 @@ export class CompletenessGateRunner {
       ),
       ...secretFindings,
     ];
-    const override = resolveOverride(input.actor, input.humanOverride, hard.length);
-    const findings = sortFindings(override.extra ? [...hard, override.extra] : hard);
+    // Debt the repo already had, outside the lines this change touched, is reported but never fails.
+    const partition = input.baselineDebt
+      ? partitionBaselineDebt(hard, {
+          debt: input.baselineDebt,
+          addedLinesByFile: new Map(diffFiles.map((file) => [file.path, file.added] as const)),
+          ownedPaths: input.ownsBaselineDebtPaths ?? [],
+          addedFiles: new Set(diffFiles.filter((file) => file.status === "added").map((file) => file.path)),
+        })
+      : { blocking: hard, legacy: [] };
+    const legacyFindings = sortFindings(partition.legacy);
+    const override = resolveOverride(input.actor, input.humanOverride, partition.blocking.length);
+    const findings = sortFindings(override.extra ? [...partition.blocking, override.extra] : partition.blocking);
     const softFindings = sortFindings(ast.softFindings);
     const fingerprint = computeStaticAuditFingerprint(findings);
     const passed = override.applied || findings.length === 0;
@@ -171,10 +187,11 @@ export class CompletenessGateRunner {
         ? {
             signedBy: "developer" as const,
             reason: input.humanOverride?.reason.trim() ?? "",
-            findingCount: hard.length,
+            findingCount: partition.blocking.length,
           }
         : null,
       secretHitCount: secretFindings.length,
+      legacyDebtCount: legacyFindings.length,
     };
     const landingSummary = renderSummary({
       level,
@@ -184,6 +201,7 @@ export class CompletenessGateRunner {
       overrideReason: override.applied ? (input.humanOverride?.reason.trim() ?? "") : "",
       findings,
       softCount: softFindings.length,
+      legacyCount: legacyFindings.length,
       escapeCount: escapes.allowed.length,
     });
     return {
@@ -195,6 +213,7 @@ export class CompletenessGateRunner {
       coverageMode: ast.coverageMode,
       findings,
       softFindings,
+      legacyFindings,
       receipt,
       fingerprint,
       overrideApplied: override.applied,
@@ -325,6 +344,7 @@ function renderSummary(input: {
   readonly overrideReason: string;
   readonly findings: readonly StaticAuditFinding[];
   readonly softCount: number;
+  readonly legacyCount: number;
   readonly escapeCount: number;
 }): string {
   const status = input.overrideApplied
@@ -337,6 +357,28 @@ function renderSummary(input: {
     ...input.findings.map((finding) => `- ${finding.file}:${finding.line} [${finding.ruleId}] ${finding.message}`),
   ];
   if (input.softCount > 0) lines.push(`Soft findings: ${input.softCount}`);
+  if (input.legacyCount > 0) lines.push(`Legacy debt already in the repo (not blocking): ${input.legacyCount}`);
   lines.push(`Lint escapes: ${input.escapeCount}`);
   return lines.join("\n");
+}
+
+/**
+ * In an existing repo a leaf audit only sees the changed files, so every export of a file the worker
+ * merely edited looks unused: its real consumers are elsewhere in the repo. Reachability then
+ * applies to what the change adds (new files and exports on added lines). Greenfield is unchanged.
+ */
+function brownfieldScopedReachability(
+  findings: readonly StaticAuditFinding[],
+  existingRepo: boolean,
+  diffFiles: readonly PreparedFile[],
+): StaticAuditFinding[] {
+  if (!existingRepo) return [...findings];
+  const byPath = new Map(diffFiles.map((file) => [file.path, file] as const));
+  return findings.filter((finding) => {
+    if (finding.ruleId !== "check9.dead-export" && finding.ruleId !== "check9.unused-file") return true;
+    const file = byPath.get(normalizePath(finding.file));
+    if (!file) return false;
+    if (file.status === "added") return true;
+    return finding.ruleId === "check9.dead-export" && file.added.some((line) => line.line === finding.line);
+  });
 }

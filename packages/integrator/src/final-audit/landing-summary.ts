@@ -96,7 +96,13 @@ export class LandingSummaryGenerator {
     const unresolved = all.filter(
       (finding) => !finding.advisory && (finding.severity === "critical" || finding.severity === "high" || finding.severity === "medium"),
     );
-    const optionalFollowUps = all.filter((finding) => finding.advisory).map((finding) => finding.detail);
+    const legacyDebt = input.layerA.legacyDebt ?? [];
+    const optionalFollowUps = [
+      ...all.filter((finding) => finding.advisory).map((finding) => finding.detail),
+      ...(legacyDebt.length > 0
+        ? [`${String(legacyDebt.length)} legacy issues were already in the repo and were left alone. Create a cleanup sweep later to fix them.`]
+        : []),
+    ];
     const readyToLand = unresolved.length === 0;
     const capped = input.budgetCapHit || input.roundCapHit;
     const choices = capped && !readyToLand ? RESIDUAL_CHOICES : null;

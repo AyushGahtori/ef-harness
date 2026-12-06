@@ -1,6 +1,7 @@
 import { EF_HARNESS_CONTRACT_STUB_NOT_IMPLEMENTED } from "./constants.js";
 import { auditBinderAdapter } from "./adapter-audit.js";
 import { primaryEntry } from "./blindness.js";
+import { assertCheckRoleConsistent, isPreservationCheck } from "./check-roles.js";
 import { deepEqual, observationKeys } from "./compare.js";
 import { InProcessCleanVerifierPort } from "./clean-verifier-port.js";
 import type { CleanVerifierPort } from "./clean-verifier-port.js";
@@ -81,6 +82,13 @@ export class RedBeforeGreenGate {
 
   async evaluate(request: GateRequest): Promise<GateDecision> {
     const entry = primaryEntry(request.check);
+    try {
+      assertCheckRoleConsistent(request.check);
+    } catch (error) {
+      if (error instanceof BindingDefectError) return fromDefect(error);
+      throw error;
+    }
+    const preservation = isPreservationCheck(request.check);
     let files: Record<string, string>;
     try {
       files = this.stubs.materializeMissing(request.baseFiles, request.check.entries);
@@ -97,14 +105,14 @@ export class RedBeforeGreenGate {
     } catch (error) {
       const classified = classifyThrown(error);
       if (classified.kind === "valid_red") {
-        if (request.check.isPreservationRegression) {
+        if (preservation) {
           return preservationFailed(classified.message);
         }
         return validRed(classified.reason, classified.message);
       }
       return nonBehavioral(classified.reason, classified.message);
     }
-    if (request.check.isPreservationRegression) return preservationGreen();
+    if (preservation) return preservationGreen();
     return falseGreen(request.check.checkId);
   }
 

@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createCompletenessGateRunner, type ChangedFile } from "@ef-harness/completeness-gate";
+import { verifierLeafAudit } from "@ef-harness/verifier";
 import { afterEach, describe, expect, it } from "vitest";
 import { l1Codemap, l2Cards, opening, repoProfile } from "@ef-harness/brownfield";
 import { bindNameRegistry, openProjectStateDb } from "@ef-harness/db";
 import { maybeRunBrownfieldOnOpen } from "../../src/bootstrap/m5-wiring.js";
+import { brownfieldGateInput, brownfieldLeafAuditFields } from "../../src/brownfield/brownfield-gate-input.js";
 import { readBaselineDebt } from "../../src/brownfield/baseline-debt.js";
 import type { BrownfieldTestHealthPort } from "../../src/brownfield/baseline-test-health.js";
 import { BrownfieldServiceHost } from "../../src/brownfield/brownfield-service-host.js";
@@ -441,5 +444,36 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
     expect(fs.existsSync(path.join(project.rootDir, "projects", "vibe", "code-index.db"))).toBe(true);
     // The real test-health port is wired, and skips this repo because it declares dependencies.
     expect(events.find((event) => event.type === "brownfield.test_health.skipped")).toBeDefined();
+  });
+  it("a worker editing an old file is judged only on what it changed (F-SB-04 in the daemon)", async () => {
+    const fixture = createSemiBuiltVibeApp();
+    closers.unshift(() => fixture.cleanup());
+    const project = openProject(fixture);
+    await project.service.run();
+
+    const input = brownfieldGateInput({ stateDb: project.stateDb, workspaceDir: fixture.root });
+    expect(input).not.toBeNull();
+    expect(input?.registry.names.length).toBeGreaterThan(0);
+    expect(input?.textAtBaseline("components/orders-table.tsx")).toContain("paginate this table");
+    expect(input?.textAtBaseline("does/not/exist.ts")).toBeNull();
+
+    const before = fs.readFileSync(path.join(fixture.root, "components/orders-table.tsx"), "utf8");
+    const after = before.replace("<td>{order.id}</td>", "<td>{order.id}</td><td>{String(order.id).length}</td>");
+    const file: ChangedFile = { path: "components/orders-table.tsx", status: "modified", beforeText: before, afterText: after };
+    const audit = (withBaseline: boolean) =>
+      createCompletenessGateRunner().runLeafStaticAudit(
+        verifierLeafAudit({
+          taskId: "edit-table",
+          files: [file],
+          workspaceFiles: [{ path: file.path, content: after }],
+          writeScope: ["components/**"],
+          ...(withBaseline ? brownfieldLeafAuditFields(input) : {}),
+        }),
+      );
+    const legacyBlocked = audit(false);
+    const scoped = audit(true);
+    expect(legacyBlocked.passed).toBe(false);
+    expect(scoped.passed).toBe(true);
+    expect(scoped.legacyFindings?.length).toBeGreaterThan(0);
   });
 });

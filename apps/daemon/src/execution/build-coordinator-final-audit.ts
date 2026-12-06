@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createCompletenessGateRunner } from "@ef-harness/completeness-gate";
+import { brownfieldGateInput } from "../brownfield/brownfield-gate-input.js";
 import type { ProjectStateDb } from "@ef-harness/db";
 import {
   CompletionWaveController,
@@ -361,11 +362,23 @@ export async function runLayerAAudit(
   slotPath: string,
   snapshot: RepoSnapshot,
 ): Promise<LayerAReport> {
+  const brownfield = brownfieldGateInput(runtime);
   const auditor = new DeterministicRepoAuditor({
     fixCostUnits: 1n,
     staticAudit: bindCompletenessGateStaticAudit(createCompletenessGateRunner(), {
       fixCostUnits: 1n,
       entryPoints: [snapshot.entryFile],
+      ...(brownfield
+        ? {
+            baseline: {
+              debt: brownfield.baselineDebt,
+              textAtBaseline: brownfield.textAtBaseline,
+              registry: brownfield.registry,
+              registeredAssets: brownfield.registeredAssets,
+              publicFiles: brownfield.publicFiles,
+            },
+          }
+        : {}),
     }),
   });
   const sandbox = await self.createCheckSandbox(runtime);

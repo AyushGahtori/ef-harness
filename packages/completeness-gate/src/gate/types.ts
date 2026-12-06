@@ -1,3 +1,4 @@
+import type { BaselineDebtPort } from "./baseline-debt.js";
 /**
  * Public shapes for the two-level STATIC_AUDIT gate.
  * Kernel-owned lists (registry, static data, deferrals, write scope, grants)
@@ -140,6 +141,8 @@ export interface StaticAuditReceipt {
   readonly fingerprint: string;
   readonly humanOverride: HumanOverrideRecord | null;
   readonly secretHitCount: number;
+  /** Findings the repo already had outside the changed lines. Reported, never blocking. */
+  readonly legacyDebtCount?: number;
 }
 
 export interface StaticAuditReport {
@@ -151,6 +154,8 @@ export interface StaticAuditReport {
   readonly coverageMode: CoverageMode;
   readonly findings: readonly StaticAuditFinding[];
   readonly softFindings: readonly StaticAuditFinding[];
+  /** Known baseline debt in untouched lines. Advisory: it never fails the audit. */
+  readonly legacyFindings?: readonly StaticAuditFinding[];
   readonly receipt: StaticAuditReceipt;
   readonly fingerprint: string;
   readonly overrideApplied: boolean;
@@ -191,6 +196,10 @@ export interface LeafAuditInput {
   readonly registry: RegistrySnapshot;
   readonly vaultSecrets: readonly string[];
   readonly humanOverride?: HumanOverrideRequest;
+  /** Brownfield: debt the repo already had. Absent for greenfield, so nothing is legacy there. */
+  readonly baselineDebt?: BaselineDebtPort;
+  /** Files whose known debt this task is explicitly cleaning up (cleanup and rebuild tasks). */
+  readonly ownsBaselineDebtPaths?: readonly string[];
 }
 
 export interface FeatureAuditInput extends LeafAuditInput {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { l0Scan, l1Codemap, l2Cards, opening, repoProfile } from "@ef-harness/brownfield";
 import { CodeIndexDb, bindKnowledgeGraph, bindNameRegistry, type ProjectStateDb } from "@ef-harness/db";
-import { readBaselineDebt, scanBaselineDebt, storeBaselineDebt } from "./baseline-debt.js";
+import { BASELINE_DEBT_SCAN_VERSION, readBaselineDebt, scanBaselineDebt, storeBaselineDebt } from "./baseline-debt.js";
 import {
   isBaselineGreen,
   isSkipped,
@@ -43,6 +43,8 @@ interface BrownfieldServiceState {
   readonly indexKey: string;
   /** Baseline commit the stored debt was scanned for. */
   readonly debtBaselineCommit: string | null;
+  /** Which scan rules wrote the stored debt (see `BASELINE_DEBT_SCAN_VERSION`). */
+  readonly debtScanVersion?: number;
   /** Baseline commit the stored test health was measured for. */
   readonly testHealthCommit: string | null;
   readonly completedAtMs: number;
@@ -242,11 +244,12 @@ export class BrownfieldService {
     const assets = await this.step("assets", failedSteps, () => this.recordAssets());
     await this.step("conventions", failedSteps, () => this.recordConventions());
 
-    let debtCommit = previous?.debtBaselineCommit ?? null;
+    const debtOutdated = previous !== null && previous.debtScanVersion !== BASELINE_DEBT_SCAN_VERSION;
+    let debtCommit = debtOutdated ? null : (previous?.debtBaselineCommit ?? null);
     let openDebt: number | null = null;
     const baselineKey = profile.baselineCommit ?? gitState.headSha;
     if (baselineKey !== null && debtCommit !== baselineKey) {
-      const debt = await this.step("baseline_debt", failedSteps, () => this.scanDebt(baselineKey));
+      const debt = await this.step("baseline_debt", failedSteps, () => this.scanDebt(baselineKey, debtOutdated));
       if (debt) {
         debtCommit = baselineKey;
         openDebt = debt.open;
@@ -273,6 +276,7 @@ export class BrownfieldService {
         dirtyPaths: gitState.dirtyPaths,
         indexKey,
         debtBaselineCommit: debtCommit,
+        debtScanVersion: BASELINE_DEBT_SCAN_VERSION,
         testHealthCommit,
         completedAtMs: this.now(),
       });
@@ -575,15 +579,15 @@ export class BrownfieldService {
 
   // ---- baseline debt -------------------------------------------------------------------------
 
-  private async scanDebt(baselineCommit: string): Promise<{ open: number; filesScanned: number }> {
+  private scanDebt(baselineCommit: string, supersedeOpen: boolean): { open: number; filesScanned: number } {
     const { workspaceDir, stateDb, emit, projectId } = this.options;
     emit("brownfield.debt.started", { projectId, baselineCommit });
-    const scan = await scanBaselineDebt({
+    const scan = scanBaselineDebt({
       root: workspaceDir,
       baselineCommit,
       candidatePaths: this.git.trackedAndUntracked(workspaceDir),
     });
-    storeBaselineDebt(stateDb, scan.rows);
+    storeBaselineDebt(stateDb, scan.rows, { supersedeOpen });
     const open = this.countOpenDebt();
     const byRule: Record<string, number> = {};
     for (const row of scan.rows) byRule[row.ruleId] = (byRule[row.ruleId] ?? 0) + 1;
