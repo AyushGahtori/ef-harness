@@ -19,10 +19,10 @@ import {
 } from "./fixture.js";
 
 describe("state v4 migration (component node kind)", () => {
-  it("is registered last and passes registry validation", () => {
+  it("is registered and passes registry validation", () => {
     expect(() => validateMigrationRegistry(productionMigrations)).not.toThrow();
     expect(stateV4Migration.version).toBe(4);
-    expect(productionMigrations.at(-1)).toBe(stateV4Migration);
+    expect(productionMigrations).toContain(stateV4Migration);
   });
 
   it("adds the component kind to a v1 database and re-applying it is a no-op", async () => {
@@ -53,7 +53,7 @@ describe("state v4 migration (component node kind)", () => {
       await runner.migrateOnStartup();
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
-      expect(userVersion(statePath, "state")).toBe(4);
+      expect(userVersion(statePath, "state")).toBe(5);
       withConnection(statePath, "state", false, (conn) => {
         expect(scalar(conn, "SELECT count(*) AS c FROM node_kinds WHERE kind = 'component'")).toBe(1);
         expect(scalar(conn, "SELECT is_requirement AS c FROM node_kinds WHERE kind = 'component'")).toBe(0);

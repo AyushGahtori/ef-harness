@@ -2,6 +2,7 @@ import type { MigrationDefinition } from "./types.js";
 import { codeIndexV2Migration, globalFootprintsV2Migration, stateV2Migration } from "./v2.js";
 import { stateV3Migration } from "./v3.js";
 import { stateV4Migration } from "./v4.js";
+import { stateV5Migration } from "./v5.js";
 
 /**
  * Frozen `schema/*.sql` files are version 1.
@@ -15,4 +16,5 @@ export const productionMigrations: readonly MigrationDefinition[] = Object.freez
   globalFootprintsV2Migration,
   stateV3Migration,
   stateV4Migration,
+  stateV5Migration,
 ]);
