@@ -29,6 +29,7 @@ import type {
   ArchitectureCanvasRevision,
   CanvasDaemonSession,
 } from "../canvas/session.js";
+import { describeError } from "../diagnostics/describe-error.js";
 import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -422,7 +423,8 @@ export class ArchitectureStage {
       let draft: unknown = null;
       try {
         draft = draftRaw === undefined || draftRaw.length === 0 ? null : (JSON.parse(draftRaw) as unknown);
-      } catch {
+      } catch (error) {
+        this.onLog?.("warn", "architecture-stage.narrative_draft.parse_failed", describeError(error));
         draft = null;
       }
       const facts = planNarrativeFacts({
@@ -525,7 +527,7 @@ export class ArchitectureStage {
         edges: [],
       });
     } catch (error) {
-      this.onLog?.("warn", "architecture.narrative.failed", { error: error instanceof Error ? error.message : String(error) });
+      this.onLog?.("warn", "architecture.narrative.failed", describeError(error));
     }
   }
 

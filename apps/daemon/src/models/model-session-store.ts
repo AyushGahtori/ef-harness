@@ -256,6 +256,7 @@ export function hasSessionTables(db: SessionDb): boolean {
     db.prepare("SELECT 1 FROM model_session_turns LIMIT 1").get();
     return true;
   } catch {
+    // The probe query fails exactly when the database predates the v3 session tables.
     return false;
   }
 }

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { describeError } from "../diagnostics/describe-error.js";
 import {
   bindKnowledgeGraph,
   type EdgeCreate,
@@ -62,6 +63,7 @@ import type { ModelGateway } from "../models/model-gateway.js";
 const META_EXPANDED_SPEC = "spec_expansion_artifact";
 const META_EXPANDED_MATRICES = "spec_expansion_matrices";
 const META_EXPANDED_READINESS = "spec_expansion_readiness";
+const META_EXPANDED_DEGRADED = "spec_expansion_degraded";
 const META_EXPANSION_STATUS = "spec_expansion_status";
 const META_EXPANSION_REOPEN_CRITERION = "spec_expansion_reopen_criterion";
 
@@ -150,6 +152,8 @@ export type SpecExpansionResult =
       readonly expandedSpec: ExpandedSpecArtifact;
       readonly matrices: readonly SpecExpansionMatrixSummary[];
       readonly readiness: ReadinessSnapshot;
+      /** Parts that fell back to a lower-quality default (for example `domain_outline`). Empty when nothing degraded. */
+      readonly degraded: readonly string[];
     };
 
 export interface SpecExpansionStageOptions {
@@ -159,6 +163,7 @@ export interface SpecExpansionStageOptions {
   readonly modelGateway?: ModelGateway;
   readonly now?: () => number;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
 export interface SpecExpansionRunInput {
@@ -208,6 +213,7 @@ export class SpecExpansionStage {
   private readonly defaultModelGateway: ModelGateway | undefined;
   private readonly now: () => number;
   private readonly onActivity: SpecExpansionStageOptions["onActivity"];
+  private readonly onLog: SpecExpansionStageOptions["onLog"];
 
   constructor(options: SpecExpansionStageOptions = {}) {
     this.defaultDisableZ3Wasm = options.disableZ3Wasm ?? false;
@@ -216,6 +222,7 @@ export class SpecExpansionStage {
     this.defaultModelGateway = options.modelGateway;
     this.now = options.now ?? (() => Date.now());
     this.onActivity = options.onActivity;
+    this.onLog = options.onLog;
   }
 
   async run(input: SpecExpansionRunInput): Promise<SpecExpansionResult> {
@@ -280,11 +287,16 @@ export class SpecExpansionStage {
     // 3. Extract real domain entities/screens/roles/title from transcript + decisions, then build SettledProjectGraph.
     const developerTurnsText = readDeveloperTurnsText(input.stateDb);
     const modelGateway = input.modelGateway ?? this.defaultModelGateway;
+    const degraded: string[] = [];
     const domainOutline = await extractDomainOutline({
       title: rawTitle,
       decisions,
       developerTurnsText,
       modelGateway,
+      onDegraded: (part, error) => {
+        degraded.push(part);
+        this.onLog?.("warn", "spec-expansion-stage.extract_domain_outline.failed", error === undefined ? { part } : { part, ...describeError(error) });
+      },
     });
     const title = resolveProjectTitle(input.stateDb, input.workItemId, rawTitle, domainOutline, decisions, developerTurnsText);
 
@@ -433,11 +445,13 @@ export class SpecExpansionStage {
     input.stateDb.setMeta(META_EXPANDED_MATRICES, JSON.stringify(matrices));
     input.stateDb.setMeta(META_EXPANDED_READINESS, JSON.stringify(readiness));
 
+    if (degraded.length > 0) input.stateDb.setMeta(META_EXPANDED_DEGRADED, JSON.stringify(degraded));
     return {
       status: "complete",
       expandedSpec,
       matrices,
       readiness,
+      degraded,
     };
   }
 }
@@ -461,6 +475,7 @@ export function readPersistedExpandedSpec(stateDb: ProjectStateDb): {
       readiness: JSON.parse(readinessRaw) as ReadinessSnapshot,
     };
   } catch {
+    // A torn or older meta row reads as "nothing persisted"; callers then run the stage again.
     return null;
   }
 }
@@ -480,6 +495,7 @@ function findDecisionIdForCriterion(stateDb: ProjectStateDb, criterionId: string
     ) as { id?: unknown } | undefined;
     return typeof row?.id === "string" && row.id.length > 0 ? row.id : null;
   } catch {
+    // Isolated fixtures may lack the nodes table or the json_extract column; no decision id then.
     return null;
   }
 }
@@ -777,6 +793,7 @@ function readDeveloperTurnsText(stateDb: ProjectStateDb): string {
       .filter((text) => text.length > 0)
       .join("\n");
   } catch {
+    // Isolated fixtures may lack the turns table; an empty transcript is the documented default.
     return "";
   }
 }
@@ -946,6 +963,8 @@ export async function extractDomainOutline(input: {
   readonly decisions: readonly ParsedDecisionInfo[];
   readonly developerTurnsText: string;
   readonly modelGateway: ModelGateway | undefined;
+  /** Called when the model path failed or returned nothing usable, so the caller can mark the stage degraded. */
+  readonly onDegraded?: (part: string, error?: unknown) => void;
 }): Promise<DomainExpansionOutline | null> {
   if (!input.modelGateway) return null;
   try {
@@ -972,7 +991,10 @@ export async function extractDomainOutline(input: {
       taskProfile: { kind: "spec_expansion" },
     });
     const outline = parseDomainOutline(response.parsed);
-    if (!outline) return null;
+    if (!outline) {
+      input.onDegraded?.("domain_outline");
+      return null;
+    }
     // Only a settled decision that explicitly excludes payments drops them. "Free" or "local" alone never does.
     if (paymentsExcludedBySettledDecision(input.decisions)) {
       return {
@@ -983,7 +1005,8 @@ export async function extractDomainOutline(input: {
       };
     }
     return outline;
-  } catch {
+  } catch (error) {
+    input.onDegraded?.("domain_outline", error);
     return null;
   }
 }

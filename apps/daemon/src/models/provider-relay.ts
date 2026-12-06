@@ -242,6 +242,7 @@ function applyAttemptPolicyToBody(
   try {
     parsed = JSON.parse(rawBody.toString("utf8"));
   } catch {
+    // A body that is not JSON is forwarded to the provider unchanged.
     return rawBody;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

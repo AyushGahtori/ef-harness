@@ -382,6 +382,7 @@ function jsonString(value: unknown): string {
   try {
     return JSON.stringify(value);
   } catch {
+    // A value that cannot be serialised (cycle, BigInt) contributes no text to the prompt line.
     return "";
   }
 }

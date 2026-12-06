@@ -81,6 +81,7 @@ type WorkerBrief = ReturnType<FeaturePlanningSession["authorizeWorker"]>;
 import { describePlanArtifact, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { ModelSession } from "../models/model-session.js";
+import { describeError } from "../diagnostics/describe-error.js";
 import { ModelSessionStore, hasSessionTables, sessionDbFromWriter } from "../models/model-session-store.js";
 import { serializeForPrompt } from "../models/prompt-serialize.js";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
@@ -970,7 +971,8 @@ export class PlanningStage {
                 hiddenChecks: featureDb.listHidden(feature.id).map((row) => {
                   try {
                     return JSON.parse(row.contentJson) as unknown;
-                  } catch {
+                  } catch (error) {
+                    this.warn("planning-stage.hidden_checks.parse_failed", error);
                     return row;
                   }
                 }),
@@ -1571,7 +1573,8 @@ export class PlanningStage {
     try {
       db = sessionDbFromWriter(this.stateDb.writer);
       if (!hasSessionTables(db)) return undefined;
-    } catch {
+    } catch (error) {
+      this.warn("planning-stage.feature_session_factory.failed", error);
       return undefined;
     }
     const sessions = gateway.sessions(new ModelSessionStore(db, this.now));
@@ -1655,7 +1658,8 @@ export class PlanningStage {
         }
       }
       return { stack, conventions, errorEnvelope, adrs };
-    } catch {
+    } catch (error) {
+      this.warn("planning-stage.read_architecture_facts.failed", error);
       return empty;
     }
   }
@@ -1685,7 +1689,7 @@ export class PlanningStage {
       }));
       const world = planAuthorWorld({
         nodes,
-        draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath)),
+        draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath), (event, error) => this.warn(event, error)),
         featurePlans,
         tasks: [],
         masterPlan,
@@ -1755,7 +1759,8 @@ export class PlanningStage {
     try {
       db = sessionDbFromWriter(this.stateDb.writer);
       if (!hasSessionTables(db)) return undefined;
-    } catch {
+    } catch (error) {
+      this.warn("planning-stage.task_author_port.failed", error);
       return undefined;
     }
     const sessions = gateway.sessions(new ModelSessionStore(db, this.now));
@@ -1812,6 +1817,11 @@ export class PlanningStage {
         return wrap(parent, (key) => parent.fork(key));
       },
     };
+  }
+
+  /** Logs a swallowed failure at warn level with a redacted description of the error. */
+  private warn(event: string, error: unknown, extra: Record<string, unknown> = {}): void {
+    this.onLog?.("warn", event, { ...extra, ...describeError(error) });
   }
 
   /** Persists the ownership map as node `plan:ownership` so later stages and the renderer can read it. */
@@ -2483,7 +2493,8 @@ export class PlanningStage {
       const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: this.workspaceDir, encoding: "utf8" });
       const sha = (result.stdout ?? "").trim();
       if (result.status === 0 && /^[0-9a-f]{40}$/i.test(sha)) return sha;
-    } catch {
+    } catch (error) {
+      this.warn("planning-stage.workspace_head.failed", error);
       return "HEAD";
     }
     return "HEAD";
@@ -2715,7 +2726,7 @@ export class PlanningStage {
     const exportResult = await exporter.exportAll();
     const viewsDir = path.join(this.workspaceDir, ".harness", "views");
 
-    const savedPlans = readFeaturePlanFiles(path.join(args.plansExportDir, "features"));
+    const savedPlans = readFeaturePlanFiles(path.join(args.plansExportDir, "features"), (event, error) => this.warn(event, error));
     fs.rmSync(args.plansExportDir, { recursive: true, force: true });
     await mkdir(args.plansExportDir, { recursive: true });
     const written = renderGoldPlanPack(args.plansExportDir, {
@@ -2727,7 +2738,7 @@ export class PlanningStage {
         status: String(row.status),
         fields: parseJsonRecord(row.fields),
       })),
-      draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath)),
+      draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath), (event, error) => this.warn(event, error)),
       featurePlans: savedPlans,
       tasks: args.compiledTasks.map((task) => ({
         id: task.taskId,
@@ -3399,7 +3410,7 @@ function specItemId(id: string): string {
   return `SI-${id}`;
 }
 
-function readCheckpointDraft(projectDataDir: string): unknown {
+function readCheckpointDraft(projectDataDir: string, onWarn?: (event: string, error: unknown) => void): unknown {
   const file = path.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
   if (!fs.existsSync(file)) return null;
   try {
@@ -3407,20 +3418,22 @@ function readCheckpointDraft(projectDataDir: string): unknown {
     const raw = parsed.stages?.architecture?.accepted?.synthesis?.lastDraftRaw;
     if (typeof raw !== "string" || raw.length === 0) return null;
     return JSON.parse(raw) as unknown;
-  } catch {
+  } catch (error) {
+    onWarn?.("planning-stage.read_checkpoint_draft.failed", error);
     return null;
   }
 }
 
-function readFeaturePlanFiles(dir: string): unknown[] {
+function readFeaturePlanFiles(dir: string, onWarn?: (event: string, error: unknown) => void): unknown[] {
   if (!fs.existsSync(dir)) return [];
   const plans: unknown[] = [];
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith(".json")) continue;
     try {
       plans.push(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as unknown);
-    } catch {
+    } catch (error) {
       // A torn feature file is skipped; the checkpoint still holds the plan.
+      onWarn?.("planning-stage.read_feature_plan_files.failed", error);
     }
   }
   return plans;

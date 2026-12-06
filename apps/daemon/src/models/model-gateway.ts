@@ -5,6 +5,7 @@ import type {
   ModelCompletionRequest,
   ModelProtocolAdapter as DiscoveryModelProtocolAdapter,
 } from "@ef-harness/discovery";
+import { describeError } from "../diagnostics/describe-error.js";
 import {
   ApiKeyGlobalDbConnections,
   apiKeys,
@@ -580,6 +581,7 @@ function repriceDeepSeekReceiptJson(data: unknown, estimator: apiKeys.VersionedP
       timestamp,
     );
   } catch {
+    // A receipt the estimator cannot price keeps its recorded cost: the caller treats null as "unchanged".
     return null;
   }
   return JSON.stringify({
@@ -1424,8 +1426,9 @@ export class ModelGateway {
   private settingsRoleModel(role: GatewayRole): string | undefined {
     try {
       return this.roleModelSettings?.()?.[role];
-    } catch {
+    } catch (error) {
       // A broken settings read must never block a model call: fall back to the default.
+      this.onLog?.("warn", "model-gateway.settings_role_model.failed", { role, ...describeError(error) });
       return undefined;
     }
   }
@@ -1441,7 +1444,8 @@ export class ModelGateway {
       const enabled = connections.list().filter((row) => row.enabled);
       const latest = enabled.sort((left, right) => right.createdAt - left.createdAt)[0];
       return latest?.provider ?? null;
-    } catch {
+    } catch (error) {
+      this.onLog?.("warn", "model-gateway.detect_active_provider.failed", describeError(error));
       return null;
     }
   }
@@ -1821,6 +1825,7 @@ function jsonReplyToSse(protocol: ProtocolFamily, rawBody: string): string {
   try {
     parsed = JSON.parse(rawBody);
   } catch {
+    // Rethrown below as a typed gateway error, so the failure is not swallowed.
     throw new ModelGatewayError("The provider returned a reply that was not JSON.", "provider_error");
   }
   const root = asRecord(parsed);

@@ -875,6 +875,7 @@ function createHttpDocFetcher(
         },
       });
     } catch {
+      // The outcome carries the `unreachable` reason, which the caller records per URL; this module-level fetcher has no logger.
       return { ok: false, code: "fetch_failed", reason: "unreachable", url };
     }
   };

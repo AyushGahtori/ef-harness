@@ -187,6 +187,7 @@ function parseBigInt(raw: string): bigint {
   try {
     return BigInt(raw);
   } catch {
+    // A cost that is not an integer string counts as zero; the gate still checks the task count.
     return 0n;
   }
 }
