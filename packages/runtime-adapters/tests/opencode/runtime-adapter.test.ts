@@ -10,6 +10,12 @@ import {
   InMemoryCheckpointStore,
   InMemorySandboxSelector,
   OpenCodeRuntimeAdapter,
+  evaluatePermission,
+  mergeUsageWithRelay,
+  parseAcpUsageUpdate,
+  parseRelayUsage,
+  readCostMicroUsd,
+  resolveOpenCodeBinaryPath,
   sha256Text,
 } from "../../src/opencode/index.js";
 import type { ProviderConnection, StartSessionSpec } from "../../src/opencode/index.js";
@@ -105,12 +111,14 @@ describe("OpenCodeRuntimeAdapter", () => {
     expect(started.mode).toBe("wrapped");
     expect(started.trust).toBe("conformance_verified");
     const document = JSON.parse(fs.readFileSync(started.configPath, "utf8")) as {
-      permission: { bash: string; edit: string };
+      plugins: readonly string[];
+      permission: readonly { action: string; resource: string; effect: string }[];
       mcp: Record<string, { headers: { Authorization: string } }>;
       compaction: { auto: boolean };
     };
-    expect(document.permission.bash).toBe("deny");
-    expect(document.permission.edit).toBe("ask");
+    expect(document.plugins).toEqual([]);
+    expect(evaluatePermission(document.permission, "bash", "ls")).toBe("deny");
+    expect(evaluatePermission(document.permission, "edit", "src/a.ts")).toBe("ask");
     expect(document.compaction.auto).toBe(false);
     expect(Object.keys(document.mcp)).toEqual(["ef-harness"]);
     const turn = await adapter.sendTurn(started.sessionId, "Implement the in-scope edit.");
@@ -205,9 +213,9 @@ describe("OpenCodeRuntimeAdapter", () => {
       }),
     );
     const document = JSON.parse(fs.readFileSync(started.configPath, "utf8")) as {
-      provider: { ollama: { options: { baseURL: string } } };
+      provider: { ollama: { settings: { baseURL: string } } };
     };
-    expect(document.provider.ollama.options.baseURL).toBe("http://127.0.0.1:11434");
+    expect(document.provider.ollama.settings.baseURL).toBe("http://127.0.0.1:11434");
     const turn = await adapter.sendTurn(started.sessionId, "MODE:usage-high");
     expect(turn.compaction.action).toBe("pinned_compaction");
     if (turn.compaction.action === "pinned_compaction") {
@@ -313,10 +321,54 @@ describe("OpenCodeRuntimeAdapter", () => {
     expect(fs.readFileSync(path.join(paths.worktree, ".git", "info", "exclude"), "utf8")).toContain(".opencode/skills/");
     expect(fs.readFileSync(userFile, "utf8")).toBe(userText);
     expect(fs.readFileSync(repoFile, "utf8")).toBe(repoText);
-    const generated = JSON.parse(fs.readFileSync(started.configPath, "utf8")) as { permission: { bash: string } };
-    expect(generated.permission.bash).toBe("deny");
+    const generated = JSON.parse(fs.readFileSync(started.configPath, "utf8")) as { permission: unknown };
+    expect(evaluatePermission(generated.permission, "bash", "ls")).toBe("deny");
     await adapter.closeSession(started.sessionId);
     expect(fs.existsSync(path.join(paths.worktree, ".opencode", "skills", "owned-edit", "SKILL.md"))).toBe(false);
     expect(fs.readFileSync(path.join(paths.worktree, ".git", "info", "exclude"), "utf8")).not.toContain(".opencode/skills/");
+  });
+
+  it("parses v2 usage_update {used, size, cost:{amount, currency}} and merges relay fallback", async () => {
+    const paths = layout();
+    const ledger = new InMemoryBudgetLedger();
+    const adapter = new OpenCodeRuntimeAdapter({
+      binaryPath: fake,
+      ledger,
+      connection: openai(),
+      hostEnv: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+    });
+    const started = await adapter.startSession(spec(paths, { attemptId: "attempt-v2-usage" }));
+    const turn = await adapter.sendTurn(started.sessionId, "MODE:usage-v2");
+    expect(turn.usage).toMatchObject({
+      inputTokens: 1500,
+      outputTokens: 0,
+      costMicroUsd: 4200,
+      currency: "micro-usd",
+    });
+    expect(readCostMicroUsd({ cost: { amount: 0.0042, currency: "USD" } }, "openai")).toBe(4200);
+    const acp = parseAcpUsageUpdate({ sessionUpdate: "usage_update", used: 1500, size: 128000 });
+    expect(acp).not.toBeNull();
+    const relay = parseRelayUsage({
+      usage: { prompt_tokens: 1100, completion_tokens: 400, prompt_tokens_details: { cached_tokens: 300 } },
+    });
+    expect(mergeUsageWithRelay(acp!, relay)).toEqual({
+      input: 1100,
+      output: 400,
+      cacheRead: 300,
+      cacheWrite: 0,
+      reasoning: 0,
+    });
+    await adapter.closeSession(started.sessionId);
+  });
+
+  it("resolves bundled process.resourcesPath/ef-cli(.exe) before PATH", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oc-bin-"));
+    roots.push(root);
+    const exeName = process.platform === "win32" ? "ef-cli.exe" : "ef-cli";
+    const bundled = path.join(root, exeName);
+    fs.writeFileSync(bundled, "");
+    expect(resolveOpenCodeBinaryPath(undefined, { resourcesPath: root, env: {} })).toBe(bundled);
+    expect(resolveOpenCodeBinaryPath("opencode", { resourcesPath: root, env: {} })).toBe(bundled);
+    expect(resolveOpenCodeBinaryPath("/explicit/opencode", { resourcesPath: root, env: {} })).toBe("/explicit/opencode");
   });
 });

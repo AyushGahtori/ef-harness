@@ -180,4 +180,37 @@ describe("provider relay", () => {
     expect(forwarded.reasoning_effort).toBe("max");
     expect(forwarded.temperature).toBeUndefined();
   });
+
+  it("forwards x-session-affinity and injects prompt_cache_key on OpenAI-family bodies", async () => {
+    const { fetch, captured } = fakeFetch(() => new Response('{"id":"ok"}', { status: 200 }));
+    const relay = await startProviderRelay({
+      provider: "openai",
+      apiKey: "vk-openai",
+      upstreamBaseUrl: "https://api.openai.com/v1",
+      basePath: "/v1",
+      attemptTokens: () => ["tok-wave"],
+      attemptPolicy: (token) =>
+        token === "tok-wave" ? { projectId: "proj-42", waveId: "w-7" } : null,
+      fetchImpl: fetch,
+    });
+    relays.push(relay);
+
+    const res = await globalThis.fetch(`${relay.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer tok-wave",
+        "x-session-affinity": "proj-42:wave:w-7",
+      },
+      body: JSON.stringify({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: "hello wave" }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(captured[0]?.headers["x-session-affinity"]).toBe("proj-42:wave:w-7");
+    const forwarded = JSON.parse(captured[0]?.body ?? "{}") as Record<string, unknown>;
+    expect(forwarded.prompt_cache_key).toBe("proj-42:wave:w-7");
+  });
 });

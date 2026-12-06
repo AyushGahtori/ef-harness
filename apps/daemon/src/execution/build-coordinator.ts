@@ -1,7 +1,9 @@
 import os from "node:os";
 import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
-import type { GlobalBrokerDb, ProjectStateDb } from "@ef-harness/db";
+import type { GlobalBrokerDb, ProjectStateDb, TelemetryDb } from "@ef-harness/db";
+import type { broker as portabilityBroker } from "@ef-harness/portability";
+import { readUsageReceiptRows } from "../connections/usage-and-keys.js";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
   FinalAuditStore,
@@ -176,6 +178,7 @@ export interface BuildRunOptions {
   readonly skipPhase0?: boolean;
   readonly preset?: string;
   readonly maxRetriesPerTask?: number;
+  readonly priorityClass?: portabilityBroker.PriorityClass;
   readonly taskExecutor?: (input: TaskWorkExecutionInput) => Promise<void>;
   readonly fallbackWorker?: FallbackWorkerPort;
   readonly sealedChecksProvider?: (input: {
@@ -228,6 +231,7 @@ export interface BuildCoordinatorOptions {
   readonly pipelineOrchestrator: PipelineOrchestrator;
   readonly profileDir: string;
   readonly getBroker: () => GlobalBrokerDb | null;
+  readonly getTelemetry?: () => TelemetryDb | null;
   readonly openCodeBinaryPath?: string;
   readonly totalRamGb?: number;
   readonly now?: () => number;
@@ -235,6 +239,8 @@ export interface BuildCoordinatorOptions {
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly fallbackWorker?: FallbackWorkerPort;
   readonly relayUpstreamBaseUrl?: string;
+  readonly multiProjectBroker?: portabilityBroker.GlobalMultiProjectBroker;
+  readonly globalDailySpendCapMicroUsd?: number;
 }
 
 export interface FinalAuditSummary {
@@ -317,6 +323,34 @@ export class BuildCoordinator {
       this.pacingBridge = new DaemonAllowancePacingBridge(projectId, this.opts.getBroker, this.now);
     }
     return this.pacingBridge;
+  }
+
+  checkGlobalDailySpendCap(nowMs = this.now()): {
+    readonly allowed: boolean;
+    readonly spentMicroUsd: number;
+    readonly capMicroUsd: number;
+  } {
+    const capMicroUsd = this.opts.globalDailySpendCapMicroUsd;
+    if (capMicroUsd === undefined || capMicroUsd <= 0) {
+      return { allowed: true, spentMicroUsd: 0, capMicroUsd: 0 };
+    }
+    const telemetry = this.opts.getTelemetry?.();
+    if (!telemetry) {
+      return { allowed: true, spentMicroUsd: 0, capMicroUsd };
+    }
+    const d = new Date(nowMs);
+    const dayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    try {
+      let spentMicroUsd = 0;
+      for (const row of readUsageReceiptRows(telemetry)) {
+        if (row.timestamp >= dayStartMs) {
+          spentMicroUsd += row.costMicroUsd;
+        }
+      }
+      return { allowed: spentMicroUsd < capMicroUsd, spentMicroUsd, capMicroUsd };
+    } catch {
+      return { allowed: true, spentMicroUsd: 0, capMicroUsd };
+    }
   }
 
   get isRunning(): boolean {

@@ -85,6 +85,8 @@ export async function executeBuildLoop(
   const maxRetries = Math.max(0, options.maxRetriesPerTask ?? 2);
   const retryCounts = new Map<string, number>();
   const inFlightFailures = new Set<string>();
+  const multiProjectBroker = self.opts.multiProjectBroker;
+  multiProjectBroker?.registerProject(runtime.projectId, options.priorityClass ?? "background");
 
   try {
     while (!self.paused && !self.stopped) {
@@ -138,13 +140,35 @@ export async function executeBuildLoop(
         waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds));
       if (selected.length === 0) break;
 
+      const spendCheck = self.checkGlobalDailySpendCap(self.now());
+      if (!spendCheck.allowed) {
+        for (const task of selected) heldTaskIds.add(task.taskId);
+        self.emit([
+          {
+            type: "build.task_debug",
+            payload: {
+              taskId: selected[0]!.taskId,
+              reason: "global_daily_spend_cap_exceeded",
+              spentMicroUsd: spendCheck.spentMicroUsd,
+              capMicroUsd: spendCheck.capMicroUsd,
+            },
+          },
+        ]);
+        break;
+      }
+
+      multiProjectBroker?.reclaimExpiredGrants(self.now());
       const pacingBridge = self.getAllowancePacing(runtime.projectId);
       const keyInfo = await self.readVaultKeyInMemory(runtime);
       const pacingProvider = keyInfo?.provider ?? "openai";
       const pacingConnectionId = `conn-${pacingProvider}`;
       const pacingModelId = providerRoute(pacingProvider).model;
 
-      const admittedTasks: Array<{ readonly task: PlannedTaskRow; readonly grantId: string }> = [];
+      const admittedTasks: Array<{
+        readonly task: PlannedTaskRow;
+        readonly grantId: string;
+        readonly brokerGrantId?: string;
+      }> = [];
       for (const task of selected) {
         const admission = await pacingBridge.gateSchedulerAdmission({
           governor,
@@ -167,7 +191,53 @@ export async function executeBuildLoop(
             },
           ]);
         } else {
-          admittedTasks.push({ task, grantId: admission.grantId });
+          let brokerGrantId: string | undefined;
+          if (multiProjectBroker) {
+            try {
+              const grantResult = multiProjectBroker.requestBudgetGrant(
+                {
+                  grantId: admission.grantId,
+                  projectId: runtime.projectId,
+                  connectionId: pacingConnectionId,
+                  currency: "micro_usd",
+                  requestedAmount: 100_000,
+                  nowMs: self.now(),
+                },
+                options.priorityClass,
+              );
+              if (grantResult.grantedAmount <= 0) {
+                heldTaskIds.add(task.taskId);
+                self.emit([
+                  {
+                    type: "build.task_debug",
+                    payload: {
+                      taskId: task.taskId,
+                      reason: "broker_grant_exhausted",
+                    },
+                  },
+                ]);
+                continue;
+              }
+              brokerGrantId = grantResult.grantId;
+            } catch {
+              heldTaskIds.add(task.taskId);
+              self.emit([
+                {
+                  type: "build.task_debug",
+                  payload: {
+                    taskId: task.taskId,
+                    reason: "broker_grant_denied",
+                  },
+                },
+              ]);
+              continue;
+            }
+          }
+          admittedTasks.push({
+            task,
+            grantId: admission.grantId,
+            ...(brokerGrantId !== undefined ? { brokerGrantId } : {}),
+          });
         }
       }
 
@@ -188,7 +258,7 @@ export async function executeBuildLoop(
       ]);
 
       const waveOutcomes = await Promise.all(
-        admittedTasks.map(async ({ task, grantId }) => {
+        admittedTasks.map(async ({ task, grantId, brokerGrantId }) => {
           try {
             return await self.runSingleTask(
               runtime,
@@ -200,6 +270,13 @@ export async function executeBuildLoop(
               retryCounts,
             );
           } finally {
+            if (multiProjectBroker && brokerGrantId) {
+              try {
+                multiProjectBroker.closeGrant(brokerGrantId, 1_500, self.now());
+              } catch {
+                // Best-effort grant closure on wave completion.
+              }
+            }
             await pacingBridge
               .completeGrant({
                 connectionId: pacingConnectionId,

@@ -21,25 +21,21 @@ export interface OpenCodeMcpServer {
   readonly headers: { readonly Authorization: string };
 }
 
-export interface OpenCodePermissionBlock {
-  readonly bash: "deny";
-  readonly shell: "deny";
-  readonly webfetch: "deny";
-  readonly websearch: "deny";
-  readonly external_directory: "deny";
-  readonly doom_loop: "deny";
-  readonly edit: "ask" | "deny";
-  readonly write: "ask" | "deny";
+export interface OpenCodeV2PermissionRule {
+  readonly action: string;
+  readonly resource: string;
+  readonly effect: "allow" | "deny" | "ask";
 }
 
 export interface OpenCodeConfigDocument {
   readonly $schema: "https://opencode.ai/config.json";
+  readonly plugins: readonly string[];
   readonly compaction: { readonly auto: false };
   readonly tools: OpenCodeTools;
-  readonly permission: OpenCodePermissionBlock;
+  readonly permission: readonly OpenCodeV2PermissionRule[];
   readonly mcp: { readonly "ef-harness": OpenCodeMcpServer };
   readonly model: string;
-  readonly provider: Readonly<Record<string, { readonly options: { readonly baseURL: string } }>>;
+  readonly provider: Readonly<Record<string, { readonly settings: { readonly baseURL: string } }>>;
 }
 
 export interface GeneratedOpenCodeConfig {
@@ -153,18 +149,19 @@ export class OpenCodeConfigGenerator {
         : { bash: false, webfetch: false, websearch: false };
     const ephemeral: OpenCodeConfigDocument = {
       $schema: "https://opencode.ai/config.json",
+      plugins: [],
       compaction: { auto: false },
       tools,
-      permission: {
-        bash: "deny",
-        shell: "deny",
-        webfetch: "deny",
-        websearch: "deny",
-        external_directory: "deny",
-        doom_loop: "deny",
-        edit,
-        write: edit,
-      },
+      permission: [
+        { action: "bash", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+        { action: "webfetch", resource: "*", effect: "deny" },
+        { action: "websearch", resource: "*", effect: "deny" },
+        { action: "external_directory", resource: "*", effect: "deny" },
+        { action: "doom_loop", resource: "*", effect: "deny" },
+        { action: "edit", resource: "*", effect: edit },
+        { action: "write", resource: "*", effect: edit },
+      ],
       mcp: {
         "ef-harness": {
           type: "remote",
@@ -176,7 +173,7 @@ export class OpenCodeConfigGenerator {
       model: `${input.connection.provider}/${input.connection.model}`,
       provider: {
         [input.connection.provider]: {
-          options: { baseURL: baseUrl },
+          settings: { baseURL: baseUrl },
         },
       },
     };

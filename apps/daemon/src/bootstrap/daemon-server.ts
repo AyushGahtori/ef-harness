@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
+import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
   BuildResumeParamsSchema,
   ChatSendParamsSchema,
@@ -134,6 +136,8 @@ export interface HarnessdOptions {
   readonly probeOnStartup?: boolean;
   readonly autoTriggerPipeline?: boolean;
   readonly buildRunOptions?: BuildRunOptions;
+  readonly globalDailySpendCapMicroUsd?: number;
+  readonly idleContextEvictMs?: number;
   /**
    * Invoked after an idle shutdown finishes. The harnessd process passes `process.exit`;
    * in-process tests leave it unset so a idle timer cannot kill the runner.
@@ -237,6 +241,7 @@ export class HarnessDaemon {
   private projectRuntime: ProjectRuntimeManager | null = null;
   /** Per-project controllers (fusion M1); see project/project-context-registry.ts. */
   private contexts: ProjectContextRegistry<ProjectContext> | null = null;
+  private multiProjectBroker: portabilityBroker.GlobalMultiProjectBroker | null = null;
   private resourceTelemetry: ResourceTelemetryFeed | null = null;
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
@@ -360,9 +365,22 @@ export class HarnessDaemon {
         onActivity: (event, opts) => this.publishActivityEvent(event, opts),
         ...(this.opts.transport ? { transport: this.opts.transport } : {}),
       });
+    const totalRamGb = Math.max(8, Math.round(os.totalmem() / (1024 * 1024 * 1024)));
+    this.multiProjectBroker = new portabilityBroker.GlobalMultiProjectBroker(
+      new portabilityBroker.InMemoryGlobalGrantStore(),
+      { getCwnd: () => 4 },
+      {
+        pool2WarmSlots: Math.max(2, Math.min(8, Math.floor(totalRamGb / 4))),
+        heavyLanePermits: 1,
+        sessionProcessCap: 16,
+      },
+    );
     const defaultProjectsRoot =
       this.opts.defaultProjectsRoot ?? path.join(this.opts.profileDir, "workspaces");
-    this.contexts = new ProjectContextRegistry((projectId) => this.createProjectContext(projectId, defaultProjectsRoot, flightRecorder));
+    this.contexts = new ProjectContextRegistry(
+      (projectId) => this.createProjectContext(projectId, defaultProjectsRoot, flightRecorder),
+      { isActive: (context) => context.build.isRunning },
+    );
     this.opDeduper = new OpDeduper(
       {
         read: (opId) => this.readOp(opId),
@@ -456,6 +474,11 @@ export class HarnessDaemon {
       pipelineOrchestrator: pipeline,
       profileDir: this.opts.profileDir,
       getBroker: () => this.bundle?.broker ?? null,
+      getTelemetry: () => this.telemetryOverride ?? this.bundle?.telemetry ?? null,
+      ...(this.multiProjectBroker ? { multiProjectBroker: this.multiProjectBroker } : {}),
+      ...(this.opts.globalDailySpendCapMicroUsd !== undefined
+        ? { globalDailySpendCapMicroUsd: this.opts.globalDailySpendCapMicroUsd }
+        : {}),
       ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
       onEvents: (events) => inProject(() => this.publishBusEvents(events)),
       onActivity: (event, opts) => inProject(() => this.publishActivityEvent(event, opts)),
@@ -805,7 +828,9 @@ export class HarnessDaemon {
     const projectId = await this.resolveCallProject(method, named);
     if (projectId === null) return this.dispatchInProject(conn, method, rest, id);
     return runInProject(projectId, async () => {
-      this.assertSingleBuild(method, projectId);
+      if (this.opts.idleContextEvictMs !== undefined && this.contexts) {
+        await this.contexts.evictIdle(this.opts.idleContextEvictMs);
+      }
       return this.dispatchInProject(conn, method, rest, id);
     });
   }
@@ -839,20 +864,10 @@ export class HarnessDaemon {
     }
   }
 
-  /**
-   * Milestone M1 runs one build at a time across projects (several at once is M2, with broker slot grants). Starting
-   * a build in a second project while one runs fails with a clear message instead of oversubscribing the machine.
-   */
-  private assertSingleBuild(method: string, projectId: string): void {
-    if (method !== "build.start" && method !== "build.resume" && method !== "plan.approveStart") return;
-    for (const [otherId, context] of this.contexts?.entries() ?? []) {
-      if (otherId === projectId || !context.build.isRunning) continue;
-      const title = this.requireProjectRuntime().projectSummary(otherId)?.title ?? otherId;
-      throw new RpcError(
-        RPC_INVALID_REQUEST,
-        `A build is running in ${title}. One build runs at a time for now; pause or stop it first.`,
-      );
-    }
+  /** Evicts idle, non-running project contexts beyond `idleMs`. */
+  async evictIdleContexts(idleMs = this.opts.idleContextEvictMs ?? 15 * 60_000): Promise<readonly string[]> {
+    if (!this.contexts) return [];
+    return this.contexts.evictIdle(idleMs);
   }
 
   private async dispatchInProject(conn: Conn, method: string, record: Record<string, unknown>, id: unknown): Promise<unknown> {
@@ -2620,6 +2635,7 @@ export class HarnessDaemon {
     if (!this.recoveredProjects.has(runtime.projectId)) {
       runInProject(runtime.projectId, () => this.recoverProject(runtime));
     }
+    this.multiProjectBroker?.setForegroundProject(runtime.projectId);
     return { foregroundProjectId: runtime.projectId, title: runtime.title, phase: runtime.phase };
   }
 

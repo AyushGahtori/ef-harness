@@ -3,7 +3,7 @@ export type { AcpSpawnRequest, JsonRpcRequest } from "./acp-client.js";
 export { OpenCodeCompactionController, usedTokenTotal } from "./compaction-controller.js";
 export type { CompactionAssessment, CompactionInput } from "./compaction-controller.js";
 export { OpenCodeConfigGenerator, resolveEffectiveOpenCodeConfig } from "./config-generator.js";
-export type { GeneratedOpenCodeConfig, OpenCodeConfigDocument } from "./config-generator.js";
+export type { GeneratedOpenCodeConfig, OpenCodeConfigDocument, OpenCodeV2PermissionRule } from "./config-generator.js";
 export { OpenCodeAdapterError } from "./errors.js";
 export { InMemoryWindowsJobObject } from "./job-object.js";
 export { OsOpenCodeJob } from "./os-ports.js";
@@ -40,6 +40,7 @@ export type {
 export { OpenCodeSkillMounter, sha256Text } from "./skill-mount.js";
 export type { SkillMountResult } from "./skill-mount.js";
 export {
+  DEFAULT_OPENCODE_MAX_VERSION,
   DEFAULT_OPENCODE_MIN_VERSION,
   LABELED_WIP_HEADER,
   MAX_MOUNTED_SKILLS,
@@ -64,5 +65,6 @@ export type {
   UsageTotals,
   VersionProbe,
 } from "./types.js";
-export { parseAcpUsageUpdate, toReceipt } from "./usage.js";
+export { bundledEfCliPath, commandForBinary, resolveOpenCodeBinaryPath } from "./spawn.js";
+export { mergeUsageWithRelay, parseAcpUsageUpdate, parseRelayUsage, readCostMicroUsd, toReceipt } from "./usage.js";
 export { compareSemver, probeOpenCodeBinary } from "./version-gate.js";

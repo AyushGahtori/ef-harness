@@ -31,8 +31,10 @@ import {
   readCostMicroUsd,
   toReceipt,
 } from "./usage.js";
+import { resolveOpenCodeBinaryPath } from "./spawn.js";
 import { probeOpenCodeBinary } from "./version-gate.js";
 import {
+  DEFAULT_OPENCODE_MAX_VERSION,
   DEFAULT_OPENCODE_MIN_VERSION,
   LABELED_WIP_HEADER,
   type AuthStatus,
@@ -267,8 +269,15 @@ export class OpenCodeRuntimeAdapter {
   private readonly idlePingGraceMs: number;
 
   constructor(options: OpenCodeRuntimeAdapterOptions = {}) {
-    this.binaryPath = options.binaryPath ?? "opencode";
-    this.versionPolicy = options.versionPolicy ?? { minVersion: DEFAULT_OPENCODE_MIN_VERSION, denylist: [] };
+    this.binaryPath = resolveOpenCodeBinaryPath(
+      options.binaryPath,
+      options.hostEnv ? { env: options.hostEnv } : undefined,
+    );
+    this.versionPolicy = options.versionPolicy ?? {
+      minVersion: DEFAULT_OPENCODE_MIN_VERSION,
+      maxVersion: DEFAULT_OPENCODE_MAX_VERSION,
+      denylist: [],
+    };
     this.commandRunner = options.commandRunner;
     this.sandbox = options.sandbox ?? new InMemorySandboxSelector();
     this.pacing = options.pacing ?? new AllowAllPacing();

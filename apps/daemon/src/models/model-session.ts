@@ -1,7 +1,14 @@
 import type { ConversationMessage, ReasoningEffort } from "@ef-harness/worker-loop";
 import type { LiveThinkingStage } from "../diagnostics/live-activity.js";
 import type { GatewayRole, GatewayTurnInput, GatewayTurnResult } from "./model-gateway.js";
-import { snapshotText, type PromptLayout } from "./prompt-layout.js";
+import {
+  compactHistoryCacheAware,
+  snapshotText,
+  type CacheAwareCompactionOptions,
+  type CacheAwareCompactionResult,
+  type PromptLayout,
+} from "./prompt-layout.js";
+import { waveLineageKey } from "./cache-policy.js";
 import { sha256Hex, type ModelSessionStore, type SessionRecord, type SessionTurn } from "./model-session-store.js";
 import { promptTokensOf } from "./token-ledger.js";
 import type { TaskProfile } from "./task-model-policy.js";
@@ -24,6 +31,10 @@ export interface OpenSessionInput {
   readonly stageGuide: string;
   /** L1 snapshot, serialized as canonical JSON. */
   readonly snapshot?: unknown;
+  /** Optional T2 shared wave pack placed before per-task history. */
+  readonly wavePack?: string;
+  /** Optional wave identifier for `<projectId>:wave:<waveId>` lineage routing. */
+  readonly waveId?: string;
   readonly promptVersion?: string;
 }
 
@@ -114,16 +125,31 @@ export class ModelSession {
   }
 
   /** The layout the next call would send, for a given volatile tail. */
-  layout(volatile: readonly ConversationMessage[] = []): PromptLayout {
+  layout(
+    volatile: readonly ConversationMessage[] = [],
+    compaction?: CacheAwareCompactionOptions,
+  ): PromptLayout {
+    const rawHistory: ConversationMessage[] = this.history().map((turn) => ({ role: turn.role, text: turn.content }));
+    const history = compaction ? compactHistoryCacheAware(rawHistory, compaction).messages : rawHistory;
     return {
       role: this.spec.rolePrompt,
       stageGuide: this.spec.stageGuide,
       ...(this.spec.snapshot === undefined
         ? {}
         : { snapshot: { revision: this.spec.revision, body: this.spec.snapshot } }),
-      history: this.history().map((turn) => ({ role: turn.role, text: turn.content })),
+      ...(this.spec.wavePack !== undefined ? { wavePack: this.spec.wavePack } : {}),
+      history,
       volatile,
     };
+  }
+
+  /**
+   * Computes a cache-aware T2 compaction of this session's history without mutating the
+   * pinned prefix so the provider's prefix cache stays warm.
+   */
+  compactT2(options: CacheAwareCompactionOptions): CacheAwareCompactionResult {
+    const rawHistory: ConversationMessage[] = this.history().map((turn) => ({ role: turn.role, text: turn.content }));
+    return compactHistoryCacheAware(rawHistory, options);
   }
 
   /** Appends the instruction, calls the model, appends the answer, and records token and cache numbers. */
@@ -225,6 +251,9 @@ export class ModelSession {
    * The root id is persisted, so a restarted process asks for the same key and finds the cache warm.
    */
   lineageKey(): string {
+    if (this.spec.waveId && this.spec.waveId.trim().length > 0) {
+      return waveLineageKey(this.record.projectId, this.spec.waveId.trim());
+    }
     let root = this.record;
     for (let depth = 0; depth < 32 && root.parentId !== null; depth += 1) {
       const parent = this.store.get(root.parentId);

@@ -11,7 +11,15 @@ import { ModelSessions, type SessionGateway } from "../../src/models/model-sessi
 import { layoutToTurn } from "../../src/models/prompt-layout.js";
 
 const dirs: string[] = [];
+const dbs: DatabaseSync[] = [];
 afterEach(() => {
+  for (const db of dbs.splice(0)) {
+    try {
+      db.close();
+    } catch {
+      /* already closed */
+    }
+  }
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -72,6 +80,7 @@ function setup(file?: string) {
   dirs.push(dir);
   const dbFile = file ?? path.join(dir, "state.db");
   const db = openDb(dbFile);
+  dbs.push(db);
   const store = new ModelSessionStore(db as unknown as SessionDb, () => 1_000);
   const gateway = new FakeGateway();
   return { dir, dbFile, db, store, gateway, sessions: new ModelSessions(gateway, store) };
@@ -229,5 +238,40 @@ describe("ModelSession", () => {
     const { store } = setup();
     const gateway = new ModelGateway();
     expect(gateway.sessions(store)).toBeInstanceOf(ModelSessions);
+  });
+
+  it("orders wave shared-pack before per-task history and supports T2 cache-aware compaction", async () => {
+    const { sessions, gateway } = setup();
+    const session = sessions.open({
+      ...spec,
+      key: "wave-task-1",
+      waveId: "wave-9",
+      wavePack: "SHARED WAVE CONTRACTS",
+    });
+    expect(session.lineageKey()).toBe("p1:wave:wave-9");
+
+    for (let i = 1; i <= 6; i += 1) {
+      await session.ask({
+        instruction: `step-${String(i)} ${"x".repeat(80)}`,
+        taskProfile: { kind: "architect" as never },
+      });
+    }
+    const fullTurn = layoutToTurn(gateway.calls.at(-1)!.input.layout!);
+    expect(fullTurn.messages[0]!.text).toContain("<role_and_stage_instructions>");
+    expect(fullTurn.messages[1]!.text).toContain("<wave_shared_pack>");
+    expect(fullTurn.messages[1]!.text).toContain("SHARED WAVE CONTRACTS");
+
+    const compacted = session.compactT2({
+      maxTokens: 120,
+      pinnedPrefixTurns: 2,
+      keepRecentTurns: 2,
+    });
+    expect(compacted.compacted).toBe(true);
+    expect(compacted.preservedPrefixCount).toBe(2);
+    expect(compacted.droppedCount).toBeGreaterThan(0);
+    // Pinned prefix stays byte-identical at the start of T2 history.
+    expect(compacted.messages[0]!.text).toContain("step-1");
+    expect(compacted.messages[1]!.text).toBe("answer-1");
+    expect(compacted.messages[2]!.text).toContain("<t2_compaction_summary");
   });
 });
