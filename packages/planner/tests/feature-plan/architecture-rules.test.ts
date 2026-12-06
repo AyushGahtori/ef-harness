@@ -129,6 +129,21 @@ describe("Q04 architecture rules", () => {
     expect(text).toContain("/api/deck");
   });
 
+  it("does not treat a path in response data as a called endpoint", () => {
+    // Regression: expected `"url":"/stripe-checkout-session"` is a returned value, not a call.
+    const withData = (input: string, expected: string, assertion: string): PlannedTask =>
+      task({ checks: [{ ...check("chk-deck", input, assertion), example: { input, expected, assertion } }] });
+    const data = withData(
+      '{"return_to":"/cart"}',
+      '{"status":200,"body":{"cards":[],"url":"/stripe-checkout-session"}}',
+      'expect(res.status).toBe(200); expect(res.body.cards).toEqual([]); expect(res.body.nextCursor).toBe("/deck/next");',
+    );
+    expect(message(() => validateFeaturePlan(plan(data), context()))).toBe("");
+    // A real call to an unowned endpoint in the request input is still rejected.
+    const call = withData("POST /api/ghosts", '{"status":200}', "expect(res.status).toBe(200)");
+    expect(message(() => validateFeaturePlan(plan(call), context()))).toMatch(/^check_route_not_owned:.*\/api\/ghosts/);
+  });
+
   it("accepts a consumed endpoint and a parameterized owned route", () => {
     const ok = task({ checks: [{ ...check("chk-deck", "GET /api/session", "expect(res.status).toBe(200)"), entryPoint: "GET /api/session" }] });
     expect(message(() => validateFeaturePlan(plan(ok), context()))).toBe("");

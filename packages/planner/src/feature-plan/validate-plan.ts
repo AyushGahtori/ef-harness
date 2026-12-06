@@ -185,8 +185,7 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
   const checks = [...all.flatMap((task) => task.checks.map((check) => ({ task, check }))), { task: document.integration, check: document.journeyCheck }];
   for (const { check } of checks) {
     if (check.kind !== "api") continue;
-    const text = [check.entryPoint, check.example.input, check.example.expected, check.example.assertion].join(" ");
-    const routes = routesInText(text);
+    const routes = routesCalledBy(check);
     const unknown = routes.filter((route) => !endpoints.some((endpoint) => routeMatches(endpoint.route, route)));
     if (unknown.length > 0) {
       throw new FeaturePlanError(
@@ -208,6 +207,19 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
       );
     }
   }
+}
+
+/**
+ * Routes a check calls: its entry point plus the routes in its request input and assertion. The expected
+ * response and quoted data values (`"url":"/checkout"`, `.toBe("/cart")`) are data the endpoint returns,
+ * not endpoints the check calls, so a path-looking string there must not trip check_route_not_owned.
+ */
+function routesCalledBy(check: PlannedCheck): string[] {
+  const withoutData = (text: string): string =>
+    text
+      .replace(/(["'])\s*:\s*(["'])[^"']*\2/g, "$1:$2$2")
+      .replace(/\.(toBe|toEqual|toStrictEqual|toContain|toMatch)\(\s*(["'`])[^"'`]*\2\s*\)/g, ".$1($2$2)");
+  return routesInText([check.entryPoint, withoutData(check.example.input), withoutData(check.example.assertion)].join(" "));
 }
 
 /** Property names declared in a TypeScript object type, for example `{ id: string; items?: Card[] }`. */
