@@ -3,15 +3,23 @@ import { EDGE_TYPES, NODE_KINDS, bindKnowledgeGraph } from "@ef-harness/db";
 import {
   ArchitectureStore,
   DeterministicArchConsistencyGate,
+  NARRATIVE_PROMPT_VERSION,
+  NARRATIVE_ROLE_PROMPT,
+  NARRATIVE_SCHEMA_GUIDE,
+  NARRATIVE_STAGE_GUIDE,
   PHASE0_FOUNDATION,
   SkeletonLockEnforcer,
   SystemArchitectureSynthesizer,
   openArchitectureStore,
+  planNarrativeFacts,
+  writeNarrative,
   type ArchitectModelPort,
   type ArchitectModelRequest,
   type ArchitectureViolation,
   type GateReport,
   type GraphEdge,
+  type NarrativeNode,
+  type NarrativePort,
   type ProjectKind,
   type SystemArchGraphNode,
   type SynthesisInput,
@@ -344,6 +352,10 @@ export class ArchitectureStage {
         };
       }
 
+      if (input.model === undefined && this.defaultModel === undefined && this.modelGateway !== undefined) {
+        await this.writeNarrativeDocs(revisionId, synthesis.lastDraftRaw);
+      }
+
       const lockedSkeleton = buildLockedSummary(projectId, input.projectKind ?? "web_saas", nodes);
       const canvasRevision = this.canvasSession
         ? this.canvasSession.publishArchitectureRevision({
@@ -388,6 +400,126 @@ export class ArchitectureStage {
       if (ownsStore) {
         store.close();
       }
+    }
+  }
+
+  /**
+   * Q08: after the skeleton is locked, the `narrativeWriter` role writes one cited section per topic
+   * (overview, each flow, auth, data model, API, payments) as `doc_section` nodes. The offline
+   * derivation fills in any section the model cannot cite correctly, and a failure here never fails
+   * the stage: the renderer derives the same sections from the plan.
+   */
+  private async writeNarrativeDocs(revisionId: string, draftRaw: string | undefined): Promise<void> {
+    const gateway = this.modelGateway;
+    if (gateway === undefined || typeof gateway.sessions !== "function") return;
+    try {
+      const sessionDb = sessionDbFromWriter(this.stateDb.writer);
+      if (!hasSessionTables(sessionDb)) return;
+      const sessions = gateway.sessions(new ModelSessionStore(sessionDb, this.now));
+      const rows = this.stateDb.writer.all(
+        `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
+      ) as readonly Record<string, unknown>[];
+      let draft: unknown = null;
+      try {
+        draft = draftRaw === undefined || draftRaw.length === 0 ? null : (JSON.parse(draftRaw) as unknown);
+      } catch {
+        draft = null;
+      }
+      const facts = planNarrativeFacts({
+        nodes: rows.map((row) => ({
+          id: String(row.id),
+          kind: String(row.kind),
+          title: String(row.title),
+          text: typeof row.text === "string" ? row.text : "",
+          status: String(row.status),
+          fields: parseJsonRecord(row.fields),
+        })),
+        draft,
+        featurePlans: [],
+        tasks: [],
+      });
+      const projectId = this.stateDb.projectId;
+      const port: NarrativePort = {
+        open: (shared) => {
+          const spec = {
+            projectId,
+            stage: "narrative",
+            key: "sections",
+            revision: revisionId,
+            role: "narrativeWriter",
+            rolePrompt: `${NARRATIVE_ROLE_PROMPT}\n${NARRATIVE_SCHEMA_GUIDE}`,
+            stageGuide: NARRATIVE_STAGE_GUIDE,
+            snapshot: shared,
+            promptVersion: NARRATIVE_PROMPT_VERSION,
+          } as const;
+          let parent = sessions.open(spec);
+          if (parent.history().length > 0) {
+            parent.close();
+            parent = sessions.open(spec);
+          }
+          const root = parent;
+          const wrap = (session: ModelSession): NarrativeNode => {
+            const common = (slug: string) =>
+              ({ feature: "system-architecture", stage: "architecture", activityLabel: `Narrative · ${slug}` }) as const;
+            return {
+              fork: (key) => {
+                let child = session.fork(key);
+                if (child.history().length > 0) {
+                  child.close();
+                  child = session.fork(key);
+                }
+                return wrap(child);
+              },
+              ask: async (instruction, meta) => {
+                const result = await session.ask({
+                  instruction,
+                  taskProfile: { kind: "architecture", criticality: "normal", retryAttempt: 0 },
+                  expectJson: true,
+                  ...common(meta.sectionSlug),
+                });
+                return result.parsed !== undefined && typeof result.parsed === "object" ? result.parsed : null;
+              },
+              repair: async (violations, meta) => {
+                const result = await session.repair({ violations: [...violations], schemaId: "narrative-writer@1", ...common(meta.sectionSlug) });
+                return result.parsed !== undefined && typeof result.parsed === "object" ? result.parsed : null;
+              },
+            };
+          };
+          return wrap(root);
+        },
+      };
+      const docs = await writeNarrative({
+        facts,
+        port,
+        onFallback: (slug, reason) => {
+          this.onLog?.("warn", "architecture.narrative.fallback", { slug, reason });
+        },
+      });
+      if (docs.length === 0) return;
+      bindKnowledgeGraph(this.stateDb).commitChangeSet({
+        origin: "planner",
+        author: "narrative-writer@1",
+        summary: `narrative for ${revisionId}`,
+        nodes: docs.map((doc) => ({
+          op: "create" as const,
+          id: `doc:${revisionId}:${doc.slug}`,
+          kind: "arch_node",
+          title: doc.title,
+          text: doc.paragraphs.map((paragraph) => paragraph.text).join("\n\n"),
+          status: "active",
+          fields: {
+            arch_role: "doc_section",
+            section_kind: doc.kind,
+            slug: doc.slug,
+            order: doc.order,
+            narrative_basis: doc.basis,
+            paragraphs: doc.paragraphs.map((paragraph) => ({ text: paragraph.text, cites: [...paragraph.cites] })),
+          },
+        })),
+        edges: [],
+      });
+    } catch (error) {
+      this.onLog?.("warn", "architecture.narrative.failed", { error: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -867,6 +999,7 @@ function readCurrentEdges(
 
 function isCanvasArchitectureNode(node: SystemArchGraphNode): boolean {
   if (node.status !== "active") return false;
+  if (node.fields.arch_role === "doc_section") return false;
   if (node.kind === "feature" || node.kind === "arch_node" || node.kind === "contract" || node.kind === "rule") {
     return true;
   }

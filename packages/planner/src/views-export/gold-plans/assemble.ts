@@ -8,6 +8,8 @@ import {
   type AuthorWorld,
   type TaskDetail,
 } from "../../task-author/index.js";
+import type { NarrativeSectionDoc } from "../../system-arch/narrative-writer.js";
+import { narrativeOf } from "./narrative.js";
 import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
 
 export interface GoldFeature {
@@ -44,6 +46,8 @@ export interface AssembledPlan {
   readonly sources: ReadonlyMap<string, string>;
   /** What the task author may cite, kept so the daemon can run the model author on the same facts. */
   readonly world: AuthorWorld;
+  /** Numbered narrative sections: the stored `doc_section` nodes, or the offline derivation. */
+  readonly narrative: readonly NarrativeSectionDoc[];
 }
 
 export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
@@ -87,7 +91,8 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const world = authorWorld({ tasks: assembled.tasks, contracts, entities, adrs, decisions, flows, conventions, errorEnvelope, stack, active });
   const tasks = withDetails(assembled.tasks, world, active);
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
-  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world };
+  const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
+  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative };
 }
 
 const TYPE_RANK: Record<GoldTaskType, number> = {

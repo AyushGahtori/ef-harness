@@ -5,8 +5,11 @@ import { renderArchitectureMd } from "./render-architecture-md.js";
 import { renderFeatureMd } from "./render-feature-md.js";
 import { renderMasterPlanMd } from "./render-master-plan-md.js";
 import { renderImplementationTasks } from "./render-implementation-tasks-md.js";
+import { narrativeFactsOf } from "./narrative.js";
+import { renderTopicDocs } from "./render-topic-docs.js";
 import { renderSchemaSql } from "./render-schema-sql.js";
 import type { GoldPlanInput } from "./types.js";
+import type { NarrativeFacts } from "../../system-arch/narrative-writer.js";
 import type { AuthorWorld } from "../../task-author/context-packet.js";
 import type { TaskDetail } from "../../task-author/schema.js";
 
@@ -20,6 +23,11 @@ export function authorPlanDetails(input: GoldPlanInput): Map<string, TaskDetail>
 /** The facts the task author may cite for this plan, in the same shape the renderer's deterministic author uses. */
 export function planAuthorWorld(input: GoldPlanInput): AuthorWorld {
   return assembleGoldPlan(input).world;
+}
+
+/** The facts the narrative writer may state for this plan, and the ids a paragraph may cite. */
+export function planNarrativeFacts(input: GoldPlanInput): NarrativeFacts {
+  return narrativeFactsOf(assembleGoldPlan(input), input.nodes.map((node) => node.id));
 }
 
 export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] {
@@ -36,6 +44,7 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
     written.push(file);
   };
   write(path.join(dir, "ARCHITECTURE.md"), renderArchitectureMd(plan));
+  for (const doc of renderTopicDocs(plan)) write(path.join(dir, ...doc.path.split("/")), doc.body);
   write(path.join(dir, "schema.sql"), renderSchemaSql(plan.entities));
   write(path.join(dir, "IMPLEMENTATION_TASKS.md"), renderImplementationTasks(plan));
   write(path.join(dir, "DECISIONS.md"), renderDecisions(plan.decisions));

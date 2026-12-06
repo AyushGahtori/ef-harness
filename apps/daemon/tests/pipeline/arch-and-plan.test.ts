@@ -1327,7 +1327,9 @@ describe("ArchitectureStage conversation and patch repair", () => {
 
     const result = await stage.run({ projectId: "horse-tinder", revisionId: "rev-sess", ...horseTinderStageInputs() });
     expect(result.status).toBe("accepted");
-    expect(seen).toHaveLength(2);
+    // Q08: after the lock the narrative writer asks on its own sessions and its own role.
+    expect(seen.slice(2).every((call) => call.role === "narrativeWriter")).toBe(true);
+    expect(seen.slice(0, 2).every((call) => call.role === "architect")).toBe(true);
     expect(seen[1]?.input.taskProfile).toEqual({ kind: "patch_repair" });
 
     // The repair request's messages start with the first request's messages plus the draft.
@@ -1342,11 +1344,12 @@ describe("ArchitectureStage conversation and patch repair", () => {
 
     // The conversation is on disk, with the cache numbers of the repair turn.
     const turns = stateDb.writer.all(
-      "SELECT seq, role, cache_hit_tokens, cache_miss_tokens FROM model_session_turns ORDER BY seq",
+      `SELECT t.seq, t.role, t.cache_hit_tokens, t.cache_miss_tokens FROM model_session_turns t
+         JOIN model_sessions s ON s.id = t.session_id WHERE s.stage = 'architecture' ORDER BY t.seq`,
     ) as Array<{ seq: number; role: string; cache_hit_tokens: number | null; cache_miss_tokens: number | null }>;
     expect(turns.map((turn) => turn.role)).toEqual(["user", "assistant", "user", "assistant"]);
     expect(turns[3]).toMatchObject({ cache_hit_tokens: 80, cache_miss_tokens: 20 });
-    const sessionRows = stateDb.writer.all("SELECT stage, key, revision FROM model_sessions") as Array<Record<string, unknown>>;
+    const sessionRows = stateDb.writer.all("SELECT stage, key, revision FROM model_sessions WHERE stage = 'architecture'") as Array<Record<string, unknown>>;
     expect(sessionRows).toEqual([{ stage: "architecture", key: "system", revision: "rev-sess" }]);
   });
 });

@@ -187,6 +187,7 @@ export {
   renderGoldPlanPack,
   authorPlanDetails,
   planAuthorWorld,
+  planNarrativeFacts,
   renderViewTree,
   retryDelayMs,
   serializeManifest,
@@ -1195,6 +1196,26 @@ export type {
   SpendGuard,
 } from "./plan-preview/index.js";
 export * from "./plan-quality/index.js";
+export {
+  MAX_NARRATIVE_REPAIRS,
+  NARRATIVE_PROMPT_VERSION,
+  deriveNarrative,
+  knownIdsOf as narrativeKnownIds,
+  narrativeSections,
+  validateNarrative,
+  writeNarrative,
+} from "./system-arch/narrative-writer.js";
+export type {
+  NarrativeFacts,
+  NarrativeNode,
+  NarrativeParagraph,
+  NarrativePort,
+  NarrativeSectionDoc,
+  NarrativeSectionKind,
+  NarrativeSectionPlan,
+  WriteNarrativeInput,
+} from "./system-arch/narrative-writer.js";
+export { NARRATIVE_ROLE_PROMPT, NARRATIVE_SCHEMA_GUIDE, NARRATIVE_STAGE_GUIDE } from "./system-arch/narrative-prompt.js";
 export {
   AUTHOR_BLOCKLIST,
   MAX_TASK_AUTHOR_REPAIRS,

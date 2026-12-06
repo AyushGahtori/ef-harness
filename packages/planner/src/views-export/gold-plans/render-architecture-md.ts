@@ -1,4 +1,5 @@
 import type { AssembledPlan } from "./assemble.js";
+import { renderNarrativeSections } from "./render-topic-docs.js";
 
 export function renderArchitectureMd(plan: AssembledPlan): string {
   const lines = [
@@ -10,6 +11,7 @@ export function renderArchitectureMd(plan: AssembledPlan): string {
     "",
     "Related files: [schema.sql](schema.sql), [IMPLEMENTATION_TASKS.md](IMPLEMENTATION_TASKS.md), [DECISIONS.md](DECISIONS.md), [master-plan.md](master-plan.md).",
     "",
+    ...renderNarrativeSections(plan),
     "## Pinned tech stack",
     "",
     "| Technology | Version | Boundary |",
