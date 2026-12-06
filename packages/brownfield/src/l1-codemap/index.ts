@@ -17,6 +17,7 @@ export {
   type PersonalizedMapRequest,
   type QueryServiceOptions,
 } from "./compact-code-map-query-service.js";
+export { CodeIndexCodeMap, requestTerms } from "./code-map-port.js";
 export { CodeIndexDatabase, type StoredFileRow } from "./code-index-db.js";
 export { parseStructurally, type StructuralParseResult } from "./structural-parser.js";
 export {

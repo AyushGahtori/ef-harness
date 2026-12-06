@@ -1,4 +1,4 @@
-export { BrownfieldOpeningController, type BrownfieldOpeningControllerDeps } from "./brownfield-opening-controller.js";
+export { BrownfieldOpeningController, type BrownfieldOpeningControllerDeps, type FocusPathsPort } from "./brownfield-opening-controller.js";
 export { ContributorDocIngestion, isHostileContributorDoc } from "./contributor-doc-ingestion.js";
 export { ExistingConventionsExtractor } from "./existing-conventions-extractor.js";
 export {
