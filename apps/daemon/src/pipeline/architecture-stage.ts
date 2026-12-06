@@ -496,26 +496,32 @@ export class ArchitectureStage {
         },
       });
       if (docs.length === 0) return;
+      const existing = new Set(
+        (this.stateDb.writer.all("SELECT id FROM nodes WHERE id LIKE ?", [`doc:${revisionId}:%`]) as readonly Record<string, unknown>[]).map((row) => String(row.id)),
+      );
       bindKnowledgeGraph(this.stateDb).commitChangeSet({
         origin: "planner",
         author: "narrative-writer@1",
         summary: `narrative for ${revisionId}`,
-        nodes: docs.map((doc) => ({
-          op: "create" as const,
-          id: `doc:${revisionId}:${doc.slug}`,
-          kind: "arch_node",
-          title: doc.title,
-          text: doc.paragraphs.map((paragraph) => paragraph.text).join("\n\n"),
-          status: "active",
-          fields: {
-            arch_role: "doc_section",
-            section_kind: doc.kind,
-            slug: doc.slug,
-            order: doc.order,
-            narrative_basis: doc.basis,
-            paragraphs: doc.paragraphs.map((paragraph) => ({ text: paragraph.text, cites: [...paragraph.cites] })),
-          },
-        })),
+        nodes: docs.map((doc) => {
+          const id = `doc:${revisionId}:${doc.slug}`;
+          const body = {
+            id,
+            title: doc.title,
+            text: doc.paragraphs.map((paragraph) => paragraph.text).join("\n\n"),
+            fields: {
+              arch_role: "doc_section",
+              section_kind: doc.kind,
+              slug: doc.slug,
+              order: doc.order,
+              narrative_basis: doc.basis,
+              paragraphs: doc.paragraphs.map((paragraph) => ({ text: paragraph.text, cites: [...paragraph.cites] })),
+            },
+          };
+          return existing.has(id)
+            ? { op: "update" as const, class: "compatible" as const, ...body }
+            : { op: "create" as const, kind: "arch_node", status: "active", ...body };
+        }),
         edges: [],
       });
     } catch (error) {

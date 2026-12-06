@@ -64,12 +64,49 @@ export function taskDetailHash(packet: TaskContextPacket, promptVersion: string 
   return createHash("sha256").update(JSON.stringify(packet)).update("\n").update(promptVersion).digest("hex");
 }
 
-export function featurePart(packet: TaskContextPacket): string {
-  return `Feature context (same for every task of this feature):\n${JSON.stringify(packet.feature)}`;
+/**
+ * The records every task of a feature may draw on, written once into the feature fork so the model
+ * provider caches them for all of that feature's tasks.
+ */
+export interface FeatureRecords {
+  readonly contracts: readonly TaskContextPacket["task"]["contracts"][number][];
+  readonly entities: TaskContextPacket["task"]["entities"];
+  readonly rules: TaskContextPacket["task"]["rules"];
+  /** Ids any task of the feature may cite. */
+  readonly citable: readonly string[];
 }
 
-export function taskPart(packet: TaskContextPacket): string {
-  return `Write task-detail@1 for this task.\n${JSON.stringify(packet.task)}`;
+export function featureRecordsOf(packets: readonly TaskContextPacket[]): FeatureRecords {
+  const contracts = new Map<string, TaskContextPacket["task"]["contracts"][number]>();
+  const entities = new Map<string, TaskContextPacket["task"]["entities"][number]>();
+  const rules = new Map<string, TaskContextPacket["task"]["rules"][number]>();
+  const citable = new Set<string>();
+  for (const packet of packets) {
+    for (const id of packet.task.citable) citable.add(id);
+    for (const contract of packet.task.contracts) if (!contracts.has(contract.id)) contracts.set(contract.id, contract);
+    for (const entity of packet.task.entities) if (!entities.has(entity.id)) entities.set(entity.id, entity);
+    for (const rule of packet.task.rules) if (!rules.has(rule.id)) rules.set(rule.id, rule);
+  }
+  return { contracts: [...contracts.values()], entities: [...entities.values()], rules: [...rules.values()], citable: [...citable].sort() };
+}
+
+export function featurePart(packet: TaskContextPacket, records?: FeatureRecords): string {
+  const body = records === undefined ? packet.feature : { ...packet.feature, ...records };
+  return `Feature context (same for every task of this feature):\n${JSON.stringify(body)}`;
+}
+
+/** With feature records, the task part names contracts, entities and rules by id; their text is in the feature part. */
+export function taskPart(packet: TaskContextPacket, withRecords = false): string {
+  const body = withRecords
+    ? {
+        ...packet.task,
+        contracts: packet.task.contracts.map((contract) => ({ id: contract.id, role: contract.role })),
+        entities: packet.task.entities.map((entity) => entity.id),
+        rules: packet.task.rules.map((rule) => rule.id),
+        citable: undefined,
+      }
+    : packet.task;
+  return `Write task-detail@1 for this task.\n${JSON.stringify(body)}`;
 }
 
 /**
@@ -106,7 +143,7 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
     const featureId = item.packet.feature.featureId;
     if (featureNodes.has(featureId)) continue;
     const node = parent.fork(`feature:${featureId}`);
-    node.prime(featurePart(item.packet));
+    node.prime(featurePart(item.packet, featureRecordsOf(pending.filter((other) => other.packet.feature.featureId === featureId).map((other) => other.packet))));
     featureNodes.set(featureId, node);
   }
   const limit = Math.max(1, Math.floor(input.parallelism ?? 4));
@@ -174,7 +211,7 @@ async function authorOne(
   };
   try {
     calls += 1;
-    let base = await node.ask(taskPart(packet), meta);
+    let base = await node.ask(taskPart(packet, true), meta);
     if (base === null) return fail("the model returned no JSON object");
     let verdict = check(base);
     while ("problems" in verdict && repairs < MAX_TASK_AUTHOR_REPAIRS) {

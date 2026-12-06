@@ -97,12 +97,13 @@ function isPaymentFlow(flow: NarrativeFacts["flows"][number], facts: NarrativeFa
 export function narrativeSections(facts: NarrativeFacts): NarrativeSectionPlan[] {
   const sections: Omit<NarrativeSectionPlan, "order">[] = [];
   if (facts.features.length > 0 || facts.decisions.length > 0) {
+    const purpose = facts.decisions.filter((item) => /purpose|audience|persona|target/i.test(`${item.id} ${item.title}`));
     sections.push({
       slug: "overview",
       title: "Overview",
       kind: "overview",
       context: {
-        purposeAndAudience: facts.decisions.filter((item) => /purpose|audience|persona|target/i.test(`${item.id} ${item.title}`)),
+        purposeAndAudience: purpose.length > 0 ? purpose : facts.decisions.slice(0, 4),
         features: facts.features,
         stack: facts.stack,
       },

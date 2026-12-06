@@ -38,7 +38,7 @@ export const TASK_AUTHOR_SCHEMA_GUIDE = [
   `- schema is "${TASK_DETAIL_SCHEMA}" and basis is "model".`,
   `- scope_steps: ${String(TASK_DETAIL_LIMITS.steps.min)}-${String(TASK_DETAIL_LIMITS.steps.max)} items {title, file, detail}. file is a real file inside the task's write scope. detail says what to build in that file: names, types, limits, order.`,
   `- edge_cases: ${String(TASK_DETAIL_LIMITS.edgeCases.min)}-${String(TASK_DETAIL_LIMITS.edgeCases.max)} items {case, handling}. Concrete inputs and the exact outcome, with status codes where an endpoint is involved.`,
-  `- invariants: ${String(TASK_DETAIL_LIMITS.invariants.min)}-${String(TASK_DETAIL_LIMITS.invariants.max)} items {name, rule, source_id}. source_id must be one of the ids listed under "citable" in the task context; never invent one.`,
+  `- invariants: ${String(TASK_DETAIL_LIMITS.invariants.min)}-${String(TASK_DETAIL_LIMITS.invariants.max)} items {name, rule, source_id}. source_id must be one of the ids listed under "citable" in the feature or task context; never invent one.`,
   "- exports: items {name, kind, signature} for what this task makes available to later tasks.",
   "- handoff_to: items {task, what}. task must be one of the ids listed under \"downstream\"; use an empty list when there are none.",
   "- acceptance: one sentence a person can check by running the app or its tests.",

@@ -91,6 +91,12 @@ const lanes = [
     steps: [["pnpm", "--filter", "@ef-harness/renderer", "exec", "vitest", "run", "--maxWorkers=2"]],
   },
   {
+    name: "replay",
+    wave: 3,
+    description: "zero-token replay: cassette gateway, simulated prefix cache, token and quality report",
+    steps: [["node", "scripts/replay-report.mjs"]],
+  },
+  {
     name: "static",
     wave: 5,
     description: "eslint + harmony",

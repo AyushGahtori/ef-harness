@@ -16,6 +16,8 @@ export {
   MAX_TASK_AUTHOR_REPAIRS,
   authorTasks,
   featurePart,
+  featureRecordsOf,
+  type FeatureRecords,
   taskDetailHash,
   taskPart,
   type AuthoredTask,
