@@ -92,6 +92,7 @@ import {
 } from "../discovery/discovery-controller.js";
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
+import { settledDecisionsSnapshot } from "../discovery/settled-snapshot.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
 import { openEnforcingSelector } from "../execution/host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
@@ -264,6 +265,10 @@ export class HarnessDaemon {
         projectId: M1_PROJECT_ID,
         resolveTelemetry: () => this.telemetryOverride ?? this.projectRuntime?.activeProject()?.telemetryDb ?? opened.telemetry,
         resolveProjectId: () => this.projectRuntime?.activeProject()?.projectId ?? M1_PROJECT_ID,
+        // The settled decisions are the project tier of discovery and chat prompts. Later decisions
+        // reach the model as appended deltas, so a new answer does not invalidate the cached prefix.
+        resolveProjectSnapshot: () =>
+          settledDecisionsSnapshot(this.projectRuntime?.activeProject()?.discovery.repo),
         onUsageRecorded: () => {
           const gateway = this.modelGateway;
           if (!gateway || this.stopped || !this.bundle) return;
@@ -1359,6 +1364,8 @@ export class HarnessDaemon {
         messages: controller.listChatMessages().map((line) => ({ role: line.role, text: line.text })),
         feature: `phase:${runtime.phase}`,
         stage: "chat",
+        snapshot: "project",
+        conversation: "chat",
         activityLabel: "Chat",
         taskProfile: { kind: "chat" },
       });

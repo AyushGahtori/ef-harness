@@ -18,6 +18,8 @@ interface Call {
   role: string;
   taskKind: string | undefined;
   system: string;
+  /** The project tier (system block 2). */
+  project: string;
   messages: Array<{ role: string; text: string }>;
 }
 
@@ -40,11 +42,12 @@ function harness() {
         {
           async completeRoleTurn(role, input) {
             const turn = layoutToTurn(input.layout!);
-            const isOracle = turn.systemPrompt.includes("oracle-author@1");
+            const isOracle = turn.messages[0]!.text.includes("oracle-author@1");
             calls.push({
               role: isOracle ? "oracle" : "planner",
               taskKind: input.taskProfile?.kind,
               system: turn.systemPrompt,
+              project: turn.zone2,
               messages: turn.messages.map((m) => ({ role: m.role, text: m.text })),
             });
             const parsed = isOracle
@@ -121,8 +124,11 @@ describe("feature planner and oracle sessions", () => {
     const firsts = calls.filter((c) => c.taskKind === "planning");
     expect(firsts).toHaveLength(2);
     expect(firsts[0]!.system).toBe(firsts[1]!.system);
+    // The project tier is the same bytes for both forks, and so is the role message that opens the conversation.
+    expect(firsts[0]!.project).toBe(firsts[1]!.project);
+    expect(firsts[0]!.project).toContain("<project_snapshot");
     expect(firsts[0]!.messages[0]).toEqual(firsts[1]!.messages[0]);
-    expect(firsts[0]!.messages[0]!.text).toContain("<project_snapshot");
+    expect(firsts[0]!.messages[0]!.text).toContain("<role_and_stage_instructions>");
     expect(firsts[0]!.messages[1]).not.toEqual(firsts[1]!.messages[1]);
     const fa = calls.filter((c) => c.messages.some((m) => m.text.includes('"featureId":"F-A"')));
     expect(fa.every((c) => c.messages.every((m) => !m.text.includes('"featureId":"F-B"')))).toBe(true);
@@ -138,7 +144,8 @@ describe("feature planner and oracle sessions", () => {
       const text = call.messages.map((m) => m.text).join("\n");
       expect(text).not.toContain("PLANNER_OUTPUT_MARKER");
       expect(text).not.toContain("<project_snapshot");
-      expect(call.system).not.toContain("feature-planner@1");
+      expect(call.project).not.toContain("<project_snapshot");
+      expect(call.messages[0]!.text).not.toContain("feature-planner@1");
     }
     const rows = stateDb.writer.all("SELECT stage, key, parent_id FROM model_sessions ORDER BY stage, key") as Array<{
       stage: string;

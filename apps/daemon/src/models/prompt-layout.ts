@@ -108,8 +108,12 @@ export function historyWithDeltas(layout: Pick<PromptLayout, "history" | "deltas
   return out;
 }
 
-export function layoutToTurn(layout: PromptLayout): LayoutTurn {
-  assertStable(layout);
+/**
+ * `check: false` skips the volatile-text guard, for layouts the gateway assembles from loose caller
+ * parts and project data (a decision value may legitimately contain a date).
+ */
+export function layoutToTurn(layout: PromptLayout, options: { readonly check?: boolean } = {}): LayoutTurn {
+  if (options.check !== false) assertStable(layout);
   return {
     systemPrompt: globalText(layout),
     zone2: layout.snapshot ? snapshotText(layout.snapshot) : "",

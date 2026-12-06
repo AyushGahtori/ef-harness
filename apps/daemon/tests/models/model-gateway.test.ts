@@ -123,8 +123,14 @@ describe("ModelGateway", () => {
     expect((parsedBody as { max_tokens?: number }).max_tokens).toBe(OUTPUT_CEILINGS.discovery_review);
     expect(parsedBody.messages?.[0]?.role).toBe("system");
     expect(parsedBody.messages?.[1]?.role).toBe("user");
-    expect(parsedBody.messages?.[1]?.content).toContain("Build Horse Tinder for horse owners");
-    expect(parsedBody.messages?.at(-1)?.content).toContain("<instruction>");
+    // Tiers: the EF preamble (system), the role message with the prompt's own instruction, the
+    // transcript, then only the per-call data last.
+    expect(parsedBody.messages?.[0]?.content).toContain("EF Harness");
+    expect(parsedBody.messages?.[1]?.content).toContain("<role_and_stage_instructions>");
+    expect(parsedBody.messages?.[1]?.content).toContain("<instruction>");
+    expect(parsedBody.messages?.[2]?.content).toContain("Build Horse Tinder for horse owners");
+    expect(parsedBody.messages?.at(-1)?.content).toContain('<data source="interaction-mode">');
+    expect(parsedBody.messages?.at(-1)?.content).not.toContain("<instruction>");
 
     const ledger = loadUsageLedger(telemetry);
     expect(ledger.count({ currency: "micro_usd", search: "" })).toBe(1);
@@ -748,10 +754,12 @@ describe("ModelGateway", () => {
       taskProfile: { kind: "planning" },
     });
     const messages = bodies[0]!.messages;
+    // System: the EF preamble, then the snapshot. The role text follows as the first message.
     expect(messages[0]).toMatchObject({ role: "system" });
-    expect(messages[0]!.content).toContain("You are the planner.");
+    expect(messages[0]!.content).toContain("EF Harness");
+    expect(messages[0]!.content).toContain('<project_snapshot revision="r1">\n{"a":2,"z":1}');
+    expect(messages[1]!.content).toContain("You are the planner.");
     expect(messages.map((m) => m.content).join("\n")).not.toContain("IGNORED");
-    expect(messages.some((m) => m.content.includes('<project_snapshot revision="r1">\n{"a":2,"z":1}'))).toBe(true);
     expect(messages.at(-1)!.content).toBe("plan F-Deck");
     const hash = prefixHash(layout);
     expect(result.prefixHash).toBe(hash);
