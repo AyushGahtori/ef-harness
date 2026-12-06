@@ -27,6 +27,7 @@ export type {
   ArchitectModelRequest,
   ArchitectRequestKind,
   ArchitectureViolation,
+  RewriteAuthorization,
   SynthesisInput,
   SynthesisResult,
   SystemSkeleton,

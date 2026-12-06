@@ -108,6 +108,8 @@ export interface CommandRequest {
   readonly id: string;
   readonly display: string;
   readonly argv: readonly string[];
+  /** Overrides the runner's default time limit; a real repo build needs far more than a smoke test. */
+  readonly timeoutMs?: number;
 }
 
 export interface CommandOutcome {
@@ -125,10 +127,14 @@ export interface BaselineTestResult {
   readonly id: string;
   readonly status: "pass" | "fail";
   readonly preExisting: boolean;
+  /** A failure that is reported but never blocks, such as lint on a repo that never enforced it. */
+  readonly advisory?: boolean;
 }
 
 export interface BaselineReport {
   readonly results: readonly BaselineTestResult[];
+  /** Commands the repo declares but that cannot run here yet, with the reason. Not failures. */
+  readonly skipped?: readonly { readonly id: string; readonly reason: string }[];
 }
 
 /** Local port for `Task 170` baseline test-health. */

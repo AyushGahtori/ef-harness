@@ -96,6 +96,7 @@ export type {
   LockDecision,
   NameRecord,
   NodeDraft,
+  RewriteAuthorization,
   SkeletonMutation,
   SynthesisInput,
   SynthesisResult,
@@ -617,6 +618,7 @@ export type {
 export { DeterministicGraphCompiler, persistCompiledGraph, TraceabilitySqlGate } from "./graph-compiler/index.js";
 export type {
   CompilationDiagnostic,
+  BrownfieldName,
   CompilationInput,
   CompilationResult,
   PlanCheck,
@@ -642,6 +644,11 @@ export {
   createDevOnlyJsxSourceTagPlugin,
 } from "./jsx-source-plugin/index.js";
 export type {
+  BaselineReport,
+  BaselineTestHealthPort,
+  CommandOutcome,
+  CommandRequest,
+  CommandRunner,
   Phase0RunRequest,
   Phase0RunResult,
   Phase0Stack,

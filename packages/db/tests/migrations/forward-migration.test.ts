@@ -10,6 +10,8 @@ import { rehearseMigration } from "../../src/migrations/rehearse.js";
 import { MigrationRunner } from "../../src/migrations/runner.js";
 import { STATE_V3_MIGRATION_NAME } from "../../src/migrations/v3.js";
 import { GLOBAL_EF_LINKS_MIGRATION_NAME, STATE_DURABLE_TURNS_MIGRATION_NAME } from "../../src/migrations/durable-turns.js";
+import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
+import { STATE_V5_MIGRATION_NAME } from "../../src/migrations/v5.js";
 import {
   CODE_INDEX_V2_MIGRATION_NAME,
   GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME,
@@ -258,7 +260,7 @@ describe("forward-only migration", () => {
     });
   });
 
-    it("migrates production state to version 4 and global to version 3", async () => {
+    it("migrates production state to version 6 and global to version 3", async () => {
     await withDir(async (dir) => {
       const projectDir = path.join(dir, "alpha");
       fs.mkdirSync(projectDir, { recursive: true });
@@ -282,6 +284,8 @@ describe("forward-only migration", () => {
         `state:3:${STATE_V3_MIGRATION_NAME}`,
         `state:4:${STATE_DURABLE_TURNS_MIGRATION_NAME}`,
         `global:3:${GLOBAL_EF_LINKS_MIGRATION_NAME}`,
+        `state:5:${STATE_V4_MIGRATION_NAME}`,
+        `state:6:${STATE_V5_MIGRATION_NAME}`,
       ]);
       const runner = new MigrationRunner({
         globalDbPath: globalPath,
@@ -298,14 +302,16 @@ describe("forward-only migration", () => {
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
       if (!opened.ok) return;
-      expect(opened.toVersion).toBe(4);
+      expect(opened.toVersion).toBe(6);
       expect(opened.applied.map((row) => row.name)).toEqual([
         STATE_V2_MIGRATION_NAME,
         STATE_V3_MIGRATION_NAME,
         STATE_DURABLE_TURNS_MIGRATION_NAME,
+        STATE_V4_MIGRATION_NAME,
+        STATE_V5_MIGRATION_NAME,
       ]);
       expect(opened.backupPath).not.toBeNull();
-      expect(userVersion(statePath, "state")).toBe(4);
+      expect(userVersion(statePath, "state")).toBe(6);
       withConnection(statePath, "state", true, (conn) => {
         for (const table of ["model_sessions", "model_session_turns", "chat_turns", "run_claims"]) {
           expect(scalar(conn, `SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)).toBe(1);

@@ -62,6 +62,8 @@ export interface BrokenBuildGateResult {
   readonly failedCommand: CommandReceipt | null;
   readonly choices: readonly BrokenBuildChoice[];
   readonly compilerErrors: readonly string[];
+  /** Failed commands that are reported but never block, currently lint. */
+  readonly advisoryFailures: readonly CommandReceipt[];
 }
 
 export interface FlakeClassification {

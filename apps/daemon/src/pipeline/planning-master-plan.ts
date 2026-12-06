@@ -9,6 +9,7 @@ import {
   RULE_CATALOG,
   ledgerRows,
   matchingRules,
+  type BrownfieldName,
   type CompilationInput,
   type CompiledTaskBrief,
   type FeaturePlanDocument,
@@ -245,6 +246,7 @@ export function buildCompilationInput(
     readonly compiledAt: string;
     readonly omittedChecks: ReadonlySet<string>;
     readonly requirementGroups: ReadonlyMap<string, readonly string[]>;
+    readonly brownfieldNames: readonly BrownfieldName[];
   },
 ): CompilationInput {
   const wave1Ids = new Set(args.wave1Specs.map((f) => f.id));
@@ -403,7 +405,7 @@ export function buildCompilationInput(
     requirements,
     checks,
     contradictions: [],
-    brownfieldNames: [],
+    brownfieldNames: args.brownfieldNames,
     mustAsk: [],
     budget: {
       remainingProjectMicroUsd: args.totalBudgetMicroUsd,

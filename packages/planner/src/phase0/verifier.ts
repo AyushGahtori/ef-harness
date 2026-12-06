@@ -80,14 +80,22 @@ export class FoundationGate0Verifier {
     const sink = emptySink();
     const entry = discoverEntry(this.deps.repo.root);
     const hasPhase0Typecheck = fs.existsSync(path.join(this.deps.repo.root, "scripts", "phase0", "typecheck.mjs"));
-    const typecheckCmd = hasPhase0Typecheck
-      ? ["node", "scripts/phase0/typecheck.mjs"]
-      : entry
-        ? ["node", "--check", entry]
-        : ["node", "--check"];
-    await this.runCommand(sink, active, "typecheck", typecheckCmd.join(" "), typecheckCmd, "typecheck_failed");
-    await this.runCommand(sink, active, "lint", "node scripts/phase0/lint.mjs", ["node", "scripts/phase0/lint.mjs"], "lint_failed");
-    await this.runCommand(sink, active, "build", "node scripts/phase0/build.mjs", ["node", "scripts/phase0/build.mjs"], "build_failed");
+    if (input.brownfield) {
+      // An existing repo has none of the scaffold scripts. Its own typecheck, build, lint and tests
+      // run through the baseline runner below, so the greenfield scripts are not applicable here.
+      for (const id of ["typecheck", "lint", "build"]) {
+        this.notApplicable(sink, active, id, "brownfield runs the repo's own commands in the baseline check");
+      }
+    } else {
+      const typecheckCmd = hasPhase0Typecheck
+        ? ["node", "scripts/phase0/typecheck.mjs"]
+        : entry
+          ? ["node", "--check", entry]
+          : ["node", "--check"];
+      await this.runCommand(sink, active, "typecheck", typecheckCmd.join(" "), typecheckCmd, "typecheck_failed");
+      await this.runCommand(sink, active, "lint", "node scripts/phase0/lint.mjs", ["node", "scripts/phase0/lint.mjs"], "lint_failed");
+      await this.runCommand(sink, active, "build", "node scripts/phase0/build.mjs", ["node", "scripts/phase0/build.mjs"], "build_failed");
+    }
     if (input.brownfield) {
       this.notApplicable(sink, active, "unit_smoke", "brownfield uses the baseline suite");
     } else {
@@ -137,7 +145,9 @@ export class FoundationGate0Verifier {
     await this.baseline(sink, active, input);
     const failed = sink.checks.find((check) => check.status === "fail");
     const passedSmoke = sink.checks.some((check) => check.id === "unit_smoke" && check.status === "pass");
-    const passedBaseline = sink.checks.some((check) => check.id === "baseline" && check.status === "pass");
+    const passedBaseline = sink.checks.some(
+      (check) => check.id === "baseline" && (check.status === "pass" || check.status === "not_applicable"),
+    );
     if (!failed && !input.brownfield && !passedSmoke) {
       this.fail(sink, active, "unit_smoke", "smoke_failed", "Gate 0 requires at least one real smoke test");
     }
@@ -384,22 +394,31 @@ export class FoundationGate0Verifier {
     }
     const started = Date.now();
     const report = await input.baseline.run(this.deps.repo.root);
-    const quarantine = report.results.filter((result) => result.preExisting && result.status === "fail").map((result) => result.id);
-    const regressions = report.results.filter((result) => result.status === "fail" && !result.preExisting);
+    const failures = report.results.filter((result) => result.status === "fail");
+    // A failure the repo already had, or lint (which never blocks), is reported but cannot fail Gate 0.
+    const quarantine = failures.filter((result) => result.preExisting || result.advisory === true).map((result) => result.id);
+    const regressions = failures.filter((result) => !result.preExisting && result.advisory !== true);
     sink.quarantine.push(...quarantine);
-    const green = report.results.some((result) => result.status === "pass");
     sink.commands.push({
       id: "baseline",
       command: "baseline-test-health",
       durationMs: Math.max(0, Date.now() - started),
-      exitCode: regressions.length === 0 && green ? 0 : 1,
+      exitCode: regressions.length === 0 ? 0 : 1,
     });
     if (regressions.length > 0) {
       this.fail(sink, active, "baseline", "baseline_failed", `new failures ${regressions.map((result) => result.id).join(",")}`);
       return;
     }
-    if (!green) {
-      this.fail(sink, active, "baseline", "baseline_failed", "baseline suite did not pass a non-quarantined test");
+    // Nothing runnable is not a failure: a half-built repo may have no scripts yet, or its
+    // dependencies are not installed in this isolated worktree. Say so instead of claiming a pass.
+    if (report.results.length === 0) {
+      const reasons = (report.skipped ?? []).map((item) => `${item.id}: ${item.reason}`);
+      this.notApplicable(
+        sink,
+        active,
+        "baseline",
+        reasons.length > 0 ? reasons.join("; ") : "the repo declares no typecheck, build or test command",
+      );
       return;
     }
     this.pass(sink, active, "baseline", `quarantine ${quarantine.length}`);

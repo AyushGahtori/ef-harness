@@ -30,6 +30,8 @@ import { openStateConnection } from "../../src/state-db/sqlite-session.js";
 import { STATE_V2_MIGRATION_NAME } from "../../src/migrations/v2.js";
 import { STATE_V3_MIGRATION_NAME } from "../../src/migrations/v3.js";
 import { STATE_DURABLE_TURNS_MIGRATION_NAME } from "../../src/migrations/durable-turns.js";
+import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
+import { STATE_V5_MIGRATION_NAME } from "../../src/migrations/v5.js";
 
 const require = createRequire(import.meta.url);
 const opened: ProjectStateDb[] = [];
@@ -51,8 +53,8 @@ describe("state-db bootstrap", () => {
     const clock = 1_700_000_000_000;
     const db = open({ now: () => clock });
     expect(db.mode).toBe("readwrite");
-    expect(APP_SUPPORTED_SCHEMA_VERSION).toBe(4);
-    expect(db.getUserVersion()).toBe(4);
+    expect(APP_SUPPORTED_SCHEMA_VERSION).toBe(6);
+    expect(db.getUserVersion()).toBe(6);
     expect(db.getLastQuickCheck()).toBe("ok");
     expect(db.isSafeMode()).toBe(false);
     expect(db.getMeta("project_id")).toBe(db.projectId);
@@ -94,6 +96,20 @@ describe("state-db bootstrap", () => {
         appVersion: "0.0.0",
         appliedAt: clock,
       }),
+      expect.objectContaining({
+        version: 5,
+        name: STATE_V4_MIGRATION_NAME,
+        kind: "data",
+        appVersion: "0.0.0",
+        appliedAt: clock,
+      }),
+      expect.objectContaining({
+        version: 6,
+        name: STATE_V5_MIGRATION_NAME,
+        kind: "additive",
+        appVersion: "0.0.0",
+        appliedAt: clock,
+      }),
     ]);
     expect(db.evaluateSearchText("camelCase")).toBe("camelCase camel Case");
     const owner = db.getOwner();
@@ -113,7 +129,7 @@ describe("state-db bootstrap", () => {
     const db = open({ projectId, rootDir: root });
     expect(fs.existsSync(path.join(projectDir, "state.db.init.tmp"))).toBe(false);
     expect(fs.existsSync(db.databasePath)).toBe(true);
-    expect(db.getUserVersion()).toBe(4);
+    expect(db.getUserVersion()).toBe(6);
   });
 
   it("removes the temp database when publication is interrupted", () => {
@@ -132,7 +148,7 @@ describe("state-db bootstrap", () => {
     expect(fs.existsSync(path.join(projectDir, "state.db"))).toBe(false);
     expect(fs.existsSync(path.join(projectDir, "state.db.init.tmp"))).toBe(false);
     const recovered = open({ projectId, rootDir: root });
-    expect(recovered.getUserVersion()).toBe(4);
+    expect(recovered.getUserVersion()).toBe(6);
   });
 
   it("refuses a newer user_version before running a query", () => {
@@ -141,7 +157,7 @@ describe("state-db bootstrap", () => {
     const projectDir = path.join(root, "projects", projectId);
     fs.mkdirSync(projectDir, { recursive: true });
     const raw = new DatabaseSync(path.join(projectDir, "state.db"));
-    raw.exec("PRAGMA user_version = 5");
+    raw.exec("PRAGMA user_version = 7");
     raw.close();
     expect(() => open({ projectId, rootDir: root })).toThrow(DatabaseVersionTooNewError);
     try {
@@ -149,17 +165,17 @@ describe("state-db bootstrap", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(DatabaseVersionTooNewError);
       if (error instanceof DatabaseVersionTooNewError) {
-        expect(error.dbVersion).toBe(5);
-        expect(error.supportedVersion).toBe(4);
+        expect(error.dbVersion).toBe(7);
+        expect(error.supportedVersion).toBe(6);
         expect(error.backupDirectory).toBe(path.join(projectDir, "backups"));
       }
     }
   });
 
-  it("migrates user_version 1 to 4 and accepts expands, contradicts, and informs edges", () => {
+  it("migrates user_version 1 to 6 and accepts expands, contradicts, and informs edges", () => {
     const db = open();
-    expect(db.getUserVersion()).toBe(4);
-    const backups = fs.readdirSync(db.backupDirectory).filter((name) => name.startsWith("pre-migration-v1-to-v4-"));
+    expect(db.getUserVersion()).toBe(6);
+    const backups = fs.readdirSync(db.backupDirectory).filter((name) => name.startsWith("pre-migration-v1-to-v6-"));
     expect(backups).toHaveLength(1);
     const backupPath = path.join(db.backupDirectory, backups[0] ?? "");
     const backup = new DatabaseSync(backupPath, { readOnly: true });

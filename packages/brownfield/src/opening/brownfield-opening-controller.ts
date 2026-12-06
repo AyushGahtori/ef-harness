@@ -34,9 +34,18 @@ export interface BrownfieldOpeningControllerDeps {
   readonly workItems: WorkItemPersistencePort;
   readonly files: RepoFileReaderPort;
   readonly git: GitLogPort;
+  /**
+   * Chooses the files a request is about from the L1 index (names, ranking and churn). Without it
+   * the controller does not guess from keywords: it scopes to the whole repo.
+   */
+  readonly focus?: FocusPathsPort;
   readonly conventionBrief?: {
     setBrownfieldConventions(markdown: string): void;
   };
+}
+
+export interface FocusPathsPort {
+  focusPathsFor(request: string): readonly string[];
 }
 
 export interface OpenBrownfieldRepoInput {
@@ -78,7 +87,7 @@ export class BrownfieldOpeningController {
         ? this.contributorIngestion.ingest({ paths: snapshot.contributorDocPaths })
         : this.contributorIngestion.ingest();
 
-    const focusPaths = input.focusPaths ?? this.inferFocusPaths(input.openingMessage);
+    const focusPaths = input.focusPaths ?? this.focusPathsFor(input.openingMessage);
     const modules = this.deps.codeMap.listModulesForPaths(focusPaths);
     const allModules = this.deps.codeMap.listModulesForPaths(["src", "packages", "apps"]);
 
@@ -167,13 +176,10 @@ export class BrownfieldOpeningController {
     };
   }
 
-  private inferFocusPaths(message?: string): readonly string[] {
-    if (!message) return ["src"];
-    const paths: string[] = [];
-    if (/login|auth|redirect/i.test(message)) paths.push("src/auth", "src/app/login");
-    if (/order|dashboard|table|query/i.test(message)) paths.push("src/app/dashboard", "src/db");
-    if (/export|csv/i.test(message)) paths.push("src/features/export", "src/api");
-    if (paths.length === 0) paths.push("src");
-    return paths;
+  private focusPathsFor(message?: string): readonly string[] {
+    const request = message?.trim() ?? "";
+    if (request.length === 0 || !this.deps.focus) return ["src"];
+    const selected = this.deps.focus.focusPathsFor(request);
+    return selected.length > 0 ? selected : ["src"];
   }
 }

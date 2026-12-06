@@ -101,6 +101,7 @@ import { SteeringHandler } from "../steering/steering-handler.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
+import { BrownfieldServiceHost } from "../brownfield/brownfield-service-host.js";
 import { ingestAttachmentsToCas, maybeRunBrownfieldOnOpen } from "./m5-wiring.js";
 import { deriveApprovals, type ChatEnvelope } from "../durable/chat-envelope.js";
 import { linksGet, linksPut } from "../durable/links-rpc.js";
@@ -216,6 +217,7 @@ export class HarnessDaemon {
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
   private readonly previewRunners = new Map<string, LivePreviewDaemonRunner>();
+  private readonly brownfieldServices = new BrownfieldServiceHost();
   private readonly liveActivity = new LiveActivityBuffer();
   private opDeduper: OpDeduper | null = null;
   private thinkingCheckpointer: ThinkingCheckpointer | null = null;
@@ -451,6 +453,7 @@ export class HarnessDaemon {
       await runner.quitHarness().catch(() => undefined);
     }
     this.previewRunners.clear();
+    await this.brownfieldServices.settle();
     for (const session of this.projectCanvasSessions.values()) {
       await session.close();
     }
@@ -1106,6 +1109,8 @@ export class HarnessDaemon {
       this.canvasSessionForProject(runtime),
       (type, payload) => this.publishBusEvents([{ type, payload }]),
     );
+    // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
+    this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
     const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
@@ -1131,6 +1136,14 @@ export class HarnessDaemon {
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
     });
     this.liveActivity.reset(runtime.projectId);
+    // A project created over a folder that already holds code is an existing repo from the start.
+    const brownfield = maybeRunBrownfieldOnOpen(
+      runtime,
+      this.canvasSessionForProject(runtime),
+      (type, payload) => this.publishBusEvents([{ type, payload }]),
+    );
+    // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
+    this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
     const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
     const controller = this.requireDiscoveryController();
     const active = this.requireProjectRuntime().activeProjectSummary();
@@ -1144,6 +1157,7 @@ export class HarnessDaemon {
       },
       discovery: controller.snapshotSectionSync(),
       welcomeBack,
+      ...(brownfield ? { brownfield } : {}),
     };
   }
 

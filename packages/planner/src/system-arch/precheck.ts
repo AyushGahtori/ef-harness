@@ -51,12 +51,13 @@ function dualOwnerViolation(skeleton: SystemSkeleton): ArchitectureViolation | n
 function brownfieldViolations(skeleton: SystemSkeleton, input: SynthesisInput): ArchitectureViolation[] {
   const observed = new Map((input.observedSubsystems ?? []).map((item) => [item.id, item]));
   const touched = new Set(input.touchedSubsystemIds ?? []);
+  const authorized = new Set((input.authorizedRewrites ?? []).map((item) => item.subsystemId));
   const violations: ArchitectureViolation[] = [];
   const seen = new Set<string>();
   const reject = (id: string): void => {
     if (seen.has(id)) return;
     const match = observed.get(id);
-    if (!match || touched.has(id)) return;
+    if (!match || touched.has(id) || authorized.has(id)) return;
     seen.add(id);
     violations.push(
       violation(

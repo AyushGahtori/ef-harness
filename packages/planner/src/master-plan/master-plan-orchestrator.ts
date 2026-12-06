@@ -253,6 +253,7 @@ export class MasterPlanOrchestrator {
       projectKind: request.architecture.projectKind,
       ...(request.architecture.database === undefined ? {} : { database: request.architecture.database }),
       ...(request.architecture.auth === undefined ? {} : { auth: request.architecture.auth }),
+      ...(request.architecture.brownfield === undefined ? {} : { brownfield: request.architecture.brownfield }),
     });
     const costPerLeafUnits = request.budget.costPerLeafUnits ?? defaultCostPerLeaf(request.budget.currency);
     if (costPerLeafUnits < 0n) {

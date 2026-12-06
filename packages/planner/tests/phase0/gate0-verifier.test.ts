@@ -168,6 +168,92 @@ describe("FoundationGate0Verifier", () => {
     expect(wave1MayStart(receiptFor(regressed, await repo.head()), await repo.head())).toBe(false);
   }, 120_000);
 
+  describe("existing repos use their own scripts", () => {
+    async function existingRepo(): Promise<GitIntegrationRepo> {
+      const root = await track();
+      const repo = await GitIntegrationRepo.init(root);
+      // A real existing project: source and a package manifest, and none of the greenfield
+      // scaffold scripts (scripts/phase0/*) that the old Gate 0 demanded.
+      await writeTree(repo.root, {
+        "package.json": JSON.stringify({ name: "kitchen-app", scripts: { build: "node build.mjs" } }, null, 2),
+        "src/legacy.mjs": "process.stdout.write('legacy_ok\\n');\n",
+      });
+      await repo.commitAll(repo.root, "existing project");
+      return repo;
+    }
+    const brownfieldInput = (baseline: { run(): Promise<import("../../src/phase0/ports.js").BaselineReport> }) => ({
+      activeTaskIds: ["P0.B1", "P0.B2"],
+      capabilities: { database: false, auth: false, ui: false },
+      expectedLockfileHash: null,
+      playwrightBrowserAvailable: true,
+      baseline,
+      brownfield: true,
+    });
+
+    it("passes without any scaffold script and does not run the greenfield commands", async () => {
+      const repo = await existingRepo();
+      const { verifier, testEnv } = verifierFor(repo);
+      disposers.push(() => testEnv.dispose());
+      const evaluation = await verifier.verify(
+        brownfieldInput({ run: async () => ({ results: [{ id: "typecheck", status: "pass" as const, preExisting: false }] }) }),
+      );
+      expect(evaluation.status).toBe("PASS");
+      for (const id of ["typecheck", "lint", "build"]) {
+        expect(evaluation.checks.find((check) => check.id === id)?.status).toBe("not_applicable");
+      }
+      expect(evaluation.commands.map((command) => command.id)).not.toContain("lint");
+      expect(evaluation.checks.find((check) => check.id === "baseline")?.status).toBe("pass");
+    }, 120_000);
+
+    it("never blocks on lint and keeps a failure the repo already had out of the way", async () => {
+      const repo = await existingRepo();
+      const { verifier, testEnv } = verifierFor(repo);
+      disposers.push(() => testEnv.dispose());
+      const evaluation = await verifier.verify(
+        brownfieldInput({
+          run: async () => ({
+            results: [
+              { id: "test", status: "pass" as const, preExisting: false },
+              { id: "lint", status: "fail" as const, preExisting: false, advisory: true },
+              { id: "build", status: "fail" as const, preExisting: true },
+            ],
+          }),
+        }),
+      );
+      expect(evaluation.status).toBe("PASS");
+      expect(evaluation.quarantine).toEqual(["lint", "build"]);
+    }, 120_000);
+
+    it("reports a script that cannot run yet as not applicable, not as a pass or a failure", async () => {
+      const repo = await existingRepo();
+      const { verifier, testEnv } = verifierFor(repo);
+      disposers.push(() => testEnv.dispose());
+      const evaluation = await verifier.verify(
+        brownfieldInput({
+          run: async () => ({
+            results: [],
+            skipped: [{ id: "build", reason: "dependencies are not installed in this isolated worktree" }],
+          }),
+        }),
+      );
+      expect(evaluation.status).toBe("PASS");
+      const baseline = evaluation.checks.find((check) => check.id === "baseline");
+      expect(baseline?.status).toBe("not_applicable");
+      expect(baseline?.detail).toContain("dependencies are not installed");
+    }, 120_000);
+
+    it("still fails the gate when a script that was green now fails", async () => {
+      const repo = await existingRepo();
+      const { verifier, testEnv } = verifierFor(repo);
+      disposers.push(() => testEnv.dispose());
+      const evaluation = await verifier.verify(
+        brownfieldInput({ run: async () => ({ results: [{ id: "typecheck", status: "fail" as const, preExisting: false }] }) }),
+      );
+      expect(evaluation.status).toBe("FAIL");
+      expect(evaluation.failureKind).toBe("baseline_failed");
+    }, 120_000);
+  });
+
   it("aborts a conflicting merge and leaves harness/integration on the previous commit", async () => {
     const root = await track();
     const repo = await GitIntegrationRepo.init(root);

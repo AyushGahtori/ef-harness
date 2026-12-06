@@ -224,6 +224,103 @@ export class CodeIndexDatabase {
     return edges;
   }
 
+  /** Files indexed for one commit, in path order. */
+  listPathsForCommit(commitSha: string): string[] {
+    return (
+      this.db
+        .prepare(`SELECT path FROM commit_files WHERE commit_sha = ? ORDER BY path`)
+        .all(commitSha) as Array<{ path: string }>
+    ).map((row) => row.path);
+  }
+
+  fileRankFor(commitSha: string, filePath: string): number | null {
+    const row = this.db
+      .prepare(`SELECT score FROM file_rank WHERE commit_sha = ? AND path = ?`)
+      .get(commitSha, filePath) as { score?: number } | undefined;
+    return row?.score ?? null;
+  }
+
+  /**
+   * Starts an incremental build: the new key begins as a copy of the previous one (files and ranks),
+   * so a rescan only has to re-index what changed. The copy is a no-op when `to` already exists.
+   */
+  cloneCommit(from: string, to: string): void {
+    if (this.hasCommit(to)) return;
+    this.beginCommit(to);
+    this.db
+      .prepare(`INSERT INTO commit_files (commit_sha, path, file_hash) SELECT ?, path, file_hash FROM commit_files WHERE commit_sha = ?`)
+      .run(to, from);
+    this.db
+      .prepare(`INSERT INTO file_rank (commit_sha, path, score) SELECT ?, path, score FROM file_rank WHERE commit_sha = ?`)
+      .run(to, from);
+    const count = this.db.prepare(`SELECT count(*) AS c FROM commit_files WHERE commit_sha = ?`).get(to) as { c: number };
+    this.finishCommit(to, count.c);
+  }
+
+  /** Forgets one file at one commit (it was deleted). Symbols stay: they are keyed by content hash. */
+  removeCommitFile(commitSha: string, filePath: string): void {
+    this.db.prepare(`DELETE FROM commit_files WHERE commit_sha = ? AND path = ?`).run(commitSha, filePath);
+    this.db.prepare(`DELETE FROM file_rank WHERE commit_sha = ? AND path = ?`).run(commitSha, filePath);
+  }
+
+  /** Drops every commit other than the ones to keep, so repeated rescans do not grow the index. */
+  pruneCommitsExcept(keep: readonly string[]): void {
+    const rows = this.db.prepare(`SELECT commit_sha AS sha FROM indexed_commits`).all() as Array<{ sha: string }>;
+    for (const row of rows) {
+      if (keep.includes(row.sha)) continue;
+      this.db.prepare(`DELETE FROM file_rank WHERE commit_sha = ?`).run(row.sha);
+      this.db.prepare(`DELETE FROM commit_files WHERE commit_sha = ?`).run(row.sha);
+      this.db.prepare(`DELETE FROM indexed_commits WHERE commit_sha = ?`).run(row.sha);
+    }
+    this.db.exec(
+      `DELETE FROM symbols WHERE file_hash NOT IN (SELECT file_hash FROM commit_files);
+       DELETE FROM refs WHERE file_hash NOT IN (SELECT file_hash FROM commit_files);`,
+    );
+  }
+
+  /** The most recently built commit, or null when nothing was indexed. */
+  latestCommit(): string | null {
+    const row = this.db
+      .prepare(`SELECT commit_sha AS sha FROM indexed_commits ORDER BY built_at DESC LIMIT 1`)
+      .get() as { sha?: string } | undefined;
+    return row?.sha ?? null;
+  }
+
+  hasCommit(commitSha: string): boolean {
+    return (
+      this.db.prepare(`SELECT 1 AS present FROM indexed_commits WHERE commit_sha = ?`).get(commitSha) !== undefined
+    );
+  }
+
+  /** Symbols of one file at one commit. Used to match a request to the files that define a name. */
+  symbolsAtPath(commitSha: string, filePath: string): Array<{ fileHash: string; name: string; kind: string; line: number; exported: boolean }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT s.file_hash AS fileHash, s.name AS name, s.kind AS kind, s.line AS line, s.exported AS exported
+           FROM symbols s JOIN commit_files cf ON cf.file_hash = s.file_hash
+           WHERE cf.commit_sha = ? AND cf.path = ? ORDER BY s.line`,
+        )
+        .all(commitSha, filePath) as Array<{ fileHash: string; name: string; kind: string; line: number; exported: number }>
+    ).map((row) => ({ ...row, exported: row.exported === 1 }));
+  }
+
+  /** Files at one commit that define a symbol whose name contains one of the lower-case terms. */
+  searchSymbolNames(commitSha: string, terms: readonly string[], limit = 200): Array<{ path: string; name: string }> {
+    const out: Array<{ path: string; name: string }> = [];
+    const statement = this.db.prepare(
+      `SELECT cf.path AS path, s.name AS name
+       FROM symbols s JOIN commit_files cf ON cf.file_hash = s.file_hash
+       WHERE cf.commit_sha = ? AND lower(s.name) LIKE ? ESCAPE '\\'
+       LIMIT ?`,
+    );
+    for (const term of terms) {
+      const escaped = term.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      out.push(...(statement.all(commitSha, `%${escaped}%`, limit) as Array<{ path: string; name: string }>));
+    }
+    return out;
+  }
+
   refsForFile(fileHash: string): Array<{ name: string; line: number }> {
     return this.db
       .prepare(`SELECT name, line FROM refs WHERE file_hash = ?`)

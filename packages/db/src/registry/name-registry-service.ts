@@ -557,6 +557,16 @@ export class NameRegistryService {
     return asInteger(row?.["rev"], "rev") + 1;
   }
 
+  /**
+   * The knowledge graph reads its next revision from `meta.last_rev`, so a registry publish has to
+   * advance it too. Without this the next graph commit reuses the revision and fails on the unique key.
+   */
+  private bumpLastRev(revision: number): void {
+    this.db
+      .prepare("UPDATE meta SET value = ? WHERE key = 'last_rev' AND CAST(value AS INTEGER) < ?")
+      .run(String(revision), revision);
+  }
+
   private insertChangeSet(revision: number, nodeId: string): string {
     const id = `NR-${String(revision)}-${nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
     this.db
@@ -564,6 +574,7 @@ export class NameRegistryService {
         "INSERT INTO change_sets(id, rev, origin, author, created_at, summary) VALUES (?, ?, 'kernel', 'name-registry', ?, ?)",
       )
       .run(id, revision, Date.now(), `Publish ${nodeId}`);
+    this.bumpLastRev(revision);
     return id;
   }
 

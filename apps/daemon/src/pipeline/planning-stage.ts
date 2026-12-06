@@ -8,6 +8,7 @@ import {
   KnowledgePacketSlicer,
   MasterPlanError,
   type TaskAuthorPort,
+  type BrownfieldName,
   type CompilationInput,
   type CompilationResult,
   type CompiledTaskBrief,
@@ -185,6 +186,11 @@ export interface PlanningStageInput {
   readonly projectId?: string;
   readonly workItemId?: string;
   readonly projectKind?: ProjectKind;
+  /**
+   * Set when the project folder already held code. Phase 0 then plans only the additive brownfield
+   * prep (never a scaffold) and `names` are checked against what the repo already uses.
+   */
+  readonly existingRepo?: { readonly names: readonly BrownfieldName[] };
   readonly architecture?: LockedArchitectureSummary;
   readonly features: readonly PlanningFeatureSpec[];
   readonly requirements: readonly PlanningRequirementSpec[];
@@ -530,7 +536,7 @@ export class PlanningStage {
   }
 
   buildCompilationInput(
-    args: { readonly masterPlan: MasterPlan; readonly wave1Specs: readonly PlanningFeatureSpec[]; readonly featurePlans: readonly FeaturePlanDocument[]; readonly sealReceipts: readonly SealReceipt[]; readonly featureDb: FeaturePlanDatabase; readonly requirementsInput: readonly PlanningRequirementSpec[]; readonly totalBudgetMicroUsd: number; readonly platform: "windows" | "posix"; readonly planEpoch: number; readonly compiledAt: string; readonly omittedChecks: ReadonlySet<string>; readonly requirementGroups: ReadonlyMap<string, readonly string[]>; },
+    args: { readonly masterPlan: MasterPlan; readonly wave1Specs: readonly PlanningFeatureSpec[]; readonly featurePlans: readonly FeaturePlanDocument[]; readonly sealReceipts: readonly SealReceipt[]; readonly featureDb: FeaturePlanDatabase; readonly requirementsInput: readonly PlanningRequirementSpec[]; readonly totalBudgetMicroUsd: number; readonly platform: "windows" | "posix"; readonly planEpoch: number; readonly compiledAt: string; readonly omittedChecks: ReadonlySet<string>; readonly requirementGroups: ReadonlyMap<string, readonly string[]>; readonly brownfieldNames: readonly BrownfieldName[]; },
   ): CompilationInput {
     return buildCompilationInput(this, args);
   }

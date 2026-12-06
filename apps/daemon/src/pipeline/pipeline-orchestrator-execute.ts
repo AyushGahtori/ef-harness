@@ -1,6 +1,8 @@
 /** PipelineOrchestrator: the stage-by-stage pipeline run. */
 
 import type { DiscoveryReadiness } from "@ef-harness/shared-contracts";
+import { repoProfile } from "@ef-harness/brownfield";
+import { existingRepoInputs } from "../brownfield/repo-profile-inputs.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { ApprovalGateStore } from "./approval-gate.js";
 import {
@@ -281,6 +283,8 @@ export async function executePipeline(
 
   const canvasSession = self.canvasSessionFor(runtime);
   const projectKind = toProjectKind(specResult.expandedSpec.profile);
+  // One stored profile tells architecture and planning whether the folder already held code.
+  const existingRepo = existingRepoInputs(repoProfile.readRepoProfile(stateDb));
   const archStage = new ArchitectureStage({
     stateDb,
     canvasSession,
@@ -334,6 +338,13 @@ export async function executePipeline(
         projectId,
         projectKind,
         revisionId: `arch-${workItemId}-${String(self.now())}`,
+        ...(existingRepo
+          ? {
+              mode: existingRepo.mode,
+              observedSubsystems: existingRepo.observedSubsystems,
+              authorizedRewrites: existingRepo.authorizedRewrites,
+            }
+          : {}),
         decisions: [
           ...(userBrief.trim().length > 0 &&
           !mappedDecisions.some((item) => item.id === "D-user-product-brief")
@@ -501,6 +512,7 @@ export async function executePipeline(
       projectId,
       workItemId,
       projectKind,
+      ...(existingRepo ? { existingRepo: { names: existingRepo.brownfieldNames } } : {}),
       architecture: archResult.lockedSkeleton,
       features: planningInputs.features,
       requirements: planningInputs.requirements,
