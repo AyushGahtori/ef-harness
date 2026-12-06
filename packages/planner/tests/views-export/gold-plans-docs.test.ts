@@ -116,3 +116,69 @@ describe("gold plan docs", () => {
     expect(md).toContain("| Id | Risk |");
   });
 });
+
+describe("gold plan docs: rich architect schema", () => {
+  it("renders constraints, the typed contract, a stateDiagram-v2, flows and a risk mitigation column", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gold-rich-"));
+    dirs.push(dir);
+    const input = build();
+    const nodes = input.nodes.map((n) => {
+      if (n.id === "entity:F-Checkout") {
+        return {
+          ...n,
+          fields: {
+            ...n.fields,
+            columns: [
+              { name: "id", type: "TEXT", nullable: false, unique: true },
+              { name: "status", type: "TEXT", nullable: false, default: "open", enum: ["open", "paid"] },
+              { name: "deck_id", type: "TEXT", nullable: false, references: { table: "decks", column: "id", on_delete: "cascade" } },
+            ],
+            indexes: [{ columns: ["deck_id"] }],
+            state_machine: {
+              column: "status",
+              states: ["open", "paid"],
+              transitions: [{ from: "open", to: "paid", trigger: "payment captured", guard: "total > 0" }],
+            },
+          },
+        };
+      }
+      if (n.id === "contract:checkout") {
+        return {
+          ...n,
+          fields: {
+            ...n.fields,
+            method: "POST",
+            route: "/api/checkout",
+            request_type: "type CheckoutReq = { cartId: string }",
+            statuses: [{ code: 402, error_code: "PAYMENT_FAILED", when: "card declined" }],
+          },
+        };
+      }
+      return n;
+    });
+    nodes.push(
+      node("arch:risks", "arch_node", "risks", "", {
+        arch_role: "risk",
+        risks: [{ id: "risk:pay", text: "Double charge", impact: "Refunds", mitigation: "Idempotency key", owner_feature: "F-Checkout" }],
+      }),
+      node("flow:buy", "arch_node", "Buy", "", {
+        arch_role: "flow",
+        steps: [{ actor: "Shopper", action: "pays", contract: "contract:checkout" }],
+        failure_modes: ["Card declined"],
+      }),
+    );
+    renderGoldPlanPack(dir, { ...input, nodes });
+    const md = fs.readFileSync(path.join(dir, "ARCHITECTURE.md"), "utf8");
+    expect(md).toContain("| Column | Type | Nullable | Constraints |");
+    expect(md).toContain("references decks(id) on delete cascade");
+    expect(md).toContain("one of open, paid");
+    expect(md).toContain("stateDiagram-v2");
+    expect(md).toContain("open --> paid: payment captured [total > 0]");
+    expect(md).toContain("Route: `POST /api/checkout`");
+    expect(md).toContain("type CheckoutReq");
+    expect(md).toContain("| 402 | PAYMENT_FAILED | card declined |");
+    expect(md).toContain("| Id | Risk | Impact | Mitigation | Owner |");
+    expect(md).toContain("Idempotency key");
+    expect(md).toContain("## User flows");
+  });
+});

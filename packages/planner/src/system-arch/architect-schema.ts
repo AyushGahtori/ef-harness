@@ -137,6 +137,7 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
       "error_envelope",
       "response_convention",
       "rewrites",
+      "flows",
     ],
     "skeleton",
     errors,
@@ -160,6 +161,7 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
   const errorEnvelope = readText(value.error_envelope, "error_envelope", errors);
   const responseConvention = readText(value.response_convention, "response_convention", errors);
   const rewrites = value.rewrites === undefined ? [] : readIdList(value.rewrites, "rewrites", errors);
+  const flows = value.flows === undefined ? undefined : readArray(value.flows, "flows", errors, readFlow);
   if (
     !components ||
     !entities ||
@@ -179,7 +181,8 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
     !routes ||
     !errorEnvelope ||
     !responseConvention ||
-    !rewrites
+    !rewrites ||
+    flows === null
   ) {
     return null;
   }
@@ -211,6 +214,7 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
     error_envelope: errorEnvelope,
     response_convention: responseConvention,
     rewrites,
+    ...(flows !== undefined ? { flows } : {}),
   };
 }
 
@@ -229,25 +233,121 @@ function readComponent(value: unknown, path: string, errors: string[]) {
 function readEntity(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["id", "table", "fields", "relations", "owner"], path, errors);
+  exactKeys(
+    record,
+    ["id", "table", "fields", "relations", "owner", "indexes", "unique_together", "append_only", "state_machine"],
+    path,
+    errors,
+  );
   const id = readId(record.id, `${path}.id`, errors);
   const table = readId(record.table, `${path}.table`, errors);
   const fields = readArray(record.fields, `${path}.fields`, errors, readField);
   const relations = readArray(record.relations, `${path}.relations`, errors, readRelation);
   const owner = readId(record.owner, `${path}.owner`, errors);
+  const indexes = record.indexes === undefined ? undefined : readArray(record.indexes, `${path}.indexes`, errors, readIndex);
+  const uniqueTogether =
+    record.unique_together === undefined
+      ? undefined
+      : readArray(record.unique_together, `${path}.unique_together`, errors, (item, itemPath, errs) =>
+          readIdList(item, itemPath, errs),
+        );
+  const appendOnly = record.append_only === undefined ? undefined : readBoolean(record.append_only, `${path}.append_only`, errors);
+  const stateMachine =
+    record.state_machine === undefined ? undefined : readStateMachine(record.state_machine, `${path}.state_machine`, errors);
   if (!id || !table || !fields || !relations || !owner) return null;
-  return { id, table, fields, relations, owner };
+  if (indexes === null || uniqueTogether === null || appendOnly === null || stateMachine === null) return null;
+  return {
+    id,
+    table,
+    fields,
+    relations,
+    owner,
+    ...(indexes !== undefined ? { indexes } : {}),
+    ...(uniqueTogether !== undefined ? { unique_together: uniqueTogether } : {}),
+    ...(appendOnly !== undefined ? { append_only: appendOnly } : {}),
+    ...(stateMachine !== undefined ? { state_machine: stateMachine } : {}),
+  };
+}
+
+function readIndex(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["columns", "unique"], path, errors);
+  const columns = readIdList(record.columns, `${path}.columns`, errors);
+  const unique = record.unique === undefined ? undefined : readBoolean(record.unique, `${path}.unique`, errors);
+  if (!columns || unique === null) return null;
+  if (columns.length === 0) errors.push(`${path}.columns must name at least one column`);
+  return { columns, ...(unique !== undefined ? { unique } : {}) };
+}
+
+function readStateMachine(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["column", "states", "transitions"], path, errors);
+  const column = readId(record.column, `${path}.column`, errors);
+  const states = readTextList(record.states, `${path}.states`, errors);
+  const transitions = readArray(record.transitions, `${path}.transitions`, errors, readTransition);
+  if (!column || !states || !transitions) return null;
+  if (states.length < 2) errors.push(`${path}.states must list at least two states`);
+  for (const [index, transition] of transitions.entries()) {
+    if (!states.includes(transition.from)) errors.push(`${path}.transitions[${String(index)}].from is not a listed state`);
+    if (!states.includes(transition.to)) errors.push(`${path}.transitions[${String(index)}].to is not a listed state`);
+  }
+  return { column, states, transitions };
+}
+
+function readTransition(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["from", "to", "trigger", "guard"], path, errors);
+  const from = readText(record.from, `${path}.from`, errors);
+  const to = readText(record.to, `${path}.to`, errors);
+  const trigger = readText(record.trigger, `${path}.trigger`, errors);
+  const guard = record.guard === undefined ? undefined : readText(record.guard, `${path}.guard`, errors);
+  if (!from || !to || !trigger || guard === null) return null;
+  return { from, to, trigger, ...(guard !== undefined ? { guard } : {}) };
 }
 
 function readField(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["name", "type", "nullable"], path, errors);
+  exactKeys(record, ["name", "type", "nullable", "unique", "default", "enum", "references"], path, errors);
   const name = readId(record.name, `${path}.name`, errors);
   const type = readText(record.type, `${path}.type`, errors);
   const nullable = record.nullable === undefined ? false : readBoolean(record.nullable, `${path}.nullable`, errors);
+  const unique = record.unique === undefined ? undefined : readBoolean(record.unique, `${path}.unique`, errors);
+  const defaultValue = record.default === undefined ? undefined : readScalarText(record.default, `${path}.default`, errors);
+  const enumValues = record.enum === undefined ? undefined : readTextList(record.enum, `${path}.enum`, errors);
+  const references = record.references === undefined ? undefined : readReference(record.references, `${path}.references`, errors);
   if (!name || !type || nullable === null) return null;
-  return { name, type, nullable };
+  if (unique === null || defaultValue === null || enumValues === null || references === null) return null;
+  if (enumValues !== undefined && enumValues.length === 0) errors.push(`${path}.enum must list at least one value`);
+  return {
+    name,
+    type,
+    nullable,
+    ...(unique !== undefined ? { unique } : {}),
+    ...(defaultValue !== undefined ? { default: defaultValue } : {}),
+    ...(enumValues !== undefined ? { enum: enumValues } : {}),
+    ...(references !== undefined ? { references } : {}),
+  };
+}
+
+function readReference(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["table", "column", "on_delete"], path, errors);
+  const table = readId(record.table, `${path}.table`, errors);
+  const column = readId(record.column, `${path}.column`, errors);
+  const onDelete = record.on_delete === undefined ? undefined : readText(record.on_delete, `${path}.on_delete`, errors);
+  if (!table || !column || onDelete === null) return null;
+  return { table, column, ...(onDelete !== undefined ? { on_delete: onDelete } : {}) };
+}
+
+/** A default may be written as a string, number or boolean; it is kept as text. */
+function readScalarText(value: unknown, path: string, errors: string[]): string | null {
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return readText(value, path, errors);
 }
 
 function readRelation(value: unknown, path: string, errors: string[]) {
@@ -263,14 +363,76 @@ function readRelation(value: unknown, path: string, errors: string[]) {
 function readContract(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["id", "producer", "consumers", "schema"], path, errors);
+  exactKeys(
+    record,
+    ["id", "producer", "consumers", "schema", "method", "route", "request_type", "response_type", "statuses"],
+    path,
+    errors,
+  );
   const id = readId(record.id, `${path}.id`, errors);
   const producer = readId(record.producer, `${path}.producer`, errors);
   const consumers = readIdList(record.consumers, `${path}.consumers`, errors);
   const schema = readText(record.schema, `${path}.schema`, errors);
+  const method =
+    record.method === undefined ? undefined : readEnum(record.method, `${path}.method`, ["GET", "POST", "PUT", "PATCH", "DELETE"], errors);
+  const route = record.route === undefined ? undefined : readId(record.route, `${path}.route`, errors);
+  const requestType = record.request_type === undefined ? undefined : readText(record.request_type, `${path}.request_type`, errors);
+  const responseType = record.response_type === undefined ? undefined : readText(record.response_type, `${path}.response_type`, errors);
+  const statuses = record.statuses === undefined ? undefined : readArray(record.statuses, `${path}.statuses`, errors, readStatus);
   if (!id || !producer || !consumers || !schema) return null;
+  if (method === null || route === null || requestType === null || responseType === null || statuses === null) return null;
   if (consumers.length === 0) errors.push(`${path}.consumers must include at least one feature`);
-  return { id, producer, consumers, schema };
+  return {
+    id,
+    producer,
+    consumers,
+    schema,
+    ...(method !== undefined ? { method } : {}),
+    ...(route !== undefined ? { route } : {}),
+    ...(requestType !== undefined ? { request_type: requestType } : {}),
+    ...(responseType !== undefined ? { response_type: responseType } : {}),
+    ...(statuses !== undefined ? { statuses } : {}),
+  };
+}
+
+function readStatus(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["code", "error_code", "when"], path, errors);
+  const code = record.code;
+  if (typeof code !== "number" || !Number.isInteger(code) || code < 100 || code > 599) {
+    errors.push(`${path}.code must be an HTTP status code`);
+    return null;
+  }
+  const errorCode = record.error_code === undefined ? undefined : readId(record.error_code, `${path}.error_code`, errors);
+  const when = readText(record.when, `${path}.when`, errors);
+  if (!when || errorCode === null) return null;
+  return { code, ...(errorCode !== undefined ? { error_code: errorCode } : {}), when };
+}
+
+function readFlow(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["id", "title", "steps", "failure_modes"], path, errors);
+  const id = readId(record.id, `${path}.id`, errors);
+  const title = readText(record.title, `${path}.title`, errors);
+  const steps = readArray(record.steps, `${path}.steps`, errors, readFlowStep);
+  const failureModes = record.failure_modes === undefined ? [] : readTextList(record.failure_modes, `${path}.failure_modes`, errors);
+  if (!id || !title || !steps || !failureModes) return null;
+  if (steps.length === 0) errors.push(`${path}.steps must list at least one step`);
+  return { id, title, steps, failure_modes: failureModes };
+}
+
+function readFlowStep(value: unknown, path: string, errors: string[]) {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["actor", "action", "contract", "entity"], path, errors);
+  const actor = readText(record.actor, `${path}.actor`, errors);
+  const action = readText(record.action, `${path}.action`, errors);
+  const contract = record.contract === undefined ? undefined : readId(record.contract, `${path}.contract`, errors);
+  const entity = record.entity === undefined ? undefined : readId(record.entity, `${path}.entity`, errors);
+  if (!actor || !action || contract === null || entity === null) return null;
+  return { actor, action, ...(contract !== undefined ? { contract } : {}), ...(entity !== undefined ? { entity } : {}) };
 }
 
 function readRule(value: unknown, path: string, errors: string[]) {
@@ -299,11 +461,20 @@ function readEnv(value: unknown, path: string, errors: string[]) {
 function readRisk(value: unknown, path: string, errors: string[]) {
   const record = expectRecord(value, path, errors);
   if (!record) return null;
-  exactKeys(record, ["id", "text"], path, errors);
+  exactKeys(record, ["id", "text", "impact", "mitigation", "owner_feature"], path, errors);
   const id = readId(record.id, `${path}.id`, errors);
   const text = readText(record.text, `${path}.text`, errors);
-  if (!id || !text) return null;
-  return { id, text };
+  const impact = record.impact === undefined ? undefined : readText(record.impact, `${path}.impact`, errors);
+  const mitigation = record.mitigation === undefined ? undefined : readText(record.mitigation, `${path}.mitigation`, errors);
+  const owner = record.owner_feature === undefined ? undefined : readId(record.owner_feature, `${path}.owner_feature`, errors);
+  if (!id || !text || impact === null || mitigation === null || owner === null) return null;
+  return {
+    id,
+    text,
+    ...(impact !== undefined ? { impact } : {}),
+    ...(mitigation !== undefined ? { mitigation } : {}),
+    ...(owner !== undefined ? { owner_feature: owner } : {}),
+  };
 }
 
 function readTopology(value: unknown, errors: string[]) {

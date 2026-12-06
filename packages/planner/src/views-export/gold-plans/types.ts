@@ -4,6 +4,23 @@ export interface GoldColumn {
   readonly name: string;
   readonly type: string;
   readonly nullable: boolean;
+  readonly unique?: boolean;
+  readonly default?: string;
+  readonly enum?: readonly string[];
+  readonly references?: { readonly table: string; readonly column: string; readonly onDelete?: string };
+}
+
+export interface GoldStateMachine {
+  readonly column: string;
+  readonly states: readonly string[];
+  readonly transitions: readonly { readonly from: string; readonly to: string; readonly trigger: string; readonly guard?: string }[];
+}
+
+export interface GoldFlow {
+  readonly id: string;
+  readonly title: string;
+  readonly steps: readonly { readonly actor: string; readonly action: string; readonly contract?: string; readonly entity?: string }[];
+  readonly failureModes: readonly string[];
 }
 
 export interface GoldEntity {
@@ -12,6 +29,10 @@ export interface GoldEntity {
   readonly owner: string;
   readonly columns: readonly GoldColumn[];
   readonly relations: readonly { readonly target: string; readonly kind: string }[];
+  readonly appendOnly?: boolean;
+  readonly indexes?: readonly { readonly columns: readonly string[]; readonly unique?: boolean }[];
+  readonly uniqueTogether?: readonly (readonly string[])[];
+  readonly stateMachine?: GoldStateMachine;
 }
 
 export interface GoldContract {
@@ -20,6 +41,10 @@ export interface GoldContract {
   readonly consumers: readonly string[];
   readonly schema: string;
   readonly route: string;
+  readonly method?: string;
+  readonly requestType?: string;
+  readonly responseType?: string;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
 }
 
 export interface GoldCheck {

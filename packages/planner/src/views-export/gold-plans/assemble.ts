@@ -1,4 +1,4 @@
-import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldPlanInput, GoldTask, GoldTaskType } from "./types.js";
+import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
 
 export interface GoldFeature {
   readonly id: string;
@@ -12,7 +12,14 @@ export interface AssembledPlan {
   readonly contracts: readonly GoldContract[];
   readonly adrs: readonly { readonly id: string; readonly title: string; readonly choice: string }[];
   readonly env: readonly { readonly name: string; readonly required: boolean; readonly description: string }[];
-  readonly risks: readonly { readonly id: string; readonly text: string }[];
+  readonly risks: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly impact?: string;
+    readonly mitigation?: string;
+    readonly ownerFeature?: string;
+  }[];
+  readonly flows: readonly GoldFlow[];
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
   readonly topology: readonly string[];
   readonly diagrams: readonly { readonly slug: string; readonly source: string }[];
@@ -61,7 +68,8 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const { tasks, unresolved } = assembleTasks(input);
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
-  return { entities, contracts, adrs, env, risks, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved };
+  const flows = mergeFlows(active);
+  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved };
 }
 
 const TYPE_RANK: Record<GoldTaskType, number> = {
@@ -285,12 +293,72 @@ function entityFrom(id: string, title: string, fields: Record<string, unknown>):
       const kind = typeof item.kind === "string" ? item.kind : "ref";
       return target.length > 0 ? [{ target, kind }] : [];
     }),
+    ...(fields.append_only === true ? { appendOnly: true } : {}),
+    ...(Array.isArray(fields.indexes) ? { indexes: arrayOf(fields.indexes).flatMap(indexFrom) } : {}),
+    ...(Array.isArray(fields.unique_together) ? { uniqueTogether: arrayOf(fields.unique_together).map(stringList) } : {}),
+    ...machineFrom(fields.state_machine),
   };
+}
+
+function indexFrom(value: unknown): { columns: string[]; unique?: boolean }[] {
+  if (!isRecord(value)) return [];
+  const columns = stringList(value.columns);
+  return columns.length === 0 ? [] : [{ columns, ...(value.unique === true ? { unique: true } : {}) }];
+}
+
+function machineFrom(value: unknown): { stateMachine: GoldStateMachine } | Record<string, never> {
+  if (!isRecord(value) || typeof value.column !== "string") return {};
+  const states = stringList(value.states);
+  const transitions = arrayOf(value.transitions).flatMap((item) => {
+    if (!isRecord(item) || typeof item.from !== "string" || typeof item.to !== "string") return [];
+    return [{
+      from: item.from,
+      to: item.to,
+      trigger: typeof item.trigger === "string" ? item.trigger : "",
+      ...(typeof item.guard === "string" ? { guard: item.guard } : {}),
+    }];
+  });
+  return states.length < 2 ? {} : { stateMachine: { column: value.column, states, transitions } };
+}
+
+function mergeFlows(nodes: GoldPlanInput["nodes"]): GoldFlow[] {
+  return nodes.filter((node) => node.fields.arch_role === "flow").map((node) => ({
+    id: node.id,
+    title: node.title,
+    steps: arrayOf(node.fields.steps).flatMap((item) => {
+      if (!isRecord(item) || typeof item.actor !== "string" || typeof item.action !== "string") return [];
+      return [{
+        actor: item.actor,
+        action: item.action,
+        ...(typeof item.contract === "string" ? { contract: item.contract } : {}),
+        ...(typeof item.entity === "string" ? { entity: item.entity } : {}),
+      }];
+    }),
+    failureModes: stringList(node.fields.failure_modes),
+  }));
 }
 
 function columnFrom(value: unknown): GoldColumn[] {
   if (!isRecord(value) || typeof value.name !== "string") return [];
-  return [{ name: value.name, type: typeof value.type === "string" ? value.type : "TEXT", nullable: value.nullable !== false }];
+  const ref = value.references;
+  const references =
+    isRecord(ref) && typeof ref.table === "string"
+      ? {
+          table: ref.table,
+          column: typeof ref.column === "string" ? ref.column : "id",
+          ...(typeof ref.on_delete === "string" ? { onDelete: ref.on_delete } : {}),
+        }
+      : undefined;
+  const enumValues = stringList(value.enum);
+  return [{
+    name: value.name,
+    type: typeof value.type === "string" ? value.type : "TEXT",
+    nullable: value.nullable !== false,
+    ...(value.unique === true ? { unique: true } : {}),
+    ...(typeof value.default === "string" ? { default: value.default } : {}),
+    ...(enumValues.length > 0 ? { enum: enumValues } : {}),
+    ...(references !== undefined ? { references } : {}),
+  }];
 }
 
 function mergeContracts(nodes: GoldPlanInput["nodes"], raw: unknown): GoldContract[] {
@@ -305,6 +373,21 @@ function mergeContracts(nodes: GoldPlanInput["nodes"], raw: unknown): GoldContra
     consumers: stringList(node.fields.consumers),
     schema: typeof node.fields.schema_text === "string" && node.fields.schema_text.length > 0 ? node.fields.schema_text : node.text,
     route: typeof node.fields.route === "string" ? node.fields.route : "",
+    ...(typeof node.fields.method === "string" ? { method: node.fields.method } : {}),
+    ...(typeof node.fields.request_type === "string" ? { requestType: node.fields.request_type } : {}),
+    ...(typeof node.fields.response_type === "string" ? { responseType: node.fields.response_type } : {}),
+    ...(Array.isArray(node.fields.statuses)
+      ? {
+          statuses: arrayOf(node.fields.statuses).flatMap((item) => {
+            if (!isRecord(item) || typeof item.code !== "number") return [];
+            return [{
+              code: item.code,
+              ...(typeof item.error_code === "string" ? { errorCode: item.error_code } : {}),
+              when: typeof item.when === "string" ? item.when : "",
+            }];
+          }),
+        }
+      : {}),
   }));
   if (fromNodes.length > 0) return fromNodes;
   return arrayOf(raw).flatMap((item) => {
@@ -347,16 +430,20 @@ function mergeEnv(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan["e
 }
 
 function mergeRisks(nodes: GoldPlanInput["nodes"], raw: unknown): AssembledPlan["risks"] {
-  const draft = arrayOf(raw).flatMap((item) => {
+  const read = (item: unknown): AssembledPlan["risks"] => {
     if (!isRecord(item) || typeof item.id !== "string") return [];
-    return [{ id: item.id, text: typeof item.text === "string" ? item.text : "" }];
-  });
+    return [{
+      id: item.id,
+      text: typeof item.text === "string" ? item.text : "",
+      ...(typeof item.impact === "string" ? { impact: item.impact } : {}),
+      ...(typeof item.mitigation === "string" ? { mitigation: item.mitigation } : {}),
+      ...(typeof item.owner_feature === "string" ? { ownerFeature: item.owner_feature } : {}),
+    }];
+  };
+  const draft = arrayOf(raw).flatMap(read);
   if (draft.length > 0) return draft;
   const node = nodes.find((item) => item.id === "arch:risks");
-  return arrayOf(node?.fields.risks).flatMap((item) => {
-    if (!isRecord(item) || typeof item.id !== "string") return [];
-    return [{ id: item.id, text: typeof item.text === "string" ? item.text : "" }];
-  });
+  return arrayOf(node?.fields.risks).flatMap(read);
 }
 
 function featureIds(input: GoldPlanInput): string[] {

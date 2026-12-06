@@ -97,11 +97,22 @@ export function skeletonDraft(
 
   if (skeleton.risks.length > 0) {
     addNode(
-      node("arch:risks", "arch_node", "Production risks", skeleton.risks.map((risk) => risk.text).join("\n"), {
+      node(
+        "arch:risks",
+        "arch_node",
+        "Production risks",
+        skeleton.risks.map((risk) => (risk.mitigation === undefined ? risk.text : `${risk.text} Mitigation: ${risk.mitigation}`)).join("\n"),
+        {
         feature: PHASE0_FOUNDATION,
         basis: "derived",
         arch_role: "risk",
-        risks: skeleton.risks.map((risk) => ({ id: risk.id, text: risk.text })),
+        risks: skeleton.risks.map((risk) => ({
+          id: risk.id,
+          text: risk.text,
+          ...(risk.impact !== undefined ? { impact: risk.impact } : {}),
+          ...(risk.mitigation !== undefined ? { mitigation: risk.mitigation } : {}),
+          ...(risk.owner_feature !== undefined ? { owner_feature: risk.owner_feature } : {}),
+        })),
       }),
     );
   }
@@ -137,14 +148,47 @@ export function skeletonDraft(
           name: field.name,
           type: field.type,
           nullable: field.nullable,
+          ...(field.unique !== undefined ? { unique: field.unique } : {}),
+          ...(field.default !== undefined ? { default: field.default } : {}),
+          ...(field.enum !== undefined ? { enum: field.enum } : {}),
+          ...(field.references !== undefined ? { references: field.references } : {}),
         })),
         relations: entity.relations,
+        ...(entity.indexes !== undefined ? { indexes: entity.indexes } : {}),
+        ...(entity.unique_together !== undefined ? { unique_together: entity.unique_together } : {}),
+        ...(entity.append_only !== undefined ? { append_only: entity.append_only } : {}),
+        ...(entity.state_machine !== undefined ? { state_machine: entity.state_machine } : {}),
         names: [
           { kind: "db_table", value: entity.table },
           ...entity.fields.map((field) => ({ kind: "db_column", value: `${entity.table}.${field.name}` })),
         ],
         ...(missing.length > 0 ? { unresolved_refs: missing } : {}),
       }),
+    );
+  }
+
+  for (const entity of skeleton.entities) {
+    const machine = entity.state_machine;
+    if (machine === undefined) continue;
+    const id = `arch:state-machine:${slug(entity.table)}`;
+    addNode(
+      node(
+        id,
+        "arch_node",
+        `${entity.table}.${machine.column} state machine`,
+        machine.transitions.map((t) => `${t.from} -> ${t.to} on ${t.trigger}${t.guard === undefined ? "" : ` if ${t.guard}`}`).join("; "),
+        {
+          feature: entity.owner,
+          basis: "derived",
+          arch_role: "state_machine",
+          owner: entity.owner,
+          entity: entity.id,
+          table: entity.table,
+          column: machine.column,
+          states: machine.states,
+          transitions: machine.transitions,
+        },
+      ),
     );
   }
 
@@ -165,6 +209,13 @@ export function skeletonDraft(
         basis: "derived",
         owner: contract.producer,
         schema_text: contract.schema,
+        producer: contract.producer,
+        consumers: contract.consumers,
+        ...(contract.method !== undefined ? { method: contract.method } : {}),
+        ...(contract.route !== undefined ? { route: contract.route } : {}),
+        ...(contract.request_type !== undefined ? { request_type: contract.request_type } : {}),
+        ...(contract.response_type !== undefined ? { response_type: contract.response_type } : {}),
+        ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
         auth_contract: contract.id === skeleton.auth.contract_id || contract.id.includes("auth"),
         ...(missing.length > 0 ? { unresolved_refs: missing } : {}),
       }),
@@ -237,6 +288,24 @@ export function skeletonDraft(
     );
   }
 
+  for (const flow of skeleton.flows ?? []) {
+    addNode(
+      node(
+        flow.id,
+        "arch_node",
+        flow.title,
+        flow.steps.map((step) => `${step.actor}: ${step.action}`).join(" -> "),
+        {
+          feature: PHASE0_FOUNDATION,
+          basis: "derived",
+          arch_role: "flow",
+          steps: flow.steps,
+          failure_modes: flow.failure_modes,
+        },
+      ),
+    );
+  }
+
   const edges: EdgeDraft[] = [];
   const seen = new Set<string>();
   const addEdge = (src: string, type: string, dst: string): void => {
@@ -264,6 +333,12 @@ export function skeletonDraft(
     for (const source of adr.justified_by) addEdge(adr.id, "justified_by", source);
   }
   for (const event of skeleton.events) addEdge(event.id, "belongs_to", event.owner);
+  for (const flow of skeleton.flows ?? []) {
+    for (const step of flow.steps) {
+      if (step.contract !== undefined) addEdge(flow.id, "depends_on", step.contract);
+      if (step.entity !== undefined) addEdge(flow.id, "depends_on", step.entity);
+    }
+  }
 
   return { nodes, edges };
 }
