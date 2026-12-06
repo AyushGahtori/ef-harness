@@ -67,6 +67,7 @@ export const CENTER_TABS = [
   { id: "preview", label: "Preview", ownerTask: "Task 160" },
   { id: "ship", label: "Ship", ownerTask: "Task 178" },
   { id: "diagnostics", label: "Diagnostics", ownerTask: "Task 133" },
+  { id: "xray", label: "X-Ray", ownerTask: "Brownfield B3" },
   { id: "projects", label: "All projects", ownerTask: "Fusion M1" },
 ] as const;
 
@@ -313,6 +314,7 @@ export interface DaemonSnapshot {
   sandboxStatus?: SandboxStatusSummary | null;
   /** Reconnect snapshot of live thinking, stage progress, and created files. */
   liveActivity?: LiveActivityViewModel | null;
+  xray?: import("../app/xray-surface.js").XraySnapshotView | null;
   devResume?: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
@@ -340,6 +342,7 @@ export interface DaemonView {
   previewUrl: string | null;
   sandboxStatus: SandboxStatusSummary | null;
   liveActivity: LiveActivityViewModel;
+  xray: import("../app/xray-surface.js").XraySnapshotView | null;
   devResume: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
@@ -415,6 +418,7 @@ export interface ShellViewModel {
   planPresetOptions: readonly string[];
   previewUrl: string | null;
   liveActivity: LiveActivityViewModel;
+  xray: import("../app/xray-surface.js").XraySnapshotView | null;
   devResume: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
@@ -492,6 +496,7 @@ export function emptyTabScratch(): Record<CenterTabId, string> {
     preview: "",
     ship: "",
     diagnostics: "",
+    xray: "",
     projects: "",
   };
 }

@@ -52,15 +52,17 @@ function buildController() {
 }
 
 describe("opening flow", () => {
-  it("exposes 5 brownfield quick prompts and skips greenfield stack interrogation", () => {
+  it("exposes brownfield quick prompts including finish_project and stabilize and skips greenfield stack interrogation", () => {
     const { controller, discovery } = buildController();
-    expect(BROWNFIELD_QUICK_PROMPTS).toHaveLength(5);
+    expect(BROWNFIELD_QUICK_PROMPTS).toHaveLength(7);
     expect(controller.listQuickPrompts().map((p) => p.id)).toEqual([
       "add_feature",
       "change_flow",
       "fix_bug",
       "performance_fix",
       "sweep",
+      "finish_project",
+      "stabilize",
     ]);
 
     const opened = controller.open({

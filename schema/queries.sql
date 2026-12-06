@@ -149,8 +149,10 @@ SELECT src FROM edges WHERE valid_from_rev > :last_rev OR valid_to_rev > :last_r
 
 -- name: requirements_without_task
 SELECT r.id FROM requirements r
+  JOIN nodes n ON n.id = r.id
  WHERE NOT EXISTS (SELECT 1 FROM task_requirements tr WHERE tr.requirement_id = r.id)
-   AND NOT EXISTS (SELECT 1 FROM waivers w WHERE w.requirement_id = r.id);
+   AND NOT EXISTS (SELECT 1 FROM waivers w WHERE w.requirement_id = r.id)
+   AND coalesce(n.fields ->> '$.fulfillment', '') NOT IN ('fulfilled', 'already_fulfilled', 'keep_verified');
 
 -- name: requirements_without_check
 SELECT r.id FROM requirements r

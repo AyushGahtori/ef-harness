@@ -14,6 +14,12 @@ export interface LockedSystemArchitecture {
   readonly auth?: boolean;
   /** The project folder already held code when it was opened. Phase 0 then never scaffolds. */
   readonly brownfield?: boolean;
+  /** F-SB-08: When true in brownfield mode, schedules `P0.B-Stabilize` in Phase 0. */
+  readonly stabilize?: boolean;
+  /** F-SB-08: Additive brownfield capability gaps (e.g. "database", "auth", "ui"). */
+  readonly capabilityGaps?: readonly string[];
+  /** F-SB-09: Subsystems explicitly authorized for replace_rebuild in brownfield mode. */
+  readonly authorizedRewriteSubsystemIds?: readonly string[];
 }
 
 /**

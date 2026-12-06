@@ -12,6 +12,7 @@ import {
   WelcomeBackSnapshotSectionSchema,
   normalizeGovernorPressure,
 } from "@ef-harness/shared-contracts";
+import { parseXraySnapshot, type XraySnapshotView } from "../app/xray-surface.js";
 import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/types.js";
 import { boardSnapshotFromPayload } from "../cockpit/board/apply-projection.js";
 import type { AnimationFrameClock } from "./clock.js";
@@ -245,6 +246,7 @@ export function createDaemonSnapshot(
     steering?: SteeringSnapshotSection | null;
     welcomeBack?: WelcomeBackSnapshotSection | null;
     sandboxStatus?: SandboxStatusSummary | null;
+    xray?: XraySnapshotView | null;
   } = {},
 ): DaemonSnapshot {
   const models = patch.models ?? null;
@@ -284,6 +286,7 @@ export function createDaemonSnapshot(
     previewUrl: patch.previewUrl ?? null,
     sandboxStatus: patch.sandboxStatus ?? null,
     liveActivity: patch.liveActivity ? cloneLiveActivity(patch.liveActivity) : emptyLiveActivity(),
+    xray: patch.xray ?? null,
     devResume: patch.devResume ?? null,
   };
 }
@@ -626,6 +629,13 @@ export class DaemonStore {
       next = { ...next, liveActivity: parseLiveActivity(sections.liveActivity, next.liveActivity) };
       changed = true;
     }
+    if ("xray" in sections) {
+      const applied = applySection(sections.xray, parseXraySnapshot);
+      if (applied !== undefined && applied !== next.xray) {
+        next = { ...next, xray: applied };
+        changed = true;
+      }
+    }
     if (changed) {
       this.viewState = next;
       this.emit();
@@ -928,6 +938,7 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     previewUrl: snapshot.previewUrl ?? null,
     sandboxStatus: snapshot.sandboxStatus ? { ...snapshot.sandboxStatus } : null,
     liveActivity: cloneLiveActivity(snapshot.liveActivity),
+    xray: snapshot.xray ?? null,
     devResume: snapshot.devResume ?? null,
   };
 }

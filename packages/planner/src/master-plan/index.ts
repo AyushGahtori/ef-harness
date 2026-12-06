@@ -30,7 +30,7 @@ export type { MasterPlanOrchestratorDeps, MasterPlannerModel } from "./master-pl
 export { PaperworkBudgetEnvelopeAllocator } from "./paperwork-budget-envelope-allocator.js";
 export type { AdmitDecision, AdmitRequest, WarningMetric } from "./paperwork-budget-envelope-allocator.js";
 export { Phase0RecipeGenerator } from "./phase0-recipe-generator.js";
-export { assertDisjointWriteScopes, writeScopesOverlap } from "./phase0-shared.js";
+export { assertDisjointWriteScopes, isSubsystemRewriteAuthorized, writeScopesOverlap } from "./phase0-shared.js";
 export { currencyCode } from "./ports.js";
 export type {
   BudgetLedgerPort,

@@ -66,7 +66,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       id: "P0.2",
       title: "Primary database schema skeleton, migration harness, and template database",
       stage: "parallel",
-      dependsOn: ["P0.1"],
+      dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
       writeScope: ["db/schema.sql", "db/migrations/**", "db/template/**"],
       steps: [
@@ -81,7 +81,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       id: "P0.3",
       title: "Auth, session, and tenant middleware plus the shared error envelope",
       stage: "parallel",
-      dependsOn: ["P0.1"],
+      dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
       writeScope: ["src/auth/**", "src/http/**"],
       steps: [
@@ -96,7 +96,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       id: "P0.4",
       title: "UI design system foundation and styleguide harness",
       stage: "parallel",
-      dependsOn: ["P0.1"],
+      dependsOn: profile.brownfield ? [] : ["P0.1"],
       level: "Mid",
       writeScope: [
         "design/tokens.json",
@@ -205,6 +205,21 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       ],
       expectedOutputs: [".ef/dependency-intents/**", ".ef/prep/**"],
       refs: ["brownfield-prep"],
+    }),
+    recipe({
+      id: "P0.B-Stabilize",
+      title: "Stabilize baseline failing tests, broken build, and critical defects",
+      stage: "parallel",
+      dependsOn: [],
+      level: "Mid",
+      writeScope: ["tests/stabilize/**", ".ef/stabilize/**"],
+      steps: [
+        "Repair failing baseline tests and broken build or lint checks identified by X-Ray.",
+        "Preserve existing public contracts while resolving baseline defects.",
+        "Do not rewrite unrelated subsystems or scaffold files.",
+      ],
+      expectedOutputs: ["tests/stabilize/**", ".ef/stabilize/**"],
+      refs: ["brownfield-stabilize"],
     }),
   ];
   return new Map(recipes.map((item) => [item.id, item]));

@@ -71,11 +71,14 @@ export class TraceabilitySqlGate {
     const sqlWaived = new Set(
       activeRequirements.filter((requirement) => sqlWaiver(requirement)).map((requirement) => requirement.id),
     );
+    const fulfilled = new Set(
+      activeRequirements.filter((requirement) => isAlreadyFulfilled(requirement)).map((requirement) => requirement.id),
+    );
     const sqlUnimplemented = this.namedIds(
       "requirements_without_task",
       activeRequirements
         .map((requirement) => requirement.id)
-        .filter((id) => !coveredByTask.has(id) && !sqlWaived.has(id)),
+        .filter((id) => !coveredByTask.has(id) && !sqlWaived.has(id) && !fulfilled.has(id)),
       executed,
     );
     const implemented = new Set(input.tasks.flatMap((task) => task.implements));
@@ -84,7 +87,7 @@ export class TraceabilitySqlGate {
     );
     const missingImplements = activeRequirements
       .map((requirement) => requirement.id)
-      .filter((id) => !implemented.has(id) && !waived.has(id));
+      .filter((id) => !implemented.has(id) && !waived.has(id) && !fulfilled.has(id));
     const unimplemented = [...new Set([...sqlUnimplemented, ...missingImplements])].sort((a, b) =>
       a.localeCompare(b),
     );
@@ -230,6 +233,14 @@ export class TraceabilitySqlGate {
     return [...new Set(ids)].sort((left, right) => left.localeCompare(right));
   }
 
+}
+
+function isAlreadyFulfilled(requirement: CompilationInput["requirements"][number]): boolean {
+  return (
+    requirement.fulfillment === "fulfilled" ||
+    requirement.fulfillment === "already_fulfilled" ||
+    requirement.fulfillment === "keep_verified"
+  );
 }
 
 function sqlWaiver(requirement: CompilationInput["requirements"][number]): boolean {

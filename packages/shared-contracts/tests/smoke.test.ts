@@ -2,6 +2,10 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  CapabilityClustererV1Schema,
+  VisionReconcilerV1Schema,
+} from "../src/prompts/index.js";
+import {
   AskOwnerResponderV1Schema,
   BatchResolveV1Schema,
   BlindBinderV1Schema,
@@ -100,6 +104,8 @@ describe("@ef-harness/shared-contracts", () => {
       TasteReviewerV1Schema,
       TurnSummarizerV1Schema,
       CockpitExplainerV1Schema,
+      VisionReconcilerV1Schema,
+      CapabilityClustererV1Schema,
     ];
     expect(promptSchemas).toHaveLength(PROMPT_CONTRACT_IDS.length);
     for (const schema of [

@@ -83,6 +83,7 @@ export interface PlanRequirement {
   readonly waived: boolean;
   readonly waiverApprovedBy: string | null;
   readonly waiverReason: string | null;
+  readonly fulfillment?: "fulfilled" | "already_fulfilled" | "keep_verified" | "partial" | "missing" | "unfulfilled";
 }
 
 export interface PlanCheck {

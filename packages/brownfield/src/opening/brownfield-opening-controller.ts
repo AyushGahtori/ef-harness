@@ -18,6 +18,10 @@ import {
 import { ObservedStackPresettler } from "./observed-stack-presettler.js";
 import { TodayVsChangeConfirmationBuilder } from "./today-vs-change-confirmation-builder.js";
 import {
+  extractWorkItemsFromVisionReconciler,
+  type VisionReconcilerOutput,
+} from "./vision-reconciler-extractor.js";
+import {
   BROWNFIELD_QUICK_PROMPTS,
   type BrownfieldOpeningSummary,
   type BrownfieldQuickPromptId,
@@ -53,6 +57,7 @@ export interface OpenBrownfieldRepoInput {
   readonly openingMessage?: string;
   readonly quickPromptId?: BrownfieldQuickPromptId;
   readonly focusPaths?: readonly string[];
+  readonly reconciledVision?: VisionReconcilerOutput;
 }
 
 export interface OpenBrownfieldRepoResult {
@@ -87,13 +92,27 @@ export class BrownfieldOpeningController {
         ? this.contributorIngestion.ingest({ paths: snapshot.contributorDocPaths })
         : this.contributorIngestion.ingest();
 
-    const focusPaths = input.focusPaths ?? this.focusPathsFor(input.openingMessage);
+    const reconciled = input.reconciledVision
+      ? extractWorkItemsFromVisionReconciler(
+          input.reconciledVision,
+          this.deps.focus ? { focus: this.deps.focus } : {},
+        )
+      : null;
+
+    const focusPaths =
+      input.focusPaths ??
+      (reconciled && reconciled.focusPaths.length > 0
+        ? reconciled.focusPaths
+        : this.focusPathsFor(input.openingMessage));
     const modules = this.deps.codeMap.listModulesForPaths(focusPaths);
     const allModules = this.deps.codeMap.listModulesForPaths(["src", "packages", "apps"]);
 
-    let split = input.openingMessage
-      ? this.splitter.split(input.openingMessage)
-      : { drafts: [], combinedPrompt: "" };
+    let split =
+      reconciled && reconciled.drafts.length > 0
+        ? { drafts: reconciled.drafts, combinedPrompt: input.openingMessage ?? "" }
+        : input.openingMessage
+          ? this.splitter.split(input.openingMessage)
+          : { drafts: [], combinedPrompt: "" };
 
     if (input.quickPromptId && split.drafts.length === 0) {
       const prompt = BROWNFIELD_QUICK_PROMPTS.find((p) => p.id === input.quickPromptId);

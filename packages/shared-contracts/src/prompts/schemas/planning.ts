@@ -338,3 +338,73 @@ const OracleAuthorSuccessSchema = z
 
 export const OracleAuthorV1Schema = withHonestExit(OracleAuthorSuccessSchema);
 export type OracleAuthorV1 = z.infer<typeof OracleAuthorV1Schema>;
+
+const TriageDispositionSchema = z.enum([
+  "keep_verified",
+  "keep_with_defects",
+  "partial_complete",
+  "replace_rebuild",
+  "net_new",
+]);
+
+const VisionReconcilerSuccessSchema = z
+  .object({
+    reconciled_areas: z.array(
+      z
+        .object({
+          area_id: IdSchema,
+          disposition: TriageDispositionSchema,
+          fulfillment: z.enum(["fulfilled", "partial", "missing", "broken"]),
+          rationale: TextSchema,
+          affected_paths: z.array(TextSchema),
+        })
+        .strict(),
+    ),
+    work_items: z.array(
+      z
+        .object({
+          id: IdSchema,
+          title: TextSchema,
+          kind: z.enum(["bug_fix", "performance_fix", "new_feature", "flow_change", "sweep"]),
+          disposition: TriageDispositionSchema,
+          target_area_ids: z.array(IdSchema),
+          focus_paths: z.array(TextSchema),
+          summary: TextSchema,
+        })
+        .strict(),
+    ),
+    capability_gaps: z.array(
+      z
+        .object({
+          id: IdSchema,
+          title: TextSchema,
+          severity: z.enum(["low", "medium", "high"]),
+          summary: TextSchema,
+          recommended_phase0: z.boolean(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export const VisionReconcilerV1Schema = withHonestExit(VisionReconcilerSuccessSchema);
+export type VisionReconcilerV1 = z.infer<typeof VisionReconcilerV1Schema>;
+
+const CapabilityClustererSuccessSchema = z
+  .object({
+    clusters: z.array(
+      z
+        .object({
+          area_id: IdSchema,
+          name: TextSchema,
+          paths: z.array(TextSchema).min(1),
+          summary: TextSchema,
+          health: z.enum(["healthy", "degraded", "broken", "unknown"]),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export const CapabilityClustererV1Schema = withHonestExit(CapabilityClustererSuccessSchema);
+export type CapabilityClustererV1 = z.infer<typeof CapabilityClustererV1Schema>;
