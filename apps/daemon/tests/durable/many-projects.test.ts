@@ -223,6 +223,26 @@ describe("many projects at once (fusion M1 exit)", () => {
     }
   }, 300_000);
 
+  it("stores role models from the EF settings page and refuses unknown roles", async () => {
+    const { client, profile } = await boot("m1-roles");
+    const set = (await client.request("models.roles.set", { roles: { planner: "deepseek-v4-pro", worker: "deepseek-v4-flash" } })) as {
+      roles: Record<string, string>;
+    };
+    expect(set.roles).toEqual({ planner: "deepseek-v4-pro", worker: "deepseek-v4-flash" });
+    const got = (await client.request("models.roles.get", {})) as { roles: Record<string, string>; available: string[] };
+    expect(got.roles).toEqual(set.roles);
+    expect(got.available).toContain("discoveryPrimary");
+    await expect(client.request("models.roles.set", { roles: { boss: "x" } })).rejects.toThrow(/unknown role/);
+    // Persisted in global.db, the store harnessd reads on every model call.
+    const db = new DatabaseSync(path.join(profile, "global.db"), { readOnly: true });
+    try {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'role_models'").get() as { value: string } | undefined;
+      expect(row?.value).toContain("deepseek-v4-flash");
+    } finally {
+      db.close();
+    }
+  }, 120_000);
+
   it("rejects a call that names a project the registry does not know", async () => {
     const { client } = await boot("m1-unknown");
     await expect(client.request("snapshot.get", { projectId: "proj-does-not-exist" })).rejects.toThrow(/Unknown project/);

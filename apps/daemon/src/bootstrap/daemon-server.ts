@@ -90,7 +90,7 @@ import {
   type DiscoveryBusEvent,
 } from "../discovery/discovery-controller.js";
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
-import { createModelGateway, type ModelGateway } from "../models/model-gateway.js";
+import { createModelGateway, GATEWAY_ROLES, type ModelGateway } from "../models/model-gateway.js";
 import { settledDecisionsSnapshot } from "../discovery/settled-snapshot.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
 import { openEnforcingSelector } from "../execution/host-sandbox.js";
@@ -101,6 +101,7 @@ import { SteeringHandler } from "../steering/steering-handler.js";
 import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../project/project-context-registry.js";
 import { runInProject, scopedProjectId, scopedTo } from "../project/project-scope.js";
 import { summarizeProjects } from "../project/projects-summary.js";
+import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
@@ -314,6 +315,8 @@ export class HarnessDaemon {
         },
         telemetry: opened.telemetry,
         projectId: M1_PROJECT_ID,
+        // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
+        roleModelSettings: () => readRoleModels(opened.broker),
         resolveTelemetry: () => this.telemetryOverride ?? this.projectRuntime?.activeProject()?.telemetryDb ?? opened.telemetry,
         resolveProjectId: () => this.projectRuntime?.activeProject()?.projectId ?? M1_PROJECT_ID,
         // The settled decisions are the project tier of discovery and chat prompts. Later decisions
@@ -766,6 +769,14 @@ export class HarnessDaemon {
     const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
     if (method === "projects.summary") return this.projectsSummaryRpc();
     if (method === "projects.setForeground") return this.setForegroundRpc(record);
+    if (method === "models.roles.get") return { roles: readRoleModels(this.requireBundle().broker), available: [...GATEWAY_ROLES] };
+    if (method === "models.roles.set") {
+      try {
+        return { roles: writeRoleModels(this.requireBundle().broker, withoutOperation(record)) };
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid roles");
+      }
+    }
     if (!isProjectScoped(method)) return this.dispatchInProject(conn, method, record, id);
     const named = typeof record.projectId === "string" && record.projectId.length > 0 ? record.projectId : null;
     const rest = { ...record };
