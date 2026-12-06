@@ -52,7 +52,7 @@ describe("state-db bootstrap", () => {
     const clock = 1_700_000_000_000;
     const db = open({ now: () => clock });
     expect(db.mode).toBe("readwrite");
-    expect(APP_SUPPORTED_SCHEMA_VERSION).toBe(4);
+    expect(APP_SUPPORTED_SCHEMA_VERSION).toBe(5);
     expect(db.getUserVersion()).toBe(5);
     expect(db.getLastQuickCheck()).toBe("ok");
     expect(db.isSafeMode()).toBe(false);
@@ -121,7 +121,7 @@ describe("state-db bootstrap", () => {
     const db = open({ projectId, rootDir: root });
     expect(fs.existsSync(path.join(projectDir, "state.db.init.tmp"))).toBe(false);
     expect(fs.existsSync(db.databasePath)).toBe(true);
-    expect(db.getUserVersion()).toBe(4);
+    expect(db.getUserVersion()).toBe(5);
   });
 
   it("removes the temp database when publication is interrupted", () => {
@@ -140,7 +140,7 @@ describe("state-db bootstrap", () => {
     expect(fs.existsSync(path.join(projectDir, "state.db"))).toBe(false);
     expect(fs.existsSync(path.join(projectDir, "state.db.init.tmp"))).toBe(false);
     const recovered = open({ projectId, rootDir: root });
-    expect(recovered.getUserVersion()).toBe(4);
+    expect(recovered.getUserVersion()).toBe(5);
   });
 
   it("refuses a newer user_version before running a query", () => {
