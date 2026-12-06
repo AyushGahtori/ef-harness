@@ -830,6 +830,49 @@ export class GlobalBrokerDb implements DbHandle {
       }));
   }
 
+  deleteEfLink(
+    filter: {
+      readonly opencodeSessionId?: string;
+      readonly efProjectId?: string;
+      readonly role?: EfLinkRole;
+    },
+  ): number {
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (filter.opencodeSessionId !== undefined) {
+      clauses.push("opencode_session_id = ?");
+      params.push(filter.opencodeSessionId);
+    }
+    if (filter.efProjectId !== undefined) {
+      clauses.push("ef_project_id = ?");
+      params.push(filter.efProjectId);
+    }
+    if (filter.role !== undefined) {
+      clauses.push("role = ?");
+      params.push(filter.role);
+    }
+    if (clauses.length === 0) {
+      throw new AuxiliaryDbError("INVALID_EF_LINK", "deleteEfLink requires at least one filter");
+    }
+    return this.write(() => {
+      const result = this.conn.run(`DELETE FROM ef_links WHERE ${clauses.join(" AND ")}`, ...params);
+      return Number(result.changes ?? 0);
+    });
+  }
+
+  setProjectArchived(id: string, archived: boolean): boolean {
+    const projectId = assertNonEmpty(id, "projectId");
+    this.requireProject(projectId);
+    this.setSetting(`project.archived:${projectId}`, { archived, updatedAt: Date.now() });
+    return archived;
+  }
+
+  isProjectArchived(id: string): boolean {
+    const value = this.getSetting(`project.archived:${assertNonEmpty(id, "projectId")}`);
+    if (!value || typeof value !== "object") return false;
+    return (value as { archived?: unknown }).archived === true;
+  }
+
   insertGrant(input: GrantInput): void {
     const id = assertNonEmpty(input.id, "grant id");
     const projectId = assertNonEmpty(input.projectId, "projectId");

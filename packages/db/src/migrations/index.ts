@@ -15,14 +15,19 @@ export {
   WorkNotParkedError,
 } from "./errors.js";
 export {
+  DAILY_BACKUP_RETENTION,
   bytesNeededForVacuum,
+  dailyBackupName,
   fileFingerprint,
+  listDailyBackups,
   listPreMigrationBackups,
   renameWithRetry,
   restoreVacuumBackup,
+  runDailyRollingBackup,
   statfsDiskSpace,
   vacuumBytesNeeded,
 } from "./backup.js";
+export type { DailyRollingBackupOptions, DailyRollingBackupResult } from "./backup.js";
 export { createNodeSqliteConnectionFactory, openNodeSqliteConnection } from "./connection.js";
 export {
   connectGlobalBrokerDb,

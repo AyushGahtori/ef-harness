@@ -5,7 +5,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
+import { resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
+import { FeatureUndoEngine } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
   BuildResumeParamsSchema,
@@ -111,8 +112,9 @@ import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../
 import { BrownfieldServiceHost } from "../brownfield/brownfield-service-host.js";
 import { readBrownfieldXray } from "../brownfield/xray-service.js";
 import { ingestAttachmentsToCas, maybeRunBrownfieldOnOpen } from "./m5-wiring.js";
-import { deriveApprovals, type ChatEnvelope } from "../durable/chat-envelope.js";
-import { linksGet, linksPut } from "../durable/links-rpc.js";
+import { applyResumeOffset, deriveApprovals, parseResumeFrom, type ChatEnvelope, type ResumeFromOffset } from "../durable/chat-envelope.js";
+import { DailyBackupHelper } from "../durable/daily-backup.js";
+import { linksDelete, linksGet, linksPut } from "../durable/links-rpc.js";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../durable/op-dedupe.js";
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
@@ -258,6 +260,7 @@ export class HarnessDaemon {
   private readonly liveOps = new Set<string>();
   private readonly recoveredProjects = new Set<string>();
   private readonly hostBridge = new HostBridge();
+  private dailyBackupHelper: DailyBackupHelper | null = null;
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -394,6 +397,17 @@ export class HarnessDaemon {
       checkpoint: (opId, patch) => projectRuntimeForCheckpoints.checkpointAssistantTurn(opId, patch),
     });
     this.recovery = this.createStartupRecovery();
+    this.dailyBackupHelper = new DailyBackupHelper({
+      globalDbPath: globalDatabasePath(this.opts.profileDir),
+      globalBackupsDir: path.join(this.opts.profileDir, "backups", "global"),
+      listActiveStateDbs: () =>
+        (this.projectRuntime?.listOpenProjects() ?? []).map((p) => ({
+          projectId: p.projectId,
+          stateDbPath: resolveProjectPaths(p.projectId, this.opts.profileDir).databasePath,
+        })),
+      log: (level, msg, fields) => this.log(level, msg, fields),
+    });
+    this.dailyBackupHelper.start();
     opened.globalDb
       .prepare(
         "INSERT INTO meta(key, value) VALUES ('owner_pid', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -476,6 +490,14 @@ export class HarnessDaemon {
       profileDir: this.opts.profileDir,
       getBroker: () => this.bundle?.broker ?? null,
       getTelemetry: () => this.telemetryOverride ?? this.bundle?.telemetry ?? null,
+      hostBridge: {
+        hasHost: (capability?: string) => this.hostBridge.hasHost(capability),
+        requestModel: (payload, options) =>
+          this.hostBridge.request("models.generate", payload, {
+            ...(options?.signal ? { signal: options.signal } : {}),
+            ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+          }),
+      },
       ...(this.multiProjectBroker ? { multiProjectBroker: this.multiProjectBroker } : {}),
       ...(this.opts.globalDailySpendCapMicroUsd !== undefined
         ? { globalDailySpendCapMicroUsd: this.opts.globalDailySpendCapMicroUsd }
@@ -539,6 +561,8 @@ export class HarnessDaemon {
 
   private async finishShutdown(reason: string): Promise<ShutdownReceipt> {
     this.stopped = true;
+    this.dailyBackupHelper?.stop();
+    this.dailyBackupHelper = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     this.task.clear();
@@ -910,6 +934,7 @@ export class HarnessDaemon {
     }
     if (method === "links.put") return linksPut(this.requireBundle().broker, withoutOperation(record));
     if (method === "links.get") return linksGet(this.requireBundle().broker, withoutOperation(record));
+    if (method === "links.delete") return linksDelete(this.requireBundle().broker, withoutOperation(record));
     if (DEDUPED.has(method) && method !== "chat.send") {
       return this.requireOpDeduper().run(method, record, () => this.dispatchDeduped(method, record));
     }
@@ -942,8 +967,14 @@ export class HarnessDaemon {
     }
     if (method === "project.open") return this.openProjectRpc(record);
     if (method === "project.create") return this.createProjectRpc(record);
+    if (method === "project.archive") return this.archiveProjectRpc(record, true);
+    if (method === "project.unarchive") return this.archiveProjectRpc(record, false);
+    if (method === "project.delete") return this.deleteProjectRpc(record);
     if (method === "project.resetSession") return this.resetSessionRpc();
     if (method === "project.setSandboxOptIn") return this.setSandboxOptInRpc(record);
+    if (method === "undo.execute") return this.undoExecuteRpc(record);
+    if (method === "portability.export") return this.portabilityExportRpc(record);
+    if (method === "portability.import") return this.portabilityImportRpc(record);
     if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
@@ -1365,6 +1396,130 @@ export class HarnessDaemon {
     });
   }
 
+  private async archiveProjectRpc(params: Record<string, unknown>, archive: boolean): Promise<unknown> {
+    const requested = typeof params.projectId === "string" && params.projectId.trim().length > 0 ? params.projectId.trim() : null;
+    const projectId = requested ?? this.projectRuntime?.activeProjectId() ?? null;
+    if (!projectId) throw new RpcError(RPC_INVALID_REQUEST, "projectId is required");
+    const broker = this.requireBundle().broker;
+    broker.setProjectArchived(projectId, archive);
+    let closedContext = false;
+    if (archive) {
+      closedContext = (await this.contexts?.closeProject(projectId)) ?? false;
+      this.projectRuntime?.closeProject(projectId);
+      const runner = this.previewRunners.get(projectId);
+      if (runner) {
+        await runner.quitHarness().catch(() => undefined);
+        this.previewRunners.delete(projectId);
+      }
+      const canvas = this.projectCanvasSessions.get(projectId);
+      if (canvas) {
+        await canvas.close().catch(() => undefined);
+        this.projectCanvasSessions.delete(projectId);
+      }
+    }
+    return { projectId, archived: archive, closedContext };
+  }
+
+  private async deleteProjectRpc(params: Record<string, unknown>): Promise<unknown> {
+    const requested = typeof params.projectId === "string" && params.projectId.trim().length > 0 ? params.projectId.trim() : null;
+    const projectId = requested ?? this.projectRuntime?.activeProjectId() ?? null;
+    if (!projectId) throw new RpcError(RPC_INVALID_REQUEST, "projectId is required");
+    await this.contexts?.closeProject(projectId);
+    this.projectRuntime?.closeProject(projectId);
+    const broker = this.requireBundle().broker;
+    const removedLinks = broker.deleteEfLink({ efProjectId: projectId });
+    broker.setProjectStatus(projectId, "removed");
+    const deleteStateDb = params.deleteStateDb !== false;
+    let removedStateDb = false;
+    if (deleteStateDb) {
+      const dbPath = resolveProjectPaths(projectId, this.opts.profileDir).databasePath;
+      if (fs.existsSync(dbPath)) {
+        fs.rmSync(dbPath, { force: true });
+        fs.rmSync(`${dbPath}-wal`, { force: true });
+        fs.rmSync(`${dbPath}-shm`, { force: true });
+        removedStateDb = true;
+      }
+    }
+    return { projectId, deleted: true, removedLinks, removedStateDb };
+  }
+
+  private async undoExecuteRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const featureId = typeof params.featureId === "string" && params.featureId.trim().length > 0 ? params.featureId.trim() : null;
+    if (!featureId) {
+      return { ok: false, undone: false, reason: "featureId is required for EF Undo" };
+    }
+    const stateFile = resolveProjectPaths(runtime.projectId, this.opts.profileDir).databasePath;
+    const engine = new FeatureUndoEngine({ repo: runtime.workspaceDir, stateFile });
+    try {
+      const result = await engine.execute(featureId, {
+        apply: params.confirmed !== false,
+        dataHandling: "keep_dormant",
+      });
+      return { ok: true, undone: true, result };
+    } finally {
+      engine.close();
+    }
+  }
+
+  private async portabilityExportRpc(params: Record<string, unknown>): Promise<unknown> {
+    const requested = typeof params.projectId === "string" && params.projectId.trim().length > 0 ? params.projectId.trim() : null;
+    const runtime = requested
+      ? await this.requireProjectRuntime().openProjectById(requested)
+      : await this.requireDiscoveryController().ensureProject();
+    const broker = this.requireBundle().broker;
+    const links = broker.getEfLinks({ efProjectId: runtime.projectId });
+    const turns = runtime.stateDb.writer.all(
+      "SELECT id, work_item, role, target, text, created_at, status, op_id FROM chat_turns ORDER BY seq",
+    );
+    return {
+      version: 1,
+      exportedAt: Date.now(),
+      project: {
+        projectId: runtime.projectId,
+        workItemId: runtime.workItemId,
+        title: runtime.title,
+        workspaceDir: runtime.workspaceDir,
+        phase: runtime.phase,
+      },
+      links,
+      chatTurns: turns,
+    };
+  }
+
+  private async portabilityImportRpc(params: Record<string, unknown>): Promise<unknown> {
+    const bundle = (params.bundle && typeof params.bundle === "object" ? params.bundle : params) as Record<string, unknown>;
+    const project = (bundle.project && typeof bundle.project === "object" ? bundle.project : {}) as Record<string, unknown>;
+    const workspaceDir =
+      (typeof params.workspaceDir === "string" && params.workspaceDir.trim().length > 0 ? params.workspaceDir.trim() : null) ??
+      (typeof project.workspaceDir === "string" && project.workspaceDir.trim().length > 0 ? project.workspaceDir.trim() : null);
+    if (!workspaceDir) {
+      throw new RpcError(RPC_INVALID_REQUEST, "portability.import requires workspaceDir");
+    }
+    const runtime = await this.requireProjectRuntime().openProject({ workspaceDir });
+    const broker = this.requireBundle().broker;
+    const links = Array.isArray(bundle.links) ? bundle.links : [];
+    let restoredLinks = 0;
+    for (const rawLink of links) {
+      if (!rawLink || typeof rawLink !== "object") continue;
+      const link = rawLink as Record<string, unknown>;
+      if (typeof link.opencodeProjectId !== "string" || typeof link.opencodeSessionId !== "string") continue;
+      const role = link.role === "thread" || link.role === "gateway" ? link.role : "primary";
+      broker.putEfLink(
+        {
+          opencodeProjectId: link.opencodeProjectId,
+          opencodeSessionId: link.opencodeSessionId,
+          efProjectId: runtime.projectId,
+          workItemId: typeof link.workItemId === "string" ? link.workItemId : null,
+          role,
+        },
+        { replace: true },
+      );
+      restoredLinks += 1;
+    }
+    return { projectId: runtime.projectId, restoredLinks };
+  }
+
   private async resetSessionRpc(): Promise<unknown> {
     const controller = this.requireDiscoveryController();
     const current = await controller.ensureProject();
@@ -1613,26 +1768,34 @@ export class HarnessDaemon {
    * answered from the finished turn rows. Per-launch counter ids and missing ids are never deduped; they get a
    * fresh unique id so two launches can never share a turn.
    */
-  private sendChat(params: Record<string, unknown>): Promise<unknown> {
+  private async sendChat(params: Record<string, unknown>): Promise<unknown> {
     const rawOp = typeof params.op_id === "string" ? params.op_id.trim() : "";
     const dedupable = dedupableOpId(params);
+    const resumeFrom = parseResumeFrom(params);
     const opId = dedupable ?? `${rawOp.length > 0 && isCounterStyleOpId(rawOp) ? rawOp : "chat"}-${crypto.randomUUID()}`;
-    return this.requireOpDeduper().run(
+    const result = await this.requireOpDeduper().run(
       "chat.send",
       params,
       () => this.sendChatTurn(params, opId, true),
-      { persist: false, replay: () => this.replayFinishedChat(dedupable) },
+      { persist: false, replay: () => this.replayFinishedChat(dedupable, resumeFrom) },
     );
+    return applyResumeOffset(result, resumeFrom);
   }
 
-  private async replayFinishedChat(opId: string | null): Promise<unknown> {
-    if (opId === null) return null;
+  private async replayFinishedChat(opId: string | null, resumeFrom: ResumeFromOffset | null = null): Promise<unknown> {
+    if (opId === null && resumeFrom === null) return null;
     const controller = this.requireDiscoveryController();
     const runtime = await controller.ensureProject();
-    const turn = this.requireProjectRuntime().turnByOp(opId, "assistant");
+    const projectRuntime = this.requireProjectRuntime();
+    const turn =
+      (opId !== null ? projectRuntime.turnByOp(opId, "assistant") : null) ??
+      (resumeFrom !== null ? projectRuntime.turnById(resumeFrom.turnId) : null);
     if (!turn || turn.status !== "complete") return null;
     const envelope = this.chatEnvelope(runtime, turn.text, turn.card, turn.id);
-    return { accepted: true, replayed: true, messages: controller.listChatMessages(), ...envelope };
+    return applyResumeOffset(
+      { accepted: true, replayed: true, messages: controller.listChatMessages(), ...envelope },
+      resumeFrom,
+    );
   }
 
   private chatEnvelope(
@@ -1671,6 +1834,12 @@ export class HarnessDaemon {
     const rawText = typeof params.text === "string" ? params.text.trim().slice(0, 4_000) : "";
     const text = parsed.success ? parsed.data.text.trim().slice(0, 4_000) : rawText;
     const target = typeof params.target === "string" ? params.target : null;
+    const workItemId =
+      parsed.success && parsed.data.workItemId
+        ? parsed.data.workItemId
+        : typeof params.workItemId === "string" && params.workItemId.trim().length > 0
+          ? params.workItemId.trim()
+          : null;
 
     const controller = this.requireDiscoveryController();
     const runtime = await controller.ensureProject();
@@ -1687,7 +1856,8 @@ export class HarnessDaemon {
       return { accepted: false, messages: controller.listChatMessages(), reply: null };
     }
     const result = await this.runChatTurn(runtime, { opId, text: effectiveText, target, mode: this.chatModeFor(runtime) });
-    return receipts.length > 0 && result && typeof result === "object" ? { ...result, attachments: receipts } : result;
+    const withWorkItem = workItemId !== null ? { ...result, workItemId } : result;
+    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts } : withWorkItem;
   }
 
   private chatModeFor(runtime: ActiveProjectRuntime): ChatTurnReplay["mode"] {

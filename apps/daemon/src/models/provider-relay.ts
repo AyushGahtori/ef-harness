@@ -3,6 +3,8 @@ import http from "node:http";
 import type { Socket } from "node:net";
 import type { ReasoningEffort } from "@ef-harness/worker-loop";
 import { waveLineageKey } from "./cache-policy.js";
+import type { HostModelBridge, HostModelRequest } from "./model-gateway.js";
+import { parseOpenCodeHostModel } from "./task-model-policy.js";
 
 /**
  * Loopback provider relay for foreign coding runtimes.
@@ -57,6 +59,8 @@ export interface ProviderRelayOptions {
   }) => void;
   /** Injected for tests; defaults to the global fetch. */
   readonly fetchImpl?: typeof fetch;
+  /** Optional host bridge for `opencode:<providerID>/<modelID>` worker subscription relay. */
+  readonly hostBridge?: HostModelBridge;
 }
 
 const FORWARDED_REQUEST_HEADERS = [
@@ -139,6 +143,23 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
     const rawBody = await readBody(req, maxBodyBytes);
     const policy = presentedToken.length > 0 ? (options.attemptPolicy?.(presentedToken) ?? null) : null;
     const body = applyAttemptPolicyToBody(rawBody, method, suffix, options.provider, policy);
+    const hostTarget = resolveHostRelayModel(body, policy?.model);
+    if (hostTarget) {
+      const started = Date.now();
+      await forwardToHostBridge({
+        hostBridge: options.hostBridge,
+        hostTarget,
+        rawBody: body,
+        suffix,
+        path,
+        policy,
+        timeoutMs,
+        res,
+        onUpstream: options.onUpstream,
+        started,
+      });
+      return;
+    }
     const target = `${upstream}${suffix}${rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?")) : ""}`;
     const headers = relayHeaders(req, options.provider, options.apiKey);
     const controller = new AbortController();
@@ -393,6 +414,151 @@ function normalizeBasePath(raw: string): string {
 function isLoopbackPeer(remote: string | undefined): boolean {
   if (remote === undefined) return false;
   return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+}
+
+function resolveHostRelayModel(rawBody: Buffer, policyModel: string | undefined) {
+  const fromPolicy = parseOpenCodeHostModel(policyModel);
+  if (fromPolicy) return fromPolicy;
+  if (rawBody.byteLength === 0) return null;
+  try {
+    const parsed = JSON.parse(rawBody.toString("utf8")) as { model?: unknown };
+    return typeof parsed.model === "string" ? parseOpenCodeHostModel(parsed.model) : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractMessagesFromBody(rawBody: Buffer): {
+  readonly systemText: string;
+  readonly history: Array<{ readonly role: "user" | "assistant"; readonly text: string }>;
+  readonly maxOutputTokens?: number;
+  readonly temperature?: number;
+} {
+  let systemText = "";
+  const history: Array<{ readonly role: "user" | "assistant"; readonly text: string }> = [];
+  if (rawBody.byteLength === 0) return { systemText, history };
+  try {
+    const parsed = JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>;
+    if (typeof parsed.system === "string") systemText = parsed.system;
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+    for (const entry of messages) {
+      if (!entry || typeof entry !== "object") continue;
+      const msg = entry as Record<string, unknown>;
+      const role = msg.role;
+      const content =
+        typeof msg.content === "string"
+          ? msg.content
+          : Array.isArray(msg.content)
+            ? msg.content
+                .map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+                .join("\n")
+            : "";
+      if (role === "system") {
+        systemText = systemText ? `${systemText}\n\n${content}` : content;
+      } else if (role === "assistant" || role === "user") {
+        history.push({ role, text: content });
+      }
+    }
+    const maxOutputTokens =
+      typeof parsed.max_completion_tokens === "number"
+        ? parsed.max_completion_tokens
+        : typeof parsed.max_tokens === "number"
+          ? parsed.max_tokens
+          : undefined;
+    const temperature = typeof parsed.temperature === "number" ? parsed.temperature : undefined;
+    return {
+      systemText,
+      history,
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(temperature !== undefined ? { temperature } : {}),
+    };
+  } catch {
+    return { systemText, history };
+  }
+}
+
+async function forwardToHostBridge(input: {
+  readonly hostBridge: HostModelBridge | undefined;
+  readonly hostTarget: { readonly providerID: string; readonly modelID: string; readonly raw: string };
+  readonly rawBody: Buffer;
+  readonly suffix: string;
+  readonly path: string;
+  readonly policy: RelayAttemptPolicy | null;
+  readonly timeoutMs: number;
+  readonly res: http.ServerResponse;
+  readonly onUpstream: ProviderRelayOptions["onUpstream"];
+  readonly started: number;
+}): Promise<void> {
+  if (!input.hostBridge || (input.hostBridge.hasHost && !input.hostBridge.hasHost("models"))) {
+    throw new RelayError(503, `no connected host available for ${input.hostTarget.raw}`);
+  }
+  const extracted = extractMessagesFromBody(input.rawBody);
+  const lastVolatile = extracted.history.at(-1) ?? { role: "user" as const, text: "" };
+  const priorHistory = extracted.history.slice(0, -1);
+  const request: HostModelRequest = {
+    role: "worker",
+    providerID: input.hostTarget.providerID,
+    modelID: input.hostTarget.modelID,
+    layout: {
+      role: "worker",
+      stageGuide: extracted.systemText || "Worker execution relay.",
+      history: priorHistory,
+      volatile: [lastVolatile],
+    },
+    ...(input.policy?.promptCacheKey ? { lineageKey: input.policy.promptCacheKey } : {}),
+    ...(extracted.maxOutputTokens !== undefined ? { maxOutputTokens: extracted.maxOutputTokens } : {}),
+    ...(extracted.temperature !== undefined ? { temperature: extracted.temperature } : {}),
+    ...(input.policy?.reasoningEffort !== undefined ? { reasoningEffort: input.policy.reasoningEffort } : {}),
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+  try {
+    const response = await input.hostBridge.requestModel(request, {
+      signal: controller.signal,
+      timeoutMs: input.timeoutMs,
+    });
+    input.onUpstream?.({
+      path: input.path,
+      status: 200,
+      elapsedMs: Date.now() - input.started,
+      model: input.hostTarget.raw,
+    });
+    const inTokens = response.tokens?.input ?? 0;
+    const outTokens = response.tokens?.output ?? 0;
+    const payload =
+      input.suffix === "/messages"
+        ? {
+            id: `msg_${Date.now().toString(36)}`,
+            type: "message",
+            role: "assistant",
+            model: input.hostTarget.raw,
+            content: [{ type: "text", text: response.text }],
+            stop_reason: response.finishReason ?? "end_turn",
+            usage: { input_tokens: inTokens, output_tokens: outTokens },
+          }
+        : {
+            id: `chatcmpl-${Date.now().toString(36)}`,
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
+            model: input.hostTarget.raw,
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: response.text },
+                finish_reason: response.finishReason ?? "stop",
+              },
+            ],
+            usage: { prompt_tokens: inTokens, completion_tokens: outTokens, total_tokens: inTokens + outTokens },
+          };
+    input.res.writeHead(200, { "content-type": "application/json" });
+    input.res.end(JSON.stringify(payload));
+  } catch (error) {
+    input.onUpstream?.({ path: input.path, status: 502, elapsedMs: Date.now() - input.started, model: input.hostTarget.raw });
+    if (error instanceof RelayError) throw error;
+    throw new RelayError(502, error instanceof Error ? error.message : String(error));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 class RelayError extends Error {

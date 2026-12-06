@@ -27,6 +27,8 @@ export interface CommandHost {
   ensureProject(sessionID: string): Promise<unknown>;
   /** Make the EF agent say `outcome` in `sessionID` without a model call. */
   speak(sessionID: string, outcome: TurnOutcome): Promise<void>;
+  /** Switches a Quick Solo session into the EF Company agent when promoted. */
+  switchToEfAgent?(sessionID: string): Promise<void>;
   /** Asks the desktop window to show an EF panel (the GUI part listens); absent in a plain TUI setup. */
   openPanel?(panel: "office" | "board" | "canvas" | "projects"): Promise<void>;
 }
@@ -103,6 +105,14 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
     return typeof result.resumedBuildStatus === "string" ? `Build ${result.resumedBuildStatus}.` : "Resume requested.";
   });
   define("status", "Show where the project stands", () => statusText(client));
+  define("promote", "Promote a Quick Solo session into an EF Harness project thread", async (sessionID, args) => {
+    await host.switchToEfAgent?.(sessionID);
+    const trimmed = args.trim();
+    if (trimmed.length === 0) {
+      return "Promoted this session to EF Harness. Describe what you want to build or change next.";
+    }
+    return turns.userText(sessionID, trimmed, opId("promote"));
+  });
   // Plan D3: /office, /board and /canvas open the embedded panels in the desktop app (Phase 2).
   const panels = [
     ["office", "Office"],

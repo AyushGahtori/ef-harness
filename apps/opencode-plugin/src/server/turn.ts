@@ -11,9 +11,16 @@ import {
   type QuestionToolInput,
 } from "./question-bridge.js";
 
+export interface ResumeFromOffset {
+  readonly turnId: string;
+  readonly offset: number;
+}
+
 /** What the EF Brain model says for one turn: some text, and optionally a `question` tool call to end the step. */
 export interface TurnOutcome {
   readonly text: string;
+  readonly turnId?: string;
+  readonly resumedFromOffset?: number;
   readonly question?: { readonly toolCallId: string; readonly input: QuestionToolInput };
 }
 
@@ -30,6 +37,8 @@ interface DiscoveryLike {
 
 interface ChatLike {
   readonly reply?: string | null;
+  readonly turnId?: string | null;
+  readonly resumedFromOffset?: number;
   readonly questionCard?: QuestionCard | null;
   readonly discovery?: DiscoveryLike;
   readonly messages?: readonly { role?: string; text?: string }[];
@@ -102,12 +111,46 @@ export class EfTurns {
     return started;
   }
 
-  userText(sessionID: string, text: string, opId: string): Promise<TurnOutcome> {
+  async notePartialStream(opId: string, turnId: string, offset: number): Promise<void> {
+    await this.storage.set(`resume:${opId}`, { turnId, offset } as never);
+  }
+
+  async clearPartialStream(opId: string): Promise<void> {
+    await this.storage.set(`resume:${opId}`, null as never);
+  }
+
+  userText(
+    sessionID: string,
+    text: string,
+    opId: string,
+    options?: { readonly resumeFrom?: ResumeFromOffset; readonly workItemId?: string },
+  ): Promise<TurnOutcome> {
     return this.once(`chat:${opId}`, async () => {
-      await this.projects.ensureOpen(sessionID);
-      const response = (await this.client.call("chat.send", { text, op_id: opId })) as ChatLike;
+      const workItemId = options?.workItemId ?? this.projects.workItemFor(sessionID);
+      await this.projects.ensureOpen(sessionID, workItemId);
+      const storedResume = options?.resumeFrom ?? ((await this.storage.get(`resume:${opId}`)) as ResumeFromOffset | null | undefined);
+      const resumeFrom =
+        storedResume &&
+        typeof storedResume.turnId === "string" &&
+        storedResume.turnId.length > 0 &&
+        typeof storedResume.offset === "number" &&
+        storedResume.offset >= 0
+          ? storedResume
+          : undefined;
+      const response = (await this.client.call("chat.send", {
+        text,
+        op_id: opId,
+        ...(workItemId ? { workItemId } : {}),
+        ...(resumeFrom ? { resumeFrom } : {}),
+      })) as ChatLike;
+      await this.clearPartialStream(opId).catch(() => undefined);
       this.projects.invalidate();
-      this.log("turn.chat", { opId, hasCard: !!response.questionCard, hasReply: typeof response.reply === "string" });
+      this.log("turn.chat", {
+        opId,
+        hasCard: !!response.questionCard,
+        hasReply: typeof response.reply === "string",
+        resumedFromOffset: response.resumedFromOffset,
+      });
       return this.outcomeFromChat(response);
     });
   }
@@ -168,9 +211,19 @@ export class EfTurns {
   }
 
   private async outcomeFromChat(response: ChatLike): Promise<TurnOutcome> {
-    const text = (typeof response.reply === "string" ? response.reply.trim() : "") || lastAssistantText(response.messages) || describeDiscovery(response.discovery);
+    const text =
+      typeof response.resumedFromOffset === "number" && typeof response.reply === "string"
+        ? response.reply
+        : (typeof response.reply === "string" ? response.reply.trim() : "") ||
+          lastAssistantText(response.messages) ||
+          describeDiscovery(response.discovery);
     const card = response.questionCard ?? response.discovery?.currentCard;
-    return this.withQuestion(text, isOpenCard(card) ? card : null);
+    const base = await this.withQuestion(text, isOpenCard(card) ? card : null);
+    return {
+      ...base,
+      ...(typeof response.turnId === "string" ? { turnId: response.turnId } : {}),
+      ...(typeof response.resumedFromOffset === "number" ? { resumedFromOffset: response.resumedFromOffset } : {}),
+    };
   }
 
   private async withQuestion(text: string, card: QuestionCard | null): Promise<TurnOutcome> {
