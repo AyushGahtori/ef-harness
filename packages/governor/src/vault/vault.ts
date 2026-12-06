@@ -4,6 +4,7 @@ import path from "node:path";
 import type { GlobalBrokerDb, ProjectStateDb } from "@ef-harness/db";
 import { assertCredentialTarget, WindowsDpapiMaterialStore } from "./dpapi-store.js";
 import { VaultHmac } from "./hmac.js";
+import { plaintextTestVaultEnabled, TestPlaintextMaterialStore } from "./test-plaintext-store.js";
 import { SqliteVaultMetadataStore } from "./metadata-store.js";
 import { diffSecretNames } from "./name-diff.js";
 import { maskLastFour } from "./patterns.js";
@@ -79,7 +80,11 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
       this.metadata = new SqliteVaultMetadataStore(options.global, options.state);
       this.ownsMetadata = true;
     }
-    this.material = options.materialStore ?? new WindowsDpapiMaterialStore(options.vaultDir);
+    this.material =
+      options.materialStore ??
+      (plaintextTestVaultEnabled()
+        ? new TestPlaintextMaterialStore(options.vaultDir)
+        : new WindowsDpapiMaterialStore(options.vaultDir));
     this.purge = options.purge ?? null;
     this.prober = options.prober ?? null;
     this.logsDir = options.logsDir ?? null;
