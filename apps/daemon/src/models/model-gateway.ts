@@ -40,6 +40,7 @@ import {
 } from "@ef-harness/worker-loop";
 import { layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
 import { ModelSessions } from "./model-session.js";
+import { TokenLedger, type TokenRow } from "./token-ledger.js";
 import type { ModelSessionStore } from "./model-session-store.js";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
@@ -550,6 +551,8 @@ export class ModelGateway {
   private readonly flightRecorder: FlightRecorder | undefined;
   private readonly estimator: apiKeys.VersionedPriceTableEstimator;
   private readonly memoryLedger = new UsageReceiptLedger();
+  /** Per-stage and per-feature token and cache numbers for this process. */
+  readonly tokenLedger = new TokenLedger();
   private readonly activeAbortControllers = new Set<AbortController>();
   private pressureLevel: PolicyPressureLevel = "GREEN";
   private reservedMicroUsd = 0;
@@ -853,6 +856,26 @@ export class ModelGateway {
       finishReason: "stop",
       elapsedMs: Math.max(0, this.now() - started),
     };
+  }
+
+  /** Logs `model.stage_tokens` once for a finished stage and returns its row. */
+  endStage(stage: string): TokenRow | undefined {
+    const row = this.tokenLedger.stage(stage);
+    if (row !== undefined) {
+      this.onLog?.("info", "model.stage_tokens", {
+        projectId: this.activeProjectId(),
+        stage,
+        calls: row.calls,
+        inputTokens: row.inputTokens,
+        cacheHitTokens: row.cacheHitTokens,
+        cacheMissTokens: row.cacheMissTokens,
+        outputTokens: row.outputTokens,
+        reasoningTokens: row.reasoningTokens,
+        cacheHitRatio: Number(row.cacheHitRatio.toFixed(4)),
+        costMicroUsd: row.costMicroUsd,
+      });
+    }
+    return row;
   }
 
   /** Session factory bound to this gateway: stages open sessions here instead of building them by hand. */
@@ -1187,6 +1210,7 @@ export class ModelGateway {
         maxOutputTokens: effectiveMaxOutputTokens ?? null,
         elapsedMs,
         outcome,
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
         ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
       });
 
@@ -1442,7 +1466,18 @@ export class ModelGateway {
     readonly outcome?: "ok" | "empty_content" | "truncated" | "invalid_json";
     /** Receipt field: hash of the cache-stable prefix (see prompt-layout.ts). */
     readonly prefixHash?: string;
+    /** Pipeline stage for the token ledger; defaults to the task kind, then the role. */
+    readonly stage?: string;
   }): void {
+    this.tokenLedger.record({
+      stage: input.stage ?? input.taskKind ?? input.role,
+      feature: input.feature ?? null,
+      inputTokens: input.inputTokens,
+      cacheHitTokens: input.cachedTokens,
+      outputTokens: input.outputTokens,
+      reasoningTokens: input.reasoningTokens,
+      costMicroUsd: input.costMicroUsd,
+    });
     const projectId = this.activeProjectId();
     const telemetry = this.activeTelemetry();
     const receipt: UsageReceiptInput = {

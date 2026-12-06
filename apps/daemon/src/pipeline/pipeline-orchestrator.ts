@@ -1311,6 +1311,10 @@ export class PipelineOrchestrator {
     const status = typeof event.payload.status === "string" ? event.payload.status : "";
     const projectId = typeof event.payload.projectId === "string" ? event.payload.projectId : "";
     if (stage.length === 0) return event;
+    if (status === "complete" && event.payload.resumedFromCheckpoint !== true) {
+      // One `model.stage_tokens` log line per finished stage (a no-op when the stage made no model call).
+      (this.modelGateway as { endStage?: (stage: string) => unknown }).endStage?.(stage);
+    }
     const key = `${projectId}:${stage}`;
     if (status === "started") {
       if (!this.stageStartedAt.has(key)) this.stageStartedAt.set(key, this.now());
@@ -2106,4 +2110,4 @@ function buildPlannedEndpoint(
     response: `${toPascalCase(slug || "Feature")}Response`,
     errors: ["400", "500"],
   };
-}
+}

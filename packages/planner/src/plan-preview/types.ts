@@ -168,7 +168,23 @@ export type SpendGuard =
   | { readonly connection: "api"; readonly haltMicroUsd: bigint }
   | { readonly connection: "subscription"; readonly haltWindowPpm: number };
 
+/** One pipeline stage's token and cache numbers, as the gateway's token ledger reports them. */
+export interface TokenSummaryRow {
+  readonly stage: string;
+  readonly calls: number;
+  readonly inputTokens: number;
+  readonly cacheHitTokens: number;
+  readonly cacheMissTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningTokens: number;
+  readonly costMicroUsd: number;
+  /** hit / (hit + miss); 0 when nothing was sent. */
+  readonly cacheHitRatio: number;
+}
+
 export interface PlanPreviewRequest {
+  /** Optional per-stage token summary to carry into the preview. */
+  readonly tokenSummary?: readonly TokenSummaryRow[];
   readonly projectId: string;
   readonly workItemId: string;
   readonly revision: number;
@@ -406,6 +422,8 @@ export interface PlanPreview {
   readonly crewCounts: Readonly<Record<CrewLevel, number>>;
   readonly guard: GuardStatus;
   readonly explicitOverrides: readonly ExplicitOverride[];
+  /** Per-stage tokens, cache hits and cost for the planning run that produced this preview. */
+  readonly tokenSummary?: readonly TokenSummaryRow[];
 }
 
 export interface ImpactPreviewInput {

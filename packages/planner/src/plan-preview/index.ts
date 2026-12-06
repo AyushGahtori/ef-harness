@@ -143,6 +143,7 @@ export type {
   Phase0Step,
   PlanDelta,
   PlanPreview,
+  TokenSummaryRow,
   PlanPreviewRequest,
   PlanRequestInit,
   PlanSnapshot,

@@ -188,6 +188,7 @@ export class PlanPreviewBuilder {
       crewCounts: countLevels(views),
       guard,
       explicitOverrides: request.explicitOverrides,
+      ...(request.tokenSummary !== undefined ? { tokenSummary: request.tokenSummary } : {}),
     };
   }
 

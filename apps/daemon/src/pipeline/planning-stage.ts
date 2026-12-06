@@ -2313,10 +2313,12 @@ export class PlanningStage {
       durationMinutes: task.taskId.startsWith("integration-") ? 25 : 20,
     }));
 
-    const preview = builder.buildFromMasterPlan(masterPlan, {
+    const built = builder.buildFromMasterPlan(masterPlan, {
       workItemId,
       extraWave1Tasks,
     });
+    const tokenRows = this.modelGateway?.tokenLedger?.byStage() ?? [];
+    const preview = tokenRows.length > 0 ? { ...built, tokenSummary: tokenRows } : built;
 
     return {
       preset: preview.preset,

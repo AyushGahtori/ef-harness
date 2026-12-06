@@ -15,6 +15,22 @@ function taskById(preview: PlanPreview, id: string) {
 describe("PlanPreviewBuilder", () => {
   const builder = new PlanPreviewBuilder();
 
+  it("carries the per-stage token summary into the preview when the request has one", () => {
+    const row = {
+      stage: "planning",
+      calls: 12,
+      inputTokens: 90_000,
+      cacheHitTokens: 72_000,
+      cacheMissTokens: 18_000,
+      outputTokens: 9_000,
+      reasoningTokens: 2_000,
+      costMicroUsd: 31_000,
+      cacheHitRatio: 0.8,
+    };
+    expect(builder.build({ ...samplePlan(), tokenSummary: [row] }).tokenSummary).toEqual([row]);
+    expect(builder.build(samplePlan()).tokenSummary).toBeUndefined();
+  });
+
   it("separates exact Phase 0 + Wave 1 from projected ranges", () => {
     const preview = builder.build(samplePlan());
     expect(preview.phase0.steps.map((step) => step.step)).toEqual([
