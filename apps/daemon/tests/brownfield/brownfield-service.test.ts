@@ -186,6 +186,50 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
     expect(types(project.events)).not.toContain("brownfield.debt.started");
   });
 
+  it("follows the repo after the first open: new names are registered, removed ones released, drift is reported", async () => {
+    const fixture = createSemiBuiltVibeApp();
+    closers.unshift(() => fixture.cleanup());
+    const project = openProject(fixture);
+    await project.service.run();
+    const registry = bindNameRegistry(project.stateDb);
+    registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/dashboard", feature: "dash" });
+    const claim = (feature: string, route: string) => () =>
+      registry.publishNode({ id: `feature:${feature}`, nodeKind: "arch_node", title: feature, feature, names: [{ kind: "http_route", value: route }] });
+
+    fixture.write("app/api/invoices/route.ts", "export async function GET() { return Response.json([]); }\n");
+    fixture.remove("app/api/orders/[id]/route.ts");
+    fixture.commit("feat: invoices api, drop orders by id");
+    project.events.length = 0;
+    await project.service.run();
+
+    registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/invoices", feature: "inv" });
+    expect(claim("inv", "/api/invoices")).toThrow(/is owned by brownfield:names:http_route/);
+    const drift = project.events.find((event) => event.type === "brownfield.today.drifted");
+    expect(drift?.payload).toMatchObject({ added: ["http_route /api/invoices"], removed: ["http_route /api/orders/[id]"] });
+    // The stored profile stays pinned to the baseline while a plan may be running.
+    expect(repoProfile.readRepoProfile(project.stateDb)?.observedNames.map((n) => n.value)).toContain("/api/orders/[id]");
+    expect(project.events.find((event) => event.type === "brownfield.names.seeded")?.payload).toMatchObject({ skipped: 0 });
+    // The route the repo dropped is free again.
+    registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/orders", feature: "orders-v2" });
+    expect(claim("orders-v2", "/api/orders/[id]")).not.toThrow();
+    // An unchanged repo does not churn the registry on the next open.
+    const revBefore = project.stateDb.writer.get("SELECT MAX(rev) AS rev FROM change_sets");
+    project.events.length = 0;
+    await project.service.run();
+    expect(project.stateDb.writer.get("SELECT MAX(rev) AS rev FROM change_sets")).toEqual(revBefore);
+  });
+
+  it("a manual rescan rebuilds the index even when nothing changed", async () => {
+    const fixture = createSemiBuiltVibeApp();
+    closers.unshift(() => fixture.cleanup());
+    const project = openProject(fixture);
+    await project.service.run();
+    expect((await project.service.run())?.rescan).toBe("unchanged");
+    const forced = await project.service.run({ force: true });
+    expect(forced?.rescan).toBe("full");
+    expect(forced?.indexedFiles).toBeGreaterThan(5);
+  });
+
   it("notices uncommitted edits and untracked files on open", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
