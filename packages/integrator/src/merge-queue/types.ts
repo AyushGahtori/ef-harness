@@ -1,3 +1,4 @@
+import type { Tier0Receipt } from "../stage0/tier0.js";
 import type { DoneConditionId, QueueStatus } from "./constants.js";
 
 export interface FeatureCanonicalSpec {
@@ -243,6 +244,8 @@ export interface DrainReport {
   readonly landed: readonly LandedFeature[];
   readonly evicted: readonly EvictedFeature[];
   readonly escalations: readonly Escalation[];
+  /** Stage 0: how each landed feature merged (zero model calls or not), and why. */
+  readonly tier0Receipts?: readonly Tier0Receipt[];
   readonly integrationSha: string;
 }
 

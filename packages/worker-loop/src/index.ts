@@ -377,3 +377,5 @@ export type {
   TurnLogRow as ExecutorTurnLogRow,
   WorkingMemory as ExecutorWorkingMemory,
 } from "./executor/index.js";
+
+export * from "./stage0/index.js";

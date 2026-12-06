@@ -9,6 +9,7 @@ import {
   MAX_CAS_RETRIES,
   MAX_INTEGRATOR_ATTEMPTS,
   PREVIEW_RELOAD_KIND,
+  TIER0_RECEIPT_KIND,
   type QueueStatus,
 } from "./constants.js";
 import { verifyFeatureDoneConditions } from "./done-gate.js";
@@ -43,6 +44,15 @@ import type {
   RecoveryReport,
 } from "./types.js";
 import { MergeWorktreePort } from "./worktree.js";
+import { scanRedFlagRadar, SidecarValidationError, type RadarHit, type RadarRule } from "@ef-harness/worker-loop";
+import { synthesizeSharedFiles, writeSynthesizedFiles } from "../stage0/shared-file-synthesizer.js";
+import {
+  classifyTier0,
+  readWorktreeTexts,
+  repairKernelOwnedConflicts,
+  type Tier0Receipt,
+  type Tier0RejectionReason,
+} from "../stage0/tier0.js";
 
 export interface MergeQueueHooks {
   readonly beforeCas?: (info: {
@@ -75,6 +85,38 @@ export interface ProjectMergeQueueOptions {
   readonly runUnsandboxed?: boolean;
   /** Called after this queue commits, so the project writer can adopt the new data_version. */
   readonly onCommitted?: () => void;
+  /** Stage 0 Tier-0 pre-step (sidecar synthesis, zero-token conflict repair, radar). On by default. */
+  readonly stage0?: Stage0QueueOptions;
+}
+
+export interface Stage0QueueOptions {
+  /** Default true. False restores the plain merge path. */
+  readonly enabled?: boolean;
+  /**
+   * `record` (default) lands the feature and lists radar hits on its Tier-0 receipt.
+   * `evict` refuses a feature with a CRITICAL or HIGH hit, like a failing check.
+   */
+  readonly radarPolicy?: "record" | "evict";
+  readonly radarRules?: readonly RadarRule[];
+  /** Fingerprints of pre-existing debt the radar skips. */
+  readonly baselineFingerprints?: ReadonlySet<string>;
+}
+
+interface Tier0Draft {
+  repaired: string[];
+  unresolved: string[];
+  synthesized: string[];
+  radarHits: RadarHit[];
+  migrationRepair: boolean;
+  gateRepair: boolean;
+  integratorModelCalls: number;
+}
+
+interface MergeOutcomeFailure {
+  readonly ok: false;
+  readonly trace: string;
+  readonly kind?: "gate" | "contract_clash";
+  readonly failingChecks?: readonly FailingCheck[];
 }
 
 interface GateSnapshot {
@@ -125,6 +167,9 @@ export class ProjectMergeQueue {
   private readonly landed: LandedFeature[] = [];
   private readonly evicted: EvictedFeature[] = [];
   private readonly escalations: Escalation[] = [];
+  private readonly stage0: Required<Pick<Stage0QueueOptions, "enabled" | "radarPolicy">> & Stage0QueueOptions;
+  private readonly tier0Drafts = new Map<string, Tier0Draft>();
+  private readonly tier0Receipts: Tier0Receipt[] = [];
 
   constructor(options: ProjectMergeQueueOptions) {
     this.repo = options.repo;
@@ -133,6 +178,11 @@ export class ProjectMergeQueue {
     this.integrationWorktree = options.integrationWorktree;
     this.db = openMergeQueueStateDb(options.stateFile, options.onCommitted);
     this.engine = new ProjectIntegratorEngine(options.model);
+    this.stage0 = {
+      ...options.stage0,
+      enabled: options.stage0?.enabled ?? true,
+      radarPolicy: options.stage0?.radarPolicy ?? "record",
+    };
     this.lease = new RefLeasePort(this.db, options.repo, this.now);
     this.worktrees = new MergeWorktreePort(this.db, options.repo, this.now);
     this.gate = new CombinedRegressionGate({
@@ -196,6 +246,8 @@ export class ProjectMergeQueue {
       this.landed.splice(0, this.landed.length);
       this.evicted.splice(0, this.evicted.length);
       this.escalations.splice(0, this.escalations.length);
+      this.tier0Receipts.splice(0, this.tier0Receipts.length);
+      this.tier0Drafts.clear();
     } catch (error) {
       if (error instanceof RefLeaseHeldError) {
         return {
@@ -203,6 +255,7 @@ export class ProjectMergeQueue {
           landed: [],
           evicted: [],
           escalations: [],
+          tier0Receipts: [],
           integrationSha: this.integrationSha(),
         };
       }
@@ -219,6 +272,7 @@ export class ProjectMergeQueue {
         landed: [...this.landed],
         evicted: [...this.evicted],
         escalations: [...this.escalations],
+        tier0Receipts: [...this.tier0Receipts],
         integrationSha: this.integrationSha(),
       };
     } finally {
@@ -373,15 +427,16 @@ export class ProjectMergeQueue {
     const expectedSha = revParse(this.repo, INTEGRATION_REF);
     this.transition(features, "STAGING", "staging");
     const slot = this.worktrees.acquire(expectedSha);
+    const callsBefore = this.engine.prompts.length;
     try {
       for (const feature of features) {
         const merged = await this.mergeFeature(slot.slotPath, feature, features);
         if (!merged.ok) {
           return {
             ok: false,
-            kind: "contract_clash",
+            kind: merged.kind ?? "contract_clash",
             trace: merged.trace,
-            failingChecks: [],
+            failingChecks: merged.failingChecks ? [...merged.failingChecks] : [],
             expectedSha,
             sha: expectedSha,
             gate: null,
@@ -400,6 +455,7 @@ export class ProjectMergeQueue {
           gate: null,
         };
       }
+      if (migrated.repaired) this.markDrafts(features, (draft) => (draft.migrationRepair = true));
       let sha = revParse(slot.slotPath, "HEAD");
       this.transition(features, "VERIFYING", "verifying");
       this.remember(features, sha, null);
@@ -429,6 +485,7 @@ export class ProjectMergeQueue {
           };
         }
         this.commitIfDirty(slot.slotPath, fixMessage(features));
+        this.markDrafts(features, (draft) => (draft.gateRepair = true));
         sha = revParse(slot.slotPath, "HEAD");
         this.remember(features, sha, null);
         gate = await this.gate.run({
@@ -450,6 +507,8 @@ export class ProjectMergeQueue {
           gate,
         };
       }
+      const calls = this.engine.prompts.length - callsBefore;
+      this.markDrafts(features, (draft) => (draft.integratorModelCalls = calls));
       return { ok: true, kind: "gate", trace: "", failingChecks: [], expectedSha, sha, gate };
     } catch (error) {
       if (error instanceof SimulatedCrash || error instanceof GitCommandError) throw error;
@@ -511,7 +570,8 @@ export class ProjectMergeQueue {
     worktree: string,
     feature: QueuedFeature,
     batch: readonly QueuedFeature[],
-  ): Promise<{ ok: true } | { ok: false; trace: string }> {
+  ): Promise<{ ok: true } | MergeOutcomeFailure> {
+    const draft = this.resetDraft(feature.featureId);
     const trailers = buildTrailers({
       featureId: feature.featureId,
       taskIds: feature.request.taskIds,
@@ -530,11 +590,18 @@ export class ProjectMergeQueue {
       if (paths.length === 0) {
         return { ok: false, trace: (merged.stderr || merged.stdout).trim() || "merge failed" };
       }
-      let trace = `conflict in ${paths.join(", ")}`;
-      let fixed = false;
-      for (let attempt = 1; attempt <= MAX_INTEGRATOR_ATTEMPTS; attempt += 1) {
+      let remaining = paths;
+      if (this.stage0.enabled) {
+        const repair = repairKernelOwnedConflicts(worktree, paths);
+        draft.repaired.push(...repair.repaired);
+        remaining = repair.unresolved.map((item) => item.path);
+      }
+      draft.unresolved.push(...remaining);
+      let trace = `conflict in ${remaining.join(", ")}`;
+      let fixed = remaining.length === 0;
+      for (let attempt = 1; !fixed && attempt <= MAX_INTEGRATOR_ATTEMPTS; attempt += 1) {
         const resolved = await this.resolveTree(worktree, batch, {
-          conflicts: conflictHunks(worktree, paths),
+          conflicts: conflictHunks(worktree, remaining),
           migrationIssues: [],
           failingChecks: [],
           attempt,
@@ -543,7 +610,7 @@ export class ProjectMergeQueue {
           trace = resolved.trace;
           continue;
         }
-        if (conflictedPaths(worktree).length > 0 || treeHasMarkers(worktree, paths)) {
+        if (conflictedPaths(worktree).length > 0 || treeHasMarkers(worktree, remaining)) {
           trace = "unresolved conflict markers";
           continue;
         }
@@ -559,11 +626,108 @@ export class ProjectMergeQueue {
     if (mergeHead.status !== 0) {
       return { ok: false, trace: `${feature.featureId} is already contained in harness/integration` };
     }
+    if (this.stage0.enabled) {
+      const pre = this.stage0PreStep(worktree, feature, draft);
+      if (!pre.ok) {
+        runGit(worktree, ["merge", "--abort"]);
+        return pre;
+      }
+    }
     gitOk(worktree, ["commit", "-F", "-"], message);
     return { ok: true };
   }
 
-  private async repairMigrations(worktree: string, features: readonly QueuedFeature[]): Promise<{ ok: boolean; trace: string }> {
+  /**
+   * Tier-0 pre-step on the merged (uncommitted) tree: rebuild kernel-owned shared files from the
+   * sidecars, then run the zero-token radar over the files this feature changed.
+   */
+  private stage0PreStep(worktree: string, feature: QueuedFeature, draft: Tier0Draft): { ok: true } | MergeOutcomeFailure {
+    let synthesis;
+    try {
+      synthesis = synthesizeSharedFiles(worktree);
+    } catch (error) {
+      if (error instanceof SidecarValidationError) {
+        return { ok: false, trace: `sidecar_synthesis_conflict: ${error.message}` };
+      }
+      throw error;
+    }
+    if (!synthesis.ok) {
+      const detail = synthesis.conflicts.map((item) => `${item.kind} ${item.path}: ${item.detail}`).join("\n");
+      return { ok: false, trace: `sidecar_synthesis_conflict:\n${detail}` };
+    }
+    for (const written of writeSynthesizedFiles(worktree, synthesis)) {
+      gitOk(worktree, ["add", "--", written]);
+      draft.synthesized.push(written);
+    }
+    const changed = this.changedPaths(feature);
+    const hits = scanRedFlagRadar(readWorktreeTexts(worktree, changed), {
+      ...(this.stage0.radarRules ? { rules: this.stage0.radarRules } : {}),
+      ...(this.stage0.baselineFingerprints ? { baselineFingerprints: this.stage0.baselineFingerprints } : {}),
+    });
+    draft.radarHits.push(...hits);
+    const blocking = hits.filter((hit) => hit.severity === "CRITICAL" || hit.severity === "HIGH");
+    if (this.stage0.radarPolicy === "evict" && blocking.length > 0) {
+      return {
+        ok: false,
+        kind: "gate",
+        trace: blocking.map((hit) => `${hit.ruleId} ${hit.path}:${hit.line} ${hit.excerpt}`).join("\n"),
+        failingChecks: blocking.map((hit) => ({
+          id: `stage0:${hit.ruleId}`,
+          owners: [feature.featureId],
+          trace: `${hit.path}:${hit.line} ${hit.excerpt} -> ${hit.remediationHint}`,
+          step: "stage0_radar",
+        })),
+      };
+    }
+    return { ok: true };
+  }
+
+  private resetDraft(featureId: string): Tier0Draft {
+    const draft: Tier0Draft = {
+      repaired: [],
+      unresolved: [],
+      synthesized: [],
+      radarHits: [],
+      migrationRepair: false,
+      gateRepair: false,
+      integratorModelCalls: 0,
+    };
+    this.tier0Drafts.set(featureId, draft);
+    return draft;
+  }
+
+  private markDrafts(features: readonly QueuedFeature[], apply: (draft: Tier0Draft) => void): void {
+    for (const feature of features) {
+      const draft = this.tier0Drafts.get(feature.featureId);
+      if (draft) apply(draft);
+    }
+  }
+
+  private tier0Receipt(featureId: string): Tier0Receipt | null {
+    if (!this.stage0.enabled) return null;
+    const draft = this.tier0Drafts.get(featureId);
+    if (!draft) return null;
+    const reasons: Tier0RejectionReason[] = [];
+    if (draft.unresolved.length > 0) reasons.push("git_merge_conflict");
+    if (draft.radarHits.length > 0) reasons.push("radar_hits_nonzero");
+    if (draft.migrationRepair) reasons.push("migration_repair_needed");
+    if (draft.gateRepair) reasons.push("affected_verification_failed");
+    return {
+      featureId,
+      mode: classifyTier0({ integratorModelCalls: draft.integratorModelCalls, rejectionReasons: reasons }),
+      rejectionReasons: reasons,
+      integratorModelCalls: draft.integratorModelCalls,
+      repairedConflictPaths: [...draft.repaired].sort(),
+      unresolvedConflictPaths: [...draft.unresolved].sort(),
+      synthesizedPaths: [...new Set(draft.synthesized)].sort(),
+      radarHits: draft.radarHits.map((hit) => ({ ruleId: hit.ruleId, path: hit.path, line: hit.line, severity: hit.severity })),
+    };
+  }
+
+  private async repairMigrations(
+    worktree: string,
+    features: readonly QueuedFeature[],
+  ): Promise<{ ok: boolean; trace: string; repaired?: true }> {
     let issues = lintMigrations(readMigrationFiles(worktree));
     if (issues.length === 0) return { ok: true, trace: "" };
     let trace = issues.map((issue) => issue.detail).join("\n");
@@ -580,7 +744,7 @@ export class ProjectMergeQueue {
       }
       this.commitIfDirty(worktree, fixMessage(features));
       issues = lintMigrations(readMigrationFiles(worktree));
-      if (issues.length === 0) return { ok: true, trace: "" };
+      if (issues.length === 0) return { ok: true, trace: "", repaired: true };
       trace = issues.map((issue) => issue.detail).join("\n");
     }
     return { ok: false, trace };
@@ -687,6 +851,7 @@ export class ProjectMergeQueue {
     const snapshot = gateSnapshot(gate);
     const now = this.now();
     const landedNow: LandedFeature[] = [];
+    const receiptsNow: Tier0Receipt[] = [];
     this.db.transaction(() => {
       for (const feature of features) {
         const mergeSha = this.featureMergeSha(staged.expectedSha, staged.sha, feature.featureId);
@@ -713,6 +878,11 @@ export class ProjectMergeQueue {
         const doneJson = JSON.stringify({ ok: true, failedConditions: check.failedConditions, mergeSha });
         this.setRuntime(feature.featureId, "DONE", feature.featureRef, doneJson);
         this.insertEvent(FEATURE_COMPLETED_KIND, { featureId: feature.featureId, mergeSha, failedConditions: check.failedConditions });
+        const receipt = this.tier0Receipt(feature.featureId);
+        if (receipt) {
+          this.insertEvent(TIER0_RECEIPT_KIND, { ...receipt, mergeSha });
+          receiptsNow.push(receipt);
+        }
         landedNow.push({
           featureId: feature.featureId,
           mergeSha,
@@ -732,6 +902,7 @@ export class ProjectMergeQueue {
     });
     this.refreshIntegrationWorktree(staged.sha);
     this.landed.push(...landedNow);
+    this.tier0Receipts.push(...receiptsNow);
   }
 
   private reconcileLanded(feature: QueuedFeature): void {
