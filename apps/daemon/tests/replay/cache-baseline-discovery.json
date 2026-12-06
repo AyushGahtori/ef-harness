@@ -1,0 +1,8 @@
+{
+  "schema": "cache-replay-baseline@1",
+  "fixture": "swipematch-discovery",
+  "tolerancePoints": 5,
+  "hitRatio": {
+    "discoveryPrimary": 0.8089
+  }
+}

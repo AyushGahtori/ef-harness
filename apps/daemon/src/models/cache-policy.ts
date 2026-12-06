@@ -12,9 +12,41 @@ const THINKING_TIME_ROLES: ReadonlySet<RoleName> = new Set(["discoveryPrimary", 
 /** Roles that plan and write the plan pack: back-to-back calls over one large shared prefix. */
 const PLANNING_ROLES: ReadonlySet<RoleName> = new Set(["architect", "featurePlanner", "taskAuthor", "narrativeWriter"]);
 
-/** The default cache key: every call a role makes inside one project shares it. */
+/**
+ * Roles that read the same project conversation (discovery, its reviewer, the planner's chat). They
+ * share one lineage key, so a provider that routes by key keeps them on one machine and they find
+ * the project's T0 and T1 prefix already cached by each other.
+ */
+const CONVERSATION_ROLES: ReadonlySet<RoleName> = new Set(["discoveryPrimary", "discoveryStrongerReviewer", "planner"]);
+
+/** The key every conversation role of one project shares. */
+export function conversationLineageKey(projectId: string): string {
+  return `${projectId}:conversation`;
+}
+
+/** The key the parallel workers of one wave share (OpenCode's rule: children share the parent's key). */
+export function waveLineageKey(projectId: string, waveId: string): string {
+  return `${projectId}:wave:${waveId}`;
+}
+
+/**
+ * The default cache key for a call that has no session of its own: conversation roles share one key
+ * per project, every other role keeps its own. Session calls pass `<projectId>:<root session id>`.
+ */
 export function defaultLineageKey(projectId: string, role: RoleName): string {
-  return `${projectId}:${role}`;
+  return CONVERSATION_ROLES.has(role) ? conversationLineageKey(projectId) : `${projectId}:${role}`;
+}
+
+/**
+ * How long this provider keeps a cached prefix, in milliseconds. A call made after that long finds
+ * a cold cache, which is the moment a snapshot baseline can move forward for free. DeepSeek does not
+ * publish a lifetime (hours to days); an hour is the cautious reading.
+ */
+export function cacheLifetimeMs(provider: string, policy: CachePolicy): number {
+  if (policy.ttl === "24h") return 24 * 60 * 60_000;
+  if (policy.ttl === "1h") return 60 * 60_000;
+  if (provider === "deepseek") return 60 * 60_000;
+  return 5 * 60_000;
 }
 
 /**

@@ -252,10 +252,13 @@ export interface ModelCompletionRequest {
   readonly promptId: DiscoveryPromptId;
   readonly prompt: string;
   /**
-   * The same prompt split for caching: `stable` (transcript first) and `volatile` (instruction
-   * last). `prompt` is their join. Gateways send them as two user messages.
+   * The same prompt split for caching. `stable` is the transcript (always first). `instruction` is
+   * the prompt's own fixed `<instruction>` block, the same on every call of that prompt, so a
+   * gateway places it ahead of the transcript where it is cached across turns. `volatile` is what
+   * changes per call (data blocks, a repair note) and goes last. `prompt` keeps the old single-text
+   * form (transcript, then data, then instruction) for adapters that send one message.
    */
-  readonly promptParts?: { readonly stable: string; readonly volatile: string };
+  readonly promptParts?: { readonly stable: string; readonly volatile: string; readonly instruction?: string };
 }
 
 export interface ModelCompletion {

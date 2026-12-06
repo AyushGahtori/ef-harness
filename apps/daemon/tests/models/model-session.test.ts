@@ -93,8 +93,10 @@ describe("ModelSession", () => {
     ]);
     // The second call carried the first exchange as history, instruction last.
     const second = layoutToTurn(gateway.calls[1]!.input.layout!);
+    // The snapshot is the project tier (system block 2); the role message opens the conversation.
+    expect(second.zone2).toContain("<project_snapshot");
     expect(second.messages.map((m) => m.text)).toEqual([
-      expect.stringContaining("<project_snapshot"),
+      expect.stringContaining("<role_and_stage_instructions>"),
       "synthesize",
       "answer-1",
       "tighten",

@@ -54,6 +54,13 @@ export interface PromptEnvelope {
   readonly stable: string;
   /** Per-prompt data blocks and the `<instruction>` block, always last. */
   readonly volatile: string;
+  /**
+   * The `<instruction>` block alone. It is the same on every call of one prompt, so a gateway can
+   * send it with the role text ahead of the transcript and cache it across turns.
+   */
+  readonly instruction: string;
+  /** The per-prompt data blocks alone (`volatile` without the instruction). May be empty. */
+  readonly data: string;
   readonly promptId: string;
   readonly promptVersion: string;
   readonly rubricVersion: string;
@@ -600,6 +607,8 @@ export function buildPromptEnvelope(input: {
     text: stable.length > 0 ? `${stable}\n${volatile}` : volatile,
     stable,
     volatile,
+    instruction,
+    data: (input.data ?? []).map(dataBlock).join("\n"),
     promptId: input.promptId,
     promptVersion: version,
     rubricVersion: input.rubricVersion,

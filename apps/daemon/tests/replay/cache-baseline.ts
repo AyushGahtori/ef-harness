@@ -19,6 +19,8 @@ export interface CacheBaseline {
 }
 
 export const CACHE_BASELINE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cache-baseline.json");
+/** The discovery replay keeps its own baseline: it replays different roles than the planning replay. */
+export const DISCOVERY_CACHE_BASELINE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cache-baseline-discovery.json");
 
 export function readCacheBaseline(file = CACHE_BASELINE_PATH): CacheBaseline {
   const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as CacheBaseline;

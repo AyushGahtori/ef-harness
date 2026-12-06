@@ -1336,10 +1336,12 @@ describe("ArchitectureStage conversation and patch repair", () => {
     const firstTurn = layoutToTurn(seen[0]!.input.layout as never);
     const repairTurn = layoutToTurn(seen[1]!.input.layout as never);
     expect(repairTurn.systemPrompt).toBe(firstTurn.systemPrompt);
-    expect(repairTurn.messages.slice(0, 1)).toEqual(firstTurn.messages);
-    expect(repairTurn.messages[1]).toEqual({ role: "assistant", text: script[0] });
-    expect(repairTurn.messages).toHaveLength(3);
-    expect(repairTurn.messages[2]?.text).toContain("RFC 6902");
+    // (role message, the instruction that was volatile, then the draft and the patch note).
+    expect(repairTurn.zone2).toBe(firstTurn.zone2);
+    expect(repairTurn.messages.slice(0, firstTurn.messages.length)).toEqual(firstTurn.messages);
+    expect(repairTurn.messages[firstTurn.messages.length]).toEqual({ role: "assistant", text: script[0] });
+    expect(repairTurn.messages).toHaveLength(firstTurn.messages.length + 2);
+    expect(repairTurn.messages.at(-1)?.text).toContain("RFC 6902");
     expect(repairTurn.messages.map((m) => m.text).join("\n")).not.toContain("previous architecture JSON below");
 
     // The conversation is on disk, with the cache numbers of the repair turn.

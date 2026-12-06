@@ -78,7 +78,7 @@ export function prepareOpenAIResponses(
   const replay = exemptReplayItems(request.replayItems);
   const opaque = new Set<unknown>(replay.opaque);
   const input: unknown[] = [
-    { role: "system", content: `${request.prefix.zone1}\n${request.prefix.zone2}` },
+    { role: "system", content: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).join("\n") },
   ];
   const messages = [...request.messages];
   let lastAssistantIdx = -1;
