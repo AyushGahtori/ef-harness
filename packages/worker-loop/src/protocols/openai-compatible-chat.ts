@@ -1,3 +1,4 @@
+import { openAiCacheBodyFields } from "./cache-policy.js";
 import { usdToMicroUnits } from "./currency-port.js";
 import { assertRoute } from "./profiles.js";
 import { asRecord, asString, parseJsonRecord, type SseFrame } from "./sse.js";
@@ -52,6 +53,10 @@ export function prepareOpenAICompatibleChat(
     stream: true,
     messages,
   };
+  Object.assign(
+    body,
+    openAiCacheBodyFields(request.cache, request.profile.provider, request.route, request.model),
+  );
   const localRoute = request.route === "ollama" || request.route === "lm_studio";
   if (!localRoute) body.stream_options = { include_usage: true };
   if (

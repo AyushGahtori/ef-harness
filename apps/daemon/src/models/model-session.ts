@@ -3,6 +3,7 @@ import type { LiveThinkingStage } from "../diagnostics/live-activity.js";
 import type { GatewayRole, GatewayTurnInput, GatewayTurnResult } from "./model-gateway.js";
 import { snapshotText, type PromptLayout } from "./prompt-layout.js";
 import { sha256Hex, type ModelSessionStore, type SessionRecord, type SessionTurn } from "./model-session-store.js";
+import { promptTokensOf } from "./token-ledger.js";
 import type { TaskProfile } from "./task-model-policy.js";
 
 /** The one gateway method sessions need. */
@@ -130,6 +131,7 @@ export class ModelSession {
     return this.serial(async () => {
       const result = await this.gateway.completeRoleTurn(this.spec.role, {
         layout: this.layout([{ role: "user", text: input.instruction }]),
+        lineageKey: this.lineageKey(),
         messages: [],
         taskProfile: input.taskProfile,
         ...(input.expectJson === true ? { expectJson: true } : {}),
@@ -151,13 +153,14 @@ export class ModelSession {
         ...(promptVersion !== undefined ? { promptVersion } : {}),
       });
       const usage = result.usage;
+      const promptTokens = promptTokensOf(result.provider, usage);
       this.store.appendTurn(this.record.id, {
         role: "assistant",
         content: result.text,
         ...(promptVersion !== undefined ? { promptVersion } : {}),
-        inputTokens: usage.inputTokens,
+        inputTokens: promptTokens,
         cacheHitTokens: usage.cacheReadInputTokens,
-        cacheMissTokens: Math.max(0, usage.inputTokens - usage.cacheReadInputTokens),
+        cacheMissTokens: Math.max(0, promptTokens - usage.cacheReadInputTokens),
         outputTokens: usage.outputTokens,
         reasoningTokens: usage.reasoningTokens,
       });
@@ -214,6 +217,21 @@ export class ModelSession {
         parentSeq,
       });
     return new ModelSession(this.gateway, this.store, record, this.spec);
+  }
+
+  /**
+   * The cache key every call of this session family shares: `<projectId>:<root session id>`. A fork
+   * inherits its root's key, so a provider that routes by key keeps parent and children on one cache.
+   * The root id is persisted, so a restarted process asks for the same key and finds the cache warm.
+   */
+  lineageKey(): string {
+    let root = this.record;
+    for (let depth = 0; depth < 32 && root.parentId !== null; depth += 1) {
+      const parent = this.store.get(root.parentId);
+      if (parent === undefined) break;
+      root = parent;
+    }
+    return `${this.record.projectId}:${root.id}`;
   }
 
   close(): void {

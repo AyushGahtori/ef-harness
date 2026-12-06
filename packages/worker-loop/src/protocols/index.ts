@@ -1,4 +1,15 @@
 export { AnthropicMessagesAdapter, prepareAnthropicMessages } from "./anthropic-messages.js";
+export {
+  ANTHROPIC_MAX_CACHE_BREAKPOINTS,
+  anthropicCacheControl,
+  cachingEnabled,
+  openAiCacheBodyFields,
+  promptCacheKeyOf,
+  supportsPromptCacheKey,
+  supportsPromptCacheRetention,
+  type CachePolicy,
+  type CacheTtl,
+} from "./cache-policy.js";
 export { usdToMicroUnits, CurrencyParseError } from "./currency-port.js";
 export {
   assertSiwcCompliantBody,

@@ -250,6 +250,27 @@ export function loadUsageLedger(telemetry: TelemetryDb): UsageReceiptLedger {
   return ledger;
 }
 
+/** Every persisted usage receipt in write order, optionally for one project. Older receipts lack the cache fields. */
+export function readUsageReceiptRows(
+  telemetry: TelemetryDb,
+  filter?: { readonly project?: string },
+): UsageReceiptRow[] {
+  const rows: UsageReceiptRow[] = [];
+  let afterId = 0;
+  for (;;) {
+    const page = telemetry.readPage({ limit: 500, afterId });
+    if (page.length === 0) break;
+    for (const record of page) {
+      const row = receiptFromMetric(record.data);
+      if (row && (filter?.project === undefined || row.project === filter.project)) rows.push(row);
+    }
+    const last = page[page.length - 1];
+    if (!last || page.length < 500) break;
+    afterId = last.id;
+  }
+  return rows;
+}
+
 function receiptFromMetric(data: unknown): UsageReceiptRow | null {
   if (!data || typeof data !== "object") return null;
   const record = data as { schema?: unknown; receipt?: unknown };
