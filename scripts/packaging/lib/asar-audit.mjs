@@ -1,6 +1,7 @@
 import asar from "./asar-runtime.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { verifyFusionManifestCoverage } from "./integrity-manifest.mjs";
 
 const FORBIDDEN_PATH_RE =
   /(^|\/)(\.env(\.|$)|.*\.env$)|(^|\/)tests\/|__styleguide|data-ef-source|(^|\/)fixtures\/secrets\//i;
@@ -155,4 +156,226 @@ export function resolveAsarPath(target) {
     if (fs.existsSync(nested)) return nested;
   }
   throw new Error(`could not resolve app.asar under ${target}`);
+}
+
+const MIN_NODE_BYTES = 10 * 1024 * 1024;
+const MIN_CLI_BYTES = 1024 * 1024;
+
+function hasStubMarker(filePath, maxScanBytes = 64 * 1024) {
+  if (!fs.existsSync(filePath)) return false;
+  const stat = fs.statSync(filePath);
+  const len = Math.min(stat.size, maxScanBytes);
+  const buf = Buffer.alloc(len);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    fs.readSync(fd, buf, 0, len, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (buf.includes(STUB_MARKER)) return true;
+  if (stat.size < 512 && buf.toString("utf8").includes(STUB_MODULE)) return true;
+  return false;
+}
+
+function findNativeNodeAddons(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.isFile() && entry.name.endsWith(".node")) out.push(full);
+    }
+  }
+  return out;
+}
+
+function resolveFusionCliPath(resourcesRoot, explicitCliPath) {
+  if (explicitCliPath) return explicitCliPath;
+  const appRoot = path.dirname(resourcesRoot);
+  const names = process.platform === "win32" ? ["ef-cli.exe", "ef-cli"] : ["ef-cli", "ef-cli.exe"];
+  for (const name of names) {
+    for (const candidate of [
+      path.join(appRoot, name),
+      path.join(appRoot, "bin", name),
+      path.join(resourcesRoot, "bin", name),
+    ]) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Audits a staged fusion `resources/` directory for `harnessd/`, `ef-renderer/`,
+ * `plugins/ef-harness/`, optional `ef-cli(.exe)`, and signed integrity manifest.
+ *
+ * @param {string} resourcesRoot
+ * @param {{ requireCli?: boolean, cliPath?: string, verifyIntegrity?: boolean }} [options]
+ */
+export function auditFusionResources(resourcesRoot, options = {}) {
+  const issues = [];
+  if (!fs.existsSync(resourcesRoot) || !fs.statSync(resourcesRoot).isDirectory()) {
+    return { ok: false, issues: [`missing fusion resources directory: ${resourcesRoot}`] };
+  }
+
+  // 1. harnessd/
+  const nodeName = fs.existsSync(path.join(resourcesRoot, "harnessd", "node.exe")) ? "node.exe" : "node";
+  const nodeBin = path.join(resourcesRoot, "harnessd", nodeName);
+  if (!fs.existsSync(nodeBin)) {
+    issues.push("missing bundled Node 24 binary under harnessd/");
+  } else {
+    const stat = fs.statSync(nodeBin);
+    if (stat.size < MIN_NODE_BYTES) issues.push(`bundled Node binary is too small (${stat.size} bytes)`);
+    if (hasStubMarker(nodeBin)) issues.push("stub marker in bundled Node binary");
+  }
+
+  const nodeMetaPath = path.join(resourcesRoot, "harnessd", "node-source.json");
+  if (!fs.existsSync(nodeMetaPath)) {
+    issues.push("missing harnessd/node-source.json");
+  } else {
+    try {
+      const meta = JSON.parse(fs.readFileSync(nodeMetaPath, "utf8"));
+      if (typeof meta.version !== "string" || !/^v24\./.test(meta.version)) {
+        issues.push(`harnessd/node-source.json must record Node v24.x (got ${meta.version})`);
+      }
+    } catch {
+      issues.push("invalid JSON in harnessd/node-source.json");
+    }
+  }
+
+  const daemonEntry = path.join(resourcesRoot, "harnessd", "app", "harnessd-main.js");
+  if (!fs.existsSync(daemonEntry) || fs.statSync(daemonEntry).size < 1024) {
+    issues.push("missing or empty harnessd/app/harnessd-main.js");
+  } else {
+    const text = fs.readFileSync(daemonEntry, "utf8");
+    if (!text.includes("createHarnessDaemon")) {
+      issues.push("harnessd/app/harnessd-main.js does not contain createHarnessDaemon");
+    }
+    if (hasStubMarker(daemonEntry)) {
+      issues.push("stub marker in harnessd/app/harnessd-main.js");
+    }
+  }
+
+  const watcherDir = path.join(resourcesRoot, "harnessd", "node_modules", "@parcel");
+  if (findNativeNodeAddons(watcherDir).length === 0) {
+    issues.push("missing native .node addon under harnessd/node_modules/@parcel");
+  }
+
+  // Shared WASM/corpus/policy assets
+  for (const rel of [
+    "corpus/skills/m2/infer-or-ask/SKILL.md",
+    "office/cozy-office-atlas.png",
+    "wasm/z3.wasm",
+    "wasm/tree-sitter-typescript.wasm",
+    "policy/provider-policy.json",
+    "THIRD_PARTY_LICENSES.md",
+  ]) {
+    const full = path.join(resourcesRoot, rel);
+    if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+      issues.push(`missing or empty fusion resource ${rel}`);
+    }
+  }
+  for (const rel of ["wasm/z3.wasm", "wasm/tree-sitter-typescript.wasm"]) {
+    const full = path.join(resourcesRoot, rel);
+    if (fs.existsSync(full) && !readMagic(full).equals(WASM_MAGIC)) {
+      issues.push(`${rel} is not a wasm module`);
+    }
+  }
+
+  // 2. ef-renderer/
+  const rendererHtml = path.join(resourcesRoot, "ef-renderer", "index.html");
+  const rendererJs = path.join(resourcesRoot, "ef-renderer", "app.js");
+  const rendererCss = path.join(resourcesRoot, "ef-renderer", "app.css");
+  if (!fs.existsSync(rendererHtml) || fs.statSync(rendererHtml).size === 0) {
+    issues.push("missing or empty ef-renderer/index.html");
+  } else {
+    const html = fs.readFileSync(rendererHtml, "utf8");
+    if (!html.includes("app.js") || !html.includes("app.css")) {
+      issues.push("ef-renderer/index.html does not reference app.js and app.css");
+    }
+    if (html.includes("data-ef-source=")) {
+      issues.push("dev-only data-ef-source tag in ef-renderer/index.html");
+    }
+  }
+  if (!fs.existsSync(rendererJs) || fs.statSync(rendererJs).size < 1024) {
+    issues.push("missing or empty ef-renderer/app.js");
+  } else if (hasStubMarker(rendererJs)) {
+    issues.push("stub marker in ef-renderer/app.js");
+  }
+  if (!fs.existsSync(rendererCss) || fs.statSync(rendererCss).size === 0) {
+    issues.push("missing or empty ef-renderer/app.css");
+  }
+
+  // 3. plugins/ef-harness/
+  const pluginPkgPath = path.join(resourcesRoot, "plugins", "ef-harness", "package.json");
+  if (!fs.existsSync(pluginPkgPath)) {
+    issues.push("missing plugins/ef-harness/package.json");
+  } else {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pluginPkgPath, "utf8"));
+      if (pkg.name !== "@ef-harness/opencode-plugin") {
+        issues.push(`unexpected plugins/ef-harness/package.json name: ${pkg.name}`);
+      }
+      for (const exp of ["./gui-experimental", "./tui", "./server", "./rpc"]) {
+        if (!pkg.exports?.[exp]) {
+          issues.push(`plugins/ef-harness/package.json missing export ${exp}`);
+        }
+      }
+    } catch {
+      issues.push("invalid JSON in plugins/ef-harness/package.json");
+    }
+  }
+  for (const rel of ["gui-experimental.cjs", "tui.js", "server.js", "rpc.js", "ef-harness.plugin.js"]) {
+    const full = path.join(resourcesRoot, "plugins", "ef-harness", "dist", rel);
+    if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+      issues.push(`missing or empty plugins/ef-harness/dist/${rel}`);
+    } else if (hasStubMarker(full)) {
+      issues.push(`stub marker in plugins/ef-harness/dist/${rel}`);
+    }
+  }
+
+  // 4. ef-cli(.exe)
+  const cliPath = resolveFusionCliPath(resourcesRoot, options.cliPath);
+  if (options.requireCli !== false) {
+    if (!cliPath) {
+      issues.push("missing ef-cli(.exe) in fusion bundle");
+    } else {
+      const stat = fs.statSync(cliPath);
+      if (stat.size < MIN_CLI_BYTES) {
+        issues.push(`ef-cli binary is too small (${stat.size} bytes): ${cliPath}`);
+      }
+      if (hasStubMarker(cliPath)) {
+        issues.push(`stub marker in ef-cli binary: ${cliPath}`);
+      }
+    }
+  }
+
+  // 5. Integrity manifest
+  if (options.verifyIntegrity !== false) {
+    try {
+      verifyFusionManifestCoverage(resourcesRoot);
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  return { ok: issues.length === 0, issues, resourcesRoot, cliPath };
+}
+
+/**
+ * Audits either a packaged fusion app directory (containing `resources/`) or a staged `resources/` directory.
+ *
+ * @param {string} target
+ * @param {{ requireCli?: boolean, cliPath?: string, verifyIntegrity?: boolean }} [options]
+ */
+export function auditFusionBundle(target, options = {}) {
+  const nestedResources = path.join(target, "resources");
+  const resourcesRoot = fs.existsSync(nestedResources) && fs.statSync(nestedResources).isDirectory()
+    ? nestedResources
+    : target;
+  return auditFusionResources(resourcesRoot, options);
 }

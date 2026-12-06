@@ -157,7 +157,7 @@ export function verifyIntegrityManifest(resourcesRoot, envelope = undefined) {
 }
 
 /** BundledBinaryIntegrityManifest — verify at harnessd startup (Task 132 AV repair hooks). */
-export function verifyBundledBinaryIntegrity(resourcesRoot) {
+export function verifyBundledBinaryIntegrity(resourcesRoot, options = {}) {
   const result = verifyIntegrityManifest(resourcesRoot);
   if (!result.ok) {
     const parts = [];
@@ -165,5 +165,36 @@ export function verifyBundledBinaryIntegrity(resourcesRoot) {
     if (result.tampered.length) parts.push(`tampered: ${result.tampered.join(", ")}`);
     throw new IntegrityManifestError(`Bundled binary integrity failed (${parts.join("; ")})`);
   }
+  const requiredPrefixes = options.requiredPrefixes ?? [];
+  if (requiredPrefixes.length > 0) {
+    const manifestPath = path.join(resourcesRoot, "integrity-manifest.json");
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const paths = (parsed.manifest?.files ?? []).map((entry) => entry.path);
+    const missingPrefixes = requiredPrefixes.filter(
+      (prefix) => !paths.some((entryPath) => entryPath.startsWith(prefix)),
+    );
+    if (missingPrefixes.length > 0) {
+      throw new IntegrityManifestError(
+        `Integrity manifest missing required fusion prefixes: ${missingPrefixes.join(", ")}`,
+      );
+    }
+  }
   return result;
+}
+
+export const FUSION_MANIFEST_REQUIRED_PREFIXES = [
+  "harnessd/",
+  "ef-renderer/",
+  "plugins/ef-harness/",
+];
+
+/**
+ * Verifies Ed25519 signature, SHA-256 hashes, and presence of all fusion bundle trees.
+ *
+ * @param {string} resourcesRoot
+ */
+export function verifyFusionManifestCoverage(resourcesRoot) {
+  return verifyBundledBinaryIntegrity(resourcesRoot, {
+    requiredPrefixes: FUSION_MANIFEST_REQUIRED_PREFIXES,
+  });
 }
