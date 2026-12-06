@@ -9,7 +9,7 @@ import { FTS_PENDING_META_KEY } from "../../src/migrations/rebuild.js";
 import { rehearseMigration } from "../../src/migrations/rehearse.js";
 import { MigrationRunner } from "../../src/migrations/runner.js";
 import { STATE_V3_MIGRATION_NAME } from "../../src/migrations/v3.js";
-import { GLOBAL_V3_MIGRATION_NAME, STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
+import { GLOBAL_EF_LINKS_MIGRATION_NAME, STATE_DURABLE_TURNS_MIGRATION_NAME } from "../../src/migrations/durable-turns.js";
 import {
   CODE_INDEX_V2_MIGRATION_NAME,
   GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME,
@@ -280,8 +280,8 @@ describe("forward-only migration", () => {
         `code-index:2:${CODE_INDEX_V2_MIGRATION_NAME}`,
         `global:2:${GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME}`,
         `state:3:${STATE_V3_MIGRATION_NAME}`,
-        `state:4:${STATE_V4_MIGRATION_NAME}`,
-        `global:3:${GLOBAL_V3_MIGRATION_NAME}`,
+        `state:4:${STATE_DURABLE_TURNS_MIGRATION_NAME}`,
+        `global:3:${GLOBAL_EF_LINKS_MIGRATION_NAME}`,
       ]);
       const runner = new MigrationRunner({
         globalDbPath: globalPath,
@@ -293,7 +293,7 @@ describe("forward-only migration", () => {
       });
       const startup = await runner.migrateOnStartup();
       expect(startup.toVersion).toBe(3);
-      expect(startup.applied.map((row) => row.name)).toEqual([GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME, GLOBAL_V3_MIGRATION_NAME]);
+      expect(startup.applied.map((row) => row.name)).toEqual([GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME, GLOBAL_EF_LINKS_MIGRATION_NAME]);
       expect(startup.backupPath).not.toBeNull();
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
@@ -302,7 +302,7 @@ describe("forward-only migration", () => {
       expect(opened.applied.map((row) => row.name)).toEqual([
         STATE_V2_MIGRATION_NAME,
         STATE_V3_MIGRATION_NAME,
-        STATE_V4_MIGRATION_NAME,
+        STATE_DURABLE_TURNS_MIGRATION_NAME,
       ]);
       expect(opened.backupPath).not.toBeNull();
       expect(userVersion(statePath, "state")).toBe(4);

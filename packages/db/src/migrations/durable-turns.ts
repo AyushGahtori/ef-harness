@@ -1,8 +1,8 @@
 import { SchemaInvariantError } from "./errors.js";
 import type { MigrationDefinition, SqliteConnection } from "./types.js";
 
-export const STATE_V4_MIGRATION_NAME = "state-v4-durable-turns-and-claims";
-export const GLOBAL_V3_MIGRATION_NAME = "global-v3-ef-links";
+export const STATE_DURABLE_TURNS_MIGRATION_NAME = "state-durable-turns-and-claims";
+export const GLOBAL_EF_LINKS_MIGRATION_NAME = "global-ef-links";
 
 /**
  * chat_turns used to be created at runtime (`CREATE TABLE IF NOT EXISTS` in the daemon), so the
@@ -77,10 +77,10 @@ function assertTable(conn: SqliteConnection, name: string): void {
   if (row === undefined) throw new SchemaInvariantError(`table ${name} was not created`);
 }
 
-export const stateV4Migration: MigrationDefinition = {
+export const stateDurableTurnsMigration: MigrationDefinition = {
   kind: "additive",
   version: 4,
-  name: STATE_V4_MIGRATION_NAME,
+  name: STATE_DURABLE_TURNS_MIGRATION_NAME,
   targetDb: "state",
   apply(conn) {
     conn.exec(CHAT_TURNS_BASE_SQL);
@@ -119,10 +119,10 @@ CREATE TABLE IF NOT EXISTS ef_links (
 CREATE INDEX IF NOT EXISTS ef_links_by_project ON ef_links(ef_project_id);
 `;
 
-export const globalV3Migration: MigrationDefinition = {
+export const globalEfLinksMigration: MigrationDefinition = {
   kind: "additive",
   version: 3,
-  name: GLOBAL_V3_MIGRATION_NAME,
+  name: GLOBAL_EF_LINKS_MIGRATION_NAME,
   targetDb: "global",
   apply(conn) {
     conn.exec(GLOBAL_V3_SQL);

@@ -1,18 +1,18 @@
 {
   "task": "Task-002",
-  "decision": "go",
+  "decision": "no-go",
   "systemNode": {
     "runtime": "node",
     "checks": [
       {
         "id": "runtime-identity",
         "pass": true,
-        "detail": "runtime=node electron=none node=24.16.0"
+        "detail": "runtime=node electron=none node=22.23.5"
       },
       {
         "id": "sqlite-version",
         "pass": true,
-        "detail": "3.53.0 meets minimum 3.43 and target 3.53"
+        "detail": "3.54.1 meets minimum 3.43 and target 3.53"
       },
       {
         "id": "constructor-options",
@@ -31,13 +31,13 @@
       },
       {
         "id": "named-parameter-prefixes",
-        "pass": true,
-        "detail": "prefixes=: @ $ bareDefault=accepted bareOff=rejected unknown=rejected queries=45"
+        "pass": false,
+        "detail": "bare names were accepted when allowBareNamedParameters was false"
       },
       {
         "id": "bigint",
-        "pass": true,
-        "detail": "default read throws; readBigInts returns bigint"
+        "pass": false,
+        "detail": "Value is too large to be represented as a JavaScript number: 9007199254740993"
       },
       {
         "id": "begin-immediate",
@@ -47,12 +47,12 @@
       {
         "id": "schema-suite-memory",
         "pass": true,
-        "detail": "67/67 SQLite 3.53.0 storage=memory skipped=0"
+        "detail": "67/67 SQLite 3.54.1 storage=memory skipped=0"
       },
       {
         "id": "schema-suite-wal",
         "pass": true,
-        "detail": "67/67 SQLite 3.53.0 walFiles=4 skipped=0"
+        "detail": "67/67 SQLite 3.54.1 walFiles=4 skipped=0"
       },
       {
         "id": "fts-contentless-trap",
@@ -82,7 +82,7 @@
       {
         "id": "vacuum-into-concurrent",
         "pass": true,
-        "detail": "bytes=59006976 vacuumIntoMs=775 quickCheckMs=78 integrityCheckMs=64 rows=12802"
+        "detail": "bytes=59006976 vacuumIntoMs=268 quickCheckMs=51 integrityCheckMs=38 rows=12802"
       },
       {
         "id": "vacuum-into-destination",
@@ -92,7 +92,7 @@
       {
         "id": "worker-terminate",
         "pass": true,
-        "detail": "terminateMs=3 PASSIVE=2ms RESTART=0ms TRUNCATE=0ms handlesReleased=yes"
+        "detail": "terminateMs=2 PASSIVE=1ms RESTART=0ms TRUNCATE=0ms handlesReleased=yes"
       },
       {
         "id": "worker-inflight-call",
@@ -102,7 +102,7 @@
       {
         "id": "driver-parity",
         "pass": true,
-        "detail": "equal=yes nodeMs=15 fallbackMs=20 sample={\"count\":1000,\"name\":\"row-0\",\"length\":5,\"mode\":\"wal\"}"
+        "detail": "equal=yes nodeMs=18 fallbackMs=22 sample={\"count\":1000,\"name\":\"row-0\",\"length\":5,\"mode\":\"wal\"}"
       },
       {
         "id": "native-addons",
@@ -111,28 +111,28 @@
       }
     ],
     "notes": {
-      "sqliteVersion": "3.53.0",
+      "sqliteVersion": "3.54.1",
       "electronVersion": null,
-      "nodeVersion": "24.16.0",
-      "vacuumIntoMs": 775,
-      "quickCheckMs": 78,
-      "integrityCheckMs": 64,
+      "nodeVersion": "22.23.5",
+      "vacuumIntoMs": 268,
+      "quickCheckMs": 51,
+      "integrityCheckMs": 38,
       "syntheticBytes": 59006976,
-      "chunkedTerminateMs": 3,
+      "chunkedTerminateMs": 2,
       "truncateMs": 0,
       "blockingTerminateMs": 281,
-      "nodeDriverMs": 15,
-      "fallbackDriverMs": 20,
+      "nodeDriverMs": 18,
+      "fallbackDriverMs": 22,
       "parityEqual": true,
       "nativeAddonCount": 0,
       "contentlessLikeRows": 0,
       "iteratorErrcode": 6,
       "busyErrcode": 5,
-      "unsafeInteger": "throws-unless-readBigInts",
-      "bareNames": "default-accepts-bare-and-prefixed",
+      "unsafeInteger": null,
+      "bareNames": null,
       "sameConnectionDataVersion": "unchanged"
     },
-    "passed": true
+    "passed": false
   },
   "electron": {
     "runtime": "electron",
@@ -215,7 +215,7 @@
       {
         "id": "vacuum-into-concurrent",
         "pass": true,
-        "detail": "bytes=59006976 vacuumIntoMs=876 quickCheckMs=69 integrityCheckMs=57 rows=12802"
+        "detail": "bytes=59006976 vacuumIntoMs=185 quickCheckMs=37 integrityCheckMs=33 rows=12802"
       },
       {
         "id": "vacuum-into-destination",
@@ -225,17 +225,17 @@
       {
         "id": "worker-terminate",
         "pass": true,
-        "detail": "terminateMs=3 PASSIVE=7ms RESTART=0ms TRUNCATE=8ms handlesReleased=yes"
+        "detail": "terminateMs=2 PASSIVE=4ms RESTART=0ms TRUNCATE=1ms handlesReleased=yes"
       },
       {
         "id": "worker-inflight-call",
         "pass": true,
-        "detail": "inFlightTerminateMs=327 (sqlite3_interrupt is not exposed; terminate waits for the current call)"
+        "detail": "inFlightTerminateMs=397 (sqlite3_interrupt is not exposed; terminate waits for the current call)"
       },
       {
         "id": "driver-parity",
         "pass": true,
-        "detail": "equal=yes nodeMs=12 fallbackMs=24 sample={\"count\":1000,\"name\":\"row-0\",\"length\":5,\"mode\":\"wal\"}"
+        "detail": "equal=yes nodeMs=12 fallbackMs=14 sample={\"count\":1000,\"name\":\"row-0\",\"length\":5,\"mode\":\"wal\"}"
       },
       {
         "id": "native-addons",
@@ -247,15 +247,15 @@
       "sqliteVersion": "3.54.1",
       "electronVersion": "45.3.4",
       "nodeVersion": "24.22.3",
-      "vacuumIntoMs": 876,
-      "quickCheckMs": 69,
-      "integrityCheckMs": 57,
+      "vacuumIntoMs": 185,
+      "quickCheckMs": 37,
+      "integrityCheckMs": 33,
       "syntheticBytes": 59006976,
-      "chunkedTerminateMs": 3,
-      "truncateMs": 8,
-      "blockingTerminateMs": 327,
+      "chunkedTerminateMs": 2,
+      "truncateMs": 1,
+      "blockingTerminateMs": 397,
       "nodeDriverMs": 12,
-      "fallbackDriverMs": 24,
+      "fallbackDriverMs": 14,
       "parityEqual": true,
       "nativeAddonCount": 0,
       "contentlessLikeRows": 0,

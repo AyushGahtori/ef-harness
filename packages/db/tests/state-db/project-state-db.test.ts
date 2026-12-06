@@ -29,7 +29,7 @@ import {
 import { openStateConnection } from "../../src/state-db/sqlite-session.js";
 import { STATE_V2_MIGRATION_NAME } from "../../src/migrations/v2.js";
 import { STATE_V3_MIGRATION_NAME } from "../../src/migrations/v3.js";
-import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
+import { STATE_DURABLE_TURNS_MIGRATION_NAME } from "../../src/migrations/durable-turns.js";
 
 const require = createRequire(import.meta.url);
 const opened: ProjectStateDb[] = [];
@@ -89,7 +89,7 @@ describe("state-db bootstrap", () => {
       }),
       expect.objectContaining({
         version: 4,
-        name: STATE_V4_MIGRATION_NAME,
+        name: STATE_DURABLE_TURNS_MIGRATION_NAME,
         kind: "additive",
         appVersion: "0.0.0",
         appliedAt: clock,
