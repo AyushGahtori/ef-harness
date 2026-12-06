@@ -31,6 +31,13 @@ export interface CallOptions {
   readonly timeoutMs?: number;
 }
 
+export interface HostRegistrationOptions {
+  readonly kind?: string;
+  readonly capabilities: readonly string[];
+}
+
+export type HostRequestHandler = (method: string, params: unknown) => Promise<unknown>;
+
 /**
  * The plugin's one connection to harnessd. It owns the `NamedPipeClient` (hello, heartbeat, reconnect) and adds
  * what the plugin needs on top: `events.subscribe` that resumes from the last seen sequence after every
@@ -44,6 +51,8 @@ export class HarnessdClient extends EventEmitter {
   private epoch = 0;
   private subscribed = false;
   private closed = false;
+  private hostRegistration: HostRegistrationOptions | null = null;
+  private hostRequestHandler: HostRequestHandler | null = null;
   /** Awaited before every public call: lets the plugin start harnessd lazily and retry a failed start. */
   gate: (() => Promise<void>) | undefined;
   /**
@@ -68,11 +77,15 @@ export class HarnessdClient extends EventEmitter {
       backoffMaxMs: 2_000,
     });
     this.pipe.on("events", (params: unknown) => this.onBatch(params));
+    this.pipe.on("notification", (notification: unknown) => this.onNotification(notification));
     this.pipe.on("connected", () => {
       this.subscribed = false;
       this.emit("connected");
       void this.subscribe().catch((error: unknown) => {
         this.log("client.subscribe_failed", { error: String(error) });
+      });
+      void this.registerHostIfConfigured().catch((error: unknown) => {
+        this.log("client.host_register_failed", { error: String(error) });
       });
     });
     this.pipe.on("disconnected", () => {
@@ -105,6 +118,20 @@ export class HarnessdClient extends EventEmitter {
   /** Resolves once the daemon accepted `session.hello`. */
   async connect(): Promise<void> {
     await this.pipe.start();
+  }
+
+  /**
+   * Registers this client as a reverse-channel host (Fusion H2) and re-registers automatically
+   * whenever the pipe reconnects.
+   */
+  registerHost(options: HostRegistrationOptions, handler: HostRequestHandler): void {
+    this.hostRegistration = options;
+    this.hostRequestHandler = handler;
+    if (this.pipe.connected) {
+      void this.registerHostIfConfigured().catch((error: unknown) => {
+        this.log("client.host_register_failed", { error: String(error) });
+      });
+    }
   }
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}, options: CallOptions = {}): Promise<T> {
@@ -167,6 +194,48 @@ export class HarnessdClient extends EventEmitter {
       } catch (error) {
         this.log("client.listener_failed", { type: event.type, error: String(error) });
       }
+    }
+  }
+
+  private async registerHostIfConfigured(): Promise<void> {
+    if (!this.hostRegistration || this.closed || !this.pipe.connected) return;
+    await this.rawCall("host.register", {
+      kind: this.hostRegistration.kind ?? "opencode",
+      capabilities: [...this.hostRegistration.capabilities],
+    });
+  }
+
+  private onNotification(raw: unknown): void {
+    if (!raw || typeof raw !== "object") return;
+    const note = raw as { method?: unknown; params?: unknown };
+    if (note.method !== "host.request") return;
+    const params = note.params && typeof note.params === "object" ? (note.params as Record<string, unknown>) : {};
+    const requestId = typeof params.requestId === "string" ? params.requestId : "";
+    const method = typeof params.method === "string" ? params.method : "";
+    if (!requestId || !method) return;
+    void this.dispatchHostRequest(requestId, method, params.params);
+  }
+
+  private async dispatchHostRequest(requestId: string, method: string, params: unknown): Promise<void> {
+    const handler = this.hostRequestHandler;
+    if (!handler) {
+      await this.rawCall("host.respond", {
+        requestId,
+        ok: false,
+        error: { code: "host_unhandled", message: `No host handler for ${method}` },
+      }).catch(() => undefined);
+      return;
+    }
+    try {
+      const result = await handler(method, params);
+      await this.rawCall("host.respond", { requestId, ok: true, result });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.rawCall("host.respond", {
+        requestId,
+        ok: false,
+        error: { code: "host_error", message },
+      }).catch(() => undefined);
     }
   }
 }

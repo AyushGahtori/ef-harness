@@ -1,4 +1,4 @@
-import { anthropicCacheControl, cachingEnabled } from "./cache-policy.js";
+import { AnthropicBreakpointBudget, anthropicCacheControl, cachingEnabled } from "./cache-policy.js";
 import { assertRoute } from "./profiles.js";
 import { classifyProviderFailure } from "./errors.js";
 import { asRecord, asString, parseJsonRecord, type SseFrame } from "./sse.js";
@@ -49,6 +49,7 @@ export function prepareAnthropicMessages(
   const opaque = new Set<unknown>();
   const caching = cachingEnabled(request.cache);
   const control = anthropicCacheControl(request.cache);
+  const breakpoints = new AnthropicBreakpointBudget();
   const body: Record<string, unknown> = {
     model: request.model,
     max_tokens: request.maxOutputTokens ?? request.profile.maxOutputTokens,
@@ -57,7 +58,11 @@ export function prepareAnthropicMessages(
     // zone is left out. The other zone keeps its breakpoint.
     system: [request.prefix.zone1, request.prefix.zone2]
       .filter((text) => text.trim().length > 0)
-      .map((text) => ({ type: "text", text, ...(caching ? { cache_control: control } : {}) })),
+      .map((text) => ({
+        type: "text",
+        text,
+        ...(caching && breakpoints.take() ? { cache_control: control } : {}),
+      })),
     messages: request.messages
       .filter((message) => message.role !== "system")
       .map((message) => toAnthropicMessage(message, opaque)),
@@ -73,15 +78,21 @@ export function prepareAnthropicMessages(
     // Breakpoint budget (max four): system zone 1, system zone 2, last tool, conversation tail.
     // Tools come first in the cached prefix, so one marker on the last tool covers all of them.
     const last = tools[tools.length - 1];
-    if (caching && last !== undefined) tools[tools.length - 1] = { ...last, cache_control: control };
+    if (caching && last !== undefined && breakpoints.take()) {
+      tools[tools.length - 1] = { ...last, cache_control: control };
+    }
     body.tools = tools;
   }
-  if (caching) markConversationTail(body.messages as Record<string, unknown>[], control);
+  if (caching && breakpoints.take()) markConversationTail(body.messages as Record<string, unknown>[], control);
   if (request.temperature !== undefined) body.temperature = request.temperature;
   return {
     url: joinUrl(options.baseUrl, "/v1/messages"),
     headers: identityHeaders(
-      { "x-api-key": options.apiKey, "anthropic-version": "2023-06-01" },
+      {
+        "x-api-key": options.apiKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "interleaved-thinking-2025-05-14",
+      },
       request.clientRequestId,
       request.idempotencyKey,
     ),

@@ -7,10 +7,40 @@ export const DEEPSEEK_PRO_MODEL = "deepseek-v4-pro" as const;
 export const DEEPSEEK_MAX_OUTPUT_TOKENS = 393_216 as const;
 export const OPENAI_MAX_OUTPUT_TOKENS = 128_000 as const;
 export const DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS = 64_000 as const;
+export const OPENCODE_HOST_MODEL_PREFIX = "opencode:" as const;
+
+export interface ParsedHostModelRef {
+  readonly providerID: string;
+  readonly modelID: string;
+  readonly raw: string;
+}
+
+/**
+ * Parses a role model string like `opencode:<providerID>/<modelID>`.
+ * Returns null for direct EF vault models (e.g. `deepseek-flash`).
+ */
+export function parseOpenCodeHostModel(model: string | undefined): ParsedHostModelRef | null {
+  if (!model) return null;
+  const trimmed = model.trim();
+  if (!trimmed.startsWith(OPENCODE_HOST_MODEL_PREFIX)) return null;
+  const rest = trimmed.slice(OPENCODE_HOST_MODEL_PREFIX.length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0 || slash >= rest.length - 1) return null;
+  const providerID = rest.slice(0, slash).trim();
+  const modelID = rest.slice(slash + 1).trim();
+  if (!providerID || !modelID) return null;
+  return { providerID, modelID, raw: trimmed };
+}
+
+export function isOpenCodeHostModel(model: string | undefined): boolean {
+  return parseOpenCodeHostModel(model) !== null;
+}
 
 export function outputCeilingForProvider(provider: string): number {
-  if (provider === "openai") return OPENAI_MAX_OUTPUT_TOKENS;
-  if (provider === "deepseek") return DEEPSEEK_MAX_OUTPUT_TOKENS;
+  const host = parseOpenCodeHostModel(provider);
+  const effective = host ? host.providerID : provider.startsWith(OPENCODE_HOST_MODEL_PREFIX) ? provider.slice(OPENCODE_HOST_MODEL_PREFIX.length) : provider;
+  if (effective === "openai") return OPENAI_MAX_OUTPUT_TOKENS;
+  if (effective === "deepseek") return DEEPSEEK_MAX_OUTPUT_TOKENS;
   return DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS;
 }
 
