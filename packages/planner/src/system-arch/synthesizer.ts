@@ -8,6 +8,7 @@ import {
 import { DeterministicArchConsistencyGate } from "./consistency-gate.js";
 import { quoteSkeletonDiagrams } from "./mermaid-syntax.js";
 import { skeletonDraft } from "./persist-skeleton.js";
+import { countTokens } from "../slicer/tokens.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { ArchitectureStore, openArchitectureStore, type NodeDraft } from "./state-db.js";
 import {
@@ -16,6 +17,7 @@ import {
   type ArchitectModelPort,
   type ArchitectRequestKind,
   type ArchitectureViolation,
+  type SettledRequirement,
   type SynthesisInput,
   type SynthesisResult,
   type SystemSkeleton,
@@ -377,6 +379,143 @@ const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   "- Every adr.justified_by must be non-empty and cite supplied decision or research IDs.",
 ].join("\n");
 
+/**
+ * Token budget per prompt section (whitespace tokens, as `countTokens` counts them). Over budget, whole
+ * lowest-relevance items are dropped and their ids listed on an `omitted:` line; no item is cut mid-text.
+ */
+export const ARCHITECT_PROMPT_BUDGET = {
+  decisions: 6_000,
+  requirements: 9_000,
+  research: 3_000,
+  rules: 3_000,
+} as const;
+
+const BASIS_RANK: Readonly<Record<string, number>> = {
+  explicit: 0,
+  derived: 1,
+  delegated: 1,
+  observed: 2,
+  defaulted: 3,
+  proposed: 4,
+};
+const KIND_RANK: Readonly<Record<string, number>> = { spec_item: 0, rule: 0, journey: 1, edge_case: 2 };
+/** Words of leading text two requirements must share to be listed under one header. */
+const GROUP_KEY_WORDS = 3;
+const MIN_SHARED_LEAD_WORDS = 2;
+
+interface Entry {
+  readonly id: string;
+  readonly text: string;
+  /** Lower is kept first when a section is over budget. */
+  readonly rank: number;
+  readonly order: number;
+}
+
+/** Keeps entries in their rank order until the budget is spent; returns what was kept and what was dropped. */
+function fitBudget<E extends Entry>(entries: readonly E[], budget: number, costOf: (entry: E) => number): { kept: E[]; omitted: E[] } {
+  const ranked = [...entries].sort((a, b) => a.rank - b.rank || a.order - b.order);
+  const kept: E[] = [];
+  const omitted: E[] = [];
+  let used = 0;
+  for (const entry of ranked) {
+    const cost = costOf(entry);
+    if (used + cost > budget && kept.length > 0) {
+      omitted.push(entry);
+      continue;
+    }
+    used += cost;
+    kept.push(entry);
+  }
+  kept.sort((a, b) => a.order - b.order);
+  omitted.sort((a, b) => a.order - b.order);
+  return { kept, omitted };
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function omittedLine(omitted: readonly Entry[]): string[] {
+  return omitted.length === 0
+    ? []
+    : [`omitted (${omitted.length}, still in scope; place each with the best-matching feature): ${omitted.map((entry) => entry.id).join(", ")}`];
+}
+
+function wordsOf(text: string): string[] {
+  return text.length === 0 ? [] : text.split(" ");
+}
+
+/** The leading words every text starts with (case-sensitive, whole words). */
+function commonLead(texts: readonly string[]): string[] {
+  const split = texts.map(wordsOf);
+  const first = split[0] ?? [];
+  let length = first.length;
+  for (const words of split.slice(1)) {
+    let shared = 0;
+    while (shared < length && shared < words.length && words[shared] === first[shared]) shared += 1;
+    length = shared;
+  }
+  return first.slice(0, length);
+}
+
+/**
+ * Requirements grouped by kind and subject. A group states its shared lead-in once in a header and then
+ * lists `id: delta`. A title that only repeats the start of the text is not printed.
+ */
+export function buildRequirementSection(requirements: readonly SettledRequirement[], budget: number): string[] {
+  const entries = requirements.map((item, order): Entry & { kind: string } => {
+    const text = oneLine(item.text);
+    const title = oneLine(item.title);
+    const body = title.length === 0 || text.startsWith(title) || title.startsWith(text) ? text : `${title} — ${text}`;
+    return { id: item.id, text: body, kind: item.kind, rank: (KIND_RANK[item.kind] ?? 1) * 10 + (BASIS_RANK[item.basis] ?? 2), order };
+  });
+  const { kept, omitted } = fitBudget(entries, budget, (entry) => countTokens(entry.text) + 2);
+  const byKind = new Map<string, (Entry & { kind: string })[]>();
+  for (const entry of kept) {
+    const list = byKind.get(entry.kind) ?? [];
+    list.push(entry);
+    byKind.set(entry.kind, list);
+  }
+  const lines: string[] = [];
+  for (const [kind, items] of byKind) {
+    const groups = new Map<string, (Entry & { kind: string })[]>();
+    for (const item of items) {
+      const key = wordsOf(item.text).slice(0, GROUP_KEY_WORDS).join(" ");
+      const list = groups.get(key) ?? [];
+      list.push(item);
+      groups.set(key, list);
+    }
+    const loose: (Entry & { kind: string })[] = [];
+    for (const group of groups.values()) {
+      const lead = group.length >= 2 ? commonLead(group.map((item) => item.text)) : [];
+      if (lead.length < MIN_SHARED_LEAD_WORDS) {
+        loose.push(...group);
+        continue;
+      }
+      lines.push(`${kind} — ${group.length} items starting "${lead.join(" ")}":`);
+      for (const item of group) lines.push(`- ${item.id}: ${wordsOf(item.text).slice(lead.length).join(" ") || "(as stated above)"}`);
+    }
+    if (loose.length > 0) {
+      lines.push(`${kind} — other:`);
+      loose.sort((a, b) => a.order - b.order);
+      for (const item of loose) lines.push(`- ${item.id}: ${item.text}`);
+    }
+  }
+  return [...lines, ...omittedLine(omitted)];
+}
+
+function buildListSection<T extends { readonly id: string }>(
+  items: readonly T[],
+  budget: number,
+  render: (item: T) => string,
+  rank: (item: T) => number,
+): string[] {
+  if (items.length === 0) return ["- (none)"];
+  const entries = items.map((item, order): Entry => ({ id: item.id, text: render(item), rank: rank(item), order }));
+  const { kept, omitted } = fitBudget(entries, budget, (entry) => countTokens(entry.text));
+  return [...kept.map((entry) => entry.text), ...omittedLine(omitted)];
+}
+
 /** The stable part of every request of one run: guide, decisions, requirements, research, rules. */
 export function buildSynthesisInput(input: SynthesisInput): string {
   const lines = [
@@ -387,27 +526,28 @@ export function buildSynthesisInput(input: SynthesisInput): string {
     SYSTEM_ARCHITECT_SCHEMA_GUIDE,
     `mode: ${input.mode}`,
     "decisions:",
-    ...input.decisions.map(
-      (item) => `- ${item.id} (${item.basis}): ${item.title} — ${truncatePromptText(item.text, 1_200)}`,
+    ...buildListSection(
+      input.decisions,
+      ARCHITECT_PROMPT_BUDGET.decisions,
+      (item) => `- ${item.id} (${item.basis}): ${oneLine(item.title)} — ${oneLine(item.text)}`,
+      (item) => BASIS_RANK[item.basis] ?? 2,
     ),
     `requirements (${input.requirements.length}):`,
-    ...input.requirements.map(
-      (item) =>
-        `- ${item.id} [${item.kind}]: ${truncatePromptText(item.title, 200)} — ${truncatePromptText(item.text, 800)}`,
-    ),
+    ...buildRequirementSection(input.requirements, ARCHITECT_PROMPT_BUDGET.requirements),
     "research:",
-    ...(input.researchFacts.length > 0
-      ? input.researchFacts.map(
-          (item) => `- ${item.id}: ${item.title} — ${truncatePromptText(item.text, 1_000)}`,
-        )
-      : ["- (none)"]),
+    ...buildListSection(
+      input.researchFacts,
+      ARCHITECT_PROMPT_BUDGET.research,
+      (item) => `- ${item.id}: ${oneLine(item.title)} — ${oneLine(item.text)}`,
+      () => 0,
+    ),
     "rules:",
-    ...(input.crossCuttingRules.length > 0
-      ? input.crossCuttingRules.map(
-          (item) =>
-            `- ${item.id} [${item.checkKind}] scope=${JSON.stringify(item.scope)}: ${truncatePromptText(item.text, 600)}`,
-        )
-      : ["- (none)"]),
+    ...buildListSection(
+      input.crossCuttingRules,
+      ARCHITECT_PROMPT_BUDGET.rules,
+      (item) => `- ${item.id} [${item.checkKind}] scope=${JSON.stringify(item.scope)}: ${oneLine(item.text)}`,
+      () => 0,
+    ),
   ];
   if ((input.observedSubsystems ?? []).length > 0) {
     lines.push(
@@ -483,8 +623,3 @@ export function applyRepairResponse(raw: string, baseDraft: string): RepairOutco
   }
 }
 
-function truncatePromptText(value: string, maxChars: number): string {
-  const singleLine = value.replace(/\s+/g, " ").trim();
-  if (singleLine.length <= maxChars) return singleLine;
-  return `${singleLine.slice(0, maxChars - 3)}...`;
-}
