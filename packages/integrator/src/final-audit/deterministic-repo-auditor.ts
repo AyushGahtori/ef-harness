@@ -1,4 +1,11 @@
-import type { CompletenessGateRunner, WorkspaceFile } from "@ef-harness/completeness-gate";
+import type {
+  BaselineDebtPort,
+  ChangedFile,
+  CompletenessGateRunner,
+  RegisteredAsset,
+  RegistrySnapshot,
+  WorkspaceFile,
+} from "@ef-harness/completeness-gate";
 import type { GitSafetyScanner } from "@ef-harness/git-engine";
 import type { CleanVerifierRunner, VerifyCandidateRequest } from "@ef-harness/verifier";
 import { INTEGRATION_REF } from "./constants.js";
@@ -23,15 +30,36 @@ export interface RepoAuditorDeps {
   readonly secrets?: SecretScannerPort;
 }
 
-function check(id: string, findings: readonly ConfirmedFinding[], suiteCases?: readonly SuiteCase[]): AuditCheck {
+function check(
+  id: string,
+  findings: readonly ConfirmedFinding[],
+  suiteCases?: readonly SuiteCase[],
+  advisoryFindings: readonly ConfirmedFinding[] = [],
+): AuditCheck {
   const base = {
     id,
     passed: findings.length === 0 && (suiteCases ? suiteCases.every((item) => item.passed) : true),
     llmTokens: 0 as const,
     findings,
+    ...(advisoryFindings.length > 0 ? { advisoryFindings } : {}),
   };
   if (suiteCases) return { ...base, suiteCases };
   return base;
+}
+
+/**
+ * What an existing repo contributes to the final audit. Without it the audit treats the whole
+ * repository as new (greenfield). With it, a finding the repo already had, in code the build did not
+ * change, is advisory legacy debt instead of a blocker.
+ */
+export interface FinalAuditBaseline {
+  readonly debt: BaselineDebtPort;
+  /** File content at the baseline commit, or null when the build added the file. */
+  readonly textAtBaseline: (path: string) => string | null;
+  /** Names and assets the repo already owned, so existing routes, tables and env vars are not "unregistered". */
+  readonly registry?: RegistrySnapshot;
+  readonly registeredAssets?: readonly RegisteredAsset[];
+  readonly publicFiles?: readonly string[];
 }
 
 /** Binds `@ef-harness/completeness-gate` `CompletenessGateRunner` (`C23`) into `StaticAuditGatePort`. */
@@ -44,6 +72,7 @@ export function bindCompletenessGateStaticAudit(
     readonly baseRef?: string;
     readonly candidateRef?: string;
     readonly entryPoints?: readonly string[];
+    readonly baseline?: FinalAuditBaseline;
   } = {},
 ): StaticAuditGatePort {
   const fixCostUnits = options.fixCostUnits ?? 1n;
@@ -59,11 +88,7 @@ export function bindCompletenessGateStaticAudit(
         actor: "integrator",
         baseRef: options.baseRef ?? INTEGRATION_REF,
         candidateRef: options.candidateRef ?? INTEGRATION_REF,
-        files: snapshot.files.map((file) => ({
-          path: file.path,
-          status: "modified" as const,
-          afterText: file.content,
-        })),
+        files: diffFor(snapshot, options.baseline),
         workspaceFiles,
         featureFiles: workspaceFiles,
         mergedTaskIds: [options.taskId ?? "final-audit"],
@@ -83,14 +108,15 @@ export function bindCompletenessGateStaticAudit(
         declaredSharedFiles: snapshot.files.map((file) => file.path),
         errorHandlingRequiresSurface: false,
         entryPoints: options.entryPoints ?? [snapshot.entryFile],
-        registeredAssets: [],
-        publicFiles: [],
+        registeredAssets: options.baseline?.registeredAssets ?? [],
+        publicFiles: options.baseline?.publicFiles ?? [],
         assetModuleSources: [],
         visibleExampleLiterals: [],
         deletionDeclared: false,
         justifiedTaskNotes: [],
-        registry: { names: [] },
+        registry: options.baseline?.registry ?? { names: [] },
         vaultSecrets: [],
+        ...(options.baseline ? { baselineDebt: options.baseline.debt } : {}),
       });
       const findings = report.findings.map((finding) =>
         makeFinding({
@@ -104,7 +130,19 @@ export function bindCompletenessGateStaticAudit(
           fixCostUnits,
         }),
       );
-      return { passed: report.passed, findings };
+      const advisoryFindings = (report.legacyFindings ?? []).map((finding) =>
+        makeFinding({
+          code: finding.ruleId,
+          kind: "layer_a",
+          severity: "low",
+          advisory: true,
+          filePath: finding.file,
+          lineStart: finding.line,
+          detail: `Legacy debt already in the repo: ${finding.message}`,
+          fixCostUnits,
+        }),
+      );
+      return { passed: report.passed, findings, advisoryFindings };
     },
   };
 }
@@ -177,7 +215,7 @@ export class DeterministicRepoAuditor {
   /** Level-2 static audit. Zero model tokens. */
   async staticAuditCheck(snapshot: RepoSnapshot): Promise<AuditCheck> {
     const report = await this.staticAudit.auditFeature(snapshot);
-    return check("A:static_audit", report.findings);
+    return check("A:static_audit", report.findings, undefined, report.advisoryFindings);
   }
 
   /** Full-repo secret scan standing in for or bound to `GitSafetyScanner`. */
@@ -249,11 +287,13 @@ export class DeterministicRepoAuditor {
 export function combineLayerA(checks: readonly AuditCheck[]): LayerAReport {
   const findings = checks.flatMap((item) => item.findings);
   const suite = checks.find((item) => item.id === "A:combined_test_suite");
+  const legacyDebt = checks.flatMap((item) => item.advisoryFindings ?? []);
   return {
     llmTokens: 0,
     passed: checks.every((item) => item.passed),
     checks,
     findings,
+    ...(legacyDebt.length > 0 ? { legacyDebt } : {}),
     suiteCases: suite?.suiteCases ?? [],
   };
 }
@@ -272,4 +312,15 @@ export function regressionsAgainst(baseline: readonly SuiteCase[], next: readonl
     }
   }
   return found;
+}
+
+/** One entry per file the audit looks at. With a baseline, only the lines the build changed count as new. */
+function diffFor(snapshot: RepoSnapshot, baseline: FinalAuditBaseline | undefined): ChangedFile[] {
+  return snapshot.files.flatMap((file): ChangedFile[] => {
+    if (!baseline) return [{ path: file.path, status: "modified" as const, afterText: file.content }];
+    const before = baseline.textAtBaseline(file.path);
+    if (before === null) return [{ path: file.path, status: "added" as const, afterText: file.content }];
+    if (before === file.content) return [];
+    return [{ path: file.path, status: "modified" as const, beforeText: before, afterText: file.content }];
+  });
 }

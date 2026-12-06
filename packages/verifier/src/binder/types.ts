@@ -67,9 +67,14 @@ export type BlindBinderOutput =
       };
     };
 
+/** Delta checks fail before the change. Preservation checks pass before and after. */
+export type CheckRole = "delta" | "preservation";
+
 export interface AcceptanceCheck {
   checkId: string;
   checkVersion: string;
+  /** Set by the planner on a repo that already has code. Preservation implies `isPreservationRegression`. */
+  checkRole?: CheckRole;
   isPreservationRegression?: boolean;
   entries: readonly ContractEntrySpec[];
   phase0Helpers?: readonly SetupHelper[];

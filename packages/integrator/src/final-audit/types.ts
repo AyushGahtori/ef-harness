@@ -131,6 +131,8 @@ export interface AuditCheck {
   readonly passed: boolean;
   readonly llmTokens: 0;
   readonly findings: readonly ConfirmedFinding[];
+  /** Debt the repo already had (brownfield). Listed for the user, never part of `passed`. */
+  readonly advisoryFindings?: readonly ConfirmedFinding[];
   readonly suiteCases?: readonly SuiteCase[];
 }
 
@@ -139,6 +141,8 @@ export interface LayerAReport {
   readonly passed: boolean;
   readonly checks: readonly AuditCheck[];
   readonly findings: readonly ConfirmedFinding[];
+  /** Legacy debt found in untouched code. Advisory: a cleanup sweep can take it later. */
+  readonly legacyDebt?: readonly ConfirmedFinding[];
   readonly suiteCases: readonly SuiteCase[];
 }
 
@@ -338,10 +342,12 @@ export interface StaticAuditGatePort {
     | {
         readonly passed: boolean;
         readonly findings: readonly ConfirmedFinding[];
+        readonly advisoryFindings?: readonly ConfirmedFinding[];
       }
     | Promise<{
         readonly passed: boolean;
         readonly findings: readonly ConfirmedFinding[];
+        readonly advisoryFindings?: readonly ConfirmedFinding[];
       }>;
 }
 

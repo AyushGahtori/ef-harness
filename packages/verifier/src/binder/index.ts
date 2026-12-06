@@ -17,6 +17,7 @@ export type {
   BinderMode,
   BinderWrite,
   BlindBinderOutput,
+  CheckRole,
   CandidateComparison,
   CheckRuntime,
   ContractEntrySpec,
@@ -78,6 +79,14 @@ export {
   kernelRun,
 } from "./red-before-green.js";
 export type { GateRequest, PostHocRequest } from "./red-before-green.js";
+
+export {
+  assertCheckRoleConsistent,
+  checkRoleOf,
+  isPreservationCheck,
+  validateModificationTaskChecks,
+} from "./check-roles.js";
+export type { ModificationCheckViolation, ModificationTaskChecks } from "./check-roles.js";
 
 export { FakeModelAdapter } from "./fake-model-adapter.js";
 export type { BinderModelAdapter, ScriptedBinderTurn } from "./fake-model-adapter.js";

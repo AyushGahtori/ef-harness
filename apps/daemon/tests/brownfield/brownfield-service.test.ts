@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createCompletenessGateRunner, type ChangedFile } from "@ef-harness/completeness-gate";
+import { verifierLeafAudit } from "@ef-harness/verifier";
 import { afterEach, describe, expect, it } from "vitest";
 import { l1Codemap, l2Cards, opening, repoProfile } from "@ef-harness/brownfield";
 import { bindNameRegistry, openProjectStateDb } from "@ef-harness/db";
 import { maybeRunBrownfieldOnOpen } from "../../src/bootstrap/m5-wiring.js";
+import { brownfieldGateInput, brownfieldLeafAuditFields } from "../../src/brownfield/brownfield-gate-input.js";
 import { readBaselineDebt } from "../../src/brownfield/baseline-debt.js";
 import type { BrownfieldTestHealthPort } from "../../src/brownfield/baseline-test-health.js";
 import { BrownfieldServiceHost } from "../../src/brownfield/brownfield-service-host.js";
@@ -184,6 +187,50 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
     // Baseline debt belongs to the baseline commit, so a later commit does not rescan or rewrite it.
     expect(readBaselineDebt(project.stateDb)).toEqual(debtBefore);
     expect(types(project.events)).not.toContain("brownfield.debt.started");
+  });
+
+  it("follows the repo after the first open: new names are registered, removed ones released, drift is reported", async () => {
+    const fixture = createSemiBuiltVibeApp();
+    closers.unshift(() => fixture.cleanup());
+    const project = openProject(fixture);
+    await project.service.run();
+    const registry = bindNameRegistry(project.stateDb);
+    registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/dashboard", feature: "dash" });
+    const claim = (feature: string, route: string) => () =>
+      registry.publishNode({ id: `feature:${feature}`, nodeKind: "arch_node", title: feature, feature, names: [{ kind: "http_route", value: route }] });
+
+    fixture.write("app/api/invoices/route.ts", "export async function GET() { return Response.json([]); }\n");
+    fixture.remove("app/api/orders/[id]/route.ts");
+    fixture.commit("feat: invoices api, drop orders by id");
+    project.events.length = 0;
+    await project.service.run();
+
+    registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/invoices", feature: "inv" });
+    expect(claim("inv", "/api/invoices")).toThrow(/is owned by brownfield:names:http_route/);
+    const drift = project.events.find((event) => event.type === "brownfield.today.drifted");
+    expect(drift?.payload).toMatchObject({ added: ["http_route /api/invoices"], removed: ["http_route /api/orders/[id]"] });
+    // The stored profile stays pinned to the baseline while a plan may be running.
+    expect(repoProfile.readRepoProfile(project.stateDb)?.observedNames.map((n) => n.value)).toContain("/api/orders/[id]");
+    expect(project.events.find((event) => event.type === "brownfield.names.seeded")?.payload).toMatchObject({ skipped: 0 });
+    // The route the repo dropped is free again.
+    registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/orders", feature: "orders-v2" });
+    expect(claim("orders-v2", "/api/orders/[id]")).not.toThrow();
+    // An unchanged repo does not churn the registry on the next open.
+    const revBefore = project.stateDb.writer.get("SELECT MAX(rev) AS rev FROM change_sets");
+    project.events.length = 0;
+    await project.service.run();
+    expect(project.stateDb.writer.get("SELECT MAX(rev) AS rev FROM change_sets")).toEqual(revBefore);
+  });
+
+  it("a manual rescan rebuilds the index even when nothing changed", async () => {
+    const fixture = createSemiBuiltVibeApp();
+    closers.unshift(() => fixture.cleanup());
+    const project = openProject(fixture);
+    await project.service.run();
+    expect((await project.service.run())?.rescan).toBe("unchanged");
+    const forced = await project.service.run({ force: true });
+    expect(forced?.rescan).toBe("full");
+    expect(forced?.indexedFiles).toBeGreaterThan(5);
   });
 
   it("notices uncommitted edits and untracked files on open", async () => {
@@ -397,5 +444,36 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
     expect(fs.existsSync(path.join(project.rootDir, "projects", "vibe", "code-index.db"))).toBe(true);
     // The real test-health port is wired, and skips this repo because it declares dependencies.
     expect(events.find((event) => event.type === "brownfield.test_health.skipped")).toBeDefined();
+  });
+  it("a worker editing an old file is judged only on what it changed (F-SB-04 in the daemon)", async () => {
+    const fixture = createSemiBuiltVibeApp();
+    closers.unshift(() => fixture.cleanup());
+    const project = openProject(fixture);
+    await project.service.run();
+
+    const input = brownfieldGateInput({ stateDb: project.stateDb, workspaceDir: fixture.root });
+    expect(input).not.toBeNull();
+    expect(input?.registry.names.length).toBeGreaterThan(0);
+    expect(input?.textAtBaseline("components/orders-table.tsx")).toContain("paginate this table");
+    expect(input?.textAtBaseline("does/not/exist.ts")).toBeNull();
+
+    const before = fs.readFileSync(path.join(fixture.root, "components/orders-table.tsx"), "utf8");
+    const after = before.replace("<td>{order.id}</td>", "<td>{order.id}</td><td>{String(order.id).length}</td>");
+    const file: ChangedFile = { path: "components/orders-table.tsx", status: "modified", beforeText: before, afterText: after };
+    const audit = (withBaseline: boolean) =>
+      createCompletenessGateRunner().runLeafStaticAudit(
+        verifierLeafAudit({
+          taskId: "edit-table",
+          files: [file],
+          workspaceFiles: [{ path: file.path, content: after }],
+          writeScope: ["components/**"],
+          ...(withBaseline ? brownfieldLeafAuditFields(input) : {}),
+        }),
+      );
+    const legacyBlocked = audit(false);
+    const scoped = audit(true);
+    expect(legacyBlocked.passed).toBe(false);
+    expect(scoped.passed).toBe(true);
+    expect(scoped.legacyFindings?.length).toBeGreaterThan(0);
   });
 });

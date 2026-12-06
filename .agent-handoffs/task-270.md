@@ -48,3 +48,13 @@ See the PR description.
 - Baseline debt is scanned once per baseline commit (not per HEAD): later commits are the harness's own work. Gates (B2) should read `baseline_debt` to tell old debt from new.
 - L2 cards are priced on open but never run automatically; `runL2` is called by the opening flow once a request exists. The opening controller is not yet instantiated by the daemon (B3).
 - Migration v5 may collide with the harnessd durable-projects thread; renumber on merge.
+
+## B2 (baseline-aware gates) — added in the follow-up PR
+
+- Migration numbers are final: durable-turns 4, component-kind 5, baseline-debt 6 (the "v5" note above is out of date).
+- `@ef-harness/completeness-gate`: `BaselineDebtPort`, `baselineDebtFingerprint`, `scanBaselineDebtFindings`. `LeafAuditInput.baselineDebt` makes the gate judge only changed hunks plus new fingerprints; known debt lands in `report.legacyFindings` and `receipt.legacyDebtCount`. Without the port nothing changes (greenfield).
+- `BASELINE_DEBT_SCAN_VERSION = 2`: the baseline scan uses the gate's own rules, so fingerprints match a later diff audit. Older rows are superseded on the next open.
+- `@ef-harness/integrator`: `FinalAuditBaseline` for `bindCompletenessGateStaticAudit`; legacy debt becomes advisory findings and `LayerAReport.legacyDebt`, and the landing summary says it was left alone.
+- `apps/daemon/src/brownfield/brownfield-gate-input.ts`: `brownfieldGateInput(runtime)` (null for greenfield) and `brownfieldLeafAuditFields`. Used at the task, verify and merge leaf audits and the final audit.
+- `@ef-harness/verifier`: `AcceptanceCheck.checkRole` (`delta` | `preservation`), `validateModificationTaskChecks` (≥1 delta check per modification task). Nothing authors `checkRole` yet: the planner and oracle author must set it (B4).
+- Still open: test health needs dependency provisioning; `ownsBaselineDebtPaths` is accepted by the gate but no task type sets it yet (cleanup tasks, B4).

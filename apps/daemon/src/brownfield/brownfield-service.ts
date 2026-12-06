@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { l0Scan, l1Codemap, l2Cards, opening, repoProfile } from "@ef-harness/brownfield";
 import { CodeIndexDb, bindKnowledgeGraph, bindNameRegistry, type ProjectStateDb } from "@ef-harness/db";
-import { readBaselineDebt, scanBaselineDebt, storeBaselineDebt } from "./baseline-debt.js";
+import { BASELINE_DEBT_SCAN_VERSION, readBaselineDebt, scanBaselineDebt, storeBaselineDebt } from "./baseline-debt.js";
 import {
   isBaselineGreen,
   isSkipped,
@@ -17,6 +17,7 @@ export const BROWNFIELD_STATE_META_KEY = "brownfield.b1.state" as const;
 export const BROWNFIELD_ASSETS_META_KEY = "brownfield.assets" as const;
 export const BROWNFIELD_CONVENTIONS_META_KEY = "brownfield.conventions" as const;
 export const BROWNFIELD_TEST_HEALTH_META_KEY = "brownfield.test_health" as const;
+export const BROWNFIELD_NAMES_META_KEY = "brownfield.names" as const;
 export const BROWNFIELD_L2_ESTIMATE_META_KEY = "brownfield.l2.estimate" as const;
 const STATE_SCHEMA = "brownfield-b1-state@1" as const;
 const SHARED_FEATURE = "shared" as const;
@@ -42,6 +43,8 @@ interface BrownfieldServiceState {
   readonly indexKey: string;
   /** Baseline commit the stored debt was scanned for. */
   readonly debtBaselineCommit: string | null;
+  /** Which scan rules wrote the stored debt (see `BASELINE_DEBT_SCAN_VERSION`). */
+  readonly debtScanVersion?: number;
   /** Baseline commit the stored test health was measured for. */
   readonly testHealthCommit: string | null;
   readonly completedAtMs: number;
@@ -128,10 +131,13 @@ export class BrownfieldService {
     this.now = options.now ?? (() => Date.now());
   }
 
-  /** Runs one pass. Calls made while a pass is running share that pass instead of starting another. */
-  run(): Promise<BrownfieldServiceSummary | null> {
+  /**
+   * Runs one pass. Calls made while a pass is running share that pass instead of starting another.
+   * `force` is the manual "Rescan": the index is rebuilt from scratch even when nothing changed.
+   */
+  run(options: { readonly force?: boolean } = {}): Promise<BrownfieldServiceSummary | null> {
     if (this.running) return this.running;
-    const pass = this.runOnce().finally(() => {
+    const pass = this.runOnce(options.force === true).finally(() => {
       this.running = null;
     });
     this.running = pass;
@@ -205,13 +211,13 @@ export class BrownfieldService {
     });
   }
 
-  private async runOnce(): Promise<BrownfieldServiceSummary | null> {
+  private async runOnce(force: boolean): Promise<BrownfieldServiceSummary | null> {
     const { stateDb, emit, projectId, workspaceDir } = this.options;
     const profile = repoProfile.readRepoProfile(stateDb);
     if (!repoProfile.isExistingRepo(profile)) return null;
 
     const gitState = this.git.readState(workspaceDir);
-    const previous = this.readState();
+    const previous = force ? null : this.readState();
     const indexKey = indexKeyFor(gitState.headSha, gitState.dirtyPaths, gitState.dirtyHash);
     const failedSteps: string[] = [];
     emit("brownfield.service.started", { projectId, headSha: gitState.headSha, dirtyFiles: gitState.dirtyPaths.length });
@@ -234,15 +240,16 @@ export class BrownfieldService {
       }
     }
 
-    const names = await this.step("names", failedSteps, () => this.seedNames(profile, profile.baselineCommit));
+    const names = await this.step("names", failedSteps, () => this.seedNames(profile));
     const assets = await this.step("assets", failedSteps, () => this.recordAssets());
     await this.step("conventions", failedSteps, () => this.recordConventions());
 
-    let debtCommit = previous?.debtBaselineCommit ?? null;
+    const debtOutdated = previous !== null && previous.debtScanVersion !== BASELINE_DEBT_SCAN_VERSION;
+    let debtCommit = debtOutdated ? null : (previous?.debtBaselineCommit ?? null);
     let openDebt: number | null = null;
     const baselineKey = profile.baselineCommit ?? gitState.headSha;
     if (baselineKey !== null && debtCommit !== baselineKey) {
-      const debt = await this.step("baseline_debt", failedSteps, () => this.scanDebt(baselineKey));
+      const debt = await this.step("baseline_debt", failedSteps, () => this.scanDebt(baselineKey, debtOutdated));
       if (debt) {
         debtCommit = baselineKey;
         openDebt = debt.open;
@@ -269,6 +276,7 @@ export class BrownfieldService {
         dirtyPaths: gitState.dirtyPaths,
         indexKey,
         debtBaselineCommit: debtCommit,
+        debtScanVersion: BASELINE_DEBT_SCAN_VERSION,
         testHealthCommit,
         completedAtMs: this.now(),
       });
@@ -395,26 +403,44 @@ export class BrownfieldService {
   // ---- names registry and assets ------------------------------------------------------------
 
   /**
-   * Registers every name the repo already owns (routes, tables, env vars) under the `shared`
-   * feature, so a new feature that claims one fails the registry check instead of colliding in
-   * production. One node per name kind; if a kind will not register as a block (for example a route
-   * the registry reads as shadowing another), its names are tried one by one and the rest still land.
+   * Registers every name the repo owns today (routes, tables, env vars) under the `shared` feature,
+   * so a new feature that claims one fails the registry check instead of colliding in production.
+   * The names come from a fresh L0 observation (cached by HEAD and dirty state), not from the stored
+   * profile, so a route added or removed after the first open is followed. The stored profile stays
+   * pinned to the baseline: a running plan never has its "today" layer changed under it, and the
+   * difference is reported as `brownfield.today.drifted` for the next wave boundary to reconcile.
+   * One node per name kind; if a kind will not register as a block (a route the registry reads as
+   * shadowing another, say), its names are tried one by one and the rest still land. Names that no
+   * longer exist are retired.
    */
-  private seedNames(profile: repoProfile.RepoProfile, baselineCommit: string | null): { seeded: number; skipped: number } {
+  private seedNames(profile: repoProfile.RepoProfile): { seeded: number; skipped: number } {
     const { emit, projectId, stateDb } = this.options;
+    const observed = this.observeNames();
     const registry = bindNameRegistry(stateDb);
+    const namesHash = createHash("sha256")
+      .update(observed.names.map((name) => `${name.kind}\u0000${name.value}`).sort().join("\n"))
+      .update(`\n${String(profile.baselineCommit)}`)
+      .digest("hex");
+    const previousSeed = this.readSeedRecord();
+    if (previousSeed?.hash === namesHash && this.activeNameNodes().length > 0) {
+      return { seeded: previousSeed.seeded, skipped: previousSeed.skipped };
+    }
+    // Release every name this service registered before, then register today's set. Republishing
+    // an id reactivates it, so a name that is still there keeps its node.
+    for (const id of this.activeNameNodes()) registry.retireNode(id);
     const byKind = new Map<string, string[]>();
-    for (const name of profile.observedNames) {
+    for (const name of observed.names) {
       const values = byKind.get(name.kind) ?? [];
       values.push(name.value);
       byKind.set(name.kind, values);
     }
+    const published = new Set<string>();
     let seeded = 0;
     let skipped = 0;
     const skippedNames: string[] = [];
     for (const [kind, values] of byKind) {
       const id = `${NAMES_NODE_PREFIX}${kind}`;
-      const fields = { basis: "observed", baselineCommit };
+      const fields = { basis: "observed", baselineCommit: profile.baselineCommit };
       try {
         registry.publishNode({
           id,
@@ -425,21 +451,24 @@ export class BrownfieldService {
           fields,
           names: values.map((value) => ({ kind, value })),
         });
+        published.add(id);
         seeded += values.length;
         continue;
       } catch {
         // Fall through: register the names one at a time.
       }
-      values.forEach((value, index) => {
+      values.forEach((value) => {
+        const single = `${id}:${createHash("sha256").update(value).digest("hex").slice(0, 12)}`;
         try {
           registry.publishNode({
-            id: `${id}:${String(index + 1)}`,
+            id: single,
             nodeKind: "arch_node",
             title: `Existing ${kind} ${value}`,
             feature: SHARED_FEATURE,
             fields,
             names: [{ kind, value }],
           });
+          published.add(single);
           seeded += 1;
         } catch {
           skipped += 1;
@@ -447,8 +476,51 @@ export class BrownfieldService {
         }
       });
     }
+    const pinned = new Set(profile.observedNames.map((name) => `${name.kind}\u0000${name.value}`));
+    const current = new Set(observed.names.map((name) => `${name.kind}\u0000${name.value}`));
+    const added = [...current].filter((key) => !pinned.has(key)).map((key) => key.replace("\u0000", " "));
+    const removed = [...pinned].filter((key) => !current.has(key)).map((key) => key.replace("\u0000", " "));
+    if (added.length > 0 || removed.length > 0) {
+      emit("brownfield.today.drifted", {
+        projectId,
+        added: added.slice(0, 50),
+        removed: removed.slice(0, 50),
+        addedCount: added.length,
+        removedCount: removed.length,
+      });
+    }
+    stateDb.setMeta(BROWNFIELD_NAMES_META_KEY, JSON.stringify({ hash: namesHash, seeded, skipped }));
     emit("brownfield.names.seeded", { projectId, seeded, skipped, skippedNames: skippedNames.slice(0, 20) });
     return { seeded, skipped };
+  }
+
+  private activeNameNodes(): string[] {
+    return (
+      this.options.stateDb.writer.all("SELECT id FROM nodes WHERE id LIKE ? AND status = 'active'", [`${NAMES_NODE_PREFIX}%`]) as Array<{
+        id: string;
+      }>
+    ).map((row) => row.id);
+  }
+
+  private readSeedRecord(): { hash: string; seeded: number; skipped: number } | null {
+    const raw = this.options.stateDb.getMeta(BROWNFIELD_NAMES_META_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as { hash: string; seeded: number; skipped: number };
+    } catch {
+      return null;
+    }
+  }
+
+  /** What the repo holds today, from the L0 scan (cached by HEAD and dirty state). */
+  private observeNames(): { names: readonly repoProfile.RepoProfile["observedNames"][number][] } {
+    const { workspaceDir, stateDb } = this.options;
+    const scanner = new l0Scan.BrownfieldL0RepoScanner({
+      graph: { upsertObservedNode: () => undefined, listObserved: () => [] },
+      meta: { get: (key) => stateDb.getMeta(key), set: (key, value) => stateDb.setMeta(key, value) },
+    });
+    const scan = scanner.scan({ repoRoot: workspaceDir, useCache: true });
+    return { names: repoProfile.deriveRepoProfile(scan).observedNames };
   }
 
   /** Images, fonts and other media the repo already ships, so a worker reuses them instead of inventing new ones. */
@@ -507,15 +579,15 @@ export class BrownfieldService {
 
   // ---- baseline debt -------------------------------------------------------------------------
 
-  private async scanDebt(baselineCommit: string): Promise<{ open: number; filesScanned: number }> {
+  private scanDebt(baselineCommit: string, supersedeOpen: boolean): { open: number; filesScanned: number } {
     const { workspaceDir, stateDb, emit, projectId } = this.options;
     emit("brownfield.debt.started", { projectId, baselineCommit });
-    const scan = await scanBaselineDebt({
+    const scan = scanBaselineDebt({
       root: workspaceDir,
       baselineCommit,
       candidatePaths: this.git.trackedAndUntracked(workspaceDir),
     });
-    storeBaselineDebt(stateDb, scan.rows);
+    storeBaselineDebt(stateDb, scan.rows, { supersedeOpen });
     const open = this.countOpenDebt();
     const byRule: Record<string, number> = {};
     for (const row of scan.rows) byRule[row.ruleId] = (byRule[row.ruleId] ?? 0) + 1;

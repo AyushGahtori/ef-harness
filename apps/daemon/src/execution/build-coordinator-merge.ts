@@ -18,6 +18,7 @@ import {
   type LeafCommitInput,
 } from "@ef-harness/integrator";
 import { GitWorkspace } from "@ef-harness/planner";
+import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { openEnforcingSelector } from "./host-sandbox.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
@@ -300,6 +301,7 @@ export async function buildMergeRequest(
         files: changedFiles,
         workspaceFiles: changed.workspaceFiles,
         vaultSecrets: [],
+        ...brownfieldLeafAuditFields(brownfieldGateInput(runtime)),
       }),
     );
     staticAuditClean = report.passed;
