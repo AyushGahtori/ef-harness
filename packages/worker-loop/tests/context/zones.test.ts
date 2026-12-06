@@ -26,10 +26,13 @@ describe("six zone context assembly", () => {
     if (result.status !== "ok") return;
     expect(result.zones.map((zone) => zone.id)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(result.zones.map((zone) => zone.pinned)).toEqual([true, true, false, false, false, true]);
-    const positions = result.zones.map((zone) => result.text.indexOf(zone.text.slice(0, 12)));
+    // Rendered order is 1, 2, 3, 5 (history), 4 (working memory), 6.
+    const renderedOrder = [0, 1, 2, 4, 3, 5];
+    const positions = renderedOrder.map((index) => result.text.indexOf(result.zones[index]!.text.slice(0, 12)));
     expect(positions.every((position, index) => index === 0 || position > (positions[index - 1] ?? -1))).toBe(
       true,
     );
+    expect(result.messages.map((message) => message.zone)).toEqual([1, 2, 3, 5, 5, 4, 6].slice(0, result.messages.length - 0));
     expect(result.zones[0].text).toContain('source="kernel"');
     expect(result.zones[0].text).toContain('source="leaf-worker@1"');
     expect(result.zones[1].text).toContain("SI-212");

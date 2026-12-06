@@ -98,11 +98,19 @@ export function orderedSteps(steps: readonly HistoryStep[]): readonly HistorySte
   return steps.slice().sort((left, right) => left.step - right.step);
 }
 
+/**
+ * Which steps stay verbatim. At least `keep` recent steps stay; older steps are collapsed in
+ * blocks of half the window, so the collapsed prefix changes once per block instead of on
+ * every step. That keeps the rendered history a stable cache prefix between compactions.
+ */
 export function verbatimStepSet(steps: readonly { readonly step: number }[], keep: number): ReadonlySet<number> {
   const numbers = steps.map((step) => step.step);
   const unique = [...new Set(numbers)].sort((left, right) => left - right);
-  const tail = unique.slice(Math.max(0, unique.length - Math.max(0, keep)));
-  return new Set(tail);
+  const window = Math.max(0, keep);
+  const block = Math.max(1, Math.floor(window / 2));
+  const excess = Math.max(0, unique.length - window);
+  const collapsed = Math.floor(excess / block) * block;
+  return new Set(unique.slice(collapsed));
 }
 
 export function toRenderSteps(
