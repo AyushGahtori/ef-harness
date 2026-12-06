@@ -18,6 +18,7 @@ import {
   encodeJsonRpc,
   isFailure,
   readHelloResult,
+  readNotification,
   readResponse,
   type SessionHelloResult,
 } from "./json-rpc.js";
@@ -133,13 +134,17 @@ export class NamedPipeClient extends EventEmitter {
     if (!this.authed || !writer) throw new ConnectionClosedError("not connected");
     const id = this.nextId;
     this.nextId += 1;
+    // harnessd reads `op_id` from the params of a mutating call, the envelope field is kept for peers that
+    // read it there. Never overwrite an `op_id` the caller already put in the params.
+    const sent =
+      opId !== undefined && isPlainRecord(params) && params.op_id === undefined ? { ...params, op_id: opId } : params;
     const message: {
       jsonrpc: "2.0";
       id: number;
       method: string;
       params: unknown;
       op_id?: string;
-    } = { jsonrpc: "2.0", id, method, params };
+    } = { jsonrpc: "2.0", id, method, params: sent };
     if (opId !== undefined) message.op_id = opId;
     const frame = encodeJsonRpc(message);
     return new Promise((resolve, reject) => {
@@ -285,6 +290,12 @@ export class NamedPipeClient extends EventEmitter {
       } catch {
         continue;
       }
+      const notification = readNotification(parsed);
+      if (notification) {
+        this.emit("notification", notification);
+        if (notification.method === "events.batch") this.emit("events", notification.params);
+        continue;
+      }
       const response = readResponse(parsed);
       if (!response || response.id === null || typeof response.id !== "number") continue;
       const waiter = this.pending.get(response.id);
@@ -364,6 +375,10 @@ export class NamedPipeClient extends EventEmitter {
     this.firstResolve = undefined;
     this.firstReject = undefined;
   }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function protocolFrom(data: unknown): string {

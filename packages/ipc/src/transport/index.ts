@@ -20,6 +20,8 @@ export {
 } from "./errors.js";
 export { FrameCodec } from "./frame-codec.js";
 export type { BinaryFrame, DecodedFrame, EncodedFrame, JsonFrame } from "./frame-codec.js";
+export { readHelloResult, readNotification } from "./json-rpc.js";
+export type { JsonRpcNotification, SessionHelloResult } from "./json-rpc.js";
 export { MessagePortBridge } from "./message-port-bridge.js";
 export type { BridgeBinaryMessage, BridgeJsonMessage } from "./message-port-bridge.js";
 export { NamedPipeClient } from "./named-pipe-client.js";
