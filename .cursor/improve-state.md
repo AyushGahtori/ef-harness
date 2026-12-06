@@ -13,7 +13,7 @@ Plan: "EF Harness: Plan to reach gold-standard plan output" (Dec 6, 2026) · Int
   - daemon live-activity-pipeline "emits started and complete" (outcome "rejected" instead of "plan_preview")
 
 ## Waves
-- [ ] W1: T01, T02, T09, Q01, Q02b, P05
+- [ ] W1 (T01 done): T01, T02, T09, Q01, Q02b, P05
 - [ ] W2: T03, T05, Q02a
 - [ ] W3: T04, T08, Q02c, Q03
 - [ ] W4: T06, T07, T10, T12
