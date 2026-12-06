@@ -88,7 +88,7 @@ function renderPrefix(model: LayoutModel): string {
 
 function renderStart(model: LayoutModel): string {
   const rules = model.must.filter((item) => item.kind === "rule");
-  const highlights = model.must.filter((item) => item.kind !== "task" && item.kind !== "scope");
+  const highlights = model.must.filter((item) => item.kind !== "task" && item.kind !== "scope" && !isDetailKind(item.kind));
   const lines = [
     START,
     `goal: ${model.goal}`,
@@ -104,6 +104,10 @@ function renderStart(model: LayoutModel): string {
 
 function renderMiddle(model: LayoutModel): string {
   const lines = [MIDDLE];
+  pushBlock(lines, "steps", model.must.filter((item) => item.kind === "task_steps"), (item) => item.text);
+  pushBlock(lines, "edge-cases", model.must.filter((item) => item.kind === "task_edge_cases"), (item) => item.text);
+  pushBlock(lines, "invariant-rules", model.must.filter((item) => item.kind === "task_invariants"), (item) => item.text);
+  pushBlock(lines, "handoffs", model.must.filter((item) => item.kind === "task_handoffs"), (item) => item.text);
   const requirements = model.must.filter((item) => item.kind === "spec_item" || item.kind === "edge_case");
   const entities = model.must.filter((item) => item.kind === "entity");
   const contracts = model.must.filter((item) => item.kind === "contract" || item.kind === "endpoint");
@@ -136,12 +140,16 @@ function renderEnd(must: readonly SliceItem[]): string {
   const checks = must.filter((item) => item.kind === "check");
   const rest = must.filter((item) => item.kind === "contract" || item.kind === "rule");
   const lines = [END, CHECKLIST];
-  const ordered = checks.length > 0 ? [...checks, ...rest] : must.filter((item) => item.kind !== "task" && item.kind !== "scope");
+  const ordered = checks.length > 0 ? [...checks, ...rest] : must.filter((item) => item.kind !== "task" && item.kind !== "scope" && !isDetailKind(item.kind));
   ordered.forEach((item, index) => {
     const detail = item.kind === "check" ? ` ${item.text}` : "";
     lines.push(`${index + 1}. ${item.id} ${item.title}${detail}`);
   });
   return lines.join("\n");
+}
+
+function isDetailKind(kind: string): boolean {
+  return kind.startsWith("task_");
 }
 
 function pushBlock(
