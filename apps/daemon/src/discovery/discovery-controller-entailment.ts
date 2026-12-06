@@ -1,0 +1,449 @@
+/** DiscoveryController: the entailment gate and delegated settlement. */
+
+import {
+  AskValueInterrogationGuard,
+  CatalogIndex,
+  DiscoveryPromptOrchestrator,
+  InMemoryKnowledgeGraph,
+  LocalExactQuoteEvidenceVerifier,
+  MapInferenceCatalog,
+  MemoryEntailmentMetrics,
+  SemanticEntailmentGate,
+  StageDepthController,
+  type DecisionRecord,
+  type DepthCatalogEntry,
+  type EntailmentClaim,
+  type EntailmentBatchEntry,
+  type EntailmentBatchResponse,
+  type EntailmentModelPort,
+  type EntailmentModelRequest,
+  type EntailmentModelResponse,
+  type ProjectStage,
+} from "@ef-harness/discovery";
+import { type ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { DiscoveryController } from "./discovery-controller.js";
+import { type CatalogPackData, patchRawJsonField } from "./discovery-controller-support.js";
+import {
+  type DepthRuntime,
+  StateDbDepthDecisionStore,
+  stripBasisIfOpen,
+} from "./discovery-depth-store.js";
+import { B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE } from "./discovery-catalog.js";
+import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
+
+export async function verifyThroughEntailmentGate(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  orchestrator: DiscoveryPromptOrchestrator,
+  catalogData: CatalogPackData,
+  proposal: {
+    readonly decisionId: string;
+    readonly criterionId: string;
+    readonly basis: "explicit" | "derived";
+    readonly value: string;
+    readonly evidence: readonly {
+      readonly turn: string;
+      readonly start: number;
+      readonly end: number;
+      readonly quote: string;
+    }[];
+    readonly rule: string | null;
+    readonly premises: readonly string[];
+  },
+  entry: DepthCatalogEntry,
+): Promise<"settled" | "conflict" | "pending_verification" | "open" | "rejected"> {
+  const graph = new InMemoryKnowledgeGraph();
+  const settledFacts = runtime.discovery.repo
+    .listDecisions()
+    .filter((d) => d.fields.status === "settled");
+  if (settledFacts.length > 0) {
+    graph.commitChangeSet({
+      origin: "kernel",
+      author: "discovery",
+      summary: "Seed settled facts for entailment check",
+      nodes: settledFacts.map((d) => ({
+        op: "create" as const,
+        id: d.id,
+        kind: "decision",
+        title: d.fields.criterion,
+        text: String(d.fields.value ?? ""),
+        fields: {
+          criterion: d.fields.criterion,
+          status: "settled",
+          value: d.fields.value,
+          basis: d.fields.basis ?? "explicit",
+          rule: null,
+          premises: [],
+          evidence: [],
+          retracted: false,
+          feature: null,
+          costly: false,
+          reversibility: "easy",
+          mustAsk: false,
+          criterionKind: "general",
+          release: "current",
+          changeSummary: null,
+          entailmentVerdict: null,
+          entailmentReason: null,
+        },
+      })),
+    });
+  }
+
+  const turnsById = new Map(
+    runtime.discovery.repo
+      .listTurns()
+      .map((t) => [t.id, { id: t.id, author: t.author, text: t.text }]),
+  );
+  const routing = self.modelGateway.routingSummary();
+  const activeModel = routing.roles.discoveryStrongerReviewer;
+  const providerFamily = routing.activeProvider ?? "openai";
+  const strongAdapter = self.modelGateway.adapterForRole("discoveryStrongerReviewer");
+  const onLog = self.onLog;
+  const entailmentPort: EntailmentModelPort = {
+    async complete(request: EntailmentModelRequest): Promise<EntailmentModelResponse> {
+      try {
+        const result = await strongAdapter.completeJson({
+          zone2:
+            'Return one JSON object matching entailment-checker@1: { "verdict": "establishes"|"contradicts"|"leaves_open", "reason": "..." }.',
+          messages: [
+            {
+              role: "user",
+              text: JSON.stringify(request.payload),
+            },
+          ],
+          feature: "discovery:entailment",
+          taskProfile: { kind: "discovery_review" },
+        });
+        return { ok: true, body: result.parsed };
+      } catch (error) {
+        onLog?.("error", "discovery.entailment.failed", {
+          errorName: error instanceof Error ? error.name : "Error",
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+        return { ok: false, failure: "unavailable", statusCode: 503 };
+      }
+    },
+    /** One call for every check of a question batch; the gate re-asks singly for any id left out. */
+    async completeBatch(
+      entries: readonly EntailmentBatchEntry[],
+    ): Promise<EntailmentBatchResponse> {
+      try {
+        const result = await strongAdapter.completeJson({
+          zone2:
+            'Each item is an entailment-checker@1 payload. Return one JSON object { "results": [{ "id": "<item id>", "verdict": "establishes"|"contradicts"|"leaves_open", "reason": "..." }] } with one entry per item id.',
+          messages: [
+            {
+              role: "user",
+              text: JSON.stringify(
+                entries.map((entry) => ({ id: entry.id, payload: entry.request.payload })),
+              ),
+            },
+          ],
+          feature: "discovery:entailment",
+          taskProfile: { kind: "discovery_review" },
+        });
+        const rows = Array.isArray(result.parsed.results)
+          ? (result.parsed.results as unknown[])
+          : [];
+        const results = rows.flatMap((row) => {
+          if (row === null || typeof row !== "object") return [];
+          const { id, verdict, reason } = row as Record<string, unknown>;
+          return typeof id === "string" ? [{ id, body: { verdict, reason } }] : [];
+        });
+        return { ok: true, results };
+      } catch (error) {
+        onLog?.("error", "discovery.entailment.batch_failed", {
+          errorName: error instanceof Error ? error.name : "Error",
+          errorMessage: error instanceof Error ? error.message : String(error),
+          size: entries.length,
+        });
+        return { ok: false, failure: "unavailable", statusCode: 503 };
+      }
+    },
+  };
+
+  const gate = new SemanticEntailmentGate({
+    graph,
+    catalog: new MapInferenceCatalog(catalogData.inferenceRules),
+    quotes: new LocalExactQuoteEvidenceVerifier(),
+    turns: { get: (id) => turnsById.get(id) ?? null },
+    models: {
+      connected: [{ family: providerFamily, modelId: activeModel }],
+      batchResolve: { family: providerFamily, modelId: routing.roles.discoveryPrimary },
+    },
+    adapter: entailmentPort,
+    metrics: new MemoryEntailmentMetrics(),
+  });
+
+  const requiresCheck =
+    proposal.basis === "derived" ||
+    entry.domain === "payments" ||
+    entry.domain === "sensitive_data";
+
+  const claim: EntailmentClaim = {
+    decisionId: proposal.decisionId,
+    criterion: proposal.criterionId,
+    criterionKind: entry.domain,
+    basis: proposal.basis,
+    proposedValue: proposal.value,
+    excerpts: proposal.evidence.map((span) => {
+      const turn = turnsById.get(span.turn);
+      return {
+        turnId: span.turn,
+        author: turn?.author ?? "developer",
+        support: proposal.basis === "derived" ? "cited_for_derivation" : "explicit_value",
+        quote: span.quote,
+        surroundingParagraph: turn?.text ?? span.quote,
+        start: span.start,
+        end: span.end,
+        retracted: false,
+        superseded: false,
+        lowConfidence: false,
+        valueKind: "other",
+      };
+    }),
+    rule: proposal.rule,
+    premises: proposal.premises,
+    costly: requiresCheck,
+    reversibility: requiresCheck ? "hard" : "easy",
+    mustAsk: entry.mustAskClass !== null,
+    feature: null,
+    resolverModel: { family: providerFamily, modelId: routing.roles.discoveryPrimary },
+  };
+
+  void orchestrator;
+  const outcome = await gate.check(claim);
+  return outcome.outcome;
+}
+
+export function applyDelegatedSettlement(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  decision: DecisionRecord,
+  optionId: string,
+  rationale: string,
+  stage: ProjectStage,
+  delegation?: {
+    readonly scope: string;
+    readonly limits: readonly string[];
+    readonly turn: string;
+  },
+): void {
+  const change = runtime.discovery.repo.allocateChangeSet({
+    origin: "chat",
+    author: "discovery",
+    summary: `Delegated ${decision.fields.criterion} in Chosen for you`,
+  });
+  const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+  runtime.discovery.repo.updateDecision({
+    id: fresh.id,
+    title: fresh.title,
+    text: optionId,
+    fields: {
+      ...fresh.fields,
+      status: "settled",
+      basis: "delegated",
+      value: optionId,
+      selectedOptionId: optionId,
+      recommended_option_id: optionId,
+      rationale,
+      stage_at_delegation: stage,
+      delegated_at: String(self.now()),
+      ...(delegation ? { delegation } : {}),
+    },
+    changeSetId: change.id,
+    rev: change.rev,
+    expectedVersion: fresh.version,
+  });
+}
+
+export function reconcileDelegatedDefaultsFromText(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  text: string,
+  sourceCriterionId?: string,
+): void {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return;
+
+  for (const rule of DELEGATED_CONTRADICTION_RULES) {
+    if (sourceCriterionId === rule.criterionId) continue;
+    if (!rule.contradictingPattern.test(trimmed)) continue;
+    if (rule.negationPattern && rule.negationPattern.test(trimmed)) continue;
+
+    const decision = runtime.discovery.repo.findDecisionByCriterion(
+      runtime.workItemId,
+      rule.criterionId,
+    );
+    if (!decision) continue;
+    if (decision.fields.status !== "settled") continue;
+    if (decision.fields.basis !== "delegated" && decision.fields.basis !== "defaulted") continue;
+
+    const currentSummary = `${decision.fields.selectedOptionId ?? ""} ${decision.fields.value ?? ""} ${decision.text}`;
+    if (!rule.expectedDelegatedPattern.test(currentSummary)) continue;
+
+    const change = runtime.discovery.repo.allocateChangeSet({
+      origin: "chat",
+      author: "discovery",
+      summary: `Reconcile contradiction for ${rule.criterionId}`,
+    });
+    const baseFields = stripBasisIfOpen(decision.fields, "conflict");
+    runtime.discovery.repo.updateDecision({
+      id: decision.id,
+      title: decision.title,
+      text: rule.conflictReason,
+      fields: {
+        ...baseFields,
+        status: "conflict",
+        value: null,
+        needs_confirmation: true,
+      },
+      changeSetId: change.id,
+      rev: change.rev,
+      expectedVersion: decision.version,
+    });
+    patchRawJsonField(runtime.stateDb, decision.id, {
+      must_ask: true,
+      conflict_reason: rule.conflictReason,
+    });
+  }
+}
+
+export function applyAskValueDelegation(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  depth: DepthRuntime,
+  catalogData: CatalogPackData,
+  userTranscript: string,
+): string[] {
+  if (userTranscript.trim().length < 80) return [];
+  const delegated: string[] = [];
+  const requiresFullStack = FULL_STACK_SIGNAL_RE.test(userTranscript);
+  const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(userTranscript);
+  const mentionsAuth =
+    /\b(?:auth(?:entication|orization)?|sign[- ]?up|sign[- ]?in|log[- ]?in|user account|oauth|sso|otp|password)\b/i.test(
+      userTranscript,
+    ) && !/\b(?:no login|no auth|without login)\b/i.test(userTranscript);
+  const mentionsPayments =
+    /\b(?:payment(?:s| processing)?|stripe|checkout|buy now|purchase|billing|subscription|credit card)\b/i.test(
+      userTranscript,
+    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(userTranscript);
+  const protectedFromAutoDefault = new Set<string>([
+    "product.purpose",
+    "product.audience",
+    "workflows.primary",
+  ]);
+  if (mentionsAuth) {
+    protectedFromAutoDefault.add("actors.roles");
+    protectedFromAutoDefault.add("auth.needed");
+    protectedFromAutoDefault.add("auth.roles");
+  }
+  if (mentionsPayments) {
+    for (const id of [
+      "constraints.deadline_budget",
+      "billing.activation",
+      "billing.model",
+      "billing.checkout_flow",
+      "billing.fulfillment_authority",
+      "billing.refunds",
+    ]) {
+      protectedFromAutoDefault.add(id);
+    }
+  }
+  if (requiresFullStack) protectedFromAutoDefault.add("constraints.stack_preferences");
+
+  // Run AskValueInterrogationGuard to score impact x uncertainty on eligible non-must-ask items.
+  try {
+    const store = new StateDbDepthDecisionStore(
+      runtime,
+      catalogData.depthCatalog,
+      depth.stages.profile().stage,
+      self.now,
+    ) as unknown as ConstructorParameters<typeof StageDepthController>[0];
+    const guard = new AskValueInterrogationGuard(
+      store,
+      depth.floor,
+      new CatalogIndex(catalogData.depthCatalog),
+      { now: self.now },
+    );
+    const result = guard.reconcile(depth.stages.profile().stage);
+    for (const criterionId of result.defaulted) {
+      if (!protectedFromAutoDefault.has(criterionId)) {
+        delegated.push(criterionId);
+        continue;
+      }
+      const decision = runtime.discovery.repo
+        .listDecisions()
+        .find((item) => item.fields.criterion === criterionId);
+      if (!decision) continue;
+      const change = runtime.discovery.repo.allocateChangeSet({
+        origin: "chat",
+        author: "discovery",
+        summary: `Keep ${criterionId} open; the prompt contradicts an automatic default`,
+      });
+      const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+      const fields = { ...fresh.fields, status: "open" as const };
+      delete (fields as { value?: unknown }).value;
+      delete (fields as { basis?: unknown }).basis;
+      runtime.discovery.repo.updateDecision({
+        id: fresh.id,
+        title: fresh.title,
+        text: fresh.text,
+        fields,
+        changeSetId: change.id,
+        rev: change.rev,
+        expectedVersion: fresh.version,
+      });
+    }
+  } catch (error) {
+    self.onLog?.("warn", "discovery.ask_value.failed", {
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  const routineIds = new Set([
+    "delivery.platform",
+    "product.stage",
+    "ui.theme",
+    "infra.hosting",
+    "data.persistence",
+    "data.money_storage",
+    "data.ownership",
+    ...(!requiresFullStack ? ["constraints.stack_preferences"] : []),
+    ...(!isMultiTenantB2B ? ["auth.tenant_isolation"] : []),
+  ]);
+  for (const decision of runtime.discovery.repo.listDecisions()) {
+    const criterionId = decision.fields.criterion;
+    if (protectedFromAutoDefault.has(criterionId)) continue;
+    if (!routineIds.has(criterionId)) continue;
+    if (decision.fields.status === "settled" || decision.fields.status === "conflict") continue;
+    const entry = catalogData.depthCatalog.find((item) => item.criterionId === criterionId);
+    const bypassMustAskForRoutineConvention =
+      criterionId === "data.money_storage" ||
+      criterionId === "data.ownership" ||
+      (criterionId === "auth.tenant_isolation" && !isMultiTenantB2B);
+    if (!entry) continue;
+    if (
+      !bypassMustAskForRoutineConvention &&
+      (entry.riskTier === "critical" || entry.mustAskClass !== null)
+    )
+      continue;
+    const rec = depth.stages.recommendationFor(criterionId);
+    if (rec.kind !== "option") continue;
+    self.applyDelegatedSettlement(
+      runtime,
+      decision,
+      rec.optionId,
+      `${rec.rationale} (Routine default chosen for you — click Override anytime.)`,
+      depth.stages.profile().stage,
+      {
+        scope: "Routine convention default",
+        limits: ["local_mvp_default"],
+        turn: runtime.discovery.repo.listTurns().at(-1)?.id ?? "turn-0001",
+      },
+    );
+    if (!delegated.includes(criterionId)) delegated.push(criterionId);
+  }
+  return delegated;
+}

@@ -1,0 +1,333 @@
+/** DiscoveryController: corpus and seam activation, negative constraints and the project-local critic. */
+
+import crypto from "node:crypto";
+import {
+  PROJECT_LOCAL_CRITIC_INSTRUCTION,
+  buildProjectLocalCriticPrompt,
+  parseProjectLocalCriticOutput,
+  type OpeningReviewResult,
+  type ProjectLocalCriticQuestion,
+} from "@ef-harness/discovery";
+import { type ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { DiscoveryController } from "./discovery-controller.js";
+import {
+  META_ACTIVE_CORPUS_PACKS,
+  META_ACTIVE_SEAMS,
+  META_NEGATIVE_CONSTRAINTS,
+  META_PROJECT_CRITIC_HASH,
+  META_PROJECT_LOCAL_QUESTIONS,
+  patchRawJsonField,
+  tryLoadCorpusBundle,
+} from "./discovery-controller-support.js";
+import {
+  extractNegativeConstraints,
+  parseCriticBody,
+  readProjectLocalQuestions,
+  resolveActivatedPackIds,
+  selectActiveSeams,
+  selectHighSignalCorpusQuestions,
+} from "./discovery-catalog.js";
+
+export async function activateCorpusAndSeamsAndCritic(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  userTranscript: string,
+  openingReview: OpeningReviewResult | null,
+  startedAt = self.now(),
+): Promise<void> {
+  const trimmed = userTranscript.trim();
+  if (trimmed.length === 0) return;
+
+  const negativeConstraints = extractNegativeConstraints(trimmed);
+  if (negativeConstraints.length > 0) {
+    runtime.stateDb.setMeta(META_NEGATIVE_CONSTRAINTS, JSON.stringify(negativeConstraints));
+    self.applyNegativeConstraintsToOpenDecisions(runtime, negativeConstraints);
+  }
+
+  const corpus = tryLoadCorpusBundle();
+  if (corpus) {
+    const existingDecisions = runtime.discovery.repo.listDecisions();
+    const existingCriteria = new Set(existingDecisions.map((d) => d.fields.criterion));
+    const activatedPacks = resolveActivatedPackIds(
+      trimmed,
+      existingDecisions,
+      openingReview,
+      negativeConstraints,
+    );
+    runtime.stateDb.setMeta(META_ACTIVE_CORPUS_PACKS, JSON.stringify(activatedPacks));
+
+    const activeSeams = selectActiveSeams(corpus.seams, activatedPacks, trimmed);
+    runtime.stateDb.setMeta(
+      META_ACTIVE_SEAMS,
+      JSON.stringify(
+        activeSeams.map((seam) => ({
+          id: seam.id,
+          title: seam.title,
+          rules: seam.rules_activated,
+        })),
+      ),
+    );
+
+    const candidateQuestions = selectHighSignalCorpusQuestions(
+      corpus.questions,
+      activatedPacks,
+      existingCriteria,
+      negativeConstraints,
+      trimmed,
+      existingDecisions,
+      8,
+    );
+    if (candidateQuestions.length > 0) {
+      const added = candidateQuestions.map((q) => {
+        const criterionId = q.criteria[0]!;
+        return {
+          decisionId: `D-corpus-${criterionId.replace(/[^A-Za-z0-9]+/g, "-")}`,
+          criterionId,
+          title: q.title,
+          neededForPlanning: q.must_ask || q.risk_tier === "critical" || q.risk_tier === "high",
+          critical: q.risk_tier === "critical",
+        };
+      });
+      try {
+        runtime.discovery.reviseScope({
+          workItemId: runtime.workItemId,
+          reason: `Activated corpus packs: ${activatedPacks.join(", ")}`,
+          added,
+        });
+        for (const q of candidateQuestions) {
+          const criterionId = q.criteria[0]!;
+          const rec = runtime.discovery.repo.findDecisionByCriterion(
+            runtime.workItemId,
+            criterionId,
+          );
+          if (rec) {
+            patchRawJsonField(runtime.stateDb, rec.id, {
+              must_ask: q.must_ask || q.risk_tier === "critical",
+            });
+          }
+        }
+      } catch (error) {
+        self.onLog?.("warn", "discovery.corpus_scope.failed", {
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  if (trimmed.length >= 100) {
+    await self.runProjectLocalCriticIfNeeded(runtime, trimmed, negativeConstraints, startedAt);
+  }
+}
+
+export function applyNegativeConstraintsToOpenDecisions(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  negativeConstraints: readonly string[],
+): void {
+  const denyPayments = negativeConstraints.includes("no_payments");
+  if (!denyPayments) return;
+  for (const dec of runtime.discovery.repo.listDecisions()) {
+    if (dec.fields.status === "settled") continue;
+    if (!/^(?:payments|billing|subscription|monetization)\b/i.test(dec.fields.criterion)) continue;
+    const change = runtime.discovery.repo.allocateChangeSet({
+      origin: "chat",
+      author: "discovery",
+      summary: `Exclude ${dec.fields.criterion} per negative constraint`,
+    });
+    const fresh = runtime.discovery.repo.getDecision(dec.id) ?? dec;
+    runtime.discovery.repo.updateDecision({
+      id: fresh.id,
+      title: fresh.title,
+      text: "not_applicable (free and local only)",
+      fields: {
+        ...fresh.fields,
+        status: "settled",
+        basis: "explicit",
+        value: "not_applicable",
+        selectedOptionId: "not_applicable",
+      },
+      changeSetId: change.id,
+      rev: change.rev,
+      expectedVersion: fresh.version,
+    });
+  }
+}
+
+export async function runProjectLocalCriticIfNeeded(
+  self: DiscoveryController,
+  runtime: ActiveProjectRuntime,
+  userTranscript: string,
+  negativeConstraints: readonly string[],
+  startedAt = self.now(),
+): Promise<void> {
+  const decisions = runtime.discovery.repo.listDecisions();
+  const settledSummary = decisions
+    .filter((d) => d.fields.status === "settled")
+    .map((d) => ({ criterionId: d.fields.criterion, value: String(d.fields.value ?? d.text) }));
+  const hashInput = JSON.stringify({
+    transcript: userTranscript,
+    settled: settledSummary.map((s) => `${s.criterionId}=${s.value}`),
+  });
+  const hash = crypto.createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
+  if (runtime.stateDb.getMeta(META_PROJECT_CRITIC_HASH) === hash) {
+    return;
+  }
+
+  self.emitActivity(runtime.workItemId, {
+    active: true,
+    stage: "project_critic",
+    label: "Thinking — Generating custom architecture questions...",
+    detail: "Deep architecture critic (deepseek-flash)",
+    startedAt,
+  });
+  try {
+    const strongAdapter = self.modelGateway.adapterForRole("discoveryStrongerReviewer");
+    const activeCriteria = decisions.map((d) => d.fields.criterion);
+    const prompt = buildProjectLocalCriticPrompt({
+      transcript: userTranscript,
+      settledDecisions: settledSummary,
+      activeCriteria,
+      negativeConstraints,
+    });
+    const askCritic = (retryAttempt: number) =>
+      strongAdapter.completeTurn({
+        systemPrompt: PROJECT_LOCAL_CRITIC_INSTRUCTION,
+        zone2:
+          "Return strictly ONE valid JSON object matching the schema. Do not include markdown prose.",
+        messages: [{ role: "user", text: prompt }],
+        expectJson: true,
+        allowUnparsedJson: true,
+        feature: "discovery:project-local-critic",
+        taskProfile: { kind: "discovery_critic", criticality: "high", retryAttempt },
+      });
+    let response = await askCritic(0);
+    let rawBody: unknown = response.parsed;
+    if (!rawBody) rawBody = parseCriticBody(response.text);
+    const truncated =
+      response.finishReason === "max_tokens" ||
+      response.finishReason === "length" ||
+      rawBody === null;
+    if (truncated) {
+      const failurePacketPath = self.writeCriticFailure(runtime.projectId, response, "truncated");
+      self.onLog?.("warn", "discovery.project_critic.parse_failed", {
+        finishReason: response.finishReason ?? "unknown",
+        textLen: response.text.length,
+        failurePacketPath,
+      });
+      response = await askCritic(1);
+      rawBody = response.parsed ?? parseCriticBody(response.text);
+    }
+    if (
+      rawBody === null ||
+      response.finishReason === "max_tokens" ||
+      response.finishReason === "length"
+    ) {
+      const failurePacketPath = self.writeCriticFailure(runtime.projectId, response, "truncated");
+      self.lastCriticTrace = { ran: true, kept: 0, dropped: 0 };
+      self.onLog?.("warn", "discovery.project_critic.parse_failed", {
+        finishReason: response.finishReason ?? "unknown",
+        textLen: response.text.length,
+        failurePacketPath,
+      });
+      return;
+    }
+    const existingCriteriaSet = new Set(activeCriteria);
+    const dropped: Array<{
+      readonly criterion?: string;
+      readonly questionId?: string;
+      readonly reason: string;
+    }> = [];
+    const parsed = parseProjectLocalCriticOutput(
+      rawBody,
+      existingCriteriaSet,
+      negativeConstraints,
+      (info) => dropped.push(info),
+    );
+    self.lastCriticTrace = { ran: true, kept: parsed.questions.length, dropped: dropped.length };
+    self.onLog?.("info", "discovery.project_critic.completed", {
+      rawCount: dropped.length + parsed.questions.length,
+      keptCount: parsed.questions.length,
+      dropped: dropped.length,
+    });
+    runtime.stateDb.setMeta(META_PROJECT_CRITIC_HASH, hash);
+    if (parsed.questions.length === 0) return;
+
+    const prior = readProjectLocalQuestions(runtime.stateDb);
+    const merged = [...prior];
+    const addedQuestions: ProjectLocalCriticQuestion[] = [];
+    for (const q of parsed.questions) {
+      if (
+        merged.some((item) => item.criterion_id === q.criterion_id) ||
+        existingCriteriaSet.has(q.criterion_id)
+      ) {
+        continue;
+      }
+      merged.push(q);
+      addedQuestions.push(q);
+    }
+    if (addedQuestions.length === 0) return;
+    runtime.stateDb.setMeta(META_PROJECT_LOCAL_QUESTIONS, JSON.stringify(merged));
+
+    runtime.discovery.reviseScope({
+      workItemId: runtime.workItemId,
+      reason: "Project-local out-of-the-box architecture critic questions",
+      added: addedQuestions.map((q) => ({
+        decisionId: `D-proj-${q.criterion_id.replace(/^project\./, "").replace(/[^A-Za-z0-9]+/g, "-")}`,
+        criterionId: q.criterion_id,
+        title: q.title,
+        neededForPlanning: true,
+        critical: q.risk_tier === "critical",
+      })),
+    });
+    for (const q of addedQuestions) {
+      const rec = runtime.discovery.repo.findDecisionByCriterion(
+        runtime.workItemId,
+        q.criterion_id,
+      );
+      if (rec) {
+        patchRawJsonField(runtime.stateDb, rec.id, {
+          must_ask: true,
+        });
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const failurePacketPath =
+      self.flightRecorder?.writeFailurePacket({
+        projectId: runtime.projectId,
+        stage: "discovery",
+        role: "discovery_critic",
+        model: "deepseek-flash",
+        reasoningEffort: "max",
+        errorCode: "project_critic_failed",
+        errorMessage: message,
+        stack: error instanceof Error ? error.stack : undefined,
+      }) ?? null;
+    self.onLog?.("error", "discovery.project_critic.failed", {
+      errorName: error instanceof Error ? error.name : "Error",
+      errorMessage: message,
+      failurePacketPath,
+    });
+  }
+}
+
+export function writeCriticFailure(
+  self: DiscoveryController,
+  projectId: string,
+  response: { readonly finishReason?: string; readonly text: string; readonly model?: string },
+  errorCode: string,
+): string | null {
+  return (
+    self.flightRecorder?.writeFailurePacket({
+      projectId,
+      stage: "discovery",
+      role: "discovery_critic",
+      model: response.model ?? "deepseek-flash",
+      reasoningEffort: "max",
+      ...(response.finishReason ? { finishReason: response.finishReason } : {}),
+      errorCode,
+      errorMessage: "Project critic output was truncated or was not JSON.",
+      rawOutput: response.text,
+    }) ?? null
+  );
+}

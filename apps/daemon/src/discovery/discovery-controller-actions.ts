@@ -1,0 +1,643 @@
+/** DiscoveryController: answer, accept-recommended, autopilot, skip/defer and rephrase actions. */
+
+import crypto from "node:crypto";
+import {
+  AntiNagGuard,
+  BoundedDeferralPolicy,
+  DeterministicClarifyRephraser,
+  type CatalogQuestion,
+  type CriterionState,
+} from "@ef-harness/discovery";
+import type {
+  AutopilotState,
+  DiscoveryAcceptRecommendedParams,
+  DiscoveryAnswerParams,
+  DiscoveryAutopilotParams,
+  DiscoveryQuestionCard,
+  DiscoveryQuestionItem,
+  DiscoveryRephraseParams,
+  DiscoverySkipOrDeferParams,
+  DiscoverySnapshotSection,
+} from "@ef-harness/shared-contracts";
+import type { DiscoveryChatLine, DiscoveryController } from "./discovery-controller.js";
+import {
+  acceptRecommendedNotice,
+  ANSWER_DEDUP_WINDOW_MS,
+  assertMatchingWorkItem,
+  bumpOptionsVersion,
+  combinedUserTranscript,
+  formatActionChatReply,
+  isDecisionMustAsk,
+  patchRawJsonField,
+  readAutopilotState,
+  readNodeFieldsRaw,
+  resolveAnswerValue,
+  saveAutopilotState,
+  withDatabaseSync,
+} from "./discovery-controller-support.js";
+import { toSelectorStatus } from "./discovery-depth-store.js";
+import {
+  buildCatalogPack,
+  readProjectLocalQuestions,
+  shouldReevaluateDiscoveryForAnswer,
+} from "./discovery-catalog.js";
+import { findCatalogQuestion } from "./discovery-readiness.js";
+
+export async function answer(
+  self: DiscoveryController,
+  params: DiscoveryAnswerParams,
+): Promise<{
+  readonly accepted: boolean;
+  readonly discovery: DiscoverySnapshotSection;
+  readonly messages: readonly DiscoveryChatLine[];
+}> {
+  const queueKey = params.workItemId?.trim() || "__active__";
+  return self.enqueueAnswer(queueKey, async () => {
+    const runtime = await self.ensureProject();
+    assertMatchingWorkItem(runtime, params.workItemId);
+
+    const selectedIds = params.selectedOptionIds ?? [];
+    const freeText = params.freeText?.trim() ?? "";
+    const dedupKey = [
+      runtime.workItemId,
+      params.questionId,
+      String(params.optionsVersion ?? ""),
+      selectedIds.join(","),
+      freeText,
+    ].join("|");
+    const nowMs = self.now();
+    for (const [k, entry] of self.recentAnswerKeys.entries()) {
+      if (nowMs - entry.atMs > 60_000) {
+        self.recentAnswerKeys.delete(k);
+      }
+    }
+    const cached = self.recentAnswerKeys.get(dedupKey);
+    if (cached && nowMs - cached.atMs <= ANSWER_DEDUP_WINDOW_MS) {
+      return {
+        accepted: true,
+        discovery: self.snapshotSectionSync(),
+        messages: self.listChatMessages(),
+      };
+    }
+
+    const card = self.readActiveCard();
+    const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
+    const cardItem = card?.questions.find((item) => item.questionId === params.questionId) ?? null;
+
+    if (
+      params.optionsVersion !== undefined &&
+      cardItem !== null &&
+      cardItem.optionsVersion !== params.optionsVersion
+    ) {
+      throw new Error(
+        `Stale optionsVersion ${String(params.optionsVersion)} for ${params.questionId} (current ${String(cardItem.optionsVersion)}).`,
+      );
+    }
+
+    if (selectedIds.includes("defer_for_later")) {
+      const deferResult = await self.skipOrDefer({
+        workItemId: runtime.workItemId,
+        questionId: params.questionId,
+        reason: "User selected Defer for later after repeated skips",
+      });
+      const response = {
+        accepted: true,
+        discovery: deferResult.discovery,
+        messages: self.listChatMessages(),
+      };
+      self.recentAnswerKeys.set(dedupKey, { atMs: self.now(), result: response });
+      return response;
+    }
+
+    const initialCatalog = buildCatalogPack(
+      runtime.discovery.repo.listDecisions(),
+      readProjectLocalQuestions(runtime.stateDb),
+    );
+    const initialDepth = self.buildDepthRuntime(runtime, initialCatalog);
+
+    let answeredText = "";
+    if (selectedIds.includes("use_recommended_default")) {
+      const rec = initialDepth.stages.recommendationFor(decision.fields.criterion);
+      if (rec.kind === "option") {
+        self.applyDelegatedSettlement(
+          runtime,
+          decision,
+          rec.optionId,
+          rec.rationale,
+          initialDepth.stages.profile().stage,
+        );
+        answeredText = `Used recommended default for ${decision.title}`;
+      } else {
+        throw new Error(`No safe recommended default exists for ${decision.fields.criterion}.`);
+      }
+    } else {
+      const resolvedValue = resolveAnswerValue(cardItem, selectedIds, freeText);
+      answeredText = resolvedValue;
+      const selectedOptionId = selectedIds[0];
+      const turnSeq = runtime.discovery.repo.countTurns() + 1;
+      const turnId = `turn-${String(turnSeq).padStart(4, "0")}`;
+      runtime.discovery.repo.insertTurn({
+        id: turnId,
+        author: "developer",
+        target: params.questionId,
+        text: resolvedValue,
+        createdAt: self.now(),
+      });
+
+      const change = runtime.discovery.repo.allocateChangeSet({
+        origin: "chat",
+        author: "developer",
+        summary: `Explicit answer for ${decision.fields.criterion}`,
+      });
+      const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+      const existingEvidence = fresh.fields.evidence ?? [];
+      const newEvidence = {
+        turnId,
+        start: 0,
+        end: resolvedValue.length,
+        quote: resolvedValue,
+      };
+      runtime.discovery.repo.updateDecision({
+        id: fresh.id,
+        title: fresh.title,
+        text: resolvedValue,
+        fields: {
+          ...fresh.fields,
+          status: "settled",
+          basis: "explicit",
+          value: resolvedValue,
+          ...(selectedOptionId ? { selectedOptionId } : {}),
+          evidence: [...existingEvidence, newEvidence],
+        },
+        changeSetId: change.id,
+        rev: change.rev,
+        expectedVersion: fresh.version,
+      });
+
+      if (freeText.length > 0) {
+        self.reconcileDelegatedDefaultsFromText(runtime, freeText, decision.fields.criterion);
+      }
+    }
+
+    const startedAt = self.now();
+    self.emitActivity(runtime.workItemId, {
+      active: true,
+      stage: "answering",
+      label: "Thinking — Saving your answer & updating decisions...",
+      detail: `Updating ${decision.fields.criterion}`,
+      startedAt,
+    });
+    try {
+      self.advanceOrCloseOpenBatch(runtime, decision.id);
+      const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
+      if (retriggerDiscovery) {
+        const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns());
+        await self.activateCorpusAndSeamsAndCritic(runtime, userTranscript, null, startedAt);
+      }
+      const catalogData = buildCatalogPack(
+        runtime.discovery.repo.listDecisions(),
+        readProjectLocalQuestions(runtime.stateDb),
+      );
+      const depth = self.buildDepthRuntime(runtime, catalogData);
+      if (retriggerDiscovery) {
+        self.applyAskValueDelegation(
+          runtime,
+          depth,
+          catalogData,
+          combinedUserTranscript(runtime.discovery.repo.listTurns()),
+        );
+      }
+      self.emitActivity(runtime.workItemId, {
+        active: true,
+        stage: "clarify",
+        label: "Thinking — Preparing your next question...",
+        detail: "Ranking next highest-leverage question",
+        startedAt,
+      });
+      const orchestrator = await self.tryCreateOrchestrator();
+      const nextCard = await self.refreshVisibleQuestionCard(
+        runtime,
+        orchestrator,
+        depth,
+        catalogData,
+      );
+
+      const snapshot = self.snapshotSectionSync();
+      const assistantReply = formatActionChatReply(
+        answeredText.length > 0
+          ? `Saved answer for ${decision.fields.criterion}.`
+          : `Updated ${decision.fields.criterion}.`,
+        nextCard,
+        snapshot.readiness,
+      );
+      self.projectRuntime.appendTurn({
+        role: "assistant",
+        text: assistantReply,
+        card: nextCard ?? null,
+        meta: {
+          kind: "discovery_answer",
+          questionId: params.questionId,
+          readiness: snapshot.readiness,
+        },
+      });
+      self.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
+      const response = {
+        accepted: true,
+        discovery: snapshot,
+        messages: self.listChatMessages(),
+      };
+      self.recentAnswerKeys.set(dedupKey, { atMs: self.now(), result: response });
+      return response;
+    } finally {
+      self.emitActivity(runtime.workItemId, {
+        active: false,
+        stage: "idle",
+        label: "",
+        detail: "",
+        startedAt,
+      });
+    }
+  });
+}
+
+export async function acceptRecommended(
+  self: DiscoveryController,
+  params: DiscoveryAcceptRecommendedParams,
+): Promise<{
+  readonly delegatedCriterionIds: readonly string[];
+  readonly held: readonly { readonly criterionId: string; readonly badge: string }[];
+  readonly discovery: DiscoverySnapshotSection;
+  readonly messages: readonly DiscoveryChatLine[];
+}> {
+  const runtime = await self.ensureProject();
+  assertMatchingWorkItem(runtime, params.workItemId);
+
+  const catalogData = buildCatalogPack(
+    runtime.discovery.repo.listDecisions(),
+    readProjectLocalQuestions(runtime.stateDb),
+  );
+  const depth = self.buildDepthRuntime(runtime, catalogData);
+  const card = self.readActiveCard();
+
+  let targetCriteria: string[] | undefined;
+  if (params.scope !== "open" && card && (!params.batchId || params.batchId === card.batchId)) {
+    targetCriteria = card.questions
+      .filter((item) => item.status !== "settled")
+      .map((item) => item.criterionId);
+  }
+
+  const result = depth.acceptAll.accept({
+    scope: params.scope ?? (targetCriteria ? "batch" : "open"),
+    ...(targetCriteria ? { criterionIds: targetCriteria } : {}),
+    ...(params.includeMustAsk === true ? { includeMustAsk: true } : {}),
+  });
+
+  if (card && result.held.length === 0) {
+    self.closeOpenBatches(runtime, "answered");
+  }
+
+  const startedAt = self.now();
+  self.emitActivity(runtime.workItemId, {
+    active: true,
+    stage: "accept_recommended",
+    label: "Thinking — Applying recommended defaults...",
+    detail: "Settling low-risk open criteria",
+    startedAt,
+  });
+  try {
+    const orchestrator = await self.tryCreateOrchestrator();
+    const nextCard = await self.refreshVisibleQuestionCard(
+      runtime,
+      orchestrator,
+      depth,
+      catalogData,
+    );
+
+    const snapshot = self.snapshotSectionSync();
+    const acceptNotice = acceptRecommendedNotice(result.delegatedCriterionIds.length, result.held);
+    self.projectRuntime.appendTurn({
+      role: "assistant",
+      text: formatActionChatReply(acceptNotice, nextCard, snapshot.readiness),
+      card: nextCard ?? null,
+      meta: { kind: "discovery_accept_recommended", readiness: snapshot.readiness },
+    });
+    self.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
+    return {
+      delegatedCriterionIds: result.delegatedCriterionIds,
+      held: result.held,
+      discovery: snapshot,
+      messages: self.listChatMessages(),
+    };
+  } finally {
+    self.emitActivity(runtime.workItemId, {
+      active: false,
+      stage: "idle",
+      label: "",
+      detail: "",
+      startedAt,
+    });
+  }
+}
+
+export async function autopilot(
+  self: DiscoveryController,
+  params: DiscoveryAutopilotParams,
+): Promise<{
+  readonly autopilotState: AutopilotState;
+  readonly discovery: DiscoverySnapshotSection;
+  readonly messages: readonly DiscoveryChatLine[];
+}> {
+  const runtime = await self.ensureProject();
+  assertMatchingWorkItem(runtime, params.workItemId);
+
+  if (params.enabled === false) {
+    const current = readAutopilotState(runtime.stateDb);
+    const disabled: AutopilotState = { ...current, enabled: false };
+    saveAutopilotState(runtime.stateDb, disabled);
+    const snapshot = self.snapshotSectionSync();
+    self.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
+    return { autopilotState: disabled, discovery: snapshot, messages: self.listChatMessages() };
+  }
+
+  const catalogData = buildCatalogPack(
+    runtime.discovery.repo.listDecisions(),
+    readProjectLocalQuestions(runtime.stateDb),
+  );
+  const depth = self.buildDepthRuntime(runtime, catalogData);
+  const result = depth.autopilot.run(
+    params.cancelAfter !== undefined ? { cancelAfter: params.cancelAfter } : undefined,
+  );
+
+  const autopilotState: AutopilotState = {
+    enabled: true,
+    halted: result.halted,
+    haltReason: result.haltReason,
+    haltCriterionId: result.haltCriterionId,
+    badge: result.badge,
+    settledCriterionIds: [...result.settledCriterionIds],
+    remainingBlockers: [...result.remainingBlockers],
+    reachedReadinessGate: result.reachedReadinessGate,
+  };
+  saveAutopilotState(runtime.stateDb, autopilotState);
+
+  if (result.settledCriterionIds.length > 0) {
+    self.closeOpenBatches(runtime, "answered");
+  }
+
+  const startedAt = self.now();
+  self.emitActivity(runtime.workItemId, {
+    active: true,
+    stage: "autopilot",
+    label: "Thinking — Running Autopilot on open decisions...",
+    detail: "Resolving non-critical criteria",
+    startedAt,
+  });
+  try {
+    const orchestrator = await self.tryCreateOrchestrator();
+    const nextCard = await self.refreshVisibleQuestionCard(
+      runtime,
+      orchestrator,
+      depth,
+      catalogData,
+    );
+
+    const snapshot = self.snapshotSectionSync();
+    if (result.settledCriterionIds.length > 0 || result.halted) {
+      const summary =
+        result.settledCriterionIds.length > 0
+          ? `Autopilot chose defaults for ${String(result.settledCriterionIds.length)} decision(s).`
+          : `Autopilot paused for a required decision.`;
+      self.projectRuntime.appendTurn({
+        role: "assistant",
+        text: formatActionChatReply(summary, nextCard, snapshot.readiness),
+        card: nextCard ?? null,
+        meta: { kind: "discovery_autopilot", readiness: snapshot.readiness },
+      });
+    }
+    self.emitDiscoveryUpdates(runtime.workItemId, snapshot, result.settledCriterionIds.length > 0);
+    return { autopilotState, discovery: snapshot, messages: self.listChatMessages() };
+  } finally {
+    self.emitActivity(runtime.workItemId, {
+      active: false,
+      stage: "idle",
+      label: "",
+      detail: "",
+      startedAt,
+    });
+  }
+}
+
+export async function skipOrDefer(
+  self: DiscoveryController,
+  params: DiscoverySkipOrDeferParams,
+): Promise<{
+  readonly deferred: boolean;
+  readonly reason: string | null;
+  readonly discovery: DiscoverySnapshotSection;
+  readonly messages: readonly DiscoveryChatLine[];
+}> {
+  const runtime = await self.ensureProject();
+  assertMatchingWorkItem(runtime, params.workItemId);
+
+  const card = self.readActiveCard();
+  const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
+  const catalogData = buildCatalogPack(
+    runtime.discovery.repo.listDecisions(),
+    readProjectLocalQuestions(runtime.stateDb),
+  );
+  const depth = self.buildDepthRuntime(runtime, catalogData);
+
+  const deferResult = withDatabaseSync(runtime.stateDb, (db) =>
+    new BoundedDeferralPolicy(db, {
+      stage: { getStage: () => depth.stages.profile().stage },
+    }).defer({
+      workItemId: runtime.workItemId,
+      decisionId: decision.id,
+      deferredReason: params.reason?.trim() || "Deferred by user",
+      revisitWave: params.revisitWave?.trim() || "later",
+      stage: depth.stages.profile().stage,
+    }),
+  );
+
+  let deferred = false;
+  let reason: string | null = null;
+  if (deferResult.ok) {
+    deferred = true;
+    self.advanceOrCloseOpenBatch(runtime, decision.id);
+  } else {
+    reason = deferResult.reason;
+    const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+    const change = runtime.discovery.repo.allocateChangeSet({
+      origin: "chat",
+      author: "developer",
+      summary: `Skip question ${params.questionId}`,
+    });
+    const currentRaw = readNodeFieldsRaw(runtime.stateDb, fresh.id);
+    const currentSkip = typeof currentRaw.skip_count === "number" ? currentRaw.skip_count : 0;
+    const nextFields = { ...fresh.fields };
+    delete (nextFields as Record<string, unknown>).basis;
+    runtime.discovery.repo.updateDecision({
+      id: fresh.id,
+      title: fresh.title,
+      text: fresh.text,
+      fields: { ...nextFields, status: "open", value: null },
+      changeSetId: change.id,
+      rev: change.rev,
+      expectedVersion: fresh.version,
+    });
+    patchRawJsonField(runtime.stateDb, fresh.id, { skip_count: currentSkip + 1 });
+  }
+
+  const orchestrator = await self.tryCreateOrchestrator();
+  const nextCard = await self.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
+
+  const snapshot = self.snapshotSectionSync();
+  const statusText = deferred
+    ? `Deferred ${decision.fields.criterion}.`
+    : reason
+      ? `Skipped ${params.questionId}: ${reason}`
+      : `Skipped ${params.questionId}.`;
+  self.projectRuntime.appendTurn({
+    role: "assistant",
+    text: formatActionChatReply(statusText, nextCard, snapshot.readiness),
+    card: nextCard ?? null,
+    meta: { kind: "discovery_skip_or_defer", deferred, readiness: snapshot.readiness },
+  });
+  self.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
+  return { deferred, reason, discovery: snapshot, messages: self.listChatMessages() };
+}
+
+export async function rephrase(
+  self: DiscoveryController,
+  params: DiscoveryRephraseParams,
+): Promise<{
+  readonly questionId: string;
+  readonly rephrased: boolean;
+  readonly card: DiscoveryQuestionCard | null;
+  readonly discovery: DiscoverySnapshotSection;
+}> {
+  const runtime = await self.ensureProject();
+  assertMatchingWorkItem(runtime, params.workItemId);
+
+  const card = self.readActiveCard();
+  const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
+  const catalogData = buildCatalogPack(
+    runtime.discovery.repo.listDecisions(),
+    readProjectLocalQuestions(runtime.stateDb),
+  );
+  const catalogQuestion = findCatalogQuestion(
+    catalogData.questions,
+    params.questionId,
+    decision.fields.criterion,
+  );
+
+  const existingItem =
+    card?.questions.find((item) => item.questionId === params.questionId) ?? null;
+  const baseQuestion: CatalogQuestion = catalogQuestion ?? {
+    id: params.questionId,
+    text: existingItem?.text ?? decision.title,
+    options: existingItem?.options ?? [],
+    targetCriteria: [decision.fields.criterion],
+    requiresSettled: [],
+    touches: [],
+    catalogPriority: 0,
+    complex: false,
+    conflictResolution: decision.fields.status === "conflict",
+    mustAsk: isDecisionMustAsk(runtime.stateDb, decision.id),
+    bundleGroup: null,
+    whyAsking: existingItem?.whyAsking ?? null,
+    projectLocal: false,
+  };
+
+  const orchestrator = await self.tryCreateOrchestrator();
+  const guard = new AntiNagGuard(new DeterministicClarifyRephraser(), orchestrator ?? undefined);
+  const criterionIds = runtime.discovery.repo.listDecisions().map((item) => item.fields.criterion);
+  const quotes = (decision.fields.evidence ?? [])
+    .map((span) => span.quote)
+    .filter((quote) => quote.length > 0);
+  const state: CriterionState = {
+    id: decision.fields.criterion,
+    decisionId: decision.id,
+    label:
+      catalogData.depthCatalog.find((entry) => entry.criterionId === decision.fields.criterion)
+        ?.label ?? decision.title,
+    status: toSelectorStatus(decision.fields.status),
+    mustAsk: baseQuestion.mustAsk,
+    scope: "leaf",
+    askCount: 1,
+    lastAskedTurn: null,
+    skipCount: 1,
+    ambiguous: false,
+    requiresSettled: [],
+  };
+
+  const startedAt = self.now();
+  self.emitActivity(runtime.workItemId, {
+    active: true,
+    stage: "rephrase",
+    label: "Thinking — Rephrasing question...",
+    detail: `Rewriting ${decision.fields.criterion} cleanly`,
+    startedAt,
+  });
+  let adjusted: Awaited<ReturnType<typeof guard.adjustAsync>>;
+  try {
+    adjusted = await guard.adjustAsync(baseQuestion, [state], criterionIds, {
+      ...(quotes.length > 0 ? { quotes } : {}),
+      forceRephrase: true,
+    });
+  } finally {
+    self.emitActivity(runtime.workItemId, {
+      active: false,
+      stage: "idle",
+      label: "",
+      detail: "",
+      startedAt,
+    });
+  }
+
+  const nextVersion = bumpOptionsVersion(runtime.stateDb, (existingItem?.optionsVersion ?? 1) + 1);
+  const updatedItem: DiscoveryQuestionItem = {
+    decisionId: decision.id,
+    questionId: params.questionId,
+    criterionId: decision.fields.criterion,
+    text: adjusted.text,
+    whyAsking: existingItem?.whyAsking ?? baseQuestion.whyAsking,
+    status: decision.fields.status,
+    options: adjusted.options.map((option) => ({
+      id: option.id,
+      label: option.label,
+      recommended: option.recommended,
+    })),
+    optionsVersion: nextVersion,
+    rephrased: true,
+    offerDefaultOrDefer: adjusted.offerDefaultOrDefer,
+    mustAsk: baseQuestion.mustAsk,
+  };
+
+  const updatedCard: DiscoveryQuestionCard = card
+    ? {
+        ...card,
+        questions: card.questions.some((item) => item.questionId === params.questionId)
+          ? card.questions.map((item) =>
+              item.questionId === params.questionId ? updatedItem : item,
+            )
+          : [...card.questions, updatedItem],
+      }
+    : {
+        batchId: `batch-${crypto.randomUUID().slice(0, 8)}`,
+        cursor: 0,
+        status: "open",
+        questions: [updatedItem],
+      };
+
+  self.projectRuntime.saveActiveCard(updatedCard);
+
+  const snapshot = self.snapshotSectionSync();
+  self.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
+  return {
+    questionId: params.questionId,
+    rephrased: true,
+    card: updatedCard,
+    discovery: snapshot,
+  };
+}
