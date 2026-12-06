@@ -5,6 +5,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { featureJourneyTestPath, renderFeatureJourneyScript } from "../../src/feature-plan/journey-script.js";
 import { materialize } from "../../src/feature-plan/materialize.js";
+import { RelationsToEdgesNormalizer } from "../../src/feature-plan/relations-to-edges-normalizer.js";
+import { FeaturePlanDatabase } from "../../src/feature-plan/state-db.js";
 import { openSession } from "./fixture.js";
 import {
   FEATURE_INTEGRATION_SLOT,
@@ -138,5 +140,39 @@ describe("materialize journey tagging", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("materialize cross-feature consumes", () => {
+  it("commits a task that consumes another feature's export without tripping the relation normalizer", () => {
+    // Real planner output shape: consumes is [{ feature, export }], not a list of node ids.
+    const journey = check("journey-greet");
+    const consumes = [{ feature: "F-Auth", export: "requireSession" }];
+    const document = plan([check("check-wire")], journey);
+    const consumer: PlannedTask = { ...task("T-consumer", [check("check-consumer")], false), consumes };
+    const sources = materializePlan({ ...document, tasks: [consumer, ...document.tasks] });
+    const node = sources.find((source) => source.id === "T-consumer");
+    expect(node?.fields.consumed_exports).toEqual(consumes);
+    expect(node?.fields).not.toHaveProperty("consumes");
+    const db = FeaturePlanDatabase.memory();
+    const withRequirement = [
+      {
+        id: "R1",
+        kind: "spec_item" as const,
+        title: "R1",
+        text: "Greets.",
+        featureId: "F-Greet",
+        fields: {},
+      },
+      ...sources,
+    ];
+    expect(() => new RelationsToEdgesNormalizer(db).commit(withRequirement)).not.toThrow();
+    expect(db.getNode("T-consumer")?.fields.consumed_exports).toEqual(consumes);
+    expect(db.relationsInFields()).toEqual([]);
+  });
+
+  it("omits consumed_exports when a task consumes nothing", () => {
+    const sources = materializePlan(plan([check("check-wire")], check("journey-greet")));
+    expect(sources.find((source) => source.id === "T-leaf")?.fields).not.toHaveProperty("consumed_exports");
   });
 });
