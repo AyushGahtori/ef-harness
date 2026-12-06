@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { healDiscoveryCache, resetInterruptedTasks } from "../../src/dev-resume/resume-controller.js";
-import { shouldReuseStage, type DevPipelineCheckpoint } from "../../src/dev-resume/checkpoint-store.js";
+import { healDiscoveryCache, resetInterruptedTasks } from "../../src/resume/resume-controller.js";
+import { shouldReuseStage, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 
 describe("dev resume lifecycle", () => {
   it("keeps settled discovery answers and clears a poisoned critic hash when no local questions exist", () => {

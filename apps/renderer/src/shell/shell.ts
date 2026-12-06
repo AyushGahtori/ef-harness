@@ -602,18 +602,18 @@ export class SingleAppShell {
       return;
     }
     if (command === "dev-resume") {
-      this.requestPlanRpc("dev.resume", {});
+      this.requestPlanRpc("resume.run", {});
       return;
     }
     if (command.startsWith("dev-resume-from:")) {
-      this.requestPlanRpc("dev.resume", {
+      this.requestPlanRpc("resume.run", {
         fromStage: command.slice("dev-resume-from:".length),
         resetFromStage: true,
       });
       return;
     }
     if (command === "dev-export-context") {
-      this.requestPlanRpc("dev.exportContextBundle", {});
+      this.requestPlanRpc("resume.exportContextBundle", {});
       return;
     }
     if (command === "dev-clear-checkpoints") {

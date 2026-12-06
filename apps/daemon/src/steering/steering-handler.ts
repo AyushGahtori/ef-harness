@@ -41,6 +41,7 @@ export interface SteeringChatResult {
   readonly reply: string;
   readonly paused: boolean;
   readonly stopped: boolean;
+  readonly turnId?: string;
 }
 
 export interface SteeringHandlerOptions {
@@ -373,11 +374,8 @@ export class SteeringHandler {
       },
     };
 
-    this.opts.projectRuntime.appendTurn({
-      role: "user",
-      text: trimmed,
-      ...(target ? { target } : {}),
-    });
+    // Durable turn: the user row and a streaming assistant row exist before routing starts, keyed by the message id.
+    const begun = this.opts.projectRuntime.beginChatTurn({ opId: msgId, text: trimmed, target: target ?? null });
 
     const routedReceipt = await this.submitThroughRouter(runtime, {
       messageId: msgId,
@@ -409,11 +407,7 @@ export class SteeringHandler {
       createdAt: this.now(),
     });
 
-    this.opts.projectRuntime.appendTurn({
-      role: "assistant",
-      text: replyText,
-      ...(target ? { target } : {}),
-    });
+    this.opts.projectRuntime.completeAssistantTurn(msgId, { text: replyText, target: target ?? null });
 
     this.emit([
       {
@@ -441,7 +435,13 @@ export class SteeringHandler {
       reply: replyText,
       paused: pausedNow,
       stopped: stoppedNow,
+      turnId: begun.assistant.id,
     };
+  }
+
+  /** The recorded outcome of a steering message, if routing finished before a crash. */
+  routedOutcome(runtime: ActiveProjectRuntime, messageId: string): SteeringRouteSummary | null {
+    return this.readRouteHistory(runtime.stateDb).find((entry) => entry.messageId === messageId) ?? null;
   }
 
   steeringSnapshotSection(runtime: ActiveProjectRuntime | null): SteeringSnapshotSection {

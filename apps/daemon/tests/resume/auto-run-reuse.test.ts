@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { computeDecisionsHash, saveAtomic, type DevPipelineCheckpoint } from "../../src/dev-resume/checkpoint-store.js";
+import { computeDecisionsHash, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 
 function fixture() {

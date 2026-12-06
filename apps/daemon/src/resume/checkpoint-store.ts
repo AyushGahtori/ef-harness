@@ -5,7 +5,6 @@ import type { ArchitectureViolation, FeaturePlanDocument, MasterPlan, Phase0Reci
 import type { ArchitectureStageAccepted } from "../pipeline/architecture-stage.js";
 import type { ExpandedSpecArtifact } from "../pipeline/spec-expansion-stage.js";
 import { redactChatText } from "../chat/send-chat.js";
-import { isDevResumeEnabled } from "./feature-flag.js";
 
 export const RESUME_STAGES = [
   "discovery",
@@ -264,7 +263,7 @@ export function inspectResumeSummary(
   },
   inFlightActive: boolean,
 ): DevResumeSummary {
-  const enabled = isDevResumeEnabled();
+  const enabled = true;
   const projectDataDir = path.dirname(runtime.stateDbPath);
   const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
   const corrupt = !loaded.ok && loaded.reason !== "missing";

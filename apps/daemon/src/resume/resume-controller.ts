@@ -10,7 +10,6 @@ import {
   type DevResumeSummary,
   type ResumeStage,
 } from "./checkpoint-store.js";
-import { isDevResumeEnabled } from "./feature-flag.js";
 
 export interface DevResumeResult {
   readonly resumed: boolean;
@@ -23,7 +22,7 @@ export interface DevResumeResult {
 const INTERRUPTED_CODING = new Set(["CODING", "LEASED", "EXHAUSTED", "ESCALATED", "PARKED", "WAITING_INPUT"]);
 const DONE_CODING = new Set(["MERGED_TO_FEATURE", "ACCEPTED", "SUPERSEDED", "CANCELLED"]);
 
-export class DevResumeController {
+export class ResumeController {
   constructor(
     private readonly projectRuntime: ProjectRuntimeManager,
     private readonly pipeline: PipelineOrchestrator,
@@ -42,9 +41,6 @@ export class DevResumeController {
     readonly freshArchitecture?: boolean;
     readonly useContextBundle?: boolean;
   } = {}): Promise<DevResumeResult> {
-    if (!isDevResumeEnabled()) {
-      return { resumed: false, stage: "discovery", skippedStages: [], message: "Dev resume is disabled." };
-    }
     const runtime = this.projectRuntime.activeProject();
     if (!runtime) {
       return { resumed: false, stage: "discovery", skippedStages: [], message: "No active project." };

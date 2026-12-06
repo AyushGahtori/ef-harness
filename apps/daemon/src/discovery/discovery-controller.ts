@@ -112,6 +112,8 @@ export interface DiscoveryChatLine {
 
 export interface DiscoveryChatResult {
   readonly accepted: boolean;
+  /** The assistant turn that holds (or will hold) the reply. */
+  readonly turnId?: string;
   readonly messages: readonly DiscoveryChatLine[];
   readonly reply: string | null;
   readonly discovery?: DiscoverySnapshotSection;
@@ -166,7 +168,11 @@ export class DiscoveryController {
   listChatMessages(): DiscoveryChatLine[] {
     const active = this.projectRuntime.activeProject();
     if (!active) return [];
-    return this.projectRuntime.listTurns().map(toChatLine);
+    // A streaming assistant row with nothing to show yet stays out of the transcript.
+    return this.projectRuntime
+      .listTurns()
+      .filter((turn) => !(turn.status === "streaming" && turn.text.length === 0))
+      .map(toChatLine);
   }
 
   async handleUserMessage(
@@ -184,16 +190,29 @@ export class DiscoveryController {
       };
     }
 
-    this.projectRuntime.appendTurn({ role: "user", text, target });
+    // The user row and a `streaming` assistant row are written before any model work, keyed by the op id, so a
+    // retry or a restart continues the same turn instead of adding a second one.
+    const begun = this.projectRuntime.beginChatTurn({ opId, text, target });
+    if (begun.assistant.status === "complete") {
+      return {
+        accepted: true,
+        messages: this.listChatMessages(),
+        reply: begun.assistant.text,
+        discovery: this.snapshotSectionSync(),
+        questionCard: (begun.assistant.card as DiscoveryQuestionCard | null) ?? null,
+        turnId: begun.assistant.id,
+      };
+    }
 
     const orchestrator = await this.tryCreateOrchestrator();
     if (!orchestrator) {
-      this.projectRuntime.appendTurn({ role: "assistant", text: NO_PROVIDER_KEY_NOTICE });
+      this.projectRuntime.completeAssistantTurn(opId, { text: NO_PROVIDER_KEY_NOTICE });
       return {
         accepted: true,
         messages: this.listChatMessages(),
         reply: null,
         discovery: this.snapshotSectionSync(),
+        turnId: begun.assistant.id,
       };
     }
 
@@ -274,8 +293,7 @@ export class DiscoveryController {
       const snapshot = this.snapshotSectionSync();
       const reply = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness);
 
-      this.projectRuntime.appendTurn({
-        role: "assistant",
+      this.projectRuntime.completeAssistantTurn(opId, {
         text: reply,
         card: card ?? null,
         meta: {
@@ -307,6 +325,7 @@ export class DiscoveryController {
         openingReview: snapshot.openingReview,
         questionCard: card,
         readiness: snapshot.readiness,
+        turnId: begun.assistant.id,
       };
     } finally {
       this.emitActivity(runtime.workItemId, {

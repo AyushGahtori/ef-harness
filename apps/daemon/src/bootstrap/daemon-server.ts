@@ -25,9 +25,8 @@ import {
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
-import { DevResumeController } from "../dev-resume/resume-controller.js";
-import { isDevResumeEnabled } from "../dev-resume/feature-flag.js";
-import type { ResumeStage } from "../dev-resume/checkpoint-store.js";
+import { ResumeController } from "../resume/resume-controller.js";
+import type { ResumeStage } from "../resume/checkpoint-store.js";
 import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { openResourceTelemetry, type ResourceTelemetryFeed } from "../diagnostics/live-telemetry.js";
 import {
@@ -103,6 +102,12 @@ import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
 import { ingestAttachmentsToCas, maybeRunBrownfieldOnOpen } from "./m5-wiring.js";
+import { deriveApprovals, type ChatEnvelope } from "../durable/chat-envelope.js";
+import { linksGet, linksPut } from "../durable/links-rpc.js";
+import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../durable/op-dedupe.js";
+import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
+import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
+import { ThinkingCheckpointer } from "../durable/thinking-checkpoint.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
 
 export interface HarnessdOptions {
@@ -144,6 +149,8 @@ interface StoredEvent {
   readonly type: string;
   readonly payload: M1View | Record<string, unknown>;
   readonly ephemeral?: boolean;
+  /** The EF project the event belongs to, or null for daemon-wide events. */
+  readonly projectId?: string | null;
 }
 
 interface StreamState {
@@ -171,6 +178,19 @@ interface Conn {
 }
 
 const MUTATING = new Set(["build.stop", "build.start", "build.pauseAll", "daemon.parkAndExit", "daemon.shutdown"]);
+/**
+ * Calls an OpenCode retry or a flaky pipe can repeat. Each is made safe to repeat by op id (see durable/op-dedupe.ts);
+ * the op id stays optional because the renderer sends per-launch counters.
+ */
+const DEDUPED = new Set([
+  "chat.send",
+  "discovery.answer",
+  "discovery.acceptRecommended",
+  "discovery.skipOrDefer",
+  "plan.approveStart",
+]);
+/** Methods that must wait until startup recovery has registered the work it restarted. */
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry"]);
 const DEFERRED = Symbol("deferred");
 
 export class HarnessDaemon {
@@ -197,6 +217,14 @@ export class HarnessDaemon {
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
   private readonly previewRunners = new Map<string, LivePreviewDaemonRunner>();
   private readonly liveActivity = new LiveActivityBuffer();
+  private opDeduper: OpDeduper | null = null;
+  private thinkingCheckpointer: ThinkingCheckpointer | null = null;
+  private recovery: StartupRecovery | null = null;
+  /** Resolves once startup recovery has registered the runs it restarted (not when they finish). */
+  private recoveryGate: Promise<void> = Promise.resolve();
+  /** Ops this process is running right now (live requests and recovery runs). */
+  private readonly liveOps = new Set<string>();
+  private readonly recoveredProjects = new Set<string>();
 
   constructor(private readonly opts: HarnessdOptions) {
     this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
@@ -312,6 +340,19 @@ export class HarnessDaemon {
       onActivity: (event, opts) => this.publishActivityEvent(event, opts),
       onLog: (level, msg, fields) => this.log(level, msg, fields),
       flightRecorder,
+      runClaims: {
+        begin: (runtime) => {
+          const claims = new RunClaimStore(runtime.stateDb);
+          const existing = claims.listOpen(runtime.projectId).find((claim) => claim.kind === "pipeline_stage");
+          if (existing) return existing.id;
+          return claims.open({ projectId: runtime.projectId, kind: "pipeline_stage", opId: null }).id;
+        },
+        end: (token, outcome) => {
+          const runtime = this.projectRuntime?.activeProject();
+          if (!token || !runtime) return;
+          new RunClaimStore(runtime.stateDb).release(token, outcome);
+        },
+      },
     });
     this.buildCoordinator = new BuildCoordinator({
       projectRuntime: this.projectRuntime,
@@ -329,6 +370,18 @@ export class HarnessDaemon {
       buildCoordinator: this.buildCoordinator,
       onEvents: (events) => this.publishBusEvents(events),
     });
+    this.opDeduper = new OpDeduper(
+      {
+        read: (opId) => this.readOp(opId),
+        write: (opId, method, hash, result) => this.writeOp(opId, method, hash, result),
+      },
+      () => new RpcError(RPC_OP_CONFLICT, "op_id conflict"),
+    );
+    const projectRuntimeForCheckpoints = this.projectRuntime;
+    this.thinkingCheckpointer = new ThinkingCheckpointer({
+      checkpoint: (opId, patch) => projectRuntimeForCheckpoints.checkpointAssistantTurn(opId, patch),
+    });
+    this.recovery = this.createStartupRecovery();
     opened.globalDb
       .prepare(
         "INSERT INTO meta(key, value) VALUES ('owner_pid', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -338,6 +391,8 @@ export class HarnessDaemon {
     this.restoreTask();
     this.token = generateSessionToken();
     writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
+    // Recovery of an interrupted project starts before the first client can connect, and dispatch waits for it.
+    this.recoveryGate = this.recoverActiveProjectOnStart();
     this.server = net.createServer((socket) => this.onSocket(socket));
     await this.listenWithRetry();
     if (this.opts.simTask && (!this.task.wasRestored() || this.task.isActive())) {
@@ -625,6 +680,7 @@ export class HarnessDaemon {
 
   private async dispatch(conn: Conn, method: string, params: unknown, id: unknown): Promise<unknown> {
     const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
+    if (WAITS_FOR_RECOVERY.has(method)) await this.recoveryGate;
     if (MUTATING.has(method)) {
       const op = typeof record.op_id === "string" ? record.op_id : "";
       if (op.length === 0) throw new RpcError(RPC_INVALID_REQUEST, "op_id required");
@@ -660,6 +716,11 @@ export class HarnessDaemon {
       }
       return result;
     }
+    if (method === "links.put") return linksPut(this.requireBundle().broker, withoutOperation(record));
+    if (method === "links.get") return linksGet(this.requireBundle().broker, withoutOperation(record));
+    if (DEDUPED.has(method) && method !== "chat.send") {
+      return this.requireOpDeduper().run(method, record, () => this.dispatchDeduped(method, record));
+    }
     if (method === "run.pause" || method === "lifecycle.power") {
       return handleLifecycleMethod(method, record, this.integrationContext());
     }
@@ -689,18 +750,21 @@ export class HarnessDaemon {
     if (method === "project.create") return this.createProjectRpc(record);
     if (method === "project.resetSession") return this.resetSessionRpc();
     if (method === "project.setSandboxOptIn") return this.setSandboxOptInRpc(record);
-    if (method === "discovery.answer") return this.discoveryAnswerRpc(record);
-    if (method === "discovery.acceptRecommended") return this.discoveryAcceptRecommendedRpc(record);
     if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
-    if (method === "discovery.skipOrDefer") return this.discoverySkipOrDeferRpc(record);
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
-    if (method === "plan.approveStart") return this.planApproveStartRpc(record);
     if (method === "plan.retry") return this.planRetryRpc(record);
-    if (isDevResumeEnabled() && method === "dev.resumeStatus") return this.devResumeStatusRpc();
-    if (isDevResumeEnabled() && method === "dev.resume") return this.devResumeRpc(record);
-    if (isDevResumeEnabled() && method === "dev.exportContextBundle") return this.devExportBundleRpc();
-    if (isDevResumeEnabled() && method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
+    // Resume is a product feature: checkpoints are always kept and the person can resume interrupted planning.
+    if (method === "resume.status") return this.devResumeStatusRpc();
+    if (method === "resume.run") return this.devResumeRpc(record);
+    if (method === "resume.exportContextBundle") return this.devExportBundleRpc();
+    // The old dev.* names and the checkpoint reset stay behind the developer setting.
+    if (method.startsWith("dev.") && this.developerModeEnabled()) {
+      if (method === "dev.resumeStatus") return this.devResumeStatusRpc();
+      if (method === "dev.resume") return this.devResumeRpc(record);
+      if (method === "dev.exportContextBundle") return this.devExportBundleRpc();
+      if (method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
+    }
     if (method === "build.resume") return this.buildResumeRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
@@ -739,14 +803,35 @@ export class HarnessDaemon {
         throw new RpcError(RPC_INVALID_REQUEST, decision.reason);
       }
       const coordinator = this.requireBuildCoordinator();
-      if (params.wait === true) {
-        return coordinator.startBuild(runtime, this.opts.buildRunOptions);
-      }
-      void coordinator.startBuild(runtime, this.opts.buildRunOptions).catch((err) => {
-        this.log("error", "build coordinator run failed", {
-          cause: err instanceof Error ? err.message : "unknown",
-        });
+      // Write-ahead claim: a crash leaves it open, and the next start reports the build as waiting for Resume.
+      const claims = new RunClaimStore(runtime.stateDb);
+      const claim = claims.open({
+        projectId: runtime.projectId,
+        kind: "build_run",
+        opId: typeof params.op_id === "string" ? params.op_id : null,
       });
+      const finish = (outcome: "complete" | "failed"): void => {
+        if (!this.stopped) this.releaseClaim(claims, claim, outcome);
+      };
+      if (params.wait === true) {
+        try {
+          const result = await coordinator.startBuild(runtime, this.opts.buildRunOptions);
+          finish("complete");
+          return result;
+        } catch (error) {
+          finish("failed");
+          throw error;
+        }
+      }
+      void coordinator
+        .startBuild(runtime, this.opts.buildRunOptions)
+        .then(() => finish("complete"))
+        .catch((err) => {
+          finish("failed");
+          this.log("error", "build coordinator run failed", {
+            cause: err instanceof Error ? err.message : "unknown",
+          });
+        });
       return { started: true, state: "building" };
     }
     if (method === "build.pauseAll") {
@@ -984,7 +1069,7 @@ export class HarnessDaemon {
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
         liveActivity: this.liveActivity.snapshot(activeProject?.projectId ?? runtime.projectId),
-        devResume: new DevResumeController(projectRuntime, orchestrator, coordinator).summary(
+        devResume: new ResumeController(projectRuntime, orchestrator, coordinator).summary(
           orchestrator.isRunning() || coordinator.isRunning,
         ),
       },
@@ -1015,6 +1100,7 @@ export class HarnessDaemon {
   private async openProjectRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = ProjectOpenParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireProjectRuntime().openProject(parsed);
+    if (!this.recoveredProjects.has(runtime.projectId)) this.recoverProject(runtime);
     const brownfield = maybeRunBrownfieldOnOpen(
       runtime,
       this.canvasSessionForProject(runtime),
@@ -1191,8 +1277,18 @@ export class HarnessDaemon {
     };
   }
 
-  private devResumeController(): DevResumeController {
-    return new DevResumeController(
+  /** The developer setting (`developer_mode` in global.db settings, or EF_HARNESS_DEVELOPER=1). Off by default. */
+  private developerModeEnabled(): boolean {
+    if (process.env.EF_HARNESS_DEVELOPER === "1") return true;
+    try {
+      return this.bundle?.broker.getSetting("developer_mode") === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private devResumeController(): ResumeController {
+    return new ResumeController(
       this.requireProjectRuntime(),
       this.requirePipelineOrchestrator(),
       this.requireBuildCoordinator(),
@@ -1281,23 +1377,89 @@ export class HarnessDaemon {
     return result;
   }
 
-  private async sendChat(params: Record<string, unknown>): Promise<unknown> {
+  private requireOpDeduper(): OpDeduper {
+    if (!this.opDeduper) throw new RpcError(RPC_INVALID_REQUEST, "daemon is not started");
+    return this.opDeduper;
+  }
+
+  private dispatchDeduped(method: string, record: Record<string, unknown>): Promise<unknown> {
+    if (method === "discovery.answer") return this.discoveryAnswerRpc(record);
+    if (method === "discovery.acceptRecommended") return this.discoveryAcceptRecommendedRpc(record);
+    if (method === "discovery.skipOrDefer") return this.discoverySkipOrDeferRpc(record);
+    if (method === "plan.approveStart") return this.planApproveStartRpc(record);
+    throw new RpcError(RPC_METHOD_NOT_FOUND, `method not found: ${method}`);
+  }
+
+  /**
+   * chat.send is safe to retry by op id: a retry joins the running call (or the call recovery restarted), or is
+   * answered from the finished turn rows. Per-launch counter ids and missing ids are never deduped; they get a
+   * fresh unique id so two launches can never share a turn.
+   */
+  private sendChat(params: Record<string, unknown>): Promise<unknown> {
+    const rawOp = typeof params.op_id === "string" ? params.op_id.trim() : "";
+    const dedupable = dedupableOpId(params);
+    const opId = dedupable ?? `${rawOp.length > 0 && isCounterStyleOpId(rawOp) ? rawOp : "chat"}-${crypto.randomUUID()}`;
+    return this.requireOpDeduper().run(
+      "chat.send",
+      params,
+      () => this.sendChatTurn(params, opId, true),
+      { persist: false, replay: () => this.replayFinishedChat(dedupable) },
+    );
+  }
+
+  private async replayFinishedChat(opId: string | null): Promise<unknown> {
+    if (opId === null) return null;
+    const controller = this.requireDiscoveryController();
+    const runtime = await controller.ensureProject();
+    const turn = this.requireProjectRuntime().turnByOp(opId, "assistant");
+    if (!turn || turn.status !== "complete") return null;
+    const envelope = this.chatEnvelope(runtime, turn.text, turn.card, turn.id);
+    return { accepted: true, replayed: true, messages: controller.listChatMessages(), ...envelope };
+  }
+
+  private chatEnvelope(
+    runtime: ActiveProjectRuntime,
+    reply: string | null,
+    card: unknown,
+    turnId: string | null,
+  ): ChatEnvelope {
+    const current = this.requireProjectRuntime().activeProject() ?? runtime;
+    let planApproved = false;
+    try {
+      planApproved = new ApprovalGateStore(current.stateDb).readState().approved;
+    } catch {
+      planApproved = false;
+    }
+    const welcome = this.requireSteeringHandler().welcomeBackSnapshotSection(current);
+    return {
+      reply,
+      questionCard: card ?? null,
+      approvals: deriveApprovals({ runtime: current, planApproved, blockedUntilResume: welcome.blockedUntilResume }),
+      phase: current.phase,
+      turnId,
+    };
+  }
+
+  /**
+   * One chat turn with a write-ahead claim: the claim and the streaming assistant row are written before any model
+   * work. `fromRequest` is false when recovery replays a turn a crash interrupted.
+   */
+  private async sendChatTurn(
+    params: Record<string, unknown>,
+    opId: string,
+    fromRequest: boolean,
+  ): Promise<unknown> {
     const parsed = ChatSendParamsSchema.safeParse(withoutOperation(params));
     const rawText = typeof params.text === "string" ? params.text.trim().slice(0, 4_000) : "";
     const text = parsed.success ? parsed.data.text.trim().slice(0, 4_000) : rawText;
     const target = typeof params.target === "string" ? params.target : null;
-    const opId =
-      typeof params.op_id === "string" && params.op_id.trim().length > 0
-        ? params.op_id.trim()
-        : `chat-${crypto.randomUUID()}`;
 
     const controller = this.requireDiscoveryController();
-    const projectRuntime = this.requireProjectRuntime();
-    const modelGateway = this.requireModelGateway();
     const runtime = await controller.ensureProject();
-    const receipts = parsed.success
-      ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId)
-      : [];
+    const receipts =
+      parsed.success && fromRequest
+        ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId)
+        : [];
     const effectiveText =
       receipts.length > 0
         ? `${text}\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]`.slice(0, 4_000)
@@ -1306,45 +1468,126 @@ export class HarnessDaemon {
     if (effectiveText.length === 0) {
       return { accepted: false, messages: controller.listChatMessages(), reply: null };
     }
+    const result = await this.runChatTurn(runtime, { opId, text: effectiveText, target, mode: this.chatModeFor(runtime) });
+    return receipts.length > 0 && result && typeof result === "object" ? { ...result, attachments: receipts } : result;
+  }
 
-    if (runtime.phase === "discovering") {
-      try {
-        const res = await controller.handleUserMessage(effectiveText, target, opId);
-        this.maybeTriggerPipelineAfterDiscovery();
-        return receipts.length > 0 ? { ...res, attachments: receipts } : res;
-      } catch (error) {
-        const safe = safeChatFailure(error);
-        this.log("error", "discovery turn failed", {
-          userChars: effectiveText.length,
-          cause: error instanceof Error ? error.name : "unknown",
-          detail: redactChatText(error instanceof Error ? error.message : "unknown").slice(0, 240),
-        });
-        projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
-        return { accepted: true, messages: controller.listChatMessages(), reply: null, attachments: receipts };
+  private chatModeFor(runtime: ActiveProjectRuntime): ChatTurnReplay["mode"] {
+    if (runtime.phase === "discovering") return "discovery";
+    if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") return "steering";
+    return "chat";
+  }
+
+  /** Runs (or re-runs, with the same op id) one chat turn of the given mode. Never throws for a model failure. */
+  private async runChatTurn(runtime: ActiveProjectRuntime, replay: ChatTurnReplay): Promise<Record<string, unknown>> {
+    const { opId, text: effectiveText, target, mode } = replay;
+    const controller = this.requireDiscoveryController();
+    const projectRuntime = this.requireProjectRuntime();
+    const claims = new RunClaimStore(runtime.stateDb);
+    const claim = claims.open({
+      projectId: runtime.projectId,
+      kind: mode === "steering" ? "steering_turn" : "discovery_turn",
+      opId,
+      payload: { text: effectiveText, target, mode },
+    });
+    this.liveOps.add(opId);
+    this.thinkingCheckpointer?.begin(runtime.projectId, opId);
+    try {
+      let result: Record<string, unknown>;
+      if (mode === "discovery") {
+        result = await this.runDiscoveryTurn(runtime, effectiveText, target, opId);
+      } else if (mode === "steering") {
+        const steeringResult = await this.requireSteeringHandler().handleChatMessage(
+          runtime,
+          effectiveText,
+          target ?? undefined,
+          opId,
+        );
+        result = {
+          accepted: true,
+          routed: steeringResult.routed,
+          messages: controller.listChatMessages(),
+          steering: steeringResult,
+          ...this.chatEnvelope(runtime, steeringResult.reply, null, steeringResult.turnId ?? null),
+        };
+      } else {
+        result = await this.runPhaseChatTurn(runtime, effectiveText, target, opId);
       }
-    }
-
-    if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") {
-      const steeringResult = await this.requireSteeringHandler().handleChatMessage(
-        runtime,
-        effectiveText,
-        target ?? undefined,
-        opId,
-      );
+      if (!this.stopped) this.releaseClaim(claims, claim, "complete");
+      return result;
+    } catch (error) {
+      if (this.stopped) throw error;
+      // A model or provider failure ends the turn with an honest message; the user's message stays saved.
+      const safe = safeChatFailure(error);
+      this.log("error", `${mode} turn failed`, {
+        userChars: effectiveText.length,
+        cause: error instanceof Error ? error.name : "unknown",
+        detail: redactChatText(error instanceof Error ? error.message : "unknown").slice(0, 240),
+      });
+      const turn = projectRuntime.completeAssistantTurn(opId, { text: `${safe} The message is saved.`, target });
+      this.releaseClaim(claims, claim, "failed");
       return {
         accepted: true,
-        routed: steeringResult.routed,
         messages: controller.listChatMessages(),
-        reply: steeringResult.reply,
-        steering: steeringResult,
-        ...(receipts.length > 0 ? { attachments: receipts } : {}),
+        ...this.chatEnvelope(runtime, null, null, turn.id),
+      };
+    } finally {
+      this.thinkingCheckpointer?.end(runtime.projectId, opId);
+      this.liveOps.delete(opId);
+    }
+  }
+
+  private releaseClaim(claims: RunClaimStore, claim: RunClaim, outcome: "complete" | "failed"): void {
+    try {
+      claims.release(claim.id, outcome);
+    } catch (error) {
+      this.log("warn", "run claim release failed", {
+        claimId: claim.id,
+        cause: error instanceof Error ? error.message : "unknown",
+      });
+    }
+  }
+
+  private async runDiscoveryTurn(
+    runtime: ActiveProjectRuntime,
+    text: string,
+    target: string | null,
+    opId: string,
+  ): Promise<Record<string, unknown>> {
+    const controller = this.requireDiscoveryController();
+    const res = await controller.handleUserMessage(text, target, opId);
+    this.maybeTriggerPipelineAfterDiscovery();
+    return {
+      ...res,
+      ...this.chatEnvelope(runtime, res.reply, res.questionCard ?? null, res.turnId ?? null),
+    };
+  }
+
+  /** The planner model answers in phases without a dedicated handler (plan preview, complete). */
+  private async runPhaseChatTurn(
+    runtime: ActiveProjectRuntime,
+    effectiveText: string,
+    target: string | null,
+    opId: string,
+  ): Promise<Record<string, unknown>> {
+    const controller = this.requireDiscoveryController();
+    const projectRuntime = this.requireProjectRuntime();
+    const modelGateway = this.requireModelGateway();
+    const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+    if (begun.assistant.status === "complete") {
+      return {
+        accepted: true,
+        messages: controller.listChatMessages(),
+        ...this.chatEnvelope(runtime, begun.assistant.text, begun.assistant.card, begun.assistant.id),
       };
     }
-
-    projectRuntime.appendTurn({ role: "user", text: effectiveText, target });
     if (!modelGateway.routingSummary().configured) {
-      projectRuntime.appendTurn({ role: "assistant", text: NO_PROVIDER_KEY_NOTICE });
-      return { accepted: true, messages: controller.listChatMessages(), reply: null };
+      projectRuntime.completeAssistantTurn(opId, { text: NO_PROVIDER_KEY_NOTICE, target });
+      return {
+        accepted: true,
+        messages: controller.listChatMessages(),
+        ...this.chatEnvelope(runtime, null, null, begun.assistant.id),
+      };
     }
     this.publishDiscoveryEvents([
       {
@@ -1371,18 +1614,12 @@ export class HarnessDaemon {
       });
       const clean = result.text.trim().slice(0, 4_000);
       const reply = clean.length > 0 ? clean : "The provider returned an empty reply.";
-      projectRuntime.appendTurn({ role: "assistant", text: reply });
-      return { accepted: true, messages: controller.listChatMessages(), reply };
-    } catch (error) {
-      const safe = safeChatFailure(error);
-      this.log("error", "chat phase turn failed", {
-        phase: runtime.phase,
-        userChars: text.length,
-        cause: error instanceof Error ? error.name : "unknown",
-        detail: redactChatText(error instanceof Error ? error.message : "unknown").slice(0, 240),
-      });
-      projectRuntime.appendTurn({ role: "assistant", text: `${safe} The message is saved.` });
-      return { accepted: true, messages: controller.listChatMessages(), reply: null };
+      projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+      return {
+        accepted: true,
+        messages: controller.listChatMessages(),
+        ...this.chatEnvelope(runtime, reply, null, begun.assistant.id),
+      };
     } finally {
       this.publishDiscoveryEvents([
         {
@@ -1397,6 +1634,59 @@ export class HarnessDaemon {
           },
         },
       ]);
+    }
+  }
+
+  private createStartupRecovery(): StartupRecovery {
+    const projectRuntime = this.requireProjectRuntime();
+    return new StartupRecovery({
+      projectRuntime,
+      isLive: (opId) => this.liveOps.has(opId) || (this.opDeduper?.has(opId) ?? false),
+      isPipelineRunning: () => this.pipelineOrchestrator?.isRunning() ?? false,
+      replayChatTurn: (runtime, replay) => this.runChatTurn(runtime, replay),
+      adopt: (opId, promise) => {
+        this.liveOps.add(opId);
+        const done = promise.finally(() => this.liveOps.delete(opId));
+        this.requireOpDeduper().adopt(opId, "chat.send", done);
+      },
+      routedReply: (runtime, messageId) => this.requireSteeringHandler().routedOutcome(runtime, messageId)?.reply ?? null,
+      resumePipeline: (runtime) => {
+        void runtime;
+        return this.requirePipelineOrchestrator().resumeFromCheckpoint();
+      },
+      emit: (type, payload) => this.publishBusEvents([{ type, payload }]),
+      log: (level, msg, fields) => this.log(level, msg, fields),
+    });
+  }
+
+  /**
+   * On start, reopens the project that was active when the daemon last stopped and recovers whatever its claims say
+   * was interrupted. Does nothing on a fresh profile. Resolves once recovery work is registered, not when it finishes.
+   */
+  private async recoverActiveProjectOnStart(): Promise<void> {
+    try {
+      const broker = this.bundle?.broker;
+      const projectRuntime = this.projectRuntime;
+      if (!broker || !projectRuntime) return;
+      const workspaceDir = broker.getSetting("active_workspace_dir");
+      if (typeof workspaceDir !== "string" || workspaceDir.length === 0 || !fs.existsSync(workspaceDir)) return;
+      const runtime = await projectRuntime.openProject({ workspaceDir });
+      this.recoverProject(runtime);
+    } catch (error) {
+      this.log("warn", "startup recovery skipped", { cause: error instanceof Error ? error.message : "unknown" });
+    }
+  }
+
+  private recoverProject(runtime: ActiveProjectRuntime): void {
+    if (!this.recovery || this.stopped) return;
+    try {
+      this.recovery.recover(runtime);
+      this.recoveredProjects.add(runtime.projectId);
+    } catch (error) {
+      this.log("error", "project recovery failed", {
+        projectId: runtime.projectId,
+        cause: error instanceof Error ? error.message : "unknown",
+      });
     }
   }
 
@@ -1623,6 +1913,7 @@ export class HarnessDaemon {
   }
 
   private publishActivityEvent(event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }): void {
+    this.thinkingCheckpointer?.onActivity(event);
     try {
       let projectMode: "readwrite" | "readonly" = "readonly";
       try {
@@ -1644,6 +1935,7 @@ export class HarnessDaemon {
               type: item.type,
               payload: item.payload,
               ephemeral: true,
+              projectId: this.eventProjectId(item.payload),
             },
           ]);
         },
@@ -1675,6 +1967,7 @@ export class HarnessDaemon {
           type: item.type,
           payload: item.payload,
           ephemeral: true,
+          projectId: this.eventProjectId(item.payload),
         });
       }
       this.broadcastEvents(ephemeral);
@@ -1697,6 +1990,7 @@ export class HarnessDaemon {
       const rev = this.rev;
       const createdAt = Date.now();
       const subject = typeof item.payload.workItemId === "string" ? item.payload.workItemId : M1_PROJECT_ID;
+      const projectId = this.eventProjectId(item.payload);
       const receipt = bundle.queue.submitOperationSync<{ seq: number; id: string; type: string }>({
         opId: `outbox-${id}`,
         kind: "append_outbox",
@@ -1706,6 +2000,11 @@ export class HarnessDaemon {
             { id, type: item.type, subject, rev, payload: item.payload, createdAt },
             ["ui_projection"],
           );
+          if (projectId !== null) {
+            bundle.stateDb
+              .prepare("INSERT OR REPLACE INTO outbox_project(seq, project_id) VALUES (?, ?)")
+              .run(Number(appended.seq), projectId);
+          }
           return { seq: Number(appended.seq), id: appended.id, type: appended.type };
         },
       });
@@ -1715,6 +2014,7 @@ export class HarnessDaemon {
         id: receipt.result.id,
         type: receipt.result.type,
         payload: item.payload,
+        projectId,
       });
     }
     // Build and pipeline events change task state, so mirror the board projection in the same batch:
@@ -1734,11 +2034,20 @@ export class HarnessDaemon {
                 { id, type: "board.snapshot", subject: M1_PROJECT_ID, rev: this.rev, payload: projection, createdAt: Date.now() },
                 ["ui_projection"],
               );
+              bundle.stateDb
+                .prepare("INSERT OR REPLACE INTO outbox_project(seq, project_id) VALUES (?, ?)")
+                .run(Number(appended.seq), runtime.projectId);
               return { seq: appended.seq, id, type: "board.snapshot" };
             },
           });
           this.rev += 1;
-          stored.push({ seq: receipt.result.seq, id: receipt.result.id, type: receipt.result.type, payload: projection });
+          stored.push({
+            seq: receipt.result.seq,
+            id: receipt.result.id,
+            type: receipt.result.type,
+            payload: projection,
+            projectId: runtime.projectId,
+          });
         } catch {
           // A projection failure must never block the build event itself.
         }
@@ -1786,14 +2095,30 @@ export class HarnessDaemon {
 
   private eventsAfter(since: number): StoredEvent[] {
     const rows = this.requireState()
-      .prepare("SELECT seq, id, type, payload FROM outbox WHERE seq > ? ORDER BY seq ASC")
-      .all(since) as Array<{ seq: number; id: string; type: string; payload: string }>;
+      .prepare(
+        `SELECT o.seq AS seq, o.id AS id, o.type AS type, o.payload AS payload, p.project_id AS project_id
+           FROM outbox o LEFT JOIN outbox_project p ON p.seq = o.seq
+          WHERE o.seq > ? ORDER BY o.seq ASC`,
+      )
+      .all(since) as Array<{ seq: number; id: string; type: string; payload: string; project_id: string | null }>;
     return rows.map((row) => ({
       seq: Number(row.seq),
       id: row.id,
       type: row.type,
       payload: JSON.parse(row.payload) as M1View | Record<string, unknown>,
+      projectId: row.project_id ?? null,
     }));
+  }
+
+  /** The project an event belongs to: the one it names, else the project the person is working in. */
+  private eventProjectId(payload: Record<string, unknown>): string | null {
+    const named = payload.projectId;
+    if (typeof named === "string" && named.length > 0) return named;
+    try {
+      return this.projectRuntime?.activeProjectId() ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private latestSeq(): number {
@@ -2100,14 +2425,6 @@ class RpcError extends Error {
 
 function isProtocol(value: string): boolean {
   return SUPPORTED_PROTOCOLS.some((item) => item === value);
-}
-
-function requestHash(method: string, params: Record<string, unknown>): string {
-  const keys = Object.keys(params)
-    .filter((key) => key !== "op_id")
-    .sort();
-  const body = keys.map((key) => `${key}:${JSON.stringify(params[key])}`).join("|");
-  return crypto.createHash("sha256").update(`${method}\0${body}`).digest("hex");
 }
 
 function errorCode(error: unknown): string {

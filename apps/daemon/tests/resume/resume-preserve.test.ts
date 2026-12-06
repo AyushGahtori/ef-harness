@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DevResumeController } from "../../src/dev-resume/resume-controller.js";
-import { clearCheckpoint, computeDecisionsHash, loadCheckpoint, saveAtomic, type DevPipelineCheckpoint } from "../../src/dev-resume/checkpoint-store.js";
+import { ResumeController } from "../../src/resume/resume-controller.js";
+import { clearCheckpoint, computeDecisionsHash, loadCheckpoint, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 
 const dirs: string[] = [];
@@ -71,7 +71,7 @@ describe("dev resume preserves finished feature plans", () => {
       (this as unknown as { prepareDevResume: (runtime: unknown, resume: unknown) => unknown }).prepareDevResume(active, resumeOptions);
       return { status: "rejected", stage: "planning", reason: "stopped", errors: [] };
     });
-    const controller = new DevResumeController(runtime(dir) as never, orchestrator, { isRunning: false } as never);
+    const controller = new ResumeController(runtime(dir) as never, orchestrator, { isRunning: false } as never);
     await controller.resume({});
     const loaded = loadCheckpoint(dir, "WI-PROJECT");
     expect(loaded.ok).toBe(true);
@@ -91,7 +91,7 @@ describe("dev resume preserves finished feature plans", () => {
         return { status: "rejected", stage: "planning", reason: "stopped", errors: [] };
       },
     };
-    const controller = new DevResumeController(runtime(dir) as never, pipeline as never, { isRunning: false } as never);
+    const controller = new ResumeController(runtime(dir) as never, pipeline as never, { isRunning: false } as never);
     await controller.resume({ fromStage: "planning", resetFromStage: true });
     expect(seen[0]).toMatchObject({ useCheckpoints: true, fromStage: "planning", resetFromStage: true });
 

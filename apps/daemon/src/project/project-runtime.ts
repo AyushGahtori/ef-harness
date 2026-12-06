@@ -47,6 +47,8 @@ export type ProjectPipelinePhase = (typeof PROJECT_PIPELINE_PHASES)[number];
 
 export type ActiveQuestionCard = QuestionCard | Record<string, unknown>;
 
+export type ChatTurnStatus = "streaming" | "complete" | "interrupted";
+
 export interface PersistedChatTurn {
   readonly seq: number;
   readonly id: string;
@@ -57,6 +59,33 @@ export interface PersistedChatTurn {
   readonly card: ActiveQuestionCard | null;
   readonly meta: Record<string, unknown> | null;
   readonly createdAt: number;
+  /** `complete` unless the turn was written while a reply was streaming (durable turns, state v4). */
+  readonly status: ChatTurnStatus;
+  /** The request that produced this turn. Unique per role, so a retried request never adds a second row. */
+  readonly opId: string | null;
+  /** The user turn an assistant turn answers. */
+  readonly parentTurn: string | null;
+  readonly updatedAt: number | null;
+}
+
+export interface BeginChatTurnInput {
+  readonly opId: string;
+  readonly text: string;
+  readonly target?: string | null;
+}
+
+export interface BegunChatTurn {
+  readonly user: PersistedChatTurn;
+  /** The assistant row, inserted as `streaming` before any model work (or the existing one on a retry). */
+  readonly assistant: PersistedChatTurn;
+}
+
+export interface CompleteAssistantTurnInput {
+  readonly text: string;
+  readonly card?: ActiveQuestionCard | null;
+  readonly meta?: Record<string, unknown> | null;
+  readonly status?: "complete" | "interrupted";
+  readonly target?: string | null;
 }
 
 export interface AppendChatTurnInput {
@@ -67,6 +96,8 @@ export interface AppendChatTurnInput {
   readonly card?: ActiveQuestionCard | null;
   readonly meta?: Record<string, unknown> | null;
   readonly createdAt?: number;
+  /** When set, a second append with the same op id and role returns the first row instead of inserting. */
+  readonly opId?: string;
 }
 
 export interface ListTurnsOptions {
@@ -379,33 +410,222 @@ export class ProjectRuntimeManager {
     if (role !== "user" && role !== "assistant") {
       throw new Error(`Invalid chat turn role: ${String(role)}`);
     }
+    const opId = input.opId && input.opId.trim().length > 0 ? input.opId.trim() : null;
+    if (opId) {
+      const existing = readTurnByOp(handle.stateDb, opId, role);
+      if (existing) return existing;
+    }
     const id = input.id && input.id.trim().length > 0 ? input.id.trim() : `${role}-${crypto.randomUUID()}`;
-    const target = input.target ?? null;
-    const cardJson = input.card !== undefined && input.card !== null ? JSON.stringify(input.card) : null;
-    const metaJson = input.meta !== undefined && input.meta !== null ? JSON.stringify(input.meta) : null;
-    const createdAt = input.createdAt ?? this.now();
-
-    const seq = handle.stateDb.writer.transaction(() => {
-      const result = handle.stateDb.writer
-        .prepare(
-          `INSERT INTO chat_turns(id, work_item, role, target, text, card_json, meta_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run([id, handle.workItemId, role, target, input.text, cardJson, metaJson, createdAt]);
-      return typeof result.lastInsertRowid === "bigint" ? Number(result.lastInsertRowid) : result.lastInsertRowid;
-    });
-
-    return {
-      seq,
+    return this.insertTurnRow(handle, {
       id,
-      workItemId: handle.workItemId,
       role,
-      target,
       text: input.text,
-      card: input.card ?? null,
-      meta: input.meta ?? null,
-      createdAt,
-    };
+      target: input.target ?? null,
+      cardJson: input.card !== undefined && input.card !== null ? JSON.stringify(input.card) : null,
+      metaJson: input.meta !== undefined && input.meta !== null ? JSON.stringify(input.meta) : null,
+      createdAt: input.createdAt ?? this.now(),
+      status: "complete",
+      opId,
+      parentTurn: null,
+    });
+  }
+
+  /**
+   * Starts a durable chat turn. The user row has an id derived from the op id and the assistant row is
+   * inserted as `streaming` before any model work, so a crash mid-reply leaves a partial row to continue
+   * instead of nothing. Calling it again with the same op id returns the same rows.
+   */
+  beginChatTurn(input: BeginChatTurnInput): BegunChatTurn {
+    const handle = this.requireActiveHandle();
+    const opId = input.opId.trim();
+    if (opId.length === 0) throw new Error("A chat turn needs an op id.");
+    const target = input.target ?? null;
+    const user =
+      readTurnByOp(handle.stateDb, opId, "user") ??
+      this.insertTurnRow(handle, {
+        id: userTurnId(opId),
+        role: "user",
+        text: input.text,
+        target,
+        cardJson: null,
+        metaJson: null,
+        createdAt: this.now(),
+        status: "complete",
+        opId,
+        parentTurn: null,
+      });
+    const assistant =
+      readTurnByOp(handle.stateDb, opId, "assistant") ??
+      this.insertTurnRow(handle, {
+        id: assistantTurnId(opId),
+        role: "assistant",
+        text: "",
+        target,
+        cardJson: null,
+        metaJson: null,
+        createdAt: this.now(),
+        status: "streaming",
+        opId,
+        parentTurn: user.id,
+      });
+    if (assistant.status === "interrupted") {
+      // A retry or recovery is continuing this turn, so it streams again.
+      handle.stateDb.writer.run("UPDATE chat_turns SET status = 'streaming', updated_at = ? WHERE id = ?", [
+        this.now(),
+        assistant.id,
+      ]);
+      return { user, assistant: { ...assistant, status: "streaming" } };
+    }
+    return { user, assistant };
+  }
+
+  turnByOp(opId: string, role: "user" | "assistant"): PersistedChatTurn | null {
+    const handle = this.requireActiveHandle();
+    return readTurnByOp(handle.stateDb, opId, role);
+  }
+
+  /** Saves what has streamed so far (visible text and/or live thinking) on the streaming assistant row. */
+  checkpointAssistantTurn(opId: string, patch: { readonly text?: string; readonly thinking?: string }): void {
+    const handle = this.activeHandle;
+    if (!handle || handle.stateDb.isClosed()) return;
+    const id = assistantTurnId(opId);
+    const row = handle.stateDb.writer.get("SELECT meta_json, status FROM chat_turns WHERE id = ?", [id]) as
+      | { meta_json?: string | null; status?: string }
+      | undefined;
+    if (!row || row.status === "complete") return;
+    let meta: Record<string, unknown> = {};
+    if (typeof row.meta_json === "string" && row.meta_json.length > 0) {
+      try {
+        meta = JSON.parse(row.meta_json) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+    }
+    if (patch.thinking !== undefined) meta = { ...meta, thinking: patch.thinking };
+    const metaJson = JSON.stringify(meta);
+    if (patch.text !== undefined) {
+      handle.stateDb.writer.run("UPDATE chat_turns SET text = ?, meta_json = ?, updated_at = ? WHERE id = ?", [
+        patch.text,
+        metaJson,
+        this.now(),
+        id,
+      ]);
+    } else {
+      handle.stateDb.writer.run("UPDATE chat_turns SET meta_json = ?, updated_at = ? WHERE id = ?", [
+        metaJson,
+        this.now(),
+        id,
+      ]);
+    }
+  }
+
+  /**
+   * Finishes the assistant row of a durable turn as `complete` (or `interrupted`). If the row does not
+   * exist yet, it is inserted already finished. Safe to call again with the same op id: the row is rewritten,
+   * never duplicated.
+   */
+  completeAssistantTurn(opId: string, input: CompleteAssistantTurnInput): PersistedChatTurn {
+    const handle = this.requireActiveHandle();
+    const id = assistantTurnId(opId);
+    const status = input.status ?? "complete";
+    const cardJson = input.card !== undefined && input.card !== null ? JSON.stringify(input.card) : null;
+    const existing = readTurnByOp(handle.stateDb, opId, "assistant");
+    let metaJson: string | null;
+    if (input.meta !== undefined && input.meta !== null) {
+      // Live thinking was only a checkpoint; the finished turn keeps what the caller says it is.
+      metaJson = JSON.stringify(input.meta);
+    } else {
+      metaJson = null;
+    }
+    if (!existing) {
+      return this.insertTurnRow(handle, {
+        id,
+        role: "assistant",
+        text: input.text,
+        target: input.target ?? null,
+        cardJson,
+        metaJson,
+        createdAt: this.now(),
+        status,
+        opId,
+        parentTurn: readTurnByOp(handle.stateDb, opId, "user")?.id ?? null,
+      });
+    }
+    handle.stateDb.writer.run(
+      "UPDATE chat_turns SET text = ?, card_json = ?, meta_json = ?, status = ?, updated_at = ? WHERE id = ?",
+      [input.text, cardJson, metaJson, status, this.now(), id],
+    );
+    const updated = readTurnByOp(handle.stateDb, opId, "assistant");
+    if (!updated) throw new Error(`Assistant turn ${id} disappeared while completing it.`);
+    return updated;
+  }
+
+  /** Marks every row still `streaming` as `interrupted`: after a restart nothing is streaming any more. */
+  markStreamingTurnsInterrupted(exceptOpIds: ReadonlySet<string> = new Set()): number {
+    const handle = this.activeHandle;
+    if (!handle || handle.stateDb.isClosed()) return 0;
+    const rows = handle.stateDb.writer.all("SELECT id, op_id FROM chat_turns WHERE status = 'streaming'") as {
+      id: string;
+      op_id: string | null;
+    }[];
+    let count = 0;
+    for (const row of rows) {
+      if (row.op_id && exceptOpIds.has(row.op_id)) continue;
+      handle.stateDb.writer.run("UPDATE chat_turns SET status = 'interrupted', updated_at = ? WHERE id = ?", [
+        this.now(),
+        row.id,
+      ]);
+      count += 1;
+    }
+    return count;
+  }
+
+  private insertTurnRow(
+    handle: InternalProjectHandle,
+    row: {
+      readonly id: string;
+      readonly role: "user" | "assistant";
+      readonly text: string;
+      readonly target: string | null;
+      readonly cardJson: string | null;
+      readonly metaJson: string | null;
+      readonly createdAt: number;
+      readonly status: ChatTurnStatus;
+      readonly opId: string | null;
+      readonly parentTurn: string | null;
+    },
+  ): PersistedChatTurn {
+    handle.stateDb.writer.transaction(() => {
+      handle.stateDb.writer
+        .prepare(
+          `INSERT INTO chat_turns(id, work_item, role, target, text, card_json, meta_json, created_at,
+                                  status, op_id, parent_turn, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run([
+          row.id,
+          handle.workItemId,
+          row.role,
+          row.target,
+          row.text,
+          row.cardJson,
+          row.metaJson,
+          row.createdAt,
+          row.status,
+          row.opId,
+          row.parentTurn,
+          row.createdAt,
+        ]);
+    });
+    const stored = readChatTurnById(handle.stateDb, row.id);
+    if (!stored) throw new Error(`Chat turn ${row.id} was not stored.`);
+    return stored;
+  }
+
+  activeProjectId(): string | null {
+    this.assertOpen();
+    const handle = this.activeHandle;
+    return handle && !handle.stateDb.isClosed() ? handle.projectId : null;
   }
 
   listTurns(options: ListTurnsOptions = {}): PersistedChatTurn[] {
@@ -618,7 +838,6 @@ export class ProjectRuntimeManager {
     }
 
     try {
-      ensureChatTurnsTable(stateDb.writer);
       const draftsDir = path.join(this.profileDir, "projects", input.projectId, "drafts");
       const drafts = new FileDraftStore(draftsDir);
       const graph = new StateDbKnowledgeGraph(stateDb.writer);
@@ -719,22 +938,6 @@ function deriveProjectId(workspaceDir: string): string {
   return `proj-${digest}`;
 }
 
-function ensureChatTurnsTable(conn: SqliteConnection): void {
-  conn.exec(
-    `CREATE TABLE IF NOT EXISTS chat_turns (
-       seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-       id         TEXT NOT NULL UNIQUE,
-       work_item  TEXT NOT NULL,
-       role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-       target     TEXT,
-       text       TEXT NOT NULL,
-       card_json  TEXT,
-       meta_json  TEXT,
-       created_at INTEGER NOT NULL
-     ) STRICT`,
-  );
-}
-
 function readPhase(stateDb: ProjectStateDb): ProjectPipelinePhase {
   const raw = stateDb.getMeta(META_PIPELINE_PHASE);
   if (isProjectPipelinePhase(raw)) return raw;
@@ -780,12 +983,36 @@ function readChatTurns(stateDb: ProjectStateDb, options: ListTurnsOptions = {}):
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
   const limit = options.limit !== undefined ? `LIMIT ${Math.max(0, Math.trunc(options.limit))}` : "";
-  const sql = `SELECT seq, id, work_item, role, target, text, card_json, meta_json, created_at
+  const sql = `SELECT ${CHAT_TURN_COLUMNS}
                  FROM chat_turns
                  ${where}
                  ORDER BY seq ASC
                  ${limit}`;
   return stateDb.writer.all(sql, params).map((raw) => mapChatTurn(asRow(raw)));
+}
+
+const CHAT_TURN_COLUMNS =
+  "seq, id, work_item, role, target, text, card_json, meta_json, created_at, status, op_id, parent_turn, updated_at";
+
+export function userTurnId(opId: string): string {
+  return `user-${opId}`;
+}
+
+export function assistantTurnId(opId: string): string {
+  return `assistant-${opId}`;
+}
+
+function readChatTurnById(stateDb: ProjectStateDb, id: string): PersistedChatTurn | null {
+  const raw = stateDb.writer.get(`SELECT ${CHAT_TURN_COLUMNS} FROM chat_turns WHERE id = ?`, [id]);
+  return raw ? mapChatTurn(asRow(raw)) : null;
+}
+
+function readTurnByOp(stateDb: ProjectStateDb, opId: string, role: "user" | "assistant"): PersistedChatTurn | null {
+  const raw = stateDb.writer.get(`SELECT ${CHAT_TURN_COLUMNS} FROM chat_turns WHERE op_id = ? AND role = ?`, [
+    opId,
+    role,
+  ]);
+  return raw ? mapChatTurn(asRow(raw)) : null;
 }
 
 function mapChatTurn(row: Record<string, unknown>): PersistedChatTurn {
@@ -805,7 +1032,16 @@ function mapChatTurn(row: Record<string, unknown>): PersistedChatTurn {
     card: cardRaw ? (JSON.parse(cardRaw) as ActiveQuestionCard) : null,
     meta: metaRaw ? (JSON.parse(metaRaw) as Record<string, unknown>) : null,
     createdAt: readInt(row, "created_at"),
+    status: readTurnStatus(row),
+    opId: readOptionalText(row, "op_id"),
+    parentTurn: readOptionalText(row, "parent_turn"),
+    updatedAt: row.updated_at === null || row.updated_at === undefined ? null : readInt(row, "updated_at"),
   };
+}
+
+function readTurnStatus(row: Record<string, unknown>): ChatTurnStatus {
+  const raw = row.status;
+  return raw === "streaming" || raw === "interrupted" ? raw : "complete";
 }
 
 type GraphChangeOrigin = Parameters<KnowledgeGraphRepo["insertChangeSet"]>[0]["origin"];
