@@ -355,12 +355,6 @@ function isConcreteFile(value: string): boolean {
   return /\.[A-Za-z0-9]+$/.test(value);
 }
 
-function isBareDirectory(entry: string, files: readonly string[]): boolean {
-  if (entry.includes("*")) return false;
-  const normalized = normalizePath(entry).toLowerCase();
-  return !files.some((file) => normalizePath(file).toLowerCase() === normalized);
-}
-
 function stringifyExampleList(value: unknown): void {
   if (!Array.isArray(value)) return;
   for (const check of value) stringifyExample(check);

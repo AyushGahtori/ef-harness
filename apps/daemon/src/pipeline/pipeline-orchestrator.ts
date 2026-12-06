@@ -1594,11 +1594,7 @@ export function buildPlanningInputs(
             buildPlannedEndpoint(slug, route, epIdx),
           );
           const screenPaths = featureRoutes?.screens ?? [];
-          const writePaths = buildFeatureWritePaths(
-            slug,
-            topologyDirs,
-            endpoints.map((ep) => ep.path),
-          );
+          const writePaths = buildFeatureWritePaths(slug, topologyDirs);
           return {
             id: node.id,
             slug,
@@ -1619,7 +1615,7 @@ export function buildPlanningInputs(
             dependsOn: [],
             verticalSlice: true,
             surface,
-            writePaths: buildFeatureWritePaths("core", topologyDirs, []),
+            writePaths: buildFeatureWritePaths("core", topologyDirs),
           },
         ];
 
@@ -2003,11 +1999,7 @@ export function featureRootFor(slug: string, topologyDirs: readonly string[]): s
   return normalized.find((dir) => dir.includes("src/features")) ? `src/features/${slug}` : `src/${slug}`;
 }
 
-function buildFeatureWritePaths(
-  slug: string,
-  topologyDirs: readonly string[],
-  _endpoints: readonly string[],
-): string[] {
+function buildFeatureWritePaths(slug: string, topologyDirs: readonly string[]): string[] {
   return [`${featureRootFor(slug, topologyDirs)}/**`];
 }
 

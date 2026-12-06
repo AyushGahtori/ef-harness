@@ -43,7 +43,7 @@ describe("Q04 feature plan guard", () => {
   });
 
   it("falls back to src/<slug> when no root is given", () => {
-    const { featureRoot: _unused, ...rest } = context;
+    const rest = Object.fromEntries(Object.entries(context).filter(([key]) => key !== "featureRoot")) as typeof context;
     const doc = FeaturePlannerV1Schema.parse(normalizeFeaturePlanPayload(modelPlan(), rest), "F-Deck");
     expect(doc.tasks[0]?.files[0]).toBe("src/deck/deck.ts");
   });
