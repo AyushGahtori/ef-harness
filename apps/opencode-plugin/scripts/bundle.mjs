@@ -43,3 +43,19 @@ const bytes = fs.statSync(outfile).size;
 const inputs = Object.keys(result.metafile.inputs).filter((file) => file.includes("packages/") && !file.includes("ipc/")).slice(0, 8);
 console.log(`bundled ${path.relative(process.cwd(), outfile)} (${(bytes / 1024).toFixed(0)} KiB)`);
 if (inputs.length > 0) console.log("non-ipc workspace inputs pulled in:", inputs.join(", "));
+
+// The terminal part (fusion plan section 7, `./tui`): ESM for OpenCode's Bun TUI. Solid, opentui and @opencode/*
+// are the TUI's own instances, so they stay external like in the GUI bundle.
+const tuiOut = path.join(root, "dist", "tui.js");
+await build({
+  entryPoints: [path.join(root, "src", "tui", "index.tsx")],
+  outfile: tuiOut,
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  target: "node22",
+  external: ["@opencode/plugin", "@opencode/plugin/*", "@opentui/*", "solid-js", "solid-js/*", "effect"],
+  sourcemap: false,
+  logLevel: "warning",
+});
+console.log(`bundled ${path.relative(process.cwd(), tuiOut)} (${(fs.statSync(tuiOut).size / 1024).toFixed(0)} KiB)`);
