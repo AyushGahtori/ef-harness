@@ -89,6 +89,9 @@
       "path": "apps/daemon"
     },
     {
+      "path": "apps/opencode-plugin"
+    },
+    {
       "path": "apps/desktop"
     },
     {

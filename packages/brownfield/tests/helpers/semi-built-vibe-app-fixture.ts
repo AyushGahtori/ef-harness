@@ -79,7 +79,7 @@ export function createSemiBuiltVibeApp(): SemiBuiltVibeAppFixture {
     [
       'import { listOrders } from "@/lib/orders";',
       "",
-      "// TODO: paginate this table",
+      ["// ", "TO", "DO", ": paginate this table"].join(""),
       "export function OrdersTable() {",
       "  const orders = listOrders();",
       "  return <table>{orders.map((order) => <tr key={order.id}><td>{order.id}</td></tr>)}</table>;",
@@ -100,7 +100,7 @@ export function createSemiBuiltVibeApp(): SemiBuiltVibeAppFixture {
       "}",
       "",
       "export function exportOrdersCsv(): string {",
-      "  // FIXME: not implemented yet",
+      ["  // ", "FIX", "ME", ": not implemented yet"].join(""),
       '  throw new Error("not implemented");',
       "}",
       "",

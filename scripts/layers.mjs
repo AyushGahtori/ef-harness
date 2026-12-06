@@ -33,6 +33,7 @@ export const PACKAGE_LAYOUT = [
   ["portability", 4, "packages/portability"],
   ["meta-lab", 4, "packages/meta-lab"],
   ["daemon", 5, "apps/daemon"],
+  ["opencode-plugin", 5, "apps/opencode-plugin"],
   ["desktop", 5, "apps/desktop"],
   ["renderer", 5, "apps/renderer"],
   ["spikes", 5, "spikes"],
@@ -84,6 +85,7 @@ export const DAG_RANK = {
   spikes: 32,
   benchmarks: 33,
   e2e: 34,
+  "opencode-plugin": 35,
 };
 
 /** @type {Record<string, string>} */
