@@ -201,6 +201,8 @@ export type {
   EntailmentCorrelationMetric,
   EntailmentMetricSink,
   EntailmentModelPayload,
+  EntailmentBatchEntry,
+  EntailmentBatchResponse,
   EntailmentModelPort,
   EntailmentModelRequest,
   EntailmentModelResponse,

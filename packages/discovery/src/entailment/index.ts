@@ -20,6 +20,8 @@ export {
 } from "./fake-model-adapter.js";
 export type {
   EntailmentModelPayload,
+  EntailmentBatchEntry,
+  EntailmentBatchResponse,
   EntailmentModelPort,
   EntailmentModelRequest,
   EntailmentModelResponse,

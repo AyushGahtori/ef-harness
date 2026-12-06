@@ -10,13 +10,14 @@ Plan: "EF Harness: Plan to reach gold-standard plan output" (Dec 6, 2026) · Int
   - planner system-arch/repair-loop "stops after two passes" (FakeModelAdapter script exhausted)
   - daemon arch-and-plan "Horse Tinder end-to-end" (expects "Master Plan" in master-plan.md)
   - daemon offline-lifecycle "Workstream 3" (expects "## Wave 1 Compiled Tasks" in master-plan.md)
+  - daemon discovery-controller "deduplicates concurrent discovery.answer" (Windows DPAPI only on Windows)
   - daemon live-activity-pipeline "emits started and complete" (outcome "rejected" instead of "plan_preview")
 
 ## Waves
 - [~] W1: T01 ✓, T02 ✓, T09 ✓, Q02b ✓, P05 ✓ (committed); Q01 blocked on the SwipeMatch fixture
 - [x] W2: T03 ✓, T05 ✓, Q02a ✓
-- [ ] W3: T04, T08, Q02c, Q03
-- [ ] W4: T06, T07, T10, T12
+- [x] W3: T04 ✓, T08 ✓, Q02c ✓, Q03 ✓
+- [x] W4: T06 ✓, T07 ✓, T10 ✓, T12 ✓ (Q01: rubric + contradictions done; SwipeMatch calibration test skipped until the fixture lands)
 - [ ] W5: T11, Q04, Q07, P01
 - [ ] W6: T13, Q05, Q10
 - [ ] W7: Q06, Q09
