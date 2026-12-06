@@ -5,6 +5,8 @@ import { describePlan, readPlanSummary, startBuild } from "./plan-flow.js";
 export const START_BUILD = "Start build";
 export const REVIEW_PLAN = "Review plan first";
 export const CHANGE_SOMETHING = "Change something";
+export const RETRY_PLANNING = "Retry planning";
+export const LEAVE_IT = "Leave it for now";
 
 export interface FormApi {
   create(input: Record<string, unknown>): Promise<unknown>;
@@ -33,7 +35,7 @@ function deepFind(value: unknown, key: string, depth = 0): unknown {
  * First form: "Start build?" when the plan preview is ready (plan section 5, D3).
  */
 export class PlanForms {
-  private readonly open = new Map<string, { sessionID: string; planId: string | undefined }>();
+  private readonly open = new Map<string, { sessionID: string; planId: string | undefined; kind: "plan" | "retry" }>();
   private offeredFor = new Set<string>();
 
   constructor(
@@ -75,8 +77,41 @@ export class PlanForms {
       }),
     );
     const formID = typeof form.id === "string" ? form.id : undefined;
-    if (formID) this.open.set(formID, { sessionID, planId: plan.planId });
+    if (formID) this.open.set(formID, { sessionID, planId: plan.planId, kind: "plan" });
     this.log("form.plan_offered", { sessionID, formID, planId });
+    return formID;
+  }
+
+  /** `pipeline.failed`: planning stopped. Offer a retry (`plan.retry`), once per failure event. */
+  async offerRetry(sessionID: string, seq: number, message: string): Promise<string | undefined> {
+    const key = `${sessionID}:retry:${seq}`;
+    if (this.offeredFor.has(key)) return undefined;
+    this.offeredFor.add(key);
+    const form = rec(
+      await this.forms.create({
+        sessionID,
+        title: "Planning stopped",
+        metadata: { kind: "ef.plan_retry" },
+        fields: [
+          {
+            key: "decision",
+            type: "string",
+            title: message.slice(0, 200),
+            description: "Planning stopped before a plan was ready. Your answers are saved.",
+            required: true,
+            default: RETRY_PLANNING,
+            custom: false,
+            options: [
+              { value: RETRY_PLANNING, label: RETRY_PLANNING, description: "Run the planning stages again" },
+              { value: LEAVE_IT, label: LEAVE_IT, description: "I'll look at it later" },
+            ],
+          },
+        ],
+      }),
+    );
+    const formID = typeof form.id === "string" ? form.id : undefined;
+    if (formID) this.open.set(formID, { sessionID, planId: undefined, kind: "retry" });
+    this.log("form.retry_offered", { sessionID, formID, seq });
     return formID;
   }
 
@@ -90,8 +125,15 @@ export class PlanForms {
     this.open.delete(formID);
     const answer = rec(deepFind(body, "answer") ?? deepFind(body, "values"));
     const decision = String(answer.decision ?? "");
-    this.log("form.plan_replied", { formID, decision });
-    if (decision === START_BUILD) {
+    this.log("form.plan_replied", { formID, decision, kind: pending.kind });
+    if (pending.kind === "retry") {
+      if (decision === RETRY_PLANNING) {
+        const result = rec(await this.client.call("plan.retry", { wait: false }, { timeoutMs: 120_000 }));
+        await this.say(pending.sessionID, result.triggered === false ? "Planning could not be restarted yet." : "Planning restarted. I'll post progress here.");
+      } else {
+        await this.say(pending.sessionID, "Okay. Say /plan or tell me when you want to try planning again.");
+      }
+    } else if (decision === START_BUILD) {
       const result = await startBuild(this.client).catch((error: unknown) => ({
         started: false,
         message: `Could not start the build: ${error instanceof Error ? error.message : String(error)}`,

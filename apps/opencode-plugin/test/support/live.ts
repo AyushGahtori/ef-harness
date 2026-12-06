@@ -210,3 +210,40 @@ export async function startLive(options: LiveOptions = {}): Promise<Live> {
     },
   };
 }
+
+export interface RealDaemon {
+  readonly profileDir: string;
+  readonly pipePath: string;
+  readonly tokenPath: string;
+  readonly pid: number;
+  stop(): Promise<void>;
+}
+
+/** A real harnessd process on a unix socket in a throwaway profile. `sim` runs its built-in simulated build task. */
+export async function startRealDaemon(options: { sim?: boolean } = {}): Promise<RealDaemon> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-daemon-"));
+  const pipePath = path.join(root, "harnessd.sock");
+  const child = spawn(process.execPath, [daemonMain], {
+    env: {
+      ...process.env,
+      EF_HARNESS_PROFILE: root,
+      EF_HARNESS_PIPE: pipePath,
+      EF_HARNESS_IDLE_MS: "3600000",
+      ...(options.sim ? { EF_HARNESS_SIM_TASK: "1", EF_HARNESS_SIM_STEP_MS: "50" } : {}),
+    },
+    stdio: "ignore",
+  });
+  const tokenPath = path.join(root, "session.token");
+  await until("daemon socket", () => fs.existsSync(pipePath) && fs.existsSync(path.join(root, "harnessd.ready.json")), 30_000);
+  return {
+    profileDir: root,
+    pipePath,
+    tokenPath,
+    pid: child.pid ?? 0,
+    async stop() {
+      child.kill("SIGTERM");
+      await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(5_000)]);
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+  };
+}

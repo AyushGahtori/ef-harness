@@ -107,6 +107,7 @@ export class ProgressFeed {
             metadata: { ef: true, event: milestone.type, seq: event.seq },
             resume: false,
           });
+          this.log("progress.posted", { sessionID, type: milestone.type, text: milestone.text });
         } catch (error) {
           this.log("progress.post_failed", { sessionID, type: milestone.type, error: String(error) });
         }

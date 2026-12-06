@@ -39,6 +39,8 @@ export interface QuestionEntry {
   readonly multiple: boolean;
   /** Shown label to harnessd option id. */
   readonly labelToId: Readonly<Record<string, string>>;
+  /** Shown label to the label harnessd itself uses for that option (used to re-find it if ids move). */
+  readonly labelToPlain: Readonly<Record<string, string>>;
   readonly recommendedId: string | null;
   readonly offerDefaultOrDefer: boolean;
 }
@@ -59,6 +61,7 @@ export interface QuestionToolInput {
 }
 
 const HEADER_MAX = 30;
+const LABEL_MAX = 70;
 
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
@@ -68,18 +71,31 @@ export function isOpenCard(card: QuestionCard | null | undefined): card is Quest
   return !!card && card.status !== "answered" && card.status !== "superseded" && card.questions.length > 0;
 }
 
+/** harnessd writes some options as "short label — consequence". The form wants a short label and a description. */
+export function splitOptionText(text: string): { label: string; description: string } {
+  const trimmed = text.trim();
+  const dash = trimmed.search(/\s[—–]\s/);
+  const head = dash > 0 ? trimmed.slice(0, dash).trim() : trimmed;
+  const tail = dash > 0 ? trimmed.slice(dash).replace(/^\s[—–]\s/, "").replace(/\s*\(Recommended\)\s*$/, "").trim() : "";
+  if (head.length <= LABEL_MAX) return { label: head, description: tail };
+  return { label: clip(head, LABEL_MAX), description: trimmed };
+}
+
 export function cardToQuestion(card: QuestionCard): { input: QuestionToolInput; map: BridgeMap } {
   const entries: QuestionEntry[] = [];
   const questions = card.questions.map((item, index) => {
     const ordered = [...item.options].sort((a, b) => Number(b.recommended) - Number(a.recommended));
     const used = new Set<string>();
     const labelToId: Record<string, string> = {};
+    const labelToPlain: Record<string, string> = {};
     const options = ordered.map((option) => {
-      let label = option.recommended ? `${option.label} (Recommended)` : option.label;
+      const split = splitOptionText(option.label);
+      let label = option.recommended && !/\(Recommended\)\s*$/.test(split.label) ? `${split.label} (Recommended)` : split.label;
       if (used.has(label)) label = `${label} #${option.id}`;
       used.add(label);
       labelToId[label] = option.id;
-      return { label, description: option.recommended ? "Recommended" : "" };
+      labelToPlain[label] = option.label;
+      return { label, description: split.description };
     });
     const offer = item.offerDefaultOrDefer === true;
     if (offer) {
@@ -99,6 +115,7 @@ export function cardToQuestion(card: QuestionCard): { input: QuestionToolInput; 
       text: item.text,
       multiple: false,
       labelToId,
+      labelToPlain,
       recommendedId: ordered.find((option) => option.recommended)?.id ?? null,
       offerDefaultOrDefer: offer,
     });
@@ -110,8 +127,15 @@ export function cardToQuestion(card: QuestionCard): { input: QuestionToolInput; 
 
 export type AnswerAction =
   | { readonly method: "discovery.acceptRecommended"; readonly params: Record<string, unknown> }
-  | { readonly method: "discovery.answer"; readonly params: Record<string, unknown> }
-  | { readonly method: "discovery.skipOrDefer"; readonly params: Record<string, unknown> };
+  | { readonly method: "discovery.skipOrDefer"; readonly params: Record<string, unknown> }
+  | { readonly method: "discovery.answer"; readonly intent: AnswerIntent };
+
+/** One question's answer, resolved against whatever card harnessd currently shows just before it is sent. */
+export interface AnswerIntent {
+  readonly entry: QuestionEntry;
+  readonly labels: readonly string[];
+  readonly custom: string;
+}
 
 /** Reads `"question"="answer"` pairs out of the question tool's result text, in order. */
 export function parseAnswerPairs(resultText: string): { question: string; answer: string }[] {
@@ -130,13 +154,15 @@ function unescape(value: string): string {
 /** Split a multi-select answer into known labels plus any leftover free text. */
 export function splitAnswer(answer: string, labels: readonly string[]): { labels: string[]; custom: string } {
   let rest = answer;
-  const found: string[] = [];
+  const hits: Array<{ label: string; at: number }> = [];
   for (const label of [...labels].sort((a, b) => b.length - a.length)) {
     const at = rest.indexOf(label);
     if (at < 0) continue;
-    found.push(label);
-    rest = `${rest.slice(0, at)},${rest.slice(at + label.length)}`;
+    hits.push({ label, at });
+    // Same-length blanking keeps later offsets valid, so hits can be put back in the order typed.
+    rest = `${rest.slice(0, at)},${" ".repeat(Math.max(0, label.length - 1))}${rest.slice(at + label.length)}`;
   }
+  const found = hits.sort((a, b) => a.at - b.at).map((hit) => hit.label);
   const custom = rest
     .split(",")
     .map((part) => part.trim())
@@ -164,21 +190,44 @@ export function translateAnswers(map: BridgeMap, resultText: string): AnswerActi
   for (const { entry, labels, custom } of picked) {
     if (labels.includes(DECIDE_LATER)) {
       actions.push({ method: "discovery.skipOrDefer", params: { questionId: entry.questionId, reason: "Decide later" } });
-      continue;
-    }
-    const ids = labels
-      .map((label) => (label === USE_RECOMMENDATION ? entry.recommendedId : (entry.labelToId[label] ?? null)))
-      .filter((id): id is string => id !== null);
-    if (ids.length > 0) {
-      actions.push({
-        method: "discovery.answer",
-        params: { questionId: entry.questionId, optionsVersion: entry.optionsVersion, selectedOptionIds: ids },
-      });
-    } else if (custom.length > 0) {
-      actions.push({ method: "discovery.answer", params: { questionId: entry.questionId, freeText: custom } });
+    } else if (labels.length > 0 || custom.length > 0) {
+      actions.push({ method: "discovery.answer", intent: { entry, labels, custom } });
     }
   }
   return actions;
+}
+
+/**
+ * Answering one question can re-rank the rest of the batch (their `optionsVersion` moves, options can be
+ * replaced). So each answer is built from the card harnessd shows NOW. Returns null when the question is no
+ * longer open (settled by an earlier answer), which is not an error.
+ */
+export function buildAnswerParams(intent: AnswerIntent, current: QuestionCard | null | undefined): Record<string, unknown> | null {
+  const { entry, labels, custom } = intent;
+  const live = current ? current.questions.find((question) => question.questionId === entry.questionId) : undefined;
+  if (current && isOpenCard(current) && !live) return null;
+  const ids: string[] = [];
+  const unmatched: string[] = [];
+  for (const label of labels) {
+    const shownId = label === USE_RECOMMENDATION ? entry.recommendedId : (entry.labelToId[label] ?? null);
+    const plain = entry.labelToPlain[label];
+    const byId = live?.options.find((option) => option.id === shownId);
+    const byLabel = plain === undefined ? undefined : live?.options.find((option) => option.label === plain);
+    const chosen = live ? (byId ?? byLabel) : undefined;
+    if (chosen) ids.push(chosen.id);
+    else if (!live && shownId) ids.push(shownId);
+    else if (label !== USE_RECOMMENDATION) unmatched.push(plain ?? label);
+    else {
+      const recommended = live?.options.find((option) => option.recommended);
+      if (recommended) ids.push(recommended.id);
+    }
+  }
+  const optionsVersion = live?.optionsVersion ?? entry.optionsVersion;
+  if (ids.length > 0) {
+    return { questionId: entry.questionId, optionsVersion, selectedOptionIds: ids };
+  }
+  const text = [...unmatched, custom].filter((part) => part.length > 0).join(", ");
+  return text.length > 0 ? { questionId: entry.questionId, freeText: text } : null;
 }
 
 /** Text of a tool-result part, whatever envelope the AI SDK or OpenCode wrapped it in. */

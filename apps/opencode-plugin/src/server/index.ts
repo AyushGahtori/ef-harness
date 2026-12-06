@@ -70,10 +70,14 @@ export default Plugin.define({
       () => projects.sessionIDs,
       (input) => ctx.session.synthetic(input as never),
       log,
-      (milestone) => {
-        if (milestone.type !== "pipeline.plan_preview") return;
+      (milestone, event) => {
         const session = projects.sessionIDs.at(-1);
-        if (session) void forms.offer(session).catch((error: unknown) => log("form.plan_offer_failed", { error: String(error) }));
+        if (!session) return;
+        if (milestone.type === "pipeline.plan_preview") {
+          void forms.offer(session).catch((error: unknown) => log("form.plan_offer_failed", { error: String(error) }));
+        } else if (milestone.type === "pipeline.failed") {
+          void forms.offerRetry(session, event.seq, milestone.text).catch((error: unknown) => log("form.retry_offer_failed", { error: String(error) }));
+        }
       },
     );
     feed.start();

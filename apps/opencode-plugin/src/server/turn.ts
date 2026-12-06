@@ -4,6 +4,7 @@ import type { ProjectMap } from "./project-map.js";
 import {
   cardToQuestion,
   isOpenCard,
+  buildAnswerParams,
   translateAnswers,
   type BridgeMap,
   type QuestionCard,
@@ -111,15 +112,39 @@ export class EfTurns {
       const actions = translateAnswers(map, resultText);
       if (actions.length === 0) return { text: "I didn't get an answer to that question. Say it in your own words and I'll take it from there." };
       let last: Record<string, unknown> = {};
+      let card: QuestionCard | null | undefined;
       for (const [index, action] of actions.entries()) {
-        last = asRecord(await this.client.call(action.method, action.params, { opId: `${toolCallId}:${index}` }));
-        this.log("turn.answer", { method: action.method, index });
+        let params: Record<string, unknown> | null;
+        let method: string = action.method;
+        if (action.method === "discovery.answer") {
+          params = buildAnswerParams(action.intent, card);
+          if (!params) {
+            this.log("turn.answer_skipped", { questionId: action.intent.entry.questionId });
+            continue;
+          }
+        } else {
+          params = action.params;
+        }
+        try {
+          last = asRecord(await this.client.call(method, params, { opId: `${toolCallId}:${index}` }));
+        } catch (error) {
+          if (action.method !== "discovery.answer" || !/Stale optionsVersion/i.test(String(error))) throw error;
+          // The card moved between our read and the call: read it again once and retry.
+          const snapshot = asRecord(await this.client.call("snapshot.get", {}, { timeoutMs: 30_000 }));
+          card = (asRecord(asRecord(snapshot.sections).discovery) as DiscoveryLike).currentCard;
+          params = buildAnswerParams(action.intent, card);
+          if (!params) continue;
+          method = action.method;
+          last = asRecord(await this.client.call(method, params, { opId: `${toolCallId}:${index}:retry` }));
+        }
+        card = (last.discovery as DiscoveryLike | undefined)?.currentCard ?? card;
+        this.log("turn.answer", { method, index });
       }
       this.projects.invalidate();
       const discovery = last.discovery as DiscoveryLike | undefined;
-      const card = discovery?.currentCard;
+      const nextCard = discovery?.currentCard;
       const text = lastAssistantText(last.messages as ChatLike["messages"]) || describeDiscovery(discovery);
-      return this.withQuestion(text, isOpenCard(card) ? card : null);
+      return this.withQuestion(text, isOpenCard(nextCard) ? nextCard : null);
     });
   }
 
