@@ -1,0 +1,9 @@
+{
+  "name": "ef-opencode-fusion-spikes",
+  "private": true,
+  "type": "module",
+  "description": "Phase 0 spikes for the EF Harness x OpenCode fusion. Deliberately NOT a pnpm workspace member: it pins the published @opencode/ai that spike S8 evaluates.",
+  "dependencies": {
+    "@opencode/ai": "2.4.5"
+  }
+}
