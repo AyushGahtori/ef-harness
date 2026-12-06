@@ -83,6 +83,16 @@ export interface PipelineOrchestratorOptions {
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  /**
+   * Write-ahead claim around a pipeline run: `begin` runs before any model work and `end` when the run finishes.
+   * A crash leaves the claim open, which is how startup recovery knows to resume the run from its last checkpoint.
+   */
+  readonly runClaims?: PipelineRunClaims;
+}
+
+export interface PipelineRunClaims {
+  begin(runtime: ActiveProjectRuntime): string | null;
+  end(token: string | null, outcome: "complete" | "failed"): void;
 }
 
 export interface PersistedPlanSnapshot {
@@ -156,6 +166,7 @@ export class PipelineOrchestrator {
     | undefined;
   readonly flightRecorder: FlightRecorder | undefined;
   readonly onActivity: PipelineOrchestratorOptions["onActivity"];
+  private readonly runClaims: PipelineRunClaims | undefined;
   private readonly stageStartedAt = new Map<string, number>();
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
@@ -180,6 +191,7 @@ export class PipelineOrchestrator {
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
     this.onActivity = options.onActivity;
+    this.runClaims = options.runClaims;
   }
 
   triggerAutoIfReady(readiness: DiscoveryReadiness): void {
@@ -411,7 +423,20 @@ export class PipelineOrchestrator {
     discoveryReadiness?: DiscoveryReadiness,
     resumeOptions?: DevResumeRunOptions,
   ): Promise<PipelineRunOutcome> {
-    return executePipeline(this, runtime, discoveryReadiness, resumeOptions);
+    const token = this.runClaims?.begin(runtime) ?? null;
+    const run = executePipeline(this, runtime, discoveryReadiness, resumeOptions);
+    if (!this.runClaims) return run;
+    return run.then(
+      (outcome) => {
+        // A daemon that is stopping leaves the claim open so the next start resumes the run.
+        if (!this.disposed) this.runClaims?.end(token, outcome.status === "rejected" ? "failed" : "complete");
+        return outcome;
+      },
+      (error: unknown) => {
+        if (!this.disposed) this.runClaims?.end(token, "failed");
+        throw error;
+      },
+    );
   }
 
   reopenDiscovery(

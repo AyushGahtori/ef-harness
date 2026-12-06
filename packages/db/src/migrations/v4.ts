@@ -59,6 +59,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS run_claims_open_op
 
 CREATE INDEX IF NOT EXISTS run_claims_open
   ON run_claims(project_id, released_at) WHERE released_at IS NULL;
+
+-- Which EF project an outbox event belongs to. Kept beside the outbox rather than inside the event payload, so
+-- existing payload shapes do not change and replay can still tag every event with its project.
+CREATE TABLE IF NOT EXISTS outbox_project (
+  seq INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL
+) STRICT;
 `;
 
 function columnNames(conn: SqliteConnection, table: string): Set<string> {
@@ -86,6 +93,7 @@ export const stateV4Migration: MigrationDefinition = {
   check(conn) {
     assertTable(conn, "chat_turns");
     assertTable(conn, "run_claims");
+    assertTable(conn, "outbox_project");
     const present = columnNames(conn, "chat_turns");
     for (const column of CHAT_TURN_COLUMNS) {
       if (!present.has(column.name)) throw new SchemaInvariantError(`chat_turns.${column.name} was not added`);
