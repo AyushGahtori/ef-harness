@@ -2095,7 +2095,7 @@ async function preparePass3Model(
     feature: "spec-expansion:pass3",
     stage: "spec_expansion",
     activityLabel: "Spec Expansion",
-    taskProfile: { kind: "spec_expansion", retryAttempt: 1 },
+    taskProfile: { kind: "spec_expansion" },
   });
 
   return {

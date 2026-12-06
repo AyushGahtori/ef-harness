@@ -202,24 +202,6 @@ export function adaptiveLeafTaskBudget(specCount: number, featureCount: number, 
  */
 export const DEFAULT_PLANNING_DEADLINE_MS = 1_800_000;
 
-/**
- * Long plans get a nudge rather than a cut-off: every interval the planner is reminded to spend its
- * thinking where it changes the plan, while still covering the whole plan.
- */
-export const DEFAULT_PLANNING_NUDGE_INTERVAL_MS = 480_000;
-
-/** Returns the efficiency reminder for an elapsed planning time, or null before the first interval. */
-export function thinkingEfficiencyNote(elapsedMs: number, intervalMs: number): string | null {
-  if (intervalMs <= 0 || elapsedMs < intervalMs) return null;
-  const minutes = Math.round(elapsedMs / 60_000);
-  const rounds = Math.floor(elapsedMs / intervalMs);
-  return [
-    `Planning has been running for ${minutes} minutes (reminder ${rounds}).`,
-    "Think only as much as the output needs: keep the depth that changes the plan, drop repeated deliberation,",
-    "and still cover every requirement, contract, edge case and check so the plan stays complete.",
-  ].join(" ");
-}
-
 /** Keeps every fulfilled feature in a parallel planning batch, then reports the first rejection. */
 export function collectSettled<T>(settled: readonly PromiseSettledResult<T>[]): {
   readonly fulfilled: T[];
@@ -305,8 +287,6 @@ export interface PlanningStageOptions {
    * Planning time-box in milliseconds. Defaults to {@link DEFAULT_PLANNING_DEADLINE_MS}.
    */
   readonly planningDeadlineMs?: number;
-  /** How often a long plan receives an efficiency reminder. Zero disables it. */
-  readonly planningNudgeIntervalMs?: number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
@@ -351,8 +331,6 @@ export interface PlanningStageInput {
   readonly maxLeafTasksTotal?: number;
   /** Per-run override of {@link PlanningStageOptions.planningDeadlineMs}. */
   readonly planningDeadlineMs?: number;
-  /** How often a long plan receives an efficiency reminder. Zero disables it. */
-  readonly planningNudgeIntervalMs?: number;
 }
 
 export interface CompiledTaskSummary {
@@ -498,7 +476,6 @@ export class PlanningStage {
   private readonly maxLeafTasksPerFeature: number | undefined;
   private readonly maxLeafTasksTotal: number;
   private readonly planningDeadlineMs: number;
-  private readonly planningNudgeIntervalMs: number;
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
   private readonly flightRecorder: FlightRecorder | undefined;
   private planningStartedAt: number | null = null;
@@ -515,7 +492,6 @@ export class PlanningStage {
     this.now = options.now ?? (() => Date.now());
     this.maxLeafTasksPerFeature = resolveOptionalLeafTaskBound(options.maxLeafTasksPerFeature);
     this.maxLeafTasksTotal = resolveLeafTaskBound(options.maxLeafTasksTotal, DEFAULT_MAX_LEAF_TASKS_TOTAL);
-    this.planningNudgeIntervalMs = options.planningNudgeIntervalMs ?? DEFAULT_PLANNING_NUDGE_INTERVAL_MS;
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
     this.planningDeadlineMs = resolvePlanningDeadlineMs(
@@ -1181,10 +1157,9 @@ export class PlanningStage {
   }
 
   private resolveFeatureModel(override?: PlannerOracleModel): PlannerOracleModel {
-    const startedAt = this.planningStartedAt ?? this.now();
     const explicit = override ?? this.defaultFeatureModel;
-    if (explicit) return this.guardFeatureModel(explicit, startedAt);
-    if (this.modelGateway) return this.guardFeatureModel(null, startedAt);
+    if (explicit) return this.guardFeatureModel(explicit);
+    if (this.modelGateway) return this.guardFeatureModel(null);
     return {
       complete: async (request) =>
         request.role === "feature-planner@1"
@@ -1201,7 +1176,7 @@ export class PlanningStage {
    * cannot crash Step 4. Repair-shaped oracle inputs use deterministicOracleRepair
    * because they do not carry the requirement list deterministicOracle expects.
    */
-  private guardFeatureModel(inner: PlannerOracleModel | null, startedAt: number): PlannerOracleModel {
+  private guardFeatureModel(inner: PlannerOracleModel | null): PlannerOracleModel {
     const adapter = inner ? null : this.modelGateway?.adapterForRole("planner") ?? null;
     return {
       complete: async (request) => {
@@ -1221,14 +1196,17 @@ export class PlanningStage {
           }
           if (!adapter) return { parsed: null, model: "planner", finishReason: undefined as string | undefined };
           return adapter.completeTurn({
+            // The system prompt is byte-identical on every call of this role (cache prefix):
+            // repair notes go after the input as a second user message, never into the prompt.
             systemPrompt: [
               `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
               guide,
-              thinkingEfficiencyNote(this.now() - startedAt, this.planningNudgeIntervalMs) ?? "",
-              extra,
-            ].filter((line) => line.length > 0).join("\n"),
+            ].join("\n"),
             zone2: "Return strictly one valid JSON object. No markdown prose.",
-            messages: [{ role: "user", text: JSON.stringify(originalInput) }],
+            messages: [
+              { role: "user", text: JSON.stringify(originalInput) },
+              ...(extra.length > 0 ? [{ role: "user" as const, text: extra }] : []),
+            ],
             expectJson: true,
             feature: featureId,
             stage: "planning",

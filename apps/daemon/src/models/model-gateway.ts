@@ -43,6 +43,7 @@ import {
   DEEPSEEK_FLASH_MODEL,
   DEEPSEEK_MAX_OUTPUT_TOKENS,
   isDeepSeekOffPeakUtc,
+  OUTPUT_CEILINGS,
   outputCeilingForProvider,
   resolveDeepSeekTaskPolicy,
   taskProfileForDiscoveryPrompt,
@@ -888,8 +889,9 @@ export class ModelGateway {
         resolvedPolicy?.reasoningEffort ??
         (creds.provider === "deepseek" ? defaultEffortForRole(role) : undefined);
       const outputCeiling = outputCeilingForProvider(creds.provider);
+      const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : undefined;
       const effectiveMaxOutputTokens =
-        input.maxOutputTokens ?? (creds.provider === "deepseek" ? DEEPSEEK_MAX_OUTPUT_TOKENS : undefined);
+        input.maxOutputTokens ?? kindCeiling ?? (creds.provider === "deepseek" ? DEEPSEEK_MAX_OUTPUT_TOKENS : undefined);
       const baseUrl = this.resolveEndpointBaseUrl(creds);
       const adapter = createWorkerAdapter(protocolFamily);
 
@@ -1162,6 +1164,15 @@ export class ModelGateway {
         outcome,
       });
 
+      if (stopReason === "max_tokens" && input.maxOutputTokens === undefined && input.taskProfile) {
+        this.onLog?.("warn", "model.output_ceiling_hit", {
+          projectId,
+          role,
+          feature: input.feature ?? null,
+          kind: input.taskProfile.kind,
+          ceiling: effectiveMaxOutputTokens ?? null,
+        });
+      }
       if (truncated) {
         this.onLog?.("warn", "model.output_truncated", {
           projectId,

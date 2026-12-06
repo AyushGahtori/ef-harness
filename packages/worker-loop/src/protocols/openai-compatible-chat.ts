@@ -64,7 +64,6 @@ export function prepareOpenAICompatibleChat(
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
   if (request.reasoningEffort === "off") {
     body.thinking = { type: "disabled" };
-    body.reasoning_effort = "none";
     if (request.temperature !== undefined) body.temperature = request.temperature;
   } else if (request.reasoningEffort !== undefined) {
     body.thinking = { type: "enabled" };

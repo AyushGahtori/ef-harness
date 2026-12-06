@@ -25,9 +25,31 @@ export const TASK_KINDS = [
   "final_audit",
   "ci_repair",
   "chat",
+  "patch_repair",
 ] as const;
 
 export type TaskKind = (typeof TASK_KINDS)[number];
+
+/**
+ * Per-kind output ceilings (`max_tokens`), including reasoning headroom: about twice the
+ * expected output plus reasoning. A call that hits its ceiling fails fast and is repaired
+ * instead of burning the provider's whole output maximum.
+ */
+export const OUTPUT_CEILINGS: Readonly<Record<TaskKind, number>> = Object.freeze({
+  architecture: 96_000,
+  planning: 64_000,
+  spec_expansion: 48_000,
+  worker_code: 48_000,
+  discovery_critic: 32_000,
+  final_audit: 32_000,
+  ci_repair: 32_000,
+  discovery_review: 16_000,
+  research: 16_000,
+  format_repair: 16_000,
+  patch_repair: 16_000,
+  discovery_clarify: 8_000,
+  chat: 8_000,
+});
 export type TaskBand = "S" | "M" | "L";
 export type TaskCriticality = "normal" | "high" | "critical";
 export type PolicyPressureLevel = "GREEN" | "YELLOW" | "ORANGE" | "RED";
@@ -90,16 +112,17 @@ function baseDeepSeekPolicy(profile: TaskProfile): ResolvedTaskModelPolicy {
       };
     }
     case "spec_expansion":
+      // Retries never raise effort: a repair is usually a small fix.
       return {
         model: DEEPSEEK_FLASH_MODEL,
-        reasoningEffort: retry >= 1 ? "max" : "high",
+        reasoningEffort: "high",
         thinkingEnabled: true,
         fallbackRole: "discoveryStrongerReviewer",
       };
     case "ci_repair":
       return {
         model: DEEPSEEK_FLASH_MODEL,
-        reasoningEffort: retry >= 1 ? "max" : "high",
+        reasoningEffort: "high",
         thinkingEnabled: true,
         fallbackRole: "worker",
       };
@@ -119,6 +142,13 @@ function baseDeepSeekPolicy(profile: TaskProfile): ResolvedTaskModelPolicy {
         reasoningEffort: "low",
         thinkingEnabled: true,
         fallbackRole: "discoveryPrimary",
+      };
+    case "patch_repair":
+      return {
+        model: DEEPSEEK_FLASH_MODEL,
+        reasoningEffort: "low",
+        thinkingEnabled: true,
+        fallbackRole: "planner",
       };
     case "discovery_clarify":
     case "format_repair": {

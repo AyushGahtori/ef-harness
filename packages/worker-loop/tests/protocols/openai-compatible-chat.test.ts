@@ -328,9 +328,9 @@ describe("OpenAICompatibleChatAdapter", () => {
     expect(capturedBodies[0]).toMatchObject({
       model: "deepseek-flash",
       thinking: { type: "disabled" },
-      reasoning_effort: "none",
       temperature: 0.2,
     });
+    expect(capturedBodies[0]).not.toHaveProperty("reasoning_effort");
     for (const [idx, effort] of (["low", "high", "max"] as const).entries()) {
       const body = capturedBodies[idx + 1]!;
       expect(body.thinking).toEqual({ type: "enabled" });
