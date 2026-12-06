@@ -42,6 +42,8 @@ export interface AssembledPlan {
   readonly unresolved: readonly { readonly task: string; readonly dependency: string }[];
   /** Text behind every id an invariant can cite, so the renderer can print the full rule next to it. */
   readonly sources: ReadonlyMap<string, string>;
+  /** What the task author may cite, kept so the daemon can run the model author on the same facts. */
+  readonly world: AuthorWorld;
 }
 
 export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
@@ -85,7 +87,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const world = authorWorld({ tasks: assembled.tasks, contracts, entities, adrs, decisions, flows, conventions, errorEnvelope, stack, active });
   const tasks = withDetails(assembled.tasks, world, active);
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
-  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources };
+  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world };
 }
 
 const TYPE_RANK: Record<GoldTaskType, number> = {

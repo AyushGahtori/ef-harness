@@ -12,6 +12,25 @@ export {
   type AuthorWorld,
   type TaskContextPacket,
 } from "./context-packet.js";
+export {
+  MAX_TASK_AUTHOR_REPAIRS,
+  authorTasks,
+  featurePart,
+  taskDetailHash,
+  taskPart,
+  type AuthoredTask,
+  type AuthorTasksInput,
+  type StoredTaskDetail,
+  type TaskAuthorCallMeta,
+  type TaskAuthorNode,
+  type TaskAuthorPort,
+} from "./author.js";
+export {
+  TASK_AUTHOR_PROMPT_VERSION,
+  TASK_AUTHOR_ROLE_PROMPT,
+  TASK_AUTHOR_SCHEMA_GUIDE,
+  TASK_AUTHOR_STAGE_GUIDE,
+} from "./prompt.js";
 export { deterministicTaskDetail } from "./deterministic.js";
 export {
   TASK_DETAIL_LIMITS,

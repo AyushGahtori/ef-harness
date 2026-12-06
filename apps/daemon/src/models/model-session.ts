@@ -164,6 +164,16 @@ export class ModelSession {
     });
   }
 
+  /**
+   * Appends a context message and a fixed acknowledgement without calling the model, so forks made
+   * afterwards share it as part of their prefix. Costs nothing and sends the same bytes on every run.
+   */
+  prime(text: string): void {
+    const promptVersion = this.spec.promptVersion;
+    this.store.appendTurn(this.record.id, { role: "user", content: text, ...(promptVersion !== undefined ? { promptVersion } : {}) });
+    this.store.appendTurn(this.record.id, { role: "assistant", content: "Understood.", ...(promptVersion !== undefined ? { promptVersion } : {}) });
+  }
+
   /** Continues this session with a request for a JSON Patch of only the failing paths. */
   repair(input: RepairInput): Promise<GatewayTurnResult> {
     return this.ask({

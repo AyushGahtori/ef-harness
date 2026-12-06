@@ -186,6 +186,7 @@ export {
   renameReplacing,
   renderGoldPlanPack,
   authorPlanDetails,
+  planAuthorWorld,
   renderViewTree,
   retryDelayMs,
   serializeManifest,
@@ -1196,6 +1197,13 @@ export type {
 export * from "./plan-quality/index.js";
 export {
   AUTHOR_BLOCKLIST,
+  MAX_TASK_AUTHOR_REPAIRS,
+  TASK_AUTHOR_PROMPT_VERSION,
+  TASK_AUTHOR_ROLE_PROMPT,
+  TASK_AUTHOR_SCHEMA_GUIDE,
+  TASK_AUTHOR_STAGE_GUIDE,
+  authorTasks,
+  taskDetailHash,
   TASK_DETAIL_LIMITS,
   TASK_DETAIL_SCHEMA,
   buildTaskContextPacket,
@@ -1204,4 +1212,14 @@ export {
   validateTaskDetail,
   validationContextFor,
 } from "./task-author/index.js";
-export type { AuthorWorld, TaskContextPacket, TaskDetail } from "./task-author/index.js";
+export type {
+  AuthoredTask,
+  AuthorTasksInput,
+  AuthorWorld,
+  StoredTaskDetail,
+  TaskAuthorCallMeta,
+  TaskAuthorNode,
+  TaskAuthorPort,
+  TaskContextPacket,
+  TaskDetail,
+} from "./task-author/index.js";

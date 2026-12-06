@@ -1,0 +1,201 @@
+import { createHash } from "node:crypto";
+import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
+import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
+import { deterministicTaskDetail } from "./deterministic.js";
+import { TASK_AUTHOR_PROMPT_VERSION } from "./prompt.js";
+import { TASK_DETAIL_SCHEMA, parseTaskDetail, type TaskDetail } from "./schema.js";
+import { validateTaskDetail, validationContextFor } from "./validate.js";
+
+/** At most this many patch repairs per task before the deterministic author takes over. */
+export const MAX_TASK_AUTHOR_REPAIRS = 2;
+
+export interface TaskAuthorCallMeta {
+  readonly taskId: string;
+  readonly featureId: string;
+}
+
+/**
+ * One conversation node. The daemon implements it on top of a persisted model session; tests use a
+ * recorded fake. Forks share every message of their parent as a prefix.
+ */
+export interface TaskAuthorNode {
+  fork(key: string): TaskAuthorNode;
+  /** Appends context to this node's history without a model call; later forks share it. */
+  prime(text: string): void;
+  ask(instruction: string, meta: TaskAuthorCallMeta): Promise<Record<string, unknown> | null>;
+  repair(violations: readonly string[], meta: TaskAuthorCallMeta): Promise<Record<string, unknown> | null>;
+}
+
+export interface TaskAuthorPort {
+  /** Opens the parent node whose snapshot is the plan-wide part of the context. */
+  open(shared: TaskContextPacket["shared"]): TaskAuthorNode;
+}
+
+/** What is already stored on a task node. */
+export interface StoredTaskDetail {
+  readonly detail: unknown;
+  readonly hash: string | undefined;
+  readonly basis: string | undefined;
+}
+
+export interface AuthoredTask {
+  readonly taskId: string;
+  readonly detail: TaskDetail;
+  readonly basis: "model" | "derived";
+  readonly hash: string;
+  /** True when the stored detail was reused and nothing was called. */
+  readonly cached: boolean;
+  readonly modelCalls: number;
+  readonly repairs: number;
+  /** Why the deterministic author was used, when it was. */
+  readonly fallbackReason?: string;
+}
+
+export interface AuthorTasksInput {
+  readonly world: AuthorWorld;
+  readonly port: TaskAuthorPort | null;
+  readonly stored?: ReadonlyMap<string, StoredTaskDetail>;
+  readonly parallelism?: number;
+  readonly onFallback?: (taskId: string, reason: string) => void;
+}
+
+/** `sha256(packet + prompt_version)`: the cache key stored in `task.fields.detail_hash`. */
+export function taskDetailHash(packet: TaskContextPacket, promptVersion: string = TASK_AUTHOR_PROMPT_VERSION): string {
+  return createHash("sha256").update(JSON.stringify(packet)).update("\n").update(promptVersion).digest("hex");
+}
+
+export function featurePart(packet: TaskContextPacket): string {
+  return `Feature context (same for every task of this feature):\n${JSON.stringify(packet.feature)}`;
+}
+
+export function taskPart(packet: TaskContextPacket): string {
+  return `Write task-detail@1 for this task.\n${JSON.stringify(packet.task)}`;
+}
+
+/**
+ * Authors `task-detail@1` for every task of the world. With a port, tasks go to the model through a
+ * session tree (parent: plan-wide part, fork per feature: feature part, fork per task: task part).
+ * A task whose packet hash matches the stored one makes no call. A task the model cannot get right
+ * within two patch repairs, or whose call fails, gets the deterministic author's detail.
+ */
+export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, AuthoredTask>> {
+  const { world, port } = input;
+  const out = new Map<string, AuthoredTask>();
+  const pending: { task: AuthorWorld["tasks"][number]; packet: TaskContextPacket; hash: string }[] = [];
+  for (const task of world.tasks) {
+    const packet = buildTaskContextPacket(world, task.id);
+    const hash = taskDetailHash(packet);
+    const reused = reuse(input, task.id, hash, port !== null);
+    if (reused !== null) {
+      out.set(task.id, { taskId: task.id, detail: reused, basis: reused.basis, hash, cached: true, modelCalls: 0, repairs: 0 });
+      continue;
+    }
+    pending.push({ task, packet, hash });
+  }
+  if (port === null || pending.length === 0) {
+    for (const item of pending) {
+      out.set(item.task.id, derived(item.task.id, item.packet, item.hash, 0, 0));
+    }
+    return out;
+  }
+  const first = pending[0];
+  if (first === undefined) return out;
+  const parent = port.open(first.packet.shared);
+  const featureNodes = new Map<string, TaskAuthorNode>();
+  for (const item of pending) {
+    const featureId = item.packet.feature.featureId;
+    if (featureNodes.has(featureId)) continue;
+    const node = parent.fork(`feature:${featureId}`);
+    node.prime(featurePart(item.packet));
+    featureNodes.set(featureId, node);
+  }
+  const limit = Math.max(1, Math.floor(input.parallelism ?? 4));
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      const item = pending[index];
+      if (item === undefined) return;
+      const feature = featureNodes.get(item.packet.feature.featureId);
+      if (feature === undefined) continue;
+      out.set(item.task.id, await authorOne(world, item.packet, item.hash, feature.fork(`task:${item.task.id}`), input.onFallback));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, pending.length) }, () => worker()));
+  return new Map(world.tasks.flatMap((task) => (out.has(task.id) ? [[task.id, out.get(task.id) as AuthoredTask] as const] : [])));
+}
+
+function reuse(input: AuthorTasksInput, taskId: string, hash: string, modelRun: boolean): TaskDetail | null {
+  const stored = input.stored?.get(taskId);
+  if (stored === undefined || stored.hash !== hash) return null;
+  // A derived detail does not stop a model run from trying; a model detail is always kept.
+  if (modelRun && stored.basis !== "model") return null;
+  const parsed = parseTaskDetail(stored.detail);
+  if (parsed.detail === null) return null;
+  if (validateTaskDetail(parsed.detail, validationContextFor(input.world, taskId)).length > 0) return null;
+  return parsed.detail;
+}
+
+function derived(taskId: string, packet: TaskContextPacket, hash: string, modelCalls: number, repairs: number, reason?: string): AuthoredTask {
+  return {
+    taskId,
+    detail: deterministicTaskDetail(packet),
+    basis: "derived",
+    hash,
+    cached: false,
+    modelCalls,
+    repairs,
+    ...(reason !== undefined ? { fallbackReason: reason } : {}),
+  };
+}
+
+async function authorOne(
+  world: AuthorWorld,
+  packet: TaskContextPacket,
+  hash: string,
+  node: TaskAuthorNode,
+  onFallback: ((taskId: string, reason: string) => void) | undefined,
+): Promise<AuthoredTask> {
+  const taskId = packet.task.task.id;
+  const meta: TaskAuthorCallMeta = { taskId, featureId: packet.feature.featureId };
+  const context = validationContextFor(world, taskId);
+  let calls = 0;
+  let repairs = 0;
+  const fail = (reason: string): AuthoredTask => {
+    onFallback?.(taskId, reason);
+    return derived(taskId, packet, hash, calls, repairs, reason);
+  };
+  const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
+    const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
+    if (parsed.detail === null) return { problems: [...parsed.errors] };
+    const problems = validateTaskDetail(parsed.detail, context);
+    return problems.length === 0 ? { detail: parsed.detail } : { problems };
+  };
+  try {
+    calls += 1;
+    let base = await node.ask(taskPart(packet), meta);
+    if (base === null) return fail("the model returned no JSON object");
+    let verdict = check(base);
+    while ("problems" in verdict && repairs < MAX_TASK_AUTHOR_REPAIRS) {
+      repairs += 1;
+      calls += 1;
+      const response = await node.repair(verdict.problems, meta);
+      if (response === null) {
+        verdict = { problems: ["the repair reply was not a JSON object"] };
+        continue;
+      }
+      try {
+        base = applyJsonPatch(base, parsePatchResponse(response)) as Record<string, unknown>;
+      } catch (error) {
+        verdict = { problems: [`the patch was rejected: ${error instanceof JsonPatchError ? error.message : String(error)}`] };
+        continue;
+      }
+      verdict = check(base);
+    }
+    if ("problems" in verdict) return fail(verdict.problems.join("; "));
+    return { taskId, detail: verdict.detail, basis: "model", hash, cached: false, modelCalls: calls, repairs };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}

@@ -24,8 +24,14 @@ import {
   planRequestFromMasterPlan,
   RULE_CATALOG,
   TraceabilitySqlGate,
-  authorPlanDetails,
+  TASK_AUTHOR_PROMPT_VERSION,
+  TASK_AUTHOR_ROLE_PROMPT,
+  TASK_AUTHOR_SCHEMA_GUIDE,
+  TASK_AUTHOR_STAGE_GUIDE,
+  TASK_DETAIL_SCHEMA,
+  authorTasks,
   buildOwnershipMap,
+  planAuthorWorld,
   deterministicFeaturePlan,
   deterministicOracle,
   deterministicOracleRepair,
@@ -34,6 +40,10 @@ import {
   renderGoldPlanPack,
   requiredScreenStates,
   type ArchitectureContext,
+  type StoredTaskDetail,
+  type TaskAuthorCallMeta,
+  type TaskAuthorNode,
+  type TaskAuthorPort,
   type CompilationInput,
   type CompilationResult,
   type EndpointInput,
@@ -1007,7 +1017,10 @@ export class PlanningStage {
     this.restoreFeatureEdges(preservedFeatureEdges);
 
     // Task author: runs once the feature plans are committed and before the graph compiles.
-    this.authorTaskDetails(featurePlans, masterPlan);
+    await this.authorTaskDetails(featurePlans, masterPlan, {
+      useModel: input.featureModel === undefined && this.defaultFeatureModel === undefined,
+      parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
+    });
 
     if (this.deadlineReached(deadlineAt)) {
       return this.deadlineFailure({
@@ -1375,7 +1388,7 @@ export class PlanningStage {
    * because they do not carry the requirement list deterministicOracle expects.
    */
   private guardFeatureModel(inner: PlannerOracleModel | null, projectSnapshot?: unknown): PlannerOracleModel {
-    const adapter = inner ? null : this.modelGateway?.adapterForRole("planner") ?? null;
+    const adapter = inner ? null : this.modelGateway?.adapterForRole("featurePlanner") ?? null;
     const sessionFactory = inner ? undefined : this.featureSessionFactory(projectSnapshot);
     return {
       complete: async (request) => {
@@ -1589,7 +1602,7 @@ export class PlanningStage {
             stage: "planning",
             key: "features",
             revision,
-            role: "planner",
+            role: "featurePlanner",
             rolePrompt: rolePrompt(role, FEATURE_PLANNER_SCHEMA_GUIDE),
             stageGuide,
             snapshot: projectSnapshot,
@@ -1648,11 +1661,16 @@ export class PlanningStage {
   }
 
   /**
-   * Writes the author's `task-detail@1` into `task.fields.detail` for every task of the plan, leaf, wiring,
-   * integration, Phase 0 and the completion task, so exports and worker briefs read the same text. The
-   * deterministic author runs here; a stored detail that still passes the lint is kept as it is.
+   * Writes the author's `task-detail@1` into `task.fields.detail` (with `detail_basis` and `detail_hash`) for
+   * every task of the plan, so exports and worker briefs read the same text. With a model gateway the
+   * `taskAuthor` role writes it through a session tree and a task whose packet hash is unchanged makes no
+   * call; otherwise, or when the model cannot produce a valid detail, the deterministic author's text is stored.
    */
-  private authorTaskDetails(featurePlans: readonly FeaturePlanDocument[], masterPlan: MasterPlan): void {
+  private async authorTaskDetails(
+    featurePlans: readonly FeaturePlanDocument[],
+    masterPlan: MasterPlan,
+    options: { readonly useModel: boolean; readonly parallelism: number },
+  ): Promise<void> {
     try {
       const nodeRows = this.stateDb.writer.all(
         `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
@@ -1665,21 +1683,50 @@ export class PlanningStage {
         status: String(row.status),
         fields: parseJsonRecord(row.fields),
       }));
-      const details = authorPlanDetails({
+      const world = planAuthorWorld({
         nodes,
         draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath)),
         featurePlans,
         tasks: [],
         masterPlan,
       });
+      const stored = new Map<string, StoredTaskDetail>();
+      for (const node of nodes) {
+        if (node.fields.detail === undefined) continue;
+        stored.set(node.id, {
+          detail: node.fields.detail,
+          hash: typeof node.fields.detail_hash === "string" ? node.fields.detail_hash : undefined,
+          basis: typeof node.fields.detail_basis === "string" ? node.fields.detail_basis : undefined,
+        });
+      }
+      const authored = await authorTasks({
+        world,
+        port: (options.useModel ? this.taskAuthorPort() : undefined) ?? null,
+        stored,
+        parallelism: options.parallelism,
+        onFallback: (taskId, reason) => {
+          this.onLog?.("warn", "planning.task_author.fallback", { taskId, reason });
+        },
+      });
       const kg = bindKnowledgeGraph(this.stateDb);
       const mutations: Array<{ op: "update"; id: string; class: "compatible"; fields: Record<string, unknown> }> = [];
       for (const node of nodes) {
-        const detail = details.get(node.id);
-        if (detail === undefined || node.kind === "contract" || node.kind === "entity") continue;
-        if (node.fields.detail !== undefined) continue;
-        mutations.push({ op: "update", id: node.id, class: "compatible", fields: { ...node.fields, detail, detail_basis: detail.basis } });
+        const result = authored.get(node.id);
+        if (result === undefined || node.kind === "contract" || node.kind === "entity") continue;
+        if (result.cached && node.fields.detail_hash === result.hash) continue;
+        mutations.push({
+          op: "update",
+          id: node.id,
+          class: "compatible",
+          fields: { ...node.fields, detail: result.detail, detail_basis: result.basis, detail_hash: result.hash },
+        });
       }
+      this.taskAuthorStats = {
+        tasks: authored.size,
+        cached: [...authored.values()].filter((item) => item.cached).length,
+        model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
+        calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0),
+      };
       if (mutations.length === 0) return;
       kg.commitChangeSet({
         origin: "planner",
@@ -1691,6 +1738,80 @@ export class PlanningStage {
       // The renderer derives the same detail offline, so a failed store only costs the cache.
       this.onLog?.("warn", "planning.task_author.failed", { error: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  /** Counts from the last task-author pass, for tests and the run report. */
+  taskAuthorStats: { tasks: number; cached: number; model: number; calls: number } = { tasks: 0, cached: 0, model: 0, calls: 0 };
+
+  /**
+   * Session tree for the task author: a parent holding the plan-wide part as its snapshot, a fork per
+   * feature carrying the feature part, a fork per task carrying the task part. Undefined when the
+   * gateway or the state database cannot hold sessions.
+   */
+  private taskAuthorPort(): TaskAuthorPort | undefined {
+    const gateway = this.modelGateway;
+    if (gateway === undefined || typeof gateway.sessions !== "function") return undefined;
+    let db;
+    try {
+      db = sessionDbFromWriter(this.stateDb.writer);
+      if (!hasSessionTables(db)) return undefined;
+    } catch {
+      return undefined;
+    }
+    const sessions = gateway.sessions(new ModelSessionStore(db, this.now));
+    const projectId = this.stateDb.projectId;
+    const wrap = (session: ModelSession, open: (key: string) => ModelSession): TaskAuthorNode => {
+      const common = (meta: TaskAuthorCallMeta) =>
+        ({
+          taskId: meta.taskId,
+          feature: meta.featureId,
+          stage: "planning",
+          activityLabel: `${meta.taskId} · task-author`,
+          ...(this.planningAbort ? { signal: this.planningAbort.signal } : {}),
+        }) as const;
+      return {
+        fork: (key) => {
+          // A new run starts a fresh conversation; the previous one stays for audit.
+          let child = open(key);
+          if (child.history().length > 0) {
+            child.close();
+            child = open(key);
+          }
+          return wrap(child, (inner) => child.fork(inner));
+        },
+        prime: (text) => session.prime(text),
+        ask: async (instruction, meta) => {
+          const result = await session.ask({
+            instruction,
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+            expectJson: true,
+            ...common(meta),
+          });
+          return isJsonRecord(result.parsed) ? result.parsed : null;
+        },
+        repair: async (violations, meta) => {
+          const result = await session.repair({ violations: [...violations], schemaId: TASK_DETAIL_SCHEMA, ...common(meta) });
+          return isJsonRecord(result.parsed) ? result.parsed : null;
+        },
+      };
+    };
+    return {
+      open: (shared) => {
+        const revision = createHash("sha256").update(JSON.stringify(shared)).update(TASK_AUTHOR_PROMPT_VERSION).digest("hex").slice(0, 16);
+        const parent = sessions.open({
+          projectId,
+          stage: "task-author",
+          key: "tasks",
+          revision,
+          role: "taskAuthor",
+          rolePrompt: `${TASK_AUTHOR_ROLE_PROMPT}\n${TASK_AUTHOR_SCHEMA_GUIDE}`,
+          stageGuide: TASK_AUTHOR_STAGE_GUIDE,
+          snapshot: shared,
+          promptVersion: TASK_AUTHOR_PROMPT_VERSION,
+        });
+        return wrap(parent, (key) => parent.fork(key));
+      },
+    };
   }
 
   /** Persists the ownership map as node `plan:ownership` so later stages and the renderer can read it. */
