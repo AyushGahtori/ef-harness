@@ -212,6 +212,26 @@ export interface GrantRecord {
   readonly closedAt: number | null;
 }
 
+export const EF_LINK_ROLES = ["primary", "thread", "gateway"] as const;
+export type EfLinkRole = (typeof EF_LINK_ROLES)[number];
+
+/** Joins an OpenCode project/session to the EF project and work item it drives. */
+export interface EfLinkRecord {
+  readonly opencodeProjectId: string;
+  readonly opencodeSessionId: string;
+  readonly efProjectId: string;
+  readonly workItemId: string | null;
+  readonly createdAt: number;
+  readonly role: EfLinkRole;
+}
+
+export type EfLinkInput = Omit<EfLinkRecord, "createdAt" | "workItemId"> & {
+  readonly workItemId?: string | null;
+  readonly createdAt?: number;
+};
+
+export type EfLinkPutOutcome = "created" | "unchanged" | "conflict" | "replaced";
+
 export interface GlobalConnectionSettings {
   readonly journalMode: string;
   readonly synchronous: string;

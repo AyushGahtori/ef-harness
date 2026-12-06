@@ -61,6 +61,11 @@ import {
   type CasPinRecord,
   type ConnectionInput,
   type ConnectionRecord,
+  EF_LINK_ROLES,
+  type EfLinkInput,
+  type EfLinkPutOutcome,
+  type EfLinkRecord,
+  type EfLinkRole,
   type FootprintEntry,
   type GlobalConnectionSettings,
   type GrantInput,
@@ -726,6 +731,102 @@ export class GlobalBrokerDb implements DbHandle {
         holderKind: parseHolderKind(requiredText(row, "holder_kind")),
         holderId: requiredText(row, "holder_id"),
         pinnedAt: requiredInt(row, "pinned_at"),
+      }));
+  }
+
+  /**
+   * Records which EF project a host (OpenCode) session drives. Never overwrites a different link
+   * unless `replace` is set: the caller gets `conflict` and decides (the plugin asks the user).
+   */
+  putEfLink(input: EfLinkInput, options: { readonly replace?: boolean } = {}): EfLinkPutOutcome {
+    const opencodeProjectId = assertNonEmpty(input.opencodeProjectId, "opencodeProjectId");
+    const opencodeSessionId = assertNonEmpty(input.opencodeSessionId, "opencodeSessionId");
+    const efProjectId = assertNonEmpty(input.efProjectId, "efProjectId");
+    if (!(EF_LINK_ROLES as readonly string[]).includes(input.role)) {
+      throw new AuxiliaryDbError("INVALID_EF_LINK", `unknown ef link role ${String(input.role)}`);
+    }
+    const workItemId = input.workItemId ?? null;
+    const createdAt = input.createdAt ?? Date.now();
+    return this.write(() => {
+      const existing = this.conn.get(
+        `SELECT opencode_project_id, ef_project_id, work_item_id FROM ef_links
+         WHERE opencode_session_id = ? AND role = ?`,
+        opencodeSessionId,
+        input.role,
+      );
+      if (existing === undefined) {
+        this.conn.run(
+          `INSERT INTO ef_links(opencode_project_id, opencode_session_id, ef_project_id, work_item_id, created_at, role)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          opencodeProjectId,
+          opencodeSessionId,
+          efProjectId,
+          workItemId,
+          createdAt,
+          input.role,
+        );
+        return "created";
+      }
+      const same =
+        requiredText(existing, "opencode_project_id") === opencodeProjectId &&
+        requiredText(existing, "ef_project_id") === efProjectId &&
+        (existing.work_item_id ?? null) === workItemId;
+      if (same) return "unchanged";
+      if (options.replace !== true) return "conflict";
+      this.conn.run(
+        `UPDATE ef_links SET opencode_project_id = ?, ef_project_id = ?, work_item_id = ?
+         WHERE opencode_session_id = ? AND role = ?`,
+        opencodeProjectId,
+        efProjectId,
+        workItemId,
+        opencodeSessionId,
+        input.role,
+      );
+      return "replaced";
+    });
+  }
+
+  getEfLinks(
+    filter: {
+      readonly opencodeSessionId?: string;
+      readonly opencodeProjectId?: string;
+      readonly efProjectId?: string;
+      readonly role?: EfLinkRole;
+    } = {},
+  ): readonly EfLinkRecord[] {
+    this.assertOpen();
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (filter.opencodeSessionId !== undefined) {
+      clauses.push("opencode_session_id = ?");
+      params.push(filter.opencodeSessionId);
+    }
+    if (filter.opencodeProjectId !== undefined) {
+      clauses.push("opencode_project_id = ?");
+      params.push(filter.opencodeProjectId);
+    }
+    if (filter.efProjectId !== undefined) {
+      clauses.push("ef_project_id = ?");
+      params.push(filter.efProjectId);
+    }
+    if (filter.role !== undefined) {
+      clauses.push("role = ?");
+      params.push(filter.role);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    return this.conn
+      .all(
+        `SELECT opencode_project_id, opencode_session_id, ef_project_id, work_item_id, created_at, role
+         FROM ef_links ${where} ORDER BY created_at, opencode_session_id, role`,
+        ...params,
+      )
+      .map((row) => ({
+        opencodeProjectId: requiredText(row, "opencode_project_id"),
+        opencodeSessionId: requiredText(row, "opencode_session_id"),
+        efProjectId: requiredText(row, "ef_project_id"),
+        workItemId: row.work_item_id === null || row.work_item_id === undefined ? null : requiredText(row, "work_item_id"),
+        createdAt: requiredInt(row, "created_at"),
+        role: requiredText(row, "role") as EfLinkRole,
       }));
   }
 

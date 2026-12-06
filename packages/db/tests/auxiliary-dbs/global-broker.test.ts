@@ -70,11 +70,12 @@ describe("global broker database", () => {
       synchronous: "full",
       foreignKeys: true,
       secureDelete: true,
-      userVersion: 2,
+      userVersion: 3,
     });
     expect(first.schemaTables()).toEqual(
       [
         ...schemaTableNames(canonical),
+        "ef_links",
         "vault_secret_metadata",
         "github_rate_state",
         "adapter_conformance",
