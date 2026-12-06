@@ -8,26 +8,32 @@ owned_paths:
   - "apps/daemon/src/project/project-runtime.ts"
   - "apps/daemon/src/discovery/discovery-controller.ts"
   - "apps/daemon/src/steering/steering-handler.ts"
+  - "apps/daemon/src/resume/**"
   - "apps/daemon/tests/durable/**"
   - "packages/db/src/migrations/**"
   - "packages/db/src/auxiliary-dbs/**"
   - "packages/db/src/index.ts"
   - "packages/db/tests/**"
-status: "in_progress"
+  - "packages/governor/src/vault/test-plaintext-store.ts"
+status: "ready_for_integration"
 commit_only_never_merged: true
 ---
 
-# Task 255 handoff (WIP, no code yet; design only)
+# Task 255 handoff: harnessd durable single project (fusion M0, harnessd side)
 
-Wave 2 / W2-2: harnessd side of fusion Phase 1 (plan section 8 H3, H4; section 15 milestone M0).
+Wave 2 / W2-2: plan section 8 H3, H4, H10, H12 and section 15 milestone M0 (E1 to E4).
 
 ## Exports Provided
 
-None yet.
+- `apps/daemon/src/durable/*`: `RunClaimStore`, `OpDeduper`, `StartupRecovery`, `ThinkingCheckpointer`, `deriveApprovals`, `linksPut/linksGet`.
+- New RPCs: `links.put {opencodeProjectId, opencodeSessionId, efProjectId, workItemId?, role?, replace?}` returns `{status: created|unchanged|conflict|replaced, link}`; `links.get {opencodeSessionId?, opencodeProjectId?, efProjectId?, role?}` returns `{links}`; `resume.status`, `resume.run`, `resume.exportContextBundle` (always on).
+- `chat.send` now returns, in every phase and next to the old fields: `{reply, questionCard, approvals[], phase, turnId}`. A replay of a finished turn adds `replayed: true`.
+- Every outbox event carries `projectId` (`events.batch` envelope; stored in the new `outbox_project` table, so payload shapes are unchanged).
+- `@ef-harness/db`: `GlobalBrokerDb.putEfLink/getEfLinks`, types `EfLink*`.
 
 ## Shared Wiring Needs (Root / Index Barrels)
 
-None. New RPC param schemas should live in apps/daemon/src/durable/ (shared-contracts index is frozen).
+None. New RPC param schemas live in `apps/daemon/src/durable/links-rpc.ts` (shared-contracts index is frozen).
 
 ## Dependency Intents (New Packages Requested)
 
@@ -35,24 +41,28 @@ None.
 
 ## Contract Change Requests
 
-None.
+- Schema (forward only): state v4 `chat_turns` gains `status`, `op_id`, `parent_turn`, `updated_at` (unique `(op_id, role)`), new `run_claims`, `outbox_project`; global v3 `ef_links`. Files: `packages/db/src/migrations/durable-turns.ts`. **Renumbering at integration:** the Brownfield B1 branch (task/270) also adds state v4 (and v5). Whoever lands second changes the two `version:` numbers in `durable-turns.ts`, the order in `production.ts`, and the version numbers asserted in `project-state-db.test.ts`, `forward-migration.test.ts`, `failure-isolation.test.ts`, `global-broker.test.ts` and `durable-turns.test.ts`.
+- An older installed app refuses the upgraded `global.db` and `state.db` (forward-only). Tests use temp dirs only.
+- `dev-resume/` is now `resume/`; the temporary flag is gone, checkpoints are always on. The `dev.*` RPCs (old names and `dev.clearCheckpoints`) only answer when the developer setting is on (`developer_mode` true in global.db settings, or `EF_HARNESS_DEVELOPER=1`). The renderer now calls `resume.run` and `resume.exportContextBundle`.
+- Test-only seam in the vault: on non-Windows with `EF_HARNESS_TEST_PLAINTEXT_VAULT=1` the vault stores secrets as plain files so the real daemon runs on Linux. It refuses to exist on Windows (`packages/governor/src/vault/test-plaintext-store.ts`).
 
-## Exact Verification Commands & Results
+## Behaviour
 
-Nothing implemented or run yet. pnpm install --frozen-lockfile succeeded in the worktree.
-Test pattern to copy: apps/daemon/tests/chat/discovery-routing.test.ts (real in-process harnessd, real pipe, real SQLite, loopback HTTP provider double via EF_HARNESS_CHAT_BASE_URL). For kill -9 use startDaemon() in apps/daemon/tests/bootstrap/support.ts (spawns harnessd-main.ts) and kill the pid.
+- H3: `chat.send`, `discovery.answer`, `discovery.acceptRecommended`, `discovery.skipOrDefer`, `plan.approveStart` are safe to retry by `op_id`: a retry joins the running call (including one recovery restarted) or gets the stored result; the same id with different params gives RPC_OP_CONFLICT. Renderer per-launch counter ids (`chat-9001`, `plan-9002`, `ptf-9004`, `discovery-answer-9003`) are never deduped and get a fresh unique id. `chat.send` is answered from the finished turn rows (not the operations table).
+- E1/E2: a write-ahead `run_claims` row and a `streaming` assistant row exist before any model work; the assistant row finishes as `complete` (also on failure, with the existing failure text). Live thinking (`model.thinking.delta`) is checkpointed into the streaming row every ~1 s or 2 KB.
+- E3: on start the daemon reopens the project that was active (global setting `active_workspace_dir`) and on `project.open` recovers open claims: discovery/chat turn re-runs with the same op id (same two rows, one answer), steering turn completes from route history or re-runs, pipeline stage `resumeFromCheckpoint()`, build never auto-runs (claim released as `abandoned`, event `recovery.build_waiting`, welcome-back form handles it). 3 attempts, then an honest failure turn and event `recovery.gave_up`. Dispatch of chat/answer/plan/project/build calls waits for the recovery gate so a retry cannot start a second run.
+
+## Exact Verification Commands & Results (Linux cloud)
+
+- Build: `pnpm install --frozen-lockfile && pnpm exec tsc -b --pretty false && node scripts/copy-build-assets.mjs`.
+- `cd apps/daemon && npx vitest run --config vitest.config.ts tests/durable` : durable suite, real harnessd process with SIGKILL, real SQLite, loopback OpenAI-protocol provider double. All pass.
+- Full daemon suite: 11 failed on main @ 5dd0c42 and the identical 11 on this branch (Windows DPAPI/named pipes and a ZodError in `discovery-routing`); this branch adds 22 passing tests.
+- `packages/db`: only the 2 CAS tests that fail on main also fail here (Windows). `packages/governor`, `apps/desktop`: all pass. `apps/renderer`: the same 3 failures as main (no browser in the container).
 
 ## Known Limitations / Follow-Ups
 
-Design decided (implement next):
-1. Schema: state v4 migration (packages/db/src/migrations/v4.ts, register in production.ts): CREATE TABLE IF NOT EXISTS chat_turns (old shape, because it is created at runtime today) then add columns status ('streaming'|'complete'|'interrupted', default 'complete'), op_id, parent_turn, updated_at, unique index on (op_id, role) where op_id not null; new table run_claims(id, project_id, kind discovery_turn|steering_turn|pipeline_stage|build_run, op_id, payload json of replay inputs, started_at, attempts, released_at, outcome). Global v3 migration: ef_links(opencode_project_id, opencode_session_id, ef_project_id, work_item_id, created_at, role primary|thread|gateway), PK (opencode_session_id, role); GlobalBrokerDb putEfLink/getEfLinks; RPCs links.put (returns created|unchanged|conflict, never overwrites without replace:true) and links.get. Update existing migration/version tests (v3 was the max before).
-2. H3: dedupe chat.send, discovery.answer, acceptRecommended, skipOrDefer, plan.approveStart by op_id using the existing operations table, PLUS an in-flight map so a retry joins a running call, and recovery runs register in the same map. Do NOT make op_id mandatory and do NOT dedupe renderer ids: the renderer sends per-launch counters (chat-9001, plan-9002, discovery-answer-9003, ptf-9004) which restart every launch and would collide (apps/renderer/src/shell/shell.ts; a test pins chat-9001). Skip dedupe for ids matching /^(chat|plan|ptf|discovery-[a-z]+)-\d{4,}$/. Hash mismatch on a real id returns RPC_OP_CONFLICT.
-3. H4: chat.send returns {reply, questionCard?, approvals?[], phase, turnId} in every phase (keep old fields for the renderer). Steering result today is {routed,reply,...} with no card; approvals can be derived from plan gate (phase plan_preview), welcomeBack.blockedUntilResume, open inbox_items.
-4. Streaming turns: user turn id deterministic from op_id (idempotent insert); assistant row inserted as 'streaming' before the pipeline runs, finished as 'complete' (also on failure, with the existing failure text) instead of a new appendTurn. Touch points: project-runtime.ts appendTurn/readChatTurns, discovery-controller.ts handleUserMessage (L187, L277), daemon-server.ts sendChat fallthrough (L1339-1378), steering-handler.ts handleChatMessage (appends its own user/assistant turns, L372/L415). Live thinking: capture model.thinking.delta in daemon-server publishActivityEvent and checkpoint to the streaming row (every ~1 s or 2 KB). Real reply text is composed at the end for discovery (formatDiscoveryReply), and the gateway exposes no text delta hook, so text checkpoints need an additive gateway hook later (K1 thread owns gateway layout; describe in PR, do not edit).
-5. Claims + recovery: write the claim before model work, release on success/failure/stop. On daemon start (active project from broker setting active_project_id) and on project.open: for each open claim, discovery_turn re-runs the same handler with the same op_id (discovery.send is already idempotent by opId), steering_turn completes from route history if present else re-runs, pipeline_stage uses resumeFromCheckpoint(), build_run never auto-runs (welcome-back Form). Max 3 attempts then complete the turn with an honest failure and emit an event. Dispatch must await a recovery-registered gate so a plugin retry cannot start a second run.
-6. Productise dev-resume: rename apps/daemon/src/dev-resume to resume, drop the temporary flag, keep dev.* RPCs behind a developer setting.
-7. Events: add projectId to the event envelope (take payload.projectId or active project; StoredEvent in daemon-server.ts, replay in eventsAfter). as_of_seq replay already exists (events.subscribe since_seq / stream_epoch, snapshot.get as_of_seq); add a test that a reconnect replays without loss or duplicates.
-8. Exit tests (real harnessd + SQLite): kill -9 harnessd mid-reply then restart gives one complete assistant turn; killing the plugin-side client mid-reply and retrying the same op_id gives no duplicate turn; every answer lands in state.db.
-
-Other notes: GlobalBrokerDb upgrades global.db and state.db forward only, so an older installed app will refuse the upgraded DBs; tests use temp dirs only. Do not touch the plugin package or NamedPipeClient (other thread). DeepSeek key file is local only, never commit.
-Local-only things a cloud session cannot see: C:\Users\Ayush\Desktop\ef-wt\task-255-harnessd-m0 (this worktree, node_modules), C:\Users\Ayush\Desktop\ef-wt\.deepseek-key, Phase 0 spikes in the task-208 worktree (also on PR 14).
+- Text checkpoints: the gateway has no text delta hook (K1 thread owns the gateway layout), so a streaming row keeps live thinking but its visible text is written at the end. Recovery re-runs the whole discovery step instead of "continue exactly after"; an additive gateway hook later enables the continuation instruction.
+- E5 (`chat.send {resumeFrom:{turnId, offset}}`, cross-process offset) is M3, not done.
+- `discovery.answer` and friends are deduped by op id but do not write run claims (their model work is short); a crash mid-answer re-runs the call on retry.
+- Checkpoints still live in side files next to `state.db` (moving them into SQLite is optional).
+- Not done here (M1): `projectId` on RPC params, `events.subscribe {projectIds}`, ProjectContextRegistry.

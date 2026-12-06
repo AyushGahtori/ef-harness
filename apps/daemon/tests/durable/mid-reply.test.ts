@@ -179,6 +179,62 @@ describe("durable chat turns (M0 exit)", () => {
     ]);
   }, 120_000);
 
+  it("a clean shutdown mid-reply leaves the claim open, and the next start finishes the same turn", async () => {
+    const double = await startProviderDouble();
+    cleanups.push(() => double.close());
+    useProvider(double);
+    const profile = tempProfile("shutdown");
+    cleanups.push(async () => fs.rmSync(profile, { recursive: true, force: true }));
+    const pipe = uniqueSocket("shutdown");
+    const options = {
+      profileDir: profile,
+      pipePath: pipe,
+      daemonVersion: "0.0.0",
+      sandboxTier: "C",
+      idleMs: 60_000,
+      handshakeMs: 5_000,
+      simTask: false,
+      simStepMs: 40,
+      diffNote: "durable test",
+      largeDiffBytes: 0,
+      probeOnStartup: false,
+    };
+    const first = createHarnessDaemon(options);
+    await first.start();
+    const token = readSessionToken(path.join(profile, "session.token"));
+    const client = await PipeClient.connect(pipe, token);
+    await saveKey(client);
+    double.hold(OPENING_REVIEW);
+    const opId = "oc-msg-shutdown-0001";
+    void client
+      .requestEnvelope("chat.send", { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, opId)
+      .catch(() => undefined);
+    await double.heldRequest();
+    await first.shutdown("test restart");
+    double.release();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    // Nothing was marked failed or complete by the dying process.
+    const afterShutdown = turns(profile).filter((row) => row.op_id === opId);
+    expect(afterShutdown.map((row) => `${row.role}:${row.status}`)).toEqual(["user:complete", "assistant:streaming"]);
+    expect(claims(profile).filter((row) => row.op_id === opId)).toEqual([
+      expect.objectContaining({ released_at: null, attempts: 1 }),
+    ]);
+
+    const second = createHarnessDaemon(options);
+    cleanups.push(async () => {
+      await second.shutdown("test");
+    });
+    await second.start();
+    await waitFor("the assistant turn to complete", () =>
+      turns(profile).find((row) => row.op_id === opId && row.role === "assistant" && row.status === "complete"),
+    );
+    expect(turns(profile).filter((row) => row.op_id === opId)).toHaveLength(2);
+    expect(claims(profile).filter((row) => row.op_id === opId)).toEqual([
+      expect.objectContaining({ outcome: "complete", attempts: 2 }),
+    ]);
+  }, 120_000);
+
   it("never dedupes per-launch counter ids: chat-9001 from two launches makes two turns", async () => {
     const double = await startProviderDouble();
     cleanups.push(() => double.close());

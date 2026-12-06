@@ -6,7 +6,7 @@ import { createHarnessDaemon, type HarnessDaemon } from "../../src/bootstrap/dae
 import { readSessionToken } from "../../src/bootstrap/session-token.js";
 import { PipeClient, tempProfile } from "../bootstrap/support.js";
 import { HORSE_TINDER_PROMPT, startProviderDouble, type ProviderDouble } from "./provider-double.js";
-import { claims, projectStateDbPath, readState, turns, uniqueSocket } from "./support.js";
+import { claims, projectStateDbPath, readState, turns, uniqueSocket, waitFor } from "./support.js";
 
 function daemonFor(profile: string, pipe: string): HarnessDaemon {
   return createHarnessDaemon({
@@ -157,6 +157,26 @@ describe("startup recovery from open claims", () => {
     } finally {
       m1.close();
     }
+  }, 120_000);
+
+  it("an open pipeline claim resumes the pipeline from its checkpoint and closes the claim when the run ends", async () => {
+    const { profile, pipe } = await prepare("pipeline");
+    await seedProject(profile, pipe);
+    writeState(profile, (db) => {
+      db.prepare(
+        "INSERT INTO run_claims(id, project_id, kind, op_id, payload, started_at, attempts) VALUES ('claim-pipe', ?, 'pipeline_stage', NULL, '{}', 1, 1)",
+      ).run((db.prepare("SELECT project_id AS p FROM run_claims LIMIT 1").get() as { p: string }).p);
+    });
+    const daemon = daemonFor(profile, pipe);
+    await daemon.start();
+    cleanups.push(() => daemon.shutdown("test").then(() => undefined));
+    const closed = await waitFor("the resumed pipeline run to end", () =>
+      claims(profile).find((claim) => claim.id === "claim-pipe" && claim.released_at !== null),
+    );
+    // Recovery counted its attempt before running; the run itself (against a provider that cannot plan) ends honestly.
+    expect(closed.attempts).toBe(2);
+    expect(["complete", "failed"]).toContain(closed.outcome);
+    expect(claims(profile).filter((claim) => claim.kind === "pipeline_stage" && claim.released_at === null)).toEqual([]);
   }, 120_000);
 
   it("discovery.answer is deduped by op id and every answer lands in state.db exactly once", async () => {
