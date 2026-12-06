@@ -2345,4 +2345,11 @@ Not executed on this Linux host, and not stubbed:
 - Win32 named-pipe SDDL (`restrictNamedPipeToCurrentUser`) was not executed. The non-win32 `chmod 0o600` path was left in place.
 - Full `pnpm test` was not re-run. Those seven spike failures were not skipped. `main` was not merged. `task/162-office-pixijs-floorplan-sprites` and `task/164-office-animation-director-astar` were not merged. No pull request opened.
 
+## 2026-12-06 — planning check contract fix, not a C-task
+
+- This is a planning-check defect fix, not a C-task. No C-row was marked done. C39 was not edited.
+- Integration SHA: `e5f010d2375056ac0fb8198ecf0eb4e79874e1be` — `fix: list checks read real response fields`
+- Parent: `83fa57d9b20dc5b4f9c9feb5f71719c31601416d` (`integrate: launch SingleAppShell against harnessd`)
+- `main` was not merged. No pull request was opened.
+
 
