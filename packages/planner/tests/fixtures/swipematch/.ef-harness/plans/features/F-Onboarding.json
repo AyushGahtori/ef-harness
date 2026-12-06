@@ -1,0 +1,495 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Onboarding",
+  "tasks": [
+    {
+      "id": "task-city-scope",
+      "goal": "Implement fixed city list access and product-city deck resolution with national fallback for sparse city selections.",
+      "writeScope": [
+        "src/onboarding/city-scope.ts"
+      ],
+      "files": [
+        "src/onboarding/city-scope.ts"
+      ],
+      "touches": [
+        "route",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Selecting a served city produces a deck from that city plus national fallback products, and sparse cities still return a usable result set."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:onboarding-profile"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-city-scope",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "resolveCityDeck",
+          "exportName": "resolveCityDeck",
+          "example": {
+            "input": "selectedCity Austin; servedCities Austin and Denver; products include an Austin item and a national item",
+            "expected": "two deck items with the Austin item first and the national item second",
+            "assertion": "expect(deck.length).toBe(2); expect(deck[0].id).toBe('austin-item'); expect(deck[1].id).toBe('national-item')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-tag-taxonomy",
+      "goal": "Implement tag taxonomy preference ranking where liked tags boost products and disliked tags are hard-excluded.",
+      "writeScope": [
+        "src/onboarding/tag-taxonomy.ts"
+      ],
+      "files": [
+        "src/onboarding/tag-taxonomy.ts"
+      ],
+      "touches": [
+        "user_content",
+        "form_input",
+        "interactive_ui"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Profile likes and dislikes apply to product tags so disliked-tag products never appear and liked-tag products receive a ranking boost."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:onboarding-profile"
+      ],
+      "entityIds": [
+        "entity:ProfileTag"
+      ],
+      "checks": [
+        {
+          "id": "check-tag-taxonomy",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "rankProductsByTags",
+          "exportName": "rankProductsByTags",
+          "example": {
+            "input": "profile likes hiking and dislikes smoking; products tagged hiking, neutral, and smoking",
+            "expected": "smoking product is excluded and hiking product ranks above neutral",
+            "assertion": "expect(result.length).toBe(2); expect(result[0].id).toBe('hiking-product'); expect(result[0].score).toBeGreaterThan(result[1].score)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-budget-validation",
+      "goal": "Implement maximum budget validation and normalization for the onboarding profile contract.",
+      "writeScope": [
+        "src/onboarding/budget.ts"
+      ],
+      "files": [
+        "src/onboarding/budget.ts"
+      ],
+      "touches": [
+        "form_input",
+        "personal_data",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Maximum budget accepts a positive numeric cap, rejects invalid or non-positive values, and persists the normalized amount."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:onboarding-profile"
+      ],
+      "entityIds": [
+        "entity:Profile"
+      ],
+      "checks": [
+        {
+          "id": "check-budget-validation",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "validateMaximumBudget",
+          "exportName": "validateMaximumBudget",
+          "example": {
+            "input": "maximum budget 0",
+            "expected": "validation failure with INVALID_BUDGET",
+            "assertion": "expect(validateMaximumBudget(0).ok).toBe(false); expect(validateMaximumBudget(0).error).toBe('INVALID_BUDGET')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-empty-state",
+      "goal": "Implement empty-state fallback content and broadening actions when city and tag preferences leave no matching products.",
+      "writeScope": [
+        "src/onboarding/empty-state.ts"
+      ],
+      "files": [
+        "src/onboarding/empty-state.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "user_content",
+        "form_input"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [
+        "task-city-scope",
+        "task-tag-taxonomy"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "A deck with no matching products renders a useful empty-state fallback that offers city or tag preference broadening actions."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-empty-state",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "buildEmptyStateFallback",
+          "exportName": "buildEmptyStateFallback",
+          "example": {
+            "input": "selected city Austin with no matching products after disliked-tag exclusion",
+            "expected": "fallback message with a broaden preferences action",
+            "assertion": "expect(fallback.message).toBe('No profiles match yet'); expect(fallback.actionLabel).toBe('Broaden preferences')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-onboarding-form",
+      "goal": "Build accessible onboarding form controls for city selection, like/dislike tag multi-select, and maximum budget with save action.",
+      "writeScope": [
+        "src/onboarding/onboarding-form.tsx"
+      ],
+      "files": [
+        "src/onboarding/onboarding-form.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "form_input",
+        "personal_data",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [
+        "task-city-scope",
+        "task-tag-taxonomy",
+        "task-budget-validation"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "The onboarding form exposes labeled city, tag, and budget controls and enables saving only when required profile fields are valid."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:onboarding-profile"
+      ],
+      "entityIds": [
+        "entity:Profile",
+        "entity:ProfileTag"
+      ],
+      "checks": [
+        {
+          "id": "check-onboarding-form",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "role=main[name=onboarding]",
+          "exportName": "OnboardingForm",
+          "example": {
+            "input": "render onboarding and use getByLabelText('City'), getByLabelText('Hiking'), getByLabelText('Maximum budget'), and getByTestId('save-profile')",
+            "expected": "city Austin, Hiking checked, maximum budget 500, and save-profile control enabled",
+            "assertion": "expect(screen.getByLabelText('Maximum budget').value).toBe('500'); expect(screen.getByTestId('save-profile')).toBeEnabled()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-city-switch-history",
+      "goal": "Implement city switching that re-queries the deck while preserving per-user swipe history and tag preferences.",
+      "writeScope": [
+        "src/onboarding/city-switch-history.ts"
+      ],
+      "files": [
+        "src/onboarding/city-switch-history.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [
+        "task-city-scope"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Switching from one served city to another triggers a fresh deck query without clearing prior swipes or selected tag preferences."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-city-switch-history",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "switchCityPreservingHistory",
+          "exportName": "switchCityPreservingHistory",
+          "example": {
+            "input": "swipe history has card-1; selected tag Hiking; switch city from Austin to Denver",
+            "expected": "Denver deck query executed and card-1 remains in swipe history",
+            "assertion": "expect(result.selectedCity).toBe('Denver'); expect(result.history).toContain('card-1'); expect(result.likedTags).toContain('Hiking')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-wire-profile-route",
+      "goal": "Wire the onboarding profile API route to authenticate, validate, and persist city, likes, dislikes, and maximum budget through the onboarding profile contract.",
+      "writeScope": [
+        "src/onboarding/profile-route.ts"
+      ],
+      "files": [
+        "src/onboarding/profile-route.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "authn",
+        "user_content",
+        "personal_data",
+        "form_input"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [
+        "task-city-scope",
+        "task-tag-taxonomy",
+        "task-budget-validation"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "The onboarding profile route authenticates the request, validates the profile payload, persists city and tag preferences with maximum budget, and returns the saved profile."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:onboarding-profile"
+      ],
+      "entityIds": [
+        "entity:Profile",
+        "entity:ProfileTag"
+      ],
+      "checks": [
+        {
+          "id": "check-profile-route-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/onboarding-profile",
+          "exportName": "PUT",
+          "example": {
+            "input": "PUT /api/onboarding-profile with authenticated user, city Austin, liked tag Hiking, disliked tag Smoking, and maxBudget 500",
+            "expected": "HTTP 200 with saved profile city Austin, liked Hiking, disliked Smoking, and maxBudget 500",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.maxBudget).toBe(500); expect(res.body.city).toBe('Austin')"
+          }
+        },
+        {
+          "id": "check-profile-route-unauthorized",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/onboarding-profile",
+          "exportName": "PUT",
+          "example": {
+            "input": "PUT /api/onboarding-profile without authentication",
+            "expected": "HTTP 401 unauthorized response",
+            "assertion": "expect(res.status).toBe(401); expect(res.body.error).toBe('UNAUTHENTICATED')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-wire-onboarding-ui",
+      "goal": "Wire onboarding form controls to profile persistence, deck filtering, empty-state fallback, and city-switch history preservation.",
+      "writeScope": [
+        "src/onboarding/onboarding-wiring.ts"
+      ],
+      "files": [
+        "src/onboarding/onboarding-wiring.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "form_input",
+        "personal_data",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-007"
+      ],
+      "dependsOn": [
+        "task-onboarding-form",
+        "task-city-scope",
+        "task-tag-taxonomy",
+        "task-budget-validation",
+        "task-empty-state",
+        "task-city-switch-history"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "The onboarding screen submits the complete profile, refreshes the deck for the selected city, shows the empty-state fallback when needed, and preserves swipe history on city switches."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:onboarding-profile"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-onboarding-ui-wiring",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-007"
+          ],
+          "visibility": "visible",
+          "entryPoint": "role=main[name=onboarding]",
+          "exportName": "OnboardingProfileWiring",
+          "example": {
+            "input": "render onboarding and use getByLabelText('City'), getByLabelText('Hiking'), getByLabelText('Maximum budget'), and getByTestId('save-profile')",
+            "expected": "profile save request uses city Denver, liked tag Hiking, maxBudget 500, and the deck requeries for Denver",
+            "assertion": "expect(screen.getByLabelText('City').value).toBe('Denver'); expect(screen.getByTestId('save-profile')).toBeEnabled(); expect(screen.getByLabelText('Maximum budget').value).toBe('500')"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "task-feature-integration",
+    "goal": "Integrate and verify the complete onboarding profile journey across city availability, tag preferences, maximum budget, empty-state fallback, and preserved swipe history.",
+    "writeScope": [
+      "src/onboarding/feature-integration.ts"
+    ],
+    "files": [
+      "src/onboarding/feature-integration.ts"
+    ],
+    "touches": [
+      "interactive_ui",
+      "route",
+      "form_input",
+      "personal_data",
+      "user_content",
+      "authz",
+      "authn"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-007"
+    ],
+    "dependsOn": [
+      "task-city-scope",
+      "task-tag-taxonomy",
+      "task-budget-validation",
+      "task-empty-state",
+      "task-onboarding-form",
+      "task-city-switch-history"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "End-to-end onboarding persists the chosen city, like and dislike tags, and maximum budget, then renders a filtered deck with fallback and preserved swipe history after city switching."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:onboarding-profile"
+    ],
+    "entityIds": [
+      "entity:Profile",
+      "entity:ProfileTag"
+    ],
+    "checks": [
+      {
+        "id": "journey-onboarding-profile",
+        "kind": "ui",
+        "requirementIds": [
+          "LEAFGROUP-007"
+        ],
+        "visibility": "visible",
+        "entryPoint": "role=main[name=onboarding]",
+        "exportName": "OnboardingProfileJourney",
+        "example": {
+          "input": "render onboarding with getByLabelText('City'), getByLabelText('Hiking'), getByLabelText('Maximum budget'), and getByTestId('save-profile')",
+          "expected": "saved profile city Austin, liked Hiking, disliked Smoking, maximum budget 500; deck requeries after city switch and prior swipes remain",
+          "assertion": "expect(screen.getByLabelText('Maximum budget').value).toBe('500'); expect(screen.getByTestId('save-profile')).toBeEnabled()"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "journey-onboarding-profile",
+    "kind": "ui",
+    "requirementIds": [
+      "LEAFGROUP-007"
+    ],
+    "visibility": "visible",
+    "entryPoint": "role=main[name=onboarding]",
+    "exportName": "OnboardingProfileJourney",
+    "example": {
+      "input": "render onboarding with getByLabelText('City'), getByLabelText('Hiking'), getByLabelText('Maximum budget'), and getByTestId('save-profile')",
+      "expected": "saved profile city Austin, liked Hiking, disliked Smoking, maximum budget 500; deck requeries after city switch and prior swipes remain",
+      "assertion": "expect(screen.getByLabelText('Maximum budget').value).toBe('500'); expect(screen.getByTestId('save-profile')).toBeEnabled()"
+    }
+  }
+}

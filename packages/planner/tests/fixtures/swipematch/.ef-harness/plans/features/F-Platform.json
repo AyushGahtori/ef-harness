@@ -1,0 +1,429 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Platform",
+  "tasks": [
+    {
+      "id": "T-096-01-sqlite-store",
+      "goal": "Create SQLite connection and transaction primitives with foreign-key enforcement and rollback semantics.",
+      "writeScope": [
+        "src/platform/store/sqlite.ts",
+        "src/platform/store/transactions.ts"
+      ],
+      "files": [
+        "src/platform/store/sqlite.ts",
+        "src/platform/store/transactions.ts"
+      ],
+      "touches": [
+        "migration",
+        "destructive_write"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-001",
+        "LEAFGROUP-002"
+      ],
+      "dependsOn": [],
+      "level": "Senior",
+      "behaviors": [
+        "SQLite connections enforce foreign keys and transactions roll back atomically."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "CHK-096-01-foreign-keys",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-001"
+          ],
+          "visibility": "visible",
+          "entryPoint": "openDatabase",
+          "exportName": "openDatabase",
+          "example": {
+            "input": "openDatabase(':memory:') then read PRAGMA foreign_keys",
+            "expected": "1",
+            "assertion": "expect(getPragma(db, 'foreign_keys')).toBe(1)"
+          }
+        },
+        {
+          "id": "CHK-096-01-rollback",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-002"
+          ],
+          "visibility": "visible",
+          "entryPoint": "withTransaction",
+          "exportName": "withTransaction",
+          "example": {
+            "input": "withTransaction(db, () => { insert row; throw new Error('abort') })",
+            "expected": "row count remains 0",
+            "assertion": "expect(countRows(db, 'audit_logs')).toBe(0)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "T-096-02-migrations-lock",
+      "goal": "Implement ordered SQLite migrations and a single-process exclusive lock.",
+      "writeScope": [
+        "src/platform/migrations/runner.ts",
+        "src/platform/migrations/0001-foundation.sql",
+        "src/platform/lock/single-process-lock.ts"
+      ],
+      "files": [
+        "src/platform/migrations/runner.ts",
+        "src/platform/migrations/0001-foundation.sql",
+        "src/platform/lock/single-process-lock.ts"
+      ],
+      "touches": [
+        "migration",
+        "destructive_write"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-001",
+        "LEAFGROUP-002"
+      ],
+      "dependsOn": [
+        "T-096-01-sqlite-store"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Migrations are idempotent and the single-process lock rejects concurrent acquisition."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "CHK-096-02-migration-idempotent",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-002"
+          ],
+          "visibility": "visible",
+          "entryPoint": "runMigrations",
+          "exportName": "runMigrations",
+          "example": {
+            "input": "runMigrations(db) twice against an empty database",
+            "expected": "second run applies 0 pending migrations and keeps schema version 1",
+            "assertion": "expect(runMigrations(db).applied).toBe(0); expect(getSchemaVersion(db)).toBe(1)"
+          }
+        },
+        {
+          "id": "CHK-096-02-lock-exclusive",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-002"
+          ],
+          "visibility": "visible",
+          "entryPoint": "acquireSingleProcessLock",
+          "exportName": "acquireSingleProcessLock",
+          "example": {
+            "input": "acquire lock file twice in the same process",
+            "expected": "second acquisition rejects with LOCK_HELD",
+            "assertion": "let err; try { acquireSingleProcessLock(lockPath); } catch (e) { err = e; } expect(err.code).toBe('LOCK_HELD')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "T-096-03-http-envelope",
+      "goal": "Define HTTP error envelope, error mapping, and request context helpers.",
+      "writeScope": [
+        "src/platform/http/envelope.ts",
+        "src/platform/http/errors.ts",
+        "src/platform/http/request-context.ts"
+      ],
+      "files": [
+        "src/platform/http/envelope.ts",
+        "src/platform/http/errors.ts",
+        "src/platform/http/request-context.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-001",
+        "LEAFGROUP-002"
+      ],
+      "dependsOn": [
+        "T-096-01-sqlite-store"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "HTTP failures produce stable error envelopes with mapped status codes and request ids."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:error-envelope"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "CHK-096-03-envelope",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-001"
+          ],
+          "visibility": "visible",
+          "entryPoint": "toErrorEnvelope",
+          "exportName": "toErrorEnvelope",
+          "example": {
+            "input": "toErrorEnvelope({ code: 'VALIDATION_ERROR', message: 'name is required', requestId: 'req-1' })",
+            "expected": "error envelope with code and requestId",
+            "assertion": "expect(envelope.error.code).toBe('VALIDATION_ERROR'); expect(envelope.error.requestId).toBe('req-1')"
+          }
+        },
+        {
+          "id": "CHK-096-03-status-map",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-001"
+          ],
+          "visibility": "visible",
+          "entryPoint": "mapHttpError",
+          "exportName": "mapHttpError",
+          "example": {
+            "input": "mapHttpError(new ValidationError('bad input'))",
+            "expected": "status 400",
+            "assertion": "expect(mapHttpError(new ValidationError('bad input')).status).toBe(400)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "T-096-04-logging-audit",
+      "goal": "Add structured logging with secret redaction and audit-log persistence.",
+      "writeScope": [
+        "src/platform/logging/logger.ts",
+        "src/platform/audit/audit-log.ts",
+        "src/platform/audit/audit-log-schema.ts"
+      ],
+      "files": [
+        "src/platform/logging/logger.ts",
+        "src/platform/audit/audit-log.ts",
+        "src/platform/audit/audit-log-schema.ts"
+      ],
+      "touches": [
+        "user_content",
+        "personal_data",
+        "migration"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-001",
+        "LEAFGROUP-002"
+      ],
+      "dependsOn": [
+        "T-096-01-sqlite-store",
+        "T-096-02-migrations-lock"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Logs redact secrets and audit events persist as user-content-safe rows."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:audit-log"
+      ],
+      "entityIds": [
+        "entity:AuditLog"
+      ],
+      "checks": [
+        {
+          "id": "CHK-096-04-log-redaction",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-001"
+          ],
+          "visibility": "visible",
+          "entryPoint": "createLogger",
+          "exportName": "createLogger",
+          "example": {
+            "input": "createLogger().info({ password: 'secret', action: 'login' })",
+            "expected": "log line omits password",
+            "assertion": "expect(JSON.stringify(logLine)).not.toContain('secret'); expect(logLine.action).toBe('login')"
+          }
+        },
+        {
+          "id": "CHK-096-04-audit-append",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-002"
+          ],
+          "visibility": "visible",
+          "entryPoint": "appendAuditLog",
+          "exportName": "appendAuditLog",
+          "example": {
+            "input": "appendAuditLog(db, { actorId: 'u1', action: 'product.create', subjectId: 'p1' })",
+            "expected": "one audit_logs row with action product.create",
+            "assertion": "expect(rows.length).toBe(1); expect(rows[0].action).toBe('product.create')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "W-096-05-http-wiring",
+      "goal": "Wire the platform router, health route, auth guard, and error envelope into the application.",
+      "writeScope": [
+        "src/platform/wiring/router.ts",
+        "src/platform/wiring/health-route.ts"
+      ],
+      "files": [
+        "src/platform/wiring/router.ts",
+        "src/platform/wiring/health-route.ts"
+      ],
+      "touches": [
+        "route",
+        "authn",
+        "authz"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-001",
+        "LEAFGROUP-002"
+      ],
+      "dependsOn": [
+        "T-096-01-sqlite-store",
+        "T-096-02-migrations-lock",
+        "T-096-03-http-envelope",
+        "T-096-04-logging-audit"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "The platform router exposes health publicly and rejects unauthenticated private requests with the standard envelope."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:error-envelope"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "CHK-096-05-private-401",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-001"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/private/platform/ping",
+          "exportName": "platformRouter",
+          "example": {
+            "input": "GET /api/private/platform/ping without Authorization header",
+            "expected": "HTTP 401 with error envelope code AUTHENTICATION_REQUIRED",
+            "assertion": "expect(res.status).toBe(401); expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED')"
+          }
+        },
+        {
+          "id": "CHK-096-05-private-200",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-001"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/private/platform/ping",
+          "exportName": "platformRouter",
+          "example": {
+            "input": "GET /api/private/platform/ping with a valid bearer token",
+            "expected": "HTTP 200 with ok true",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.ok).toBe(true)"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "FI-096-platform-foundation",
+    "goal": "Verify the assembled platform foundation provides SQLite migrations, exclusive lock, audit logging, and HTTP error envelopes end to end.",
+    "writeScope": [
+      "src/platform/verification/foundation-journey.ts"
+    ],
+    "files": [
+      "src/platform/verification/foundation-journey.ts"
+    ],
+    "touches": [
+      "route",
+      "migration",
+      "authn",
+      "user_content"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-001",
+      "LEAFGROUP-002"
+    ],
+    "dependsOn": [
+      "T-096-01-sqlite-store",
+      "T-096-02-migrations-lock",
+      "T-096-03-http-envelope",
+      "T-096-04-logging-audit",
+      "W-096-05-http-wiring"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "The platform foundation journey verifies migrations, lock isolation, audit recording, and HTTP envelope behavior together."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:error-envelope",
+      "contract:audit-log"
+    ],
+    "entityIds": [
+      "entity:AuditLog"
+    ],
+    "checks": [
+      {
+        "id": "JC-096-platform-foundation",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-001",
+          "LEAFGROUP-002"
+        ],
+        "visibility": "visible",
+        "entryPoint": "/api/platform/health",
+        "exportName": "platformRouter",
+        "example": {
+          "input": "GET /api/platform/health after migrations run",
+          "expected": "HTTP 200 with status ok and schemaVersion 1",
+          "assertion": "expect(res.status).toBe(200); expect(res.body.status).toBe('ok'); expect(res.body.schemaVersion).toBe(1)"
+        }
+      },
+      {
+        "id": "CHK-096-FI-audit-after-migration",
+        "kind": "unit",
+        "requirementIds": [
+          "LEAFGROUP-002"
+        ],
+        "visibility": "visible",
+        "entryPoint": "runMigrations",
+        "exportName": "runMigrations",
+        "example": {
+          "input": "run migrations then append audit log",
+          "expected": "audit row persisted in migrated database",
+          "assertion": "expect(rows[0].action).toBe('platform.startup')"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "JC-096-platform-foundation",
+    "kind": "api",
+    "requirementIds": [
+      "LEAFGROUP-001",
+      "LEAFGROUP-002"
+    ],
+    "visibility": "visible",
+    "entryPoint": "/api/platform/health",
+    "exportName": "platformRouter",
+    "example": {
+      "input": "GET /api/platform/health after migrations run",
+      "expected": "HTTP 200 with status ok and schemaVersion 1",
+      "assertion": "expect(res.status).toBe(200); expect(res.body.status).toBe('ok'); expect(res.body.schemaVersion).toBe(1)"
+    }
+  }
+}

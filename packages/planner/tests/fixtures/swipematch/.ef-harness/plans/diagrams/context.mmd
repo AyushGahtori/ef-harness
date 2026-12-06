@@ -1,0 +1,8 @@
+flowchart LR
+  Shopper["Shopper (browser)"] --> WebApp["Next.js app (single node process)"]
+  WebApp --> DB[("SQLite data/app.db")]
+  WebApp --> Mail["Local maildrop (file outbox)"]
+  WebApp --> Stripe["Stripe test mode"]
+  Stripe -->|"signed webhook"| WebApp
+  Seed["Seed script (20 products)"] --> DB
+  WebApp -->|reads catalog| DB

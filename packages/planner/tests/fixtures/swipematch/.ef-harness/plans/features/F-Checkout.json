@@ -1,0 +1,269 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Checkout",
+  "tasks": [
+    {
+      "id": "task-leaf-checkout-buy-now",
+      "goal": "Implement the single-item Buy Now checkout leaf: create a pending order with quantity 1, capture the shipping address, render checkout populated/validation/unauthorized states, and poll order status until the item is marked purchased.",
+      "writeScope": [
+        "src/checkout/buy-now-service.ts",
+        "src/checkout/checkout-screen.tsx",
+        "src/checkout/order-status-poller.ts"
+      ],
+      "files": [
+        "src/checkout/buy-now-service.ts",
+        "src/checkout/checkout-screen.tsx",
+        "src/checkout/order-status-poller.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "authz",
+        "user_content",
+        "form_input",
+        "file_upload",
+        "personal_data",
+        "authn",
+        "destructive_write",
+        "external_api",
+        "migration",
+        "inbound_webhook",
+        "credentials"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-011"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Single-item Buy Now flow creates a pending order, captures shipping address, creates a Stripe Checkout session, and exposes polling for order status."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:checkout-order",
+        "contract:order-status"
+      ],
+      "entityIds": [
+        "entity:Order",
+        "entity:ShippingAddress"
+      ],
+      "checks": [
+        {
+          "id": "check-leaf-order-scope",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "createPendingOrder",
+          "exportName": "createPendingOrder",
+          "example": {
+            "input": "createPendingOrder with one matched item id item_1, quantity 1, and shipping address addr_1",
+            "expected": "order has exactly one item with quantity 1 and status pending",
+            "assertion": "expect(order.items).toHaveLength(1); expect(order.items[0].quantity).toBe(1); expect(order.status).toBe('pending')"
+          }
+        },
+        {
+          "id": "check-leaf-checkout-populated",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "role=main[name=checkout]",
+          "exportName": "CheckoutScreen",
+          "example": {
+            "input": "render CheckoutScreen for a guest with a single matched item and valid shipping address",
+            "expected": "checkout main region is visible with data-status ready",
+            "assertion": "expect(screen.getByRole('main', { name: 'checkout' }).getAttribute('data-status')).toBe('ready')"
+          }
+        },
+        {
+          "id": "check-leaf-validation-error",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "role=main[name=checkout]",
+          "exportName": "CheckoutScreen",
+          "example": {
+            "input": "submit Buy Now from CheckoutScreen with an empty shipping address",
+            "expected": "validation alert explains that a shipping address is required",
+            "assertion": "expect(screen.getByRole('alert').textContent).toContain('Shipping address is required')"
+          }
+        },
+        {
+          "id": "check-leaf-unauthorized",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "role=main[name=checkout]",
+          "exportName": "CheckoutScreen",
+          "example": {
+            "input": "open CheckoutScreen without an authenticated guest session",
+            "expected": "sign-in required heading is shown",
+            "assertion": "expect(screen.getByRole('heading', { name: 'Sign in required' }).textContent).toBe('Sign in required')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-wiring-checkout-api",
+      "goal": "Wire POST /api/checkout-order and GET /api/order-status endpoints to the single-item Buy Now service and order-status poller, including the guest auth guard and response envelopes.",
+      "writeScope": [
+        "src/checkout/checkout-routes.ts"
+      ],
+      "files": [
+        "src/checkout/checkout-routes.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "user_content",
+        "external_api",
+        "credentials"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-011"
+      ],
+      "dependsOn": [
+        "task-leaf-checkout-buy-now"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Checkout and order-status routes are wired to the Buy Now service with guest auth enforcement and response schemas."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:checkout-order",
+        "contract:order-status"
+      ],
+      "entityIds": [
+        "entity:Order",
+        "entity:ShippingAddress"
+      ],
+      "checks": [
+        {
+          "id": "check-wire-create-checkout-session",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/checkout-order",
+          "exportName": "handleCreateCheckout",
+          "example": {
+            "input": "POST /api/checkout-order as an authenticated guest with one matched item and shipping address",
+            "expected": "201 Created with pending order id and Stripe Checkout session URL",
+            "assertion": "expect(res.status).toBe(201); expect(res.body.orderStatus).toBe('pending')"
+          }
+        },
+        {
+          "id": "check-wire-create-checkout-unauthorized",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/checkout-order",
+          "exportName": "handleCreateCheckout",
+          "example": {
+            "input": "POST /api/checkout-order as a guest without an authentication token",
+            "expected": "401 Unauthorized response",
+            "assertion": "expect(res.status).toBe(401)"
+          }
+        },
+        {
+          "id": "check-wire-order-status-poll",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-011"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/order-status",
+          "exportName": "getOrderStatus",
+          "example": {
+            "input": "GET /api/order-status?orderId=ord_123",
+            "expected": "200 OK with pending order status",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.status).toBe('pending')"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "task-checkout-feature-integration-096",
+    "goal": "Integrate and verify the end-to-end single-item Buy Now checkout journey across the leaf implementation and API wiring tasks.",
+    "writeScope": [
+      "src/checkout/feature-integration.ts"
+    ],
+    "files": [
+      "src/checkout/feature-integration.ts"
+    ],
+    "touches": [
+      "interactive_ui",
+      "route",
+      "authz",
+      "user_content",
+      "external_api"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-011"
+    ],
+    "dependsOn": [
+      "task-leaf-checkout-buy-now",
+      "task-wiring-checkout-api"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "End-to-end Buy Now checkout creates a pending order, starts Stripe Checkout, and exposes pollable order status after shipping address capture."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:checkout-order",
+      "contract:order-status"
+    ],
+    "entityIds": [
+      "entity:Order",
+      "entity:ShippingAddress"
+    ],
+    "checks": [
+      {
+        "id": "checkout-journey-e2e",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-011"
+        ],
+        "visibility": "visible",
+        "entryPoint": "/api/checkout-order",
+        "exportName": "handleCreateCheckout",
+        "example": {
+          "input": "POST /api/checkout-order for a single matched item with quantity 1 and shipping address, then GET /api/order-status?orderId=ord_123",
+          "expected": "201 Created then 200 OK with pending status and purchased item removal pending confirmation",
+          "assertion": "expect(createRes.status).toBe(201); expect(statusRes.status).toBe(200); expect(statusRes.body.status).toBe('pending')"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "checkout-journey-e2e",
+    "kind": "api",
+    "requirementIds": [
+      "LEAFGROUP-011"
+    ],
+    "visibility": "visible",
+    "entryPoint": "/api/checkout-order",
+    "exportName": "handleCreateCheckout",
+    "example": {
+      "input": "POST /api/checkout-order for a single matched item with quantity 1 and shipping address, then GET /api/order-status?orderId=ord_123",
+      "expected": "201 Created then 200 OK with pending status and purchased item removal pending confirmation",
+      "assertion": "expect(createRes.status).toBe(201); expect(statusRes.status).toBe(200); expect(statusRes.body.status).toBe('pending')"
+    }
+  }
+}

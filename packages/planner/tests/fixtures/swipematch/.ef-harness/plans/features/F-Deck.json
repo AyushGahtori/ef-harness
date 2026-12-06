@@ -1,0 +1,708 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Deck",
+  "tasks": [
+    {
+      "id": "leaf-deck-cards-projection",
+      "goal": "Build the city-aware price-free deck projection and DTO used by the swipe deck.",
+      "writeScope": [
+        "src/deck/deckTypes.ts",
+        "src/deck/deckCardsService.ts"
+      ],
+      "files": [
+        "src/deck/deckTypes.ts",
+        "src/deck/deckCardsService.ts"
+      ],
+      "touches": [
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Deck cards are filtered by the shopper's selected city and serialized without any price field."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:deck-cards"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-deck-cards-price-free",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/deck-cards?city=Austin",
+          "exportName": "getDeckCards",
+          "example": {
+            "input": "GET /api/deck-cards?city=Austin as authenticated shopper",
+            "expected": "200 with only Austin cards and no price property",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.cards.every((card) => card.city === 'Austin')).toBe(true); expect(res.body.cards.every((card) => !('price' in card))).toBe(true);"
+          }
+        },
+        {
+          "id": "check-deck-city-filter",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "filterDeckByCity",
+          "exportName": "filterDeckByCity",
+          "example": {
+            "input": "cards [Austin, Denver] with city Austin",
+            "expected": "only Austin card returned",
+            "assertion": "expect(filterDeckByCity(cards, 'Austin')).toHaveLength(1); expect(filterDeckByCity(cards, 'Austin')[0].city).toBe('Austin');"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-swipe-budget-persistence",
+      "goal": "Persist every swipe append-only and reject over-budget right swipes while revealing only the rejected card price.",
+      "writeScope": [
+        "src/deck/swipeService.ts",
+        "src/deck/swipeRepository.ts",
+        "src/deck/budgetPolicy.ts"
+      ],
+      "files": [
+        "src/deck/swipeService.ts",
+        "src/deck/swipeRepository.ts",
+        "src/deck/budgetPolicy.ts"
+      ],
+      "touches": [
+        "user_content",
+        "form_input",
+        "destructive_write"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-cards-projection"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Right swipes are validated against budget, persisted without undo support, and over-budget cards return an over_budget outcome with price reveal but no liked persistence."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:swipe-submit"
+      ],
+      "entityIds": [
+        "entity:Swipe"
+      ],
+      "checks": [
+        {
+          "id": "check-over-budget-swipe",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/swipe-submit",
+          "exportName": "submitSwipe",
+          "example": {
+            "input": "authenticated shopper right-swipes card-1 priced 120 with budget 100",
+            "expected": "200 with outcome over_budget, revealed price 120, and no liked row",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.outcome).toBe('over_budget'); expect(res.body.price).toBe(120); expect(res.body.savedToLiked).toBe(false);"
+          }
+        },
+        {
+          "id": "check-swipe-persistence-no-undo",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "swipeRepository",
+          "exportName": "swipeRepository",
+          "example": {
+            "input": "repository object used for two successive swipes",
+            "expected": "repository exposes append, findLiked, and history without delete or undo",
+            "assertion": "expect(Object.keys(swipeRepository).sort()).toEqual(['append','findLiked','history']);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-deck-reset-exhausted",
+      "goal": "Provide the exhausted-deck recovery state and manual deck reset persistence.",
+      "writeScope": [
+        "src/deck/deckResetService.ts",
+        "src/deck/deckResetRepository.ts",
+        "src/deck/exhaustedDeckState.ts"
+      ],
+      "files": [
+        "src/deck/deckResetService.ts",
+        "src/deck/deckResetRepository.ts",
+        "src/deck/exhaustedDeckState.ts"
+      ],
+      "touches": [
+        "user_content",
+        "destructive_write",
+        "interactive_ui"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-cards-projection",
+        "leaf-swipe-budget-persistence"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "An exhausted deck exposes raise-budget, switch-city, and reset-deck actions, and reset clears swipe history into a durable reset record."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:deck-reset"
+      ],
+      "entityIds": [
+        "entity:DeckReset"
+      ],
+      "checks": [
+        {
+          "id": "check-deck-reset-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/deck-reset",
+          "exportName": "resetDeck",
+          "example": {
+            "input": "authenticated shopper with exhausted deck for city Austin",
+            "expected": "200 with reset true and cardsAvailable greater than zero",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.reset).toBe(true); expect(res.body.cardsAvailable).toBeGreaterThan(0);"
+          }
+        },
+        {
+          "id": "check-exhausted-deck-actions",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "buildExhaustedDeckState",
+          "exportName": "buildExhaustedDeckState",
+          "example": {
+            "input": "exhausted deck for Austin with no remaining cards",
+            "expected": "raise budget, switch city, and reset deck actions are present",
+            "assertion": "expect(buildExhaustedDeckState('Austin').actions).toEqual(['raise_budget','switch_city','reset_deck']);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-lifecycle-authz",
+      "goal": "Enforce deck lifecycle transitions, terminal purchased state, and guest authorization failures.",
+      "writeScope": [
+        "src/deck/deckLifecycle.ts",
+        "src/deck/deckAuthz.ts"
+      ],
+      "files": [
+        "src/deck/deckLifecycle.ts",
+        "src/deck/deckAuthz.ts"
+      ],
+      "touches": [
+        "authz",
+        "authn",
+        "route"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-cards-projection"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Invalid deck transitions return 409 INVALID_TRANSITION, purchased has no outgoing transitions, and guest deck or swipe requests return 401."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:deck-cards",
+        "contract:swipe-submit"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-lifecycle-invalid-transition",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "assertDeckLifecycleTransition",
+          "exportName": "assertDeckLifecycleTransition",
+          "example": {
+            "input": "transition purchased to matched",
+            "expected": "409 INVALID_TRANSITION result",
+            "assertion": "expect(assertDeckLifecycleTransition('purchased', 'matched')).toEqual({ status: 409, code: 'INVALID_TRANSITION' });"
+          }
+        },
+        {
+          "id": "check-lifecycle-terminal-purchased",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "assertDeckLifecycleTransition",
+          "exportName": "assertDeckLifecycleTransition",
+          "example": {
+            "input": "outgoing transitions from purchased to card_available and over_budget",
+            "expected": "both transitions return 409 INVALID_TRANSITION",
+            "assertion": "expect(assertDeckLifecycleTransition('purchased', 'card_available').status).toBe(409); expect(assertDeckLifecycleTransition('purchased', 'over_budget').status).toBe(409);"
+          }
+        },
+        {
+          "id": "check-guest-deck-401",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/deck-cards",
+          "exportName": "getDeckCards",
+          "example": {
+            "input": "unauthenticated guest requests deck",
+            "expected": "401 unauthorized",
+            "assertion": "expect(res.status).toBe(401); expect(res.body.code).toBe('UNAUTHORIZED');"
+          }
+        },
+        {
+          "id": "check-guest-swipe-401",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/swipe-submit",
+          "exportName": "submitSwipe",
+          "example": {
+            "input": "unauthenticated guest submits a swipe",
+            "expected": "401 unauthorized and no swipe persisted",
+            "assertion": "expect(res.status).toBe(401); expect(res.body.code).toBe('UNAUTHORIZED'); expect(swipeCount()).toBe(0);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-deck-ui",
+      "goal": "Build the accessible swipe deck, exhausted recovery panel, and over-budget rejection banner.",
+      "writeScope": [
+        "src/deck/DeckScreen.tsx",
+        "src/deck/ExhaustedDeckPanel.tsx",
+        "src/deck/OverBudgetBanner.tsx"
+      ],
+      "files": [
+        "src/deck/DeckScreen.tsx",
+        "src/deck/ExhaustedDeckPanel.tsx",
+        "src/deck/OverBudgetBanner.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "form_input",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-cards-projection",
+        "leaf-swipe-budget-persistence",
+        "leaf-deck-reset-exhausted"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "The deck shows price-free cards, the exhausted state exposes recovery actions, and over-budget swipes show price with a raise-budget CTA."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-ui-deck-price-free",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByTestId('deck-card')",
+          "exportName": "DeckScreen",
+          "example": {
+            "input": "render DeckScreen with an Austin card that has no price",
+            "expected": "accessible deck card is shown and no price text appears",
+            "assertion": "expect(screen.getByTestId('deck-card')).toBeInTheDocument(); expect(screen.queryByText('$120')).toBeNull();"
+          }
+        },
+        {
+          "id": "check-ui-exhausted-actions",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('button', { name: /reset deck/i })",
+          "exportName": "ExhaustedDeckPanel",
+          "example": {
+            "input": "render ExhaustedDeckPanel for Austin",
+            "expected": "raise budget, switch city, and reset deck buttons are available",
+            "assertion": "expect(screen.getByRole('button', { name: /raise budget/i })).toBeEnabled(); expect(screen.getByRole('button', { name: /switch city/i })).toBeEnabled(); expect(screen.getByRole('button', { name: /reset deck/i })).toBeEnabled();"
+          }
+        },
+        {
+          "id": "check-ui-over-budget-banner",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('alert', { name: /over budget/i })",
+          "exportName": "OverBudgetBanner",
+          "example": {
+            "input": "render OverBudgetBanner with revealed price 120",
+            "expected": "over-budget alert shows price and raise-budget button",
+            "assertion": "expect(screen.getByRole('alert', { name: /over budget/i })).toBeInTheDocument(); expect(screen.getByTestId('over-budget-price')).toHaveTextContent('$120'); expect(screen.getByRole('button', { name: /raise budget/i })).toBeEnabled();"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-matched-price",
+      "goal": "Expose price only through a match-scoped endpoint after a liked match exists.",
+      "writeScope": [
+        "src/deck/matchedPriceService.ts",
+        "src/deck/matchedPriceRoute.ts"
+      ],
+      "files": [
+        "src/deck/matchedPriceService.ts",
+        "src/deck/matchedPriceRoute.ts"
+      ],
+      "touches": [
+        "user_content",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-cards-projection",
+        "leaf-swipe-budget-persistence"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Matched price lookup returns the price only for the authenticated shopper's own match and returns no price for unmatched cards."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-matched-price-route",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/matches/match-1/price",
+          "exportName": "getMatchedPrice",
+          "example": {
+            "input": "authenticated shopper with liked match match-1",
+            "expected": "200 with revealed price 120",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.price).toBe(120);"
+          }
+        },
+        {
+          "id": "check-matched-price-nonmatch",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/matches/other-match/price",
+          "exportName": "getMatchedPrice",
+          "example": {
+            "input": "authenticated shopper without matched item other-match",
+            "expected": "403 forbidden and no price returned",
+            "assertion": "expect(res.status).toBe(403); expect(Object.prototype.hasOwnProperty.call(res.body, 'price')).toBe(false);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-deck-cards-route",
+      "goal": "Wire the city-aware deck endpoint to the price-free deck projection and auth guard.",
+      "writeScope": [
+        "src/deck/deckCardsRoute.ts"
+      ],
+      "files": [
+        "src/deck/deckCardsRoute.ts"
+      ],
+      "touches": [
+        "route",
+        "authz"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-cards-projection",
+        "leaf-lifecycle-authz"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "GET /api/deck-cards returns 200 city-filtered cards without any price property for authorized shoppers."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:deck-cards"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-deck-cards-route-city-filter",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/deck-cards?city=Denver",
+          "exportName": "deckCardsHandler",
+          "example": {
+            "input": "authenticated shopper requests deck for Denver",
+            "expected": "200 and city-filtered cards with no price property",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.cards.every((card) => card.city === 'Denver')).toBe(true); expect(JSON.stringify(res.body)).not.toContain('price');"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-swipe-submit-route",
+      "goal": "Wire swipe submission to budget validation and append-only swipe persistence.",
+      "writeScope": [
+        "src/deck/swipeSubmitRoute.ts"
+      ],
+      "files": [
+        "src/deck/swipeSubmitRoute.ts"
+      ],
+      "touches": [
+        "route",
+        "user_content",
+        "form_input"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-swipe-budget-persistence",
+        "leaf-lifecycle-authz"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "POST /api/swipe-submit records a within-budget right swipe as matched and a liked row."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:swipe-submit"
+      ],
+      "entityIds": [
+        "entity:Swipe"
+      ],
+      "checks": [
+        {
+          "id": "check-swipe-submit-matched-route",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/swipe-submit",
+          "exportName": "swipeSubmitHandler",
+          "example": {
+            "input": "authenticated shopper right-swipes card priced 80 with budget 100",
+            "expected": "200 matched state and liked row persisted",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.outcome).toBe('matched'); expect(res.body.savedToLiked).toBe(true);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-deck-reset-route",
+      "goal": "Wire manual deck reset to clear swipes and persist the reset record.",
+      "writeScope": [
+        "src/deck/deckResetRoute.ts"
+      ],
+      "files": [
+        "src/deck/deckResetRoute.ts"
+      ],
+      "touches": [
+        "route",
+        "user_content",
+        "destructive_write"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-008"
+      ],
+      "dependsOn": [
+        "leaf-deck-reset-exhausted",
+        "leaf-lifecycle-authz"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "POST /api/deck-reset clears the shopper's swipe history and returns a refilled deck state."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:deck-reset"
+      ],
+      "entityIds": [
+        "entity:DeckReset"
+      ],
+      "checks": [
+        {
+          "id": "check-deck-reset-route",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-008"
+          ],
+          "visibility": "visible",
+          "entryPoint": "POST /api/deck-reset",
+          "exportName": "deckResetHandler",
+          "example": {
+            "input": "authenticated shopper resets exhausted Austin deck",
+            "expected": "200 reset true and deck cards available",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.reset).toBe(true); expect(res.body.cardsAvailable).toBeGreaterThan(0);"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "feature-integration-deck",
+    "goal": "Integrate the deck journey across price secrecy, swipe persistence, budget rejection, reset recovery, and match-scoped price reveal.",
+    "writeScope": [
+      "src/deck/featureIntegration.ts",
+      "src/deck/deckJourney.test.ts"
+    ],
+    "files": [
+      "src/deck/featureIntegration.ts",
+      "src/deck/deckJourney.test.ts"
+    ],
+    "touches": [
+      "route",
+      "authz",
+      "user_content",
+      "interactive_ui",
+      "destructive_write",
+      "form_input"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-008"
+    ],
+    "dependsOn": [
+      "leaf-deck-cards-projection",
+      "leaf-swipe-budget-persistence",
+      "leaf-deck-reset-exhausted",
+      "leaf-lifecycle-authz",
+      "leaf-deck-ui",
+      "leaf-matched-price",
+      "wiring-deck-cards-route",
+      "wiring-swipe-submit-route",
+      "wiring-deck-reset-route"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "The end-to-end deck journey enforces price secrecy, budget rejection, swipe persistence, reset recovery, and match-scoped price reveal."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:deck-cards",
+      "contract:deck-reset",
+      "contract:swipe-submit"
+    ],
+    "entityIds": [
+      "entity:Swipe",
+      "entity:DeckReset"
+    ],
+    "checks": [
+      {
+        "id": "check-journey-deck-budget-swipe",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-008"
+        ],
+        "visibility": "visible",
+        "entryPoint": "POST /api/swipe-submit",
+        "exportName": "submitSwipe",
+        "example": {
+          "input": "authenticated shopper with budget 100 right-swipes card-1 priced 120 after onboarding",
+          "expected": "200 over_budget outcome with revealed price 120 and card not saved to liked",
+          "assertion": "expect(res.status).toBe(200); expect(res.body).toMatchObject({ outcome: 'over_budget', price: 120, savedToLiked: false });"
+        }
+      },
+      {
+        "id": "check-integration-reset-after-exhausted",
+        "kind": "unit",
+        "requirementIds": [
+          "LEAFGROUP-008"
+        ],
+        "visibility": "visible",
+        "entryPoint": "resetDeck",
+        "exportName": "resetDeck",
+        "example": {
+          "input": "exhausted deck then authenticated POST /api/deck-reset",
+          "expected": "swipes cleared, deck refilled, reset event persisted",
+          "assertion": "expect(resetDeck({ shopperId: 'shopper-1', city: 'Austin' })).toMatchObject({ reset: true, cardsAvailable: 3 }); expect(deckResetHistory('shopper-1')).toHaveLength(1);"
+        }
+      },
+      {
+        "id": "check-integration-match-price-visibility",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-008"
+        ],
+        "visibility": "visible",
+        "entryPoint": "GET /api/matches/match-1/price",
+        "exportName": "getMatchedPrice",
+        "example": {
+          "input": "liked match match-1 for authenticated shopper after right-swipe within budget",
+          "expected": "200 with price 80 revealed only for that match",
+          "assertion": "expect(res.status).toBe(200); expect(res.body.price).toBe(80); expect(res.body.matchId).toBe('match-1');"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "check-journey-deck-budget-swipe",
+    "kind": "api",
+    "requirementIds": [
+      "LEAFGROUP-008"
+    ],
+    "visibility": "visible",
+    "entryPoint": "POST /api/swipe-submit",
+    "exportName": "submitSwipe",
+    "example": {
+      "input": "authenticated shopper with budget 100 right-swipes card-1 priced 120 after onboarding",
+      "expected": "200 over_budget outcome with revealed price 120 and card not saved to liked",
+      "assertion": "expect(res.status).toBe(200); expect(res.body).toMatchObject({ outcome: 'over_budget', price: 120, savedToLiked: false });"
+    }
+  }
+}

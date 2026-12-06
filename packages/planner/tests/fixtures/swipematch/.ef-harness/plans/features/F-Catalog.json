@@ -1,0 +1,293 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Catalog",
+  "tasks": [
+    {
+      "id": "leaf-catalog-seed",
+      "goal": "Create the seed-only catalog domain model and fixtures for products with images, specs, tags, served cities, and national fallback metadata.",
+      "writeScope": [
+        "src/catalog/catalog-types.ts",
+        "src/catalog/seed-data.ts"
+      ],
+      "files": [
+        "src/catalog/catalog-types.ts",
+        "src/catalog/seed-data.ts"
+      ],
+      "touches": [
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-005"
+      ],
+      "dependsOn": [],
+      "level": "Junior",
+      "behaviors": [
+        "Seed catalog fixtures expose products with title, description, specs, price, 6-7 images, tags, served cities, and national fallback city metadata."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [
+        "entity:City",
+        "entity:Product",
+        "entity:ProductCity",
+        "entity:ProductImage",
+        "entity:ProductTag",
+        "entity:Tag"
+      ],
+      "checks": [
+        {
+          "id": "check-catalog-seed",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-005"
+          ],
+          "visibility": "visible",
+          "entryPoint": "loadSeedCatalog",
+          "exportName": "loadSeedCatalog",
+          "example": {
+            "input": "loadSeedCatalog()",
+            "expected": "Seed catalog returns products with title, description, specs, price, 6 to 7 images, tags, and served-city metadata.",
+            "assertion": "const catalog = loadSeedCatalog(); expect(catalog.products.length).toBeGreaterThan(0); expect(catalog.products[0].images.length).toBeGreaterThanOrEqual(6); expect(catalog.products[0].images.length).toBeLessThanOrEqual(7); expect(typeof catalog.products[0].specs).toBe('object'); expect(catalog.products[0].price).toBeGreaterThan(0);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-catalog-query",
+      "goal": "Implement catalog query resolution for a requested city, including served-city filtering and national fallback when no local catalog exists.",
+      "writeScope": [
+        "src/catalog/catalog-query.ts"
+      ],
+      "files": [
+        "src/catalog/catalog-query.ts"
+      ],
+      "touches": [
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-005"
+      ],
+      "dependsOn": [
+        "leaf-catalog-seed"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Query resolves seeded products for a requested city and returns national fallback products when no local served-city catalog exists."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [
+        "entity:City",
+        "entity:Product",
+        "entity:ProductCity",
+        "entity:ProductImage",
+        "entity:ProductTag",
+        "entity:Tag"
+      ],
+      "checks": [
+        {
+          "id": "check-catalog-query",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-005"
+          ],
+          "visibility": "visible",
+          "entryPoint": "resolveCatalogForCity",
+          "exportName": "resolveCatalogForCity",
+          "example": {
+            "input": "resolveCatalogForCity('Springfield')",
+            "expected": "Products served to Springfield are returned, and an unknown city receives the national fallback catalog.",
+            "assertion": "const local = resolveCatalogForCity('Springfield'); expect(local.products.some((product) => product.cities.includes('Springfield'))).toBe(true); const fallback = resolveCatalogForCity('Unknown City'); expect(fallback.products.length).toBeGreaterThan(0); expect(fallback.nationalFallback).toBe(true);"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-catalog-route",
+      "goal": "Expose the seed-only public catalog through GET /api/catalog-public with products, image galleries, specs, tags, served cities, and national fallback.",
+      "writeScope": [
+        "src/catalog/catalog-route.ts"
+      ],
+      "files": [
+        "src/catalog/catalog-route.ts"
+      ],
+      "touches": [
+        "route",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-005"
+      ],
+      "dependsOn": [
+        "leaf-catalog-seed",
+        "leaf-catalog-query"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Public GET /api/catalog-public returns seeded catalog products with galleries, specs, tags, city serving metadata, and national fallback."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:catalog-public"
+      ],
+      "entityIds": [
+        "entity:City",
+        "entity:Product",
+        "entity:ProductCity",
+        "entity:ProductImage",
+        "entity:ProductTag",
+        "entity:Tag"
+      ],
+      "checks": [
+        {
+          "id": "check-catalog-public-route",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-005"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/catalog-public?city=Springfield",
+          "exportName": "handlePublicCatalog",
+          "example": {
+            "input": "GET /api/catalog-public?city=Springfield",
+            "expected": "HTTP 200 response with products, 6-7 images per product, specs, tags, and served city metadata.",
+            "assertion": "expect(res.status).toBe(200); expect(Array.isArray(res.body.products)).toBe(true); expect(res.body.products[0].images.length).toBeGreaterThanOrEqual(6); expect(res.body.products[0].images.length).toBeLessThanOrEqual(7); expect(res.body.products[0].cities).toContain('Springfield');"
+          }
+        }
+      ]
+    },
+    {
+      "id": "leaf-catalog-ui",
+      "goal": "Render the public seed-only catalog browse surface with accessible product cards, galleries, specs, tags, and no admin controls.",
+      "writeScope": [
+        "src/catalog/PublicCatalog.tsx",
+        "src/catalog/CatalogProductCard.tsx"
+      ],
+      "files": [
+        "src/catalog/PublicCatalog.tsx",
+        "src/catalog/CatalogProductCard.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-005"
+      ],
+      "dependsOn": [
+        "leaf-catalog-seed",
+        "leaf-catalog-query"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Public catalog UI shows seeded product cards with 6-7 accessible images, specs, tags, and served-city context while omitting seller or admin surfaces."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:catalog-public"
+      ],
+      "entityIds": [
+        "entity:City",
+        "entity:Product",
+        "entity:ProductCity",
+        "entity:ProductImage",
+        "entity:ProductTag",
+        "entity:Tag"
+      ],
+      "checks": [
+        {
+          "id": "check-catalog-ui",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-005"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('main', { name: /catalog/i })",
+          "exportName": "PublicCatalog",
+          "example": {
+            "input": "renderCatalog({ city: 'Springfield' })",
+            "expected": "Main catalog region displays product cards with 6-7 accessible images and no admin controls.",
+            "assertion": "renderCatalog({ city: 'Springfield' }); expect(screen.getByRole('main', { name: /catalog/i })).toBeInTheDocument(); expect(screen.getAllByRole('img', { name: /product image/i }).length).toBeGreaterThanOrEqual(6); expect(screen.queryByRole('button', { name: /admin/i })).toBeNull();"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "fi-catalog-public",
+    "goal": "Integrate seed fixtures, city query fallback, public API route, and catalog UI into the seed-only catalog public journey.",
+    "writeScope": [
+      "src/catalog/public-catalog.ts"
+    ],
+    "files": [
+      "src/catalog/public-catalog.ts"
+    ],
+    "touches": [
+      "route",
+      "interactive_ui",
+      "user_content"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-005"
+    ],
+    "dependsOn": [
+      "leaf-catalog-seed",
+      "leaf-catalog-query",
+      "leaf-catalog-route",
+      "leaf-catalog-ui"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "The seed-only catalog is wired end to end so GET /api/catalog-public serves products with 6-7 images, specs, tags, served cities, and national fallback for the public catalog journey."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:catalog-public"
+    ],
+    "entityIds": [
+      "entity:City",
+      "entity:Product",
+      "entity:ProductCity",
+      "entity:ProductImage",
+      "entity:ProductTag",
+      "entity:Tag"
+    ],
+    "checks": [
+      {
+        "id": "journey-catalog-public",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-005"
+        ],
+        "visibility": "visible",
+        "entryPoint": "GET /api/catalog-public?city=Springfield",
+        "exportName": "getPublicCatalog",
+        "example": {
+          "input": "GET /api/catalog-public?city=Springfield",
+          "expected": "HTTP 200 with products that include 6-7 images, specs, tags, served cities, and national fallback when the requested city has no local catalog.",
+          "assertion": "expect(res.status).toBe(200); expect(res.body.products[0].images.length).toBeGreaterThanOrEqual(6); expect(res.body.products[0].images.length).toBeLessThanOrEqual(7); expect(Array.isArray(res.body.products[0].tags)).toBe(true); const fallback = await request('/api/catalog-public?city=Unknown%20City'); expect(fallback.status).toBe(200); expect(fallback.body.nationalFallback).toBe(true);"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "journey-catalog-public",
+    "kind": "api",
+    "requirementIds": [
+      "LEAFGROUP-005"
+    ],
+    "visibility": "visible",
+    "entryPoint": "GET /api/catalog-public?city=Springfield",
+    "exportName": "getPublicCatalog",
+    "example": {
+      "input": "GET /api/catalog-public?city=Springfield",
+      "expected": "HTTP 200 with products that include 6-7 images, specs, tags, served cities, and national fallback when the requested city has no local catalog.",
+      "assertion": "expect(res.status).toBe(200); expect(res.body.products[0].images.length).toBeGreaterThanOrEqual(6); expect(res.body.products[0].images.length).toBeLessThanOrEqual(7); expect(Array.isArray(res.body.products[0].tags)).toBe(true); const fallback = await request('/api/catalog-public?city=Unknown%20City'); expect(fallback.status).toBe(200); expect(fallback.body.nationalFallback).toBe(true);"
+    }
+  }
+}

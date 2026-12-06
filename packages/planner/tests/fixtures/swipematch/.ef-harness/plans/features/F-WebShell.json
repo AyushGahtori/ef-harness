@@ -1,0 +1,453 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-WebShell",
+  "tasks": [
+    {
+      "id": "task-webshell-design-tokens",
+      "goal": "Define contrast-safe design tokens, focus rings, and reduced-motion rules for the webshell.",
+      "writeScope": [
+        "src/webshell/design-tokens.ts"
+      ],
+      "files": [
+        "src/webshell/design-tokens.ts"
+      ],
+      "touches": [
+        "interactive_ui"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-006"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Contrast screen-reader users get legible design tokens and non-essential motion can be suppressed."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-ws-contrast-tokens",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "resolveDesignTokens",
+          "exportName": "resolveDesignTokens",
+          "example": {
+            "input": "resolveDesignTokens with the enhanced contrast setting",
+            "expected": "foreground and background contrast ratio is at least 4.5",
+            "assertion": "expect(resolveDesignTokens('enhanced').contrastRatio).toBeGreaterThanOrEqual(4.5)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-webshell-app-shell",
+      "goal": "Build the app shell landmark and keyboard-operable navigation with accessible names and motion controls.",
+      "writeScope": [
+        "src/webshell/app-shell.tsx"
+      ],
+      "files": [
+        "src/webshell/app-shell.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-006"
+      ],
+      "dependsOn": [
+        "task-webshell-design-tokens"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Keyboard-only and reduced-motion users can open the shell and operate navigation from the keyboard."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-ws-app-shell-keyboard",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('main', { name: 'webshell' })",
+          "exportName": "AppShell",
+          "example": {
+            "input": "Render AppShell and activate navigation from the keyboard",
+            "expected": "the main landmark is present and the navigation control has an accessible name",
+            "assertion": "expect(screen.getByRole('main', { name: 'webshell' })).toHaveAttribute('data-testid', 'app-shell'); expect(screen.getByRole('button', { name: 'Open navigation' })).toHaveAttribute('type', 'button')"
+          }
+        },
+        {
+          "id": "chk-ws-app-shell-reduced-motion",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('main', { name: 'webshell' })",
+          "exportName": "AppShell",
+          "example": {
+            "input": "Render AppShell with the reduced-motion preference",
+            "expected": "the main landmark exposes the reduced-motion state",
+            "assertion": "expect(screen.getByRole('main', { name: 'webshell' })).toHaveAttribute('data-reduced-motion', 'true')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-webshell-responsive-viewports",
+      "goal": "Implement responsive layout selection for mobile 375, tablet 768, desktop 1440, and accessibility viewports.",
+      "writeScope": [
+        "src/webshell/responsive-viewports.ts"
+      ],
+      "files": [
+        "src/webshell/responsive-viewports.ts"
+      ],
+      "touches": [
+        "interactive_ui"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-006"
+      ],
+      "dependsOn": [
+        "task-webshell-design-tokens"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "The shell selects mobile, tablet, and desktop layouts for the required viewport widths without horizontal overflow."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-ws-responsive-layouts",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "resolveViewport",
+          "exportName": "resolveViewport",
+          "example": {
+            "input": "Resolve the layout for widths 375, 768, and 1440",
+            "expected": "mobile, tablet, and desktop layouts are selected",
+            "assertion": "expect(resolveViewport(375).layout).toBe('mobile'); expect(resolveViewport(768).layout).toBe('tablet'); expect(resolveViewport(1440).layout).toBe('desktop')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-webshell-ui-state-primitives",
+      "goal": "Create accessible UiState primitives for empty, loading, and error screens with retry and stable layout.",
+      "writeScope": [
+        "src/webshell/ui-state-primitives.tsx"
+      ],
+      "files": [
+        "src/webshell/ui-state-primitives.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-006"
+      ],
+      "dependsOn": [
+        "task-webshell-design-tokens"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Empty, loading, and error states render accessible messages and controls while loading does not move the surrounding layout."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-ws-ui-state-empty",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('region', { name: 'Empty state' })",
+          "exportName": "UiStateEmpty",
+          "example": {
+            "input": "Render the empty UiState",
+            "expected": "the empty-state message names the missing records and offers an Add record control",
+            "assertion": "expect(screen.getByRole('region', { name: 'Empty state' })).toHaveAttribute('data-testid', 'ui-state-empty'); expect(screen.getByRole('button', { name: 'Add record' })).toHaveAttribute('type', 'button')"
+          }
+        },
+        {
+          "id": "chk-ws-ui-state-loading",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByTestId('ui-state-loading')",
+          "exportName": "UiStateLoading",
+          "example": {
+            "input": "Render the loading UiState after 300 ms",
+            "expected": "a skeleton is announced without changing the surrounding layout",
+            "assertion": "expect(screen.getByTestId('ui-state-loading')).toHaveAttribute('aria-live', 'polite')"
+          }
+        },
+        {
+          "id": "chk-ws-ui-state-error",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('alert')",
+          "exportName": "UiStateError",
+          "example": {
+            "input": "Render the error UiState with a known cause",
+            "expected": "the error message and Retry control are visible",
+            "assertion": "expect(screen.getByRole('alert')).toHaveTextContent('Retry'); expect(screen.getByRole('button', { name: 'Retry' })).toHaveAttribute('type', 'button')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-webshell-ui-state-edge-states",
+      "goal": "Implement offline, unauthorized, validation-error, and populated UiState edge states accessibly.",
+      "writeScope": [
+        "src/webshell/ui-state-edge-states.ts"
+      ],
+      "files": [
+        "src/webshell/ui-state-edge-states.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "authz",
+        "authn",
+        "form_input",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-006"
+      ],
+      "dependsOn": [
+        "task-webshell-ui-state-primitives"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Offline-slow, unauthorized, validation-error, and populated states provide readable messages and accessible next actions."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-ws-ui-state-offline",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByTestId('ui-state-offline_slow')",
+          "exportName": "UiStateOffline",
+          "example": {
+            "input": "Render the offline-slow UiState",
+            "expected": "the offline notice is announced politely",
+            "assertion": "expect(screen.getByTestId('ui-state-offline_slow')).toHaveAttribute('aria-live', 'polite')"
+          }
+        },
+        {
+          "id": "chk-ws-ui-state-unauthorized",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('alert')",
+          "exportName": "UiStateUnauthorized",
+          "example": {
+            "input": "Render the unauthorized UiState",
+            "expected": "the unauthorized message and Sign in control are visible",
+            "assertion": "expect(screen.getByRole('alert')).toHaveTextContent('Sign in'); expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute('type', 'button')"
+          }
+        },
+        {
+          "id": "chk-ws-ui-state-validation",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('alert')",
+          "exportName": "UiStateValidationError",
+          "example": {
+            "input": "Render the validation-error UiState",
+            "expected": "the validation alert exposes the validation_error state",
+            "assertion": "expect(screen.getByRole('alert')).toHaveAttribute('data-state', 'validation_error')"
+          }
+        },
+        {
+          "id": "chk-ws-ui-state-populated",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "getByRole('list', { name: 'Records' })",
+          "exportName": "UiStatePopulated",
+          "example": {
+            "input": "Render the populated UiState",
+            "expected": "the records list exposes the populated state",
+            "assertion": "expect(screen.getByRole('list', { name: 'Records' })).toHaveAttribute('data-state', 'populated')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-webshell-ui-state-contract-adapter",
+      "goal": "Connect the webshell to the UiState contract route and map responses into primitive state props.",
+      "writeScope": [
+        "src/webshell/ui-state-contract-adapter.ts"
+      ],
+      "files": [
+        "src/webshell/ui-state-contract-adapter.ts"
+      ],
+      "touches": [
+        "route",
+        "interactive_ui"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-006"
+      ],
+      "dependsOn": [
+        "task-webshell-ui-state-primitives"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "The shell maps UiState contract responses into accessible primitive states and keeps contract failures retryable."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:ui-state"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "chk-ws-ui-state-api",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "GET /api/ui-state?state=empty",
+          "exportName": "loadUiState",
+          "example": {
+            "input": "GET /api/ui-state?state=empty",
+            "expected": "HTTP 200 with UiState state empty",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.state).toBe('empty')"
+          }
+        },
+        {
+          "id": "chk-ws-contract-map",
+          "kind": "unit",
+          "requirementIds": [
+            "LEAFGROUP-006"
+          ],
+          "visibility": "visible",
+          "entryPoint": "mapUiStateResponse",
+          "exportName": "mapUiStateResponse",
+          "example": {
+            "input": "mapUiStateResponse with state validation_error",
+            "expected": "the primitive state is validation_error",
+            "assertion": "expect(mapUiStateResponse('validation_error').state).toBe('validation_error')"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "task-webshell-feature-integration",
+    "goal": "Integrate the webshell shell, design tokens, UiState primitives, contract adapter, accessibility, and responsive viewports into one verified journey.",
+    "writeScope": [
+      "src/webshell/feature-integration.ts"
+    ],
+    "files": [
+      "src/webshell/feature-integration.ts"
+    ],
+    "touches": [
+      "interactive_ui",
+      "route",
+      "authz",
+      "authn",
+      "user_content",
+      "form_input"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-006"
+    ],
+    "dependsOn": [
+      "task-webshell-design-tokens",
+      "task-webshell-app-shell",
+      "task-webshell-responsive-viewports",
+      "task-webshell-ui-state-primitives",
+      "task-webshell-ui-state-edge-states",
+      "task-webshell-ui-state-contract-adapter"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "The integrated webshell opens UiState empty at mobile 375, exposes the main landmark and add control, and remains keyboard and screen-reader accessible."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:ui-state"
+    ],
+    "entityIds": [],
+    "checks": [
+      {
+        "id": "journey-webshell-empty-mobile-375",
+        "kind": "ui",
+        "requirementIds": [
+          "LEAFGROUP-006"
+        ],
+        "visibility": "visible",
+        "entryPoint": "getByRole('main', { name: 'webshell' })",
+        "exportName": "AppShell",
+        "example": {
+          "input": "Open the webshell with UiState empty at viewport mobile_375",
+          "expected": "the main landmark renders the empty-state message and an accessible Add record control",
+          "assertion": "expect(screen.getByRole('main', { name: 'webshell' })).toHaveAttribute('data-testid', 'app-shell'); expect(screen.getByRole('main', { name: 'webshell' })).toHaveAttribute('data-viewport', 'mobile'); expect(screen.getByRole('button', { name: 'Add record' })).toHaveAttribute('type', 'button')"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "journey-webshell-empty-mobile-375",
+    "kind": "ui",
+    "requirementIds": [
+      "LEAFGROUP-006"
+    ],
+    "visibility": "visible",
+    "entryPoint": "getByRole('main', { name: 'webshell' })",
+    "exportName": "AppShell",
+    "example": {
+      "input": "Open the webshell with UiState empty at viewport mobile_375",
+      "expected": "the main landmark renders the empty-state message and an accessible Add record control",
+      "assertion": "expect(screen.getByRole('main', { name: 'webshell' })).toHaveAttribute('data-testid', 'app-shell'); expect(screen.getByRole('main', { name: 'webshell' })).toHaveAttribute('data-viewport', 'mobile'); expect(screen.getByRole('button', { name: 'Add record' })).toHaveAttribute('type', 'button')"
+    }
+  }
+}

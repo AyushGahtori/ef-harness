@@ -1,0 +1,539 @@
+{
+  "schema": "feature-planner@1",
+  "featureId": "F-Matches",
+  "tasks": [
+    {
+      "id": "task-matches-list-ui",
+      "goal": "Render the liked matches tab list with liked match cards from the matches list contract.",
+      "writeScope": [
+        "src/matches/matches-list-page.tsx"
+      ],
+      "files": [
+        "src/matches/matches-list-page.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Renders the matches tab with liked match cards from the authenticated list response."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:matches-list"
+      ],
+      "entityIds": [
+        "entity:Match"
+      ],
+      "checks": [
+        {
+          "id": "check-matches-list-tab-renders",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('main', { name: /matches/i })",
+          "exportName": "MatchesListPage",
+          "example": {
+            "input": "authenticated shopper opens the matches tab with one liked match",
+            "expected": "the matches main region shows a liked match product title",
+            "assertion": "expect(screen.getByRole('main', { name: /matches/i })).toHaveTextContent('Liked match')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-match-detail-price-reveal",
+      "goal": "Show match detail and reveal product price only after the shopper requests it.",
+      "writeScope": [
+        "src/matches/match-detail-page.tsx",
+        "src/matches/match-price-reveal.tsx"
+      ],
+      "files": [
+        "src/matches/match-detail-page.tsx",
+        "src/matches/match-price-reveal.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "user_content",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [],
+      "level": "Senior",
+      "behaviors": [
+        "Displays match detail and reveals the product price on explicit user action."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:match-detail-price-reveal"
+      ],
+      "entityIds": [
+        "entity:Match"
+      ],
+      "checks": [
+        {
+          "id": "check-match-detail-shows-product",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('heading', { name: /match detail/i })",
+          "exportName": "MatchDetailPage",
+          "example": {
+            "input": "shopper opens match detail for a liked product",
+            "expected": "product title and specifications are visible",
+            "assertion": "expect(screen.getByRole('heading', { name: /match detail/i })).toBeVisible()"
+          }
+        },
+        {
+          "id": "check-match-price-reveal",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('button', { name: /reveal price/i })",
+          "exportName": "MatchPriceReveal",
+          "example": {
+            "input": "shopper taps reveal price on match detail",
+            "expected": "the product price is displayed in the price test id",
+            "assertion": "expect(screen.getByTestId('match-price')).toHaveTextContent('$42.00')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-match-soft-delete",
+      "goal": "Allow soft deletion of an unpurchased match while hiding the action for purchased matches.",
+      "writeScope": [
+        "src/matches/match-soft-delete.ts",
+        "src/matches/match-delete-confirmation.tsx"
+      ],
+      "files": [
+        "src/matches/match-soft-delete.ts",
+        "src/matches/match-delete-confirmation.tsx"
+      ],
+      "touches": [
+        "interactive_ui",
+        "destructive_write",
+        "user_content",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [],
+      "level": "Senior",
+      "behaviors": [
+        "Soft deletes an unpurchased match after confirmation and removes it from the matches list."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:matches-list"
+      ],
+      "entityIds": [
+        "entity:Match"
+      ],
+      "checks": [
+        {
+          "id": "check-match-soft-delete-unpurchased",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('button', { name: /remove match/i })",
+          "exportName": "MatchDeleteConfirmation",
+          "example": {
+            "input": "shopper confirms removal of an unpurchased match",
+            "expected": "the unpurchased match heading is no longer displayed",
+            "assertion": "expect(screen.queryByRole('heading', { name: /unpurchased match/i })).not.toBeInTheDocument()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "task-matches-api-client",
+      "goal": "Implement authenticated matches list and match detail price reveal API calls, including guest rejection.",
+      "writeScope": [
+        "src/matches/matches-api.ts",
+        "src/matches/matches-api-types.ts"
+      ],
+      "files": [
+        "src/matches/matches-api.ts",
+        "src/matches/matches-api-types.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "authn",
+        "external_api",
+        "user_content",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [],
+      "level": "Mid",
+      "behaviors": [
+        "Fetches matches from the list contract and match detail price data from the detail contract with guest requests rejected."
+      ],
+      "taskType": "leaf",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:matches-list",
+        "contract:match-detail-price-reveal"
+      ],
+      "entityIds": [
+        "entity:Match"
+      ],
+      "checks": [
+        {
+          "id": "check-matches-list-api-ok",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/matches-list",
+          "exportName": "fetchMatches",
+          "example": {
+            "input": "authenticated GET /api/matches-list",
+            "expected": "HTTP 200 with matches array",
+            "assertion": "expect(res.status).toBe(200)"
+          }
+        },
+        {
+          "id": "check-matches-list-api-guest-401",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/matches-list",
+          "exportName": "fetchMatches",
+          "example": {
+            "input": "guest GET /api/matches-list without a session",
+            "expected": "HTTP 401 unauthorized response",
+            "assertion": "expect(res.status).toBe(401)"
+          }
+        },
+        {
+          "id": "check-match-detail-price-api-ok",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/match-detail-price-reveal",
+          "exportName": "fetchMatchDetailPrice",
+          "example": {
+            "input": "authenticated GET /api/match-detail-price-reveal?matchId=match-1",
+            "expected": "HTTP 200 with revealed price",
+            "assertion": "expect(res.status).toBe(200); expect(res.body.price).toBe('42.00')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-matches-list-to-api",
+      "goal": "Wire the matches list page to the matches API and route shell.",
+      "writeScope": [
+        "src/matches/matches-list-wiring.ts"
+      ],
+      "files": [
+        "src/matches/matches-list-wiring.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [
+        "task-matches-list-ui",
+        "task-matches-api-client"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Connects the matches list UI to the authenticated matches list API."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:matches-list"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-matches-list-wiring",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('main', { name: /matches/i })",
+          "exportName": "MatchesListWiring",
+          "example": {
+            "input": "wired matches list loads one match from the API",
+            "expected": "the main matches region renders the returned match title",
+            "assertion": "expect(screen.getByRole('main', { name: /matches/i })).toHaveTextContent('Returned match')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-match-detail-price-reveal",
+      "goal": "Wire match detail page and price reveal control to the detail price contract.",
+      "writeScope": [
+        "src/matches/match-detail-wiring.ts"
+      ],
+      "files": [
+        "src/matches/match-detail-wiring.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "route",
+        "user_content",
+        "personal_data"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [
+        "task-match-detail-price-reveal",
+        "task-matches-api-client"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Connects the match detail price reveal interaction to the price reveal API."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:match-detail-price-reveal"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-match-detail-price-wiring",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('button', { name: /reveal price/i })",
+          "exportName": "MatchDetailWiring",
+          "example": {
+            "input": "wired detail page reveals price for match-1",
+            "expected": "price element contains the returned price",
+            "assertion": "expect(screen.getByTestId('match-price')).toHaveTextContent('$42.00')"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-match-soft-delete",
+      "goal": "Wire soft delete confirmation to update the matches list after removal.",
+      "writeScope": [
+        "src/matches/match-soft-delete-wiring.ts"
+      ],
+      "files": [
+        "src/matches/match-soft-delete-wiring.ts"
+      ],
+      "touches": [
+        "interactive_ui",
+        "destructive_write",
+        "user_content"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [
+        "task-match-soft-delete",
+        "task-matches-list-ui"
+      ],
+      "level": "Senior",
+      "behaviors": [
+        "Connects confirmed soft delete actions to list removal."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:matches-list"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-match-soft-delete-wiring",
+          "kind": "ui",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "screen.getByRole('button', { name: /remove match/i })",
+          "exportName": "MatchSoftDeleteWiring",
+          "example": {
+            "input": "wired list confirms removal of unpurchased match",
+            "expected": "removed match no longer appears",
+            "assertion": "expect(screen.queryByRole('heading', { name: /unpurchased match/i })).not.toBeInTheDocument()"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiring-matches-routes",
+      "goal": "Register matches routes behind authentication.",
+      "writeScope": [
+        "src/matches/matches-route-registration.ts"
+      ],
+      "files": [
+        "src/matches/matches-route-registration.ts"
+      ],
+      "touches": [
+        "route",
+        "authz",
+        "authn"
+      ],
+      "requirementIds": [
+        "LEAFGROUP-010"
+      ],
+      "dependsOn": [
+        "task-matches-api-client"
+      ],
+      "level": "Mid",
+      "behaviors": [
+        "Registers authenticated matches routes and rejects guests."
+      ],
+      "taskType": "wiring",
+      "integrationSlot": null,
+      "contractIds": [
+        "contract:matches-list",
+        "contract:match-detail-price-reveal"
+      ],
+      "entityIds": [],
+      "checks": [
+        {
+          "id": "check-matches-route-guest-401",
+          "kind": "api",
+          "requirementIds": [
+            "LEAFGROUP-010"
+          ],
+          "visibility": "visible",
+          "entryPoint": "/api/matches-list",
+          "exportName": "registerMatchesRoutes",
+          "example": {
+            "input": "guest requests /api/matches-list",
+            "expected": "HTTP 401 response",
+            "assertion": "expect(res.status).toBe(401)"
+          }
+        }
+      ]
+    }
+  ],
+  "integration": {
+    "id": "feature-integration-matches",
+    "goal": "Integrate liked matches tab, match detail price reveal, and soft delete flows end to end.",
+    "writeScope": [
+      "src/matches/feature-integration.ts"
+    ],
+    "files": [
+      "src/matches/feature-integration.ts"
+    ],
+    "touches": [
+      "interactive_ui",
+      "route",
+      "authz",
+      "user_content",
+      "personal_data",
+      "destructive_write"
+    ],
+    "requirementIds": [
+      "LEAFGROUP-010"
+    ],
+    "dependsOn": [
+      "task-matches-list-ui",
+      "task-match-detail-price-reveal",
+      "task-match-soft-delete",
+      "task-matches-api-client"
+    ],
+    "level": "Senior",
+    "behaviors": [
+      "End-to-end matches flow renders list, reveals price in detail, and soft deletes only unpurchased matches."
+    ],
+    "taskType": "feature_integration",
+    "integrationSlot": "096",
+    "contractIds": [
+      "contract:matches-list",
+      "contract:match-detail-price-reveal"
+    ],
+    "entityIds": [
+      "entity:Match"
+    ],
+    "checks": [
+      {
+        "id": "journey-matches-price-reveal-soft-delete",
+        "kind": "ui",
+        "requirementIds": [
+          "LEAFGROUP-010"
+        ],
+        "visibility": "visible",
+        "entryPoint": "screen.getByRole('main', { name: /matches/i })",
+        "exportName": "MatchesJourney",
+        "example": {
+          "input": "shopper opens matches tab, reveals price on a liked match detail, then removes an unpurchased match",
+          "expected": "price is visible and the unpurchased match is removed",
+          "assertion": "expect(screen.getByTestId('match-price')).toHaveTextContent('$42.00'); expect(screen.queryByRole('heading', { name: /unpurchased match/i })).not.toBeInTheDocument()"
+        }
+      },
+      {
+        "id": "check-feature-matches-guest-401",
+        "kind": "api",
+        "requirementIds": [
+          "LEAFGROUP-010"
+        ],
+        "visibility": "visible",
+        "entryPoint": "/api/matches-list",
+        "exportName": "registerMatchesRoutes",
+        "example": {
+          "input": "guest requests /api/matches-list",
+          "expected": "HTTP 401 response",
+          "assertion": "expect(res.status).toBe(401)"
+        }
+      }
+    ]
+  },
+  "journeyCheck": {
+    "id": "journey-matches-price-reveal-soft-delete",
+    "kind": "ui",
+    "requirementIds": [
+      "LEAFGROUP-010"
+    ],
+    "visibility": "visible",
+    "entryPoint": "screen.getByRole('main', { name: /matches/i })",
+    "exportName": "MatchesJourney",
+    "example": {
+      "input": "shopper opens matches tab, reveals price on a liked match detail, then removes an unpurchased match",
+      "expected": "price is visible and the unpurchased match is removed",
+      "assertion": "expect(screen.getByTestId('match-price')).toHaveTextContent('$42.00'); expect(screen.queryByRole('heading', { name: /unpurchased match/i })).not.toBeInTheDocument()"
+    }
+  }
+}
