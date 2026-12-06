@@ -25,12 +25,11 @@ Plan: "EF Harness: Plan to reach gold-standard plan output" (Dec 6, 2026) · Int
 - [x] W9: P02 ✓
 - [x] W10: P06 ✓
 - [x] W11: P04 ✓
-- [ ] W12: P03 not done (see blockers)
+- [x] W12: P03 done (five files split by method group; largest is 876 lines)
 
 ## Blockers and questions
 - SwipeMatch fixture (WI-PROJECT.json + .ef-harness/plans/) not in the repo yet; asked Ayush to push it. Q01 waits on it.
 
-- P03 (split the five large files) needs method extraction in the PlanningStage (2237 lines of class), DiscoveryController (2148) and BuildCoordinator (3187) classes; moving only module-level code cannot get them under 1,200 lines. Left for a decision.
 
 ## Deviations (for the PR)
 - Q04/Q05/Q06/Q08/Q09 touched small plumbing files outside their lists: feature-plan-guard, orchestrator write paths, views-export gold-plans types/assemble/index, ModelSession.prime, planAuthorWorld/planNarrativeFacts exports, slicer guard.
