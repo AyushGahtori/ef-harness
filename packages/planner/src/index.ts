@@ -185,6 +185,7 @@ export {
   parseManifest,
   renameReplacing,
   renderGoldPlanPack,
+  authorPlanDetails,
   renderViewTree,
   retryDelayMs,
   serializeManifest,
@@ -1193,3 +1194,14 @@ export type {
   SpendGuard,
 } from "./plan-preview/index.js";
 export * from "./plan-quality/index.js";
+export {
+  AUTHOR_BLOCKLIST,
+  TASK_DETAIL_LIMITS,
+  TASK_DETAIL_SCHEMA,
+  buildTaskContextPacket,
+  deterministicTaskDetail,
+  parseTaskDetail,
+  validateTaskDetail,
+  validationContextFor,
+} from "./task-author/index.js";
+export type { AuthorWorld, TaskContextPacket, TaskDetail } from "./task-author/index.js";

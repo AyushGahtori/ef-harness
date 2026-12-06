@@ -7,6 +7,14 @@ import { renderMasterPlanMd } from "./render-master-plan-md.js";
 import { renderImplementationTasks } from "./render-implementation-tasks-md.js";
 import { renderSchemaSql } from "./render-schema-sql.js";
 import type { GoldPlanInput } from "./types.js";
+import type { TaskDetail } from "../../task-author/schema.js";
+
+/** The author's `task-detail@1` for every task of the plan, keyed by task id (stored or derived offline). */
+export function authorPlanDetails(input: GoldPlanInput): Map<string, TaskDetail> {
+  const out = new Map<string, TaskDetail>();
+  for (const task of assembleGoldPlan(input).tasks) if (task.detail !== undefined) out.set(task.id, task.detail);
+  return out;
+}
 
 export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] {
   const plan = assembleGoldPlan(input);

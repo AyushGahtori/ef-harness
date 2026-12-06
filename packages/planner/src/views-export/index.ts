@@ -26,7 +26,7 @@ export type { LeaseToken } from "./locks.js";
 export { parseManifest, serializeManifest } from "./manifest.js";
 export type { ManifestRecord, ViewManifest } from "./manifest.js";
 export { renderViewTree } from "./render-views.js";
-export { renderGoldPlanPack } from "./gold-plans/index.js";
+export { authorPlanDetails, renderGoldPlanPack } from "./gold-plans/index.js";
 export type { GoldPlanInput } from "./gold-plans/index.js";
 export { createParcelWatchBackend, loadParcelWatcher } from "./watch-backend.js";
 export type { WatchBackend, WatchEvent } from "./watch-backend.js";

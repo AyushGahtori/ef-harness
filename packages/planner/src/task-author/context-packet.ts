@@ -1,0 +1,196 @@
+import { RULE_CATALOG, matchingRules } from "../slicer/rules.js";
+
+/** A check as the author sees it. */
+export interface AuthorCheck {
+  readonly id: string;
+  readonly kind: string;
+  readonly entryPoint: string;
+  readonly input: string;
+  readonly expected: string;
+  readonly assertion: string;
+}
+
+export interface AuthorTask {
+  readonly id: string;
+  readonly title: string;
+  readonly featureId: string;
+  readonly level: string;
+  /** `leaf`, `wiring`, `feature_integration`, `phase0` or `completion`. */
+  readonly type: string;
+  readonly goal: string;
+  readonly writeScope: readonly string[];
+  readonly files: readonly string[];
+  readonly dependsOn: readonly string[];
+  readonly checks: readonly AuthorCheck[];
+  readonly behaviors: readonly string[];
+  readonly contractIds: readonly string[];
+  readonly entityIds: readonly string[];
+  readonly requirementIds: readonly string[];
+  readonly touches: readonly string[];
+  readonly exports: readonly string[];
+  /** Phase 0 recipe steps (seed) and outputs. */
+  readonly seedSteps: readonly string[];
+  readonly expectedOutputs: readonly string[];
+}
+
+export interface AuthorContract {
+  readonly id: string;
+  readonly producer: string;
+  readonly consumers: readonly string[];
+  readonly schema: string;
+  readonly route: string;
+  readonly method?: string;
+  readonly requestType?: string;
+  readonly responseType?: string;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
+}
+
+export interface AuthorColumn {
+  readonly name: string;
+  readonly type: string;
+  readonly nullable: boolean;
+  readonly unique?: boolean;
+  readonly enum?: readonly string[];
+  readonly references?: { readonly table: string; readonly column: string };
+}
+
+export interface AuthorEntity {
+  readonly id: string;
+  readonly table: string;
+  readonly owner: string;
+  readonly columns: readonly AuthorColumn[];
+  readonly appendOnly?: boolean;
+  readonly uniqueTogether?: readonly (readonly string[])[];
+  readonly stateMachine?: {
+    readonly column: string;
+    readonly states: readonly string[];
+    readonly transitions: readonly { readonly from: string; readonly to: string; readonly trigger: string; readonly guard?: string }[];
+  };
+}
+
+export interface AuthorRule {
+  readonly id: string;
+  readonly text: string;
+  /** Touch tags that select this rule. Empty: the rule is matched only by an explicit citation. */
+  readonly touches: readonly string[];
+}
+
+export interface AuthorFlow {
+  readonly id: string;
+  readonly title: string;
+  readonly steps: readonly { readonly actor: string; readonly action: string; readonly contract?: string; readonly entity?: string }[];
+  readonly failureModes?: readonly string[];
+}
+
+/** Everything the author may cite. Built by the caller from the stored plan. */
+export interface AuthorWorld {
+  readonly tasks: readonly AuthorTask[];
+  readonly contracts: readonly AuthorContract[];
+  readonly entities: readonly AuthorEntity[];
+  /** System rules from the architecture (`rule:...`). The built-in catalog (X-01...) is always added. */
+  readonly rules: readonly AuthorRule[];
+  readonly adrs: readonly { readonly id: string; readonly title: string; readonly choice: string }[];
+  readonly decisions: readonly { readonly id: string; readonly title: string; readonly text: string }[];
+  readonly flows: readonly AuthorFlow[];
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string;
+  readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
+  readonly featureRootOf: (featureId: string) => string;
+}
+
+export interface TaskContextPacket {
+  /** Same for every task of the plan: the first, most cacheable part. */
+  readonly shared: {
+    readonly stack: AuthorWorld["stack"];
+    readonly conventions: readonly string[];
+    readonly errorEnvelope: string;
+  };
+  /** Same for every task of one feature. */
+  readonly feature: {
+    readonly featureId: string;
+    readonly featureRoot: string;
+    readonly adrs: AuthorWorld["adrs"];
+    readonly flows: readonly AuthorFlow[];
+  };
+  /** Different for every task. */
+  readonly task: {
+    readonly task: AuthorTask;
+    readonly contracts: readonly (AuthorContract & { readonly role: "produces" | "consumes" | "calls" })[];
+    readonly entities: readonly AuthorEntity[];
+    readonly rules: readonly AuthorRule[];
+    readonly decisions: AuthorWorld["decisions"];
+    readonly upstream: readonly { readonly task: AuthorTask; readonly exports: readonly string[] }[];
+    readonly downstream: readonly AuthorTask[];
+    readonly featureRoot: string;
+    /** Every id an invariant's `source_id` may cite for this task. */
+    readonly citable: readonly string[];
+  };
+}
+
+/** The plan-wide ids a citation may use, whatever the task. */
+export const ALWAYS_CITABLE = ["arch:conventions", "arch:topology"] as const;
+
+export function buildTaskContextPacket(world: AuthorWorld, taskId: string): TaskContextPacket {
+  const task = world.tasks.find((item) => item.id === taskId);
+  if (task === undefined) throw new Error(`Unknown task ${taskId}`);
+  const featureRoot = world.featureRootOf(task.featureId);
+  const contractById = new Map(world.contracts.map((contract) => [contract.id, contract]));
+  const cited = new Map<string, AuthorContract & { role: "produces" | "consumes" | "calls" }>();
+  for (const id of task.contractIds) {
+    const contract = contractById.get(id);
+    if (contract === undefined) continue;
+    const produces = contract.producer === task.featureId && task.type !== "feature_integration";
+    cited.set(id, { ...contract, role: produces ? "produces" : "consumes" });
+  }
+  // A check that calls a route names that contract even when the plan did not cite it.
+  const checkText = task.checks.map((check) => `${check.entryPoint} ${check.input} ${check.assertion}`).join(" ");
+  for (const contract of world.contracts) {
+    if (cited.has(contract.id) || contract.route === "") continue;
+    const route = contract.route.replace(/^(?:GET|POST|PUT|PATCH|DELETE)\s+/i, "");
+    if (route !== "" && checkText.includes(route)) cited.set(contract.id, { ...contract, role: "calls" });
+  }
+  const entities = world.entities.filter((entity) => task.entityIds.includes(entity.id));
+  const catalog = matchingRules(task.touches).map((rule) => ({ id: rule.id, text: rule.text, touches: task.touches }));
+  const system = world.rules.filter((rule) => rule.touches.some((tag) => task.touches.includes(tag)));
+  const rules = [...catalog.filter((rule) => RULE_CATALOG.some((entry) => entry.id === rule.id)), ...system];
+  const downstream = world.tasks.filter((other) => other.dependsOn.includes(task.id));
+  const upstream = task.dependsOn.flatMap((id) => {
+    const found = world.tasks.find((other) => other.id === id);
+    return found === undefined ? [] : [{ task: found, exports: found.exports }];
+  });
+  const decisions = world.decisions.slice(0, 4);
+  const citable = [
+    ...ALWAYS_CITABLE,
+    ...rules.map((rule) => rule.id),
+    ...world.rules.map((rule) => rule.id),
+    ...world.adrs.map((adr) => adr.id),
+    ...world.decisions.map((decision) => decision.id),
+    ...[...cited.keys()],
+    ...entities.map((entity) => entity.id),
+    ...task.requirementIds,
+  ];
+  return {
+    shared: { stack: world.stack, conventions: world.conventions, errorEnvelope: world.errorEnvelope },
+    feature: {
+      featureId: task.featureId,
+      featureRoot,
+      adrs: world.adrs,
+      flows: world.flows,
+    },
+    task: { task, contracts: [...cited.values()], entities, rules, decisions, upstream, downstream, featureRoot, citable: [...new Set(citable)] },
+  };
+}
+
+/** Every id the plan knows, for the validator. */
+export function knownSourceIds(world: AuthorWorld): Set<string> {
+  return new Set([
+    ...ALWAYS_CITABLE,
+    ...RULE_CATALOG.map((rule) => rule.id),
+    ...world.rules.map((rule) => rule.id),
+    ...world.adrs.map((adr) => adr.id),
+    ...world.decisions.map((decision) => decision.id),
+    ...world.contracts.map((contract) => contract.id),
+    ...world.entities.map((entity) => entity.id),
+    ...world.tasks.flatMap((task) => task.requirementIds),
+  ]);
+}

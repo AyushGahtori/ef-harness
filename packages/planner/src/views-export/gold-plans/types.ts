@@ -1,4 +1,5 @@
 import type { MasterPlan } from "../../master-plan/types.js";
+import type { TaskDetail } from "../../task-author/schema.js";
 
 export interface GoldColumn {
   readonly name: string;
@@ -82,6 +83,16 @@ export interface GoldTask {
   /** Assigned after sorting; every dependency number is lower than this one. */
   readonly number?: number;
   readonly deps?: readonly GoldDependency[];
+  /** From the feature plan; empty for Phase 0 and the completion task. */
+  readonly files?: readonly string[];
+  readonly behaviors?: readonly string[];
+  readonly contractIds?: readonly string[];
+  readonly entityIds?: readonly string[];
+  readonly requirementIds?: readonly string[];
+  readonly touches?: readonly string[];
+  readonly exports?: readonly string[];
+  /** The six authored sections. Stored in `task.fields.detail`, or derived offline by the renderer. */
+  readonly detail?: TaskDetail;
 }
 
 export interface GoldPlanInput {

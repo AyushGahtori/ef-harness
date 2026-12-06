@@ -24,6 +24,7 @@ import {
   planRequestFromMasterPlan,
   RULE_CATALOG,
   TraceabilitySqlGate,
+  authorPlanDetails,
   buildOwnershipMap,
   deterministicFeaturePlan,
   deterministicOracle,
@@ -1005,6 +1006,9 @@ export class PlanningStage {
 
     this.restoreFeatureEdges(preservedFeatureEdges);
 
+    // Task author: runs once the feature plans are committed and before the graph compiles.
+    this.authorTaskDetails(featurePlans, masterPlan);
+
     if (this.deadlineReached(deadlineAt)) {
       return this.deadlineFailure({
         projectId,
@@ -1640,6 +1644,52 @@ export class PlanningStage {
       return { stack, conventions, errorEnvelope, adrs };
     } catch {
       return empty;
+    }
+  }
+
+  /**
+   * Writes the author's `task-detail@1` into `task.fields.detail` for every task of the plan, leaf, wiring,
+   * integration, Phase 0 and the completion task, so exports and worker briefs read the same text. The
+   * deterministic author runs here; a stored detail that still passes the lint is kept as it is.
+   */
+  private authorTaskDetails(featurePlans: readonly FeaturePlanDocument[], masterPlan: MasterPlan): void {
+    try {
+      const nodeRows = this.stateDb.writer.all(
+        `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
+      ) as readonly Record<string, unknown>[];
+      const nodes = nodeRows.map((row) => ({
+        id: String(row.id),
+        kind: String(row.kind),
+        title: String(row.title),
+        text: typeof row.text === "string" ? row.text : "",
+        status: String(row.status),
+        fields: parseJsonRecord(row.fields),
+      }));
+      const details = authorPlanDetails({
+        nodes,
+        draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath)),
+        featurePlans,
+        tasks: [],
+        masterPlan,
+      });
+      const kg = bindKnowledgeGraph(this.stateDb);
+      const mutations: Array<{ op: "update"; id: string; class: "compatible"; fields: Record<string, unknown> }> = [];
+      for (const node of nodes) {
+        const detail = details.get(node.id);
+        if (detail === undefined || node.kind === "contract" || node.kind === "entity") continue;
+        if (node.fields.detail !== undefined) continue;
+        mutations.push({ op: "update", id: node.id, class: "compatible", fields: { ...node.fields, detail, detail_basis: detail.basis } });
+      }
+      if (mutations.length === 0) return;
+      kg.commitChangeSet({
+        origin: "planner",
+        author: "task-author@1",
+        summary: `task detail for ${String(mutations.length)} tasks`,
+        nodes: mutations,
+      });
+    } catch (error) {
+      // The renderer derives the same detail offline, so a failed store only costs the cache.
+      this.onLog?.("warn", "planning.task_author.failed", { error: error instanceof Error ? error.message : String(error) });
     }
   }
 

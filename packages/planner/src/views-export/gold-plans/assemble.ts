@@ -1,3 +1,13 @@
+import {
+  authorAllDeterministic,
+  buildTaskContextPacket,
+  parseTaskDetail,
+  validateTaskDetail,
+  validationContextFor,
+  type AuthorTask,
+  type AuthorWorld,
+  type TaskDetail,
+} from "../../task-author/index.js";
 import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
 
 export interface GoldFeature {
@@ -30,6 +40,8 @@ export interface AssembledPlan {
   readonly errorEnvelope: string;
   /** Dependencies naming no task. Tests assert this is empty; the renderer prints an `unresolved:` marker. */
   readonly unresolved: readonly { readonly task: string; readonly dependency: string }[];
+  /** Text behind every id an invariant can cite, so the renderer can print the full rule next to it. */
+  readonly sources: ReadonlyMap<string, string>;
 }
 
 export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
@@ -65,11 +77,15 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
     };
   });
-  const { tasks, unresolved } = assembleTasks(input);
+  const assembled = assembleTasks(input);
+  const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
   const flows = mergeFlows(active);
-  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved };
+  const world = authorWorld({ tasks: assembled.tasks, contracts, entities, adrs, decisions, flows, conventions, errorEnvelope, stack, active });
+  const tasks = withDetails(assembled.tasks, world, active);
+  const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
+  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources };
 }
 
 const TYPE_RANK: Record<GoldTaskType, number> = {
@@ -244,6 +260,13 @@ function tasksFromPlans(plans: readonly unknown[]): GoldTask[] {
         checks: arrayOf(row.checks).flatMap(checkFrom),
         wave: 1,
         type: taskType,
+        files: stringList(row.files),
+        behaviors: stringList(row.behaviors),
+        contractIds: stringList(row.contractIds),
+        entityIds: stringList(row.entityIds),
+        requirementIds: stringList(row.requirementIds),
+        touches: stringList(row.touches),
+        exports: stringList(row.exports),
       });
     }
   }
@@ -480,4 +503,146 @@ function arrayOf(value: unknown): unknown[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+
+/** Common directory of a feature's files: its root. Falls back to `src/<slug>`. */
+function commonRoot(files: readonly string[], featureId: string): string {
+  const dirs = files.filter((file) => file.includes("/")).map((file) => file.replace(/\/\*\*.*$/, "").split("/").slice(0, -1));
+  const first = dirs[0];
+  if (first === undefined) return `src/${featureId.replace(/^F-/, "").toLowerCase()}`;
+  let length = first.length;
+  for (const dir of dirs.slice(1)) {
+    let shared = 0;
+    while (shared < length && shared < dir.length && dir[shared] === first[shared]) shared += 1;
+    length = shared;
+  }
+  const root = first.slice(0, Math.max(length, 1)).join("/");
+  return root === "" ? `src/${featureId.replace(/^F-/, "").toLowerCase()}` : root;
+}
+
+function authorWorld(input: {
+  readonly tasks: readonly GoldTask[];
+  readonly contracts: readonly GoldContract[];
+  readonly entities: readonly GoldEntity[];
+  readonly adrs: AssembledPlan["adrs"];
+  readonly decisions: AssembledPlan["decisions"];
+  readonly flows: readonly GoldFlow[];
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string;
+  readonly stack: AssembledPlan["stack"];
+  readonly active: GoldPlanInput["nodes"];
+}): AuthorWorld {
+  const tasks: AuthorTask[] = input.tasks.map((task) => ({
+    id: task.id,
+    title: task.title,
+    featureId: task.featureId,
+    level: task.level,
+    type: task.type ?? "leaf",
+    goal: task.goal,
+    writeScope: task.writeScope,
+    files: task.files ?? [],
+    dependsOn: task.dependsOn,
+    checks: task.checks.map((check) => ({ id: check.id, kind: check.kind, entryPoint: check.entryPoint, input: check.input, expected: check.expected, assertion: check.assertion })),
+    behaviors: task.behaviors ?? [],
+    contractIds: task.contractIds ?? [],
+    entityIds: task.entityIds ?? [],
+    requirementIds: task.requirementIds ?? [],
+    touches: task.touches ?? [],
+    exports: task.exports ?? [],
+    seedSteps: task.steps ?? [],
+    expectedOutputs: task.expectedOutputs ?? [],
+  }));
+  const rootCache = new Map<string, string>();
+  const featureRootOf = (featureId: string): string => {
+    const cached = rootCache.get(featureId);
+    if (cached !== undefined) return cached;
+    const files = tasks.filter((task) => task.featureId === featureId && task.type !== "phase0" && task.type !== "completion").flatMap((task) => (task.files.length > 0 ? task.files : task.writeScope));
+    const root = commonRoot(files, featureId);
+    rootCache.set(featureId, root);
+    return root;
+  };
+  const rules = input.active
+    .filter((node) => node.kind === "rule" && node.fields.system_rule === true)
+    .map((node) => {
+      const scope = isRecord(node.fields.scope_predicate) ? node.fields.scope_predicate : {};
+      return { id: node.id, text: node.text, touches: [...stringList(scope.any), ...stringList(scope.all)] };
+    });
+  return {
+    tasks,
+    contracts: input.contracts.map((contract) => ({
+      id: contract.id,
+      producer: contract.producer,
+      consumers: contract.consumers,
+      schema: contract.schema,
+      route: contract.route,
+      ...(contract.method !== undefined ? { method: contract.method } : {}),
+      ...(contract.requestType !== undefined ? { requestType: contract.requestType } : {}),
+      ...(contract.responseType !== undefined ? { responseType: contract.responseType } : {}),
+      ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
+    })),
+    entities: input.entities.map((entity) => ({
+      id: entity.id,
+      table: entity.table,
+      owner: entity.owner,
+      columns: entity.columns.map((column) => ({
+        name: column.name,
+        type: column.type,
+        nullable: column.nullable,
+        ...(column.unique === true ? { unique: true } : {}),
+        ...(column.enum !== undefined ? { enum: column.enum } : {}),
+        ...(column.references !== undefined ? { references: { table: column.references.table, column: column.references.column } } : {}),
+      })),
+      ...(entity.appendOnly === true ? { appendOnly: true } : {}),
+      ...(entity.uniqueTogether !== undefined ? { uniqueTogether: entity.uniqueTogether } : {}),
+      ...(entity.stateMachine !== undefined ? { stateMachine: entity.stateMachine } : {}),
+    })),
+    rules,
+    adrs: input.adrs,
+    decisions: input.decisions.map((decision) => ({ id: decision.id, title: decision.title, text: decision.text })),
+    flows: input.flows.map((flow) => ({ id: flow.id, title: flow.title, steps: flow.steps, failureModes: flow.failureModes })),
+    conventions: input.conventions,
+    errorEnvelope: input.errorEnvelope,
+    stack: input.stack,
+    featureRootOf,
+  };
+}
+
+/**
+ * Attaches `detail` to every task: the stored one (`task.fields.detail`) when it parses and passes the lint,
+ * else the deterministic author's. The completion task also gets every flow.
+ */
+function withDetails(tasks: readonly GoldTask[], world: AuthorWorld, active: GoldPlanInput["nodes"]): GoldTask[] {
+  const derived = authorAllDeterministic(world);
+  const byId = new Map(active.map((node) => [node.id, node] as const));
+  return tasks.map((task) => {
+    const stored = byId.get(task.id)?.fields.detail;
+    let detail: TaskDetail | undefined;
+    if (stored !== undefined) {
+      const parsed = parseTaskDetail(stored);
+      if (parsed.detail !== null && validateTaskDetail(parsed.detail, validationContextFor(world, task.id)).length === 0) detail = parsed.detail;
+    }
+    const chosen = detail ?? derived.get(task.id);
+    return chosen === undefined ? task : { ...task, detail: chosen };
+  });
+}
+
+function sourceTexts(input: {
+  readonly contracts: readonly GoldContract[];
+  readonly entities: readonly GoldEntity[];
+  readonly adrs: AssembledPlan["adrs"];
+  readonly decisions: AssembledPlan["decisions"];
+  readonly world: AuthorWorld;
+}): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const task of input.world.tasks) {
+    const packet = buildTaskContextPacket(input.world, task.id);
+    for (const rule of packet.task.rules) out.set(rule.id, rule.text);
+  }
+  for (const rule of input.world.rules) out.set(rule.id, rule.text);
+  for (const adr of input.adrs) out.set(adr.id, `${adr.title}: ${adr.choice}`);
+  for (const decision of input.decisions) out.set(decision.id, `${decision.title}: ${decision.text}`);
+  for (const contract of input.contracts) out.set(contract.id, `${contract.method ?? ""} ${contract.route}`.trim());
+  for (const entity of input.entities) out.set(entity.id, `table ${entity.table}`);
+  return out;
 }
