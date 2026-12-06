@@ -7,6 +7,7 @@ export {
   MAX_INTEGRATOR_ATTEMPTS,
   PREVIEW_RELOAD_KIND,
   QUEUE_HOLDER,
+  TIER0_RECEIPT_KIND,
 } from "./constants.js";
 export { verifyFeatureDoneConditions } from "./done-gate.js";
 export { ProjectIntegratorEngine, defaultModel } from "./engine.js";
@@ -22,7 +23,12 @@ export {
   TestWeakeningError,
 } from "./errors.js";
 export { CombinedRegressionGate, listWorktreeFiles } from "./gate.js";
-export { ProjectMergeQueue, type MergeQueueHooks, type ProjectMergeQueueOptions } from "./queue.js";
+export {
+  ProjectMergeQueue,
+  type MergeQueueHooks,
+  type ProjectMergeQueueOptions,
+  type Stage0QueueOptions,
+} from "./queue.js";
 export { RefLeasePort } from "./ref-lease.js";
 export { isBlockedOutput, parseProjectIntegratorV1 } from "./schema.js";
 export { openMergeQueueStateDb } from "./state-db.js";

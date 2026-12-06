@@ -156,7 +156,14 @@ export {
   ProjectIntegratorEngine,
   ProjectMergeQueue,
 } from "./merge-queue/index.js";
-export type { DrainReport, LandedFeature, MergeFeatureRequest, QueuedFeature } from "./merge-queue/index.js";
+export type {
+  DrainReport,
+  LandedFeature,
+  MergeFeatureRequest,
+  QueuedFeature,
+  Stage0QueueOptions,
+} from "./merge-queue/index.js";
+export * from "./stage0/index.js";
 export { ContractChangeRequestEngine, DeterministicSchemaDiffClassifier } from "./ccr/index.js";
 export { FeatureUndoEngine } from "./undo/index.js";
 export {

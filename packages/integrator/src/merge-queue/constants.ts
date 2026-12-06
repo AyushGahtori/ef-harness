@@ -38,3 +38,4 @@ export const REQUIREMENT_KINDS_FOR_DONE = ["spec_item", "edge_case", "rule"] as 
 
 export const PREVIEW_RELOAD_KIND = "preview-reload";
 export const FEATURE_COMPLETED_KIND = "FeatureCompleted";
+export const TIER0_RECEIPT_KIND = "stage0-tier0-receipt";
