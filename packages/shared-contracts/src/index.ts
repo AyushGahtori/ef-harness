@@ -724,3 +724,11 @@ export type {
   WindowKind as UsageWindowKind,
   PricingSource as UsagePricingSource,
 } from "./usage-receipt-ledger.js";
+export {
+  JsonPatchError,
+  applyJsonPatch,
+  escapePointerToken,
+  parsePatchResponse,
+  parsePointer,
+} from "./json-patch/index.js";
+export type { JsonPatchOp, JsonValue } from "./json-patch/index.js";
