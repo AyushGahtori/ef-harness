@@ -2800,7 +2800,7 @@ function resolveActivatedPackIds(
       addDomain(d.pack);
     }
   }
-  if (/\b(?:web|browser|react|swipe|matching|profile|feed|tinder|chat|screen|page)\b/i.test(combined)) {
+  if (/\b(?:web|browser|react|screen|page)\b/i.test(combined)) {
     packs.add("web");
   }
   if (/\b(?:sign[- ]?up|sign[- ]?in|log[- ]?in|auth(?:entication|orization|n|z)?|oauth|sso|otp|password|magic link|account|role|permission|onboarding)\b/i.test(combined)) {
