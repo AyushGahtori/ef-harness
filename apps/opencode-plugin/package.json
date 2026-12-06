@@ -3,16 +3,24 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "EF Harness server plugin for OpenCode v2: EF Company agent, EF Brain virtual model, question bridge, progress and slash commands, all backed by harnessd.",
+  "description": "EF Harness plugin for OpenCode v2 (server, GUI, TUI and RPC parts): EF Company agent, EF Brain virtual model, question bridge, EF panels, status line and model settings, all backed by harnessd.",
   "exports": {
     "./server": {
       "types": "./dist/server/index.d.ts",
       "import": "./dist/server/index.js"
+    },
+    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./tui": {
+      "import": "./dist/tui.js"
+    },
+    "./rpc": {
+      "types": "./dist/rpc.d.ts",
+      "import": "./dist/rpc.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json --pretty false && node scripts/bundle.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
+    "build": "tsc -p tsconfig.json --pretty false && node scripts/bundle.mjs && vite build --config vite.gui.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit --pretty false && tsc -p tsconfig.gui.json --pretty false && tsc -p tsconfig.tui.json --pretty false",
     "lint": "eslint .",
     "test": "vitest run --config vitest.config.ts"
   },
@@ -22,10 +30,14 @@
   "devDependencies": {
     "@opencode/plugin": "2.4.5",
     "@types/node": "catalog:",
+    "effect": "4.1.0",
+    "electron": "45.3.4",
     "esbuild": "*",
     "eslint": "catalog:",
-    "effect": "4.1.0",
+    "solid-js": "^1.9.20",
     "typescript": "catalog:",
+    "vite": "8.3.8",
+    "vite-plugin-solid": "^2.11.17",
     "vitest": "catalog:"
   }
 }
