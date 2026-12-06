@@ -39,6 +39,7 @@ function masterPlan(): MasterPlan {
       { index: 2, kind: "feature", featureIds: ["F-Deck"], dependsOn: ["F-Platform"] },
     ],
     completionWave: { id: "completion", kind: "completion", index: 3, dependsOn: [] },
+    allocation: { currency: "usd", totalUnits: 100n, paperworkUnits: 20n, buildUnits: 80n, envelopes: {}, buckets: [] },
     phase0: [
       {
         id: "P0.1",

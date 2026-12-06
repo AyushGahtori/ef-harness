@@ -1,5 +1,12 @@
 import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldPlanInput, GoldTask, GoldTaskType } from "./types.js";
 
+export interface GoldFeature {
+  readonly id: string;
+  readonly title: string;
+  readonly dependsOn: readonly string[];
+  readonly journey: GoldCheck | null;
+}
+
 export interface AssembledPlan {
   readonly entities: readonly GoldEntity[];
   readonly contracts: readonly GoldContract[];
@@ -10,7 +17,7 @@ export interface AssembledPlan {
   readonly topology: readonly string[];
   readonly diagrams: readonly { readonly slug: string; readonly source: string }[];
   readonly decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[];
-  readonly features: readonly { readonly id: string; readonly title: string }[];
+  readonly features: readonly GoldFeature[];
   readonly tasks: readonly GoldTask[];
   readonly conventions: readonly string[];
   readonly errorEnvelope: string;
@@ -41,10 +48,16 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       text: node.text,
       basis: typeof node.fields.basis === "string" ? node.fields.basis : "",
     }));
-  const features = featureIds(input).map((id) => ({
-    id,
-    title: input.masterPlan?.features.find((feature) => feature.id === id)?.title ?? id,
-  }));
+  const features: GoldFeature[] = featureIds(input).map((id) => {
+    const planned = input.masterPlan?.features.find((feature) => feature.id === id);
+    const raw = input.featurePlans.find((plan) => isRecord(plan) && plan.featureId === id);
+    return {
+      id,
+      title: planned?.title ?? id,
+      dependsOn: planned ? [...planned.dependsOn] : [],
+      journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
+    };
+  });
   const { tasks, unresolved } = assembleTasks(input);
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
@@ -283,7 +296,12 @@ function columnFrom(value: unknown): GoldColumn[] {
 function mergeContracts(nodes: GoldPlanInput["nodes"], raw: unknown): GoldContract[] {
   const fromNodes = nodes.filter((node) => node.kind === "contract").map((node) => ({
     id: node.id,
-    producer: typeof node.fields.owner === "string" ? node.fields.owner : "",
+    producer:
+      typeof node.fields.owner === "string"
+        ? node.fields.owner
+        : typeof node.fields.producer === "string"
+          ? node.fields.producer
+          : "",
     consumers: stringList(node.fields.consumers),
     schema: typeof node.fields.schema_text === "string" && node.fields.schema_text.length > 0 ? node.fields.schema_text : node.text,
     route: typeof node.fields.route === "string" ? node.fields.route : "",
