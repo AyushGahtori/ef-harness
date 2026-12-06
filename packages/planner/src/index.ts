@@ -184,6 +184,7 @@ export {
   parseEfNodeBlocks,
   parseManifest,
   renameReplacing,
+  renderGoldPlanPack,
   renderViewTree,
   retryDelayMs,
   serializeManifest,

@@ -1973,7 +1973,10 @@ function buildFillerDecisions(
     });
 }
 
-function buildConcreteEarsForCell(cell: OpenCell, valueText: string): string {
+export function buildConcreteEarsForCell(cell: OpenCell, valueText: string): string {
+  const skipped = (cell as { applicability?: string; disposition?: string }).applicability === "not_applicable"
+    || (cell as { disposition?: string }).disposition === "not_applicable";
+  if (skipped) return "";
   const safeValue = valueText.replaceAll('"', "'").slice(0, 80);
   if (cell.matrixId === "M01") {
     if (cell.subject.includes("role.visitor")) {
@@ -1987,7 +1990,38 @@ function buildConcreteEarsForCell(cell: OpenCell, valueText: string): string {
   if (cell.matrixId === "M07") {
     return `If ${cell.title} fails under "${safeValue}", then the system shall show a visible error banner and provide a retry control without crashing.`;
   }
-  return `When ${cell.title} runs with "${safeValue}", the system shall apply the settled rule and show a confirmation status.`;
+  if (cell.matrixId === "M02") {
+    return `When a shopper executes ${cell.title} on ${cell.subject}, the system shall persist the lifecycle change under '${safeValue}' and enforce ownership constraints.`;
+  }
+  if (cell.matrixId === "M04") {
+    const status = cell.title.match(/\b(200|201|400|401|403|404|409|422|429|500)\b/)?.[1] ?? cell.subject.match(/\b(200|201|400|401|403|404|409|422|429|500)\b/)?.[1] ?? "400";
+    return `When a caller requests ${cell.title}, the API shall answer with HTTP ${status} using the shared error envelope.`;
+  }
+  if (cell.matrixId === "M05") {
+    return `When ${cell.title} is validated under '${safeValue}', the system shall reject invalid input before any write and return a field-level error.`;
+  }
+  if (cell.matrixId === "M06") {
+    const arrow = cell.title.match(/(\w+)\s*(?:→|->|to)\s*(\w+)/i);
+    const fromState = arrow?.[1] ?? "current";
+    const toState = arrow?.[2] ?? "next";
+    return `When the record attempts transition ${fromState} → ${toState}, the system shall enforce the state machine rule or reject with HTTP 409 INVALID_TRANSITION.`;
+  }
+  if (cell.matrixId === "M08") {
+    return `When ${cell.title} exceeds its limit under '${safeValue}', the system shall reject the request with HTTP 429 and leave stored data unchanged.`;
+  }
+  if (cell.matrixId === "M09") {
+    return `When concurrent operations access ${cell.subject} under '${safeValue}', the system shall enforce single-process exclusive locking without partial writes.`;
+  }
+  if (cell.matrixId === "M10") {
+    return `When ${cell.title} handles personal data under '${safeValue}', the system shall classify, redact, export, or delete it according to the retention rule.`;
+  }
+  if (cell.matrixId === "M11") {
+    return `When rendered at ${cell.title}, the interface shall remain keyboard-operable, contrast-compliant, and free of horizontal overflow.`;
+  }
+  if (cell.matrixId === "M12") {
+    return `When running ${cell.title} on SQLite, the migration runner shall apply and roll back idempotently without data loss.`;
+  }
+  return `When ${cell.title} runs with "${safeValue}", the system shall record the outcome and show a specific status for ${cell.subject}.`;
 }
 
 function buildConcreteOracleForCell(cell: OpenCell, valueText: string): string {
@@ -2004,7 +2038,10 @@ function buildConcreteOracleForCell(cell: OpenCell, valueText: string): string {
   if (cell.matrixId === "M07") {
     return `Input: trigger ${cell.title} failure under "${safeValue}". Observe an error banner and a visible retry button.`;
   }
-  return `Input: execute ${cell.title} with "${safeValue}". Observe status 200 and the confirmation message.`;
+  if (cell.matrixId === "M04") return `Input: call ${cell.title} under "${safeValue}". Observe the documented HTTP status and error envelope.`;
+  if (cell.matrixId === "M06") return `Input: attempt the transition named in ${cell.title}. Observe the allowed state or HTTP 409.`;
+  if (cell.matrixId === "M12") return `Input: run ${cell.title} twice. Observe the same schema and no lost rows.`;
+  return `Input: execute ${cell.title} with "${safeValue}". Observe the documented status for ${cell.subject}.`;
 }
 
 async function preparePass3Model(

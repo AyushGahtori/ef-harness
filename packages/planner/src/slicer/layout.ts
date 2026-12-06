@@ -105,10 +105,14 @@ function renderStart(model: LayoutModel): string {
 function renderMiddle(model: LayoutModel): string {
   const lines = [MIDDLE];
   const requirements = model.must.filter((item) => item.kind === "spec_item" || item.kind === "edge_case");
-  const contracts = model.must.filter((item) => item.kind === "contract" || item.kind === "entity" || item.kind === "endpoint");
+  const entities = model.must.filter((item) => item.kind === "entity");
+  const contracts = model.must.filter((item) => item.kind === "contract" || item.kind === "endpoint");
+  const checks = model.must.filter((item) => item.kind === "check");
   const screens = model.must.filter((item) => item.kind === "screen");
   pushBlock(lines, "requirements", requirements, (item) => item.text);
+  pushBlock(lines, "entities", entities, (item) => item.text);
   pushBlock(lines, "contracts", contracts, (item) => item.text);
+  pushBlock(lines, "visible-checks", checks, (item) => item.text);
   pushBlock(lines, "screens", screens, (item) => item.text);
   if (includesFailureModes(model.level)) {
     const failures = model.should.filter((item) => item.kind === "failure_mode");
@@ -129,10 +133,13 @@ function renderMiddle(model: LayoutModel): string {
 }
 
 function renderEnd(must: readonly SliceItem[]): string {
-  const checklist = must.filter((item) => item.kind !== "task" && item.kind !== "scope");
+  const checks = must.filter((item) => item.kind === "check");
+  const rest = must.filter((item) => item.kind === "contract" || item.kind === "rule");
   const lines = [END, CHECKLIST];
-  checklist.forEach((item, index) => {
-    lines.push(`${index + 1}. ${item.id} ${item.title}`);
+  const ordered = checks.length > 0 ? [...checks, ...rest] : must.filter((item) => item.kind !== "task" && item.kind !== "scope");
+  ordered.forEach((item, index) => {
+    const detail = item.kind === "check" ? ` ${item.text}` : "";
+    lines.push(`${index + 1}. ${item.id} ${item.title}${detail}`);
   });
   return lines.join("\n");
 }

@@ -120,14 +120,14 @@ function titleFor(id: string): string {
 
 function refsFor(id: string): readonly string[] {
   const refs: Record<string, readonly string[]> = {
-    "P0.1": ["Task 048"],
-    "P0.2": ["Task 052"],
-    "P0.4": ["Task 094"],
-    "P0.5": ["Task 099"],
-    "P0.6": ["Task 050"],
-    "P0.8": ["Task 160", "Task 161"],
-    "P0.B1": ["Task 170"],
-    "P0.B2": ["Task 048", "Task 166"],
+    "P0.1": ["package-manager"],
+    "P0.2": ["schema.sql"],
+    "P0.4": ["design-system"],
+    "P0.5": ["brand-registry"],
+    "P0.6": ["smoke-harness"],
+    "P0.8": ["preview"],
+    "P0.B1": ["brownfield-baseline"],
+    "P0.B2": ["brownfield-prep"],
   };
   return refs[id] ?? [];
 }

@@ -16,6 +16,8 @@ export function buildWorkerBriefPacket(brief: {
   readonly writeScope: readonly string[];
   readonly readScope: readonly string[];
   readonly hiddenChecks: number;
+  readonly budget?: { readonly usd: number; readonly allowance: Readonly<Record<string, number>>; readonly slots: number };
+  readonly limits?: { readonly wall_min: number; readonly max_steps: number };
 }): WorkerBriefPacket {
   const must = brief.must.filter((item) => item.kind !== "scope" && item.kind !== "task");
   return {
@@ -40,8 +42,8 @@ export function buildWorkerBriefPacket(brief: {
       .filter((item) => item.kind === "skill")
       .map((item) => ({ id: item.id, digest: item.contentHash })),
     tools: ["edit", "harness.run", "kb.*", "harness.ask_owner", "harness.flag_blocked", ...KB_PULL_TOOL_IDS],
-    budget: { usd: 0, allowance: {}, slots: 0 },
-    limits: { wall_min: 0, max_steps: 0 },
+    budget: brief.budget ?? { usd: 1, allowance: {}, slots: 1 },
+    limits: brief.limits ?? { wall_min: 20, max_steps: 40 },
     level: brief.level,
   };
 }

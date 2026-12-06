@@ -49,6 +49,12 @@ export function collectSlice(graph: SliceGraph, catalog: readonly RuleSpec[]): C
   const tags = new LocalEntityTagInheritor().report(graph, task.id);
   const leaks: OracleLeakPreventedAssertion[] = [];
   let hiddenChecks = 0;
+  const hiddenIds = new Set<string>();
+  const noteHidden = (id: string): void => {
+    if (hiddenIds.has(id)) return;
+    hiddenIds.add(id);
+    hiddenChecks += 1;
+  };
   const raw: SliceItem[] = [];
   const goal = task.text.trim() ? task.text : task.title;
   const writeScope = graph.writeScope;
@@ -67,11 +73,28 @@ export function collectSlice(graph: SliceGraph, catalog: readonly RuleSpec[]): C
     if (!other) continue;
     if (isSealedOracle(other)) {
       leaks.push(leakAssertion(other, graph.edges));
-      if (other.kind === "check") hiddenChecks += 1;
+      if (other.kind === "check") noteHidden(other.id);
       continue;
     }
     const included = includeDirect(edge, other, tags.effectiveTags);
     if (included) raw.push(included);
+  }
+
+  const implementedReqIds = new Set(neighbors(graph, task.id, new Set(["implements"])));
+  const seenChecks = new Set(raw.filter((item) => item.kind === "check").map((item) => item.id));
+  for (const edge of graph.edges) {
+    if (edge.type !== "verifies") continue;
+    if (!implementedReqIds.has(edge.dst)) continue;
+    const checkNode = graph.nodes.find((node) => node.id === edge.src && node.kind === "check");
+    if (!checkNode || seenChecks.has(checkNode.id)) continue;
+    if (isSealedOracle(checkNode) || fieldString(checkNode.fields, "visibility") === "sealed") {
+      noteHidden(checkNode.id);
+      continue;
+    }
+    const owner = fieldString(checkNode.fields, "feature");
+    if (owner && graph.featureId && owner !== graph.featureId) continue;
+    raw.push(itemFromNode(checkNode, "check", "must", ["task→req→check"], 85, null));
+    seenChecks.add(checkNode.id);
   }
 
   for (const featureId of neighbors(graph, task.id, new Set(["belongs_to"]))) {
@@ -172,12 +195,13 @@ function includeDirect(edge: SliceEdge, other: SliceNode, tags: readonly string[
   if (edge.type === "verifies") {
     return itemFromNode(other, "check", "must", ["direct-edge"], 80, null);
   }
-  if (edge.type === "touches" || edge.type === "reads" || edge.type === "writes") {
+  if (edge.type === "touches" || edge.type === "reads" || edge.type === "writes" || edge.type === "touches_entity") {
     if (isScreen(other) && !hasUiTag(tags)) return null;
     const kind = isScreen(other) ? "screen" : isEntity(other) ? "entity" : normalizeKind(other);
-    return itemFromNode(other, kind, "must", ["direct-edge"], relevance(other, 80), null);
+    return describeCollected(other, itemFromNode(other, kind, "must", ["direct-edge"], relevance(other, 80), null));
   }
   if (edge.type === "documents") {
+    if (isEntity(other)) return describeCollected(other, itemFromNode(other, "entity", "must", ["direct-edge"], 80, null));
     if (!hasUiTag(tags) || !isScreen(other)) return null;
     return itemFromNode(other, "screen", "must", ["direct-edge"], 70, null);
   }
@@ -273,6 +297,42 @@ function scopeItem(id: string, title: string, text: string): SliceItem {
     excerpt: false,
     sealed: false,
   };
+}
+
+function describeCollected(node: SliceNode, item: SliceItem): SliceItem {
+  if (item.kind === "entity") {
+    const columns = Array.isArray(node.fields.columns) ? node.fields.columns : [];
+    const relations = Array.isArray(node.fields.relations) ? node.fields.relations : [];
+    if (columns.length === 0 && relations.length === 0) return item;
+    const extra = entityBrief(node);
+    return { ...item, text: node.text.includes(extra) ? node.text : `${node.text}\n${extra}`.trim() };
+  }
+  if (item.kind === "contract") {
+    const extra = contractBrief(node);
+    return { ...item, text: node.text.includes(extra) ? node.text : `${node.text}\n${extra}`.trim() };
+  }
+  return item;
+}
+
+function entityBrief(node: SliceNode): string {
+  const table = fieldString(node.fields, "table") ?? node.title;
+  const columns = Array.isArray(node.fields.columns) ? node.fields.columns : [];
+  const lines = columns.map((column) => {
+    if (!column || typeof column !== "object") return "";
+    const record = column as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name : "";
+    const type = typeof record.type === "string" ? record.type : "TEXT";
+    const nullable = record.nullable === false ? " NOT NULL" : "";
+    return name.length > 0 ? `${name} ${type}${nullable}` : "";
+  }).filter((line) => line.length > 0);
+  const relations = Array.isArray(node.fields.relations) ? JSON.stringify(node.fields.relations) : "";
+  return [`table ${table}`, ...lines, relations.length > 2 ? `relations ${relations}` : ""].filter((line) => line.length > 0).join("\n");
+}
+
+function contractBrief(node: SliceNode): string {
+  const schema = fieldString(node.fields, "schema_text") ?? node.text;
+  const route = fieldString(node.fields, "route");
+  return route ? `${route}\n${schema}` : schema;
 }
 
 function itemFromNode(

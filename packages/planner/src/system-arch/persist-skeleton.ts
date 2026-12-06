@@ -86,6 +86,22 @@ export function skeletonDraft(
         basis: "derived",
         arch_role: "convention",
         names: skeleton.env_manifest.map((item) => ({ kind: "env_var", value: item.name })),
+        entries: skeleton.env_manifest.map((item) => ({
+          name: item.name,
+          required: item.required,
+          description: item.description,
+        })),
+      }),
+    );
+  }
+
+  if (skeleton.risks.length > 0) {
+    addNode(
+      node("arch:risks", "arch_node", "Production risks", skeleton.risks.map((risk) => risk.text).join("\n"), {
+        feature: PHASE0_FOUNDATION,
+        basis: "derived",
+        arch_role: "risk",
+        risks: skeleton.risks.map((risk) => ({ id: risk.id, text: risk.text })),
       }),
     );
   }

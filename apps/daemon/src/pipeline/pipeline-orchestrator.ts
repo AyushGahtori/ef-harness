@@ -819,7 +819,14 @@ export class PipelineOrchestrator {
         contracts: planningInputs.contracts,
         entities: planningInputs.entities,
         stackOverview: `${runtime.title} (${projectKind})`,
-        universalRules: specResult.expandedSpec.rules.map((rule) => `${rule.id}: ${rule.text}`),
+        universalRules: [
+          ...specResult.expandedSpec.rules
+            .filter((rule) => !/=>\s*(?:not_applicable|open_[a-z_]+)\b/i.test(rule.text) && !rule.id.includes(":not_applicable"))
+            .map((rule) => `${rule.id}: ${rule.text}`),
+          ...archResult.nodes
+            .filter((node) => node.kind === "rule" && node.status === "active")
+            .map((node) => `${node.id}: ${node.text}`),
+        ],
         ...(dev.checkpoint?.stages.planning ? { cachedPlanning: dev.checkpoint.stages.planning } : {}),
         onFeatureCompleted: (featureId, data) => {
           this.noteDevFeature(dev, featureId, data);
@@ -1657,36 +1664,11 @@ export function buildPlanningInputs(
 
   const contracts: PlanningContractSpec[] = arch.nodes
     .filter((node) => node.kind === "contract" && node.status === "active")
-    .map((node) => {
-      const owner =
-        typeof node.fields.owner === "string" && featureIdSet.has(node.fields.owner)
-          ? node.fields.owner
-          : defaultFeature.id;
-      const slug = node.id.replace(/^contract:/, "").replace(/[^a-z0-9-]+/gi, "-").toLowerCase();
-      return {
-        id: node.id,
-        featureId: owner,
-        title: node.title,
-        entryPoint: `src/${slug}/contract.ts`,
-        schemaName: toPascalCase(slug || "Contract"),
-        route: `/api/${slug || "contract"}`,
-      };
-    });
+    .map((node) => planningContractFromNode(node, featureIdSet, defaultFeature.id, features, topologyDirs));
 
   const entities: PlanningEntitySpec[] = arch.nodes
     .filter((node) => node.kind === "arch_node" && node.fields.arch_role === "entity" && node.status === "active")
-    .map((node) => {
-      const owner =
-        typeof node.fields.owner === "string" && featureIdSet.has(node.fields.owner)
-          ? node.fields.owner
-          : defaultFeature.id;
-      return {
-        id: node.id,
-        featureId: owner,
-        title: node.title,
-        touches: ["user_content"],
-      };
-    });
+    .map((node) => planningEntityFromNode(node, featureIdSet, defaultFeature.id));
 
   return { features, requirements, contracts, entities };
 }
@@ -2014,28 +1996,96 @@ function collectRoutesByFeature(
 function buildFeatureWritePaths(
   slug: string,
   topologyDirs: readonly string[],
-  endpoints: readonly string[],
+  _endpoints: readonly string[],
 ): string[] {
-  const paths = new Set<string>([
-    `src/${slug}/**`,
-    `app/${slug}/**`,
-    `components/${slug}/**`,
-    `tests/${slug}/**`,
-  ]);
-  for (const rawDir of topologyDirs) {
-    const dir = rawDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    if (!dir) continue;
-    const segments = dir.split("/").filter((s) => s.length > 0 && s !== ".");
-    if (segments.length === 0) continue;
-    if (segments.some((seg) => seg.toLowerCase() === slug)) {
-      const normalized = segments.length >= 2 ? `${segments.join("/")}/**` : `${segments.join("/")}/${slug}/**`;
-      paths.add(normalized);
-    }
+  const normalized = topologyDirs.map((dir) => dir.replace(/\\/g, "/"));
+  const featureRoot = normalized.find((dir) => dir.includes("src/features")) ? `src/features/${slug}` : `src/${slug}`;
+  return [`${featureRoot}/**`, `tests/${slug}/**`];
+}
+
+export function planningContractFromNode(
+  node: { readonly id: string; readonly title: string; readonly text: string; readonly fields: Record<string, unknown> },
+  featureIdSet: ReadonlySet<string>,
+  fallbackFeatureId: string,
+  features: readonly { readonly id: string; readonly slug?: string }[],
+  topologyDirs: readonly string[],
+): PlanningContractSpec {
+  const owner =
+    typeof node.fields.owner === "string" && featureIdSet.has(node.fields.owner) ? node.fields.owner : fallbackFeatureId;
+  const slug = node.id.replace(/^contract:/, "").replace(/[^a-z0-9-]+/gi, "-").toLowerCase();
+  const ownerSlug = (features.find((feature) => feature.id === owner)?.slug ?? owner.replace(/^F-/, "")).toLowerCase();
+  const schemaText = typeof node.fields.schema_text === "string" && node.fields.schema_text.length > 0 ? node.fields.schema_text : node.text;
+  const route = realHttpRoute(node.fields, schemaText);
+  const method = route.match(/^(GET|POST|PUT|PATCH|DELETE)\b/)?.[1];
+  const usesFeatures = topologyDirs.some((dir) => dir.replace(/\\/g, "/").includes("src/features"));
+  const platform = owner === "phase0-foundation" || owner === "F-Platform";
+  const entryPoint = platform
+    ? `src/core/contracts/${slug}.ts`
+    : usesFeatures
+      ? `src/features/${ownerSlug}/contracts/${slug}.ts`
+      : `src/${ownerSlug}/contracts/${slug}.ts`;
+  return {
+    id: node.id,
+    featureId: owner,
+    title: node.title,
+    entryPoint,
+    schemaName: toPascalCase(slug || "Contract"),
+    route,
+    schemaText,
+    ...(method ? { method } : {}),
+    ...(Array.isArray(node.fields.consumers) ? { consumers: node.fields.consumers.filter((item): item is string => typeof item === "string") } : {}),
+  };
+}
+
+export function planningEntityFromNode(
+  node: { readonly id: string; readonly title: string; readonly fields: Record<string, unknown> },
+  featureIdSet: ReadonlySet<string>,
+  fallbackFeatureId: string,
+): PlanningEntitySpec {
+  const owner =
+    typeof node.fields.owner === "string" && featureIdSet.has(node.fields.owner) ? node.fields.owner : fallbackFeatureId;
+  const columns = Array.isArray(node.fields.columns)
+    ? node.fields.columns.flatMap((column) => {
+        if (!column || typeof column !== "object") return [];
+        const record = column as Record<string, unknown>;
+        if (typeof record.name !== "string" || typeof record.type !== "string") return [];
+        return [{ name: record.name, type: record.type, nullable: record.nullable !== false }];
+      })
+    : [];
+  return {
+    id: node.id,
+    featureId: owner,
+    title: typeof node.fields.table === "string" ? node.fields.table : node.title,
+    touches: deriveEntityTouches(typeof node.fields.table === "string" ? node.fields.table : node.title, columns),
+    ...(typeof node.fields.table === "string" ? { table: node.fields.table } : {}),
+    ...(columns.length > 0 ? { columns } : {}),
+    ...(Array.isArray(node.fields.relations) ? { relations: node.fields.relations } : {}),
+  };
+}
+
+export function deriveEntityTouches(table: string, columns: readonly { readonly name: string }[]): string[] {
+  const haystack = `${table} ${columns.map((column) => column.name).join(" ")}`.toLowerCase();
+  const tags = new Set<string>(["migration"]);
+  if (/email|address|phone|name|ip\b/.test(haystack)) tags.add("personal_data");
+  if (/token|password|secret|hash|session/.test(haystack)) {
+    tags.add("credentials");
+    tags.add("authn");
   }
-  if (endpoints.length > 0) {
-    paths.add(`app/api/${slug}/**`);
+  if (/cents|price|order|refund|payment|stripe|budget/.test(haystack)) tags.add("money");
+  if (/user|owner|shopper/.test(haystack)) tags.add("user_content");
+  return [...tags];
+}
+
+function realHttpRoute(fields: Record<string, unknown>, schemaText: string): string {
+  const names = Array.isArray(fields.names) ? fields.names : [];
+  for (const name of names) {
+    if (!name || typeof name !== "object") continue;
+    const record = name as Record<string, unknown>;
+    if (record.kind === "http_route" && typeof record.value === "string" && record.value.startsWith("/")) return record.value;
   }
-  return [...paths];
+  if (typeof fields.route === "string" && fields.route.startsWith("/")) return fields.route;
+  const match = schemaText.match(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+(\/\S+)/);
+  return match?.[1] ?? "";
 }
 
 function buildPlannedEndpoint(

@@ -152,7 +152,23 @@ export class FeaturePlanDatabase implements KnowledgeGraphRepoPort, NameRegistry
     this.touch(() => {
       const current = this.nodes.get(node.id);
       const base = current ?? this.pendingFromPersisted(node.id);
-      const fields = withFeature({ ...node.fields }, node.featureId);
+      const preserved = base?.fields ? { ...base.fields } : {};
+      const incoming = node.fields as Record<string, unknown>;
+      const mergedFields: Record<string, unknown> = { ...preserved, ...incoming };
+      if (Array.isArray(preserved.columns) && preserved.columns.length > 0 && !Array.isArray(incoming.columns)) {
+        mergedFields.columns = preserved.columns;
+      }
+      if (Array.isArray(preserved.relations) && !Array.isArray(incoming.relations)) {
+        mergedFields.relations = preserved.relations;
+      }
+      if (typeof preserved.schema_text === "string" && preserved.schema_text.length > 0 && typeof incoming.schema_text !== "string") {
+        mergedFields.schema_text = preserved.schema_text;
+      }
+      const fields = withFeature(mergedFields, node.featureId);
+      const preserveText =
+        base != null &&
+        base.text.length > node.text.length &&
+        (node.text === node.title || (node.kind === "contract" && node.text.startsWith("/")));
       if (current && fields.touched_entities === undefined && current.fields.touched_entities !== undefined) {
         fields.touched_entities = current.fields.touched_entities;
       }
@@ -161,7 +177,7 @@ export class FeaturePlanDatabase implements KnowledgeGraphRepoPort, NameRegistry
         kind: node.kind,
         version: base?.version ?? 1,
         title: node.title,
-        text: node.text,
+        text: preserveText ? base.text : node.text,
         fields,
         status: node.status ?? base?.status ?? "active",
         featureId: node.featureId,

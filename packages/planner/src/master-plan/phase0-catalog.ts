@@ -57,10 +57,10 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
         "Write .env.example with empty values and no live credentials.",
         `Add vitest.config.ts and tests/phase0/scaffold-smoke.test.ts that imports ${entry}.`,
         `Add the runnable entry module ${entry}.`,
-        "Declare toolchain dependency intents. The kernel installer (Task 048) is the only writer of pnpm-lock.yaml.",
+        "Install dependencies via the package manager and commit a clean pnpm-lock.yaml.",
       ],
       expectedOutputs: [...SCAFFOLD_FILES, entry],
-      refs: ["Task 048"],
+      refs: ["package-manager"],
     }),
     recipe({
       id: "P0.2",
@@ -72,10 +72,10 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       steps: [
         "Write the skeleton schema with primary keys, ownership, and the relations other features share.",
         "Add a migration harness that applies and rolls back the skeleton on an empty database.",
-        "Add the pre-seeded test template database (Task 052) and a clone check that leaves the template unchanged.",
+        "Create db/schema.sql from .ef-harness/plans/schema.sql and a deterministic migration plus seed runner.",
       ],
       expectedOutputs: ["db/schema.sql", "db/migrations/**", "db/template/**"],
-      refs: ["Task 052"],
+      refs: ["schema.sql"],
     }),
     recipe({
       id: "P0.3",
@@ -109,7 +109,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
         "Author design/tokens.json as W3C design tokens: color roles, type scale, 4px spacing, radii, elevation, motion, light and dark.",
         "Compile tokens with Style Dictionary into CSS variables and the Tailwind theme.",
         "Add shadcn/ui-style primitives and layout templates for app shell, list, detail, form, auth, and print.",
-        "Add the dev-only /__styleguide route (Task 094) rendering every primitive and template.",
+        "Add a dev-only /__styleguide route rendering all design-system primitives.",
       ],
       expectedOutputs: [
         "design/tokens.json",
@@ -118,7 +118,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
         "src/components/layouts/**",
         "src/styleguide/**",
       ],
-      refs: ["Task 094"],
+      refs: ["design-system"],
     }),
     recipe({
       id: "P0.5",
@@ -130,10 +130,10 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       steps: [
         "Add shared domain types that later features import instead of redeclaring.",
         "Add canonical validation schemas for those types.",
-        "Add the brand asset registry (Task 099) and do not copy binary assets into feature folders.",
+        "Add a brand asset registry and do not copy binary assets into feature folders.",
       ],
       expectedOutputs: ["src/domain/**", "src/validation/**", "brand/**"],
-      refs: ["Task 099"],
+      refs: ["brand-registry"],
     }),
     recipe({
       id: "P0.6",
@@ -144,7 +144,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       writeScope: smokeScope,
       steps: smokeSteps,
       expectedOutputs: smokeScope,
-      refs: ["test-environments.md"],
+      refs: ["smoke-harness"],
     }),
     recipe({
       id: "P0.7",
@@ -169,12 +169,12 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       level: "Junior",
       writeScope: ["plugins/jsx-source-tag/**", "src/preview/**"],
       steps: [
-        "Add the dev-only JSX source-tagging plugin (Task 161).",
-        "Add the preview server entrypoint (Task 160).",
+        "Add a dev-only JSX source-tagging plugin for the preview.",
+        "Add the preview server entrypoint.",
         "Do not enable the source-tagging plugin in production builds.",
       ],
       expectedOutputs: ["plugins/jsx-source-tag/**", "src/preview/**"],
-      refs: ["Task 160", "Task 161"],
+      refs: ["preview"],
     }),
     recipe({
       id: "P0.B1",
@@ -189,7 +189,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
         "Do not edit package.json, pnpm-lock.yaml, tsconfig.json, ESLint config, or Prettier config.",
       ],
       expectedOutputs: ["tests/characterization/**", "tests/baseline/**"],
-      refs: ["Task 170"],
+      refs: ["brownfield-baseline"],
     }),
     recipe({
       id: "P0.B2",
@@ -204,7 +204,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
         "Do not edit package.json or the lockfile in this recipe.",
       ],
       expectedOutputs: [".ef/dependency-intents/**", ".ef/prep/**"],
-      refs: ["Task 048", "Task 166"],
+      refs: ["brownfield-prep"],
     }),
   ];
   return new Map(recipes.map((item) => [item.id, item]));

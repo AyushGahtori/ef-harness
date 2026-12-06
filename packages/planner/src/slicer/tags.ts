@@ -6,7 +6,7 @@ const UI_TAGS = new Set(["ui", "interactive_ui", "web", "print", "web_frontend"]
 const PAYMENT_TAGS = new Set(["payment", "money"]);
 
 export function isEntity(node: SliceNode): boolean {
-  return node.kind === "entity" || fieldString(node, "archKind") === "entity";
+  return node.kind === "entity" || fieldString(node, "archKind") === "entity" || fieldString(node, "arch_role") === "entity";
 }
 
 export function isScreen(node: SliceNode): boolean {

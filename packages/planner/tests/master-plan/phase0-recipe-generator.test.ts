@@ -38,13 +38,13 @@ describe("Phase0RecipeGenerator", () => {
     expect(first?.writeScope).toContain("package.json");
     expect(first?.writeScope).toContain("pnpm-lock.yaml");
     expect(first?.writeScope).toContain(".env.example");
-    expect(first?.refs).toContain("Task 048");
+    expect(first?.refs).toContain("package-manager");
     for (const recipe of plan.recipes.slice(1)) {
       expect(recipe.stage).toBe("parallel");
       expect(recipe.dependsOn).toEqual(["P0.1"]);
     }
-    expect(plan.recipes.find((recipe) => recipe.id === "P0.4")?.refs).toContain("Task 094");
-    expect(plan.recipes.find((recipe) => recipe.id === "P0.8")?.refs).toEqual(["Task 160", "Task 161"]);
+    expect(plan.recipes.find((recipe) => recipe.id === "P0.4")?.refs).toContain("design-system");
+    expect(plan.recipes.find((recipe) => recipe.id === "P0.8")?.refs).toEqual(["preview"]);
     expect(overlapsAny(plan.recipes.map((recipe) => recipe.writeScope))).toBe(false);
     expect(plan.omitted).toEqual([]);
   });

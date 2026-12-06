@@ -215,7 +215,12 @@ export function describePlanArtifact(relativePath: string): {
   const base = normalized.split("/").pop() ?? normalized;
   const stem = base.replace(/\.[^.]+$/, "");
   const lower = normalized.toLowerCase();
+  if (base === "ARCHITECTURE.md") return { kind: "architecture", stage: "architecture", label: "System Architecture" };
+  if (base === "schema.sql") return { kind: "architecture", stage: "architecture", label: "Database Schema (SQL)" };
+  if (base === "IMPLEMENTATION_TASKS.md") return { kind: "task", stage: "planning", label: "Master Implementation Tasks" };
+  if (base === "DECISIONS.md") return { kind: "spec", stage: "spec_expansion", label: "Settled Decisions" };
   if (base === "master-plan.md") return { kind: "plan", stage: "planning", label: "Master Plan" };
+  if (lower.includes("/diagrams/") && base.endsWith(".mmd")) return { kind: "architecture", stage: "architecture", label: `Diagram: ${stem}` };
   if (lower.includes("dependency-graph")) return { kind: "plan", stage: "planning", label: "Dependency Graph" };
   if (lower.includes("traceability")) return { kind: "plan", stage: "planning", label: "Traceability Report" };
   if (base === "tasks.md" || base === "tasks.json" || lower.includes("/tasks/") || lower.startsWith("tasks/")) {

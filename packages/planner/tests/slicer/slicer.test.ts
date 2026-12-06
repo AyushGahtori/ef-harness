@@ -104,7 +104,7 @@ describe("knowledge packet slicer", () => {
     expect(first.manifest.sliceSha256).toBe(second.manifest.sliceSha256);
     expect(first.manifest.sliceSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(first.packet.schema).toBe("task-packet@1");
-    expect(first.packet.budget.usd).toBe(0);
+    expect(first.packet.budget.usd).toBe(1);
     expect(first.manifest.includedNodeIds).toEqual([...first.manifest.includedNodeIds].sort());
   });
 

@@ -99,16 +99,21 @@ function requirementNode(requirement: RequirementInput, featureId: string): Rela
 }
 
 function contractNode(contract: ContractInput, featureId: string): RelationSource {
+  const httpRoute = contract.route.trim();
+  const schemaText = contract.schemaText && contract.schemaText.length > 0 ? contract.schemaText : contract.title;
   return {
     id: contract.id,
     kind: "contract",
     title: contract.title,
-    text: contract.route,
+    text: schemaText,
     featureId,
     fields: {
       entry_point: contract.entryPoint,
       schema_name: contract.schemaName,
-      route: contract.route,
+      ...(httpRoute.length > 0 ? { route: httpRoute } : {}),
+      schema_text: schemaText,
+      ...(contract.consumers ? { consumers: contract.consumers } : {}),
+      ...(contract.method ? { method: contract.method } : {}),
       belongs_to: [featureId],
     },
   };
@@ -119,11 +124,15 @@ function entityNode(entity: EntityInput, featureId: string): RelationSource {
     id: entity.id,
     kind: "arch_node",
     title: entity.title,
-    text: entity.title,
+    text: entity.table ?? entity.title,
     featureId,
     fields: {
       touches: entity.touches,
       belongs_to: [featureId],
+      arch_role: "entity",
+      ...(entity.table ? { table: entity.table } : {}),
+      ...(entity.columns ? { columns: entity.columns } : {}),
+      ...(entity.relations ? { relations: entity.relations } : {}),
     },
   };
 }

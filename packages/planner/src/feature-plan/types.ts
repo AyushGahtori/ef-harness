@@ -80,12 +80,24 @@ export interface ContractInput {
   readonly entryPoint: string;
   readonly schemaName: string;
   readonly route: string;
+  readonly schemaText?: string;
+  readonly consumers?: readonly string[];
+  readonly method?: string;
+}
+
+export interface EntityColumnInput {
+  readonly name: string;
+  readonly type: string;
+  readonly nullable: boolean;
 }
 
 export interface EntityInput {
   readonly id: string;
   readonly title: string;
   readonly touches: readonly TouchTag[];
+  readonly table?: string;
+  readonly columns?: readonly EntityColumnInput[];
+  readonly relations?: readonly unknown[];
 }
 
 export interface CheckExample {

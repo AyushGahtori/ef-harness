@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -27,7 +28,7 @@ import {
   deterministicOracleRepair,
   ledgerRows,
   matchingRules,
-  renderViewTree,
+  renderGoldPlanPack,
   requiredScreenStates,
   type CompilationInput,
   type CompilationResult,
@@ -146,6 +147,9 @@ export interface PlanningContractSpec {
   readonly entryPoint: string;
   readonly schemaName: string;
   readonly route: string;
+  readonly schemaText?: string;
+  readonly consumers?: readonly string[];
+  readonly method?: string;
 }
 
 export interface PlanningEntitySpec {
@@ -153,6 +157,9 @@ export interface PlanningEntitySpec {
   readonly featureId: string;
   readonly title: string;
   readonly touches?: readonly string[];
+  readonly table?: string;
+  readonly columns?: readonly { readonly name: string; readonly type: string; readonly nullable: boolean }[];
+  readonly relations?: readonly unknown[];
 }
 
 /**
@@ -238,7 +245,7 @@ export const FEATURE_PLANNER_SCHEMA_GUIDE = [
   "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
   'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
   "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
-  "Each task's files MUST contain 1-5 concrete file paths strictly under this feature's namespace (src/<featureSlug>/...). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory.",
+  "Each task's files MUST contain 1-5 concrete file paths strictly under the locked feature root from arch:topology (for example src/features/<featureSlug>/). NEVER use shared paths like src/shared/... and NEVER write into another feature's directory.",
   'Each task\'s write_scope MUST equal its exact concrete files array (for example "write_scope": ["src/platform/http.ts", "src/platform/envelope.ts"]). NEVER put a bare directory name ("src/platform"), NEVER use "**", and NEVER let any two tasks, including feature_integration, share a file or an overlapping write_scope.',
   "feature_integration.checks MUST include a check whose id equals journey_check.id.",
   "contract_ids and entity_ids MUST ONLY cite ids supplied in input.contracts and input.entities. Whenever entity_ids includes an entity, task.touches MUST include every tag in that entity's touches.",
@@ -1634,7 +1641,7 @@ export class PlanningStage {
         title: feature.title,
         surface,
         requirements: featReqs.map((r) => r.id),
-        specItems: featReqs.map((r) => ({ id: `SI-${r.id}`, text: r.ears })),
+        specItems: featReqs.map((r) => ({ id: specItemId(r.id), text: r.ears })),
         edgeCases: [],
         writePaths: [...(feature.writePaths ?? [`src/${slug}/index.ts`])],
         schemaDeltas: [...(feature.schemaDeltas ?? [])],
@@ -1947,6 +1954,17 @@ export class PlanningStage {
     return { nodes, edges };
   }
 
+  private workspaceHead(): string {
+    try {
+      const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: this.workspaceDir, encoding: "utf8" });
+      const sha = (result.stdout ?? "").trim();
+      if (result.status === 0 && /^[0-9a-f]{40}$/i.test(sha)) return sha;
+    } catch {
+      return "HEAD";
+    }
+    return "HEAD";
+  }
+
   private compileBriefSafe(
     base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
     project: { readonly projectId: string; readonly stackOverview: string; readonly universalRules: readonly string[] },
@@ -1967,7 +1985,7 @@ export class PlanningStage {
       level: tier === "Principal" ? "principal" : tier === "Senior" ? "senior" : tier === "Mid" ? "mid" : "junior",
       featureId,
       baseBranch: "main",
-      baseCommit: "0".repeat(40),
+      baseCommit: this.workspaceHead(),
       epoch: 1,
     };
     return this.slicer.compileTaskBrief({ graph, project, tier });
@@ -2171,8 +2189,32 @@ export class PlanningStage {
     const exportResult = await exporter.exportAll();
     const viewsDir = path.join(this.workspaceDir, ".harness", "views");
 
-    const renderedFiles = renderViewTree(source);
+    const savedPlans = readFeaturePlanFiles(path.join(args.plansExportDir, "features"));
+    fs.rmSync(args.plansExportDir, { recursive: true, force: true });
     await mkdir(args.plansExportDir, { recursive: true });
+    const written = renderGoldPlanPack(args.plansExportDir, {
+      nodes: nodeRows.map((row) => ({
+        id: String(row.id),
+        kind: String(row.kind),
+        title: String(row.title),
+        text: typeof row.text === "string" ? row.text : "",
+        status: String(row.status),
+        fields: parseJsonRecord(row.fields),
+      })),
+      draft: readCheckpointDraft(path.dirname(this.stateDb.databasePath)),
+      featurePlans: savedPlans,
+      tasks: args.compiledTasks.map((task) => ({
+        id: task.taskId,
+        title: task.title,
+        level: task.level,
+        writeScope: [...task.writeScope],
+        featureId: task.featureId,
+        band: task.band,
+        dependsOn: [...task.dependsOn],
+      })),
+      traceabilityPassed: args.traceability.passed,
+    });
+    for (const filePath of written) this.emitCreatedFile(filePath);
 
     const markdownFiles: string[] = [];
     const mermaidFiles: string[] = [];
@@ -2184,35 +2226,10 @@ export class PlanningStage {
       if (filePath.endsWith(".md")) markdownFiles.push(abs);
       else if (filePath.endsWith(".mmd")) mermaidFiles.push(abs);
     }
-
-    for (const rendered of renderedFiles) {
-      const target = path.join(args.plansExportDir, rendered.relativePath);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, rendered.content, "utf8");
-      this.emitCreatedFile(target);
-      if (rendered.relativePath.endsWith(".md")) markdownFiles.push(target);
-      else if (rendered.relativePath.endsWith(".mmd")) mermaidFiles.push(target);
+    for (const filePath of written) {
+      if (filePath.endsWith(".md")) markdownFiles.push(filePath);
+      else if (filePath.endsWith(".mmd")) mermaidFiles.push(filePath);
     }
-
-    const summaryPath = path.join(args.plansExportDir, "master-plan.md");
-    await writeFile(
-      summaryPath,
-      formatPlanSummaryMarkdown(
-        args.masterPlan,
-        args.compiledTasks,
-        args.traceability,
-        args.planPreview,
-        args.leafPlan,
-      ),
-      "utf8",
-    );
-    markdownFiles.push(summaryPath);
-    this.emitCreatedFile(summaryPath);
-
-    const graphMmdPath = path.join(args.plansExportDir, "dependency-graph.mmd");
-    await writeFile(graphMmdPath, formatDependencyMermaid(args.dependencyGraph), "utf8");
-    mermaidFiles.push(graphMmdPath);
-    this.emitCreatedFile(graphMmdPath);
 
     const uniqueMd = [...new Set(markdownFiles)].sort((a, b) => a.localeCompare(b));
     const uniqueMmd = [...new Set(mermaidFiles)].sort((a, b) => a.localeCompare(b));
@@ -2848,4 +2865,36 @@ function isHeldBackCase(value: unknown): value is HeldBackCase {
 
 function cachedFeatureStillMatches(cached: { readonly featurePlan: { readonly featureId: string } }): boolean {
   return cached.featurePlan.featureId.length > 0;
+}
+
+function specItemId(id: string): string {
+  if (id.startsWith("SI-") || id.startsWith("rule:") || id.startsWith("spec:")) return id;
+  return `SI-${id}`;
+}
+
+function readCheckpointDraft(projectDataDir: string): unknown {
+  const file = path.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
+  if (!fs.existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { stages?: { architecture?: { accepted?: { synthesis?: { lastDraftRaw?: string } } } } };
+    const raw = parsed.stages?.architecture?.accepted?.synthesis?.lastDraftRaw;
+    if (typeof raw !== "string" || raw.length === 0) return null;
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function readFeaturePlanFiles(dir: string): unknown[] {
+  if (!fs.existsSync(dir)) return [];
+  const plans: unknown[] = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      plans.push(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as unknown);
+    } catch {
+      // A torn feature file is skipped; the checkpoint still holds the plan.
+    }
+  }
+  return plans;
 }
