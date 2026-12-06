@@ -1,3 +1,4 @@
+import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import crypto from "node:crypto";
 import type { TelemetryDb } from "@ef-harness/db";
 import type {
@@ -1029,7 +1030,7 @@ export class ModelGateway {
           ? "Return exactly one valid JSON object matching the schema. Do not include reasoning or markdown fences."
           : "Respond concisely and accurately.");
 
-      const retryDelaysMs = [2_000, 5_000];
+      const retryDelaysMs = [...RUNTIME_LIMITS.gatewayRetryDelaysMs];
       let reasoningEffort = baseEffort;
       const callStartedAt = this.now();
       let collectedText = "";

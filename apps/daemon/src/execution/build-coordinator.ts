@@ -1,3 +1,4 @@
+import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -2316,7 +2317,7 @@ export class BuildCoordinator {
     const budgetLedger = this.createFinalAuditBudgetLedgerPort(localLedger, modelId);
     const scopes = await budgetLedger.ensureCompletionScopes({
       projectId: runtime.projectId,
-      projectLimitUnits: 1_000_000n,
+      projectLimitUnits: RUNTIME_LIMITS.finalAuditProjectLimitUnits,
     });
     const receiptSummary = layerA.checks.map((check) => `${check.id}=${check.passed ? "pass" : "fail"}`).join("\n");
     const roleAdapter = this.opts.modelGateway.adapterForRole("discoveryStrongerReviewer");
@@ -2354,7 +2355,7 @@ export class BuildCoordinator {
           model: auditorModel,
           ledger: budgetLedger,
           auditScopeId: scopes.auditScopeId,
-          costPerShardUnits: 100n,
+          costPerShardUnits: RUNTIME_LIMITS.finalAuditCostPerShardUnits,
           fixCostUnits: 1n,
           onShard: (run) => {
             store.saveShard(runId, run);

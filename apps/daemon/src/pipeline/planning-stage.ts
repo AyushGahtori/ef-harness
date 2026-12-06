@@ -1,3 +1,4 @@
+import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -638,7 +639,7 @@ export class PlanningStage {
     const currency: CurrencyKind = input.currency ?? "usd";
     const totalUnits = input.totalBudgetUnits ?? 20_000_000n;
     const waveTokenBudget = input.waveTokenBudget ?? defaultWaveTokenBudget(input.requirements.length);
-    const parallelism = input.parallelism ?? { hardwareSlots: 4, providerSlots: 4, developerMax: 4 };
+    const parallelism = input.parallelism ?? { ...RUNTIME_LIMITS.planningParallelism };
     const maxLeafTasksTotal = resolveLeafTaskBound(input.maxLeafTasksTotal, this.maxLeafTasksTotal);
     const planningDeadlineMs = resolvePlanningDeadlineMs(input.planningDeadlineMs, this.planningDeadlineMs);
     const deadlineAt = createdAt + planningDeadlineMs;
