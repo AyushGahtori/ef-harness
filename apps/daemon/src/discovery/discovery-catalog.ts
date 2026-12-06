@@ -1,0 +1,559 @@
+/** Discovery catalog: corpus packs, project-local questions, negative constraints and seam selection. */
+
+import type { ProjectStateDb } from "@ef-harness/db";
+import {
+  mappedCriterionIds,
+  type CatalogQuestion,
+  type DecisionRecord,
+  type DepthCatalogEntry,
+  type LoadedQuestion,
+  type OpeningReviewResult,
+  type ProjectLocalCriticQuestion,
+} from "@ef-harness/discovery";
+import {
+  type CatalogPackData,
+  META_PROJECT_LOCAL_QUESTIONS,
+  tryLoadCorpusBundle,
+} from "./discovery-controller-support.js";
+import { BUILTIN_CRITERIA } from "./discovery-readiness.js";
+
+export function buildCatalogPack(
+  decisions: readonly DecisionRecord[],
+  projectLocalQuestions: readonly ProjectLocalCriticQuestion[] = [],
+): CatalogPackData {
+  const corpus = tryLoadCorpusBundle();
+  const corpusByCriterion = new Map<string, LoadedQuestion>();
+  const inferenceRules = new Map<string, readonly string[]>();
+
+  if (corpus) {
+    for (const q of corpus.questions) {
+      const primary = q.criteria[0];
+      if (primary && !corpusByCriterion.has(primary)) corpusByCriterion.set(primary, q);
+    }
+    for (const q of corpus.questions) {
+      for (const criterionId of q.criteria.slice(1)) {
+        if (criterionId in BUILTIN_CRITERIA) continue;
+        if (corpusByCriterion.has(criterionId)) continue;
+        corpusByCriterion.set(criterionId, q);
+      }
+      for (const criterionId of q.criteria) {
+        if (q.allowed_inference_rules.length > 0 && !inferenceRules.has(criterionId)) {
+          inferenceRules.set(criterionId, q.allowed_inference_rules);
+        }
+      }
+    }
+  }
+
+  const projectLocalByCriterion = new Map<string, ProjectLocalCriticQuestion>();
+  for (const plq of projectLocalQuestions) {
+    projectLocalByCriterion.set(plq.criterion_id, plq);
+  }
+
+  const baseCriteria = new Set([
+    ...mappedCriterionIds(),
+    ...decisions.map((d) => d.fields.criterion),
+    ...projectLocalQuestions.map((q) => q.criterion_id),
+  ]);
+  const depthCatalog: DepthCatalogEntry[] = [];
+  const questions: CatalogQuestion[] = [];
+
+  for (const criterionId of baseCriteria) {
+    const projectLocal = projectLocalByCriterion.get(criterionId);
+    if (projectLocal) {
+      const options = projectLocal.options.map((opt) => ({
+        id: opt.id,
+        label: opt.consequence.length > 0 ? `${opt.label} — ${opt.consequence}` : opt.label,
+      }));
+      const recOption =
+        projectLocal.options.find((opt) => opt.recommended) ?? projectLocal.options[0];
+      const recommendations = (["prototype", "mvp", "production"] as const).map((stage) => ({
+        stage,
+        optionId: recOption?.id ?? "recommended",
+        rationale: projectLocal.why_it_matters,
+        safeForLowerStage: stage !== "production",
+      }));
+      depthCatalog.push({
+        criterionId,
+        label: projectLocal.title,
+        riskTier: projectLocal.risk_tier,
+        reworkCost: projectLocal.risk_tier === "critical" ? "hard" : "moderate",
+        downstreamTaskCount: projectLocal.risk_tier === "critical" ? 5 : 3,
+        options,
+        recommendations,
+        stageApplicability: { prototype: true, mvp: true, production: true },
+        strongConventionStages: ["prototype", "mvp"],
+        evidenceSettled: false,
+        mustAskClass: "core_workflow",
+        domain: "workflow",
+        deploymentObvious: false,
+        materialOptionDifference: true,
+        conflict: false,
+        highRiskSpecExpander: false,
+        ambiguousBrownfield: false,
+      });
+      questions.push({
+        id: projectLocal.question_id,
+        text: projectLocal.question,
+        options: options.map((opt, index) => ({
+          id: opt.id,
+          label: opt.label,
+          recommended: opt.id === recOption?.id || (recOption === undefined && index === 0),
+        })),
+        targetCriteria: [criterionId],
+        requiresSettled: [],
+        touches: ["interactive_ui"],
+        catalogPriority: 1,
+        complex: true,
+        conflictResolution: false,
+        mustAsk: true,
+        bundleGroup: null,
+        whyAsking: projectLocal.why_it_matters,
+        projectLocal: true,
+      });
+      continue;
+    }
+
+    const builtin = BUILTIN_CRITERIA[criterionId];
+    const fromCorpus = corpusByCriterion.get(criterionId);
+    const corpusOptions = fromCorpus?.options.map((opt) => ({
+      id: opt.id,
+      label: opt.consequences ? `${opt.label} (${opt.consequences})` : opt.label,
+    }));
+    const options = (corpusOptions && corpusOptions.length > 0
+      ? corpusOptions
+      : builtin?.options) ?? [
+      { id: "recommended", label: "Use recommended setup" },
+      { id: "custom", label: "Specify custom behavior" },
+    ];
+    const recommendations = fromCorpus
+      ? (["prototype", "mvp", "production"] as const).map((stage) => ({
+          stage,
+          optionId: fromCorpus.stage_recommendations[stage].option,
+          rationale: fromCorpus.stage_recommendations[stage].rationale,
+          safeForLowerStage: true,
+        }))
+      : (builtin?.recommendations ?? [
+          {
+            stage: "prototype" as const,
+            optionId: options[0]?.id ?? "recommended",
+            rationale: "Keeps the first demo focused.",
+            safeForLowerStage: true,
+          },
+          {
+            stage: "mvp" as const,
+            optionId: options[0]?.id ?? "recommended",
+            rationale: "Clean default for MVP.",
+            safeForLowerStage: true,
+          },
+          {
+            stage: "production" as const,
+            optionId: options[0]?.id ?? "recommended",
+            rationale: "Standard baseline.",
+            safeForLowerStage: false,
+          },
+        ]);
+
+    const mustAsk =
+      fromCorpus?.must_ask ??
+      builtin?.mustAsk ??
+      (criterionId === "product.purpose" ||
+        criterionId === "product.audience" ||
+        criterionId === "workflows.primary");
+    const mustAskClass =
+      builtin?.mustAskClass ??
+      (criterionId === "workflows.primary"
+        ? "core_workflow"
+        : criterionId === "deploy.target"
+          ? "deployment_target"
+          : null);
+
+    depthCatalog.push({
+      criterionId,
+      label: builtin?.label ?? fromCorpus?.title ?? criterionId,
+      riskTier: fromCorpus?.risk_tier ?? builtin?.riskTier ?? "medium",
+      reworkCost:
+        fromCorpus !== undefined
+          ? fromCorpus.reversibility === "irreversible"
+            ? "hard"
+            : fromCorpus.reversibility === "costly"
+              ? "moderate"
+              : "easy"
+          : (builtin?.reworkCost ?? "easy"),
+      downstreamTaskCount:
+        builtin?.downstreamTaskCount ?? (fromCorpus?.impact === "critical" ? 4 : 2),
+      options,
+      recommendations,
+      stageApplicability: fromCorpus?.stage_applicability ??
+        builtin?.stageApplicability ?? { prototype: true, mvp: true, production: true },
+      strongConventionStages: ["prototype", "mvp"],
+      evidenceSettled: false,
+      mustAskClass,
+      domain: builtin?.domain ?? inferDomainFromCorpus(fromCorpus),
+      deploymentObvious: builtin?.deploymentObvious ?? false,
+      materialOptionDifference: false,
+      conflict: false,
+      highRiskSpecExpander: false,
+      ambiguousBrownfield: false,
+    });
+
+    const recOptionId = recommendations.find((r) => r.stage === "mvp")?.optionId ?? options[0]?.id;
+    questions.push({
+      id: builtin?.questionId ?? fromCorpus?.id ?? `Q-${criterionId.replaceAll(".", "-")}`,
+      text: fromCorpus?.title ?? builtin?.questionText ?? `How should we handle ${criterionId}?`,
+      options: options.map((opt, index) => ({
+        id: opt.id,
+        label: opt.label,
+        recommended: opt.id === recOptionId || (recOptionId === undefined && index === 0),
+      })),
+      targetCriteria: [criterionId],
+      requiresSettled: [],
+      touches: builtin?.touches ?? ["interactive_ui"],
+      catalogPriority:
+        builtin?.priority ??
+        (/^(?:product\.|payments\.|billing\.)/i.test(criterionId)
+          ? 2
+          : /^(?:web\.|auth\.needed|auth\.roles)/i.test(criterionId)
+            ? 3
+            : fromCorpus?.must_ask
+              ? 6
+              : 8),
+      complex: false,
+      conflictResolution: false,
+      mustAsk,
+      bundleGroup: null,
+      whyAsking: fromCorpus?.explain ?? builtin?.whyAsking ?? "Clarifies a key build choice.",
+      projectLocal: false,
+    });
+  }
+
+  return { depthCatalog, questions, inferenceRules };
+}
+
+export function readProjectLocalQuestions(stateDb: ProjectStateDb): ProjectLocalCriticQuestion[] {
+  const raw = stateDb.getMeta(META_PROJECT_LOCAL_QUESTIONS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as ProjectLocalCriticQuestion[]) : [];
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+export function parseCriticBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+export function readStringListMeta(stateDb: ProjectStateDb, key: string): string[] {
+  try {
+    const raw = stateDb.getMeta(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+function inferDomainFromCorpus(q: LoadedQuestion | undefined): DepthCatalogEntry["domain"] {
+  if (!q) return "general";
+  const packs = q.domains.join(" ").toLowerCase();
+  if (packs.includes("auth")) return "authentication";
+  if (packs.includes("payment")) return "payments";
+  if (packs.includes("privacy")) return "sensitive_data";
+  if (packs.includes("data")) return "data_model";
+  return "general";
+}
+
+function packIdFromSourceFile(sourceFile: string): string {
+  const base = sourceFile
+    .replace(/^.*[/\\]/, "")
+    .replace(/\.ya?ml$/i, "")
+    .toLowerCase();
+  return base;
+}
+
+export function extractNegativeConstraints(transcript: string): string[] {
+  const out: string[] = [];
+  if (
+    /\b(?:free and local only|no paid|no payments?|no billing|no subscription|without payment)\b/i.test(
+      transcript,
+    )
+  ) {
+    out.push("no_payments", "no_paid_services");
+  }
+  if (/\blocal only|local browser|runs locally\b/i.test(transcript)) {
+    out.push("local_only");
+  }
+  return out;
+}
+
+export function resolveActivatedPackIds(
+  transcript: string,
+  decisions: readonly DecisionRecord[],
+  openingReview: OpeningReviewResult | null,
+  negativeConstraints: readonly string[],
+): string[] {
+  const packs = new Set<string>(["core"]);
+  const combined = [
+    transcript,
+    ...decisions.map((d) => `${d.fields.criterion} ${String(d.fields.value ?? "")}`),
+  ].join("\n");
+
+  const addDomain = (pack: string): void => {
+    const p = pack.trim().toLowerCase();
+    if (!p) return;
+    if (p === "payments" && negativeConstraints.includes("no_payments")) return;
+    if (
+      (p === "mobile" || p === "native_mobile") &&
+      !/\bnative (?:ios|android|mobile)|react native|flutter|expo\b/i.test(combined)
+    ) {
+      return;
+    }
+    if (p === "desktop" && !/\b(?:electron|tauri|desktop app)\b/i.test(combined)) return;
+    if (
+      p === "browser-extension" &&
+      !/\b(?:browser extension|chrome extension|manifest v3|mv3)\b/i.test(combined)
+    )
+      return;
+    packs.add(p === "privacy" ? "privacy-scale-obs" : p);
+  };
+
+  if (openingReview?.ok) {
+    for (const d of [...openingReview.certainDomains, ...openingReview.uncertainDomains]) {
+      addDomain(d.pack);
+    }
+  }
+  if (/\b(?:web|browser|react|screen|page)\b/i.test(combined)) {
+    packs.add("web");
+  }
+  if (
+    /\b(?:sign[- ]?up|sign[- ]?in|log[- ]?in|auth(?:entication|orization|n|z)?|oauth|sso|otp|password|magic link|account|role|permission|onboarding)\b/i.test(
+      combined,
+    )
+  ) {
+    packs.add("auth");
+  }
+  if (
+    /\b(?:data|database|sqlite|storage|photo|upload|record|entity|match|profile)\b/i.test(combined)
+  ) {
+    packs.add("data");
+  }
+  if (/\b(?:otp|email|notification|alert|message|messaging|chat|realtime)\b/i.test(combined)) {
+    packs.add("notifications");
+  }
+  if (
+    /\b(?:privacy|personal data|moderation|report|block|abuse|photo|limit|rate limit)\b/i.test(
+      combined,
+    )
+  ) {
+    packs.add("privacy-scale-obs");
+  }
+  if (/\b(?:api|endpoint|rest|graphql|webhook)\b/i.test(combined)) {
+    packs.add("api");
+  }
+  if (
+    /\b(?:payment(?:s| processing)?|buy now|purchase|stripe|billing|subscription|checkout|paid plan|credit card)\b/i.test(
+      combined,
+    ) &&
+    !negativeConstraints.includes("no_payments")
+  ) {
+    packs.add("payments");
+  }
+  return [...packs];
+}
+
+const DOMAIN_RETRIGGER_KEYWORD_RE =
+  /\b(?:firebase|supabase|postgres|prisma|drizzle|stripe|paypal|checkout|seller|marketplace|vendor|next\.?js|remix|express|guest|webhook|upload|storage|variant|shipping|geolocation)\b/i;
+
+export const FULL_STACK_SIGNAL_RE =
+  /\b(?:full[- ]?stack|authentication|database|postgres|prisma|firebase|supabase|next\.?js|stripe|payment processing|checkout)\b/i;
+
+export const B2B_MULTI_TENANT_SIGNAL_RE =
+  /\b(?:team|org|organization|workspace|tenant|multi[- ]?tenant|b2b|enterprise|company account|saas)\b/i;
+
+export function shouldReevaluateDiscoveryForAnswer(freeText: string): boolean {
+  const trimmed = freeText.trim();
+  if (trimmed.length >= 60) return true;
+  return trimmed.length >= 10 && DOMAIN_RETRIGGER_KEYWORD_RE.test(trimmed);
+}
+
+function corpusAppliesWhenMatches(
+  question: LoadedQuestion,
+  activatedPacks: ReadonlySet<string>,
+  combinedContext: string,
+  denyPayments: boolean,
+): boolean {
+  const billingActive =
+    !denyPayments &&
+    (activatedPacks.has("payments") ||
+      /\b(?:stripe|billing|subscription|checkout|buy now|payment|paid)\b/i.test(combinedContext));
+  const isB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(combinedContext);
+
+  for (const clause of question.applies_when) {
+    const criterion = clause.criterion;
+    const expected = clause.equals?.toLowerCase() ?? "";
+    if (!expected) continue;
+    if (criterion === "billing.activation") {
+      const expectsActive = expected === "active" || expected === "yes" || expected === "true";
+      if (expectsActive && !billingActive) return false;
+    }
+    if (
+      criterion === "auth.mode" &&
+      /\b(?:no auth|public only|without login)\b/i.test(combinedContext)
+    ) {
+      if (expected !== "none" && expected !== "public") return false;
+    }
+  }
+  if (
+    (question.id === "Q-AUTH-05" || question.criteria.includes("auth.tenant_isolation")) &&
+    !isB2B
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function selectHighSignalCorpusQuestions(
+  questions: readonly LoadedQuestion[],
+  activatedPacks: readonly string[],
+  existingCriteria: ReadonlySet<string>,
+  negativeConstraints: readonly string[],
+  transcript: string,
+  decisions: readonly DecisionRecord[],
+  limit: number,
+): LoadedQuestion[] {
+  const packSet = new Set(activatedPacks);
+  const denyPayments = negativeConstraints.includes("no_payments");
+  const combinedContext = [
+    transcript,
+    ...decisions.map((d) => `${d.fields.criterion} ${String(d.fields.value ?? "")}`),
+  ].join("\n");
+
+  const score = (item: LoadedQuestion): number => {
+    const criterion = item.criteria[0] ?? "";
+    const pack = packIdFromSourceFile(item.source_file);
+    const domainBoost =
+      pack === "payments" || /^(?:payments|billing)\./i.test(criterion)
+        ? 4
+        : pack === "web" || /^(?:product|web)\./i.test(criterion)
+          ? 3
+          : 0;
+    return (
+      (item.must_ask ? 10 : 0) +
+      (item.risk_tier === "critical" ? 5 : item.risk_tier === "high" ? 2 : 0) +
+      domainBoost
+    );
+  };
+
+  const candidatesByPack = new Map<string, LoadedQuestion[]>();
+  const seenCriteria = new Set<string>(existingCriteria);
+
+  for (const q of questions) {
+    if (q.status !== "active") continue;
+    const pack = packIdFromSourceFile(q.source_file);
+    if (!packSet.has(pack)) continue;
+    const primaryCriterion = q.criteria[0];
+    if (!primaryCriterion || seenCriteria.has(primaryCriterion)) continue;
+    if (
+      denyPayments &&
+      (pack === "payments" || /^(?:payments|billing|subscription)\b/i.test(primaryCriterion))
+    ) {
+      continue;
+    }
+    if (!corpusAppliesWhenMatches(q, packSet, combinedContext, denyPayments)) continue;
+    if (!q.must_ask && q.risk_tier !== "critical" && q.risk_tier !== "high") continue;
+    seenCriteria.add(primaryCriterion);
+    const list = candidatesByPack.get(pack) ?? [];
+    list.push(q);
+    candidatesByPack.set(pack, list);
+  }
+
+  for (const list of candidatesByPack.values()) {
+    list.sort((a, b) => score(b) - score(a));
+  }
+
+  const perPackQuota = new Map<string, number>([
+    ["payments", 2],
+    ["web", 2],
+    ["auth", 2],
+    ["data", 1],
+    ["privacy-scale-obs", 1],
+    ["notifications", 1],
+    ["api", 1],
+    ["core", 1],
+  ]);
+  const selected: LoadedQuestion[] = [];
+  const selectedIds = new Set<string>();
+  const packOrder = [
+    "payments",
+    "web",
+    "auth",
+    "notifications",
+    "api",
+    "privacy-scale-obs",
+    "data",
+    "core",
+    ...packSet,
+  ];
+
+  for (const pack of packOrder) {
+    if (selected.length >= limit) break;
+    const pool = candidatesByPack.get(pack);
+    if (!pool || pool.length === 0) continue;
+    const quota = perPackQuota.get(pack) ?? 1;
+    let taken = 0;
+    for (const q of pool) {
+      if (selected.length >= limit || taken >= quota) break;
+      if (selectedIds.has(q.id)) continue;
+      selected.push(q);
+      selectedIds.add(q.id);
+      taken += 1;
+    }
+  }
+
+  if (selected.length < limit) {
+    const remaining = [...candidatesByPack.values()]
+      .flat()
+      .filter((q) => !selectedIds.has(q.id))
+      .sort((a, b) => score(b) - score(a));
+    for (const q of remaining) {
+      if (selected.length >= limit) break;
+      selected.push(q);
+      selectedIds.add(q.id);
+    }
+  }
+  return selected;
+}
+
+export function selectActiveSeams(
+  seams: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly activates_when: readonly string[];
+    readonly rules_activated: readonly string[];
+  }[],
+  activatedPacks: readonly string[],
+  transcript: string,
+) {
+  const tokens = new Set<string>([...activatedPacks]);
+  if (/\b(?:auth|login|otp|signup|session)\b/i.test(transcript)) tokens.add("auth");
+  if (/\b(?:auth|login|signup|session)\b/i.test(transcript)) tokens.add("authn");
+  if (/\b(?:photo|image|upload|media|file)\b/i.test(transcript)) tokens.add("storage");
+  if (/\b(?:db|sqlite|sql|profile|match|product)\b/i.test(transcript)) tokens.add("data");
+  if (/\b(?:web|page|form|swipe|react|next\.?js|ui)\b/i.test(transcript)) tokens.add("route");
+  if (/\b(?:payment|checkout|stripe|buy now|order)\b/i.test(transcript)) tokens.add("payment");
+  return seams.filter((seam) => {
+    const hay = `${seam.title} ${seam.activates_when.join(" ")}`.toLowerCase();
+    return [...tokens].some((tok) => hay.includes(tok));
+  });
+}

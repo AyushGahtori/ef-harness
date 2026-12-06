@@ -1,0 +1,442 @@
+/** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
+
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
+import {
+  GitWorkspace,
+  Phase0ExecutionController,
+  createPhase0Stack,
+  type Phase0RunResult,
+} from "@ef-harness/planner";
+import { providerRoute } from "../models/provider-relay.js";
+import { openEnforcingSelector } from "./host-sandbox.js";
+import { ApprovalGateStore } from "../pipeline/approval-gate.js";
+import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { BuildCoordinator, BuildRunOptions, BuildRunResult } from "./build-coordinator.js";
+import {
+  buildScheduleGraph,
+  META_SANDBOX_UNSANDBOXED,
+  type PlannedTaskRow,
+  projectDataDirOf,
+  removeDirectoryWithRetry,
+  toProjectKind,
+  toTaskHoldReason,
+} from "./build-coordinator-support.js";
+
+export async function executeBuildLoop(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  options: BuildRunOptions,
+): Promise<BuildRunResult> {
+  const probe = await self.probeRuntime(options.binaryPath, runtime, {
+    ...(options.preferredRuntime !== undefined
+      ? { preferredRuntime: options.preferredRuntime }
+      : {}),
+    ...(options.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+  });
+  const acceptedTaskIds: string[] = [];
+  const failedTaskIds: string[] = [];
+  const heldTaskIds = new Set<string>();
+  const integrationCommits: Record<string, string> = {};
+  /** Per task: the `harness/f/<feature>` tip its verified leaf was squashed onto. */
+  const featureCommits: Record<string, string> = {};
+  let gate0Result: Phase0RunResult | null = null;
+
+  self.opts.projectRuntime.setPhase("building");
+
+  await self.ensureGitIntegrationRepo(runtime.workspaceDir);
+  const git = new GitWorkspace(runtime.workspaceDir, path.join(projectDataDirOf(runtime), "slots"));
+
+  const planSnapshot = self.opts.pipelineOrchestrator.readPlanSnapshot(runtime.stateDb);
+  if (!options.skipPhase0) {
+    gate0Result = await self.runPhase0IfNeeded(runtime, planSnapshot);
+    if (gate0Result && gate0Result.status !== "gate0_pass") {
+      const result: BuildRunResult = {
+        status: "failed",
+        runtimeMode: probe.activeRuntime,
+        fallbackActive: probe.fallbackActive,
+        acceptedTaskIds,
+        failedTaskIds,
+        heldTaskIds: [...heldTaskIds],
+        integrationCommits,
+        gate0Result,
+        finalAudit: {
+          ran: false,
+          runId: null,
+          reason: "completion wave did not run: phase 0 did not pass",
+        },
+        message: `Phase 0 did not pass (${gate0Result.status}).`,
+      };
+      self.lastRunResult = result;
+      return result;
+    }
+  }
+
+  await self.ensureIntegrationBranch(runtime.workspaceDir);
+  const governor = await ThreePoolCapacityScheduler.create({
+    totalRamGb: self.totalRamGb,
+    dagDisjointWidth: 4,
+  });
+  const maxRetries = Math.max(0, options.maxRetriesPerTask ?? 2);
+  const retryCounts = new Map<string, number>();
+  const inFlightFailures = new Set<string>();
+
+  try {
+    while (!self.paused && !self.stopped) {
+      const allTasks = self.loadWaveTasks(runtime.stateDb);
+      const activeHolds = self.loadActiveHolds(runtime.stateDb);
+      for (const heldId of activeHolds) heldTaskIds.add(heldId);
+
+      const completedIds = allTasks
+        .filter((t) => t.state === "ACCEPTED" || t.state === "MERGED_TO_FEATURE")
+        .map((t) => t.taskId);
+      for (const id of completedIds) {
+        if (!acceptedTaskIds.includes(id)) acceptedTaskIds.push(id);
+      }
+
+      const pendingTasks = allTasks.filter(
+        (t) =>
+          t.state !== "ACCEPTED" &&
+          t.state !== "MERGED_TO_FEATURE" &&
+          !inFlightFailures.has(t.taskId),
+      );
+      if (pendingTasks.length === 0) break;
+
+      const runnable = pendingTasks.filter((t) => !activeHolds.has(t.taskId));
+      if (runnable.length === 0) break;
+
+      const baseCommitSha = git.head("harness/integration");
+      const graph = buildScheduleGraph(allTasks, baseCommitSha);
+      const heldRecords = [...activeHolds].map((taskId) => ({
+        taskId,
+        reason: toTaskHoldReason("user_pause"),
+        source: "state.db",
+        createdAtMs: self.now(),
+      }));
+      const admissions = self.scheduler.scheduleReadyWave(graph, options.preset ?? "balanced", {
+        hardwarePoolCap: governor.warmExecutionCap,
+        worktreeSlotCap: governor.warmExecutionCap,
+        governorPressure: governor.currentPressure(),
+        completedTaskIds: completedIds,
+        holds: heldRecords,
+        nowMs: self.now(),
+      });
+
+      const runnableMap = new Map(allTasks.map((t) => [t.taskId, t] as const));
+      const waveTasks = admissions
+        .map((a) => runnableMap.get(a.taskId))
+        .filter((t): t is PlannedTaskRow =>
+          Boolean(t && !activeHolds.has(t.taskId) && !inFlightFailures.has(t.taskId)),
+        );
+
+      const selected =
+        waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds));
+      if (selected.length === 0) break;
+
+      const pacingBridge = self.getAllowancePacing(runtime.projectId);
+      const keyInfo = await self.readVaultKeyInMemory(runtime);
+      const pacingProvider = keyInfo?.provider ?? "openai";
+      const pacingConnectionId = `conn-${pacingProvider}`;
+      const pacingModelId = providerRoute(pacingProvider).model;
+
+      const admittedTasks: Array<{ readonly task: PlannedTaskRow; readonly grantId: string }> = [];
+      for (const task of selected) {
+        const admission = await pacingBridge.gateSchedulerAdmission({
+          governor,
+          connectionId: pacingConnectionId,
+          provider: pacingProvider,
+          modelId: pacingModelId,
+          taskId: task.taskId,
+        });
+        if (!admission.allowed || !admission.grantId) {
+          heldTaskIds.add(task.taskId);
+          self.emit([
+            {
+              type: "build.task_debug",
+              payload: {
+                taskId: task.taskId,
+                reason: admission.reason ?? "allowance_pacing_throttled",
+                pacingState: admission.pacingState,
+                thinkingCap: governor.thinkingCap(),
+              },
+            },
+          ]);
+        } else {
+          admittedTasks.push({ task, grantId: admission.grantId });
+        }
+      }
+
+      if (admittedTasks.length === 0) {
+        break;
+      }
+
+      self.emit([
+        {
+          type: "build.wave_scheduled",
+          payload: {
+            waveTaskIds: admittedTasks.map((entry) => entry.task.taskId),
+            executionCap: governor.warmExecutionCap,
+            thinkingCap: governor.thinkingCap(),
+            pressure: governor.currentPressure(),
+          },
+        },
+      ]);
+
+      const waveOutcomes = await Promise.all(
+        admittedTasks.map(async ({ task, grantId }) => {
+          try {
+            return await self.runSingleTask(
+              runtime,
+              git,
+              governor,
+              probe,
+              task,
+              options,
+              retryCounts,
+            );
+          } finally {
+            await pacingBridge
+              .completeGrant({
+                connectionId: pacingConnectionId,
+                grantId,
+                modelId: pacingModelId,
+                tokensIn: 1_000,
+                tokensOut: 500,
+              })
+              .catch(() => undefined);
+          }
+        }),
+      );
+
+      let progressed = false;
+      for (const outcome of waveOutcomes) {
+        if (outcome.outcome === "accepted") {
+          progressed = true;
+          if (!acceptedTaskIds.includes(outcome.taskId)) acceptedTaskIds.push(outcome.taskId);
+          // `integrationSha` from a leaf is the feature-branch tip; integration is recorded only
+          // after the merge queue lands the feature.
+          if (outcome.integrationSha) featureCommits[outcome.taskId] = outcome.integrationSha;
+        } else if (outcome.outcome === "retry") {
+          const tries = retryCounts.get(outcome.taskId) ?? 0;
+          if (tries <= maxRetries) {
+            progressed = true;
+          } else {
+            inFlightFailures.add(outcome.taskId);
+            if (!failedTaskIds.includes(outcome.taskId)) failedTaskIds.push(outcome.taskId);
+          }
+        } else if (outcome.outcome === "held") {
+          heldTaskIds.add(outcome.taskId);
+        } else {
+          inFlightFailures.add(outcome.taskId);
+          if (!failedTaskIds.includes(outcome.taskId)) failedTaskIds.push(outcome.taskId);
+        }
+      }
+
+      if (!progressed || self.paused || self.stopped) break;
+    }
+  } finally {
+    await self.disposeAdapters();
+    self.disposeCheckSandboxes();
+  }
+
+  // Feature boundary: accepted features are merged into harness/integration by the serialized
+  // merge queue, never by the leaf integrator. `landed` is the only source of integration SHAs.
+  if (!self.paused && !self.stopped && failedTaskIds.length === 0 && acceptedTaskIds.length > 0) {
+    const landing = await self.landAcceptedFeatures(
+      runtime,
+      git,
+      self.loadWaveTasks(runtime.stateDb),
+      acceptedTaskIds,
+    );
+    for (const [featureId, sha] of Object.entries(landing.landed)) {
+      for (const task of self.loadWaveTasks(runtime.stateDb)) {
+        if (task.featureId === featureId && acceptedTaskIds.includes(task.taskId)) {
+          integrationCommits[task.taskId] = sha;
+        }
+      }
+    }
+    if (Object.keys(landing.landed).length === 0) {
+      self.emit([
+        {
+          type: "build.feature_refused",
+          payload: { featureId: null, refused: landing.refused, reason: "no_feature_landed" },
+        },
+      ]);
+    }
+  }
+
+  let finalPhaseStatus: "completed" | "paused" | "stopped" | "failed" = self.stopped
+    ? "stopped"
+    : self.paused
+      ? "paused"
+      : failedTaskIds.length > 0
+        ? "failed"
+        : "completed";
+
+  const finalAudit =
+    finalPhaseStatus === "completed"
+      ? await self.completionAudit(
+          runtime,
+          git,
+          integrationCommits,
+          planSnapshot.projectKind,
+          options,
+        )
+      : {
+          ran: false,
+          runId: null,
+          reason: `completion wave did not run: build status is ${finalPhaseStatus}`,
+        };
+
+  const blockingAuditFindings = finalAudit.blockingFindingCount ?? 0;
+  if (finalPhaseStatus === "completed" && finalAudit.ran && blockingAuditFindings > 0) {
+    finalPhaseStatus = "failed";
+  }
+
+  if (finalPhaseStatus === "completed") {
+    new ApprovalGateStore(runtime.stateDb, self.now).markFirstBuildCompleted();
+    self.opts.projectRuntime.setPhase("complete");
+  } else if (finalPhaseStatus === "paused") {
+    self.opts.projectRuntime.setPhase("paused");
+  }
+
+  const summary: BuildRunResult = {
+    status: finalPhaseStatus,
+    runtimeMode: probe.activeRuntime,
+    fallbackActive: probe.fallbackActive,
+    acceptedTaskIds,
+    failedTaskIds,
+    heldTaskIds: [...heldTaskIds],
+    integrationCommits,
+    gate0Result,
+    finalAudit,
+    message:
+      finalPhaseStatus === "completed"
+        ? `Build completed (${acceptedTaskIds.length} accepted).`
+        : finalPhaseStatus === "paused"
+          ? "Build paused safely."
+          : finalPhaseStatus === "stopped"
+            ? "Build stopped cleanly."
+            : blockingAuditFindings > 0
+              ? `Build failed final audit (${blockingAuditFindings} unwaived critical/high finding(s)).`
+              : `Build finished with ${failedTaskIds.length} failed task(s).`,
+  };
+  self.lastRunResult = summary;
+  if (self.codingStartedAt !== null) {
+    const elapsedMs = Math.max(0, self.now() - self.codingStartedAt);
+    self.codingStartedAt = null;
+    self.emit([
+      {
+        type: "pipeline.stage",
+        payload: {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          stage: "coding",
+          status: finalPhaseStatus === "completed" ? "complete" : "failed",
+          elapsedMs,
+        },
+      },
+    ]);
+  }
+  self.emit([{ type: "build.completed", payload: { ...summary } }]);
+  return summary;
+}
+
+export async function runPhase0IfNeeded(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  planSnapshot: PersistedPlanSnapshot,
+): Promise<Phase0RunResult | null> {
+  const existingGate = runtime.stateDb.getMeta("phase0_gate0_status");
+  if (existingGate === "gate0_pass") return null;
+
+  const dataDir = projectDataDirOf(runtime);
+  // Phase 0 must run with HEAD attached to `harness/integration`, and the harness must never
+  // switch the developer's own checkout. An attached linked worktree gives both: a real branch
+  // checkout outside the workspace, removed again when the gate finishes.
+  const integrationWorktree = path.join(dataDir, "phase0-integration");
+  removeDirectoryWithRetry(integrationWorktree);
+  const added = spawnSync(
+    "git",
+    [
+      "-C",
+      runtime.workspaceDir,
+      "worktree",
+      "add",
+      "--force",
+      integrationWorktree,
+      "harness/integration",
+    ],
+    { encoding: "utf8", windowsHide: true },
+  );
+  if (added.status !== 0) {
+    const detail = (added.stderr || added.stdout || `exit code ${String(added.status)}`).trim();
+    throw new Error(
+      `Failed to create Phase 0 integration worktree at ${integrationWorktree}: ${detail}`,
+    );
+  }
+  const phase0Root = integrationWorktree;
+  self.emit([
+    {
+      type: "build.task_debug",
+      payload: {
+        phase0Worktree: {
+          path: phase0Root,
+          attached: String(
+            spawnSync("git", ["-C", phase0Root, "rev-parse", "--abbrev-ref", "HEAD"], {
+              encoding: "utf8",
+              windowsHide: true,
+            }).stdout ?? "",
+          ).trim(),
+        },
+      },
+    },
+  ]);
+  const choice =
+    self.sandboxChoice ??
+    (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+  self.sandboxChoice = choice;
+  const stack = await createPhase0Stack({
+    root: phase0Root,
+    statePath: path.join(dataDir, "phase0-state.json"),
+    slotsRoot: path.join(dataDir, "phase0-slots"),
+    initRepo: false,
+    baseline: null,
+    now: self.now,
+    runUnsandboxed: choice.unsandboxedOptIn,
+    stackOverview: `${runtime.title} ${planSnapshot.projectKind ?? ""}`.trim(),
+  });
+  try {
+    const controller: Phase0ExecutionController = stack.controller;
+    const result = await controller.run({
+      projectId: runtime.projectId,
+      projectKind: toProjectKind(planSnapshot.projectKind),
+    });
+    runtime.stateDb.setMeta("phase0_gate0_status", result.status);
+    self.emit([
+      {
+        type: "build.phase0",
+        payload: { status: result.status, wave1Unlocked: result.wave1Unlocked },
+      },
+    ]);
+    return result;
+  } finally {
+    await stack.dispose();
+    if (added.status === 0) {
+      spawnSync(
+        "git",
+        ["-C", runtime.workspaceDir, "worktree", "remove", "--force", integrationWorktree],
+        {
+          cwd: runtime.workspaceDir,
+          windowsHide: true,
+        },
+      );
+      spawnSync("git", ["-C", runtime.workspaceDir, "worktree", "prune"], {
+        cwd: runtime.workspaceDir,
+        windowsHide: true,
+      });
+    }
+  }
+}

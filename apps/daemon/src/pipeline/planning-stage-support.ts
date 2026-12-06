@@ -1,0 +1,494 @@
+/** Module-level constants and helpers shared by PlanningStage and its method groups. */
+
+import { ORACLE_AUTHOR_GUIDE_PROMPT } from "../prompts/feature-planning.js";
+import { FEATURE_PLANNER_GUIDE_PROMPT } from "../prompts/feature-planning.js";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  FeaturePlanningSession,
+  type ArchitectureContext,
+  type EndpointInput,
+  type FeaturePlanDocument,
+  type HeldBackCase,
+  type FeaturePlanModelRoster,
+  type OwnershipMap,
+  type SealReceipt,
+} from "@ef-harness/planner";
+import type { ModelSession } from "../models/model-session.js";
+import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
+import type {
+  CompiledTaskSummary,
+  PlanningContractSpec,
+  PlanningFeatureSpec,
+  PlanningRequirementSpec,
+} from "./planning-stage.js";
+
+export const DEFAULT_ROSTER: FeaturePlanModelRoster = {
+  families: [
+    {
+      id: "planner-family",
+      models: [
+        { id: "planner-senior", tier: "senior" },
+        { id: "planner-mid", tier: "mid" },
+        { id: "planner-cheap", tier: "cheap" },
+      ],
+    },
+    {
+      id: "oracle-family",
+      models: [
+        { id: "oracle-senior", tier: "senior" },
+        { id: "oracle-mid", tier: "mid" },
+      ],
+    },
+  ],
+};
+
+/**
+ * Conservative default ceiling on compiled wave-1 leaf tasks for the whole wave.
+ *
+ * Spec expansion rewrites each interview criterion into a matrix of requirement specs (~200 specs
+ * for a settled 10-criterion interview). Expansion cells are acceptance coverage, not units of
+ * work: turning every spec into its own leaf task, documentation shard, and worker session made a
+ * small app cost ~200 sessions, which no real build envelope can fund. The ceiling is divided
+ * across the active features, and requirement specs are grouped into slice leaves — one leaf per
+ * (feature × matrix/screen/flow) where the cells carry that grouping — so each leaf implements a
+ * coherent slice. Grouped requirements keep exactly one implementing task and at least one check.
+ */
+/**
+ * Safety bound only. The real wave size is derived from the project context (requirement volume and
+ * feature count) so a small site plans a handful of tasks and a large product plans hundreds.
+ */
+export const DEFAULT_MAX_LEAF_TASKS_TOTAL = 16;
+
+/** Requirement specs a single leaf task is expected to cover; the wave size scales with this ratio. */
+export const SPECS_PER_LEAF_TASK = 6;
+
+/** Floor for a tiny project so the wave is still a real breakdown rather than one mega task. */
+export const MIN_LEAF_TASKS = 4;
+
+/**
+ * Derives the wave size from project context instead of a constant: a small site plans a handful of
+ * tasks, a large product plans hundreds, and the safety bound only prevents runaway plans.
+ */
+export function adaptiveLeafTaskBudget(
+  specCount: number,
+  featureCount: number,
+  safety = 400,
+): number {
+  const byVolume = Math.ceil(Math.max(0, specCount) / SPECS_PER_LEAF_TASK);
+  return Math.min(safety, Math.max(MIN_LEAF_TASKS, featureCount, byVolume));
+}
+
+/**
+ * Default planning time-box. Past it the stage stops expanding task briefs (and refuses outright if
+ * the plan is not traceable yet) instead of spending minutes compiling paperwork.
+ */
+/**
+ * Thinking time is part of the product: a deep plan may legitimately take many minutes, so the
+ * default budget is generous (30 min) and only an explicit override can make it shorter.
+ */
+export const DEFAULT_PLANNING_DEADLINE_MS = 1_800_000;
+
+/** Keeps every fulfilled feature in a parallel planning batch, then reports the first rejection. */
+export function collectSettled<T>(settled: readonly PromiseSettledResult<T>[]): {
+  readonly fulfilled: T[];
+  readonly firstFailure: unknown;
+} {
+  const fulfilled: T[] = [];
+  let firstFailure: unknown;
+  for (const item of settled) {
+    if (item.status === "fulfilled") fulfilled.push(item.value);
+    else if (firstFailure === undefined) firstFailure = item.reason;
+  }
+  return { fulfilled, firstFailure };
+}
+
+export const FEATURE_PLANNER_SCHEMA_GUIDE = FEATURE_PLANNER_GUIDE_PROMPT.text;
+
+export const ORACLE_AUTHOR_SCHEMA_GUIDE = ORACLE_AUTHOR_GUIDE_PROMPT.text;
+
+export interface ArchitectureFacts {
+  readonly stack: readonly {
+    readonly name: string;
+    readonly version?: string;
+    readonly boundary?: string;
+  }[];
+  readonly conventions: readonly string[];
+  readonly errorEnvelope: string | undefined;
+  readonly adrs: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** The feature's one root: its first write path without the trailing glob, else `src/<slug>`. */
+export function featureRootOf(feature: {
+  readonly id: string;
+  readonly slug?: string;
+  readonly writePaths?: readonly string[];
+}): string {
+  const first = (feature.writePaths ?? []).find((entry) => entry.trim().length > 0);
+  const cleaned = first
+    ?.replaceAll("\\", "/")
+    .replace(/\/\*\*$/, "")
+    .replace(/\/\*$/, "")
+    .replace(/\/+$/, "");
+  if (cleaned !== undefined && cleaned.length > 0 && !/\.[A-Za-z0-9]+$/.test(cleaned))
+    return cleaned;
+  if (cleaned !== undefined && cleaned.length > 0)
+    return (
+      cleaned.slice(0, Math.max(0, cleaned.lastIndexOf("/"))) || `src/${feature.slug ?? feature.id}`
+    );
+  return `src/${feature.slug ?? feature.id.replace(/^F-/, "").toLowerCase()}`;
+}
+
+/** Features that must be built before this one: declared dependencies plus the ownership map's edges. */
+export function upstreamFeaturesOf(
+  feature: PlanningFeatureSpec,
+  map: OwnershipMap | null,
+): string[] {
+  const upstream = new Set(feature.dependsOn ?? []);
+  for (const edge of map?.featureEdges ?? []) {
+    if (edge.to === feature.id) upstream.add(edge.from);
+  }
+  upstream.delete(feature.id);
+  return [...upstream].sort();
+}
+
+function splitEndpoint(contract: PlanningContractSpec): {
+  method: string | undefined;
+  route: string;
+} {
+  const match = /^(GET|POST|PUT|PATCH|DELETE)\s+(\/\S*)$/i.exec(contract.route.trim());
+  return match
+    ? { method: match[1]?.toUpperCase(), route: match[2] ?? contract.route }
+    : { method: contract.method?.toUpperCase(), route: contract.route.trim() };
+}
+
+function endpointOf(contract: PlanningContractSpec): EndpointInput | null {
+  const { method, route } = splitEndpoint(contract);
+  if (!route.startsWith("/")) return null;
+  return {
+    ...(method !== undefined ? { method } : {}),
+    route,
+    contractId: contract.id,
+    ...(contract.responseType !== undefined ? { responseType: contract.responseType } : {}),
+    ...(contract.statuses !== undefined ? { statuses: contract.statuses } : {}),
+  };
+}
+
+/**
+ * What the feature planner is told about the architecture: stack, its one root, conventions, the
+ * endpoints it owns and consumes (with statuses), and what upstream features export. Sorted for a
+ * stable prompt prefix.
+ */
+export function buildFeatureArchitectureContext(input: {
+  readonly feature: PlanningFeatureSpec;
+  readonly contracts: readonly PlanningContractSpec[];
+  readonly facts: ArchitectureFacts;
+  readonly upstream: readonly string[];
+  readonly exportsByFeature: ReadonlyMap<string, readonly string[]>;
+}): ArchitectureContext {
+  const owned = input.contracts
+    .filter((c) => c.featureId === input.feature.id)
+    .flatMap((c) => endpointOf(c) ?? []);
+  const consumed = input.contracts
+    .filter(
+      (c) => c.featureId !== input.feature.id && (c.consumers ?? []).includes(input.feature.id),
+    )
+    .flatMap((c) => endpointOf(c) ?? []);
+  const upstreamExports = input.upstream.map((featureId) => {
+    const produced = input.contracts
+      .filter((c) => c.featureId === featureId)
+      .map((c) => c.schemaName);
+    const planned = input.exportsByFeature.get(featureId) ?? [];
+    return { feature: featureId, exports: [...new Set([...planned, ...produced])].sort() };
+  });
+  return {
+    featureRoot: featureRootOf(input.feature),
+    stack: input.facts.stack,
+    conventions: input.facts.conventions,
+    ...(input.facts.errorEnvelope !== undefined
+      ? { errorEnvelope: input.facts.errorEnvelope }
+      : {}),
+    ownedEndpoints: owned,
+    consumedEndpoints: consumed,
+    upstreamExports,
+    adrs: input.facts.adrs,
+  };
+}
+
+export const MAX_FEATURE_REPAIRS = 2;
+
+export interface FeatureSessionFactory {
+  sessionFor(role: string, featureId: string): ModelSession;
+}
+
+/**
+ * Applies a patch-shaped repair response to the previous output. A full replacement (it carries
+ * `schema`) is accepted as is. Returns the new output, or the reason it cannot be used.
+ */
+export function applyPatchedOutput(
+  response: Record<string, unknown> | undefined,
+  base: Record<string, unknown>,
+): Record<string, unknown> | string {
+  if (response === undefined) return "the response was not JSON";
+  if ("schema" in response && !("patch" in response)) return response;
+  try {
+    const next: unknown = applyJsonPatch(base, parsePatchResponse(response));
+    return isJsonRecord(next) ? next : "the patched output is not an object";
+  } catch (error) {
+    return error instanceof JsonPatchError
+      ? error.message
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  }
+}
+
+export function featureIdFromModelInput(input: unknown): string {
+  if (isJsonRecord(input) && typeof input.featureId === "string" && input.featureId.length > 0)
+    return input.featureId;
+  return "feature";
+}
+
+export function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function toPlannerRequirementInput(
+  req: PlanningRequirementSpec,
+  feature: PlanningFeatureSpec,
+): Parameters<FeaturePlanningSession["planAndSeal"]>[0]["requirements"][number] {
+  const slug = (feature.slug ?? feature.id.replace(/^F-/, "")).toLowerCase();
+  const touches = toTouchTags(
+    req.touches ?? (req.kind === "api" ? ["route"] : ["interactive_ui", "form_input"]),
+  );
+  return {
+    id: req.id,
+    title: req.title,
+    ears: req.ears,
+    oracleSketch: req.oracleSketch,
+    touches,
+    trivial: req.trivial ?? false,
+    nodeKind: req.nodeKind ?? "spec_item",
+    kind: req.kind ?? (feature.surface === "api" ? "api" : "ui"),
+    entryPoint:
+      req.entryPoint ?? (req.kind === "api" ? `POST /api/${slug}` : `role=button[name=Save]`),
+    files: [...(req.files ?? [`src/${slug}/${safeToken(req.id)}.ts`])],
+    contractId: req.contractId ?? null,
+    entityId: req.entityId ?? null,
+    ruleId: req.ruleId ?? null,
+  };
+}
+
+export function toTouchTags(
+  raw: readonly string[],
+): Parameters<FeaturePlanningSession["planAndSeal"]>[0]["requirements"][number]["touches"] {
+  return raw as Parameters<
+    FeaturePlanningSession["planAndSeal"]
+  >[0]["requirements"][number]["touches"];
+}
+
+/**
+ * Stage bound resolution. The bound is a safety valve, so an unusable value (0, negative, NaN)
+ * falls back to the configured/parent bound instead of disabling the bound silently.
+ */
+export function resolveLeafTaskBound(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  const bound = Math.floor(value);
+  return bound >= 1 ? bound : fallback;
+}
+
+/** Explicit bound or `undefined`; unusable values fall through to the computed wave bound. */
+export function resolveOptionalLeafTaskBound(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value)) return undefined;
+  const bound = Math.floor(value);
+  return bound >= 1 ? bound : undefined;
+}
+
+/** Time-box resolution; 0 is legal and means "deadline already blown" (fail closed). */
+export function resolvePlanningDeadlineMs(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.floor(value));
+}
+
+/**
+ * Default wave execution envelope for the paperwork ratio gate.
+ *
+ * `FeatureArchitectureSynthesizer` refuses a wave whose paperwork exceeds
+ * `FEATURE_ARCH_PAPERWORK_SHARE` (5%) of `waveTokenBudget`. Paperwork grows with the number of
+ * requirement specs (~350 tokens of shard text each), so a fixed envelope silently refuses any
+ * plan larger than ~28 requirements. Each requirement needs roughly 7k tokens of build work for
+ * its own paperwork to fit inside the 5% share, so the default envelope follows the plan size
+ * while staying at the 200k floor for small plans.
+ */
+export function defaultWaveTokenBudget(requirementCount: number): number {
+  const perRequirement = 8_000;
+  return Math.max(200_000, Math.max(0, requirementCount) * perRequirement);
+}
+
+export function toSafeMicroUsd(value: bigint): number {
+  if (value <= 0n) return 0;
+  if (value >= BigInt(Number.MAX_SAFE_INTEGER)) return Number.MAX_SAFE_INTEGER;
+  return Number(value);
+}
+
+export function encodeBigInts(value: unknown): unknown {
+  if (typeof value === "bigint") return { $u: value.toString() };
+  if (Array.isArray(value)) return value.map((item) => encodeBigInts(item));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) out[key] = encodeBigInts(item);
+    return out;
+  }
+  return value;
+}
+
+function safeToken(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned.length > 0 ? cleaned : "item";
+}
+
+export function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function parseJsonRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value !== "string" || value.length === 0) return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
+
+export function verifyCrossWaveConsistency(args: {
+  readonly plannedWaves: readonly {
+    readonly index: number;
+    readonly featureIds: readonly string[];
+  }[];
+  readonly plannedSpecs: readonly PlanningFeatureSpec[];
+  readonly featurePlans: readonly FeaturePlanDocument[];
+  readonly sealReceipts: readonly SealReceipt[];
+  readonly compiledTasks: readonly CompiledTaskSummary[];
+  readonly waveIndexByFeature: ReadonlyMap<string, number>;
+}): string[] {
+  const errors: string[] = [];
+  const planByFeature = new Set(args.featurePlans.map((plan) => plan.featureId));
+  const receiptByFeature = new Set(args.sealReceipts.map((receipt) => receipt.featureId));
+  const activeFeatureIds = new Set(args.plannedSpecs.map((spec) => spec.id));
+  const tasksByFeature = new Map<string, CompiledTaskSummary[]>();
+  for (const task of args.compiledTasks) {
+    if (task.band === "phase0") continue;
+    const list = tasksByFeature.get(task.featureId) ?? [];
+    list.push(task);
+    tasksByFeature.set(task.featureId, list);
+  }
+
+  for (const wave of args.plannedWaves) {
+    if (wave.featureIds.length === 0) continue;
+    for (const featureId of wave.featureIds) {
+      if (!planByFeature.has(featureId)) {
+        errors.push(
+          `Cross-wave consistency: feature ${featureId} (wave ${String(wave.index)}) is missing a feature plan.`,
+        );
+      }
+      if (!receiptByFeature.has(featureId)) {
+        errors.push(
+          `Cross-wave consistency: feature ${featureId} (wave ${String(wave.index)}) is missing a sealed check receipt.`,
+        );
+      }
+      const featureTasks = tasksByFeature.get(featureId) ?? [];
+      if (featureTasks.length === 0) {
+        errors.push(
+          `Cross-wave consistency: feature ${featureId} (wave ${String(wave.index)}) compiled zero tasks.`,
+        );
+      }
+      for (const task of featureTasks) {
+        if (task.writeScope.length === 0) {
+          errors.push(`Cross-wave consistency: task ${task.taskId} has an empty writeScope.`);
+        }
+      }
+    }
+  }
+
+  for (const spec of args.plannedSpecs) {
+    const specWave = args.waveIndexByFeature.get(spec.id) ?? 1;
+    for (const dep of spec.dependsOn ?? []) {
+      if (!activeFeatureIds.has(dep)) {
+        errors.push(
+          `Cross-wave consistency: feature ${spec.id} depends on unknown/unplanned feature ${dep}.`,
+        );
+        continue;
+      }
+      const depWave = args.waveIndexByFeature.get(dep) ?? 1;
+      if (depWave > specWave) {
+        errors.push(
+          `Cross-wave consistency: feature ${spec.id} (wave ${String(specWave)}) depends on later-wave feature ${dep} (wave ${String(depWave)}).`,
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+export function isHeldBackCase(value: unknown): value is HeldBackCase {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as { checkId?: unknown; requirementIds?: unknown };
+  return typeof record.checkId === "string" && Array.isArray(record.requirementIds);
+}
+
+export function cachedFeatureStillMatches(cached: {
+  readonly featurePlan: { readonly featureId: string };
+}): boolean {
+  return cached.featurePlan.featureId.length > 0;
+}
+
+export function specItemId(id: string): string {
+  if (id.startsWith("SI-") || id.startsWith("rule:") || id.startsWith("spec:")) return id;
+  return `SI-${id}`;
+}
+
+export function readCheckpointDraft(
+  projectDataDir: string,
+  onWarn?: (event: string, error: unknown) => void,
+): unknown {
+  const file = path.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
+  if (!fs.existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      stages?: { architecture?: { accepted?: { synthesis?: { lastDraftRaw?: string } } } };
+    };
+    const raw = parsed.stages?.architecture?.accepted?.synthesis?.lastDraftRaw;
+    if (typeof raw !== "string" || raw.length === 0) return null;
+    return JSON.parse(raw) as unknown;
+  } catch (error) {
+    onWarn?.("planning-stage.read_checkpoint_draft.failed", error);
+    return null;
+  }
+}
+
+export function readFeaturePlanFiles(
+  dir: string,
+  onWarn?: (event: string, error: unknown) => void,
+): unknown[] {
+  if (!fs.existsSync(dir)) return [];
+  const plans: unknown[] = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      plans.push(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as unknown);
+    } catch (error) {
+      // A torn feature file is skipped; the checkpoint still holds the plan.
+      onWarn?.("planning-stage.read_feature_plan_files.failed", error);
+    }
+  }
+  return plans;
+}

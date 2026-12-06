@@ -1,0 +1,542 @@
+/** BuildCoordinator: integration branches, leaf commits and feature landing. */
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  createCompletenessGateRunner,
+  type ChangedFile,
+  type WorkspaceFile,
+} from "@ef-harness/completeness-gate";
+import { initializeNewRepo, inspectWorkspaceFolder } from "@ef-harness/git-engine";
+import {
+  FeatureIntegratorEngine,
+  InMemoryFeatureLifecycle,
+  ProjectMergeQueue,
+  createGitRefCas,
+  type FeatureIntegrationResult,
+  type LeafCommitInput,
+} from "@ef-harness/integrator";
+import { GitWorkspace } from "@ef-harness/planner";
+import { verifierLeafAudit } from "@ef-harness/verifier";
+import { openEnforcingSelector } from "./host-sandbox.js";
+import { collectAcceptancePlan } from "./acceptance-checks.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { BuildCoordinator } from "./build-coordinator.js";
+import {
+  evaluateScreenWorkspaceEvidence,
+  HARNESS_VERSION,
+  META_SANDBOX_UNSANDBOXED,
+  normalizePosixRel,
+  type PlannedTaskRow,
+  projectDataDirOf,
+  randomHex,
+  readChangedWorkspaceFiles,
+  wiringContentChecks,
+} from "./build-coordinator-support.js";
+
+/**
+ * Squashes one verified leaf onto `refs/heads/harness/f/<featureId>`.
+ *
+ * `mode: "m3_queue"` stops the integrator at `QUEUED_FOR_MERGE`: the leaf reaches the feature
+ * branch only, and `harness/integration` moves afterwards through `ProjectMergeQueue`. The DONE
+ * claims carry the real verification verdict, never a constant.
+ */
+export async function integrateLeafCommit(
+  self: BuildCoordinator,
+  repoPath: string,
+  task: PlannedTaskRow,
+  candidateSha: string,
+  checkId: string,
+  requirementId: string,
+  workspaceFiles: readonly WorkspaceFile[],
+  evidence: { readonly accepted: boolean; readonly screenBearing: boolean },
+): Promise<FeatureIntegrationResult> {
+  const lifecycle = new InMemoryFeatureLifecycle();
+  lifecycle.init(task.featureId, 1, "LEAVES_MERGED");
+  const engine = new FeatureIntegratorEngine();
+  const cas = createGitRefCas();
+  const leaf: LeafCommitInput = {
+    taskId: task.taskId,
+    sha: candidateSha,
+    objective: task.title,
+    requirementIds: [requirementId],
+    checkIds: [checkId],
+    writeScope: [...task.writeScope],
+    wiringNeeds: [],
+  };
+  const uiAudit = evidence.screenBearing
+    ? evaluateScreenWorkspaceEvidence(workspaceFiles, evidence.accepted)
+    : { accessibilityClean: true, layoutClean: true };
+  return engine.integrate({
+    repoPath,
+    featureId: task.featureId,
+    expectedEpoch: 1,
+    holder: `build-coordinator:${task.taskId}`,
+    mode: "m3_queue",
+    history: "preserve",
+    harnessVersion: HARNESS_VERSION,
+    leaves: [leaf],
+    sealedChecks: wiringContentChecks(checkId, workspaceFiles),
+    seamJourneys: [],
+    viewportChecks: [],
+    requirements: [
+      {
+        id: requirementId,
+        checkStatus: evidence.accepted ? "pass" : "fail",
+        waiverApproved: false,
+      },
+    ],
+    // The DONE gate only settles tasks that already landed on the feature branch
+    // (`MERGED_TO_FEATURE`); the leaf commit is merged onto the feature ref by the
+    // integrator immediately before it evaluates these conditions.
+    tasks: [
+      {
+        id: task.taskId,
+        state: "MERGED_TO_FEATURE",
+        briefVersion: 1,
+        currentBriefVersion: 1,
+        contractVersion: 1,
+        currentContractVersion: 1,
+      },
+    ],
+    earlierRegressions: [],
+    openContractChangeRequestIds: [],
+    // Screen-bearing tasks validate layout/accessibility markers on candidate UI files instead of auto-blocking.
+    accessibilityClean: uiAudit.accessibilityClean,
+    layoutClean: uiAudit.layoutClean,
+    lifecycle,
+    cas,
+    modelOutput: {
+      resolved_conflicts: [],
+      wiring_done: [],
+      rerun_checks: [],
+    },
+  });
+}
+
+/**
+ * The feature boundary. Every accepted feature is enqueued on the serialized
+ * `ProjectMergeQueue`, which merges `harness/f/<feature>` into `harness/integration` with
+ * `--no-ff`, runs the CombinedRegressionGate, and evaluates the seven DONE conditions. A refused
+ * feature stays on its own branch and is reported with the queue trace.
+ */
+export async function landAcceptedFeatures(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  tasks: readonly PlannedTaskRow[],
+  acceptedTaskIds: readonly string[],
+): Promise<{ readonly landed: Record<string, string>; readonly refused: Record<string, string> }> {
+  const landed: Record<string, string> = {};
+  const refused: Record<string, string> = {};
+  const dataDir = projectDataDirOf(runtime);
+  const choice =
+    self.sandboxChoice ??
+    (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+  self.sandboxChoice = choice;
+  const queue = new ProjectMergeQueue({
+    repo: runtime.workspaceDir,
+    stateFile: runtime.stateDbPath,
+    now: self.now,
+    telemetryDbPath: path.join(dataDir, "telemetry.db"),
+    artifactRoot: path.join(dataDir, "check-artifacts"),
+    isolation: choice.selector,
+    onCommitted: () => runtime.stateDb.adoptDataVersion(),
+  });
+  try {
+    // `recover()` also drops the ref lease and requeues STAGING rows; per the queue contract it
+    // belongs to startup/crash recovery, so it runs at most once per process.
+    if (!self.mergeQueueRecovered) {
+      self.mergeQueueRecovered = true;
+      queue.recover();
+    }
+    const accepted = new Set(acceptedTaskIds);
+    const featureIds = [...new Set(tasks.map((task) => task.featureId))];
+    const earlierDone: string[] = [];
+    for (const featureId of featureIds) {
+      if (self.paused || self.stopped) break;
+      const featureTasks = tasks.filter((task) => task.featureId === featureId);
+      if (featureTasks.length === 0) continue;
+      if (!featureTasks.every((task) => accepted.has(task.taskId))) continue;
+      const request = await self.buildMergeRequest(
+        runtime,
+        git,
+        featureId,
+        featureTasks,
+        earlierDone,
+      );
+      if (request === null) {
+        refused[featureId] = "feature branch has no landed leaf or no executable check";
+        continue;
+      }
+      try {
+        queue.enqueue(request);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/already landed/i.test(message)) {
+          earlierDone.push(featureId);
+          continue;
+        }
+        throw error;
+      }
+      const report = await queue.drain();
+      const hit = report.landed.find((item) => item.featureId === featureId);
+      if (hit !== undefined && hit.mergeSha.length > 0) {
+        landed[featureId] = hit.mergeSha;
+        earlierDone.push(featureId);
+        self.emit([
+          {
+            type: "build.feature_landed",
+            payload: {
+              featureId,
+              integrationSha: hit.mergeSha,
+              done: hit.done,
+              failedConditions: hit.failedConditions,
+            },
+          },
+        ]);
+      } else {
+        const evicted = report.evicted.find((item) => item.featureId === featureId) as
+          { readonly trace?: string } | undefined;
+        refused[featureId] = evicted?.trace ?? report.blocked ?? "merge queue refused the feature";
+        self.emit([
+          {
+            type: "build.feature_refused",
+            payload: {
+              featureId,
+              trace: refused[featureId],
+              failedConditions: hit?.failedConditions ?? [],
+              blocked: report.blocked,
+            },
+          },
+        ]);
+      }
+    }
+  } finally {
+    queue.close();
+  }
+  return { landed, refused };
+}
+
+/** Builds the merge request from real state: feature tip checks, scopes, and changed paths. */
+export async function buildMergeRequest(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  featureId: string,
+  featureTasks: readonly PlannedTaskRow[],
+  earlierDone: readonly string[],
+): Promise<Parameters<ProjectMergeQueue["enqueue"]>[0] | null> {
+  let tip: string;
+  try {
+    tip = git.head(`harness/f/${featureId}`);
+  } catch {
+    return null;
+  }
+  if (!/^[0-9a-f]{40}$/.test(tip)) return null;
+  const first = featureTasks[0];
+  if (first === undefined) return null;
+  const integrationBase = git.head("harness/integration");
+  const requirementIds = [
+    ...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds)),
+  ];
+  const plan = collectAcceptancePlan({
+    stateDb: runtime.stateDb,
+    taskId: first.taskId,
+    featureId,
+    requirementIds,
+  });
+  if (plan.checks.length === 0) return null;
+
+  // The planned journey check gates landing; fall back to every feature check when the plan was
+  // materialized before journey tagging existed.
+  const journeyChecks = plan.checks.filter((check) => check.gate === "feature_journey");
+  const checksToRun = journeyChecks.length > 0 ? journeyChecks : plan.checks;
+  const featureScopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
+  if (featureScopes.length === 0) {
+    self.emit([
+      { type: "build.feature_refused", payload: { featureId, reason: "missing_write_scope" } },
+    ]);
+    return null;
+  }
+  const sandbox = await self.createCheckSandbox(runtime);
+  let slot = "";
+  let checksPass = true;
+  const checkIds: string[] = [];
+  let staticAuditClean = false;
+  let auditedPaths: string[] = [];
+  let changedFiles: readonly ChangedFile[] = [];
+  try {
+    slot = git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
+    for (const spec of checksToRun) {
+      checkIds.push(spec.checkId);
+      const run = await sandbox.runner.run({
+        attemptId: `land-${featureId}`,
+        checkoutPath: slot,
+        spec,
+      });
+      if (run.status !== "pass") checksPass = false;
+    }
+    // Real feature-level static audit over the merged tip (the integrator's own commits included).
+    const changed = readChangedWorkspaceFiles(git, integrationBase, tip, slot, true);
+    changedFiles = changed.changedFiles;
+    auditedPaths = [
+      ...new Set([
+        ...changed.changedFiles.map((file) => normalizePosixRel(file.path)),
+        ...self.existingScopedPaths(
+          slot,
+          featureTasks.flatMap((task) => task.writeScope),
+        ),
+      ]),
+    ];
+    const report = createCompletenessGateRunner().runLeafStaticAudit(
+      verifierLeafAudit({
+        taskId: `feature:${featureId}`,
+        featureId,
+        baseRef: integrationBase,
+        candidateRef: tip,
+        writeScope: featureScopes,
+        files: changedFiles,
+        workspaceFiles: changed.workspaceFiles,
+        vaultSecrets: [],
+      }),
+    );
+    staticAuditClean = report.passed;
+    if (!report.passed) {
+      self.emit([
+        {
+          type: "build.feature_refused",
+          payload: { featureId, reason: "static_audit", findings: report.findings.slice(0, 5) },
+        },
+      ]);
+    }
+  } finally {
+    if (slot.length > 0) git.removeSlot(slot);
+  }
+
+  // Only scopes that actually exist on the merged tip can be covered by the audit.
+  const scopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))].filter((scope) =>
+    auditedPaths.some(
+      (audited) => audited === scope || audited.startsWith(scope) || scope.startsWith(audited),
+    ),
+  );
+  const screenBearing = plan.checks.some(
+    (check) => check.surface === "browser" || check.kind === "ui",
+  );
+  const entryPoint = (journeyChecks[0] ?? plan.checks[0])?.entryPoint ?? "";
+  return {
+    featureId,
+    featureRef: `refs/heads/harness/f/${featureId}`,
+    spec: {
+      id: featureId,
+      title: featureId,
+      text: featureTasks.map((task) => task.title).join("; "),
+      contracts: [],
+    },
+    snapshot: {
+      tasks: featureTasks.map((task) => ({
+        id: task.taskId,
+        state: "MERGED_TO_FEATURE",
+        briefVersion: 1,
+        acceptedBriefVersion: 1,
+        contracts: [],
+      })),
+      requirements: requirementIds.map((id) => ({ id, kind: "spec_item", status: "passing" })),
+      scopes,
+      checks: [
+        ...featureTasks.map((task) => ({
+          id: `static:${task.taskId}`,
+          gate: "static_audit" as const,
+          version: 1,
+          status: staticAuditClean ? "pass" : "fail",
+        })),
+        ...checkIds.map((id) => ({
+          id,
+          gate: "feature_journey" as const,
+          version: 1,
+          status: checksPass ? "pass" : "fail",
+        })),
+      ],
+      screenBearing,
+      openCcrIds: [],
+      earlierDoneFeatureIds: [...earlierDone],
+    },
+    taskIds: featureTasks.map((task) => task.taskId),
+    requirementIds,
+    checkIds,
+    journeyEntryPoint: entryPoint,
+    staticAuditPaths:
+      auditedPaths.length > 0
+        ? auditedPaths
+        : self.diffPaths(runtime.workspaceDir, integrationBase, tip),
+    seriousFindingIds: [],
+  };
+}
+
+/** Existing files on the merged tip that a declared write scope names or covers. */
+export function existingScopedPaths(
+  self: BuildCoordinator,
+  checkoutPath: string,
+  scopes: readonly string[],
+): string[] {
+  const found: string[] = [];
+  for (const scope of scopes) {
+    const literal = scope.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (literal.length === 0 || /[*?{[!]/.test(literal)) continue;
+    const absolute = path.join(checkoutPath, ...literal.split("/"));
+    if (fs.existsSync(absolute)) {
+      found.push(literal);
+      continue;
+    }
+    // A scope may name a directory; count the files it contains as audited paths.
+    if (fs.existsSync(path.dirname(absolute))) {
+      try {
+        for (const entry of fs.readdirSync(path.dirname(absolute))) {
+          const rel = path.posix.join(path.posix.dirname(literal), entry);
+          if (fs.statSync(path.join(checkoutPath, ...rel.split("/"))).isFile()) found.push(rel);
+        }
+      } catch {
+        // A vanished directory is simply not audited.
+      }
+    }
+  }
+  return [...new Set(found)];
+}
+
+/** Paths changed between two commits in the project repository. */
+export function diffPaths(
+  self: BuildCoordinator,
+  repo: string,
+  base: string,
+  head: string,
+): string[] {
+  const out = spawnSync("git", ["-C", repo, "diff", "--name-only", base, head], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 20_000,
+  });
+  if (out.status !== 0 || typeof out.stdout !== "string") return [];
+  return out.stdout
+    .split(/\r?\n/)
+    .map((line) => normalizePosixRel(line.trim()))
+    .filter((line) => line.length > 0);
+}
+
+/** Guarantees the workspace exists, has a commit, and has a `harness/integration` branch. */
+export async function ensureIntegrationBranch(
+  self: BuildCoordinator,
+  repoPath: string,
+): Promise<void> {
+  await self.ensureGitIntegrationRepo(repoPath);
+  const head = spawnSync("git", ["-C", repoPath, "rev-parse", "--verify", "HEAD"], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (head.status !== 0) {
+    const readme = path.join(repoPath, "README.md");
+    if (!fs.existsSync(readme)) fs.writeFileSync(readme, "# Project\n", "utf8");
+    spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], {
+      windowsHide: true,
+    });
+    spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
+    spawnSync("git", ["-C", repoPath, "add", "-A"], { windowsHide: true });
+    spawnSync("git", ["-C", repoPath, "commit", "-m", "chore: initial harness baseline"], {
+      windowsHide: true,
+    });
+  }
+  const has = spawnSync(
+    "git",
+    ["-C", repoPath, "rev-parse", "--verify", "refs/heads/harness/integration"],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (has.status !== 0) {
+    const created = spawnSync("git", ["-C", repoPath, "branch", "harness/integration", "HEAD"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    self.emit([
+      {
+        type: "build.task_debug",
+        payload: {
+          integrationBranch: {
+            created: created.status === 0,
+            stderr: String(created.stderr ?? "").slice(0, 200),
+          },
+        },
+      },
+    ]);
+  }
+}
+
+export async function ensureGitIntegrationRepo(
+  self: BuildCoordinator,
+  repoPath: string,
+): Promise<void> {
+  fs.mkdirSync(repoPath, { recursive: true });
+  const inspected = await inspectWorkspaceFolder(repoPath);
+  if (inspected.primary === "empty" || !fs.existsSync(path.join(repoPath, ".git"))) {
+    await initializeNewRepo({
+      cwd: repoPath,
+      userExplicitConsentToken: "harness-init",
+    });
+  }
+  const checkHead = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
+    cwd: repoPath,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (checkHead.status !== 0) {
+    const readme = path.join(repoPath, "README.md");
+    if (!fs.existsSync(readme)) {
+      fs.writeFileSync(readme, "# Project\n", "utf8");
+    }
+    spawnSync("git", ["config", "user.email", "harness@local.invalid"], {
+      cwd: repoPath,
+      windowsHide: true,
+    });
+    spawnSync("git", ["config", "user.name", "Harness"], { cwd: repoPath, windowsHide: true });
+    spawnSync("git", ["add", "-A"], { cwd: repoPath, windowsHide: true });
+    spawnSync("git", ["commit", "-m", "chore: initial harness baseline"], {
+      cwd: repoPath,
+      windowsHide: true,
+    });
+  }
+  const hasIntegration = spawnSync(
+    "git",
+    ["rev-parse", "--verify", "refs/heads/harness/integration"],
+    {
+      cwd: repoPath,
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (hasIntegration.status !== 0) {
+    spawnSync("git", ["branch", "harness/integration", "HEAD"], {
+      cwd: repoPath,
+      windowsHide: true,
+    });
+  }
+  // The workspace itself is never switched to `harness/integration`: that would mutate the
+  // developer's checkout. Phase 0 runs in an attached integration worktree instead (see
+  // `runPhase0IfNeeded`).
+}
+
+export function ensureFeatureBranch(
+  self: BuildCoordinator,
+  git: GitWorkspace,
+  featureId: string,
+  baseSha: string,
+): void {
+  const check = spawnSync("git", ["rev-parse", "--verify", `refs/heads/harness/f/${featureId}`], {
+    cwd: git.repo,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (check.status !== 0) {
+    git.branch(`harness/f/${featureId}`, baseSha);
+  }
+}
