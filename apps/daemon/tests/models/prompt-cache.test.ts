@@ -155,7 +155,7 @@ describe("gateway prompt caching", () => {
     const deepseek = makeGateway("deepseek", { prompt_tokens: 2000, completion_tokens: 5, prompt_cache_hit_tokens: 1920 });
     await deepseek.completeRoleTurn("planner", { messages: [{ role: "user", text: "hi" }], expectJson: true, taskProfile: { kind: "planning" } });
 
-    expect(sent["openai:gpt-5"]).toMatchObject({ prompt_cache_key: "proj-b:planner", prompt_cache_retention: "24h" });
+    expect(sent["openai:gpt-5"]).toMatchObject({ prompt_cache_key: "proj-b:conversation", prompt_cache_retention: "24h" });
     expect(sent["openai:gpt-4o"]).toMatchObject({ prompt_cache_key: "proj-b:worker" });
     expect(sent["openai:gpt-4o"]).not.toHaveProperty("prompt_cache_retention");
     const deepSeekBody = Object.entries(sent).find(([key]) => key.startsWith("deepseek:"))![1];
@@ -300,9 +300,15 @@ describe("token ledger cache accounting", () => {
 describe("cache policy", () => {
   it("picks the lifetime by provider and by whether a person is waiting between calls", () => {
     const policy = (provider: string, role: string) => cachePolicyFor({ provider, role, projectId: "p" });
-    expect(policy("anthropic", "discoveryPrimary")).toEqual({ mode: "auto", ttl: "1h", lineageKey: "p:discoveryPrimary" });
+    expect(policy("anthropic", "discoveryPrimary")).toEqual({ mode: "auto", ttl: "1h", lineageKey: "p:conversation" });
     expect(policy("anthropic", "worker")).toEqual({ mode: "auto", lineageKey: "p:worker" });
     expect(policy("anthropic", "architect").ttl).toBeUndefined();
+    // Roles that read the project's conversation share one key, so a router that sends by key keeps
+    // them on one machine and they find each other's project tier warm.
+    expect(policy("openai", "planner").lineageKey).toBe(policy("openai", "discoveryPrimary").lineageKey);
+    expect(policy("openai", "discoveryStrongerReviewer").lineageKey).toBe("p:conversation");
+    expect(policy("openai", "architect").lineageKey).toBe("p:architect");
+    expect(policy("openai", "architect").lineageKey).not.toBe(policy("openai", "taskAuthor").lineageKey);
     expect(policy("openai", "taskAuthor").ttl).toBe("24h");
     expect(policy("openai", "worker").ttl).toBeUndefined();
     expect(policy("deepseek", "planner").ttl).toBeUndefined();

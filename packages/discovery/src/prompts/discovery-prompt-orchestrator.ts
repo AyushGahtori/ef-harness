@@ -315,6 +315,8 @@ export class DiscoveryPromptOrchestrator {
       role: "primary" | "format_repair" | "stronger_reviewer",
       volatile: string,
       adapter: DiscoveryPromptModels["primary"],
+      /** What goes last when the instruction is sent ahead of the transcript. Defaults to `volatile`. */
+      tail: string = volatile,
     ) => {
       calls += 1;
       if (calls > CALL_BUDGET) {
@@ -325,7 +327,7 @@ export class DiscoveryPromptOrchestrator {
         role,
         promptId: args.promptId,
         prompt,
-        promptParts: { stable, volatile },
+        promptParts: { stable, volatile: tail, instruction: args.envelope.instruction },
       });
       const interpreted = interpretModelOutput(completion.text, args.parse);
       if (interpreted.hit.kind === "value" && args.accept) {
@@ -337,7 +339,7 @@ export class DiscoveryPromptOrchestrator {
       return interpreted;
     };
 
-    const first = await run("primary", args.envelope.volatile, this.models.primary);
+    const first = await run("primary", args.envelope.volatile, this.models.primary, args.envelope.data);
     if (first.hit.kind === "value") {
       return { ok: true, value: first.hit.value, attempts: calls, escalated: false, blocked: null, issues: [] };
     }
@@ -366,14 +368,19 @@ export class DiscoveryPromptOrchestrator {
       issues: repair.hit.issues,
     });
 
-    const escalation = [
-      args.envelope.volatile,
+    const escalationNote = [
       "<instruction>",
       "The cheap model failed schema validation. Return only corrected JSON for the same prompt.",
       ...repair.hit.issues.map((issue) => `${issue.path}: ${issue.message}`),
       "</instruction>",
     ].join("\n");
-    const escalated = await run("stronger_reviewer", escalation, this.models.strongerReviewer);
+    const escalation = [args.envelope.volatile, escalationNote].join("\n");
+    const escalated = await run(
+      "stronger_reviewer",
+      escalation,
+      this.models.strongerReviewer,
+      [args.envelope.data, escalationNote].filter((part) => part.length > 0).join("\n"),
+    );
     if (escalated.hit.kind === "value") {
       return { ok: true, value: escalated.hit.value, attempts: calls, escalated: true, blocked: null, issues: [] };
     }

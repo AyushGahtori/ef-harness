@@ -3,7 +3,7 @@
   "fixture": "swipematch",
   "tolerancePoints": 5,
   "hitRatio": {
-    "narrativeWriter": 0.5731,
-    "taskAuthor": 0.7726
+    "narrativeWriter": 0.7166,
+    "taskAuthor": 0.7928
   }
 }

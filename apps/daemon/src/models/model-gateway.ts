@@ -43,8 +43,9 @@ import {
   type ToolDefinition,
 } from "@ef-harness/worker-loop";
 import { buildCacheDiagnostics, type CacheDiagnostics } from "./cache-diagnostics.js";
-import { cachePolicyFor } from "./cache-policy.js";
-import { layerHashes, layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
+import { cacheLifetimeMs, cachePolicyFor } from "./cache-policy.js";
+import { layerHashes, layoutFromLegacy, layoutToTurn, prefixHash, type PromptLayout } from "./prompt-layout.js";
+import { ProjectSnapshotEpochs, snapshotRevisionOf, type SnapshotInput } from "./snapshot-epoch.js";
 import { ModelSessions } from "./model-session.js";
 import { TokenLedger, promptTokensOf, type TokenRow } from "./token-ledger.js";
 import type { ModelSessionStore } from "./model-session-store.js";
@@ -153,12 +154,31 @@ export interface ModelRoutingSummary {
 
 export interface GatewayTurnInput {
   /**
-   * Four-layer prompt layout. When set, `systemPrompt`, `zone2` and `messages` are ignored and
-   * derived from the layout, and the receipt records the prefix hash.
+   * A prompt layout built by the caller (model sessions do this). When set, `systemPrompt`,
+   * `stageGuide`, `zone2` and `messages` are ignored and derived from the layout.
+   *
+   * Every other call is laid out by the gateway into the same four tiers (see prompt-layout.ts):
+   * the EF preamble, then the project snapshot if asked for, then `systemPrompt` and `stageGuide`
+   * as the first message, then `messages` (everything before the last one is history, the last
+   * one is the volatile part). Every call records its prefix and tier hashes on the receipt.
    */
   readonly layout?: PromptLayout;
+  /** The role text. Defaults to the role's own prompt. Sent in the role message, not as a system block. */
   readonly systemPrompt?: string;
+  /** The stage guide: output format and any instruction that is the same on every call of this stage. */
+  readonly stageGuide?: string;
+  /** Old name of `stageGuide`. It used to be system block 2; the project snapshot owns that block now. */
   readonly zone2?: string;
+  /** Text identical for every project and role (a shared pack). Part of the global tier. */
+  readonly globalPack?: string;
+  /**
+   * Settled project facts to put in the project tier. "project" asks the gateway's own source
+   * (`resolveProjectSnapshot`). Later changes are appended as deltas, not rewritten into the snapshot.
+   * Leave it out for independent checks (entailment, critic, final audit) that must not see it.
+   */
+  readonly snapshot?: "project" | { readonly revision?: string; readonly body: unknown };
+  /** The conversation this call belongs to (its snapshot deltas are tracked per conversation). Defaults to the role. */
+  readonly conversation?: string;
   readonly messages: readonly ConversationMessage[];
   readonly tools?: readonly ToolDefinition[];
   readonly responseSchema?: Readonly<Record<string, unknown>>;
@@ -212,6 +232,11 @@ export interface ModelGatewayOptions {
   readonly resolveTelemetry?: () => TelemetryDb | undefined;
   readonly projectId?: string;
   readonly resolveProjectId?: () => string | undefined;
+  /**
+   * The project's settled facts as plain data (for example `{ decisions: { criterion: value } }`),
+   * or undefined when there are none yet. Read on each call that asks for `snapshot: "project"`.
+   */
+  readonly resolveProjectSnapshot?: () => unknown;
   readonly feature?: string;
   readonly taskId?: string;
   readonly budgetCapMicroUsd?: number;
@@ -623,6 +648,8 @@ export class ModelGateway {
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
   private readonly roleModelSettings: (() => Partial<Record<GatewayRole, string>> | undefined) | undefined;
   private readonly now: () => number;
+  private readonly resolveProjectSnapshot: (() => unknown) | undefined;
+  private readonly snapshotEpochs = new ProjectSnapshotEpochs();
   private readonly onActivity: ModelGatewayOptions["onActivity"];
   private readonly onUsageRecorded: ((projectId: string) => void) | undefined;
   private readonly onLog: ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void) | undefined;
@@ -652,6 +679,7 @@ export class ModelGateway {
     this.roleModelsOverride = options.roleModels ?? {};
     this.roleModelSettings = options.roleModelSettings;
     this.now = options.now ?? Date.now;
+    this.resolveProjectSnapshot = options.resolveProjectSnapshot;
     this.onActivity = options.onActivity;
     this.onUsageRecorded = options.onUsageRecorded;
     this.onLog = options.onLog;
@@ -723,7 +751,7 @@ export class ModelGateway {
 
   private async completeDiscoveryRole(
     role: GatewayRole,
-    request: ModelCompletionRequest & { readonly promptParts?: { readonly stable: string; readonly volatile: string } },
+    request: ModelCompletionRequest,
   ): Promise<{ readonly text: string }> {
     const override = this.overrideAdapters[role];
     if (override) {
@@ -758,16 +786,20 @@ export class ModelGateway {
       }
     }
 
+    const parts = request.promptParts;
     const result = await this.completeRoleTurn(role, {
       systemPrompt: ROLE_SYSTEM_PROMPTS[role],
-      zone2:
+      // The prompt's own instruction is the same on every call of that prompt, so it goes ahead of the
+      // transcript with the format guide (cached across turns). Without a split, it stays in `prompt`.
+      stageGuide: [
         "Return exactly one valid JSON object matching the closed schema in <instruction>. Do not include reasoning, prose, or markdown fences.",
-      // Stable transcript first, volatile instruction last: two user messages keep the first one a cache prefix.
-      messages: request.promptParts
-        ? [
-            { role: "user", text: request.promptParts.stable },
-            { role: "user", text: request.promptParts.volatile },
-          ]
+        ...(parts?.instruction ? [parts.instruction] : []),
+      ].join("\n\n"),
+      snapshot: "project",
+      conversation: "discovery",
+      // Stable transcript first, volatile data and repair notes last. Empty parts are left out.
+      messages: parts
+        ? [parts.stable, parts.volatile].filter((text) => text.length > 0).map((text) => ({ role: "user" as const, text }))
         : [{ role: "user", text: request.prompt }],
       expectJson: true,
       allowUnparsedJson: true,
@@ -966,10 +998,70 @@ export class ModelGateway {
     return new ModelSessions(this, store);
   }
 
+  /** The project's current settled facts as a snapshot, or undefined when there is nothing to send. */
+  private currentProjectSnapshot(): SnapshotInput | undefined {
+    let body: unknown;
+    try {
+      body = this.resolveProjectSnapshot?.();
+    } catch (error) {
+      // A snapshot that cannot be read must not fail the call: it only costs context.
+      this.onLog?.("warn", "model.project_snapshot_unavailable", {
+        projectId: this.activeProjectId(),
+        cause: error instanceof Error ? error.name : "unknown",
+      });
+      return undefined;
+    }
+    return body === undefined || body === null ? undefined : { revision: snapshotRevisionOf(body), body };
+  }
+
+  /**
+   * Lays one call out in the four tiers. A caller's own layout is kept as it is. Otherwise the
+   * loose parts become the role message and history, and the project snapshot (when asked for) is
+   * resolved through the epochs: the same baseline for every conversation of the project, with each
+   * conversation's later changes appended as deltas.
+   */
+  private layoutForCall(role: GatewayRole, input: GatewayTurnInput, cacheLifetime: number): PromptLayout {
+    if (input.layout) return input.layout;
+    const stageGuide =
+      (input.stageGuide ?? input.zone2)?.trim() ||
+      (input.expectJson || input.responseSchema
+        ? "Return exactly one valid JSON object matching the schema. Do not include reasoning or markdown fences."
+        : "Respond concisely and accurately.");
+    const layout = layoutFromLegacy({
+      role: input.systemPrompt?.trim() || ROLE_SYSTEM_PROMPTS[role],
+      stageGuide,
+      messages: input.messages,
+      ...(input.globalPack !== undefined ? { globalPack: input.globalPack } : {}),
+    });
+    if (input.snapshot === undefined) return layout;
+    const current: SnapshotInput | undefined =
+      input.snapshot === "project"
+        ? this.currentProjectSnapshot()
+        : { revision: input.snapshot.revision ?? snapshotRevisionOf(input.snapshot.body), body: input.snapshot.body };
+    if (current === undefined) return layout;
+    const resolution = this.snapshotEpochs.resolve({
+      projectId: this.activeProjectId(),
+      stream: input.conversation ?? role,
+      current,
+      historyLength: layout.history.length,
+      now: this.now(),
+      ttlMs: cacheLifetime,
+    });
+    if (resolution.rebaselined && resolution.reason !== "first") {
+      this.onLog?.("info", "model.snapshot_rebaselined", {
+        projectId: this.activeProjectId(),
+        role,
+        reason: resolution.reason ?? "unknown",
+      });
+    }
+    return { ...layout, snapshot: resolution.snapshot, deltas: resolution.deltas };
+  }
+
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
-    const layoutPrefixHash = rawInput.layout ? prefixHash(rawInput.layout) : undefined;
-    const layoutLayers = rawInput.layout ? layerHashes(rawInput.layout) : undefined;
     const promptVersion = rawInput.promptVersion ?? promptVersionId(ROLE_PROMPT_ENTRIES[role]);
+    // `input` is what scripted adapters and bookkeeping see: a caller layout is flattened to messages,
+    // anything else is passed through unchanged. The tiered layout of those calls is built below,
+    // once the provider (and so the cache lifetime) is known.
     const input: GatewayTurnInput = rawInput.layout
       ? { ...rawInput, ...layoutToTurn(rawInput.layout) }
       : rawInput;
@@ -1050,12 +1142,12 @@ export class ModelGateway {
         projectId: this.activeProjectId(),
         ...(input.lineageKey !== undefined ? { lineageKey: input.lineageKey } : {}),
       });
-      const systemZone1 = input.systemPrompt?.trim() || ROLE_SYSTEM_PROMPTS[role];
-      const systemZone2 =
-        input.zone2?.trim() ||
-        (input.expectJson || input.responseSchema
-          ? "Return exactly one valid JSON object matching the schema. Do not include reasoning or markdown fences."
-          : "Respond concisely and accurately.");
+      const layout = this.layoutForCall(role, rawInput, cacheLifetimeMs(creds.provider, cachePolicy));
+      // A caller's own layout is checked for volatile text. A layout the gateway builds from loose
+      // parts is not: its parts are caller text and project data, which this guard was never run on.
+      const turn = layoutToTurn(layout, { check: rawInput.layout !== undefined });
+      const layoutPrefixHash = prefixHash(layout);
+      const layoutLayers = layerHashes(layout);
 
       const retryDelaysMs = [...RUNTIME_LIMITS.gatewayRetryDelaysMs];
       let reasoningEffort = baseEffort;
@@ -1176,8 +1268,8 @@ export class ModelGateway {
           model,
           profile,
           route,
-          prefix: { zone1: systemZone1, zone2: systemZone2 },
-          messages: input.messages,
+          prefix: { zone1: turn.systemPrompt, zone2: turn.zone2 },
+          messages: turn.messages,
           tools,
           replayItems: [],
           cache: cachePolicy,
@@ -1360,8 +1452,8 @@ export class ModelGateway {
             contentTokens,
           },
           inputStats: {
-            promptChars: input.messages.reduce((sum, message) => sum + message.text.length, 0),
-            systemChars: (input.systemPrompt?.length ?? 0) + (input.zone2?.length ?? 0),
+            promptChars: turn.messages.reduce((sum, message) => sum + message.text.length, 0),
+            systemChars: turn.systemPrompt.length + turn.zone2.length,
           },
           errorCode: empty ? "empty_content" : "invalid_json",
           errorMessage: message,

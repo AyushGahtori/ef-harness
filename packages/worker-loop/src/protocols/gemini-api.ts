@@ -58,7 +58,7 @@ export function prepareGemini(
   }
   const body: Record<string, unknown> = {
     systemInstruction: {
-      parts: [{ text: request.prefix.zone1 }, { text: request.prefix.zone2 }],
+      parts: [request.prefix.zone1, request.prefix.zone2].filter((text) => text.trim().length > 0).map((text) => ({ text })),
     },
     contents,
   };
