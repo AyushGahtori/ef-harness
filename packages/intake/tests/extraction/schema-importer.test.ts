@@ -64,6 +64,107 @@ describe("DeterministicSchemaContractImporter", () => {
       expect.objectContaining({ name: "note", type: "string", required: false }),
     ]);
     expect(contract?.basis).toBe("observed");
+    expect(contract?.response.known).toBe(false);
+    expect(contract?.bodyFields).toEqual(["ready_at", "note"]);
+  });
+
+  it("records list response fields from the envelope and not from item columns", () => {
+    const product = {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        title: { type: "string" },
+        price_cents: { type: "integer" },
+        status: { type: "string" },
+      },
+    };
+    const listed = importer.importSource({
+      filename: "openapi.json",
+      text: JSON.stringify({
+        openapi: "3.0.3",
+        info: { title: "Catalog", version: "1.0.0" },
+        paths: {
+          "/api/admin/products": {
+            get: {
+              operationId: "listProducts",
+              parameters: [{ name: "q", in: "query", schema: { type: "string" } }],
+              responses: {
+                "200": {
+                  description: "Ok",
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        properties: { products: { type: "array", items: { $ref: "#/components/schemas/Product" } } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        components: { schemas: { Product: product } },
+      }),
+    });
+    expect(listed.contracts[0]?.response).toEqual({
+      known: true,
+      shape: "envelope",
+      fields: ["products"],
+      collectionField: "products",
+    });
+    expect(listed.contracts[0]?.queryFields).toEqual(["q"]);
+
+    const bare = importer.importSource({
+      filename: "openapi.json",
+      text: JSON.stringify({
+        openapi: "3.0.3",
+        info: { title: "Catalog", version: "1.0.0" },
+        paths: {
+          "/api/admin/products": {
+            get: {
+              responses: {
+                "200": {
+                  description: "Ok",
+                  content: { "application/json": { schema: { $ref: "#/components/schemas/Product" } } },
+                },
+              },
+            },
+          },
+        },
+        components: { schemas: { Product: product } },
+      }),
+    });
+    expect(bare.contracts[0]?.response.shape).toBe("object");
+    expect(bare.contracts[0]?.response.fields).toEqual(["id", "title", "price_cents", "status"]);
+    expect(bare.contracts[0]?.response.fields).not.toContain("products");
+    expect(bare.contracts[0]?.response.fields).not.toContain("product");
+
+    const arrayBody = importer.importSource({
+      filename: "openapi.json",
+      text: JSON.stringify({
+        openapi: "3.0.3",
+        info: { title: "Catalog", version: "1.0.0" },
+        paths: {
+          "/api/admin/products": {
+            get: {
+              responses: {
+                "200": {
+                  description: "Ok",
+                  content: {
+                    "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Product" } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        components: { schemas: { Product: product } },
+      }),
+    });
+    expect(arrayBody.contracts[0]?.response.shape).toBe("array");
+    expect(arrayBody.contracts[0]?.response.collectionField).toBeNull();
+    expect(arrayBody.contracts[0]?.response.fields).not.toContain("products");
   });
 
   it("resolves a cyclic OpenAPI 3.1 $ref and reports the YAML line of a broken file", () => {

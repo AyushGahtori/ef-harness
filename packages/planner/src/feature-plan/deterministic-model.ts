@@ -1,3 +1,5 @@
+import { buildListAssertion, buildUnauthorizedAssertion } from "@ef-harness/shared-contracts";
+
 import { asRecord, requireString, requireStringArray } from "./canonical.js";
 import type { CheckKind, Diversity, RequirementInput } from "./types.js";
 import type { OracleModelInput, PlannerModelInput } from "./model-input.js";
@@ -159,6 +161,21 @@ function casesFor(requirement: OracleModelInput["requirements"][number]): Record
       held(requirement, "negative", { at: "11:01" }, "422", "expect(res.status).toBe(422)"),
     ];
   }
+  if (hay.includes("list") && requirement.response?.known) {
+    const assertion = buildListAssertion(requirement.response);
+    return [
+      held(requirement, "happy", { page: 1 }, "200", assertion),
+      held(requirement, "boundary", { page: 0 }, "200", assertion),
+      held(requirement, "negative", { auth: "none" }, "401", buildUnauthorizedAssertion(401)),
+    ];
+  }
+  if (hay.includes("unauthorized") || hay.includes("forbidden")) {
+    return [
+      held(requirement, "happy", { auth: "member" }, "200", "expect(res.status).toBe(200)"),
+      held(requirement, "boundary", { auth: "none" }, "401", buildUnauthorizedAssertion(401)),
+      held(requirement, "negative", { auth: "other" }, "403", buildUnauthorizedAssertion(403)),
+    ];
+  }
   if (requirement.kind === "ui") {
     return [
       held(requirement, "happy", { name: "Ada" }, "Saved", "expect(screen.getByRole('button', { name: 'Save' })).toHaveTextContent('Saved')"),
@@ -170,7 +187,7 @@ function casesFor(requirement: OracleModelInput["requirements"][number]): Record
     return [
       held(requirement, "happy", { tenant: "self", id: "order-1" }, "200", "expect(res.status).toBe(200)"),
       held(requirement, "boundary", { tenant: "self", id: "" }, "404", "expect(res.status).toBe(404)"),
-      held(requirement, "adversarial", { tenant: "other", id: "order-1" }, "403", "expect(res.status).toBe(403)"),
+      held(requirement, "adversarial", { tenant: "other", id: "order-1" }, "403", buildUnauthorizedAssertion(403)),
     ];
   }
   if (hay.includes("money") || hay.includes("amount")) {
@@ -241,16 +258,25 @@ function cleanCase(value: unknown, index: number): Record<string, unknown> {
   const entry = typeof record.entry_point === "string" ? record.entry_point : "";
   const keepEntry = entry.includes("/api/") && !entry.includes("stripe") && !entry.includes("/internal/");
   const exportName = typeof record.export_name === "string" && record.export_name.length > 0 ? record.export_name : null;
+  const entryPoint = keepEntry ? entry : "POST /api/orders";
+  const priorExpected = typeof record.expected === "string" ? record.expected : "";
+  const priorAssertion = typeof record.assertion === "string" ? record.assertion : "";
+  const blob = `${checkId} ${priorExpected} ${priorAssertion} ${entryPoint}`.toLowerCase();
+  const denied = blob.includes("403") || blob.includes("forbidden")
+    ? 403
+    : blob.includes("401") || blob.includes("unauthorized")
+      ? 401
+      : null;
   return {
     check_id: checkId,
     requirement_ids: requirementIds,
-    input: '{"amount":1}',
-    expected: "201",
+    input: denied === null ? '{"amount":1}' : "{}",
+    expected: denied === null ? "201" : String(denied),
     rule_id: ruleId,
     diversity,
     kind,
-    entry_point: keepEntry ? entry : "POST /api/orders",
+    entry_point: entryPoint,
     ...(exportName !== null ? { export_name: exportName } : {}),
-    assertion: "expect(res.status).toBe(201)",
+    assertion: denied === null ? "expect(res.status).toBe(201)" : buildUnauthorizedAssertion(denied),
   };
 }

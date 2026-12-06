@@ -6,6 +6,15 @@ describe("oracle lint and public-contract addressing", () => {
   it("rejects tautologies, missing assertions, clocks, sleeps, and timers", () => {
     expect(codes("expect(true).toBe(true)")).toContain("tautology");
     expect(codes("expect(res.status).toBeDefined()")).toContain("tautology");
+    expect(codes("expect(undefined).toBeUndefined()")).toContain("tautology");
+    expect(codes("expect(true).toBeTruthy()")).toContain("tautology");
+    expect(codes("expect(false).toBeFalsy()")).toContain("tautology");
+    expect(codes("expect(res.status).toBe(res.status)")).toContain("tautology");
+    expect(codes("expect(res.status).toBeTruthy()")).toContain("tautology");
+    expect(codes("expect(res.body).toBeUndefined()")).not.toContain("tautology");
+    expect(codes("expect(res.body.profile).toBeUndefined()")).not.toContain("tautology");
+    expect(codes("expect(res.status).toBe(401)\nexpect(res.body.profile ?? null).toBeNull()")).not.toContain("tautology");
+    expect(codes("expect(res.body.ok).toBeTruthy()")).not.toContain("tautology");
     expect(codes("const value = 1")).toContain("zero_assertions");
     expect(codes("expect(Date.now()).toBe(1)")).toContain("flaky_clock");
     expect(codes("await sleep(5000); expect(res.status).toBe(201)")).toContain("flaky_sleep");

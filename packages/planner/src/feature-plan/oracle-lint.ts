@@ -15,14 +15,8 @@ export interface LintIssue {
   readonly message: string;
 }
 
-const TAUTOLOGIES = [
-  /expect\(\s*true\s*\)\s*\.toBe\(\s*true\s*\)/,
-  /expect\(\s*false\s*\)\s*\.toBe\(\s*false\s*\)/,
-  /expect\([^)\n]*\)\s*\.toBeDefined\(\s*\)/,
-  /expect\([^)\n]*\)\s*\.toBeTruthy\(\s*\)/,
-  /expect\([^)\n]*\)\s*\.toBeFalsy\(\s*\)/,
-  /expect\([^)\n]*\)\s*\.toBeUndefined\(\s*\)/,
-];
+const EXPECT_MATCHER =
+  /expect\(\s*([^()\n]*?)\s*\)\s*(\.not)?\s*\.\s*(toBeDefined|toBeUndefined|toBeTruthy|toBeFalsy|toBeNull|toBe|toEqual)\s*\(\s*([^()\n]*?)\s*\)/g;
 
 const PRIVATE_PATH = /(?:^|[\s"'`(])((?:src|app|packages)\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx))/g;
 const TAILWIND =
@@ -52,10 +46,11 @@ export function lintOracleCase(
 ): LintIssue[] {
   const text = caseText(parts);
   const issues: LintIssue[] = [];
-  if (TAUTOLOGIES.some((pattern) => pattern.test(text))) {
+  if (isTautology(text)) {
     issues.push({
       code: "tautology",
-      message: "Demand concrete value assertions; reject tautologies such as expect(true).toBe(true) or toBeDefined()",
+      message:
+        "Demand a concrete observation. Reject an assertion that cannot fail, a value compared with itself, and vacuous matchers such as toBeDefined(). toBeUndefined() on the value under test is allowed.",
     });
   }
   const assertions = text.match(/\bexpect\s*\(|\bassert\s*\(/g)?.length ?? 0;
@@ -120,6 +115,46 @@ export function lintHeldBack(check: HeldBackCase, publicPaths: readonly string[]
     },
     publicPaths,
   );
+}
+
+export function isTautology(text: string): boolean {
+  EXPECT_MATCHER.lastIndex = 0;
+  for (const match of text.matchAll(EXPECT_MATCHER)) {
+    const subject = collapse(match[1] ?? "");
+    const negated = Boolean(match[2]);
+    const matcher = match[3] ?? "";
+    const expected = collapse(match[4] ?? "");
+    if (negated) {
+      if (matcher === "toBeDefined" && subject === "undefined") return true;
+      continue;
+    }
+    if ((matcher === "toBe" || matcher === "toEqual") && subject.length > 0 && subject === expected) return true;
+    if (matcher === "toBeTruthy" && (subject === "true" || isAlwaysTruthyLiteral(subject))) return true;
+    if (matcher === "toBeFalsy" && (subject === "false" || isAlwaysFalsyLiteral(subject))) return true;
+    if (matcher === "toBeUndefined" && subject === "undefined") return true;
+    if (matcher === "toBeNull" && subject === "null") return true;
+    if (matcher === "toBeDefined") return true;
+    if ((matcher === "toBeTruthy" || matcher === "toBeFalsy") && !isFieldObservation(subject)) return true;
+  }
+  return false;
+}
+
+function isFieldObservation(subject: string): boolean {
+  if (/\bstatus$/.test(subject)) return false;
+  const dotted = subject.split(".").filter((part) => part.length > 0);
+  return dotted.length >= 3;
+}
+
+function isAlwaysTruthyLiteral(subject: string): boolean {
+  return subject === "true" || /^["'`].+["'`]$/.test(subject) || /^[1-9]\d*$/.test(subject);
+}
+
+function isAlwaysFalsyLiteral(subject: string): boolean {
+  return subject === "false" || subject === "0" || subject === "null" || subject === "undefined" || subject === '""' || subject === "''";
+}
+
+function collapse(value: string): string {
+  return value.replace(/\s+/g, "");
 }
 
 function addressingIssues(kind: CheckKind, text: string): LintIssue[] {

@@ -1,3 +1,5 @@
+import { describeResponse, type DescribedResponse } from "@ef-harness/shared-contracts";
+
 import { evidenceLocatorJson, specEvidenceLocator } from "../evidence-locator.js";
 import type { KnowledgeGraphPort } from "./graph.js";
 import { isRecord, type ImportedContract, type ImportedEntity, type ImportedField, type Json, type SchemaFormat, type SchemaImportResult } from "./types.js";
@@ -166,13 +168,19 @@ function defined<T>(items: readonly (T | null)[]): T[] {
   return items.filter((item): item is T => item !== null);
 }
 
-function readParameters(pathItem: Record<string, unknown>, operation: Record<string, unknown>, root: unknown): ImportedField[] {
+const UNKNOWN_RESPONSE: DescribedResponse = { known: false, shape: "empty", fields: [], collectionField: null };
+
+function readParameters(pathItem: Record<string, unknown>, operation: Record<string, unknown>, root: unknown): {
+  readonly parameters: ImportedField[];
+  readonly queryFields: readonly string[];
+} {
   const lists = [pathItem.parameters, operation.parameters];
   const params: unknown[] = [];
   for (const list of lists) {
     if (Array.isArray(list)) params.push(...list);
   }
-  return defined(
+  const queryFields: string[] = [];
+  const parameters = defined(
     params.map((param) => {
       if (!isRecord(param)) return null;
       const resolved = typeof param.$ref === "string" ? getPointer(root, param.$ref) : param;
@@ -181,6 +189,7 @@ function readParameters(pathItem: Record<string, unknown>, operation: Record<str
       const schema = isRecord(resolved.schema) ? resolved.schema : {};
       const required = resolved.required === true || (resolved.required === undefined && location === "path");
       const ref = typeof schema.$ref === "string" ? schema.$ref : null;
+      if (location === "query") queryFields.push(resolved.name);
       return fieldOf({
         name: resolved.name,
         type: ref ? refName(ref) : typeName(schema),
@@ -191,6 +200,23 @@ function readParameters(pathItem: Record<string, unknown>, operation: Record<str
       });
     }),
   );
+  return { parameters, queryFields };
+}
+
+function successSchema(responses: Record<string, unknown>): unknown {
+  const status = Object.keys(responses)
+    .filter((code) => code.startsWith("2"))
+    .sort()[0];
+  if (!status) return null;
+  return mediaSchema(responses[status]);
+}
+
+function mediaSchema(response: unknown): unknown {
+  if (!isRecord(response) || !isRecord(response.content)) return null;
+  const json = response.content["application/json"];
+  const media = isRecord(json) ? json : Object.values(response.content).find(isRecord);
+  if (!isRecord(media)) return null;
+  return media.schema ?? null;
 }
 
 function readRequest(operation: Record<string, unknown>, root: unknown): ImportedField[] {
@@ -224,6 +250,8 @@ function importOpenApi(root: unknown, filename: string, versionHint: string | nu
       const operation = pathItem[method];
       if (!isRecord(operation)) continue;
       const responses = isRecord(operation.responses) ? operation.responses : {};
+      const located = readParameters(pathItem, operation, root);
+      const requestFields = readRequest(operation, root);
       contracts.push({
         role: "contract",
         name: typeof operation.operationId === "string" ? operation.operationId : `${method.toUpperCase()} ${path}`,
@@ -231,9 +259,12 @@ function importOpenApi(root: unknown, filename: string, versionHint: string | nu
         method: method.toUpperCase(),
         path,
         statusCodes: Object.keys(responses),
-        parameters: readParameters(pathItem, operation, root),
-        requestFields: readRequest(operation, root),
+        parameters: located.parameters,
+        requestFields,
         responseType: null,
+        response: describeResponse(successSchema(responses), schemas),
+        queryFields: located.queryFields,
+        bodyFields: requestFields.map((field) => field.name),
         pointer: `#/paths/${pointerEscape(path)}/${method}`,
         sourceName: filename,
       });
@@ -437,6 +468,9 @@ function importGraphql(text: string, filename: string): { entities: ImportedEnti
           parameters: parseGraphqlArgs(args),
           requestFields: [],
           responseType: typeToken,
+          response: UNKNOWN_RESPONSE,
+          queryFields: [],
+          bodyFields: [],
           pointer: `/types/${pointerEscape(name)}/${pointerEscape(fieldName)}`,
           sourceName: filename,
         });
@@ -467,7 +501,32 @@ function importGraphql(text: string, filename: string): { entities: ImportedEnti
   if (entities.length === 0 && contracts.length === 0) {
     throw new SchemaImportError("GraphQL file has no type, input, or enum.", null);
   }
-  return { entities, contracts };
+  return {
+    entities,
+    contracts: contracts.map((contract) => ({
+      ...contract,
+      response: graphqlResponse(contract.responseType, entities),
+    })),
+  };
+}
+
+function graphqlResponse(typeToken: string | null, entities: readonly ImportedEntity[]): DescribedResponse {
+  if (!typeToken) return UNKNOWN_RESPONSE;
+  const list = /^\[+\s*([A-Za-z_][\w]*)/.exec(typeToken);
+  const name = (list?.[1] ?? typeToken).replace(/!/g, "");
+  const entity = entities.find((item) => item.name === name);
+  if (!entity) {
+    if (/^(String|Int|Float|Boolean|ID)$/.test(name)) {
+      return { known: true, shape: "empty", fields: [], collectionField: null };
+    }
+    return UNKNOWN_RESPONSE;
+  }
+  return {
+    known: true,
+    shape: list ? "array" : "object",
+    fields: entity.fields.map((field) => field.name),
+    collectionField: null,
+  };
 }
 
 function parseDocument(filename: string, text: string): { format: SchemaFormat; value: unknown } {
@@ -617,6 +676,12 @@ export class DeterministicSchemaContractImporter {
             parameters: contract.parameters.map(fieldJson),
             requestFields: contract.requestFields.map(fieldJson),
             responseType: contract.responseType,
+            responseFields: [...contract.response.fields],
+            responseShape: contract.response.shape,
+            responseKnown: contract.response.known,
+            collectionField: contract.response.collectionField,
+            queryFields: [...contract.queryFields],
+            bodyFields: [...contract.bodyFields],
             pointer: contract.pointer,
           },
         };

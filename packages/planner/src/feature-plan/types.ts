@@ -1,4 +1,4 @@
-import type { WorkerTier } from "@ef-harness/shared-contracts";
+import type { DescribedResponse, WorkerTier } from "@ef-harness/shared-contracts";
 
 import type { TouchTag } from "./touches.js";
 
@@ -89,6 +89,10 @@ export interface ContractInput {
   readonly responseType?: string;
   readonly requestType?: string;
   readonly statuses?: readonly ContractStatusInput[];
+  readonly response?: DescribedResponse;
+  readonly queryFields?: readonly string[];
+  readonly bodyFields?: readonly string[];
+  readonly errorResponse?: DescribedResponse;
 }
 
 export interface ContractStatusInput {

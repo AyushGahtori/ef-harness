@@ -1,4 +1,5 @@
 import { FeaturePlanError } from "./errors.js";
+import { fieldBindIssue } from "./field-bind.js";
 import { lintOracleCase } from "./oracle-lint.js";
 import type { PlanContext } from "./ports.js";
 import {
@@ -26,7 +27,7 @@ export function validateFeaturePlan(document: FeaturePlanDocument, context: Plan
   for (const task of all) {
     assertTaskBounds(task);
     assertTouches(task);
-    assertVisibleChecks(task);
+    assertVisibleChecks(task, context);
     if (task.dependsOn.includes(task.id)) {
       throw new FeaturePlanError("dangling_node", `Task ${task.id} depends on itself`, { nodeId: task.id });
     }
@@ -131,9 +132,21 @@ function assertTouches(task: PlannedTask): void {
   }
 }
 
-function assertVisibleChecks(task: PlannedTask): void {
+function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
   for (const check of task.checks) {
     assertCheckClean(check);
+    const issue = fieldBindIssue(
+      {
+        checkId: check.id,
+        entryPoint: check.entryPoint,
+        assertion: check.example.assertion,
+        expected: check.example.expected,
+      },
+      context.contracts,
+    );
+    if (issue) {
+      throw new FeaturePlanError("response_field", issue, { checkId: check.id });
+    }
   }
 }
 

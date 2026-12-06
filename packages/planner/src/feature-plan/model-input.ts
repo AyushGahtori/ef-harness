@@ -1,3 +1,5 @@
+import type { DescribedResponse } from "@ef-harness/shared-contracts";
+
 import { FeaturePlanError } from "./errors.js";
 import type { PlanContext } from "./ports.js";
 import { MAX_BEHAVIORS, type ArchitectureContext, type ContractInput, type RequirementInput, type VisibleExample } from "./types.js";
@@ -53,6 +55,10 @@ export interface OracleRequirementView {
   readonly ruleId: string | null;
   readonly contractRoute: string | null;
   readonly schemaName: string | null;
+  readonly response: DescribedResponse | null;
+  readonly queryFields: readonly string[] | null;
+  readonly bodyFields: readonly string[] | null;
+  readonly errorResponse: DescribedResponse | null;
 }
 
 export interface OracleModelInput {
@@ -134,6 +140,10 @@ export function buildOracleAuthorInput(input: {
         ruleId: requirement.ruleId,
         contractRoute: contract?.route ?? null,
         schemaName: contract?.schemaName ?? null,
+        response: contract?.response ?? null,
+        queryFields: contract?.queryFields ?? null,
+        bodyFields: contract?.bodyFields ?? null,
+        errorResponse: contract?.errorResponse ?? null,
       };
     }),
     visibleExamples: input.visibleExamples.map((example) => ({

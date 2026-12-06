@@ -1,3 +1,5 @@
+import { describeResponse } from "@ef-harness/shared-contracts";
+
 import { diffEndpoints, diffExports, diffShapes, diffTenant, makeOp, type ApiEndpoint, type ShapeField } from "./ops.js";
 import type { DiffOp } from "./types.js";
 
@@ -107,6 +109,23 @@ function readOpenApi(text: string): OpenApiRead | null {
         const request = requestSchema(operation);
         if (request && !("$ref" in request)) {
           fields.push(...readSchemaFields(request, `request:${path}`, { outputOnly: false, uiVariant: false }));
+        }
+        const success = successSchema(responses);
+        if (success !== null) {
+          const described = describeResponse(success, schemas);
+          if (described.known) {
+            for (const field of described.fields) {
+              fields.push({
+                id: `response:${path}.${field}`,
+                type: described.shape,
+                required: true,
+                enums: [],
+                outputOnly: true,
+                uiVariant: false,
+                constraints: described.collectionField === field ? "collection" : "",
+              });
+            }
+          }
         }
       }
     }
@@ -237,6 +256,19 @@ function constraintText(schema: Record<string, unknown>): string {
     if (typeof value === "string" || typeof value === "number") parts.push(`${key.toLowerCase()}=${String(value)}`);
   }
   return parts.join(",");
+}
+
+function successSchema(responses: Record<string, unknown>): unknown {
+  const status = Object.keys(responses)
+    .filter((code) => code.startsWith("2"))
+    .sort()[0];
+  if (!status) return null;
+  const response = responses[status];
+  if (!isRecord(response) || !isRecord(response.content)) return null;
+  const json = response.content["application/json"];
+  const media = isRecord(json) ? json : Object.values(response.content).find(isRecord);
+  if (!isRecord(media)) return null;
+  return media.schema ?? null;
 }
 
 function requestSchema(operation: Record<string, unknown>): Record<string, unknown> | null {

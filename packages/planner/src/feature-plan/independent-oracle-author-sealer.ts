@@ -2,6 +2,7 @@ import { canonicalJson, sha256 } from "./canonical.js";
 import { FeaturePlanError } from "./errors.js";
 import { assertNoWorkerCode, assertOracleInputClean, buildOracleAuthorInput } from "./model-input.js";
 import { selectOracleAuthor } from "./model-family.js";
+import { fieldBindIssue } from "./field-bind.js";
 import { diversityGap, lintHeldBack, repairReasons } from "./oracle-lint.js";
 import { OracleAuthorV1Schema } from "./schema.js";
 import type {
@@ -99,9 +100,18 @@ async function repairOnce(
   document: OracleAuthorDocument,
   input: SealAuthorInput,
 ): Promise<{ document: OracleAuthorDocument; repairAttempts: number }> {
-  const failing = document.heldBack.filter((item) => lintHeldBack(item).length > 0);
+  const failing = document.heldBack.filter(
+    (item) => lintHeldBack(item).length > 0 || fieldIssue(item, input.contracts) !== null,
+  );
   if (failing.length === 0) return { document, repairAttempts: 0 };
-  const reasons = repairReasons(failing.flatMap((item) => lintHeldBack(item)));
+  const lintIssues = failing.flatMap((item) => lintHeldBack(item));
+  const reasons = [
+    ...(lintIssues.length > 0 ? repairReasons(lintIssues) : []),
+    ...failing.flatMap((item) => {
+      const issue = fieldIssue(item, input.contracts);
+      return issue ? [issue] : [];
+    }),
+  ];
   const selection = selectOracleAuthor(input.roster, input.buildWorker);
   const repaired = OracleAuthorV1Schema.parse(
     await input.model.complete({
@@ -121,6 +131,14 @@ async function repairOnce(
     heldBack: document.heldBack.map((item) => byId.get(item.checkId) ?? item),
     rubrics: document.rubrics,
   };
+  const stillField = merged.heldBack.map((item) => fieldIssue(item, input.contracts)).find((issue) => issue !== null);
+  if (stillField) {
+    const sample = merged.heldBack.find((item) => fieldIssue(item, input.contracts) === stillField);
+    throw new FeaturePlanError("response_field", stillField, {
+      repairAttempts: 1,
+      checkId: sample?.checkId ?? "",
+    });
+  }
   const still = merged.heldBack.filter((item) => lintHeldBack(item).length > 0);
   if (still.length > 0) {
     const sample = still[0];
@@ -162,6 +180,18 @@ export function assertRubrics(document: OracleAuthorDocument): void {
       });
     }
   }
+}
+
+function fieldIssue(item: HeldBackCase, contracts: SealAuthorInput["contracts"]): string | null {
+  return fieldBindIssue(
+    {
+      checkId: item.checkId,
+      entryPoint: item.entryPoint,
+      assertion: item.assertion,
+      expected: item.expected,
+    },
+    contracts,
+  );
 }
 
 function toSnake(item: HeldBackCase): Record<string, unknown> {

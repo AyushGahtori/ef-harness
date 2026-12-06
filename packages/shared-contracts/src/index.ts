@@ -733,3 +733,16 @@ export {
   parsePointer,
 } from "./json-patch/index.js";
 export type { JsonPatchOp, JsonValue } from "./json-patch/index.js";
+export {
+  assertionFieldReads,
+  bodyFieldMismatch,
+  buildCreateAssertion,
+  buildGetAssertion,
+  buildListAssertion,
+  buildUnauthorizedAssertion,
+  buildUpdateAssertion,
+  describeResponse,
+  queryFieldMismatch,
+  responseFieldMismatch,
+} from "./http/response-fields.js";
+export type { AssertionFieldReads, DescribedResponse, ResponseShape } from "./http/response-fields.js";
