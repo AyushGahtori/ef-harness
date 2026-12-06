@@ -73,6 +73,15 @@ export class HarnessdClient extends EventEmitter {
     return this.epoch;
   }
 
+  /** Resolves when connected (the pipe client keeps reconnecting on its own), rejects after `timeoutMs`. */
+  async waitConnected(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!this.pipe.connected) {
+      if (Date.now() > deadline) throw new Error("harnessd did not accept a connection in time");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   /** Resolves once the daemon accepted `session.hello`. */
   async connect(): Promise<void> {
     await this.pipe.start();

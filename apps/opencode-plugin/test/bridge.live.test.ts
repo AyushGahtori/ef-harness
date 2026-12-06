@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- these tests read JSON from a foreign (OpenCode) HTTP server, whose shape is asserted field by field */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { builtDaemonPresent, startLive, stockOpenCode, until, type Live } from "./support/live.js";
 

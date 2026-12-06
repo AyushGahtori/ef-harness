@@ -39,11 +39,26 @@ export default Plugin.define({
 
     // Start harnessd lazily and retry a failed start on the next call instead of failing OpenCode's startup.
     let ready: Promise<void> | undefined;
+    let started = false;
+    let recovering: Promise<void> | undefined;
     client.gate = () => {
+      if (started && !client.connected) {
+        // harnessd went away (crash, restart, update). The pipe client keeps reconnecting by itself and re-reads
+        // the token, so all that is missing is a daemon to connect to.
+        recovering ??= (async () => {
+          const { outcome } = await ensureHarnessd(config, log);
+          log("setup.daemon_recovered", { outcome });
+          await client.waitConnected(config.launchTimeoutMs);
+        })().finally(() => {
+          recovering = undefined;
+        });
+        return recovering;
+      }
       ready ??= (async () => {
         const { outcome } = await ensureHarnessd(config, log);
         log("setup.daemon", { outcome });
         await client.connect();
+        started = true;
       })().catch((error: unknown) => {
         ready = undefined;
         log("setup.daemon_failed", { error: String(error) });
