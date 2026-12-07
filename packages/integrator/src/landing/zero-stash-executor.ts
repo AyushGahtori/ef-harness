@@ -1,6 +1,8 @@
 import path from "node:path";
+import type { CertificationReceipt } from "../combination/types.js";
 import { ParallelFeatureBranchManager } from "../feature-branches/branch-manager.js";
 import { openFeatureBranchStateDb } from "../feature-branches/state-db.js";
+import { verifyFinalAuditCertification } from "../final-audit/phase9-gate.js";
 import type { LandingDependencies } from "./contracts.js";
 import { DirtyOverlapFourOptionDialog } from "./four-option-dialog.js";
 import { readGitInvocationJournal, runGit, runGitOrThrow } from "./git-runner.js";
@@ -18,6 +20,8 @@ export interface LandingExecutionInput {
   readonly featureSlug?: string;
   readonly commitStyle?: CommitStyleChoice;
   readonly overlapChoice?: FourOptionId;
+  readonly requirePhase9Certification?: boolean;
+  readonly certificationReceipt?: CertificationReceipt;
 }
 
 export interface LandingExecutionResult {
@@ -42,6 +46,16 @@ export class ZeroStashLandingExecutor {
   }
 
   async execute(input: LandingExecutionInput): Promise<LandingExecutionResult> {
+    if (input.requirePhase9Certification || input.certificationReceipt !== undefined) {
+      const certCheck = verifyFinalAuditCertification(input.certificationReceipt);
+      if (!certCheck.ok) {
+        return {
+          ok: false,
+          reason: `phase9_certification_failed:${certCheck.reasons.join(",")}`,
+        };
+      }
+    }
+
     const harnessRef = input.harnessIntegrationRef ?? DEFAULT_INTEGRATION;
     const receiptFile = landingReceiptFile(input.repoPath);
     const report = await this.analyzer.analyze({

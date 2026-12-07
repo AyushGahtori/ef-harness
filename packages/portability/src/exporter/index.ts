@@ -25,6 +25,15 @@ export {
   type OrphanBranchPortabilityExporterOptions,
   type ExportRunResult,
 } from "./orphan-branch-portability-exporter.js";
+export {
+  AUDIT_AND_HANDOFF_BRANCH,
+  exportCombinationAuditHandoff,
+  generateCloudContinuationPrompt,
+  shouldAutoTriggerHandoff,
+  type CombinationHandoffExportInput,
+  type CombinationHandoffExportResult,
+  type DirtyPatchExportItem,
+} from "./combination-handoff.js";
 export { InMemoryKnowledgeGraphRepo } from "./in-memory-knowledge-graph.js";
 export { exportSecretPatterns } from "./secret-patterns.js";
 export { repositoryRoot } from "./repository-root.js";

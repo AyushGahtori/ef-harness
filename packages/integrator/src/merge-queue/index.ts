@@ -29,7 +29,7 @@ export {
   type ProjectMergeQueueOptions,
   type Stage0QueueOptions,
 } from "./queue.js";
-export { RefLeasePort } from "./ref-lease.js";
+export { RefLeasePort, RemoteLeaseGuard, type RemoteLeaseCheckResult, type RemoteLeaseGuardOptions } from "./ref-lease.js";
 export { isBlockedOutput, parseProjectIntegratorV1 } from "./schema.js";
 export { openMergeQueueStateDb } from "./state-db.js";
 export { assertNoTestWeakening } from "./test-weakening.js";
