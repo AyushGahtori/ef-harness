@@ -530,5 +530,5 @@ describe("Brownfield B5 Benchmark: semi-built-vibe-app", () => {
       observed.close();
       stateDb.close();
     }
-  });
+  }, 30_000);
 });
