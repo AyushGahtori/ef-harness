@@ -4,6 +4,7 @@ import { stateV3Migration } from "./v3.js";
 import { globalEfLinksMigration, stateDurableTurnsMigration } from "./durable-turns.js";
 import { stateV4Migration } from "./v4.js";
 import { stateV5Migration } from "./v5.js";
+import { globalCombinationHandoffsMigration, stateV6Migration } from "./v6.js";
 
 /**
  * Frozen `schema/*.sql` files are version 1.
@@ -20,4 +21,6 @@ export const productionMigrations: readonly MigrationDefinition[] = Object.freez
   globalEfLinksMigration,
   stateV4Migration,
   stateV5Migration,
+  stateV6Migration,
+  globalCombinationHandoffsMigration,
 ]);

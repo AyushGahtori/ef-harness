@@ -15,6 +15,15 @@ export const DEFAULT_EVENT_CONSUMERS = {
   ShipRunUpdated: ["exporter", "broker", "ui_projection"],
   ContractChanged: ["scheduler", "exporter", "ui_projection"],
   DependencyReady: ["scheduler", "exporter", "ui_projection"],
+  CombinationAuditStarted: ["scheduler", "exporter", "broker", "ui_projection"],
+  AuditChunkCompleted: ["scheduler", "exporter", "broker", "ui_projection"],
+  FindingConfirmed: ["scheduler", "exporter", "broker", "ui_projection"],
+  CombinationPlanValidated: ["scheduler", "exporter", "broker", "ui_projection"],
+  CombinationTaskStarted: ["scheduler", "exporter", "broker", "ui_projection"],
+  CombinationTaskCompleted: ["scheduler", "exporter", "broker", "ui_projection"],
+  WaveProofGatePassed: ["scheduler", "exporter", "broker", "ui_projection"],
+  CombinationHandoffExported: ["scheduler", "exporter", "broker", "ui_projection"],
+  CombinationRunCertified: ["scheduler", "exporter", "broker", "ui_projection"],
 } as const;
 
 export type RoutedOutboxEventType = keyof typeof DEFAULT_EVENT_CONSUMERS;

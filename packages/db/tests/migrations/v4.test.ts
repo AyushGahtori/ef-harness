@@ -53,7 +53,7 @@ describe("state v4 migration (component node kind)", () => {
       await runner.migrateOnStartup();
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
-      expect(userVersion(statePath, "state")).toBe(6);
+      expect(userVersion(statePath, "state")).toBe(7);
       withConnection(statePath, "state", false, (conn) => {
         expect(scalar(conn, "SELECT count(*) AS c FROM node_kinds WHERE kind = 'component'")).toBe(1);
         expect(scalar(conn, "SELECT is_requirement AS c FROM node_kinds WHERE kind = 'component'")).toBe(0);
