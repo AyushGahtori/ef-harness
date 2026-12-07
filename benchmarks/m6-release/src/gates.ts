@@ -150,6 +150,23 @@ export function buildGates(input: GateInput): GateResult[] {
       true,
     ),
     makeGate(
+      "suite:semi-built-vibe-app",
+      "Frozen Brownfield B5 semi-built-vibe-app fixture verified (no README/tests, Next.js + Prisma).",
+      [
+        check(
+          "fixture-present",
+          product.executed && product.semiBuiltVibeAppPresent,
+          "executed-local",
+          String(product.semiBuiltVibeAppPresent),
+          "true",
+        ),
+      ],
+      true,
+      false,
+      false,
+      true,
+    ),
+    makeGate(
       "suite:expense-cli",
       "MetaLabBenchmarkRegistry loaded the frozen expense-cli suite.",
       [check("registry", suitePresent(product, "suite:expense-cli"), "executed-local", "suite:expense-cli", "present")],
