@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { writeIntegrityManifest } from "./integrity-manifest.mjs";
+import { buildFusionNsisInclude, writeFusionNsisInclude } from "./nsis-fusion.mjs";
 import { ensureDir, repoRoot, walkFiles } from "./paths.mjs";
 import {
   assertNonEmptyDir,
@@ -341,7 +342,7 @@ export function writeThirdPartyLicenses(resourcesRoot) {
  * Stages the full Fusion bundle `resources/` tree ready for the OpenCode v2.4.5 fork.
  *
  * @param {string} resourcesRoot
- * @param {{ mode?: 'unsigned-dev' | 'release', nodeBin?: string }} [options]
+ * @param {{ mode?: 'unsigned-dev' | 'release', nodeBin?: string, nsisIncludePath?: string }} [options]
  */
 export async function stageFusionResources(resourcesRoot, options = {}) {
   const mode = options.mode ?? "unsigned-dev";
@@ -360,6 +361,9 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
   const { pluginRoot } = stageFusionPlugin(resourcesRoot);
   const licensePath = writeThirdPartyLicenses(resourcesRoot);
   const manifest = writeIntegrityManifest(resourcesRoot, { mode });
+  const nsisInfo = options.nsisIncludePath
+    ? writeFusionNsisInclude(options.nsisIncludePath)
+    : null;
 
   return {
     resourcesRoot,
@@ -370,5 +374,8 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
     nodeInfo,
     daemonInfo,
     manifestPath: manifest.manifestPath,
+    nsisIncludePath: nsisInfo?.nsisIncludePath ?? null,
   };
 }
+
+export { buildFusionNsisInclude, writeFusionNsisInclude };
