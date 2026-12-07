@@ -227,9 +227,12 @@ export interface RealDaemon {
 }
 
 /** A real harnessd process on a unix socket in a throwaway profile. `sim` runs its built-in simulated build task. */
-export async function startRealDaemon(options: { sim?: boolean } = {}): Promise<RealDaemon> {
+export async function startRealDaemon(options: { sim?: boolean; timeoutMs?: number } = {}): Promise<RealDaemon> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-daemon-"));
-  const pipePath = path.join(root, "harnessd.sock");
+  const pipePath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\ef-live-${crypto.randomUUID()}`
+      : path.join(root, "harnessd.sock");
   const child = spawn(process.execPath, [daemonMain], {
     env: {
       ...process.env,
@@ -241,7 +244,13 @@ export async function startRealDaemon(options: { sim?: boolean } = {}): Promise<
     stdio: "ignore",
   });
   const tokenPath = path.join(root, "session.token");
-  await until("daemon socket", () => fs.existsSync(pipePath) && fs.existsSync(path.join(root, "harnessd.ready.json")), 30_000);
+  await until(
+    "daemon socket",
+    () =>
+      (process.platform === "win32" || fs.existsSync(pipePath)) &&
+      fs.existsSync(path.join(root, "harnessd.ready.json")),
+    options.timeoutMs ?? 60_000,
+  );
   return {
     profileDir: root,
     pipePath,

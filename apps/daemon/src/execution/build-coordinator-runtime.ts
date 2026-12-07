@@ -245,6 +245,7 @@ export async function ensureProviderRelay(
     apiKey,
     upstreamBaseUrl: self.opts.relayUpstreamBaseUrl ?? route.upstreamBaseUrl,
     basePath: route.basePath,
+    ...(self.opts.hostBridge ? { hostBridge: self.opts.hostBridge } : {}),
     attemptTokens: () => [...self.attemptTokens.values()],
     attemptPolicy: (token) => self.attemptPolicies.get(token) ?? null,
     onUpstream: (info) => {

@@ -63,6 +63,16 @@ export class ProjectContextRegistry<C extends ProjectContextParts> {
     return this.contexts.get(projectId);
   }
 
+  /** Closes and removes a single project context immediately (e.g. on project.archive). */
+  async closeProject(projectId: string): Promise<boolean> {
+    const context = this.contexts.get(projectId);
+    if (!context) return false;
+    this.contexts.delete(projectId);
+    this.lastAccess.delete(projectId);
+    await context.close();
+    return true;
+  }
+
   /** Closes and removes project contexts that have been idle for at least `idleMs` and are not active. */
   async evictIdle(idleMs: number, now = this.now()): Promise<readonly string[]> {
     const evicted: string[] = [];

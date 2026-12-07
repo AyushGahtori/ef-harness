@@ -239,6 +239,7 @@ export interface BuildCoordinatorOptions {
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly fallbackWorker?: FallbackWorkerPort;
   readonly relayUpstreamBaseUrl?: string;
+  readonly hostBridge?: import("../models/model-gateway.js").HostModelBridge;
   readonly multiProjectBroker?: portabilityBroker.GlobalMultiProjectBroker;
   readonly globalDailySpendCapMicroUsd?: number;
 }
