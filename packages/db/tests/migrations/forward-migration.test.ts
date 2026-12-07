@@ -13,6 +13,10 @@ import { GLOBAL_EF_LINKS_MIGRATION_NAME, STATE_DURABLE_TURNS_MIGRATION_NAME } fr
 import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
 import { STATE_V5_MIGRATION_NAME } from "../../src/migrations/v5.js";
 import {
+  GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,
+  STATE_V6_MIGRATION_NAME,
+} from "../../src/migrations/v6.js";
+import {
   CODE_INDEX_V2_MIGRATION_NAME,
   GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME,
   STATE_V2_MIGRATION_NAME,
@@ -260,7 +264,7 @@ describe("forward-only migration", () => {
     });
   });
 
-    it("migrates production state to version 6 and global to version 3", async () => {
+    it("migrates production state to version 7 and global to version 4", async () => {
     await withDir(async (dir) => {
       const projectDir = path.join(dir, "alpha");
       fs.mkdirSync(projectDir, { recursive: true });
@@ -286,6 +290,8 @@ describe("forward-only migration", () => {
         `global:3:${GLOBAL_EF_LINKS_MIGRATION_NAME}`,
         `state:5:${STATE_V4_MIGRATION_NAME}`,
         `state:6:${STATE_V5_MIGRATION_NAME}`,
+        `state:7:${STATE_V6_MIGRATION_NAME}`,
+        `global:4:${GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME}`,
       ]);
       const runner = new MigrationRunner({
         globalDbPath: globalPath,
@@ -296,22 +302,27 @@ describe("forward-only migration", () => {
         clock: fixedClock,
       });
       const startup = await runner.migrateOnStartup();
-      expect(startup.toVersion).toBe(3);
-      expect(startup.applied.map((row) => row.name)).toEqual([GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME, GLOBAL_EF_LINKS_MIGRATION_NAME]);
+      expect(startup.toVersion).toBe(4);
+      expect(startup.applied.map((row) => row.name)).toEqual([
+        GLOBAL_FOOTPRINTS_V2_MIGRATION_NAME,
+        GLOBAL_EF_LINKS_MIGRATION_NAME,
+        GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,
+      ]);
       expect(startup.backupPath).not.toBeNull();
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
       if (!opened.ok) return;
-      expect(opened.toVersion).toBe(6);
+      expect(opened.toVersion).toBe(7);
       expect(opened.applied.map((row) => row.name)).toEqual([
         STATE_V2_MIGRATION_NAME,
         STATE_V3_MIGRATION_NAME,
         STATE_DURABLE_TURNS_MIGRATION_NAME,
         STATE_V4_MIGRATION_NAME,
         STATE_V5_MIGRATION_NAME,
+        STATE_V6_MIGRATION_NAME,
       ]);
       expect(opened.backupPath).not.toBeNull();
-      expect(userVersion(statePath, "state")).toBe(6);
+      expect(userVersion(statePath, "state")).toBe(7);
       withConnection(statePath, "state", true, (conn) => {
         for (const table of ["model_sessions", "model_session_turns", "chat_turns", "run_claims"]) {
           expect(scalar(conn, `SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)).toBe(1);
@@ -319,13 +330,15 @@ describe("forward-only migration", () => {
         expect(
           scalar(conn, "SELECT count(*) AS c FROM edge_types WHERE type IN ('expands', 'contradicts', 'informs')"),
         ).toBe(3);
-        for (const table of ["canvas_layout", "investigations", "sweep_symbol_maps", "stop_events"]) {
+        for (const table of ["canvas_layout", "investigations", "sweep_symbol_maps", "stop_events", "combination_runs", "combination_tasks", "wave_gate_receipts"]) {
           expect(scalar(conn, `SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)).toBe(1);
         }
+        expect(scalar(conn, "SELECT count(*) AS c FROM sqlite_master WHERE type = 'view' AND name = 'combination_run_summary'")).toBe(1);
       });
-      expect(userVersion(globalPath, "global")).toBe(3);
+      expect(userVersion(globalPath, "global")).toBe(4);
       withConnection(globalPath, "global", true, (conn) => {
         expect(scalar(conn, "SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'ef_links'")).toBe(1);
+        expect(scalar(conn, "SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'combination_handoffs'")).toBe(1);
         const names = conn
           .prepare("PRAGMA table_info(footprints)")
           .all()

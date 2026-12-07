@@ -9,7 +9,7 @@ describe("state v5 migration (baseline debt)", () => {
     expect(() => validateMigrationRegistry(productionMigrations)).not.toThrow();
     expect(stateV5Migration.version).toBe(6);
     expect(stateV5Migration.name).toBe(STATE_V5_MIGRATION_NAME);
-    expect(productionMigrations.at(-1)).toBe(stateV5Migration);
+    expect(productionMigrations).toContain(stateV5Migration);
   });
 
   it("creates a strict baseline_debt table that rejects an unknown status and re-applies cleanly", () => {

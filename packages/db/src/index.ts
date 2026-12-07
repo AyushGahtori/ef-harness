@@ -1201,3 +1201,31 @@ export {
   bindEffects,
 } from "./effects/index.js";
 export type { EffectDraft, EffectPatch, EffectRecord, EffectState } from "./effects/index.js";
+export {
+  AppendOnlyViolationError,
+  COMBINATION_VIEW_FILES,
+  CombinationRepository,
+  appendFixingRunMarkdown,
+  defaultCombinationViewsDir,
+  materializeCombinationViews,
+  renderAllFindingsMarkdown,
+  renderAuditFindingsMarkdown,
+  renderAuditProgressMarkdown,
+  renderCombinationTaskMarkdown,
+  renderFixingRunEntryMarkdown,
+  renderIntegrationProgressMarkdown,
+} from "./combination/index.js";
+export type {
+  ActiveRunOverviewRow,
+  AppendExecutionLogInput,
+  CombinationRunSummaryRow,
+  CombinationViewFileName,
+  CreateCombinationRunInput,
+  NextPendingTaskRow,
+  RadarHeatmapRow,
+  ReadyToLandCheckRow,
+  ScoutLookaheadRow,
+  TaskFindingLinkInput,
+  UpsertTaskInput,
+  UpsertWaveInput,
+} from "./combination/index.js";

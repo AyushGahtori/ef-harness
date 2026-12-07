@@ -134,6 +134,27 @@ export type {
   VisualSteerV1,
 } from "./schemas/auxiliary.js";
 export {
+  AuditFindingDraftSchema,
+  CombinationExecutorOutputSchema,
+  CombinationExecutorV1Schema,
+  CombinationPlannerOutputSchema,
+  CombinationPlannerV1Schema,
+  CombinationScoutOutputSchema,
+  CombinationScoutV1Schema,
+  FileSymbolRefSchema,
+  IntegrationAuditorOutputSchema,
+  IntegrationAuditorV1Schema,
+  WaveGateAuditorOutputSchema,
+  WaveGateAuditorV1Schema,
+} from "./schemas/combination.js";
+export type {
+  CombinationExecutorV1,
+  CombinationPlannerV1,
+  CombinationScoutV1,
+  IntegrationAuditorV1,
+  WaveGateAuditorV1,
+} from "./schemas/combination.js";
+export {
   COCKPIT_EXPLAINER_MAX_CHARS,
   COCKPIT_EXPLAINER_MAX_SENTENCES,
   TURN_SUMMARIZER_MAX_TOKENS,

@@ -46,6 +46,11 @@ Each model role has a versioned prompt contract: who runs it, what slice of the 
 | 32 | `cockpit-explainer@1` | Cheap | Cockpit “Explain” |
 | 33 | `vision-reconciler@1` | Senior | Brownfield reconciliation |
 | 34 | `capability-clusterer@1` | Cheap | Brownfield clustering |
+| 35 | `integration-auditor@1` | Senior | Combination audit |
+| 36 | `combination-planner@1` | Manager | Combination planning |
+| 37 | `combination-scout@1` | Cheap | Combination lookahead |
+| 38 | `combination-executor@1` | Senior | Combination execution |
+| 39 | `wave-gate-auditor@1` | Manager | Combination wave gate |
 
 ## Discovery prompt schemas
 

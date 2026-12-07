@@ -38,6 +38,14 @@ export {
 export { PRODUCTION_SCHEMA_VERSION, productionMigrations } from "./production.js";
 export { GITHUB_RATE_STATE_SQL, stateV2Sql } from "./v2.js";
 export {
+  GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,
+  GLOBAL_V4_SQL,
+  STATE_V6_MIGRATION_NAME,
+  STATE_V6_SQL,
+  globalCombinationHandoffsMigration,
+  stateV6Migration,
+} from "./v6.js";
+export {
   FTS_PENDING_META_KEY,
   STATE_GRAPH_VIEWS,
   rebuildNodesSearchIndexes,

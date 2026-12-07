@@ -41,6 +41,13 @@ import {
   RouterV1Schema,
   SpecExpanderV1Schema,
 } from "./schemas/steering.js";
+import {
+  CombinationExecutorV1Schema,
+  CombinationPlannerV1Schema,
+  CombinationScoutV1Schema,
+  IntegrationAuditorV1Schema,
+  WaveGateAuditorV1Schema,
+} from "./schemas/combination.js";
 
 export const PROMPT_MODEL_LEVELS = [
   "Cheap",
@@ -433,6 +440,56 @@ export const PROMPT_CONTRACTS = promptContracts({
     toolAccess: "none",
     output: CapabilityClustererV1Schema,
   },
+  "integration-auditor@1": {
+    contractId: "integration-auditor@1",
+    level: "Senior",
+    defaultLevel: "Senior",
+    allowedLevels: ["Mid", "Senior"],
+    stage: "Combination audit",
+    independentFamily: false,
+    toolAccess: "none",
+    output: IntegrationAuditorV1Schema,
+  },
+  "combination-planner@1": {
+    contractId: "combination-planner@1",
+    level: "Manager",
+    defaultLevel: "Manager",
+    allowedLevels: ["Senior", "Manager"],
+    stage: "Combination planning",
+    independentFamily: false,
+    toolAccess: "none",
+    output: CombinationPlannerV1Schema,
+  },
+  "combination-scout@1": {
+    contractId: "combination-scout@1",
+    level: "Cheap",
+    defaultLevel: "Cheap",
+    allowedLevels: CHEAP_OR_MID,
+    stage: "Combination lookahead",
+    independentFamily: false,
+    toolAccess: "none",
+    output: CombinationScoutV1Schema,
+  },
+  "combination-executor@1": {
+    contractId: "combination-executor@1",
+    level: "Senior",
+    defaultLevel: "Senior",
+    allowedLevels: ["Mid", "Senior"],
+    stage: "Combination execution",
+    independentFamily: false,
+    toolAccess: "scoped",
+    output: CombinationExecutorV1Schema,
+  },
+  "wave-gate-auditor@1": {
+    contractId: "wave-gate-auditor@1",
+    level: "Manager",
+    defaultLevel: "Manager",
+    allowedLevels: ["Senior", "Manager"],
+    stage: "Combination wave gate",
+    independentFamily: false,
+    toolAccess: "none",
+    output: WaveGateAuditorV1Schema,
+  },
 });
 
 export type PromptContractId = keyof typeof PROMPT_CONTRACTS;
@@ -447,6 +504,7 @@ const SCOPED_TOOLS = new Set<PromptContractId>([
   "project-integrator@1",
   "investigator@1",
   "sweep-worker@1",
+  "combination-executor@1",
 ]);
 
 for (const id of PROMPT_CONTRACT_IDS) {
