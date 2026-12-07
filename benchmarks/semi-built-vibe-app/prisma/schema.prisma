@@ -1,0 +1,30 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id        String   @id
+  email     String   @unique
+  role      String
+  createdAt DateTime @default(now())
+}
+
+model Order {
+  id        String   @id
+  userId    String
+  total     Int
+  status    String
+  createdAt DateTime @default(now())
+}
+
+model team_invites {
+  id        String   @id
+  email     String
+  token     String   @unique
+  expiresAt DateTime
+}

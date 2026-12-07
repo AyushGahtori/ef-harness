@@ -44,6 +44,7 @@ export interface Phase0Capabilities {
   readonly auth: boolean;
   readonly ui: boolean;
   readonly stabilize?: boolean;
+  readonly testRunner?: boolean;
   readonly capabilityGapIds?: readonly string[];
 }
 

@@ -9,6 +9,7 @@ export interface Phase0SelectionInput {
   readonly database?: boolean;
   readonly auth?: boolean;
   readonly stabilize?: boolean;
+  readonly testRunner?: boolean;
   readonly capabilityGaps?: readonly string[];
 }
 
@@ -40,6 +41,7 @@ export function resolvePhase0Capabilities(input: Phase0SelectionInput): Phase0Ca
       auth: gaps.has("auth"),
       ui: gaps.has("ui"),
       ...(input.stabilize === true ? { stabilize: true } : {}),
+      ...(input.testRunner === true ? { testRunner: true } : {}),
       ...(gaps.size > 0 ? { capabilityGapIds: [...gaps].sort() } : {}),
     };
   }
@@ -54,6 +56,7 @@ export function expectedPhase0Ids(profile: PlanningProfile, capabilities: Phase0
   if (profile.brownfield) {
     const ids = ["P0.B1", "P0.B2"];
     if (capabilities.stabilize === true) ids.push("P0.B-Stabilize");
+    if (capabilities.testRunner === true) ids.push("P0.B-TestRunner");
     if (capabilities.database) ids.push("P0.2");
     if (capabilities.auth) ids.push("P0.3");
     if (capabilities.ui) ids.push("P0.4");

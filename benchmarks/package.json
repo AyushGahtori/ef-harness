@@ -18,10 +18,17 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@ef-harness/brownfield": "workspace:*",
+    "@ef-harness/completeness-gate": "workspace:*",
+    "@ef-harness/db": "workspace:*",
+    "@ef-harness/discovery": "workspace:*",
+    "@ef-harness/integrator": "workspace:*",
     "@ef-harness/investigations": "workspace:*",
     "@ef-harness/meta-lab": "workspace:*",
+    "@ef-harness/planner": "workspace:*",
     "@ef-harness/shared-contracts": "workspace:*",
-    "@ef-harness/ship-deploy": "workspace:*"
+    "@ef-harness/ship-deploy": "workspace:*",
+    "@ef-harness/verifier": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

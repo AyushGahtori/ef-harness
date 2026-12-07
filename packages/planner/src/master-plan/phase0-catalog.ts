@@ -221,6 +221,20 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       expectedOutputs: ["tests/stabilize/**", ".ef/stabilize/**"],
       refs: ["brownfield-stabilize"],
     }),
+    recipe({
+      id: "P0.B-TestRunner",
+      title: "Wire brownfield test runner and baseline smoke harness",
+      stage: "parallel",
+      dependsOn: [],
+      level: "Junior",
+      writeScope: ["vitest.config.ts", "tests/smoke/**"],
+      steps: [
+        "Add a minimal test runner configuration when the repository has zero tests.",
+        "Add a smoke test proving the runner executes cleanly without modifying existing source files.",
+      ],
+      expectedOutputs: ["vitest.config.ts", "tests/smoke/**"],
+      refs: ["brownfield-test-runner"],
+    }),
   ];
   return new Map(recipes.map((item) => [item.id, item]));
 }

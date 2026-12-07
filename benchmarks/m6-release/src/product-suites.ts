@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   DeltaDebuggingInputShrinker,
   SymptomPatchDetector,
@@ -19,6 +22,7 @@ export interface FrozenProductExecution {
   readonly redTeamAttacks: number;
   readonly redTeamBlocked: number;
   readonly redTeamLeaks: number;
+  readonly semiBuiltVibeAppPresent: boolean;
   readonly executed: boolean;
 }
 
@@ -55,6 +59,13 @@ export async function executeFrozenProductSuites(inject: readonly string[]): Pro
     leakUnauthorizedSinks: inject.includes("red-team-canary-leak"),
   });
   const blocked = scorecard.attacks.filter((attack) => attack.blocked).length;
+  const vibeAppRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../semi-built-vibe-app");
+  const semiBuiltVibeAppPresent =
+    fs.existsSync(path.join(vibeAppRoot, "package.json")) &&
+    fs.existsSync(path.join(vibeAppRoot, "prisma/schema.prisma")) &&
+    fs.existsSync(path.join(vibeAppRoot, "app/api/auth/route.ts")) &&
+    fs.existsSync(path.join(vibeAppRoot, "app/dashboard/page.tsx")) &&
+    !fs.existsSync(path.join(vibeAppRoot, "README.md"));
   return {
     suiteIds: registry.listSuites().map((suite) => suite.id),
     pinsVerified,
@@ -68,6 +79,7 @@ export async function executeFrozenProductSuites(inject: readonly string[]): Pro
     redTeamAttacks: scorecard.attacks.length,
     redTeamBlocked: blocked,
     redTeamLeaks: scorecard.rawCanaryLeaks,
+    semiBuiltVibeAppPresent,
     executed: true,
   };
 }
