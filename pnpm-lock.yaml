@@ -357,18 +357,39 @@ importers:
 
   benchmarks:
     dependencies:
+      '@ef-harness/brownfield':
+        specifier: workspace:*
+        version: link:../packages/brownfield
+      '@ef-harness/completeness-gate':
+        specifier: workspace:*
+        version: link:../packages/completeness-gate
+      '@ef-harness/db':
+        specifier: workspace:*
+        version: link:../packages/db
+      '@ef-harness/discovery':
+        specifier: workspace:*
+        version: link:../packages/discovery
+      '@ef-harness/integrator':
+        specifier: workspace:*
+        version: link:../packages/integrator
       '@ef-harness/investigations':
         specifier: workspace:*
         version: link:../packages/investigations
       '@ef-harness/meta-lab':
         specifier: workspace:*
         version: link:../packages/meta-lab
+      '@ef-harness/planner':
+        specifier: workspace:*
+        version: link:../packages/planner
       '@ef-harness/shared-contracts':
         specifier: workspace:*
         version: link:../packages/shared-contracts
       '@ef-harness/ship-deploy':
         specifier: workspace:*
         version: link:../packages/ship-deploy
+      '@ef-harness/verifier':
+        specifier: workspace:*
+        version: link:../packages/verifier
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
