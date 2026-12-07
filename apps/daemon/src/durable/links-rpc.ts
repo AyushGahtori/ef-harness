@@ -43,6 +43,28 @@ export function linksPut(broker: GlobalBrokerDb, params: unknown): LinksPutResul
   return { status, link };
 }
 
+export const LinksDeleteParamsSchema = z
+  .object({
+    opencodeSessionId: z.string().min(1).optional(),
+    efProjectId: z.string().min(1).optional(),
+    role: roleSchema.optional(),
+  })
+  .refine(
+    (value) => value.opencodeSessionId !== undefined || value.efProjectId !== undefined || value.role !== undefined,
+    { message: "links.delete requires at least one filter" },
+  );
+
+export function linksDelete(broker: GlobalBrokerDb, params: unknown): { readonly deleted: number } {
+  const parsed = LinksDeleteParamsSchema.parse(params ?? {});
+  return {
+    deleted: broker.deleteEfLink({
+      ...(parsed.opencodeSessionId !== undefined ? { opencodeSessionId: parsed.opencodeSessionId } : {}),
+      ...(parsed.efProjectId !== undefined ? { efProjectId: parsed.efProjectId } : {}),
+      ...(parsed.role !== undefined ? { role: parsed.role } : {}),
+    }),
+  };
+}
+
 export function linksGet(broker: GlobalBrokerDb, params: unknown): { readonly links: readonly EfLinkRecord[] } {
   const parsed = LinksGetParamsSchema.parse(params ?? {});
   return {

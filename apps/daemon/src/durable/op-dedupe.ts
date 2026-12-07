@@ -22,7 +22,7 @@ export function dedupableOpId(record: Record<string, unknown>): string | null {
 
 export function requestHash(method: string, params: Record<string, unknown>): string {
   const keys = Object.keys(params)
-    .filter((key) => key !== "op_id")
+    .filter((key) => key !== "op_id" && key !== "resumeFrom")
     .sort();
   const body = keys.map((key) => `${key}:${JSON.stringify(params[key])}`).join("|");
   return crypto.createHash("sha256").update(`${method}\0${body}`).digest("hex");

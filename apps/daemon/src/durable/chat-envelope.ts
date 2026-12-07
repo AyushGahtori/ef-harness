@@ -20,6 +20,36 @@ export interface ChatEnvelope {
   readonly turnId: string | null;
 }
 
+export interface ResumeFromOffset {
+  readonly turnId: string;
+  readonly offset: number;
+}
+
+export function parseResumeFrom(params: Record<string, unknown>): ResumeFromOffset | null {
+  const raw = params.resumeFrom;
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.turnId !== "string" || record.turnId.trim().length === 0) return null;
+  if (typeof record.offset !== "number" || !Number.isInteger(record.offset) || record.offset < 0) return null;
+  return { turnId: record.turnId.trim(), offset: record.offset };
+}
+
+export function applyResumeOffset<T>(result: T, resumeFrom: ResumeFromOffset | null): T {
+  if (!resumeFrom || !result || typeof result !== "object") return result;
+  const record = result as Record<string, unknown>;
+  const turnId = typeof record.turnId === "string" ? record.turnId : null;
+  if (turnId !== null && turnId !== resumeFrom.turnId) return result;
+  if (typeof record.reply !== "string") return result;
+  const safeOffset = Math.max(0, Math.min(resumeFrom.offset, record.reply.length));
+  const remainder = record.reply.slice(safeOffset);
+  return {
+    ...record,
+    reply: remainder,
+    resumedFromOffset: safeOffset,
+    fullLength: record.reply.length,
+  } as T;
+}
+
 export function deriveApprovals(input: {
   readonly runtime: ActiveProjectRuntime;
   readonly planApproved: boolean;

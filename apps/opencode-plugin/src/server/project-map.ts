@@ -37,6 +37,8 @@ export class ProjectMap {
   private current: ProjectRef | null = null;
   private verifiedAt = 0;
   private readonly sessions = new Set<string>();
+  private readonly workItems = new Map<string, string>();
+  private opencodeProjectId: string | null = null;
 
   constructor(
     private readonly client: HarnessdClient,
@@ -58,13 +60,52 @@ export class ProjectMap {
     return [...this.sessions];
   }
 
-  noteSession(sessionID: string): void {
-    this.sessions.add(sessionID);
+  hasSession(sessionID: string): boolean {
+    return this.sessions.has(sessionID);
   }
 
-  async ensureOpen(sessionID: string): Promise<ProjectRef> {
-    this.noteSession(sessionID);
-    return this.ensureKnown();
+  removeSession(sessionID: string): void {
+    this.sessions.delete(sessionID);
+    this.workItems.delete(sessionID);
+  }
+
+  setOpenCodeProjectId(projectId: string): void {
+    if (projectId.trim().length > 0) this.opencodeProjectId = projectId.trim();
+  }
+
+  setWorkItem(sessionID: string, workItemId: string): void {
+    if (workItemId.trim().length > 0) this.workItems.set(sessionID, workItemId.trim());
+  }
+
+  workItemFor(sessionID: string): string | undefined {
+    return this.workItems.get(sessionID);
+  }
+
+  noteSession(sessionID: string, workItemId?: string): void {
+    this.sessions.add(sessionID);
+    if (workItemId && workItemId.trim().length > 0) {
+      this.workItems.set(sessionID, workItemId.trim());
+    }
+  }
+
+  async ensureOpen(sessionID: string, workItemId?: string): Promise<ProjectRef> {
+    this.noteSession(sessionID, workItemId);
+    const project = await this.ensureKnown();
+    const resolvedWorkItem = this.workItems.get(sessionID) ?? null;
+    if (this.opencodeProjectId) {
+      await this.client
+        .call("links.put", {
+          opencodeProjectId: this.opencodeProjectId,
+          opencodeSessionId: sessionID,
+          efProjectId: project.projectId,
+          workItemId: resolvedWorkItem,
+          role: resolvedWorkItem ? "thread" : "primary",
+        })
+        .catch((error: unknown) => {
+          this.log("project.link_failed", { sessionID, error: String(error) });
+        });
+    }
+    return project;
   }
 
   /** Finds or opens this folder's project without tying it to a session (the GUI asking before any EF turn). */

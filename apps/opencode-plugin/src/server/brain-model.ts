@@ -104,6 +104,14 @@ export class HarnessdBrainModel {
 
   async doStream(options: StreamOptions): Promise<{ stream: ReadableStream<unknown> }> {
     const sessionID = headerOf(options.headers, "x-opencode-session-id") ?? "unknown-session";
+    const resumeTurnId = headerOf(options.headers, "x-ef-resume-turn-id");
+    const resumeOffsetRaw = headerOf(options.headers, "x-ef-resume-offset");
+    const resumeOffset = resumeOffsetRaw !== undefined ? Number(resumeOffsetRaw) : NaN;
+    const resumeFrom =
+      resumeTurnId && Number.isInteger(resumeOffset) && resumeOffset >= 0
+        ? { turnId: resumeTurnId, offset: resumeOffset }
+        : undefined;
+    const workItemId = headerOf(options.headers, "x-ef-work-item-id");
     const input = latestInput(options.prompt);
     const turns = this.turns;
     const client = this.client;
@@ -138,7 +146,10 @@ export class HarnessdBrainModel {
             turns.scripted.delete(sessionID);
             outcome = scripted;
           } else if (input.kind === "text") {
-            outcome = await turns.userText(sessionID, input.text, opIdFor(sessionID, input));
+            outcome = await turns.userText(sessionID, input.text, opIdFor(sessionID, input), {
+              ...(resumeFrom ? { resumeFrom } : {}),
+              ...(workItemId ? { workItemId } : {}),
+            });
           } else if (input.kind === "answers") {
             outcome = await turns.answers(sessionID, input.toolCallId, input.resultText);
           } else {

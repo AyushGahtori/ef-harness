@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
 import { AGENT_ID, PROVIDER_ID, registerBrainProvider, registerEfAgent } from "./agent.js";
 import { BRAIN_PACKAGE, HarnessdBrainModel } from "./brain-model.js";
+import { EfChatActions } from "./chat-actions.js";
+import { CoexistenceGuard } from "./coexistence.js";
 import { registerCommands, statusText } from "./commands.js";
 import { resolveConfig } from "./config.js";
 import { PlanForms } from "./forms.js";
@@ -38,9 +40,16 @@ export default Plugin.define({
     const client = new HarnessdClient(config, log);
     const storage = ctx.storage as unknown as Storage;
     const projects = new ProjectMap(client, ctx.location.directory, log);
+    const locationRec = ctx.location as unknown as { projectID?: string; project?: { id?: string } };
+    const ocProjectId = locationRec.projectID ?? locationRec.project?.id;
+    if (typeof ocProjectId === "string" && ocProjectId.length > 0) {
+      projects.setOpenCodeProjectId(ocProjectId);
+    }
     // Fusion M1: every project-scoped harnessd call from this folder names this folder's project.
     client.projectScope = () => projects.projectId;
     const turns = new EfTurns(client, projects, storage, log);
+    const coexistence = new CoexistenceGuard(ctx.location.directory);
+    const chatActions = new EfChatActions(client, projects, ctx.session as never, log);
     const ours = (event: HarnessdEvent): boolean =>
       event.projectId === null || event.projectId === undefined || event.projectId === projects.projectId;
 
@@ -155,9 +164,29 @@ export default Plugin.define({
         log,
         ensureProject: (sessionID) => projects.ensureOpen(sessionID),
         speak,
+        switchToEfAgent: async (sessionID) => {
+          await ctx.session.switchAgent({ sessionID, agent: AGENT_ID } as never).catch(() => undefined);
+        },
         openPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
       }),
     );
+
+    const toolApi = (ctx as unknown as {
+      tool?: {
+        hook?(
+          event: "execute.before",
+          handler: (input: { sessionID: string; tool: string; args?: Record<string, unknown> }) => Promise<void> | void,
+        ): Promise<unknown>;
+      };
+    }).tool;
+    await toolApi?.hook?.("execute.before", (input) => {
+      coexistence.checkToolExecution({
+        sessionID: input.sessionID,
+        tool: input.tool,
+        ...(input.args ? { args: input.args } : {}),
+        isEfSession: projects.hasSession(input.sessionID),
+      });
+    });
 
     let disposed = false;
     void (async () => {
@@ -165,6 +194,7 @@ export default Plugin.define({
         for await (const event of ctx.event.subscribe()) {
           if (disposed) break;
           await forms.onOpenCodeEvent(event).catch((error: unknown) => log("form.event_failed", { error: String(error) }));
+          await chatActions.onHostEvent(event).catch((error: unknown) => log("chat_action.event_failed", { error: String(error) }));
         }
       } catch (error) {
         if (!disposed) log("event.watch_failed", { error: String(error) });
@@ -208,6 +238,7 @@ export default Plugin.define({
     client.on("connected", pushStatus);
     client.on("disconnected", pushStatus);
     client.on("event", (event: HarnessdEvent) => {
+      if (ours(event)) coexistence.onDaemonEvent(event);
       if (ours(event) && changesStatus(event)) pushStatus();
     });
 

@@ -85,6 +85,95 @@ export function listPreMigrationBackups(backupsDir: string): string[] {
   return files;
 }
 
+export const DAILY_BACKUP_RETENTION = 7;
+
+export function dailyBackupName(targetDb: TargetDb, timestampMs = Date.now()): string {
+  const date = new Date(timestampMs);
+  const year = String(date.getUTCFullYear()).padStart(4, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `daily-${targetDb}-${year}-${month}-${day}.db`;
+}
+
+export function listDailyBackups(backupsDir: string, targetDb?: TargetDb): string[] {
+  if (!fs.existsSync(backupsDir)) return [];
+  const prefix = targetDb ? `daily-${targetDb}-` : "daily-";
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(backupsDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    if (!entry.name.startsWith(prefix) || !entry.name.endsWith(".db")) continue;
+    files.push(path.join(backupsDir, entry.name));
+  }
+  files.sort((left, right) => left.localeCompare(right));
+  return files;
+}
+
+export interface DailyRollingBackupOptions {
+  readonly dbPath: string;
+  readonly backupsDir: string;
+  readonly targetDb: TargetDb;
+  readonly conn?: SqliteConnection;
+  readonly now?: number;
+  readonly maxCopies?: number;
+  readonly diskSpace?: DiskSpaceProbe;
+}
+
+export interface DailyRollingBackupResult {
+  readonly created: boolean;
+  readonly path: string;
+  readonly pruned: readonly string[];
+}
+
+/**
+ * Takes at most one verified `VACUUM INTO` snapshot per UTC day for `global.db` or `state.db`,
+ * retaining the `maxCopies` (default 7) newest daily copies.
+ */
+export function runDailyRollingBackup(options: DailyRollingBackupOptions): DailyRollingBackupResult {
+  const now = options.now ?? Date.now();
+  const maxCopies = Math.max(1, options.maxCopies ?? DAILY_BACKUP_RETENTION);
+  const destination = path.join(options.backupsDir, dailyBackupName(options.targetDb, now));
+  const pruneOld = (): string[] => {
+    const existing = listDailyBackups(options.backupsDir, options.targetDb);
+    const pruned: string[] = [];
+    while (existing.length > maxCopies) {
+      const oldest = existing.shift();
+      if (!oldest) break;
+      fs.rmSync(oldest, { force: true });
+      pruned.push(oldest);
+    }
+    return pruned;
+  };
+
+  if (fs.existsSync(destination) && fs.statSync(destination).size > 0) {
+    return { created: false, path: destination, pruned: pruneOld() };
+  }
+
+  const ownedConn = options.conn === undefined;
+  const conn =
+    options.conn ??
+    createNodeSqliteConnectionFactory().open(options.dbPath, {
+      readOnly: false,
+      targetDb: options.targetDb,
+    });
+  try {
+    const bytesNeeded = vacuumBytesNeeded(conn);
+    assertDiskSpace({
+      dbPath: options.dbPath,
+      directory: diskProbeDirectory(options.backupsDir, options.dbPath),
+      bytesNeeded,
+      diskSpace: options.diskSpace ?? statfsDiskSpace,
+    });
+    const tempDestination = `${destination}.${process.pid}.${now}.tmp`;
+    fs.rmSync(tempDestination, { force: true });
+    vacuumInto(conn, tempDestination, options.targetDb, bytesNeeded);
+    fs.rmSync(destination, { force: true });
+    fs.renameSync(tempDestination, destination);
+    return { created: true, path: destination, pruned: pruneOld() };
+  } finally {
+    if (ownedConn) conn.close();
+  }
+}
+
 function errorCode(error: unknown): string {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
     return error.code;

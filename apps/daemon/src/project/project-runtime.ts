@@ -73,6 +73,7 @@ export interface BeginChatTurnInput {
   readonly opId: string;
   readonly text: string;
   readonly target?: string | null;
+  readonly workItemId?: string | null;
 }
 
 export interface BegunChatTurn {
@@ -94,6 +95,7 @@ export interface AppendChatTurnInput {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly target?: string | null;
+  readonly workItemId?: string | null;
   readonly card?: ActiveQuestionCard | null;
   readonly meta?: Record<string, unknown> | null;
   readonly createdAt?: number;
@@ -541,6 +543,37 @@ export class ProjectRuntimeManager {
     return readTurnByOp(handle.stateDb, opId, role);
   }
 
+  turnById(id: string): PersistedChatTurn | null {
+    const handle = this.requireActiveHandle();
+    return readChatTurnById(handle.stateDb, id);
+  }
+
+  listOpenProjects(): readonly ActiveProjectRuntime[] {
+    this.assertOpen();
+    const open: ActiveProjectRuntime[] = [];
+    for (const handle of this.openHandles.values()) {
+      if (!handle.stateDb.isClosed()) open.push(this.snapshotOf(handle));
+    }
+    return open;
+  }
+
+  closeProject(projectId: string): boolean {
+    this.assertOpen();
+    const handle = this.openHandles.get(projectId);
+    if (!handle) return false;
+    this.openHandles.delete(projectId);
+    if (this.activeHandle?.projectId === projectId) {
+      this.activeHandle = null;
+    }
+    if (handle.ownsTelemetryDb) {
+      handle.telemetryDb.close();
+    }
+    if (handle.ownsStateDb && !handle.stateDb.isClosed()) {
+      handle.stateDb.close();
+    }
+    return true;
+  }
+
   /** Saves what has streamed so far (visible text and/or live thinking) on the streaming assistant row. */
   checkpointAssistantTurn(opId: string, patch: { readonly text?: string; readonly thinking?: string }): void {
     const handle = this.currentHandle();
@@ -644,6 +677,7 @@ export class ProjectRuntimeManager {
       readonly role: "user" | "assistant";
       readonly text: string;
       readonly target: string | null;
+      readonly workItemId?: string | null;
       readonly cardJson: string | null;
       readonly metaJson: string | null;
       readonly createdAt: number;
@@ -652,6 +686,8 @@ export class ProjectRuntimeManager {
       readonly parentTurn: string | null;
     },
   ): PersistedChatTurn {
+    const effectiveWorkItemId =
+      typeof row.workItemId === "string" && row.workItemId.trim().length > 0 ? row.workItemId.trim() : handle.workItemId;
     handle.stateDb.writer.transaction(() => {
       handle.stateDb.writer
         .prepare(
@@ -661,7 +697,7 @@ export class ProjectRuntimeManager {
         )
         .run([
           row.id,
-          handle.workItemId,
+          effectiveWorkItemId,
           row.role,
           row.target,
           row.text,
