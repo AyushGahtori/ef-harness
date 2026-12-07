@@ -350,6 +350,7 @@ export class SingleAppShell {
       previewUrl: daemon.previewUrl,
       liveActivity: daemon.liveActivity,
       xray: daemon.xray,
+      combination: daemon.combination,
       devResume: daemon.devResume,
     };
   }

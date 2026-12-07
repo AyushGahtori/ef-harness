@@ -68,6 +68,7 @@ export const CENTER_TABS = [
   { id: "ship", label: "Ship", ownerTask: "Task 178" },
   { id: "diagnostics", label: "Diagnostics", ownerTask: "Task 133" },
   { id: "xray", label: "X-Ray", ownerTask: "Brownfield B3" },
+  { id: "combination", label: "Combination", ownerTask: "Wave 6 CB-25" },
   { id: "projects", label: "All projects", ownerTask: "Fusion M1" },
 ] as const;
 
@@ -315,6 +316,8 @@ export interface DaemonSnapshot {
   /** Reconnect snapshot of live thinking, stage progress, and created files. */
   liveActivity?: LiveActivityViewModel | null;
   xray?: import("../app/xray-surface.js").XraySnapshotView | null;
+  combination?: import("../app/combination-surface.js").CombinationSnapshotView | null;
+  officeCombination?: import("../office/cast/combination-visuals.js").OfficeCombinationVisualState | null;
   devResume?: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
@@ -343,6 +346,8 @@ export interface DaemonView {
   sandboxStatus: SandboxStatusSummary | null;
   liveActivity: LiveActivityViewModel;
   xray: import("../app/xray-surface.js").XraySnapshotView | null;
+  combination: import("../app/combination-surface.js").CombinationSnapshotView | null;
+  officeCombination: import("../office/cast/combination-visuals.js").OfficeCombinationVisualState;
   devResume: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
@@ -419,6 +424,7 @@ export interface ShellViewModel {
   previewUrl: string | null;
   liveActivity: LiveActivityViewModel;
   xray: import("../app/xray-surface.js").XraySnapshotView | null;
+  combination: import("../app/combination-surface.js").CombinationSnapshotView | null;
   devResume: import("./dev-resume-controls.js").DevResumeSummary | null;
 }
 
@@ -497,6 +503,7 @@ export function emptyTabScratch(): Record<CenterTabId, string> {
     ship: "",
     diagnostics: "",
     xray: "",
+    combination: "",
     projects: "",
   };
 }

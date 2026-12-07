@@ -13,6 +13,11 @@ import {
   normalizeGovernorPressure,
 } from "@ef-harness/shared-contracts";
 import { parseXraySnapshot, type XraySnapshotView } from "../app/xray-surface.js";
+import { parseCombinationSnapshot, type CombinationSnapshotView } from "../app/combination-surface.js";
+import {
+  createInitialOfficeCombinationVisualState,
+  mapCombinationEventToOfficeVisuals,
+} from "../office/cast/combination-visuals.js";
 import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/types.js";
 import { boardSnapshotFromPayload } from "../cockpit/board/apply-projection.js";
 import type { AnimationFrameClock } from "./clock.js";
@@ -247,6 +252,7 @@ export function createDaemonSnapshot(
     welcomeBack?: WelcomeBackSnapshotSection | null;
     sandboxStatus?: SandboxStatusSummary | null;
     xray?: XraySnapshotView | null;
+    combination?: CombinationSnapshotView | null;
   } = {},
 ): DaemonSnapshot {
   const models = patch.models ?? null;
@@ -287,6 +293,8 @@ export function createDaemonSnapshot(
     sandboxStatus: patch.sandboxStatus ?? null,
     liveActivity: patch.liveActivity ? cloneLiveActivity(patch.liveActivity) : emptyLiveActivity(),
     xray: patch.xray ?? null,
+    combination: patch.combination ?? null,
+    officeCombination: createInitialOfficeCombinationVisualState(),
     devResume: patch.devResume ?? null,
   };
 }
@@ -636,6 +644,13 @@ export class DaemonStore {
         changed = true;
       }
     }
+    if ("combination" in sections) {
+      const applied = applySection(sections.combination, parseCombinationSnapshot);
+      if (applied !== undefined && applied !== next.combination) {
+        next = { ...next, combination: applied };
+        changed = true;
+      }
+    }
     if (changed) {
       this.viewState = next;
       this.emit();
@@ -662,7 +677,18 @@ export class DaemonStore {
     this.queue = [];
     if (batch.length === 0) return;
     const workStart = performance.now();
-    for (const event of batch) this.apply(event);
+    for (const event of batch) {
+      this.apply(event);
+      if (event.type.startsWith("combination.")) {
+        this.viewState = {
+          ...this.viewState,
+          officeCombination: mapCombinationEventToOfficeVisuals(this.viewState.officeCombination, {
+            type: event.type,
+            payload: event.payload as Record<string, unknown>,
+          }),
+        };
+      }
+    }
     this.lastFlushWorkMs = performance.now() - workStart;
     this.commitCount += 1;
     this.appliedCount += batch.length;
@@ -939,6 +965,8 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     sandboxStatus: snapshot.sandboxStatus ? { ...snapshot.sandboxStatus } : null,
     liveActivity: cloneLiveActivity(snapshot.liveActivity),
     xray: snapshot.xray ?? null,
+    combination: snapshot.combination ?? null,
+    officeCombination: snapshot.officeCombination ?? createInitialOfficeCombinationVisualState(),
     devResume: snapshot.devResume ?? null,
   };
 }

@@ -20,6 +20,21 @@ export {
   assertGraderScopedToWorkspace,
 } from "./hermetic-workspace.js";
 export { computeSuiteManifestDigest, hashFixtureContent } from "./manifest-digest.js";
+export {
+  COMBINATION_SUITE_DEFINITIONS,
+  COMBINATION_SUITE_IDS,
+  evaluateWaveCombinationPlan,
+  evaluateZeroSeamEfficiency,
+  runCombinationSuite,
+} from "./combination-suites.js";
+export type {
+  CombinationBenchmarkCase,
+  CombinationBenchmarkResult,
+  CombinationSuiteDefinition,
+  CombinationSuiteId,
+  EfficiencyTelemetrySample,
+  WaveChunkSpec,
+} from "./combination-suites.js";
 export type {
   BenchmarkCaseDefinition,
   BenchmarkFilter,
