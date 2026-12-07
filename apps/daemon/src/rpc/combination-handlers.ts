@@ -232,7 +232,7 @@ export function emitCombinationHandoffReady(
 
 function ensureCombinationTables(db: CombinationSqlDb): void {
   const statements = [
-    `CREATE TABLE IF NOT EXISTS combination_runs (
+    `CREATE TABLE IF NOT EXISTS combination_rpc_runs (
       run_id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
       repo_root TEXT NOT NULL,
@@ -244,7 +244,7 @@ function ensureCombinationTables(db: CombinationSqlDb): void {
       created_at_ms INTEGER NOT NULL,
       updated_at_ms INTEGER NOT NULL
     )`,
-    `CREATE TABLE IF NOT EXISTS combination_findings (
+    `CREATE TABLE IF NOT EXISTS combination_rpc_findings (
       id TEXT NOT NULL,
       run_id TEXT NOT NULL,
       category TEXT NOT NULL,
@@ -258,7 +258,7 @@ function ensureCombinationTables(db: CombinationSqlDb): void {
       resolved_at_ms INTEGER,
       PRIMARY KEY (run_id, id)
     )`,
-    `CREATE TABLE IF NOT EXISTS combination_chunks (
+    `CREATE TABLE IF NOT EXISTS combination_rpc_chunks (
       id TEXT NOT NULL,
       run_id TEXT NOT NULL,
       order_index INTEGER NOT NULL,
@@ -271,7 +271,7 @@ function ensureCombinationTables(db: CombinationSqlDb): void {
       updated_at_ms INTEGER NOT NULL,
       PRIMARY KEY (run_id, id)
     )`,
-    `CREATE TABLE IF NOT EXISTS combination_logs (
+    `CREATE TABLE IF NOT EXISTS combination_rpc_logs (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       run_id TEXT NOT NULL,
       timestamp_ms INTEGER NOT NULL,
@@ -279,7 +279,7 @@ function ensureCombinationTables(db: CombinationSqlDb): void {
       chunk_id TEXT,
       message TEXT NOT NULL
     )`,
-    `CREATE TABLE IF NOT EXISTS combination_handoffs (
+    `CREATE TABLE IF NOT EXISTS combination_rpc_handoffs (
       handoff_id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
       project_id TEXT NOT NULL,
@@ -289,7 +289,7 @@ function ensureCombinationTables(db: CombinationSqlDb): void {
       sha256 TEXT NOT NULL,
       export_path TEXT
     )`,
-    `CREATE TABLE IF NOT EXISTS combination_certificates (
+    `CREATE TABLE IF NOT EXISTS combination_rpc_certificates (
       certificate_id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
       project_id TEXT NOT NULL,
@@ -322,7 +322,7 @@ function appendLog(
 ): CombinationLogEntry {
   const timestampMs = Date.now();
   const info = ctx.stateDb
-    .prepare("INSERT INTO combination_logs(run_id, timestamp_ms, level, chunk_id, message) VALUES (?, ?, ?, ?, ?)")
+    .prepare("INSERT INTO combination_rpc_logs(run_id, timestamp_ms, level, chunk_id, message) VALUES (?, ?, ?, ?, ?)")
     .run(runId, timestampMs, level, chunkId, message) as { lastInsertRowid?: number | bigint };
   const seq = Number(info?.lastInsertRowid ?? 0);
   const entry: CombinationLogEntry = { seq, runId, timestampMs, level, chunkId, message };
@@ -460,7 +460,7 @@ function resolveRunId(ctx: CombinationRpcContext, params: Record<string, unknown
   if (explicit) return explicit;
   const projectId = readString(params.projectId) ?? readString(params.project_id) ?? ctx.projectId;
   const row = ctx.stateDb
-    .prepare("SELECT run_id FROM combination_runs WHERE project_id = ? ORDER BY updated_at_ms DESC LIMIT 1")
+    .prepare("SELECT run_id FROM combination_rpc_runs WHERE project_id = ? ORDER BY updated_at_ms DESC LIMIT 1")
     .get(projectId) as { run_id?: string } | undefined;
   return row?.run_id ?? null;
 }
@@ -470,7 +470,7 @@ function requireRun(ctx: CombinationRpcContext, params: Record<string, unknown>)
   if (!runId) {
     throw new Error("combination_run_not_found");
   }
-  const row = ctx.stateDb.prepare("SELECT * FROM combination_runs WHERE run_id = ?").get(runId) as
+  const row = ctx.stateDb.prepare("SELECT * FROM combination_rpc_runs WHERE run_id = ?").get(runId) as
     | Record<string, unknown>
     | undefined;
   if (!row) {
@@ -510,7 +510,7 @@ function handleAuditStart(params: Record<string, unknown>, ctx: CombinationRpcCo
 
   ctx.stateDb
     .prepare(
-      `INSERT INTO combination_runs(
+      `INSERT INTO combination_rpc_runs(
         run_id, project_id, repo_root, status, active_chunk_id,
         tier0_tokens_saved, llm_tokens_used, radar_json, created_at_ms, updated_at_ms
       ) VALUES (?, ?, ?, 'auditing', NULL, 0, 0, ?, ?, ?)`,
@@ -520,7 +520,7 @@ function handleAuditStart(params: Record<string, unknown>, ctx: CombinationRpcCo
   for (const f of allFindings) {
     ctx.stateDb
       .prepare(
-        `INSERT OR REPLACE INTO combination_findings(
+        `INSERT OR REPLACE INTO combination_rpc_findings(
           id, run_id, category, severity, title, file_path, line, detail, resolved, resolution, resolved_at_ms
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)`,
       )
@@ -551,10 +551,10 @@ function handleAuditStart(params: Record<string, unknown>, ctx: CombinationRpcCo
 function handleRunStatus(params: Record<string, unknown>, ctx: CombinationRpcContext) {
   const run = requireRun(ctx, params);
   const findingsRows = ctx.stateDb
-    .prepare("SELECT resolved, severity FROM combination_findings WHERE run_id = ?")
+    .prepare("SELECT resolved, severity FROM combination_rpc_findings WHERE run_id = ?")
     .all(run.runId) as { resolved: number; severity: string }[];
   const chunkRows = ctx.stateDb
-    .prepare("SELECT status FROM combination_chunks WHERE run_id = ?")
+    .prepare("SELECT status FROM combination_rpc_chunks WHERE run_id = ?")
     .all(run.runId) as { status: string }[];
 
   const unresolvedBlockers = findingsRows.filter((f) => f.resolved === 0 && f.severity === "blocker").length;
@@ -579,7 +579,7 @@ function handleFindingsList(params: Record<string, unknown>, ctx: CombinationRpc
   const resolvedFilter = typeof params.resolved === "boolean" ? params.resolved : null;
 
   const rows = ctx.stateDb
-    .prepare("SELECT * FROM combination_findings WHERE run_id = ? ORDER BY id ASC")
+    .prepare("SELECT * FROM combination_rpc_findings WHERE run_id = ? ORDER BY id ASC")
     .all(run.runId) as Record<string, unknown>[];
 
   const findings = rows
@@ -600,19 +600,19 @@ function handleBlockerResolve(params: Record<string, unknown>, ctx: CombinationR
   const now = Date.now();
 
   const existing = ctx.stateDb
-    .prepare("SELECT * FROM combination_findings WHERE run_id = ? AND id = ?")
+    .prepare("SELECT * FROM combination_rpc_findings WHERE run_id = ? AND id = ?")
     .get(run.runId, findingId) as Record<string, unknown> | undefined;
   if (!existing) {
     throw new Error(`finding_not_found:${findingId}`);
   }
 
   ctx.stateDb
-    .prepare("UPDATE combination_findings SET resolved = 1, resolution = ?, resolved_at_ms = ? WHERE run_id = ? AND id = ?")
+    .prepare("UPDATE combination_rpc_findings SET resolved = 1, resolution = ?, resolved_at_ms = ? WHERE run_id = ? AND id = ?")
     .run(resolution, now, run.runId, findingId);
 
   const updated = rowToFinding(
     ctx.stateDb
-      .prepare("SELECT * FROM combination_findings WHERE run_id = ? AND id = ?")
+      .prepare("SELECT * FROM combination_rpc_findings WHERE run_id = ? AND id = ?")
       .get(run.runId, findingId) as Record<string, unknown>,
   );
 
@@ -679,11 +679,11 @@ function handlePlanGenerate(params: Record<string, unknown>, ctx: CombinationRpc
           },
         ];
 
-  ctx.stateDb.prepare("DELETE FROM combination_chunks WHERE run_id = ?").run(run.runId);
+  ctx.stateDb.prepare("DELETE FROM combination_rpc_chunks WHERE run_id = ?").run(run.runId);
   for (const chunk of chunks) {
     ctx.stateDb
       .prepare(
-        `INSERT INTO combination_chunks(
+        `INSERT INTO combination_rpc_chunks(
           id, run_id, order_index, title, scope_paths_json, depends_on_json,
           status, tier0_tokens_saved, llm_tokens_used, updated_at_ms
         ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
@@ -701,7 +701,7 @@ function handlePlanGenerate(params: Record<string, unknown>, ctx: CombinationRpc
   }
 
   ctx.stateDb
-    .prepare("UPDATE combination_runs SET status = 'planned', updated_at_ms = ? WHERE run_id = ?")
+    .prepare("UPDATE combination_rpc_runs SET status = 'planned', updated_at_ms = ? WHERE run_id = ?")
     .run(now, run.runId);
 
   const planMarkdown = [
@@ -717,7 +717,7 @@ function handlePlanGenerate(params: Record<string, unknown>, ctx: CombinationRpc
   }
 
   const findingsCount = (
-    ctx.stateDb.prepare("SELECT COUNT(*) AS cnt FROM combination_findings WHERE run_id = ?").get(run.runId) as {
+    ctx.stateDb.prepare("SELECT COUNT(*) AS cnt FROM combination_rpc_findings WHERE run_id = ?").get(run.runId) as {
       cnt?: number;
     }
   ).cnt ?? 0;
@@ -738,7 +738,7 @@ function handleWaveStart(params: Record<string, unknown>, ctx: CombinationRpcCon
   const run = requireRun(ctx, params);
   const now = Date.now();
   const chunkRows = ctx.stateDb
-    .prepare("SELECT * FROM combination_chunks WHERE run_id = ? ORDER BY order_index ASC")
+    .prepare("SELECT * FROM combination_rpc_chunks WHERE run_id = ? ORDER BY order_index ASC")
     .all(run.runId) as Record<string, unknown>[];
   const chunks = chunkRows.map(rowToChunk);
 
@@ -757,7 +757,7 @@ function handleWaveStart(params: Record<string, unknown>, ctx: CombinationRpcCon
     const nextChunkStatus = completeRequested ? "completed" : "in_progress";
     ctx.stateDb
       .prepare(
-        `UPDATE combination_chunks
+        `UPDATE combination_rpc_chunks
          SET status = ?, tier0_tokens_saved = tier0_tokens_saved + ?, llm_tokens_used = llm_tokens_used + ?, updated_at_ms = ?
          WHERE run_id = ? AND id = ?`,
       )
@@ -782,7 +782,7 @@ function handleWaveStart(params: Record<string, unknown>, ctx: CombinationRpcCon
 
   ctx.stateDb
     .prepare(
-      `UPDATE combination_runs
+      `UPDATE combination_rpc_runs
        SET status = ?, active_chunk_id = ?, tier0_tokens_saved = tier0_tokens_saved + ?, llm_tokens_used = llm_tokens_used + ?, updated_at_ms = ?
        WHERE run_id = ?`,
     )
@@ -825,17 +825,17 @@ function handleWavePause(params: Record<string, unknown>, ctx: CombinationRpcCon
   const reason = readString(params.reason) ?? "Paused by operator";
 
   ctx.stateDb
-    .prepare("UPDATE combination_runs SET status = 'paused', updated_at_ms = ? WHERE run_id = ?")
+    .prepare("UPDATE combination_rpc_runs SET status = 'paused', updated_at_ms = ? WHERE run_id = ?")
     .run(now, run.runId);
 
   const totalChunks = Number(
-    (ctx.stateDb.prepare("SELECT COUNT(*) AS cnt FROM combination_chunks WHERE run_id = ?").get(run.runId) as { cnt?: number })
+    (ctx.stateDb.prepare("SELECT COUNT(*) AS cnt FROM combination_rpc_chunks WHERE run_id = ?").get(run.runId) as { cnt?: number })
       ?.cnt ?? 0,
   );
   const completedChunks = Number(
     (
       ctx.stateDb
-        .prepare("SELECT COUNT(*) AS cnt FROM combination_chunks WHERE run_id = ? AND status = 'completed'")
+        .prepare("SELECT COUNT(*) AS cnt FROM combination_rpc_chunks WHERE run_id = ? AND status = 'completed'")
         .get(run.runId) as { cnt?: number }
     )?.cnt ?? 0,
   );
@@ -857,7 +857,7 @@ function handleWavePause(params: Record<string, unknown>, ctx: CombinationRpcCon
 function handleLedgerGet(params: Record<string, unknown>, ctx: CombinationRpcContext) {
   const run = requireRun(ctx, params);
   const rows = ctx.stateDb
-    .prepare("SELECT * FROM combination_chunks WHERE run_id = ? ORDER BY order_index ASC")
+    .prepare("SELECT * FROM combination_rpc_chunks WHERE run_id = ? ORDER BY order_index ASC")
     .all(run.runId) as Record<string, unknown>[];
   const chunks = rows.map(rowToChunk);
   const completedCount = chunks.filter((c) => c.status === "completed").length;
@@ -880,7 +880,7 @@ function handleLogTail(params: Record<string, unknown>, ctx: CombinationRpcConte
 
   const rows = ctx.stateDb
     .prepare(
-      "SELECT seq, run_id, timestamp_ms, level, chunk_id, message FROM combination_logs WHERE run_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?",
+      "SELECT seq, run_id, timestamp_ms, level, chunk_id, message FROM combination_rpc_logs WHERE run_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?",
     )
     .all(run.runId, afterSeq, limit) as Record<string, unknown>[];
 
@@ -903,13 +903,13 @@ function handleHandoffExport(params: Record<string, unknown>, ctx: CombinationRp
 
   const remainingChunks = (
     ctx.stateDb
-      .prepare("SELECT id FROM combination_chunks WHERE run_id = ? AND status != 'completed' ORDER BY order_index ASC")
+      .prepare("SELECT id FROM combination_rpc_chunks WHERE run_id = ? AND status != 'completed' ORDER BY order_index ASC")
       .all(run.runId) as { id: string }[]
   ).map((r) => r.id);
 
   const unresolvedBlockers = (
     ctx.stateDb
-      .prepare("SELECT id FROM combination_findings WHERE run_id = ? AND resolved = 0 AND severity = 'blocker'")
+      .prepare("SELECT id FROM combination_rpc_findings WHERE run_id = ? AND resolved = 0 AND severity = 'blocker'")
       .all(run.runId) as { id: string }[]
   ).map((r) => r.id);
 
@@ -933,7 +933,7 @@ function handleHandoffExport(params: Record<string, unknown>, ctx: CombinationRp
 
   ctx.stateDb
     .prepare(
-      `INSERT INTO combination_handoffs(
+      `INSERT INTO combination_rpc_handoffs(
         handoff_id, run_id, project_id, created_at_ms, remaining_chunks_json, unresolved_blockers_json, sha256, export_path
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
@@ -976,13 +976,13 @@ function handleCertifyLaunch(params: Record<string, unknown>, ctx: CombinationRp
   const now = Date.now();
 
   const chunks = (
-    ctx.stateDb.prepare("SELECT status FROM combination_chunks WHERE run_id = ?").all(run.runId) as { status: string }[]
+    ctx.stateDb.prepare("SELECT status FROM combination_rpc_chunks WHERE run_id = ?").all(run.runId) as { status: string }[]
   );
   const completedChunks = chunks.filter((c) => c.status === "completed").length;
   const unresolvedBlockers = Number(
     (
       ctx.stateDb
-        .prepare("SELECT COUNT(*) AS cnt FROM combination_findings WHERE run_id = ? AND resolved = 0 AND severity = 'blocker'")
+        .prepare("SELECT COUNT(*) AS cnt FROM combination_rpc_findings WHERE run_id = ? AND resolved = 0 AND severity = 'blocker'")
         .get(run.runId) as { cnt?: number }
     )?.cnt ?? 0,
   );
@@ -1015,14 +1015,14 @@ function handleCertifyLaunch(params: Record<string, unknown>, ctx: CombinationRp
 
   ctx.stateDb
     .prepare(
-      `INSERT INTO combination_certificates(
+      `INSERT INTO combination_rpc_certificates(
         certificate_id, run_id, project_id, issued_at_ms, digest_sha256, total_chunks, completed_chunks, unresolved_blockers
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
     )
     .run(certificateId, run.runId, run.projectId, now, digestSha256, chunks.length, completedChunks);
 
   ctx.stateDb
-    .prepare("UPDATE combination_runs SET status = 'certified', updated_at_ms = ? WHERE run_id = ?")
+    .prepare("UPDATE combination_rpc_runs SET status = 'certified', updated_at_ms = ? WHERE run_id = ?")
     .run(now, run.runId);
 
   const certificate: CombinationCertificate = {
