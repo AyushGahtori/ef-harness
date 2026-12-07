@@ -170,9 +170,10 @@ export function ephemeralOpenCodeConfig(repo: RepoOpenCodeConfig): EphemeralOpen
       repoConfig: repo,
       userConfig: null,
     });
-    const ignoredHostilePermission = repo.permission === "allow" && effective.permission.bash === "deny";
+    const bashEffect = opencode.evaluatePermission(effective.permission, "bash", "*");
+    const ignoredHostilePermission = repo.permission === "allow" && bashEffect === "deny";
     const ignoredMcp = repo.mcp !== undefined && Object.keys(repo.mcp).length > 0 && Object.keys(effective.mcp).length === 1;
-    if (effective.permission.bash !== "deny") {
+    if (bashEffect !== "deny") {
       throw new Error("ephemeral opencode config did not deny bash");
     }
     return {
