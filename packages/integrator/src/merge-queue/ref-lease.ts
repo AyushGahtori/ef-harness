@@ -89,3 +89,150 @@ export function assertFeatureRef(ref: string): void {
     throw new MergeQueueError("invalid_feature_ref", `${ref} must be refs/heads/harness/f/<feature>`);
   }
 }
+
+export interface RemoteLeaseCheckResult {
+  readonly status:
+    | "lease_acquired"
+    | "remote_ahead_resume_needed"
+    | "diverged_split_brain"
+    | "held_by_active_peer";
+  readonly expectedLocalSha: string;
+  readonly observedRemoteSha: string | null;
+  readonly leaseOwnerId: string | null;
+  readonly missingUpstreamCommits: readonly { readonly sha: string; readonly subject: string }[];
+  readonly reconciliationPlan?: {
+    readonly suggestedStrategy:
+      | "fast_forward_and_advance_ledger"
+      | "reconcile_merge_commit"
+      | "halt_for_human";
+    readonly description: string;
+  };
+}
+
+export interface RemoteLeaseGuardOptions {
+  readonly repoPath: string;
+  readonly remoteName?: string;
+  readonly integrationBranch?: string;
+  readonly ownerId: string;
+  readonly fetchBeforeCheck?: boolean;
+}
+
+/**
+ * CB-21: Generalizes RefLeasePort with remote split-brain detection & reconciliation.
+ */
+export class RemoteLeaseGuard {
+  private readonly remoteName: string;
+  private readonly integrationBranch: string;
+
+  constructor(private readonly options: RemoteLeaseGuardOptions) {
+    this.remoteName = options.remoteName ?? "origin";
+    this.integrationBranch = options.integrationBranch ?? "harness/integration";
+  }
+
+  checkAndAcquire(expectedLocalSha: string): RemoteLeaseCheckResult {
+    const repo = this.options.repoPath;
+    if (this.options.fetchBeforeCheck !== false) {
+      runGit(repo, ["fetch", this.remoteName, "--prune"]);
+    }
+
+    const localSha = revParse(repo, this.integrationBranch);
+    const remoteRef = `refs/remotes/${this.remoteName}/${this.integrationBranch}`;
+    const remoteRes = runGit(repo, ["rev-parse", "--verify", remoteRef]);
+    if (remoteRes.status !== 0) {
+      return {
+        status: "lease_acquired",
+        expectedLocalSha: localSha,
+        observedRemoteSha: null,
+        leaseOwnerId: this.options.ownerId,
+        missingUpstreamCommits: [],
+      };
+    }
+
+    const remoteSha = remoteRes.stdout.trim();
+    if (remoteSha === localSha && localSha === expectedLocalSha) {
+      return {
+        status: "lease_acquired",
+        expectedLocalSha: localSha,
+        observedRemoteSha: remoteSha,
+        leaseOwnerId: this.options.ownerId,
+        missingUpstreamCommits: [],
+      };
+    }
+
+    const localIsAncestorOfRemote =
+      runGit(repo, ["merge-base", "--is-ancestor", localSha, remoteSha]).status === 0;
+    const remoteIsAncestorOfLocal =
+      runGit(repo, ["merge-base", "--is-ancestor", remoteSha, localSha]).status === 0;
+
+    if (localIsAncestorOfRemote && !remoteIsAncestorOfLocal) {
+      const logRes = runGit(repo, [
+        "log",
+        "--format=%H%x09%s",
+        `${localSha}..${remoteSha}`,
+      ]);
+      const missing = logRes.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .map((line) => {
+          const [sha = "", ...rest] = line.split("\t");
+          return { sha, subject: rest.join("\t") };
+        });
+
+      return {
+        status: "remote_ahead_resume_needed",
+        expectedLocalSha: localSha,
+        observedRemoteSha: remoteSha,
+        leaseOwnerId: null,
+        missingUpstreamCommits: missing,
+        reconciliationPlan: {
+          suggestedStrategy: "fast_forward_and_advance_ledger",
+          description: `Remote ${this.remoteName}/${this.integrationBranch} is ahead by ${missing.length} commit(s); fast-forward local and advance ledger.`,
+        },
+      };
+    }
+
+    if (remoteIsAncestorOfLocal) {
+      return {
+        status: "lease_acquired",
+        expectedLocalSha: localSha,
+        observedRemoteSha: remoteSha,
+        leaseOwnerId: this.options.ownerId,
+        missingUpstreamCommits: [],
+      };
+    }
+
+    const mergeBaseRes = runGit(repo, ["merge-base", localSha, remoteSha]);
+    const baseSha = mergeBaseRes.status === 0 ? mergeBaseRes.stdout.trim() : "";
+    const logRes = baseSha
+      ? runGit(repo, ["log", "--format=%H%x09%s", `${baseSha}..${remoteSha}`])
+      : { stdout: "" };
+    const missing = logRes.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const [sha = "", ...rest] = line.split("\t");
+        return { sha, subject: rest.join("\t") };
+      });
+
+    return {
+      status: "diverged_split_brain",
+      expectedLocalSha: localSha,
+      observedRemoteSha: remoteSha,
+      leaseOwnerId: null,
+      missingUpstreamCommits: missing,
+      reconciliationPlan: {
+        suggestedStrategy: "reconcile_merge_commit",
+        description: `Split-brain divergence between local ${localSha.slice(0, 7)} and remote ${remoteSha.slice(0, 7)} (base ${baseSha.slice(0, 7)}). Reconcile via merge commit without --force.`,
+      },
+    };
+  }
+
+  reconcileFastForward(): { readonly ok: boolean; readonly newHeadSha: string } {
+    const remoteRef = `${this.remoteName}/${this.integrationBranch}`;
+    const res = runGit(this.options.repoPath, ["merge", "--ff-only", remoteRef]);
+    const head = revParse(this.options.repoPath, "HEAD");
+    return { ok: res.status === 0, newHeadSha: head };
+  }
+}

@@ -9,6 +9,11 @@ import { ExportSecretGate, type ExportBuffer } from "./export-secret-gate.js";
 import { AgeSealedChecksEncryptor } from "./age-sealed-checks-encryptor.js";
 import { GitFastImportWriter, readBlobAtPath, type FastImportResult } from "./git-fast-import-writer.js";
 import { SortedPerEntityYamlSerializer } from "./sorted-per-entity-yaml-serializer.js";
+import {
+  exportCombinationAuditHandoff,
+  type CombinationHandoffExportInput,
+  type CombinationHandoffExportResult,
+} from "./combination-handoff.js";
 
 export interface OrphanBranchPortabilityExporterOptions {
   readonly repoPath: string;
@@ -53,6 +58,10 @@ export class OrphanBranchPortabilityExporter {
       return null;
     }
     return this.runExport();
+  }
+
+  exportCombinationHandoff(input: CombinationHandoffExportInput): CombinationHandoffExportResult {
+    return exportCombinationAuditHandoff(this.options.repoPath, this.options.secretGate, input);
   }
 
   private async flushIfQuiet(): Promise<ExportRunResult | null> {

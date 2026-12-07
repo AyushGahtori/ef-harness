@@ -49,6 +49,10 @@ export {
 export { LandingSummaryGenerator } from "./landing-summary.js";
 export type { LandingSummaryInput } from "./landing-summary.js";
 export {
+  verifyFinalAuditCertification,
+  type FinalAuditCertificationGateResult,
+} from "./phase9-gate.js";
+export {
   LiveRouteCrawler,
   bindUiInteractionContractBrowser,
   canonicalProjectKind,

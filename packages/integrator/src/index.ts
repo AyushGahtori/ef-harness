@@ -26,6 +26,7 @@ export {
   InvalidAuditorOutputError,
   LandingSummaryGenerator,
   LiveRouteCrawler,
+  verifyFinalAuditCertification,
   MAX_FIX_ROUNDS as FINAL_AUDIT_MAX_FIX_ROUNDS,
   MAX_SHARD_TOKENS,
   OPTIONAL_FOLLOW_UPS,
@@ -80,6 +81,7 @@ export type {
   CheckRunResult,
   CheckRunnerPort,
   CleanVerifierHarnessPort as FinalAuditCleanVerifierHarnessPort,
+  FinalAuditCertificationGateResult,
   CliCommandSpec,
   CommandExecutor,
   CommandObservation,
@@ -155,14 +157,18 @@ export {
   MergeBatchBisector,
   ProjectIntegratorEngine,
   ProjectMergeQueue,
+  RemoteLeaseGuard,
 } from "./merge-queue/index.js";
 export type {
   DrainReport,
   LandedFeature,
   MergeFeatureRequest,
   QueuedFeature,
+  RemoteLeaseCheckResult,
+  RemoteLeaseGuardOptions,
   Stage0QueueOptions,
 } from "./merge-queue/index.js";
+export * from "./combination/index.js";
 export * from "./stage0/index.js";
 export { ContractChangeRequestEngine, DeterministicSchemaDiffClassifier } from "./ccr/index.js";
 export { FeatureUndoEngine } from "./undo/index.js";
