@@ -49,6 +49,7 @@ import { renderSpecPlanSurface, renderWelcomeBackPanel } from "./plan-surface.js
 import type { EmbedParams } from "./embed.js";
 import { ProjectsSurface } from "./projects-surface.js";
 import { renderXrayTabSurface } from "./xray-surface.js";
+import { renderCombinationTabSurface } from "./combination-surface.js";
 
 function liveEnvironment(
   shell: SingleAppShell,
@@ -279,6 +280,10 @@ function mountSlots(
       xray: {
         ownerTask: "Brownfield B3",
         render: (model) => htmlSection("xray", renderXrayTabSurface(model.xray)),
+      },
+      combination: {
+        ownerTask: "Wave 6 CB-25",
+        render: (model) => htmlSection("combination", renderCombinationTabSurface(model.combination)),
       },
       diagnostics: {
         ownerTask: diagnostics.ownerTask,

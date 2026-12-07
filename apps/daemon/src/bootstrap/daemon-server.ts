@@ -107,6 +107,7 @@ import { summarizeProjects } from "../project/projects-summary.js";
 import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
 import { HostBridge, type HostConnection } from "../host/host-bridge.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
+import { handleCombinationMethod, type CombinationRpcContext } from "../rpc/combination-handlers.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
 import { BrownfieldServiceHost } from "../brownfield/brownfield-service-host.js";
@@ -945,6 +946,8 @@ export class HarnessDaemon {
     }
     const integrated = handleIntegratedMethod(method, record, this.integrationContext());
     if (integrated.handled) return integrated.result;
+    const combination = handleCombinationMethod(method, record, this.combinationContext());
+    if (combination.handled) return combination.result;
     if (method === "session.ping") return { ok: true };
     if (method === "host.register") return this.hostBridge.register(conn.hostConn, record);
     if (method === "host.respond") return this.hostBridge.respond(record);
@@ -1118,6 +1121,17 @@ export class HarnessDaemon {
         void this.buildCoordinator?.pauseAll(null, "lifecycle_pause").catch(() => undefined);
       },
       resourceTelemetry: this.resourceTelemetry,
+    };
+  }
+
+  private combinationContext(): CombinationRpcContext {
+    const bundle = this.requireBundle();
+    const active = this.projectRuntime?.activeProject() ?? null;
+    return {
+      profileDir: this.opts.profileDir,
+      projectId: active?.projectId ?? M1_PROJECT_ID,
+      stateDb: active?.stateDb ? asSqlDb(active.stateDb) : bundle.stateDb,
+      emitOutboxEvents: (events) => this.publishBusEvents(events),
     };
   }
 

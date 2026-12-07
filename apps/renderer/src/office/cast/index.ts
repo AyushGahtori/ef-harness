@@ -1,4 +1,16 @@
 export { AgentLabelAndDeskPinLayer } from "./agent-label-and-desk-pin-layer.js";
+export {
+  createInitialOfficeCombinationVisualState,
+  mapCombinationEventToOfficeVisuals,
+} from "./combination-visuals.js";
+export type {
+  AuditorLaserSweepVisual,
+  CloudHandoffSuitcaseVisual,
+  OfficeCombinationVisualState,
+  PrepScoutShuttleVisual,
+  Tier0GreenConveyorVisual,
+  WaveProofLampVisual,
+} from "./combination-visuals.js";
 export { mapStatusToBoardLane } from "./board-lane.js";
 export { CONNECTION_PINS, resolveConnection } from "./connection-pins.js";
 export { buildFeaturePodPlinths } from "./feature-pod-labels.js";
