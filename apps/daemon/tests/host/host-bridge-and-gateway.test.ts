@@ -1,10 +1,5 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { NamedPipeClient } from "@ef-harness/ipc";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
+// covers: AREA-BOOT — host bridge: request and respond over the host connection, and a dropped host rejects its requests
+import { describe, expect, it } from "vitest";
 import { HostBridge, HostRequestError, type HostConnection } from "../../src/host/host-bridge.js";
 import {
   BudgetExceededError,
@@ -159,92 +154,5 @@ describe("HostModelAdapter in ModelGateway (H5)", () => {
       }),
     ).rejects.toBeInstanceOf(BudgetExceededError);
     expect(called).toBe(false);
-  });
-});
-
-describe("HarnessDaemon reverse channel H2 over real pipe", () => {
-  let profileDir: string;
-  let pipePath: string;
-  let daemon: HarnessDaemon;
-  let client: NamedPipeClient;
-
-  beforeAll(async () => {
-    profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-h2-daemon-"));
-    const id = crypto.randomUUID().slice(0, 8);
-    pipePath =
-      process.platform === "win32"
-        ? `\\\\.\\pipe\\ef-h2-${id}`
-        : path.join(profileDir, "harnessd.sock");
-    daemon = new HarnessDaemon({
-      profileDir,
-      pipePath,
-      daemonVersion: "0.0.0-test",
-      sandboxTier: "off",
-      handshakeMs: 5_000,
-      idleMs: 60_000,
-      simTask: false,
-      simStepMs: 1,
-      diffNote: "",
-      largeDiffBytes: 1,
-    });
-    await daemon.start();
-    client = new NamedPipeClient({
-      pipePath,
-      tokenPath: path.join(profileDir, "session.token"),
-      clientName: "h2-test-host",
-      opIdInParams: true,
-      requestTimeoutMs: 10_000,
-    });
-    await client.start();
-  }, 30_000);
-
-  afterAll(async () => {
-    await client?.close();
-    await daemon?.shutdown("test");
-    fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }, 15_000);
-
-  it("advertises host capability in session.hello and roundtrips host.register -> host.request -> host.respond", async () => {
-    expect(client.connected).toBe(true);
-    expect(client.hello?.features).toContain("host");
-
-    const received: Array<{ requestId: string; method: string; params: unknown }> = [];
-    client.on("notification", (note: { method?: string; params?: unknown }) => {
-      if (note.method !== "host.request") return;
-      const p = note.params as { requestId: string; method: string; params: unknown };
-      received.push(p);
-      void client
-        .request("host.respond", {
-          requestId: p.requestId,
-          ok: true,
-          result: {
-            text: "Host pipe reply",
-            tokens: { input: 50, output: 10, reasoning: 0, cacheRead: 20, cacheWrite: 0 },
-            costUsd: 0.001,
-          },
-        })
-        .catch(() => undefined);
-    });
-
-    const reg = (await client.request("host.register", { kind: "opencode", capabilities: ["models"] })) as {
-      registered: boolean;
-      capabilities: string[];
-    };
-    expect(reg.registered).toBe(true);
-    expect(reg.capabilities).toContain("models");
-
-    // Trigger a real host-routed model call through the daemon's own HostBridge + ModelGateway.
-    await client.request("models.roles.set", { roles: { planner: "opencode:anthropic/claude-sonnet-4" } });
-    const gateway = (daemon as unknown as { modelGateway: ModelGateway }).modelGateway;
-    const reply = await gateway.completeRoleTurn("planner", {
-      systemPrompt: "Plan",
-      messages: [{ role: "user", text: "Hello pipe" }],
-    });
-
-    expect(received).toHaveLength(1);
-    expect(received[0]!.method).toBe("models.generate");
-    expect(reply.text).toBe("Host pipe reply");
-    expect(reply.costMicroUsd).toBe(1_000);
-    expect(reply.usage.cacheReadInputTokens).toBe(20);
   });
 });

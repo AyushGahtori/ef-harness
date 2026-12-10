@@ -1,4 +1,4 @@
-import { SingleComposerView } from "../../src/composer/index.js";
+import { SingleComposerView } from "../../src/composer/single-composer-view.js";
 import type {
   CanvasBox,
   ComposerTarget,

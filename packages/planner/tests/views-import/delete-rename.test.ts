@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — asks before a removed block can be deprecated and never hard-deletes the node or its task
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createHarness,

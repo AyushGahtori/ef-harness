@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — tier E is a secret-free stub that is not in v1
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import {

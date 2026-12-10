@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — covers more than 25 additive and breaking diffs
 import { describe, expect, it } from "vitest";
 
 import { DeterministicSchemaDiffClassifier } from "../../src/ccr/classifier.js";

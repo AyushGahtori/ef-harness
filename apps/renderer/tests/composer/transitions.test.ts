@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { pillText, useComposerTarget } from "../../src/composer/index.js";
+import { pillText } from "../../src/composer/target.js";
+import { useComposerTarget } from "../../src/composer/use-composer-target.js";
 import type { ComposerTarget } from "../../src/composer/index.js";
 import {
   authQuestion,

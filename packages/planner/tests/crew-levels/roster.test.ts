@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — keeps versions, pinned custom models, and signed revocations
 import { describe, expect, it } from "vitest";
 import { VersionedModelRoster, passPriors } from "../../src/crew-levels/index.js";
 import { model } from "./fixtures.js";

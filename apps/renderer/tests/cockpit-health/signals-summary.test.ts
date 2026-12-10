@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  BoardHealthSignalEngine,
-  HEALTH_BADGE_SLOT_HEIGHT_PX,
-  allowanceLabel,
-} from "../../src/cockpit/health/index.js";
+import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
+import { HEALTH_BADGE_SLOT_HEIGHT_PX } from "../../src/cockpit/health/types.js";
+import { allowanceLabel } from "../../src/cockpit/health/format.js";
 import { board, failingTests, worker } from "./support.js";
 
 const TYPE_ERROR = "TypeError: Cannot read properties of undefined";

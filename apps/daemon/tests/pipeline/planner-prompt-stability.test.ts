@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — planner prompt is stable across runs
 import { describe, expect, it } from "vitest";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 

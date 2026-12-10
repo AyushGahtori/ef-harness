@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — keeps every requirement id and is at least 25% smaller than the old builder
 import { describe, expect, it } from "vitest";
 import { buildSynthesisInput } from "../../src/system-arch/synthesizer.js";
 import { countTokens } from "../../src/slicer/tokens.js";

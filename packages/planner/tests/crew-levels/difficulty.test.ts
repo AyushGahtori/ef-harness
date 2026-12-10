@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — scores an empty mechanical task as trivial
 import { describe, expect, it } from "vitest";
 import {
   TaskDifficultyClassifier,

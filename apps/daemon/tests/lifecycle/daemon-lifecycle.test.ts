@@ -1,24 +1,25 @@
+// covers: AREA-BOOT — daemon lifecycle: drain, idle shutdown, suspend and resume
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { DaemonShutdownCoordinator } from "../../src/lifecycle/daemon-shutdown-coordinator.js";
+import { LifecycleRouter } from "../../src/lifecycle/lifecycle-router.js";
 import {
-  DaemonShutdownCoordinator,
-  LifecycleRouter,
   LocalClaimGate,
   LocalHardwareGovernor,
   LocalRetryLedger,
   LocalSleepSkewGuard,
   LocalStuckClockGuard,
   ManualClock,
-  NodeSqliteCheckpoint,
   RecordingCheckpoints,
   RecordingJobObjects,
-  RecordingSqlite,
-  PowerLifecycleHandler,
-} from "../../src/lifecycle/index.js";
+} from "../../src/lifecycle/local-ports.js";
+import { PowerLifecycleHandler } from "../../src/lifecycle/power-lifecycle-handler.js";
+import { NodeSqliteCheckpoint, RecordingSqlite } from "../../src/lifecycle/sqlite-wal.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 function coordinatorWith(clock: ManualClock, jobs: RecordingJobObjects, sqlite: RecordingSqlite) {
   return new DaemonShutdownCoordinator({
@@ -94,7 +95,7 @@ describe("daemon lifecycle shutdown", () => {
   });
 
   it("checkpoints a real SQLite WAL and keeps state.db readable", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "ef-lifecycle-"));
+    const dir = await tempDir("ef-lifecycle");
     const db = new DatabaseSync(path.join(dir, "state.db"));
     try {
       db.exec("PRAGMA journal_mode=WAL");

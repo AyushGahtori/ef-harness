@@ -1,19 +1,19 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// covers: AREA-DAEMON-FEAT — diagnostics crash record and self-check report
+import { mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { CrashDumpIndexer, LOCAL_CRASH_REPORTER } from "../../src/diagnostics/crash-dump-indexer.js";
+import { DiagnosticsSelfCheck, classifyDiskHeadroom } from "../../src/diagnostics/self-check.js";
 import {
   CRASH_DUMP_MAX_BYTES,
   CRASH_DUMP_MAX_COUNT,
-  CrashDumpIndexer,
   DISK_PAUSE_BYTES,
   DISK_STOP_BYTES,
   DISK_WARN_BYTES,
-  DiagnosticsSelfCheck,
-  LOCAL_CRASH_REPORTER,
-  classifyDiskHeadroom,
-} from "../../src/diagnostics/index.js";
+} from "../../src/diagnostics/types.js";
+import { tempDir as kitTempDir } from "@ef-harness/test-kit/temp.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 const directories: string[] = [];
 
@@ -21,8 +21,8 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-function tempDir(): string {
-  const directory = mkdtempSync(join(tmpdir(), "ef-crash-"));
+function scratchDir(): string {
+  const directory = kitTempDir("ef-crash");
   directories.push(directory);
   return directory;
 }
@@ -40,15 +40,15 @@ describe("diagnostics crash dump indexer", () => {
     expect(LOCAL_CRASH_REPORTER.uploadToServer).toBe(false);
     expect(() =>
       new CrashDumpIndexer({
-        electronDumpDir: tempDir(),
-        daemonCrashDir: tempDir(),
+        electronDumpDir: scratchDir(),
+        daemonCrashDir: scratchDir(),
         uploadToServer: true,
       }),
     ).toThrow(/uploadToServer/);
   });
 
   it("keeps the 10 newest of 40 dumps and a 15-dump canary set", () => {
-    const root = tempDir();
+    const root = scratchDir();
     const electron = join(root, "electron");
     const daemon = join(root, "daemon");
     for (const directory of [electron, daemon]) mkdirSync(directory);
@@ -75,7 +75,7 @@ describe("diagnostics crash dump indexer", () => {
   });
 
   it("drops dumps once the 50 MB cap is reached", () => {
-    const root = tempDir();
+    const root = scratchDir();
     const electron = join(root, "electron");
     const daemon = join(root, "daemon");
     mkdirSync(electron);
@@ -97,7 +97,7 @@ describe("diagnostics crash dump indexer", () => {
   });
 
   it("indexes a daemon crash log header", () => {
-    const root = tempDir();
+    const root = scratchDir();
     const electron = join(root, "electron");
     const daemon = join(root, "daemon");
     mkdirSync(electron);
@@ -121,7 +121,7 @@ describe("diagnostics crash dump indexer", () => {
 
 describe("diagnostics self-check", () => {
   it("finishes in under 2 seconds and flags MinGit and DPAPI faults", async () => {
-    const root = tempDir();
+    const root = scratchDir();
     const state = join(root, "state.db");
     const global = join(root, "global.db");
     const telemetry = join(root, "telemetry.db");
@@ -155,8 +155,9 @@ describe("diagnostics self-check", () => {
   });
 
   it("times out a hung probe inside the 2 second budget", async () => {
-    const root = tempDir();
-    const report = await new DiagnosticsSelfCheck(
+    const clock = useTestClock();
+    const root = scratchDir();
+    const running = new DiagnosticsSelfCheck(
       {
         stateDbPath: join(root, "missing-state.db"),
         globalDbPath: join(root, "missing-global.db"),
@@ -169,6 +170,8 @@ describe("diagnostics self-check", () => {
       },
       { probeTimeoutMs: 50 },
     ).run();
+    await clock.advance(50);
+    const report = await running;
     expect(report.durationMs).toBeLessThan(2_000);
     expect(report.items.find((item) => item.id === "named-pipe-rtt")?.status).toBe("red");
     expect(report.items.find((item) => item.id === "active-port-leases")?.detail).toContain("3000");

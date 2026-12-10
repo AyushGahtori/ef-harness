@@ -1,3 +1,4 @@
+// covers: AREA-BOOT — runtime limit config: defaults, a valid override, unknown keys refused
 import { describe, expect, it } from "vitest";
 import { DEFAULT_RUNTIME_LIMITS, RUNTIME_LIMITS, RuntimeLimitsError, resolveRuntimeLimits } from "../src/config/runtime-limits.js";
 

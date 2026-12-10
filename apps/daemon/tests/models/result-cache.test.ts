@@ -1,14 +1,17 @@
+// covers: AREA-CONN — result cache returns a stored reply for an identical prompt
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CasBlobStore, GlobalBrokerDb } from "@ef-harness/db";
+import { CasBlobStore } from "@ef-harness/db/cas/store.js";
+import { GlobalBrokerDb } from "@ef-harness/db/auxiliary-dbs/global-broker-db.js";
 import {
   DeterministicResultCache,
   RESULT_CACHE_TTL_MS,
   isDeterministicCacheable,
   type ResultCacheKeyInput,
 } from "../../src/models/result-cache.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const dirs: string[] = [];
 
@@ -19,7 +22,7 @@ afterEach(() => {
 });
 
 function createStore(nowMs: () => number) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-result-cache-"));
+  const dir = tempDir("ef-result-cache");
   dirs.push(dir);
   const globalConn = GlobalBrokerDb.open(path.join(dir, "global.db"));
   const cas = new CasBlobStore({

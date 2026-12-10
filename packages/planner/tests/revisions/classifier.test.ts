@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — classifies a typo and formatting polish as cosmetic
 import { describe, expect, it } from "vitest";
 
 import { ChangeClassifier } from "../../src/revisions/index.js";

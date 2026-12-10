@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — builds an allowlist and redirects home, temp, and tool caches inside the attempt
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { latestInput, opIdFor } from "../src/server/brain-model.js";
 import { resolveConfig } from "../src/server/config.js";
@@ -8,7 +9,9 @@ const ev = (type: string, payload: Record<string, unknown>, seq = 1) => ({ seq, 
 
 describe("milestoneFor", () => {
   it("turns stage completions, plan readiness and build completion into lines", () => {
-    expect(milestoneFor(ev("pipeline.stage", { stage: "architecture", status: "complete" }))?.text).toBe("architecture complete");
+    expect(milestoneFor(ev("pipeline.stage", { stage: "architecture", status: "complete", nodeCount: 7 }))?.text).toBe(
+      "Architecture ready (7 components). Opening it in the Canvas panel — or type /canvas.",
+    );
     expect(milestoneFor(ev("pipeline.plan_preview", { planId: "p1", taskCount: 12, peakWorkers: 4 }))?.text).toBe("Plan ready (12 tasks, up to 4 workers). Waiting for your Start build.");
     expect(milestoneFor(ev("build.completed", {}))?.text).toBe("Build complete");
   });
@@ -58,9 +61,12 @@ describe("resolveConfig", () => {
   it("options win over environment, environment over defaults; unix sockets default into the profile", () => {
     const config = resolveConfig({ pipePath: "/tmp/x.sock" }, { EF_HARNESS_PROFILE: "/tmp/prof", EF_HARNESS_PIPE: "/tmp/y.sock" });
     expect(config.pipePath).toBe("/tmp/x.sock");
-    expect(config.tokenPath).toBe("/tmp/prof/session.token");
+    // The config joins with the platform separator (backslashes on Windows), so the expectation joins the same way.
+    expect(config.tokenPath).toBe(path.join("/tmp/prof", "session.token"));
     const fromEnv = resolveConfig({}, { EF_HARNESS_PROFILE: "/tmp/prof", EF_HARNESS_PIPE: "/tmp/y.sock" });
     expect(fromEnv.pipePath).toBe("/tmp/y.sock");
     if (process.platform !== "win32") expect(resolveConfig({}, { EF_HARNESS_PROFILE: "/tmp/prof" }).pipePath).toBe("/tmp/prof/harnessd.sock");
+    // On Windows the default is the per-user named pipe, not a file in the profile.
+    else expect(resolveConfig({}, { EF_HARNESS_PROFILE: "/tmp/prof" }).pipePath.startsWith("\\\\.\\pipe\\efharness-")).toBe(true);
   });
 });

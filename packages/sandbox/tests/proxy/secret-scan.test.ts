@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — redacts builtin secret prefixes and registered vault values
 import { describe, expect, it } from "vitest";
 import { CanaryVaultSecretRedactor } from "../../src/proxy/index.js";
 

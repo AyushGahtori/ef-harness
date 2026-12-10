@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — does not emit a products read for a list route whose schema has no products key
 import { describe, expect, it } from "vitest";
 import { describeResponse } from "@ef-harness/shared-contracts";
 

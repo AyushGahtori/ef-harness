@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HelperSpriteClusterManager } from "../../src/office/cast/index.js";
+import { HelperSpriteClusterManager } from "../../src/office/cast/helper-sprite-cluster-manager.js";
 import { makeHelper, makeProjector, makeSnapshot, makeWorker } from "./fixtures.js";
 
 describe("HelperSpriteClusterManager", () => {

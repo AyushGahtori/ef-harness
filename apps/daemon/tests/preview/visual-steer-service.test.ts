@@ -1,9 +1,11 @@
+// covers: AREA-DAEMON-FEAT — visual steer service applies a steering edit to the preview
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CodeIndexDb } from "@ef-harness/db";
+import { CodeIndexDb } from "@ef-harness/db/auxiliary-dbs/code-index-db.js";
 import { routeDaemonVisualSteer } from "../../src/preview/visual-steer-service.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -15,7 +17,7 @@ afterEach(() => {
 
 describe("daemon visual steer", () => {
   it("counts code-index references instead of a hardcoded screen total", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-steer-"));
+    const dir = tempDir("ef-steer");
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     fs.mkdirSync(path.join(dir, "src/components/ui"), { recursive: true });
     fs.writeFileSync(path.join(dir, "src/components/ui/button.tsx"), "export function Button() { return null; }\n");
@@ -42,7 +44,7 @@ describe("daemon visual steer", () => {
   });
 
   it("resolves a missing data-ef-source path from the code index", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-steer-"));
+    const dir = tempDir("ef-steer");
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     fs.mkdirSync(path.join(dir, "src/legacy"), { recursive: true });
     fs.writeFileSync(path.join(dir, "src/legacy/RadixPortal.tsx"), "export function RadixPortal() { return null; }\n");

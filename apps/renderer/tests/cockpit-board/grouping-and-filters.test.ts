@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  BOARD_CARD_HEIGHT_PX,
-  BOARD_FILTER_BUDGET_MS,
-  FeatureSwimlaneGrouper,
-  formatPoolCapacityHeader,
-} from "../../src/cockpit/board/index.js";
+import { BOARD_CARD_HEIGHT_PX, BOARD_FILTER_BUDGET_MS } from "../../src/cockpit/board/types.js";
+import { FeatureSwimlaneGrouper } from "../../src/cockpit/board/feature-swimlane-grouper.js";
+import { formatPoolCapacityHeader } from "../../src/cockpit/board/pool-capacity-header.js";
 import { SAMPLE_CAPACITY, createView, makeTask } from "./fixtures.js";
 
 describe("feature grouping, filters, and pool header", () => {

@@ -1,3 +1,4 @@
+// covers: AREA-BOOT — frame codec splits oversized event batches and rpc replies instead of crashing
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FrameCodec } from "../../src/bootstrap/frame-codec.js";
 import { FrameTooLargeError } from "../../src/bootstrap/errors.js";
 import { HarnessDaemon, type HarnessdOptions } from "../../src/bootstrap/daemon-server.js";
+import { tempDir, uniquePipe } from "@ef-harness/test-kit/temp.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 const dirs: string[] = [];
 
@@ -16,7 +19,7 @@ afterEach(() => {
 function options(profileDir: string): HarnessdOptions {
   return {
     profileDir,
-    pipePath: "\\\\.\\pipe\\ef-frame-split-test",
+    pipePath: uniquePipe("ef-frame-split-test"),
     daemonVersion: "test",
     sandboxTier: "off",
     idleMs: 60_000,
@@ -53,7 +56,7 @@ function connection(): { control: Buffer[]; written: Buffer[]; socket: { write: 
 
 describe("harnessd frame errors", () => {
   it("splits an oversized event batch instead of crashing", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-frame-"));
+    const dir = tempDir("ef-frame");
     dirs.push(dir);
     const daemon = new HarnessDaemon(options(dir));
     const real = FrameCodec.encodeJson;
@@ -77,7 +80,8 @@ describe("harnessd frame errors", () => {
   });
 
   it("turns an oversized rpc reply into an error frame without an unhandled rejection", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-reply-"));
+    const clock = useTestClock();
+    const dir = tempDir("ef-reply");
     dirs.push(dir);
     const daemon = new HarnessDaemon(options(dir));
     const unhandled: unknown[] = [];
@@ -99,7 +103,7 @@ describe("harnessd frame errors", () => {
       (
         daemon as unknown as { onJson: (target: unknown, payload: Uint8Array) => void }
       ).onJson(conn, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "snapshot.get", params: {} })));
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await clock.advance(30);
       expect(unhandled).toEqual([]);
       expect(conn.written.length).toBeGreaterThan(0);
       const body = conn.written[0]?.toString("utf8") ?? "";

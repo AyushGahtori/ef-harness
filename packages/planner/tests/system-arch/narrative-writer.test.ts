@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — plans an overview, one section per flow, and payments only when a payment flow exists
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -132,19 +133,21 @@ describe("Q08 rendering", () => {
     dirs.push(dir);
     renderGoldPlanPack(dir, input());
     const md = fs.readFileSync(path.join(dir, "ARCHITECTURE.md"), "utf8");
-    expect(md).toContain("## Narrative");
-    expect(md).toMatch(/### 1\. Overview/);
-    expect(md).toContain("### 2. Flow: Sign up");
-    expect(md).toContain("### 3. Flow: Browse deck");
+    expect(md).toContain("## Overview");
+    expect(md).toContain("## Journeys");
+    expect(md).toContain("### Sign up");
+    expect(md).toContain("### Browse deck");
+    expect(md.indexOf("## Overview")).toBeLessThan(md.indexOf("## Journeys"));
     for (const slug of ["overview", "flow-sign-up", "flow-browse-deck"]) {
       expect(md).toContain(`[docs/${slug}.md](docs/${slug}.md)`);
       expect(fs.existsSync(path.join(dir, "docs", `${slug}.md`))).toBe(true);
     }
-    // Every narrative paragraph in the file carries citations.
-    const narrative = md.slice(md.indexOf("## Narrative"), md.indexOf("## Pinned tech stack"));
-    const paragraphs = narrative.split("\n").filter((line) => line.length > 0 && !line.startsWith("#") && !line.startsWith("Full topic file"));
-    expect(paragraphs.length).toBeGreaterThan(0);
-    for (const line of paragraphs) expect(line).toMatch(/_\[cites: [^\]]+\]_$/);
+    // The body reads clean: no inline citation markers, and every cited id is listed once under Sources.
+    expect(md).not.toMatch(/_\[cites:/);
+    const sources = md.slice(md.indexOf("## Sources"));
+    expect(sources).toContain("`FLOW-signup`");
+    expect(sources).toContain("`FLOW-browse`");
+    expect(md.match(/^## Sources$/gm)).toHaveLength(1);
   });
 
   it("prefers stored doc_section nodes", () => {

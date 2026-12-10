@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — writes real feature specs, a master plan with a waves table, and diagrams with edges
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -92,7 +93,7 @@ describe("gold plan docs", () => {
     const master = fs.readFileSync(path.join(dir, "master-plan.md"), "utf8");
     expect(master).toContain("| Wave | Features | Tasks | Task range |");
     expect(master).toContain("## Critical path");
-    expect(master).toContain("usd units");
+    expect(master).toMatch(/- Budget: \$\d+\.\d{2} \(paperwork \$\d+\.\d{2}, build \$\d+\.\d{2}\)\./);
 
     const overview = fs.readFileSync(path.join(dir, "diagrams", "architecture-overview.mmd"), "utf8");
     const edges = overview.split("\n").filter((line) => line.includes("-->"));
@@ -109,8 +110,9 @@ describe("gold plan docs", () => {
     dirs.push(dir);
     renderGoldPlanPack(dir, build());
     const md = fs.readFileSync(path.join(dir, "ARCHITECTURE.md"), "utf8");
-    expect(md).toContain("Producer: F-Auth\n\nConsumers: F-Deck, F-Checkout\n\nRoute: `GET /api/session`");
-    expect(md).not.toMatch(/Producer:\s*\n/);
+    const api = fs.readFileSync(path.join(dir, "docs", "api.md"), "utf8");
+    expect(api).toContain("Producer: F-Auth\n\nConsumers: F-Deck, F-Checkout\n\nRoute: `GET /api/session`");
+    expect(api).not.toMatch(/Producer:\s*\n/);
     expect(md).toContain("Purpose: SwipeMatch helps shoppers");
     expect(md).toContain("Audience: Casual online shoppers on phones.");
     expect(md).toContain("| Id | Risk |");
@@ -168,17 +170,19 @@ describe("gold plan docs: rich architect schema", () => {
       }),
     );
     renderGoldPlanPack(dir, { ...input, nodes });
+    const data = fs.readFileSync(path.join(dir, "docs", "data-model.md"), "utf8");
+    const api = fs.readFileSync(path.join(dir, "docs", "api.md"), "utf8");
     const md = fs.readFileSync(path.join(dir, "ARCHITECTURE.md"), "utf8");
-    expect(md).toContain("| Column | Type | Nullable | Constraints |");
-    expect(md).toContain("references decks(id) on delete cascade");
-    expect(md).toContain("one of open, paid");
-    expect(md).toContain("stateDiagram-v2");
-    expect(md).toContain("open --> paid: payment captured [total > 0]");
-    expect(md).toContain("Route: `POST /api/checkout`");
-    expect(md).toContain("type CheckoutReq");
-    expect(md).toContain("| 402 | PAYMENT_FAILED | card declined |");
+    expect(data).toContain("| Column | Type | Nullable | Constraints |");
+    expect(data).toContain("references decks(id) on delete cascade");
+    expect(data).toContain("one of open, paid");
+    expect(data).toContain("stateDiagram-v2");
+    expect(data).toContain("open --> paid: payment captured [total > 0]");
+    expect(api).toContain("Route: `POST /api/checkout`");
+    expect(api).toContain("type CheckoutReq");
+    expect(api).toContain("| 402 | PAYMENT_FAILED | card declined |");
     expect(md).toContain("| Id | Risk | Impact | Mitigation | Owner |");
     expect(md).toContain("Idempotency key");
-    expect(md).toContain("## User flows");
+    expect(md).toContain("## Journeys");
   });
 });

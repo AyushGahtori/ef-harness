@@ -8,6 +8,8 @@ export interface KitchenOptions {
   readonly dualOwnMenu?: boolean;
   readonly rewriteObservedId?: string;
   readonly extraConvention?: string;
+  /** Leave the WP14 keys out, as an old draft does. */
+  readonly omitWp14?: boolean;
 }
 
 export function kitchenInput(extraObserved = false): SynthesisInput {
@@ -193,6 +195,30 @@ export function kitchenSkeleton(options: KitchenOptions = {}): SystemSkeleton {
     error_envelope: "Errors use code, message, and details.",
     response_convention: "Successful responses wrap data in a JSON object.",
     rewrites: options.rewriteObservedId ? [options.rewriteObservedId] : [],
+    ...(options.omitWp14 ? {} : wp14Keys()),
+  };
+}
+
+/** The WP14 keys a new plan carries (product, quality targets, screens, operations, open questions). */
+function wp14Keys(): Pick<SystemSkeleton, "product" | "quality_targets" | "screens" | "operations" | "open_questions"> {
+  return {
+    product: {
+      problem: "Guests order from a table tablet without waiting for staff.",
+      users: "Restaurant guests and kitchen staff.",
+      non_goals: ["Payments and tipping"],
+    },
+    quality_targets: [{ name: "Order placement latency", value: "300 ms p95", proved_by: "load test in CI" }],
+    screens: [
+      { route: "/menu", purpose: "Browse the menu and add items.", states: ["loading", "empty", "error", "ready"], calls: ["contract:menu-read"], owner: "F-Menu" },
+    ],
+    operations: {
+      environments: ["staging", "production"],
+      deploy: "Tagged release, rolled out per environment.",
+      logging: "Structured logs per request.",
+      backup: "Nightly database snapshot.",
+      rollback: "Redeploy the previous tag.",
+    },
+    open_questions: [{ question: "Which card processor handles tips later?", default: "Out of scope for this release." }],
   };
 }
 

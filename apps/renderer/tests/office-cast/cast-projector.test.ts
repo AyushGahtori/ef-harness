@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  ROOM_IDS,
-  overheadIconFor,
-  placeAgentLabels,
-} from "../../src/office/cast/index.js";
+import { ROOM_IDS } from "../../src/office/renderer/room-ids.js";
+import { overheadIconFor } from "../../src/office/cast/overhead-icons.js";
+import { placeAgentLabels } from "../../src/office/cast/label-collision.js";
 import { makeProjector, makeSnapshot, makeWorker } from "./fixtures.js";
 
 const ROLE_SEQUENCE = [

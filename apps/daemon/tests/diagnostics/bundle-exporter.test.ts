@@ -1,29 +1,27 @@
-import { execFileSync } from "node:child_process";
+// covers: AREA-DAEMON-FEAT — diagnostics bundle export writes the redacted bundle
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BUNDLE_FILE_ORDER,
-  BundleAllowlistError,
-  DAEMON_LOG_LINE_CAP,
-  LocalPacketSecurityRedactor,
-  REDACTED_SECRET,
   RedactedDiagnosticsBundleExporter,
   assertBundleEntryName,
-  buildRedactedSummaryMarkdown,
-  copyRedactedSummary,
-  readStoredZip,
-  runSafeCacheCleanup,
-  scrubDiagnosticsText,
   stageBundleEntries,
-} from "../../src/diagnostics/index.js";
+} from "../../src/diagnostics/bundle-exporter.js";
+import { runSafeCacheCleanup } from "../../src/diagnostics/cache-cleanup.js";
+import { LocalPacketSecurityRedactor, REDACTED_SECRET } from "../../src/diagnostics/local-redactor.js";
+import { scrubDiagnosticsText } from "../../src/diagnostics/pii-scrub.js";
+import { buildRedactedSummaryMarkdown, copyRedactedSummary } from "../../src/diagnostics/summary-markdown.js";
+import { BundleAllowlistError, DAEMON_LOG_LINE_CAP } from "../../src/diagnostics/types.js";
+import { readStoredZip } from "../../src/diagnostics/zip-store.js";
 
 const directories: string[] = [];
 
 /** Windows has no `unzip`; the cross-check only runs where the CLI is installed. */
-function hasUnzipCli(): boolean {
+async function hasUnzipCli(): Promise<boolean> {
   try {
+    const { execFileSync } = await import("node:child_process");
     execFileSync("unzip", ["-v"], { stdio: "ignore" });
     return true;
   } catch {
@@ -75,7 +73,7 @@ function request(lines: readonly string[], includeGraph: boolean) {
 }
 
 describe("diagnostics redacted bundle exporter", () => {
-  it("scrubs canaries, user paths, emails, and hostnames and matches the saved zip", () => {
+  it("scrubs canaries, user paths, emails, and hostnames and matches the saved zip", async () => {
     const leaked =
       "C:\\Users\\SecretName\\Desktop\\secret-startup\\api.ts Authorization: Bearer " +
       `${canary} founder@secret-startup.test host DESKTOP-SECRETBOX`;
@@ -106,7 +104,8 @@ describe("diagnostics redacted bundle exporter", () => {
     }
     // Cross-check against the system unzip CLI where it exists (Windows ships none); the stored
     // entries above are already read back with the JS reader either way.
-    if (hasUnzipCli()) {
+    if (await hasUnzipCli()) {
+      const { execFileSync } = await import("node:child_process");
       const listing = execFileSync("unzip", ["-l", zipPath], { encoding: "utf8" });
       for (const file of preview.files) expect(listing).toContain(file.name);
       const extracted = execFileSync("unzip", ["-p", zipPath, "daemon-logs-redacted.txt"]);

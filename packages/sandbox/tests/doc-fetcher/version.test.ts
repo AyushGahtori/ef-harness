@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — reads /v15/ and /docs/5.2/ from the URL
 import { describe, expect, it } from "vitest";
 import { detectPageVersion } from "../../src/doc-fetcher/index.js";
 

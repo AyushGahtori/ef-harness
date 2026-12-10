@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — publishes the closed tag and rule registries
 import { describe, expect, it } from "vitest";
 import {
   assertTaskReadyForDispatch,

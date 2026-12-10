@@ -31,7 +31,6 @@ export async function openStack(
   const paths = stackPaths(root);
   const stack = await createPhase0Stack({
     ...paths,
-    runUnsandboxed: true,
     ...options,
     initRepo: options.initRepo !== false,
   });

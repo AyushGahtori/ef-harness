@@ -1,5 +1,7 @@
+// covers: AREA-SWARM — discovery cache replay matches the cached baseline
 import { afterEach, describe, expect, it } from "vitest";
-import { DiscoveryPromptOrchestrator, type DiscoveryTurn } from "@ef-harness/discovery";
+import { DiscoveryPromptOrchestrator } from "@ef-harness/discovery/prompts/discovery-prompt-orchestrator.js";
+import type { DiscoveryTurn } from "@ef-harness/discovery";
 import { cacheRegressions, DISCOVERY_CACHE_BASELINE_PATH, readCacheBaseline, writeCacheBaseline } from "./cache-baseline.js";
 import { createGatewayCacheHarness, type GatewayCacheHarness } from "./gateway-cache-harness.js";
 

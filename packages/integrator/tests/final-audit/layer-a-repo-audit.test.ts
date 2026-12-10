@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — passes a clean tree with zero model tokens and records build, typecheck, lint, and the combined suite
 import { describe, expect, it } from "vitest";
 
 import { DeterministicRepoAuditor } from "../../src/final-audit/deterministic-repo-auditor.js";

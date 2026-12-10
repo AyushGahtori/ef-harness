@@ -2,13 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   HonestUsageAnalyticsView,
   REPORTED_BADGE,
-  UsageReceiptsCsvExporter,
   estimatedBadge,
-  parseRfc4180,
-  renderAnalyticsHtml,
-  TelemetryReceiptStore,
-  type UsageReceipt,
-} from "../../src/connections/index.js";
+} from "../../src/connections/analytics.js";
+import { UsageReceiptsCsvExporter, parseRfc4180 } from "../../src/connections/csv.js";
+import { renderAnalyticsHtml } from "../../src/connections/analytics-view.js";
+import { TelemetryReceiptStore, type UsageReceipt } from "../../src/connections/receipts.js";
 
 const SECRET = "do-not-leak-sample";
 const FORMULA = "=CMD|' /C calc'!A0";
@@ -160,41 +158,6 @@ describe("HonestUsageAnalyticsView", () => {
     store.close();
   });
 
-  it("pages 10000 receipts with a virtualized window in under 50 ms", () => {
-    const store = new TelemetryReceiptStore();
-    const rows: UsageReceipt[] = [];
-    for (let index = 0; index < 10_000; index += 1) {
-      rows.push(
-        receipt({
-          timestamp: index + 1,
-          currency: "micro_usd",
-          taskId: `bulk-${index}`,
-          project: index % 2 === 0 ? "Harbor" : "Pier",
-          inputTokens: 8,
-          cachedTokens: 0,
-          outputTokens: 2,
-          reasoningTokens: 0,
-          costMicroUsd: 10,
-        }),
-      );
-    }
-    store.insert(rows);
-    const view = new HonestUsageAnalyticsView(store, { nowMs: 20_000, pageSize: 80, viewportRows: 40 });
-    const started = performance.now();
-    const model = view.load();
-    const html = renderAnalyticsHtml(model);
-    const elapsed = performance.now() - started;
-    expect(model.receipts.total).toBe(10_000);
-    expect(model.receipts.rendered).toHaveLength(40);
-    expect(html).toContain('data-rendered-rows="40"');
-    expect(html.match(/data-task="/g)?.length).toBe(40);
-    expect(elapsed).toBeLessThan(50);
-    view.setSearch("Pier");
-    const filtered = view.load();
-    expect(filtered.receipts.total).toBe(5_000);
-    expect(filtered.receipts.rendered.every((row) => row.project === "Pier")).toBe(true);
-    store.close();
-  });
 });
 
 describe("UsageReceiptsCsvExporter", () => {

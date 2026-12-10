@@ -1,3 +1,5 @@
+// covers: AREA-SANDBOX — enforces least privilege, scrubbed env, orphan labels, and preserved line endings
+import { tempDir } from "@ef-harness/test-kit";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -178,7 +180,7 @@ describe("optional live Docker", () => {
       expect(probe.available).toBe(true);
       return;
     }
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-tierd-"));
+    const root = tempDir("ef-tierd");
     const work = path.join(root, "work");
     const temp = path.join(root, "temp");
     const store = path.join(root, "store");

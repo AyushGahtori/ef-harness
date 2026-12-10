@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — accepts a snapshot that satisfies all seven conditions together
 import { describe, expect, it } from "vitest";
 import { MergeBatchBisector } from "../../src/merge-queue/bisector.js";
 import { verifyFeatureDoneConditions } from "../../src/merge-queue/done-gate.js";

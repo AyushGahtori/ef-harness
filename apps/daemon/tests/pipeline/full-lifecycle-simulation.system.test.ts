@@ -1,0 +1,334 @@
+// covers: AREA-PLAN — full lifecycle simulation repairs a poisoned plan and caps research
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { closeOpenProjectStateDbs } from "@ef-harness/db/state-db/project-state-db.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { DepthSession } from "@ef-harness/discovery/depth/depth-session.js";
+import type { DepthCatalogEntry } from "@ef-harness/discovery";
+import type { DocFetchOutcome, FeatureResearcherModel, SecureDocFetcherPort } from "@ef-harness/research-engine";
+import { LiveActivityBuffer } from "../../src/diagnostics/live-activity.js";
+import {
+  acceptRecommendedNotice,
+  shouldInvokeClarify,
+} from "../../src/discovery/discovery-controller.js";
+import { startProviderRelay, type ProviderRelay } from "../../src/models/provider-relay.js";
+import { FEATURE_RESEARCHER_SCHEMA_GUIDE, ResearchStage } from "../../src/pipeline/research-stage.js";
+import type { ExpandedSpecArtifact } from "../../src/pipeline/spec-expansion-stage.js";
+import { installMigratedStateDbTemplate } from "./state-db-template.js";
+
+useTestClock();
+const stateDbPool = installMigratedStateDbTemplate("lifecycle-sim-fast");
+
+const closers: Array<() => void> = [];
+const dirs: string[] = [];
+const relays: ProviderRelay[] = [];
+
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+  for (const relay of relays.splice(0)) void relay.close();
+  closeOpenProjectStateDbs();
+  for (const dir of dirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+describe("zero-token full lifecycle simulation", () => {
+  it("delegates four recommended must-ask questions and skips clarify on Q-PROJ", () => {
+    const questions = ["auth.roles", "product.workflow", "payments.collection", "privacy.retention"] as const;
+    const catalog: DepthCatalogEntry[] = questions.map((criterionId, index) =>
+      mustAskEntry(index === 2 ? "payments_side_effects" : "core_workflow", criterionId, `Question ${criterionId}`),
+    );
+    catalog.push(conflictEntry("product.conflict", "Conflicting requirement"));
+    const session = new DepthSession({ catalog, stage: "mvp", title: "SwipeMatch" });
+    closers.push(() => session.close());
+
+    const heldByDefault = session.acceptAllRecommended({
+      scope: "batch",
+      criterionIds: [...questions],
+    });
+    expect(heldByDefault.delegatedCriterionIds).toEqual([]);
+    expect(heldByDefault.held).toHaveLength(4);
+
+    const accepted = session.acceptAllRecommended({
+      scope: "batch",
+      criterionIds: [...questions, "product.conflict"],
+      includeMustAsk: true,
+    });
+    expect(accepted.delegatedCriterionIds.sort()).toEqual([...questions].sort());
+    expect(accepted.held.map((item) => item.criterionId)).toEqual(["product.conflict"]);
+    for (const criterionId of questions) {
+      expect(session.decision(criterionId).basis).toBe("delegated");
+      expect(session.decision(criterionId).status).toBe("settled");
+    }
+    expect(session.decision("product.conflict").basis).toBeUndefined();
+    expect(acceptRecommendedNotice(0, accepted.held)).toBe(
+      "1 conflict question(s) require your explicit choice before proceeding.",
+    );
+    expect(shouldInvokeClarify("Q-PROJ-swipe-1", true, true, true, true)).toBe(false);
+    expect(shouldInvokeClarify("Q-CORE-auth", true, true, true, true)).toBe(true);
+    expect(shouldInvokeClarify("Q-PAY-checkout", true, true, true, true)).toBe(true);
+  });
+
+  it("caps a 120 KB research document and logs an empty extraction", async () => {
+    const quote = "Stripe PaymentIntents confirm a card payment and return a status.";
+    const filler = "x".repeat(120_000);
+    const html = `<article><p>${quote}</p>${filler}SENTINEL_PAST_CAP</article>`;
+    expect(html.length).toBeGreaterThan(120_000);
+    const prompts: string[] = [];
+    const logs: string[] = [];
+    const fetcher: SecureDocFetcherPort = {
+      async fetchDocs(url): Promise<DocFetchOutcome> {
+        return {
+          ok: true,
+          result: {
+            url,
+            finalUrl: url,
+            fetchedAt: "2026-12-03T00:00:00.000Z",
+            detectedVersion: "1.0.0",
+            sha256: "doc",
+            truncated: false,
+            originalChars: html.length,
+            markdown: html,
+            wrappedDataBlock: html,
+            fromCache: false,
+            html,
+          },
+        };
+      },
+    };
+    const model: FeatureResearcherModel = {
+      async complete(prompt) {
+        const serialized = JSON.stringify(prompt);
+        prompts.push(serialized);
+        return {
+          tokens: 10,
+          output: {
+            id: "RS-stripe",
+            topic: prompt.topic,
+            claims: [
+              {
+                id: "RF-stripe",
+                text: quote,
+                source: {
+                  url: "https://docs.stripe.com/api",
+                  fetched: "2026-12-03",
+                  quote,
+                },
+                confidence: "high",
+              },
+            ],
+            constraints: [],
+            edge_cases: [],
+            failure_modes: [],
+            open_contradictions: [],
+          },
+        };
+      },
+    };
+    const { stateDb, projectId } = stateDbPool.open();
+    const stage = new ResearchStage({
+      fetcher,
+      model,
+      now: () => Date.parse("2026-12-03T00:00:00.000Z"),
+      onLog: (level, message) => logs.push(`${level}:${message}`),
+    });
+    const result = await stage.run({
+      stateDb,
+      workItemId: "WI-SWIPE",
+      projectId,
+      expandedSpec: stripeSpec(projectId),
+    });
+    expect(result.status).toBe("complete");
+    if (result.status !== "complete") return;
+    expect(prompts.length).toBeGreaterThan(0);
+    expect(prompts.every((prompt) => prompt.length <= 24 * 1024)).toBe(true);
+    expect(prompts.every((prompt) => !prompt.includes("SENTINEL_PAST_CAP"))).toBe(true);
+    expect(result.citations, JSON.stringify(result.diagnostics)).toHaveLength(1);
+    expect(FEATURE_RESEARCHER_SCHEMA_GUIDE).toContain("verbatim");
+    expect(FEATURE_RESEARCHER_SCHEMA_GUIDE).toContain("claims");
+
+    const { stateDb: emptyDb, projectId: emptyProjectId } = stateDbPool.open();
+    const emptyStage = new ResearchStage({
+      fetcher,
+      model: { async complete() { return { tokens: 1, output: { nope: true } }; } },
+      now: () => Date.parse("2026-12-03T00:00:00.000Z"),
+      onLog: (level, message) => logs.push(`${level}:${message}`),
+    });
+    const empty = await emptyStage.run({
+      stateDb: emptyDb,
+      workItemId: "WI-SWIPE",
+      projectId: emptyProjectId,
+      expandedSpec: stripeSpec(emptyProjectId),
+    });
+    expect(empty.status).toBe("complete");
+    if (empty.status === "complete") expect(empty.citations).toEqual([]);
+    expect(logs).toContain("warn:research.extraction_empty");
+  });
+
+  it("keeps a rolling thinking tail, shows output progress, and stops the timer on failure or user wait", () => {
+    const buffer = new LiveActivityBuffer({ now: () => 10_000 });
+    buffer.applyEvent({
+      type: "model.thinking.started",
+      payload: {
+        callId: "arch-1",
+        projectId: "swipematch",
+        stage: "architecture",
+        role: "architect",
+        feature: null,
+        label: "Architecture",
+        model: "deepseek-flash",
+        reasoningEffort: "max",
+        startedAt: 1_000,
+      },
+    });
+    buffer.applyEvent({
+      type: "model.thinking.delta",
+      payload: {
+        callId: "arch-1",
+        projectId: "swipematch",
+        stage: "architecture",
+        textDelta: "r".repeat(200_000),
+        elapsedMs: 68_000,
+      },
+    });
+    let snap = buffer.snapshot("swipematch");
+    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(32_000);
+    expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("r")).toBe(true);
+    buffer.applyEvent({
+      type: "model.thinking.delta",
+      payload: {
+        callId: "arch-1",
+        projectId: "swipematch",
+        stage: "architecture",
+        textDelta: "z".repeat(100_000),
+        elapsedMs: 90_000,
+      },
+    });
+    buffer.applyEvent({
+      type: "model.thinking.delta",
+      payload: {
+        callId: "arch-1",
+        projectId: "swipematch",
+        stage: "architecture",
+        textDelta: "",
+        outputChars: 40 * 1024,
+        elapsedMs: 110_000,
+      },
+    });
+    snap = buffer.snapshot("swipematch");
+    expect(snap.thinkingBlocks[0]?.reasoningText).toHaveLength(32_000);
+    expect(snap.thinkingBlocks[0]?.reasoningText.endsWith("z")).toBe(true);
+    expect(snap.thinkingBlocks[0]?.outputChars).toBe(40 * 1024);
+    expect(snap.isRunning).toBe(true);
+    buffer.failRunning("swipematch");
+    snap = buffer.snapshot("swipematch");
+    expect(snap.isRunning).toBe(false);
+    expect(snap.thinkingBlocks[0]?.status).toBe("failed");
+  });
+
+  it("strips OpenCode token caps when DeepSeek thinking is enabled", async () => {
+    const captured: string[] = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = init?.body;
+      const text =
+        typeof body === "string"
+          ? body
+          : body instanceof Uint8Array
+            ? Buffer.from(body).toString("utf8")
+            : body
+              ? Buffer.from(body as ArrayBuffer).toString("utf8")
+              : "";
+      captured.push(text);
+      return new Response('{"id":"ok"}', { status: 200 });
+    };
+    const relay = await startProviderRelay({
+      provider: "deepseek",
+      apiKey: "vk-secret",
+      upstreamBaseUrl: "https://api.deepseek.com/v1",
+      basePath: "/v1",
+      attemptTokens: () => ["tok-step5"],
+      attemptPolicy: () => ({ model: "deepseek-flash", reasoningEffort: "high" }),
+      fetchImpl,
+    });
+    relays.push(relay);
+    const response = await fetch(`${relay.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer tok-step5" },
+      body: JSON.stringify({
+        model: "deepseek-flash",
+        max_tokens: 4096,
+        max_completion_tokens: 8192,
+        temperature: 0.7,
+        messages: [{ role: "user", content: "implement the platform client" }],
+      }),
+    });
+    expect(response.status).toBe(200);
+    const forwarded = JSON.parse(captured[0] ?? "{}") as Record<string, unknown>;
+    expect(forwarded.thinking).toEqual({ type: "enabled" });
+    expect(forwarded.reasoning_effort).toBe("high");
+    expect(forwarded.max_tokens).toBeUndefined();
+    expect(forwarded.max_completion_tokens).toBeUndefined();
+    expect(forwarded.temperature).toBeUndefined();
+  });
+});
+
+function tempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+function stripeSpec(projectId: string): ExpandedSpecArtifact {
+  return {
+    projectId,
+    workItemId: "WI-SWIPE",
+    title: "SwipeMatch",
+    touches: [],
+    decisions: [
+      {
+        id: "D-stripe",
+        criterionId: "payments.provider",
+        title: "Card payments",
+        value: "Use Stripe checkout",
+        basis: "explicit",
+        specNodeId: "REQ-PAY",
+      },
+    ],
+  } as ExpandedSpecArtifact;
+}
+
+function mustAskEntry(mustAskClass: DepthCatalogEntry["mustAskClass"], criterionId: string, label: string): DepthCatalogEntry {
+  return {
+    criterionId,
+    label,
+    riskTier: "high",
+    reworkCost: "hard",
+    downstreamTaskCount: 1,
+    options: [
+      { id: "recommended", label: "Recommended" },
+      { id: "other", label: "Other" },
+    ],
+    recommendations: (["prototype", "mvp", "production"] as const).map((stage) => ({
+      stage,
+      optionId: "recommended",
+      rationale: "Recommended for this stage.",
+      safeForLowerStage: stage !== "production",
+    })),
+    stageApplicability: { prototype: true, mvp: true, production: true },
+    strongConventionStages: [],
+    evidenceSettled: false,
+    mustAskClass,
+    domain: mustAskClass === "payments_side_effects" ? "payments" : "workflow",
+    deploymentObvious: false,
+    materialOptionDifference: true,
+    conflict: false,
+    highRiskSpecExpander: false,
+    ambiguousBrownfield: false,
+  };
+}
+
+function conflictEntry(criterionId: string, label: string): DepthCatalogEntry {
+  return { ...mustAskEntry(null, criterionId, label), conflict: true };
+}

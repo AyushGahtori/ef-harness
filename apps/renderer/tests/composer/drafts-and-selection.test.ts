@@ -3,7 +3,7 @@ import {
   DRAFT_SESSION_KEY,
   MemorySessionStorage,
   PerTargetDraftStore,
-} from "../../src/composer/index.js";
+} from "../../src/composer/per-target-draft-store.js";
 import {
   authQuestion,
   composer,

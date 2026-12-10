@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — writes ef:node markers and ef-fields for status, basis, owner, touches, bounds, and links
 import { describe, expect, it } from "vitest";
 import { LocalArchDocumentSharder, nodeTokenCost } from "../../src/views-export/arch-document-sharder.js";
 import {

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — coalesces 4 edits inside 1500 ms into one batch and one contradiction check
 import { describe, expect, it } from "vitest";
 
 import {

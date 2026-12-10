@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IsolatedPreviewWebviewHost } from "../../src/preview/host/index.js";
+import { IsolatedPreviewWebviewHost } from "../../src/preview/host/isolated-preview-webview-host.js";
 import { PREVIEW_LABELS } from "../../src/preview/host/partition.js";
 
 const previewUrl = "http://127.0.0.1:41021/";
@@ -31,7 +31,7 @@ describe("IsolatedPreviewWebviewHost", () => {
     });
     const guest = preview.createGuestRealm();
     expect(guest.electronAPI).toBeUndefined();
-    expect(guest.harnessd).toBeUndefined();
+    expect(Reflect.get(guest, "harnessd")).toBeUndefined();
     expect(guest.process).toBeUndefined();
     expect(guest.require).toBeUndefined();
     expect(guest.preload).toBeNull();

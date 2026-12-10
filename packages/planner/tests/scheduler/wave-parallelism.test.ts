@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — caps a pure chain at one worker even under Fastest
 import { describe, expect, it } from "vitest";
 
 import {

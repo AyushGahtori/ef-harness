@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gitRepo } from "@ef-harness/test-kit";
 import { resetGitInvocationJournal } from "../../src/landing/git-runner.js";
 
 let cachedGit: string | null = null;
@@ -46,7 +47,15 @@ export function makeSandbox(): Sandbox {
     GIT_CONFIG_GLOBAL: globalConfig,
     GIT_CONFIG_SYSTEM: systemConfig,
     GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_COUNT: "0",
+    GIT_CONFIG_COUNT: "4",
+    GIT_CONFIG_KEY_0: "gc.auto",
+    GIT_CONFIG_VALUE_0: "0",
+    GIT_CONFIG_KEY_1: "maintenance.auto",
+    GIT_CONFIG_VALUE_1: "false",
+    GIT_CONFIG_KEY_2: "core.fsync",
+    GIT_CONFIG_VALUE_2: "none",
+    GIT_CONFIG_KEY_3: "core.fscache",
+    GIT_CONFIG_VALUE_3: "true",
     GIT_TERMINAL_PROMPT: "0",
     GCM_INTERACTIVE: "Never",
     GIT_CEILING_DIRECTORIES: ceiling,
@@ -77,7 +86,19 @@ export function rawGit(
   return { code: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
+function copiedCommitRepo(): string | null {
+  try {
+    return gitRepo("one-commit").dir;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("system tier only") || message.includes("efhGitTemplates") || message.includes("inject")) return null;
+    throw error;
+  }
+}
+
 export function initRepo(sandbox: Sandbox): string {
+  const copied = copiedCommitRepo();
+  if (copied) return copied;
   const repo = path.join(sandbox.root, "repo");
   fs.mkdirSync(repo, { recursive: true });
   rawGit(repo, ["init", "-b", "main"], sandbox.env);

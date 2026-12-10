@@ -1,11 +1,9 @@
+// covers: AREA-DAEMON-FEAT — component files that fail the antivirus scan are quarantined
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  AV_QUARANTINE_CARD,
-  AvQuarantineIntegrityChecker,
-  SignedComponentDownloader,
-} from "../../src/components/index.js";
+import { AV_QUARANTINE_CARD, AvQuarantineIntegrityChecker } from "../../src/components/av-quarantine-integrity-checker.js";
+import { SignedComponentDownloader } from "../../src/components/signed-component-downloader.js";
 import {
   fileManifest,
   generousHeadroom,

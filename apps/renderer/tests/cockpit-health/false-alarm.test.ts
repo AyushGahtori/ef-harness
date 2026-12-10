@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BoardHealthSignalEngine, normalizePoolState } from "../../src/cockpit/health/index.js";
+import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
+import { normalizePoolState } from "../../src/cockpit/health/format.js";
 import { board, worker } from "./support.js";
 
 const SEVEN_MINUTES = 7 * 60_000;

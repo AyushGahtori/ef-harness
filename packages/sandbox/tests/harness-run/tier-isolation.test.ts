@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — executes through an enforcing tier provider and reports non-UNSANDBOXED tier
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -82,7 +83,7 @@ describe("HarnessRunEngine tier isolation execution", () => {
     const events: string[] = [];
     const selector = new SandboxTierSelector({
       providers: { tierD: createRecordingProvider(events) },
-      settings: { runUnsandboxed: false, pinTierDForLinuxParity: false },
+      settings: { pinTierDForLinuxParity: false },
     });
     const engine = new HarnessRunEngine({
       isolation: selector,
@@ -109,7 +110,7 @@ describe("HarnessRunEngine tier isolation execution", () => {
     }
   });
 
-  it("throws SandboxTierHoldError when no tier is available and runUnsandboxed is false", async () => {
+  it("throws SandboxTierHoldError when no tier is available", async () => {
     const root = makeRoot();
     const worktree = path.join(root, "wt");
     fs.mkdirSync(worktree, { recursive: true });
@@ -145,7 +146,7 @@ describe("HarnessRunEngine tier isolation execution", () => {
     };
     const selector = new SandboxTierSelector({
       providers: { tierD: unavailableProvider },
-      settings: { runUnsandboxed: false, pinTierDForLinuxParity: false },
+      settings: { pinTierDForLinuxParity: false },
     });
     const engine = new HarnessRunEngine({
       isolation: selector,

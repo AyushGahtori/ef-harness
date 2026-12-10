@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ResidentLedger, collectText, findByName } from "../../src/cockpit/inspector/index.js";
-import { WorkerInspectorPanel } from "../../src/cockpit/inspector/index.js";
+import { ResidentLedger } from "../../src/cockpit/inspector/memory.js";
+import { collectText, findByName } from "../../src/cockpit/inspector/elements.js";
+import { WorkerInspectorPanel } from "../../src/cockpit/inspector/panel.js";
 import { MAX_RENDERER_HEAP_BYTES } from "../../src/cockpit/inspector/constants.js";
 import { InspectorMemoryCeilingError } from "../../src/cockpit/inspector/errors.js";
 import {

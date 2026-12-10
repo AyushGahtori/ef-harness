@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PaperAndParcelFlowVisuals } from "../../src/office/cast/index.js";
+import { PaperAndParcelFlowVisuals } from "../../src/office/cast/paper-and-parcel-flow-visuals.js";
 import { makeProjector, makeSnapshot } from "./fixtures.js";
 
 describe("PaperAndParcelFlowVisuals", () => {

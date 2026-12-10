@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — accepts a success payload and a blocked exit
 import { describe, expect, it } from "vitest";
 import { InvalidIntegratorOutputError, parseFeatureIntegratorV1 } from "../../src/feature-integrator/index.js";
 

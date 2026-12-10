@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BoardHealthSignalEngine, PreloadTelemetryLog, TELEMETRY_HEALTH_TARGET } from "../../src/cockpit/health/index.js";
+import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
+import { PreloadTelemetryLog, TELEMETRY_HEALTH_TARGET } from "../../src/cockpit/health/telemetry-log.js";
 import type { HealthMetricEvent } from "../../src/cockpit/health/index.js";
 import type { PreloadMessagePort, TelemetryMetricMessage } from "../../src/shell/ports.js";
 import { board, failingTests, worker } from "./support.js";

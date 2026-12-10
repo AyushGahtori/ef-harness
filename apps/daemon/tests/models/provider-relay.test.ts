@@ -1,3 +1,4 @@
+// covers: AREA-CONN — provider relay picks the route and counts the usage
 import { afterEach, describe, expect, it } from "vitest";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../../src/models/provider-relay.js";
 

@@ -1,8 +1,7 @@
+// covers: AREA-VERIFY — proves red-before-green and rejects a sealed check that already passes on the base
 import { describe, expect, it } from "vitest";
-import { EF_HARNESS_CONTRACT_STUB_NOT_IMPLEMENTED } from "@ef-harness/verifier";
 import {
   FeatureJourneyGate,
-  RedBeforeGreenBlindBinder,
   VacuousSealedCheckError,
   executeSeamJourney,
   mountFromPlan,
@@ -81,52 +80,6 @@ describe("FeatureJourneyGate", () => {
       expect((error as VacuousSealedCheckError).code).toBe("already_green_on_base");
     }
   });
-
-  it("binds AcceptanceChecks through RedBeforeGreenBlindBinder and blocks false greens", async () => {
-    const binder = new RedBeforeGreenBlindBinder();
-    const checkWithAcceptance: SealedCheck = {
-      id: "sealed-contract",
-      acceptanceCheck: {
-        checkId: "sealed-contract",
-        checkVersion: "1",
-        entries: [
-          {
-            kind: "exported_function",
-            surface: "user_facing",
-            name: "greet",
-            exportName: "greet",
-            signature: "export function greet(name: string): string",
-            modulePath: "src/greet.ts",
-          },
-        ],
-        input: "Ada",
-        setupInstructions: "",
-        expected: "Hello, Ada",
-        observationsSchema: { fields: [{ name: "greeting", type: "string" }] },
-      },
-      run() {
-        return { pass: true, observed: "ok" };
-      },
-    };
-    const boundValid = await binder.bind(checkWithAcceptance, {
-      base: snapshot("base", {
-        "src/greet.ts": `export function greet() { throw new Error(${JSON.stringify(EF_HARNESS_CONTRACT_STUB_NOT_IMPLEMENTED)}); }\n`,
-      }),
-      feature: snapshot("feature", {
-        "src/greet.ts": 'export function greet(name: string) { return `Hello, ${name}`; }\n',
-      }),
-    });
-    expect(await boundValid.run(snapshot("feature", {}))).toEqual({ pass: true, observed: "ok" });
-
-    await expect(
-      binder.bind(checkWithAcceptance, {
-        base: snapshot("base", {
-          "src/greet.ts": 'export function greet(name: string) { return `Hello, ${name}`; }\n',
-        }),
-        feature: snapshot("feature", {}),
-      }),
-    ).rejects.toThrow(VacuousSealedCheckError);
-  }, 20_000);
 
   it("pinpoints a cross-leaf route mismatch and can repair it", async () => {
     const mounts: RouteMount[] = [

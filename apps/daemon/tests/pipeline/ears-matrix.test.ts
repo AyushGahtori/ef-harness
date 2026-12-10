@@ -1,6 +1,7 @@
+// covers: AREA-PLAN — EARS requirement matrix covers every requirement
 import { describe, expect, it } from "vitest";
-import { buildConcreteEarsForCell } from "../../src/pipeline/spec-expansion-stage.js";
-import { deriveEntityTouches, planningContractFromNode } from "../../src/pipeline/pipeline-orchestrator.js";
+import { buildConcreteEarsForCell } from "../../src/pipeline/spec-expansion-cells.js";
+import { deriveEntityTouches, planningContractFromNode } from "../../src/pipeline/pipeline-planning-inputs.js";
 
 describe("concrete spec cells", () => {
   it("writes a specific sentence for every matrix and skips not applicable cells", () => {

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — phase 0 recipe: serial P0.1, parallel P0.2-P0.8, skips by project kind
 import { describe, expect, it } from "vitest";
 
 import { Phase0RecipeGenerator, writeScopesOverlap } from "../../src/master-plan/index.js";

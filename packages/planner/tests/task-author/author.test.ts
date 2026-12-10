@@ -1,9 +1,10 @@
+// covers: AREA-PLAN — gives every task non-empty scope, edge case, invariant, handoff and verification sections
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RULE_CATALOG } from "../../src/slicer/rules.js";
-import { parseTaskMarkdown, scorePlan } from "../../src/plan-quality/index.js";
+import { parseTaskMarkdown, readTaskFiles, scorePlan } from "../../src/plan-quality/index.js";
 import { renderGoldPlanPack } from "../../src/views-export/gold-plans/index.js";
 import {
   AUTHOR_BLOCKLIST,
@@ -27,7 +28,7 @@ function render(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-author-"));
   dirs.push(dir);
   renderGoldPlanPack(dir, swipeFixture());
-  return fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8");
+  return readTaskFiles(dir);
 }
 
 describe("Q05 task author (deterministic)", () => {

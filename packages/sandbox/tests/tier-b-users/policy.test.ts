@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — routes Gemini CLI to Mode S and does not change the developer home
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {

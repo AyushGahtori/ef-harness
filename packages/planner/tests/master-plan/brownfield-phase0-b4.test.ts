@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — keeps P0.B1 and P0.B2 by default in brownfield mode
 import { describe, expect, it } from "vitest";
 import {
   Phase0RecipeGenerator,

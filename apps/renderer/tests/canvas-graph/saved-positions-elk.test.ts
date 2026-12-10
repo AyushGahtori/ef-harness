@@ -12,9 +12,7 @@ beforeAll(() => {
 });
 
 describe("SavedNodePositionStore + ElkIncrementalLayoutEngine", () => {
-  it(
-    "keeps user-pinned coordinates while laying out new nodes in open space",
-    async () => {
+  it("keeps user-pinned coordinates while laying out new nodes in open space", async () => {
       const persistence = new FixtureCanvasLayoutPersistence();
       const store = new SavedNodePositionStore(persistence);
       const engine = new ElkIncrementalLayoutEngine();
@@ -59,7 +57,6 @@ describe("SavedNodePositionStore + ElkIncrementalLayoutEngine", () => {
       expect(engine.lastWorkerThreadId).not.toBe(threadId);
       expect(engine.lastMainThreadBlockingMs).toBeLessThan(50);
     },
-    30_000,
   );
 
   it("auto-arrange clears pinned coordinates for an opt-in reset", () => {

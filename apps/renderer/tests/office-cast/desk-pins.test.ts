@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveConnection } from "../../src/office/cast/index.js";
+import { resolveConnection } from "../../src/office/cast/connection-pins.js";
 
 describe("connection desk pins", () => {
   it("pairs provider color with distinct icon shape", () => {

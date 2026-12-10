@@ -2,16 +2,36 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { ATTEMPT_ROOT_SENTINEL, AttemptFolderNotSealedError } from "../../src/attempt-folder/index.js";
 import {
   NetworkPathRejectedError,
   TIER_C_CAPABILITIES,
-  WorktreeNotEmptyError,
   buildTierCEnvironment,
   planTierCAcls,
   quoteWindowsArgument,
 } from "../../src/tier-c-d-selector/index.js";
 import { TierCRestrictedTokenProvider } from "../../src/tier-c-d-selector/tier-c-provider.js";
+import type { TierCBrokerApi } from "../../src/tier-c-d-selector/tier-c-broker.js";
 import type { SandboxLaunchSpec } from "../../src/tier-c-d-selector/index.js";
+
+/**
+ * Named recording double for the Tier C broker. It answers nothing and records every call, so a test can prove that
+ * acquiring an unsealed folder never reaches the broker (no ACL is stamped on a folder the app did not seal).
+ */
+class RecordingBrokerDouble implements TierCBrokerApi {
+  readonly calls: string[] = [];
+  private record(name: string): { ok: boolean; error: string } {
+    this.calls.push(name);
+    return { ok: false, error: "recording double: not expected to be called" };
+  }
+  prepare() { return Promise.resolve(this.record("prepare")); }
+  protect() { return Promise.resolve(this.record("protect")); }
+  verify() { return Promise.resolve(this.record("verify")); }
+  verifyMany() { return Promise.resolve(this.record("verify-many")); }
+  tree() { return Promise.resolve(this.record("tree")); }
+  classify() { return Promise.resolve(this.record("classify")); }
+  launch() { return Promise.resolve(this.record("launch")); }
+}
 
 const launch = (worktree: string, temp: string): SandboxLaunchSpec => ({
   projectId: "project-1",
@@ -66,27 +86,23 @@ describe("Tier C policy", () => {
     ).rejects.toBeInstanceOf(Error);
   });
 
-  it("rejects a network drive and a non-empty worktree without granting ACLs", async () => {
+  it("refuses an unsealed populated folder with a typed error and never reaches the broker", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-tierc-policy-"));
     const worktree = path.join(root, "work");
-    const temp = path.join(root, "temp");
+    const temp = path.join(root, "work.tmp");
     fs.mkdirSync(worktree);
     fs.mkdirSync(temp);
     fs.writeFileSync(path.join(worktree, "already.txt"), "x");
-    let prepared = false;
-    const provider = new TierCRestrictedTokenProvider({
-      driveType: async () => "fixed",
-      broker: {
-        prepare: async () => {
-          prepared = true;
-          return { ok: true };
-        },
-        classify: async () => ({ ok: true, drive: "fixed" }),
-        launch: async () => ({ ok: false, error: "not used" }),
-      },
-    });
-    await expect(provider.acquireWarmInstance(launch(worktree, temp))).rejects.toBeInstanceOf(WorktreeNotEmptyError);
-    expect(prepared).toBe(false);
+    fs.writeFileSync(path.join(root, ATTEMPT_ROOT_SENTINEL), "app-owned\n");
+    const broker = new RecordingBrokerDouble();
+    const provider = new TierCRestrictedTokenProvider({ driveType: async () => "fixed", broker });
+    await expect(provider.acquireWarmInstance(launch(worktree, temp))).rejects.toBeInstanceOf(AttemptFolderNotSealedError);
+    expect(broker.calls).toEqual([]);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("rejects a network drive before looking at the attempt folder", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-tierc-policy-"));
     const network = new TierCRestrictedTokenProvider({ driveType: async () => "remote" });
     await expect(network.acquireWarmInstance(launch(path.join(root, "empty"), path.join(root, "empty-tmp")))).rejects.toBeInstanceOf(
       NetworkPathRejectedError,

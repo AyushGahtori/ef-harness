@@ -1,13 +1,14 @@
-import { readFileSync, statSync } from "node:fs";
+// covers: AREA-DAEMON-FEAT — component download resumes from the byte range already held
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   DownloadCancelledError,
   DownloadInterruptedError,
   DownloadPausedError,
-  SignedComponentDownloader,
-  sha256Hex,
-} from "../../src/components/index.js";
+} from "../../src/components/errors.js";
+import { sha256Hex } from "../../src/components/hash.js";
+import { SignedComponentDownloader } from "../../src/components/signed-component-downloader.js";
 import {
   fileManifest,
   generousHeadroom,
@@ -18,7 +19,7 @@ import {
   tempComponentsRoot,
 } from "./support.js";
 
-async function cutServer(body: Buffer, fraction: number): Promise<{
+async function cutServer(body: Buffer, fraction: number, prefixFlushed: () => boolean): Promise<{
   origin: string;
   ranges: string[];
   close: () => Promise<void>;
@@ -40,11 +41,33 @@ async function cutServer(body: Buffer, fraction: number): Promise<{
     }
     res.writeHead(200, { "content-length": String(body.length) });
     res.write(body.subarray(0, cut));
-    setTimeout(() => {
-      res.destroy();
-    }, 80);
+    // Reset only once the client has read the prefix: an early reset can discard unread bytes.
+    let polls = 0;
+    const resetWhenFlushed = (): void => {
+      polls += 1;
+      if (prefixFlushed() || polls > 400) {
+        res.destroy();
+        return;
+      }
+      setImmediate(resetWhenFlushed);
+    };
+    resetWhenFlushed();
   });
   return { origin: server.origin, ranges, close: () => server.close() };
+}
+
+/** A gate the test opens when it is done; the loopback server waits on it instead of a timer. */
+function partBytes(root: string): number {
+  const file = path.join(root, "_incoming", "whisper-medium.part");
+  return existsSync(file) ? statSync(file).size : 0;
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 describe("resumable component downloads", () => {
@@ -54,7 +77,7 @@ describe("resumable component downloads", () => {
     const body = Buffer.alloc(100, 0);
     for (let index = 0; index < body.length; index += 1) body[index] = index;
     const cut = Math.floor(body.length * fraction);
-    const fixture = await cutServer(body, fraction);
+    const fixture = await cutServer(body, fraction, () => partBytes(root) >= cut);
     const manifestServer = await listenLoopback((_req, res) => {
       res.end(
         signedManifest(
@@ -97,6 +120,7 @@ describe("resumable component downloads", () => {
     const keys = makeKeys();
     const root = tempComponentsRoot();
     const body = Buffer.alloc(64, 7);
+    const stall = deferred();
     const server = await listenLoopback(async (req, res) => {
       if (req.url === "/manifest") return;
       const header = req.headers.range;
@@ -107,7 +131,7 @@ describe("resumable component downloads", () => {
         return;
       }
       res.write(body.subarray(0, 4));
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await stall.promise;
       if (!res.destroyed && !res.writableEnded) res.end(body.subarray(4));
     });
     const manifest = await listenLoopback((_req, res) => {
@@ -146,6 +170,7 @@ describe("resumable component downloads", () => {
       const resumed = await downloader.resume("whisper-medium");
       expect(readFileSync(path.join(resumed.directory, "model.bin")).equals(body)).toBe(true);
     } finally {
+      stall.resolve();
       await server.close();
       await manifest.close();
       removeTemp(root);
@@ -156,6 +181,7 @@ describe("resumable component downloads", () => {
     const keys = makeKeys();
     const root = tempComponentsRoot();
     const body = Buffer.alloc(64, 9);
+    const stall = deferred();
     const server = await listenLoopback(async (req, res) => {
       const header = req.headers.range;
       if (header) {
@@ -164,7 +190,7 @@ describe("resumable component downloads", () => {
         return;
       }
       res.write(body.subarray(0, 4));
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await stall.promise;
       if (!res.destroyed && !res.writableEnded) res.end(body.subarray(4));
     });
     const manifest = await listenLoopback((_req, res) => {
@@ -199,6 +225,7 @@ describe("resumable component downloads", () => {
       await expect(cancelled).rejects.toBeInstanceOf(DownloadCancelledError);
       expect(() => statSync(part)).toThrow();
     } finally {
+      stall.resolve();
       await server.close();
       await manifest.close();
       removeTemp(root);

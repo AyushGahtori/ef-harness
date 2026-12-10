@@ -1,19 +1,24 @@
+// covers: AREA-DAEMON-FEAT — component manifests are verified with an ed25519 signature
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  BUNDLED_COMPONENT_MANIFEST_KEY_ID,
+  HttpDowngradeError,
   InvalidManifestSignatureError,
-  SignedComponentDownloader,
   StrictTlsDisabledError,
   UnpinnedLatestUrlError,
   UnsignedComponentError,
   UnsafeArchivePathError,
-  assertComponentExecutableAllowed,
+} from "../../src/components/errors.js";
+import {
+  BUNDLED_COMPONENT_MANIFEST_KEY_ID,
   bundledComponentManifestPublicKey,
-  HttpDowngradeError,
-} from "../../src/components/index.js";
+} from "../../src/components/pinned-key.js";
+import {
+  assertComponentExecutableAllowed,
+  SignedComponentDownloader,
+} from "../../src/components/signed-component-downloader.js";
 import {
   fileManifest,
   generousHeadroom,

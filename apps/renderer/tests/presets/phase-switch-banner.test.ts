@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { LocalShellLayoutContext } from "../../src/presets/local-ports.js";
+import { NonDisruptivePhaseSwitchBanner } from "../../src/presets/non-disruptive-phase-switch-banner.js";
+import { PhaseLayoutPresetManager } from "../../src/presets/phase-layout-preset-manager.js";
+import { PhaseWorkspaceController } from "../../src/presets/phase-workspace-controller.js";
 import {
-  LocalShellLayoutContext,
-  NonDisruptivePhaseSwitchBanner,
-  PhaseLayoutPresetManager,
-  PhaseWorkspaceController,
   type LifecyclePhase,
   type PhaseEnvironment,
   type PhaseTransition,
-} from "../../src/presets/index.js";
+} from "../../src/presets/types.js";
 
 function environment(overrides: Partial<PhaseEnvironment> = {}): PhaseEnvironment {
   return {
@@ -164,7 +164,8 @@ describe("NonDisruptivePhaseSwitchBanner", () => {
     expect(controller.bannerView()?.message).toBe("Switch to the Build layout?");
     controller.pressKey("Enter");
     expect(controller.snapshot().phase).toBe("build");
-    expect(controller.snapshot().activeTab).toBe("office");
+    // Build opens on the Reef (preset tab "reef"); the shell maps it to its Swarm tab (single-app-shell.test.ts).
+    expect(controller.snapshot().activeTab).toBe("reef");
     expect(controller.bannerView()).toBeNull();
   });
 });

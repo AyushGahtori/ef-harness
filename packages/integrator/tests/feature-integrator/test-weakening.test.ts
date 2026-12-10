@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — rejects a patch that adds .skip
 import { describe, expect, it } from "vitest";
 import { TestWeakeningError, assertNoTestWeakening } from "../../src/feature-integrator/index.js";
 

@@ -1,3 +1,4 @@
+// covers: AREA-WORKTREE — counts modified and untracked files and keeps rename originals
 import { describe, expect, it } from "vitest";
 import { parsePorcelainZ } from "../../src/runner/porcelain.js";
 

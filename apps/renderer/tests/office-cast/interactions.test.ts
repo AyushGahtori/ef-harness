@@ -3,7 +3,7 @@ import {
   OfficeInteractionController,
   createInteractionLog,
   createOfficeInteractionPorts,
-} from "../../src/office/cast/index.js";
+} from "../../src/office/cast/office-interaction-controller.js";
 import { makeProjector, makeSnapshot, makeWorker } from "./fixtures.js";
 
 describe("OfficeInteractionController", () => {

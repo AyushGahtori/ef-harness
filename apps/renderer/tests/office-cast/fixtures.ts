@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { OfficeCastProjector } from "../../src/office/cast/index.js";
+import { OfficeCastProjector } from "../../src/office/cast/office-cast-projector.js";
 import type {
   OfficeCanonicalSnapshot,
   OfficeFeatureRecord,

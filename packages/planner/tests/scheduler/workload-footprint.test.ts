@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — accepts uppercase pressure and replaces exec time with the learned wall clock
 import { describe, expect, it } from "vitest";
 import { HeftCriticalPathScheduler, SchedulerError, createScheduleState } from "../../src/index.js";
 import type { WorkloadFootprint } from "../../src/index.js";

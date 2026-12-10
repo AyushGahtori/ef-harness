@@ -1,7 +1,8 @@
+// covers: AREA-PLAN — feature plan guard refuses colliding write scopes
 import { describe, expect, it } from "vitest";
-import { FeaturePlannerV1Schema } from "@ef-harness/planner";
-import { featureRootFor } from "../../src/pipeline/pipeline-orchestrator.js";
-import { featureRootOf } from "../../src/pipeline/planning-stage.js";
+import { FeaturePlannerV1Schema } from "@ef-harness/planner/feature-plan/schema.js";
+import { featureRootFor } from "../../src/pipeline/pipeline-planning-inputs.js";
+import { featureRootOf } from "../../src/pipeline/planning-stage-support.js";
 import { normalizeFeaturePlanPayload, planContextFromModelInput } from "../../src/pipeline/feature-plan-guard.js";
 
 const check = (id: string): Record<string, unknown> => ({

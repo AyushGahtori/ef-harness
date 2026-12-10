@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — evaluates the published Junior and Mid crossover in integer micro-USD
 import { describe, expect, it } from "vitest";
 import {
   CrewLevelsError,

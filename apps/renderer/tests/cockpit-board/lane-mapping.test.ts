@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  CANONICAL_TASK_STATES,
-  boardTaskFromStateDb,
-  mapTaskToBoardLane,
-  type BoardLaneId,
-  type StateDbBoardRow,
-} from "../../src/cockpit/board/index.js";
+import { CANONICAL_TASK_STATES, type BoardLaneId } from "../../src/cockpit/board/types.js";
+import { boardTaskFromStateDb, type StateDbBoardRow } from "../../src/cockpit/board/state-db-adapter.js";
+import { mapTaskToBoardLane } from "../../src/cockpit/board/map-task-to-board-lane.js";
 import { createView, makeTask } from "./fixtures.js";
 
 const BASE_LANE: Readonly<Record<(typeof CANONICAL_TASK_STATES)[number], BoardLaneId>> = {

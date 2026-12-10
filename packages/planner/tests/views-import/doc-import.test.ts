@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — commits a cosmetic typo with zero task invalidation and zero rework
 import { afterEach, describe, expect, it } from "vitest";
 import { MARKDOWN_ACTOR } from "../../src/views-import/index.js";
 import {

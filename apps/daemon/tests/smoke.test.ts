@@ -1,5 +1,6 @@
+// covers: AREA-BOOT — daemon package identity is stable
 import { describe, expect, it } from "vitest";
-import { layer, packageName } from "../src/index.js";
+import { layer, packageName } from "../src/identity.js";
 
 describe("@ef-harness/daemon", () => {
   it("publishes a stable package identity", () => {

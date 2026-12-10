@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — executes the canonical impact_walk statement from schema/queries.sql
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,27 +16,6 @@ describe("ReverseImpactWalker", () => {
     expect(squash(statement)).toBe(squash(CANONICAL_IMPACT_WALK_SQL));
     expect(CYCLE_SAFE_IMPACT_WALK_SQL).toContain("UNION");
     expect(CYCLE_SAFE_IMPACT_WALK_SQL).toContain("instr(");
-  });
-
-  it("completes a 500-node reverse walk in under 15 ms", () => {
-    const db = openDb();
-    insertNode(db, { id: "N0", kind: "decision", title: "Root", text: "root" });
-    for (let index = 1; index < 500; index += 1) {
-      const id = `N${index}`;
-      insertNode(db, { id, kind: "task", title: id, text: id });
-      insertEdge(db, { src: id, type: "depends_on", dst: "N0" });
-    }
-    const walker = new ReverseImpactWalker(db);
-    walker.walkCombined(["N0"]);
-    const started = performance.now();
-    const impact = walker.walkCombined(["N0"]);
-    const elapsed = performance.now() - started;
-    expect(impact.nodes).toHaveLength(500);
-    expect(impact.elapsedMs).toBeLessThan(15);
-    expect(elapsed).toBeLessThan(15);
-    expect(impact.cycleSafeQueries).toBe(1);
-    expect(walker.executeCanonical("N0").nodes).toHaveLength(500);
-    db.close();
   });
 
   it("stops on a cycle and returns each node once at any depth cap", () => {

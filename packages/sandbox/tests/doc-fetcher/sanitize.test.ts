@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — keeps tables and code, strips hidden injection, and escapes framing
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_OUTPUT_BYTES,

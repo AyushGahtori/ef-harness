@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — commits five offline field edits in one audited change set
 import { afterEach, describe, expect, it } from "vitest";
 import { MARKDOWN_ACTOR, writeCanonicalViews, type FieldMap } from "../../src/views-import/index.js";
 import { createHarness, markdownCount, readView, writeView, type Harness } from "./support.js";

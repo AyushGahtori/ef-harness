@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — assigns a dependency chain to strictly increasing waves and never colocates F-C with F-A
 import { describe, expect, it } from "vitest";
 
 import { MasterPlanError, WaveDagBuilder } from "../../src/master-plan/index.js";

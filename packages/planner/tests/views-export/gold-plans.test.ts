@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — executes generated sqlite ddl
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { collectSlice } from "../../src/slicer/collect.js";
 import { buildWorkerBriefPacket } from "../../src/slicer/packet.js";
+import { readTaskFiles } from "../../src/plan-quality/task-files.js";
 import { renderGoldPlanPack } from "../../src/views-export/gold-plans/index.js";
 import { renderSchemaSql } from "../../src/views-export/gold-plans/render-schema-sql.js";
 import type { SliceGraph, SliceNode } from "../../src/slicer/types.js";
@@ -13,6 +15,31 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
+
+function fixtureFeaturePlan(featureId: string, taskCount: number) {
+  return {
+    schema: "feature-planner@1",
+    featureId,
+    tasks: Array.from({ length: taskCount }, (_unused, index) => ({
+      id: `${featureId.toLowerCase()}-task-${index + 1}`,
+      goal: `Goal ${index + 1}`,
+      writeScope: ["src/app.ts"],
+      files: ["src/app.ts"],
+      touches: [],
+      requirementIds: [],
+      dependsOn: [],
+      level: "Mid",
+      behaviors: [],
+      taskType: "leaf",
+      integrationSlot: null,
+      contractIds: [],
+      entityIds: [],
+      checks: [],
+    })),
+    integration: null,
+    journeyCheck: null,
+  };
+}
 
 describe("gold plan pack", () => {
   it("executes generated sqlite ddl", () => {
@@ -45,34 +72,22 @@ describe("gold plan pack", () => {
     db.close();
   });
 
-  it("re-exports the saved SwipeMatch checkpoint without calling a model", () => {
-    const live = "C:/Users/Ayush/AppData/Local/EFHarness/projects/proj-79be44318ea9e0ed/dev-checkpoints/WI-PROJECT.json";
-    const plans = "C:/Users/Ayush/AppData/Local/EFHarness/workspaces/default/.ef-harness/plans/features";
-    if (!fs.existsSync(live) || !fs.existsSync(plans)) return;
-    const checkpoint = JSON.parse(fs.readFileSync(live, "utf8")) as {
-      stages: {
-        architecture: {
-          accepted: {
-            nodes: Array<{ id: string; kind: string; title: string; text: string; status: string; fields: Record<string, unknown> }>;
-            synthesis?: { lastDraftRaw?: string };
-          };
-        };
-      };
-    };
-    const featurePlans = fs.readdirSync(plans).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(fs.readFileSync(path.join(plans, name), "utf8")) as unknown);
+  it("re-exports a saved checkpoint fixture without calling a model", () => {
+    // A small checkpoint and feature plans built here. Nothing is read from the user's app data, so the result
+    // depends only on this file. The fixture has fewer than 48 tasks, so the numbering stays below Task 048.
+    const nodes = [
+      { id: "entity:AccountDeletionRequest", kind: "entity", title: "AccountDeletionRequest", text: "Deletion request row", status: "active", fields: { arch_role: "entity", table: "account_deletion_requests", owner: "F-Deck", columns: [{ name: "id", type: "TEXT", nullable: false }] } },
+      { id: "tech:next", kind: "tech", title: "Next.js", text: "Next.js App Router for the web client", status: "active", fields: {} },
+    ];
+    const featurePlans = [fixtureFeaturePlan("F-Deck", 3)];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gold-"));
     dirs.push(dir);
-    const draftRaw = checkpoint.stages.architecture.accepted.synthesis?.lastDraftRaw;
-    renderGoldPlanPack(dir, {
-      nodes: checkpoint.stages.architecture.accepted.nodes,
-      draft: typeof draftRaw === "string" ? JSON.parse(draftRaw) as unknown : null,
-      featurePlans,
-      tasks: [],
-    });
+    renderGoldPlanPack(dir, { nodes: nodes as never, draft: { stack: [{ name: "Next.js", version: "15", boundary: "web client" }] } as never, featurePlans: featurePlans as never, tasks: [] });
     const architecture = fs.readFileSync(path.join(dir, "ARCHITECTURE.md"), "utf8");
-    const tasks = fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8");
+    const tasks = readTaskFiles(dir);
     const sql = fs.readFileSync(path.join(dir, "schema.sql"), "utf8");
-    expect(architecture).toContain("entity:AccountDeletionRequest");
+    expect(architecture).toContain("docs/data-model.md");
+    expect(fs.readFileSync(path.join(dir, "docs", "data-model.md"), "utf8")).toContain("### account_deletion_requests");
     expect(architecture).toContain("Next.js");
     expect(fs.existsSync(path.join(dir, "tasks--2.md"))).toBe(false);
     expect(tasks).toContain("#### Scope And Implementation Requirements");
@@ -82,7 +97,10 @@ describe("gold plan pack", () => {
     const db = new DatabaseSync(":memory:");
     db.exec(sql);
     db.close();
-    for (const name of ["context.mmd", "data-flow.mmd", "state-machine.mmd", "architecture-overview.mmd", "dependency-graph.mmd"]) {
+    // No entity here declares a state machine, so no stub state diagram is written and nothing links to one.
+    expect(fs.existsSync(path.join(dir, "diagrams", "state-machine.mmd"))).toBe(false);
+    expect(architecture).not.toContain("state-machine.mmd");
+    for (const name of ["context.mmd", "data-flow.mmd", "architecture-overview.mmd", "dependency-graph.mmd"]) {
       const body = fs.readFileSync(path.join(dir, "diagrams", name), "utf8");
       expect(body.split("\n").length).toBeLessThan(350);
     }

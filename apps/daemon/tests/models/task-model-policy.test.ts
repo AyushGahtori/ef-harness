@@ -1,3 +1,4 @@
+// covers: AREA-CONN — task model policy chooses the model per task
 import { describe, expect, it } from "vitest";
 import {
   DEEPSEEK_FLASH_MODEL,

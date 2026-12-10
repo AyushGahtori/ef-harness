@@ -1,0 +1,112 @@
+flowchart LR
+  F_Auth["F-Auth"]
+  F_Catalog["F-Catalog"]
+  F_Checkout["F-Checkout"]
+  F_Core["F-Core"]
+  F_Engagement["F-Engagement"]
+  F_Matches["F-Matches"]
+  F_Onboarding["F-Onboarding"]
+  F_Swipe_Deck["F-Swipe-Deck"]
+  F_TestOps["F-TestOps"]
+  audit_logs[("audit_logs")]
+  backlog_items[("backlog_items")]
+  backup_jobs[("backup_jobs")]
+  buyer_profiles[("buyer_profiles")]
+  categories[("categories")]
+  cities[("cities")]
+  dead_letter_messages[("dead_letter_messages")]
+  matches[("matches")]
+  measure_locks[("measure_locks")]
+  orders[("orders")]
+  order_receipts[("order_receipts")]
+  parallel_status_docs[("parallel_status_docs")]
+  buyer_preferences[("buyer_preferences")]
+  products[("products")]
+  product_city_availability[("product_city_availability")]
+  swipes[("swipes")]
+  test_lanes[("test_lanes")]
+  users[("users")]
+  waitlist_entries[("waitlist_entries")]
+  EP_auth_1{{"EP-auth-1"}}
+  EP_auth_2{{"EP-auth-2"}}
+  EP_auth_3{{"EP-auth-3"}}
+  EP_auth_4{{"EP-auth-4"}}
+  EP_catalog_1{{"EP-catalog-1"}}
+  EP_catalog_2{{"EP-catalog-2"}}
+  EP_checkout_1{{"EP-checkout-1"}}
+  EP_checkout_2{{"EP-checkout-2"}}
+  EP_core_1{{"EP-core-1"}}
+  EP_engagement_1{{"EP-engagement-1"}}
+  EP_matches_1{{"EP-matches-1"}}
+  EP_onboarding_1{{"EP-onboarding-1"}}
+  EP_swipe_deck_1{{"EP-swipe-deck-1"}}
+  EP_swipe_deck_2{{"EP-swipe-deck-2"}}
+  EP_testops{{"EP-testops"}}
+  contract_auth_magic_link_request{{"contract:auth-magic-link-request"}}
+  contract_auth_session{{"contract:auth-session"}}
+  contract_auth_signout_all{{"contract:auth-signout-all"}}
+  contract_auth_verify_link{{"contract:auth-verify-link"}}
+  contract_checkout_create{{"contract:checkout-create"}}
+  contract_checkout_webhook{{"contract:checkout-webhook"}}
+  contract_city_list{{"contract:city-list"}}
+  contract_deck_list{{"contract:deck-list"}}
+  contract_match_reveal{{"contract:match-reveal"}}
+  contract_onboarding_categories{{"contract:onboarding-categories"}}
+  contract_onboarding_profile{{"contract:onboarding-profile"}}
+  contract_swipe_create{{"contract:swipe-create"}}
+  contract_waitlist_create{{"contract:waitlist-create"}}
+  F_Auth -->|produces| contract_auth_magic_link_request
+  contract_auth_magic_link_request -->|consumed by| F_Onboarding
+  F_Auth -->|produces| contract_auth_session
+  contract_auth_session -->|consumed by| F_Onboarding
+  contract_auth_session -->|consumed by| F_Swipe_Deck
+  contract_auth_session -->|consumed by| F_Matches
+  contract_auth_session -->|consumed by| F_Checkout
+  contract_auth_session -->|consumed by| F_Core
+  F_Auth -->|produces| contract_auth_signout_all
+  contract_auth_signout_all -->|consumed by| F_Onboarding
+  contract_auth_signout_all -->|consumed by| F_Checkout
+  F_Auth -->|produces| contract_auth_verify_link
+  contract_auth_verify_link -->|consumed by| F_Onboarding
+  F_Checkout -->|produces| contract_checkout_create
+  contract_checkout_create -->|consumed by| F_Matches
+  F_Checkout -->|produces| contract_checkout_webhook
+  contract_checkout_webhook -->|consumed by| F_Matches
+  F_Catalog -->|produces| contract_city_list
+  contract_city_list -->|consumed by| F_Onboarding
+  contract_city_list -->|consumed by| F_Swipe_Deck
+  F_Swipe_Deck -->|produces| contract_deck_list
+  contract_deck_list -->|consumed by| F_Onboarding
+  contract_deck_list -->|consumed by| F_Matches
+  F_Matches -->|produces| contract_match_reveal
+  contract_match_reveal -->|consumed by| F_Checkout
+  contract_match_reveal -->|consumed by| F_Swipe_Deck
+  F_Catalog -->|produces| contract_onboarding_categories
+  contract_onboarding_categories -->|consumed by| F_Onboarding
+  F_Onboarding -->|produces| contract_onboarding_profile
+  contract_onboarding_profile -->|consumed by| F_Swipe_Deck
+  contract_onboarding_profile -->|consumed by| F_Matches
+  contract_onboarding_profile -->|consumed by| F_Checkout
+  F_Swipe_Deck -->|produces| contract_swipe_create
+  contract_swipe_create -->|consumed by| F_Matches
+  F_Engagement -->|produces| contract_waitlist_create
+  contract_waitlist_create -->|consumed by| F_Swipe_Deck
+  F_Core -->|owns| audit_logs
+  F_TestOps -->|owns| backlog_items
+  F_Core -->|owns| backup_jobs
+  F_Onboarding -->|owns| buyer_profiles
+  F_Catalog -->|owns| categories
+  F_Catalog -->|owns| cities
+  F_Engagement -->|owns| dead_letter_messages
+  F_Matches -->|owns| matches
+  F_TestOps -->|owns| measure_locks
+  F_Checkout -->|owns| orders
+  F_Checkout -->|owns| order_receipts
+  F_TestOps -->|owns| parallel_status_docs
+  F_Onboarding -->|owns| buyer_preferences
+  F_Catalog -->|owns| products
+  F_Catalog -->|owns| product_city_availability
+  F_Swipe_Deck -->|owns| swipes
+  F_TestOps -->|owns| test_lanes
+  F_Auth -->|owns| users
+  F_Engagement -->|owns| waitlist_entries

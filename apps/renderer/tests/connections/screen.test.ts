@@ -2,24 +2,25 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { NoSilentPaidFallbackGuard, evaluateScreenFallback } from "@ef-harness/providers";
+import { NoSilentPaidFallbackGuard } from "@ef-harness/providers/fallback-guard/guard.js";
+import { evaluateScreenFallback } from "@ef-harness/providers/fallback-guard/screen-port.js";
 import {
   CLAUDE_CODE_NOTICE,
-  ConnectionsManagementScreen,
-  DARK_THEME,
-  LIGHT_THEME,
   NO_CONNECTIONS_BANNER,
   ORACLE_FAMILY_NOTE,
   PRIMARY_CARDS,
-  ANTHROPIC_COMPLIANCE_MESSAGE,
-  auditConnectionsHtml,
   containsForbiddenProvider,
-  detectPastedKeyProvider,
+} from "../../src/connections/catalog.js";
+import { ConnectionsManagementScreen, type ScreenConnection } from "../../src/connections/screen.js";
+import {
+  DARK_THEME,
+  LIGHT_THEME,
   layoutForWidth,
-  renderConnectionsHtml,
   themeContrastFailures,
-  type ScreenConnection,
-} from "../../src/connections/index.js";
+} from "../../src/connections/theme.js";
+import { ANTHROPIC_COMPLIANCE_MESSAGE, detectPastedKeyProvider } from "../../src/connections/key-detect.js";
+import { auditConnectionsHtml } from "../../src/connections/a11y.js";
+import { renderConnectionsHtml } from "../../src/connections/screen-view.js";
 
 const sourceDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/connections");
 

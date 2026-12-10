@@ -3,7 +3,7 @@ import {
   GREEN_RECOVERY_OFFER,
   ORANGE_FALLBACK_BANNER,
   OrangePressureAutoBoardFallback,
-} from "../../src/office/a11y/index.js";
+} from "../../src/office/a11y/orange-pressure-auto-board-fallback.js";
 import {
   MemoryAnimationDirector,
   MemoryBoardView,

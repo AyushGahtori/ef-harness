@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — blocks loopback, private, link-local, and metadata ranges
 import { describe, expect, it } from "vitest";
 import { canonicalIp, isPublicIp } from "../../src/proxy/index.js";
 

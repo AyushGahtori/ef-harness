@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OfficeA11yCoordinator } from "../../src/office/a11y/index.js";
+import { OfficeA11yCoordinator } from "../../src/office/a11y/office-a11y-coordinator.js";
 import {
   MemoryAnimationDirector,
   MemoryBoardView,

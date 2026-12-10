@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   ADD_BUDGET_PLUS_10_MICRO_USD,
   ADD_BUDGET_PLUS_5_MICRO_USD,
-  CheckpointStopCardView,
   RECOVERY_ACTION_IDS,
   defaultInteraction,
   type StopCardFacts,
-} from "../../src/cockpit/stop-card/index.js";
+} from "../../src/cockpit/stop-card/types.js";
+import { CheckpointStopCardView } from "../../src/cockpit/stop-card/view.js";
 
 const NOW = 1_700_000_000_000;
 

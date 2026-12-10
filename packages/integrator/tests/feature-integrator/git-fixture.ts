@@ -1,10 +1,30 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gitRepo } from "@ef-harness/test-kit";
 import { gitOk, revParse } from "../../src/feature-integrator/git.js";
 import type { HttpMethod, IntegratorWiringNeed, SeamId, WiringKind } from "../../src/feature-integrator/types.js";
 
+Object.assign(process.env, {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_COUNT: "4",
+  GIT_CONFIG_KEY_0: "gc.auto",
+  GIT_CONFIG_VALUE_0: "0",
+  GIT_CONFIG_KEY_1: "maintenance.auto",
+  GIT_CONFIG_VALUE_1: "false",
+  GIT_CONFIG_KEY_2: "core.fsync",
+  GIT_CONFIG_VALUE_2: "none",
+  GIT_CONFIG_KEY_3: "core.fscache",
+  GIT_CONFIG_VALUE_3: "true",
+});
+
 export async function initRepo(): Promise<string> {
+  try {
+    return gitRepo("one-commit").dir;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes("system tier only") && !message.includes("efhGitTemplates") && !message.includes("inject")) throw error;
+  }
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "ef-fi-"));
   await gitOk({ repo, args: ["init", "-b", "main"] });
   return repo;

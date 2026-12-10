@@ -1,3 +1,5 @@
+// covers: AREA-VERIFY — final audit shards stay within the budget and keep one shard per feature
+import { yieldToEventLoop } from "../support/event-loop.js";
 import { describe, expect, it } from "vitest";
 
 import { InMemoryBudgetLedger } from "../../src/final-audit/budget.js";
@@ -80,7 +82,7 @@ describe("layer C sharded final-project-auditor", () => {
           inFlight += 1;
           maxInFlight = Math.max(maxInFlight, inFlight);
           prompts.push(input);
-          await new Promise((resolve) => setTimeout(resolve, 15));
+          await yieldToEventLoop();
           inFlight -= 1;
           return emptyAudit();
         },

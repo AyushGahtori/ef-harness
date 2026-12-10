@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — selects the strongest tier in A, B, D, C order
 import { describe, expect, it } from "vitest";
 import {
   SandboxTierSelector,
@@ -73,8 +74,7 @@ function provider(
 function selector(
   present: Partial<Record<SandboxTierId, boolean>>,
   calls: string[] = [],
-  settings: { runUnsandboxed: boolean; pinTierDForLinuxParity: boolean } = {
-    runUnsandboxed: false,
+  settings: { pinTierDForLinuxParity: boolean } = {
     pinTierDForLinuxParity: false,
   },
   pathClassifier?: (target: string) => "local" | "unc" | "network",
@@ -127,39 +127,21 @@ describe("SandboxTierSelector", () => {
     expect(calls.filter((call) => call.startsWith("exec:"))).toEqual([]);
   });
 
-  it("stamps UNSANDBOXED only while the explicit red-warning opt-in is on", async () => {
+  it("never stamps UNSANDBOXED: a held task is refused and nothing runs", async () => {
     const calls: string[] = [];
-    const unsandboxed: string[] = [];
-    const settings = { runUnsandboxed: true, pinTierDForLinuxParity: false };
-    const picked = new SandboxTierSelector({
-      providers: { tierA: provider("A", true, calls), tierC: provider("C", true, calls) },
-      settings,
-      now: () => "2026-11-20T00:00:00.000Z",
-      unsandboxedRunner: async () => {
-        unsandboxed.push("ran");
-      },
-    });
-    const first = await picked.execute({ task: task(["pnpm install"]), runtime: own, command });
-    expect(first.receipt.sandboxTier).toBe("UNSANDBOXED");
-    expect(first.receipt.tier).toBe("UNSANDBOXED");
-    expect(first.receipt.redBannerWarning).toBe(true);
-    expect(first.receipt.mode).toBe("own_loop");
-    expect(first.taskCard.sandboxTier).toBe("UNSANDBOXED");
-    expect(first.taskCard.redBannerWarning).toBe(true);
-    expect(unsandboxed).toEqual(["ran"]);
+    const picked = selector({ C: true }, calls);
+    await expect(picked.execute({ task: task(["pnpm install"]), runtime: own, command })).rejects.toBeInstanceOf(
+      TaskHeldError,
+    );
     expect(calls.filter((call) => call.startsWith("exec:"))).toEqual([]);
-    picked.setRunUnsandboxed(false);
-    const second = await picked.execute({
-      task: task(["pnpm test"]),
-      runtime: own,
-      command: { ...command, commandId: "cmd-2" },
-    });
-    expect(second.receipt.tier).toBe("A");
-    expect(second.receipt.redBannerWarning).toBe(false);
-    expect(picked.receipts[0]).toBe(first.receipt);
-    expect(first.receipt.sandboxTier).toBe("UNSANDBOXED");
-    expect(first.taskCard.sandboxTier).toBe("UNSANDBOXED");
-    expect(second.taskCard.redBannerWarning).toBe(false);
+    expect(picked.receipts).toEqual([]);
+    expect(picked.taskCards).toEqual([]);
+    const ran = await selector({ A: true }, calls).execute({ task: task(["pnpm test"]), runtime: own, command });
+    expect(ran.receipt.tier).toBe("A");
+    expect(ran.receipt.sandboxTier).toBe("A");
+    expect(ran.receipt.redBannerWarning).toBe(false);
+    expect(ran.taskCard.sandboxTier).toBe("A");
+    expect(ran.taskCard.redBannerWarning).toBe(false);
   });
 
   it("forces stripped mode for a foreign agent and throws when wrapped mode is requested on Tier C", async () => {
@@ -217,12 +199,10 @@ describe("SandboxTierSelector", () => {
 
   it("pins Tier D for Linux parity and holds when that pin cannot run the task", async () => {
     const pinned = await selector({ A: true, B: true, D: true, C: true }, [], {
-      runUnsandboxed: false,
       pinTierDForLinuxParity: true,
     }).resolve({ task: task(["pnpm test"]), runtime: own, command });
     expect(pinned).toMatchObject({ tier: "D" });
     const missing = await selector({ C: true }, [], {
-      runUnsandboxed: false,
       pinTierDForLinuxParity: true,
     }).resolve({ task: task(["pnpm install"]), runtime: own, command });
     expect(missing.kind).toBe("hold");

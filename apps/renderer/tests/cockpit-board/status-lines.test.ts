@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_TAG_MAX_CHARS,
-  DeterministicStatusLineFormatter,
   STATUS_LINE_BUDGET_MS,
   STATUS_LINE_LLM_CALLS,
-  formatAgentTag,
-  truncateRepoPath,
-} from "../../src/cockpit/board/index.js";
+} from "../../src/cockpit/board/types.js";
+import { DeterministicStatusLineFormatter } from "../../src/cockpit/board/deterministic-status-line-formatter.js";
+import { formatAgentTag } from "../../src/cockpit/board/agent-identity.js";
+import { truncateRepoPath } from "../../src/cockpit/board/path-truncation.js";
 import { makeTask } from "./fixtures.js";
 
 describe("DeterministicStatusLineFormatter", () => {

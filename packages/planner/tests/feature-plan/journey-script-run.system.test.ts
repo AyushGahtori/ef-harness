@@ -1,0 +1,101 @@
+// WP16: the generated journey scripts run with node in a temp dir, with no app running. Each one must exit non-zero with
+// a connection, assertion, or Playwright message. None may say "was not executed".
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  classifyJourneyEntry,
+  featureJourneyTestPath,
+  renderFeatureJourneyScript,
+} from "../../src/feature-plan/journey-script.js";
+import type { PlannedCheck } from "../../src/feature-plan/types.js";
+
+let root: string;
+let deadBaseUrl: string;
+
+beforeAll(async () => {
+  root = mkdtempSync(path.join(tmpdir(), "ef-journey-run-"));
+  deadBaseUrl = `http://127.0.0.1:${await closedPort()}`;
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function closedPort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+function check(entryPoint: string, input: string, expected: string): PlannedCheck {
+  return {
+    id: "journey-f",
+    kind: entryPoint.startsWith("/") || entryPoint.startsWith("role=") ? "ui" : "api",
+    requirementIds: [],
+    visibility: "visible",
+    entryPoint,
+    example: { input, expected, assertion: "" },
+  };
+}
+
+/** Writes the generated script where the merge queue would, then runs it with node. No app is running. */
+function generateAndRun(featureId: string, entryPoint: string, input: string, expected: string, baseUrl: string) {
+  const scriptPath = path.join(root, ...featureJourneyTestPath(featureId).split("/"));
+  mkdirSync(path.dirname(scriptPath), { recursive: true });
+  writeFileSync(scriptPath, renderFeatureJourneyScript(featureId, check(entryPoint, input, expected)));
+  const env: NodeJS.ProcessEnv = { ...process.env, APP_BASE_URL: baseUrl };
+  return spawnSync(process.execPath, ["--experimental-strip-types", scriptPath], { cwd: root, encoding: "utf8", env });
+}
+
+describe("generated journey scripts with no app running", () => {
+  it("METHOD /path: a closed app port is a connection failure, exit 1", () => {
+    const run = generateAndRun("F-api", "POST /api/orders", '{"amount":1}', "201", deadBaseUrl);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("could not connect to");
+    expect(run.stderr).toContain(deadBaseUrl);
+    expect(run.stderr).not.toContain("was not executed");
+  });
+
+  it("/path: without Playwright in the project, exit 1 with the Playwright message", () => {
+    const run = generateAndRun("F-page", "/deck", "", "ready", deadBaseUrl);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("Playwright is not installed in this project");
+    expect(run.stderr).not.toContain("was not executed");
+  });
+
+  it("role=...: without Playwright in the project, exit 1 with the Playwright message", () => {
+    const run = generateAndRun("F-role", "role=main[name=Feature]", "", "ready", deadBaseUrl);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("Playwright is not installed in this project");
+    expect(run.stderr).not.toContain("was not executed");
+  });
+});
+
+describe("journey entry classification", () => {
+  it("sorts entries into module, api, page, and unsupported", () => {
+    expect(classifyJourneyEntry("src/a.ts#greet", null)).toEqual({ kind: "module", file: "src/a.ts", exportName: "greet" });
+    expect(classifyJourneyEntry("POST /api/orders", null)).toEqual({ kind: "api", method: "POST", path: "/api/orders" });
+    expect(classifyJourneyEntry("role=main[name=Feature]", null)).toEqual({
+      kind: "page",
+      path: null,
+      role: "main",
+      name: "Feature",
+    });
+    expect(classifyJourneyEntry("/deck", null)).toEqual({ kind: "page", path: "/deck", role: null, name: null });
+    expect(classifyJourneyEntry("ftp://nowhere", null).kind).toBe("unsupported");
+  });
+
+  it("an unsupported entry exits 1 with its own message, not 'was not executed'", () => {
+    const run = generateAndRun("F-bad", "ftp://nowhere", "", "ready", deadBaseUrl);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("entry point is not supported: ftp://nowhere");
+    expect(run.stderr).not.toContain("was not executed");
+  });
+});

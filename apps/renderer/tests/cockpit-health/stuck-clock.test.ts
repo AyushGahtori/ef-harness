@@ -1,6 +1,9 @@
+// covers: AREA-UI — the 5-minute stuck clock marks a worker stuck only after five quiet minutes
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BoardHealthSignalEngine, STUCK_THRESHOLD_MS } from "../../src/cockpit/health/index.js";
+import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
+import { STUCK_THRESHOLD_MS } from "../../src/cockpit/health/types.js";
 import { board, worker } from "./support.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 describe("5-minute stuck clock", () => {
   const engines: BoardHealthSignalEngine[] = [];
@@ -12,7 +15,7 @@ describe("5-minute stuck clock", () => {
   });
 
   it("crosses the boundary at exactly 300s and stays quiet at 299s", () => {
-    vi.useFakeTimers();
+    useTestClock();
     const engine = new BoardHealthSignalEngine();
     engines.push(engine);
     engine.ingest(board(0, [worker()]));

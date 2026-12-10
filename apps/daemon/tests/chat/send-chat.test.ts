@@ -1,3 +1,4 @@
+// covers: AREA-DAEMON-FEAT — chat send stores a message once per id and streams the reply
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 import { ChatProviderError, completeChat, fetchChatTransport, isLocalChatNotice, safeChatFailure, type ChatTransportRequest } from "../../src/chat/send-chat.js";

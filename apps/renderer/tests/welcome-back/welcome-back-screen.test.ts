@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WelcomeBackScreen } from "../../src/cockpit/welcome-back/index.js";
+import { WelcomeBackScreen } from "../../src/cockpit/welcome-back/welcome-back-screen.js";
 import type { WelcomeBackModel } from "../../src/cockpit/welcome-back/index.js";
 
 describe("WelcomeBackScreen", () => {

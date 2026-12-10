@@ -28,4 +28,10 @@ while (!fs.existsSync(pidFile)) {
     setTimeout(resolve, 20);
   });
 }
+if (process.argv[5] === "idle") {
+  // Closes the only job, so no job is live when the parent exits. The helper stays up and its pid is reported.
+  await manager.closeJob(job);
+  const helper = (manager as unknown as { activeHelper: { child: { pid?: number } } | null }).activeHelper;
+  process.stdout.write(`helper ${helper?.child.pid ?? "none"}\n`);
+}
 process.exit(0);

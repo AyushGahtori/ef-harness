@@ -1,3 +1,4 @@
+// covers: AREA-DB — resume lifecycle moves from interrupted to resumed
 import { describe, expect, it, vi } from "vitest";
 import { healDiscoveryCache, resetInterruptedTasks } from "../../src/resume/resume-controller.js";
 import { shouldReuseStage, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";

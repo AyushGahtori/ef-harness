@@ -1,3 +1,4 @@
+// covers: AREA-WORKTREE — treats inspection commands as read-only
 import { describe, expect, it } from "vitest";
 import {
   assertLineEndingsPreserved,

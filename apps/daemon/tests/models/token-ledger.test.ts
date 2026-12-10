@@ -1,3 +1,4 @@
+// covers: AREA-CONN — token ledger totals usage per model
 import { describe, expect, it } from "vitest";
 import { ModelGateway } from "../../src/models/model-gateway.js";
 import { TokenLedger, cacheHitRatio } from "../../src/models/token-ledger.js";

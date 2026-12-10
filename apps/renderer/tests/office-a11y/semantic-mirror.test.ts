@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { OFFICE_MIRROR_TAB_GROUPS, OfficeSemanticMirrorTree } from "../../src/office/a11y/index.js";
+import { OFFICE_MIRROR_TAB_GROUPS } from "../../src/office/a11y/types.js";
+import { OfficeSemanticMirrorTree } from "../../src/office/a11y/office-semantic-mirror-tree.js";
 import { ROOM_IDS } from "../../src/office/renderer/room-ids.js";
 import { makeWorker, MemoryCamera, MemoryInbox, MemoryInspector } from "./fixtures.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 describe("OfficeSemanticMirrorTree", () => {
   it("traverses rooms in operational order and pans the camera on focus", () => {
@@ -38,7 +40,7 @@ describe("OfficeSemanticMirrorTree", () => {
   });
 
   it("opens the Worker Inspector on Enter and debounces aria-live announcements", () => {
-    vi.useFakeTimers();
+    useTestClock();
     const inspector = new MemoryInspector();
     const mirror = new OfficeSemanticMirrorTree(new MemoryCamera(), inspector, new MemoryInbox());
     mirror.replaceWorkers(

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_TAG_MAX_CHARS, formatAgentOfficeTag, rankOutfitFor } from "../../src/office/cast/index.js";
+import { AGENT_TAG_MAX_CHARS, formatAgentOfficeTag } from "../../src/office/cast/format-agent-office-tag.js";
+import { rankOutfitFor } from "../../src/office/cast/rank-outfits.js";
 import { makeWorker } from "./fixtures.js";
 
 describe("formatAgentOfficeTag", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MultiBoxClauseSplitter } from "../../src/composer/index.js";
+import { MultiBoxClauseSplitter } from "../../src/composer/multi-box-clause-splitter.js";
 import {
   boxTarget,
   cateringBox,

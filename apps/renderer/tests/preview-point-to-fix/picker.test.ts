@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  bindComposerElementTarget,
-  createPointToFixPickerOverlay,
-  validatePickResultMessage,
-} from "../../src/preview/point-to-fix/index.js";
+import { bindComposerElementTarget } from "../../src/preview/point-to-fix/composer-binding.js";
+import { createPointToFixPickerOverlay } from "../../src/preview/point-to-fix/picker-facade.js";
+import { validatePickResultMessage } from "../../src/preview/point-to-fix/pick-message.js";
 
 const ROOT = "C:/proj/wt/resume-changer";
 const casPut = () => "cas:png:stub";

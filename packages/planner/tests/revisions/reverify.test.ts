@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — passes when merged code already satisfies the updated check
 import { describe, expect, it } from "vitest";
 
 import { ReverifyBeforeReworkGate } from "../../src/revisions/index.js";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TargetTypeMismatchGuard } from "../../src/composer/index.js";
+import { TargetTypeMismatchGuard } from "../../src/composer/target-type-mismatch-guard.js";
 import {
   authQuestion,
   boxTarget,

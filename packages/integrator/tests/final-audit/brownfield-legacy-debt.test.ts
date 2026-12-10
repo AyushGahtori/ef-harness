@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — treats unchanged legacy debt as advisory and keeps the audit passing
 import { baselineDebtFingerprint, createCompletenessGateRunner, scanBaselineDebtFindings } from "@ef-harness/completeness-gate";
 import { describe, expect, it } from "vitest";
 

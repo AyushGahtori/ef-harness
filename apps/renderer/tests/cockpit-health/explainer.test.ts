@@ -1,11 +1,11 @@
+// covers: AREA-UI — the on-demand cockpit explainer opens, answers, and closes without a live call
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  BoardHealthSignalEngine,
-  FakeModelAdapter,
-  OnDemandCockpitExplainer,
-} from "../../src/cockpit/health/index.js";
+import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
+import { FakeModelAdapter } from "../../src/cockpit/health/fake-model.js";
+import { OnDemandCockpitExplainer } from "../../src/cockpit/health/explainer.js";
 import type { HealthSignal, TimelineEvent, WorkerHealthTelemetry } from "../../src/cockpit/health/index.js";
 import { board, failingTests, worker } from "./support.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 const TYPE_ERROR = "TypeError: Cannot read properties of undefined";
 
@@ -41,7 +41,7 @@ describe("on-demand cockpit explainer", () => {
   });
 
   it("stays at zero model calls until the developer clicks, then caches that answer", async () => {
-    vi.useFakeTimers();
+    useTestClock();
     const model = new FakeModelAdapter();
     const explainer = new OnDemandCockpitExplainer(model);
     const subject = loopingWorker(events(8));

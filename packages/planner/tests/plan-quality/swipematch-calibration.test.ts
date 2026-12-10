@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — loads the real plan: 72 tasks, unique ascending numbers, 18 contracts
 ﻿import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

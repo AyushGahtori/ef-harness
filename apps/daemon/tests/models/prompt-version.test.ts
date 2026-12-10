@@ -1,3 +1,4 @@
+// covers: AREA-CONN — prompt version is stamped on every model call
 import { describe, expect, it } from "vitest";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { promptVersionOf } from "../../src/prompts/registry.js";

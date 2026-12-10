@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — partitions must, should, and could and keeps a stable slice hash
 import { describe, expect, it } from "vitest";
 import {
   BandTokenBudgeter,

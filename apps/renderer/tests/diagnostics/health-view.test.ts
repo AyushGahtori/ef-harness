@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  DiagnosticsHealthView,
-  type DiagnosticsHealthModel,
-} from "../../src/diagnostics/index.js";
+import { DiagnosticsHealthView } from "../../src/diagnostics/health-view.js";
+import { type DiagnosticsHealthModel } from "../../src/diagnostics/model.js";
 import { runAxe } from "./mini-dom.js";
 
 const model: DiagnosticsHealthModel = {

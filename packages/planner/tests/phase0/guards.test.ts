@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — keeps P0.1 serial and P0.2-P0.8 parallel for a web SaaS
 import { describe, expect, it } from "vitest";
 
 import { LocalPhase0RecipeGenerator } from "../../src/phase0/catalog.js";

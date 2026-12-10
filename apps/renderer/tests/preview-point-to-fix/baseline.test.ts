@@ -3,7 +3,7 @@ import {
   BeforeAfterBaselineApprover,
   InMemoryVisualBaselineStore,
   verifyCrossViewportAfterFix,
-} from "../../src/preview/point-to-fix/index.js";
+} from "../../src/preview/point-to-fix/baseline-approver.js";
 
 describe("BeforeAfterBaselineApprover", () => {
   it("approves and writes Task 174 visual regression baseline", () => {

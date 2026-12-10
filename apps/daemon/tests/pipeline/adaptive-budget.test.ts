@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — adaptive budget shrinks the plan to fit the paperwork cap
 import { describe, expect, it } from "vitest";
 import {
   adaptiveLeafTaskBudget,

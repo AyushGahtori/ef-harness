@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — publishes the narrow worker list and the broader researcher list
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_DOWNLOAD_BYTES,

@@ -1,12 +1,14 @@
+// covers: AREA-CONN — prefix tree gateway reuses the shared prompt prefix
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db";
+import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { conversationLineageKey, waveLineageKey, defaultLineageKey } from "../../src/models/cache-policy.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { createGatewayCacheHarness, type GatewayCacheHarness } from "../replay/gateway-cache-harness.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const harnesses: GatewayCacheHarness[] = [];
 const dirs: string[] = [];
@@ -110,7 +112,7 @@ describe("gateway prefix tree", () => {
     await planner(h).completeTurn({ messages: [{ role: "user", text: "when?" }], snapshot: "project" });
     expect(systemOf(h.calls[0]!)).toContain("2026-12-06T09:00:00Z");
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-prefix-tree-"));
+    const dir = tempDir("ef-prefix-tree");
     dirs.push(dir);
     const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db") });
     const logs: string[] = [];
@@ -148,7 +150,7 @@ describe("lineage keys", () => {
   });
 
   it("sends the shared key to OpenAI for discovery and chat, so they are routed to one cache", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-prefix-tree-"));
+    const dir = tempDir("ef-prefix-tree");
     dirs.push(dir);
     const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db") });
     const keys: Array<[string, unknown]> = [];

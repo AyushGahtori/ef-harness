@@ -1,9 +1,11 @@
+// covers: AREA-PLAN — takes waves from the master plan, so F-Platform lands before F-Deck
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js";
 import { renderGoldPlanPack } from "../../src/views-export/gold-plans/index.js";
+import { readTaskFiles } from "../../src/plan-quality/task-files.js";
 import type { GoldPlanInput } from "../../src/views-export/gold-plans/types.js";
 import type { MasterPlan } from "../../src/master-plan/types.js";
 
@@ -124,14 +126,14 @@ describe("gold plan with a master plan", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gold-mp-"));
     dirs.push(dir);
     renderGoldPlanPack(dir, input());
-    const md = fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8");
+    const md = readTaskFiles(dir);
     const p01 = md.slice(md.indexOf("## Task 001"), md.indexOf("## Task 002"));
     expect(p01).toContain("- [ ] Create the manifest.");
     expect(p01).toContain("- [ ] Add the runnable entry module src/server.ts.");
     expect(p01).toContain("Expected output exists: `package.json`");
     expect(p01).toContain("wave 0");
     expect(md).toContain("Task 002 Database schema skeleton");
-    expect(md).toMatch(/Depends On: Task 001 \(P0\.1\)/);
+    expect(md).toMatch(/Depends On: \[Task 001 \(P0\.1\)\]\(001-p0-1\.md\)/);
     expect(md).not.toContain("the target app foundation");
     expect(md).not.toContain("unresolved:");
   });
@@ -147,7 +149,7 @@ describe("gold plan with a master plan", () => {
         ],
       }),
     );
-    const md = fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8");
+    const md = readTaskFiles(dir);
     expect(md).toMatch(/^## Task \d{3} Task 048 backfill job$/m);
   });
 
@@ -159,6 +161,39 @@ describe("gold plan with a master plan", () => {
     });
     expect(assembleGoldPlan(bad).unresolved).toEqual([{ task: "platform-store", dependency: "ghost-task" }]);
     renderGoldPlanPack(dir, bad);
-    expect(fs.readFileSync(path.join(dir, "IMPLEMENTATION_TASKS.md"), "utf8")).toContain("unresolved: ghost-task");
+    expect(readTaskFiles(dir)).toContain("unresolved: ghost-task");
+  });
+
+  it("gives every wave with tasks its real task range and compiled tasks; only an empty wave is projected", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gold-mp-waves-"));
+    dirs.push(dir);
+    renderGoldPlanPack(dir, input());
+    const md = fs.readFileSync(path.join(dir, "master-plan.md"), "utf8");
+    expect(md.startsWith("# Master Plan\n")).toBe(true);
+
+    const wave1 = md.slice(md.indexOf("## Wave 1 Compiled Tasks"), md.indexOf("## Wave 2 Compiled Tasks"));
+    expect(wave1).toMatch(/^- Task \d{3} \(platform-store\) \[F-Platform\] \(Mid\): Open the SQLite store$/m);
+
+    const wave2 = md.slice(md.indexOf("## Wave 2 Compiled Tasks"), md.indexOf("## Completion Wave Compiled Tasks"));
+    expect(wave2).toMatch(/^- Task \d{3} \(deck-load\) \[F-Deck\] \(Mid\): Load the deck$/m);
+    expect(md).not.toContain("projected");
+    // The waves table gives each wave with tasks its real range.
+    expect(md).toMatch(/^\| 2 \| F-Deck \| 2 \| Task \d{3}-\d{3} \|$/m);
+    expect(md).toMatch(/^\| 1 \| F-Platform \| 2 \| Task \d{3}-\d{3} \|$/m);
+
+    const completion = md.slice(md.indexOf("## Completion Wave Compiled Tasks"), md.indexOf("## Crew per wave"));
+    expect(completion).toMatch(/^- Task \d{3} \(FI-APP\)/m);
+  });
+
+  it("renders a plan with no feature wave without failing, stating that Wave 1 is empty", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gold-mp-nowave-"));
+    dirs.push(dir);
+    const master = masterPlan();
+    renderGoldPlanPack(dir, input({ featurePlans: [], masterPlan: { ...master, waves: [] } as unknown as MasterPlan }));
+    const md = fs.readFileSync(path.join(dir, "master-plan.md"), "utf8");
+    expect(md).toContain("# Master Plan");
+    expect(md).toContain("## Wave 1 Compiled Tasks");
+    expect(md).toContain("- None: no feature is scheduled in Wave 1.");
+    expect(md).toContain("## Critical path");
   });
 });

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { WorkerInspectorPanel } from "../../src/cockpit/inspector/panel.js";
 import {
-  WorkerInspectorPanel,
   collectText,
   findAll,
   findByName,
-} from "../../src/cockpit/inspector/index.js";
+} from "../../src/cockpit/inspector/elements.js";
 import {
   attempt,
   brief,

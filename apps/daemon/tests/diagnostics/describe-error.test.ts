@@ -1,3 +1,4 @@
+// covers: AREA-DAEMON-FEAT — diagnostics describes an error in plain words
 import { describe, expect, it } from "vitest";
 import { describeError } from "../../src/diagnostics/describe-error.js";
 

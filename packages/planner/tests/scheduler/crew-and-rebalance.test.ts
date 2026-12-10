@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — gives the three presets distinct valid schedules
 import { describe, expect, it } from "vitest";
 
 import {

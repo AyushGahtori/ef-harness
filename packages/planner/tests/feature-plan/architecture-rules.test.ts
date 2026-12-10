@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — accepts a valid plan with three behaviors
 import { describe, expect, it } from "vitest";
 import {
   FeaturePlanError,

@@ -1,7 +1,9 @@
+// covers: AREA-UI — the throttled backoff countdown shows the time left and stops at zero
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BoardHealthSignalEngine } from "../../src/cockpit/health/index.js";
+import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
 import type { HealthBoardSnapshot } from "../../src/cockpit/health/index.js";
 import { board, worker } from "./support.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 describe("throttled backoff countdown", () => {
   const engines: BoardHealthSignalEngine[] = [];
@@ -13,7 +15,7 @@ describe("throttled backoff countdown", () => {
   });
 
   it("ticks 0:45 down to 0:00 once per second without another daemon pull", () => {
-    vi.useFakeTimers();
+    useTestClock();
     const snapshot: HealthBoardSnapshot = board(0, [
       worker({
         pacingState: "backoff_429",

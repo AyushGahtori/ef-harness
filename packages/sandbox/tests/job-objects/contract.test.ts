@@ -1,3 +1,5 @@
+// covers: AREA-SANDBOX — job object limits, quoting, env process records, and pid-reuse safety
+import { useTestClock } from "@ef-harness/test-kit";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -173,6 +175,7 @@ describe("job object contracts", () => {
   });
 
   it("caps attempt timers at the 32-bit ceiling and requires command timeouts", async () => {
+    const clock = useTestClock();
     expect(delayFor(3_000_000_000)).toBe(MAX_SETTIMEOUT_MS);
     expect(delayFor(40)).toBe(40);
     const kills: number[] = [];
@@ -208,9 +211,7 @@ describe("job object contracts", () => {
         environment: "long",
         role: "attempt",
       });
-      await new Promise((resolve) => {
-        setTimeout(resolve, 50);
-      });
+      await clock.advance(50);
       expect(kills).toEqual([]);
     } finally {
       await supervisor.dispose();

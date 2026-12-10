@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — resolves plural parents
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";

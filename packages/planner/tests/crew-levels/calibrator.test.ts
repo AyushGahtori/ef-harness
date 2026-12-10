@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — stays on the roster prior at zero observations and never divides by zero
 import { describe, expect, it } from "vitest";
 import {
   HistoricalPassRateCalibrator,

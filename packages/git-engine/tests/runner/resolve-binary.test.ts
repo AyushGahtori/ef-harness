@@ -1,3 +1,5 @@
+// covers: AREA-WORKTREE — git binary resolution: bundled MinGit, Settings override, and the 2.38 minimum
+import { tempDir } from "@ef-harness/test-kit";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,7 +32,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("prefers bundled MinGit when Settings does not override it", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const resources = path.join(root, "resources");
     const bundled = path.join(resources, "mingit", "cmd", "git.exe");
     fs.mkdirSync(path.dirname(bundled), { recursive: true });
@@ -50,7 +52,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("honors a Settings Git only when it is at least 2.38", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const resources = path.join(root, "resources");
     const bundled = path.join(resources, "mingit", "cmd", "git.exe");
     const settings = path.join(root, "system-git.exe");
@@ -74,7 +76,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("rejects Settings Git older than 2.38 and falls back to bundled MinGit", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const resources = path.join(root, "resources");
     const bundled = path.join(resources, "mingit", "cmd", "git.exe");
     const settings = path.join(root, "old-git.exe");
@@ -101,7 +103,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("throws a clear version error when the old Settings Git has no bundled fallback", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const settings = path.join(root, "old-git.exe");
     fs.writeFileSync(settings, "");
     try {
@@ -129,7 +131,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("reports a missing binary when neither Settings nor bundled MinGit exists", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const previous = process.env.EF_HARNESS_PACKAGED;
     process.env.EF_HARNESS_PACKAGED = "1";
     try {
@@ -156,7 +158,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("falls back to git on PATH when unpackaged and bundled MinGit is absent", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const previous = process.env.EF_HARNESS_PACKAGED;
     delete process.env.EF_HARNESS_PACKAGED;
     try {
@@ -179,7 +181,7 @@ describe("resolveGitBinary", () => {
   });
 
   it("rejects git on PATH when it is older than 2.38", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-task-035-git-"));
+    const root = tempDir("ef-task-035-git");
     const previous = process.env.EF_HARNESS_PACKAGED;
     delete process.env.EF_HARNESS_PACKAGED;
     try {

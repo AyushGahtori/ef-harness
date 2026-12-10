@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — matches exact hosts and explicit suffixes only
 import { describe, expect, it } from "vitest";
 import { evaluateProfileAccess, hostMatches } from "../../src/proxy/index.js";
 

@@ -1,3 +1,4 @@
+// covers: AREA-CONN — snapshot epoch invalidates stale cached prompts
 import { describe, expect, it } from "vitest";
 import { diffSnapshots, ProjectSnapshotEpochs, renderSnapshotDelta, snapshotRevisionOf } from "../../src/models/snapshot-epoch.js";
 

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — contradictions
 import { describe, expect, it } from "vitest";
 import { findContradictions, type ArchitectureFacts } from "../../src/plan-quality/index.js";
 
@@ -7,7 +8,7 @@ function task(number: number, opts: { feature?: string; scope?: string; steps?: 
     `## Task ${n} Title`,
     `- Task ID & Wave: Task ${n} / wave 1 (${opts.feature ?? "F-Deck"}-T${n})`,
     "- Depends On: none",
-    `- Owned Write Scope: ${opts.scope ?? "`src/deck/**`"}`,
+    `- Owned Write Scope: ${opts.scope ?? "\u0060src/deck/**\u0060"}`,
     "#### Scope And Implementation Requirements",
     ...(opts.steps ?? ["Do work."]).map((s) => `- [ ] ${s}`),
     "#### Edge Cases And Failure Modes",

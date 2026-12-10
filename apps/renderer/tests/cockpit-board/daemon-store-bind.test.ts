@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BoardCockpitView } from "../../src/cockpit/board/index.js";
+import { BoardCockpitView } from "../../src/cockpit/board/board-cockpit-view.js";
 import { boardTaskFromStateDb } from "../../src/cockpit/board/state-db-adapter.js";
 import { BoardDaemonStore, DaemonStore, createDaemonSnapshot } from "../../src/shell/daemon-store.js";
 import { ManualClock } from "../../src/shell/clock.js";

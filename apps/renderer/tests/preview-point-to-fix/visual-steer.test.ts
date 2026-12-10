@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  captureElementContext,
-  createVisualSteerRouter,
-  type DomLikeElement,
-} from "../../src/preview/point-to-fix/index.js";
+import { captureElementContext, type DomLikeElement } from "../../src/preview/point-to-fix/capture.js";
+import { createVisualSteerRouter } from "../../src/preview/point-to-fix/visual-steer-router.js";
 
 const ROOT = "C:/proj/wt/resume-changer";
 

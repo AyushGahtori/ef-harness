@@ -1,3 +1,4 @@
+// covers: AREA-DAEMON-FEAT — preview falls back to the last good build
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { LastGoodPreviewFallbackStore } from "../../src/preview/last-good-preview-fallback-store.js";
 import { lastGoodBanner, noLastGoodBanner } from "../../src/preview/preview-partition.js";
 import { CRASH_DETECT_MS, HEALTHY_BOOT_WINDOW_MS } from "../../src/preview/timings.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 function redact(text: string): string {
   const secret = ["sk", "_test_", "canaryvalue"].join("");
@@ -13,7 +15,7 @@ function redact(text: string): string {
 
 describe("LastGoodPreviewFallbackStore", () => {
   it("records only a healthy 200 boot inside 5s and restores that sha with redacted stderr", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-last-good-"));
+    const dir = tempDir("ef-last-good");
     const store = new LastGoodPreviewFallbackStore(dir);
     expect(
       store.recordHealthy({

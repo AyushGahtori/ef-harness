@@ -1,3 +1,4 @@
+// covers: AREA-CONN — prompt serialization is deterministic
 import { describe, expect, it } from "vitest";
 import { assertNoVolatileText, serializeForPrompt, sortById } from "../../src/models/prompt-serialize.js";
 

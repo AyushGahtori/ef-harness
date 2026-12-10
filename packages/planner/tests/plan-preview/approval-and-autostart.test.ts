@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — waits for Start build on a tiny first project
 import { describe, expect, it } from "vitest";
 import {
   AutoStartGraceWindow,

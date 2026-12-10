@@ -1,0 +1,59 @@
+// covers: AREA-CONN — Windows vault save for a console key
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { GlobalBrokerDb, openProjectStateDb } from "@ef-harness/db";
+import { saveConnectionKey } from "../../src/connections/usage-and-keys.js";
+import { tempDir } from "@ef-harness/test-kit";
+
+const closers: Array<() => void> = [];
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function consoleKey(): string {
+  return `${["sk", "-ant", "-api"].join("")}sample8841`;
+}
+
+function assertWindowsVaultSvcRunning(): void {
+  if (process.platform !== "win32") return;
+  const status = execSync(
+    "powershell -NoProfile -Command \"(Get-Service VaultSvc).Status\"",
+    { encoding: "utf8" },
+  ).trim();
+  if (status !== "Running") {
+    throw new Error("VaultSvc is stopped: owner runs `Start-Service VaultSvc` as admin");
+  }
+}
+
+describe("connections IPC", () => {
+  it("uses the Windows vault for a console key", async () => {
+    assertWindowsVaultSvcRunning();
+    const rootDir = tempDir("ef-c55-key");
+    dirs.push(rootDir);
+    const broker = GlobalBrokerDb.open({ root: path.join(rootDir, "global") });
+    const project = openProjectStateDb({
+      projectId: `c55-${process.pid}`,
+      rootDir: path.join(rootDir, "state"),
+      appVersion: "0.0.0",
+    });
+    closers.push(() => {
+      project.close();
+      broker.close();
+    });
+    const context = { broker, project, profileDir: rootDir };
+    const params = { projectId: "harbor", label: "Anthropic", rawKey: consoleKey(), provider: "anthropic" as const };
+    if (process.platform === "win32") {
+      // DPAPI exists, so the console key is wrapped and stored; the reply never echoes the key.
+      const saved = await saveConnectionKey(context, params);
+      expect(saved).toMatchObject({ outcome: "saved", provider: "anthropic" });
+      expect(JSON.stringify(saved)).not.toContain(params.rawKey);
+    } else {
+      await expect(saveConnectionKey(context, params)).rejects.toThrow(/Windows DPAPI/);
+    }
+  });
+});

@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  BULLPEN_VISIBLE_DESK_CAP,
-  HotDeskOverflowAggregator,
-  OptionalSoftChimesController,
-} from "../../src/office/a11y/index.js";
+import { BULLPEN_VISIBLE_DESK_CAP } from "../../src/office/a11y/types.js";
+import { HotDeskOverflowAggregator } from "../../src/office/a11y/hot-desk-overflow-aggregator.js";
+import { OptionalSoftChimesController } from "../../src/office/a11y/optional-soft-chimes-controller.js";
 import { MemoryFocusMode, makeBullpenWave } from "./fixtures.js";
 
 describe("HotDeskOverflowAggregator", () => {

@@ -1,3 +1,4 @@
+// covers: AREA-CONN — provider relay reaches the model through the host bridge
 import { describe, expect, it, vi } from "vitest";
 import { startProviderRelay } from "../../src/models/provider-relay.js";
 

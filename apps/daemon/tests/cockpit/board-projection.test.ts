@@ -1,12 +1,15 @@
+// covers: AREA-DAEMON-FEAT — cockpit board projection groups tasks by state
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openProjectStateDb, TelemetryDb } from "@ef-harness/db";
+import { openProjectStateDb } from "@ef-harness/db/state-db/project-state-db.js";
+import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
 import { explainCockpit } from "../../src/cockpit/explain.js";
 import { readBoardProjection } from "../../src/cockpit/board-projection.js";
 import { recordHealthMetric } from "../../src/cockpit/telemetry.js";
 import type { SqlDb, SqlStatement } from "../../src/bootstrap/databases.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];
@@ -18,7 +21,7 @@ afterEach(() => {
 
 describe("cockpit board projection", () => {
   it("joins task runtime, holds, and inbox into a pool snapshot", () => {
-    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-c49-board-"));
+    const rootDir = tempDir("ef-c49-board");
     dirs.push(rootDir);
     const stateDb = openProjectStateDb({ projectId: `c49-${process.pid}`, rootDir, appVersion: "0.0.0" });
     closers.push(() => {
@@ -67,7 +70,7 @@ describe("cockpit board projection", () => {
   });
 
   it("validates cockpit-explainer@1 and writes the metric to telemetry.db", () => {
-    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-c49-telemetry-"));
+    const rootDir = tempDir("ef-c49-telemetry");
     dirs.push(rootDir);
     const telemetry = TelemetryDb.open({ filePath: path.join(rootDir, "telemetry.db") });
     closers.push(() => {

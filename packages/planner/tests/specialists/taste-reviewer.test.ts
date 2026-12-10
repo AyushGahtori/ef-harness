@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — taste reviewer: advisory only, bounded, and refuses production screenshots
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";

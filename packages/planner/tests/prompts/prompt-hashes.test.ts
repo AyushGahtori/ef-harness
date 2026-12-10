@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — pins every prompt text to a committed hash: change the text, bump the version
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

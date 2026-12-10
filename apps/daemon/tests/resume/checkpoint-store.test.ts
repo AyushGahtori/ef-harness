@@ -1,3 +1,4 @@
+// covers: AREA-DB — checkpoint store saves and reloads resumable state
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -53,8 +54,8 @@ describe("dev checkpoint store", () => {
   });
 
   it("changes the decisions hash when a settled answer changes", () => {
-    const first = computeDecisionsHash(db([{ id: "D1", text: "guest", fields: JSON.stringify({ status: "settled", basis: "explicit" }) }]), ["build it"]);
-    const second = computeDecisionsHash(db([{ id: "D1", text: "accounts", fields: JSON.stringify({ status: "settled", basis: "explicit" }) }]), ["build it"]);
+    const first = computeDecisionsHash(db([{ id: "D1", text: "guest", fields: JSON.stringify({ status: "settled", basis: "explicit" }) }]));
+    const second = computeDecisionsHash(db([{ id: "D1", text: "accounts", fields: JSON.stringify({ status: "settled", basis: "explicit" }) }]));
     expect(first).not.toBe(second);
   });
 

@@ -1,6 +1,8 @@
+// covers: AREA-DB — an operation id that repeats is applied once
 import { describe, expect, it } from "vitest";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../../src/durable/op-dedupe.js";
 import { ThinkingCheckpointer, CHECKPOINT_EVERY_CHARS } from "../../src/durable/thinking-checkpoint.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 function makeLog() {
   const rows = new Map<string, { hash: string; result: unknown }>();
@@ -38,6 +40,7 @@ describe("OpDeduper", () => {
   const conflict = () => new Error("op_id conflict");
 
   it("runs the work once, joins a retry that arrives while it runs, and answers later retries from the log", async () => {
+    const clock = useTestClock();
     const log = makeLog();
     const deduper = new OpDeduper(log, conflict);
     let runs = 0;
@@ -51,7 +54,7 @@ describe("OpDeduper", () => {
     const first = deduper.run("chat.send", record, work);
     const second = deduper.run("chat.send", record, work);
     expect(deduper.has("msg_1")).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await clock.advance(0);
     finish?.();
     expect(await first).toBe("done");
     expect(await second).toBe("done");
@@ -61,12 +64,13 @@ describe("OpDeduper", () => {
   });
 
   it("reports a conflict when the same op id carries different parameters, in flight or after", async () => {
+    const clock = useTestClock();
     const log = makeLog();
     const deduper = new OpDeduper(log, conflict);
     let finish: (() => void) | null = null;
     const running = deduper.run("m", { op_id: "a", x: 1 }, () => new Promise<number>((resolve) => (finish = () => resolve(1))));
     await expect(deduper.run("m", { op_id: "a", x: 2 }, async () => 2)).rejects.toThrow(/conflict/);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await clock.advance(0);
     finish?.();
     await running;
     await expect(deduper.run("m", { op_id: "a", x: 3 }, async () => 3)).rejects.toThrow(/conflict/);

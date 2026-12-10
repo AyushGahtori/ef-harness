@@ -1,3 +1,6 @@
+// covers: AREA-SANDBOX — command policy table: allowed runners, denied git writes and network installers
+import { tempDir } from "@ef-harness/test-kit";
+import { yieldToEventLoop } from "../support/event-loop.js";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -23,6 +26,20 @@ function decision(command: string | readonly string[]) {
   return policy.evaluate({ command, worktreePath: root, cwd: root });
 }
 
+/** Runs `body` with a real cwd (the policy resolves paths with realpath, so a missing root would deny for the wrong reason). */
+function withTestTree(body: () => void): void {
+  const createdRoot = !fs.existsSync(root);
+  fs.mkdirSync(path.join(root, "test"), { recursive: true });
+  fs.writeFileSync(path.join(root, "test", "totals.test.js"), "");
+  fs.writeFileSync(path.join(root, "test", "a.test.js"), "");
+  try {
+    body();
+  } finally {
+    fs.rmSync(path.join(root, "test"), { recursive: true, force: true });
+    if (createdRoot) fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 function pinnedTsc(): string {
   const pkgJson = require.resolve("typescript/package.json");
   return fs.realpathSync(path.join(path.dirname(pkgJson), "bin", "tsc"));
@@ -40,6 +57,55 @@ describe("CommandPolicyEvaluator", () => {
     expect(decision("next dev").allowed).toBe(true);
   });
 
+  it("allows node's built-in test runner, plain and with test paths or allowed flags inside the cwd", () => {
+    // Relative test paths are resolved against a real directory, so the cwd must exist (see withTestTree).
+    withTestTree(() => {
+      expect(decision("node --test").allowed).toBe(true);
+      expect(decision(["node", "--test"]).allowed).toBe(true);
+      expect(decision(["node", "--test", "test/totals.test.js"]).allowed).toBe(true);
+      expect(decision(["node", "--test", "test/"]).allowed).toBe(true);
+      expect(decision(["node", "--test", "--test-reporter", "spec", "--test-name-pattern", "sums", "test"]).allowed).toBe(true);
+      expect(decision(["node", "--test", "--test-timeout=5000", "--experimental-test-coverage", "--", "test/a.test.js"]).allowed).toBe(true);
+    });
+  });
+
+  it("denies node --test with a path outside the cwd", () => {
+    withTestTree(() => {
+      const outside = path.join(os.tmpdir(), "efh-policy-elsewhere", "evil.test.js");
+      const absolute = decision(["node", "--test", outside]);
+      expect(absolute.allowed).toBe(false);
+      expect(absolute.denials[0]?.rule).toBe("not_allowlisted");
+      expect(decision(["node", "--test", "../evil.test.js"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--", "../evil.test.js"]).allowed).toBe(false);
+    });
+  });
+
+  it("denies node --test combined with code-loading flags, even when the test path is inside", () => {
+    withTestTree(() => {
+      expect(decision(["node", "--test", "-e", "process.exit(0)"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--eval", "process.exit(0)", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "-p", "1", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--import", "./evil.mjs", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--require", "./evil.js", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--loader", "./evil.mjs", "test"]).allowed).toBe(false);
+    });
+  });
+
+  it("denies flag injection through node --test: debuggers, custom reporters, reporter destinations, and unknown flags", () => {
+    withTestTree(() => {
+      expect(decision(["node", "--test", "--inspect", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--inspect-brk=9229", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--test-reporter", "./evil-reporter.js", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--test-reporter=./evil-reporter.js", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--test-reporter-destination", "/tmp/x", "test"]).allowed).toBe(false);
+      expect(decision(["node", "--test", "--experimental-loader=./evil.mjs", "test"]).allowed).toBe(false);
+      // A value flag must not swallow the next flag as its value.
+      expect(decision(["node", "--test", "--test-timeout", "--eval", "test"]).allowed).toBe(false);
+      // The inline form of a boolean flag is not a value flag.
+      expect(decision(["node", "--test=-e", "test"]).allowed).toBe(false);
+    });
+  });
+
   it("allows the repo-pinned TypeScript compiler outside the worktree", () => {
     const tsc = pinnedTsc();
     const typecheck = decision([process.execPath, tsc, "--noEmit", "--pretty", "false", "-p", path.join(root, "tsconfig.json")]);
@@ -47,7 +113,7 @@ describe("CommandPolicyEvaluator", () => {
   });
 
   it("denies any other node script outside the worktree, including a copy of the compiler", () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "efh-policy-outside-"));
+    const outside = tempDir("efh-policy-outside");
     try {
       const planted = path.join(outside, "evil.js");
       fs.writeFileSync(planted, "process.exit(0);\n");
@@ -99,14 +165,14 @@ describe("CommandPolicyEvaluator", () => {
 
 describe("cwd containment and scrubbed env", () => {
   it("rejects parent escapes, .git, and junctions", () => {
-    const wt = fs.mkdtempSync(path.join(os.tmpdir(), "efh-cwd-"));
+    const wt = tempDir("efh-cwd");
     fs.mkdirSync(path.join(wt, "nested"), { recursive: true });
     fs.mkdirSync(path.join(wt, ".git", "hooks"), { recursive: true });
     expect(resolveContainedCwd(wt, "nested")).toBe(fs.realpathSync(path.join(wt, "nested")));
     expect(resolveContainedCwd(wt, "nested/..")).toBe(fs.realpathSync(wt));
     expect(() => resolveContainedCwd(wt, "../..")).toThrow(CwdEscapeDeniedError);
     expect(() => resolveContainedCwd(wt, ".git/hooks")).toThrow(CwdEscapeDeniedError);
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "efh-outside-"));
+    const outside = tempDir("efh-outside");
     fs.symlinkSync(outside, path.join(wt, "escape"), "junction");
     expect(() => resolveContainedCwd(wt, "escape")).toThrow(CwdEscapeDeniedError);
     fs.rmSync(wt, { recursive: true, force: true });
@@ -114,7 +180,7 @@ describe("cwd containment and scrubbed env", () => {
   });
 
   it("points HOME and TEMP at the attempt temp and drops provider keys", () => {
-    const attempt = fs.mkdtempSync(path.join(os.tmpdir(), "efh-env-"));
+    const attempt = tempDir("efh-env");
     const env = buildScrubbedEnv(
       {
         PATH: "C:\\Windows",
@@ -234,7 +300,7 @@ describe("streaming redaction, summaries, and fingerprints", () => {
 
 describe("seekable artifacts and the warm pool", () => {
   it("stores logs over 1 MB as seekable zstd frames with a 1000-line index", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "efh-art-"));
+    const dir = tempDir("efh-art");
     const artifacts = new LocalArtifactManager(dir);
     const lines = Array.from({ length: 20_000 }, (_, index) => `row-${String(index + 1).padStart(5, "0")}-${"y".repeat(60)}`);
     const body = Buffer.from(`${lines.join("\n")}\n`);
@@ -266,7 +332,7 @@ describe("seekable artifacts and the warm pool", () => {
       slot.release();
       return slot.tier;
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await yieldToEventLoop(5);
     expect(released).toBe(false);
     first.release();
     await expect(waiting).resolves.toBe("C");

@@ -38,6 +38,8 @@ export async function startDaemon(options: {
   readonly detachedParent?: boolean;
 }): Promise<RunningDaemon> {
   fs.mkdirSync(options.profile, { recursive: true });
+  // A ready file from an earlier daemon on this profile would make the wait below resolve at once; clear it first.
+  fs.rmSync(path.join(options.profile, "harnessd.ready.json"), { force: true });
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: "1",

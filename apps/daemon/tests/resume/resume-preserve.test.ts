@@ -1,3 +1,4 @@
+// covers: AREA-DB — resume preserves the work already done
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResumeController } from "../../src/resume/resume-controller.js";
 import { clearCheckpoint, computeDecisionsHash, loadCheckpoint, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const dirs: string[] = [];
 
@@ -25,7 +27,7 @@ function savedCheckpoint(dir: string): DevPipelineCheckpoint {
     schema: "dev-checkpoint@1",
     projectId: "proj",
     workItemId: "WI-PROJECT",
-    decisionsHash: computeDecisionsHash(stateDb, []),
+    decisionsHash: computeDecisionsHash(stateDb),
     updatedAt: 10,
     lastFailedStage: null,
     lastError: null,
@@ -53,7 +55,7 @@ function runtime(dir: string) {
 
 describe("dev resume preserves finished feature plans", () => {
   it("does not clear completed features on an in-place resume", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-resume-keep-"));
+    const dir = tempDir("ef-resume-keep");
     dirs.push(dir);
     savedCheckpoint(dir);
     const orchestrator = new PipelineOrchestrator({
@@ -80,7 +82,7 @@ describe("dev resume preserves finished feature plans", () => {
   });
 
   it("clears planning only when the caller asks to rerun that stage", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-resume-reset-"));
+    const dir = tempDir("ef-resume-reset");
     dirs.push(dir);
     savedCheckpoint(dir);
     const seen: Array<Record<string, unknown>> = [];

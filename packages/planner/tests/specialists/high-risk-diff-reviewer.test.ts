@@ -1,20 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { createCompletenessGateRunner } from "@ef-harness/completeness-gate";
-import { bindBudgetLedger } from "@ef-harness/db";
-import {
-  FakeModelAdapter,
-  HighRiskDiffReviewer,
-  MemoryHintLadder,
-  MemoryReviewEnvelope,
-  SpecialistStateDb,
-  bindBudgetLedgerReviewEnvelope,
-  bindCompletenessGate,
-  checkCitation,
-  parseReviewerV1,
-} from "../../src/specialists/index.js";
-import type { HighRiskReviewRequest, ModelRosterEntry } from "../../src/specialists/index.js";
-import { SequentialBuildRunner } from "../../src/sequential-runner/index.js";
-import { feature, lab, task, writingWorker, type Lab } from "../sequential-runner/helpers.js";
+// covers: AREA-PLAN — skips a UI-only token rename and spends zero tokens
+import { describe, expect, it } from "vitest";
+import { checkCitation } from "../../src/specialists/citations.js";
+import { FakeModelAdapter } from "../../src/specialists/fake-model.js";
+import { HighRiskDiffReviewer } from "../../src/specialists/high-risk-diff-reviewer.js";
+import { MemoryHintLadder, MemoryReviewEnvelope } from "../../src/specialists/ports.js";
+import { parseReviewerV1 } from "../../src/specialists/schemas.js";
+import type { HighRiskReviewRequest, ModelRosterEntry } from "../../src/specialists/types.js";
 
 const ROSTER: readonly ModelRosterEntry[] = [
   { family: "openai", vision: false, level: "Senior" },
@@ -79,15 +70,7 @@ function cssDiff(): string {
   return lines.join("\n");
 }
 
-describe("HighRiskDiffReviewer", { timeout: 60_000, hookTimeout: 30_000 }, () => {
-  const dbs: SpecialistStateDb[] = [];
-  const labs: Lab[] = [];
-
-  afterEach(() => {
-    for (const db of dbs.splice(0)) db.close();
-    for (const env of labs.splice(0)) env.cleanup();
-  });
-
+describe("HighRiskDiffReviewer", () => {
   it("skips a UI-only token rename and spends zero tokens", async () => {
     const model = new FakeModelAdapter().enqueue("reviewer@1", {
       findings: [IDOR_FINDING],
@@ -258,95 +241,4 @@ describe("HighRiskDiffReviewer", { timeout: 60_000, hookTimeout: 30_000 }, () =>
     expect(checkCitation({ receiptId: "rcpt-missing" }, ground).ok).toBe(false);
   });
 
-  it("binds BudgetLedgerRepo and CompletenessGateRunner asynchronously", async () => {
-    const specDb = SpecialistStateDb.memory();
-    dbs.push(specDb);
-    const ledger = bindBudgetLedger(specDb.stateDb);
-    const envelope = bindBudgetLedgerReviewEnvelope(ledger, {
-      scopeKind: "project",
-      scopeId: "proj-specialists",
-      limitUnits: 20_000,
-    });
-    const gate = bindCompletenessGate(createCompletenessGateRunner(), (taskId) => ({
-      taskId,
-      featureId: "F-ORDERS",
-      actor: "worker",
-      baseRef: "HEAD~1",
-      candidateRef: "HEAD",
-      files: [{ path: "src/orders.ts", status: "modified", afterText: "export const ok = true;\n" }],
-      produces: [],
-      schemaFields: [],
-      staticData: [],
-      approvedDeferralIds: [],
-      excludedGeneratedPaths: [],
-      seedFixturePaths: [],
-      protectedTestPaths: [],
-      protectedTestConfigPaths: [],
-      lockedSnapshotPaths: [],
-      verificationScopeGrant: false,
-      writeScope: ["src/"],
-      integratorConflictHunks: [],
-      declaredSharedFiles: [],
-      errorHandlingRequiresSurface: false,
-      entryPoints: [],
-      registeredAssets: [],
-      publicFiles: [],
-      assetModuleSources: [],
-      visibleExampleLiterals: [],
-      deletionDeclared: false,
-      justifiedTaskNotes: [],
-      registry: { names: [] },
-      vaultSecrets: [],
-    }));
-    const model = new FakeModelAdapter().enqueue("reviewer@1", {
-      findings: [IDOR_FINDING],
-      verdict: "concerns",
-    });
-    const reviewer = new HighRiskDiffReviewer({
-      model,
-      roster: ROSTER,
-      envelope,
-      staticAuditGate: gate,
-    });
-    const res = await reviewer.review(request({ staticAudit: null }));
-    expect(res.status).toBe("blocked_merge");
-    expect(envelope.spentUnits).toBe(res.tokensSpent);
-    expect(model.calls[0]?.prompt).toContain("passed");
-  });
-
-  it("wires optional HighRiskDiffReviewer into SequentialBuildRunner", async () => {
-    const env = lab();
-    labs.push(env);
-    env.db.ensureProject({ wave: 1, gate0: "PASSED" });
-    feature(env, "auth", 1);
-    task(env, { id: "T-auth", feature: "auth", title: "Auth endpoint", basis: "explicit", tags: ["auth"] });
-
-    const model = new FakeModelAdapter()
-      .enqueue("reviewer@1", {
-        findings: [
-          {
-            kind: "unsafe",
-            location: "src/T-auth.ts:1-1",
-            explanation: "T-auth: missing user check allows another user to bypass auth.",
-          },
-        ],
-        verdict: "concerns",
-      })
-      .enqueue("reviewer@1", { findings: [], verdict: "ok" });
-
-    const reviewer = new HighRiskDiffReviewer({ model, roster: ROSTER });
-    const runner = new SequentialBuildRunner({
-      db: env.db,
-      git: env.git,
-      worker: writingWorker((ctx) =>
-        ctx.hintStep === 0
-          ? "export const unsafe = req.params.id;\n"
-          : "export const safe = req.user.id;\n",
-      ),
-      reviewer,
-    });
-    const report = await runner.run({ maxTasks: 5 });
-    expect(report.merged).toContain("T-auth");
-    expect(model.calls).toHaveLength(2);
-  });
 });

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — degraded outline is used when the model fails
 import { describe, expect, it } from "vitest";
 import { extractDomainOutline } from "../../src/pipeline/spec-expansion-stage.js";
 

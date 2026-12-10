@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — feature batch settles once every feature is planned
 import { describe, expect, it } from "vitest";
 import { collectSettled } from "../../src/pipeline/planning-stage.js";
 

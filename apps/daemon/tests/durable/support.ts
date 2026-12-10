@@ -4,7 +4,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export function uniqueSocket(label: string): string {
-  return path.join(os.tmpdir(), `efh-${label}-${process.pid}-${Math.random().toString(16).slice(2, 8)}.sock`);
+  const name = `efh-${label}-${process.pid}-${Math.random().toString(16).slice(2, 8)}`;
+  // Windows listens on named pipes only; a file path under %TEMP% fails with EACCES.
+  if (process.platform === "win32") return `\\\\.\\pipe\\${name}`;
+  return path.join(os.tmpdir(), `${name}.sock`);
 }
 
 export interface TurnRow {
@@ -38,6 +41,15 @@ export function projectStateDbPath(profile: string): string | null {
   return null;
 }
 
+function stateDbPaths(profile: string): string[] {
+  const projects = path.join(profile, "projects");
+  if (!fs.existsSync(projects)) return [];
+  return fs
+    .readdirSync(projects)
+    .map((name) => path.join(projects, name, "state.db"))
+    .filter((candidate) => fs.existsSync(candidate));
+}
+
 export function readState<T>(profile: string, sql: string, ...params: (string | number)[]): T[] {
   const file = projectStateDbPath(profile);
   if (!file) return [];
@@ -49,11 +61,26 @@ export function readState<T>(profile: string, sql: string, ...params: (string | 
   }
 }
 
+function readAllState<T>(profile: string, sql: string): T[] {
+  const rows: T[] = [];
+  for (const file of stateDbPaths(profile)) {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      rows.push(...(db.prepare(sql).all() as unknown as T[]));
+    } catch {
+      // ignore databases without the table yet
+    } finally {
+      db.close();
+    }
+  }
+  return rows;
+}
+
 export function turns(profile: string): TurnRow[] {
   try {
-    return readState<TurnRow>(
+    return readAllState<TurnRow>(
       profile,
-      "SELECT id, role, text, status, op_id, parent_turn, meta_json FROM chat_turns ORDER BY seq",
+      "SELECT id, role, text, status, op_id, parent_turn, meta_json FROM chat_turns",
     );
   } catch {
     return [];
@@ -62,9 +89,9 @@ export function turns(profile: string): TurnRow[] {
 
 export function claims(profile: string): ClaimRow[] {
   try {
-    return readState<ClaimRow>(
+    return readAllState<ClaimRow>(
       profile,
-      "SELECT id, kind, op_id, attempts, released_at, outcome FROM run_claims ORDER BY started_at, id",
+      "SELECT id, kind, op_id, attempts, released_at, outcome FROM run_claims",
     );
   } catch {
     return [];

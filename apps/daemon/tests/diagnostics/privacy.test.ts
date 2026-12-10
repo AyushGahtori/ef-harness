@@ -1,8 +1,9 @@
+// covers: AREA-DAEMON-FEAT — diagnostics strips secrets and private paths
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { LOCAL_CRASH_REPORTER } from "../../src/diagnostics/index.js";
+import { LOCAL_CRASH_REPORTER } from "../../src/diagnostics/crash-dump-indexer.js";
 
 describe("diagnostics zero telemetry egress", () => {
   it("has no network client and never uploads crash dumps", () => {

@@ -1,3 +1,4 @@
+// covers: AREA-WORKTREE — reads the trailing harness trailer block
 import { describe, expect, it } from "vitest";
 
 import { parseHarnessTrailers } from "../../src/refs/index.js";

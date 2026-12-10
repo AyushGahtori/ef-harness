@@ -7,13 +7,16 @@ import {
   type LeafDraft,
   type NativeWorkerLoopPort,
   type WorkerContext,
+  PostMergeSmokeChecker,
+  type WorkspacePort,
 } from "../../src/sequential-runner/index.js";
+import { FakeWorkspace } from "./fake-workspace.js";
 
 export interface Lab {
   root: string;
   repo: string;
   db: StateDb;
-  git: GitWorkspace;
+  git: WorkspacePort;
   cleanup: () => void;
 }
 
@@ -31,6 +34,22 @@ export function lab(): Lab {
     cleanup() {
       db.close();
       git.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Same shape as lab(), with an in-memory workspace. No git is spawned, so it is fast-tier safe. */
+export function fakeLab(): Lab {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef095-fake-"));
+  const db = StateDb.open(path.join(root, "state.db"));
+  return {
+    root,
+    repo: path.join(root, "repo"),
+    db,
+    git: new FakeWorkspace(root),
+    cleanup() {
+      db.close();
       fs.rmSync(root, { recursive: true, force: true });
     },
   };
@@ -70,9 +89,25 @@ export function writingWorker(
 }
 
 export function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve = () => undefined;
+  let resolve: () => void = () => undefined;
   const promise = new Promise<void>((done) => {
     resolve = done;
   });
   return { promise, resolve };
+}
+
+/**
+ * The default verifier and static audit run `node --check` through the sandbox engine (real processes). Fast tests use these
+ * passing fakes instead; the real checks run in the planner journey.
+ */
+export function passingChecks(): { verifier: never; audit: never } {
+  return {
+    verifier: { verify: async () => ({ verdict: "pass", errors: [] }) } as never,
+    audit: { audit: async () => ({ pass: true, fingerprint: "", findings: [] }) } as never,
+  };
+}
+
+/** The real post-merge smoke runs project commands with a 30 s budget. Fast tests pass a smoke that succeeds. */
+export function passingSmoke(): PostMergeSmokeChecker {
+  return new PostMergeSmokeChecker([{ run: () => ({ ok: true, error: "" }) }]);
 }

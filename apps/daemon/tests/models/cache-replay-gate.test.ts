@@ -1,15 +1,17 @@
+// covers: AREA-CONN — cache replay gate passes only on a matching baseline
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db";
+import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
 import type { ChatTransportRequest } from "../../src/chat/send-chat.js";
 import { readUsageReceiptRows } from "../../src/connections/usage-and-keys.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
 import { cacheRegressions, readCacheBaseline, writeCacheBaseline } from "../replay/cache-baseline.js";
 import { createGatewayCacheHarness, type GatewayCacheHarness } from "../replay/gateway-cache-harness.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const BASELINE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cache-replay-baseline.json");
 
@@ -44,7 +46,7 @@ function sseAnthropicReply(usage: Record<string, number>): string {
 }
 
 function openTempTelemetry(): TelemetryDb {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-p07-gate-"));
+  const dir = tempDir("ef-p07-gate");
   dirs.push(dir);
   const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db") });
   closers.push(() => telemetry.close());

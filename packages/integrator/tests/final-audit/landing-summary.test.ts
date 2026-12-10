@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — reports exact pass counts, chosen and deferred items, and paperwork over 20% without inflating the verdict
 import { describe, expect, it } from "vitest";
 
 import { needsReviewVerdict } from "../../src/final-audit/constants.js";

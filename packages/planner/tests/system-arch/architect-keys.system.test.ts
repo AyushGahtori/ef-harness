@@ -1,0 +1,131 @@
+// covers: AREA-PLAN — WP14: old drafts load, new keys persist and render, missing keys are repaired then fall back
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  FakeModelAdapter,
+  SystemArchitectureSynthesizer,
+  openArchitectureStore,
+  type ArchitectureStore,
+} from "../../src/system-arch/index.js";
+import { parseArchitectOutput } from "../../src/system-arch/architect-schema.js";
+import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js";
+import { renderArchitectureMd } from "../../src/views-export/gold-plans/render-architecture-md.js";
+import { kitchenInput, kitchenJson } from "./kitchen-fixture.js";
+
+const NOW = 1_700_000_000_000;
+const NOT_DECIDED = "Not decided yet — see open questions.";
+const WP14_CODES = ["missing_product", "missing_quality_targets", "missing_screens", "missing_operations", "missing_open_questions"];
+
+describe("architect WP14 keys", () => {
+  let store: ArchitectureStore | undefined;
+
+  afterEach(() => {
+    store?.close();
+    store = undefined;
+  });
+
+  function renderFrom(architect: ArchitectureStore): string {
+    const nodes = architect.listNodes().map((node) => ({
+      id: node.id,
+      kind: node.kind,
+      title: node.title,
+      text: node.text,
+      status: node.status,
+      fields: { ...node.fields },
+    }));
+    return renderArchitectureMd(assembleGoldPlan({ nodes, draft: {}, featurePlans: [], tasks: [] }));
+  }
+
+  function synthesizer(model: FakeModelAdapter, architect: ArchitectureStore): SystemArchitectureSynthesizer {
+    return new SystemArchitectureSynthesizer({ model, store: architect, now: () => NOW });
+  }
+
+  it("parses an old draft that has none of the WP14 keys", () => {
+    const parsed = parseArchitectOutput(kitchenJson({ omitWp14: true }));
+    expect(parsed.kind).toBe("skeleton");
+    if (parsed.kind !== "skeleton") return;
+    expect(parsed.skeleton.product).toBeUndefined();
+    expect(parsed.skeleton.screens).toBeUndefined();
+  });
+
+  it("still rejects an unknown top-level key, and accepts a draft with the WP14 keys", () => {
+    const withExtra = JSON.parse(kitchenJson()) as Record<string, unknown>;
+    withExtra.unknown_key = "x";
+    expect(parseArchitectOutput(JSON.stringify(withExtra)).kind).toBe("invalid");
+    expect(parseArchitectOutput(kitchenJson()).kind).toBe("skeleton");
+  });
+
+  it("persists the WP14 keys and renders their sections", async () => {
+    store = openArchitectureStore();
+    const model = new FakeModelAdapter([kitchenJson()]);
+    const result = await synthesizer(model, store).synthesize(kitchenInput());
+
+    expect(result.accepted).toBe(true);
+    expect(result.repairPasses).toBe(0);
+    expect(store.getNode("arch:product")?.fields.arch_role).toBe("product");
+    expect(store.getNode("quality:order-placement-latency")?.fields.proved_by).toBe("load test in CI");
+    expect(store.getNode("screen:menu")?.fields.calls).toEqual(["contract:menu-read"]);
+    expect(store.getNode("arch:operations")?.fields.rollback).toBe("Redeploy the previous tag.");
+
+    const md = renderFrom(store);
+    expect(md).toContain("Problem: Guests order from a table tablet without waiting for staff.");
+    expect(md).toContain("## Not in scope\n\n- Payments and tipping");
+    expect(md).toContain("| Order placement latency | 300 ms p95 | load test in CI |");
+    expect(md).toContain("| /menu | Browse the menu and add items. | loading, empty, error, ready | contract:menu-read | F-Menu |");
+    expect(md).toContain("- Rollback: Redeploy the previous tag.");
+    expect(md).toContain("- Which card processor handles tips later? Default: Out of scope for this release.");
+    expect(md).not.toContain("Not decided yet");
+  });
+
+  it("repairs a draft that left the WP14 keys out, then accepts the run", async () => {
+    store = openArchitectureStore();
+    const model = new FakeModelAdapter([kitchenJson({ omitWp14: true }), kitchenJson()]);
+    const result = await synthesizer(model, store).synthesize(kitchenInput());
+
+    expect(result.accepted).toBe(true);
+    expect(result.repairPasses).toBe(1);
+    expect(result.violations).toEqual([]);
+    expect(model.calls[1]?.violations.map((item) => item.code)).toEqual(expect.arrayContaining(WP14_CODES));
+    expect(renderFrom(store)).not.toContain("Not decided yet");
+  });
+
+  it("accepts a run whose WP14 keys stay missing, prints Not decided yet and adds the open questions", async () => {
+    store = openArchitectureStore();
+    const broken = kitchenJson({ omitWp14: true });
+    const model = new FakeModelAdapter([broken, broken, broken]);
+    const result = await synthesizer(model, store).synthesize(kitchenInput());
+
+    expect(result.accepted).toBe(true);
+    expect(result.repairPasses).toBe(2);
+    expect(result.diagnostic).toBeNull();
+    const md = renderFrom(store);
+    expect(md).toContain("## Not in scope\n\nNot in scope: not decided yet — see open questions.");
+    expect(md).toContain(`## Quality targets\n\n${NOT_DECIDED}`);
+    expect(md).toContain(`## Screens\n\n${NOT_DECIDED}`);
+    expect(md).toContain(`## Operations\n\n${NOT_DECIDED}`);
+    expect(md).toContain("- Which measurable quality targets apply, and how is each one proved? Default: Not decided yet");
+  });
+
+  it("repairs a screen whose calls name no contract", async () => {
+    store = openArchitectureStore();
+    const bad = JSON.parse(kitchenJson()) as { screens: { calls: string[] }[] };
+    bad.screens[0]!.calls = ["contract:no-such"];
+    const model = new FakeModelAdapter([JSON.stringify(bad), kitchenJson()]);
+    const result = await synthesizer(model, store).synthesize(kitchenInput());
+
+    expect(result.accepted).toBe(true);
+    expect(result.repairPasses).toBe(1);
+    expect(model.calls[1]?.violations.map((item) => item.code)).toContain("screen_call_unresolved");
+  });
+
+  it("does not accept a screen call that stays unresolved after repair", async () => {
+    store = openArchitectureStore();
+    const bad = JSON.parse(kitchenJson()) as { screens: { calls: string[] }[] };
+    bad.screens[0]!.calls = ["contract:no-such"];
+    const broken = JSON.stringify(bad);
+    const model = new FakeModelAdapter([broken, broken, broken]);
+    const result = await synthesizer(model, store).synthesize(kitchenInput());
+
+    expect(result.accepted).toBe(false);
+    expect(result.diagnostic?.violations.map((item) => item.code)).toContain("screen_call_unresolved");
+  });
+});

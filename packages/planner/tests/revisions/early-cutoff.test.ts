@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — halts at an unchanged contract and leaves the 14 downstream tasks untouched
 import { describe, expect, it } from "vitest";
 
 import { edit, engineFor, holdTasks, insertEdge, insertNode, insertTask, openDb, taskRow } from "./fixture.js";

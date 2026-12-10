@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — passes only when every condition holds
 import { describe, expect, it } from "vitest";
 import { verifyFeatureDoneConditions } from "../../src/feature-integrator/index.js";
 import type { FeatureDoneEvidenceInput } from "../../src/feature-integrator/index.js";

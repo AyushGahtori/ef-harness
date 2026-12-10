@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — ranks title above body, finds ident substrings, and clamps the limit to 10
 import { describe, expect, it } from "vitest";
 import {
   CrossCuttingRuleMatcher,

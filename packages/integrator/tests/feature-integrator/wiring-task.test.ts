@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — emits one wiring task for five disjoint leaves and owns the shared registration files
 import { describe, expect, it } from "vitest";
 import { UI_SHARED_FILES, AggregatedWiringTaskBuilder } from "../../src/feature-integrator/index.js";
 import type { LeafCommitInput } from "../../src/feature-integrator/index.js";

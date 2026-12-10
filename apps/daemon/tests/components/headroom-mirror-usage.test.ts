@@ -1,20 +1,22 @@
+// covers: AREA-DAEMON-FEAT — component headroom and mirror usage accounting
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
+import { ComponentDiskUsageManager, formatComponentDiskUsage } from "../../src/components/component-disk-usage-manager.js";
 import {
   COMPONENT_DOWNLOAD_RESERVE_BYTES,
-  ComponentDiskUsageManager,
+  componentDownloadFits,
+  nodeDiskHeadroomGuard,
+  remainingDownloadHeadroom,
+} from "../../src/components/disk-headroom.js";
+import {
   ComponentLeaseActiveError,
   DownloadTimeoutError,
   HttpDowngradeError,
   InsufficientDiskHeadroomError,
-  SignedComponentDownloader,
-  componentDownloadFits,
-  formatComponentDiskUsage,
-  nodeDiskHeadroomGuard,
-  remainingDownloadHeadroom,
-} from "../../src/components/index.js";
+} from "../../src/components/errors.js";
+import { SignedComponentDownloader } from "../../src/components/signed-component-downloader.js";
 import {
   fileManifest,
   generousHeadroom,

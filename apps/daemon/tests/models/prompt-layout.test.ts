@@ -1,3 +1,4 @@
+// covers: AREA-CONN — prompt layout orders the stable parts first
 import { describe, expect, it } from "vitest";
 import {
   EF_GLOBAL_PREAMBLE,
@@ -103,11 +104,11 @@ describe("prompt layout tiers", () => {
     expect(later.messages.slice(0, 4)).toEqual(earlier.messages.slice(0, 4));
   });
 
-  it("throws in test mode when a stable part contains a timestamp, unless the check is off", () => {
-    expect(() => layoutToTurn({ ...base, role: "Planner. Started 2026-12-06T01:30:00Z" })).toThrow(/Volatile text/);
-    expect(() => layoutToTurn({ ...base, stageGuide: "retry 2" })).toThrow(/Volatile text/);
+  it("throws only in strict mode when a stable part contains a timestamp, and never when the check is off", () => {
+    expect(() => layoutToTurn({ ...base, role: "Planner. Started 2026-12-06T01:30:00Z" }, { strict: true })).toThrow(/Volatile text/);
+    expect(() => layoutToTurn({ ...base, stageGuide: "retry 2" }, { strict: true })).toThrow(/Volatile text/);
     expect(() =>
-      layoutToTurn({ ...base, snapshot: { revision: "r1", body: { at: "2026-12-06T01:30:00Z" } } }),
+      layoutToTurn({ ...base, snapshot: { revision: "r1", body: { at: "2026-12-06T01:30:00Z" } } }, { strict: true }),
     ).toThrow(/Volatile text/);
     expect(() => layoutToTurn({ ...base, role: "Started 2026-12-06T01:30:00Z" }, { check: false })).not.toThrow();
   });

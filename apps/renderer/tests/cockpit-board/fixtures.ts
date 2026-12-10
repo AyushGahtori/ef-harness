@@ -9,7 +9,7 @@ import type {
   ThreePoolCapacitySnapshot,
   WorkerInspectorPort,
 } from "../../src/cockpit/board/index.js";
-import { BoardCockpitView } from "../../src/cockpit/board/index.js";
+import { BoardCockpitView } from "../../src/cockpit/board/board-cockpit-view.js";
 
 export const SAMPLE_CAPACITY: ThreePoolCapacitySnapshot = {
   thinkingUsed: 8,

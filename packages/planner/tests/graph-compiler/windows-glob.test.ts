@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — folds ASCII case, slashes, and parent segments
 import { describe, expect, it } from "vitest";
 import {
   foldAsciiCase,

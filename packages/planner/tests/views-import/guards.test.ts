@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — refuses a markdown edit that contains a scanned secret
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, exportOrders, readView, seedOrders, writeView, type Harness } from "./support.js";
 

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — schema guides describe each planner output
 import { describe, expect, it } from "vitest";
 import { FEATURE_PLANNER_SCHEMA_GUIDE, ORACLE_AUTHOR_SCHEMA_GUIDE } from "../../src/pipeline/planning-stage.js";
 

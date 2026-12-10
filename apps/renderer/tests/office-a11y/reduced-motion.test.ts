@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OfficeReducedMotionAdapter } from "../../src/office/a11y/index.js";
+import { OfficeReducedMotionAdapter } from "../../src/office/a11y/office-reduced-motion-adapter.js";
 import {
   MemoryAnimationDirector,
   MemoryMediaQuery,

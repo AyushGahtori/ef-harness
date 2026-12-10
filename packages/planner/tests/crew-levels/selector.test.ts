@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — picks Mid under Cheapest when a cheap low pass-rate Junior has the higher expected cost
 import { describe, expect, it } from "vitest";
 import {
   ExpectedCostLevelSelector,

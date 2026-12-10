@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — loads X-01 through X-14 and UP-01 through UP-08
 import { describe, expect, it } from "vitest";
 import {
   CORPUS_RULE_IDS,

@@ -1,10 +1,32 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { gitRepo } from "@ef-harness/test-kit";
 import { createProcessGitRunner, type GitExecResult, type GitRunOptions, type GitRunner } from "../../src/worktrees/git-runner.js";
 
 export const TEST_TIMEOUT_MS = 60_000;
+
+const IDENTITY_NAME = "efh-test";
+const IDENTITY_EMAIL = "efh-test@example.invalid";
+
+export const CHEAP_GIT_ENV: Readonly<Record<string, string>> = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "ef-no-global-gitconfig",
+  GIT_CONFIG_COUNT: "6",
+  GIT_CONFIG_KEY_0: "gc.auto",
+  GIT_CONFIG_VALUE_0: "0",
+  GIT_CONFIG_KEY_1: "maintenance.auto",
+  GIT_CONFIG_VALUE_1: "false",
+  GIT_CONFIG_KEY_2: "core.fsync",
+  GIT_CONFIG_VALUE_2: "none",
+  GIT_CONFIG_KEY_3: "core.fscache",
+  GIT_CONFIG_VALUE_3: "true",
+  GIT_CONFIG_KEY_4: "user.name",
+  GIT_CONFIG_VALUE_4: IDENTITY_NAME,
+  GIT_CONFIG_KEY_5: "user.email",
+  GIT_CONFIG_VALUE_5: IDENTITY_EMAIL,
+};
+
+Object.assign(process.env, CHEAP_GIT_ENV);
 
 export interface SpyGit extends GitRunner {
   readonly calls: string[][];
@@ -18,17 +40,12 @@ export interface Fixture {
 }
 
 export async function createFixture(): Promise<Fixture> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ef038-"));
-  const main = path.join(root, "main repo");
+  const repo = gitRepo("empty");
+  const root = path.dirname(repo.dir);
   const wt = path.join(root, "wt");
-  await fs.mkdir(main, { recursive: true });
+  await fs.mkdir(wt, { recursive: true });
   const git = spyGit(createProcessGitRunner());
-  await gitOk(git, main, ["init", "-b", "main"]);
-  await gitOk(git, main, ["config", "user.name", "EF Harness Test"]);
-  await gitOk(git, main, ["config", "user.email", "test@example.com"]);
-  configureLineEndings(main);
-  await gitOk(git, main, ["config", "commit.gpgsign", "false"]);
-  return { root, main, wt, git };
+  return { root, main: repo.dir, wt, git };
 }
 
 export function spyGit(inner: GitRunner, intercept?: (args: readonly string[], options: GitRunOptions) => Promise<GitExecResult | null>): SpyGit {
@@ -40,21 +57,12 @@ export function spyGit(inner: GitRunner, intercept?: (args: readonly string[], o
       calls.push([...args]);
       const intercepted = intercept ? await intercept(args, options) : null;
       if (intercepted) return intercepted;
-      return inner.execGit(args, options);
+      return inner.execGit(args, {
+        ...options,
+        env: { ...CHEAP_GIT_ENV, ...options.env },
+      });
     },
   };
-}
-
-function configureLineEndings(repo: string): void {
-  const result = spawnSync("git", ["config", "core.autocrlf", "false"], {
-    cwd: repo,
-    encoding: "utf8",
-    shell: false,
-    windowsHide: true,
-  });
-  if (result.status !== 0) {
-    throw new Error(result.stderr || "git config core.autocrlf failed");
-  }
 }
 
 export async function gitOk(git: GitRunner, cwd: string, args: readonly string[]): Promise<string> {

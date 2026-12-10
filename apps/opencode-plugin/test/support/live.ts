@@ -98,7 +98,9 @@ export async function startLive(options: LiveOptions = {}): Promise<Live> {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, content);
   }
-  const pipePath = path.join(dirs.profile!, "harnessd.sock");
+  // Windows listens on a named pipe only, so a file path in the profile would fail with EACCES.
+  const pipePath =
+    process.platform === "win32" ? `\\\\.\\pipe\\ef-live-plugin-${crypto.randomUUID()}` : path.join(dirs.profile!, "harnessd.sock");
   const pluginLog = path.join(root, "plugin.jsonl");
   const serverOut = path.join(root, "opencode.out");
   const password = crypto.randomBytes(18).toString("base64url");
@@ -227,18 +229,22 @@ export interface RealDaemon {
 }
 
 /** A real harnessd process on a unix socket in a throwaway profile. `sim` runs its built-in simulated build task. */
-export async function startRealDaemon(options: { sim?: boolean; timeoutMs?: number } = {}): Promise<RealDaemon> {
+export async function startRealDaemon(
+  options: { sim?: boolean; timeoutMs?: number; vaultDouble?: boolean } = {},
+): Promise<RealDaemon> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-daemon-"));
   const pipePath =
     process.platform === "win32"
       ? `\\\\.\\pipe\\ef-live-${crypto.randomUUID()}`
       : path.join(root, "harnessd.sock");
-  const child = spawn(process.execPath, [daemonMain], {
+  const daemonEntry = options.vaultDouble ? linuxLauncher : daemonMain;
+  const child = spawn(process.execPath, [daemonEntry], {
     env: {
       ...process.env,
       EF_HARNESS_PROFILE: root,
       EF_HARNESS_PIPE: pipePath,
       EF_HARNESS_IDLE_MS: "3600000",
+      ...(options.vaultDouble ? { EF_TEST_DAEMON_MAIN: daemonMain } : {}),
       ...(options.sim ? { EF_HARNESS_SIM_TASK: "1", EF_HARNESS_SIM_STEP_MS: "700" } : {}),
     },
     stdio: "ignore",

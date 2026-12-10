@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — keeps the 3/5/6/4/2 shares and the 80% build share on an exact integer scale
 import { describe, expect, it } from "vitest";
 
 import {

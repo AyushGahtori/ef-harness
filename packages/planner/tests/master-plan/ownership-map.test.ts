@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — maps each endpoint and entity write to exactly one owner
 import { describe, expect, it } from "vitest";
 
 import {

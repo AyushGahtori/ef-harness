@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — carries the per-stage token summary into the preview when the request has one
 import { describe, expect, it } from "vitest";
 import {
   PAPERWORK_LINE,

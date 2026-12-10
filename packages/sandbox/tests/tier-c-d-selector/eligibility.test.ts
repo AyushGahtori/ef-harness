@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — blocks dependency installs and tells the caller to use Tier A, B, or D
 import { describe, expect, it } from "vitest";
 import {
   TIER_C_CAPABILITIES,

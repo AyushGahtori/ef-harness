@@ -1,14 +1,16 @@
+// covers: AREA-CONN — deepseek billing converts usage into cost
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TelemetryDb } from "@ef-harness/db";
-import { apiKeys } from "@ef-harness/providers";
+import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
+import * as apiKeys from "@ef-harness/providers/api-keys/index.js";
 import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
 import { usageFromChat } from "../../../../packages/worker-loop/src/protocols/openai-compatible-chat.js";
 import { insertUsageReceipts, loadUsageLedger } from "../../src/connections/usage-and-keys.js";
 import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION, isDeepSeekPeak, repriceStaleDeepSeekReceipts } from "../../src/models/model-gateway.js";
 import { isDeepSeekOffPeakUtc } from "../../src/models/task-model-policy.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];
@@ -111,7 +113,7 @@ describe("DeepSeek billing", () => {
   });
 
   it("rewrites a stale estimated deepseek receipt once", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-reprice-"));
+    const dir = tempDir("ef-reprice");
     dirs.push(dir);
     const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db"), now: () => Date.parse("2026-12-04T12:00:00Z") });
     closers.push(() => telemetry.close());

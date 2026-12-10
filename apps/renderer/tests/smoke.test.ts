@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layer, packageName } from "../src/index.js";
+import { layer, packageName } from "../src/package-identity.js";
 
 describe("@ef-harness/renderer", () => {
   it("publishes a stable package identity", () => {

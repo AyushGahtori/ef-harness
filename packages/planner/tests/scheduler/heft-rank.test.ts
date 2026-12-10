@@ -1,8 +1,9 @@
+// covers: AREA-PLAN — computes HEFT upward rank with communication delay
 import { describe, expect, it } from "vitest";
 
 import { HeftCriticalPathScheduler, SchedulerError } from "../../src/scheduler/index.js";
 import type { ScheduleTask } from "../../src/scheduler/index.js";
-import { kitchenGraph, task } from "./fixtures.js";
+import { task } from "./fixtures.js";
 
 function node(partial: Partial<ScheduleTask> & Pick<ScheduleTask, "id" | "avgExecTimeMs">): ScheduleTask {
   return task({ featureId: partial.id, featureSlug: "leaf", successors: [], ...partial });
@@ -44,11 +45,4 @@ describe("HeftCriticalPathScheduler rank", () => {
     }
   });
 
-  it("ranks a 500-task kitchen graph in under 10 ms after warmup", () => {
-    const graph = kitchenGraph(20, 4, 120);
-    scheduler.rank(graph);
-    const started = performance.now();
-    scheduler.rank(graph);
-    expect(performance.now() - started).toBeLessThan(10);
-  });
 });

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — promotes a contract pulled by four api tasks into the next wave SHOULD band
 import { describe, expect, it } from "vitest";
 import {
   InMemorySearchReadStore,

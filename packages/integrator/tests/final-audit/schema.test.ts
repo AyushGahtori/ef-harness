@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — accepts a complete audit only when every finding list is empty
 import { describe, expect, it } from "vitest";
 
 import { parseFinalProjectAuditorV1 } from "../../src/final-audit/schema.js";

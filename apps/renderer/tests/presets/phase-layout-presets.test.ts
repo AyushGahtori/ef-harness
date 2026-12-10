@@ -4,17 +4,16 @@ import {
   BUILD_QUICK_TOGGLE_TABS,
   DISCOVER_RAIL_SECTIONS,
   FIXED_SHELL_REGIONS,
-  LocalDiscoverRail,
-  LocalPlanPreviewCenter,
   PLAN_CENTER_SURFACE,
   PLAN_RAIL_SECTIONS,
-  PhaseLayoutPresetManager,
-  PhasePreferenceMemory,
   SHIP_CENTER_SURFACE,
   SHIP_INSPECTOR_PANELS,
   SHIP_RAIL_SECTIONS,
   type PhaseEnvironment,
-} from "../../src/presets/index.js";
+} from "../../src/presets/types.js";
+import { LocalDiscoverRail, LocalPlanPreviewCenter } from "../../src/presets/local-ports.js";
+import { PhaseLayoutPresetManager } from "../../src/presets/phase-layout-preset-manager.js";
+import { PhasePreferenceMemory } from "../../src/presets/phase-preference-memory.js";
 
 function env(overrides: Partial<PhaseEnvironment> = {}): PhaseEnvironment {
   return {
@@ -92,15 +91,15 @@ describe("PhaseLayoutPresetManager", () => {
     expect(preset.llmCalls).toBe(0);
   });
 
-  it("defaults Build to Office with inbox, chat, and quick toggles", () => {
+  it("defaults Build to Reef (the live monitor) with inbox, chat, and quick toggles", () => {
     const manager = new PhaseLayoutPresetManager();
     const preset = manager.apply("build", env({ governorLevel: "yellow" }));
     const worker = manager.apply("build", env({ selection: { kind: "worker", id: "A0014" } }));
 
     expect(preset.leftRail.sections).toEqual(["calm-inbox", "chat"]);
     expect(preset.leftRail.chat).toBe("collapsed-recent");
-    expect(preset.center.primaryTab).toBe("office");
-    expect(preset.center.officePresentation).toBe("animated");
+    expect(preset.center.primaryTab).toBe("reef");
+    expect(preset.center.officePresentation).toBeNull();
     expect(preset.center.fallbackReasons).toEqual([]);
     expect(preset.center.quickToggleTabs).toEqual(BUILD_QUICK_TOGGLE_TABS);
     expect(preset.center.quickToggleLabels).toEqual(BUILD_QUICK_TOGGLE_LABELS);
@@ -157,8 +156,34 @@ describe("PhaseLayoutPresetManager", () => {
 
     expect(fallback.center.primaryTab).toBe("board");
     expect(memory.preferredBuildTab("kitchen-app")).toBeNull();
-    expect(relaxed.center.primaryTab).toBe("office");
-    expect(relaxed.center.officePresentation).toBe("animated");
+    expect(relaxed.center.primaryTab).toBe("reef");
+    expect(relaxed.center.officePresentation).toBeNull();
+  });
+
+  it("keeps a remembered Reef choice, and Office or Board chosen over it", () => {
+    const memory = new PhasePreferenceMemory();
+    const manager = new PhaseLayoutPresetManager({ memory });
+    manager.setBuildTab("kitchen-app", "reef");
+    expect(manager.apply("build", env()).center.primaryTab).toBe("reef");
+
+    manager.setBuildTab("kitchen-app", "office");
+    expect(manager.apply("build", env()).center.primaryTab).toBe("office");
+
+    manager.customize("kitchen-app", "build", { centerTab: "board" });
+    expect(manager.apply("build", env()).center.primaryTab).toBe("board");
+  });
+
+  it("falls back from an explicit Reef to Board under governor pressure, without storing the fallback", () => {
+    const memory = new PhasePreferenceMemory();
+    const manager = new PhaseLayoutPresetManager({ memory });
+    manager.customize("kitchen-app", "build", { centerTab: "reef" });
+    expect(memory.preferredBuildTab("kitchen-app")).toBe("reef");
+
+    const pressured = manager.apply("build", env({ governorLevel: "red" }));
+    expect(pressured.center.primaryTab).toBe("board");
+    expect(pressured.center.fallbackReasons).toEqual(["governor-pressure"]);
+    expect(memory.preferredBuildTab("kitchen-app")).toBe("reef");
+    expect(manager.apply("build", env({ governorLevel: "green" })).center.primaryTab).toBe("reef");
   });
 
   it("remembers an explicit Board preference across sessions", () => {

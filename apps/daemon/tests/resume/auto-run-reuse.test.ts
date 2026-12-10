@@ -1,15 +1,17 @@
+// covers: AREA-DB — auto run reuses a finished checkpoint
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeDecisionsHash, saveAtomic, type DevPipelineCheckpoint } from "../../src/resume/checkpoint-store.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 function fixture() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-auto-reuse-"));
+  const dir = tempDir("ef-auto-reuse");
   const stateDb = { writer: { all: () => [] as unknown[] } };
   const turns = [{ role: "user", text: "build a tinder style shop" }];
-  const hash = computeDecisionsHash(stateDb, turns.map((turn) => turn.text));
+  const hash = computeDecisionsHash(stateDb);
   const checkpoint = {
     schema: "dev-checkpoint@1",
     projectId: "p",

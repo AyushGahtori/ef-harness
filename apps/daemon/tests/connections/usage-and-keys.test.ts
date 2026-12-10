@@ -1,9 +1,9 @@
+// covers: AREA-CONN — connections: rejected oauth pastes and public usage rows
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GlobalBrokerDb, TelemetryDb, openProjectStateDb } from "@ef-harness/db";
-import { ANTHROPIC_COMPLIANCE_MESSAGE } from "@ef-harness/providers";
+import { TelemetryDb } from "@ef-harness/db/auxiliary-dbs/telemetry-db.js";
+import { ANTHROPIC_COMPLIANCE_MESSAGE } from "@ef-harness/providers/policy/compliance-policy-locks.js";
 import {
   insertUsageReceipts,
   loadUsageLedger,
@@ -11,6 +11,7 @@ import {
   type ConnectionKeyContext,
 } from "../../src/connections/usage-and-keys.js";
 import type { UsageReceiptInput } from "@ef-harness/shared-contracts";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const closers: Array<() => void> = [];
 const dirs: string[] = [];
@@ -19,10 +20,6 @@ afterEach(() => {
   for (const close of closers.splice(0)) close();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
-
-function consoleKey(): string {
-  return `${["sk", "-ant", "-api"].join("")}sample8841`;
-}
 
 function subscriptionToken(): string {
   return `${["sk", "-ant", "-oat"].join("")}01sample8841`;
@@ -71,33 +68,8 @@ describe("connections IPC", () => {
     expect(rejected).toEqual({ outcome: "rejected", message: ANTHROPIC_COMPLIANCE_MESSAGE });
   });
 
-  it("uses the Windows vault for a console key", async () => {
-    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-c55-key-"));
-    dirs.push(rootDir);
-    const broker = GlobalBrokerDb.open({ root: path.join(rootDir, "global") });
-    const project = openProjectStateDb({
-      projectId: `c55-${process.pid}`,
-      rootDir: path.join(rootDir, "state"),
-      appVersion: "0.0.0",
-    });
-    closers.push(() => {
-      project.close();
-      broker.close();
-    });
-    const context = { broker, project, profileDir: rootDir };
-    const params = { projectId: "harbor", label: "Anthropic", rawKey: consoleKey(), provider: "anthropic" };
-    if (process.platform === "win32") {
-      // DPAPI exists, so the console key is wrapped and stored; the reply never echoes the key.
-      const saved = await saveConnectionKey(context, params);
-      expect(saved).toMatchObject({ outcome: "saved", provider: "anthropic" });
-      expect(JSON.stringify(saved)).not.toContain(params.rawKey);
-    } else {
-      await expect(saveConnectionKey(context, params)).rejects.toThrow(/Windows DPAPI/);
-    }
-  });
-
   it("stores public usage rows in telemetry.db and leaves the secret out", () => {
-    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-c55-usage-"));
+    const rootDir = tempDir("ef-c55-usage");
     dirs.push(rootDir);
     const telemetry = TelemetryDb.open({ filePath: path.join(rootDir, "telemetry.db") });
     closers.push(() => {

@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — allows Wave 2 additive changes and blocks destructive edits without a CCR
 import { describe, expect, it } from "vitest";
 import { SkeletonLockEnforcer, openArchitectureStore } from "../../src/system-arch/index.js";
 

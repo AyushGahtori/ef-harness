@@ -1,8 +1,9 @@
+// covers: AREA-DAEMON-FEAT — diagnostics snapshot stays within its size budget
 import { describe, expect, it } from "vitest";
 import { JSON_IPC_MAX_BYTES as daemonMax } from "../../src/bootstrap/constants.js";
 import { LiveActivityBuffer, SNAPSHOT_THINKING_TOTAL_CHAR_BUDGET } from "../../src/diagnostics/live-activity.js";
-import { JSON_IPC_MAX_BYTES as streamMax } from "@ef-harness/ipc";
-import { JSON_IPC_MAX_BYTES as contractMax } from "@ef-harness/shared-contracts";
+import { JSON_IPC_MAX_BYTES as streamMax } from "@ef-harness/ipc/transport/constants.js";
+import { JSON_IPC_MAX_BYTES as contractMax } from "@ef-harness/shared-contracts/packets/bounds.js";
 
 describe("snapshot frame budget", () => {
   it("keeps a large thinking history under 200 KB in the snapshot", () => {

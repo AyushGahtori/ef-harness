@@ -1,3 +1,4 @@
+// covers: AREA-DAEMON-FEAT — persistent demo database is leased per preview
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -8,11 +9,12 @@ import { LocalPortLeaseRepo } from "../../src/preview/local-port-lease.js";
 import { LocalTemplateDbSeeder, LocalTestEnvOrchestrator } from "../../src/preview/local-template-seeder.js";
 import { PersistentDemoDbManager } from "../../src/preview/persistent-demo-db-manager.js";
 import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, RESET_DEMO_BUDGET_MS } from "../../src/preview/timings.js";
+import { tempDir } from "@ef-harness/test-kit/temp.js";
 
 const roots: string[] = [];
 
 function tempRoot(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-demo-db-"));
+  const dir = tempDir("ef-demo-db");
   roots.push(dir);
   return dir;
 }
@@ -51,7 +53,7 @@ afterEach(async () => {
   for (const root of pending) await removeRoot(root);
 });
 
-describe("PersistentDemoDbManager", { timeout: 60_000 }, () => {
+describe("PersistentDemoDbManager", () => {
   it("keeps user orders across an additive migration and resets only on Reset Demo Data", () => {
     const root = tempRoot();
     const db = manager(root);

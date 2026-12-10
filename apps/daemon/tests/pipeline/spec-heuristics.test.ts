@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — spec heuristics find vague requirements
 import { describe, expect, it } from "vitest";
 import {
   entitiesFromDecisions,

@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — finds the minimal cycle before the new edge is committed
 import { describe, expect, it } from "vitest";
 import { HandoffRuntime, WaitGraphDeadlockError, minimalCycle } from "../../src/handoffs/index.js";
 import { clock } from "./helpers.js";

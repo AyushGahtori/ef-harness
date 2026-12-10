@@ -1,3 +1,4 @@
+// covers: AREA-SANDBOX — builds a consent-gated plan whose script does not embed passwords
 import { describe, expect, it } from "vitest";
 import {
   ConsentRequiredError,

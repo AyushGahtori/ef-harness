@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — renders steps, edge cases, invariants with expanded rule text, and handoffs
 import { describe, expect, it } from "vitest";
 import {
   KnowledgePacketSlicer,

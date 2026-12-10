@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — rejects tautologies, missing assertions, clocks, sleeps, and timers
 import { describe, expect, it } from "vitest";
 
 import { lintOracleCase } from "../../src/feature-plan/index.js";

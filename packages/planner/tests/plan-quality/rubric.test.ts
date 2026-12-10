@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — parses gold tasks into sections, header fields and write scope
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

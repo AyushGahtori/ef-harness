@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — tags JSX host elements in development with accurate line/column
 import { describe, expect, it } from "vitest";
 import {
   countEfSourceOccurrences,

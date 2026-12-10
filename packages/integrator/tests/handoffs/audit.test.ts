@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — reconstructs planner to merge-queue lineage
 import { describe, expect, it } from "vitest";
 import { HandoffRuntime } from "../../src/handoffs/index.js";
 import { BASE, SLICE, clock, handoffInput } from "./helpers.js";

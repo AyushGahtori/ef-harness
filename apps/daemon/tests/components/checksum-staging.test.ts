@@ -1,19 +1,19 @@
+// covers: AREA-DAEMON-FEAT — component downloads are staged and checked by checksum
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ArchiveIntegrityError,
   ChecksumMismatchError,
+  UnsafeArchivePathError,
+} from "../../src/components/errors.js";
+import { sha256Hex } from "../../src/components/hash.js";
+import { atomicDirectorySwap, recoverInterruptedInstall } from "../../src/components/staging-swap.js";
+import {
   MAX_CHECKSUM_RETRIES,
   SignedComponentDownloader,
-  UnsafeArchivePathError,
-  atomicDirectorySwap,
-  crc32,
-  extractZip,
-  packZip,
-  recoverInterruptedInstall,
-  sha256Hex,
-} from "../../src/components/index.js";
+} from "../../src/components/signed-component-downloader.js";
+import { crc32, extractZip, packZip } from "../../src/components/zip-archive.js";
 import {
   fileManifest,
   generousHeadroom,

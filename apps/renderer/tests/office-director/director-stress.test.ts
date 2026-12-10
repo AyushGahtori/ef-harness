@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  BurstCollapseEventQueue,
-  DIRECTOR_LIMITS,
-  OFFICE_ROOM_IDS,
-  addDynamicBlock,
-  createSyntheticOfficeWalkableGrid,
-} from "../../src/office/director/index.js";
+import { BurstCollapseEventQueue } from "../../src/office/director/burst-collapse-event-queue.js";
+import { DIRECTOR_LIMITS, OFFICE_ROOM_IDS } from "../../src/office/director/constants.js";
+import { addDynamicBlock, createSyntheticOfficeWalkableGrid } from "../../src/office/director/synthetic-walkable-grid.js";
 import { AStarTilePathfinder } from "../../src/office/director/a-star-tile-pathfinder.js";
 import { OfficeFrameBudgetMonitor } from "../../src/office/director/office-frame-budget-monitor.js";
 import { directorFixture, rapidBurstRooms } from "./fixtures.js";

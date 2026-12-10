@@ -1,3 +1,4 @@
+// covers: AREA-UI — the calm inbox paces cards, keeps the keyboard in order, and never shows another project's secrets
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { textContent } from "../../src/cockpit/inbox/a11y.js";
 import { MemoryHumanStepProbe, MemorySecretIpc } from "../../src/cockpit/inbox/memory-ports.js";
@@ -16,6 +17,7 @@ import {
   type CardDraft,
   type InboxCard,
 } from "../../src/cockpit/inbox/types.js";
+import { useTestClock } from "@ef-harness/test-kit/clock.js";
 
 function provenance(label = "Provenance"): CardDraft["provenance"] {
   return { label, href: "ef://provenance/source" };
@@ -48,7 +50,7 @@ function decision(id: string, extra: Partial<CardDraft> = {}): CardDraft {
 
 describe("calm inbox cadence", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    useTestClock();
     vi.setSystemTime(0);
   });
 
@@ -259,7 +261,7 @@ describe("calm inbox cadence", () => {
 
 describe("cards, keyboard, and stale replies", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    useTestClock();
     vi.setSystemTime(0);
   });
 
@@ -462,7 +464,7 @@ describe("cards, keyboard, and stale replies", () => {
 
 describe("secret isolation", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    useTestClock();
     vi.setSystemTime(0);
   });
 

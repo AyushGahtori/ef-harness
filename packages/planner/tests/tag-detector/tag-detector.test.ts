@@ -1,3 +1,4 @@
+// covers: AREA-PLAN — loads exactly X-01 through X-14 and S-01 through S-10
 import { describe, expect, it } from "vitest";
 import { DiffAutoTagDetector } from "../../src/tag-detector/diff-tag-detector.js";
 import { EntityTagInheritor } from "../../src/tag-detector/entity-tag-inheritor.js";

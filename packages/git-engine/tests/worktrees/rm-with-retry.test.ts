@@ -1,3 +1,4 @@
+// covers: AREA-WORKTREE — succeeds after EBUSY twice, waiting 50 then 100 ms
 import { describe, expect, it } from "vitest";
 import { PathBusyError, SlotBusyError } from "../../src/worktrees/errors.js";
 import { WINDOWS_LOCK_RETRY_DELAYS_MS, rmWithRetry } from "../../src/worktrees/git-ops.js";
