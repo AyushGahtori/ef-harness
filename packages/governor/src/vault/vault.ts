@@ -309,7 +309,7 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
   private async readValue(meta: SecretMetadata): Promise<string> {
     const cached = this.cache.get(meta.secretId);
     if (cached !== undefined) return cached;
-    const bytes = await this.material.readAndUnprotect(meta.credentialTarget);
+    const bytes = await this.material.readAndUnprotect(meta.credentialTarget, this.overflowPath(meta.secretId));
     if (!bytes) throw new CredentialsNeedReentryError();
     const value = bytes.toString("utf8");
     bytes.fill(0);
@@ -341,7 +341,8 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
   }
 
   private overflowPath(secretId: string): string {
-    return path.join(this.vaultDir, "blobs", `${secretId}.bin`);
+    const safe = secretId.replace(/[^A-Za-z0-9._-]/g, "_");
+    return path.join(this.vaultDir, "blobs", `${safe}.bin`);
   }
 
   private writeLog(event: "put" | "rotate" | "delete", meta: SecretMetadata, verifiedStatus: VerifiedStatus): void {

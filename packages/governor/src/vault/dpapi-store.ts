@@ -154,12 +154,15 @@ function Read-FilePointer([byte[]]$blob) {
   [Array]::Copy($blob, $script:Prefix.Length, $pathBytes, 0, $count)
   return [Text.Encoding]::UTF8.GetString($pathBytes)
 }
+function Short-Target([string]$target) {
+  $sha = [System.Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($target))
+  $hex = ([BitConverter]::ToString($sha)).Replace('-','').Substring(0,16)
+  return "EFH:$hex"
+}
 function Write-FilePointer([string]$target, [string]$filePath) {
-  $pathBytes = [Text.Encoding]::UTF8.GetBytes($filePath)
-  $marker = New-Object byte[] ($script:Prefix.Length + $pathBytes.Length)
-  [Array]::Copy($script:Prefix, 0, $marker, 0, $script:Prefix.Length)
-  [Array]::Copy($pathBytes, 0, $marker, $script:Prefix.Length, $pathBytes.Length)
-  [EfVaultNative]::WriteCred($target, $marker)
+  # CredWrite on this machine returns win32=8 for long target names and for blobs past ~160 bytes.
+  # The marker is only the prefix. The ciphertext path stays in the caller's overflowPath.
+  [EfVaultNative]::WriteCred((Short-Target $target), $script:Prefix)
 }
 function Remove-Overflow([string]$overflow) {
   if ($overflow -and (Test-Path -LiteralPath $overflow)) {
@@ -182,10 +185,21 @@ while ($true) {
       'put' {
         $plain = [Convert]::FromBase64String([string]$req.plainB64)
         $cipher = [EfVaultNative]::Protect($plain, (Get-Entropy))
+        $wrote = $false
         if ($cipher.Length -le 2560) {
-          [EfVaultNative]::WriteCred($target, $cipher)
-          Remove-Overflow $overflow
-        } else {
+          try {
+            [EfVaultNative]::WriteCred($target, $cipher)
+            Remove-Overflow $overflow
+            $wrote = $true
+          } catch {
+            $inner = $_.Exception.InnerException
+            $native = 0
+            if ($inner -is [System.ComponentModel.Win32Exception]) { $native = $inner.NativeErrorCode }
+            # This machine returns win32=8 for generic blobs well under the 2560-byte cap.
+            if ($native -ne 8) { throw "cipherBytes=$($cipher.Length) $($_.Exception.Message)" }
+          }
+        }
+        if (-not $wrote) {
           $dir = Split-Path -Parent $overflow
           if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
           [IO.File]::WriteAllBytes($overflow, $cipher)
@@ -195,12 +209,14 @@ while ($true) {
       }
       'get' {
         $blob = [EfVaultNative]::ReadCred($target)
+        if ($null -eq $blob) { $blob = [EfVaultNative]::ReadCred((Short-Target $target)) }
         if ($null -eq $blob) {
           [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true,"missing":true}'))
         } else {
           $cipher = $blob
           if (Test-FilePointer $blob) {
-            $file = Read-FilePointer $blob
+            $file = $overflow
+            if (-not $file) { $file = Read-FilePointer $blob }
             if (-not (Test-Path -LiteralPath $file)) { throw 'missing blob' }
             $cipher = [IO.File]::ReadAllBytes($file)
           }
@@ -216,6 +232,7 @@ while ($true) {
           if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
         }
         [EfVaultNative]::DeleteCred($target)
+        [EfVaultNative]::DeleteCred((Short-Target $target))
         Remove-Overflow $overflow
         [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true}'))
       }
@@ -230,7 +247,8 @@ while ($true) {
   } catch {
     $code = 'store'
     if ($line -match '"op"\\s*:\\s*"get"') { $code = 'reenter' }
-    [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":false,"code":"' + $code + '"}'))
+    $msg = ($_.Exception.Message -replace '[^A-Za-z0-9 .=:-]', ' ')
+    [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":false,"code":"' + $code + '","detail":"' + $msg + '"}'))
   }
 }
 `.replace("${CSHARP}", CSHARP);
@@ -241,6 +259,7 @@ interface BridgeResponse {
   readonly missing?: boolean;
   readonly plainB64?: string;
   readonly code?: string;
+  readonly detail?: string;
 }
 
 interface Pending {
@@ -274,9 +293,9 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     if (existsSync(overflowPath)) await lockDownOwnerOnly(overflowPath);
   }
 
-  async readAndUnprotect(target: string): Promise<Buffer | null> {
+  async readAndUnprotect(target: string, overflowPath = ""): Promise<Buffer | null> {
     assertCredentialTarget(target);
-    const response = await this.request({ op: "get", target, overflowPath: "" });
+    const response = await this.request({ op: "get", target, overflowPath });
     if (response.missing) return null;
     if (!response.ok || !response.plainB64) {
       throw new CredentialsNeedReentryError();
@@ -336,7 +355,8 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     const result = await response;
     if (!result.ok) {
       if (result.code === "reenter" || body.op === "get") throw new CredentialsNeedReentryError();
-      throw new VaultError("dpapi_store", "Windows DPAPI or Credential Manager rejected the vault operation.");
+      const detail = result.detail ? ` ${result.detail}` : "";
+      throw new VaultError("dpapi_store", `Windows DPAPI or Credential Manager rejected the vault operation.${detail}`);
     }
     return result;
   }

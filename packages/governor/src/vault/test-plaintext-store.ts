@@ -36,7 +36,7 @@ export class TestPlaintextMaterialStore implements SecretMaterialStore {
     writeFileSync(this.file(target), plaintext);
   }
 
-  async readAndUnprotect(target: string): Promise<Buffer | null> {
+  async readAndUnprotect(target: string, _overflowPath = ""): Promise<Buffer | null> {
     try {
       return readFileSync(this.file(target));
     } catch (error) {
