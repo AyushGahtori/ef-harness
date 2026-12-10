@@ -160,9 +160,16 @@ function Short-Target([string]$target) {
   return "EFH:$hex"
 }
 function Write-FilePointer([string]$target, [string]$filePath) {
-  # CredWrite on this machine returns win32=8 for long target names and for blobs past ~160 bytes.
-  # The marker is only the prefix. The ciphertext path stays in the caller's overflowPath.
-  [EfVaultNative]::WriteCred((Short-Target $target), $script:Prefix)
+  # CredWrite on this machine returns win32=8 when the credential store is full, for long
+  # target names, and for blobs past about 160 bytes. The ciphertext is already in the file.
+  # A marker is written when the store has room. A full store still keeps the file.
+  $name = Short-Target $target
+  try { [EfVaultNative]::WriteCred($name, $script:Prefix) } catch {
+    $inner = $_.Exception.InnerException
+    $native = 0
+    if ($inner -is [System.ComponentModel.Win32Exception]) { $native = $inner.NativeErrorCode }
+    if ($native -ne 8) { throw "pointer name=$name len=$($name.Length) blob=$($script:Prefix.Length) $($_.Exception.Message)" }
+  }
 }
 function Remove-Overflow([string]$overflow) {
   if ($overflow -and (Test-Path -LiteralPath $overflow)) {
@@ -210,11 +217,12 @@ while ($true) {
       'get' {
         $blob = [EfVaultNative]::ReadCred($target)
         if ($null -eq $blob) { $blob = [EfVaultNative]::ReadCred((Short-Target $target)) }
-        if ($null -eq $blob) {
+        $fileOnly = ($null -eq $blob) -and $overflow -and (Test-Path -LiteralPath $overflow)
+        if ($null -eq $blob -and -not $fileOnly) {
           [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true,"missing":true}'))
         } else {
           $cipher = $blob
-          if (Test-FilePointer $blob) {
+          if ($fileOnly -or (Test-FilePointer $blob)) {
             $file = $overflow
             if (-not $file) { $file = Read-FilePointer $blob }
             if (-not (Test-Path -LiteralPath $file)) { throw 'missing blob' }

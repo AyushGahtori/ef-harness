@@ -4,7 +4,29 @@ import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type ArchitectModelPort, advertisedRequirementIds } from "@ef-harness/planner";
+import { type ArchitectModelPort } from "@ef-harness/planner";
+
+/** Requirement ids in a system-architect prompt. This branch's planner does not export the parser. */
+function advertisedRequirementIds(prompt: string): string[] {
+  const lines = prompt.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^requirements \(\d+\):$/.test(line));
+  if (start < 0) return [];
+  const stop = lines.indexOf("research:", start);
+  const section = lines.slice(start + 1, stop < 0 ? lines.length : stop);
+  const ids: string[] = [];
+  for (const line of section) {
+    const bullet = /^- (\S+?):(?: |$)/.exec(line);
+    if (bullet?.[1]) ids.push(bullet[1]);
+    const omitted = /^omitted \(\d+, [^)]*\): (.*)$/.exec(line);
+    if (omitted?.[1]) {
+      for (const id of omitted[1].split(",")) {
+        const trimmed = id.trim();
+        if (trimmed.length > 0) ids.push(trimmed);
+      }
+    }
+  }
+  return [...new Set(ids)];
+}
 import {
   type DiscoveryReadiness,
   PlanPreviewSnapshotSectionSchema,
@@ -285,13 +307,20 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       "0.1.0-test",
     );
     try {
-      const modelGateway = createModelGateway({ broker: opened.broker, telemetry: opened.telemetry });
       const runtimeMgr = new ProjectRuntimeManager({
         profileDir,
         appVersion: "0.1.0-test",
         broker: opened.broker,
       });
       const runtime = await runtimeMgr.openProject({ workspaceDir });
+      const connectionsCtx = { broker: opened.broker, project: runtime.stateDb, profileDir };
+      await saveConnectionKey(connectionsCtx, {
+        projectId: runtime.projectId,
+        label: "Anthropic",
+        rawKey: "sk-ant-apisample8841",
+        provider: "anthropic",
+      });
+      const modelGateway = createModelGateway({ connectionsCtx, telemetry: opened.telemetry });
       const readiness = seedSettledDiscoveryDecisions(runtime);
       const orchestrator = new PipelineOrchestrator({
         projectRuntime: runtimeMgr,
