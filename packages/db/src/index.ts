@@ -97,6 +97,7 @@ export {
   assertSqlHasNoAttach,
   createDefaultLogger,
   defaultHarnessRoot,
+  closeOpenProjectStateDbs,
   openProjectStateDb,
   renameWithRetry,
   resolveProjectPaths,

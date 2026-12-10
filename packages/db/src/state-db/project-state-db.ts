@@ -60,6 +60,13 @@ import { errorMessage, ExclusiveWriterLock, sqliteErrorCode } from "./writer-loc
 
 const openProjects = new Map<string, ProjectStateDb>();
 
+/** Test hook: closes every project database still open in this process. Workers reuse this module. */
+export function closeOpenProjectStateDbs(): number {
+  const dbs = [...openProjects.values()];
+  for (const db of dbs) db.close();
+  return dbs.length;
+}
+
 export function openProjectStateDb(options: OpenProjectStateDbOptions): ProjectStateDb {
   const paths = resolveProjectPaths(options.projectId, options.rootDir);
   const existing = openProjects.get(options.projectId);
