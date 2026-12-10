@@ -1,3 +1,4 @@
+// covers: AREA-STEER — MultiInterpretationHoldEngine: holds only the union of every reading and leaves F-Auth running
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 

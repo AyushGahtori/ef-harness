@@ -1,7 +1,6 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+// covers: AREA-STEER — MysteryBugInvestigationPipeline: drives timezone off-by-one through all six stages
 import { openProjectStateDb } from "@ef-harness/db";
+import { tempDir } from "@ef-harness/test-kit";
 import { describe, expect, it } from "vitest";
 import { symptomCardFromIntake } from "../../src/pipeline/adapters.js";
 import {
@@ -247,7 +246,7 @@ describe("MysteryBugInvestigationPipeline", () => {
   });
 
   it("persists investigations across ProjectStateDb reopen", () => {
-    const rootDir = mkdtempSync(path.join(tmpdir(), "ef-inv-reopen-"));
+    const rootDir = tempDir("inv-reopen");
     const projectId = `inv-reopen-${process.pid}`;
     const first = openProjectStateDb({ projectId, rootDir, appVersion: "0.0.0" });
     const store = new SqliteInvestigationStore({ state: first, now: () => 50 });

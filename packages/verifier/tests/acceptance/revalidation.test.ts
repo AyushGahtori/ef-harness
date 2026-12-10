@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — revalidatePriorEvidence: stamps the current check version for a clarifying change and keeps the commit
 import { afterEach, describe, expect, it } from "vitest";
 import { CandidateAcceptanceCoordinator } from "../../src/acceptance/coordinator.js";
 import type { CleanVerifierPort, RerunCheckReceipt } from "../../src/acceptance/ports.js";

@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — PDF converter: extracts headings, paragraphs, lists, and table cells with exact locators
 import { describe, expect, it } from "vitest";
 import {
   DocumentLocatorSchema,

@@ -27,6 +27,8 @@ export interface SandboxTierSelection {
   readonly hold: boolean;
   readonly reason?: string;
   readonly unsandboxedOverride?: boolean;
+  /** For tier "worktree": whether the low-integrity guard applies. */
+  readonly guard?: "C" | "none";
 }
 
 /** Local stand-in for `SandboxTierSelector` (Task 043; Task 119 names Task 045). */
@@ -140,6 +142,8 @@ export class InMemoryWorktreeSlotPool implements WorktreeSlotPoolPort {
 export class InMemorySandboxTierSelector implements SandboxTierSelectorPort {
   readonly holdCommands = new Set<CommandClass>();
   holdReason = "sandbox_tier_insufficient";
+  /** Per-task selections for tests (tier, guard, override). Unlisted tasks get tier "A". */
+  readonly selections = new Map<string, SandboxTierSelection>();
 
   selectTier(request: {
     readonly taskId: string;
@@ -149,6 +153,8 @@ export class InMemorySandboxTierSelector implements SandboxTierSelectorPort {
     if (this.holdCommands.has(request.commandClass)) {
       return { tier: "C", hold: true, reason: this.holdReason };
     }
+    const chosen = this.selections.get(request.taskId);
+    if (chosen) return chosen;
     return { tier: "A", hold: false };
   }
 }

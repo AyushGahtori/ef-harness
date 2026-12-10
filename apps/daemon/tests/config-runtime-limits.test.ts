@@ -6,7 +6,7 @@ describe("P06 runtime limits", () => {
   it("defaults equal the old literals", () => {
     expect(DEFAULT_RUNTIME_LIMITS.finalAuditProjectLimitUnits).toBe(1_000_000n);
     expect(DEFAULT_RUNTIME_LIMITS.finalAuditCostPerShardUnits).toBe(100n);
-    expect(DEFAULT_RUNTIME_LIMITS.planningParallelism).toEqual({ hardwareSlots: 4, providerSlots: 4, developerMax: 4 });
+    expect(DEFAULT_RUNTIME_LIMITS.planningParallelism).toEqual({ hardwareSlots: 4, providerSlots: 6, developerMax: 4 });
     expect([...DEFAULT_RUNTIME_LIMITS.gatewayRetryDelaysMs]).toEqual([2000, 5000]);
     expect(DEFAULT_RUNTIME_LIMITS.compactionThresholdShare).toBe(0.6);
     expect(resolveRuntimeLimits(undefined)).toBe(DEFAULT_RUNTIME_LIMITS);

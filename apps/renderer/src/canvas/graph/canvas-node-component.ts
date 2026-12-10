@@ -29,6 +29,8 @@ function CanvasNodeView({ node, theme, onFocusConnected, onOpenInspector }: Canv
       role: "group",
       "data-node-id": node.id,
       "data-kind": node.kind,
+      "data-file": node.filePath,
+      "data-line": node.line,
       "data-basis": node.basis ?? "none",
       "data-icon": grammar.icon,
       "data-border": grammar.borderStyle,

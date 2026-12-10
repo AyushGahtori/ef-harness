@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — ArtifactLifecycleManager: enforces draft → evaluated → active → deprecated
 import { describe, expect, it } from "vitest";
 import {
   ArtifactLifecycleManager,

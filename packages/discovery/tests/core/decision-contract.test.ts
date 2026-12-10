@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — decision contract: accepts non-sqlite options when their limit tags match
 import { describe, expect, it } from "vitest";
 import {
   LocalSqliteKnowledgeGraph,

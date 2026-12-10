@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — atomic tool-pair compaction: keeps tool_use paired with tool_result across 200 fast-check histories
 import { assert, integer, property } from "fast-check";
 import { describe, expect, it } from "vitest";
 import {

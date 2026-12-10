@@ -15,8 +15,8 @@
     "build": "tsc -p tsconfig.json --pretty false",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts",
-    "test:combination-suites": "vitest run --config vitest.config.ts tests/benchmarks/combination-suites.test.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests",
+    "test:combination-suites": "vitest run --config ../../vitest.config.ts --project fast tests/benchmarks/combination-suites.test.ts"
   },
   "dependencies": {
     "@ef-harness/corpus": "workspace:*",

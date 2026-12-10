@@ -14,8 +14,8 @@ import {
   JSON_RPC_METHOD_NOT_FOUND,
 } from "./errors.js";
 import { makeEvent, NormalizedRuntimeEventBus, textFromContent, usageFromUpdate } from "./events.js";
-import { LocalHarnessRunEngine } from "./harness.js";
-import type { HarnessRunPort } from "./harness.js";
+import { DeferredHarnessRunPort, resolveDefaultAcpHarness } from "./harness.js";
+import type { DefaultAcpHarness, HarnessRunPort } from "./harness.js";
 import { isAlive, settleJob, signalProcess } from "./job.js";
 import type { WindowsJobPort } from "./job.js";
 import { CoreSupervisionPolicy, OsWindowsJob, sharedAllowlistProxy } from "./os-boundary.js";
@@ -52,6 +52,8 @@ export interface GenericAcpAdapterOptions {
   readonly events?: NormalizedRuntimeEventBus;
   readonly jobs?: WindowsJobPort;
   readonly harness?: HarnessRunPort;
+  /** Explicit opt-in for unsandboxed command execution. The default is the sandboxed engine. */
+  readonly allowUnsandboxed?: boolean;
   readonly mcp?: LeasedMcpPort;
   readonly skills?: SkillMounterPort;
   readonly redactor?: PacketSecurityRedactorPort;
@@ -106,6 +108,7 @@ export class GenericAcpAdapter {
   private readonly policy: SupervisionPolicyPort;
   private readonly jobs: WindowsJobPort;
   private readonly harness: HarnessRunPort;
+  private harnessDiagnostic: DefaultAcpHarness | null = null;
   private readonly binder: AcpMcpAndSkillBinder;
   private readonly redactor: PacketSecurityRedactorPort;
   private readonly spawnProcess: (request: import("./spawn.js").AcpSpawnRequest) => AcpSpawnedProcess;
@@ -115,14 +118,29 @@ export class GenericAcpAdapter {
   private readonly sessions = new Map<string, LiveSession>();
   private proxyServer: AllowlistProxyServer | null = null;
 
+  /** The resolved default harness (mode and tier), or null until the first command has run. */
+  get harnessMode(): DefaultAcpHarness | null {
+    return this.harnessDiagnostic;
+  }
+
   constructor(options: GenericAcpAdapterOptions = {}) {
     this.profile = options.profile ?? ACP_RUNTIME_PROFILES.generic;
     this.policy = options.policy ?? new CoreSupervisionPolicy();
     this.eventsBus = options.events ?? new NormalizedRuntimeEventBus();
     this.jobs = options.jobs ?? new OsWindowsJob();
     this.redactor = options.redactor ?? new LocalPacketSecurityRedactor();
+    // Default: the sandboxed engine from the host tier selector. Unsandboxed only by explicit opt-in; with no tier, commands are refused.
     this.harness =
-      options.harness ?? new LocalHarnessRunEngine({ jobs: this.jobs, redact: (text) => this.redactor.redact(text) });
+      options.harness ??
+      new DeferredHarnessRunPort(async () => {
+        const resolved = await resolveDefaultAcpHarness({
+          allowUnsandboxed: options.allowUnsandboxed === true,
+          jobs: this.jobs,
+          redact: (text) => this.redactor.redact(text),
+        });
+        this.harnessDiagnostic = resolved;
+        return resolved.harness;
+      });
     this.turnLog = options.turnLog ?? new LocalTurnLog(this.redactor);
     this.binder = new AcpMcpAndSkillBinder(
       options.mcp ?? new LocalLeasedMcpServer(),
@@ -182,7 +200,7 @@ export class GenericAcpAdapter {
     readonly mode: "wrapped" | "stripped";
     readonly modeReason: string;
     readonly jobId: string;
-    readonly sandboxTier: "A";
+    readonly sandboxTier: "A" | "B" | "C" | "D" | "UNSANDBOXED";
     readonly proxyEndpoint: string;
     readonly mcpLeaseId: string;
     readonly mcpEndpoint: string;
@@ -193,6 +211,8 @@ export class GenericAcpAdapter {
     readonly nativeWeb: boolean;
     readonly environment: Readonly<Record<string, string>>;
   }> {
+    // Resolve the default harness before the first command, so a tier probe failure surfaces at session start.
+    if (this.harness instanceof DeferredHarnessRunPort) await this.harness.resolvePort();
     const session = await this.openSession(spec);
     try {
       const child = this.spawnProcess({
@@ -274,6 +294,13 @@ export class GenericAcpAdapter {
       const settled = transport.failure();
       if (settled) throw settled;
       const proxyEndpoint = await this.proxyEndpoint();
+      // The tier comes from the resolved harness. An injected harness has no diagnostic, so it reports UNSANDBOXED:
+      // this adapter does not claim a sandbox it cannot confirm.
+      const diagnosticTier = this.harnessDiagnostic?.tier;
+      const sandboxTier: "A" | "B" | "C" | "D" | "UNSANDBOXED" =
+        diagnosticTier === "A" || diagnosticTier === "B" || diagnosticTier === "C" || diagnosticTier === "D"
+          ? diagnosticTier
+          : "UNSANDBOXED";
       return {
         sessionId: session.id,
         agentSessionId: created.sessionId,
@@ -282,7 +309,7 @@ export class GenericAcpAdapter {
         mode: session.mode,
         modeReason: session.mode,
         jobId: session.jobId,
-        sandboxTier: "A" as const,
+        sandboxTier,
         proxyEndpoint,
         mcpLeaseId: session.leaseId ?? "",
         mcpEndpoint: proxyEndpoint,
@@ -411,6 +438,7 @@ export class GenericAcpAdapter {
   async dispose(): Promise<void> {
     const ids = [...this.sessions.keys()];
     for (const id of ids) await this.stop(id);
+    await this.harness.close?.();
     this.proxyServer = null;
   }
 

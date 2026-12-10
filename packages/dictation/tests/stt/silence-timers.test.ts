@@ -1,14 +1,18 @@
+// covers: AREA-DICTATION — exact 3s hint and 60s mic-off: shows the pause hint at 3s, keeps the mic, and continues the same draft at 8s
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIC_OFF_AFTER_SILENCE, PAUSED_LISTENING_HINT } from "../../src/stt/index.js";
+import { useTestClock, type TestClock } from "@ef-harness/test-kit";
 import { createSession, speechPcm, words } from "./support.js";
 
 describe("exact 3s hint and 60s mic-off", () => {
+  let clock: TestClock;
+
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it("shows the pause hint at 3s, keeps the mic, and continues the same draft at 8s", async () => {
-    vi.useFakeTimers();
+    clock = useTestClock();
     const { engine, decoder, composer, gpu } = createSession();
     decoder.queue(words("we should use sqlite"));
     decoder.queue(words("we should use sqlite"));
@@ -17,16 +21,16 @@ describe("exact 3s hint and 60s mic-off", () => {
     engine.pushPcm(speechPcm());
     expect(engine.snapshot().confirmed).toBe("we should use sqlite");
 
-    vi.advanceTimersByTime(2_999);
+    await clock.advance(2_999);
     expect(engine.snapshot().hint).toBeNull();
     expect(engine.snapshot().micOn).toBe(true);
 
-    vi.advanceTimersByTime(1);
+    await clock.advance(1);
     expect(engine.snapshot().hint).toBe(PAUSED_LISTENING_HINT);
     expect(engine.snapshot().micOn).toBe(true);
     expect(gpu.heldLeaseId()).not.toBeNull();
 
-    vi.advanceTimersByTime(5_000);
+    await clock.advance(5_000);
     expect(engine.snapshot().micOn).toBe(true);
     expect(engine.snapshot().hint).toBe(PAUSED_LISTENING_HINT);
     expect(composer.submitCount).toBe(0);
@@ -44,7 +48,7 @@ describe("exact 3s hint and 60s mic-off", () => {
   });
 
   it("turns the mic off at 60s, releases GPU priority, and keeps the draft", async () => {
-    vi.useFakeTimers();
+    clock = useTestClock();
     const { engine, decoder, composer, gpu, jobs } = createSession();
     decoder.queue(words("hello schema"));
     decoder.queue(words("hello schema"));
@@ -55,11 +59,11 @@ describe("exact 3s hint and 60s mic-off", () => {
     expect(jobId).not.toBeNull();
     expect(gpu.backgroundDeferred).toBe(true);
 
-    vi.advanceTimersByTime(3_000);
+    await clock.advance(3_000);
     expect(engine.snapshot().hint).toBe(PAUSED_LISTENING_HINT);
     expect(engine.snapshot().micOn).toBe(true);
 
-    vi.advanceTimersByTime(57_000);
+    await clock.advance(57_000);
     const parked = engine.snapshot();
     expect(parked.micOn).toBe(false);
     expect(parked.hint).toBeNull();
@@ -83,11 +87,11 @@ describe("exact 3s hint and 60s mic-off", () => {
   });
 
   it("turns a forgotten mic off at 60s even when nobody spoke", async () => {
-    vi.useFakeTimers();
+    clock = useTestClock();
     const { engine, gpu } = createSession();
     await engine.start();
     expect(engine.snapshot().micOn).toBe(true);
-    vi.advanceTimersByTime(60_000);
+    await clock.advance(60_000);
     expect(engine.snapshot().micOn).toBe(false);
     expect(engine.snapshot().status).toBe(MIC_OFF_AFTER_SILENCE);
     expect(engine.snapshot().gpuHeld).toBe(false);

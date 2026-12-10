@@ -67,7 +67,7 @@ export function probeOpenCodeBinary(
       version: null,
       supportsAcp: false,
       trust: "disabled",
-      message: "opencode binary was not found or did not print a version",
+      message: "The engine binary was not found or did not print a version",
     };
   }
   const help = runner.run(binaryPath, ["acp", "--help"]);
@@ -79,7 +79,7 @@ export function probeOpenCodeBinary(
       version,
       supportsAcp: false,
       trust: "disabled",
-      message: "opencode does not support the acp subcommand",
+      message: "The engine does not support the ACP subcommand",
     };
   }
   if (policy.denylist.includes(version)) {
@@ -88,7 +88,7 @@ export function probeOpenCodeBinary(
       version,
       supportsAcp: true,
       trust: "disabled",
-      message: `opencode ${version} is denylisted`,
+      message: `Engine ${version} is denylisted`,
     };
   }
   if (compareSemver(version, policy.minVersion) < 0) {
@@ -97,7 +97,7 @@ export function probeOpenCodeBinary(
       version,
       supportsAcp: true,
       trust: "disabled",
-      message: `Update opencode to >= ${policy.minVersion}`,
+      message: `Update the engine to >= ${policy.minVersion}`,
     };
   }
   if (policy.maxVersion && compareSemver(version, policy.maxVersion) > 0) {
@@ -106,7 +106,7 @@ export function probeOpenCodeBinary(
       version,
       supportsAcp: true,
       trust: "disabled",
-      message: `opencode ${version} is outside tested 2.x range (<= ${policy.maxVersion})`,
+      message: `Engine ${version} is outside tested 2.x range (<= ${policy.maxVersion})`,
     };
   }
   return {
@@ -114,6 +114,6 @@ export function probeOpenCodeBinary(
     version,
     supportsAcp: true,
     trust: "conformance_verified",
-    message: `opencode ${version} passed the minimum version gate`,
+    message: `Engine ${version} passed the minimum version gate`,
   };
 }

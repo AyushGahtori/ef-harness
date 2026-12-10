@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — DdlSafetyClassifier: separates additive, lock-hazard, and destructive statements
 import { describe, expect, it } from "vitest";
 import {
   DdlSafetyClassifier,

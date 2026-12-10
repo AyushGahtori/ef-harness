@@ -14,6 +14,7 @@ export class LastGoodPreviewFallbackStore implements LastGoodFallbackPort {
   constructor(
     private readonly directory: string,
     private readonly healthyBootWindowMs = HEALTHY_BOOT_WINDOW_MS,
+    private readonly crashDetectMs = CRASH_DETECT_MS,
   ) {
     this.load();
   }
@@ -63,7 +64,7 @@ export class LastGoodPreviewFallbackStore implements LastGoodFallbackPort {
       banner: restoreSha ? lastGoodBanner(restoreSha) : noLastGoodBanner(),
       stderrRedacted: input.redact(input.stderr),
       detectedWithinMs: input.detectedWithinMs,
-      withinCrashWindow: input.detectedWithinMs <= CRASH_DETECT_MS,
+      withinCrashWindow: input.detectedWithinMs <= this.crashDetectMs,
       reason: input.reason,
       actions: ["inspect_error", "send_error_to_fix"],
     };

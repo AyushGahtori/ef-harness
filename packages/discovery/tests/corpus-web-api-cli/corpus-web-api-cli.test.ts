@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — corpus web api cli: loads web, api, and cli packs through the quality validator
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import path from "node:path";

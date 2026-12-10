@@ -44,6 +44,12 @@ function assertStreamId(streamId: number): void {
  */
 export class FrameCodec {
   private pending: Uint8Array = new Uint8Array(0);
+  private readonly jsonHardLimit: number;
+
+  /** `jsonHardLimit` is the largest channel 0 frame this codec will buffer; a larger declared length throws. */
+  constructor(options: { readonly jsonHardLimit?: number } = {}) {
+    this.jsonHardLimit = options.jsonHardLimit ?? JSON_IPC_MAX_BYTES;
+  }
 
   encode(frame: EncodedFrame): Buffer {
     return FrameCodec.encode(frame);
@@ -97,9 +103,9 @@ export class FrameCodec {
     if (this.pending.byteLength < 4) return undefined;
     const view = new DataView(this.pending.buffer, this.pending.byteOffset, this.pending.byteLength);
     const declared = view.getUint32(0, false);
-    if (declared > JSON_IPC_MAX_BYTES) {
+    if (declared > this.jsonHardLimit) {
       this.reset();
-      throw new FrameTooLargeError(declared, null, JSON_IPC_MAX_BYTES);
+      throw new FrameTooLargeError(declared, null, this.jsonHardLimit);
     }
     if (this.pending.byteLength < 5) return undefined;
     const channel = view.getUint8(4);

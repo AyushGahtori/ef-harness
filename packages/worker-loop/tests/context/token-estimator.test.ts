@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — token estimator: is model-family aware and adds code, JSON, and safety headroom
 import { describe, expect, it } from "vitest";
 import { TokenEstimator } from "../../src/context/index.js";
 import { profile } from "./fixture.js";

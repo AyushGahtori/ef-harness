@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — EphemeralGitCredentialHelper: forbids embedded token remotes
 import { describe, expect, it } from "vitest";
 import { argvContainsToken, EphemeralGitCredentialHelper } from "../../src/github/credential-helper.js";
 
@@ -9,7 +10,7 @@ describe("EphemeralGitCredentialHelper", () => {
   });
 
   it("does not place tokens in argv", () => {
-    const argv = ["git", "push", "origin", "harness/f1"];
+    const argv = ["push", "origin", "harness/f1"];
     expect(argvContainsToken(argv)).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+// covers: AREA-STEER — SweepLeaseCoordinator: blocks overlapping new claims at intent while allowing disjoint claims
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -219,7 +220,6 @@ describe("DeterministicCodemodRunner + ts-morph", () => {
     expect(commentFile).toContain("getUser verbatim");
     expect(readFileSync(path.join(root, "module-00.ts"), "utf8")).toContain(`function ${newName}`);
     },
-    30_000,
   );
 });
 

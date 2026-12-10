@@ -1,7 +1,7 @@
 /** PlanningStage: master-plan compilation and idempotent commit helpers. */
 
-import { spawnSync } from "node:child_process";
 import { bindKnowledgeGraph } from "@ef-harness/db";
+import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import {
   FeaturePlanDatabase,
   MasterPlanStore,
@@ -35,6 +35,7 @@ import type {
 } from "./planning-stage.js";
 import { encodeBigInts, parseJsonRecord } from "./planning-stage-support.js";
 import { expandRequirementIds, isRequirementGroupId } from "./planning-leaf-tasks.js";
+import { leafResponsibilities } from "./planning-gate-repair.js";
 
 /** Persists the ownership map as node `plan:ownership` so later stages and the renderer can read it. */
 export function storeOwnershipNode(self: PlanningStage, map: OwnershipMap, plan: MasterPlan): void {
@@ -286,7 +287,7 @@ export function buildCompilationInput(
         level,
         writeScope: task.writeScope,
         primaryFiles: task.files,
-        responsibilities: [...task.behaviors],
+        responsibilities: leafResponsibilities(task),
         touches: task.touches,
         mustBandTokens: 400,
         mustTokenAttribution: implementedRequirementIds.map((reqId) => ({
@@ -452,22 +453,21 @@ export function readSliceGraphBase(
   return { nodes, edges };
 }
 
-export function workspaceHead(self: PlanningStage): string {
-  try {
-    const result = spawnSync("git", ["rev-parse", "HEAD"], {
-      cwd: self.workspaceDir,
-      encoding: "utf8",
-    });
-    const sha = (result.stdout ?? "").trim();
-    if (result.status === 0 && /^[0-9a-f]{40}$/i.test(sha)) return sha;
-  } catch (error) {
-    self.warn("planning-stage.workspace_head.failed", error);
-    return "HEAD";
+/** The workspace's HEAD commit, read without blocking the event loop. Falls back to "HEAD" when git cannot answer. */
+export async function workspaceHead(self: PlanningStage): Promise<string> {
+  const result = await runCommandAsync("git", ["rev-parse", "HEAD"], {
+    cwd: self.workspaceDir,
+    timeoutMs: 10_000,
+  });
+  const sha = result.stdout.trim();
+  if (result.status === 0 && /^[0-9a-f]{40}$/i.test(sha)) return sha;
+  if (result.status !== 0 && result.status !== null) {
+    self.warn("planning-stage.workspace_head.failed", new Error(result.stderr.trim() || `git exited ${String(result.status)}`));
   }
   return "HEAD";
 }
 
-export function compileBriefSafe(
+export async function compileBriefSafe(
   self: PlanningStage,
   base: { readonly nodes: SliceNode[]; readonly edges: SliceEdge[] },
   project: {
@@ -478,7 +478,7 @@ export function compileBriefSafe(
   taskId: string,
   tier: WorkerTier,
   writeScope: readonly string[],
-): CompiledTaskBrief | MustBandOversizeRefusal | null {
+): Promise<CompiledTaskBrief | MustBandOversizeRefusal | null> {
   const taskNode = base.nodes.find((node) => node.id === taskId);
   if (!taskNode) return null;
   const featureId = typeof taskNode.fields.feature === "string" ? taskNode.fields.feature : null;
@@ -499,7 +499,7 @@ export function compileBriefSafe(
             : "junior",
     featureId,
     baseBranch: "main",
-    baseCommit: self.workspaceHead(),
+    baseCommit: await self.workspaceHead(),
     epoch: 1,
   };
   return self.slicer.compileTaskBrief({ graph, project, tier });

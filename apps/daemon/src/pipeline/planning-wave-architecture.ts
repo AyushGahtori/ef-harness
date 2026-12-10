@@ -112,16 +112,22 @@ export async function synthesizeSingleWaveArchitecture(
       seenReqIds.add(req.id);
       return true;
     });
-    const featContracts = contracts.filter((c) => c.featureId === feature.id);
+    // Only contracts with a real HTTP route become endpoints. A route-less contract (for example the
+    // synthesized contract:auth-session) has no path, and screen-spec rejects an empty path.
+    const httpContracts = contracts.filter((c) => {
+      if (c.featureId !== feature.id) return false;
+      const route = c.route.trim();
+      return route.length > 0 && route.startsWith("/");
+    });
     const surface = feature.surface ?? "web";
     const endpoints: FeatureArchFeatureInput["endpoints"] =
       feature.endpoints && feature.endpoints.length > 0
         ? [...feature.endpoints]
-        : featContracts.length > 0
-          ? featContracts.map((c) => ({
+        : httpContracts.length > 0
+          ? httpContracts.map((c) => ({
               id: c.id,
-              method: "POST" as const,
-              path: c.route,
+              method: toEndpointMethod(c.method),
+              path: c.route.trim(),
               request: `${c.schemaName}Request`,
               response: `${c.schemaName}Response`,
               errors: ["400", "422"],
@@ -283,6 +289,17 @@ export async function synthesizeSingleWaveArchitecture(
     return { ...result, persisted: false, drafted };
   }
   return result;
+}
+
+type EndpointMethod = FeatureArchFeatureInput["endpoints"][number]["method"];
+
+/** The HTTP method a contract declares, when it is one the endpoint spec accepts; otherwise POST. */
+function toEndpointMethod(method: string | undefined): EndpointMethod {
+  const upper = method?.trim().toUpperCase();
+  if (upper === "GET" || upper === "POST" || upper === "PUT" || upper === "PATCH" || upper === "DELETE") {
+    return upper;
+  }
+  return "POST";
 }
 
 export function snapshotFeatureEdges(

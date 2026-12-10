@@ -50,6 +50,8 @@ import type { EmbedParams } from "./embed.js";
 import { ProjectsSurface } from "./projects-surface.js";
 import { renderXrayTabSurface } from "./xray-surface.js";
 import { renderCombinationTabSurface } from "./combination-surface.js";
+import { attachSwarmToBrowser, createSwarmRuntime, SWARM_SLOT } from "../swarm/swarmRuntime.js";
+import { browserReefViewStorage, CENTER_REEF_VIEWS, ReefViewStore, type ReefViewId } from "../swarm/reefViews.js";
 
 function liveEnvironment(
   shell: SingleAppShell,
@@ -134,8 +136,27 @@ export function createProductShell(
   shell.setCommandInterceptor((command) => projects.activate(command));
   // Only a page that shows the All projects tab polls the summary.
   if (embed === null || embed.tab === "projects") projects.start();
-  const slots = mountSlots(shell, pressure, projects);
+  // The Reef panel's view (Reef, Swarm, Office, Board), kept per project. In the embed, Office and Board fill the page
+  // below the switcher; in the full shell a choice of either switches the shell's own tab.
+  const embedded = embed !== null;
+  const reefViews = new ReefViewStore(browserReefViewStorage());
+  const chooseReefView = (view: ReefViewId): void => {
+    if (!embedded && CENTER_REEF_VIEWS.has(view)) {
+      shell.activate(`tab:${view}`);
+      onActivity();
+      return;
+    }
+    reefViews.select(view);
+  };
+  // A view change repaints the page at once (the shell repaints on port activity otherwise).
+  reefViews.subscribe(() => {
+    shell.refreshView();
+    onActivity();
+  });
+  const slots = mountSlots(shell, pressure, projects, { views: reefViews, embedded });
   shell.registerSlots(slots);
+  // Reef swarm panel: subscribes to the live swarm stream and mounts its React island into the "swarm" tab.
+  attachSwarmToBrowser(createSwarmRuntime({ live, shell, views: reefViews, chooseView: chooseReefView }));
   shell.openInspector({ kind: "worker", id: "m1-worker", title: "Worker" });
   return { shell, live };
 }
@@ -144,6 +165,7 @@ function mountSlots(
   shell: SingleAppShell,
   pressure: MemoryPressureHysteresis,
   projects: ProjectsSurface,
+  reef: { readonly views: ReefViewStore; readonly embedded: boolean },
 ): ShellSlotRegistry {
   const presets = new PhaseLayoutPresetManager();
   const environment = liveEnvironment(shell, pressure);
@@ -192,7 +214,7 @@ function mountSlots(
   const connections = new ConnectionsManagementScreen({ width: 1280, theme: "light" });
   const inspector = new WorkerInspectorPanel(idleInspectorDeps());
   const diagnostics = diagnosticsHealthSlot();
-  return {
+  const slots: ShellSlotRegistry = {
     phasePreset: {
       ownerTask: "Task 123",
       hintsFor: () => ({ centerTab: "office" }),
@@ -277,6 +299,24 @@ function mountSlots(
         ownerTask: "Fusion M1",
         render: () => htmlSection("all-projects", projects.render(), { "data-projects-loaded": String(projects.loaded) }),
       },
+      swarm: {
+        ownerTask: "Reef phase 1",
+        // The React island (switcher, and the Reef or Swarm view) mounts into the placeholder. In the embed, Office or
+        // Board is this page's own surface below it, rendered from the same slot the shell uses for that tab.
+        render: (model) => {
+          const view = reef.views.getView();
+          const center = reef.embedded && (view === "office" || view === "board") ? slots.center?.[view] : undefined;
+          return createElement(
+            "div",
+            { "data-reef-page": view },
+            htmlSection(
+              "swarm",
+              `<div data-preserve-slot="${SWARM_SLOT}" data-swarm-mount="placeholder" role="status">The Reef panel is loading.</div>`,
+            ),
+            center ? center.render(model) : null,
+          );
+        },
+      },
       xray: {
         ownerTask: "Brownfield B3",
         render: (model) => htmlSection("xray", renderXrayTabSurface(model.xray)),
@@ -296,6 +336,7 @@ function mountSlots(
       },
     },
   };
+  return slots;
 }
 
 function htmlSection(

@@ -1,3 +1,4 @@
+// covers: AREA-RUNTIME — c56 adapter contract
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { assertAgentRuntimeAdapter } from "../../src/core/interface.js";

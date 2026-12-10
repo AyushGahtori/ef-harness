@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — blindness firewall and adapter audit: strips nested expect, expected, expectedOutput, rubric, and oracle fields
 import { describe, expect, it } from "vitest";
 import {
   applyBinderWrites,

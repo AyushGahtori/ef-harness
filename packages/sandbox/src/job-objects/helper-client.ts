@@ -317,6 +317,11 @@ export class Win32HelperClient {
         if (message["ok"] !== true) {
           const detail = typeof message["error"] === "string" ? message["error"] : "helper request failed";
           const win32 = message["win32"];
+          const code = message["code"];
+          if (typeof code === "string") {
+            reject(new JobObjectError(code, detail, typeof win32 === "number" ? win32 : undefined));
+            return;
+          }
           if (typeof win32 === "number") reject(new JobObjectError("win32", detail, win32));
           else reject(new JobObjectError("win32", detail));
           return;

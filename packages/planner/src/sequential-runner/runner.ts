@@ -2,7 +2,7 @@ import { NativeWorkerLoop } from "@ef-harness/worker-loop";
 
 import { AttemptBriefMaterializer, LocalKnowledgePacketSlicer } from "./brief.js";
 import { KernelEventBus } from "./event-bus.js";
-import { GitWorkspace } from "./git-workspace.js";
+import type { WorkspacePort } from "./workspace-port.js";
 import {
   FinalWaveAdvancement,
   HarnessCleanVerifier,
@@ -56,7 +56,7 @@ interface Hint {
 
 export interface SequentialRunnerDependencies {
   db: StateDb;
-  git: GitWorkspace;
+  git: WorkspacePort;
   worker: NativeWorkerLoopPort;
   bus?: KernelEventBus;
   slicer?: KnowledgePacketSlicerPort;
@@ -95,7 +95,7 @@ export class SequentialBuildRunner {
   idleWaits = 0;
 
   private readonly db: StateDb;
-  private readonly git: GitWorkspace;
+  private readonly git: WorkspacePort;
   private readonly worker: NativeWorkerLoopPort;
   private readonly verifier: CleanVerifierHarnessPort;
   private readonly audit: StaticAuditPort;
@@ -245,7 +245,7 @@ export class SequentialBuildRunner {
     const controller = new AbortController();
     this.attemptAbort = controller;
     if (this.stopRequested) controller.abort();
-    const slot = this.git.checkout(task.branch, opened.attemptId);
+    const slot = await this.git.checkout(task.branch, opened.attemptId);
     let reservationClose: "settle" | "release" | "keep" = "release";
     let cost = 0;
     try {
@@ -392,7 +392,7 @@ export class SequentialBuildRunner {
       return { close: "settle", cost: result.costMicroUsd };
     }
     this.db.beginVerification(task.id, open.attemptId, open.epoch);
-    const verifySlot = this.git.checkout(candidate, `verify-${open.attemptId}`);
+    const verifySlot = await this.git.checkout(candidate, `verify-${open.attemptId}`);
     try {
       const audit = await this.audit.audit({ taskId: task.id, diff, worktree: verifySlot });
       if (!audit.pass) {
@@ -473,7 +473,7 @@ export class SequentialBuildRunner {
       }
       this.persist(receipt, "ACCEPTED", landed.sha);
       this.emit(task.id, "ACCEPTED", open.attemptId, task.branch, landed.sha);
-      const smokeSlot = this.git.checkout(task.branch, `smoke-${open.attemptId}`);
+      const smokeSlot = await this.git.checkout(task.branch, `smoke-${open.attemptId}`);
       try {
         const smoke = await this.smoke.run(smokeSlot, this.smokeTimeoutMs);
         receipt.smokeMs = smoke.smokeMs;

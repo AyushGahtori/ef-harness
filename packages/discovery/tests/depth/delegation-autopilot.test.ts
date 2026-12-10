@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — accept all recommended and autopilot: delegates the two normal questions and keeps the payments must-ask visible
 import { afterEach, describe, expect, it } from "vitest";
 import { DepthSession, openDepthKnowledgeGraph } from "../../src/depth/index.js";
 import type { DepthCatalogEntry } from "../../src/depth/index.js";

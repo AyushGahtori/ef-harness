@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — checkpoint crash recovery: resumes a %s crash to the same final files and contiguous steps
 import { describe, expect, it } from "vitest";
 import type { CrashInjectorPort } from "../../src/executor/ports.js";
 import {

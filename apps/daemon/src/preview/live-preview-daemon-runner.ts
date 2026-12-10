@@ -29,6 +29,17 @@ type Probe =
       readonly reason: "exit_nonzero" | "health_timeout" | "startup_crash";
     };
 
+/** Test seam: production default remains {@link HEALTH_PROBE_FAIL_MS} (20s). */
+let firstBootProbeFloorMsOverride: number | undefined;
+
+export function setFirstBootProbeFloorMsForTests(ms: number | undefined): void {
+  firstBootProbeFloorMsOverride = ms;
+}
+
+export function firstBootProbeFloorMs(): number {
+  return firstBootProbeFloorMsOverride ?? HEALTH_PROBE_FAIL_MS;
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -337,7 +348,7 @@ export class LivePreviewDaemonRunner {
     const hasLastGood = this.deps.fallback.current(this.deps.projectId) !== null;
     const healthProbeMs =
       options.isFallback || !hasLastGood
-        ? Math.max(this.deps.timings.healthProbeFailMs, HEALTH_PROBE_FAIL_MS)
+        ? Math.max(this.deps.timings.healthProbeFailMs, firstBootProbeFloorMs())
         : this.deps.timings.healthProbeFailMs;
     const probe = await this.waitForHealth(this.port, job, started, sha, healthProbeMs);
     if (probe.ok) {

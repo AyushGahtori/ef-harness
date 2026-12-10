@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — native worker loop runAttempt: completes read, edit, run, and submit with checkpoints and a code handoff
 import { describe, expect, it } from "vitest";
 import { generateHandoffNote } from "../../src/executor/handoff-note.js";
 import { reconstructProviderItems } from "../../src/executor/memory-coordinator.js";

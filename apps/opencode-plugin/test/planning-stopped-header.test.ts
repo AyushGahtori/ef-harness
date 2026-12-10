@@ -16,7 +16,8 @@ function headerWith(phase: string, snapshot: unknown, planningStopped?: () => bo
     projectScope: null,
     call: vi.fn(async (method: string) => {
       calls.push(method);
-      if (method === "snapshot.get") return snapshot;
+      // The saved-plan read is `plan.get` (B8.3): it answers the plan section alone.
+      if (method === "plan.get") return { plan: (snapshot as { sections?: { plan?: unknown } }).sections?.plan };
       if (method === "budget.status") return { spentMicroUsd: 0 };
       return {};
     }),
@@ -47,7 +48,8 @@ describe("the header after planning failed", () => {
     const status = await handlers.status();
 
     expect(status.phase).toBe("planning_stopped");
-    expect(calls).toContain("snapshot.get");
+    expect(calls).toContain("plan.get");
+    expect(calls).not.toContain("snapshot.get");
   });
 
   it("reads Discovering when the saved plan is not rejected", async () => {

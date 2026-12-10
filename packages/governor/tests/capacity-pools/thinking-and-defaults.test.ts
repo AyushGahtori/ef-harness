@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — capacity defaults and thinking pool: sizes the three pools from RAM class
 import { describe, expect, it } from "vitest";
 import {
   AGING_WINDOW_MS,

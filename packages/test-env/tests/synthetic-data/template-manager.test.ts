@@ -1,8 +1,10 @@
+// covers: AREA-TESTENV — template manager: builds are single-flight, a failed build is retried, and waits use a fake clock
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { useTestClock, type TestClock } from "@ef-harness/test-kit";
 import {
   SimulatedEmbeddedPostgres,
   TemplateDatabaseManager,
@@ -114,7 +116,7 @@ describe("template database manager", () => {
       buildGate: async () => {
         current += 1;
         maxConcurrent = Math.max(maxConcurrent, current);
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await clock.advance(30);
         current -= 1;
       },
     });
@@ -184,11 +186,16 @@ function tempDir(): string {
   return directory;
 }
 
+let clock: TestClock;
+beforeEach(() => {
+  clock = useTestClock();
+});
+
 async function waitFor(predicate: () => boolean): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > 2000) throw new Error("timed out waiting for template build");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await clock.advance(5);
   }
 }
 

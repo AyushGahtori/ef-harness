@@ -10,6 +10,13 @@ import {
   MustAskPolicyFloor,
   ReadinessCalculator,
   StageDepthController,
+  WHICH_PRODUCT_QUESTION,
+  describePlanningChange,
+  existingCodeQuestion,
+  type ExistingCodeScan,
+  isTaskInstruction,
+  settleExistingCodeAnswer,
+  shouldAskWhichProduct,
   type DecisionRecord,
   type DepthCatalogEntry,
   type OpeningReviewResult,
@@ -45,7 +52,9 @@ import {
   NO_PROVIDER_KEY_NOTICE,
   readAutopilotState,
   readOpeningReviewSnapshot,
+  settledPurposeText,
   toChatLine,
+  usableTurnIds,
   withDatabaseSync,
 } from "./discovery-controller-support.js";
 import { type DepthRuntime, StateDbDepthDecisionStore } from "./discovery-depth-store.js";
@@ -55,6 +64,12 @@ import {
   readStringListMeta,
 } from "./discovery-catalog.js";
 import { emptySnapshotSection, toDiscoveryReadiness } from "./discovery-readiness.js";
+import {
+  META_EXISTING_CODE_SUMMARY,
+  markExistingCodeAsked,
+  readExistingCodeSnapshot,
+  recordExistingCodeChoice,
+} from "./discovery-existing-code.js";
 import {
   acceptRecommended,
   answer,
@@ -82,6 +97,7 @@ import {
   runProjectLocalCriticIfNeeded,
   writeCriticFailure,
 } from "./discovery-controller-critic.js";
+import { chatNoReplyError } from "./discovery-controller-support.js";
 export {
   NO_PROVIDER_KEY_NOTICE,
   acceptRecommendedNotice,
@@ -89,7 +105,12 @@ export {
 } from "./discovery-controller-support.js";
 
 export interface DiscoveryBusEvent {
-  readonly type: "discovery.card" | "discovery.readiness" | "discovery.chosenForYou" | "discovery.activity";
+  readonly type:
+    | "discovery.card"
+    | "discovery.readiness"
+    | "discovery.chosenForYou"
+    | "discovery.activity"
+    | "discovery.answered";
   readonly payload: Record<string, unknown>;
 }
 
@@ -102,6 +123,11 @@ export interface DiscoveryControllerOptions {
   readonly onEvents?: (events: readonly DiscoveryBusEvent[]) => void;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
+  /**
+   * Reads one folder (no recursion) for "read my existing code" (E6). Undefined until the folder scan RPC exists: the
+   * discovery then says reading is not available and starts fresh.
+   */
+  readonly scanExistingCode?: ((path: string) => Promise<ExistingCodeScan>) | undefined;
 }
 
 export interface DiscoveryChatLine {
@@ -137,9 +163,12 @@ export class DiscoveryController {
   private readonly onEvents: ((events: readonly DiscoveryBusEvent[]) => void) | undefined;
   readonly onLog: DiscoveryControllerOptions["onLog"];
   readonly flightRecorder: FlightRecorder | undefined;
+  private readonly scanExistingCode: ((path: string) => Promise<ExistingCodeScan>) | undefined;
   lastCriticTrace: { ran: boolean; kept: number; dropped: number } = { ran: false, kept: 0, dropped: 0 };
   private readonly answerQueues = new Map<string, Promise<unknown>>();
   readonly recentAnswerKeys = new Map<string, CachedAnswerResult>();
+  /** Why the last model creation failed (null when it succeeded or no key was saved), so chat can say why it cannot reply. */
+  lastOrchestratorFailure: unknown = null;
 
   constructor(options: DiscoveryControllerOptions) {
     this.projectRuntime = options.projectRuntime;
@@ -150,6 +179,7 @@ export class DiscoveryController {
     this.onEvents = options.onEvents;
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
+    this.scanExistingCode = options.scanExistingCode;
   }
 
   async clearSessionCache(): Promise<void> {
@@ -175,10 +205,15 @@ export class DiscoveryController {
       .map(toChatLine);
   }
 
+  /**
+   * `threadId` is the chat thread (OpenCode session) the message came from. Every model read of the transcript is scoped
+   * to it, so one folder's chats do not share a discovery transcript (BUG-030). Null: a request with no thread id.
+   */
   async handleUserMessage(
     rawText: string,
     target: string | null,
     opId: string,
+    threadId: string | null = null,
   ): Promise<DiscoveryChatResult> {
     const text = rawText.trim().slice(0, 4_000);
     const runtime = await this.ensureProject();
@@ -204,31 +239,41 @@ export class DiscoveryController {
       };
     }
 
+    // E6: the owner's answer to "read the existing code?" is settled before any model work. Opening a folder never
+    // scans it; only a "read" answer calls the scan port, once, with the chosen path. A scan is not a model call.
+    const folder = readExistingCodeSnapshot(runtime);
+    const folderAnswer = await settleExistingCodeAnswer(
+      { text, folder: folder.folder, state: folder.state },
+      {
+        scan: this.scanExistingCode,
+        recordChoice: (choice) => recordExistingCodeChoice(runtime, choice),
+        saveSummary: (summary) => runtime.stateDb.setMeta(META_EXISTING_CODE_SUMMARY, summary),
+      },
+    );
+
     const orchestrator = await this.tryCreateOrchestrator();
     if (!orchestrator) {
-      this.projectRuntime.completeAssistantTurn(opId, { text: NO_PROVIDER_KEY_NOTICE });
-      return {
-        accepted: true,
-        messages: this.listChatMessages(),
-        reply: null,
-        discovery: this.snapshotSectionSync(),
-        turnId: begun.assistant.id,
-      };
+      // The chat turn records the reason and fails the RPC, so the composer shows why there is no reply.
+      throw chatNoReplyError(this.lastOrchestratorFailure);
     }
 
+    // Before the first threaded turn is written: the first thread to speak in a project takes over the legacy turns.
+    if (threadId !== null) runtime.discovery.repo.claimLegacyTurns(threadId);
+    const purposeBefore = settledPurposeText(runtime);
     const sendResult = await runtime.discovery.sendAsync({
       workItemId: runtime.workItemId,
       text,
       target,
       opId,
+      threadId,
     });
 
     const catalogData = buildCatalogPack(
       runtime.discovery.repo.listDecisions(),
       readProjectLocalQuestions(runtime.stateDb),
     );
-    const depth = this.buildDepthRuntime(runtime, catalogData, text);
-    const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns());
+    const depth = this.buildDepthRuntime(runtime, catalogData, text, threadId);
+    const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
 
     const startedAt = this.now();
     try {
@@ -246,6 +291,7 @@ export class DiscoveryController {
         catalogData,
         text,
         sendResult.turnId,
+        threadId,
       );
 
       const delegatedFromOpening = this.recordOpeningDelegations(
@@ -264,7 +310,7 @@ export class DiscoveryController {
         detail: "Evaluating open scope criteria",
         startedAt,
       });
-      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript);
+      await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId);
       this.reconcileDelegatedDefaultsFromText(runtime, userTranscript);
 
       this.emitActivity(runtime.workItemId, {
@@ -274,13 +320,19 @@ export class DiscoveryController {
         detail: "Matching domain packs and seam rules",
         startedAt,
       });
-      await this.activateCorpusAndSeamsAndCritic(runtime, userTranscript, openingReview, startedAt);
+      await this.activateCorpusAndSeamsAndCritic(
+        runtime,
+        userTranscript,
+        openingReview,
+        startedAt,
+        usableTurnIds(runtime, threadId),
+      );
       const enrichedCatalog = buildCatalogPack(
         runtime.discovery.repo.listDecisions(),
         readProjectLocalQuestions(runtime.stateDb),
       );
-      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, text);
-      const autoDelegated = this.applyAskValueDelegation(runtime, enrichedDepth, enrichedCatalog, userTranscript);
+      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, text, threadId);
+      const autoDelegated = this.applyAskValueDelegation(runtime, enrichedDepth, enrichedCatalog, userTranscript, threadId);
 
       this.emitActivity(runtime.workItemId, {
         active: true,
@@ -291,7 +343,26 @@ export class DiscoveryController {
       });
       const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
       const snapshot = this.snapshotSectionSync();
-      const reply = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness);
+      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness);
+      // WP11: a replaced purpose is named once, and an instruction with no product asks which product to plan, once per thread.
+      const planningLine = describePlanningChange(purposeBefore, settledPurposeText(runtime));
+      const askWhichProduct = shouldAskWhichProduct({
+        turnText: text,
+        purposeSettled: settledPurposeText(runtime) !== null,
+        askedBefore: runtime.discovery.repo
+          .listTurns({ threadId })
+          .some((turn) => turn.author === "developer" && turn.id !== sendResult.turnId && isTaskInstruction(turn.text)),
+      });
+      // E6: the existing-code question is asked once, in the reply, after the answer (if any) was settled above.
+      const folderQuestion = existingCodeQuestion({
+        text,
+        folder: folder.folder,
+        state: readExistingCodeSnapshot(runtime).state,
+      });
+      if (folderQuestion !== null) markExistingCodeAsked(runtime);
+      const reply = [folderAnswer.line, planningLine, base, folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
+        .filter((part): part is string => part !== null)
+        .join(" ");
 
       this.projectRuntime.completeAssistantTurn(opId, {
         text: reply,
@@ -444,8 +515,10 @@ export class DiscoveryController {
   async tryCreateOrchestrator(): Promise<DiscoveryPromptOrchestrator | null> {
     try {
       const models = await this.modelGateway.discoveryModels();
+      this.lastOrchestratorFailure = null;
       return new DiscoveryPromptOrchestrator(models);
     } catch (error) {
+      this.lastOrchestratorFailure = error;
       this.onLog?.("error", "discovery.models_unavailable", {
         errorMessage: error instanceof Error ? error.message : String(error),
       });
@@ -460,8 +533,9 @@ export class DiscoveryController {
     catalogData: CatalogPackData,
     latestText: string,
     turnId: string,
+    threadId: string | null,
   ): Promise<OpeningReviewResult | null> {
-    return runOpeningStep(this, runtime, orchestrator, depth, catalogData, latestText, turnId);
+    return runOpeningStep(this, runtime, orchestrator, depth, catalogData, latestText, turnId, threadId);
   }
 
   private recordOpeningDelegations(
@@ -489,8 +563,9 @@ export class DiscoveryController {
     depth: DepthRuntime,
     catalogData: CatalogPackData,
     transcript: string,
+    threadId: string | null,
   ): Promise<void> {
-    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript);
+    return runSilentBatchLoop(this, runtime, orchestrator, depth, catalogData, transcript, threadId);
   }
 
   verifyThroughEntailmentGate(
@@ -499,8 +574,9 @@ export class DiscoveryController {
     catalogData: CatalogPackData,
     proposal: { readonly decisionId: string; readonly criterionId: string; readonly basis: "explicit" | "derived"; readonly value: string; readonly evidence: readonly { readonly turn: string; readonly start: number; readonly end: number; readonly quote: string }[]; readonly rule: string | null; readonly premises: readonly string[]; },
     entry: DepthCatalogEntry,
+    threadId: string | null,
   ): Promise<"settled" | "conflict" | "pending_verification" | "open" | "rejected"> {
-    return verifyThroughEntailmentGate(this, runtime, orchestrator, catalogData, proposal, entry);
+    return verifyThroughEntailmentGate(this, runtime, orchestrator, catalogData, proposal, entry, threadId);
   }
 
   refreshVisibleQuestionCard(
@@ -531,14 +607,19 @@ export class DiscoveryController {
     );
   }
 
+  /**
+   * `threadId` scopes the user turns the must-ask floor reads. Omitted: every thread's turns (the stage and controls
+   * reads, which judge no answer).
+   */
   buildDepthRuntime(
     runtime: ActiveProjectRuntime,
     catalogData: CatalogPackData,
     userText = "",
+    threadId?: string | null,
   ): DepthRuntime {
     const catalog = new CatalogIndex(catalogData.depthCatalog);
     const floor = new MustAskPolicyFloor(userText);
-    for (const turn of runtime.discovery.repo.listTurns()) {
+    for (const turn of runtime.discovery.repo.listTurns(threadId === undefined ? undefined : { threadId })) {
       if (turn.author === "developer") floor.noteUserText(turn.text);
     }
     const store = new StateDbDepthDecisionStore(
@@ -634,6 +715,15 @@ export class DiscoveryController {
     ]);
   }
 
+  /**
+   * The user answered a discovery question with `text`. The swarm log records it as a board post to discovery
+   * and resumes the discovery worker. Published on the same bus as the other discovery events.
+   */
+  emitDiscoveryAnswered(workItemId: string, questionId: string, text: string): void {
+    if (!this.onEvents) return;
+    this.onEvents([{ type: "discovery.answered", payload: { workItemId, questionId, text } }]);
+  }
+
   emitDiscoveryUpdates(
     workItemId: string,
     snapshot: DiscoverySnapshotSection,
@@ -689,8 +779,16 @@ export class DiscoveryController {
     userTranscript: string,
     openingReview: OpeningReviewResult | null,
     startedAt = this.now(),
+    sourceTurnIds: readonly string[] = [],
   ): Promise<void> {
-    return activateCorpusAndSeamsAndCritic(this, runtime, userTranscript, openingReview, startedAt);
+    return activateCorpusAndSeamsAndCritic(
+      this,
+      runtime,
+      userTranscript,
+      openingReview,
+      startedAt,
+      sourceTurnIds,
+    );
   }
 
   applyNegativeConstraintsToOpenDecisions(
@@ -705,6 +803,7 @@ export class DiscoveryController {
     userTranscript: string,
     negativeConstraints: readonly string[],
     startedAt = this.now(),
+    sourceTurnIds: readonly string[] = [],
   ): Promise<void> {
     return runProjectLocalCriticIfNeeded(
       this,
@@ -712,6 +811,7 @@ export class DiscoveryController {
       userTranscript,
       negativeConstraints,
       startedAt,
+      sourceTurnIds,
     );
   }
 
@@ -728,7 +828,8 @@ export class DiscoveryController {
     depth: DepthRuntime,
     catalogData: CatalogPackData,
     userTranscript: string,
+    threadId: string | null,
   ): string[] {
-    return applyAskValueDelegation(this, runtime, depth, catalogData, userTranscript);
+    return applyAskValueDelegation(this, runtime, depth, catalogData, userTranscript, threadId);
   }
 }

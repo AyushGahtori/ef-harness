@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — brand assets and bug intake on ProjectStateDb: strips SVG script and onerror, stores the bytes in CasBlobStore, and records an asset node
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

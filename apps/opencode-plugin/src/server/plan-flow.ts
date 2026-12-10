@@ -51,6 +51,18 @@ export interface StartResult {
   readonly message: string;
 }
 
+/**
+ * Runs planning again from where it stopped: harnessd reuses the saved spec, research, architecture and every feature or
+ * task already done, so only the unfinished part is paid for. Used by the Retry form and by `/retry`.
+ */
+export async function retryPlanning(client: HarnessdClient): Promise<{ readonly triggered: boolean; readonly message: string }> {
+  const result = rec(await client.call("plan.retry", { wait: false }, { timeoutMs: 120_000 }));
+  if (result.alreadyRunning === true) return { triggered: false, message: "Planning is already running. I will post progress here." };
+  return result.triggered === false
+    ? { triggered: false, message: "Planning could not be restarted yet." }
+    : { triggered: true, message: "Planning restarted from where it stopped. I will post progress here." };
+}
+
 /** The explicit "Start build" click: approve the plan preview, then ask the coordinator to run. */
 export async function startBuild(client: HarnessdClient): Promise<StartResult> {
   const plan = readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }));

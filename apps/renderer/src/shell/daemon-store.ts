@@ -4,14 +4,16 @@ import {
   DiscoveryReadinessSchema,
   DiscoverySnapshotSectionSchema,
   ModelRoutingSnapshotSectionSchema,
+  ProjectSnapshotInfoSchema,
+} from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
+import {
   PlanPreviewSnapshotSectionSchema,
   PlanSnapshotSectionSchema,
-  ProjectSnapshotInfoSchema,
   RuntimeSnapshotSectionSchema,
   SteeringSnapshotSectionSchema,
   WelcomeBackSnapshotSectionSchema,
-  normalizeGovernorPressure,
-} from "@ef-harness/shared-contracts";
+} from "@ef-harness/shared-contracts/packets/build-pipeline-rpc.js";
+import { normalizeGovernorPressure } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
 import { parseXraySnapshot, type XraySnapshotView } from "../app/xray-surface.js";
 import { parseCombinationSnapshot, type CombinationSnapshotView } from "../app/combination-surface.js";
 import {
@@ -329,6 +331,7 @@ export class DaemonStore {
   private frame: number | null = null;
   private inputAt: number | null = null;
   private listeners = new Set<() => void>();
+  private eventListeners = new Set<(event: DaemonEvent) => void>();
 
   constructor(private readonly options: DaemonStoreOptions) {
     this.viewState = cloneSnapshot(options.initial);
@@ -356,6 +359,14 @@ export class DaemonStore {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  /** Each daemon event after it is applied to the view, in arrival order (BUG-020/BUG-023 canvas refresh). */
+  subscribeEvents(listener: (event: DaemonEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
     };
   }
 
@@ -670,6 +681,7 @@ export class DaemonStore {
     if (this.frame !== null) this.options.clock.cancelFrame(this.frame);
     this.frame = null;
     this.listeners.clear();
+    this.eventListeners.clear();
   }
 
   private flush(paintAt: number): void {
@@ -679,6 +691,7 @@ export class DaemonStore {
     const workStart = performance.now();
     for (const event of batch) {
       this.apply(event);
+      for (const listener of this.eventListeners) listener(event);
       if (event.type.startsWith("combination.")) {
         this.viewState = {
           ...this.viewState,
@@ -1030,6 +1043,10 @@ export class DaemonStoreProvider {
 
   subscribe(listener: () => void): () => void {
     return this.store.subscribe(listener);
+  }
+
+  subscribeEvents(listener: (event: DaemonEvent) => void): () => void {
+    return this.store.subscribeEvents(listener);
   }
 }
 

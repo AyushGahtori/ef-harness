@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { dependencyStoreRootOf, removeWarmPool } from "@ef-harness/planner";
 import {
   APP_SUPPORTED_SCHEMA_VERSION,
   DEFAULT_APP_VERSION,
@@ -19,8 +20,10 @@ import {
   DiscoverySessionManager,
   FileDraftStore,
   assertDecisionFields,
+  claimLegacyTurnsStatement,
   decisionFieldsJson,
   localContentHash,
+  turnThreadScope,
   type DecisionFields,
   type DiscoveryModelPort,
   type DraftStore,
@@ -29,6 +32,8 @@ import {
 } from "@ef-harness/discovery";
 import { initializeNewRepo } from "@ef-harness/git-engine";
 import { scopedProjectId } from "./project-scope.js";
+import { META_CHOSEN_FOLDER } from "../discovery/discovery-existing-code.js";
+import { allocateSubfolder, classifyWorkspace, sameFolder, slugForTitle } from "./workspace-choice.js";
 import { repriceStaleDeepSeekReceipts } from "../models/model-gateway.js";
 
 export const PROJECT_PIPELINE_PHASES = [
@@ -42,6 +47,8 @@ export const PROJECT_PIPELINE_PHASES = [
   "verifying",
   "complete",
   "paused",
+  // A failed or stalled run: not a discovery gap, and not auto-run again. Retry is accepted from here.
+  "stopped",
 ] as const;
 
 export type ProjectPipelinePhase = (typeof PROJECT_PIPELINE_PHASES)[number];
@@ -188,6 +195,8 @@ const PHASE_TO_PROJECT_STATE: Readonly<Record<Exclude<ProjectPipelinePhase, "pau
   building: "WAVES",
   verifying: "COMPLETION",
   complete: "LANDED",
+  // Stopped keeps the planning state: a failed run's Retry resumes from planning checkpoints.
+  stopped: "PHASE0",
 };
 
 const COUNTABLE_TABLES = new Set([
@@ -255,8 +264,10 @@ export class ProjectRuntimeManager {
 
   async createProject(input: CreateProjectInput): Promise<ActiveProjectRuntime> {
     this.assertOpen();
-    const resolvedWorkspace = validateWorkspaceInput(input.workspaceDir);
     const title = validateTitle(input.title);
+    const placed = this.placeNewWorkspace(validateWorkspaceInput(input.workspaceDir), title);
+    if (placed.kind === "existing") return this.openProject({ workspaceDir: placed.workspaceDir });
+    const resolvedWorkspace = placed.workspaceDir;
     ensureDirectory(resolvedWorkspace);
     if (!fs.existsSync(path.join(resolvedWorkspace, ".git"))) {
       await initializeNewRepo({
@@ -292,7 +303,31 @@ export class ProjectRuntimeManager {
       allowCreateWorkItem: true,
     });
     this.markActive(handle, broker);
-    return this.snapshotOf(handle);
+    const created = this.snapshotOf(handle);
+    // E7: a subfolder means the owner chose a parent folder; record it for the existing-code question.
+    if (placed.kind === "subfolder") created.stateDb.setMeta(META_CHOSEN_FOLDER, validateWorkspaceInput(input.workspaceDir));
+    return created;
+  }
+
+  /**
+   * Where a new project's workspace goes (owner decision). A folder that already is a project (a record, or its own state)
+   * is used as it is, and so is an empty folder. A folder with other entries gets its own subfolder, unless one of its
+   * projects already exists, which is then returned: reopening the folder is idempotent. Existing projects never move.
+   */
+  private placeNewWorkspace(
+    folder: string,
+    title: string | null,
+  ): { readonly kind: "use" | "existing" | "subfolder"; readonly workspaceDir: string } {
+    const broker = this.requireBroker();
+    const ownState = fs.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath);
+    if (ownState || broker.findProjectByPath(folder) !== null) return { kind: "use", workspaceDir: folder };
+    if (classifyWorkspace(folder) === "empty") return { kind: "use", workspaceDir: folder };
+    const child = [...broker.listProjects()]
+      .filter((record) => record.status !== "removed" && fs.existsSync(record.path) && sameFolder(path.dirname(record.path), folder))
+      .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
+    if (child) return { kind: "existing", workspaceDir: child.path };
+    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs.existsSync(candidate) || broker.findProjectByPath(candidate) !== null);
+    return { kind: "subfolder", workspaceDir };
   }
 
   async openProject(
@@ -300,10 +335,21 @@ export class ProjectRuntimeManager {
     options: { readonly foreground?: boolean } = {},
   ): Promise<ActiveProjectRuntime> {
     this.assertOpen();
-    const resolvedWorkspace = validateWorkspaceInput(input.workspaceDir);
-    if (!fs.existsSync(resolvedWorkspace) || !fs.statSync(resolvedWorkspace).isDirectory()) {
-      throw new Error(`Project workspace directory does not exist: ${resolvedWorkspace}`);
+    const folder = validateWorkspaceInput(input.workspaceDir);
+    if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
+      throw new Error(`Project workspace directory does not exist: ${folder}`);
     }
+    if (this.requireBroker().findProjectByPath(folder) === null) {
+      const placed = this.placeNewWorkspace(folder, null);
+      if (placed.kind === "existing") return this.openProject({ workspaceDir: placed.workspaceDir }, options);
+      if (placed.kind === "subfolder") {
+        const created = await this.createProject({ workspaceDir: placed.workspaceDir, title: path.basename(folder) || "EF Project" });
+        // E7: the owner's chosen parent, so the existing-code question reads that folder and not the new subfolder.
+        created.stateDb.setMeta(META_CHOSEN_FOLDER, folder);
+        return created;
+      }
+    }
+    const resolvedWorkspace = folder;
 
     const broker = this.requireBroker();
     const timestamp = this.now();
@@ -565,6 +611,8 @@ export class ProjectRuntimeManager {
     if (this.activeHandle?.projectId === projectId) {
       this.activeHandle = null;
     }
+    // Warm dependency trees are a per-project cache: drop them with the project. The shared package-manager caches stay.
+    removeWarmPool(dependencyStoreRootOf(path.dirname(handle.stateDbPath)));
     if (handle.ownsTelemetryDb) {
       handle.telemetryDb.close();
     }
@@ -1400,23 +1448,26 @@ class StateDbKnowledgeGraph implements KnowledgeGraphRepo {
   }
 
   insertTurn(row: GraphTurnRow): void {
-    this.conn.run("INSERT INTO turns(id, author, target, text, created_at) VALUES (?, ?, ?, ?, ?)", [
-      row.id,
-      row.author,
-      row.target,
-      row.text,
-      row.createdAt,
-    ]);
+    this.conn.run(
+      "INSERT INTO turns(id, author, target, text, created_at, thread_id) VALUES (?, ?, ?, ?, ?, ?)",
+      [row.id, row.author, row.target, row.text, row.createdAt, row.threadId ?? null],
+    );
   }
 
-  listTurns(): GraphTurnRow[] {
+  claimLegacyTurns(threadId: string): number {
+    const claim = claimLegacyTurnsStatement(threadId);
+    return Number(this.conn.run(claim.sql, claim.params).changes);
+  }
+
+  listTurns(options?: Parameters<KnowledgeGraphRepo["listTurns"]>[0]): GraphTurnRow[] {
+    const scope = turnThreadScope(options);
     return this.conn
-      .all("SELECT id, author, target, text, created_at FROM turns ORDER BY created_at, id")
+      .all(`SELECT id, author, target, text, created_at, thread_id FROM turns${scope.where} ORDER BY created_at, id`, scope.params)
       .map((row) => mapDiscoveryTurn(asRow(row)));
   }
 
   getTurn(id: string): GraphTurnRow | null {
-    const row = this.conn.get("SELECT id, author, target, text, created_at FROM turns WHERE id = ?", [
+    const row = this.conn.get("SELECT id, author, target, text, created_at, thread_id FROM turns WHERE id = ?", [
       id,
     ]);
     return row ? mapDiscoveryTurn(asRow(row)) : null;
@@ -1558,6 +1609,7 @@ function mapDiscoveryTurn(row: Record<string, unknown>): GraphTurnRow {
     target: readOptionalText(row, "target"),
     text: readText(row, "text"),
     createdAt: readInt(row, "created_at"),
+    threadId: readOptionalText(row, "thread_id"),
   };
 }
 

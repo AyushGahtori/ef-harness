@@ -3,10 +3,12 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    "tsBuildInfoFile": "dist/.tsbuildinfo"
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "jsx": "react-jsx"
   },
   "include": [
     "src/**/*.ts",
+    "src/canvas/MermaidView.tsx",
     "src/**/*.d.ts"
   ],
   "references": [

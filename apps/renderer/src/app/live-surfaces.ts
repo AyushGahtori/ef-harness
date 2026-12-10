@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import floorPlanText from "../../assets/office/floorplan-v1.tmj";
 import { createDaemonCanvasSlot, type DaemonCanvasSlot } from "../canvas/graph/daemon-architecture-repo.js";
+import { renderDiagramsSection } from "../canvas/graph/canvas-surface.js";
 import { ReactFlowCanvasView } from "../canvas/graph/react-flow-canvas-view.js";
 import { MemoryShellThemePort } from "../office/renderer/local-ports.js";
 import { OfficePixiViewport } from "../office/renderer/office-pixi-viewport.js";
@@ -11,11 +12,13 @@ import { previewPartition } from "../preview/host/partition.js";
 import { POINT_TO_FIX_PICKER_INJECTION_SCRIPT } from "../preview/point-to-fix/injection-script.js";
 import { isEfPickResultMessage } from "../preview/point-to-fix/pick-message.js";
 import type { EfPickResultMessage } from "../preview/point-to-fix/types.js";
-import type { DaemonView } from "../shell/types.js";
+import type { DaemonEvent, DaemonView } from "../shell/types.js";
+import { createArchitectureRefresh, type ArchitectureRefresh } from "./architecture-refresh.js";
 
 export interface LiveSurfaceShell {
   daemon: {
     subscribe(listener: () => void): () => void;
+    subscribeEvents?(listener: (event: DaemonEvent) => void): () => void;
     store?: { view(): DaemonView };
   };
   dispatchCanvasRpc?(method: string, params: Record<string, unknown>): void;
@@ -52,11 +55,30 @@ export class LiveSurfaceMounter {
   private officeState: MountedOfficeState | null = null;
   private previewState: MountedPreviewState | null = null;
   private unsubscribeDaemon: (() => void) | null = null;
+  private unsubscribeEvents: (() => void) | null = null;
+  private architectureRefresh: ArchitectureRefresh | null = null;
 
   constructor(private readonly shell: LiveSurfaceShell) {
     this.unsubscribeDaemon = shell.daemon.subscribe(() => {
       this.syncLiveState();
     });
+    this.architectureRefresh = createArchitectureRefresh({
+      shownProjectId: () => this.shownProjectId(),
+      refresh: () => {
+        if (this.canvasState) this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
+      },
+    });
+    this.unsubscribeEvents =
+      shell.daemon.subscribeEvents?.((event) => {
+        this.architectureRefresh?.handle(event);
+      }) ?? null;
+  }
+
+  /** The project the daemon is showing: the pipeline's project, else the project badge. Null before the first view. */
+  private shownProjectId(): string | null {
+    const view = this.shell.daemon.store?.view();
+    const id = view?.projectInfo?.projectId ?? view?.project?.id ?? "";
+    return id.length > 0 ? id : null;
   }
 
   mountInto(root: HTMLElement): void {
@@ -83,6 +105,10 @@ export class LiveSurfaceMounter {
   dispose(): void {
     this.unsubscribeDaemon?.();
     this.unsubscribeDaemon = null;
+    this.unsubscribeEvents?.();
+    this.unsubscribeEvents = null;
+    this.architectureRefresh?.dispose();
+    this.architectureRefresh = null;
     this.canvasState?.slot.canvas.dispose();
     this.canvasState?.root.unmount();
     this.canvasState = null;
@@ -103,7 +129,7 @@ export class LiveSurfaceMounter {
     container.dataset.canvasMount = "react-flow";
     container.className = "ef-live-canvas-flow";
     container.style.width = "100%";
-    container.style.height = "420px";
+    container.style.height = "auto";
     slot.replaceWith(container);
 
     const canvasSlot = createDaemonCanvasSlot(() => this.shell.daemon.store?.view().architecture ?? null);
@@ -122,18 +148,27 @@ export class LiveSurfaceMounter {
     container.dataset.canvasNodes = String(snap.nodes.length);
     container.dataset.canvasEdges = String(snap.edges.length);
     root.render(
-      createElement(ReactFlowCanvasView, {
-        snapshot: snap,
-        onNodeDragStop: (nodeId, x, y) => {
-          this.shell.dispatchCanvasRpc?.("canvas.layout.upsert", {
-            nodeId,
-            viewLevel: snap.semanticLevel,
-            x,
-            y,
-            pinnedByUser: true,
-          });
-        },
-      }),
+      createElement(
+        "div",
+        null,
+        createElement(
+          "div",
+          { style: { height: "420px" } },
+          createElement(ReactFlowCanvasView, {
+            snapshot: snap,
+            onNodeDragStop: (nodeId, x, y) => {
+              this.shell.dispatchCanvasRpc?.("canvas.layout.upsert", {
+                nodeId,
+                viewLevel: snap.semanticLevel,
+                x,
+                y,
+                pinnedByUser: true,
+              });
+            },
+          }),
+        ),
+        renderDiagramsSection(snap.nodes),
+      ),
     );
   }
 

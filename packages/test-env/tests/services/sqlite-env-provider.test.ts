@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — SqliteEnvProvider: copies a template for two isolated environments and deletes only the destroyed copy
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";

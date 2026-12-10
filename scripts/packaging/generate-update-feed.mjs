@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { verifyFusionManifestCoverage } from "./lib/integrity-manifest.mjs";
 import { ensureDir } from "./lib/paths.mjs";
 
@@ -139,7 +140,7 @@ function parseArgs(argv) {
   return { version, artifacts, outputDir, resourcesDir, channel };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const args = parseArgs(process.argv.slice(2));
   const res = generateUpdateFeed({
     version: args.version,

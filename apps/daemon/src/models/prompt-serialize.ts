@@ -22,11 +22,26 @@ const VOLATILE_PATTERNS: ReadonlyArray<{ readonly name: string; readonly pattern
   { name: "elapsed time", pattern: /\brunning for\s+\d+\s+minutes/i },
 ];
 
+export interface VolatileTextHit {
+  /** The kind of time-varying content, e.g. "13-digit epoch number". */
+  readonly name: string;
+  /** The first 40 characters from the match. */
+  readonly excerpt: string;
+}
+
+/** The first time-varying content in text that must stay byte-stable, or null when there is none. */
+export function findVolatileText(text: string): VolatileTextHit | null {
+  for (const { name, pattern } of VOLATILE_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match !== null) return { name, excerpt: text.slice(match.index, match.index + 40) };
+  }
+  return null;
+}
+
 /** Throws when text that must stay byte-stable (a cache prefix) contains time-varying content. */
 export function assertNoVolatileText(text: string, where: string): void {
-  for (const { name, pattern } of VOLATILE_PATTERNS) {
-    if (pattern.test(text)) {
-      throw new Error(`Volatile text (${name}) in stable prompt part: ${where}`);
-    }
+  const hit = findVolatileText(text);
+  if (hit !== null) {
+    throw new Error(`Volatile text (${hit.name}) in stable prompt part: ${where}`);
   }
 }

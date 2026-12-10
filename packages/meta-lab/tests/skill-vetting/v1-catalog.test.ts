@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — v1 skill vetting catalog: validates 20 skills, closed touches tags, and infer-or-ask byte parity
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

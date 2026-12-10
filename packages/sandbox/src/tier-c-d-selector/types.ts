@@ -2,7 +2,7 @@ export const SANDBOX_TIER_IDS = ["A", "B", "C", "D"] as const;
 export const TIER_PREFERENCE = ["A", "B", "D", "C"] as const;
 
 export type SandboxTierId = (typeof SANDBOX_TIER_IDS)[number];
-export type ReceiptTier = SandboxTierId | "UNSANDBOXED";
+export type ReceiptTier = SandboxTierId | "UNSANDBOXED" | "worktree";
 export type ExecutionMode = "own_loop" | "wrapped" | "stripped";
 export type WeakerSandboxBadge = "weaker_sandbox_yellow";
 
@@ -53,6 +53,8 @@ export interface CommandSpec {
   readonly executable: string;
   readonly args: readonly string[];
   readonly timeoutMs?: number;
+  /** Aborting stops the sandboxed command: Tier C terminates the suspended process, Tier D stops the container client. */
+  readonly signal?: AbortSignal;
 }
 
 export interface SandboxInstance {
@@ -139,7 +141,7 @@ export interface TierCEligibility {
 }
 
 export interface HoldOffer {
-  readonly id: "setup_tier_b" | "install_docker_tier_d" | "unsandboxed_red_warning_override";
+  readonly id: "setup_tier_b" | "install_docker_tier_d";
   readonly label: string;
 }
 
@@ -175,8 +177,7 @@ export interface TaskCardStamp {
 }
 
 export interface ProjectSandboxSettings {
-  runUnsandboxed: boolean;
-  pinTierDForLinuxParity: boolean;
+  readonly pinTierDForLinuxParity: boolean;
 }
 
 export type PathClass = "local" | "unc" | "network";

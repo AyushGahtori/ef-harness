@@ -1,3 +1,4 @@
+// covers: AREA-STEER — MinimalFlipRootCauseProver: rejects falsified hypotheses when repro stays red
 import { describe, expect, it } from "vitest";
 import { MinimalFlipRejectedError } from "../../src/pipeline/errors.js";
 import { MinimalFlipRootCauseProver } from "../../src/pipeline/minimal-flip-prover.js";

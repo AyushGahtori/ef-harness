@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — parseCollectedCaseIds: parses custom oracle observations without trusting a bare pass
 import { describe, expect, it } from "vitest";
 import { attributeVerificationFailure } from "../../src/runner/attribution.js";
 import { parseCollectedCaseIds } from "../../src/runner/reporters.js";

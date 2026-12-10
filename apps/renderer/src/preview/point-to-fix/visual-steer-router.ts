@@ -1,4 +1,4 @@
-import { VisualSteerV1Schema } from "@ef-harness/shared-contracts";
+import { VisualSteerV1Schema } from "@ef-harness/shared-contracts/prompts/schemas/auxiliary.js";
 import { validateEfSourceInWorkspace } from "./source-path.js";
 import type {
   ElementPickContext,

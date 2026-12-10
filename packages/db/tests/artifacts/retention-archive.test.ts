@@ -1,3 +1,4 @@
+// covers: AREA-DB — retention, scrub, and turn_log archival
 import { describe, expect, it } from "vitest";
 import {
   AttemptNotArchivableError,

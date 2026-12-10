@@ -1,0 +1,16 @@
+/**
+ * F23: a registration file must describe a service. A file that is not JSON, or lacks a string url or a positive
+ * integer pid, is not a registration: the caller sees no service yet and keeps polling. The CLI's own config record
+ * and a partial write both fail this check, so a bad file never reaches connectableURL.
+ */
+export function registrationInfo(value: unknown): Info | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.url !== "string") return undefined
+  if (typeof record.pid !== "number" || !Number.isInteger(record.pid) || record.pid <= 0) return undefined
+  for (const key of ["id", "version", "password"]) {
+    if (record[key] !== undefined && typeof record[key] !== "string") return undefined
+  }
+  return value as Info
+}
+

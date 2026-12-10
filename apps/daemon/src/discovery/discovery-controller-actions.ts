@@ -33,6 +33,7 @@ import {
   readNodeFieldsRaw,
   resolveAnswerValue,
   saveAutopilotState,
+  usableTurnIds,
   withDatabaseSync,
 } from "./discovery-controller-support.js";
 import { toSelectorStatus } from "./discovery-depth-store.js";
@@ -55,6 +56,7 @@ export async function answer(
   return self.enqueueAnswer(queueKey, async () => {
     const runtime = await self.ensureProject();
     assertMatchingWorkItem(runtime, params.workItemId);
+    const threadId = params.threadId ?? null;
 
     const selectedIds = params.selectedOptionIds ?? [];
     const freeText = params.freeText?.trim() ?? "";
@@ -113,7 +115,7 @@ export async function answer(
       runtime.discovery.repo.listDecisions(),
       readProjectLocalQuestions(runtime.stateDb),
     );
-    const initialDepth = self.buildDepthRuntime(runtime, initialCatalog);
+    const initialDepth = self.buildDepthRuntime(runtime, initialCatalog, "", threadId);
 
     let answeredText = "";
     if (selectedIds.includes("use_recommended_default")) {
@@ -134,6 +136,7 @@ export async function answer(
       const resolvedValue = resolveAnswerValue(cardItem, selectedIds, freeText);
       answeredText = resolvedValue;
       const selectedOptionId = selectedIds[0];
+      if (threadId !== null) runtime.discovery.repo.claimLegacyTurns(threadId);
       const turnSeq = runtime.discovery.repo.countTurns() + 1;
       const turnId = `turn-${String(turnSeq).padStart(4, "0")}`;
       runtime.discovery.repo.insertTurn({
@@ -142,6 +145,7 @@ export async function answer(
         target: params.questionId,
         text: resolvedValue,
         createdAt: self.now(),
+        threadId,
       });
 
       const change = runtime.discovery.repo.allocateChangeSet({
@@ -191,20 +195,27 @@ export async function answer(
       self.advanceOrCloseOpenBatch(runtime, decision.id);
       const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
       if (retriggerDiscovery) {
-        const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns());
-        await self.activateCorpusAndSeamsAndCritic(runtime, userTranscript, null, startedAt);
+        const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
+        await self.activateCorpusAndSeamsAndCritic(
+          runtime,
+          userTranscript,
+          null,
+          startedAt,
+          usableTurnIds(runtime, threadId),
+        );
       }
       const catalogData = buildCatalogPack(
         runtime.discovery.repo.listDecisions(),
         readProjectLocalQuestions(runtime.stateDb),
       );
-      const depth = self.buildDepthRuntime(runtime, catalogData);
+      const depth = self.buildDepthRuntime(runtime, catalogData, "", threadId);
       if (retriggerDiscovery) {
         self.applyAskValueDelegation(
           runtime,
           depth,
           catalogData,
-          combinedUserTranscript(runtime.discovery.repo.listTurns()),
+          combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId })),
+          threadId,
         );
       }
       self.emitActivity(runtime.workItemId, {
@@ -240,6 +251,9 @@ export async function answer(
           readiness: snapshot.readiness,
         },
       });
+      if (answeredText.length > 0) {
+        self.emitDiscoveryAnswered(runtime.workItemId, params.questionId, answeredText);
+      }
       self.emitDiscoveryUpdates(runtime.workItemId, snapshot, true);
       const response = {
         accepted: true,
@@ -276,7 +290,7 @@ export async function acceptRecommended(
     runtime.discovery.repo.listDecisions(),
     readProjectLocalQuestions(runtime.stateDb),
   );
-  const depth = self.buildDepthRuntime(runtime, catalogData);
+  const depth = self.buildDepthRuntime(runtime, catalogData, "", params.threadId ?? null);
   const card = self.readActiveCard();
 
   let targetCriteria: string[] | undefined;
@@ -363,7 +377,7 @@ export async function autopilot(
     runtime.discovery.repo.listDecisions(),
     readProjectLocalQuestions(runtime.stateDb),
   );
-  const depth = self.buildDepthRuntime(runtime, catalogData);
+  const depth = self.buildDepthRuntime(runtime, catalogData, "", params.threadId ?? null);
   const result = depth.autopilot.run(
     params.cancelAfter !== undefined ? { cancelAfter: params.cancelAfter } : undefined,
   );
@@ -445,7 +459,7 @@ export async function skipOrDefer(
     runtime.discovery.repo.listDecisions(),
     readProjectLocalQuestions(runtime.stateDb),
   );
-  const depth = self.buildDepthRuntime(runtime, catalogData);
+  const depth = self.buildDepthRuntime(runtime, catalogData, "", params.threadId ?? null);
 
   const deferResult = withDatabaseSync(runtime.stateDb, (db) =>
     new BoundedDeferralPolicy(db, {

@@ -24,7 +24,7 @@ export {
   resolveProjectPaths,
   type ProjectPaths,
 } from "./paths.js";
-export { openProjectStateDb, ProjectStateDb } from "./project-state-db.js";
+export { closeOpenProjectStateDbs, openProjectStateDb, ProjectStateDb } from "./project-state-db.js";
 export { SafeModeController } from "./safe-mode.js";
 export { renameWithRetry, type RenameHooks } from "./rename-retry.js";
 export { assertSqlHasNoAttach } from "./sqlite-session.js";

@@ -6,6 +6,8 @@ export interface ChatTurnReplay {
   readonly text: string;
   readonly target: string | null;
   readonly mode: "discovery" | "steering" | "chat";
+  /** The chat thread the turn belongs to, as recorded on its run claim. Null when the request carried none. */
+  readonly threadId?: string | null;
 }
 
 export interface RecoveryPorts {
@@ -165,6 +167,7 @@ export class StartupRecovery {
           : claim.kind === "steering_turn"
             ? "steering"
             : "discovery",
+      threadId: typeof payload.threadId === "string" && payload.threadId.length > 0 ? payload.threadId : null,
     };
     this.ports.log("info", "recovery.turn_resume", { projectId: runtime.projectId, opId, attempt: claim.attempts + 1 });
     const run = this.ports

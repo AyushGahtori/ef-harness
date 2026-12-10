@@ -37,8 +37,12 @@ export class ProjectMap {
   private current: ProjectRef | null = null;
   private verifiedAt = 0;
   private readonly sessions = new Set<string>();
+  private lastSession: string | undefined;
   private readonly workItems = new Map<string, string>();
   private opencodeProjectId: string | null = null;
+  /** The welcome-back section from the last `project.open` this instance made (the open path, or the one-time reconcile). */
+  private welcomeFromOpen: unknown = undefined;
+  private welcomeChecked = false;
 
   constructor(
     private readonly client: HarnessdClient,
@@ -66,6 +70,7 @@ export class ProjectMap {
 
   removeSession(sessionID: string): void {
     this.sessions.delete(sessionID);
+    if (this.lastSession === sessionID) this.lastSession = undefined;
     this.workItems.delete(sessionID);
   }
 
@@ -81,16 +86,31 @@ export class ProjectMap {
     return this.workItems.get(sessionID);
   }
 
+  /** The EF session that most recently named this folder: the thread a call from the window (no session in scope) is made for. */
+  get recentSessionID(): string | undefined {
+    return this.lastSession;
+  }
+
   noteSession(sessionID: string, workItemId?: string): void {
     this.sessions.add(sessionID);
+    this.lastSession = sessionID;
     if (workItemId && workItemId.trim().length > 0) {
       this.workItems.set(sessionID, workItemId.trim());
     }
   }
 
+  /** The opening hook: called with each EF session that names this folder's project (idempotent on the caller's side). */
+  onSessionOpened: ((sessionID: string) => void) | undefined;
+
   async ensureOpen(sessionID: string, workItemId?: string): Promise<ProjectRef> {
     this.noteSession(sessionID, workItemId);
     const project = await this.ensureKnown();
+    // The person is typing in this folder: its project becomes harnessd's foreground, so unnamed calls (the desktop window,
+    // older clients) mean it. Only this path does that; `ensureKnown` runs on reads too and must not fight other windows.
+    await this.client.call("projects.setForeground", { projectId: project.projectId }).catch((error: unknown) => {
+      this.log("project.foreground_failed", { error: String(error) });
+    });
+    this.onSessionOpened?.(sessionID);
     const resolvedWorkItem = this.workItems.get(sessionID) ?? null;
     if (this.opencodeProjectId) {
       await this.client
@@ -116,11 +136,40 @@ export class ProjectMap {
     const project = known ?? (await this.open());
     this.current = project;
     this.verifiedAt = Date.now();
-    // The person is working here now: unnamed calls (the desktop window, older clients) mean this project.
-    await this.client.call("projects.setForeground", { projectId: project.projectId }).catch((error: unknown) => {
-      this.log("project.foreground_failed", { error: String(error) });
-    });
     return project;
+  }
+
+  /**
+   * Learns this folder's project from the registry, if it has one. Opens, creates and switches nothing. The status read
+   * uses it: the window only names a session's project (and runs its welcome-back) once the status carries the id.
+   */
+  async lookup(): Promise<void> {
+    if (this.current) return;
+    const found = await this.findInRegistry();
+    if (found) this.current ??= found;
+  }
+
+  /**
+   * The cold-open reconcile for this folder, once per plugin instance: `project.open` returns the welcome-back section
+   * (steering's `reconcileOnOpen`). A project found in the registry is never opened by `ensureKnown`, so this is the
+   * call that brings its welcome-back. Returns null on every call after the first, and when there is nothing to show.
+   */
+  async welcomeBackOnce(): Promise<unknown> {
+    if (this.welcomeChecked) return null;
+    this.welcomeChecked = true;
+    await this.ensureKnown();
+    if (this.welcomeFromOpen !== undefined) {
+      const section = this.welcomeFromOpen;
+      this.welcomeFromOpen = undefined;
+      return section;
+    }
+    try {
+      const response = await this.client.call<{ welcomeBack?: unknown }>("project.open", { workspaceDir: this.directory }, { timeoutMs: 120_000 });
+      return response.welcomeBack ?? null;
+    } catch (error) {
+      this.log("project.welcome_failed", { error: String(error) });
+      return null;
+    }
   }
 
   /** The folder's project as harnessd's registry lists it, without opening or switching anything. */
@@ -144,7 +193,7 @@ export class ProjectMap {
 
   private async open(): Promise<ProjectRef> {
     const params = { workspaceDir: this.directory };
-    let response: { project?: unknown };
+    let response: { project?: unknown; welcomeBack?: unknown };
     try {
       response = await this.client.call("project.open", params, { timeoutMs: 120_000 });
       this.log("project.opened", { directory: this.directory });
@@ -160,6 +209,7 @@ export class ProjectMap {
     }
     const project = readProject(response.project);
     if (!project) throw new Error("harnessd opened the project but returned no project summary");
+    this.welcomeFromOpen = response.welcomeBack ?? null;
     return project;
   }
 

@@ -6,6 +6,7 @@ import { CasBlobStore, bindKnowledgeGraph, type GlobalBrokerDb } from "@ef-harne
 import { DbCasBlobStoreAdapter, createHarnessDocumentConverter } from "@ef-harness/intake";
 import type { ArchitectureCanvasNodeInput, CanvasDaemonSession } from "../canvas/session.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { collectL0InWorker } from "./l0-scan-runner.js";
 
 export interface IntakeAttachmentPayload {
   readonly fileName: string;
@@ -45,12 +46,12 @@ function isNonEmptyRepo(workspaceDir: string): boolean {
  * that does not yet have an initialized architecture graph, ingesting observed facts and initial
  * architecture nodes into `state.db` and emitting progress events for the UI.
  */
-export function maybeRunBrownfieldOnOpen(
+export async function maybeRunBrownfieldOnOpen(
   runtime: ActiveProjectRuntime,
   canvasSession: CanvasDaemonSession,
   emit: (type: string, payload: Record<string, unknown>) => void,
-): BrownfieldOpenSummary | null {
-  if (!isNonEmptyRepo(runtime.workspaceDir)) return null;
+): Promise<BrownfieldOpenSummary | null> {
+  if (l0Scan.isTooBroadToScan(runtime.workspaceDir) || !isNonEmptyRepo(runtime.workspaceDir)) return null;
   if (canvasSession.architectureSnapshot().revision !== null) {
     backfillRepoProfile(runtime);
     return null;
@@ -116,7 +117,10 @@ export function maybeRunBrownfieldOnOpen(
       graph: graphPort,
       meta: metaPort,
     });
-    const result = scanner.scan({ repoRoot: runtime.workspaceDir, useCache: true });
+    // The walk, stack detection and git reads run on a worker thread; only the cache and fact writes happen here.
+    const collected = await collectL0InWorker(runtime.workspaceDir);
+    scanner.persistCollected(collected);
+    const result = collected.result;
 
     const nodes: ArchitectureCanvasNodeInput[] = [];
     const packages = result.monorepo.packages.slice(0, 12);
@@ -161,6 +165,7 @@ export function maybeRunBrownfieldOnOpen(
 
     emit("brownfield.scan.completed", {
       projectId: runtime.projectId,
+      truncated: collected.truncated,
       fileCount: result.files.length,
       nodeCount: nodes.length,
       frameworks: result.stack.frameworks.frameworks,

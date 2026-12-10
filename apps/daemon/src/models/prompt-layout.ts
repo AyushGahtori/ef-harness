@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ConversationMessage } from "@ef-harness/worker-loop";
-import { assertNoVolatileText, serializeForPrompt } from "./prompt-serialize.js";
+import { assertNoVolatileText, findVolatileText, serializeForPrompt } from "./prompt-serialize.js";
 
 /**
  * The prefix tree (fusion plan section 16.3 A). Every prompt EF sends is laid out in four tiers,
@@ -176,13 +176,46 @@ export function compactHistoryCacheAware(
   };
 }
 
-function assertStable(layout: PromptLayout): void {
-  if (process.env.NODE_ENV === "production") return;
-  assertNoVolatileText(layout.role, "role");
-  assertNoVolatileText(layout.stageGuide, "stageGuide");
-  if (layout.globalPack) assertNoVolatileText(layout.globalPack, "globalPack");
-  if (layout.wavePack) assertNoVolatileText(layout.wavePack, "wavePack");
-  if (layout.snapshot) assertNoVolatileText(snapshotText(layout.snapshot), "snapshot");
+/** One warning per volatile part: the event name and the part, with a 40-character excerpt of the offending text. */
+export interface VolatileTextEvent {
+  readonly event: "prompt.volatile_text";
+  readonly part: string;
+  readonly name: string;
+  readonly excerpt: string;
+}
+
+function defaultVolatileTextSink(event: VolatileTextEvent): void {
+  console.warn(JSON.stringify(event));
+}
+
+let volatileTextSink: (event: VolatileTextEvent) => void = defaultVolatileTextSink;
+
+/** Routes the volatile-text warning to the daemon log. The default writes one JSON line to stderr. */
+export function setVolatileTextSink(sink: ((event: VolatileTextEvent) => void) | undefined): void {
+  volatileTextSink = sink ?? defaultVolatileTextSink;
+}
+
+/**
+ * Checks the stable parts in every environment. A volatile part is logged and the call continues: a cache miss is
+ * acceptable, a blocked feature is not. `strict` throws instead (tests that pin the guard).
+ */
+function assertStable(layout: PromptLayout, strict: boolean): void {
+  const parts: ReadonlyArray<readonly [string, string | undefined]> = [
+    ["role", layout.role],
+    ["stageGuide", layout.stageGuide],
+    ["globalPack", layout.globalPack],
+    ["wavePack", layout.wavePack],
+    ["snapshot", layout.snapshot ? snapshotText(layout.snapshot) : undefined],
+  ];
+  for (const [part, text] of parts) {
+    if (text === undefined) continue;
+    if (strict) {
+      assertNoVolatileText(text, part);
+      continue;
+    }
+    const hit = findVolatileText(text);
+    if (hit !== null) volatileTextSink({ event: "prompt.volatile_text", part, name: hit.name, excerpt: hit.excerpt });
+  }
 }
 
 /** The T2 conversation: history with each delta before the message it preceded, the rest after. */
@@ -202,10 +235,14 @@ export function historyWithDeltas(layout: Pick<PromptLayout, "history" | "deltas
 
 /**
  * `check: false` skips the volatile-text guard, for layouts the gateway assembles from loose caller
- * parts and project data (a decision value may legitimately contain a date).
+ * parts and project data (a decision value may legitimately contain a date). `strict: true` makes a
+ * volatile part throw; by default it is logged and the turn is built anyway.
  */
-export function layoutToTurn(layout: PromptLayout, options: { readonly check?: boolean } = {}): LayoutTurn {
-  if (options.check !== false) assertStable(layout);
+export function layoutToTurn(
+  layout: PromptLayout,
+  options: { readonly check?: boolean; readonly strict?: boolean } = {},
+): LayoutTurn {
+  if (options.check !== false) assertStable(layout, options.strict === true);
   const waveMsg = wavePackMessage(layout);
   return {
     systemPrompt: globalText(layout),

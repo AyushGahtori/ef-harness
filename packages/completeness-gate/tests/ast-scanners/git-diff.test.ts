@@ -1,16 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { spawn } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+// covers: AREA-SPEC — ast-scanners git diff: parses name-status and numstat records, scans only the candidate diff
+import { describe, expect, it } from "vitest";
 import { StaticAuditAstEngine, parseNameStatusZ, parseNumstatZ } from "../../src/ast-scanners/index.js";
+import type { GitExecResult, GitRunnerPort } from "../../src/ast-scanners/types.js";
 import { MARKER_TODO, createContext, ruleIds } from "./support.js";
-
-const directories: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
-});
 
 describe("ast-scanners git diff", () => {
   it("parses name-status and numstat records", () => {
@@ -28,26 +20,22 @@ describe("ast-scanners git diff", () => {
   });
 
   it("scans only the candidate diff from git", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "ef-static-audit-"));
-    directories.push(directory);
-    await runGit(directory, ["init", "-b", "main"]);
-    await mkdir(path.join(directory, "src"), { recursive: true });
-    await writeFile(path.join(directory, "src", "unchanged.ts"), `// ${MARKER_TODO}: leave me\nexport const same = true;\n`, "utf8");
-    await writeFile(path.join(directory, "src", "changed.ts"), "export const value = 1;\n", "utf8");
-    await runGit(directory, ["add", "."]);
-    await commit(directory, "base");
-    await writeFile(
-      path.join(directory, "src", "changed.ts"),
-      `export const value = 1;\n// ${MARKER_TODO}: handle error\n`,
-      "utf8",
-    );
-    await runGit(directory, ["add", "."]);
-    await commit(directory, "candidate");
-
-    const report = await new StaticAuditAstEngine().audit({
-      repoRoot: directory,
-      baseRef: "HEAD~1",
-      candidateRef: "HEAD",
+    const unchanged = `// ${MARKER_TODO}: leave me\nexport const same = true;\n`;
+    const files = {
+      base: { "src/unchanged.ts": unchanged, "src/changed.ts": "export const value = 1;\n" },
+      candidate: {
+        "src/unchanged.ts": unchanged,
+        "src/changed.ts": `export const value = 1;\n// ${MARKER_TODO}: handle error\n`,
+      },
+    };
+    const engine = new StaticAuditAstEngine({
+      gitRunner: fakeGitDiff(files, "src/changed.ts"),
+      astGrep: { scan: () => Promise.resolve({ available: true, matches: [] }) },
+    });
+    const report = await engine.audit({
+      repoRoot: "/fake/repo",
+      baseRef: "base",
+      candidateRef: "candidate",
       auditContext: createContext(),
     });
     expect(report.filesScanned).toEqual(["src/changed.ts"]);
@@ -56,42 +44,28 @@ describe("ast-scanners git diff", () => {
   });
 });
 
-function commit(cwd: string, message: string): Promise<void> {
-  return runGit(cwd, [
-    "-c",
-    "user.name=EF Harness",
-    "-c",
-    "user.email=foundation@ef-harness.local",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-m",
-    message,
-  ]);
+// A git port that answers only the read-only commands the audit issues, from an in-memory repo per ref.
+function fakeGitDiff(refs: Record<string, Record<string, string>>, changedPath: string): GitRunnerPort {
+  return {
+    execGit(args): Promise<GitExecResult> {
+      const command = args[0];
+      if (command === "diff" && args.includes("--name-status")) return ok(`M\0${changedPath}\0`);
+      if (command === "diff" && args.includes("--numstat")) return ok(`1\t0\t${changedPath}\0`);
+      if (command === "show") {
+        const spec = args[1] ?? "";
+        const colon = spec.indexOf(":");
+        const content = refs[spec.slice(0, colon)]?.[spec.slice(colon + 1)];
+        return content === undefined ? fail() : ok(content);
+      }
+      return fail();
+    },
+  };
 }
 
-function runGit(cwd: string, args: readonly string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", [...args], {
-      cwd,
-      shell: false,
-      windowsHide: true,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "EF Harness",
-        GIT_AUTHOR_EMAIL: "foundation@ef-harness.local",
-        GIT_COMMITTER_NAME: "EF Harness",
-        GIT_COMMITTER_EMAIL: "foundation@ef-harness.local",
-      },
-    });
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(stderr || `git ${args.join(" ")} failed`));
-    });
-  });
+function ok(stdout: string): Promise<GitExecResult> {
+  return Promise.resolve({ exitCode: 0, stdout, stderr: "", durationMs: 0 });
+}
+
+function fail(): Promise<GitExecResult> {
+  return Promise.resolve({ exitCode: 128, stdout: "", stderr: "fatal: not in this fake repo", durationMs: 0 });
 }

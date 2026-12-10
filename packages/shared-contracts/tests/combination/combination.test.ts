@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — combination domain contracts
 import { describe, expect, it } from "vitest";
 import {
   AUTHORITY_ORDER,

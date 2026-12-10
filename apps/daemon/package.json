@@ -13,9 +13,10 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json --pretty false",
+    "bundle": "node scripts/bundle-daemon.mjs",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests"
   },
   "dependencies": {
     "@ef-harness/brownfield": "workspace:*",

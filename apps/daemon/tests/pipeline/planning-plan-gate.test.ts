@@ -10,6 +10,11 @@ import {
   incompleteMessage,
   plainMissingList,
   plannedTasksForContradictions,
+  softRepairsOf,
+  parseReviewBlockers,
+  REVIEW_CHECKS,
+  reviewPromptFor,
+  reviewRepairsOf,
   splitCompleteness,
 } from "../../src/pipeline/planning-plan-gate.js";
 
@@ -177,7 +182,7 @@ describe("completeness gate (WP8)", () => {
     expect(split.soft).toEqual([unknown]);
     expect(split.warnings).toEqual([prose]);
 
-    const outcome = completenessOutcomeOf(split.blocking, split.soft);
+    const outcome = completenessOutcomeOf(split.blocking, softRepairsOf(split.soft));
     expect(outcome.featureIds).toEqual(["F-Onboarding"]);
     expect(outcome.notesByFeature["F-Onboarding"]?.[0]).toContain("must be a route (METHOD /path)");
     expect(outcome.blocking).toHaveLength(0);
@@ -202,5 +207,38 @@ describe("completeness gate (WP8)", () => {
     expect(completenessWarningText("G5", 1)).toBe("1 check needs a closer look at the entry point or expected result");
     expect(frameworkFromStack(["TypeScript", "Next.js"])).toBe("Next.js");
     expect(frameworkFromStack(["Express"])).toBeUndefined();
+  });
+});
+
+describe("second-model review (WP17) pure parts", () => {
+  it("keeps only blockers that fit the shape, and maps each to the feature whose task writes the file", () => {
+    const blockers = parseReviewBlockers({
+      blockers: [
+        { check: "Complete", file: "src/onboarding/page.tsx", line: 12, problem: "no empty state", fix: "add one" },
+        { check: "Buildable", file: "src/elsewhere/x.ts", line: "4", problem: "outside any feature", fix: "" },
+        { check: 7, file: "src/x.ts", problem: "bad check type" },
+        "not an object",
+      ],
+    });
+    expect(blockers.map((b) => b.check)).toEqual(["Complete", "Buildable"]);
+    expect(blockers[1]?.line).toBe(4);
+    expect(parseReviewBlockers({ blockers: "nope" })).toEqual([]);
+
+    const plans = [plan("F-Onboarding", [{ ...task("ob-1"), writeScope: ["src/onboarding/**"] }])];
+    const mapped = reviewRepairsOf(blockers, plans);
+    expect(mapped.repairs).toHaveLength(1);
+    expect(mapped.repairs[0]?.featureId).toBe("F-Onboarding");
+    expect(mapped.repairs[0]?.hint).toContain("Fix it: add one");
+    expect(mapped.leftovers.map((b) => b.check)).toEqual(["Buildable"]);
+  });
+
+  it("gives the review prompt the brief, the tasks and the ten checks by name", () => {
+    const prompt = reviewPromptFor({ plans: [plan("F-A", [task("a-1")])], brief: "A waitlist app", requirementTitles: ["Join the waitlist"] });
+    expect(prompt.system).toContain('"blockers"');
+    expect(prompt.user).toContain("A waitlist app");
+    expect(prompt.user).toContain("Join the waitlist");
+    expect(prompt.user).toContain("Task a-1 (feature F-A)");
+    for (const name of ["Clear idea", "Real tests", "Readable"]) expect(prompt.user).toContain(name);
+    expect(REVIEW_CHECKS).toHaveLength(10);
   });
 });

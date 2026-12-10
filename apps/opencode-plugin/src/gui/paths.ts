@@ -46,12 +46,36 @@ export function resolveEmbedPaths(options: Readonly<Record<string, unknown>>, en
   };
 }
 
-/** `rendererDir` option, then `EF_HARNESS_RENDERER_DIR`, then a packaged `resources/ef-renderer` or a source checkout. */
+/**
+ * Directories walked to find the renderer. The dev desktop's cwd is the home folder, and the Electron binary
+ * sits in the fork's node_modules, so neither walk reaches this repo. The plugin directory does: it is
+ * `apps/opencode-plugin`, and the renderer bundle is `apps/renderer/dist/app/index.html` two levels up.
+ */
+export function rendererSearchDirs(input: {
+  readonly pluginDir: string | undefined;
+  readonly here: string;
+  readonly execDir: string;
+  readonly resourcesDir: string | undefined;
+  readonly cwd: string;
+}): string[] {
+  const dirs = [input.pluginDir, input.here, input.execDir, input.resourcesDir, input.cwd];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const value = text(dir);
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+/** `rendererDir` option, then `EF_HARNESS_RENDERER_DIR` when that folder has a build, then a packaged `resources/ef-renderer` or a source checkout. */
 export function findRendererIndex(options: Readonly<Record<string, unknown>>, env: Env, host: HostPieces, startDirs: readonly string[]): string | undefined {
   const explicit = text(options.rendererDir) ?? text(env.EF_HARNESS_RENDERER_DIR);
   if (explicit) {
     const file = host.join(explicit, "index.html");
-    return host.exists(file) ? file : undefined;
+    if (host.exists(file)) return file;
   }
   const relatives = [
     host.join("resources", "ef-renderer", "index.html"),

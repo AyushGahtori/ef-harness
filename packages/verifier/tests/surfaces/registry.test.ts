@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — surface verifier registry: registers the seven core verifiers and the X-09 / X-14 verifiers on the same adapter contr
 import { describe, expect, it } from "vitest";
 import {
   ApiContractCheckSchema,

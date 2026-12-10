@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — bindWorktreeSlotPool: checks out through WorktreeSlotPool.acquireSlot
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

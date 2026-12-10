@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — nudges, holds, steers, and blocked exits: reminds once about prose code and then sticks
 import { describe, expect, it } from "vitest";
 import { createFixture, type ScriptedTurn } from "./support.js";
 

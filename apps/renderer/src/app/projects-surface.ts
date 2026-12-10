@@ -143,8 +143,9 @@ function renderRow(row: ProjectSummaryRow): string {
   );
 }
 
-function phaseLabel(phase: string | null): string {
-  if (phase === null) return "Not started";
+/** A phase this list does not know shows as its own word; it never throws. `stopped` is the daemon's "planning stopped". */
+export function phaseLabel(phase: string | null): string {
+  if (phase === null || phase === undefined) return "Not started";
   const labels: Record<string, string> = {
     discovering: "Discovery",
     spec_expansion: "Spec",
@@ -155,9 +156,11 @@ function phaseLabel(phase: string | null): string {
     building: "Building",
     verifying: "Verifying",
     paused: "Paused",
+    stopped: "Planning stopped",
     complete: "Complete",
   };
-  return labels[phase] ?? phase;
+  if (typeof phase !== "string") return "Not started";
+  return Object.prototype.hasOwnProperty.call(labels, phase) ? (labels[phase] ?? phase) : phase;
 }
 
 function formatUsd(microUsd: number): string {

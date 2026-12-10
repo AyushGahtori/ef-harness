@@ -19,7 +19,7 @@ import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/pro
 import { ApprovalGateStore, type PersistedApprovalState } from "./approval-gate.js";
 import { type PlanPreviewSummary } from "./planning-stage.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
-import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   clearCheckpoint,
   computeDecisionsHash,
@@ -34,10 +34,11 @@ import {
   emptyPlanPreviewSection,
   emptyPlanSection,
   META_PIPELINE_PLAN,
+  META_PIPELINE_THREAD,
   readPersistedPlan,
 } from "./pipeline-plan-snapshot.js";
-import { executePipeline } from "./pipeline-orchestrator-execute.js";
 import { failPipeline, reopenDiscovery } from "./pipeline-orchestrator-reopen.js";
+import { DEFAULT_STAGE_STALL_MS } from "./stage-watchdog.js";
 export {
   buildArchitectureRequirements,
   buildPlanningInputs,
@@ -53,6 +54,8 @@ export interface PipelineBusEvent {
     | "pipeline.reopen_discovery"
     | "pipeline.plan_preview"
     | "pipeline.failed"
+    | "pipeline.activity"
+    | "canvas.architecture.published"
     | "discovery.card";
   readonly payload: Record<string, unknown>;
 }
@@ -79,9 +82,19 @@ export interface PipelineOrchestratorOptions {
   readonly maxLeafTasksTotal?: number;
   /** Planning time-box in milliseconds. Default 60_000. */
   readonly planningDeadlineMs?: number;
+  /**
+   * A stage with no progress (no model activity, no checkpoint) for this long fails visibly with a Retry.
+   * Default `DEFAULT_STAGE_STALL_MS` (10 minutes).
+   */
+  readonly stageStallMs?: number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  /**
+   * Offline and test runs only: a feature the model cannot plan becomes the deterministic stand-in plan. Default false,
+   * so a real run fails visibly and Retry plans the feature again.
+   */
+  readonly allowDeterministicFallback?: boolean;
   /**
    * Write-ahead claim around a pipeline run: `begin` runs before any model work and `end` when the run finishes.
    * A crash leaves the claim open, which is how startup recovery knows to resume the run from its last checkpoint.
@@ -160,11 +173,13 @@ export class PipelineOrchestrator {
   readonly maxLeafTasksPerFeature: number | undefined;
   readonly maxLeafTasksTotal: number | undefined;
   readonly planningDeadlineMs: number | undefined;
+  readonly stageStallMs: number;
   readonly onLog:
     | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
     | undefined;
   readonly flightRecorder: FlightRecorder | undefined;
   readonly onActivity: PipelineOrchestratorOptions["onActivity"];
+  readonly allowDeterministicFallback: boolean;
   private readonly runClaims: PipelineRunClaims | undefined;
   private readonly stageStartedAt = new Map<string, number>();
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
@@ -187,21 +202,28 @@ export class PipelineOrchestrator {
     this.maxLeafTasksPerFeature = options.maxLeafTasksPerFeature;
     this.maxLeafTasksTotal = options.maxLeafTasksTotal;
     this.planningDeadlineMs = options.planningDeadlineMs;
+    this.stageStallMs = options.stageStallMs ?? DEFAULT_STAGE_STALL_MS;
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
     this.onActivity = options.onActivity;
+    this.allowDeterministicFallback = options.allowDeterministicFallback ?? false;
     this.runClaims = options.runClaims;
   }
 
-  triggerAutoIfReady(readiness: DiscoveryReadiness): void {
+  /**
+   * Schedules a run once discovery is ready. `threadId` is the chat thread that made discovery ready: its developer turns
+   * feed the product brief, and it is kept on the project so a Retry after a restart reads the same thread.
+   */
+  triggerAutoIfReady(readiness: DiscoveryReadiness, threadId: string | null = null): void {
     if (this.disposed || !readiness.canStart.ready) return;
     const active = this.projectRuntime.activeProject();
-    if (!active || active.phase !== "discovering") return;
+    if (!active || (active.phase !== "discovering" && active.phase !== "stopped")) return;
     if (this.inFlight || this.pendingTimer) return;
+    if (threadId !== null) active.stateDb.setMeta(META_PIPELINE_THREAD, threadId);
     this.pendingTimer = setImmediate(() => {
       this.pendingTimer = null;
       if (this.disposed) return;
-      void this.runIfReady(readiness).catch(() => undefined);
+      void this.runIfReady(readiness).catch((error: unknown) => this.logDetachedRunError(error));
     });
   }
 
@@ -210,7 +232,7 @@ export class PipelineOrchestrator {
       clearImmediate(this.pendingTimer);
       this.pendingTimer = null;
       if (!this.disposed) {
-        await this.runIfReady().catch(() => undefined);
+        await this.runIfReady().catch((error: unknown) => this.logDetachedRunError(error));
       }
     }
     if (this.inFlight) {
@@ -245,7 +267,7 @@ export class PipelineOrchestrator {
     if (this.inFlight) return this.inFlight;
     const active = this.projectRuntime.activeProject();
     if (!active) return null;
-    if (active.phase !== "discovering" && active.phase !== "spec_expansion") {
+    if (active.phase !== "discovering" && active.phase !== "spec_expansion" && active.phase !== "stopped") {
       return null;
     }
     const promise = this.executePipeline(active, discoveryReadiness).finally(() => {
@@ -379,12 +401,19 @@ export class PipelineOrchestrator {
     };
   }
 
-  async getPlanDetails(runtime: ActiveProjectRuntime): Promise<{
+  /**
+   * `noWait`: answer from the stored plan rows now. Without it the read waits for any in-flight pipeline run to idle, which a
+   * build holds for its whole length; a status read must not stall behind that.
+   */
+  async getPlanDetails(
+    runtime: ActiveProjectRuntime,
+    options: { readonly noWait?: boolean } = {},
+  ): Promise<{
     readonly plan: PlanSnapshotSection;
     readonly planPreview: PlanPreviewSnapshotSection;
     readonly approval: PersistedApprovalState;
   }> {
-    await this.waitForIdle();
+    if (options.noWait !== true) await this.waitForIdle();
     const fresh = this.projectRuntime.activeProject() ?? runtime;
     return {
       plan: this.planSnapshotSection(fresh),
@@ -417,13 +446,38 @@ export class PipelineOrchestrator {
     };
   }
 
+  /**
+   * A run that throws outside its stage guards (a bug, a read that fails for a new project) must not vanish: it is
+   * recorded as a failed pipeline, so the window shows the error with a Retry instead of a stage that never moves.
+   */
+  surfaceRunFailure(runtime: ActiveProjectRuntime, error: unknown): PipelineRunOutcome {
+    const stage = this.projectRuntime.activeProject()?.phase ?? "pipeline";
+    if (this.disposed || runtime.stateDb.isClosed()) {
+      return {
+        status: "rejected",
+        stage,
+        reason: "daemon_stopped",
+        errors: ["Daemon is stopping."],
+      };
+    }
+    return this.failPipeline(runtime.stateDb, runtime.projectId, runtime.workItemId, stage, error);
+  }
+
+  private logDetachedRunError(error: unknown): void {
+    this.onLog?.("error", "pipeline.run.unhandled", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
   private executePipeline(
     runtime: ActiveProjectRuntime,
     discoveryReadiness?: DiscoveryReadiness,
     resumeOptions?: DevResumeRunOptions,
   ): Promise<PipelineRunOutcome> {
     const token = this.runClaims?.begin(runtime) ?? null;
-    const run = executePipeline(this, runtime, discoveryReadiness, resumeOptions);
+    const run = import("./pipeline-orchestrator-execute.js")
+      .then(({ executePipeline: runPipeline }) => runPipeline(this, runtime, discoveryReadiness, resumeOptions))
+      .catch((error: unknown) => this.surfaceRunFailure(runtime, error));
     if (!this.runClaims) return run;
     return run.then(
       (outcome) => {
@@ -527,10 +581,7 @@ export class PipelineOrchestrator {
     readonly bundleText: string;
   } {
     const dir = path.dirname(runtime.stateDbPath);
-    const hash = computeDecisionsHash(
-      runtime.stateDb,
-      this.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text),
-    );
+    const hash = computeDecisionsHash(runtime.stateDb);
     const resetFrom = resume?.resetFromStage === true ? resume.fromStage : undefined;
     if (resetFrom) clearCheckpoint(dir, runtime.workItemId, resetFrom);
     const loaded = loadCheckpoint(dir, runtime.workItemId);
@@ -588,6 +639,18 @@ export class PipelineOrchestrator {
     });
   }
 
+  dropDevFeature(dev: ReturnType<PipelineOrchestrator["prepareDevResume"]>, featureId: string): void {
+    if (!dev.enabled || dev.dir.length === 0) return;
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) return;
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+      stage: "planning",
+      featureId,
+      removeFeature: true,
+      now: this.now(),
+    });
+  }
+
   noteDevFailure(
     dev: ReturnType<PipelineOrchestrator["prepareDevResume"]>,
     stage: ResumeStage,
@@ -608,7 +671,32 @@ export class PipelineOrchestrator {
   emit(events: readonly PipelineBusEvent[]): void {
     if (this.disposed || !this.onEvents || events.length === 0) return;
     const stamped = events.map((event) => this.stampStageElapsed(event));
+    for (const event of stamped) this.logStageEvent(event);
     this.onEvents(stamped);
+  }
+
+  /**
+   * Writes one line per stage start, completion or failure to harnessd.jsonl, so a stalled run can be diagnosed after
+   * the fact. Only the stage, project, duration and error code go in: never an error message, which can carry text
+   * from a provider or a file.
+   */
+  private logStageEvent(event: PipelineBusEvent): void {
+    if (event.type !== "pipeline.stage") return;
+    const { projectId, stage, status, elapsedMs } = event.payload;
+    if (typeof stage !== "string" || typeof status !== "string") return;
+    if (status !== "started" && status !== "complete" && status !== "failed") return;
+    const errorCode =
+      status === "failed"
+        ? typeof event.payload.errorCode === "string"
+          ? event.payload.errorCode
+          : "pipeline_stage_failed"
+        : undefined;
+    this.onLog?.(status === "failed" ? "error" : "info", `pipeline.stage.${status}`, {
+      projectId: typeof projectId === "string" ? projectId : null,
+      stage,
+      ...(typeof elapsedMs === "number" ? { durationMs: elapsedMs } : {}),
+      ...(errorCode !== undefined ? { errorCode } : {}),
+    });
   }
 
   private stampStageElapsed(event: PipelineBusEvent): PipelineBusEvent {

@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — batched entailment checks: sends five checks as one model call and maps verdicts back to the right decisions
 import { describe, expect, it } from "vitest";
 import {
   FakeModelAdapter,

@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — GeminiApiAdapter: streams function calls, thought signatures, JSON schema output, and usageMetadata
 import { describe, expect, it } from "vitest";
 import { GeminiApiAdapter, opaqueReplayItem } from "../../src/protocols/index.js";
 import { callOptions, collect, profiles, request, sseData, withMock, writeSse } from "./support.js";

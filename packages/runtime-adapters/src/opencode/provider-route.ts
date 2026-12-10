@@ -25,7 +25,11 @@ const PROVIDER_KEY: Record<Exclude<ProviderId, "ollama">, string> = {
   openrouter: "OPENROUTER_API_KEY",
   gemini: "GEMINI_API_KEY",
   deepseek: "DEEPSEEK_API_KEY",
+  "openai-compatible": "EF_OPENAI_COMPATIBLE_API_KEY",
 };
+
+/** The config-side name of a custom provider key: the config refers to it as {env:NAME}, so the key never sits in opencode.json. */
+export const OPENAI_COMPATIBLE_KEY_ENV = "EF_OPENAI_COMPATIBLE_API_KEY";
 
 export function assertLoopbackUrl(value: string, label: string): string {
   let url: URL;

@@ -1,3 +1,4 @@
+// covers: AREA-DESKTOP — updater park: a parked v1 attempt upcasts to v2 inside a backup-protected transaction, and newer schemas are refused before any write
 import { describe, expect, it } from "vitest";
 import {
   BackupNotVerifiedError,

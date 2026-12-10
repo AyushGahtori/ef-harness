@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { FeaturePlanError } from "./errors.js";
-import { featureJourneyTestPath, renderFeatureJourneyScript } from "./journey-script.js";
+import { exportModules, featureJourneyTestPath, renderFeatureJourneyScript, resolveBareExport } from "./journey-script.js";
 import { HiddenCheckPoolStore } from "./hidden-check-pool-store.js";
 import { IndependentOracleAuthorSealer } from "./independent-oracle-author-sealer.js";
 import { JitFeaturePlanner } from "./jit-feature-planner.js";
@@ -262,7 +262,14 @@ export class FeaturePlanningSession {
     const relative = featureJourneyTestPath(featureId);
     const absolute = path.join(this.worktreePath, ...relative.split("/"));
     mkdirSync(path.dirname(absolute), { recursive: true });
-    writeFileSync(absolute, renderFeatureJourneyScript(featureId, plan.journeyCheck), "utf8");
+    // A bare entry point that one of this feature's tasks exports runs as that task's module export.
+    const resolved = resolveBareExport(plan.journeyCheck, exportModules(plan.tasks));
+    const journeyCheck = {
+      ...plan.journeyCheck,
+      entryPoint: resolved.entryPoint,
+      ...(resolved.exportName.length > 0 ? { exportName: resolved.exportName } : {}),
+    };
+    writeFileSync(absolute, renderFeatureJourneyScript(featureId, journeyCheck), "utf8");
   }
 }
 

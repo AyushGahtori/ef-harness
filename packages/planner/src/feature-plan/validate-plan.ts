@@ -5,14 +5,29 @@ import type { PlanContext } from "./ports.js";
 import {
   assertDisjointWriteScopes,
   assertTaskBounds,
+  NEXT_APP_FILE_GLOBS,
+  assertNoPhase0OwnedWrites,
   assertWithinFeatureRoot,
   describeEndpoints,
   routeMatches,
   routesInText,
 } from "./scope.js";
+import { isNextStack } from "../stack-names.js";
 import type { EndpointInput, FeaturePlanDocument, PlannedCheck, PlannedTask } from "./types.js";
 
-export function validateFeaturePlan(document: FeaturePlanDocument, context: PlanContext): void {
+export interface FeaturePlanValidationOptions {
+  /**
+   * When true, a leaf that names no requirement is rejected (BUG-011). Default false keeps the
+   * behaviour the daemon's repairRequirementLinks safety net relies on.
+   */
+  readonly requireLeafRequirements?: boolean;
+}
+
+export function validateFeaturePlan(
+  document: FeaturePlanDocument,
+  context: PlanContext,
+  options: FeaturePlanValidationOptions = {},
+): void {
   if (document.integration.taskType !== "feature_integration" || document.integration.integrationSlot !== "096") {
     throw new FeaturePlanError("missing_integration_slot", "Feature plan is missing the Task 096 integration slot", {
       featureId: document.featureId,
@@ -41,6 +56,13 @@ export function validateFeaturePlan(document: FeaturePlanDocument, context: Plan
   }
   assertDisjointWriteScopes(all);
   const leaves = document.tasks.filter((task) => task.taskType === "leaf");
+  if (options.requireLeafRequirements === true) {
+    for (const leaf of leaves) {
+      if (leaf.requirementIds.length === 0) {
+        throw new FeaturePlanError("invalid_model_output", `Leaf ${leaf.id} implements no requirement`, { taskId: leaf.id });
+      }
+    }
+  }
   for (const leaf of leaves) {
     if (leaf.dependsOn.includes(document.integration.id)) {
       throw new FeaturePlanError("invalid_model_output", `Leaf ${leaf.id} cannot depend on the integration slot`);
@@ -119,7 +141,7 @@ export function validateFeaturePlan(document: FeaturePlanDocument, context: Plan
     if (visible.length === 0) {
       throw new FeaturePlanError(
         "missing_visible_check",
-        `Requirement ${requirement.id} has no visible acceptance check`,
+        `Requirement ${requirement.id} has no check. Add a check whose requirement_ids include ${requirement.id} to the task that implements it (${owners.map((task) => task.id).join(", ")}), with a visible entry point and an expected result.`,
         { nodeId: requirement.id },
       );
     }
@@ -195,9 +217,12 @@ const ENVELOPE_FIELDS = new Set(["data", "error", "code", "message", "details", 
 function assertArchitectureRules(all: readonly PlannedTask[], document: FeaturePlanDocument, context: PlanContext): void {
   const architecture = context.architectureContext;
   if (!architecture) return;
+  for (const task of all) assertNoPhase0OwnedWrites(task);
   const root = architecture.featureRoot;
+  // Next.js widens the root only for App Router pages and API routes; every other stack keeps one root.
+  const nextRoutes = isNextStack(architecture.stack?.map((item) => item.name)) ? [...NEXT_APP_FILE_GLOBS] : [];
   if (root !== undefined && root.length > 0) {
-    for (const task of all) assertWithinFeatureRoot(task, root);
+    for (const task of all) assertWithinFeatureRoot(task, root, nextRoutes);
   }
   const endpoints: EndpointInput[] = [...(architecture.ownedEndpoints ?? []), ...(architecture.consumedEndpoints ?? [])];
   if (endpoints.length === 0) return;

@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — meta-lab benchmarks registry: registers all seven frozen suites with manifest pins
 import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -73,7 +74,6 @@ describe("meta-lab benchmarks registry", () => {
       loader.load(registry);
       await loader.verifyTenBugBaselines(registry);
     },
-    30_000,
   );
 
   it("rejects unpaired cross-version comparisons", () => {

@@ -15,7 +15,7 @@
     "build": "node scripts/ensure-win32-helper.mjs && tsc -p tsconfig.json --pretty false",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests"
   },
   "dependencies": {
     "@ef-harness/db": "workspace:*",
@@ -25,6 +25,7 @@
     "@ef-harness/shared-observability": "workspace:*"
   },
   "devDependencies": {
+    "@ef-harness/test-kit": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",

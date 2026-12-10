@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — research facts over ProjectStateDb and CasBlobStore: reloads cached facts after restart with zero network fetches and informs edges
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

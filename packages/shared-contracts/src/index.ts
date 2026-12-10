@@ -146,6 +146,7 @@ export {
   EvidenceLocatorSchema,
   ExportChangeSchema,
   FrameHeaderSchema,
+  GATEWAY_ROLES,
   GatewayRoleModelsSchema,
   GitBaseSchema,
   GraphViewParamsSchema,
@@ -324,6 +325,7 @@ export type {
   EventV1,
   EvidenceLocator,
   FrameHeader,
+  GatewayRole,
   GatewayRoleModels,
   GitBase,
   ImageIntakeCoordsLocator,
@@ -827,3 +829,5 @@ export type {
   TaskExportSidecar,
   WaveGateReceipt,
 } from "./combination/index.js";
+
+export * from "./swarm-events.js";

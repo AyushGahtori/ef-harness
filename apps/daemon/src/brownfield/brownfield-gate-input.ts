@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { repoProfile } from "@ef-harness/brownfield";
+import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import type {
   BaselineDebtPort,
   RegisteredAsset,
@@ -15,8 +15,8 @@ export interface BrownfieldGateInput {
   readonly registry: { readonly names: readonly RegisteredName[] };
   readonly registeredAssets: readonly RegisteredAsset[];
   readonly publicFiles: readonly string[];
-  /** File text at the baseline commit, or null when the file did not exist there. */
-  readonly textAtBaseline: (relPath: string) => string | null;
+  /** File text at the baseline commit, or null when the file did not exist there (or git failed or timed out). */
+  readonly textAtBaseline: (relPath: string) => Promise<string | null>;
 }
 
 interface GateInputSource {
@@ -80,11 +80,7 @@ function readAssets(stateDb: ProjectStateDb): RegisteredAsset[] {
   }
 }
 
-function gitShow(root: string, commit: string, relPath: string): string | null {
-  const result = spawnSync("git", ["-C", root, "show", `${commit}:${relPath}`], {
-    encoding: "utf8",
-    windowsHide: true,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+async function gitShow(root: string, commit: string, relPath: string): Promise<string | null> {
+  const result = await runCommandAsync("git", ["-C", root, "show", `${commit}:${relPath}`], { maxBuffer: 16 * 1024 * 1024 });
   return result.status === 0 ? result.stdout : null;
 }

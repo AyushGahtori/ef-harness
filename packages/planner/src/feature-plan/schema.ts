@@ -215,9 +215,13 @@ function parseConsumes(value: unknown, label: string): { feature: string; export
   });
 }
 
+/**
+ * A task may have no checks (a data, config or plumbing task that owns no requirement). Coverage is checked per requirement in
+ * validateFeaturePlan: every requirement needs a check on the task that implements it.
+ */
 function parseChecks(value: unknown, label: string): PlannedCheck[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new FeaturePlanError("missing_visible_check", `${label} needs at least one visible check`);
+  if (!Array.isArray(value)) {
+    throw new FeaturePlanError("invalid_model_output", `${label} must be an array of checks (use [] when the task has none)`);
   }
   return value.map((item, index) => parseCheck(asRecord(item, `${label}[${index}]`), `${label}[${index}]`));
 }

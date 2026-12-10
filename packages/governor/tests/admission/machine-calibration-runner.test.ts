@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — machine calibration runner: sets 2 warm slots on a 16 GB laptop and 4 on a 64 GB desktop
 import { describe, expect, it } from "vitest";
 import {
   CalibrationBudgetExceededError,

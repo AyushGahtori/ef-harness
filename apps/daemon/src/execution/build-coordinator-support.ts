@@ -24,7 +24,6 @@ export const META_RUNTIME_PROBE = "runtime_probe_snapshot";
 export const META_BUILD_CONTROL = "build_coordinator_control";
 
 /** Project meta. `"true"` is the explicit red-warning opt-in for unsandboxed runs. */
-export const META_SANDBOX_UNSANDBOXED = "sandbox_run_unsandboxed";
 
 export const HARNESS_VERSION = "ef-harness/0.1.0";
 

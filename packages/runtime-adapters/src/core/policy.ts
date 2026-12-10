@@ -93,15 +93,25 @@ interface ResolvedRequestPath {
  * Pure kernel allow/deny for foreign permission callbacks.
  * No model call. Symlink and Windows case-fold checks happen before allow.
  */
+export interface DeterministicSupervisionPolicyEngineOptions {
+  /** Reads a monotonic clock in milliseconds. Default: `performance.now`. Tests inject one to stay off real time. */
+  readonly now?: () => number;
+}
+
 export class DeterministicSupervisionPolicyEngine {
   private readonly realpathCache = new Map<string, string>();
   private readonly missingRealpaths = new Set<string>();
   private readonly resolvedPaths = new Map<string, ResolvedRequestPath>();
+  private readonly now: () => number;
+
+  constructor(options: DeterministicSupervisionPolicyEngineOptions = {}) {
+    this.now = options.now ?? (() => performance.now());
+  }
 
   decide(request: SupervisionRequest, context: SupervisionContext): PolicyDecision {
-    const started = performance.now();
+    const started = this.now();
     const outcome = this.evaluate(request, context);
-    const elapsedMs = performance.now() - started;
+    const elapsedMs = this.now() - started;
     if (outcome.effect === "allow") return { effect: "allow", elapsedMs };
     if (outcome.effect === "redirect") {
       return { effect: "redirect", via: "harness.run", reason: outcome.reason, elapsedMs };

@@ -1,3 +1,4 @@
+// covers: AREA-CONN — pacing burn-rate window tracker
 import { describe, expect, it } from "vitest";
 import {
   BurnRateWindowTracker,
@@ -5,6 +6,8 @@ import {
   windDownThresholdPpm,
 } from "../../src/pacing/index.js";
 import type { WindowUsage } from "../../src/pacing/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 function window(kind: WindowUsage["kind"], start: number, durationMs: number): WindowUsage {
   return {

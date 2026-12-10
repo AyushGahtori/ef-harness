@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — small model context caps: enforces K = 4, 200-line reads, and 10 test failures at 16k and 32k
 import { describe, expect, it } from "vitest";
 import { WorkerContextBuilder, resolveContextCaps } from "../../src/context/index.js";
 import { historyStep, lines, memory, packet, profile } from "./fixture.js";

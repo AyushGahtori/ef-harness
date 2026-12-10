@@ -2,6 +2,7 @@
 import path from "node:path";
 import { type ProjectStateDb } from "@ef-harness/db";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import type { PipelineActivitySink } from "./pipeline-activity.js";
 import {
   FeaturePlanDatabase,
   FeaturePlanningSession,
@@ -86,6 +87,8 @@ export {
   collectSettled,
   featureRootOf,
 } from "./planning-stage-support.js";
+import type { PlanCompletenessOutcome, ReviewBlocker } from "./planning-plan-gate.js";
+import { parseReviewBlockers } from "./planning-plan-gate.js";
 
 export interface PlanningRequirementSpec {
   readonly id: string;
@@ -180,6 +183,17 @@ export interface PlanningStageOptions {
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly flightRecorder?: FlightRecorder;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  /** Plain-English progress lines for the owner: each feature, each task, each check, each file written. */
+  readonly onPipelineActivity?: PipelineActivitySink;
+  /**
+   * Offline and test runs only: a feature the model cannot plan within its repairs becomes the deterministic stand-in plan.
+   * Default false: the feature fails visibly, and Retry plans it again.
+   */
+  readonly allowDeterministicFallback?: boolean;
+  /** Waits between network retries of a model call. Defaults to the production delays, capped so one call retries at most 3 times in all. */
+  readonly networkRetryDelaysMs?: readonly number[];
+  /** `planning.secondModelReview`. Off by default. */
+  readonly secondModelReview?: boolean;
 }
 
 export interface PlanningStageInput {
@@ -226,6 +240,14 @@ export interface PlanningStageInput {
   readonly maxLeafTasksTotal?: number;
   /** Per-run override of {@link PlanningStageOptions.planningDeadlineMs}. */
   readonly planningDeadlineMs?: number;
+  /** Test seam: skip the optional task-author pass (deterministic briefs still compile). */
+  readonly skipTaskAuthor?: boolean;
+  /** Repair run only: the completeness messages per feature, given to that feature's re-plan as its hint. */
+  readonly gateRepairNotes?: Readonly<Record<string, readonly string[]>>;
+  /** Repair run only: non-final attempts ask every requirement to have a leaf task (validateFeaturePlan). */
+  readonly requireLeafRequirements?: boolean;
+  /** Repair run only, the final attempt: unknown G5 entry points are warnings now, not a repair trigger. */
+  readonly finalGateRepair?: boolean;
 }
 
 export interface CompiledTaskSummary {
@@ -342,7 +364,11 @@ export interface PlanningStageFailure {
     | "oversized_must_task"
     | "feature_plan_rejected"
     | "ownership_conflict"
-    | "planning_deadline_exceeded";
+    | "planning_deadline_exceeded"
+    | "feature_plans_failed"
+    | "provider_key_unavailable"
+    | "plan_incomplete"
+    | "cancelled";
   readonly message: string;
   readonly masterPlan: MasterPlan | null;
   readonly phase0Recipes: readonly Phase0Recipe[];
@@ -350,6 +376,8 @@ export interface PlanningStageFailure {
   readonly traceability: TraceabilityVerificationSummary | null;
   readonly compilation: CompilationResult | null;
   readonly errors: readonly string[];
+  /** Plan-completeness (WP8) blocking failures, with the features to re-plan and the owner-facing list. */
+  readonly completeness?: PlanCompletenessOutcome;
 }
 
 export type PlanningStageResult = PlanningStageSuccess | PlanningStageFailure;
@@ -379,9 +407,48 @@ export class PlanningStage {
   ownershipMap: OwnershipMap | null = null;
   deterministicFallbackCount = 0;
   planningAbort: AbortController | null = null;
+
+  /** Stops the run's model calls (the feature batch and the task author). Used when the stage is judged stalled. */
+  cancel(): void {
+    this.planningAbort?.abort();
+  }
   readonly onActivity: PlanningStageOptions["onActivity"];
+  readonly onPipelineActivity: PipelineActivitySink | undefined;
+  readonly allowDeterministicFallback: boolean;
+  readonly networkRetryDelaysMs: readonly number[] | undefined;
+  /** True when the caller set the deadline; otherwise the run's deadline follows its task count (BUG-017). */
+  readonly planningDeadlineExplicit: boolean;
+  /** `planning.secondModelReview`: a second model reviews the plan before it is shown. Off by default; zero calls when off. */
+  readonly secondModelReview: boolean;
+  /** Features of the current run whose plan is a deterministic stand-in (only with the flag). Never checkpointed. */
+  readonly featureFallbackIds = new Set<string>();
+  /** Set per run from the input: the completeness messages each feature must fix. */
+  gateRepairNotes: Readonly<Record<string, readonly string[]>> = {};
+  requireLeafRequirements = false;
+
+  /**
+   * WP17: one call to the architect role with the review prompt. The blockers it names come back; an answer that does not
+   * fit names none. Called only when `secondModelReview` is on.
+   */
+  async runSecondModelReview(prompt: { readonly system: string; readonly user: string }): Promise<ReviewBlocker[]> {
+    const adapter = this.modelGateway?.adapterForRole("architect") ?? null;
+    if (adapter === null) {
+      this.onLog?.("warn", "planning.second_model_review.unavailable", {});
+      return [];
+    }
+    const result = await adapter.completeJson({
+      systemPrompt: prompt.system,
+      messages: [{ role: "user", text: prompt.user }],
+      stage: "planning",
+      activityLabel: "plan review",
+      taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+    });
+    return parseReviewBlockers(result.parsed);
+  }
 
   constructor(options: PlanningStageOptions) {
+    this.allowDeterministicFallback = options.allowDeterministicFallback ?? false;
+    this.networkRetryDelaysMs = options.networkRetryDelaysMs;
     this.stateDb = options.stateDb;
     this.workspaceDir = path.resolve(options.workspaceDir);
     this.modelGateway = options.modelGateway;
@@ -392,11 +459,14 @@ export class PlanningStage {
     this.maxLeafTasksTotal = resolveLeafTaskBound(options.maxLeafTasksTotal, DEFAULT_MAX_LEAF_TASKS_TOTAL);
     this.onLog = options.onLog;
     this.flightRecorder = options.flightRecorder;
+    this.planningDeadlineExplicit = options.planningDeadlineMs !== undefined;
     this.planningDeadlineMs = resolvePlanningDeadlineMs(
       options.planningDeadlineMs,
       DEFAULT_PLANNING_DEADLINE_MS,
     );
+    this.secondModelReview = options.secondModelReview ?? false;
     this.onActivity = options.onActivity;
+    this.onPipelineActivity = options.onPipelineActivity;
   }
 
   run(input: PlanningStageInput): Promise<PlanningStageResult> {
@@ -438,15 +508,17 @@ export class PlanningStage {
   resolveFeatureModel(
     override?: PlannerOracleModel,
     projectSnapshot?: unknown,
+    signal?: AbortSignal,
   ): PlannerOracleModel {
-    return resolveFeatureModel(this, override, projectSnapshot);
+    return resolveFeatureModel(this, override, projectSnapshot, signal);
   }
 
   guardFeatureModel(
     inner: PlannerOracleModel | null,
     projectSnapshot?: unknown,
+    signal?: AbortSignal,
   ): PlannerOracleModel {
-    return guardFeatureModel(this, inner, projectSnapshot);
+    return guardFeatureModel(this, inner, projectSnapshot, signal);
   }
 
   featureSessionFactory(projectSnapshot: unknown): FeatureSessionFactory | undefined {
@@ -460,7 +532,7 @@ export class PlanningStage {
   authorTaskDetails(
     featurePlans: readonly FeaturePlanDocument[],
     masterPlan: MasterPlan,
-    options: { readonly useModel: boolean; readonly parallelism: number },
+    options: { readonly useModel: boolean; readonly parallelism: number; readonly signal?: AbortSignal },
   ): Promise<void> {
     return authorTaskDetails(this, featurePlans, masterPlan, options);
   }
@@ -468,8 +540,8 @@ export class PlanningStage {
   /** Counts from the last task-author pass, for tests and the run report. */
   taskAuthorStats: { tasks: number; cached: number; model: number; calls: number } = { tasks: 0, cached: 0, model: 0, calls: 0 };
 
-  taskAuthorPort(): TaskAuthorPort | undefined {
-    return taskAuthorPort(this);
+  taskAuthorPort(signal?: AbortSignal): TaskAuthorPort | undefined {
+    return taskAuthorPort(this, signal);
   }
 
   /** Logs a swallowed failure at warn level with a redacted description of the error. */
@@ -545,7 +617,7 @@ export class PlanningStage {
     return readSliceGraphBase(this, epoch);
   }
 
-  workspaceHead(): string {
+  workspaceHead(): Promise<string> {
     return workspaceHead(this);
   }
 
@@ -555,7 +627,7 @@ export class PlanningStage {
     taskId: string,
     tier: WorkerTier,
     writeScope: readonly string[],
-  ): CompiledTaskBrief | MustBandOversizeRefusal | null {
+  ): Promise<CompiledTaskBrief | MustBandOversizeRefusal | null> {
     return compileBriefSafe(this, base, project, taskId, tier, writeScope);
   }
 

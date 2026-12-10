@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — test-health matrix: runs healthy baseline and records passing tests
 import { describe, expect, it } from "vitest";
 import {
   BaselineTestHealthRunner,

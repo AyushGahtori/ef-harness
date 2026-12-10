@@ -41,6 +41,25 @@ export function parseAcpUsageUpdate(payload: unknown): UsageTotals | null {
   };
 }
 
+/**
+ * Usage carried by a `session/prompt` result (`{ stopReason, usage: { inputTokens, outputTokens,
+ * thoughtTokens, cachedReadTokens, cachedWriteTokens } }`). Null when the reply has no usage.
+ */
+export function parsePromptUsage(result: unknown): UsageTotals | null {
+  if (!isRecord(result) || !isRecord(result.usage)) return null;
+  const usage = result.usage;
+  const input = pickNumber(usage, ["inputTokens", "input"]);
+  const output = pickNumber(usage, ["outputTokens", "output"]);
+  if (input === null && output === null) return null;
+  return {
+    input: input ?? 0,
+    output: output ?? 0,
+    cacheRead: pickNumber(usage, ["cachedReadTokens", "cacheRead"]) ?? 0,
+    cacheWrite: pickNumber(usage, ["cachedWriteTokens", "cacheWrite"]) ?? 0,
+    reasoning: pickNumber(usage, ["thoughtTokens", "reasoningTokens", "reasoning"]) ?? 0,
+  };
+}
+
 export function parseRelayUsage(payload: unknown): UsageTotals | null {
   if (!isRecord(payload)) return null;
   const usage = isRecord(payload.usage) ? payload.usage : payload;

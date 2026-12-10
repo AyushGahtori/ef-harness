@@ -42,7 +42,7 @@ export class OsWindowsJob implements WindowsJobPort {
   }
 
   async close(jobId: string): Promise<void> {
-    await this.jobs.kill(jobId, "close");
+    await this.jobs.release(jobId);
   }
 }
 
@@ -199,7 +199,12 @@ export class CoreSupervisionPolicy implements SupervisionPolicyPort {
 }
 
 export class CoreCodexPolicy {
-  private readonly engine = new DeterministicSupervisionPolicyEngine();
+  private readonly engine: DeterministicSupervisionPolicyEngine;
+
+  /** `now` reads a monotonic clock in milliseconds; tests inject one. Default: `performance.now`. */
+  constructor(options: { readonly now?: () => number } = {}) {
+    this.engine = new DeterministicSupervisionPolicyEngine(options.now === undefined ? {} : { now: options.now });
+  }
 
   decide(input: {
     readonly worktreeRoot: string;

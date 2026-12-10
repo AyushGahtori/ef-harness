@@ -6,13 +6,26 @@ import type { BaselineTestHealthSummary } from "./baseline-test-health.js";
 
 export const BROWNFIELD_XRAY_META_KEY = "brownfield.xray" as const;
 
+/**
+ * What the baseline test health contributed to this X-Ray. A failed or skipped baseline is stated here, so the panel
+ * shows the reason instead of an X-Ray that looks complete without baseline evidence.
+ */
+export interface XrayBaselineState {
+  readonly status: "measured" | "unchanged" | "skipped" | "failed";
+  readonly reason?: string;
+}
+
 export interface PersistXrayInput {
   readonly stateDb: ProjectStateDb;
   readonly codeIndexPath: string;
   readonly indexKey: string;
   readonly testHealth?: BaselineTestHealthSummary | null;
+  readonly baseline?: XrayBaselineState;
   readonly now?: () => number;
 }
+
+/** The persisted X-Ray: the cluster snapshot plus the baseline state. */
+export type BrownfieldXrayWithBaseline = xray.BrownfieldXraySnapshot & { readonly baseline?: XrayBaselineState };
 
 function parseJsonRecord(raw: string | null | undefined): Record<string, unknown> {
   if (!raw) return {};
@@ -42,7 +55,7 @@ export function readBrownfieldXray(stateDb: ProjectStateDb): xray.BrownfieldXray
   }
 }
 
-export function buildAndPersistXray(input: PersistXrayInput): xray.BrownfieldXraySnapshot {
+export function buildAndPersistXray(input: PersistXrayInput): BrownfieldXrayWithBaseline {
   const { stateDb, codeIndexPath, indexKey } = input;
   const files: xray.XrayFileInput[] = [];
 
@@ -176,6 +189,14 @@ export function buildAndPersistXray(input: PersistXrayInput): xray.BrownfieldXra
     });
   }
 
-  stateDb.setMeta(BROWNFIELD_XRAY_META_KEY, JSON.stringify(snapshot));
-  return snapshot;
+  const withBaseline: BrownfieldXrayWithBaseline = {
+    ...snapshot,
+    baseline:
+      input.baseline ??
+      (input.testHealth
+        ? { status: "measured" }
+        : { status: "skipped", reason: "no baseline test health was recorded" }),
+  };
+  stateDb.setMeta(BROWNFIELD_XRAY_META_KEY, JSON.stringify(withBaseline));
+  return withBaseline;
 }

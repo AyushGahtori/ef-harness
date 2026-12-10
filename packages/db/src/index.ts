@@ -95,6 +95,7 @@ export {
   WorldReadableProjectPathError,
   assertPrivateProjectPath,
   assertSqlHasNoAttach,
+  closeOpenProjectStateDbs,
   createDefaultLogger,
   defaultHarnessRoot,
   openProjectStateDb,
@@ -108,6 +109,8 @@ export {
   viewLevelOf,
 } from "./canvas/index.js";
 export type { CanvasLayoutRow, CanvasLayoutSql } from "./canvas/index.js";
+export { SwarmEventInputError, SwarmEventsRepo, bindSwarmEvents } from "./swarm-events/index.js";
+export type { SwarmEventDraft, SwarmEventRecord } from "./swarm-events/index.js";
 export type {
   DataVersionCheck,
   DatabaseMode,
@@ -1229,3 +1232,13 @@ export type {
   UpsertTaskInput,
   UpsertWaveInput,
 } from "./combination/index.js";
+
+// Test seam for the process start-time query (no production caller); see state-db/process-identity.ts.
+export {
+  isUnverifiedStartToken,
+  queryStartTime,
+  queryStartTimeAsync,
+  setProcessStartTimeReaderForTests,
+  setAsyncWindowsCommandRunnerForTests,
+  setWindowsCommandRunnerForTests,
+} from "./state-db/process-identity.js";

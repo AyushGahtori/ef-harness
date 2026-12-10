@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — M2 skill catalog: passes hash, vetting, token, license, parity, and quarantine gates
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

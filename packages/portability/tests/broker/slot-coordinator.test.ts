@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — MachineWideSlotCoordinator: caps machine-wide Pool-2 and heavy lane across three projects
 import { describe, expect, it } from "vitest";
 
 import {

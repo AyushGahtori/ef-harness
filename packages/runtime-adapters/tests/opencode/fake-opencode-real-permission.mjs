@@ -112,6 +112,15 @@ lines.on("line", (line) => {
       void runPrompt(message.id);
       return;
     }
+    // The adapter pins the configured model after session/new; reply with the option's new value, as the binary does.
+    if (message.method === "session/set_config_option") {
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { configOptions: [{ id: "model", currentValue: message.params?.value }] },
+      });
+      return;
+    }
     if (message.id !== undefined) send({ jsonrpc: "2.0", id: message.id, result: {} });
     return;
   }

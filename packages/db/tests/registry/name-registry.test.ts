@@ -1,3 +1,4 @@
+// covers: AREA-DB — name_kinds
 import { afterEach, describe, expect, it } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import {

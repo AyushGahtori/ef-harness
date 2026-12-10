@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { SurfaceVerifierContext } from "../../src/surfaces/types.js";
 
 export async function readBody(request: IncomingMessage): Promise<string> {
@@ -19,6 +19,23 @@ export function sendJson(
   response.end(JSON.stringify(body));
 }
 
+// Every server listen() started and has not closed yet. closeAllServers() drops them after each test.
+const openServers = new Set<Server>();
+
+export async function closeAllServers(): Promise<void> {
+  const servers = [...openServers];
+  openServers.clear();
+  await Promise.all(
+    servers.map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    ),
+  );
+}
+
 export async function listen(
   handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>,
 ): Promise<{ url: string; close(): Promise<void> }> {
@@ -28,6 +45,7 @@ export async function listen(
       response.end();
     });
   });
+  openServers.add(server);
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve());
   });
@@ -37,6 +55,9 @@ export async function listen(
     url: `http://127.0.0.1:${port}`,
     close: () =>
       new Promise((resolve, reject) => {
+        // Keep-alive client sockets would keep close() waiting, so drop them first.
+        openServers.delete(server);
+        server.closeAllConnections();
         server.close((error) => (error ? reject(error) : resolve()));
       }),
   };

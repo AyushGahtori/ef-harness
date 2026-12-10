@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import type { IsolationResolver } from "@ef-harness/sandbox";
 import { CombinedRegressionGate } from "../merge-queue/gate.js";
 import { LLM_TOKENS } from "./constants.js";
 import { featureIdFromPath } from "./scan.js";
@@ -10,7 +11,7 @@ import type { RegressionReport, StaticAuditReport } from "./types.js";
  * The undone feature's files are already gone, so its tests are not executed.
  */
 export class CombinedRegressionGatePort {
-  constructor(private readonly options: { readonly runUnsandboxed?: boolean } = {}) {}
+  constructor(private readonly options: { readonly isolation?: IsolationResolver } = {}) {}
 
   async run(worktree: string, undone: readonly string[], audit: StaticAuditReport): Promise<RegressionReport> {
     const skipped = new Set(undone);
@@ -23,9 +24,7 @@ export class CombinedRegressionGatePort {
     const failed: string[] = [];
     const passed: string[] = [];
     if (!audit.ok) failed.push("STATIC_AUDIT");
-    const gate = new CombinedRegressionGate({
-      ...(this.options.runUnsandboxed !== undefined ? { runUnsandboxed: this.options.runUnsandboxed } : {}),
-    });
+    const gate = new CombinedRegressionGate({ ...(this.options.isolation ? { isolation: this.options.isolation } : {}) });
     try {
       const result = await gate.run({
         repo: worktree,

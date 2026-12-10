@@ -2,6 +2,10 @@ import crypto from "node:crypto";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { toolResultText } from "./question-bridge.js";
+import { StructuredOutputGate } from "./thought-gate.js";
+import { LiveProgress } from "./live-progress.js";
+import { failureKeyOf } from "./retry-dedupe.js";
+import { DraftTicker, isLiveProgressType, statusHeader, ThinkingStream, thoughtDelta } from "./thinking.js";
 import type { EfTurns, TurnOutcome } from "./turn.js";
 
 export const BRAIN_PACKAGE = "@ef-harness/brain";
@@ -24,9 +28,13 @@ interface StreamOptions {
   readonly abortSignal?: AbortSignal;
 }
 
-const USAGE = {
-  inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 0, text: 0, reasoning: 0 },
+/**
+ * The token usage of a turn. The backend does not report per-turn tokens on `chat.send`, so every count is undefined:
+ * OpenCode shows n/a, not a false 0 (BUG-041).
+ */
+const NO_USAGE = {
+  inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: undefined, text: undefined, reasoning: undefined },
 };
 
 const parts = (message: PromptMessage): PromptPart[] => (Array.isArray(message.content) ? (message.content as PromptPart[]) : []);
@@ -70,15 +78,18 @@ export function opIdFor(sessionID: string, input: Extract<BrainInput, { kind: "t
   return `oc-${crypto.createHash("sha256").update(`${sessionID}\n${input.messageCount}\n${input.text}`).digest("hex").slice(0, 32)}`;
 }
 
-function activityLabel(event: HarnessdEvent): string | null {
-  const payload = event.payload;
-  if (event.type === "discovery.activity" && payload.active === true && typeof payload.label === "string" && payload.label.length > 0) {
-    return payload.label;
+/** The events that start a pipeline run's live lines inside a chat turn: a non-discovery stage, an activity line, or the architecture. */
+function startsRunLines(event: HarnessdEvent): boolean {
+  if (event.type === "pipeline.stage") {
+    const stage = (event.payload as Record<string, unknown> | undefined)?.stage;
+    return typeof stage === "string" && stage !== "discovery";
   }
-  if (event.type === "pipeline.stage" && payload.status === "started" && typeof payload.stage === "string") {
-    return `Thinking — starting ${payload.stage.replaceAll("_", " ")}...`;
-  }
-  return null;
+  return event.type === "pipeline.activity" || event.type === "canvas.architecture.published";
+}
+
+/** Events a run's LiveProgress prints once it has started: its pipeline and canvas events, and the model calls. */
+function isRunLineEvent(event: HarnessdEvent): boolean {
+  return isLiveProgressType(event.type) || event.type === "model.thinking.started" || event.type === "model.thinking.completed";
 }
 
 /**
@@ -96,6 +107,10 @@ export class HarnessdBrainModel {
     private readonly client: HarnessdClient,
     private readonly turns: EfTurns,
     private readonly log: PluginLog,
+    /** Whether a harnessd event belongs to this folder's project; the model's thoughts of other projects are left out. */
+    private readonly accepts: (event: HarnessdEvent) => boolean = () => true,
+    /** Spend so far, for the cost in a planning run's live lines. Null when unknown. */
+    private readonly costUsd: () => number | null = () => null,
   ) {}
 
   doGenerate(): never {
@@ -116,39 +131,85 @@ export class HarnessdBrainModel {
     const turns = this.turns;
     const client = this.client;
     const log = this.log;
+    const accepts = this.accepts;
+    const costUsd = this.costUsd;
     let seq = 0;
     const id = (): string => `brain-${Date.now().toString(36)}-${(seq += 1)}`;
 
     const stream = new ReadableStream({
       async start(controller) {
+        // The turn is open until its closing card is attached: a failure in it may show the retry card (B4.3).
+        turns.streamOpened();
+        // The count is released however the turn ends, so a throw here cannot keep native retry forms suppressed (B5.1).
+        try {
         const reasoningId = id();
         let reasoningOpen = false;
-        const seen = new Set<string>();
-        const think = (label: string): void => {
-          if (seen.has(label)) return;
-          seen.add(label);
+        // The reasoning block: a one-line status header, then the model's own streamed thoughts (see thinking.ts).
+        const thoughts = new ThinkingStream((delta) => {
           if (!reasoningOpen) {
             controller.enqueue({ type: "reasoning-start", id: reasoningId });
             reasoningOpen = true;
           }
-          controller.enqueue({ type: "reasoning-delta", id: reasoningId, delta: `${label}\n` });
-        };
+          controller.enqueue({ type: "reasoning-delta", id: reasoningId, delta });
+        });
+        // Raw JSON from a structured call never streams: only reasoning and plain-text drafts (see thought-gate.ts).
+        const gate = new StructuredOutputGate();
+        const drafts = new DraftTicker();
+        // A follow turn (a planning run's live Updates) is printed by the follow's own LiveProgress (planning-follow.ts).
+        // A chat turn that starts a pipeline run gets its own LiveProgress here. Either way each event is printed once.
+        const scripted = turns.scripted.get(sessionID);
+        const following = scripted?.follow !== undefined;
+        let runLines: LiveProgress | null = null;
+        // The failure of a planning run this turn started, if it ended in one (B3.1). Held in an object: a closure
+        // assignment to a plain `let` would read back as null here.
+        const runFailure: { text: string | null; key: string } = { text: null, key: "project:" };
         const onEvent = (event: HarnessdEvent): void => {
-          const label = activityLabel(event);
-          if (label) think(label);
+          if (!accepts(event)) return;
+          const now = Date.now();
+          drafts.observe(event, now);
+          let printedByRunLines = false;
+          if (following) {
+            printedByRunLines = isLiveProgressType(event.type);
+          } else {
+            runLines ??= startsRunLines(event) ? new LiveProgress({ costUsd }) : null;
+            if (runLines !== null && isRunLineEvent(event)) {
+              printedByRunLines = true;
+              for (const line of runLines.ingest(event, now)) thoughts.line(line);
+              if (runLines.result?.kind === "failed") {
+                runFailure.text = runLines.result.text;
+                runFailure.key = failureKeyOf(event);
+              }
+            }
+          }
+          const header = printedByRunLines ? null : statusHeader(event);
+          if (header) thoughts.status(header);
+          const delta = thoughtDelta(event);
+          if (!delta) return;
+          if (gate.allows(delta, event)) {
+            thoughts.thought(delta);
+          } else {
+            // Hidden structured draft or JSON reasoning: a throttled "drafting" line instead of the JSON.
+            const tick = drafts.blocked(delta.callId ?? "", delta.text.length, now);
+            if (tick) thoughts.line(tick);
+          }
         };
         client.on("event", onEvent);
         controller.enqueue({ type: "stream-start", warnings: [] });
         let outcome: TurnOutcome;
         try {
-          const scripted = turns.scripted.get(sessionID);
           if (scripted) {
             turns.scripted.delete(sessionID);
-            outcome = scripted;
+            outcome = scripted.follow
+              ? await scripted.follow.run((line) => thoughts.line(line)).then((closing) =>
+                  closing.question ? { text: closing.text, question: closing.question } : { text: closing.text },
+                )
+              : scripted;
           } else if (input.kind === "text") {
             outcome = await turns.userText(sessionID, input.text, opIdFor(sessionID, input), {
               ...(resumeFrom ? { resumeFrom } : {}),
               ...(workItemId ? { workItemId } : {}),
+              // The person's own message: it carries the Canvas or Preview target they pointed at, if any (P1.3).
+              selectTarget: turns.chatTarget?.current() ?? null,
             });
           } else if (input.kind === "answers") {
             outcome = await turns.answers(sessionID, input.toolCallId, input.resultText);
@@ -161,6 +222,11 @@ export class HarnessdBrainModel {
           outcome = { text: `EF Harness could not complete that step: ${message}` };
         } finally {
           client.off("event", onEvent);
+        }
+        // A chat turn that started a planning run which ended in failure closes with the retry card (B3.1).
+        if (!outcome.question && runFailure.text !== null) {
+          const offered = await turns.retryOffer(runFailure.text, runFailure.key).catch(() => null);
+          if (offered?.question) outcome = { ...outcome, question: offered.question };
         }
         if (reasoningOpen) controller.enqueue({ type: "reasoning-end", id: reasoningId });
         if (outcome.text.length > 0) {
@@ -176,11 +242,14 @@ export class HarnessdBrainModel {
             toolName: "question",
             input: JSON.stringify(outcome.question.input),
           });
-          controller.enqueue({ type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage: USAGE });
+          controller.enqueue({ type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage: NO_USAGE });
         } else {
-          controller.enqueue({ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: USAGE });
+          controller.enqueue({ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: NO_USAGE });
         }
         controller.close();
+        } finally {
+          turns.streamClosed();
+        }
       },
     });
     return { stream };

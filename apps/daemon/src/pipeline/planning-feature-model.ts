@@ -1,5 +1,8 @@
 /** PlanningStage: the feature-model port (model guard, feature sessions, task author). */
 
+import { isTransientNetworkError, networkRetryDelaysWithin, withNetworkRetry } from "./network-retry.js";
+import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import { SavedProviderKeyUnavailableError } from "../connections/usage-and-keys.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { bindKnowledgeGraph } from "@ef-harness/db";
@@ -56,30 +59,100 @@ export function resolveFeatureModel(
   self: PlanningStage,
   override?: PlannerOracleModel,
   projectSnapshot?: unknown,
+  signal?: AbortSignal,
 ): PlannerOracleModel {
   const explicit = override ?? self.defaultFeatureModel;
-  if (explicit) return self.guardFeatureModel(explicit);
-  if (self.modelGateway) return self.guardFeatureModel(null, projectSnapshot);
+  if (explicit) return self.guardFeatureModel(explicit, undefined, signal);
+  if (self.modelGateway) return self.guardFeatureModel(null, projectSnapshot, signal);
   return {
-    complete: async (request) =>
-      request.role === "feature-planner@1"
-        ? deterministicFeaturePlan(request.input)
-        : deterministicOracle(request.input),
+    complete: async (request) => {
+      if (request.role !== "feature-planner@1") return deterministicOracle(request.input);
+      // The stand-in exists only when the run opted in; then G3 skips it (planning-plan-gate.ts). Without the opt-in it stays blocking.
+      if (self.allowDeterministicFallback) self.featureFallbackIds.add(String((request.input as { featureId: unknown }).featureId));
+      return deterministicFeaturePlan(request.input as Parameters<typeof deterministicFeaturePlan>[0]);
+    },
   };
 }
 
+/** No model provider is connected for feature planning (no saved key). The stage fails and tells the owner to add the key. */
+export class PlanningProviderMissingError extends Error {
+  constructor() {
+    super("No model provider key is available for planning");
+    this.name = "PlanningProviderMissingError";
+  }
+}
+
+/** A feature the model could not plan within its repairs. Raised for a feature; the stage collects them and fails listing each one. */
+export class FeaturePlanUnrecoverableError extends Error {
+  readonly featureId: string;
+  readonly role: string;
+  constructor(featureId: string, role: string, detail: string) {
+    super(`Could not plan ${featureId} (${role}): ${detail}`);
+    this.name = "FeaturePlanUnrecoverableError";
+    this.featureId = featureId;
+    this.role = role;
+  }
+}
+
 /**
- * Schema, write-scope, oracle-lint, diversity, and rubric checks run inside the
- * repair loop. A caller repair turn (oracle-author@1's own 1-shot) skips the
- * diversity floor because that payload is a partial case list the sealer merges.
- * If the repair still fails, the deterministic plan is returned so one feature
- * cannot crash Step 4. Repair-shaped oracle inputs use deterministicOracleRepair
- * because they do not carry the requirement list deterministicOracle expects.
+ * True when a failed feature call must stop the run instead of becoming a stand-in plan: an aborted run, a credential the
+ * user has to repair, a feature the stage already could not plan, or a network failure that the retries did not clear.
+ */
+export function mustRethrow(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof FeaturePlanUnrecoverableError) return true;
+  if (error instanceof SavedProviderKeyUnavailableError) return true;
+  if (error instanceof PlanningProviderMissingError) return true;
+  return isTransientNetworkError(error);
+}
+
+/** The repair message a model needs: the bad value quoted, the expected form, and the feature's contract routes. */
+export function repairHint(error: unknown, raw: unknown, routes: readonly string[]): string {
+  const message = formatFeaturePlanError(error);
+  const hints: string[] = [];
+  if (/export_name/.test(message)) {
+    hints.push(`export_name was ${quoteFound(raw, "export_name")}; use a non-empty export name, or null when the check exports nothing`);
+  }
+  if (/entry_point/.test(message)) {
+    hints.push(`entry_point was ${quoteFound(raw, "entry_point")}; use a non-empty file path such as src/<feature>/<file>.ts`);
+  }
+  if (routes.length > 0 && (hints.length > 0 || /contract/i.test(message))) {
+    hints.push(`this feature's contract routes are ${routes.join(", ")}`);
+  }
+  return hints.length > 0 ? `${message}. ${hints.join(". ")}` : message;
+}
+
+/** The first value stored under `key` anywhere in the payload, quoted, or "missing" when there is none. */
+function quoteFound(value: unknown, key: string, depth = 0): string {
+  if (depth > 8) return "missing";
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = quoteFound(item, key, depth + 1);
+      if (found !== "missing") return found;
+    }
+    return "missing";
+  }
+  if (!isJsonRecord(value)) return "missing";
+  if (key in value) return JSON.stringify(value[key]) ?? "missing";
+  for (const child of Object.values(value)) {
+    const found = quoteFound(child, key, depth + 1);
+    if (found !== "missing") return found;
+  }
+  return "missing";
+}
+
+/**
+ * Schema, write-scope, oracle-lint, diversity, and rubric checks run inside the repair loop. A caller repair turn
+ * (oracle-author@1's own 1-shot) skips the diversity floor because that payload is a partial case list the sealer merges.
+ * When the repairs are used up: with `allowDeterministicFallback` (offline and test runs only) the deterministic plan is
+ * returned and the feature is marked as a fallback; otherwise the feature fails with a FeaturePlanUnrecoverableError.
+ * Repair-shaped oracle inputs use deterministicOracleRepair because they do not carry the requirement list deterministicOracle expects.
  */
 export function guardFeatureModel(
   self: PlanningStage,
   inner: PlannerOracleModel | null,
   projectSnapshot?: unknown,
+  signal?: AbortSignal,
 ): PlannerOracleModel {
   const adapter = inner ? null : (self.modelGateway?.adapterForRole("featurePlanner") ?? null);
   const sessionFactory = inner ? undefined : self.featureSessionFactory(projectSnapshot);
@@ -87,6 +160,28 @@ export function guardFeatureModel(
     complete: async (request) => {
       const featureId = featureIdFromModelInput(request.input);
       const originalInput = request.input;
+      const context = request.role === "feature-planner@1" ? planContextFromModelInput(originalInput, featureId) : null;
+      // Repair hints from the completeness gate, for this feature only. Set on a repair run.
+      const gateNotes = request.role === "feature-planner@1" ? (self.gateRepairNotes[featureId] ?? []) : [];
+      const routes = (context?.contracts ?? []).flatMap((contract) =>
+        typeof (contract as { route?: unknown }).route === "string" ? [(contract as { route: string }).route] : [],
+      );
+      // Every model call for this feature: a dropped connection waits and tries the same call again. An aborted run makes no call.
+      const modelCall = <T>(call: () => Promise<T>): Promise<T> => {
+        if (signal?.aborted) return Promise.reject(new Error("Planning was cancelled."));
+        return withNetworkRetry(call, {
+          ...(signal ? { signal } : {}),
+          delaysMs: self.networkRetryDelaysMs ?? networkRetryDelaysWithin(RUNTIME_LIMITS.gatewayRetryDelaysMs.length),
+          onRetry: (attempt, error, delayMs) =>
+            self.onLog?.("warn", "planning.feature_model.network_retry", {
+              role: request.role,
+              featureId,
+              attempt,
+              delayMs,
+              reason: error instanceof Error ? error.message : String(error),
+            }),
+        });
+      };
       const guide =
         request.role === "feature-planner@1"
           ? FEATURE_PLANNER_SCHEMA_GUIDE
@@ -97,38 +192,48 @@ export function guardFeatureModel(
             extra.length > 0 && isJsonRecord(originalInput)
               ? { ...originalInput, repairNote: extra }
               : originalInput;
-          const raw = await inner.complete({
-            ...request,
-            input: nextInput,
-            repair: extra.length > 0 ? { attempt: 1, reasons: [extra] } : request.repair,
-          });
+          const raw = await modelCall(() =>
+            inner.complete({
+              ...request,
+              input: nextInput,
+              repair: extra.length > 0 ? { attempt: 1, reasons: [extra] } : request.repair,
+            }),
+          );
           return {
             parsed: isJsonRecord(raw) ? raw : null,
             model: "feature-model",
             finishReason: undefined as string | undefined,
           };
         }
-        if (!adapter)
+        if (!adapter) {
+          // A real run without a provider key must not become a stand-in plan. Offline runs keep the deterministic path.
+          if (!self.allowDeterministicFallback) throw new PlanningProviderMissingError();
           return { parsed: null, model: "planner", finishReason: undefined as string | undefined };
-        return adapter.completeTurn({
-          // The system prompt is byte-identical on every call of this role (cache prefix):
-          // repair notes go after the input as a second user message, never into the prompt.
-          systemPrompt: [
-            `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
-            guide,
-          ].join("\n"),
-          zone2: "Return strictly one valid JSON object. No markdown prose.",
-          messages: [
-            { role: "user", text: serializeForPrompt(originalInput) },
-            ...(extra.length > 0 ? [{ role: "user" as const, text: extra }] : []),
-          ],
-          expectJson: true,
-          feature: featureId,
-          stage: "planning",
-          activityLabel: `${featureId} · ${request.role}`,
-          taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
-          ...(self.planningAbort ? { signal: self.planningAbort.signal } : {}),
-        });
+        }
+        return modelCall(() =>
+          adapter.completeTurn({
+            // The system prompt is byte-identical on every call of this role (cache prefix):
+            // repair notes go after the input as a second user message, never into the prompt.
+            systemPrompt: [
+              `You are executing ${request.role}. Return strictly one JSON object matching the schema.`,
+              guide,
+            ].join("\n"),
+            zone2: "Return strictly one valid JSON object. No markdown prose.",
+            messages: [
+              { role: "user", text: serializeForPrompt(originalInput) },
+              ...(extra.length > 0 ? [{ role: "user" as const, text: extra }] : []),
+              ...(gateNotes.length > 0
+                ? [{ role: "user" as const, text: `The last plan failed these checks. Fix each one: ${gateNotes.join(" ")}` }]
+                : []),
+            ],
+            expectJson: true,
+            feature: featureId,
+            stage: "planning",
+            activityLabel: `${featureId} · ${request.role}`,
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
+            ...(signal ? { signal } : {}),
+          }),
+        );
       };
       const accept = (raw: Record<string, unknown>): unknown => {
         if (request.role === "feature-planner@1") {
@@ -145,7 +250,9 @@ export function guardFeatureModel(
               touches: entity.touches,
             })),
           });
-          assertPlannerCandidate(normalized, context?.featureId ?? featureId, context);
+          assertPlannerCandidate(normalized, context?.featureId ?? featureId, context, {
+            requireLeafRequirements: self.requireLeafRequirements,
+          });
           return normalized;
         }
         const normalized = normalizeOracleAuthorPayload(raw);
@@ -158,6 +265,11 @@ export function guardFeatureModel(
         return deterministicOracle(originalInput);
       };
       const recordFallback = (message: string, stack?: string) => {
+        // Without the offline/test flag a feature the model cannot plan fails visibly; no stand-in plan is written or checkpointed.
+        if (!self.allowDeterministicFallback) {
+          throw new FeaturePlanUnrecoverableError(featureId, request.role, message);
+        }
+        self.featureFallbackIds.add(featureId);
         self.deterministicFallbackCount += 1;
         const failurePacketPath =
           self.flightRecorder?.writeFailurePacket({
@@ -184,21 +296,23 @@ export function guardFeatureModel(
           feature: featureId,
           stage: "planning",
           activityLabel: `${featureId} · ${request.role}`,
-          ...(self.planningAbort ? { signal: self.planningAbort.signal } : {}),
+          ...(signal ? { signal } : {}),
         } as const;
-        const first = await session.ask({
-          instruction: serializeForPrompt(originalInput),
-          taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
-          expectJson: true,
-          ...common,
-        });
+        const first = await modelCall(() =>
+          session.ask({
+            instruction: serializeForPrompt(originalInput),
+            taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+            expectJson: true,
+            ...common,
+          }),
+        );
         let base = isJsonRecord(first.parsed) ? first.parsed : null;
         if (base === null) return recordFallback("unparsed");
         let message: string;
         try {
           return accept(base);
         } catch (error) {
-          message = formatFeaturePlanError(error);
+          message = repairHint(error, base, routes);
           self.onLog?.("warn", "planning.feature_model.validation_failed", {
             role: request.role,
             featureId,
@@ -208,11 +322,13 @@ export function guardFeatureModel(
         }
         // Repairs continue the same conversation and ask for a patch of the first output.
         for (let attempt = 1; attempt <= MAX_FEATURE_REPAIRS; attempt += 1) {
-          const repaired = await session.repair({
-            violations: [message],
-            schemaId: request.role,
-            ...common,
-          });
+          const repaired = await modelCall(() =>
+            session.repair({
+              violations: [message],
+              schemaId: request.role,
+              ...common,
+            }),
+          );
           const next = applyPatchedOutput(repaired.parsed, base);
           if (typeof next === "string") {
             message = `the patch was rejected: ${next}`;
@@ -222,7 +338,7 @@ export function guardFeatureModel(
           try {
             return accept(base);
           } catch (error) {
-            message = formatFeaturePlanError(error);
+            message = repairHint(error, base, routes);
           }
         }
         return recordFallback(message);
@@ -235,7 +351,7 @@ export function guardFeatureModel(
           try {
             return accept(firstParsed);
           } catch (error) {
-            const message = formatFeaturePlanError(error);
+            const message = repairHint(error, firstParsed, routes);
             const failurePacketPath =
               self.flightRecorder?.writeFailurePacket({
                 projectId: self.stateDb.projectId,
@@ -266,6 +382,7 @@ export function guardFeatureModel(
           }
         }
       } catch (error) {
+        if (mustRethrow(error, signal)) throw error;
         return recordFallback(
           formatFeaturePlanError(error),
           error instanceof Error ? error.stack : undefined,
@@ -407,7 +524,7 @@ export async function authorTaskDetails(
   self: PlanningStage,
   featurePlans: readonly FeaturePlanDocument[],
   masterPlan: MasterPlan,
-  options: { readonly useModel: boolean; readonly parallelism: number },
+  options: { readonly useModel: boolean; readonly parallelism: number; readonly signal?: AbortSignal },
 ): Promise<void> {
   try {
     const nodeRows = self.stateDb.writer.all(
@@ -430,6 +547,17 @@ export async function authorTaskDetails(
       tasks: [],
       masterPlan,
     });
+    // The first model call for a task is that task's start: "Writing task 12 of 70: <title>". Derived details make no call, so they print no line.
+    const taskTotal = world.tasks.length;
+    const taskNumber = new Map(world.tasks.map((task, index) => [task.id, index + 1] as const));
+    const taskTitle = new Map(world.tasks.map((task) => [task.id, task.title] as const));
+    const modelPort = options.useModel ? self.taskAuthorPort(options.signal) : undefined;
+    const observedPort = modelPort === undefined
+      ? null
+      : observeTaskStarts(modelPort, (taskId) => {
+          const position = taskNumber.get(taskId) ?? 0;
+          self.onPipelineActivity?.({ stage: "planning", kind: "task", status: "started", index: position, total: taskTotal, text: `Writing task ${String(position)} of ${String(taskTotal)}: ${taskTitle.get(taskId) ?? "a task"}` });
+        });
     const stored = new Map<string, StoredTaskDetail>();
     for (const node of nodes) {
       if (node.fields.detail === undefined) continue;
@@ -439,16 +567,43 @@ export async function authorTaskDetails(
         basis: typeof node.fields.detail_basis === "string" ? node.fields.detail_basis : undefined,
       });
     }
-    const authored = await authorTasks({
+    const kg = bindKnowledgeGraph(self.stateDb);
+    const nodeById = new Map(nodes.map((node) => [node.id, node] as const));
+    // Each task is stored the moment it is authored, so a retry after a stall or a stop never pays for it again.
+    const persisted = new Set<string>();
+    const authorInput: Parameters<typeof authorTasks>[0] & {
+      onAuthored?: (task: { readonly taskId: string; readonly detail: unknown; readonly basis: string; readonly hash: string }) => void;
+    } = {
       world,
-      port: (options.useModel ? self.taskAuthorPort() : undefined) ?? null,
+      port: observedPort,
       stored,
       parallelism: options.parallelism,
       onFallback: (taskId, reason) => {
         self.onLog?.("warn", "planning.task_author.fallback", { taskId, reason });
       },
-    });
-    const kg = bindKnowledgeGraph(self.stateDb);
+      onAuthored: (task) => {
+        // A cancelled run writes nothing: its late results are dropped, not stored.
+        if (options.signal?.aborted) return;
+        const node = nodeById.get(task.taskId);
+        if (node === undefined || node.kind === "contract" || node.kind === "entity") return;
+        kg.commitChangeSet({
+          origin: "planner",
+          author: "task-author@1",
+          summary: `task detail for ${task.taskId}`,
+          nodes: [
+            {
+              op: "update",
+              id: node.id,
+              class: "compatible",
+              fields: { ...node.fields, detail: task.detail, detail_basis: task.basis, detail_hash: task.hash },
+            },
+          ],
+        });
+        persisted.add(task.taskId);
+      },
+    };
+    // `onAuthored` is read by @ef-harness/planner from the build that adds it; an older build ignores it and the final commit below stores everything.
+    const authored = await authorTasks(authorInput);
     const mutations: Array<{
       op: "update";
       id: string;
@@ -459,6 +614,7 @@ export async function authorTaskDetails(
       const result = authored.get(node.id);
       if (result === undefined || node.kind === "contract" || node.kind === "entity") continue;
       if (result.cached && node.fields.detail_hash === result.hash) continue;
+      if (persisted.has(node.id)) continue;
       mutations.push({
         op: "update",
         id: node.id,
@@ -477,7 +633,7 @@ export async function authorTaskDetails(
       model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
       calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0),
     };
-    if (mutations.length === 0) return;
+    if (mutations.length === 0 || options.signal?.aborted) return;
     kg.commitChangeSet({
       origin: "planner",
       author: "task-author@1",
@@ -497,7 +653,36 @@ export async function authorTaskDetails(
  * feature carrying the feature part, a fork per task carrying the task part. Undefined when the
  * gateway or the state database cannot hold sessions.
  */
-export function taskAuthorPort(self: PlanningStage): TaskAuthorPort | undefined {
+/**
+ * Wraps a task-author port so `onFirstCall` runs once per task, at its first model call (ask or repair). The wrapped calls
+ * are passed through unchanged.
+ */
+export function observeTaskStarts(
+  port: TaskAuthorPort,
+  onFirstCall: (taskId: string, featureId: string) => void,
+): TaskAuthorPort {
+  const started = new Set<string>();
+  const mark = (meta: TaskAuthorCallMeta): void => {
+    if (started.has(meta.taskId)) return;
+    started.add(meta.taskId);
+    onFirstCall(meta.taskId, meta.featureId);
+  };
+  const wrap = (node: TaskAuthorNode): TaskAuthorNode => ({
+    fork: (key) => wrap(node.fork(key)),
+    prime: (text) => node.prime(text),
+    ask: (instruction, meta) => {
+      mark(meta);
+      return node.ask(instruction, meta);
+    },
+    repair: (violations, meta) => {
+      mark(meta);
+      return node.repair(violations, meta);
+    },
+  });
+  return { open: (shared) => wrap(port.open(shared)) };
+}
+
+export function taskAuthorPort(self: PlanningStage, signal?: AbortSignal): TaskAuthorPort | undefined {
   const gateway = self.modelGateway;
   if (gateway === undefined || typeof gateway.sessions !== "function") return undefined;
   let db;
@@ -510,6 +695,17 @@ export function taskAuthorPort(self: PlanningStage): TaskAuthorPort | undefined 
   }
   const sessions = gateway.sessions(new ModelSessionStore(db, self.now));
   const projectId = self.stateDb.projectId;
+  // A dropped connection waits and tries the same call again; only a call that keeps failing reaches the template author.
+  const retryOptions = (meta: TaskAuthorCallMeta) => ({
+    ...(signal ? { signal } : {}),
+    onRetry: (attempt: number, error: unknown, delayMs: number) =>
+      self.onLog?.("warn", "planning.task_author.network_retry", {
+        taskId: meta.taskId,
+        attempt,
+        delayMs,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+  });
   const wrap = (session: ModelSession, open: (key: string) => ModelSession): TaskAuthorNode => {
     const common = (meta: TaskAuthorCallMeta) =>
       ({
@@ -517,7 +713,7 @@ export function taskAuthorPort(self: PlanningStage): TaskAuthorPort | undefined 
         feature: meta.featureId,
         stage: "planning",
         activityLabel: `${meta.taskId} · task-author`,
-        ...(self.planningAbort ? { signal: self.planningAbort.signal } : {}),
+        ...(signal ? { signal } : {}),
       }) as const;
     return {
       fork: (key) => {
@@ -531,20 +727,28 @@ export function taskAuthorPort(self: PlanningStage): TaskAuthorPort | undefined 
       },
       prime: (text) => session.prime(text),
       ask: async (instruction, meta) => {
-        const result = await session.ask({
-          instruction,
-          taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
-          expectJson: true,
-          ...common(meta),
-        });
+        const result = await withNetworkRetry(
+          () =>
+            session.ask({
+              instruction,
+              taskProfile: { kind: "planning", criticality: "critical", retryAttempt: 0 },
+              expectJson: true,
+              ...common(meta),
+            }),
+          retryOptions(meta),
+        );
         return isJsonRecord(result.parsed) ? result.parsed : null;
       },
       repair: async (violations, meta) => {
-        const result = await session.repair({
-          violations: [...violations],
-          schemaId: TASK_DETAIL_SCHEMA,
-          ...common(meta),
-        });
+        const result = await withNetworkRetry(
+          () =>
+            session.repair({
+              violations: [...violations],
+              schemaId: TASK_DETAIL_SCHEMA,
+              ...common(meta),
+            }),
+          retryOptions(meta),
+        );
         return isJsonRecord(result.parsed) ? result.parsed : null;
       },
     };

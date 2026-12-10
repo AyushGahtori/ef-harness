@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — premise supersession and cross-chunk retraction: reopens D2 and D5, re-anchors D3, and leaves D4 and a fields-only link untouched
 import { describe, expect, it } from "vitest";
 import {
   InMemoryKnowledgeGraph,

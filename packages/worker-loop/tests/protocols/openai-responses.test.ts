@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — OpenAIResponsesAdapter: strips forbidden SIWC fields and keeps function plus custom tools
 import { describe, expect, it } from "vitest";
 import {
   OpenAIResponsesAdapter,

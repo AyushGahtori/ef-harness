@@ -104,12 +104,17 @@ export function auditBundledResources(resourcesRoot) {
     "corpus/skills/m2/infer-or-ask/SKILL.md",
     "office/cozy-office-atlas.png",
     "office/floorplan-v1.tmj",
-    "wasm/z3.wasm",
+    "harnessd/app/z3-built.wasm",
     "wasm/tree-sitter-typescript.wasm",
     "wasm/tree-sitter-javascript.wasm",
     "wasm/tree-sitter-tsx.wasm",
     "policy/provider-policy.json",
-    "bin/harnessd/bootstrap/harnessd-main.js",
+    "opening-prompts.md",
+    "skills/infer-or-ask/SKILL.md",
+    "harnessd/app/harnessd-main.js",
+    "harnessd/app/web-tree-sitter.wasm",
+    "harnessd/app/grammars/tree-sitter-typescript.wasm",
+    "integrity-manifest.json",
   ];
   for (const rel of required) {
     const full = path.join(resourcesRoot, rel);
@@ -117,7 +122,7 @@ export function auditBundledResources(resourcesRoot) {
       issues.push(`missing or empty bundled resource ${rel}`);
     }
   }
-  for (const rel of ["wasm/z3.wasm", "wasm/tree-sitter-typescript.wasm"]) {
+  for (const rel of ["harnessd/app/z3-built.wasm", "wasm/tree-sitter-typescript.wasm"]) {
     const full = path.join(resourcesRoot, rel);
     if (!fs.existsSync(full)) continue;
     if (!readMagic(full).equals(WASM_MAGIC)) issues.push(`${rel} is not a wasm module`);
@@ -199,6 +204,7 @@ function resolveFusionCliPath(resourcesRoot, explicitCliPath) {
   const names = process.platform === "win32" ? ["ef-cli.exe", "ef-cli"] : ["ef-cli", "ef-cli.exe"];
   for (const name of names) {
     for (const candidate of [
+      path.join(resourcesRoot, name),
       path.join(appRoot, name),
       path.join(appRoot, "bin", name),
       path.join(resourcesRoot, "bin", name),
@@ -268,18 +274,23 @@ export function auditFusionResources(resourcesRoot, options = {}) {
   // Shared WASM/corpus/policy assets
   for (const rel of [
     "corpus/skills/m2/infer-or-ask/SKILL.md",
+    "skills/infer-or-ask/SKILL.md",
+    "opening-prompts.md",
     "office/cozy-office-atlas.png",
-    "wasm/z3.wasm",
+    "harnessd/app/z3-built.wasm",
     "wasm/tree-sitter-typescript.wasm",
+    "wasm/tree-sitter.wasm",
     "policy/provider-policy.json",
     "THIRD_PARTY_LICENSES.md",
+    "harnessd/app/web-tree-sitter.wasm",
+    "harnessd/app/grammars/tree-sitter-typescript.wasm",
   ]) {
     const full = path.join(resourcesRoot, rel);
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
       issues.push(`missing or empty fusion resource ${rel}`);
     }
   }
-  for (const rel of ["wasm/z3.wasm", "wasm/tree-sitter-typescript.wasm"]) {
+  for (const rel of ["harnessd/app/z3-built.wasm", "wasm/tree-sitter-typescript.wasm"]) {
     const full = path.join(resourcesRoot, rel);
     if (fs.existsSync(full) && !readMagic(full).equals(WASM_MAGIC)) {
       issues.push(`${rel} is not a wasm module`);

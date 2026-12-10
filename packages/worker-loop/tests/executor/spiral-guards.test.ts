@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — spiral and stall guards: parks a junior attempt at 40 steps and a senior attempt at 80
 import { describe, expect, it } from "vitest";
 import { LocalTurnFailure } from "../../src/executor/types.js";
 import { assertReserveBeforeStream, createFixture, type ScriptedTurn } from "./support.js";

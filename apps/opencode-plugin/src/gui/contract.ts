@@ -28,5 +28,12 @@ export const EfEmbeds = Ipc.define({
   events: {
     /** The All projects panel asked to open a project (`window.efHost.openProject`). */
     openProject: Schema.String,
+    /**
+     * A Canvas node or Preview element was pointed at in an embed of this project. `target` is unvalidated here: the
+     * window checks it with `parseSelectTarget` (`src/chat-target.ts`), and the main part has already checked it once.
+     */
+    selectTarget: Schema.Struct({ projectId: Schema.NullOr(Schema.String), target: Schema.Unknown }),
+    /** The source of the held target (its Canvas node or Preview element) went away in an embed of this project. */
+    targetGone: Schema.Struct({ projectId: Schema.NullOr(Schema.String), kind: Schema.String, id: Schema.String }),
   },
 });

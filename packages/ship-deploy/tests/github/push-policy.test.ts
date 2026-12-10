@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — evaluatePushPolicy: blocks force push on main
 import { describe, expect, it } from "vitest";
 import { evaluatePushPolicy } from "../../src/github/push-policy.js";
 

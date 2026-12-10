@@ -109,11 +109,13 @@ export function checkpointFile(projectDataDir: string, workItemId: string): stri
   return path.join(projectDataDir, "dev-checkpoints", `${safeToken(workItemId)}.json`);
 }
 
-export function computeDecisionsHash(
-  stateDb: { writer: { all: (sql: string) => readonly unknown[] } },
-  userTurns: readonly string[],
-): string {
-  const settled: Array<{ id: string; basis: string; text: string }> = [];
+/**
+ * Identity of the settled decisions a checkpoint was built from: each decision's id, value and status, sorted.
+ * Raw chat turns are deliberately not hashed: a message that settles no decision (for example "hello") must not
+ * discard completed planning. Existing checkpoints written by the older formula are invalidated once by this change.
+ */
+export function computeDecisionsHash(stateDb: { writer: { all: (sql: string) => readonly unknown[] } }): string {
+  const settled: Array<{ id: string; value: string; status: string }> = [];
   let rows: readonly Record<string, unknown>[] = [];
   try {
     rows = stateDb.writer.all("SELECT id, text, fields FROM nodes") as readonly Record<string, unknown>[];
@@ -125,12 +127,10 @@ export function computeDecisionsHash(
     const text = typeof row.text === "string" ? row.text : "";
     const fields = parseRecord(row.fields);
     if (!fields || fields.status !== "settled" || id.length === 0) continue;
-    const basis = typeof fields.basis === "string" ? fields.basis : "";
-    settled.push({ id, basis, text: redactChatText(text) });
+    settled.push({ id, value: redactChatText(text), status: "settled" });
   }
   settled.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const turns = userTurns.map((turn) => redactChatText(turn));
-  return createHash("sha256").update(canonicalJson({ settled, turns })).digest("hex");
+  return createHash("sha256").update(canonicalJson({ settled })).digest("hex");
 }
 
 export function loadCheckpoint(projectDataDir: string, workItemId: string): CheckpointLoad | CheckpointLoadFailure {
@@ -199,6 +199,8 @@ export function patchStage(
     readonly value?: DevPipelineCheckpoint["stages"]["spec_expansion"] | DevPipelineCheckpoint["stages"]["research"] | DevPipelineCheckpoint["stages"]["architecture"] | DevPipelineCheckpoint["stages"]["planning"];
     readonly featureId?: string;
     readonly feature?: DevCompletedFeature;
+    /** With featureId: drops that feature's saved plan, so a later run plans it again. */
+    readonly removeFeature?: boolean;
     readonly lastFailedStage?: ResumeStage | null;
     readonly lastError?: string | null;
     readonly now?: number;
@@ -218,7 +220,13 @@ export function patchStage(
         stages: {},
       };
   const stages = { ...current.stages };
-  if (patch.stage === "planning" && patch.featureId && patch.feature) {
+  if (patch.stage === "planning" && patch.featureId && patch.removeFeature === true) {
+    const planning = { ...(stages.planning ?? {}) };
+    const completed = { ...(planning.completedFeatures ?? {}) };
+    delete completed[patch.featureId];
+    planning.completedFeatures = completed;
+    stages.planning = planning;
+  } else if (patch.stage === "planning" && patch.featureId && patch.feature) {
     const planning = { ...(stages.planning ?? {}) };
     planning.completedFeatures = { ...(planning.completedFeatures ?? {}), [patch.featureId]: patch.feature };
     stages.planning = planning;
@@ -235,6 +243,39 @@ export function patchStage(
   };
   saveAtomic(projectDataDir, next);
   return next;
+}
+
+/** The tail of each queued write, per key. A key is removed once its tail is the last one settled. */
+const checkpointWriteTails = new Map<string, Promise<void>>();
+
+/**
+ * Runs `write` after every earlier write queued under the same key has settled. A write that throws rejects only its own
+ * caller: the queue moves on, so one failed save cannot block the saves queued after it. Writes for different keys do not wait
+ * on each other. Callers must not await another write on the same key from inside `write`.
+ */
+export function serialiseCheckpointWrite<T>(key: string, write: () => T | Promise<T>): Promise<T> {
+  const previous = checkpointWriteTails.get(key) ?? Promise.resolve();
+  const run = previous.then(() => write());
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  checkpointWriteTails.set(key, tail);
+  void tail.then(() => {
+    if (checkpointWriteTails.get(key) === tail) checkpointWriteTails.delete(key);
+  });
+  return run;
+}
+
+/** patchStage through the per-work-item queue, for async callers. Concurrent patches of one work item all land, in order. */
+export function patchStageQueued(
+  projectDataDir: string,
+  base: Pick<DevPipelineCheckpoint, "projectId" | "workItemId" | "decisionsHash">,
+  patch: Parameters<typeof patchStage>[2],
+): Promise<DevPipelineCheckpoint> {
+  return serialiseCheckpointWrite(checkpointFile(projectDataDir, base.workItemId), () =>
+    patchStage(projectDataDir, base, patch),
+  );
 }
 
 export function clearCheckpoint(projectDataDir: string, workItemId: string, fromStage?: ResumeStage): void {

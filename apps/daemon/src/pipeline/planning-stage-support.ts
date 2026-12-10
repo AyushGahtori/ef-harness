@@ -306,6 +306,14 @@ export function resolveOptionalLeafTaskBound(value: number | undefined): number 
 }
 
 /** Time-box resolution; 0 is legal and means "deadline already blown" (fail closed). */
+/** Time allowed per planned task when the deadline is not set explicitly (BUG-017). */
+export const PLANNING_MS_PER_TASK = 45_000;
+
+/** max(the 30 minute floor, tasks × 45 s). The task count is the requirement count at the start of the run. */
+export function planningDeadlineFor(taskCount: number, floorMs: number = DEFAULT_PLANNING_DEADLINE_MS): number {
+  return Math.max(floorMs, Math.max(0, Math.floor(taskCount)) * PLANNING_MS_PER_TASK);
+}
+
 export function resolvePlanningDeadlineMs(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return Math.max(0, Math.floor(value));

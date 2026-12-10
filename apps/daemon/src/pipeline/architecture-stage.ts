@@ -1,3 +1,5 @@
+import { DEFAULT_ARCHITECT_INPUT_BUDGET_CHARS, fitArchitectInput } from "./architecture-input-budget.js";
+import { humanizeSlug, type PipelineActivitySink } from "./pipeline-activity.js";
 import { SYSTEM_ARCHITECT_PROMPT_ENTRY } from "../prompts/system-architect.js";
 import { SYSTEM_ARCHITECT_ZONE2_PROMPT } from "../prompts/system-architect.js";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -32,6 +34,7 @@ import type {
   CanvasDaemonSession,
 } from "../canvas/session.js";
 import { describeError } from "../diagnostics/describe-error.js";
+import { EXISTING_CODE_FACT_ID, META_EXISTING_CODE_SUMMARY, existingCodeResearchFacts } from "../discovery/discovery-existing-code.js";
 import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -68,6 +71,8 @@ export interface LockedArchitectureSummary {
   readonly auth: boolean;
   readonly locked: boolean;
   readonly tables: readonly LockedTableSummary[];
+  /** Stack names from the active `arch_role: "stack"` nodes. Absent when there are none (today's behaviour). */
+  readonly stack?: readonly string[];
 }
 
 export interface ArchitectureStageOptions {
@@ -80,7 +85,11 @@ export interface ArchitectureStageOptions {
   readonly now?: () => number;
   readonly onLog?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  /** Plain-English progress lines for the owner (designing, each section, each diagram, saved). */
+  readonly onPipelineActivity?: PipelineActivitySink;
   readonly flightRecorder?: FlightRecorder;
+  /** Largest architect input in characters; longer input has its record texts shortened (never dropped). */
+  readonly inputBudgetChars?: number;
 }
 
 export interface ArchitectureStageInput {
@@ -162,6 +171,37 @@ export type ArchitectureStageResult =
  * on internal synthesis/schema errors), locks the skeleton, and publishes
  * clickable nodes/edges to `CanvasDaemonSession`.
  */
+/**
+ * Keys that name a time (createdAt, published_at, updatedTs...). Matched case-sensitively on the camel-case suffixes so
+ * ordinary words such as "format" are kept.
+ */
+const VOLATILE_TIME_KEY = /(^|_)(at|ts|time|timestamp|created|updated|published)(_|$)|[a-z](At|Ts|Time|Timestamp)$/;
+
+/**
+ * Node fields for the narrative facts with every numeric time value removed, at any depth. A millisecond epoch changes on
+ * every run, so it must not reach the stable prompt snapshot (a cache-stability check rejects it in every environment).
+ */
+export function stableNarrativeFields(fields: Record<string, unknown>): Record<string, unknown> {
+  return stripTimeFields(fields) as Record<string, unknown>;
+}
+
+function stripTimeFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripTimeFields);
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof child === "number" && VOLATILE_TIME_KEY.test(key)) continue;
+    out[key] = stripTimeFields(child);
+  }
+  return out;
+}
+
+/** EF_HARNESS_ARCH_INPUT_CHARS overrides the input budget (tests and tuning). */
+function envBudget(): number | undefined {
+  const value = Number(process.env.EF_HARNESS_ARCH_INPUT_CHARS);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+}
+
 export class ArchitectureStage {
   private readonly stateDb: ProjectStateDb;
   private readonly canvasSession: CanvasDaemonSession | undefined;
@@ -174,7 +214,9 @@ export class ArchitectureStage {
     | ((level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void)
     | undefined;
   private readonly onActivity: ArchitectureStageOptions["onActivity"];
+  private readonly onPipelineActivity: PipelineActivitySink | undefined;
   private readonly flightRecorder: FlightRecorder | undefined;
+  private readonly inputBudgetChars: number;
 
   constructor(options: ArchitectureStageOptions) {
     this.stateDb = options.stateDb;
@@ -186,7 +228,9 @@ export class ArchitectureStage {
     this.now = options.now ?? (() => Date.now());
     this.onLog = options.onLog;
     this.onActivity = options.onActivity;
+    this.onPipelineActivity = options.onPipelineActivity;
     this.flightRecorder = options.flightRecorder;
+    this.inputBudgetChars = options.inputBudgetChars ?? envBudget() ?? DEFAULT_ARCHITECT_INPUT_BUDGET_CHARS;
   }
 
   async run(input: ArchitectureStageInput = {}): Promise<ArchitectureStageResult> {
@@ -219,7 +263,9 @@ export class ArchitectureStage {
     const store = this.injectedStore ?? openArchitectureStore();
 
     try {
-      const synthesisInput = this.buildSynthesisInput(input);
+      const fitted = fitArchitectInput(this.buildSynthesisInput(input), this.inputBudgetChars);
+      const synthesisInput = fitted.input;
+      this.onLog?.(fitted.report.tier === 0 ? "info" : "warn", "architecture input sized", { projectId, revisionId, ...fitted.report });
       const synthesizer = new SystemArchitectureSynthesizer({
         model,
         store,
@@ -227,6 +273,7 @@ export class ArchitectureStage {
         ...(this.onLog !== undefined ? { onLog: this.onLog } : {}),
       });
 
+      this.onPipelineActivity?.({ stage: "architecture", kind: "step", status: "started", text: "Designing the system components" });
       const synthesis = await synthesizer.synthesize(synthesisInput);
       const gateReport = await this.gate.run(store);
       const allViolations = dedupeViolations([...synthesis.violations, ...gateReport.blocking]);
@@ -344,6 +391,13 @@ export class ArchitectureStage {
         };
       }
 
+      // Each diagram is stored as an arch_node with arch_role "diagram"; its kind names it ("data-flow" reads "data flow").
+      for (const node of nodes) {
+        if (node.fields.arch_role !== "diagram") continue;
+        const kind = typeof node.fields.diagram_kind === "string" ? humanizeSlug(node.fields.diagram_kind) : "";
+        this.onPipelineActivity?.({ stage: "architecture", kind: "step", text: kind.length > 0 ? `Drew the ${kind} diagram` : "Drew a diagram" });
+      }
+
       if (input.model === undefined && this.defaultModel === undefined && this.modelGateway !== undefined) {
         await this.writeNarrativeDocs(revisionId, synthesis.lastDraftRaw);
       }
@@ -373,6 +427,12 @@ export class ArchitectureStage {
             })),
           })
         : null;
+      this.onPipelineActivity?.({
+        stage: "architecture",
+        kind: "step",
+        status: "done",
+        text: `Saved the architecture: ${String(nodes.length)} components, ${String(edges.length)} links`,
+      });
 
       return {
         status: "accepted",
@@ -425,7 +485,8 @@ export class ArchitectureStage {
           title: String(row.title),
           text: typeof row.text === "string" ? row.text : "",
           status: String(row.status),
-          fields: parseJsonRecord(row.fields),
+          // Time fields (createdAt, publishedAt...) change on every run: they must not reach the stable prompt snapshot.
+          fields: stableNarrativeFields(parseJsonRecord(row.fields)),
         })),
         draft,
         featurePlans: [],
@@ -464,6 +525,7 @@ export class ArchitectureStage {
                 return wrap(child);
               },
               ask: async (instruction, meta) => {
+                this.onPipelineActivity?.({ stage: "architecture", kind: "step", status: "started", text: `Writing the ${humanizeSlug(meta.sectionSlug)} section` });
                 const result = await session.ask({
                   instruction,
                   taskProfile: { kind: "architecture", criticality: "normal", retryAttempt: 0 },
@@ -657,7 +719,12 @@ export class ArchitectureStage {
   private buildSynthesisInput(input: ArchitectureStageInput): SynthesisInput {
     const decisions = input.decisions ?? this.readSettledDecisionsFromStateDb();
     const requirements = input.requirements ?? this.readRequirementsFromStateDb();
-    const researchFacts = input.researchFacts ?? this.readResearchFactsFromStateDb();
+    // E7: the owner's folder read (only when they asked for one) enters as an "Existing code" research fact. Stored
+    // copies of that fact are dropped first, so a changed or cleared summary is what the architect sees.
+    const storedFacts = (input.researchFacts ?? this.readResearchFactsFromStateDb()).filter(
+      (fact) => fact.id !== EXISTING_CODE_FACT_ID,
+    );
+    const researchFacts = [...storedFacts, ...existingCodeResearchFacts(this.stateDb.getMeta(META_EXISTING_CODE_SUMMARY))];
     const fromState = this.readCrossCuttingRulesFromStateDb();
     const fromInput = input.crossCuttingRules ?? [];
     const seenRules = new Set<string>();
@@ -718,12 +785,17 @@ export class ArchitectureStage {
         row.basis === "observed"
           ? row.basis
           : "explicit";
+      const scope =
+        fields.scope === "deferred" || fields.scope === "out_of_scope" || fields.scope === "in_scope"
+          ? fields.scope
+          : undefined;
       result.push({
         id: String(row.id),
         kind,
         title: String(row.title),
         text: typeof row.text === "string" && row.text.length > 0 ? row.text : String(row.title),
         basis,
+        ...(scope ? { scope } : {}),
       });
     }
     return result;
@@ -913,6 +985,9 @@ function buildLockedSummary(
       };
     });
 
+  const stackNames = nodes
+    .filter((node) => node.kind === "arch_node" && node.fields.arch_role === "stack" && node.status === "active")
+    .map((node) => node.title);
   const authNode = nodes.find((node) => node.id === "arch:auth");
   return {
     schema: "system-architect@1",
@@ -923,6 +998,7 @@ function buildLockedSummary(
     auth: authNode !== undefined,
     locked: true,
     tables,
+    ...(stackNames.length > 0 ? { stack: stackNames } : {}),
   };
 }
 

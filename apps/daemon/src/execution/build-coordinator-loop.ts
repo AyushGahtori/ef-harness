@@ -1,14 +1,17 @@
 /** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
 
 import { spawnSync } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
+import { agentSlotsFor } from "@ef-harness/sandbox";
 import {
   GitWorkspace,
   NodeCommandRunner,
   Phase0ExecutionController,
   createPhase0Stack,
+  dependencyStoreRootOf,
   type Phase0RunResult,
 } from "@ef-harness/planner";
 import { RepoBaselineRunner } from "../brownfield/repo-baseline-runner.js";
@@ -20,13 +23,13 @@ import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
-  META_SANDBOX_UNSANDBOXED,
   type PlannedTaskRow,
   projectDataDirOf,
   removeDirectoryWithRetry,
   toProjectKind,
   toTaskHoldReason,
 } from "./build-coordinator-support.js";
+import { plannedWorkerModel } from "./build-swarm-signals.js";
 
 export async function executeBuildLoop(
   self: BuildCoordinator,
@@ -50,7 +53,15 @@ export async function executeBuildLoop(
   self.opts.projectRuntime.setPhase("building");
 
   await self.ensureGitIntegrationRepo(runtime.workspaceDir);
-  const git = new GitWorkspace(runtime.workspaceDir, path.join(projectDataDirOf(runtime), "slots"));
+  const projectData = projectDataDirOf(runtime);
+  // Warm dependency pool sized to the agent slot cap. The startup sweep keeps accepted attempt branches still in the ledger.
+  const git = new GitWorkspace(runtime.workspaceDir, path.join(projectData, "slots"), {
+    storeRoot: dependencyStoreRootOf(projectData),
+    capacity: currentAgentSlots,
+  });
+  git.sweepAttemptBranches(self.attemptBranches.names());
+  // Attempt trees a crashed run renamed out of their slots but never deleted: handed to a detached removal.
+  git.sweepLeftoverRemovals();
 
   const planSnapshot = self.opts.pipelineOrchestrator.readPlanSnapshot(runtime.stateDb);
   if (!options.skipPhase0) {
@@ -85,6 +96,8 @@ export async function executeBuildLoop(
   const maxRetries = Math.max(0, options.maxRetriesPerTask ?? 2);
   const retryCounts = new Map<string, number>();
   const inFlightFailures = new Set<string>();
+  /** (task, blockers) pairs already announced as blocked in this run, so each block is reported once. */
+  const announcedBlocks = new Set<string>();
   const multiProjectBroker = self.opts.multiProjectBroker;
   multiProjectBroker?.registerProject(runtime.projectId, options.priorityClass ?? "background");
 
@@ -136,6 +149,31 @@ export async function executeBuildLoop(
           Boolean(t && !activeHolds.has(t.taskId) && !inFlightFailures.has(t.taskId)),
         );
 
+      // A task whose dependencies are not complete is blocked: the Reef shows it waiting on its first unmet
+      // dependency. Each (task, blockers) pair is announced once per run.
+      const doneIds = new Set(completedIds);
+      const blockedTasks = pendingTasks.filter((t) => t.dependsOn.some((dep) => !doneIds.has(dep)));
+      if (blockedTasks.length > 0) {
+        const blockedKeyInfo = await self.readVaultKeyInMemory(runtime);
+        for (const task of blockedTasks) {
+          const blockedBy = task.dependsOn.filter((dep) => !doneIds.has(dep));
+          const key = `${task.taskId}:${blockedBy.join(",")}`;
+          if (announcedBlocks.has(key)) continue;
+          announcedBlocks.add(key);
+          self.emit([
+            {
+              type: "build.task_blocked",
+              payload: {
+                taskId: task.taskId,
+                title: task.title,
+                blockedBy,
+                model: plannedWorkerModel(blockedKeyInfo, task, 1),
+              },
+            },
+          ]);
+        }
+      }
+
       const selected =
         waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds));
       if (selected.length === 0) break;
@@ -169,7 +207,22 @@ export async function executeBuildLoop(
         readonly grantId: string;
         readonly brokerGrantId?: string;
       }> = [];
-      for (const task of selected) {
+      // Coding agents are capped by free RAM. Tasks past the cap stay ready for the next pass: they are queued, not held.
+      const agentSlots = currentAgentSlots();
+      if (selected.length > agentSlots) {
+        self.emit([
+          {
+            type: "build.task_debug",
+            payload: {
+              taskId: selected[agentSlots]!.taskId,
+              reason: "queued_for_agent_slot",
+              agentSlots,
+              queued: selected.length - agentSlots,
+            },
+          },
+        ]);
+      }
+      for (const task of selected.slice(0, agentSlots)) {
         const admission = await pacingBridge.gateSchedulerAdmission({
           governor,
           connectionId: pacingConnectionId,
@@ -474,15 +527,13 @@ export async function runPhase0IfNeeded(
       },
     },
   ]);
-  const choice =
-    self.sandboxChoice ??
-    (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+  const choice = self.sandboxChoice ?? (await openEnforcingSelector());
   self.sandboxChoice = choice;
   // An existing repo runs the additive brownfield Phase 0 and its own scripts, never the scaffold.
   const profile = repoProfile.readRepoProfile(runtime.stateDb);
   const existingRepo = repoProfile.isExistingRepo(profile) ? profile : null;
   const commandRunner = existingRepo
-    ? new NodeCommandRunner({ runUnsandboxed: choice.unsandboxedOptIn })
+    ? new NodeCommandRunner()
     : null;
   const stack = await createPhase0Stack({
     root: phase0Root,
@@ -494,7 +545,6 @@ export async function runPhase0IfNeeded(
         ? new RepoBaselineRunner({ commands: commandRunner, profile: existingRepo })
         : null,
     now: self.now,
-    runUnsandboxed: choice.unsandboxedOptIn,
     stackOverview: `${runtime.title} ${planSnapshot.projectKind ?? ""}`.trim(),
   });
   try {
@@ -529,4 +579,19 @@ export async function runPhase0IfNeeded(
       });
     }
   }
+}
+
+/** Coding-agent slots this host can run now: free RAM above the reserve, divided by the per-agent budget. */
+function currentAgentSlots(): number {
+  const reserveRamMb = agentReserveRamMb();
+  return agentSlotsFor({
+    freeRamMb: Math.floor(os.freemem() / (1024 * 1024)),
+    ...(reserveRamMb === undefined ? {} : { reserveRamMb }),
+  });
+}
+
+/** RAM kept free for the OS and editor before agents are admitted. Override with EF_HARNESS_AGENT_RESERVE_MB. */
+function agentReserveRamMb(): number | undefined {
+  const raw = Number(process.env.EF_HARNESS_AGENT_RESERVE_MB);
+  return Number.isFinite(raw) && raw > 0 ? raw : undefined;
 }

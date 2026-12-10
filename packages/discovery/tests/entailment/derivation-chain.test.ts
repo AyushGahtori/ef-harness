@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — DerivationChainValidator: rejects self-cycles, mutual cycles, unknown rules, and unsettled premises before any model
 import { describe, expect, it } from "vitest";
 import {
   CyclicDerivationError,

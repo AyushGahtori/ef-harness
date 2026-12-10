@@ -292,7 +292,7 @@ export async function runSimulation(options: SimRunOptions): Promise<SimRunResul
     if (mode === "disk" && options.realPipe !== false && diskRoot) {
       const payload = JSON.stringify(snapshots.get("P1") ?? { epoch: 0, tasks: [], outbox: [] });
       try {
-        await exerciseNamedPipe(pipeName(options.seed), payload);
+        await exerciseNamedPipe(pipeName(options.seed), payload, diskRoot);
       } catch (error) {
         violations.push(error instanceof Error ? `named pipe: ${error.message}` : "named pipe failed");
       }

@@ -24,10 +24,28 @@ export function defaultProfileDir(env: NodeJS.ProcessEnv = process.env): string 
   return profileFromLocalAppData(local);
 }
 
-export function defaultPipePath(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * The path harnessd listens on. On Windows it must be a named pipe (`\\.\pipe\<name>`). A file path such as
+ * `C:\...\x.sock` is handed to the pipe API as a pipe name, and the OS refuses it with EACCES, so it is rejected here
+ * with a message that names the expected form.
+ */
+export function defaultPipePath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  warn: (message: string) => void = () => undefined,
+): string {
   const override = env.EF_HARNESS_PIPE;
-  if (override && override.length > 0) return override;
-  return userPipePath(os.userInfo().username);
+  let pipePath = override && override.length > 0 ? override : userPipePath(os.userInfo().username);
+  // A caller whose shell collapsed `\\` to `\` sends `\.\pipe\<name>`: that one leading backslash is restored, with a warning.
+  if (platform === "win32" && pipePath.toLowerCase().startsWith("\\.\\pipe\\")) {
+    const restored = `\\${pipePath}`;
+    warn(`EF_HARNESS_PIPE had one leading backslash; using ${restored}`);
+    pipePath = restored;
+  }
+  if (platform === "win32" && !pipePath.toLowerCase().startsWith("\\\\.\\pipe\\")) {
+    throw new Error(`EF_HARNESS_PIPE must be a Windows named pipe (\\\\.\\pipe\\<name>), not a file path: ${pipePath}`);
+  }
+  return pipePath;
 }
 
 export function sessionTokenPath(profileDir: string): string {

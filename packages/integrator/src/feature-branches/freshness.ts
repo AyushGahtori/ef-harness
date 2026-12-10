@@ -35,14 +35,14 @@ export class SmartBranchFreshnessSync {
     return plan;
   }
 
-  applyDue(featureId: string): FreshnessApply {
+  async applyDue(featureId: string): Promise<FreshnessApply> {
     const plan = this.plan(featureId);
     if (plan.action === "skip") return { action: "skipped", plan };
     if (this.branches.runningTurnCount(featureId) > 0) {
       return { action: "deferred", reason: "active_turn", plan };
     }
     try {
-      const outcome = this.branches.syncFromIntegration(featureId, "merge");
+      const outcome = await this.branches.syncFromIntegration(featureId, "merge");
       return { action: "synced", plan, outcome };
     } catch (error) {
       if (error instanceof ActiveTurnSyncError) {

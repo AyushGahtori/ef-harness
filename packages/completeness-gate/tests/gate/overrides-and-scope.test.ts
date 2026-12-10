@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — human override, integrator scope, and marker false positives: shows findings and records a developer override, never for a worker
 import { describe, expect, it } from "vitest";
 import { createCompletenessGateRunner } from "../../src/gate/index.js";
 import { added, auditLeaf, makeLeaf, ruleIds } from "./support.js";

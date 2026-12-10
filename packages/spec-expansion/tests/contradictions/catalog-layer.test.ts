@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — layer 1 catalog rules: flags a direct conflicts_with pair with both decision nodes and the catalog rule id
 import { describe, expect, it } from "vitest";
 import { CatalogRuleChecker, type CatalogRuleEntry, type SettledDecisionRef } from "../../src/contradictions/index.js";
 

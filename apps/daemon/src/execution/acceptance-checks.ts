@@ -6,8 +6,9 @@ import {
   HarnessRunEngine,
   LocalArtifactManager,
   NestedCommandJobManager,
-  WindowsJobManager,
   createHostSandboxSelector,
+  WorktreeIsolationSelector,
+  type IsolationResolver,
 } from "@ef-harness/sandbox";
 
 /**
@@ -90,7 +91,7 @@ export interface CheckRun {
   readonly tier: string;
   /** Name of the enforcing provider when `tier` is A–D. Null on an explicit unsandboxed opt-in. */
   readonly provider: string | null;
-  /** True only when the project opted into unsandboxed runs and no A/B/D tier was available. */
+  /** Deprecated and always false: running without isolation is no longer possible. Kept so stored rows still parse. */
   readonly unsandboxedOptIn: boolean;
   readonly artifactId: string;
   readonly detail: string | null;
@@ -612,10 +613,8 @@ export function createSandboxCheckRunner(input: {
   readonly projectId?: string;
   readonly timeoutMs?: number;
   readonly tierProvider?: string | null;
-  readonly unsandboxedOptIn?: boolean;
 }): SandboxCheckRunner {
   const provider = input.tierProvider ?? null;
-  const unsandboxedOptIn = input.unsandboxedOptIn === true;
   return {
     async run(request): Promise<CheckRun> {
       const command = buildCheckCommand(request.spec, request.checkoutPath);
@@ -669,8 +668,8 @@ export function createSandboxCheckRunner(input: {
           stdout,
           stderr: result.stderrSummary,
           tier: result.tier,
-          provider: result.tier === "UNSANDBOXED" ? null : provider,
-          unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
+          provider,
+          unsandboxedOptIn: false,
           artifactId: result.artifactId,
           detail: pass ? null : result.hint,
         };
@@ -685,8 +684,8 @@ export function createSandboxCheckRunner(input: {
           stdout,
           stderr: result.stderrSummary,
           tier: result.tier,
-          provider: result.tier === "UNSANDBOXED" ? null : provider,
-          unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
+          provider,
+          unsandboxedOptIn: false,
           artifactId: result.artifactId,
           detail: oracle.detail,
         };
@@ -704,8 +703,8 @@ export function createSandboxCheckRunner(input: {
         stdout,
         stderr: result.stderrSummary,
         tier: result.tier,
-        provider: result.tier === "UNSANDBOXED" ? null : provider,
-        unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
+        provider,
+        unsandboxedOptIn: false,
         artifactId: result.artifactId,
         detail: oracle.detail ?? result.hint,
       };
@@ -724,13 +723,9 @@ export function createCheckSandbox(input: {
   readonly dataDir: string;
   readonly projectId: string;
   readonly telemetryDbPath?: string;
-  readonly stateDbPath?: string;
-  /** Already probed selector. Isolation is always attached; this replaces the default probe. */
-  readonly isolation?: ReturnType<typeof createHostSandboxSelector>;
-  /** Explicit project opt-in. Ignored when `isolation` is already configured. */
-  readonly runUnsandboxed?: boolean;
+  /** Already probed isolation. It is always attached; this replaces the default probe. */
+  readonly isolation?: IsolationResolver;
   readonly tierProvider?: string | null;
-  readonly unsandboxedOptIn?: boolean;
 }): CheckSandbox {
   const artifactRoot = path.join(input.dataDir, "check-artifacts");
   fs.mkdirSync(artifactRoot, { recursive: true });
@@ -738,13 +733,14 @@ export function createCheckSandbox(input: {
   const telemetryDbPath =
     input.telemetryDbPath ??
     (input.dataDir.length > 0 ? path.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
-  const isolation =
+  const isolation: IsolationResolver =
     input.isolation ??
-    createHostSandboxSelector({
-      settings: {
-        runUnsandboxed: input.runUnsandboxed === true,
-        pinTierDForLinuxParity: false,
-      },
+    new WorktreeIsolationSelector({
+      hardening: createHostSandboxSelector({
+        settings: {
+          pinTierDForLinuxParity: false,
+        },
+      }),
     });
   const engine = new HarnessRunEngine({
     artifacts,
@@ -752,9 +748,6 @@ export function createCheckSandbox(input: {
     ...(telemetryDbPath ? { telemetryDbPath } : {}),
     ...(process.platform === "win32" ? { jobs: new NestedCommandJobManager() } : {}),
     isolation,
-    ...(process.platform === "win32" && input.stateDbPath
-      ? { osJobs: new WindowsJobManager({ stateDbPath: input.stateDbPath }) }
-      : {}),
   });
   return {
     engine,
@@ -764,7 +757,6 @@ export function createCheckSandbox(input: {
       artifacts,
       projectId: input.projectId,
       tierProvider: input.tierProvider ?? null,
-      unsandboxedOptIn: input.unsandboxedOptIn === true,
     }),
   };
 }

@@ -1,3 +1,4 @@
+// covers: AREA-DB — keyset pagination
 import { afterEach, describe, expect, it } from "vitest";
 import { decodeKeysetCursor, encodeKeysetCursor } from "../../src/search/cursor.js";
 import { InvalidCursorError } from "../../src/search/errors.js";

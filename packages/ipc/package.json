@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./transport/*": {
+      "types": "./dist/transport/*.d.ts",
+      "import": "./dist/transport/*"
     }
   },
   "main": "./dist/index.js",
@@ -15,7 +19,7 @@
     "build": "tsc -p tsconfig.json --pretty false",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests"
   },
   "dependencies": {
     "@ef-harness/db": "workspace:*",
@@ -24,6 +28,7 @@
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@ef-harness/test-kit": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",

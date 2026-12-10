@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — FontLicenseInspector: reads OpenType name metadata with fontkit and blocks a desktop-only font
 import { describe, expect, it } from "vitest";
 import { FONT_ATTESTATION_PHRASE, FontLicenseInspector } from "../../src/assets/index.js";
 import { buildFixtureFont } from "./opentype-fixture.js";

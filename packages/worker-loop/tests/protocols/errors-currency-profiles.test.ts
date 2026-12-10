@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — integer currency port: adds tenths of a dollar in micro-USD without binary float error
 import { describe, expect, it } from "vitest";
 import {
   CurrencyParseError,

@@ -1,3 +1,4 @@
+// covers: AREA-IPC — @ef-harness/ipc
 import { describe, expect, it } from "vitest";
 import { layer, packageName } from "../src/index.js";
 

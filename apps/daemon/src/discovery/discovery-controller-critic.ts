@@ -34,6 +34,7 @@ export async function activateCorpusAndSeamsAndCritic(
   userTranscript: string,
   openingReview: OpeningReviewResult | null,
   startedAt = self.now(),
+  sourceTurnIds: readonly string[] = [],
 ): Promise<void> {
   const trimmed = userTranscript.trim();
   if (trimmed.length === 0) return;
@@ -115,7 +116,7 @@ export async function activateCorpusAndSeamsAndCritic(
   }
 
   if (trimmed.length >= 100) {
-    await self.runProjectLocalCriticIfNeeded(runtime, trimmed, negativeConstraints, startedAt);
+    await self.runProjectLocalCriticIfNeeded(runtime, trimmed, negativeConstraints, startedAt, sourceTurnIds);
   }
 }
 
@@ -159,6 +160,7 @@ export async function runProjectLocalCriticIfNeeded(
   userTranscript: string,
   negativeConstraints: readonly string[],
   startedAt = self.now(),
+  sourceTurnIds: readonly string[] = [],
 ): Promise<void> {
   const decisions = runtime.discovery.repo.listDecisions();
   const settledSummary = decisions
@@ -277,6 +279,8 @@ export async function runProjectLocalCriticIfNeeded(
         title: q.title,
         neededForPlanning: true,
         critical: q.risk_tier === "critical",
+        // WP11: remembers the turns it read, so a replaced brief can retire the questions that came only from them.
+        sourceTurnIds,
       })),
     });
     for (const q of addedQuestions) {

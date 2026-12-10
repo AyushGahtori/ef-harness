@@ -1,0 +1,11 @@
+/**
+ * The contributions registered for one slot, in ascending `order`. Contributions for other slots are left out. The slot
+ * renders this selection, and its tests check it directly.
+ */
+export function slotContributions<T extends { readonly at: keyof BuiltinSlotMap; readonly order?: number }>(
+  items: readonly Item<T>[],
+  at: keyof BuiltinSlotMap,
+): Item<T>[] {
+  return items.filter((item) => item.value.at === at).toSorted((a, b) => (a.value.order ?? 0) - (b.value.order ?? 0))
+}
+

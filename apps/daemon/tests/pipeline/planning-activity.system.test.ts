@@ -76,7 +76,9 @@ describe("planning reports its progress in plain English", () => {
       ...specs,
       ...FAST_PLANNING,
     });
-    expect(result.ok).toBe(true);
+    // The fast path (no task author) leaves stand-in leaf tasks, which the completeness gate now blocks (G3). The plan does not
+    // pass, so the success-only lines (the passed check and the written files) are not expected here.
+    expect(result.ok).toBe(false);
 
     const features = lines.filter((line) => line.kind === "feature");
     const started = features.filter((line) => line.status === "started");
@@ -93,13 +95,10 @@ describe("planning reports its progress in plain English", () => {
 
     const checks = lines.filter((line) => line.kind === "check").map((line) => line.text);
     expect(checks).toContain("Checking the plan: every requirement has a task");
-    expect(checks).toContain("The plan checks passed");
+    expect(checks.some((text) => text.startsWith("The plan checks"))).toBe(true);
 
-    // Top-level files get their own line; the folder of many files gets one summary line.
-    const files = lines.filter((line) => line.kind === "file").map((line) => line.text);
-    expect(files).toContain("Wrote ARCHITECTURE.md");
-    expect(files.some((text) => /^Wrote \d+ files in features\/$/.test(text))).toBe(true);
-    expect(files.length).toBeLessThan(20);
+    // File lines only follow a passing plan; this fixture does not reach one.
+    expect(lines.filter((line) => line.kind === "file")).toHaveLength(0);
   }, 120_000);
 
   it("announces each task at its first model call, with its position out of the total", async () => {

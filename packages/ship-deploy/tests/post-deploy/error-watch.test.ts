@@ -1,4 +1,6 @@
+// covers: AREA-SHIP — post-deploy 10-minute error watch: uses a 10 minute window and a 30 second poll
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestClock } from "@ef-harness/test-kit";
 import {
   ERROR_WATCH_POLL_MS,
   ERROR_WATCH_WINDOW_MS,
@@ -37,8 +39,7 @@ describe("post-deploy 10-minute error watch", () => {
   });
 
   it("polls every 30s with fake timers and finishes clean at 10 minutes", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-23T12:00:00.000Z"));
+        let clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
     const times: number[] = [];
     const commands: string[] = [];
     const monitor = new TenMinuteErrorWatchMonitor({
@@ -53,7 +54,7 @@ describe("post-deploy 10-minute error watch", () => {
     });
     const handle = monitor.start({ deploymentId: "dpl_abc", env: "staging" });
     const pending = handle.done;
-    await vi.advanceTimersByTimeAsync(ERROR_WATCH_WINDOW_MS);
+    await clock.advance(ERROR_WATCH_WINDOW_MS);
     const result = await pending;
     expect(result.verdict).toBe("clean");
     expect(result.breach).toBeNull();
@@ -63,8 +64,7 @@ describe("post-deploy 10-minute error watch", () => {
   });
 
   it("catches a 5xx spike at minute 4, three health failures, and a crash loop", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-23T12:00:00.000Z"));
+        let clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
     const start = Date.now();
     const breaches: string[] = [];
     const secret = syntheticLiveKey();
@@ -86,7 +86,7 @@ describe("post-deploy 10-minute error watch", () => {
         breaches.push(breach.kind);
       },
     });
-    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    await clock.advance(5 * 60 * 1000);
     const spike = await spiked.done;
     expect(spike.verdict).toBe("breached");
     expect(spike.breach?.kind).toBe("five-xx-spike");
@@ -95,7 +95,9 @@ describe("post-deploy 10-minute error watch", () => {
     expect(spike.logs.join("\n")).not.toContain(secret);
     expect(spike.logs.join("\n")).toContain("[REDACTED:STRIPE_LIVE_KEY]");
 
-    vi.setSystemTime(new Date("2026-11-23T13:00:00.000Z"));
+    clock.restore();
+
+    clock = useTestClock(Date.parse("2026-11-23T13:00:00.000Z"));
     const health = new TenMinuteErrorWatchMonitor({
       source: source("vercel-metrics", async () => ({
         ...healthySample(),
@@ -106,11 +108,13 @@ describe("post-deploy 10-minute error watch", () => {
       cas: new InMemoryCasBlobStore(),
     });
     const healthHandle = health.start({ deploymentId: "dep_2", env: "staging" });
-    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    await clock.advance(2 * 60 * 1000);
     const healthResult = await healthHandle.done;
     expect(healthResult.breach).toEqual({ kind: "consecutive-health-fails", count: 3 });
 
-    vi.setSystemTime(new Date("2026-11-23T14:00:00.000Z"));
+    clock.restore();
+
+    clock = useTestClock(Date.parse("2026-11-23T14:00:00.000Z"));
     const crash = new TenMinuteErrorWatchMonitor({
       source: source("docker-logs", async () => ({ ...healthySample(), containerRestarts: 3 })),
       connectivity: { isOnline: () => true },
@@ -118,14 +122,13 @@ describe("post-deploy 10-minute error watch", () => {
       cas: new InMemoryCasBlobStore(),
     });
     const crashHandle = crash.start({ deploymentId: "dep_3", env: "staging", containerName: "app" });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await clock.advance(1_000);
     const crashResult = await crashHandle.done;
     expect(crashResult.breach).toEqual({ kind: "crash-loop", restarts: 3 });
   });
 
   it("pauses on local offline at minute 6 and does not treat it as a remote crash", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-23T12:00:00.000Z"));
+        let clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
     const start = Date.now();
     let breached = false;
     const monitor = new TenMinuteErrorWatchMonitor({
@@ -141,7 +144,7 @@ describe("post-deploy 10-minute error watch", () => {
         breached = true;
       },
     });
-    await vi.advanceTimersByTimeAsync(ERROR_WATCH_WINDOW_MS);
+    await clock.advance(ERROR_WATCH_WINDOW_MS);
     const result = await handle.done;
     expect(result.verdict).toBe("paused-local-offline");
     expect(result.logs.filter((line) => line === LOCAL_OFFLINE_WATCH_MESSAGE)).toEqual([
@@ -152,8 +155,7 @@ describe("post-deploy 10-minute error watch", () => {
   });
 
   it("lets the developer minimize the watch or dismiss it early", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-23T12:00:00.000Z"));
+        let clock = useTestClock(Date.parse("2026-11-23T12:00:00.000Z"));
     const monitor = new TenMinuteErrorWatchMonitor({
       source: source("vercel-metrics", async () => healthySample()),
       connectivity: { isOnline: () => true },
@@ -162,12 +164,14 @@ describe("post-deploy 10-minute error watch", () => {
     });
     const minimized = monitor.start({ deploymentId: "dep_5", env: "staging" });
     minimized.minimize();
-    await vi.advanceTimersByTimeAsync(ERROR_WATCH_WINDOW_MS);
+    await clock.advance(ERROR_WATCH_WINDOW_MS);
     const finished = await minimized.done;
     expect(finished.minimized).toBe(true);
     expect(finished.verdict).toBe("clean");
 
-    vi.setSystemTime(new Date("2026-11-23T15:00:00.000Z"));
+    clock.restore();
+
+    clock = useTestClock(Date.parse("2026-11-23T15:00:00.000Z"));
     const early = new TenMinuteErrorWatchMonitor({
       source: source("vercel-metrics", async () => healthySample()),
       connectivity: { isOnline: () => true },

@@ -1,7 +1,11 @@
 export { AttemptBriefMaterializer, LocalKnowledgePacketSlicer } from "./brief.js";
 export { canonicalize, countTokens, sha256Hex } from "./canonical.js";
 export { KernelEventBus } from "./event-bus.js";
+export { dependencyStoreRootOf, removeWarmPool } from "./dependency-pool.js";
+export type { DependencyOptions } from "./dependency-pool.js";
+export type { PopulationResult } from "./dependency-population.js";
 export { GitWorkspace } from "./git-workspace.js";
+export type { MergeOutcome, WorkspacePort } from "./workspace-port.js";
 export {
   FinalWaveAdvancement,
   LocalCleanVerifier,

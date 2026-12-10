@@ -16,11 +16,8 @@ import {
   parseWelcomeBackSection,
   spendFromModels,
 } from "./daemon-store.js";
-import {
-  CREW_PRESETS,
-  DiscoveryQuestionCardSchema,
-  DiscoveryReadinessSchema,
-} from "@ef-harness/shared-contracts";
+import { CREW_PRESETS } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
+import { DiscoveryQuestionCardSchema, DiscoveryReadinessSchema } from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
 import { needsYouCount, spendLines, spendPrimary, unreadActionableCount } from "./format.js";
 import { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
 import { clampInspectorWidth, clampLeftWidth, resolveLayout } from "./layout.js";
@@ -1653,6 +1650,8 @@ export class SingleAppShell {
 }
 
 const PRESET_TAB: Readonly<Record<string, CenterTabId>> = {
+  // Build's default monitor is the Reef panel: the Swarm tab, which carries the Reef | Swarm | Office | Board switcher.
+  reef: "swarm",
   office: "office",
   board: "board",
   canvas: "canvas",

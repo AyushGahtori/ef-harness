@@ -1,5 +1,8 @@
+// covers: AREA-CONN — pacing five-hour discrete-event simulator
 import { describe, expect, it } from "vitest";
 import { simulateFiveHourChatGptPlusWindow } from "../../src/pacing/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("pacing five-hour discrete-event simulator", () => {
   it("protects a 20% reserve across 30 tasks, a transient 429, and k[model] calibration", async () => {

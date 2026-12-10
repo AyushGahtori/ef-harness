@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — BrokenBuildEntryGate and lint: does not block on lint, a repo that never enforced it has hundreds of errors
 import { describe, expect, it } from "vitest";
 import { BrokenBuildEntryGate } from "../../src/test-health/broken-build-entry-gate.js";
 import type { CommandReceipt } from "../../src/test-health/types.js";

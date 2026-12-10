@@ -8,6 +8,7 @@ import { type ArchitectureStageReopen } from "./architecture-stage.js";
 import { type ExpandedSpecArtifact } from "./spec-expansion-stage.js";
 import type { PipelineOrchestrator, PipelineRunOutcome } from "./pipeline-orchestrator.js";
 import { emptyPlanSnapshot } from "./pipeline-plan-snapshot.js";
+import { StageStalledError } from "./stage-watchdog.js";
 
 export function reopenDiscovery(
   self: PipelineOrchestrator,
@@ -153,6 +154,7 @@ export function failPipeline(
 ): PipelineRunOutcome {
   const rawMessage = error instanceof Error ? error.message : String(error);
   const message = summarizeIssueMessage(rawMessage);
+  const reason = error instanceof StageStalledError ? "stage_stalled" : "stage_error";
   const failurePacketPath = self.writeStageFailure(projectId, stage, error);
   self.onLog?.("error", "pipeline.stage.failed", {
     projectId,
@@ -171,7 +173,8 @@ export function failPipeline(
       failurePacketPath,
       updatedAt: self.now(),
     });
-    self.setPhaseSafe("discovering");
+    // A failure of the discovery stage itself returns to discovery. Any other failure stops the run (Retry resumes it).
+    self.setPhaseSafe(stage === "discovery" ? "discovering" : "stopped");
   }
   self.emit([
     {
@@ -184,7 +187,7 @@ export function failPipeline(
         projectId,
         workItemId,
         stage,
-        reason: "stage_error",
+        reason,
         message,
         ...(failurePacketPath ? { failurePacketPath } : {}),
       },
@@ -193,7 +196,7 @@ export function failPipeline(
   return {
     status: "rejected",
     stage,
-    reason: "stage_error",
+    reason,
     errors: [message],
   };
 }

@@ -1,3 +1,4 @@
+// covers: AREA-DB — query catalog
 import { readFileSync } from "node:fs";
 import { canonicalAssetAbsolute } from "@ef-harness/shared-contracts";
 import { afterEach, describe, expect, it } from "vitest";

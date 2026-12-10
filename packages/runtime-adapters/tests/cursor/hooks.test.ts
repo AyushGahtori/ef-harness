@@ -1,9 +1,11 @@
+// covers: AREA-RUNTIME — cursor pretooluse and beforeshellexecution
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CursorUsageAndHookController } from "../../src/cursor/hooks.js";
 import type { HookScope } from "../../src/cursor/types.js";
+import { steppingClock } from "../support/clock.js";
 
 const roots: string[] = [];
 
@@ -35,11 +37,14 @@ function workspace(): { readonly root: string; readonly worktree: string; readon
 }
 
 function controller(scope: Partial<HookScope> & Pick<HookScope, "worktree" | "homeDir" | "mode">): CursorUsageAndHookController {
-  return new CursorUsageAndHookController({
-    writeScope: ["src/**/*.ts"],
-    leasedTools: ["kb.*", "harness.run", "harness.read_result"],
-    ...scope,
-  });
+  return new CursorUsageAndHookController(
+    {
+      writeScope: ["src/**/*.ts"],
+      leasedTools: ["kb.*", "harness.run", "harness.read_result"],
+      ...scope,
+    },
+    steppingClock(0.5),
+  );
 }
 
 describe("Cursor preToolUse and beforeShellExecution", () => {

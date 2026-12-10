@@ -43,7 +43,11 @@ import {
   toTouchTags,
   upstreamFeaturesOf,
   verifyCrossWaveConsistency,
+  planningDeadlineFor,
 } from "./planning-stage-support.js";
+import { repairRequirementLinks } from "./planning-gate-repair.js";
+import { FeaturePlanUnrecoverableError, PlanningProviderMissingError } from "./planning-feature-model.js";
+import { SavedProviderKeyUnavailableError } from "../connections/usage-and-keys.js";
 import {
   createRequirementGroupIdAllocator,
   expandRequirementIds,
@@ -51,6 +55,24 @@ import {
   synthesizeLeafTasks,
   toGroupedRequirement,
 } from "./planning-leaf-tasks.js";
+import { checkPlanCompleteness, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
+import {
+  addRealDependencies,
+  reviewPromptFor,
+  reviewRepairsOf,
+  softRepairsOf,
+  type SoftRepair,
+  completenessInputFor,
+  completenessOutcomeOf,
+  completenessWarningText,
+  frameworkFromStack,
+  nextAppRouterFromStack,
+  plannedTasksForContradictions,
+  readArchitectGate,
+  readCapabilities,
+  readFeatureRoutes,
+  splitCompleteness,
+} from "./planning-plan-gate.js";
 
 export async function run(
   self: PlanningStage,
@@ -68,11 +90,32 @@ export async function run(
     input.waveTokenBudget ?? defaultWaveTokenBudget(input.requirements.length);
   const parallelism = input.parallelism ?? { ...RUNTIME_LIMITS.planningParallelism };
   const maxLeafTasksTotal = resolveLeafTaskBound(input.maxLeafTasksTotal, self.maxLeafTasksTotal);
-  const planningDeadlineMs = resolvePlanningDeadlineMs(
-    input.planningDeadlineMs,
-    self.planningDeadlineMs,
-  );
+  // BUG-017: without an explicit deadline the run gets max(30 min, tasks × 45 s); the requirement count stands in for the tasks.
+  const planningDeadlineMs =
+    input.planningDeadlineMs ??
+    (self.planningDeadlineExplicit ? self.planningDeadlineMs : planningDeadlineFor(input.requirements.length));
   const deadlineAt = createdAt + planningDeadlineMs;
+  // One controller per run. cancel() aborts the run that is current; this run passes `signal` down explicitly, so a later run
+  // (a stall retry) never changes what an earlier, abandoned run reads.
+  const abort = new AbortController();
+  self.planningAbort = abort;
+  const signal = abort.signal;
+  self.featureFallbackIds.clear();
+  self.gateRepairNotes = input.gateRepairNotes ?? {};
+  self.requireLeafRequirements = input.requireLeafRequirements === true;
+  const cancelled = (): PlanningStageResult => ({
+    ok: false,
+    status: "rejected",
+    projectId,
+    reason: "cancelled",
+    message: "Planning was cancelled before it finished; nothing from this run was saved.",
+    masterPlan: null,
+    phase0Recipes: [],
+    featureArchitectures: null,
+    traceability: null,
+    compilation: null,
+    errors: ["cancelled"],
+  });
 
   const recipeGenerator = new Phase0RecipeGenerator();
   const existingRepo = input.existingRepo;
@@ -169,6 +212,7 @@ export async function run(
       featureIds: input.features.filter((f) => f.active !== false).map((f) => f.id),
       database: input.architecture?.database ?? true,
       auth: input.architecture?.auth ?? false,
+      ...(input.architecture?.stack ? { stack: [...input.architecture.stack] } : {}),
       ...(existingRepo ? { brownfield: true } : {}),
     },
     features: masterFeatures,
@@ -206,6 +250,7 @@ export async function run(
     };
   }
 
+  if (signal.aborted) return cancelled();
   self.commitMasterPlanIdempotent(masterPlan);
   self.storeOwnershipNode(ownership, masterPlan);
 
@@ -294,7 +339,9 @@ export async function run(
   const featurePlans: FeaturePlanDocument[] = [];
   const sealReceipts: SealReceipt[] = [];
   const workerBriefsByTask = new Map<string, WorkerBrief>();
-  const model = self.resolveFeatureModel(input.featureModel, {
+  const model = self.resolveFeatureModel(
+    input.featureModel,
+    {
     features: [...input.features]
       .map((feature) => ({ id: feature.id, title: feature.title }))
       .sort((a, b) => a.id.localeCompare(b.id)),
@@ -311,7 +358,9 @@ export async function run(
       .map((e) => ({ id: e.id, title: e.title, featureId: e.featureId }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     limits: { minFiles: 1, maxFiles: 5, maxBehaviors: 6, integrationSlot: "096" },
-  });
+    },
+    signal,
+  );
   // Group ids are planner-internal: they never replace a requirement spec, they only let one leaf
   // task implement several specs. The member map restores per-requirement traceability below.
   const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
@@ -323,6 +372,13 @@ export async function run(
   );
 
   const featureSpecById = new Map(wave1Specs.map((spec) => [spec.id, spec]));
+  // The planning order of the features, so each feature line reads "feature 3 of 12".
+  const plannedFeatureIds = plannedWaves
+    .flatMap((wave) => wave.featureIds)
+    .filter((id, index, all) => all.indexOf(id) === index && featureSpecById.has(id));
+  const featureNumberById = new Map(plannedFeatureIds.map((id, index) => [id, index + 1] as const));
+  /** Features the model could not plan, collected across every wave: the stage fails after the last one, naming them all. */
+  const unrecoverableFailures: FeaturePlanUnrecoverableError[] = [];
   const architectureFacts = self.readArchitectureFacts();
   const ownershipMap = self.ownershipMap;
   /** Names each planned feature makes public; later waves read them as upstream exports. */
@@ -385,8 +441,6 @@ export async function run(
           return { feature, reqs, contracts, entities, architectureContext };
         });
 
-        const batchAbort = new AbortController();
-        self.planningAbort = batchAbort;
         const batchWork = batchPayloads.map(
           async ({ feature, reqs, contracts, entities, architectureContext }) => {
             const cached = input.cachedPlanning?.completedFeatures?.[feature.id];
@@ -402,6 +456,8 @@ export async function run(
                 briefs: cached.workerBriefs,
               };
             }
+            const position = featureNumberById.get(feature.id) ?? 0;
+            self.onPipelineActivity?.({ stage: "planning", kind: "feature", status: "started", index: position, total: plannedFeatureIds.length, text: `Planning feature ${String(position)} of ${String(plannedFeatureIds.length)}: ${feature.title}` });
             const session = new FeaturePlanningSession(featureDb);
             // LLM calls run concurrently. SQLite writes stay inside FeaturePlanDatabase.transaction,
             // which is synchronous, so the batch does not hold a lock across the model round-trip.
@@ -439,26 +495,40 @@ export async function run(
             const briefs = [...planDoc.tasks, planDoc.integration].map(
               (task) => [task.id, session.authorizeWorker(task.id)] as const,
             );
-            input.onFeatureCompleted?.(feature.id, {
-              completedAt: self.now(),
-              featurePlan: planDoc,
-              sealReceipt: receipt,
-              workerBriefs: briefs.map((brief) => [brief[0], brief[1]] as const),
-              hiddenChecks: featureDb.listHidden(feature.id).map((row) => {
-                try {
-                  return JSON.parse(row.contentJson) as unknown;
-                } catch (error) {
-                  self.warn("planning-stage.hidden_checks.parse_failed", error);
-                  return row;
-                }
-              }),
-            });
+            // A cancelled run checkpoints nothing: its late result is dropped.
+            if (signal.aborted) throw new Error("Planning was cancelled.");
+            // A stand-in plan (offline and test runs only) is never checkpointed, so Retry plans this feature again.
+            if (!self.featureFallbackIds.has(feature.id)) {
+              input.onFeatureCompleted?.(feature.id, {
+                completedAt: self.now(),
+                featurePlan: planDoc,
+                sealReceipt: receipt,
+                workerBriefs: briefs.map((brief) => [brief[0], brief[1]] as const),
+                hiddenChecks: featureDb.listHidden(feature.id).map((row) => {
+                  try {
+                    return JSON.parse(row.contentJson) as unknown;
+                  } catch (error) {
+                    self.warn("planning-stage.hidden_checks.parse_failed", error);
+                    return row;
+                  }
+                }),
+              });
+            }
             self.writeFeaturePlanFile(feature.id, planDoc);
+            const doneAt = featureNumberById.get(feature.id) ?? 0;
+            self.onPipelineActivity?.({ stage: "planning", kind: "feature", status: "done", index: doneAt, total: plannedFeatureIds.length, text: `Planned feature ${String(doneAt)} of ${String(plannedFeatureIds.length)}: ${feature.title}` });
             return { planDoc, receipt, briefs };
           },
         );
         const settled = await Promise.allSettled(batchWork);
-        const { fulfilled: batchResults, firstFailure } = collectSettled(settled);
+        // A feature the model could not plan does not stop its siblings: they finish and checkpoint, and the stage fails
+        // after the last wave, naming every failed feature. Any other failure (network, credential, cancel) stops the run.
+        const isUnrecoverable = (item: PromiseSettledResult<unknown>): boolean =>
+          item.status === "rejected" && item.reason instanceof FeaturePlanUnrecoverableError;
+        for (const item of settled) {
+          if (item.status === "rejected" && item.reason instanceof FeaturePlanUnrecoverableError) unrecoverableFailures.push(item.reason);
+        }
+        const { fulfilled: batchResults, firstFailure } = collectSettled(settled.filter((item) => !isUnrecoverable(item)));
 
         for (const item of batchResults) {
           featurePlans.push(item.planDoc);
@@ -471,7 +541,25 @@ export async function run(
       }
     }
   } catch (error) {
-    self.planningAbort?.abort();
+    const wasCancelled = signal.aborted;
+    abort.abort();
+    if (wasCancelled) return cancelled();
+    if (error instanceof SavedProviderKeyUnavailableError || error instanceof PlanningProviderMissingError) {
+      const cause = error instanceof SavedProviderKeyUnavailableError ? error.message : "No model provider key is saved for planning";
+      return {
+        ok: false,
+        status: "rejected",
+        projectId,
+        reason: "provider_key_unavailable",
+        message: `${cause}. Add or repair your provider key in Settings → EF Harness, then press Retry.`,
+        masterPlan,
+        phase0Recipes,
+        featureArchitectures: wave1ArchResult,
+        traceability: null,
+        compilation: null,
+        errors: [cause],
+      };
+    }
     const detail = error instanceof Error ? error.message : String(error);
     const isMissingCheck =
       error instanceof FeaturePlanError &&
@@ -493,13 +581,48 @@ export async function run(
     };
   }
 
+  if (unrecoverableFailures.length > 0) {
+    // Every feature that failed is named, so the owner sees the whole list in one message; the planned ones are already saved.
+    const titleOf = (featureId: string): string => featureSpecById.get(featureId)?.title ?? featureId;
+    const failedIds = [...new Set(unrecoverableFailures.map((failure) => failure.featureId))];
+    const names = failedIds.map(titleOf);
+    const details = unrecoverableFailures.map((failure) => failure.message);
+    return {
+      ok: false,
+      status: "rejected",
+      projectId,
+      reason: "feature_plans_failed",
+      message: `Could not plan: ${names.join(", ")} — press Retry`,
+      masterPlan,
+      phase0Recipes,
+      featureArchitectures: wave1ArchResult,
+      traceability: null,
+      compilation: null,
+      errors: details,
+    };
+  }
+
+  if (signal.aborted) return cancelled();
+  {
+    // A task that links no requirement would fail the traceability gate. Link it to what it already serves, before anything is authored.
+    const linked = repairRequirementLinks(featurePlans);
+    if (linked.repaired.length > 0) {
+      self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: `Fixing ${String(linked.repaired.length)} tasks that had no requirement` });
+      featurePlans.splice(0, featurePlans.length, ...linked.plans);
+      self.onLog?.("warn", "planning.requirement_links.repaired", {
+        tasks: linked.repaired.map((item) => ({ featureId: item.featureId, taskId: item.taskId, requirementIds: item.requirementIds })),
+      });
+    }
+  }
   self.restoreFeatureEdges(preservedFeatureEdges);
 
   // Task author: runs once the feature plans are committed and before the graph compiles.
-  await self.authorTaskDetails(featurePlans, masterPlan, {
-    useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
-    parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
-  });
+  if (input.skipTaskAuthor !== true) {
+    await self.authorTaskDetails(featurePlans, masterPlan, {
+      useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
+      parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
+    });
+  }
 
   if (self.deadlineReached(deadlineAt)) {
     return self.deadlineFailure({
@@ -510,6 +633,20 @@ export async function run(
       planningDeadlineMs,
       stage: "before the traceability gate; the plan is not yet proven traceable",
     });
+  }
+
+  // WP9: a consumed export becomes a real dependency on the task that owns it. An edge that would close a cycle is skipped and logged.
+  {
+    const dependencies = addRealDependencies(featurePlans);
+    featurePlans.splice(0, featurePlans.length, ...dependencies.plans);
+    if (dependencies.added.length > 0) self.onLog?.("info", "planning.real_dependencies.added", { count: dependencies.added.length });
+    if (dependencies.cycles.length > 0) {
+      self.onLog?.("warn", "planning.real_dependencies.cycle_skipped", { edges: dependencies.cycles.slice(0, 50) });
+    }
+    if (dependencies.unowned.length > 0) {
+      self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: completenessWarningText("G4", dependencies.unowned.length) });
+      self.onLog?.("warn", "planning.real_dependencies.unowned", { items: dependencies.unowned.slice(0, 50) });
+    }
   }
 
   const omittedChecks = new Set(input.omitChecksForRequirementIds ?? []);
@@ -529,6 +666,7 @@ export async function run(
     brownfieldNames: existingRepo?.names ?? [],
   });
 
+  self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "started", text: "Checking the plan: every requirement has a task" });
   const traceabilityReport = new TraceabilitySqlGate().check(
     compilationInput,
     {
@@ -555,6 +693,7 @@ export async function run(
   });
   const compilation = compiler.compileFeatureWave(compilationInput);
   if (compilation.ok && repairedCompilation) {
+    self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: "Fixing shared write scopes between tasks" });
     syncFeaturePlanWriteScopes(featurePlans, repairedCompilation);
   }
 
@@ -572,10 +711,91 @@ export async function run(
     visibleCheckCount: compilationInput.checks.filter((c) => c.visibility === "visible").length,
   };
 
-  if (!traceabilitySummary.passed || !compilation.ok) {
+  // WP8: every page, endpoint, contract and task the plan names must be carried by a task. G1/G2/G3/G6 stop the run; G4/G5 only warn.
+  const completenessSplit = splitCompleteness(
+    checkPlanCompleteness(
+      completenessInputFor({
+        plans: featurePlans,
+        contracts: (input.contracts ?? []).map((contract) => ({ id: contract.id, featureId: contract.featureId })),
+        routes: readFeatureRoutes(self.stateDb),
+        framework: frameworkFromStack(architectureFacts.stack.map((item) => item.name)),
+        capabilities: readCapabilities(self.stateDb),
+        ...readArchitectGate(self.stateDb),
+      }),
+    ),
+    self.featureFallbackIds,
+  );
+  const warningCounts = new Map<CompletenessFailure["rule"], number>();
+  // G5 unknown entry points repair on the normal rounds; on the final attempt they are warnings like any other G5 finding.
+  // A caller without repair rounds (a direct run) gets the final-attempt behaviour: the orchestrator passes false on its first run.
+  const softFinal = input.finalGateRepair !== false;
+  const softFailing = softFinal ? [] : completenessSplit.soft;
+  const warningsNow = [...completenessSplit.warnings, ...(softFinal ? completenessSplit.soft : [])];
+  for (const warning of warningsNow) warningCounts.set(warning.rule, (warningCounts.get(warning.rule) ?? 0) + 1);
+  for (const [rule, count] of warningCounts) {
+    self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: completenessWarningText(rule, count) });
+  }
+  if (warningsNow.length > 0) {
+    self.onLog?.("warn", "planning.plan_completeness.warnings", {
+      warnings: warningsNow.slice(0, 50).map((warning) => ({ rule: warning.rule, featureId: warning.featureId, message: warning.message })),
+    });
+  }
+  const completenessOutcome =
+    completenessSplit.blocking.length + softFailing.length > 0 ? completenessOutcomeOf(completenessSplit.blocking, softRepairsOf(softFailing)) : null;
+
+  // WP13: tasks that contradict the architecture (routes outside the contracts, duplicate owners, Next.js layout). Warnings only.
+  const contradictionTasks = plannedTasksForContradictions(featurePlans);
+  const contradictions = findContradictions(contradictionTasks.tasks, {
+    contracts: (input.contracts ?? []).map((contract) => ({ id: contract.id, route: contract.route })),
+    nextAppRouter: nextAppRouterFromStack(architectureFacts.stack.map((item) => item.name)),
+    featureOfTask: contradictionTasks.featureOf,
+  });
+  if (contradictions.length > 0) {
+    self.onPipelineActivity?.({
+      stage: "planning",
+      kind: "check",
+      status: "done",
+      text: `${String(contradictions.length)} ${contradictions.length === 1 ? "task disagrees" : "tasks disagree"} with the architecture`,
+    });
+    self.onLog?.("warn", "planning.contradictions", { issues: contradictions.slice(0, 50) });
+  }
+
+  // WP17: a second model reads the plan against the ten checks, only when the plan is otherwise clean. Off by default: zero calls.
+  let reviewRepairs: SoftRepair[] = [];
+  if (self.secondModelReview && traceabilitySummary.passed && compilation.ok && completenessOutcome === null) {
+    const blockers = await self.runSecondModelReview(
+      reviewPromptFor({
+        plans: featurePlans,
+        brief: input.stackOverview ?? "",
+        requirementTitles: input.requirements.map((requirement) => requirement.title),
+      }),
+    );
+    const mapped = reviewRepairsOf(blockers, featurePlans);
+    // A feature's blocker is a repair on the normal rounds. On the final attempt every review finding is a note for the owner.
+    reviewRepairs = softFinal ? [] : mapped.repairs;
+    const notes = [
+      ...(softFinal ? mapped.repairs.map((repair) => repair.message) : []),
+      ...mapped.leftovers.map((blocker) => `${blocker.check}: ${blocker.problem}`),
+    ];
+    for (const note of notes.slice(0, 5)) {
+      self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: `Plan review note: ${note}` });
+    }
+    if (notes.length > 0) self.onLog?.("warn", "planning.second_model_review.notes", { notes: notes.slice(0, 20) });
+  }
+  const finalOutcome = completenessOutcome ?? (reviewRepairs.length > 0 ? completenessOutcomeOf([], reviewRepairs) : null);
+
+  const checksPassed = traceabilitySummary.passed && compilation.ok && finalOutcome === null;
+  self.onPipelineActivity?.({
+    stage: "planning",
+    kind: "check",
+    status: checksPassed ? "done" : "failed",
+    text: checksPassed ? "The plan checks passed" : "The plan checks found problems to fix",
+  });
+  if (!traceabilitySummary.passed || !compilation.ok || finalOutcome !== null) {
     const errorMessages = [
       ...traceabilityReport.diagnostics.map((d) => d.message),
       ...compilation.diagnostics.map((d) => d.message),
+      ...(finalOutcome ? [...finalOutcome.blocking, ...softFailing].map((failure) => failure.message) : []),
     ];
     return {
       ok: false,
@@ -591,6 +811,7 @@ export async function run(
       traceability: traceabilitySummary,
       compilation,
       errors: [...new Set(errorMessages)],
+      ...(finalOutcome !== null ? { completeness: finalOutcome } : {}),
     };
   }
 
@@ -621,7 +842,7 @@ export async function run(
     const expandBrief = allowBriefExpansion();
     if (!expandBrief) fallbackBriefCount += 1;
     const sliceBrief = expandBrief
-      ? self.compileBriefSafe(
+      ? await self.compileBriefSafe(
           sliceGraphBase,
           projectPrefix,
           recipe.id,
@@ -644,6 +865,7 @@ export async function run(
         errors: [sliceBrief.summary],
       };
     }
+    if (signal.aborted) return cancelled();
     const sliceSha = sliceBrief ? sliceBrief.brief.manifest.sliceSha256 : sha256Hex(recipe.id);
     const briefText = sliceBrief ? sliceBrief.text : recipe.steps.join("\n");
     self.persistCompiledTaskBrief(recipe.id, {
@@ -683,7 +905,7 @@ export async function run(
       const expandBrief = allowBriefExpansion();
       if (!expandBrief) fallbackBriefCount += 1;
       const sliceBrief = expandBrief
-        ? self.compileBriefSafe(sliceGraphBase, projectPrefix, task.id, task.level, task.writeScope)
+        ? await self.compileBriefSafe(sliceGraphBase, projectPrefix, task.id, task.level, task.writeScope)
         : null;
       if (isOversizeRefusal(sliceBrief)) {
         return {
@@ -807,6 +1029,7 @@ export async function run(
     compiledTasks,
     input.workItemId ?? "WI-PROJECT",
   );
+  if (signal.aborted) return cancelled();
   const exportedFiles = await self.exportPlanViews({
     masterPlan,
     compiledTasks,

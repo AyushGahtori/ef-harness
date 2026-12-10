@@ -313,6 +313,8 @@ export interface ClarifyRequest {
   readonly recommendation?: RecommendedOption;
   readonly readings?: readonly ReadingOption[];
   readonly situation?: string;
+  /** This thread's developer words. A number the developer wrote is not invented (BUG-035). */
+  readonly transcript?: string;
 }
 
 export interface SettledDecision {

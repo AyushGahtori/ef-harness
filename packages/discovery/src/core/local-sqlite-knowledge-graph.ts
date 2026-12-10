@@ -13,6 +13,7 @@ import type {
   BatchRow,
   BatchStatus,
   KnowledgeGraphRepo,
+  ListTurnsOptions,
   NodeInsert,
   NodeUpdate,
   OperationRow,
@@ -25,6 +26,7 @@ import type {
   WorkItemStatus,
 } from "./knowledge-graph-port.js";
 import { openStateDatabase } from "./sqlite-state.js";
+import { claimLegacyTurnsStatement, turnThreadScope } from "./turn-thread-scope.js";
 import type { DatabaseSync } from "node:sqlite";
 
 type Row = Record<string, SQLOutputValue>;
@@ -338,20 +340,26 @@ export class LocalSqliteKnowledgeGraph implements KnowledgeGraphRepo {
 
   insertTurn(row: TurnRow): void {
     this.db
-      .prepare("INSERT INTO turns(id, author, target, text, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(row.id, row.author, row.target, row.text, row.createdAt);
+      .prepare("INSERT INTO turns(id, author, target, text, created_at, thread_id) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.author, row.target, row.text, row.createdAt, row.threadId ?? null);
   }
 
-  listTurns(): TurnRow[] {
+  claimLegacyTurns(threadId: string): number {
+    const claim = claimLegacyTurnsStatement(threadId);
+    return Number(this.db.prepare(claim.sql).run(...claim.params).changes);
+  }
+
+  listTurns(options?: ListTurnsOptions): TurnRow[] {
+    const scope = turnThreadScope(options);
     return this.db
-      .prepare("SELECT id, author, target, text, created_at FROM turns ORDER BY created_at, id")
-      .all()
+      .prepare(`SELECT id, author, target, text, created_at, thread_id FROM turns${scope.where} ORDER BY created_at, id`)
+      .all(...scope.params)
       .map((row) => mapTurn(asRow(row)));
   }
 
   getTurn(id: string): TurnRow | null {
     const row = this.db
-      .prepare("SELECT id, author, target, text, created_at FROM turns WHERE id = ?")
+      .prepare("SELECT id, author, target, text, created_at, thread_id FROM turns WHERE id = ?")
       .get(id);
     return row ? mapTurn(asRow(row)) : null;
   }
@@ -545,6 +553,7 @@ function mapTurn(row: Row): TurnRow {
     target: optionalText(row, "target"),
     text: requiredText(row, "text"),
     createdAt: requiredInt(row, "created_at"),
+    threadId: optionalText(row, "thread_id"),
   };
 }
 

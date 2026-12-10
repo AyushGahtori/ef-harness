@@ -1,3 +1,4 @@
+// covers: AREA-CONN — compliancepolicylocks
 import { describe, expect, it } from "vitest";
 import {
   ANTHROPIC_COMPLIANCE_MESSAGE,
@@ -15,6 +16,8 @@ import {
   isForbiddenVendorName,
 } from "../../src/policy/index.js";
 import { createEngine, editablePolicy, signPolicy } from "./fixtures.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("CompliancePolicyLocks", () => {
   const locks = new CompliancePolicyLocks();

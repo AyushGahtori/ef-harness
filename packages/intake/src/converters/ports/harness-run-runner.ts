@@ -1,8 +1,16 @@
-import { chmodSync, existsSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HarnessRunEngine, LocalArtifactManager, type HarnessRunEngineDeps } from "@ef-harness/sandbox";
+import {
+  HarnessRunEngine,
+  LocalArtifactManager,
+  attemptLayout,
+  checkoutAttemptFolder,
+  disposeAttemptFolder,
+  releaseAttemptFolderMarks,
+  type HarnessRunEngineDeps,
+} from "@ef-harness/sandbox";
 import { ConverterProcessError } from "../errors.js";
 import type { SandboxRunRequest, SandboxRunResult, SandboxRunner } from "./sandbox-runner.js";
 
@@ -35,20 +43,34 @@ export function bindHarnessRun(artifactRoot: string, deps: HarnessRunEngineDeps 
  * The worker reads a request file because the engine does not attach stdin.
  */
 export class HarnessRunSandboxRunner implements SandboxRunner {
+  /**
+   * @param attemptRoot app-owned folder that holds one sealed attempt folder per conversion. A Tier C run is refused
+   *   anywhere else: the engine only executes inside a folder the app checked out and sealed.
+   */
   constructor(
     private readonly engine: HarnessRunEngine,
     private readonly artifacts: LocalArtifactManager,
+    private readonly attemptRoot: string,
   ) {}
 
   async runIsolated(request: SandboxRunRequest): Promise<SandboxRunResult> {
     const requestPath = await writeRequest(request.stdin);
-    const nodeModules = join(request.cwd, "node_modules");
-    const previousMode = existsSync(nodeModules) ? statSync(nodeModules).mode : null;
+    const attemptId = `intake-${randomUUID()}`;
+    const layout = attemptLayout(this.attemptRoot, attemptId);
+    const sealed = await checkoutAttemptFolder({
+      attemptRoot: this.attemptRoot,
+      attemptId,
+      // The converter needs no repository. A pointer file is what the seal check expects of a checkout.
+      fill: async (worktree) => {
+        await writeFile(join(worktree, ".git"), "gitdir: intake-converter\n");
+      },
+    });
     try {
       const result = await this.engine.executeSandboxedCommand({
-        attemptId: `intake-${requestPath.slice(-12)}`,
-        worktreePath: request.cwd,
-        cwd: request.cwd,
+        attemptId,
+        worktreePath: sealed.worktreePath,
+        attemptTempDir: sealed.tempPath,
+        cwd: sealed.worktreePath,
         command: [request.command, ...request.args.map(filesystemArg), requestPath],
         timeoutMs: request.wallClockMs,
         memoryBytes: request.memoryLimitBytes,
@@ -66,7 +88,8 @@ export class HarnessRunSandboxRunner implements SandboxRunner {
         wallClockMs: request.wallClockMs,
       };
     } finally {
-      if (previousMode !== null) chmodSync(nodeModules, previousMode);
+      releaseAttemptFolderMarks(layout);
+      disposeAttemptFolder(layout, undefined, { releaseMarks: false });
     }
   }
 }

@@ -1,6 +1,8 @@
+// covers: AREA-DB — telemetry database
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { useTestClock } from "@ef-harness/test-kit";
 import { canonicalAssetAbsolute } from "@ef-harness/shared-contracts";
 import {
   InvalidTelemetryEventError,
@@ -67,7 +69,7 @@ describe("telemetry database", () => {
       data: { index: 0 },
     });
 
-    vi.useFakeTimers();
+    const clock = useTestClock();
     try {
       const timedRoot = dirs.root("telemetry-timer");
       const timed = TelemetryDb.open({
@@ -77,7 +79,7 @@ describe("telemetry database", () => {
       dirs.close(() => timed.close());
       timed.enqueue({ ts: now, kind: "metric", data: { beat: 1 } });
       expect(timed.count()).toBe(0);
-      await vi.advanceTimersByTimeAsync(TELEMETRY_FLUSH_INTERVAL_MS);
+      await clock.advance(TELEMETRY_FLUSH_INTERVAL_MS);
       expect(timed.count()).toBe(1);
       expect(timed.stats().flushTransactions).toBe(1);
       timed.close();

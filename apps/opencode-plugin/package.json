@@ -22,7 +22,7 @@
     "build": "tsc -p tsconfig.json --pretty false && node scripts/bundle.mjs && vite build --config vite.gui.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit --pretty false && tsc -p tsconfig.gui.json --pretty false && tsc -p tsconfig.tui.json --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast test"
   },
   "dependencies": {
     "@ef-harness/ipc": "workspace:*"

@@ -1,0 +1,25 @@
+import { describe, expect, test } from "bun:test"
+import { installDecision, parkNotice } from "./park-gate"
+
+// F20: the gate parks an update while any build is active, installs when none is, and parks when the count is unknown.
+
+describe("installDecision", () => {
+  test("installs when no build is active", () => {
+    expect(installDecision({ activeBuilds: 0 })).toBe("install")
+  })
+
+  test("parks while a build is active", () => {
+    expect(installDecision({ activeBuilds: 1 })).toBe("park")
+    expect(installDecision({ activeBuilds: 3 })).toBe("park")
+  })
+
+  test("parks when the active build count is unknown", () => {
+    expect(installDecision({ activeBuilds: undefined })).toBe("park")
+  })
+})
+
+describe("parkNotice", () => {
+  test("names the version and says when it installs", () => {
+    expect(parkNotice("2.4.6")).toBe("Update 2.4.6 is ready and installs when no build is running.")
+  })
+})

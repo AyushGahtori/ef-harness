@@ -1,3 +1,4 @@
+// covers: AREA-DB — sleepskewguard
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ManualDualClock,

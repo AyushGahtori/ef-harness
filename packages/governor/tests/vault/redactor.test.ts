@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — PacketSecurityRedactor port: redacts the raw value, encodings, and each long line
 import { describe, expect, it } from "vitest";
 import { PacketSecurityRedactor, StreamingRedactor, redactionPlaceholder } from "../../src/vault/redactor.js";
 

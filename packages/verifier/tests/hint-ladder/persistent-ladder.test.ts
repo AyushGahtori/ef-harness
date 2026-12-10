@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — persistent hint ladder: stores a redacted step-1 hint and leaves sealed examples out of it
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

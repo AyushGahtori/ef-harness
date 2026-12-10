@@ -1,3 +1,4 @@
+// covers: AREA-STEER — atomic budget reservation ceiling: grants only two of four parallel $0.50 reservations when $1.10 remains
 import { describe, expect, it } from "vitest";
 
 import { createHarness, queuedTask } from "./helpers.js";

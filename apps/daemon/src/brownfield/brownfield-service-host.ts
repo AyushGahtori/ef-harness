@@ -9,22 +9,61 @@ import type { ActiveProjectRuntime } from "../project/project-runtime.js";
  * so opening a project never waits for indexing, the debt scan or baseline test health. Progress
  * and failures reach the UI as `brownfield.*` events; nothing here can fail the open.
  */
+interface ActivePass {
+  readonly controller: AbortController;
+  readonly pass: Promise<BrownfieldServiceSummary | null>;
+}
+
 export class BrownfieldServiceHost {
   private readonly services = new Map<string, BrownfieldService>();
   private readonly inFlight = new Set<Promise<unknown>>();
+  private readonly active = new Map<string, ActivePass>();
 
-  /** Starts a pass for the project and returns at once. A pass already running is reused. */
+  /** Starts a pass for the project and returns at once. A pass already running (and not cancelled) is reused. */
   start(runtime: ActiveProjectRuntime, emit: BrownfieldEmit): void {
+    if (l0Scan.isTooBroadToScan(runtime.workspaceDir)) return;
+    const existing = this.active.get(runtime.projectId);
+    if (existing && !existing.controller.signal.aborted) return;
+
+    const controller = new AbortController();
     const service = this.serviceFor(runtime, emit);
-    const pass: Promise<BrownfieldServiceSummary | null> = service.run().catch((error: unknown) => {
-      emit("brownfield.service.failed", {
-        projectId: runtime.projectId,
-        message: error instanceof Error ? error.message : String(error),
+    const pass: Promise<BrownfieldServiceSummary | null> = (async () => {
+      if (existing) await existing.pass.catch(() => null);
+      if (controller.signal.aborted) {
+        emit("brownfield.service.cancelled", { projectId: runtime.projectId });
+        return null;
+      }
+      return service.run({ signal: controller.signal });
+    })()
+      .catch((error: unknown) => {
+        // A cancelled pass can fail outside a step (for example a read that was in flight); that is a cancel, not a failure.
+        if (controller.signal.aborted) {
+          emit("brownfield.service.cancelled", { projectId: runtime.projectId });
+          return null;
+        }
+        emit("brownfield.service.failed", {
+          projectId: runtime.projectId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      })
+      .finally(() => {
+        this.inFlight.delete(pass);
+        if (this.active.get(runtime.projectId)?.pass === pass) {
+          this.active.delete(runtime.projectId);
+        }
       });
-      return null;
-    });
+
+    this.active.set(runtime.projectId, { controller, pass });
     this.inFlight.add(pass);
-    void pass.finally(() => this.inFlight.delete(pass));
+  }
+
+  /** Cooperatively cancels the in-flight pass for `projectId`. Idempotent: returns false when none is active. */
+  cancel(projectId: string): boolean {
+    const entry = this.active.get(projectId);
+    if (!entry || entry.controller.signal.aborted) return false;
+    entry.controller.abort();
+    return true;
   }
 
   /** The running service for a project, if one was started. */

@@ -12,7 +12,12 @@ import {
   type BrownfieldTestHealthPort,
 } from "./baseline-test-health.js";
 import { createWorkspaceGit, type WorkspaceGit } from "./workspace-git.js";
-import { buildAndPersistXray, readBrownfieldXray } from "./xray-service.js";
+import {
+  buildAndPersistXray,
+  readBrownfieldXray,
+  type BrownfieldXrayWithBaseline,
+  type XrayBaselineState,
+} from "./xray-service.js";
 
 export const BROWNFIELD_STATE_META_KEY = "brownfield.b1.state" as const;
 export const BROWNFIELD_ASSETS_META_KEY = "brownfield.assets" as const;
@@ -103,8 +108,18 @@ function parseState(raw: string | null): BrownfieldServiceState | null {
   }
 }
 
+/** The error's `code` property when it has a string one (for example a Node or sandbox error), else null. */
+function errorCode(error: unknown): string | null {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === "string" && code.length > 0 ? code : null;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
 }
 
 function indexKeyFor(headSha: string | null, dirtyPaths: readonly string[], dirtyHash: string): string {
@@ -126,6 +141,10 @@ export class BrownfieldService {
   private readonly git: WorkspaceGit;
   private readonly now: () => number;
   private running: Promise<BrownfieldServiceSummary | null> | null = null;
+  /** Failures of this pass's steps, by step name, so the X-Ray can state why a baseline is missing. */
+  private readonly stepFailures = new Map<string, { readonly code: string | null; readonly message: string }>();
+  /** Why the baseline test health was skipped in this pass, when the runner said so. */
+  private lastTestHealthSkip: string | null = null;
 
   constructor(private readonly options: BrownfieldServiceOptions) {
     this.git = options.git ?? createWorkspaceGit();
@@ -136,9 +155,9 @@ export class BrownfieldService {
    * Runs one pass. Calls made while a pass is running share that pass instead of starting another.
    * `force` is the manual "Rescan": the index is rebuilt from scratch even when nothing changed.
    */
-  run(options: { readonly force?: boolean } = {}): Promise<BrownfieldServiceSummary | null> {
+  run(options: { readonly force?: boolean; readonly signal?: AbortSignal | undefined } = {}): Promise<BrownfieldServiceSummary | null> {
     if (this.running) return this.running;
-    const pass = this.runOnce(options.force === true).finally(() => {
+    const pass = this.runOnce(options.force === true, options.signal).finally(() => {
       this.running = null;
     });
     this.running = pass;
@@ -150,13 +169,26 @@ export class BrownfieldService {
     return readBrownfieldXray(this.options.stateDb);
   }
 
-  private recordXray(indexKey: string, health: BrownfieldServiceSummary["testHealth"]): xray.BrownfieldXraySnapshot {
+  /** The baseline state the X-Ray shows: measured, unchanged, skipped (with the reason), or failed (with the error). */
+  private baselineState(health: BrownfieldServiceSummary["testHealth"]): XrayBaselineState {
+    if (typeof health === "object" && health !== null) return { status: "measured" };
+    if (health === "unchanged") return { status: "unchanged" };
+    if (health === "skipped") {
+      return { status: "skipped", reason: this.lastTestHealthSkip ?? "the baseline test run was skipped" };
+    }
+    const failure = this.stepFailures.get("test_health");
+    if (failure) return { status: "failed", reason: failure.message };
+    return { status: "skipped", reason: "no baseline test run was attempted (the repo has no baseline commit yet)" };
+  }
+
+  private recordXray(indexKey: string, health: BrownfieldServiceSummary["testHealth"]): BrownfieldXrayWithBaseline {
     const testHealth = typeof health === "object" && health !== null ? health : null;
     const snapshot = buildAndPersistXray({
       stateDb: this.options.stateDb,
       codeIndexPath: this.options.codeIndexPath,
       indexKey,
       testHealth,
+      baseline: this.baselineState(health),
       now: this.now,
     });
     this.options.emit("brownfield.xray.updated", {
@@ -234,16 +266,25 @@ export class BrownfieldService {
     });
   }
 
-  private async runOnce(force: boolean): Promise<BrownfieldServiceSummary | null> {
+  private finishCancelled(): null {
+    this.options.emit("brownfield.service.cancelled", { projectId: this.options.projectId });
+    return null;
+  }
+
+  private async runOnce(force: boolean, signal?: AbortSignal): Promise<BrownfieldServiceSummary | null> {
     const { stateDb, emit, projectId, workspaceDir } = this.options;
     const profile = repoProfile.readRepoProfile(stateDb);
     if (!repoProfile.isExistingRepo(profile)) return null;
+    if (signal?.aborted) return this.finishCancelled();
 
     const gitState = this.git.readState(workspaceDir);
     const previous = force ? null : this.readState();
     const indexKey = indexKeyFor(gitState.headSha, gitState.dirtyPaths, gitState.dirtyHash);
     const failedSteps: string[] = [];
+    this.stepFailures.clear();
+    this.lastTestHealthSkip = null;
     emit("brownfield.service.started", { projectId, headSha: gitState.headSha, dirtyFiles: gitState.dirtyPaths.length });
+    if (signal?.aborted) return this.finishCancelled();
 
     const indexPresent = previous !== null && this.indexHas(previous.indexKey);
     const unchanged = previous !== null && indexPresent && previous.indexKey === indexKey;
@@ -255,7 +296,8 @@ export class BrownfieldService {
     let indexedFiles = 0;
     let indexOk = unchanged;
     if (!unchanged) {
-      const outcome = await this.step("index", failedSteps, () => this.buildIndex(previous, indexPresent, gitState, indexKey));
+      const outcome = await this.step("index", failedSteps, signal, () => this.buildIndex(previous, indexPresent, gitState, indexKey, signal));
+      if (signal?.aborted) return this.finishCancelled();
       if (outcome) {
         rescan = outcome.kind;
         indexedFiles = outcome.indexedFiles;
@@ -263,16 +305,21 @@ export class BrownfieldService {
       }
     }
 
-    const names = await this.step("names", failedSteps, () => this.seedNames(profile));
-    const assets = await this.step("assets", failedSteps, () => this.recordAssets());
-    await this.step("conventions", failedSteps, () => this.recordConventions());
+    if (signal?.aborted) return this.finishCancelled();
+    const names = await this.step("names", failedSteps, signal, () => this.seedNames(profile));
+    if (signal?.aborted) return this.finishCancelled();
+    const assets = await this.step("assets", failedSteps, signal, () => this.recordAssets());
+    if (signal?.aborted) return this.finishCancelled();
+    await this.step("conventions", failedSteps, signal, () => this.recordConventions());
+    if (signal?.aborted) return this.finishCancelled();
 
     const debtOutdated = previous !== null && previous.debtScanVersion !== BASELINE_DEBT_SCAN_VERSION;
     let debtCommit = debtOutdated ? null : (previous?.debtBaselineCommit ?? null);
     let openDebt: number | null = null;
     const baselineKey = profile.baselineCommit ?? gitState.headSha;
     if (baselineKey !== null && debtCommit !== baselineKey) {
-      const debt = await this.step("baseline_debt", failedSteps, () => this.scanDebt(baselineKey, debtOutdated));
+      const debt = await this.step("baseline_debt", failedSteps, signal, () => this.scanDebt(baselineKey, debtOutdated));
+      if (signal?.aborted) return this.finishCancelled();
       if (debt) {
         debtCommit = baselineKey;
         openDebt = debt.open;
@@ -283,13 +330,18 @@ export class BrownfieldService {
     let testHealthCommit = previous?.testHealthCommit ?? null;
     let health: BrownfieldServiceSummary["testHealth"] = "unchanged";
     if (profile.baselineCommit !== null && testHealthCommit !== profile.baselineCommit) {
-      const measured = await this.step("test_health", failedSteps, () => this.measureTestHealth(profile, profile.baselineCommit as string));
+      const measured = await this.step("test_health", failedSteps, signal, () =>
+        this.measureTestHealth(profile, profile.baselineCommit as string, signal),
+      );
+      if (signal?.aborted) return this.finishCancelled();
       if (measured === "skipped") health = "skipped";
       else if (measured) {
         health = measured;
         testHealthCommit = profile.baselineCommit;
       } else health = null;
     }
+
+    if (signal?.aborted) return this.finishCancelled();
 
     if (indexOk) {
       this.writeState({
@@ -303,8 +355,10 @@ export class BrownfieldService {
         testHealthCommit,
         completedAtMs: this.now(),
       });
-      await this.step("l2_estimate", failedSteps, () => this.recordL2Estimate());
-      await this.step("xray", failedSteps, () => this.recordXray(indexKey, health));
+      await this.step("l2_estimate", failedSteps, signal, () => this.recordL2Estimate());
+      if (signal?.aborted) return this.finishCancelled();
+      await this.step("xray", failedSteps, signal, () => this.recordXray(indexKey, health));
+      if (signal?.aborted) return this.finishCancelled();
     }
 
     const summary: BrownfieldServiceSummary = {
@@ -321,17 +375,28 @@ export class BrownfieldService {
     return summary;
   }
 
-  /** Runs one step; a failure is reported as an event and returned as null. */
-  private async step<T>(name: string, failed: string[], work: () => T | Promise<T>): Promise<T | null> {
-    if (this.options.stateDb.isClosed()) return null;
+  /** Runs one step; a failure is reported as an event and returned as null. Cooperative aborts do not fail the step. */
+  private async step<T>(
+    name: string,
+    failed: string[],
+    signal: AbortSignal | undefined,
+    work: () => T | Promise<T>,
+  ): Promise<T | null> {
+    if (this.options.stateDb.isClosed() || signal?.aborted) return null;
     try {
-      return await work();
+      const result = await work();
+      return signal?.aborted ? null : result;
     } catch (error) {
+      if (signal?.aborted || isAbortError(error)) return null;
       failed.push(name);
+      const code = errorCode(error);
+      const message = errorMessage(error);
+      this.stepFailures.set(name, { code, message });
       this.options.emit("brownfield.step.failed", {
         projectId: this.options.projectId,
         step: name,
-        message: errorMessage(error),
+        code,
+        message,
       });
       return null;
     }
@@ -344,11 +409,23 @@ export class BrownfieldService {
     previousPresent: boolean,
     gitState: ReturnType<WorkspaceGit["readState"]>,
     indexKey: string,
-  ): Promise<{ kind: "full" | "incremental"; indexedFiles: number }> {
+    signal?: AbortSignal,
+  ): Promise<{ kind: "full" | "incremental"; indexedFiles: number } | null> {
     const { emit, projectId, workspaceDir, codeIndexPath } = this.options;
     // Opens (and upgrades) the project's code-index.db once, so module cards share it later.
     CodeIndexDb.open({ filePath: codeIndexPath }).close();
     const indexer = this.options.indexer ?? new l1Codemap.WasmTreeSitterIndexer();
+    // The indexer pauses at its next batch boundary when the governor reports RED; an aborted pass reports RED.
+    const governor: l1Codemap.GovernorPort = {
+      readSignal: () => ({ level: signal?.aborted ? "RED" : "GREEN" }),
+    };
+    // Keeps the index the stored state still points to (when it is on disk) and removes this pass's partial rows. The
+    // indexer's handles close first so the prune never runs against an open code-index.db.
+    const discardPartialIndex = (): null => {
+      indexer.closeAll();
+      this.pruneIndex(previous !== null && previousPresent ? previous.indexKey : "");
+      return null;
+    };
     emit("brownfield.index.started", { projectId, indexKey });
     try {
       let changed: string[] | null = null;
@@ -360,7 +437,8 @@ export class BrownfieldService {
         }
       }
       if (changed === null || previous === null) {
-        const result = await indexer.index({ repoRoot: workspaceDir, commitSha: indexKey, dbPath: codeIndexPath });
+        const result = await indexer.index({ repoRoot: workspaceDir, commitSha: indexKey, dbPath: codeIndexPath, governor });
+        if (signal?.aborted) return discardPartialIndex();
         this.pruneIndex(indexKey);
         emit("brownfield.index.completed", { projectId, indexKey, mode: "full", indexedFiles: result.indexedFiles, skippedFiles: result.skippedFiles });
         return { kind: "full", indexedFiles: result.indexedFiles };
@@ -375,11 +453,19 @@ export class BrownfieldService {
       } finally {
         db.close();
       }
+      if (signal?.aborted) return discardPartialIndex();
       let indexed = 0;
       if (present.length > 0) {
-        const result = await indexer.index({ repoRoot: workspaceDir, commitSha: indexKey, dbPath: codeIndexPath, changedOnly: present });
+        const result = await indexer.index({
+          repoRoot: workspaceDir,
+          commitSha: indexKey,
+          dbPath: codeIndexPath,
+          changedOnly: present,
+          governor,
+        });
         indexed = result.indexedFiles;
       }
+      if (signal?.aborted) return discardPartialIndex();
       this.pruneIndex(indexKey);
       emit("brownfield.index.completed", {
         projectId,
@@ -628,15 +714,19 @@ export class BrownfieldService {
   private async measureTestHealth(
     profile: repoProfile.RepoProfile,
     baselineCommit: string,
-  ): Promise<BaselineTestHealthSummary | "skipped"> {
+    signal?: AbortSignal,
+  ): Promise<BaselineTestHealthSummary | "skipped" | null> {
     const { testHealth, emit, projectId, workspaceDir, stateDb } = this.options;
     if (!testHealth) {
+      this.lastTestHealthSkip = "no baseline test runner is configured for this project";
       emit("brownfield.test_health.skipped", { projectId, reason: "no baseline test runner is configured for this project" });
       return "skipped";
     }
     emit("brownfield.test_health.started", { projectId, baselineCommit });
-    const summary = await testHealth.run({ repoRoot: workspaceDir, baselineCommit });
+    const summary = await testHealth.run({ repoRoot: workspaceDir, baselineCommit, ...(signal ? { signal } : {}) });
+    if (signal?.aborted) return null;
     if (isSkipped(summary)) {
+      this.lastTestHealthSkip = summary.skipped;
       emit("brownfield.test_health.skipped", { projectId, reason: summary.skipped });
       return "skipped";
     }

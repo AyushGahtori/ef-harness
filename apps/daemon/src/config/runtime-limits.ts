@@ -16,19 +16,23 @@ export interface RuntimeLimits {
   readonly gatewayRetryDelaysMs: readonly number[];
   /** Share of a model's context a session may fill before it is compacted. */
   readonly compactionThresholdShare: number;
+  /** `planning.secondModelReview` in EF_HARNESS_LIMITS_JSON: a second model reviews the plan before it is shown. Off by default. */
+  readonly planningSecondModelReview: boolean;
 }
 
 export const DEFAULT_RUNTIME_LIMITS: RuntimeLimits = Object.freeze({
   finalAuditProjectLimitUnits: 1_000_000n,
   finalAuditCostPerShardUnits: 100n,
-  planningParallelism: Object.freeze({ hardwareSlots: 4, providerSlots: 4, developerMax: 4 }),
+  // The provider limit is 6; the effective parallelism is still capped by hardwareSlots (4), as before.
+  planningParallelism: Object.freeze({ hardwareSlots: 4, providerSlots: 6, developerMax: 4 }),
   gatewayRetryDelaysMs: Object.freeze([2000, 5000]),
   compactionThresholdShare: 0.6,
+  planningSecondModelReview: false,
 });
 
 export const LIMITS_ENV_VAR = "EF_HARNESS_LIMITS_JSON";
 
-const TOP_KEYS = ["finalAuditProjectLimitUnits", "finalAuditCostPerShardUnits", "planningParallelism", "gatewayRetryDelaysMs", "compactionThresholdShare"] as const;
+const TOP_KEYS = ["finalAuditProjectLimitUnits", "finalAuditCostPerShardUnits", "planningParallelism", "gatewayRetryDelaysMs", "compactionThresholdShare", "planning"] as const;
 const PARALLELISM_KEYS = ["hardwareSlots", "providerSlots", "developerMax"] as const;
 
 export class RuntimeLimitsError extends Error {
@@ -93,6 +97,18 @@ export function resolveRuntimeLimits(raw: string | undefined): RuntimeLimits {
     if (typeof value !== "number" || !(value > 0 && value <= 1)) throw new RuntimeLimitsError("compactionThresholdShare must be a number above 0 and at most 1");
     share = value;
   }
+  let secondModelReview = DEFAULT_RUNTIME_LIMITS.planningSecondModelReview;
+  if (parsed.planning !== undefined) {
+    const value = parsed.planning;
+    if (!isRecord(value)) throw new RuntimeLimitsError("planning must be an object");
+    for (const key of Object.keys(value)) {
+      if (key !== "secondModelReview") throw new RuntimeLimitsError(`unknown key planning.${key}`);
+    }
+    if (value.secondModelReview !== undefined) {
+      if (typeof value.secondModelReview !== "boolean") throw new RuntimeLimitsError("planning.secondModelReview must be true or false");
+      secondModelReview = value.secondModelReview;
+    }
+  }
   return Object.freeze({
     finalAuditProjectLimitUnits:
       parsed.finalAuditProjectLimitUnits === undefined ? DEFAULT_RUNTIME_LIMITS.finalAuditProjectLimitUnits : units(parsed.finalAuditProjectLimitUnits, "finalAuditProjectLimitUnits"),
@@ -101,6 +117,7 @@ export function resolveRuntimeLimits(raw: string | undefined): RuntimeLimits {
     planningParallelism: parallelism,
     gatewayRetryDelaysMs: delays,
     compactionThresholdShare: share,
+    planningSecondModelReview: secondModelReview,
   });
 }
 

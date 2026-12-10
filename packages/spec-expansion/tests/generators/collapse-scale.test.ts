@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — scoped collapse, scale, and incremental cell ids: collapses 25 entities, 8 roles, and 60 endpoints under the explosion budget
 import { describe, expect, it } from "vitest";
 
 import {

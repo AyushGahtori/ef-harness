@@ -5,9 +5,11 @@ import { renderArchitectureMd } from "./render-architecture-md.js";
 import { renderFeatureMd } from "./render-feature-md.js";
 import { renderMasterPlanMd } from "./render-master-plan-md.js";
 import { renderImplementationTasks } from "./render-implementation-tasks-md.js";
+import { renderApiReference, renderDataReference } from "./render-reference-docs.js";
 import { narrativeFactsOf } from "./narrative.js";
 import { renderTopicDocs } from "./render-topic-docs.js";
 import { renderSchemaSql } from "./render-schema-sql.js";
+import { hasStateMachineDiagram, stateMachineDiagram } from "./render-state-machine.js";
 import type { GoldPlanInput } from "./types.js";
 import type { NarrativeFacts } from "../../system-arch/narrative-writer.js";
 import type { AuthorWorld } from "../../task-author/context-packet.js";
@@ -45,14 +47,20 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
   };
   write(path.join(dir, "ARCHITECTURE.md"), renderArchitectureMd(plan));
   for (const doc of renderTopicDocs(plan)) write(path.join(dir, ...doc.path.split("/")), doc.body);
+  for (const doc of [...renderApiReference(plan), ...renderDataReference(plan)]) write(path.join(dir, ...doc.path.split("/")), doc.body);
   write(path.join(dir, "schema.sql"), renderSchemaSql(plan.entities));
-  write(path.join(dir, "IMPLEMENTATION_TASKS.md"), renderImplementationTasks(plan));
+  const taskDocs = renderImplementationTasks(plan);
+  write(path.join(dir, "IMPLEMENTATION_TASKS.md"), taskDocs.index);
+  for (const file of taskDocs.files) write(path.join(dir, ...file.path.split("/")), file.body);
+  removeStaleTaskFiles(path.join(dir, "tasks"), new Set(taskDocs.files.map((file) => path.basename(file.path))));
   write(path.join(dir, "DECISIONS.md"), renderDecisions(plan.decisions));
   write(path.join(dir, "master-plan.md"), renderMasterPlanMd(plan, input.masterPlan));
   const diagramFiles = new Map(plan.diagrams.map((diagram) => [diagram.slug, diagram.source]));
   write(path.join(diagrams, "context.mmd"), diagramFiles.get("context") ?? "flowchart LR\n  user --> app\n");
   write(path.join(diagrams, "data-flow.mmd"), diagramFiles.get("data-flow") ?? "flowchart LR\n  app --> db\n");
-  write(path.join(diagrams, "state-machine.mmd"), diagramFiles.get("state-machine") ?? "stateDiagram-v2\n  [*] --> idle\n");
+  // No stub: the file exists only when the architect drew one or an entity declares a state machine.
+  const machineDiagram = diagramFiles.get("state-machine") ?? (hasStateMachineDiagram(plan) ? stateMachineDiagram(plan) : undefined);
+  if (machineDiagram !== undefined) write(path.join(diagrams, "state-machine.mmd"), machineDiagram);
   write(path.join(diagrams, "architecture-overview.mmd"), overview(plan));
   write(path.join(diagrams, "dependency-graph.mmd"), dependency(plan));
   for (const feature of plan.features) {
@@ -67,10 +75,47 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
   return written;
 }
 
+/** Deletes only `NNN-<slug>.md` files left in `tasks/` by an earlier render that the current plan no longer has. */
+function removeStaleTaskFiles(tasksDir: string, keep: ReadonlySet<string>): void {
+  if (!fs.existsSync(tasksDir)) return;
+  for (const name of fs.readdirSync(tasksDir)) {
+    if (/^\d{3,}-[a-z0-9-]+\.md$/.test(name) && !keep.has(name)) fs.rmSync(path.join(tasksDir, name), { force: true });
+  }
+}
+
+/** Rows whose answer only repeats the question or the id: the routes, entities and states are in other sections. */
+const REPEAT_ONLY_PREFIXES = new Set(["entity", "endpoint", "state", "transition", "screen", "role", "field", "integration"]);
+const DECISION_GROUPS: readonly { readonly heading: string; readonly belongs: (id: string) => boolean }[] = [
+  { heading: "Product", belongs: (id) => id.startsWith("D-product-") },
+  { heading: "This project", belongs: (id) => id.startsWith("D-proj-") },
+  { heading: "Platform", belongs: (id) => id.startsWith("D-corpus-") },
+  { heading: "Architecture", belongs: (id) => id.startsWith("adr:") },
+  { heading: "Other", belongs: (id) => !["D-product-", "D-proj-", "D-corpus-", "adr:"].some((prefix) => id.startsWith(prefix)) },
+];
+
+function repeatsItsId(decision: { readonly id: string; readonly title: string; readonly text: string }): boolean {
+  const prefix = decision.id.split(".")[0] ?? "";
+  if (!decision.id.includes(".") || !REPEAT_ONLY_PREFIXES.has(prefix)) return false;
+  const norm = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const answer = norm(decision.text);
+  return answer.length === 0 || answer === norm(decision.id.slice(decision.id.indexOf(".") + 1)) || answer === norm(decision.id) || answer === norm(decision.title);
+}
+
+/** A dotted criterion such as `product.purpose` reads as words; any other question is kept as written. */
+function questionOf(title: string): string {
+  const words = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(title) ? title.replace(/[._]/g, " ") : title;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function renderDecisions(decisions: readonly { readonly id: string; readonly title: string; readonly text: string; readonly basis: string }[]): string {
-  const lines = ["# Settled decisions", "", "| Criterion | Choice | Basis | Evidence Quote |", "| --- | --- | --- | --- |"];
-  for (const decision of decisions) {
-    lines.push(`| ${decision.id} | ${decision.title.replaceAll("|", "/")} | ${decision.basis} | ${decision.text.replaceAll("|", "/").slice(0, 180)} |`);
+  const cell = (value: string): string => value.trim().replaceAll("|", "\\|").replace(/\r?\n/g, "<br>");
+  const lines = ["# Settled decisions", ""];
+  for (const group of DECISION_GROUPS) {
+    const rows = decisions.filter((decision) => group.belongs(decision.id) && !repeatsItsId(decision));
+    if (rows.length === 0) continue;
+    lines.push(`## ${group.heading}`, "", "| Question | Answer | Basis |", "| --- | --- | --- |");
+    for (const decision of rows) lines.push(`| ${cell(questionOf(decision.title))} | ${cell(decision.text)} | ${cell(decision.basis)} |`);
+    lines.push("");
   }
   return lines.join("\n") + "\n";
 }

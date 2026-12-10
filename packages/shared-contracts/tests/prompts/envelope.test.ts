@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — buildpromptenvelope
 import { describe, expect, it } from "vitest";
 import {
   HONEST_EXIT_CLAUSE,

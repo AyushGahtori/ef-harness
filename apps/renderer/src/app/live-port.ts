@@ -1,4 +1,5 @@
-import { FrameCodec, JSON_RPC_CHANNEL } from "@ef-harness/ipc";
+import { FrameCodec } from "@ef-harness/ipc/transport/frame-codec.js";
+import { JSON_RPC_CHANNEL } from "@ef-harness/ipc/transport/constants.js";
 import {
   createDaemonSnapshot,
   parseDiscoverySection,
@@ -115,6 +116,7 @@ const FORWARDED_RPC_METHODS = new Set([
   "portability.rehydrate",
   "projects.summary",
   "projects.setForeground",
+  "swarm.events.since",
 ]);
 
 /**
@@ -133,8 +135,12 @@ export class LivePreloadPort implements PreloadMessagePort {
   subscribeStatus = "pending";
   onActivity: (() => void) | null = null;
   onRpcResult: ((method: string, body: unknown) => void) | null = null;
-  /** Extra listeners for forwarded RPC results (surfaces that own their own calls, such as All projects). */
-  readonly rpcTaps = new Set<(method: string, body: unknown) => void>();
+  /**
+   * Extra listeners for forwarded RPC results (surfaces that own their own calls, such as All projects). Each tap
+   * gets the request id of the reply, so a surface can match a reply to its own request. Taps that take two
+   * arguments keep working.
+   */
+  readonly rpcTaps = new Set<(method: string, body: unknown, id: number) => void>();
 
   private connected = false;
   private port: FramePort | null = null;
@@ -261,7 +267,7 @@ export class LivePreloadPort implements PreloadMessagePort {
     if (method && FORWARDED_RPC_METHODS.has(method)) {
       const body = "result" in message ? message.result : "error" in message ? message.error : null;
       this.onRpcResult?.(method, body);
-      for (const tap of this.rpcTaps) tap(method, body);
+      for (const tap of this.rpcTaps) tap(method, body, message.id);
     }
     if (method === "events.subscribe" && isRecord(message.result)) {
       const status = message.result.status;

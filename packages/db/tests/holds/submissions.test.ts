@@ -1,3 +1,4 @@
+// covers: AREA-DB — submitandacceptcandidate and finishsubmission
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DuplicateCandidateError,

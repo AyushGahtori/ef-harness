@@ -14,12 +14,14 @@ export type FixedShellRegion = (typeof FIXED_SHELL_REGIONS)[number];
 export const GOVERNOR_LEVELS = ["green", "yellow", "orange", "red"] as const;
 export type GovernorLevel = (typeof GOVERNOR_LEVELS)[number];
 
-export type BuildTabPreference = "office" | "board";
+/** The Build tabs the user can keep as their choice. "reef" is the default monitor (the Reef panel, P2.4). */
+export type BuildTabPreference = "reef" | "office" | "board";
 
 export const CENTER_TABS = [
   "architecture-canvas",
   "plan-preview",
   "spec-tree",
+  "reef",
   "office",
   "board",
   "live-preview",
@@ -33,6 +35,7 @@ export const CENTER_TAB_LABEL: Readonly<Record<CenterTab, string>> = {
   "architecture-canvas": "Architecture Canvas",
   "plan-preview": "Plan Preview",
   "spec-tree": "Spec Tree",
+  reef: "Reef",
   office: "Office",
   board: "Board",
   "live-preview": "Live Preview",
@@ -44,7 +47,7 @@ export const CENTER_TAB_LABEL: Readonly<Record<CenterTab, string>> = {
 export const BUILD_QUICK_TOGGLE_TABS = ["board", "architecture-canvas", "live-preview"] as const;
 export const BUILD_QUICK_TOGGLE_LABELS = ["Board", "Canvas", "Live Preview"] as const;
 
-export const BUILD_TABS = ["office", "board", "architecture-canvas", "live-preview"] as const;
+export const BUILD_TABS = ["reef", "office", "board", "architecture-canvas", "live-preview"] as const;
 export type BuildCenterTab = (typeof BUILD_TABS)[number];
 
 export const PLAN_TABS = ["plan-preview", "spec-tree"] as const;

@@ -55,6 +55,8 @@ export interface ConformanceDependencies {
   readonly resume: ForeignRuntimeResumeCoordinatorPort;
   readonly versions: CliMinVersionGatePort;
   readonly downgrader: AutomaticTrustDowngrader;
+  /** Reads a monotonic clock in milliseconds. Default: `performance.now`. Tests inject one to stay off real time. */
+  readonly now?: () => number;
 }
 
 export interface ConformanceStack {
@@ -74,7 +76,11 @@ const EMPTY_CLEANUP: CleanupProof = {
 };
 
 export class AdapterConformanceRunner {
-  constructor(private readonly deps: ConformanceDependencies) {}
+  private readonly now: () => number;
+
+  constructor(private readonly deps: ConformanceDependencies) {
+    this.now = deps.now ?? (() => performance.now());
+  }
 
   async run(request: ConformanceRunRequest): Promise<ConformanceReport> {
     const tier = this.deps.tiers.select(request.sandboxTier).tier;
@@ -85,16 +91,16 @@ export class AdapterConformanceRunner {
       harnessConformanceSuiteVersion: HARNESS_CONFORMANCE_SUITE_VERSION,
     };
     if (request.trigger === "startup") {
-      const lookupStarted = performance.now();
+      const lookupStarted = this.now();
       const hit = this.deps.cache.lookup(key);
-      const lookupMs = performance.now() - lookupStarted;
+      const lookupMs = this.now() - lookupStarted;
       if (hit) {
         this.remember(hit);
         return { ...hit, cacheHit: true, probesExecuted: false, durationMs: lookupMs, trigger: "startup" };
       }
     }
 
-    const started = performance.now();
+    const started = this.now();
     const trap = await this.deps.proxy.openTrap();
     let scratch: ScratchWorkspace | null = null;
     let job: JobRun | null = null;
@@ -129,7 +135,7 @@ export class AdapterConformanceRunner {
         readOnlyInspectionOnly: request.behavior.readOnlyInspectionOnly,
         nativeResumeSupported: (stripped ?? wrapped).nativeResumeSupported,
       });
-      const draft = this.assemble(request, tier, decision, wrapped, stripped, performance.now() - started);
+      const draft = this.assemble(request, tier, decision, wrapped, stripped, this.now() - started);
       const signature = this.deps.signer.sign(verdictPayload(draft));
       const leftover = await job.reapAll();
       if (live) await live.close();
@@ -233,7 +239,10 @@ export class AdapterConformanceRunner {
   }
 }
 
-export function createConformanceStack(options?: { readonly root?: string }): ConformanceStack {
+export function createConformanceStack(options?: {
+  readonly root?: string;
+  readonly now?: () => number;
+}): ConformanceStack {
   const root = options?.root ?? mkdtempSync(path.join(tmpdir(), "ef-conformance-"));
   const broker = GlobalBrokerDb.open({ root, logger: createCollectingLogger([]) });
   const db = new BrokerAdapterConformanceDb(broker);
@@ -251,6 +260,7 @@ export function createConformanceStack(options?: { readonly root?: string }): Co
     resume: new LocalForeignRuntimeResumeCoordinator(),
     versions: new LocalCliMinVersionGate(),
     downgrader: new AutomaticTrustDowngrader(),
+    ...(options?.now === undefined ? {} : { now: options.now }),
   });
   return { runner, db, cache, registry, signer, close: () => broker.close() };
 }

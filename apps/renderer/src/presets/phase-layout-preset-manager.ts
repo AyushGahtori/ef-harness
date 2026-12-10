@@ -16,6 +16,7 @@ import {
   type AppliedPhasePreset,
   type BuildCenterTab,
   type BuildFallbackReason,
+  type BuildTabPreference,
   type CenterLayout,
   type CenterTab,
   type InspectorLayout,
@@ -103,13 +104,13 @@ export class PhaseLayoutPresetManager {
       throw new Error(`Tab ${patch.centerTab} is not part of the ${phase} preset`);
     }
     this.memory.merge(projectId, phase, patch);
-    if (phase === "build" && (patch.centerTab === "office" || patch.centerTab === "board")) {
+    if (phase === "build" && (patch.centerTab === "reef" || patch.centerTab === "office" || patch.centerTab === "board")) {
       this.memory.setPreferredBuildTab(projectId, patch.centerTab);
     }
   }
 
-  /** Explicit Office/Board choice. Remembered across sessions and builds. */
-  setBuildTab(projectId: string, tab: "office" | "board"): void {
+  /** Explicit Reef, Office or Board choice. Remembered across sessions and builds. */
+  setBuildTab(projectId: string, tab: BuildTabPreference): void {
     this.memory.setPreferredBuildTab(projectId, tab);
     this.memory.merge(projectId, "build", { centerTab: tab });
   }
@@ -211,22 +212,23 @@ export class PhaseLayoutPresetManager {
     if (pressure(environment.governorLevel)) reasons.push("governor-pressure");
     const constrained = reasons.length > 0;
 
-    let primary: CenterTab = "office";
-    let officePresentation: OfficePresentation | null = "animated";
+    // The choice is this build's explicit tab, else the remembered one. With no choice Build opens on Reef, the live
+    // monitor. Under reduced motion or governor pressure it falls back to Board (the reasons say why), and that fallback
+    // is never stored as the user's choice.
+    const chosen: CenterTab | BuildTabPreference | undefined = explicit ?? preferred ?? undefined;
+    let primary: CenterTab = "reef";
+    let officePresentation: OfficePresentation | null = null;
     let fallbackReasons: readonly BuildFallbackReason[] = [];
 
     if (explicit === "architecture-canvas" || explicit === "live-preview") {
       primary = explicit;
-      officePresentation = null;
-    } else if (explicit === "board" || (explicit === undefined && preferred === "board")) {
+    } else if (chosen === "board") {
       primary = "board";
-      officePresentation = null;
-    } else if (explicit === "office" || preferred === "office") {
+    } else if (chosen === "office") {
       primary = "office";
       officePresentation = constrained ? "static-seated" : "animated";
     } else if (constrained) {
       primary = "board";
-      officePresentation = null;
       fallbackReasons = reasons;
     }
 

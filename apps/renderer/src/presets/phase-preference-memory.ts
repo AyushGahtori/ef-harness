@@ -40,7 +40,7 @@ function isCenterTab(value: unknown): value is CenterTab {
 }
 
 function isBuildPreference(value: unknown): value is BuildTabPreference {
-  return value === "office" || value === "board";
+  return value === "reef" || value === "office" || value === "board";
 }
 
 function isRailPresentation(value: unknown): value is "expanded" | "compact" {

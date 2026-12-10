@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — selector prerequisite gating and greedy coverage: asks only the unsettled prerequisite when downstream questions are blocked
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {

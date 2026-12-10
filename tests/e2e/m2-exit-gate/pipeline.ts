@@ -1602,8 +1602,8 @@ export async function executePipeline(harnessRoot: string, projectDir: string): 
           harnessVersion: "m2-ci-replay",
         });
         const message = await renderCommitMessage(projectDir, subject, `${subject} feature`, trailers);
-        const previous = gitWorkspace.head("harness/integration");
-        const slot = gitWorkspace.checkout(previous, `merge-${input.featureId}`);
+        const previous = await gitWorkspace.head("harness/integration");
+        const slot = await gitWorkspace.checkout(previous, `merge-${input.featureId}`);
         try {
           git(slot, ["merge", "--no-ff", input.branch, "-m", message]);
           const mergedSha = git(slot, ["rev-parse", "HEAD"]);

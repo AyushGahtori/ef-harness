@@ -1,0 +1,35 @@
+// EF Harness: seeds the default global config on first run, and only when there is EF content to seed (the plugin is built).
+// The file is created only when neither opencode.json nor opencode.jsonc exists in the global config directory, and it is
+// created exclusively ("wx"), so a user's own config is never overwritten. With no built plugin nothing is written, so a
+// $schema-only file never hides the config defaults.
+import fs from "node:fs"
+import path from "node:path"
+
+export type SeedStatus = "created" | "exists" | "skipped" | "failed"
+
+function isBuiltPluginDir(pluginDir: string | undefined): pluginDir is string {
+  if (!pluginDir) return false
+  return fs.existsSync(path.join(pluginDir, "package.json")) && fs.existsSync(path.join(pluginDir, "dist", "server", "index.js"))
+}
+
+export function seedDefaultGlobalConfig(configDir: string, env: NodeJS.ProcessEnv = process.env): SeedStatus {
+  const pluginDir = env.EF_HARNESS_PLUGIN_DIR
+  // An unbuilt or missing plugin has nothing to seed: no file is written, and the service starts without EF.
+  if (!isBuiltPluginDir(pluginDir)) return "skipped"
+  if (fs.existsSync(path.join(configDir, "opencode.json")) || fs.existsSync(path.join(configDir, "opencode.jsonc"))) {
+    return "exists"
+  }
+  const config: Record<string, unknown> = {
+    $schema: "https://opencode.ai/config.json",
+  }
+  config.default_agent = "ef-company"
+  config.plugin = [pluginDir]
+  try {
+    fs.mkdirSync(configDir, { recursive: true })
+    fs.writeFileSync(path.join(configDir, "opencode.json"), JSON.stringify(config, null, 2) + "\n", { flag: "wx" })
+    return "created"
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return "exists"
+    return "failed"
+  }
+}

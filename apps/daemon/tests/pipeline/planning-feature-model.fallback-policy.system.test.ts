@@ -76,6 +76,15 @@ function scriptedModel(answer: Answer) {
   return { model, callsFor: (featureId: string) => callsByFeature.get(featureId) ?? 0 };
 }
 
+/**
+ * The scripted model's answer for a real plan. The planner's deterministic output names its leaf group (LEAFGROUP-) in the
+ * write scopes, which is the stand-in shape G3 blocks; a real answer names real files, so those scopes are renamed here.
+ */
+function realPlanFrom(input: unknown) {
+  const plan = deterministicFeaturePlan(input as Parameters<typeof deterministicFeaturePlan>[0]);
+  return JSON.parse(JSON.stringify(plan).replace(/"(write_scope|files)":\[[^\]]*\]/g, (match) => match.replace(/LEAFGROUP-/g, "leaf-")));
+}
+
 /** One project and one planning stage per test: every run in a test shares the same state DB, as a real Retry does. */
 function newPlanning(options: Partial<PlanningStageOptions> = {}) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-fallback-"));
@@ -98,7 +107,7 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
     const { planning, logs, projectId } = newPlanning();
     const { model, callsFor } = scriptedModel((featureId, call, input) => {
       if (featureId === "F-Matches" && call === 1) throw new TypeError("fetch failed");
-      return deterministicFeaturePlan(input);
+      return realPlanFrom(input);
     });
     const completed: Array<[string, DevCompletedFeature]> = [];
     const result = await planning.run({
@@ -149,7 +158,7 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
   it("repairs used up: the stage fails naming the feature, keeps the other feature, and Retry plans only the failed one", async () => {
     const { planning, projectId } = newPlanning();
     const first = scriptedModel((featureId, _call, input) =>
-      featureId === "F-Matches" ? {} : deterministicFeaturePlan(input),
+      featureId === "F-Matches" ? {} : realPlanFrom(input),
     );
     const checkpointed = new Map<string, DevCompletedFeature>();
     const failed = await planning.run({
@@ -170,7 +179,7 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
     expect(first.callsFor("F-Matches")).toBe(2);
     expect([...checkpointed.keys()]).toEqual(["F-Profiles"]);
 
-    const retry = scriptedModel((_featureId, _call, input) => deterministicFeaturePlan(input));
+    const retry = scriptedModel((_featureId, _call, input) => realPlanFrom(input));
     const replanned: string[] = [];
     const kept = checkpointed.get("F-Profiles");
     const result = await planning.run({
@@ -193,7 +202,7 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
     const { planning, projectId } = newPlanning({ allowDeterministicFallback: true });
     const { model } = scriptedModel((featureId, _call, input) => {
       if (featureId === "F-Matches") throw new Error("model returned nothing usable");
-      return deterministicFeaturePlan(input);
+      return realPlanFrom(input);
     });
     const checkpointed: string[] = [];
     const result = await planning.run({

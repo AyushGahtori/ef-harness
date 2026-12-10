@@ -30,7 +30,7 @@ export {
   unblockerIds,
 } from "./greedy-selector.js";
 export type { GreedySelectInput } from "./greedy-selector.js";
-export { isUserFacingClean, plainLabel, safeWhyAsking } from "./plain-english.js";
+export { cleanOptionLabel, isUserFacingClean, optionLabelFromId, plainLabel, safeWhyAsking } from "./plain-english.js";
 export {
   INSERT_DISCOVERY_BATCH_SQL,
   InMemoryDiscoveryBatchStore,

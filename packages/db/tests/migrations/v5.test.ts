@@ -1,3 +1,4 @@
+// covers: AREA-DB — state v5 migration (baseline debt)
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { productionMigrations } from "../../src/migrations/production.js";

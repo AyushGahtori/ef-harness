@@ -1,0 +1,18 @@
+/**
+ * F24: moves the encoded registration into place. Windows rename returns EPERM while a reader holds the file (the
+ * desktop probe polls it), so the rename gets 50 tries 20 ms apart. When it still fails, the file is written in place:
+ * a reader treats a partial file as not registered (F23). The temp file never outlives the attempt.
+ */
+export const place = Effect.fnUntraced(function* (temp: string, file: string, encoded: string) {
+  const fs = yield* FileSystem.FileSystem
+  yield* fs.writeFileString(temp, encoded, { mode: 0o600 }).pipe(
+    Effect.andThen(
+      fs.rename(temp, file).pipe(
+        Effect.retry({ times: 50, schedule: Schedule.spaced("20 millis") }),
+        Effect.catch(() => fs.writeFileString(file, encoded, { mode: 0o600 })),
+      ),
+    ),
+    Effect.ensuring(fs.remove(temp).pipe(Effect.ignore)),
+  )
+})
+

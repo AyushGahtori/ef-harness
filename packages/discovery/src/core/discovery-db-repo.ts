@@ -6,6 +6,7 @@ import type {
   BatchStatus,
   ChangeOrigin,
   KnowledgeGraphRepo,
+  ListTurnsOptions,
   OperationRow,
   ScopeCriterionRow,
   ScopeRow,
@@ -188,8 +189,12 @@ export class DiscoveryDbRepo {
     this.graph.insertTurn(row);
   }
 
-  listTurns(): TurnRow[] {
-    return this.graph.listTurns();
+  listTurns(options?: ListTurnsOptions): TurnRow[] {
+    return this.graph.listTurns(options);
+  }
+
+  claimLegacyTurns(threadId: string): number {
+    return this.graph.claimLegacyTurns(threadId);
   }
 
   getTurn(id: string): TurnRow | null {

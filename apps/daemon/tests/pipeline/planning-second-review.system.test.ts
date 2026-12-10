@@ -1,0 +1,88 @@
+// covers: AREA-PLAN — the second-model review is off by default and makes no call when off; when on it runs once per clean plan
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { closeOpenProjectStateDbs } from "@ef-harness/db";
+import { PlanningStage } from "../../src/pipeline/planning-stage.js";
+import { installMigratedStateDbTemplate } from "./state-db-template.js";
+
+const stateDbPool = installMigratedStateDbTemplate("planning-second-review");
+const FAST_PLANNING = { skipTaskAuthor: true as const, parallelism: { hardwareSlots: 1, providerSlots: 1 } };
+
+const dirs: string[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  closeOpenProjectStateDbs();
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+function twoFeatureSpecs() {
+  const feature = (id: string, title: string) => ({
+    id,
+    slug: id.toLowerCase().replace(/^f-/, ""),
+    title,
+    dependsOn: [] as const,
+    verticalSlice: true,
+    surface: "web" as const,
+    writePaths: [`src/${id.toLowerCase()}/store.ts`],
+  });
+  const requirement = (featureId: string, ordinal: number) => {
+    const n = String(ordinal).padStart(3, "0");
+    return {
+      id: `REQ-${featureId}-${n}`,
+      featureId,
+      title: `${featureId} behavior ${n}`,
+      ears: `When ${featureId} behavior ${n} runs, the store shall persist outcome ${n}.`,
+      oracleSketch: `Outcome ${n} is observable.`,
+      touches: ["interactive_ui"],
+      kind: "ui" as const,
+      entryPoint: `role=main[name=${featureId}]`,
+      files: [`src/${featureId.toLowerCase()}/behavior-${n}.ts`],
+    };
+  };
+  return {
+    features: [feature("F-Profiles", "Horse Profiles"), feature("F-Matches", "Match Inbox")],
+    requirements: [requirement("F-Profiles", 1), requirement("F-Profiles", 2), requirement("F-Matches", 1), requirement("F-Matches", 2)],
+  };
+}
+
+async function runPlanning(secondModelReview: boolean | undefined) {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-review-"));
+  dirs.push(rootDir);
+  const { stateDb, projectId } = stateDbPool.open();
+  const planning = new PlanningStage({
+    stateDb,
+    workspaceDir: path.join(rootDir, "workspace"),
+    now: () => 1_700_000_000_000,
+    ...(secondModelReview !== undefined ? { secondModelReview } : {}),
+  });
+  return planning.run({ projectId, projectKind: "mobile_web", ...twoFeatureSpecs(), ...FAST_PLANNING });
+}
+
+describe("second-model review (WP17)", () => {
+  it("makes no review call when the setting is off (the default)", async () => {
+    const review = vi.spyOn(PlanningStage.prototype, "runSecondModelReview");
+    await runPlanning(undefined);
+    expect(review).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("is one call to the architect role, and an answer with no blockers names none", async () => {
+    const calls: Array<{ role: string; systemPrompt: string | undefined }> = [];
+    const gateway = {
+      adapterForRole: (role: string) => ({
+        completeJson: async (input: { systemPrompt?: string }) => {
+          calls.push({ role, systemPrompt: input.systemPrompt });
+          return { parsed: { blockers: [] }, text: "", role, provider: "x", model: "x", usage: {}, costMicroUsd: 0 };
+        },
+      }),
+    };
+    const { stateDb } = stateDbPool.open();
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-plan-review-call-"));
+    dirs.push(rootDir);
+    const planning = new PlanningStage({ stateDb, workspaceDir: path.join(rootDir, "ws"), now: () => 1, modelGateway: gateway as never });
+    const blockers = await planning.runSecondModelReview({ system: "review", user: "plan" });
+    expect(blockers).toEqual([]);
+    expect(calls).toEqual([{ role: "architect", systemPrompt: "review" }]);
+  });
+});

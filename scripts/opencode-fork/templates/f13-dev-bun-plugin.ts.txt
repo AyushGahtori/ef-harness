@@ -1,0 +1,5 @@
+  // The desktop launches the CLI with this bun, which a GUI launch may not find on PATH.
+  process.env.BUN_EXE ??= process.execPath
+  const plugin = process.env.EF_HARNESS_PLUGIN_DIR ?? ""
+  if (!existsSync(join(plugin, "package.json")) || !existsSync(join(plugin, "dist", "server", "index.js")))
+    console.warn("EF plugin is not built (package.json and dist/server/index.js are required); the background service starts without EF")

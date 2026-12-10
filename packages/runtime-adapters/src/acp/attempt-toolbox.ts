@@ -7,7 +7,7 @@ import {
   type EpochAuthority,
   type HarnessRunEngine as AttemptCommandRunner,
 } from "@ef-harness/mcp-server";
-import { SandboxTierHoldError, type HarnessRunEngine, type LocalArtifactManager } from "@ef-harness/sandbox";
+import { attemptSiblingPaths, type HarnessRunEngine, type LocalArtifactManager } from "@ef-harness/sandbox";
 
 /**
  * The toolbox a worker gets through its per-attempt MCP lease.
@@ -63,7 +63,6 @@ function commandRunner(
   engine: HarnessRunEngine,
   worktreePath: string,
   owned: Set<string>,
-  unsandboxedOptIn: boolean,
 ): AttemptCommandRunner {
   return {
     async run(input) {
@@ -72,14 +71,12 @@ function commandRunner(
         projectId: input.projectId,
         taskId: input.taskId,
         worktreePath,
+        attemptTempDir: attemptSiblingPaths(worktreePath).tempPath,
         command: input.command,
         timeoutMs: 60_000,
         priority: "worker",
         ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       });
-      if (result.tier === "UNSANDBOXED" && !unsandboxedOptIn) {
-        throw new SandboxTierHoldError("harness.run refused an unsandboxed command without a project opt-in");
-      }
       if (result.artifactId.length > 0) owned.add(result.artifactId);
       return {
         command: input.command,
@@ -88,7 +85,7 @@ function commandRunner(
         summary: result.summary,
         tier: result.tier,
         provider: providerName(result.tier),
-        unsandboxedOptIn: result.tier === "UNSANDBOXED" && unsandboxedOptIn,
+        unsandboxedOptIn: false,
         ...(result.artifactId.length > 0 ? { artifactId: result.artifactId } : {}),
       };
     },
@@ -175,7 +172,6 @@ export interface AttemptToolboxInput {
   readonly worktreePath: string;
   readonly engine: HarnessRunEngine;
   readonly artifacts: LocalArtifactManager;
-  readonly unsandboxedOptIn?: boolean;
 }
 
 export function createAttemptToolbox(input: AttemptToolboxInput): AttemptMcpDependencies {
@@ -186,7 +182,7 @@ export function createAttemptToolbox(input: AttemptToolboxInput): AttemptMcpDepe
     // Kernel knowledge service: versioned reads, edge read-sets and FTS ranking, with sealed nodes
     // filtered in SQL and again in the service.
     knowledge: bindKnowledgeService(bindKnowledgeGraph(input.stateDb), bindKnowledgeSearch(input.stateDb)),
-    runner: commandRunner(input.engine, input.worktreePath, ownedArtifactIds, input.unsandboxedOptIn === true),
+    runner: commandRunner(input.engine, input.worktreePath, ownedArtifactIds),
     artifacts: artifactReader(input.artifacts, input.projectId, ownedArtifactIds),
   });
 }

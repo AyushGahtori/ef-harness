@@ -1,3 +1,4 @@
+// covers: AREA-STEER — CommitAnsweredQuestionDetector: offers verification for a commit that overlaps a failing task and an open question without
 import { describe, expect, it } from "vitest";
 import { CommitAnsweredQuestionDetector } from "../../src/reentry/index.js";
 import type { FailedTaskRecord, ObservedCommit, OpenQuestionRecord } from "../../src/reentry/index.js";

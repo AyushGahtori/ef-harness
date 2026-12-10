@@ -1,3 +1,4 @@
+// covers: AREA-IPC — clientstatesyncer
 import { describe, expect, it } from "vitest";
 import { ClientStateSyncer, type ClientTransport } from "../../src/protocol/client-state-syncer.js";
 import {

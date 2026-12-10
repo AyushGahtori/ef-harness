@@ -32,7 +32,7 @@ export class OpenCodeSkillMounter {
     if (input.skills.length > MAX_MOUNTED_SKILLS) {
       throw new OpenCodeAdapterError(
         "skill_rejected",
-        `OpenCode mounts at most ${MAX_MOUNTED_SKILLS} vetted skills`,
+        `The engine mounts at most ${MAX_MOUNTED_SKILLS} vetted skills`,
       );
     }
     for (const skill of input.skills) {

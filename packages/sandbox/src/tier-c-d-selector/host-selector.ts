@@ -26,7 +26,7 @@ import {
   type SandboxLaunchSpec as TierBLaunchSpec,
 } from "../tier-b-users/index.js";
 import { SandboxTierSelector } from "./selector.js";
-import { TierCBroker, type TierCBrokerApi } from "./tier-c-broker.js";
+import { sharedTierCBroker, type TierCBrokerApi } from "./tier-c-broker.js";
 import { TierCRestrictedTokenProvider } from "./tier-c-provider.js";
 import { TierDContainerProvider } from "./tier-d-provider.js";
 import type {
@@ -252,7 +252,7 @@ export function createHostSandboxSelector(options: HostSandboxSelectorOptions = 
   });
 
   const tierC = new TierCRestrictedTokenProvider({
-    broker: options.broker ?? new TierCBroker(),
+    broker: options.broker ?? sharedTierCBroker(),
   });
 
   return new SandboxTierSelector({

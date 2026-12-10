@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { SandboxTierSelector } from "@ef-harness/sandbox";
+import type { IsolationResolver } from "@ef-harness/sandbox";
 import { MergeBatchBisector, type BisectProbe } from "./bisector.js";
 import {
   FEATURE_COMPLETED_KIND,
@@ -64,6 +64,8 @@ export interface MergeQueueHooks {
     readonly expectedSha: string;
     readonly newSha: string;
     readonly featureIds: readonly string[];
+    /** Folder with the gate's journey proof logs, or null. Readable after the merge worktree is removed. */
+    readonly evidenceDir: string | null;
   }) => void;
   readonly afterCas?: (info: {
     readonly expectedSha: string;
@@ -81,8 +83,9 @@ export interface ProjectMergeQueueOptions {
   readonly integrationWorktree?: string;
   readonly telemetryDbPath?: string;
   readonly artifactRoot?: string;
-  readonly isolation?: SandboxTierSelector;
-  readonly runUnsandboxed?: boolean;
+  /** Where each gate keeps copies of its journeys' proof logs. */
+  readonly evidenceRoot?: string;
+  readonly isolation?: IsolationResolver;
   /** Called after this queue commits, so the project writer can adopt the new data_version. */
   readonly onCommitted?: () => void;
   /** Stage 0 Tier-0 pre-step (sidecar synthesis, zero-token conflict repair, radar). On by default. */
@@ -188,8 +191,8 @@ export class ProjectMergeQueue {
     this.gate = new CombinedRegressionGate({
       ...(options.telemetryDbPath ? { telemetryDbPath: options.telemetryDbPath } : {}),
       ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
+      ...(options.evidenceRoot ? { evidenceRoot: options.evidenceRoot } : {}),
       ...(options.isolation ? { isolation: options.isolation } : {}),
-      ...(options.runUnsandboxed !== undefined ? { runUnsandboxed: options.runUnsandboxed } : {}),
     });
   }
 
@@ -426,7 +429,7 @@ export class ProjectMergeQueue {
   private async stage(features: readonly QueuedFeature[], fix: FixRequest | null): Promise<StageOutcome> {
     const expectedSha = revParse(this.repo, INTEGRATION_REF);
     this.transition(features, "STAGING", "staging");
-    const slot = this.worktrees.acquire(expectedSha);
+    const slot = await this.worktrees.acquire(expectedSha);
     const callsBefore = this.engine.prompts.length;
     try {
       for (const feature of features) {
@@ -473,7 +476,7 @@ export class ProjectMergeQueue {
           attempt: fix.attempt,
         });
         if (!resolved.ok) {
-          this.fireAfterGate(expectedSha, sha, features);
+          this.fireAfterGate(expectedSha, sha, features, gate.evidenceDir);
           return {
             ok: false,
             kind: "gate",
@@ -495,7 +498,7 @@ export class ProjectMergeQueue {
           headSha: sha,
         });
       }
-      this.fireAfterGate(expectedSha, sha, features);
+      this.fireAfterGate(expectedSha, sha, features, gate.evidenceDir);
       if (!gate.ok) {
         return {
           ok: false,
@@ -1163,11 +1166,17 @@ export class ProjectMergeQueue {
     gitOk(this.integrationWorktree, ["checkout", "--detach", sha]);
   }
 
-  private fireAfterGate(expectedSha: string, sha: string, features: readonly QueuedFeature[]): void {
+  private fireAfterGate(
+    expectedSha: string,
+    sha: string,
+    features: readonly QueuedFeature[],
+    evidenceDir: string | null,
+  ): void {
     this.hooks?.afterGate?.({
       expectedSha,
       newSha: sha,
       featureIds: features.map((feature) => feature.featureId),
+      evidenceDir,
     });
   }
 }

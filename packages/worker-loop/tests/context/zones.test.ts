@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — six zone context assembly: assembles zones 1 through 6 in order, including an empty zone 4 and the initial brief
 import { describe, expect, it } from "vitest";
 import {
   WorkerContextBuilder,

@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — shrinkTestOutput: condenses a 4,000-line Vitest failure and keeps harness.read_log usable
 import { describe, expect, it } from "vitest";
 import {
   LocalSecretRedactor,

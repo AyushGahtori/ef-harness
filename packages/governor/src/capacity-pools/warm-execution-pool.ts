@@ -250,7 +250,10 @@ export class WarmExecutionSlotPool {
           commandClass: waiter.commandClass,
           command: waiter.command,
         });
-        if (decision.hold || (decision.tier === "UNSANDBOXED" && decision.unsandboxedOverride !== true)) {
+        // "worktree" runs (guarded or not; the guard is recorded in the receipt). UNSANDBOXED is refused unless the
+        // selection carries an explicit override.
+        const refusedUnsandboxed = decision.tier === "UNSANDBOXED" && decision.unsandboxedOverride !== true;
+        if (decision.hold || refusedUnsandboxed) {
           this.rejectWaiter(
             waiter,
             new SandboxHoldError(waiter.taskId, decision.reason ?? "sandbox tier hold"),

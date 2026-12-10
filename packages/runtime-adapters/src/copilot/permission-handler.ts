@@ -5,15 +5,16 @@ export function onPermissionRequest(
   engine: DeterministicSupervisionPolicyEngine,
   context: Omit<PolicyContext, "request">,
   request: CopilotSdkPermissionRequest,
+  now: () => number = () => performance.now(),
 ): PermissionApplyResult {
-  const started = performance.now();
+  const started = now();
   const normalized = normalizeSdkPermission(request);
   const decision = engine.decide({ ...context, request: normalized });
   return {
     requestId: normalized.requestId,
     effect: decision.effect,
     reason: decision.reason,
-    elapsedMs: performance.now() - started,
+    elapsedMs: now() - started,
   };
 }
 

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+// covers: AREA-DICTATION — LocalAgreement-2 stability and keyboard edits: keeps the first frame grey and confirms the agreed prefix on the next frame
+import { afterEach, describe, expect, it } from "vitest";
 import { DictationStabilityStream } from "../../src/stt/index.js";
-import { createSession, speechPcm, words } from "./support.js";
+import { createSession, speechPcm, stopSessionEngines, words } from "./support.js";
+
+afterEach(stopSessionEngines);
 
 describe("LocalAgreement-2 stability and keyboard edits", () => {
   it("keeps the first frame grey and confirms the agreed prefix on the next frame", async () => {

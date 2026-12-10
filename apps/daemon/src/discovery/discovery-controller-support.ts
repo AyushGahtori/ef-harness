@@ -7,6 +7,8 @@ import {
   OPENING_RUBRIC_IDS,
   ReadinessCalculator,
   loadCorpusPacks,
+  isTaskInstruction,
+  optionLabelFromId,
   repositoryCorpusRoot,
   type CatalogQuestion,
   type CorpusBundle,
@@ -27,6 +29,50 @@ import type { DiscoveryChatLine } from "./discovery-controller.js";
 
 export const NO_PROVIDER_KEY_NOTICE =
   "The message is saved. Add a provider key in Connections for a reply.";
+
+/**
+ * The error `chat.send` answers with when it cannot reply. The renderer shows an RPC failure's message in the composer,
+ * so a missing key or an unreadable saved key is visible rather than an ordinary assistant bubble.
+ * `cause` is the reason the model could not be created, or null when no reason was captured (no key saved).
+ */
+export function chatNoReplyError(cause: unknown): ChatNoReplyError {
+  if (cause instanceof ChatNoReplyError) return cause;
+  if (cause instanceof Error && cause.name === "SavedProviderKeyUnavailableError") {
+    const message = `${cause.message}. Re-enter the key in Connections to get a reply.`;
+    return new ChatNoReplyError(message, "provider_key_unreadable", `${message} The message is saved.`);
+  }
+  if (cause === null || cause === undefined || (cause instanceof Error && "code" in cause && cause.code === "no_provider_key")) {
+    return new ChatNoReplyError("Add a provider key in Connections to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
+  }
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  const message = `Could not get a reply: ${detail.replace(/\s+/g, " ").slice(0, 200)}. Check the provider key in Connections.`;
+  return new ChatNoReplyError(message, "chat_no_reply", `${message} The message is saved.`);
+}
+
+/**
+ * A chat turn that could not be answered because of the model connection (no key, an unreadable key, a provider that
+ * could not be created). It carries the text the saved assistant turn shows, so the transcript and the composer agree.
+ */
+export class ChatNoReplyError extends Error {
+  readonly code: string;
+  readonly transcriptText: string;
+
+  constructor(message: string, code: string, transcriptText: string) {
+    super(message);
+    this.name = "ChatNoReplyError";
+    this.code = code;
+    this.transcriptText = transcriptText;
+  }
+}
+
+/** True for any error that means "the chat could not reply because of the model connection". */
+export function isNoReplyCause(error: unknown): boolean {
+  return (
+    error instanceof ChatNoReplyError ||
+    (error instanceof Error &&
+      (error.name === "SavedProviderKeyUnavailableError" || ("code" in error && error.code === "no_provider_key")))
+  );
+}
 
 const META_OPENING_REVIEW = "discovery_opening_review";
 
@@ -175,7 +221,8 @@ export function resolveAnswerValue(
   if (selectedOptionIds.length > 0) {
     const labels = selectedOptionIds.map((id) => {
       const option = cardItem?.options.find((opt) => opt.id === id);
-      return option ? option.label : id;
+      // The card carries the cleaned label (batch-builder). An id with no card option is shown as words, never raw.
+      return option ? option.label : optionLabelFromId(id) || "This option";
     });
     if (freeText.length > 0) {
       return `${labels.join(", ")} — ${freeText}`;
@@ -196,13 +243,33 @@ export function assertMatchingWorkItem(
   }
 }
 
+/**
+ * The developer's words the models judge from. A task instruction ("Read docs/x.md and execute it") is left out, so it
+ * cannot become the product description (WP11).
+ */
 export function combinedUserTranscript(
   turns: readonly { readonly author: "developer" | "harness"; readonly text: string }[],
 ): string {
   return turns
-    .filter((t) => t.author === "developer")
+    .filter((t) => t.author === "developer" && !isTaskInstruction(t.text))
     .map((t) => t.text)
     .join("\n\n");
+}
+
+/** The settled product purpose for this project, or null while nothing describes the product yet (WP11). */
+export function settledPurposeText(runtime: ActiveProjectRuntime): string | null {
+  const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, "product.purpose");
+  if (!decision || decision.fields.status !== "settled") return null;
+  const value = decision.fields.value;
+  return typeof value === "string" ? value : JSON.stringify(value ?? "");
+}
+
+/** The developer turn ids in this thread that the models read, instruction turns left out (WP11). */
+export function usableTurnIds(runtime: ActiveProjectRuntime, threadId: string | null): string[] {
+  return runtime.discovery.repo
+    .listTurns({ threadId })
+    .filter((turn) => turn.author === "developer" && !isTaskInstruction(turn.text))
+    .map((turn) => turn.id);
 }
 
 export function hasDelegationLanguage(text: string): boolean {

@@ -15,25 +15,29 @@
     "build": "tsc -p tsconfig.json --pretty false && node --input-type=module -e \"import fs from 'node:fs'; fs.cpSync('assets/office', 'dist/assets/office', { recursive: true });\" && node scripts/bundle-app.mjs",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests"
   },
   "dependencies": {
     "@ef-harness/ipc": "workspace:*",
     "@ef-harness/shared-contracts": "workspace:*",
     "@xyflow/react": "^13.0.2",
+    "dompurify": "^3.2.0",
     "elkjs": "^0.10.0",
+    "mermaid": "^12.4.1",
     "pixi.js": "^8.6.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@ef-harness/providers": "workspace:*",
     "@types/node": "catalog:",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "axe-core": "^4.10.0",
     "esbuild": "0.28.2",
     "eslint": "catalog:",
+    "playwright": "^1.55.0",
     "typescript": "catalog:",
-    "@ef-harness/providers": "workspace:*",
     "vitest": "catalog:"
   }
 }

@@ -1,3 +1,4 @@
+// covers: AREA-RUNTIME — normalizedruntimeeventbus
 import { describe, expect, it } from "vitest";
 import {
   AGENT_RUNTIME_ADAPTER_METHODS,

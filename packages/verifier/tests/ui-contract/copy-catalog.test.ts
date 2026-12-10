@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — CopyCatalogLinter: accepts the planner line kitchen.loadError
 import { describe, expect, it } from "vitest";
 import {
   bindCopyCatalog,

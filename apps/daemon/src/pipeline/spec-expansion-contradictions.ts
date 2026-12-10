@@ -147,6 +147,11 @@ export async function runPreModelContradictions(input: {
     });
   }
 
+  // WP13: plain rules over the settled answers (no model call). Each conflict offers two options for the owner to pick.
+  for (const conflict of plainContradictionConflicts({ decisions: input.decisions, requirements: input.requirements })) {
+    conflictMap.set(conflict.id, conflict);
+  }
+
   if (conflictMap.size > 0) {
     writeContradictsEdges(
       input.repo,
@@ -161,6 +166,73 @@ export async function runPreModelContradictions(input: {
     conflicts: [...conflictMap.values()],
     report,
   };
+}
+
+const PROVIDER_NAMES = /\b(stripe|firebase|supabase|auth0|twilio|sendgrid|mailgun|paypal|aws|azure)\b/i;
+
+/**
+ * WP13 plain rules. A settled one-time order cannot coexist with Stripe subscriptions; "no external integrations" cannot
+ * coexist with a settled provider; an over-budget rule that shows a dollar figure cannot coexist with a disclosure that says
+ * there is no number. Each conflict offers two options.
+ */
+export function plainContradictionConflicts(input: {
+  readonly decisions: readonly ParsedDecisionInfo[];
+  readonly requirements: readonly MaterializedRequirement[];
+}): SpecExpansionConflict[] {
+  const settled = input.decisions.filter((decision) => decision.status === "settled");
+  const answerOf = (decision: ParsedDecisionInfo): string => (decision.value ?? decision.text).trim().toLowerCase();
+  const out: SpecExpansionConflict[] = [];
+
+  const subscriptions = settled.find((d) => d.criterionId === "billing.activation" && answerOf(d) === "stripe_subscriptions");
+  const oneTime = settled.find((d) => d.criterionId === "project.checkout_order_scope" && /one[-_ ]?time/i.test(`${d.value ?? ""} ${d.text}`));
+  if (subscriptions !== undefined && oneTime !== undefined) {
+    out.push({
+      id: "WP13:billing-subscriptions-vs-one-time-order",
+      layer: 1,
+      nodeIds: [subscriptions.nodeId, oneTime.nodeId],
+      criterionIds: [subscriptions.criterionId, oneTime.criterionId],
+      plainEnglishConflict: "Billing is set to Stripe subscriptions, but the checkout is a one-time order.",
+      concreteCounterexample: "A subscription bills every period; a one-time order is paid once. The plan cannot be both.",
+      resolutionOptions: ["Sell one-time orders only, with no subscriptions", "Sell subscriptions instead, and change the checkout to recurring"],
+    });
+  }
+
+  const noExternal = settled.find((d) => d.criterionId === "integrations.external" && answerOf(d) === "none");
+  if (noExternal !== undefined) {
+    const named = settled.filter((d) => d.nodeId !== noExternal.nodeId && PROVIDER_NAMES.test(`${d.value ?? ""} ${d.text}`));
+    const first = named[0];
+    if (first !== undefined) {
+      const provider = PROVIDER_NAMES.exec(`${first.value ?? ""} ${first.text}`)?.[1] ?? "an outside provider";
+      out.push({
+        id: "WP13:no-external-integrations-vs-provider",
+        layer: 1,
+        nodeIds: [noExternal.nodeId, ...named.map((d) => d.nodeId)],
+        criterionIds: [noExternal.criterionId, ...named.map((d) => d.criterionId)],
+        plainEnglishConflict: `External integrations are set to none, but ${provider} is named in a settled answer.`,
+        concreteCounterexample: `The plan would need ${provider} while also promising no outside services.`,
+        resolutionOptions: [`Add ${provider} to the integrations`, `Remove ${provider} from the settled answers`],
+      });
+    }
+  }
+
+  const overBudget = [
+    ...settled.map((d) => ({ id: d.nodeId, criterionId: d.criterionId, text: `${d.value ?? ""} ${d.text}` })),
+    ...input.requirements.map((r) => ({ id: r.id, criterionId: r.id, text: `${r.text} ${r.earsText}` })),
+  ].filter((item) => /over[- ]budget/i.test(item.text));
+  const shows = overBudget.find((item) => /\$\s?\d/.test(item.text));
+  const noNumber = overBudget.find((item) => item.id !== shows?.id && /no number/i.test(item.text));
+  if (shows !== undefined && noNumber !== undefined) {
+    out.push({
+      id: "WP13:over-budget-amount-vs-no-number-disclosure",
+      layer: 1,
+      nodeIds: [shows.id, noNumber.id],
+      criterionIds: [shows.criterionId, noNumber.criterionId],
+      plainEnglishConflict: "The over-budget rule shows a dollar amount, but the over-budget disclosure says there is no number.",
+      concreteCounterexample: "The user would see a figure in one place and be told there is none in another.",
+      resolutionOptions: ["Show the over-budget amount in the disclosure", "Remove the dollar amount from the over-budget rule"],
+    });
+  }
+  return out;
 }
 
 class MemoryContradictionInbox {

@@ -5,6 +5,7 @@ import { sweeps } from "@ef-harness/investigations";
 import { ProjectMergeQueue } from "@ef-harness/integrator";
 import { GitWorkspace } from "@ef-harness/planner";
 import { HarnessRunEngine, SandboxTierHoldError } from "@ef-harness/sandbox";
+import { randomHex } from "./build-coordinator-support.js";
 import type { EnforcingSandbox } from "./host-sandbox.js";
 
 export interface InvestigationSweepRequest {
@@ -68,7 +69,8 @@ export async function runInvestigationSweep(input: {
             encoding: "utf8",
           });
           if (existing.status !== 0) git.branch(name, integrationHead);
-          slot = git.checkout(name, `sweep-${slug}`);
+          // A fresh folder per sweep run: two runs with the same slug never share or delete one folder.
+          slot = await git.checkout(name, `sweep-${slug}-${randomHex(3)}`);
           return { branch: name, worktreePath: slot };
         },
         discardSweepBranch: () => {
@@ -162,8 +164,8 @@ export async function runInvestigationSweep(input: {
         kind: request.kind,
         sweepId: request.sweepId,
         tier: verified.tier,
-        provider: verified.tier === "UNSANDBOXED" ? null : input.sandbox.provider,
-        unsandboxedOptIn: verified.tier === "UNSANDBOXED" && input.sandbox.unsandboxedOptIn,
+        provider: input.sandbox.provider,
+        unsandboxedOptIn: false,
         artifactId: verified.artifactId,
       },
     });

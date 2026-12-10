@@ -1,3 +1,4 @@
+// covers: AREA-DESKTOP — ensureHarnessd keeps a matching daemon and parks a same-version one on forceRestart
 import { describe, expect, it } from "vitest";
 import { ensureHarnessd } from "../../src/bootstrap/launch.js";
 

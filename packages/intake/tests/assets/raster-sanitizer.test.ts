@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — BrandAssetSanitizer.sanitizeRaster: strips EXIF, GPS, and XMP from a tagged JPEG and emits fixed derivatives
 import { deflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import path from "node:path";

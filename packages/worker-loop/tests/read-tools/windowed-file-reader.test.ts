@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — windowed file reader: returns a 400-line window, symbol outline, and retrieval instruction for a 1,000-line file
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

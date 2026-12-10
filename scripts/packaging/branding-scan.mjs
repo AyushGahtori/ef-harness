@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { repoRoot } from "./lib/paths.mjs";
 
 const DEFAULT_EXTENSIONS = new Set([
@@ -43,6 +44,9 @@ const CODE_IDENTIFIER_RE =
 const RUNTIME_ID_COMPARISON_RE = /(?:===|!==|==|!=|case)\s*["']opencode["']/;
 const JS_EXT_RE = /\.(js|mjs|cjs|ts|tsx)$/i;
 
+// Files whose string literals are classified as code text (JSON values included).
+const SCRIPT_LIKE_RE = /.(js|mjs|cjs|ts|tsx|json)$/i;
+
 function stripJsCommentsPreserveLines(text) {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\r\n]/g, " "))
@@ -61,6 +65,83 @@ function surroundingToken(line, startIndex, endIndex) {
     right += 1;
   }
   return line.slice(left, right);
+}
+
+// Runtime ids and env/package names are internal: a string literal that is exactly one of these is allowed.
+const RUNTIME_ID_LITERALS = new Set(["opencode", "opencode-acp"]);
+// Exact third-party/internal texts kept on purpose. Each is matched on its literal text and, where noted, its line.
+// Third-party runtime display names and the plugin description are kept by name.
+const KEPT_OPENCODE_PREFIX = "EF Harness plugin for OpenCode v2 ";
+const KEPT_OPENCODE_LITERAL = "Agent file edits are limited to the worktree by OpenCode permission rules and the harness write-scope check.";
+const JS_IDENT_RE = /[A-Za-z0-9_$]/;
+
+/** Returns the string literal enclosing `index` on this line, or null when the index is in code. */
+function enclosingStringLiteral(line, index) {
+  let quote = null;
+  let start = -1;
+  for (let i = 0; i < index; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === "\\") {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      start = i;
+    }
+  }
+  if (!quote) return null;
+  let end = line.length;
+  for (let j = index; j < line.length; j += 1) {
+    const ch = line[j];
+    if (ch === "\\") {
+      j += 1;
+    } else if (ch === quote) {
+      end = j;
+      break;
+    }
+  }
+  return { content: line.slice(start + 1, end), line };
+}
+
+/**
+ * JavaScript and TypeScript classification. Code identifiers, property keys and member names that contain OpenCode are
+ * internal (camelCase names such as parseOpenCodeHostModel or opencodeSessionId). Inside a string literal, only an
+ * exact runtime id, an OPENCODE_* environment name, a lowercase package/file/command token, or the kept texts pass.
+ * Anything else (human-readable text such as "No OpenCode host bridge configured") is user-visible and is flagged.
+ */
+function isAllowedScriptOccurrence(line, match, index, filePath) {
+  if (ATTRIBUTION_FILE_RE.test(filePath)) return true;
+  if (ATTRIBUTION_LINE_RE.test(line)) return true;
+  const token = surroundingToken(line, index, index + match.length);
+  if (token.toLowerCase().startsWith("opencode://")) return false;
+  const literal = enclosingStringLiteral(line, index);
+  if (!literal) {
+    let left = index;
+    while (left > 0 && JS_IDENT_RE.test(line[left - 1])) left -= 1;
+    let right = index + match.length;
+    while (right < line.length && JS_IDENT_RE.test(line[right])) right += 1;
+    return /opencode/i.test(line.slice(left, right));
+  }
+  const text = literal.content;
+  if (RUNTIME_ID_LITERALS.has(text)) return true;
+  if (/^OPENCODE_[A-Z0-9_]+$/.test(text)) return true;
+  if (/^[\w@./\-]*opencode[\w@./\-]*$/.test(text)) return true;
+  if (text === "OpenCode" && line.includes("displayName:")) return true;
+  if (text === "OpenCode" && /^"OpenCode",?$/.test(line.trim())) return true;
+  if (text.startsWith(KEPT_OPENCODE_PREFIX)) return true;
+  // Model-id namespace prefix (opencode:<provider>/<model>) used as a selection value, not prose.
+  if (/^opencode:(\$\{[^}]*\}|[\w.-]*)/.test(text)) return true;
+  // A single identifier-like token (camelCase, snake_case, dotted or dashed), such as opencodeSessionId,
+  // opencode_project_id, opencode.startSession or ef-opencode-<panel>. A bare OpenCode or opencode word is prose.
+  const word = surroundingToken(line, index, index + match.length);
+  if (/^[A-Za-z_$][\w$.-]*$/.test(word) && !/^opencode$/i.test(word) && /opencode/i.test(word)) return true;
+  // A path (a fixture or config directory) with an opencode segment or an opencode-* folder name is internal.
+  if (word.includes("/") && /(^|[/.-])opencode([/.-]|$)|opencode-/i.test(word)) return true;
+  if (text === KEPT_OPENCODE_LITERAL) return true;
+  return false;
 }
 
 function isAllowedOccurrence(line, match, index, filePath) {
@@ -106,7 +187,10 @@ export function scanTextForLeftoverBranding(text, filePath) {
     OPENCODE_NEEDLE_RE.lastIndex = 0;
     let m;
     while ((m = OPENCODE_NEEDLE_RE.exec(line)) !== null) {
-      if (isAllowedOccurrence(line, m[0], m.index, filePath)) continue;
+      const allowed = SCRIPT_LIKE_RE.test(filePath)
+        ? isAllowedScriptOccurrence(line, m[0], m.index, filePath)
+        : isAllowedOccurrence(line, m[0], m.index, filePath);
+      if (allowed) continue;
       const token = surroundingToken(line, m.index, m.index + m[0].length);
       violations.push({
         file: filePath,
@@ -174,11 +258,16 @@ export function scanDirectoryForBranding(rootDir, options = {}) {
  * @param {{ roots?: string[] }} [options]
  */
 export function runBrandingScan(options = {}) {
+  // Shipped text: the user-visible renderer, daemon and plugin sources, plus the packaged resources when a build exists.
   const defaultRoots = [
-    path.join(repoRoot(), "apps", "desktop", "build"),
-    path.join(repoRoot(), "apps", "opencode-plugin", "src", "gui"),
+    path.join(repoRoot(), "apps", "renderer", "src"),
+    path.join(repoRoot(), "apps", "daemon", "src"),
+    path.join(repoRoot(), "apps", "opencode-plugin", "src"),
+    path.join(repoRoot(), "dist", "win-installer", "build", "win-unpacked", "resources"),
   ];
   const roots = (options.roots ?? defaultRoots).filter((dir) => fs.existsSync(dir));
+  // A scan that found no roots must not pass: it would check nothing.
+  if (roots.length === 0) return { ok: false, scannedFiles: 0, roots, violations: [], error: "no branding scan roots exist" };
   const violations = [];
   let scannedFiles = 0;
   for (const dir of roots) {
@@ -210,7 +299,7 @@ function parseArgs(argv) {
   return { roots: roots.length > 0 ? roots : undefined, json };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const { roots, json } = parseArgs(process.argv.slice(2));
   const result = runBrandingScan({ roots });
   if (json) {

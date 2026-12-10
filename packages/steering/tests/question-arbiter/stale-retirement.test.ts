@@ -1,3 +1,4 @@
+// covers: AREA-STEER — stale replies, retirement, and concurrent workers: acknowledges a late reply that agrees and asks before a contradicting one
 import { describe, expect, it } from "vitest";
 import { ALREADY_SAVED_MESSAGE, VS_CODE_STALE_PROMPT } from "../../src/question-arbiter/index.js";
 import { mailboxOf, openArbiter, ownersOf, request } from "./harness.js";

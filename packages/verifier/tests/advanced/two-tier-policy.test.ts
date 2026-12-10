@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — two-tier verification policy: keeps red-before-green and held-back examples as the default baseline
 import { describe, expect, it } from "vitest";
 import { planTwoTierVerification } from "../../src/advanced/index.js";
 

@@ -1,0 +1,14 @@
+// F20: an update that is downloaded waits while an EF build is active. This module only decides; platform.ts polls it.
+
+export type InstallDecision = "install" | "park"
+
+/** An update installs only when no build is active. An unknown build count parks the update. */
+export function installDecision(input: { readonly activeBuilds: number | undefined }): InstallDecision {
+  if (input.activeBuilds === undefined) return "park"
+  return input.activeBuilds > 0 ? "park" : "install"
+}
+
+/** The small notice shown while an update is parked. */
+export function parkNotice(version: string): string {
+  return `Update ${version} is ready and installs when no build is running.`
+}

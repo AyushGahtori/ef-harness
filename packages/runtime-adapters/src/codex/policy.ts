@@ -28,16 +28,20 @@ const SAFE_COMMAND =
 export interface PolicyOptions {
   readonly realpath?: (target: string) => string;
   readonly caseFold?: boolean;
+  /** Reads a monotonic clock in milliseconds. Default: `performance.now`. Tests inject one to stay off real time. */
+  readonly now?: () => number;
 }
 
 export class LocalDeterministicSupervisionPolicyEngine implements DeterministicSupervisionPolicyEnginePort {
   private readonly realpath: (target: string) => string;
   private readonly caseFold: boolean;
+  private readonly now: () => number;
   private readonly canonicalCache = new Map<string, string>();
 
   constructor(options: PolicyOptions = {}) {
     this.realpath = options.realpath ?? defaultRealpath;
     this.caseFold = options.caseFold ?? process.platform === "win32";
+    this.now = options.now ?? (() => performance.now());
   }
 
   private canonical(target: string): string {
@@ -53,12 +57,12 @@ export class LocalDeterministicSupervisionPolicyEngine implements DeterministicS
     readonly writeScope: readonly string[];
     readonly request: SupervisionRequest;
   }): SupervisionDecision {
-    const started = performance.now();
+    const started = this.now();
     const decision =
       input.request.kind === "shell"
         ? this.decideShell(input.request.command)
         : this.decideEdit(input.worktreeRoot, input.writeScope, input.request.path);
-    return { ...decision, elapsedMs: performance.now() - started };
+    return { ...decision, elapsedMs: this.now() - started };
   }
 
   private decideEdit(

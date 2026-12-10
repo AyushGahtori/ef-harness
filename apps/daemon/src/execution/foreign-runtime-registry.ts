@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
+import { execFile, spawn, type SpawnOptions } from "node:child_process";
 import type { GlobalBrokerDb } from "@ef-harness/db";
 import {
   claudeCode,
@@ -9,6 +9,7 @@ import {
   opencode,
 } from "@ef-harness/runtime-adapters";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
+import { PermissionRelay, type PermissionCard } from "./permission-relay.js";
 
 export const FOREIGN_RUNTIME_KEYS = [
   "opencode",
@@ -42,6 +43,8 @@ export interface ForeignRuntimeProbeInput {
   readonly openCodeBinaryPath: string;
   readonly openCodeConnection: opencode.ProviderConnection;
   readonly openCodeJobs: opencode.WindowsJobObjectPort;
+  /** The OpenCode command runner the caller already uses for this binary; the synchronous one when omitted. */
+  readonly openCodeCommandRunner?: opencode.CommandRunner;
   readonly geminiOptIn?: boolean;
   readonly copilotSdk?: copilot.CopilotSdkClientPort | null;
   readonly cursorSdk?: cursor.CursorRuntimeDeps["sdk"] | null;
@@ -51,6 +54,10 @@ export interface ForeignRuntimeDispatchInput {
   readonly runtime: ForeignRuntimeKey;
   readonly attemptId: string;
   readonly taskId: string;
+  /** A shell ask from the runtime became a card; the host answers it through the relay. */
+  readonly onPermissionRequest?: (card: PermissionCard) => void;
+  /** The live relay of this attempt, so the coordinator can route the user's answer to it. */
+  readonly onPermissionRelay?: (relay: PermissionRelay) => void;
   readonly worktreePath: string;
   readonly configDir: string;
   readonly brief: string;
@@ -100,22 +107,33 @@ function safeCliSpawn(
   return child;
 }
 
-function readCliVersion(binary: string, args: readonly string[] = ["--version"]): string | null {
-  try {
-    const invoked = resolveCliInvocation(binary, args);
-    const res = spawnSync(invoked.command, invoked.args, {
-      encoding: "utf8",
-      timeout: 3_000,
-      windowsHide: true,
-      shell: false,
-    });
-    if (res.status !== 0) return null;
-    const out = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim();
-    const match = /\d+\.\d+\.\d+/.exec(out);
-    return match ? match[0] : out.length > 0 ? out.split(/\r?\n/)[0]!.trim() : null;
-  } catch {
-    return null;
-  }
+/**
+ * Version of a CLI on PATH, or null. Asynchronous: the probes run one after another during daemon boot, and a
+ * synchronous spawn would block the event loop (and every client's hello) for up to 3 s per binary.
+ */
+function readCliVersion(binary: string, args: readonly string[] = ["--version"]): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const invoked = resolveCliInvocation(binary, args);
+      execFile(
+        invoked.command,
+        [...invoked.args],
+        { encoding: "utf8", timeout: 3_000, windowsHide: true, shell: false },
+        (error, stdout, stderr) => {
+          // A non-zero exit, a missing binary, or a timeout all mean "no version", as the synchronous probe reported.
+          if (error) {
+            resolve(null);
+            return;
+          }
+          const out = `${stdout ?? ""}\n${stderr ?? ""}`.trim();
+          const match = /\d+\.\d+\.\d+/.exec(out);
+          resolve(match ? match[0] : out.length > 0 ? out.split(/\r?\n/)[0]!.trim() : null);
+        },
+      );
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 function hasBrokerConnection(broker: GlobalBrokerDb | null, providers: readonly string[]): boolean {
@@ -147,7 +165,7 @@ export async function probeAllForeignRuntimes(
 ): Promise<Readonly<Record<ForeignRuntimeKey, ForeignRuntimeProbeEntry>>> {
   const openCodeAdapter = new opencode.OpenCodeRuntimeAdapter({
     binaryPath: opencode.resolveOpenCodeBinaryPath(input.openCodeBinaryPath),
-    commandRunner: createWindowsCompatibleCommandRunner(),
+    commandRunner: input.openCodeCommandRunner ?? createWindowsCompatibleCommandRunner(),
     spawnAcp: createWindowsCompatibleAcpSpawner(),
     jobs: input.openCodeJobs,
     connection: input.openCodeConnection,
@@ -161,11 +179,11 @@ export async function probeAllForeignRuntimes(
   const codexProbe = await codexAdapter.probe();
   const codexSignedIn = hasBrokerConnection(input.broker, ["openai", "codex", "siwc"]);
 
-  const copilotVersion = readCliVersion("copilot") ?? readCliVersion("gh", ["copilot", "--version"]);
+  const copilotVersion = (await readCliVersion("copilot")) ?? (await readCliVersion("gh", ["copilot", "--version"]));
   const copilotInstalled = Boolean(input.copilotSdk) || copilotVersion !== null;
   const copilotSignedIn = hasBrokerConnection(input.broker, ["copilot", "github"]);
 
-  const cursorVersion = readCliVersion("cursor-agent") ?? readCliVersion("agent");
+  const cursorVersion = (await readCliVersion("cursor-agent")) ?? (await readCliVersion("agent"));
   const cursorInstalled = Boolean(input.cursorSdk) || cursorVersion !== null;
   const cursorSignedIn = hasBrokerConnection(input.broker, ["cursor"]);
 
@@ -344,10 +362,24 @@ export async function dispatchForeignRuntimeAttempt(
       }),
     ]);
     input.onOpenCodeSession?.(started.sessionId, started.mode, started.pid);
-    await adapter.sendTurn(
-      started.sessionId,
-      "Implement the task brief within the write scope using your file tools, then stop.",
-    );
+    // Shell asks are held by the adapter until answered: the relay shows each one and carries the answer back.
+    const relay = new PermissionRelay({
+      adapter,
+      sessionId: started.sessionId,
+      attemptId: input.attemptId,
+      taskId: input.taskId,
+      emit: (card) => input.onPermissionRequest?.(card),
+    });
+    input.onPermissionRelay?.(relay);
+    relay.start();
+    try {
+      await adapter.sendTurn(
+        started.sessionId,
+        "Implement the task brief within the write scope using your file tools, then stop.",
+      );
+    } finally {
+      relay.stop();
+    }
     return { sessionId: started.sessionId, mode: started.mode, pid: started.pid };
   }
 

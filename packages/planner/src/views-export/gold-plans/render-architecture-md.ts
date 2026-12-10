@@ -1,132 +1,316 @@
 import type { AssembledPlan } from "./assemble.js";
-import { renderNarrativeSections } from "./render-topic-docs.js";
+import { findAudienceDecision, findPurposeDecision } from "../../system-arch/product-decisions.js";
+import type { NarrativeSectionDoc } from "../../system-arch/narrative-writer.js";
+import { topicDocPath, topicSections } from "./render-topic-docs.js";
+import { proseText } from "./prose-text.js";
 
-export function renderArchitectureMd(plan: AssembledPlan): string {
+/**
+ * Data for the sections the architect's new keys fill (WP14). A section prints only when its data
+ * exists, so a plan without the data gets no empty heading.
+ */
+export interface ArchitectureSectionData {
+  readonly problem?: string;
+  readonly users?: string;
+  readonly nonGoals?: readonly string[];
+  readonly qualityTargets?: readonly { readonly name: string; readonly value: string; readonly provedBy: string }[];
+  readonly screens?: readonly { readonly route: string; readonly purpose: string; readonly states: readonly string[]; readonly calls: readonly string[]; readonly owner: string }[];
+  readonly operations?: { readonly environments?: readonly string[]; readonly deploy?: string; readonly logging?: string; readonly backup?: string; readonly rollback?: string };
+  readonly openQuestions?: readonly { readonly question: string; readonly default: string }[];
+}
+
+/** Every narrative citation printed in the body; they are listed once under ## Sources. */
+type Cited = Set<string>;
+
+/** The WP14 content the plan carries; a list the architect left out is empty, so its section says "Not decided yet". */
+export function architectureSectionData(plan: AssembledPlan): ArchitectureSectionData {
+  const keys = plan.architect;
+  return {
+    ...(keys.product !== undefined
+      ? { problem: keys.product.problem, users: keys.product.users, nonGoals: keys.product.nonGoals }
+      : {}),
+    qualityTargets: keys.qualityTargets.map((target) => ({ name: target.name, value: target.value, provedBy: target.provedBy })),
+    screens: keys.screens,
+    ...(keys.operations !== undefined ? { operations: keys.operations } : {}),
+    openQuestions: keys.openQuestions,
+  };
+}
+
+export function renderArchitectureMd(plan: AssembledPlan, data: ArchitectureSectionData = architectureSectionData(plan)): string {
+  const cited: Cited = new Set();
+  // The data and API narrative stay in their topic files; ARCHITECTURE.md states them as tables instead.
+  const printable = topicSections(plan).filter((section) => section.kind !== "data" && section.kind !== "api");
+  const ofKind = (kind: NarrativeSectionDoc["kind"]): NarrativeSectionDoc[] => printable.filter((section) => section.kind === kind);
   const lines = [
     "# System architecture",
     "",
-    "## Project overview",
+    ...overviewSection(plan, data, ofKind("overview"), cited),
+    // The short opening sections come first so the first 40 lines hold what it is, the users, what is out of
+    // scope and the journeys (scorecard check 1). Journeys keep their place after them.
+    ...notInScopeSection(data.nonGoals),
+    ...qualityTargetsSection(data.qualityTargets),
+    ...journeysSection(plan, [...ofKind("flow"), ...ofKind("payments")], cited),
+    ...systemPictureSection(),
+    ...screensSection(data.screens),
+    ...apiSection(plan),
+    ...dataSection(plan),
+    ...securitySection(ofKind("auth"), cited),
+    ...operationsSection(data.operations),
+    ...risksSection(plan),
+    ...openQuestionsSection(data.openQuestions),
+    ...stackSection(plan),
+    ...environmentSection(plan),
+    ...featuresSection(plan),
+    ...sourcesSection(cited),
+  ];
+  return lines.filter((line) => line !== undefined).join("\n");
+}
+
+export { proseText } from "./prose-text.js";
+
+/** Paragraph text without citations; the ids go into `cited`. */
+function paragraphLines(section: NarrativeSectionDoc, cited: Cited): string[] {
+  return section.paragraphs.flatMap((paragraph) => {
+    for (const id of paragraph.cites) cited.add(id);
+    return [proseText(paragraph.text), ""];
+  });
+}
+
+/** Only sections that have a topic file are printed, so every link here resolves. */
+function topicLink(section: NarrativeSectionDoc): string[] {
+  return [`Full topic file: [${topicDocPath(section)}](${topicDocPath(section)})`, ""];
+}
+
+function overviewSection(plan: AssembledPlan, data: ArchitectureSectionData, sections: NarrativeSectionDoc[], cited: Cited): string[] {
+  return [
+    "## Overview",
     "",
-    overviewParagraph(plan),
+    overviewParagraph(plan, data),
     "",
-    "Related files: [schema.sql](schema.sql), [IMPLEMENTATION_TASKS.md](IMPLEMENTATION_TASKS.md), [DECISIONS.md](DECISIONS.md), [master-plan.md](master-plan.md).",
+    "Related files: [schema.sql](schema.sql), [IMPLEMENTATION_TASKS.md](IMPLEMENTATION_TASKS.md) with one file per task in [tasks/](tasks/), [DECISIONS.md](DECISIONS.md), [master-plan.md](master-plan.md).",
     "",
-    ...renderNarrativeSections(plan),
-    "## Pinned tech stack",
+    ...sections.flatMap((section) => [...paragraphLines(section, cited), ...topicLink(section)]),
+  ];
+}
+
+/** One block per flow: its narrative, its numbered steps and its failure modes. */
+function journeysSection(plan: AssembledPlan, sections: NarrativeSectionDoc[], cited: Cited): string[] {
+  const flowSections = sections.filter((section) => section.kind === "flow");
+  const payments = sections.filter((section) => section.kind === "payments");
+  const matched = new Set<NarrativeSectionDoc>();
+  const lines: string[] = [];
+  for (const flow of plan.flows) {
+    // The numbered steps and failure modes below say what the narrative says, so only its topic link is kept here.
+    const prose = flowSections.filter((section) => section.paragraphs.some((paragraph) => paragraph.cites.includes(flow.id)));
+    for (const section of prose) {
+      matched.add(section);
+      for (const paragraph of section.paragraphs) for (const id of paragraph.cites) cited.add(id);
+    }
+    lines.push(`### ${flow.title}`, "", ...prose.flatMap((section) => topicLink(section)));
+    lines.push(...flow.steps.map((step, index) => `${String(index + 1)}. ${step.actor}: ${step.action}`), "");
+    if (flow.failureModes.length > 0) lines.push("Failure modes:", ...flow.failureModes.map((mode) => `- ${mode}`), "");
+  }
+  for (const section of [...flowSections.filter((item) => !matched.has(item)), ...payments]) {
+    lines.push(`### ${section.title}`, "", ...paragraphLines(section, cited), ...topicLink(section));
+  }
+  return lines.length === 0 ? [] : ["## Journeys", "", ...lines];
+}
+
+/** A section the architect did not fill (WP14): its heading stays, with the same pointer in every case. */
+function notDecidedSection(heading: string): string[] {
+  return [`## ${heading}`, "", "Not decided yet — see open questions.", ""];
+}
+
+function notInScopeSection(nonGoals: readonly string[] | undefined): string[] {
+  if (nonGoals === undefined || nonGoals.length === 0) {
+    return ["## Not in scope", "", "Not in scope: not decided yet — see open questions.", ""];
+  }
+  return ["## Not in scope", "", ...nonGoals.map((item) => `- ${item}`), ""];
+}
+
+function qualityTargetsSection(targets: ArchitectureSectionData["qualityTargets"]): string[] {
+  if (targets === undefined || targets.length === 0) return notDecidedSection("Quality targets");
+  const cell = (value: string): string => value.replaceAll("|", "/");
+  return [
+    "## Quality targets",
+    "",
+    "| Target | Value | Proved by |",
+    "| --- | --- | --- |",
+    ...targets.map((target) => `| ${cell(target.name)} | ${cell(target.value)} | ${cell(target.provedBy)} |`),
+    "",
+  ];
+}
+
+function systemPictureSection(): string[] {
+  return [
+    "## System picture",
+    "",
+    "- [context](diagrams/context.mmd)",
+    "- [data-flow](diagrams/data-flow.mmd)",
+    "- [architecture-overview](diagrams/architecture-overview.mmd)",
+    "- [dependency-graph](diagrams/dependency-graph.mmd)",
+    "",
+  ];
+}
+
+function screensSection(screens: ArchitectureSectionData["screens"]): string[] {
+  if (screens === undefined || screens.length === 0) return notDecidedSection("Screens");
+  const cell = (value: string): string => value.replaceAll("|", "/");
+  return [
+    "## Screens",
+    "",
+    "| Route | Purpose | States | Calls | Owner |",
+    "| --- | --- | --- | --- | --- |",
+    ...screens.map((screen) => `| ${cell(screen.route)} | ${cell(screen.purpose)} | ${cell(screen.states.join(", "))} | ${cell(screen.calls.join(", "))} | ${cell(screen.owner)} |`),
+    "",
+  ];
+}
+
+/** Method, route, caller and auth first; the full request and response details follow. */
+function apiSection(plan: AssembledPlan): string[] {
+  if (plan.contracts.length === 0) return [];
+  const cell = (value: string): string => value.replaceAll("|", "/");
+  const seen = new Set<string>();
+  const rows: string[] = [];
+  for (const contract of plan.contracts) {
+    if (contract.route.length === 0) continue;
+    const key = `${contract.method ?? ""} ${contract.route}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(
+      `| ${contract.method ?? "-"} | ${cell(contract.route)} | ${cell(contract.consumers.length > 0 ? contract.consumers.join(", ") : "none recorded")} | not recorded |`,
+    );
+  }
+  return [
+    "## API",
+    "",
+    "| Method | Route | Called by | Auth |",
+    "| --- | --- | --- | --- |",
+    ...rows,
+    "",
+    "Per-contract details (producer, consumers, request and response types, statuses, schema): [docs/api.md](docs/api.md).",
+    "",
+  ];
+}
+
+/** Owners and their tables; the columns, indexes and state machines are in docs/data-model.md. */
+function dataSection(plan: AssembledPlan): string[] {
+  if (plan.entities.length === 0) return [];
+  const byOwner = new Map<string, AssembledPlan["entities"]>();
+  for (const entity of plan.entities) {
+    const owner = entity.owner.length > 0 ? entity.owner : "unassigned";
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), entity]);
+  }
+  const cell = (value: string): string => value.replaceAll("|", "/");
+  const machines = plan.entities.filter((entity) => entity.stateMachine !== undefined);
+  return [
+    "## Data",
+    "",
+    "Executable DDL: [schema.sql](schema.sql). Per-entity columns, indexes and state machines: [docs/data-model.md](docs/data-model.md).",
+    "",
+    "| Owner | Tables |",
+    "| --- | --- |",
+    ...[...byOwner].map(
+      ([owner, entities]) => `| ${cell(owner)} | ${entities.map((entity) => `${entity.table} (${String(entity.columns.length)} columns)`).join(", ")} |`,
+    ),
+    "",
+    ...(machines.length > 0
+      ? [`State machines (${String(machines.length)}): ${machines.map((entity) => `${entity.table}.${entity.stateMachine?.column ?? ""}`).join(", ")}.`, ""]
+      : []),
+  ];
+}
+
+function securitySection(sections: NarrativeSectionDoc[], cited: Cited): string[] {
+  if (sections.length === 0) return [];
+  return ["## Security", "", ...sections.flatMap((section) => [...paragraphLines(section, cited), ...topicLink(section)])];
+}
+
+function operationsSection(operations: ArchitectureSectionData["operations"]): string[] {
+  if (operations === undefined) return notDecidedSection("Operations");
+  const rows: string[] = [];
+  if (operations.environments !== undefined && operations.environments.length > 0) rows.push(`- Environments: ${operations.environments.join(", ")}`);
+  if (operations.deploy !== undefined) rows.push(`- Deploy: ${operations.deploy}`);
+  if (operations.logging !== undefined) rows.push(`- Logging: ${operations.logging}`);
+  if (operations.backup !== undefined) rows.push(`- Backup: ${operations.backup}`);
+  if (operations.rollback !== undefined) rows.push(`- Rollback: ${operations.rollback}`);
+  return rows.length === 0 ? [] : ["## Operations", "", ...rows, ""];
+}
+
+function risksSection(plan: AssembledPlan): string[] {
+  return ["## Risks", "", ...riskTable(plan), ""];
+}
+
+function openQuestionsSection(questions: ArchitectureSectionData["openQuestions"]): string[] {
+  if (questions === undefined || questions.length === 0) return ["## Open questions", "", "None recorded.", ""];
+  return ["## Open questions", "", ...questions.map((item) => `- ${item.question} Default: ${item.default}`), ""];
+}
+
+function stackSection(plan: AssembledPlan): string[] {
+  return [
+    "## Stack and conventions",
+    "",
+    "### Pinned tech stack",
     "",
     "| Technology | Version | Boundary |",
     "| --- | --- | --- |",
     ...plan.stack.map((item) => `| ${item.name} | ${item.version} | ${item.boundary} |`),
     "",
-    "## Repository topology",
+    "### Repository topology",
     "",
     ...plan.topology.map((dir) => `- \`${dir}\``),
     "",
-    "## Shared conventions",
+    "### Shared conventions",
     "",
     ...plan.conventions.map((item) => `- ${item}`),
     "",
     plan.errorEnvelope.length > 0 ? "```ts\n" + plan.errorEnvelope + "\n```" : "",
     "",
-    "## Database schema",
-    "",
-    "Executable DDL: [schema.sql](schema.sql).",
-    "",
-    ...plan.entities.flatMap((entity) => [
-      `### ${entity.id} (${entity.table})`,
-      "",
-      `Owner: ${entity.owner}`,
-      "",
-      ...(entity.appendOnly === true ? ["Append-only: rows are never updated or deleted.", ""] : []),
-      ...(entity.columns.some(hasColumnDetail)
-        ? [
-            "| Column | Type | Nullable | Constraints |",
-            "| --- | --- | --- | --- |",
-            ...entity.columns.map(
-              (column) => `| ${column.name} | ${column.type} | ${column.nullable ? "yes" : "no"} | ${columnConstraints(column)} |`,
-            ),
-          ]
-        : [
-            "| Column | Type | Nullable |",
-            "| --- | --- | --- |",
-            ...entity.columns.map((column) => `| ${column.name} | ${column.type} | ${column.nullable ? "yes" : "no"} |`),
-          ]),
-      "",
-      ...(entity.indexes !== undefined && entity.indexes.length > 0
-        ? [`Indexes: ${entity.indexes.map((index) => `${index.unique === true ? "unique " : ""}(${index.columns.join(", ")})`).join("; ")}`, ""]
-        : []),
-      ...(entity.uniqueTogether !== undefined && entity.uniqueTogether.length > 0
-        ? [`Unique together: ${entity.uniqueTogether.map((cols) => `(${cols.join(", ")})`).join("; ")}`, ""]
-        : []),
-    ]),
-    ...stateMachineSection(plan),
-    "## API contracts",
-    "",
-    ...plan.contracts.flatMap((contract) => [
-      `### ${contract.id}`,
-      "",
-      `Producer: ${contract.producer.length > 0 ? contract.producer : "unassigned"}`,
-      "",
-      `Consumers: ${contract.consumers.length > 0 ? contract.consumers.join(", ") : "none recorded"}`,
-      "",
-      contract.route.length > 0
-        ? `Route: \`${contract.method === undefined ? "" : `${contract.method} `}${contract.route}\``
-        : "Route: none (not an HTTP endpoint)",
-      "",
-      ...(contract.requestType !== undefined ? ["Request:", "", "```ts", contract.requestType, "```", ""] : []),
-      ...(contract.responseType !== undefined ? ["Response:", "", "```ts", contract.responseType, "```", ""] : []),
-      ...(contract.statuses !== undefined && contract.statuses.length > 0
-        ? [
-            "| Status | Error code | When |",
-            "| --- | --- | --- |",
-            ...contract.statuses.map((status) => `| ${String(status.code)} | ${status.errorCode ?? ""} | ${status.when.replaceAll("|", "/")} |`),
-            "",
-          ]
-        : []),
-      "```ts",
-      contract.schema,
-      "```",
-      "",
-    ]),
-    "## Environment variables",
+    ...(plan.adrs.length > 0 ? ["### Architecture decisions", "", ...plan.adrs.flatMap((adr) => [`#### ${adr.title}`, "", adr.choice, ""])] : []),
+  ];
+}
+
+function environmentSection(plan: AssembledPlan): string[] {
+  if (plan.env.length === 0) return [];
+  return [
+    "## Environment",
     "",
     "| Variable | Required | Description |",
     "| --- | --- | --- |",
     ...plan.env.map((item) => `| ${item.name} | ${item.required ? "yes" : "no"} | ${item.description} |`),
     "",
-    "## Architecture decision records",
-    "",
-    ...plan.adrs.map((adr) => `### ${adr.id} ${adr.title}\n\n${adr.choice}\n`),
-    "## Production risks",
-    "",
-    ...riskTable(plan),
-    "",
-    ...flowsSection(plan),
-    "## Diagrams",
-    "",
-    "- [context](diagrams/context.mmd)",
-    "- [data-flow](diagrams/data-flow.mmd)",
-    "- [state-machine](diagrams/state-machine.mmd)",
-    "- [architecture-overview](diagrams/architecture-overview.mmd)",
-    "- [dependency-graph](diagrams/dependency-graph.mmd)",
-    "",
   ];
-  return lines.filter((line) => line !== undefined).join("\n");
 }
 
-function decisionText(plan: AssembledPlan, pattern: RegExp): string {
-  const found = plan.decisions.find((decision) => pattern.test(decision.id) || pattern.test(decision.title));
+/** Every narrative citation, once, in a final list. */
+/** One line per feature, linked to its own file under features/. */
+function featuresSection(plan: AssembledPlan): string[] {
+  if (plan.features.length === 0) return [];
+  return [
+    "## Features",
+    "",
+    ...plan.features.map((feature) => `- [${feature.id}](features/${feature.id}.md): ${feature.title}`),
+    "",
+  ];
+}
+
+function sourcesSection(cited: Cited): string[] {
+  if (cited.size === 0) return [];
+  return ["## Sources", "", ...[...cited].sort((a, b) => a.localeCompare(b)).map((id) => `- \`${id}\``), ""];
+}
+
+function decisionText(found: { readonly title: string; readonly text: string } | undefined): string {
   return found ? (found.text.trim().length > 0 ? found.text.trim() : found.title.trim()) : "";
 }
 
 /** Built from the product purpose and audience decisions; says so plainly when they are missing. */
-function overviewParagraph(plan: AssembledPlan): string {
-  const purpose = decisionText(plan, /product[._-]?purpose|purpose/i);
-  const audience = decisionText(plan, /audience|target[._-]?user|persona/i);
+function overviewParagraph(plan: AssembledPlan, data: ArchitectureSectionData): string {
+  const purpose = decisionText(findPurposeDecision(plan.decisions));
+  const audience = decisionText(findAudienceDecision(plan.decisions));
   const features = plan.features.length > 0 ? `${String(plan.features.length)} features: ${plan.features.map((f) => f.title).join(", ")}.` : "";
   const parts = [
+    data.problem !== undefined && data.problem.trim().length > 0 ? `Problem: ${data.problem.replace(/\s+/g, " ").trim()}` : "",
     purpose.length > 0 ? `Purpose: ${purpose.replace(/\s+/g, " ")}` : "",
     audience.length > 0 ? `Audience: ${audience.replace(/\s+/g, " ")}` : "",
+    data.users !== undefined && data.users.trim().length > 0 ? `Users: ${data.users.replace(/\s+/g, " ").trim()}` : "",
     features,
   ].filter((part) => part.length > 0);
   return parts.length > 0
@@ -134,21 +318,6 @@ function overviewParagraph(plan: AssembledPlan): string {
     : "No product-purpose or audience decision was recorded, so this overview cannot say what the product is for.";
 }
 
-
-function hasColumnDetail(column: AssembledPlan["entities"][number]["columns"][number]): boolean {
-  return column.unique === true || column.default !== undefined || column.enum !== undefined || column.references !== undefined;
-}
-
-function columnConstraints(column: AssembledPlan["entities"][number]["columns"][number]): string {
-  const parts: string[] = [];
-  if (column.unique === true) parts.push("unique");
-  if (column.default !== undefined) parts.push(`default ${column.default}`);
-  if (column.enum !== undefined) parts.push(`one of ${column.enum.join(", ")}`);
-  if (column.references !== undefined) {
-    parts.push(`references ${column.references.table}(${column.references.column})${column.references.onDelete === undefined ? "" : ` on delete ${column.references.onDelete}`}`);
-  }
-  return parts.join("; ").replaceAll("|", "/");
-}
 
 function riskTable(plan: AssembledPlan): string[] {
   const rich = plan.risks.some((risk) => risk.mitigation !== undefined || risk.impact !== undefined || risk.ownerFeature !== undefined);
@@ -165,46 +334,3 @@ function riskTable(plan: AssembledPlan): string[] {
   ];
 }
 
-/** One Mermaid `stateDiagram-v2` per entity that declares a state machine; empty when none do. */
-function stateMachineSection(plan: AssembledPlan): string[] {
-  const machines = plan.entities.filter((entity) => entity.stateMachine !== undefined);
-  if (machines.length === 0) return [];
-  const id = (state: string): string => state.replace(/[^A-Za-z0-9_]/g, "_");
-  return [
-    "## State machines",
-    "",
-    ...machines.flatMap((entity) => {
-      const machine = entity.stateMachine as NonNullable<typeof entity.stateMachine>;
-      return [
-        `### ${entity.table}.${machine.column}`,
-        "",
-        "```mermaid",
-        "stateDiagram-v2",
-        `  [*] --> ${id(machine.states[0] ?? "start")}`,
-        ...machine.transitions.map(
-          (t) => `  ${id(t.from)} --> ${id(t.to)}: ${t.trigger.replace(/[:\n]/g, " ")}${t.guard === undefined ? "" : ` [${t.guard.replace(/[:\n\]]/g, " ")}]`}`,
-        ),
-        "```",
-        "",
-      ];
-    }),
-  ];
-}
-
-function flowsSection(plan: AssembledPlan): string[] {
-  if (plan.flows.length === 0) return [];
-  return [
-    "## User flows",
-    "",
-    ...plan.flows.flatMap((flow) => [
-      `### ${flow.id} ${flow.title}`,
-      "",
-      ...flow.steps.map(
-        (step, index) =>
-          `${String(index + 1)}. ${step.actor}: ${step.action}${step.contract === undefined ? "" : ` (contract ${step.contract})`}${step.entity === undefined ? "" : ` (entity ${step.entity})`}`,
-      ),
-      ...(flow.failureModes.length > 0 ? ["", "Failure modes:", ...flow.failureModes.map((mode) => `- ${mode}`)] : []),
-      "",
-    ]),
-  ];
-}

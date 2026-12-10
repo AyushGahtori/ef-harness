@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — reentry: reprobes pending and failed steps on cold open and when focus returns
 import { expect, it } from "vitest";
 
 import { openHumanSteps, type CommandRunRequest, type CommandRunResult } from "../../src/human-steps/index.js";

@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — shared project server reference counting: starts lazily, shares one server, and stops at zero references
 import { describe, expect, it } from "vitest";
 import { ManualClock, ProjectSharedServerPool, systemClock } from "../../src/services/index.js";
 

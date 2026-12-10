@@ -1,7 +1,8 @@
-import { existsSync, statfsSync } from "node:fs";
+import { statfsSync } from "node:fs";
 import path from "node:path";
 import { DiskHeadroomGuard } from "@ef-harness/governor";
 import { callDaemon } from "./bootstrap/probe.js";
+import { hasLiveReadyFile } from "./harnessd-ready.js";
 import { bindColdOpenReconciler } from "./lifecycle/cold-open-bind.js";
 import {
   DesktopLifecycleCoordinator,
@@ -102,7 +103,7 @@ export function mountDesktopLifecycle(input: {
         });
       },
       async teardownJobObjects() {
-        if (existsSync(path.join(input.profileDir, "harnessd.ready.json"))) {
+        if (hasLiveReadyFile(input.profileDir)) {
           throw new Error("daemon is still running; job objects were not torn down");
         }
       },

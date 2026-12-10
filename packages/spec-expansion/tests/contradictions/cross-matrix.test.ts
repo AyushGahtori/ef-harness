@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — cross-matrix invariants: checks all 12 matrices and flags M01/M03, routes, traps, retention, and notification misma
 import { describe, expect, it } from "vitest";
 import {
   CrossMatrixInvariantChecker,

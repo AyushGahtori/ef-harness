@@ -23,11 +23,13 @@ import {
   type SandboxTierSelectorPort,
   type SteeringClassifierPort,
 } from "./ports.js";
+import { providerFailure } from "./provider-failure.js";
 import { buildOpenCodeChildEnv, redactSecrets } from "./provider-route.js";
 import { OpenCodeSkillMounter, type SkillMountResult } from "./skill-mount.js";
 import {
   EMPTY_USAGE,
   parseAcpUsageUpdate,
+  parsePromptUsage,
   readCostMicroUsd,
   toReceipt,
 } from "./usage.js";
@@ -139,6 +141,60 @@ interface LiveSession {
   nativeSessionId: string;
 }
 
+/**
+ * The harness MCP server, sent on every `session/new` and `session/load`. The binary decodes
+ * `mcpServers` as a required field on `session/load`, so a load without it is rejected with
+ * "Invalid params" (`mcpServers: Required value is missing`).
+ */
+function harnessMcpServers(spec: StartSessionSpec): readonly Record<string, unknown>[] {
+  return [
+    {
+      name: "ef-harness",
+      type: "http",
+      url: spec.mcp.url,
+      headers: [{ name: "Authorization", value: `Bearer ${spec.mcp.bearerToken}` }],
+    },
+  ];
+}
+
+/**
+ * The `<provider>/<model>` reference the binary's `model` config option takes. An unset model is
+ * an error: the binary silently falls back to another model when the configured one is not in
+ * its catalog, so the adapter never sends a session without a pinned model.
+ */
+function modelRef(connection: StartSessionSpec["connection"]): string {
+  const model = connection.model.trim();
+  if (model.length === 0) {
+    throw new OpenCodeAdapterError(
+      "model_not_configured",
+      `no model is configured for provider ${connection.provider}; set the connection's model id`,
+    );
+  }
+  return `${connection.provider}/${model}`;
+}
+
+/** The `model` option's current value in a `session/set_config_option` reply, or null. */
+function currentModelOf(result: unknown): string | null {
+  if (!isRecord(result) || !Array.isArray(result.configOptions)) return null;
+  const option = result.configOptions.find((item) => isRecord(item) && item.id === "model");
+  return isRecord(option) && typeof option.currentValue === "string" ? option.currentValue : null;
+}
+
+/**
+ * Field-wise maximum of the streamed `usage_update` totals and the prompt reply's usage. Neither
+ * source is complete on its own: v2 `usage_update` reports the context total with no output, and
+ * the prompt reply is the only place the turn's output tokens appear.
+ */
+function maxUsage(current: UsageTotals, reply: UsageTotals): UsageTotals {
+  return {
+    input: Math.max(current.input, reply.input),
+    output: Math.max(current.output, reply.output),
+    cacheRead: Math.max(current.cacheRead, reply.cacheRead),
+    cacheWrite: Math.max(current.cacheWrite, reply.cacheWrite),
+    reasoning: Math.max(current.reasoning, reply.reasoning),
+  };
+}
+
 function readStopReason(result: unknown): string {
   if (isRecord(result) && typeof result.stopReason === "string") return result.stopReason;
   return "end_turn";
@@ -199,8 +255,10 @@ function parsePermission(params: unknown): ParsedPermission {
   const kind = readString(toolCall.kind) ?? "";
   // opencode sets `title` to the file path and `kind` to the ACP tool kind, so a title-first
   // classifier would reject every file tool as "unclassified tool". Classify by kind instead.
+  // A shell request carries the command it runs; its title is the command, not a tool name.
   const tool =
     readString(rawInput.tool) ??
+    (typeof rawInput.command === "string" ? "shell" : undefined) ??
     TOOL_BY_KIND[kind.toLowerCase()] ??
     readString(toolCall.title) ??
     readString(toolCall.kind) ??
@@ -239,6 +297,8 @@ function acpPermissionResult(decision: PolicyDecision, options: ParsedPermission
   const optionId = match?.optionId ?? (decision.decision === "allow" ? "once" : "reject");
   return { outcome: { outcome: "selected", optionId } };
 }
+/** How long a shell request waits for the host's answer before it is denied (fail closed). */
+const SHELL_ANSWER_TIMEOUT_MS = 120_000;
 /** Wall-clock budget for one agent turn; Stop/Pause still terminates the child immediately. */
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 
@@ -257,6 +317,8 @@ export class OpenCodeRuntimeAdapter {
   private readonly spawnAcp: ((request: AcpSpawnRequest) => AcpConnection) | undefined;
   private readonly acp = new LocalGenericAcpClient();
   private readonly genericAcp = new OpenCodeGenericAcp();
+  /** Shell requests waiting for the host's answer, per session and request id (see answerShellRequest). */
+  private readonly hostAnswers = new Map<LiveSession, Map<string, (effect: "allow" | "deny") => void>>();
   private readonly generator = new OpenCodeConfigGenerator();
   private readonly skillMounter = new OpenCodeSkillMounter();
   private readonly policy = new LocalDeterministicSupervisionPolicyEngine();
@@ -369,6 +431,7 @@ export class OpenCodeRuntimeAdapter {
     readonly nativeWeb: false;
     readonly environment: Readonly<Record<string, string>>;
   }> {
+    const pinned = modelRef(spec.connection);
     const probed = await this.probe();
     if (probed.trust !== "conformance_verified" || !probed.version) {
       throw new OpenCodeAdapterError("version_blocked", probed.message);
@@ -434,14 +497,7 @@ export class OpenCodeRuntimeAdapter {
         : true;
       const created = await connection.request("session/new", {
         cwd: spec.worktreePath,
-        mcpServers: [
-          {
-            name: "ef-harness",
-            type: "http",
-            url: spec.mcp.url,
-            headers: [{ name: "Authorization", value: `Bearer ${spec.mcp.bearerToken}` }],
-          },
-        ],
+        mcpServers: harnessMcpServers(spec),
       });
       const nativeSessionId = isRecord(created) && typeof created.sessionId === "string" ? created.sessionId : "";
       if (!nativeSessionId) {
@@ -450,6 +506,7 @@ export class OpenCodeRuntimeAdapter {
       if (this.sessions.has(nativeSessionId)) {
         throw new OpenCodeAdapterError("session_exists", "session id is already live");
       }
+      await this.pinModel(connection, nativeSessionId, pinned);
       session.nativeSessionId = nativeSessionId;
       if (connection.pid !== undefined) this.jobs.attach(nativeSessionId, connection.pid);
       this.sessions.set(nativeSessionId, session);
@@ -501,8 +558,18 @@ export class OpenCodeRuntimeAdapter {
     session.prompts.push(prompt);
     session.interrupted = false;
     this.push(session, { type: "turn_started", sessionId });
-    const result = await this.awaitTurn(session, sessionId, prompt);
+    let result: unknown;
+    try {
+      result = await this.awaitTurn(session, sessionId, prompt);
+    } catch (error) {
+      const failure = providerFailure(error, session.spec.connection.provider);
+      if (!failure) throw error;
+      this.push(session, { type: "session_error", sessionId, message: failure.message });
+      throw failure;
+    }
     const stopReason = readStopReason(result);
+    const promptUsage = parsePromptUsage(result);
+    if (promptUsage) session.usage = maxUsage(session.usage, promptUsage);
     const compaction = this.compactionController.assess({
       usage: session.usage,
       contextCeilingTokens: session.spec.contextCeilingTokens,
@@ -598,6 +665,7 @@ export class OpenCodeRuntimeAdapter {
       await session.connection.request("session/load", {
         sessionId: ref.nativeSessionId,
         cwd: session.spec.worktreePath,
+        mcpServers: harnessMcpServers(session.spec),
       });
       return {
         supported: true,
@@ -640,6 +708,20 @@ export class OpenCodeRuntimeAdapter {
   ): Promise<StoredDecision & PermissionReply> {
     const effect = typeof decision === "string" ? decision : decision.effect;
     const session = this.require(sessionId);
+    const waiting = this.hostAnswers.get(session)?.get(requestId);
+    if (waiting) {
+      const answer: "allow" | "deny" = effect === "allow" ? "allow" : "deny";
+      waiting(answer);
+      return {
+        requestId,
+        tool: "shell",
+        decision: answer,
+        acpOutcome: answer === "allow" ? "allow_once" : "reject_once",
+        reason: "host answer",
+        elapsedMs: 0,
+        effect: answer,
+      };
+    }
     const stored = session.decisions.find((item) => item.requestId === requestId);
     if (!stored) {
       throw new OpenCodeAdapterError("permission", "unknown permission request");
@@ -797,6 +879,7 @@ export class OpenCodeRuntimeAdapter {
     const fingerprint = `${parsed.tool}\n${parsed.command}\n${parsed.path}`;
     const repeatCount = (session.repeats.get(fingerprint) ?? 0) + 1;
     session.repeats.set(fingerprint, repeatCount);
+    if (parsed.tool === "shell" || parsed.tool === "bash") return this.answerShellRequest(session, parsed, repeatCount);
     const decision = this.policy.decide({
       worktreePath: session.spec.worktreePath,
       writeScope: session.spec.writeScope,
@@ -827,6 +910,68 @@ export class OpenCodeRuntimeAdapter {
       this.push(session, { type: "tool_call_started", sessionId, requestId: parsed.requestId, tool: parsed.tool });
       // No `file_edited` here: this adapter never writes bytes itself, so an approval is not
       // evidence of a landed write. The worktree diff is the only truthful signal.
+      this.push(session, { type: "tool_call_finished", sessionId, requestId: parsed.requestId, tool: parsed.tool });
+    }
+    return acpPermissionResult(decision, parsed.options);
+  }
+
+  /**
+   * A shell request reaches the adapter only when a generated shell ask rule matches (allow and deny are decided by the
+   * binary). The host answers it through respondPermission; no answer within SHELL_ANSWER_TIMEOUT_MS is a deny.
+   */
+  private async answerShellRequest(session: LiveSession, parsed: ParsedPermission, repeatCount: number): Promise<unknown> {
+    const sessionId = session.nativeSessionId;
+    this.push(session, {
+      type: "permission_requested",
+      sessionId,
+      requestId: parsed.requestId,
+      tool: parsed.tool,
+      detail: parsed.command.length > 0 ? parsed.command : parsed.path,
+    });
+    this.push(session, { type: "tool_call_requested", sessionId, requestId: parsed.requestId, tool: parsed.tool });
+    let answer: "allow" | "deny" = "deny";
+    let reason = "host did not answer in time";
+    if (repeatCount >= 3) {
+      reason = "doom_loop";
+    } else {
+      answer = await new Promise<"allow" | "deny">((resolve) => {
+        const waiting = this.hostAnswers.get(session) ?? new Map<string, (effect: "allow" | "deny") => void>();
+        this.hostAnswers.set(session, waiting);
+        const timer = setTimeout(() => {
+          waiting.delete(parsed.requestId);
+          resolve("deny");
+        }, SHELL_ANSWER_TIMEOUT_MS);
+        waiting.set(parsed.requestId, (effect) => {
+          clearTimeout(timer);
+          waiting.delete(parsed.requestId);
+          resolve(effect);
+        });
+      });
+      reason = answer === "allow" ? "host answered allow" : "host answered deny";
+    }
+    const decision: PolicyDecision = {
+      decision: answer,
+      acpOutcome: answer === "allow" ? "allow_once" : "reject_once",
+      reason,
+      elapsedMs: 0,
+    };
+    session.decisions.push({
+      requestId: parsed.requestId,
+      tool: parsed.tool,
+      decision: decision.decision,
+      acpOutcome: decision.acpOutcome,
+      reason: decision.reason,
+      elapsedMs: decision.elapsedMs,
+    });
+    this.push(session, {
+      type: "permission_decided",
+      sessionId,
+      requestId: parsed.requestId,
+      decision: decision.decision,
+      reason: decision.reason,
+    });
+    if (decision.decision === "allow") {
+      this.push(session, { type: "tool_call_started", sessionId, requestId: parsed.requestId, tool: parsed.tool });
       this.push(session, { type: "tool_call_finished", sessionId, requestId: parsed.requestId, tool: parsed.tool });
     }
     return acpPermissionResult(decision, parsed.options);
@@ -975,6 +1120,32 @@ export class OpenCodeRuntimeAdapter {
 
   private idleTimeoutFor(session: LiveSession): number {
     return this.explicitIdleTimeoutMs ?? idleTimeoutForEffort(session.spec.reasoningEffort ?? this.reasoningEffort);
+  }
+
+  /**
+   * Pins the configured model on the new session. The binary's own default (the config's `model`
+   * key is ignored when that model is not in its catalog) would otherwise answer the session with
+   * another provider's model. The reply must report the pinned value, or the pin did not happen.
+   */
+  private async pinModel(connection: AcpConnection, sessionId: string, modelRefValue: string): Promise<void> {
+    let result: unknown;
+    try {
+      result = await connection.request("session/set_config_option", {
+        sessionId,
+        configId: "model",
+        value: modelRefValue,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "request failed";
+      throw new OpenCodeAdapterError("model_pin_failed", `could not pin model ${modelRefValue}: ${reason}`);
+    }
+    const applied = currentModelOf(result);
+    if (applied !== modelRefValue) {
+      throw new OpenCodeAdapterError(
+        "model_pin_failed",
+        `model pin not applied: asked for ${modelRefValue}, the binary reports ${applied ?? "no model"}`,
+      );
+    }
   }
 
   private require(sessionId: string): LiveSession {

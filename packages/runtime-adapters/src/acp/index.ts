@@ -27,8 +27,15 @@ export {
 } from "./binder.js";
 export type { LeasedMcpPort, SkillMounterPort, McpLease, SkillMountResult } from "./binder.js";
 
-export { LocalSupervisionPolicy, assertPermissionBudget } from "./policy.js";
-export type { SupervisionPolicyPort, SupervisionContext } from "./policy.js";
+export { LocalSupervisionPolicy, assertPermissionBudget, createOverBudgetWarner } from "./policy.js";
+export type { OverBudgetWarnerOptions } from "./policy.js";
+export type {
+  SupervisionPolicyPort,
+  SupervisionContext,
+  LocalSupervisionPolicyOptions,
+  PermissionBudgetOptions,
+  PermissionBudgetWarning,
+} from "./policy.js";
 
 export { NormalizedRuntimeEventBus, makeEvent } from "./events.js";
 export { isAlive, settleJob, signalProcess } from "./job.js";
@@ -46,8 +53,19 @@ export { createAttemptToolbox } from "./attempt-toolbox.js";
 export type { AttemptToolboxInput } from "./attempt-toolbox.js";
 export { LocalWarmExecutionPool, WAITING_FOR_RUN_SLOT } from "./pool.js";
 export type { WarmExecutionPoolPort, ExecutionLease } from "./pool.js";
-export { LocalHarnessRunEngine, splitCommand } from "./harness.js";
-export type { HarnessRunPort, SandboxedCommandRequest, SandboxedCommandResult } from "./harness.js";
+export {
+  DeferredHarnessRunPort,
+  LocalHarnessRunEngine,
+  SandboxedHarnessRunEngine,
+  resolveDefaultAcpHarness,
+  splitCommand,
+} from "./harness.js";
+export type {
+  DefaultAcpHarness,
+  HarnessRunPort,
+  SandboxedCommandRequest,
+  SandboxedCommandResult,
+} from "./harness.js";
 export { LocalPacketSecurityRedactor, LocalTurnLog, ByteBoundedRing } from "./redaction.js";
 export type { PacketSecurityRedactorPort } from "./redaction.js";
 export { ACP_RUNTIME_PROFILES, scrubSpawnEnv } from "./profiles.js";

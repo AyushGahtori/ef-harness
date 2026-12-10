@@ -55,7 +55,6 @@ import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/pro
 import {
   type ActiveSessionTrack,
   buildScheduleGraph,
-  META_SANDBOX_UNSANDBOXED,
   type PlannedTaskRow,
   projectDataDirOf,
   toTaskHoldReason,
@@ -116,6 +115,9 @@ import {
   recordOpenCodeSessionId,
   updateTaskState,
 } from "./build-coordinator-records.js";
+import type { KnowledgeCallObserver } from "./knowledge-call-observer.js";
+import { AttemptBranchLedger } from "./attempt-branch-ledger.js";
+import type { PermissionRelay } from "./permission-relay.js";
 
 export interface BuildCoordinatorEvent {
   readonly type:
@@ -123,6 +125,8 @@ export interface BuildCoordinatorEvent {
     | "build.runtime_relay"
     | "build.runtime_degraded"
     | "build.task_debug"
+    | "build.permission_requested"
+    | "build.permission_decided"
     | "build.relay_call"
     | "build.relay_call"
     | "build.runtime_degraded"
@@ -130,6 +134,9 @@ export interface BuildCoordinatorEvent {
     | "build.phase0"
     | "build.wave_scheduled"
     | "build.task_started"
+    | "build.task_brief"
+    | "build.task_held"
+    | "build.task_blocked"
     | "build.task_audit"
     | "build.task_verified"
     | "build.task_red_before_green"
@@ -237,11 +244,20 @@ export interface BuildCoordinatorOptions {
   readonly now?: () => number;
   readonly onEvents?: (events: readonly BuildCoordinatorEvent[]) => void;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
+  /** Observes each builder tool call (the Reef swarm log). Passed to the native worker driver. */
+  readonly onToolCall?: (call: {
+    readonly taskId: string;
+    readonly model: string;
+    readonly name: string;
+    readonly args: Record<string, unknown>;
+  }) => void;
   readonly fallbackWorker?: FallbackWorkerPort;
   readonly relayUpstreamBaseUrl?: string;
   readonly hostBridge?: import("../models/model-gateway.js").HostModelBridge;
   readonly multiProjectBroker?: portabilityBroker.GlobalMultiProjectBroker;
   readonly globalDailySpendCapMicroUsd?: number;
+  /** Observes each builder knowledge-base call (the Reef swarm log). Passed to the native worker driver. */
+  readonly onKnowledgeCall?: KnowledgeCallObserver;
 }
 
 export interface FinalAuditSummary {
@@ -296,8 +312,21 @@ export class BuildCoordinator {
   private readonly sandboxJobs = createMemoryJobManager();
   readonly scheduler = new HeftCriticalPathScheduler();
   readonly slicer = new KnowledgePacketSlicer();
+  /** Accepted attempt branches, kept until their feature integrates into harness/integration. */
+  readonly attemptBranches = new AttemptBranchLedger();
   readonly activeSessions = new Map<string, ActiveSessionTrack>();
   readonly activeAdapters = new Set<opencode.OpenCodeRuntimeAdapter>();
+  /** The live permission relay of each foreign-runtime attempt, keyed by attemptId (shell asks wait on it). */
+  readonly permissionRelays = new Map<string, PermissionRelay>();
+
+  /** Routes the user's answer for a shell ask to the attempt's relay, which sends it to the adapter. */
+  async answerPermission(attemptId: string, requestId: string, decision: "allow" | "deny"): Promise<unknown> {
+    const relay = this.permissionRelays.get(attemptId);
+    if (!relay) throw new Error(`no live permission relay for attempt ${attemptId}`);
+    const answered = await relay.answer(requestId, decision);
+    this.emit([{ type: "build.permission_decided", payload: { attemptId, requestId, decision, decidedAt: this.now() } }]);
+    return answered;
+  }
   readonly attemptPolicies = new Map<string, RelayAttemptPolicy>();
   /** Sandbox engines created for check execution; closed when the build stops. */
   readonly checkSandboxes: HarnessRunEngine[] = [];
@@ -314,9 +343,21 @@ export class BuildCoordinator {
   codingStartedAt: number | null = null;
 
   constructor(readonly opts: BuildCoordinatorOptions) {
+    this.dailySpendCapMicroUsd = opts.globalDailySpendCapMicroUsd;
     this.now = opts.now ?? (() => Date.now());
     this.totalRamGb =
       opts.totalRamGb ?? Math.max(8, Math.round(os.totalmem() / (1024 * 1024 * 1024)));
+  }
+
+  /** The daily spend cap in micro-USD; undefined or zero means no daily cap. Set by `budget.setDailyCap`. */
+  private dailySpendCapMicroUsd: number | undefined;
+
+  setGlobalDailySpendCapMicroUsd(next: number): void {
+    this.dailySpendCapMicroUsd = next;
+  }
+
+  get globalDailySpendCapMicroUsd(): number | undefined {
+    return this.dailySpendCapMicroUsd;
   }
 
   getAllowancePacing(projectId = "default"): DaemonAllowancePacingBridge {
@@ -331,7 +372,7 @@ export class BuildCoordinator {
     readonly spentMicroUsd: number;
     readonly capMicroUsd: number;
   } {
-    const capMicroUsd = this.opts.globalDailySpendCapMicroUsd;
+    const capMicroUsd = this.dailySpendCapMicroUsd;
     if (capMicroUsd === undefined || capMicroUsd <= 0) {
       return { allowed: true, spentMicroUsd: 0, capMicroUsd: 0 };
     }
@@ -379,8 +420,8 @@ export class BuildCoordinator {
     runtime: ActiveProjectRuntime,
     request: InvestigationSweepRequest,
   ): ReturnType<typeof runInvestigationSweep> {
-    const optedIn = runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true";
-    return openEnforcingSelector(optedIn).then((choice) => {
+    const choiceReady = this.sandboxChoice !== null ? Promise.resolve(this.sandboxChoice) : openEnforcingSelector();
+    return choiceReady.then((choice) => {
       this.sandboxChoice = choice;
       return runInvestigationSweep({
         stateDb: runtime.stateDb,
@@ -399,7 +440,11 @@ export class BuildCoordinator {
   probeRuntime(
     overrideBinaryPath?: string,
     explicitRuntime?: ActiveProjectRuntime | null,
-    options?: { readonly preferredRuntime?: RuntimeSelectionMode; readonly geminiOptIn?: boolean },
+    options?: {
+      readonly preferredRuntime?: RuntimeSelectionMode;
+      readonly geminiOptIn?: boolean;
+      readonly prefetchOpenCode?: (binaryPath: string) => Promise<opencode.CommandRunner>;
+    },
   ): Promise<RuntimeProbeRecord> {
     return probeRuntime(this, overrideBinaryPath, explicitRuntime, options);
   }
@@ -564,11 +609,11 @@ export class BuildCoordinator {
     return syncKnowledgeGraphLastRev(this, db);
   }
 
-  gitRevParse(cwd: string, ref: string): string | null {
+  gitRevParse(cwd: string, ref: string): Promise<string | null> {
     return gitRevParse(this, cwd, ref);
   }
 
-  readCheckoutSnapshot(slotPath: string): RepoSnapshot {
+  readCheckoutSnapshot(slotPath: string): Promise<RepoSnapshot> {
     return readCheckoutSnapshot(this, slotPath);
   }
 
@@ -581,7 +626,7 @@ export class BuildCoordinator {
     slotPath: string,
     integrationSha: string,
     snapshot: RepoSnapshot,
-  ): ShardInputs {
+  ): Promise<ShardInputs> {
     return buildShardInputs(this, db, slotPath, integrationSha, snapshot);
   }
 
@@ -594,7 +639,7 @@ export class BuildCoordinator {
     baseSha: string,
     headSha: string,
     paths: readonly string[],
-  ): string {
+  ): Promise<string> {
     return gitDiffForPaths(this, slotPath, baseSha, headSha, paths);
   }
 

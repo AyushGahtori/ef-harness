@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — ConditionalEtagPoller: sends If-None-Match and treats 304 as zero quota
 import { describe, expect, it } from "vitest";
 import { ConditionalEtagPoller } from "../../src/github/etag-poller.js";
 import { GitHubRateAwareQueue } from "../../src/github/rate-queue.js";

@@ -1,5 +1,8 @@
+// covers: AREA-CONN — pacing interactive priority slot
 import { describe, expect, it } from "vitest";
 import { InteractivePrioritySlot, isInteractiveRequest } from "../../src/pacing/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("pacing interactive priority slot", () => {
   it("lets a steering question run while every normal cwnd slot is busy", () => {

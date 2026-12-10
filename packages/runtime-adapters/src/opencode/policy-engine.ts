@@ -8,6 +8,13 @@ import { OpenCodeAdapterError } from "./errors.js";
 const LOCKFILES = new Set(["package-lock.json", "pnpm-lock.yaml"]);
 const SECRET_SEGMENTS = new Set([".ssh", ".aws", ".gnupg", ".claude", ".codex", ".gemini"]);
 
+/** `.env` and `.env.*` hold secrets; the template names (example, sample, template) carry none. */
+function isEnvSecret(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower === ".env") return true;
+  return lower.startsWith(".env.") && !/^\.env\.(example|sample|template)$/.test(lower);
+}
+
 export interface PolicyInput {
   readonly worktreePath: string;
   readonly writeScope: readonly string[];
@@ -94,17 +101,28 @@ function readArg(args: Readonly<Record<string, unknown>>, keys: readonly string[
  * Decisions are pure kernel checks. The integrator replaces this class
  * with the core engine; call shape stays `decide(input) -> allow_once | reject_once`.
  */
+export interface LocalDeterministicSupervisionPolicyEngineOptions {
+  /** Reads a monotonic clock in milliseconds. Default: `performance.now`. Tests inject one to stay off real time. */
+  readonly now?: () => number;
+}
+
 export class LocalDeterministicSupervisionPolicyEngine {
-  private readonly core = new CoreSupervisionEngine();
+  private readonly core: CoreSupervisionEngine;
+  private readonly now: () => number;
   private readonly worktreeCache = new Map<string, string>();
   private readonly pathCache = new Map<string, string>();
+
+  constructor(options: LocalDeterministicSupervisionPolicyEngineOptions = {}) {
+    this.now = options.now ?? (() => performance.now());
+    this.core = new CoreSupervisionEngine({ now: this.now });
+  }
 
   warm(worktreePath: string): void {
     this.worktreeReal(worktreePath);
   }
 
   decide(input: PolicyInput): PolicyDecision {
-    const started = performance.now();
+    const started = this.now();
     const outcome = this.evaluate(input);
     if (outcome.decision === "allow" && input.tool.toLowerCase() === "harness.run") {
       const core = this.core.decide(coreRequest(input), {
@@ -123,7 +141,7 @@ export class LocalDeterministicSupervisionPolicyEngine {
         return { decision: "deny", acpOutcome: "reject_once", reason: core.reason, elapsedMs: core.elapsedMs };
       }
     }
-    const elapsedMs = performance.now() - started;
+    const elapsedMs = this.now() - started;
     return { ...outcome, elapsedMs };
   }
 
@@ -133,8 +151,10 @@ export class LocalDeterministicSupervisionPolicyEngine {
     }
     const tool = input.tool.toLowerCase();
     if (tool === "doom_loop") return this.deny("doom_loop");
+    // Shell requests are answered by the host, not by this engine (see onAgentRequest). This branch is the fail-closed
+    // fallback if a shell request ever reaches the engine directly.
     if (tool === "bash" || tool === "shell" || tool === "execute") {
-      return this.deny("built-in shell is denied; route the command through harness.run");
+      return this.deny("shell requests are answered by the host; no automatic shell approval");
     }
     if (tool === "webfetch" || tool === "websearch" || tool === "fetch") {
       return this.deny("built-in web tools are denied; they bypass the loopback allowlist proxy");
@@ -235,12 +255,13 @@ export class LocalDeterministicSupervisionPolicyEngine {
   private blockedRelative(relativePosix: string): boolean {
     const parts = segments(relativePosix).map((part) => part.toLowerCase());
     if (parts.some((part) => part === ".git" || part === ".harness" || SECRET_SEGMENTS.has(part))) return true;
+    if (parts.some(isEnvSecret)) return true;
     const base = parts[parts.length - 1] ?? "";
     return LOCKFILES.has(base);
   }
 
   private secretSegment(canonical: string): boolean {
-    return segments(canonical).some((part) => SECRET_SEGMENTS.has(part.toLowerCase()));
+    return segments(canonical).some((part) => SECRET_SEGMENTS.has(part.toLowerCase()) || isEnvSecret(part));
   }
 
   private deny(reason: string): Omit<PolicyDecision, "elapsedMs"> {

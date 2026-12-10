@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — ExternalEffectLedger: persists write-ahead planned → dispatched before the network executor runs
 import { describe, expect, it, vi } from "vitest";
 import {
   BlindUnknownOutcomeRetryForbiddenError,

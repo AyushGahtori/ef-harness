@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — sqlite work items: reopens work_items from state.db
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

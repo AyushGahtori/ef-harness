@@ -14,6 +14,7 @@ import {
   router as steeringRouter,
 } from "@ef-harness/steering";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
+import { WELCOME_RUN_META } from "../rpc/offer-claims.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
 
@@ -62,6 +63,59 @@ function sqlGet(db: ProjectStateDb, sql: string, params: readonly SqlValue[] = [
 
 function sqlRun(db: ProjectStateDb, sql: string, params: readonly SqlValue[] = []): void {
   db.writer.prepare(sql).run(params);
+}
+
+export interface SteeringPreviewTask {
+  readonly taskId: string;
+  readonly featureId: string;
+  readonly title: string;
+}
+
+/** One clause as the router would dispatch it: the fast path's clause, or the model's clause for a miss. */
+interface PreviewClause {
+  readonly text: string;
+  readonly intent: string;
+  readonly control: "pause" | "stop" | null;
+  readonly targetIds: readonly string[];
+}
+
+/** What a steering message would do, computed without applying it. It mirrors what `handleChatMessage` applies. */
+export interface SteeringPreview {
+  readonly intents: readonly { readonly text: string; readonly intent: string }[];
+  /** A pause or stop of the whole build, when the message asks for one. */
+  readonly control: "pause" | "stop" | null;
+  /** Tasks that would be held at a safe boundary, and the feature that owns each. */
+  readonly affectedTasks: readonly { readonly taskId: string; readonly featureId: string }[];
+  /** Tasks that keep running. Empty when the whole build pauses or stops. */
+  readonly unaffectedTasks: readonly string[];
+}
+
+/**
+ * The tasks a change or undo clause names: explicit ids first, then the pinned target, then any id, feature or title word
+ * that appears in the message. Shared by the apply path and the preview, so both name the same tasks.
+ */
+function resolveSteeringTargets(
+  tasks: readonly SteeringPreviewTask[],
+  clauseTargets: readonly string[],
+  target: string | undefined,
+  text: string,
+): string[] {
+  const explicit = clauseTargets.filter((t) => tasks.some((task) => task.taskId === t));
+  if (explicit.length > 0) return explicit;
+  if (target && tasks.some((task) => task.taskId === target)) return [target];
+  const lower = text.toLowerCase();
+  return tasks
+    .filter((task) => {
+      const idMatch = lower.includes(task.taskId.toLowerCase());
+      const featureMatch = lower.includes(task.featureId.toLowerCase());
+      const titleTokens = task.title
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((tok) => tok.length >= 4);
+      const titleMatch = titleTokens.some((tok) => lower.includes(tok));
+      return idMatch || featureMatch || titleMatch;
+    })
+    .map((task) => task.taskId);
 }
 
 /**
@@ -186,6 +240,8 @@ export class SteeringHandler {
 
     this.welcomeByProject.set(runtime.projectId, persisted);
     this.saveWelcomeBack(runtime.stateDb, persisted);
+    // A new blocked episode is a new welcome-back run: the offered flags of earlier runs no longer apply (MUST 6).
+    if (persisted.blockedUntilResume) runtime.stateDb.setMeta(WELCOME_RUN_META, crypto.randomUUID());
     this.emit([{ type: "steering.welcome_back", payload: { projectId: runtime.projectId, ...persisted } }]);
     return persisted;
   }
@@ -253,6 +309,66 @@ export class SteeringHandler {
     };
   }
 
+  /** The preview for a steering card: reads the task catalog and classifies the message, and changes nothing. */
+  previewChatMessage(runtime: ActiveProjectRuntime, text: string, target?: string): SteeringPreview {
+    return this.previewSteering(this.loadTaskCatalog(runtime.stateDb), text, target);
+  }
+
+  /**
+   * Mirrors the router's dispatch for a message without dispatching it. Change, correct and remove clauses hold the tasks
+   * they name (the same resolution the apply path uses); questions and additions hold nothing; pause and stop act on the build.
+   */
+  previewSteering(tasks: readonly SteeringPreviewTask[], text: string, target?: string): SteeringPreview {
+    const trimmed = text.trim();
+    // The router runs its zero-model fast path first (emergency phrases, explicit buttons); only a miss reaches the model.
+    const fast = steeringRouter.classifyFastPath({
+      text: trimmed,
+      origin: "chat_composer",
+      explicitAction: null,
+      focus: null,
+      confirmationRequired: false,
+    });
+    const previewClauses: readonly PreviewClause[] =
+      fast.kind === "clauses"
+        ? fast.clauses.map((clause) => ({
+            text: clause.clauseText,
+            intent: clause.routerIntent,
+            control: clause.control ?? null,
+            targetIds: clause.targetCandidateIds,
+          }))
+        : (() => {
+            const value = this.classifyHeuristicRouterV1(trimmed, tasks);
+            return ("clauses" in value ? value.clauses : []).map((clause) => ({
+              text: trimmed.slice(clause.span.start, clause.span.end),
+              intent: clause.intent,
+              control: null,
+              targetIds: clause.target_id === null ? [] : [clause.target_id],
+            }));
+          })();
+    const affected = new Set<string>();
+    let control: "pause" | "stop" | null = null;
+    const intents: { text: string; intent: string }[] = [];
+    for (const clause of previewClauses) {
+      intents.push({ text: clause.text, intent: clause.intent });
+      if (clause.control !== null) {
+        control = clause.control;
+        continue;
+      }
+      if (clause.intent === "change" || clause.intent === "correct_evidence" || clause.intent === "remove") {
+        for (const taskId of resolveSteeringTargets(tasks, clause.targetIds, target, trimmed)) affected.add(taskId);
+      }
+    }
+    return {
+      intents,
+      control,
+      affectedTasks: [...affected].map((taskId) => ({
+        taskId,
+        featureId: tasks.find((task) => task.taskId === taskId)?.featureId ?? "",
+      })),
+      unaffectedTasks: control !== null ? [] : tasks.map((task) => task.taskId).filter((taskId) => !affected.has(taskId)),
+    };
+  }
+
   async handleChatMessage(
     runtime: ActiveProjectRuntime,
     text: string,
@@ -262,7 +378,6 @@ export class SteeringHandler {
     const trimmed = text.trim();
     const msgId = messageId ?? `steer-${this.now()}-${crypto.randomBytes(3).toString("hex")}`;
     const shortTasks = this.loadTaskCatalog(runtime.stateDb);
-    const normalizedLower = trimmed.toLowerCase();
 
     let pausedNow = false;
     let stoppedNow = false;
@@ -270,23 +385,8 @@ export class SteeringHandler {
     const targetIds: string[] = [];
     if (target) targetIds.push(target);
 
-    const resolveTargets = (clauseTargets: readonly string[]): string[] => {
-      const explicit = clauseTargets.filter((t) => shortTasks.some((task) => task.taskId === t));
-      if (explicit.length > 0) return explicit;
-      if (target && shortTasks.some((task) => task.taskId === target)) return [target];
-      return shortTasks
-        .filter((task) => {
-          const idMatch = normalizedLower.includes(task.taskId.toLowerCase());
-          const featureMatch = normalizedLower.includes(task.featureId.toLowerCase());
-          const titleTokens = task.title
-            .toLowerCase()
-            .split(/\s+/)
-            .filter((tok) => tok.length >= 4);
-          const titleMatch = titleTokens.some((tok) => normalizedLower.includes(tok));
-          return idMatch || featureMatch || titleMatch;
-        })
-        .map((task) => task.taskId);
-    };
+    const resolveTargets = (clauseTargets: readonly string[]): string[] =>
+      resolveSteeringTargets(shortTasks, clauseTargets, target, trimmed);
 
     const kernelPort: steeringRouter.KernelControlPort = {
       stop: (req) => {

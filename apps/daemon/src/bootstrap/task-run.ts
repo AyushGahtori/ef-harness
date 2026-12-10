@@ -68,10 +68,15 @@ export class SimulatedTask {
   private paused = false;
 
   constructor(
-    private readonly sandboxTier: string,
+    private sandboxTier: string,
     private readonly diffNote: string,
     private readonly largeDiffBytes: number,
   ) {}
+
+  /** The tier the simulated task reports. The daemon sets it from the startup sandbox detection. */
+  setSandboxTier(tier: string): void {
+    this.sandboxTier = tier;
+  }
 
   restore(view: M1View): void {
     this.state = view.state;

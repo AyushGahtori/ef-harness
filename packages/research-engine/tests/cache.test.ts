@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — ResearchFactCache: strips hidden HTML and invisible Unicode before a fact is stored
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,7 +90,7 @@ describe("ResearchFactCache", () => {
         now: within,
         projectId,
       });
-      const playwright = cache.get({
+      const playwrightEntry = cache.get({
         topicHash: "playwright-launch",
         libraryName: "playwright",
         version: "1.50.3",
@@ -99,8 +100,8 @@ describe("ResearchFactCache", () => {
       expect(zod.cache_hit).toBe(true);
       expect(zod.tokens).toBe(0);
       expect(zod.status).toBe("fresh");
-      expect(playwright.cache_hit).toBe(true);
-      expect(playwright.tokens).toBe(0);
+      expect(playwrightEntry.cache_hit).toBe(true);
+      expect(playwrightEntry.tokens).toBe(0);
     }
     expect(
       cache.get({

@@ -448,6 +448,7 @@ function renderIdleDiscoveryActions(discovery: DiscoverySnapshotSection): ReactN
       {
         type: "button",
         "data-command": "discovery-accept-recommended",
+        "data-testid": "ef-accept-all",
         "aria-label": "Accept all recommended",
       },
       "Accept all recommended",
@@ -479,6 +480,7 @@ function renderQuestionCard(
     {
       "aria-label": "Active question card",
       "data-component": "question-card",
+      "data-testid": "ef-starter-prompt",
       "data-batch-id": card.batchId,
       "data-question-id": focused.questionId,
       "data-options-version": String(focused.optionsVersion),
@@ -578,6 +580,7 @@ function renderQuestionCard(
           type: "button",
           disabled: model.discoveryBusy,
           "data-command": "discovery-accept-recommended",
+          "data-testid": "ef-accept-all",
           "aria-label": "Accept all recommended",
         },
         "Accept all recommended",

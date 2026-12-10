@@ -1,0 +1,9 @@
+    /** What each startup attempt of this call reported: its PID, its state, and the tail of its stderr. */
+    describe() {
+      return attempts.map((item) => {
+        const exit = item.child.exitCode ?? item.child.signalCode
+        const state = contenderFinished(item) ? `exited ${exit ?? "without a code"}` : "running"
+        const stderr = (releasedStderr.get(item) ?? item.stderr()).split(/\r?\n/).slice(-8).join("\n      ")
+        return `  pid ${item.child.pid ?? "none"}: ${state}${stderr ? `\n      ${stderr}` : ""}`
+      })
+    },

@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — UiInteractionContractSchema: parses the published kitchen interaction contract
 import { describe, expect, it } from "vitest";
 import { ContractSchemaError, UiInteractionContractSchema } from "../../src/ui-contract/index.js";
 

@@ -86,7 +86,12 @@ export const DAG_RANK = {
   benchmarks: 33,
   e2e: 34,
   "opencode-plugin": 35,
+  // The test tooling. Test files of any package may import it; src files may not (see TEST_ONLY_PACKAGES).
+  "test-kit": 36,
 };
+
+/** Packages only test files may import. Their rank lets their own src import every lower layer. */
+export const TEST_ONLY_PACKAGES = ["test-kit"];
 
 /** @type {Record<string, string>} */
 export const PACKAGE_DIRS = Object.fromEntries(PACKAGE_LAYOUT.map(([id, , dir]) => [id, dir]));

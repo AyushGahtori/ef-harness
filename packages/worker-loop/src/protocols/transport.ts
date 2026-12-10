@@ -18,6 +18,11 @@ import {
 } from "./usage.js";
 
 export const IDLE_TIMEOUT_MS = 60_000;
+/**
+ * How long a provider may take to send its response headers. The idle timer only arms once the body is being read,
+ * so without this a provider that never answers would hold the call forever. Same bound as the model gateway.
+ */
+export const HEADER_TIMEOUT_MS = 120_000;
 
 export interface SseTranslator {
   push(frame: SseFrame): StreamEvent[];
@@ -93,26 +98,45 @@ export async function* postProviderStream(
   linkAbort(budgetController.signal, fetchController);
   if (resolved.signal) linkAbort(resolved.signal, fetchController);
 
+  // The header deadline: races the request, so a fetch that ignores its abort signal still ends. Expiry aborts the request
+  // too, and the outcome is unknown (the provider may have acted), as with an external timeout after transmission.
   let transmitted = false;
+  let headerExpired = false;
+  let headerTimer: number | undefined;
+  const headerDeadline = new Promise<never>((_resolve, reject) => {
+    headerTimer = resolved.scheduler.schedule(() => {
+      headerExpired = true;
+      reject(new Error(`provider sent no response headers within ${String(HEADER_TIMEOUT_MS)} ms`));
+      fetchController.abort();
+    }, HEADER_TIMEOUT_MS);
+  });
+  // The race subscribes to the deadline, so its rejection after a won race is handled; this keeps the no-race case quiet.
+  headerDeadline.catch(() => undefined);
   let response: Response;
   try {
     transmitted = true;
-    response = await resolved.fetchImpl(prepared.url, {
-      method: "POST",
-      headers: { ...prepared.headers },
-      body: bodyText,
-      signal: fetchController.signal,
-    });
+    response = await Promise.race([
+      resolved.fetchImpl(prepared.url, {
+        method: "POST",
+        headers: { ...prepared.headers },
+        body: bodyText,
+        signal: fetchController.signal,
+      }),
+      headerDeadline,
+    ]);
   } catch (error) {
     const wrapped = classifyTransportFailure(error, {
       transmitted,
       stallAborted: stallController.signal.aborted,
       externalAborted: resolved.signal?.aborted === true,
+      headerExpired,
       clientRequestId: prepared.clientRequestId,
       idempotencyKey: prepared.idempotencyKey,
     });
     endSpan("error", { errorKind: wrapped.kind });
     throw wrapped;
+  } finally {
+    if (headerTimer !== undefined) resolved.scheduler.clear(headerTimer);
   }
 
   if (!response.ok) {
@@ -330,6 +354,7 @@ function classifyTransportFailure(
     readonly transmitted: boolean;
     readonly stallAborted: boolean;
     readonly externalAborted: boolean;
+    readonly headerExpired: boolean;
     readonly clientRequestId: string;
     readonly idempotencyKey: string;
   },
@@ -338,7 +363,7 @@ function classifyTransportFailure(
   if (input.stallAborted) {
     return new StreamStallError(emptyTokenUsage(), input.clientRequestId, input.idempotencyKey);
   }
-  if (input.transmitted && (input.externalAborted || isAbortError(error))) {
+  if (input.transmitted && (input.externalAborted || input.headerExpired || isAbortError(error))) {
     return new UnknownOutcomeTimeoutError(input.clientRequestId, input.idempotencyKey);
   }
   const message = error instanceof Error ? error.message : "provider request failed";

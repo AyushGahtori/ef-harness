@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — compaction pipeline: uses a 70 percent target and tightens that target by 15 percent once
 import { describe, expect, it } from "vitest";
 import {
   WorkerContextBuilder,

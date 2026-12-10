@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — replacement, second events, low confidence, and quote guards: replaces 11:00 with 10:45, keeps history, and reopens dependents
 import { describe, expect, it } from "vitest";
 import {
   CostlyDerivationError,

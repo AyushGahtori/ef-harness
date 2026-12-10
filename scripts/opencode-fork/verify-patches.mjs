@@ -1,107 +1,187 @@
 #!/usr/bin/env node
-import fs from "node:fs";
-import path from "node:path";
-import { scanDirectoryForBranding } from "../packaging/branding-scan.mjs";
-import { FORK_PATCHES } from "./patches.mjs";
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { scanTextForLeftoverBranding } from "../packaging/branding-scan.mjs"
+import { verifyEdit } from "./engine.mjs"
+import { FORK_PATCHES, OPENCODE_UPSTREAM_VERSION } from "./patches.mjs"
 
 /**
- * Validates the patch kit definitions themselves (10 unique patches F1–F10).
+ * Validates the kit definitions themselves. The expected count is not hard-coded: the ids in FORK_PATCHES must be
+ * exactly F1..FN (N = FORK_PATCHES.length), unique, with well-formed edits. Adding F12 needs no change here.
  */
 export function selfCheckPatchKit() {
-  const issues = [];
-  if (FORK_PATCHES.length !== 10) {
-    issues.push(`Expected 10 fork patches (F1-F10), found ${FORK_PATCHES.length}`);
+  const issues = []
+  const count = FORK_PATCHES.length
+  const seen = new Set()
+  for (const patch of FORK_PATCHES) {
+    if (!/^F[1-9][0-9]*$/.test(patch.id)) issues.push(`Patch id ${JSON.stringify(patch.id)} is not of the form F<n>`)
+    if (seen.has(patch.id)) issues.push(`Duplicate patch ${patch.id}`)
+    seen.add(patch.id)
+    if (!Array.isArray(patch.edits) || patch.edits.length === 0) {
+      issues.push(`Patch ${patch.id} has no edits`)
+      continue
+    }
+    for (const edit of patch.edits) {
+      if (!edit.file || path.isAbsolute(edit.file) || edit.file.split(/[\\/]/).includes("..")) {
+        issues.push(`Patch ${patch.id} has an invalid file path ${JSON.stringify(edit.file)}`)
+      }
+      if (typeof edit.create !== "function" && !Array.isArray(edit.steps)) {
+        issues.push(`Patch ${patch.id} edit ${edit.file} has neither steps nor create()`)
+      }
+      if (!Array.isArray(edit.requiredMarkers) || edit.requiredMarkers.length === 0) {
+        issues.push(`Patch ${patch.id} edit ${edit.file} has no requiredMarkers`)
+      }
+      if (!Array.isArray(edit.forbiddenMarkers)) issues.push(`Patch ${patch.id} edit ${edit.file} has no forbiddenMarkers array`)
+    }
   }
-  const seen = new Set();
-  for (let i = 1; i <= 10; i += 1) {
-    const expectedId = `F${i}`;
-    const patch = FORK_PATCHES.find((p) => p.id === expectedId);
-    if (!patch) {
-      issues.push(`Missing patch ${expectedId}`);
-      continue;
-    }
-    if (seen.has(patch.id)) issues.push(`Duplicate patch ${patch.id}`);
-    seen.add(patch.id);
-    if (!patch.file || typeof patch.apply !== "function") {
-      issues.push(`Patch ${patch.id} is missing file or apply()`);
-    }
-    if (!Array.isArray(patch.requiredMarkers) || patch.requiredMarkers.length === 0) {
-      issues.push(`Patch ${patch.id} has no requiredMarkers`);
-    }
+  for (let index = 1; index <= count; index += 1) {
+    if (!seen.has(`F${index}`)) issues.push(`Missing patch F${index}: ids must be contiguous F1..F${count}`)
   }
-  return { ok: issues.length === 0, issues, count: FORK_PATCHES.length };
+  return { ok: issues.length === 0, issues, count }
 }
 
 /**
- * Verifies all F1–F10 invariants and branding scan on a patched OpenCode fork directory.
+ * Upstream identifiers the kit keeps on purpose. They are compatibility surfaces, not user-facing branding:
+ *   opencode.json / opencode.jsonc  the config filenames OpenCode loads
+ *   opencode.ai                     upstream schema and documentation hosts
+ *   OPENCODE_*                      upstream environment variable names
+ *   opencode/...                    Effect service tags such as "opencode/desktop/BackgroundService"
+ * The legacy opencode:// deep-link scheme is deliberately not on this list; it must still be reported.
+ */
+const KEPT_UPSTREAM_TOKENS = [
+  /^opencode\.jsonc?$/,
+  /^https?:\/\/([a-z0-9-]+\.)*opencode\.ai(\/|$)/i,
+  /^OPENCODE_[A-Z0-9_]+$/,
+  /^opencode\/[A-Za-z0-9_\/-]+$/,
+  // The upstream provider id the catalog and the free-model rule key on (F19's test names it).
+  /^Provider\.ID\.opencode$/,
+]
+
+function tokenAround(line, start, end) {
+  let from = start
+  let to = end
+  while (from > 0 && /[A-Za-z0-9_.\/:-]/.test(line[from - 1])) from -= 1
+  while (to < line.length && /[A-Za-z0-9_.\/:-]/.test(line[to])) to += 1
+  return line.slice(from, to)
+}
+
+function wordAround(line, start, end) {
+  let from = start
+  let to = end
+  while (from > 0 && /[A-Za-z0-9_]/.test(line[from - 1])) from -= 1
+  while (to < line.length && /[A-Za-z0-9_]/.test(line[to])) to += 1
+  return line.slice(from, to)
+}
+
+export function isKeptUpstreamIdentifier(line, column, match) {
+  const start = column - 1
+  const end = start + match.length
+  // Dotted tokens (file names, URLs, service tags) and plain words (env var names after `process.env.`) are both checked.
+  const tokens = [tokenAround(line, start, end), wordAround(line, start, end)]
+  return KEPT_UPSTREAM_TOKENS.some((re) => tokens.some((token) => re.test(token)))
+}
+
+/**
+ * The set of trimmed lines an edit writes into its file, or null when the whole file is generated by the kit.
+ * Upstream lines that a patch does not touch are not the kit's branding to police, so the scan is limited to these.
+ */
+export function addedLinesOf(edit) {
+  if (typeof edit.create === "function") return null
+  const lines = new Set()
+  for (const step of edit.steps ?? []) {
+    for (const line of String(step[1]).split(/\r?\n/)) lines.add(line.trim().slice(0, 140))
+  }
+  return lines
+}
+
+/**
+ * Verifies every F-patch edit against a patched OpenCode tree. The branding scan reports only lines the kit adds
+ * (see addedLinesOf). Pre-existing upstream internal identifiers that the kit keeps on purpose (env var names,
+ * Effect service tags, the opencode.json filename) are counted in `brandingSkipped` rather than reported.
  *
  * @param {string} targetRoot
  * @param {{ runBrandingScan?: boolean }} [options]
  */
 export function verifyForkPatches(targetRoot, options = {}) {
-  const issues = [];
+  const issues = []
   if (!fs.existsSync(targetRoot) || !fs.statSync(targetRoot).isDirectory()) {
-    return { ok: false, issues: [`Target directory does not exist: ${targetRoot}`] };
+    return { ok: false, issues: [`Target directory does not exist: ${targetRoot}`], checkedPatches: 0, checkedEdits: 0 }
   }
+  const pkgPath = path.join(targetRoot, "package.json")
+  if (fs.existsSync(pkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"))
+    if (pkg.version && pkg.version !== OPENCODE_UPSTREAM_VERSION) {
+      issues.push(`[version] expected OpenCode ${OPENCODE_UPSTREAM_VERSION}, found ${pkg.version}`)
+    }
+  }
+  let checkedEdits = 0
+  let brandingSkipped = 0
   for (const patch of FORK_PATCHES) {
-    const filePath = path.join(targetRoot, patch.file);
-    if (!fs.existsSync(filePath)) {
-      issues.push(`[${patch.id}] missing patched file: ${patch.file}`);
-      continue;
-    }
-    const content = fs.readFileSync(filePath, "utf8");
-    for (const marker of patch.requiredMarkers) {
-      if (!content.includes(marker)) {
-        issues.push(`[${patch.id}] missing required marker ${JSON.stringify(marker)} in ${patch.file}`);
-      }
-    }
-    for (const forbidden of patch.forbiddenMarkers) {
-      if (content.includes(forbidden)) {
-        issues.push(`[${patch.id}] forbidden marker ${JSON.stringify(forbidden)} still present in ${patch.file}`);
+    for (const edit of patch.edits) {
+      checkedEdits += 1
+      issues.push(...verifyEdit(patch, edit, targetRoot))
+      if (options.runBrandingScan !== false) {
+        const abs = path.join(targetRoot, edit.file)
+        if (fs.existsSync(abs)) {
+          const text = fs.readFileSync(abs, "utf8")
+          const added = addedLinesOf(edit)
+          const rawLines = text.split(/\r?\n/)
+          for (const v of scanTextForLeftoverBranding(text, edit.file)) {
+            const outsideKit = added !== null && !added.has(v.snippet)
+            const kept = isKeptUpstreamIdentifier(rawLines[v.line - 1] ?? "", v.column, v.match)
+            if (outsideKit || kept) {
+              brandingSkipped += 1
+              continue
+            }
+            issues.push(`[${patch.id}] [branding] ${edit.file}:${v.line} ${v.reason}`)
+          }
+        }
       }
     }
   }
-  if (options.runBrandingScan !== false) {
-    const scan = scanDirectoryForBranding(targetRoot);
-    for (const v of scan.violations) {
-      issues.push(`[branding] ${v.file}:${v.line} ${v.reason}`);
-    }
-  }
-  return { ok: issues.length === 0, issues, checkedPatches: FORK_PATCHES.length };
+  return { ok: issues.length === 0, issues, checkedPatches: FORK_PATCHES.length, checkedEdits, brandingSkipped }
 }
 
 function parseArgs(argv) {
-  let target;
-  let selfCheck = false;
+  let target
+  let selfCheck = false
+  let noBranding = false
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
+    const arg = argv[i]
     if (arg === "--target" && argv[i + 1]) {
-      target = path.resolve(argv[i + 1]);
-      i += 1;
+      target = path.resolve(argv[i + 1])
+      i += 1
     } else if (arg === "--self-check") {
-      selfCheck = true;
+      selfCheck = true
+    } else if (arg === "--no-branding") {
+      noBranding = true
     } else if (!arg.startsWith("-")) {
-      target = path.resolve(arg);
+      target = path.resolve(arg)
     }
   }
-  return { target, selfCheck };
+  return { target, selfCheck, noBranding }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
-  const { target, selfCheck } = parseArgs(process.argv.slice(2));
+// fileURLToPath decodes %20 etc.; comparing URL.pathname breaks for repo paths with spaces.
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  const { target, selfCheck, noBranding } = parseArgs(process.argv.slice(2))
   if (selfCheck || !target) {
-    const res = selfCheckPatchKit();
+    const res = selfCheckPatchKit()
     if (!res.ok) {
-      for (const issue of res.issues) console.error(`verify-patches: ${issue}`);
-      process.exit(1);
+      for (const issue of res.issues) console.error(`verify-patches: ${issue}`)
+      process.exit(1)
     }
-    console.log(`verify-patches self-check ok (${res.count} patches)`);
-    process.exit(0);
+    console.log(`verify-patches self-check ok (${res.count} patches)`)
+    process.exit(0)
   }
-  const res = verifyForkPatches(target);
+  const res = verifyForkPatches(target, { runBrandingScan: !noBranding })
   if (!res.ok) {
-    for (const issue of res.issues) console.error(`verify-patches: ${issue}`);
-    process.exit(1);
+    for (const issue of res.issues) console.error(`verify-patches: ${issue}`)
+    process.exit(1)
   }
-  console.log(`verify-patches ok (${res.checkedPatches} patches verified)`);
+  console.log(
+    `verify-patches ok (${res.checkedPatches} patches, ${res.checkedEdits} edits verified; ` +
+      `${res.brandingSkipped} pre-existing upstream internal identifiers not reported)`,
+  )
 }

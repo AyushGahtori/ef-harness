@@ -1,3 +1,4 @@
+// covers: AREA-DB — durable turns, run claims and ef_links migrations (durable turns, claims, links)
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

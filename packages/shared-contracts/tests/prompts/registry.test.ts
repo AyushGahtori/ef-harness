@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — prompt_contracts inventory
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,7 @@ function inventoryEntries(markdown: string): { id: string; level: string; stage:
     const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
     const head = cells[0] ?? "";
     if (cells.length < 4 || head === "#" || head.includes("---")) continue;
-    const ids = [...(cells[1] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "");
+    const ids = [...(cells[1] ?? "").matchAll(new RegExp("\x60([^\x60]+)\x60", "g"))].map((match) => match[1] ?? "");
     for (const id of ids) {
       entries.push({ id, level: cells[2] ?? "", stage: cells[3] ?? "" });
     }

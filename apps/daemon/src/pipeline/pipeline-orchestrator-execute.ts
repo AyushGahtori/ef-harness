@@ -27,6 +27,7 @@ import {
   toProjectKind,
 } from "./pipeline-planning-inputs.js";
 import {
+  META_PIPELINE_THREAD,
   emptyPlanSnapshot,
   estimateCostMicroUsd,
   toPersistedPlanSnapshot,
@@ -36,6 +37,46 @@ import {
   resolveArchReopenTarget,
   summarizeIssueMessage,
 } from "./pipeline-orchestrator-reopen.js";
+import { StageStalledError, StageWatchdog, type StageWatchdogOptions } from "./stage-watchdog.js";
+import { MAX_GATE_REPAIR_ATTEMPTS, gateTaskIds, offendingFeatureIds } from "./planning-gate-repair.js";
+import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
+import { activityText, type PipelineActivity } from "./pipeline-activity.js";
+import { isTaskInstruction } from "@ef-harness/discovery";
+import { incompleteMessage } from "./planning-plan-gate.js";
+import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+
+export interface BriefTurnSource {
+  readonly projectUserTurns: () => readonly { readonly text: string }[];
+  readonly threadTurns: (threadId: string) => readonly { readonly author: string; readonly text: string }[];
+}
+
+/**
+ * The product brief the spec stage reads: the developer's own words from the triggering chat thread only, minus task
+ * instructions ("run the tests" is not a product brief). A null thread keeps the older all-user-turns behaviour.
+ */
+export function pipelineUserBrief(source: BriefTurnSource, threadId: string | null): string {
+  const texts =
+    threadId === null
+      ? source.projectUserTurns().map((turn) => turn.text)
+      : source
+          .threadTurns(threadId)
+          .filter((turn) => turn.author === "developer")
+          .map((turn) => turn.text);
+  return texts.filter((text) => !isTaskInstruction(text)).join("\n").slice(0, 4_000);
+}
+
+/** Longest a stalled planning run is given to exit after cancel, before its retry starts. */
+const ABANDONED_RUN_WAIT_MS = 5000;
+
+/** Resolves when the abandoned run settles, or after ABANDONED_RUN_WAIT_MS, whichever comes first. Never rejects. */
+async function waitForAbandonedRun(abandoned: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ABANDONED_RUN_WAIT_MS);
+  });
+  await Promise.race([abandoned.then(() => undefined, () => undefined), timeout]);
+  if (timer !== undefined) clearTimeout(timer);
+}
 
 export async function executePipeline(
   self: PipelineOrchestrator,
@@ -57,6 +98,10 @@ export async function executePipeline(
   const projectId = runtime.projectId;
   const startedAt = self.now();
   const dev = self.prepareDevResume(runtime, resumeOptions);
+  // Live "what the model is doing" lines. Each one marks a real step; nothing is emitted on a timer.
+  const activity = (step: PipelineActivity): void => {
+    self.emit([{ type: "pipeline.activity", payload: { projectId, workItemId, ...step, text: activityText(step.text) } }]);
+  };
 
   self.savePlanSnapshot(stateDb, {
     ...emptyPlanSnapshot(),
@@ -112,13 +157,19 @@ export async function executePipeline(
     ]);
   } else {
     try {
-      specResult = await specStage.run({
-        stateDb,
-        workItemId,
-        projectId,
-        title: runtime.title,
-        ...(discoveryReadiness ? { discoveryReadiness } : {}),
-      });
+      activity({ stage: "spec_expansion", kind: "step", status: "started", text: "Expanding the product spec" });
+      // A silent spec stage fails visibly after `stageStallMs` (same guard as architecture), instead of hanging the run.
+      const specWatch = new StageWatchdog({ stage: "spec_expansion", stallMs: self.stageStallMs, ...stageLimitHooks(self, projectId, workItemId, "spec_expansion") });
+      specWatch.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
+      specResult = await specWatch.guard(
+        specStage.run({
+          stateDb,
+          workItemId,
+          projectId,
+          title: runtime.title,
+          ...(discoveryReadiness ? { discoveryReadiness } : {}),
+        }),
+      );
     } catch (error) {
       self.noteDevFailure(dev, "spec_expansion", error);
       return self.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
@@ -145,6 +196,7 @@ export async function executePipeline(
   }
 
   const specElapsedMs = Math.max(0, self.now() - startedAt);
+  if (!dev.reuseSpec) activity({ stage: "spec_expansion", kind: "step", status: "done", text: "Finished expanding the product spec" });
   self.onLog?.("info", "pipeline.stage.complete", {
     projectId,
     workItemId,
@@ -211,13 +263,18 @@ export async function executePipeline(
     ]);
   } else
     try {
-      const researchResult = await researchStage.run({
-        stateDb,
-        workItemId,
-        projectId,
-        expandedSpec: specResult.expandedSpec,
-        network: self.researchNetwork,
-      });
+      activity({ stage: "research", kind: "step", status: "started", text: "Researching the topics in the spec" });
+      const researchWatch = new StageWatchdog({ stage: "research", stallMs: self.stageStallMs, ...stageLimitHooks(self, projectId, workItemId, "research") });
+      researchWatch.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
+      const researchResult = await researchWatch.guard(
+        researchStage.run({
+          stateDb,
+          workItemId,
+          projectId,
+          expandedSpec: specResult.expandedSpec,
+          network: self.researchNetwork,
+        }),
+      );
       if (researchResult.status === "complete") {
         researchCitations = researchResult.citations.map((citation) => ({
           id: citation.nodeId,
@@ -226,6 +283,7 @@ export async function executePipeline(
         }));
       }
       const researchElapsedMs = Math.max(0, self.now() - researchStartedAt);
+      activity({ stage: "research", kind: "step", status: "done", text: `Finished research with ${String(researchCitations.length)} sources` });
       self.onLog?.("info", "pipeline.stage.complete", {
         projectId,
         workItemId,
@@ -252,6 +310,8 @@ export async function executePipeline(
         },
       ]);
     } catch (error) {
+      // A research stage that went silent is a hang, not a missing source: it fails the run visibly with Retry.
+      if (error instanceof StageStalledError) return self.failPipeline(stateDb, projectId, workItemId, "research", error);
       self.onLog?.("warn", "pipeline.stage.failed", {
         projectId,
         workItemId,
@@ -285,12 +345,23 @@ export async function executePipeline(
   const projectKind = toProjectKind(specResult.expandedSpec.profile);
   // One stored profile tells architecture and planning whether the folder already held code.
   const existingRepo = existingRepoInputs(repoProfile.readRepoProfile(stateDb));
+  // Every model activity event and checkpoint is progress; a silent stage fails visibly after `stageStallMs`.
+  const archWatch = new StageWatchdog({ stage: "architecture", stallMs: self.stageStallMs, ...stageLimitHooks(self, projectId, workItemId, "architecture") });
+  // Any model call the gateway makes is progress, whichever hook the stage uses: only a really silent stage is stalled.
+  archWatch.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
   const archStage = new ArchitectureStage({
     stateDb,
     canvasSession,
     modelGateway: self.modelGateway,
     ...(self.architectModel ? { model: self.architectModel } : {}),
-    ...(self.onActivity ? { onActivity: self.onActivity } : {}),
+    onActivity: (event, opts) => {
+      archWatch.touch();
+      self.onActivity?.(event, opts);
+    },
+    onPipelineActivity: (step) => {
+      archWatch.touch();
+      activity(step);
+    },
     ...(self.onLog ? { onLog: self.onLog } : {}),
     ...(self.flightRecorder ? { flightRecorder: self.flightRecorder } : {}),
     now: self.now,
@@ -298,12 +369,15 @@ export async function executePipeline(
 
   let archResult: ArchitectureStageAccepted | ArchitectureStageReopen | ArchitectureStageFailed;
   const cachedArchitecture = dev.checkpoint?.stages.architecture;
+  // True when the saved architecture is reused: nothing was published in this run, so no publish event is sent.
+  let architectureReused = false;
   if (
     dev.reuseArchitecture &&
     cachedArchitecture?.accepted &&
     stateDb.getMeta("skeleton_locked") === "true"
   ) {
     archResult = cachedArchitecture.accepted;
+    architectureReused = true;
     self.emit([
       {
         type: "pipeline.stage",
@@ -314,6 +388,9 @@ export async function executePipeline(
           status: "complete",
           resumedFromCheckpoint: true,
           elapsedMs: 0,
+          revisionId: archResult.revisionId,
+          nodeCount: archResult.nodes.length,
+          edgeCount: archResult.edges.length,
         },
       },
     ]);
@@ -322,19 +399,20 @@ export async function executePipeline(
       const negativeConstraints = readNegativeConstraints(stateDb).filter(
         (item) => item === "no_payments" || item === "no_paid_services",
       );
-      const userBrief = self.projectRuntime
-        .listTurns()
-        .filter((turn) => turn.role === "user")
-        .map((turn) => turn.text)
-        .join("\n")
-        .slice(0, 4_000);
+      const userBrief = pipelineUserBrief(
+        {
+          projectUserTurns: () => self.projectRuntime.listTurns().filter((turn) => turn.role === "user"),
+          threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId }),
+        },
+        runtime.stateDb.getMeta(META_PIPELINE_THREAD) ?? null,
+      );
       const mappedDecisions = specResult.expandedSpec.decisions.map((decision) => ({
         id: decision.id,
         title: decision.title,
         text: decision.value,
         basis: decision.basis,
       }));
-      archResult = await archStage.run({
+      archResult = await archWatch.guard(archStage.run({
         projectId,
         projectKind,
         revisionId: `arch-${workItemId}-${String(self.now())}`,
@@ -395,7 +473,7 @@ export async function executePipeline(
           scope: { any: [] as string[], all: [] as string[] },
           checkKind: "rule",
         })),
-      });
+      }));
     } catch (error) {
       return self.failPipeline(stateDb, projectId, workItemId, "architecture", error);
     }
@@ -450,6 +528,21 @@ export async function executePipeline(
     negativeConstraints,
   );
   const architectureElapsedMs = Math.max(0, self.now() - architectureStartedAt);
+  // Published to the canvas by the architecture stage just above; sent before the stage completes so the canvas can open on it.
+  if (!architectureReused && archResult.canvasRevision !== null) {
+    self.emit([
+      {
+        type: "canvas.architecture.published",
+        payload: {
+          projectId,
+          workItemId,
+          revisionId: archResult.revisionId,
+          nodeCount: archResult.nodes.length,
+          edgeCount: archResult.edges.length,
+        },
+      },
+    ]);
+  }
   self.onLog?.("info", "pipeline.stage.complete", {
     projectId,
     workItemId,
@@ -470,6 +563,9 @@ export async function executePipeline(
         stage: "architecture",
         status: "complete",
         elapsedMs: architectureElapsedMs,
+        revisionId: archResult.revisionId,
+        nodeCount: archResult.nodes.length,
+        edgeCount: archResult.edges.length,
       },
     },
   ]);
@@ -488,13 +584,54 @@ export async function executePipeline(
     planningInputs.requirements.length,
     planningInputs.features.length,
   );
+  let cancelPlanning: () => void = () => undefined;
+  const makePlanWatch = (): StageWatchdog => {
+    const watch = new StageWatchdog({
+      stage: "planning",
+      stallMs: self.stageStallMs,
+      onStall: () => cancelPlanning(),
+      ...stageLimitHooks(self, projectId, workItemId, "planning"),
+    });
+    watch.follow((listener) => self.modelGateway.onCallProgress?.(listener) ?? (() => undefined));
+    return watch;
+  };
+  let planWatch = makePlanWatch();
+  // One automatic restart of the stuck piece: a stalled planning run is cancelled and run again, and the features already
+  // planned (kept in `completedFeatures`) are not paid for twice. A second stall stands and fails visibly with Retry.
+  let stallRetried = false;
+  const guardPlanning = async (): Promise<Awaited<ReturnType<PlanningStage["run"]>>> => {
+    const first = planOnce();
+    try {
+      return await planWatch.guard(first);
+    } catch (error) {
+      if (!(error instanceof StageStalledError) || stallRetried) throw error;
+      stallRetried = true;
+      self.onLog?.("warn", "planning.stall_auto_retry", { projectId, stalledMs: error.stalledMs, keptFeatures: Object.keys(completedFeatures).length });
+      self.emit([{ type: "pipeline.stage", payload: { projectId, workItemId, stage: "planning", status: "retrying", message: "Planning stalled. Restarting only the stuck part; finished work is kept." } }]);
+      // The stalled run is cancelled, then given a bounded moment to exit before the retry starts. Its late results are
+      // dropped by its own signal checks, so it cannot write over the retry's checkpoints.
+      cancelPlanning();
+      await waitForAbandonedRun(first);
+      planWatch = makePlanWatch();
+      return await planWatch.guard(planOnce());
+    }
+  };
   const planningStage = new PlanningStage({
     stateDb,
     workspaceDir: runtime.workspaceDir,
     modelGateway: self.modelGateway,
+    allowDeterministicFallback: self.allowDeterministicFallback,
+    secondModelReview: RUNTIME_LIMITS.planningSecondModelReview,
     ...(self.onLog ? { onLog: self.onLog } : {}),
     ...(self.flightRecorder ? { flightRecorder: self.flightRecorder } : {}),
-    ...(self.onActivity ? { onActivity: self.onActivity } : {}),
+    onActivity: (event, opts) => {
+      planWatch.touch();
+      self.onActivity?.(event, opts);
+    },
+    onPipelineActivity: (step) => {
+      planWatch.touch();
+      activity(step);
+    },
     ...(self.planningFeatureModel ? { featureModel: self.planningFeatureModel } : {}),
     ...(self.maxLeafTasksPerFeature !== undefined
       ? { maxLeafTasksPerFeature: self.maxLeafTasksPerFeature }
@@ -506,9 +643,19 @@ export async function executePipeline(
     now: self.now,
   });
 
+  cancelPlanning = () => planningStage.cancel();
   let planResult: Awaited<ReturnType<PlanningStage["run"]>>;
-  try {
-    planResult = await planningStage.run({
+  // Every feature planned so far, from the saved run and from this one. A gate repair re-plans only the features it names.
+  const completedFeatures: Record<string, DevCompletedFeature> = {
+    ...(dev.checkpoint?.stages.planning?.completedFeatures ?? {}),
+  };
+  // Set before each repair attempt: the completeness messages per feature, and whether non-final attempts need leaf requirements.
+  let planRepair: { notes: Readonly<Record<string, readonly string[]>>; requireLeafRequirements: boolean; finalGateRepair: boolean } = {
+    notes: {},
+    requireLeafRequirements: false,
+    finalGateRepair: false,
+  };
+  const planOnce = (): ReturnType<PlanningStage["run"]> => planningStage.run({
       projectId,
       workItemId,
       projectKind,
@@ -518,6 +665,9 @@ export async function executePipeline(
       requirements: planningInputs.requirements,
       contracts: planningInputs.contracts,
       entities: planningInputs.entities,
+      gateRepairNotes: planRepair.notes,
+      requireLeafRequirements: planRepair.requireLeafRequirements,
+      finalGateRepair: planRepair.finalGateRepair,
       stackOverview: `${runtime.title} (${projectKind})`,
       universalRules: [
         ...specResult.expandedSpec.rules
@@ -531,13 +681,43 @@ export async function executePipeline(
           .filter((node) => node.kind === "rule" && node.status === "active")
           .map((node) => `${node.id}: ${node.text}`),
       ],
-      ...(dev.checkpoint?.stages.planning
-        ? { cachedPlanning: dev.checkpoint.stages.planning }
-        : {}),
+      cachedPlanning: { ...(dev.checkpoint?.stages.planning ?? {}), completedFeatures: { ...completedFeatures } },
       onFeatureCompleted: (featureId, data) => {
+        planWatch.touch();
+        completedFeatures[featureId] = data;
         self.noteDevFeature(dev, featureId, data);
       },
     });
+  try {
+    planResult = await guardPlanning();
+    // A plan the traceability gate rejects is repaired in place, a bounded number of times: only the features the gate
+    // named are planned again, everything else is kept. After that the failure stands, with Retry.
+    for (let attempt = 1; attempt <= MAX_GATE_REPAIR_ATTEMPTS && !planResult.ok && planResult.reason === "traceability_gate_failed"; attempt += 1) {
+      const offenders = [
+        ...new Set([...(planResult.completeness?.featureIds ?? []), ...offendingFeatureIds(gateTaskIds(planResult), completedFeatures)]),
+      ];
+      if (offenders.length === 0) break;
+      self.onLog?.("warn", "planning.gate_repair", { projectId, attempt, features: offenders, message: planResult.message.slice(0, 400) });
+      for (const featureId of offenders) delete completedFeatures[featureId];
+      // Non-final repair attempts also ask every requirement to have a leaf task. The final attempt keeps only the safety net.
+      planRepair = {
+        notes: planResult.completeness?.notesByFeature ?? {},
+        requireLeafRequirements: attempt < MAX_GATE_REPAIR_ATTEMPTS,
+        finalGateRepair: attempt >= MAX_GATE_REPAIR_ATTEMPTS,
+      };
+      planResult = await guardPlanning();
+    }
+    if (!planResult.ok && planResult.reason === "traceability_gate_failed" && planResult.completeness && planResult.completeness.blocking.length > 0) {
+      // Blocking completeness failures are still there: stop in plain words. The named features' saved plans are dropped,
+      // so Retry plans only those features again.
+      const missing = planResult.completeness.missing;
+      for (const featureId of planResult.completeness.featureIds) {
+        delete completedFeatures[featureId];
+        self.dropDevFeature(dev, featureId);
+      }
+      const plain = incompleteMessage(missing);
+      planResult = { ...planResult, reason: "plan_incomplete", message: plain, errors: [plain] };
+    }
   } catch (error) {
     return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
   }
@@ -570,7 +750,8 @@ export async function executePipeline(
       failurePacketPath,
       elapsedMs: Math.max(0, self.now() - planningStartedAt),
     });
-    self.setPhaseSafe("discovering");
+    // A rejected plan is a stop, not a discovery gap: the header says "Planning stopped" and Retry resumes from checkpoints.
+    self.setPhaseSafe("stopped");
     self.emit([
       {
         type: "pipeline.stage",
@@ -668,5 +849,27 @@ export async function executePipeline(
     status: "plan_preview",
     plan: planSummary,
     approval,
+  };
+}
+
+/**
+ * The soft limit and the live heartbeat for a guarded stage. After a fifth of the hard stall window with no sign of life the
+ * stage says it is taking longer than usual; every few seconds it reports its elapsed time so the window shows a live timer.
+ */
+export function stageLimitHooks(
+  self: PipelineOrchestrator,
+  projectId: string,
+  workItemId: string,
+  stage: string,
+): Pick<StageWatchdogOptions, "softMs" | "onSoft" | "onHeartbeat"> {
+  return {
+    softMs: Math.max(1, Math.floor(self.stageStallMs / 5)),
+    onSoft: (tick) => {
+      self.onLog?.("warn", "pipeline.stage.slow", { projectId, stage, elapsedMs: tick.elapsedMs, silentMs: tick.silentMs });
+      self.emit([{ type: "pipeline.stage", payload: { projectId, workItemId, stage, status: "slow", elapsedMs: tick.elapsedMs, silentMs: tick.silentMs } }]);
+    },
+    onHeartbeat: (tick) => {
+      self.emit([{ type: "pipeline.stage", payload: { projectId, workItemId, stage, status: "running", elapsedMs: tick.elapsedMs, silentMs: tick.silentMs } }]);
+    },
   };
 }

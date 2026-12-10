@@ -1,0 +1,7 @@
+  process.env.OPENCODE_DESKTOP_USER_DATA = cloneDir
+  // EF: a caller's explicit reuse (flags and service file) is never overwritten. Otherwise reuse needs a registration
+  // whose pid runs and whose server answers, and the decision is pure (dev-profile.ts) so it is unit tested.
+  const callerReuse =
+    process.env.OPENCODE_DESKTOP_REUSE_SERVER === "1" && Boolean(process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE)
+  const live = callerReuse ? false : await registeredServiceLive(isolatedServiceFile, { isPidAlive, answers: answersInfo })
+  applyEnv(lockedServiceEnv({ callerReuse, live, serviceFile: isolatedServiceFile, sourceDir }))

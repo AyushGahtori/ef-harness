@@ -55,7 +55,8 @@ function check(
 export interface FinalAuditBaseline {
   readonly debt: BaselineDebtPort;
   /** File content at the baseline commit, or null when the build added the file. */
-  readonly textAtBaseline: (path: string) => string | null;
+  /** Async when the baseline is read from git (the daemon's case). Sync fakes still work. */
+  readonly textAtBaseline: (path: string) => string | null | Promise<string | null>;
   /** Names and assets the repo already owned, so existing routes, tables and env vars are not "unregistered". */
   readonly registry?: RegistrySnapshot;
   readonly registeredAssets?: readonly RegisteredAsset[];
@@ -77,7 +78,7 @@ export function bindCompletenessGateStaticAudit(
 ): StaticAuditGatePort {
   const fixCostUnits = options.fixCostUnits ?? 1n;
   return {
-    auditFeature(snapshot) {
+    async auditFeature(snapshot) {
       const workspaceFiles: WorkspaceFile[] = snapshot.files.map((file) => ({
         path: file.path,
         content: file.content,
@@ -88,7 +89,7 @@ export function bindCompletenessGateStaticAudit(
         actor: "integrator",
         baseRef: options.baseRef ?? INTEGRATION_REF,
         candidateRef: options.candidateRef ?? INTEGRATION_REF,
-        files: diffFor(snapshot, options.baseline),
+        files: await diffFor(snapshot, options.baseline),
         workspaceFiles,
         featureFiles: workspaceFiles,
         mergedTaskIds: [options.taskId ?? "final-audit"],
@@ -315,12 +316,19 @@ export function regressionsAgainst(baseline: readonly SuiteCase[], next: readonl
 }
 
 /** One entry per file the audit looks at. With a baseline, only the lines the build changed count as new. */
-function diffFor(snapshot: RepoSnapshot, baseline: FinalAuditBaseline | undefined): ChangedFile[] {
-  return snapshot.files.flatMap((file): ChangedFile[] => {
-    if (!baseline) return [{ path: file.path, status: "modified" as const, afterText: file.content }];
-    const before = baseline.textAtBaseline(file.path);
-    if (before === null) return [{ path: file.path, status: "added" as const, afterText: file.content }];
-    if (before === file.content) return [];
-    return [{ path: file.path, status: "modified" as const, beforeText: before, afterText: file.content }];
-  });
+async function diffFor(snapshot: RepoSnapshot, baseline: FinalAuditBaseline | undefined): Promise<ChangedFile[]> {
+  const changed: ChangedFile[] = [];
+  for (const file of snapshot.files) {
+    if (!baseline) {
+      changed.push({ path: file.path, status: "modified" as const, afterText: file.content });
+      continue;
+    }
+    const before = await baseline.textAtBaseline(file.path);
+    if (before === null) {
+      changed.push({ path: file.path, status: "added" as const, afterText: file.content });
+    } else if (before !== file.content) {
+      changed.push({ path: file.path, status: "modified" as const, beforeText: before, afterText: file.content });
+    }
+  }
+  return changed;
 }

@@ -11,6 +11,8 @@ export interface Phase0SelectionInput {
   readonly stabilize?: boolean;
   readonly testRunner?: boolean;
   readonly capabilityGaps?: readonly string[];
+  /** Stack names from the architecture (for example "Next.js"). Next.js changes the greenfield scaffold (WP15). */
+  readonly stack?: readonly string[];
 }
 
 export interface PlanningProfile {

@@ -52,7 +52,11 @@ type ClosedCall<T> = {
   readonly issues: readonly SchemaIssue[];
 };
 
-function questionDigitProblem(question: string, allowedCorpus: string, requiredCorpus: string): string | null {
+/**
+ * A digit run in the question must appear in the allowed corpus: the situation, the ids, the quotes, the option set, or the
+ * thread's transcript (BUG-035: "30 days" that the developer wrote is not invented).
+ */
+export function questionDigitProblem(question: string, allowedCorpus: string, requiredCorpus: string): string | null {
   const allowed = new Set(extractDigitRuns(allowedCorpus));
   for (const run of extractDigitRuns(question)) {
     if (!allowed.has(run)) return `question invents digit run ${run}`;
@@ -63,7 +67,7 @@ function questionDigitProblem(question: string, allowedCorpus: string, requiredC
   return null;
 }
 
-function clarifyIssues(value: ClarifyV1, request: ClarifyRequest): SchemaIssue[] {
+export function clarifyIssues(value: ClarifyV1, request: ClarifyRequest): SchemaIssue[] {
   const issues: SchemaIssue[] = [];
   if (value.question_id !== request.questionId) {
     issues.push({ path: "question_id", message: `must stay ${request.questionId}` });
@@ -95,6 +99,7 @@ function clarifyIssues(value: ClarifyV1, request: ClarifyRequest): SchemaIssue[]
     ...request.quotes,
     ...request.options.map((option) => `${option.id} ${option.label}`),
     ...readings.map((reading) => `${reading.id} ${reading.label}`),
+    request.transcript ?? "",
   ].join("\n");
   const required = readings.length >= 2 ? request.quotes.join("\n") : "";
   const digits = questionDigitProblem(value.text, allowed, required);
@@ -162,13 +167,13 @@ const OPENING_REVIEW_SCHEMA_GUIDE = [
   "- follow_up may be null or { rubric, question }; domains may be [] (when certain is true, evidence must be non-empty; pack must have no whitespace).",
 ].join("\n");
 
-const BATCH_RESOLVE_SCHEMA_GUIDE = [
+export const BATCH_RESOLVE_SCHEMA_GUIDE = [
   "Return strictly ONE valid JSON object (no markdown fences, no extra keys).",
   "Closed schema:",
   "{",
   '  "proposals": [{',
-  '    "criterion": "exact supplied criterion.id",',
-  '    "question": "exact supplied criterion.questionId",',
+  '    "criterion": "product.purpose",',
+  '    "question": "Q-PURPOSE",',
   '    "status": "settled",',
   '    "basis": "explicit",',
   '    "value": "settled value string or null",',
@@ -645,6 +650,7 @@ export class DiscoveryPromptOrchestrator {
             readings: trigger.readings,
             options: trigger.readings.map((reading) => ({ id: reading.id, label: reading.label })),
             situation: trigger.quotes.join(" "),
+            transcript: request.transcript,
           }),
         );
       }

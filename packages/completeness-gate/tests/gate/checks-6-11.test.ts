@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — static audit checks 6-11: hard-fails arrays of more than five structured records
 import { describe, expect, it } from "vitest";
 import { added, auditLeaf, ruleIds } from "./support.js";
 

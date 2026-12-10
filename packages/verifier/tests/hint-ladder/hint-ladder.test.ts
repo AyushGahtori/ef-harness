@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — failure fingerprint port: ignores path separators, line numbers, timestamps, and ports
 import { describe, expect, it } from "vitest";
 import type { SQLOutputValue } from "node:sqlite";
 import {

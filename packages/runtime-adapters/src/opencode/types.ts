@@ -14,7 +14,10 @@ export const ACP_FRAME_LIMIT_BYTES = 8 * 1024 * 1024;
 
 export type ExecutionMode = "wrapped" | "stripped";
 
-export type ProviderId = "openai" | "anthropic" | "openrouter" | "gemini" | "deepseek" | "ollama";
+// "openai-compatible" is a custom provider: any OpenAI chat-completions endpoint on a loopback address, reached through the
+// native @ai-sdk/openai-compatible package. The conformance suite uses it for its provider double. It is not a built-in
+// OpenCode provider id, so the binary never sends it to the built-in OpenAI route.
+export type ProviderId = "openai" | "anthropic" | "openrouter" | "gemini" | "deepseek" | "ollama" | "openai-compatible";
 
 export type TrustLevel = "conformance_verified" | "disabled";
 
@@ -101,6 +104,8 @@ export type NormalizedRuntimeEvent =
       readonly sessionId: string;
       readonly requestId: string;
       readonly tool: string;
+      /** What the request would run: the shell command, or the path. Shown on the host's approval card. */
+      readonly detail?: string;
     }
   | {
       readonly type: "permission_decided";

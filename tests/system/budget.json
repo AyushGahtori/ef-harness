@@ -1,0 +1,9 @@
+{
+  "description": "System-tier time budget registry (TEST-SPEED-PLAN 3.6). A system file that is not listed gets the default per-file budget. The tier total is the wall clock of the system run, spread over the shards.",
+  "systemTierSeconds": 120,
+  "systemFileDefaultSeconds": 15,
+  "shards": 4,
+  "files": {
+    "packages/test-kit/examples/git-step.system.test.ts": 15
+  }
+}

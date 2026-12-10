@@ -1,4 +1,4 @@
-export { CockpitExplainerV1Schema } from "@ef-harness/shared-contracts";
+export { CockpitExplainerV1Schema } from "@ef-harness/shared-contracts/prompts/schemas/auxiliary.js";
 
 export function countSentences(text: string): number {
   const trimmed = text.trim();

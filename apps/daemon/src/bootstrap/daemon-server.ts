@@ -1,5 +1,7 @@
+import { parsePermissionAnswer, type PermissionAnswerParams } from "../execution/permission-relay.js";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { readAttemptDiff } from "./attempt-diff.js";
+import { fitSectionsToBudget } from "./snapshot-frame-fit.js";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -47,6 +49,7 @@ import {
   RPC_METHOD_NOT_FOUND,
   RPC_OP_CONFLICT,
   RPC_PROTOCOL_MISMATCH,
+  RPC_SLOW_MS,
   SNAPSHOT_SECTION_MAX_BYTES,
   SUPPORTED_PROTOCOLS,
 } from "./constants.js";
@@ -57,7 +60,8 @@ import {
   type SqlDb,
   type WalCheckpoint,
 } from "./databases.js";
-import { daemonLockHeld, writeDaemonLock } from "./process-lock.js";
+import { daemonLockHeld, readDaemonLock, writeDaemonLock } from "./process-lock.js";
+import { removeStaleReadyFile } from "./ready-file.js";
 import { FrameCodec } from "./frame-codec.js";
 import { FrameTooLargeError, PipeInUseError } from "./errors.js";
 import {
@@ -87,16 +91,21 @@ import {
 } from "../cockpit/inspector-inbox.js";
 import { recordHealthMetric } from "../cockpit/telemetry.js";
 import { redactChatText, safeChatFailure, type ChatTransport } from "../chat/send-chat.js";
-import {
-  DiscoveryController,
-  NO_PROVIDER_KEY_NOTICE,
-  type DiscoveryBusEvent,
-} from "../discovery/discovery-controller.js";
+import { readSelectTarget, withSelectTarget } from "../chat/select-target.js";
+import { DiscoveryController, type DiscoveryBusEvent } from "../discovery/discovery-controller.js";
+import { chatNoReplyError, isNoReplyCause } from "../discovery/discovery-controller-support.js";
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
+import { saveKeyFailure } from "../connections/save-key-failure.js";
 import { createModelGateway, GATEWAY_ROLES, type ModelGateway } from "../models/model-gateway.js";
 import { settledDecisionsSnapshot } from "../discovery/settled-snapshot.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
 import { openEnforcingSelector } from "../execution/host-sandbox.js";
+import {
+  SandboxTierDetector,
+  type SandboxTierDetection,
+  type TierAvailabilityProbe,
+} from "@ef-harness/sandbox";
+import { startupOpenCodeCommandRunner, startupSandboxProbe } from "./startup-probe-runner.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -105,14 +114,34 @@ import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../project/project-c
 import { runInProject, scopedProjectId, scopedTo } from "../project/project-scope.js";
 import { summarizeProjects } from "../project/projects-summary.js";
 import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
+import { setVolatileTextSink } from "../models/prompt-layout.js";
+import {
+  allowancePctFromTelemetry,
+  AllowanceReadingCache,
+  BUDGET_CAP_SETTING,
+  BUDGET_DAILY_CAP_SETTING,
+  budgetStatusBody,
+  parseBudgetCapRequest,
+  readBudgetCap,
+  readDailyCap,
+} from "../models/budget-status.js";
 import { HostBridge, type HostConnection } from "../host/host-bridge.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
 import { handleCombinationMethod, type CombinationRpcContext } from "../rpc/combination-handlers.js";
+import { SwarmHub, artifactBytesOf, discoveryPurposeOf, handleSwarmMethod } from "../swarm/index.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
 import { BrownfieldServiceHost } from "../brownfield/brownfield-service-host.js";
 import { readBrownfieldXray } from "../brownfield/xray-service.js";
-import { ingestAttachmentsToCas, maybeRunBrownfieldOnOpen } from "./m5-wiring.js";
+import { readDiscoveryControls, setDiscoveryStage, type DiscoveryControlsPort } from "../discovery/discovery-controls.js";
+import { readDiscoveryQa } from "../discovery/discovery-qa.js";
+import { scanExistingCodeFolder } from "../discovery/discovery-existing-code.js";
+import { listUndoableFeatures, previewFeatureUndo, undoChoiceFor, undoOutcome, type UndoRpcPort } from "../rpc/undo-rpc.js";
+import { claimOffer, readOfferKind } from "../rpc/offer-claims.js";
+import { runHumanFixStart, runHumanFixStatus, unconnectedCleanVerifier, type HumanFixVerifier } from "../rpc/human-fix-rpc.js";
+import { defaultShipGitPorts, shipReadiness, type ShipGitPorts } from "../rpc/ship-readiness.js";
+import { ingestAttachmentsToCas } from "./m5-wiring.js";
+import { runWorkspaceScan } from "./workspace-scan.js";
 import { applyResumeOffset, deriveApprovals, parseResumeFrom, type ChatEnvelope, type ResumeFromOffset } from "../durable/chat-envelope.js";
 import { DailyBackupHelper } from "../durable/daily-backup.js";
 import { linksDelete, linksGet, linksPut } from "../durable/links-rpc.js";
@@ -122,18 +151,34 @@ import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { ThinkingCheckpointer } from "../durable/thinking-checkpoint.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
 
+/** How long the startup sandbox probe may run before every tier reads as timed out. The isolation stays the worktree either way. */
+export const DEFAULT_SANDBOX_PROBE_TIMEOUT_MS = 10_000;
+/** The longest a UI request (a snapshot, a build start) waits for the startup probes before it answers with what is stored. */
+const STARTUP_PROBE_WAIT_MS = 2_000;
+
 export interface HarnessdOptions {
   readonly profileDir: string;
   readonly pipePath: string;
   readonly daemonVersion: string;
-  readonly sandboxTier: string;
+  /**
+   * Overrides the tier label the simulated task reports. Unset, the label follows the startup detection (the hardening
+   * tier, or "worktree" when none is available). Detection always runs; this only changes what the simulated task shows.
+   */
+  readonly sandboxTier?: string;
+  /** Probes the A/B/C/D tiers. Unset, the host probe is used. Tests inject a fake here. */
+  readonly sandboxProbe?: TierAvailabilityProbe;
+  readonly sandboxProbeTimeoutMs?: number;
   readonly idleMs: number;
+  /** Idle wait before the first authenticated client connects. Unset, it is idleMs. A pre-started daemon sets it so it waits for its window. */
+  readonly initialIdleMs?: number;
   readonly handshakeMs: number;
   readonly simTask: boolean;
   readonly simStepMs: number;
   readonly diffNote: string;
   readonly largeDiffBytes: number;
   readonly modelGateway?: ModelGateway;
+  /** The clean verifier for `humanFix.start`. Until one is connected, the unconnected verifier checks nothing and says so. */
+  readonly humanFixVerifier?: HumanFixVerifier;
   readonly transport?: ChatTransport;
   readonly defaultProjectsRoot?: string;
   readonly openCodeBinaryPath?: string;
@@ -194,6 +239,8 @@ interface Conn {
   projectFilter: ReadonlySet<string> | null;
 }
 
+/** When no client has said hello by then, the startup probes run anyway so the cached results still get filled. */
+const STARTUP_PROBE_FALLBACK_MS = 15_000;
 const MUTATING = new Set(["build.stop", "build.start", "build.pauseAll", "daemon.parkAndExit", "daemon.shutdown"]);
 /**
  * Calls an OpenCode retry or a flaky pipe can repeat. Each is made safe to repeat by op id (see durable/op-dedupe.ts);
@@ -210,7 +257,7 @@ const DEDUPED = new Set([
 const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry"]);
 const DEFERRED = Symbol("deferred");
 
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix."];
 const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
 
 /** Calls that act on one project and accept an optional `projectId` (plan section 15.4 B). */
@@ -230,6 +277,13 @@ interface ProjectContext {
 
 export class HarnessDaemon {
   private readonly task: SimulatedTask;
+  /** Probes the sandbox tiers once at startup and keeps the result; `sandbox.reprobe` probes again. */
+  private readonly sandboxDetector: SandboxTierDetector;
+  /** Set at start when the startup probes are enabled; they are then scheduled by the first hello (or the fallback). */
+  private deferStartupProbes = false;
+  private startupProbesScheduled = false;
+  /** Settles when the startup runtime probe and sandbox detection have stored their results. */
+  private startupProbesDone: Promise<void> | null = null;
   private server: net.Server | null = null;
   private bundle: OpenDatabases | null = null;
   private token = "";
@@ -238,13 +292,34 @@ export class HarnessDaemon {
   private nextStream = 1;
   private readonly clients = new Set<Conn>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private everAuthed = false;
   private stopped = false;
   private shutdownPromise: Promise<ShutdownReceipt> | null = null;
   private telemetryOverride: TelemetryDb | null = null;
   private modelGateway: ModelGateway | null = null;
+  /** Reef swarm log: maps real bus events and builder tool calls into `swarm_events` (see ../swarm). */
+  private readonly swarm = new SwarmHub({
+    resolveProject: () => {
+      const active = this.projectRuntime?.activeProject();
+      if (!active) return null;
+      return {
+        projectId: active.projectId,
+        stateDb: active.stateDb,
+        // A project that is not open for writing never gets swarm rows written to its state database.
+        readOnly: this.bundle?.project.mode !== "readwrite",
+        projectName: active.title,
+        purpose: () => discoveryPurposeOf(active.discovery.repo),
+        measureArtifact: artifactBytesOf,
+      };
+    },
+    publish: this.brownfieldEmit(),
+    log: (level, message, fields) => this.log(level, message, fields),
+  });
   private projectRuntime: ProjectRuntimeManager | null = null;
   /** Per-project controllers (fusion M1); see project/project-context-registry.ts. */
   private contexts: ProjectContextRegistry<ProjectContext> | null = null;
+  /** The allowance reading per connection, refreshed in the background at most every 30 s (budget.status). */
+  private readonly allowanceReadings = new AllowanceReadingCache(30_000);
   private multiProjectBroker: portabilityBroker.GlobalMultiProjectBroker | null = null;
   private resourceTelemetry: ResourceTelemetryFeed | null = null;
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
@@ -259,17 +334,118 @@ export class HarnessDaemon {
   private recoveryGate: Promise<void> = Promise.resolve();
   /** Ops this process is running right now (live requests and recovery runs). */
   private readonly liveOps = new Set<string>();
+  /** Writes the running-build count the desktop updater reads to park an install (F21). */
+  private buildActivityTimer: NodeJS.Timeout | null = null;
+  private buildActivityLast = 0;
   private readonly recoveredProjects = new Set<string>();
   private readonly hostBridge = new HostBridge();
   private dailyBackupHelper: DailyBackupHelper | null = null;
 
   constructor(private readonly opts: HarnessdOptions) {
-    this.task = new SimulatedTask(opts.sandboxTier, opts.diffNote, opts.largeDiffBytes);
+    this.sandboxDetector = new SandboxTierDetector({
+      // The default probe runs its synchronous spawns on a worker thread, so they do not freeze the event loop.
+      probe: opts.sandboxProbe ?? startupSandboxProbe(),
+      timeoutMs: opts.sandboxProbeTimeoutMs ?? DEFAULT_SANDBOX_PROBE_TIMEOUT_MS,
+      onDetected: (detection) => this.onSandboxDetected(detection),
+    });
+    this.task = new SimulatedTask(opts.sandboxTier ?? "none", opts.diffNote, opts.largeDiffBytes);
   }
 
+  /**
+   * Logs every probe result (the startup one and each `sandbox.reprobe`). The verdict is `detection.enforcing`: isolation
+   * is the worktree, with the Tier C guard when available and a hardening tier when present. Nothing is held.
+   */
+  private onSandboxDetected(detection: SandboxTierDetection): void {
+    const verdict = detection.enforcing;
+    if (this.opts.sandboxTier === undefined) this.task.setSandboxTier(verdict.tier === "none" ? "worktree" : verdict.tier);
+    const fields = {
+      isolation: verdict.isolation,
+      guard: verdict.guard,
+      hardening: verdict.tier,
+      label: verdict.label,
+      note: verdict.note,
+      timedOut: detection.timedOut,
+      durationMs: detection.durationMs,
+      tiers: detection.outcomes.map((outcome) => ({
+        tier: outcome.tier,
+        available: outcome.available,
+        reason: outcome.reason,
+      })),
+    };
+    this.log("info", `sandbox isolation: ${verdict.label}`, fields);
+  }
+
+  private startSandboxDetection(): Promise<void> {
+    return this.sandboxDetector
+      .detect()
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          this.log("warn", "sandbox tier detection failed", {
+            cause: error instanceof Error ? error.message : "unknown",
+          });
+        },
+      );
+  }
+
+  /**
+   * `sandbox.status` and `sandbox.reprobe`. The top-level fields are the verdict that applies to every checkout: isolation
+   * is the worktree, `guard` is "C" (low integrity, best-effort) or "none", `tier` is the optional hardening tier, and `note`
+   * says in plain language what is and is not protected. `detail` carries the raw per-tier probe outcomes.
+   */
+  private sandboxStatusRpc(detection: SandboxTierDetection): unknown {
+    const verdict = detection.enforcing;
+    return {
+      isolation: verdict.isolation,
+      guard: verdict.guard,
+      tier: verdict.tier,
+      label: verdict.label,
+      note: verdict.note,
+      protects: verdict.protects,
+      notProtected: verdict.notProtected,
+      taskTier: this.opts.sandboxTier ?? (verdict.tier === "none" ? "worktree" : verdict.tier),
+      detail: {
+        timedOut: detection.timedOut,
+        probedAt: detection.probedAt,
+        durationMs: detection.durationMs,
+        tiers: detection.outcomes.map((outcome) => ({
+          tier: outcome.tier,
+          available: outcome.available,
+          reason: outcome.reason,
+          timedOut: outcome.timedOut,
+        })),
+      },
+    };
+  }
+
+  /**
+   * Starts the daemon. A start that fails after this process took daemon.lock (the pipe or a database is held by another
+   * daemon) gives the lock back: a dead owner's lock must not hide the daemon that still holds the pipe.
+   */
   async start(): Promise<void> {
+    try {
+      await this.startUnguarded();
+    } catch (error) {
+      this.releaseOwnLock();
+      throw error;
+    }
+  }
+
+  private releaseOwnLock(): void {
+    try {
+      const file = lockFilePath(this.opts.profileDir);
+      if (readDaemonLock(file)?.pid === process.pid) fs.rmSync(file, { force: true });
+    } catch {
+      // Best effort: the next start reads a dead pid as a free lock anyway.
+    }
+  }
+
+  private async startUnguarded(): Promise<void> {
     fs.mkdirSync(this.opts.profileDir, { recursive: true });
     this.acquireLock();
+    // We hold the exclusive daemon lock, so a ready file whose pid is dead belongs to a daemon that crashed.
+    const staleReady = removeStaleReadyFile(this.opts.profileDir);
+    if (staleReady === "removed") this.log("warn", "removed ready file left by a daemon that is no longer running");
     let opened = openHarnessDatabases(
       globalDatabasePath(this.opts.profileDir),
       stateDatabasePath(this.opts.profileDir),
@@ -318,6 +494,7 @@ export class HarnessDaemon {
       telemetry: opened.telemetry,
       onLog: (level, msg, fields) => this.log(level, msg, fields),
     });
+    const storedBudgetCap = readBudgetCap(opened.broker);
     this.modelGateway =
       this.opts.modelGateway ??
       createModelGateway({
@@ -327,6 +504,7 @@ export class HarnessDaemon {
           profileDir: this.opts.profileDir,
         },
         telemetry: opened.telemetry,
+        ...(storedBudgetCap !== undefined ? { budgetCapMicroUsd: storedBudgetCap } : {}),
         projectId: M1_PROJECT_ID,
         // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
         roleModelSettings: () => readRoleModels(opened.broker),
@@ -434,15 +612,58 @@ export class HarnessDaemon {
       return feed;
     });
     this.writeReady();
+    this.startBuildActivity();
     this.log("info", "harnessd listening");
     this.touchIdle();
     if (!this.opts.simTask && this.opts.probeOnStartup !== false) {
-      void this.currentContext()?.build.probeRuntime().catch((err: unknown) => {
-        this.log("warn", "startup runtime probe failed", {
-          cause: err instanceof Error ? err.message : "unknown",
-        });
-      });
+      // The startup probes run after the first session.hello is answered (see scheduleStartupProbes), so a client's
+      // handshake is never queued behind their synchronous work. If no client connects, they run on a fallback timer.
+      this.deferStartupProbes = true;
+      const fallback = setTimeout(() => this.scheduleStartupProbes(), STARTUP_PROBE_FALLBACK_MS);
+      fallback.unref();
     }
+  }
+
+  /**
+   * Starts the runtime probe and sandbox detection once, on the next turn of the event loop. Their synchronous spawns run
+   * on worker threads (see startup-probe-runner.ts), so clients' RPCs are answered meanwhile. Their results are cached;
+   * `startupProbesDone` settles when both are stored, and every reader that needs them awaits it.
+   */
+  /**
+   * Waits for the startup probes, but no longer than STARTUP_PROBE_WAIT_MS, so a UI request is never held for the whole
+   * probe. A reader past the bound sees the probe result as it stands (the build starts its own probe regardless).
+   */
+  private async awaitStartupProbesBounded(): Promise<void> {
+    const done = this.startupProbesDone;
+    if (!done) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      done,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STARTUP_PROBE_WAIT_MS);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+  }
+
+  private scheduleStartupProbes(): void {
+    if (!this.deferStartupProbes || this.startupProbesScheduled || this.server === null) return;
+    this.startupProbesScheduled = true;
+    setImmediate(() => {
+      const runtimeProbe = Promise.resolve(
+        this.currentContext()?.build.probeRuntime(undefined, undefined, {
+          prefetchOpenCode: startupOpenCodeCommandRunner,
+        }),
+      ).then(
+        () => undefined,
+        (err: unknown) => {
+          this.log("warn", "startup runtime probe failed", {
+            cause: err instanceof Error ? err.message : "unknown",
+          });
+        },
+      );
+      this.startupProbesDone = Promise.all([runtimeProbe, this.startSandboxDetection()]).then(() => undefined);
+    });
   }
 
   /**
@@ -461,6 +682,20 @@ export class HarnessDaemon {
       onEvents: (events) => inProject(() => this.publishDiscoveryEvents(events)),
       onLog: (level, msg, fields) => this.log(level, msg, fields),
       flightRecorder,
+      // E7: "read my existing code" runs the same bounded read as `workspace.scan`, once, for the chosen folder.
+      scanExistingCode: async (scanPath) => {
+        const runtime = await projectRuntime.ensureActiveProject({ defaultRootDir: defaultProjectsRoot });
+        return scanExistingCodeFolder({
+          scanPath,
+          run: (target) =>
+            runWorkspaceScan({
+              runtime,
+              canvasSession: this.canvasSessionForProject(runtime),
+              emit: this.brownfieldEmit(),
+              scanPath: target,
+            }),
+        });
+      },
     });
     const pipeline = new PipelineOrchestrator({
       projectRuntime,
@@ -484,6 +719,11 @@ export class HarnessDaemon {
         },
       },
     });
+    // A prompt-layout volatile part is logged to the daemon log (it is not fatal: the call still goes out).
+    setVolatileTextSink((event) => this.log("warn", event.event, { part: event.part, name: event.name, excerpt: event.excerpt }));
+    // A daily cap the user set (budget.setDailyCap) survives a restart; the option is the fallback.
+    const storedDailyCap = this.bundle ? readDailyCap(this.bundle.broker) : undefined;
+    const dailyCap = storedDailyCap ?? this.opts.globalDailySpendCapMicroUsd;
     const build = new BuildCoordinator({
       projectRuntime,
       modelGateway,
@@ -500,12 +740,15 @@ export class HarnessDaemon {
           }),
       },
       ...(this.multiProjectBroker ? { multiProjectBroker: this.multiProjectBroker } : {}),
-      ...(this.opts.globalDailySpendCapMicroUsd !== undefined
-        ? { globalDailySpendCapMicroUsd: this.opts.globalDailySpendCapMicroUsd }
-        : {}),
+      ...(dailyCap !== undefined ? { globalDailySpendCapMicroUsd: dailyCap } : {}),
       ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
       onEvents: (events) => inProject(() => this.publishBusEvents(events)),
       onActivity: (event, opts) => inProject(() => this.publishActivityEvent(event, opts)),
+      onToolCall: (call) => this.swarm.observeToolCall(call),
+      onKnowledgeCall: {
+        onRequest: (notice) => this.swarm.observeKnowledgeRequest(notice),
+        onDeliver: (notice) => this.swarm.observeKnowledgeDeliver(notice),
+      },
     });
     const steering = new SteeringHandler({
       projectRuntime,
@@ -566,6 +809,7 @@ export class HarnessDaemon {
     this.dailyBackupHelper = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    this.stopBuildActivity();
     this.task.clear();
     let parked = false;
     if (this.task.isActive()) {
@@ -602,6 +846,9 @@ export class HarnessDaemon {
       await this.canvasSessionValue.close();
       this.canvasSessionValue = null;
     }
+    // Reef: write any throttled worker actions still pending, while the project state databases are open.
+    this.swarm.flushPending();
+    this.swarm.dispose();
     const bundle = this.bundle;
     if (bundle) await bundle.queue.drainAndClose();
     const readersClosed = bundle ? bundle.readers.closeAll() : 0;
@@ -738,6 +985,8 @@ export class HarnessDaemon {
     });
     socket.on("close", () => {
       conn.dead = true;
+      if (conn.handshake) clearTimeout(conn.handshake);
+      conn.handshake = null;
       this.hostBridge.unregister(conn.hostConn);
       this.clients.delete(conn);
       this.touchIdle();
@@ -775,11 +1024,15 @@ export class HarnessDaemon {
       return;
     }
     try {
+      // Timing: the synchronous part of a handler blocks the loop, so it is measured on its own (rpc.slow_sync).
+      const startedAt = performance.now();
       const result = this.dispatch(conn, method, paramsWithOperation(record), id);
+      this.noteRpcTiming(method, startedAt, "sync");
       if (isPromise(result)) {
         void result
           .then(
             (value) => {
+              this.noteRpcTiming(method, startedAt, "total");
               if (value === DEFERRED) return;
               try {
                 this.reply(conn, id, value);
@@ -819,6 +1072,7 @@ export class HarnessDaemon {
       return;
     }
     conn.authed = true;
+    this.everAuthed = true;
     if (conn.handshake) clearTimeout(conn.handshake);
     conn.handshake = null;
     this.reply(conn, id, {
@@ -828,6 +1082,7 @@ export class HarnessDaemon {
       capabilities: ["m1", "events", "diff", "build.stop", "host"],
     });
     this.touchIdle();
+    this.scheduleStartupProbes();
   }
 
   /**
@@ -839,6 +1094,8 @@ export class HarnessDaemon {
     const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
     if (method === "projects.summary") return this.projectsSummaryRpc();
     if (method === "projects.setForeground") return this.setForegroundRpc(record);
+    // Handled before project scoping: it names one project and must never fall back to the foreground one.
+    if (method === "build.pauseProject") return this.pauseProjectRpc(record);
     if (method === "models.roles.get") return { roles: readRoleModels(this.requireBundle().broker), available: [...GATEWAY_ROLES] };
     if (method === "models.roles.set") {
       try {
@@ -847,6 +1104,8 @@ export class HarnessDaemon {
         throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid roles");
       }
     }
+    // Handled before project scoping: a cancel names a project but must never open one or fail for an unknown one.
+    if (method === "brownfield.cancel") return this.brownfieldCancelRpc(record);
     if (!isProjectScoped(method)) return this.dispatchInProject(conn, method, record, id);
     const named = typeof record.projectId === "string" && record.projectId.length > 0 ? record.projectId : null;
     const rest = { ...record };
@@ -944,10 +1203,13 @@ export class HarnessDaemon {
     if (method === "run.pause" || method === "lifecycle.power") {
       return handleLifecycleMethod(method, record, this.integrationContext());
     }
+    if (method === "ship.readiness") return this.shipReadinessRpc(record);
     const integrated = handleIntegratedMethod(method, record, this.integrationContext());
     if (integrated.handled) return integrated.result;
     const combination = handleCombinationMethod(method, record, this.combinationContext());
     if (combination.handled) return combination.result;
+    const swarm = handleSwarmMethod(method, record, this.swarm.rpcContext());
+    if (swarm.handled) return swarm.result;
     if (method === "session.ping") return { ok: true };
     if (method === "host.register") return this.hostBridge.register(conn.hostConn, record);
     if (method === "host.respond") return this.hostBridge.respond(record);
@@ -958,18 +1220,15 @@ export class HarnessDaemon {
     if (method === "events.subscribe") return this.subscribe(conn, record);
     if (method === "diff.get") return this.diffGet(conn, record);
     if (method === "stream.credit") return this.credit(conn, record);
-    if (method === "fetchDiffRange") return fetchDiffRange(this.inspectorContext(), record);
-    if (method === "fetchLogChunk") return fetchLogChunk(this.inspectorContext(), record);
-    if (method === "fetchScreenshot") return fetchScreenshot(this.inspectorContext(), record);
-    if (method === "locateLineWindow") return locateLineWindow(this.inspectorContext(), record);
-    if (method === "sliceForTask") return sliceForTask(this.inspectorContext(), record);
-    if (method === "readResult") return readResult(this.inspectorContext(), record);
-    if (method === "reconcile") return reconcileQuestion(this.inspectorContext(), record);
-    if (method === "storeSecret") return storeSecret(this.inspectorContext(), record);
-    if (method === "connections.saveKey") {
-      const params = ConnectionsSaveKeyParamsSchema.parse(record);
-      return saveConnectionKey(this.inspectorContext(), params);
-    }
+    if (method === "fetchDiffRange") return fetchDiffRange(await this.inspectorContext(), record);
+    if (method === "fetchLogChunk") return fetchLogChunk(await this.inspectorContext(), record);
+    if (method === "fetchScreenshot") return fetchScreenshot(await this.inspectorContext(), record);
+    if (method === "locateLineWindow") return locateLineWindow(await this.inspectorContext(), record);
+    if (method === "sliceForTask") return sliceForTask(await this.inspectorContext(), record);
+    if (method === "readResult") return readResult(await this.inspectorContext(), record);
+    if (method === "reconcile") return reconcileQuestion(await this.inspectorContext(), record);
+    if (method === "storeSecret") return storeSecret(await this.inspectorContext(), record);
+    if (method === "connections.saveKey") return this.saveKeyRpc(record);
     if (method === "project.open") return this.openProjectRpc(record);
     if (method === "project.create") return this.createProjectRpc(record);
     if (method === "project.archive") return this.archiveProjectRpc(record, true);
@@ -977,7 +1236,16 @@ export class HarnessDaemon {
     if (method === "project.delete") return this.deleteProjectRpc(record);
     if (method === "project.resetSession") return this.resetSessionRpc();
     if (method === "project.setSandboxOptIn") return this.setSandboxOptInRpc(record);
+    if (method === "sandbox.status") return this.sandboxStatusRpc(await this.sandboxDetector.detect());
+    if (method === "sandbox.reprobe") return this.sandboxStatusRpc(await this.sandboxDetector.reprobe());
     if (method === "undo.execute") return this.undoExecuteRpc(record);
+    if (method === "undo.list") return listUndoableFeatures(await this.undoRpcPort());
+    if (method === "undo.preview") return this.undoPreviewRpc(record);
+    if (method === "discovery.controls") return readDiscoveryControls(this.discoveryControlsPort(), readChatThreadId(record.threadId));
+    if (method === "discovery.setStage")
+      return setDiscoveryStage(this.discoveryControlsPort(), record.stage, readChatThreadId(record.threadId));
+    if (method === "discovery.qa") return readDiscoveryQa(this.discoveryControlsPort());
+    if (method === "brownfield.rescan") return this.brownfieldRescanRpc();
     if (method === "discovery.autopilot") return this.discoveryAutopilotRpc(record);
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
@@ -994,15 +1262,24 @@ export class HarnessDaemon {
       if (method === "dev.clearCheckpoints") return this.devClearCheckpointsRpc(record);
     }
     if (method === "build.resume") return this.buildResumeRpc(record);
+    if (method === "build.permissionAnswer") return this.buildPermissionAnswerRpc(record);
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
     if (method === "chat.send") return this.sendChat(record);
+    if (method === "workspace.scan") return this.workspaceScanRpc(record);
+    if (method === "chat.preview") return this.chatPreviewRpc(record);
+    if (method === "offer.claim") return this.offerClaimRpc(record);
+    if (method === "humanFix.start") return this.humanFixStartRpc(record);
+    if (method === "humanFix.status") return this.humanFixStatusRpc(record);
     if (method === "preview.url") return this.previewUrlRpc();
     if (method === "preview.start") return this.previewStartRpc(record);
     if (method === "preview.pointToFix") return this.previewPointToFixRpc(record);
-    if (method === "connections.list") return listConnections(this.inspectorContext());
+    if (method === "connections.list") return listConnections(await this.inspectorContext());
+    if (method === "budget.status") return this.budgetStatusRpc();
+    if (method === "budget.setCap") return this.budgetSetCapRpc(record);
+    if (method === "budget.setDailyCap") return this.budgetSetDailyCapRpc(record);
     if (method === "connections.usage") return this.usageReceipts(record);
-    if (method === "runProbe") return runProbe(this.inspectorContext(), record);
+    if (method === "runProbe") return runProbe(await this.inspectorContext(), record);
     throw new RpcError(RPC_METHOD_NOT_FOUND, `method not found: ${method}`);
   }
 
@@ -1017,6 +1294,8 @@ export class HarnessDaemon {
       return { stopped: true, state: "STOPPED" };
     }
     if (method === "build.start") {
+      // A build's own probe runs after the startup probe has stored its result, so the two never race.
+      await this.awaitStartupProbesBounded();
       if (this.opts.simTask) {
         if (this.task.current() !== "ACCEPTED" && !this.task.isActive()) {
           this.task.begin(this.opts.simStepMs, () => this.publish("task.state"));
@@ -1133,6 +1412,127 @@ export class HarnessDaemon {
       stateDb: active?.stateDb ? asSqlDb(active.stateDb) : bundle.stateDb,
       emitOutboxEvents: (events) => this.publishBusEvents(events),
     };
+  }
+
+  /** `build.pauseProject {projectId}`: pauses this project only. Its own coordinator and sessions; no fallback to the foreground project. */
+  private async pauseProjectRpc(record: Record<string, unknown>): Promise<unknown> {
+    const projectId = typeof record.projectId === "string" ? record.projectId.trim() : "";
+    if (projectId.length === 0) throw new RpcError(RPC_INVALID_REQUEST, "projectId required: a pause names one project");
+    const resolved = await this.resolveCallProject("build.pauseProject", projectId);
+    if (resolved === null) throw new RpcError(RPC_INVALID_REQUEST, "project is not open");
+    return runInProject(resolved, async () => {
+      const build = this.buildCoordinator;
+      if (!build) throw new RpcError(RPC_INTERNAL_ERROR, "build coordinator is not ready");
+      await build.pauseAll(this.projectRuntime?.activeProject() ?? null, "rpc:build.pauseProject");
+      return { paused: true, projectId: resolved, state: "PAUSED" };
+    });
+  }
+
+  /** `budget.status`: the project's spend against its cap, whether builds are parked for budget, and the allowance. */
+  private async budgetStatusRpc(): Promise<unknown> {
+    const gateway = this.modelGateway;
+    if (!gateway) throw new RpcError(RPC_INTERNAL_ERROR, "model gateway is not ready");
+    const summary = gateway.routingSummary();
+    const daily = this.buildCoordinator?.checkGlobalDailySpendCap(Date.now()) ?? null;
+    return {
+      ...budgetStatusBody({
+        spentMicroUsd: summary.spentMicroUsd,
+        reservedMicroUsd: summary.reservedMicroUsd,
+        capMicroUsd: summary.capMicroUsd,
+        daily,
+        nowMs: Date.now(),
+      }),
+      allowancePct: this.allowancePctFor(summary.activeProvider),
+    };
+  }
+
+  /** `budget.setCap {capMicroUsd}`: raises or sets the project cap and stores it, so it survives a restart. */
+  private async budgetSetCapRpc(record: Record<string, unknown>): Promise<unknown> {
+    const gateway = this.modelGateway;
+    if (!gateway) throw new RpcError(RPC_INTERNAL_ERROR, "model gateway is not ready");
+    let cap: number;
+    try {
+      cap = parseBudgetCapRequest(record);
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid cap");
+    }
+    gateway.setBudgetCapMicroUsd(cap);
+    this.requireBundle().broker.setSetting(BUDGET_CAP_SETTING, cap);
+    return this.budgetStatusRpc();
+  }
+
+  /** `budget.setDailyCap {capMicroUsd}`: sets the daily spend cap on every open project's coordinator, and stores it. */
+  private async budgetSetDailyCapRpc(record: Record<string, unknown>): Promise<unknown> {
+    let cap: number;
+    try {
+      cap = parseBudgetCapRequest(record);
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid cap");
+    }
+    for (const context of this.contexts?.all() ?? []) context.build.setGlobalDailySpendCapMicroUsd(cap);
+    this.requireBundle().broker.setSetting(BUDGET_DAILY_CAP_SETTING, cap);
+    return this.budgetStatusRpc();
+  }
+
+  /**
+   * The allowance percentage for the connection the active provider uses (`conn-<provider>`, the id the build loop
+   * paces under). Never waits: it returns the last reading at once, and refreshes it in the background at most every 30 s.
+   */
+  private allowancePctFor(provider: string | null): number | null {
+    const build = this.buildCoordinator;
+    if (!provider || !build) return null;
+    const connectionId = `conn-${provider}`;
+    const { pct, due } = this.allowanceReadings.peek(connectionId);
+    if (due && this.allowanceReadings.markPending(connectionId)) {
+      const projectId = scopedProjectId() ?? this.projectRuntime?.foregroundProjectId() ?? NO_PROJECT_CONTEXT;
+      void this.refreshAllowance(build, projectId, connectionId, provider);
+    }
+    return pct;
+  }
+
+  private async refreshAllowance(build: BuildCoordinator, projectId: string, connectionId: string, provider: string): Promise<void> {
+    let pct: number | null = null;
+    try {
+      const bridge = build.getAllowancePacing(projectId);
+      await bridge.ensureConnection(connectionId, provider);
+      pct = allowancePctFromTelemetry(await bridge.controller.telemetry(connectionId));
+    } catch (error) {
+      this.log("warn", "allowance reading failed", { connectionId, cause: error instanceof Error ? error.message : "unknown" });
+    }
+    this.allowanceReadings.settle(connectionId, pct);
+  }
+
+  /** Where the desktop updater looks for running builds. EF_BUILD_ACTIVITY_FILE overrides the default (F21). */
+  private buildActivityPath(): string {
+    return process.env.EF_BUILD_ACTIVITY_FILE || path.join(os.homedir(), ".local", "state", "ef-harness", "build-activity.json");
+  }
+
+  private startBuildActivity(): void {
+    this.buildActivityTimer = setInterval(() => this.writeBuildActivity(), 2_000);
+    this.buildActivityTimer.unref();
+  }
+
+  private stopBuildActivity(): void {
+    if (this.buildActivityTimer) clearInterval(this.buildActivityTimer);
+    this.buildActivityTimer = null;
+    // Write idle once on the way out so the updater never reads a leftover busy count.
+    if (this.buildActivityLast > 0) this.writeBuildActivity(0);
+  }
+
+  private writeBuildActivity(forced?: number): void {
+    const builds = forced ?? (this.contexts?.all() ?? []).filter((context) => context.build.isRunning).length;
+    // Idle is not written: a missing or stale file already reads as no builds.
+    if (builds === 0 && this.buildActivityLast === 0) return;
+    this.buildActivityLast = builds;
+    const file = this.buildActivityPath();
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ active: builds > 0, builds, at: Date.now() }));
+      fs.renameSync(tmp, file);
+    } catch (error) {
+      this.log("warn", "build activity write failed", { cause: error instanceof Error ? error.message : "unknown" });
+    }
   }
 
   private statusBody(): unknown {
@@ -1268,6 +1668,8 @@ export class HarnessDaemon {
   }
 
   private async snapshot(): Promise<unknown> {
+    // The runtime section reads the startup probe's stored result, so wait for it rather than report an empty probe.
+    await this.awaitStartupProbesBounded();
     const view = this.task.view(this.windowCount());
     if (Buffer.byteLength(JSON.stringify(view), "utf8") > SNAPSHOT_SECTION_MAX_BYTES) {
       throw new RpcError(RPC_INVALID_REQUEST, "snapshot section exceeds 2 MB");
@@ -1320,6 +1722,10 @@ export class HarnessDaemon {
       nextCursor: null,
     };
     this.compactSnapshotForFrame(payload);
+    // The snapshot is one channel 0 reply: trim its largest lists until it fits the frame budget, and log what was trimmed.
+    const fit = fitSectionsToBudget(payload.sections, Math.floor(JSON_IPC_MAX_BYTES * 0.85));
+    if (fit.trims.length > 0) this.log("warn", "snapshot.trimmed_for_frame_budget", { trims: fit.trims, bytes: fit.bytes });
+    if (!fit.fits) this.log("warn", "snapshot.over_frame_budget", { bytes: fit.bytes });
     return payload;
   }
 
@@ -1346,15 +1752,9 @@ export class HarnessDaemon {
     const runtime = await this.requireProjectRuntime().openProject(parsed);
     // The rest runs in the opened project's scope (fusion M1): it is the foreground now, but a later switch
     // must not redirect what this call started.
-    return runInProject(runtime.projectId, () => {
+    return runInProject(runtime.projectId, async () => {
       if (!this.recoveredProjects.has(runtime.projectId)) this.recoverProject(runtime);
-      const brownfield = maybeRunBrownfieldOnOpen(
-        runtime,
-        this.canvasSessionForProject(runtime),
-        (type, payload) => this.publishBusEvents([{ type, payload }]),
-      );
-      // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
-      this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
+      // Opening never scans the folder or starts the brownfield services: a read runs only on `workspace.scan`.
       const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
       const controller = this.requireDiscoveryController();
       const active = this.requireProjectRuntime().activeProjectSummary();
@@ -1368,7 +1768,6 @@ export class HarnessDaemon {
         },
         discovery: controller.snapshotSectionSync(),
         welcomeBack,
-        ...(brownfield ? { brownfield } : {}),
       };
     });
   }
@@ -1382,16 +1781,9 @@ export class HarnessDaemon {
     });
     // The rest runs in the opened project's scope (fusion M1): it is the foreground now, but a later switch
     // must not redirect what this call started.
-    return runInProject(runtime.projectId, () => {
+    return runInProject(runtime.projectId, async () => {
       this.liveActivity.reset(runtime.projectId);
-      // A project created over a folder that already holds code is an existing repo from the start.
-      const brownfield = maybeRunBrownfieldOnOpen(
-        runtime,
-        this.canvasSessionForProject(runtime),
-        (type, payload) => this.publishBusEvents([{ type, payload }]),
-      );
-      // B1 runs in the background after the L0 scan: index, names, debt, conventions, test health.
-      this.brownfieldServices.start(runtime, (type, payload) => this.publishBusEvents([{ type, payload }]));
+      // Creating never scans the folder either (see openProjectRpc).
       const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
       const controller = this.requireDiscoveryController();
       const active = this.requireProjectRuntime().activeProjectSummary();
@@ -1405,7 +1797,6 @@ export class HarnessDaemon {
         },
         discovery: controller.snapshotSectionSync(),
         welcomeBack,
-        ...(brownfield ? { brownfield } : {}),
       };
     });
   }
@@ -1457,6 +1848,72 @@ export class HarnessDaemon {
     return { projectId, deleted: true, removedLinks, removedStateDb };
   }
 
+  /** The folder's repository and state database, for the read-only undo inventory (`undo.list`, `undo.preview`). */
+  private async undoRpcPort(): Promise<UndoRpcPort> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return {
+      repo: runtime.workspaceDir,
+      stateFile: resolveProjectPaths(runtime.projectId, this.opts.profileDir).databasePath,
+    };
+  }
+
+  private async undoPreviewRpc(params: Record<string, unknown>): Promise<unknown> {
+    const featureId = typeof params.featureId === "string" ? params.featureId.trim() : "";
+    if (featureId.length === 0) throw new RpcError(RPC_INVALID_REQUEST, "undo.preview requires featureId");
+    return previewFeatureUndo(await this.undoRpcPort(), featureId);
+  }
+
+  /** The window's discovery controls read and drive the same controller the chat uses. */
+  private discoveryControlsPort(): DiscoveryControlsPort {
+    const controller = this.requireDiscoveryController();
+    return {
+      ensureProject: () => controller.ensureProject(),
+      buildDepthRuntime: (runtime, catalogData, threadId) => controller.buildDepthRuntime(runtime, catalogData, "", threadId),
+      readActiveCard: () => controller.readActiveCard(),
+    };
+  }
+
+  /**
+   * `workspace.scan {path}`: the one explicit brownfield read (the discovery question asks for it; opening never does). The
+   * path must be an existing folder. See runWorkspaceScan for the bounds (skips, 20k files, 10 s, partial result).
+   */
+  private async workspaceScanRpc(params: Record<string, unknown>): Promise<unknown> {
+    const requested = typeof params.path === "string" ? params.path.trim() : "";
+    if (requested.length === 0) throw new RpcError(RPC_INVALID_REQUEST, "workspace.scan requires a path");
+    const scanPath = path.resolve(requested);
+    if (!fs.existsSync(scanPath) || !fs.statSync(scanPath).isDirectory()) {
+      throw new RpcError(RPC_INVALID_REQUEST, `workspace.scan: not a folder: ${scanPath}`);
+    }
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return runWorkspaceScan({
+      runtime,
+      canvasSession: this.canvasSessionForProject(runtime),
+      emit: this.brownfieldEmit(),
+      scanPath,
+    });
+  }
+
+  /**
+   * `brownfield.rescan`: runs the brownfield pass again for this folder's project (the X-Ray retry). A pass already
+   * running is reused, and an unchanged repository is skipped by the service itself.
+   */
+  private async brownfieldRescanRpc(): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    this.brownfieldServices.start(runtime, this.brownfieldEmit());
+    return { started: true, projectId: runtime.projectId };
+  }
+
+  /**
+   * `brownfield.cancel`: cooperatively cancels the active brownfield pass for the scoped (or foreground) project.
+   * Idempotent when no pass is running; never starts a project or a scan.
+   */
+  private brownfieldCancelRpc(params: Record<string, unknown>): { readonly cancelled: boolean; readonly projectId: string | null } {
+    const named = typeof params.projectId === "string" && params.projectId.length > 0 ? params.projectId : null;
+    const projectId = named ?? scopedProjectId() ?? this.projectRuntime?.foregroundProjectId() ?? null;
+    if (projectId === null) return { cancelled: false, projectId: null };
+    return { cancelled: this.brownfieldServices.cancel(projectId), projectId };
+  }
+
   private async undoExecuteRpc(params: Record<string, unknown>): Promise<unknown> {
     const runtime = await this.requireDiscoveryController().ensureProject();
     const featureId = typeof params.featureId === "string" && params.featureId.trim().length > 0 ? params.featureId.trim() : null;
@@ -1466,11 +1923,11 @@ export class HarnessDaemon {
     const stateFile = resolveProjectPaths(runtime.projectId, this.opts.profileDir).databasePath;
     const engine = new FeatureUndoEngine({ repo: runtime.workspaceDir, stateFile });
     try {
-      const result = await engine.execute(featureId, {
-        apply: params.confirmed !== false,
-        dataHandling: "keep_dormant",
-      });
-      return { ok: true, undone: true, result };
+      const result = await engine.execute(
+        featureId,
+        undoChoiceFor({ apply: params.confirmed !== false, includeDependents: params.includeDependents === true }),
+      );
+      return { ...undoOutcome(result), result };
     } finally {
       engine.close();
     }
@@ -1574,12 +2031,13 @@ export class HarnessDaemon {
       attachmentNote.length > 0 ? `${parsed.freeText ?? ""}${attachmentNote}`.trim() : parsed.freeText;
     const res = await this.requireDiscoveryController().answer({
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
+      ...(parsed.threadId !== undefined ? { threadId: parsed.threadId } : {}),
       questionId: parsed.questionId,
       ...(parsed.optionsVersion !== undefined ? { optionsVersion: parsed.optionsVersion } : {}),
       ...(parsed.selectedOptionIds !== undefined ? { selectedOptionIds: parsed.selectedOptionIds } : {}),
       ...(freeText !== undefined ? { freeText } : {}),
     });
-    this.maybeTriggerPipelineAfterDiscovery();
+    this.maybeTriggerPipelineAfterDiscovery(parsed.threadId ?? null);
     return receipts.length > 0 ? { ...res, attachments: receipts } : res;
   }
 
@@ -1613,34 +2071,33 @@ export class HarnessDaemon {
   }
 
   private async planGetRpc(params: Record<string, unknown>): Promise<unknown> {
-    PlanGetParamsSchema.parse(withoutOperation(params));
+    // `noWait` is read here, not in the shared schema: it does not change what the plan is, only whether the read waits.
+    const { noWait, ...schemaParams } = withoutOperation(params);
+    PlanGetParamsSchema.parse(schemaParams);
     const runtime = await this.requireDiscoveryController().ensureProject();
     const orchestrator = this.requirePipelineOrchestrator();
-    return orchestrator.getPlanDetails(runtime);
+    return orchestrator.getPlanDetails(runtime, { noWait: noWait === true });
   }
 
-  private async setSandboxOptInRpc(params: Record<string, unknown>): Promise<unknown> {
-    const enabled = params.enabled === true;
-    const runtime = await this.requireDiscoveryController().ensureProject();
-    runtime.stateDb.setMeta("sandbox_run_unsandboxed", enabled ? "true" : "false");
-    const probed = await openEnforcingSelector(enabled);
-    return {
-      ok: true,
-      tier: probed.tier,
-      provider: probed.provider,
-      unsandboxedOptIn: probed.unsandboxedOptIn,
-    };
+  /**
+   * `project.setSandboxOptIn`. Running without a sandbox is no longer an option: every checkout is isolated in its own
+   * worktree. The call stays so older clients keep working: it probes the isolation and answers `unsandboxedOptIn`
+   * as false. That field is deprecated and always false; it stays only so older clients keep parsing the reply.
+   */
+  private async setSandboxOptInRpc(_params: Record<string, unknown>): Promise<unknown> {
+    await this.requireDiscoveryController().ensureProject();
+    const probed = await openEnforcingSelector();
+    return { ok: true, tier: probed.tier, provider: probed.provider, unsandboxedOptIn: false };
   }
 
   private async probeProjectSandbox(
-    runtime: ActiveProjectRuntime,
+    _runtime: ActiveProjectRuntime,
   ): Promise<{ readonly tier: string; readonly provider: string | null; readonly unsandboxedOptIn: boolean }> {
-    const optedIn = runtime.stateDb.getMeta("sandbox_run_unsandboxed") === "true";
     try {
-      const probed = await openEnforcingSelector(optedIn);
-      return { tier: probed.tier, provider: probed.provider, unsandboxedOptIn: probed.unsandboxedOptIn };
+      const probed = await openEnforcingSelector();
+      return { tier: probed.tier, provider: probed.provider, unsandboxedOptIn: false };
     } catch {
-      return { tier: optedIn ? "UNSANDBOXED" : "none", provider: null, unsandboxedOptIn: optedIn };
+      return { tier: "none", provider: null, unsandboxedOptIn: false };
     }
   }
 
@@ -1709,6 +2166,22 @@ export class HarnessDaemon {
     const fromStage = isResumeStage(params.fromStage) ? params.fromStage : undefined;
     this.devResumeController().clear(fromStage);
     return { cleared: true };
+  }
+
+  /** The user's answer to a shell ask the runtime raised during a build task (allow or deny). */
+  private async buildPermissionAnswerRpc(params: Record<string, unknown>): Promise<unknown> {
+    let parsed: PermissionAnswerParams;
+    try {
+      parsed = parsePermissionAnswer(params);
+    } catch (error) {
+      // JSON-RPC invalid params (-32602): a method-level error the caller can read, not a protocol-level invalid request.
+      throw new RpcError(-32_602, error instanceof Error ? error.message : String(error));
+    }
+    try {
+      return await this.requireBuildCoordinator().answerPermission(parsed.attemptId, parsed.requestId, parsed.decision);
+    } catch (error) {
+      throw new RpcError(RPC_INTERNAL_ERROR, error instanceof Error ? error.message : String(error));
+    }
   }
 
   private async buildResumeRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -1796,6 +2269,59 @@ export class HarnessDaemon {
     return applyResumeOffset(result, resumeFrom);
   }
 
+  /**
+   * `chat.preview`: what a steering message would hold and what would keep running, computed without applying it. The
+   * composer shows it as a card; Apply is a real `chat.send` of the same text.
+   */
+  private async chatPreviewRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const text = typeof params.text === "string" ? params.text : "";
+    const target = typeof params.target === "string" && params.target.length > 0 ? params.target : undefined;
+    return this.requireSteeringHandler().previewChatMessage(runtime, text, target);
+  }
+
+  /**
+   * `offer.claim {kind}`: the window asks before it offers the starter, the welcome-back, or runs Resume. Two windows on one
+   * project both ask; the first claim for the (kind, run) wins (MUST 6).
+   */
+  private async offerClaimRpc(params: Record<string, unknown>): Promise<unknown> {
+    const kind = readOfferKind(params);
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return claimOffer(runtime.stateDb, kind);
+  }
+
+  /** The human-fix host for the open project: its checkout, its own state DB, and the verifier the daemon was given. */
+  private async humanFixHost(): Promise<{ readonly repo: string; readonly stateFile: string; readonly verifier: HumanFixVerifier }> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    return {
+      repo: runtime.workspaceDir,
+      stateFile: path.join(path.dirname(runtime.stateDbPath), "human-fix.db"),
+      verifier: this.opts.humanFixVerifier ?? unconnectedCleanVerifier,
+    };
+  }
+
+  /** `humanFix.start {taskId, entry?, message?, paths?}` (MUST 2): the person's edits are verified clean. */
+  private async humanFixStartRpc(params: Record<string, unknown>): Promise<unknown> {
+    return runHumanFixStart(await this.humanFixHost(), params);
+  }
+
+  /**
+   * `ship.readiness {repoPath?, remote?}` (MUST 3): whether the branch can ship (a remote, and GitHub signed in). Defaults to the
+   * open project's checkout. The ports are the daemon's git and GitHub CLI probes, or a test's named doubles.
+   */
+  private async shipReadinessRpc(params: Record<string, unknown>, ports: ShipGitPorts = defaultShipGitPorts()): Promise<unknown> {
+    const active = this.projectRuntime?.activeProject() ?? null;
+    const repoPath = typeof params.repoPath === "string" && params.repoPath.length > 0 ? params.repoPath : (active?.workspaceDir ?? "");
+    if (repoPath.length === 0) throw new Error("ship.readiness needs a repoPath or an open project");
+    const remote = typeof params.remote === "string" ? params.remote : undefined;
+    return shipReadiness({ repoPath, ...(remote !== undefined ? { remote } : {}) }, ports);
+  }
+
+  /** `humanFix.status {taskId}`: where a task stands in its human fix. */
+  private async humanFixStatusRpc(params: Record<string, unknown>): Promise<unknown> {
+    return runHumanFixStatus(await this.humanFixHost(), params);
+  }
+
   private async replayFinishedChat(opId: string | null, resumeFrom: ResumeFromOffset | null = null): Promise<unknown> {
     if (opId === null && resumeFrom === null) return null;
     const controller = this.requireDiscoveryController();
@@ -1866,7 +2392,20 @@ export class HarnessDaemon {
     if (effectiveText.length === 0) {
       return { accepted: false, messages: controller.listChatMessages(), reply: null };
     }
-    const result = await this.runChatTurn(runtime, { opId, text: effectiveText, target, mode: this.chatModeFor(runtime) });
+    // The Canvas or Preview target the window holds (P1.3), named in the turn's text. A malformed one is dropped.
+    const pointed = readSelectTarget(params.selectTarget);
+    // The chat thread (OpenCode session) the message came from: scopes the discovery transcript it is judged against.
+    const threadId = readChatThreadId(params.threadId);
+    const result = await this.runChatTurn(
+      runtime,
+      {
+        opId,
+        text: withSelectTarget(effectiveText, pointed, 4_000),
+        target,
+        mode: this.chatModeFor(runtime),
+      },
+      threadId,
+    );
     const withWorkItem = workItemId !== null ? { ...result, workItemId } : result;
     return receipts.length > 0 ? { ...withWorkItem, attachments: receipts } : withWorkItem;
   }
@@ -1878,7 +2417,11 @@ export class HarnessDaemon {
   }
 
   /** Runs (or re-runs, with the same op id) one chat turn of the given mode. Never throws for a model failure. */
-  private async runChatTurn(runtime: ActiveProjectRuntime, replay: ChatTurnReplay): Promise<Record<string, unknown>> {
+  private async runChatTurn(
+    runtime: ActiveProjectRuntime,
+    replay: ChatTurnReplay,
+    threadId: string | null = null,
+  ): Promise<Record<string, unknown>> {
     const { opId, text: effectiveText, target, mode } = replay;
     const controller = this.requireDiscoveryController();
     const projectRuntime = this.requireProjectRuntime();
@@ -1887,14 +2430,15 @@ export class HarnessDaemon {
       projectId: runtime.projectId,
       kind: mode === "steering" ? "steering_turn" : "discovery_turn",
       opId,
-      payload: { text: effectiveText, target, mode },
+      // The thread is recorded on the claim so a crash recovery replays the turn into the same chat.
+      payload: { text: effectiveText, target, mode, threadId },
     });
     this.liveOps.add(opId);
     this.thinkingCheckpointer?.begin(runtime.projectId, opId);
     try {
       let result: Record<string, unknown>;
       if (mode === "discovery") {
-        result = await this.runDiscoveryTurn(runtime, effectiveText, target, opId);
+        result = await this.runDiscoveryTurn(runtime, effectiveText, target, opId, threadId);
       } else if (mode === "steering") {
         const steeringResult = await this.requireSteeringHandler().handleChatMessage(
           runtime,
@@ -1916,6 +2460,13 @@ export class HarnessDaemon {
       return result;
     } catch (error) {
       if (this.stopped) throw error;
+      if (isNoReplyCause(error)) {
+        // No usable key: the turn keeps its saved notice, and the RPC fails so the composer shows the reason.
+        const noReply = chatNoReplyError(error);
+        projectRuntime.completeAssistantTurn(opId, { text: noReply.transcriptText, target });
+        this.releaseClaim(claims, claim, "failed");
+        throw noReply;
+      }
       // A model or provider failure ends the turn with an honest message; the user's message stays saved.
       const safe = safeChatFailure(error);
       this.log("error", `${mode} turn failed`, {
@@ -1952,10 +2503,11 @@ export class HarnessDaemon {
     text: string,
     target: string | null,
     opId: string,
+    threadId: string | null,
   ): Promise<Record<string, unknown>> {
     const controller = this.requireDiscoveryController();
-    const res = await controller.handleUserMessage(text, target, opId);
-    this.maybeTriggerPipelineAfterDiscovery();
+    const res = await controller.handleUserMessage(text, target, opId, threadId);
+    this.maybeTriggerPipelineAfterDiscovery(threadId);
     return {
       ...res,
       ...this.chatEnvelope(runtime, res.reply, res.questionCard ?? null, res.turnId ?? null),
@@ -1981,12 +2533,7 @@ export class HarnessDaemon {
       };
     }
     if (!modelGateway.routingSummary().configured) {
-      projectRuntime.completeAssistantTurn(opId, { text: NO_PROVIDER_KEY_NOTICE, target });
-      return {
-        accepted: true,
-        messages: controller.listChatMessages(),
-        ...this.chatEnvelope(runtime, null, null, begun.assistant.id),
-      };
+      throw chatNoReplyError(null);
     }
     this.publishDiscoveryEvents([
       {
@@ -2042,7 +2589,7 @@ export class HarnessDaemon {
       projectRuntime,
       isLive: (opId) => this.liveOps.has(opId) || (this.opDeduper?.has(opId) ?? false),
       isPipelineRunning: () => this.pipelineOrchestrator?.isRunning() ?? false,
-      replayChatTurn: (runtime, replay) => this.runChatTurn(runtime, replay),
+      replayChatTurn: (runtime, replay) => this.runChatTurn(runtime, replay, replay.threadId ?? null),
       adopt: (opId, promise) => {
         this.liveOps.add(opId);
         const done = promise.finally(() => this.liveOps.delete(opId));
@@ -2053,7 +2600,7 @@ export class HarnessDaemon {
         void runtime;
         return this.requirePipelineOrchestrator().resumeFromCheckpoint();
       },
-      emit: (type, payload) => this.publishBusEvents([{ type, payload }]),
+      emit: this.brownfieldEmit(),
       log: (level, msg, fields) => this.log(level, msg, fields),
     });
   }
@@ -2086,6 +2633,17 @@ export class HarnessDaemon {
         projectId: runtime.projectId,
         cause: error instanceof Error ? error.message : "unknown",
       });
+    }
+  }
+
+  /** A failed save comes back as a readable `failed` outcome, not an RPC error, so the settings window can say why (BUG-043). */
+  private async saveKeyRpc(record: Record<string, unknown>): Promise<unknown> {
+    const rawKey = typeof record.rawKey === "string" ? record.rawKey : "";
+    try {
+      const params = ConnectionsSaveKeyParamsSchema.parse(record);
+      return await saveConnectionKey(await this.inspectorContext(), params);
+    } catch (error) {
+      return saveKeyFailure(error, rawKey);
     }
   }
 
@@ -2182,7 +2740,7 @@ export class HarnessDaemon {
    * work there; every committed object still lives in the project repository, so the diff is taken
    * between the attempt's `base_commit` and its candidate sha.
    */
-  private liveDiff(): {
+  private async liveDiff(): Promise<{
     readonly file: string;
     readonly insertions: number;
     readonly deletions: number;
@@ -2191,7 +2749,7 @@ export class HarnessDaemon {
       readonly header: string;
       readonly lines: readonly { readonly kind: string; readonly text: string }[];
     }[];
-  } | null {
+  } | null> {
     if (this.opts.simTask) return null;
     const runtime = this.projectRuntime?.activeProject() ?? null;
     if (!runtime) return null;
@@ -2208,17 +2766,13 @@ export class HarnessDaemon {
       return null;
     }
     if (row === undefined || typeof row.base !== "string" || typeof row.sha !== "string") return null;
-    const out = spawnSync("git", ["-C", runtime.workspaceDir, "diff", `${row.base}..${row.sha}`], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 20_000,
-    });
-    if (out.status !== 0 || typeof out.stdout !== "string") return null;
-    return parseDiffText(out.stdout);
+    const out = await readAttemptDiff(runtime.workspaceDir, row.base, row.sha);
+    if (out === null) return null;
+    return parseDiffText(out);
   }
 
-  private diffGet(conn: Conn, params: Record<string, unknown>): unknown {
-    const live = this.liveDiff();
+  private async diffGet(conn: Conn, params: Record<string, unknown>): Promise<unknown> {
+    const live = await this.liveDiff();
     const diff = live ?? this.task.diff();
     const view = this.task.view(this.windowCount());
     const requested = typeof params.file === "string" ? params.file : diff.file;
@@ -2299,7 +2853,7 @@ export class HarnessDaemon {
     this.broadcastEvents([event]);
   }
 
-  private maybeTriggerPipelineAfterDiscovery(): void {
+  private maybeTriggerPipelineAfterDiscovery(threadId: string | null = null): void {
     if (this.opts.autoTriggerPipeline === false || this.stopped) return;
     const controller = this.discoveryController;
     const orchestrator = this.pipelineOrchestrator;
@@ -2307,12 +2861,17 @@ export class HarnessDaemon {
     if (!controller || !orchestrator || !runtime || runtime.phase !== "discovering") return;
     const readiness = controller.snapshotSectionSync().readiness;
     if (readiness && readiness.canStart.ready) {
-      orchestrator.triggerAutoIfReady(readiness);
+      orchestrator.triggerAutoIfReady(readiness, threadId);
     }
   }
 
   private publishBusEvents(events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[]): void {
-    this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
+    try {
+      this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
+    } finally {
+      // Mirrors every persisted bus item into the Reef log. observeBus never throws and skips swarm.event items.
+      this.swarm.observeBus(events);
+    }
   }
 
   private noteDiscoveryRunning(): void {
@@ -2337,6 +2896,8 @@ export class HarnessDaemon {
         buffer: this.liveActivity,
         persist: (item) => this.publishBusEvents([item]),
         broadcast: (item) => {
+          // Only ephemeral activity lands here (it never reaches publishBusEvents), so the swarm sees it once, here.
+          this.swarm.observeBus([item]);
           this.broadcastEvents([
             {
               seq: this.latestSeq(),
@@ -2357,6 +2918,8 @@ export class HarnessDaemon {
   private publishDiscoveryEvents(
     events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[],
   ): void {
+    // Discovery cards, readiness and answers reach the Reef log here; observeBus never throws.
+    this.swarm.observeBus(events);
     const bundle = this.bundle;
     if (!bundle || events.length === 0) return;
     if (bundle.project.mode !== "readwrite") {
@@ -2381,6 +2944,25 @@ export class HarnessDaemon {
       }
       this.broadcastEvents(ephemeral);
       return;
+    }
+    // The 5-second stage heartbeat (a live timer for the window) and the live "pipeline.activity" lines are broadcast only: stored,
+    // they would write an outbox row and a board snapshot every few seconds for the whole run.
+    const isHeartbeat = (item: { readonly type: string; readonly payload: Record<string, unknown> }): boolean =>
+      (item.type === "pipeline.stage" && item.payload.status === "running") || item.type === "pipeline.activity";
+    const heartbeats = events.filter(isHeartbeat);
+    if (heartbeats.length > 0) {
+      this.broadcastEvents(
+        heartbeats.map((item) => ({
+          seq: this.latestSeq(),
+          id: crypto.randomUUID(),
+          type: item.type,
+          payload: item.payload,
+          ephemeral: true,
+          projectId: this.eventProjectId(item.payload),
+        })),
+      );
+      events = events.filter((item) => !isHeartbeat(item));
+      if (events.length === 0) return;
     }
     const stored: StoredEvent[] = [];
     for (const item of events) {
@@ -2698,6 +3280,8 @@ export class HarnessDaemon {
     if (this.stopped || this.opts.idleMs <= 0) return;
     if (this.windowCount() === 0 && !this.task.isActive() && !this.hasActiveRealWork()) {
       const exitProcess = this.opts.exitProcess;
+      // Until the first window authenticates, the longer initial wait applies, so a pre-started daemon outlives a slow window.
+      const delay = this.everAuthed ? this.opts.idleMs : Math.max(this.opts.idleMs, this.opts.initialIdleMs ?? this.opts.idleMs);
       this.idleTimer = setTimeout(() => {
         void this.shutdown("idle").then(
           () => {
@@ -2707,7 +3291,7 @@ export class HarnessDaemon {
             exitProcess?.(1);
           },
         );
-      }, this.opts.idleMs);
+      }, delay);
     }
   }
 
@@ -2727,11 +3311,11 @@ export class HarnessDaemon {
     return this.requireBundle().stateDb;
   }
 
-  private inspectorContext(): InspectorInboxContext {
+  private async inspectorContext(): Promise<InspectorInboxContext> {
     const bundle = this.requireBundle();
     const runtime = this.projectRuntime?.activeProject() ?? null;
     const fixture = this.task.diff();
-    const live = this.liveDiff();
+    const live = await this.liveDiff();
     // `state` is the connection-shaped view an inspector RPC can prepare on; `project` is the full
     // project state db. Passing the project db as `state` was both a type error and the wrong scope.
     return {
@@ -2742,6 +3326,13 @@ export class HarnessDaemon {
       diffFile: live?.file ?? fixture.file,
       diffHunks: live?.hunks ?? fixture.hunks,
     };
+  }
+
+  /** Logs a handler that held the loop (sync) or took too long to answer (total). Cheap: one comparison unless slow. */
+  private noteRpcTiming(method: string, startedAt: number, phase: "sync" | "total"): void {
+    const ms = performance.now() - startedAt;
+    if (ms <= RPC_SLOW_MS) return;
+    this.log("warn", phase === "sync" ? "rpc.slow_sync" : "rpc.slow", { method, ms: Math.round(ms) });
   }
 
   private replyFailure(conn: Conn, id: unknown, error: unknown): void {
@@ -2862,6 +3453,21 @@ export class HarnessDaemon {
     this.touchIdle();
   }
 
+  /** Bus publish for brownfield passes. A failed step is also written to harnessd.jsonl with its step, code and message. */
+  private brownfieldEmit(): (type: string, payload: Record<string, unknown>) => void {
+    return (type, payload) => {
+      if (type === "brownfield.step.failed") {
+        this.log("error", "brownfield.step.failed", {
+          projectId: payload.projectId,
+          step: payload.step,
+          code: payload.code ?? null,
+          message: payload.message,
+        });
+      }
+      this.publishBusEvents([{ type, payload }]);
+    };
+  }
+
   private log(level: string, msg: string, fields: Record<string, unknown> = {}): void {
     const file = logFilePath(this.opts.profileDir);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -2936,6 +3542,13 @@ function withoutOperation(params: Record<string, unknown>): Record<string, unkno
   const next = { ...params };
   delete next.op_id;
   return next;
+}
+
+/** The chat thread id a plugin sends (its OpenCode session id), or null when the request carries none or a malformed one. */
+function readChatThreadId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : null;
 }
 
 function paramsWithOperation(record: Record<string, unknown>): unknown {

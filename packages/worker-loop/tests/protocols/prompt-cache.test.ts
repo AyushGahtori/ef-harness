@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — Anthropic cache breakpoints: puts a breakpoint on the conversation tail, turning a string message into a cached text bl
 import { describe, expect, it } from "vitest";
 import {
   AnthropicBreakpointBudget,

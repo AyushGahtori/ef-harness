@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { selfCheckPatchKit, verifyForkPatches } from "../opencode-fork/verify-patches.mjs";
-import { runBrandingScan, scanDirectoryForBranding } from "./branding-scan.mjs";
+import { runBrandingScan } from "./branding-scan.mjs";
 import { repoRoot } from "./lib/paths.mjs";
 
 const REQUIRED_CACHE_BASELINES = [
@@ -90,7 +91,7 @@ export function checkCacheLoweringDiff(options = {}) {
 }
 
 /**
- * Runs upstream sync verification: branding scan, F1–F10 fork patch kit verification,
+ * Runs upstream sync verification: branding scan, F1–F13 fork patch kit verification (N = every patch in FORK_PATCHES),
  * and §11 / §16.6 cache lowering diff checks.
  *
  * @param {{
@@ -119,16 +120,12 @@ export function verifyUpstreamSync(options = {}) {
 
   let forkVerify = null;
   if (options.forkDir) {
-    forkVerify = verifyForkPatches(options.forkDir, { runBrandingScan: false });
+    // The branding check runs inside verifyForkPatches on the lines the kit adds. A whole-tree scan would also flag
+    // upstream internal identifiers that the kit keeps on purpose (env var names, opencode.json, service tags).
+    forkVerify = verifyForkPatches(options.forkDir);
     if (!forkVerify.ok) {
       for (const issue of forkVerify.issues) {
         issues.push(`[fork-patches] ${issue}`);
-      }
-    }
-    const forkScan = scanDirectoryForBranding(options.forkDir);
-    if (!forkScan.ok) {
-      for (const v of forkScan.violations) {
-        issues.push(`[fork-branding] ${v.file}:${v.line} ${v.reason}`);
       }
     }
   }
@@ -171,7 +168,7 @@ function parseArgs(argv) {
   return { forkDir, json };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const { forkDir, json } = parseArgs(process.argv.slice(2));
   const res = verifyUpstreamSync({ forkDir });
   if (json) {

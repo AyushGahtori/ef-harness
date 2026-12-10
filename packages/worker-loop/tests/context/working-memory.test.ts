@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — notes.update working memory: applies section updates and JSON patches, and restores the snapshot from turn_log
 import { describe, expect, it } from "vitest";
 import {
   TokenEstimator,

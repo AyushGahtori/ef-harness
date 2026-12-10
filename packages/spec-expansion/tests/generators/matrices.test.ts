@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — matrix generators: canonicalizes cell keys with RFC 8785
 import { describe, expect, it } from "vitest";
 
 import {

@@ -1,4 +1,5 @@
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
+import { productDecisions } from "./product-decisions.js";
 
 /** Bump when the guide or the section list changes. */
 export const NARRATIVE_PROMPT_VERSION = "narrative-writer@1";
@@ -97,13 +98,12 @@ function isPaymentFlow(flow: NarrativeFacts["flows"][number], facts: NarrativeFa
 export function narrativeSections(facts: NarrativeFacts): NarrativeSectionPlan[] {
   const sections: Omit<NarrativeSectionPlan, "order">[] = [];
   if (facts.features.length > 0 || facts.decisions.length > 0) {
-    const purpose = facts.decisions.filter((item) => /purpose|audience|persona|target/i.test(`${item.id} ${item.title}`));
     sections.push({
       slug: "overview",
       title: "Overview",
       kind: "overview",
       context: {
-        purposeAndAudience: purpose.length > 0 ? purpose : facts.decisions.slice(0, 4),
+        purposeAndAudience: productDecisions(facts.decisions),
         features: facts.features,
         stack: facts.stack,
       },
@@ -312,7 +312,7 @@ function deriveSection(section: NarrativeSectionPlan, facts: NarrativeFacts, kno
   const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
   switch (section.kind) {
     case "overview": {
-      for (const decision of facts.decisions.filter((item) => /purpose|audience|persona|target/i.test(`${item.id} ${item.title}`))) {
+      for (const decision of productDecisions(facts.decisions)) {
         add(`${decision.title}: ${oneLine(decision.text.length > 0 ? decision.text : decision.title)}`, [decision.id]);
       }
       if (facts.features.length > 0) {
@@ -326,7 +326,8 @@ function deriveSection(section: NarrativeSectionPlan, facts: NarrativeFacts, kno
     case "flow": {
       const flow = facts.flows.find((item) => item.id === section.flowId);
       if (flow === undefined) break;
-      const steps = flow.steps.map((step, index) => `${String(index + 1)}. ${step.actor} ${oneLine(step.action)}${step.contract === undefined ? "" : ` through ${step.contract}`}${step.entity === undefined ? "" : ` on ${step.entity}`}.`);
+      // The prose names no ids; the step's contract and entity are cited instead, and the reader sees them under Sources.
+      const steps = flow.steps.map((step, index) => `${String(index + 1)}. ${step.actor} ${oneLine(step.action)}.`);
       add(`${flow.title} runs in ${String(flow.steps.length)} ${flow.steps.length === 1 ? "step" : "steps"}. ${steps.join(" ")}`, [flow.id, ...flow.steps.flatMap((step) => [step.contract, step.entity])]);
       if (flow.failureModes.length > 0) add(`What can go wrong: ${flow.failureModes.map(oneLine).join("; ")}.`, [flow.id]);
       break;

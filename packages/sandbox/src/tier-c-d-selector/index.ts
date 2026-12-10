@@ -41,9 +41,9 @@ export type { HostSandboxSelectorOptions } from "./host-selector.js";
 export { SandboxTierSelector, TIER_INSUFFICIENT_OFFERS } from "./selector.js";
 export type { ExecutionOutcome, ResolveDecision, SelectorDependencies } from "./selector.js";
 export { TierCBroker } from "./tier-c-broker.js";
+export type { BrokerResult, TierCBrokerApi } from "./tier-c-broker.js";
 export {
   TIER_C_CAPABILITIES,
-  TIER_C_MARKER,
   TierCRestrictedTokenProvider,
   createSyntheticCapabilitySid,
 } from "./tier-c-provider.js";
@@ -80,3 +80,18 @@ export type {
   WindowsJobManager,
   WrappedProcessHandle,
 } from "./types.js";
+export {
+  SandboxTierDetector,
+  detectSandboxTiers,
+  enforcingVerdictOf,
+  hostTierAvailabilityProbe,
+} from "./startup-detection.js";
+export type {
+  DetectSandboxTiersInput,
+  EnforcingVerdict,
+  SandboxTierDetection,
+  TierAvailability,
+  TierAvailabilityProbe,
+  TierOutcome,
+  TierVerdictRow,
+} from "./startup-detection.js";

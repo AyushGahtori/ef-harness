@@ -1,3 +1,4 @@
+// covers: AREA-DESKTOP — updater park: downloads quietly while workers run, parks and flushes the WAL before quitAndInstall, refuses unverified backups
 import { describe, expect, it } from "vitest";
 import {
   BackupNotVerifiedError,

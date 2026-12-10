@@ -13,7 +13,7 @@ import type {
   StaticAuditGatePort,
   TasteReviewerPort,
 } from "./ports.js";
-import { captureActiveUiPlaywright, frameFromPng } from "./playwright-capture.js";
+import { captureActiveUiPlaywright, frameFromPng, type ActiveUiCapture } from "./playwright-capture.js";
 import { runTokenDisciplineStage } from "./token-discipline-stage.js";
 import { ThreeWidthLayoutAndTapTargetChecker } from "./three-width-tap-target-checker.js";
 import type {
@@ -51,6 +51,8 @@ export interface UiConsistencyPipelineDeps {
   readonly baseline?: BeforeAfterBaselinePort;
   readonly tasteReviewer?: TasteReviewerPort;
   readonly cas?: CasStorePort;
+  /** Defaults to the real Playwright capture. Tests can pass a fixture capture. */
+  readonly capture?: () => Promise<ActiveUiCapture>;
 }
 
 export class UiConsistencyPipeline {
@@ -58,12 +60,14 @@ export class UiConsistencyPipeline {
   private readonly threeWidth = new ThreeWidthLayoutAndTapTargetChecker();
   private readonly rhythm = new CrossScreenRhythmAuditor();
   private readonly injectedCas: CasStorePort | null;
+  private readonly capture: () => Promise<ActiveUiCapture>;
   private readonly deps: Required<
     Pick<UiConsistencyPipelineDeps, "staticAudit" | "tokenLint" | "brandAssets" | "baseline" | "tasteReviewer">
   >;
 
   constructor(deps: UiConsistencyPipelineDeps = {}) {
     this.injectedCas = deps.cas ?? null;
+    this.capture = deps.capture ?? captureActiveUiPlaywright;
     this.deps = {
       staticAudit: deps.staticAudit ?? defaultConsumedPorts.staticAudit,
       tokenLint: deps.tokenLint ?? defaultConsumedPorts.tokenLint,
@@ -92,7 +96,7 @@ export class UiConsistencyPipeline {
     if (!cas) throw new Error("ui consistency pipeline has no CAS store");
     const landed = opened?.store;
     try {
-      const captured = await captureActiveUiPlaywright();
+      const captured = await this.capture();
       const pngIds: string[] = [];
       if (landed) {
         for (const shot of captured.screenshots) {

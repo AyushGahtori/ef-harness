@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — TextMatchNormalizer: folds whitespace, case, quotes, apostrophes, and separators in normalized mode
 import { describe, expect, it } from "vitest";
 import { TextMatchNormalizer } from "../../src/ui-contract/index.js";
 

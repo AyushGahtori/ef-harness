@@ -34,5 +34,18 @@ export function openStateDatabase(filename: string): DatabaseSync {
   if (!existing || Number(existing.c) === 0) {
     db.exec(fs.readFileSync(stateSchemaPath(), "utf8"));
   }
+  ensureTurnThreadColumn(db);
   return db;
+}
+
+/**
+ * `turns.thread_id` is added by the state v9 migration. schema/state.sql stays at version 1, so a state file opened
+ * without the migration runner gets the same column here. Idempotent.
+ */
+function ensureTurnThreadColumn(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(turns)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "thread_id")) {
+    db.exec("ALTER TABLE turns ADD COLUMN thread_id TEXT");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS turns_by_thread ON turns(thread_id, created_at)");
 }

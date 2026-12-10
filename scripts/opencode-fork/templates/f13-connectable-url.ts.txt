@@ -1,0 +1,8 @@
+/**
+ * A wildcard bind is listened on, not a client address. Clients use loopback on the same port.
+ */
+export function connectableURL(raw: string) {
+  if (!raw.includes("://0.0.0.0") && !raw.includes("://[::]")) return raw
+  return raw.replace("://0.0.0.0", "://127.0.0.1").replace("://[::]", "://[::1]")
+}
+

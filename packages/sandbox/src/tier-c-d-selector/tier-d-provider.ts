@@ -84,7 +84,10 @@ export class TierDContainerProvider implements SandboxTierProvider {
       command: [command.executable, ...command.args],
     });
     assertLeastPrivilegeArgs(args);
-    const result = await this.runner.run(this.dockerCommand, args, { timeoutMs: command.timeoutMs ?? 60_000 });
+    const result = await this.runner.run(this.dockerCommand, args, {
+      timeoutMs: command.timeoutMs ?? 60_000,
+      ...(command.signal !== undefined ? { signal: command.signal } : {}),
+    });
     return {
       exitCode: result.code ?? 1,
       stdout: result.stdout,

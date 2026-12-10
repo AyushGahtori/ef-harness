@@ -1,11 +1,13 @@
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { NamedPipeClient } from "@ef-harness/ipc";
+import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js";
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
+import { bootGraceMs, isAlive, liveDaemonPid, readFatalSince, startAndAwaitDaemon, tryAcquireSpawnLock } from "./spawn-guard.js";
 
 export interface DaemonProbe {
   readonly daemonVersion: string;
@@ -35,11 +37,81 @@ export async function probeDaemon(config: EfPluginConfig, timeoutMs = 1_500): Pr
   }
 }
 
-async function parkDaemon(config: EfPluginConfig): Promise<void> {
+/**
+ * Errors that mean nothing holds the pipe: no such pipe (ENOENT), or a unix socket file that no process listens on
+ * (ECONNREFUSED). Every other error (EBUSY when a live holder has no free instance, EPIPE, EACCES, EPERM) means taken.
+ */
+const FREE_PIPE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ECONNREFUSED"]);
+
+/**
+ * True when the pipe is taken. Connects and leaves; sends no request. A connect that times out, or fails with an error
+ * other than "nothing there", is a pipe whose holder is busy: it is never reported free.
+ */
+export function pipeAccepts(pipePath: string, timeoutMs = 400): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection(pipePath);
+    const done = (answer: boolean): void => {
+      socket.removeAllListeners();
+      socket.on("error", () => undefined);
+      socket.destroy();
+      resolve(answer);
+    };
+    socket.setTimeout(timeoutMs, () => done(true));
+    socket.once("connect", () => done(true));
+    socket.once("error", (error: NodeJS.ErrnoException) => done(!FREE_PIPE_CODES.has(String(error.code))));
+  });
+}
+
+export interface PipeHolderDeps {
+  readonly probe: () => Promise<DaemonProbe | null>;
+  readonly accepts: () => Promise<boolean>;
+  readonly sleep: (ms: number) => Promise<void>;
+  /** How long a listening pipe gets to answer a hello before its holder is called foreign. */
+  readonly withinMs: number;
+  /** The live pid this profile's ready file names, or null. It marks the holder as this profile's own daemon. */
+  readonly ownHolderPid?: () => number | null;
+  /** How long this profile's own busy daemon gets to answer. */
+  readonly busyWithinMs?: number;
+}
+
+/**
+ * What answers on the pipe, with one rule: a pipe that is taken but will not answer this plugin's hello is never
+ * "free". A harnessd that is still starting answers within a moment. One that never does was started with another
+ * profile (its session token is not the one this plugin reads), and a second daemon cannot take the pipe from it, so
+ * the launch stops here with the reason instead of starting a daemon that would die with "pipe in use".
+ */
+export async function verifyPipeHolder(config: Pick<EfPluginConfig, "pipePath" | "profileDir" | "tokenPath">, deps: PipeHolderDeps): Promise<DaemonProbe | null> {
+  const first = await deps.probe();
+  if (first !== null) return first;
+  if (!(await deps.accepts())) return null;
+  const ownPid = deps.ownHolderPid?.() ?? null;
+  const deadline = Date.now() + (ownPid === null ? deps.withinMs : (deps.busyWithinMs ?? deps.withinMs));
+  while (Date.now() < deadline) {
+    await deps.sleep(200);
+    const next = await deps.probe();
+    if (next !== null) return next;
+    // The holder went away (a daemon that was parking): the pipe is free now.
+    if (!(await deps.accepts())) return null;
+  }
+  if (ownPid !== null) {
+    throw new Error(`harnessd pid ${String(ownPid)} holds ${config.pipePath} but is not answering yet; it is busy, so no second daemon was started`);
+  }
+  throw new Error(
+    `a harnessd is already listening on ${config.pipePath} but did not accept this plugin's session token (${config.tokenPath}); it was started with a different EF_HARNESS_PROFILE than this plugin's profile ${config.profileDir}`,
+  );
+}
+
+/**
+ * Asks the running daemon to park and exit (graceful). harnessd refuses a mutating call with no `op_id`; this client
+ * sends it in the params too (`opIdInParams`), as the plugin's main client does. A park that is accepted but leaves
+ * the process running is handled by retireStaleDaemon, which terminates the confirmed pid after a bounded wait.
+ */
+export async function parkDaemon(config: EfPluginConfig): Promise<void> {
   const client = new NamedPipeClient({
     pipePath: config.pipePath,
     tokenPath: config.tokenPath,
     clientName: "opencode-plugin-park",
+    opIdInParams: true,
     requestTimeoutMs: 5_000,
     heartbeatMs: 0,
     maxRetries: 0,
@@ -52,15 +124,68 @@ async function parkDaemon(config: EfPluginConfig): Promise<void> {
   }
 }
 
-function processAlive(pid: number): boolean {
-  if (pid <= 0) return false;
+/** The pid and version a daemon wrote to its ready file. */
+export interface ReadyIdentity {
+  readonly pid: number;
+  readonly daemonVersion: string;
+}
+
+/** harnessd.ready.json in the profile, or null when it is missing or unreadable. */
+export function readReadyIdentity(profileDir: string): ReadyIdentity | null {
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM";
+    const body = JSON.parse(fs.readFileSync(path.join(profileDir, "harnessd.ready.json"), "utf8")) as Partial<ReadyIdentity>;
+    return typeof body.pid === "number" && typeof body.daemonVersion === "string" ? { pid: body.pid, daemonVersion: body.daemonVersion } : null;
+  } catch {
+    return null;
   }
 }
+
+export interface RetireDeps {
+  readonly park: () => Promise<void>;
+  readonly alive: (pid: number) => boolean;
+  readonly terminate: (pid: number) => void;
+  readonly readReady: () => ReadyIdentity | null;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly log: PluginLog;
+  /** How long a graceful park gets to exit before the pid is terminated. */
+  readonly gracefulMs: number;
+  /** How long a terminated pid gets to disappear before the launch gives up. */
+  readonly terminateMs: number;
+}
+
+async function waitForExit(pid: number, ms: number, deps: RetireDeps): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (deps.alive(pid)) {
+    if (Date.now() >= deadline) return false;
+    await deps.sleep(100);
+  }
+  return true;
+}
+
+/**
+ * Retires a daemon whose version does not match this plugin: park it (graceful), wait a bounded time, then terminate
+ * that pid only, and only when the ready file names the same pid and version the probe saw. It throws when the pid
+ * still runs, so the caller never starts a replacement that would find the pipe and the daemon lock taken.
+ */
+export async function retireStaleDaemon(stale: DaemonProbe, deps: RetireDeps): Promise<void> {
+  await deps.park().catch((error: unknown) => deps.log("launch.park_failed", { pid: stale.pid, error: String(error) }));
+  if (await waitForExit(stale.pid, deps.gracefulMs, deps)) return;
+  deps.log("launch.park_timeout", { pid: stale.pid, version: stale.daemonVersion });
+  const ready = deps.readReady();
+  if (!ready || ready.pid !== stale.pid || ready.daemonVersion !== stale.daemonVersion) {
+    throw new Error(
+      `harnessd pid ${stale.pid} (version ${stale.daemonVersion}) did not exit after park, and its ready file does not confirm that pid and version, so it was left running. Stop that process, then start EF again.`,
+    );
+  }
+  deps.log("launch.terminate", { pid: stale.pid, version: stale.daemonVersion });
+  deps.terminate(stale.pid);
+  if (await waitForExit(stale.pid, deps.terminateMs, deps)) return;
+  throw new Error(
+    `harnessd pid ${stale.pid} (version ${stale.daemonVersion}) is still running after park and terminate, so no replacement was started (it would find the pipe taken). Stop that process, then start EF again.`,
+  );
+}
+
+const processAlive = (pid: number): boolean => isAlive(pid);
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -73,7 +198,17 @@ export type LaunchOutcome = "reused" | "started" | "restarted";
  */
 export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Promise<{ probe: DaemonProbe; outcome: LaunchOutcome }> {
   let outcome: LaunchOutcome = "reused";
-  const current = await probeDaemon(config);
+  const current = await verifyPipeHolder(config, {
+    probe: () => probeDaemon(config),
+    accepts: () => pipeAccepts(config.pipePath),
+    sleep,
+    withinMs: 4_000,
+    ownHolderPid: () => {
+      const ready = readReadyIdentity(config.profileDir);
+      return ready !== null && processAlive(ready.pid) ? ready.pid : null;
+    },
+    busyWithinMs: config.launchTimeoutMs,
+  });
   const mismatch = current !== null && config.daemonVersion !== undefined && current.daemonVersion !== config.daemonVersion;
   if (current && !mismatch) {
     log("launch.reused", { pid: current.pid, version: current.daemonVersion });
@@ -84,24 +219,54 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
   }
   if (mismatch && current) {
     log("launch.park_stale", { pid: current.pid, running: current.daemonVersion, wanted: config.daemonVersion });
-    await parkDaemon(config).catch((error: unknown) => log("launch.park_failed", { error: String(error) }));
-    const deadline = Date.now() + 10_000;
-    while (processAlive(current.pid) && Date.now() < deadline) await sleep(100);
+    await retireStaleDaemon(current, {
+      park: () => parkDaemon(config),
+      alive: processAlive,
+      terminate: (pid) => {
+        process.kill(pid);
+      },
+      readReady: () => readReadyIdentity(config.profileDir),
+      sleep,
+      log,
+      gracefulMs: 10_000,
+      terminateMs: 5_000,
+    });
     outcome = "restarted";
   } else {
     outcome = "started";
   }
-  await spawnDaemon(config, log);
-  const deadline = Date.now() + config.launchTimeoutMs;
-  while (Date.now() < deadline) {
-    const next = await probeDaemon(config);
-    if (next && (config.daemonVersion === undefined || next.daemonVersion === config.daemonVersion)) {
-      log("launch.ready", { outcome, pid: next.pid });
-      return { probe: next, outcome };
-    }
-    await sleep(100);
+  const next = await startAndAwaitDaemon({
+    spawn: () => spawnDaemon(config, log),
+    probe: () => probeDaemon(config),
+    readFatal: (since) => readFatalSince(config.profileDir, since),
+    sleep,
+    now: () => Date.now(),
+    acquire: () => tryAcquireSpawnLock(config.profileDir, Date.now(), isAlive, bootGraceMs(config.bootTimeoutMs)),
+    isWanted: (version) => config.daemonVersion === undefined || version === config.daemonVersion,
+    launchTimeoutMs: config.launchTimeoutMs,
+    bootTimeoutMs: config.bootTimeoutMs,
+    livePid: (maxAgeMs) => liveDaemonPid(config.profileDir, { maxAgeMs }),
+    pipeFree: async () => !(await pipeAccepts(config.pipePath)),
+    log: (event, fields) => log(event, fields),
+    logsDir: path.join(config.profileDir, "logs"),
+  });
+  log("launch.ready", { outcome, pid: next.pid });
+  return { probe: next, outcome };
+}
+
+/**
+ * NODE_COMPILE_CACHE for the daemon: a V8 cache folder under the profile, so a later cold import reads compiled code
+ * instead of parsing ~200 files. Created lazily; a failure to create it never blocks a launch. A value the user set is kept.
+ */
+export function daemonCompileCacheEnv(profileDir: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (typeof env.NODE_COMPILE_CACHE === "string" && env.NODE_COMPILE_CACHE.length > 0) return {};
+  const dir = path.join(profileDir, "cache", "v8");
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    // Node runs without a cache folder it cannot create; the launch goes on.
   }
-  throw new Error(`harnessd did not become ready within ${config.launchTimeoutMs} ms (see ${path.join(config.profileDir, "logs")})`);
+  return { NODE_COMPILE_CACHE: dir };
 }
 
 async function spawnDaemon(config: EfPluginConfig, log: PluginLog): Promise<void> {
@@ -114,6 +279,7 @@ async function spawnDaemon(config: EfPluginConfig, log: PluginLog): Promise<void
     EF_HARNESS_PROFILE: config.profileDir,
     EF_HARNESS_PIPE: config.pipePath,
     ...(config.daemonVersion ? { EF_HARNESS_DAEMON_VERSION: config.daemonVersion } : {}),
+    ...daemonCompileCacheEnv(config.profileDir, process.env),
   };
   log("launch.spawn", { node: config.nodePath, entry: config.daemonEntry, platform: process.platform });
   if (process.platform === "win32") {

@@ -92,6 +92,9 @@ export default chain;
 const nodeBuiltins =
   /^(node:.+|(fs|path|url|crypto|os|buffer|stream|util|events|string_decoder|async_hooks|perf_hooks|module|child_process|net|tls|http|https|zlib|assert|tty|worker_threads)(\/.+)?)$/;
 
+const PROCESS_SHIM =
+  'var process = globalThis.process || { env: { NODE_ENV: "production" }, platform: "browser", uptime: function () { return 0; }, cwd: function () { return "/"; }, versions: {}, nextTick: function (fn) { Promise.resolve().then(fn); } };';
+
 await esbuild.build({
   absWorkingDir: rendererRoot,
   entryPoints: ["src/app-entry.tsx"],
@@ -105,9 +108,7 @@ await esbuild.build({
   define: {
     "process.env.NODE_ENV": '"production"',
   },
-  banner: {
-    js: 'var process = globalThis.process || { env: { NODE_ENV: "production" }, platform: "browser", uptime: function () { return 0; }, cwd: function () { return "/"; }, versions: {}, nextTick: function (fn) { Promise.resolve().then(fn); } };',
-  },
+  banner: { js: PROCESS_SHIM },
   alias: {
     "react-dom/server": serverBrowser,
     elkjs: elkBrowser,
@@ -119,6 +120,17 @@ await esbuild.build({
     ".svg": "dataurl",
   },
   plugins: [
+    {
+      // shared-contracts' package exports map lists only the root, canonical and telemetry entries, so the subpath
+      // imports the renderer uses resolve to its built files here.
+      name: "shared-contracts-subpaths",
+      setup(build) {
+        const sharedDist = path.resolve(rendererRoot, "..", "..", "packages", "shared-contracts", "dist");
+        build.onResolve({ filter: /^@ef-harness\/shared-contracts\/.+$/ }, (args) => ({
+          path: path.join(sharedDist, args.path.slice("@ef-harness/shared-contracts/".length)),
+        }));
+      },
+    },
     {
       name: "browser-node-shim",
       setup(build) {
@@ -134,6 +146,28 @@ await esbuild.build({
     },
   ],
 });
+
+// Mermaid is not in app.js. It is its own IIFE, loaded by MermaidView the first time a diagram is drawn, so a Canvas
+// with no diagram never parses it. It registers `globalThis.__efMermaid = { mermaid }`.
+await esbuild.build({
+  absWorkingDir: rendererRoot,
+  entryPoints: ["src/canvas/mermaid-runtime-entry.ts"],
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: "es2022",
+  outfile: path.join(outDir, "mermaid-runtime.js"),
+  legalComments: "none",
+  define: {
+    "process.env.NODE_ENV": '"production"',
+  },
+  banner: { js: PROCESS_SHIM },
+});
+const runtimeBundle = fs.readFileSync(path.join(outDir, "mermaid-runtime.js"), "utf8");
+const runtimeExecutable = runtimeBundle.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, '""');
+if (/\bfrom\s+["']node:|\brequire\(\s*["']node:|import\s*\(\s*["']node:/.test(runtimeExecutable)) {
+  throw new Error("mermaid runtime bundle imports node:");
+}
 
 const html = `<!DOCTYPE html>
 <html lang="en">

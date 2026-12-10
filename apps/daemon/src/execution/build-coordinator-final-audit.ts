@@ -1,7 +1,7 @@
 /** BuildCoordinator: the completion audit (final audit layers A, B and C). */
 
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
-import { spawnSync } from "node:child_process";
+import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createCompletenessGateRunner } from "@ef-harness/completeness-gate";
@@ -52,7 +52,7 @@ export async function completionAudit(
 ): Promise<FinalAuditSummary> {
   const integrationSha =
     Object.values(integrationCommits).at(-1) ??
-    self.gitRevParse(runtime.workspaceDir, "harness/integration");
+    (await self.gitRevParse(runtime.workspaceDir, "harness/integration"));
   if (!integrationSha) {
     return {
       ran: false,
@@ -61,15 +61,15 @@ export async function completionAudit(
     };
   }
 
-  const slotPath = git.checkout(integrationSha, `final-audit-${randomHex(4)}`);
+  const slotPath = await git.checkout(integrationSha, `final-audit-${randomHex(4)}`);
   self.syncKnowledgeGraphLastRev(runtime.stateDb);
   const store = FinalAuditStore.fromState(runtime.stateDb);
   const controller = new CompletionWaveController({ stateDb: runtime.stateDb, store });
   try {
     const runId = store.beginRun(runtime.projectId);
-    const snapshot = self.readCheckoutSnapshot(slotPath);
+    const snapshot = await self.readCheckoutSnapshot(slotPath);
     const catalog = self.readCanonicalCatalog(runtime.stateDb);
-    const shardInputs = self.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
+    const shardInputs = await self.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
 
     const layerA = await self.runLayerAAudit(runtime, store, runId, slotPath, snapshot);
     const layerBResult = await self.runLayerBAudit(store, runId, rawProjectKind, options);
@@ -143,24 +143,24 @@ export function syncKnowledgeGraphLastRev(self: BuildCoordinator, db: ProjectSta
   }
 }
 
-export function gitRevParse(self: BuildCoordinator, cwd: string, ref: string): string | null {
-  const res = spawnSync("git", ["-C", cwd, "rev-parse", "--verify", ref], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
+export async function gitRevParse(self: BuildCoordinator, cwd: string, ref: string): Promise<string | null> {
+  const res = await runCommandAsync("git", ["-C", cwd, "rev-parse", "--verify", ref]);
   if (res.status !== 0) return null;
-  const sha = (res.stdout ?? "").trim();
+  const sha = res.stdout.trim();
   return sha.length > 0 ? sha : null;
 }
 
-export function readCheckoutSnapshot(self: BuildCoordinator, slotPath: string): RepoSnapshot {
-  const listed = spawnSync("git", ["-C", slotPath, "ls-files", "-z"], {
-    encoding: "buffer",
-    windowsHide: true,
-  });
+/** The first root commit reachable from `sha`, or null when git fails or times out (same shape as a failed rev-parse). */
+async function firstRootCommit(slotPath: string, sha: string): Promise<string | null> {
+  const root = await runCommandAsync("git", ["-C", slotPath, "rev-list", "--max-parents=0", sha]);
+  return root.status === 0 ? (root.stdout.trim().split(/\r?\n/)[0] ?? null) : null;
+}
+
+export async function readCheckoutSnapshot(self: BuildCoordinator, slotPath: string): Promise<RepoSnapshot> {
+  const listed = await runCommandAsync("git", ["-C", slotPath, "ls-files", "-z"]);
   const relPaths: string[] = [];
   if (listed.status === 0 && listed.stdout) {
-    for (const raw of listed.stdout.toString("utf8").split("\0")) {
+    for (const raw of listed.stdout.split("\0")) {
       if (raw.length > 0) relPaths.push(raw.replaceAll("\\", "/"));
     }
   }
@@ -227,13 +227,13 @@ export function readCanonicalCatalog(self: BuildCoordinator, db: ProjectStateDb)
   return { requirementIds, ruleIds, checkIds };
 }
 
-export function buildShardInputs(
+export async function buildShardInputs(
   self: BuildCoordinator,
   db: ProjectStateDb,
   slotPath: string,
   integrationSha: string,
   snapshot: RepoSnapshot,
-): ShardInputs {
+): Promise<ShardInputs> {
   const featureRows = sqlAll(
     db,
     `SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' ORDER BY id ASC`,
@@ -248,18 +248,8 @@ export function buildShardInputs(
   ) as Array<{ id?: unknown; title?: unknown; text?: unknown }>;
 
   const baseSha =
-    self.gitRevParse(slotPath, `${integrationSha}~1`) ??
-    (() => {
-      const root = spawnSync(
-        "git",
-        ["-C", slotPath, "rev-list", "--max-parents=0", integrationSha],
-        {
-          encoding: "utf8",
-          windowsHide: true,
-        },
-      );
-      return root.status === 0 ? ((root.stdout ?? "").trim().split(/\r?\n/)[0] ?? null) : null;
-    })();
+    (await self.gitRevParse(slotPath, `${integrationSha}~1`)) ??
+    (await firstRootCommit(slotPath, integrationSha));
 
   const tasks = self.loadWaveTasks(db);
   const reqsByFeature = new Map<string, RequirementRef[]>();
@@ -303,7 +293,7 @@ export function buildShardInputs(
       }
     }
     const diffPaths = featureFiles.map((file) => file.path);
-    const diff = baseSha ? self.gitDiffForPaths(slotPath, baseSha, integrationSha, diffPaths) : "";
+    const diff = baseSha ? await self.gitDiffForPaths(slotPath, baseSha, integrationSha, diffPaths) : "";
     features.push({
       id: featureId,
       requirements,
@@ -339,19 +329,19 @@ export function parseJsonValue<T>(self: BuildCoordinator, raw: unknown, fallback
   }
 }
 
-export function gitDiffForPaths(
+export async function gitDiffForPaths(
   self: BuildCoordinator,
   slotPath: string,
   baseSha: string,
   headSha: string,
   paths: readonly string[],
-): string {
+): Promise<string> {
   const args = ["-C", slotPath, "diff", `${baseSha}..${headSha}`];
   if (paths.length > 0) {
     args.push("--", ...paths);
   }
-  const res = spawnSync("git", args, { encoding: "utf8", windowsHide: true });
-  return res.status === 0 ? (res.stdout ?? "") : "";
+  const res = await runCommandAsync("git", args);
+  return res.status === 0 ? res.stdout : "";
 }
 
 export async function runLayerAAudit(

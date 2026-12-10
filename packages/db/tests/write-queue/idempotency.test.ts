@@ -1,3 +1,4 @@
+// covers: AREA-DB — write-queue idempotency
 import { computeRequestHash } from "@ef-harness/shared-contracts";
 import { afterEach, describe, expect, it } from "vitest";
 

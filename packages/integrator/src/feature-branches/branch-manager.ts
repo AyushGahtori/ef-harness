@@ -95,7 +95,7 @@ export class ParallelFeatureBranchManager {
 
   readonly repo: string;
 
-  openFeature(input: OpenFeatureInput): FeatureBranchRecord {
+  async openFeature(input: OpenFeatureInput): Promise<FeatureBranchRecord> {
     assertFeatureSlug(input.featureSlug);
     if (this.store.read(input.featureId)) {
       throw new FeatureBranchError("duplicate_feature", `Feature ${input.featureId} is already open.`);
@@ -115,7 +115,7 @@ export class ParallelFeatureBranchManager {
       throw new FeatureBranchError("lease_unwired", `RefLeaseManager did not observe the lease for ${ref}.`);
     }
     this.leases.advance(ref, lease.holder, lease.epoch, integrationSha, ZERO_OID);
-    const slot = this.pool.acquireFeature({
+    const slot = await this.pool.acquireFeature({
       slotId: `feature-${input.featureSlug}`,
       featureId: input.featureId,
       branch: `harness/f/${input.featureSlug}`,
@@ -260,7 +260,7 @@ export class ParallelFeatureBranchManager {
    * Fast-forward or merge `harness/integration` into the feature branch.
    * `rebase` is refused. A running leaf turn is refused before any ref or worktree change.
    */
-  syncFromIntegration(featureId: string, strategy: "merge" | "rebase" = "merge"): SyncOutcome {
+  async syncFromIntegration(featureId: string, strategy: "merge" | "rebase" = "merge"): Promise<SyncOutcome> {
     if (strategy === "rebase") throw new HistoryRewriteRefusedError();
     const record = this.read(featureId);
     if (this.runningTurnCount(featureId) > 0) throw new ActiveTurnSyncError(featureId);
@@ -287,7 +287,7 @@ export class ParallelFeatureBranchManager {
     }
     const method = isAncestor(this.repo, previousHead, integration) ? "fast-forward" : "merge";
     this.detachedSerial += 1;
-    const detached = this.pool.acquireDetached({
+    const detached = await this.pool.acquireDetached({
       slotId: `sync-${record.featureSlug}-${this.detachedSerial}`,
       sha: previousHead,
       featureId,
@@ -364,7 +364,7 @@ export class ParallelFeatureBranchManager {
     this.persist({ ...record, status: "pruned", worktreePath: null, activeLeafSlots: [], syncReason: null });
   }
 
-  recoverMissingRef(featureId: string): RecoveryResult {
+  async recoverMissingRef(featureId: string): Promise<RecoveryResult> {
     const record = this.read(featureId);
     const present = tryRevParse(this.repo, record.ref);
     if (present && catFileType(this.repo, present) === "commit") {
@@ -387,7 +387,7 @@ export class ParallelFeatureBranchManager {
     this.leases.recreate(record.ref, record.leaseHolder, record.leaseEpoch, record.verifiedHeadSha);
     let worktreePath = record.worktreePath;
     if (!worktreePath || !fs.existsSync(worktreePath)) {
-      const slot = this.pool.acquireFeature({
+      const slot = await this.pool.acquireFeature({
         slotId: `feature-${record.featureSlug}`,
         featureId,
         branch: `harness/f/${record.featureSlug}`,

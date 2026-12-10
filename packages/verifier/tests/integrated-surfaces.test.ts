@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — integrated surface verifiers: registers UI, API, CLI, and migration on the clean runner under one adapter contract
 import { describe, expect, it } from "vitest";
 import { CleanVerifierRunner } from "../src/runner/clean-verifier-runner.js";
 import type { CleanVerifierDeps, SurfaceCollectInput } from "../src/runner/ports.js";

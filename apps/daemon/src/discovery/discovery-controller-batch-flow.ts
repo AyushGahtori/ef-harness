@@ -7,6 +7,10 @@ import {
   DiscoveryPromptOrchestrator,
   OPENING_RUBRIC_IDS,
   OPENING_RUBRIC_MAP_V1,
+  briefCreditGate,
+  evidenceTurnIds,
+  isTaskInstruction,
+  retireBriefScopedDecisions,
   selectNextBatch,
   type BatchCriterion,
   type DiscoveryTurn,
@@ -41,8 +45,9 @@ export async function runOpeningStep(
   catalogData: CatalogPackData,
   latestText: string,
   turnId: string,
+  threadId: string | null,
 ): Promise<OpeningReviewResult | null> {
-  const turns: DiscoveryTurn[] = runtime.discovery.repo.listTurns().map((turn) => ({
+  const turns: DiscoveryTurn[] = runtime.discovery.repo.listTurns({ threadId }).map((turn) => ({
     id: turn.id,
     author: turn.author,
     text: turn.text,
@@ -82,7 +87,16 @@ export async function runOpeningStep(
         runtime.workItemId,
         credit.criterionId,
       );
-      if (!current || current.fields.status === "settled") continue;
+      // WP11: an instruction turn never settles purpose, audience or workflows. A newer product brief may replace a
+      // purpose or audience that an earlier turn settled.
+      const gate = briefCreditGate({
+        criterionId: credit.criterionId,
+        turnText: latestText,
+        turnId,
+        current: current?.fields ?? null,
+      });
+      if (!current || gate === "block" || gate === "keep") continue;
+      const replacedFrom = gate === "replace" ? current : null;
 
       const entry = catalogData.depthCatalog.find(
         (item) => item.criterionId === credit.criterionId,
@@ -110,30 +124,51 @@ export async function runOpeningStep(
             premises: [],
           },
           entry,
+          threadId,
         );
         if (gateResult !== "settled") continue;
       }
 
-      const change = runtime.discovery.repo.allocateChangeSet({
-        origin: "chat",
-        author: "discovery",
-        summary: `Opening review settled ${credit.criterionId}`,
-      });
-      const fresh = runtime.discovery.repo.getDecision(current.id) ?? current;
-      runtime.discovery.repo.updateDecision({
-        id: fresh.id,
-        title: fresh.title,
-        text: credit.value,
-        fields: {
-          ...fresh.fields,
-          status: "settled",
-          basis: "explicit",
-          value: credit.value,
-          evidence: [...(fresh.fields.evidence ?? []), ...spans],
-        },
-        changeSetId: change.id,
-        rev: change.rev,
-        expectedVersion: fresh.version,
+      runtime.discovery.repo.transaction(() => {
+        const change = runtime.discovery.repo.allocateChangeSet({
+          origin: "chat",
+          author: "discovery",
+          summary: replacedFrom
+            ? `Replaced ${credit.criterionId} with a newer brief`
+            : `Opening review settled ${credit.criterionId}`,
+        });
+        const fresh = runtime.discovery.repo.getDecision(current.id) ?? current;
+        // The value was read from the opening message, not answered as the question this decision was asked as. Drop the
+        // question id so the row describes itself (BUG-034); the reader also treats old rows that keep both as "message".
+        const { question_id: _askedAs, ...carried } = fresh.fields;
+        runtime.discovery.repo.updateDecision({
+          id: fresh.id,
+          title: fresh.title,
+          text: credit.value ?? "",
+          fields: {
+            ...carried,
+            status: "settled",
+            basis: "explicit",
+            value: credit.value,
+            // A replaced value keeps only the new brief's evidence; the old turn no longer supports it.
+            evidence: replacedFrom ? [...spans] : [...(fresh.fields.evidence ?? []), ...spans],
+          },
+          changeSetId: change.id,
+          rev: change.rev,
+          expectedVersion: fresh.version,
+        });
+        if (replacedFrom) {
+          // WP11.4: open critic questions that came only from the replaced or instruction turns are not applicable.
+          const retiredTurnIds = new Set<string>(evidenceTurnIds(replacedFrom.fields.evidence));
+          for (const turn of runtime.discovery.repo.listTurns()) {
+            if (isTaskInstruction(turn.text)) retiredTurnIds.add(turn.id);
+          }
+          retireBriefScopedDecisions(runtime.discovery.repo, {
+            changeSetId: change.id,
+            rev: change.rev,
+            retiredTurnIds,
+          });
+        }
       });
     }
 
@@ -291,9 +326,10 @@ export async function runSilentBatchLoop(
   depth: DepthRuntime,
   catalogData: CatalogPackData,
   transcript: string,
+  threadId: string | null,
 ): Promise<void> {
   const attemptedQuestions = new Set<string>();
-  const turns: DiscoveryTurn[] = runtime.discovery.repo.listTurns().map((turn) => ({
+  const turns: DiscoveryTurn[] = runtime.discovery.repo.listTurns({ threadId }).map((turn) => ({
     id: turn.id,
     author: turn.author,
     text: turn.text,
@@ -404,6 +440,7 @@ export async function runSilentBatchLoop(
           premises: settled.premises,
         },
         entry,
+        threadId,
       );
 
       if (outcome === "settled") {

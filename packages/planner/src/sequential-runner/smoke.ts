@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { openHarnessRunEngine } from "../harness-engine.js";
 import type { SmokeResult } from "./types.js";
 
 export const SMOKE_TIMEOUT_MS = 30_000;
@@ -116,12 +115,16 @@ process.exit(0);
 `;
 
 async function runInHarness(cwd: string, timeoutMs: number, attemptId: string, script: string): Promise<SmokeCommandResult> {
+  // Loaded only when a real harness smoke runs. Callers that pass their own commands never pay for it.
+  const { attemptSiblingPaths } = await import("@ef-harness/sandbox");
+  const { openHarnessRunEngine } = await import("../harness-engine.js");
   const engine = openHarnessRunEngine();
   const budget = Math.min(Math.max(1, timeoutMs), SMOKE_TIMEOUT_MS);
   try {
     const result = await engine.executeSandboxedCommand({
       attemptId,
       worktreePath: cwd,
+      attemptTempDir: attemptSiblingPaths(cwd).tempPath,
       cwd,
       command: [process.execPath, "-e", script],
       timeoutMs: budget,

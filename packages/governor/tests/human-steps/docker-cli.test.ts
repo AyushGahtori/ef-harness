@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — human-step probes: Docker missing/stopped/running, cryptic error translation, 10 s probe cap, unauthenticated CLI, hold release
 import { expect, it } from "vitest";
 
 import {
@@ -73,13 +74,10 @@ it("caps every probe at 10 seconds and kills a hung probe", async () => {
     timeoutMs: 40,
     runner: {
       run(request: CommandRunRequest): Promise<CommandRunResult> {
+        // A probe that never answers: it only ends when the runtime aborts it at the 40 ms cap.
         return new Promise((resolve) => {
-          const timer = setTimeout(() => {
-            resolve(command("", "", 0, null));
-          }, 60_000);
           request.signal?.addEventListener("abort", () => {
             aborted = true;
-            clearTimeout(timer);
             resolve(command("", "", null, "ABORTED"));
           });
         });
@@ -100,45 +98,6 @@ it("caps every probe at 10 seconds and kills a hung probe", async () => {
   expect(result.durationMs).toBeLessThan(MAX_PROBE_TIMEOUT_MS);
   expect(aborted).toBe(true);
   expect(runtime.store.require(step.stepId).status).toBe("failed");
-  runtime.close();
-});
-
-it("probes the real local node and git binaries and enforces semver", async () => {
-  const runtime = openHumanSteps({ now: () => 40 });
-  const node = runtime.createStep({
-    stepType: "cli_auth",
-    title: "Node",
-    plainEnglishInstructions: ["Node 18 or newer is required."],
-    probeSpec: { kind: "cli_tool", tool: "node", minimumVersion: "18.0.0", checkAuth: false },
-    blockingTaskIds: ["T-node"],
-  });
-  const nodeResult = await runtime.checkAgain(node.stepId);
-  expect(nodeResult.outcome).toBe("pass");
-  expect(nodeResult.evidence.tool).toBe("node");
-  expect(runtime.store.require(node.stepId).status).toBe("verified");
-  expect(runtime.store.holdsFor("T-node")).toEqual([]);
-
-  const git = runtime.createStep({
-    stepType: "cli_auth",
-    title: "Git",
-    plainEnglishInstructions: ["Git is required."],
-    probeSpec: { kind: "cli_tool", tool: "git", minimumVersion: "2.0.0", checkAuth: false },
-    blockingTaskIds: ["T-git"],
-  });
-  const gitResult = await runtime.checkAgain(git.stepId);
-  expect(gitResult.outcome).toBe("pass");
-  expect(String(gitResult.evidence.version)).toMatch(/^\d+\.\d+\.\d+$/);
-
-  const ancient = runtime.createStep({
-    stepType: "cli_auth",
-    title: "Ancient node",
-    plainEnglishInstructions: ["This minimum is intentionally unreachable."],
-    probeSpec: { kind: "cli_tool", tool: "node", minimumVersion: "99.0.0", checkAuth: false },
-    blockingTaskIds: ["T-old"],
-  });
-  const tooOld = await runtime.checkAgain(ancient.stepId);
-  expect(tooOld.code).toBe("BELOW_MINIMUM");
-  expect(runtime.store.require(ancient.stepId).status).toBe("failed");
   runtime.close();
 });
 

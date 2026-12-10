@@ -47,6 +47,12 @@ export interface LiveThinkingDelta {
   readonly textDelta: string;
   readonly elapsedMs: number;
   readonly outputChars?: number;
+  /** Redacted streamed answer text since the previous delta: shown as the draft for providers without reasoning. */
+  readonly outputDelta?: string;
+  /** True for JSON/schema calls: their output is raw JSON and must not be shown as thinking. */
+  readonly structured?: boolean;
+  /** Retry attempt of this call (0-based); a retry under the same callId gets a fresh display verdict. */
+  readonly attempt?: number;
 }
 
 export interface LiveThinkingCompleted {
@@ -223,8 +229,10 @@ export function describePlanArtifact(relativePath: string): {
   if (lower.includes("/diagrams/") && base.endsWith(".mmd")) return { kind: "architecture", stage: "architecture", label: `Diagram: ${stem}` };
   if (lower.includes("dependency-graph")) return { kind: "plan", stage: "planning", label: "Dependency Graph" };
   if (lower.includes("traceability")) return { kind: "plan", stage: "planning", label: "Traceability Report" };
-  if (base === "tasks.md" || base === "tasks.json" || lower.includes("/tasks/") || lower.startsWith("tasks/")) {
-    return { kind: "task", stage: "planning", label: "Task Graph" };
+  if (base === "tasks.md" || base === "tasks.json") return { kind: "task", stage: "planning", label: "Task Graph" };
+  // One file per task under tasks/ (NNN-<slug>.md): each is labelled with its own stem.
+  if (lower.includes("/tasks/") || lower.startsWith("tasks/")) {
+    return { kind: "task", stage: "planning", label: `Implementation Task ${stem}` };
   }
   if (lower.includes("architecture") || lower.endsWith(".mmd")) {
     return { kind: "architecture", stage: "architecture", label: lower.endsWith(".mmd") ? "Architecture Diagram" : "Architecture" };

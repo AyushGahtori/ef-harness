@@ -5,6 +5,8 @@ import { globalEfLinksMigration, stateDurableTurnsMigration } from "./durable-tu
 import { stateV4Migration } from "./v4.js";
 import { stateV5Migration } from "./v5.js";
 import { globalCombinationHandoffsMigration, stateV6Migration } from "./v6.js";
+import { stateV8SwarmEventsMigration } from "./swarm-events.js";
+import { stateV9DiscoveryTurnThreadMigration } from "./discovery-turn-thread.js";
 
 /**
  * Frozen `schema/*.sql` files are version 1.
@@ -22,5 +24,7 @@ export const productionMigrations: readonly MigrationDefinition[] = Object.freez
   stateV4Migration,
   stateV5Migration,
   stateV6Migration,
+  stateV8SwarmEventsMigration,
   globalCombinationHandoffsMigration,
+  stateV9DiscoveryTurnThreadMigration,
 ]);

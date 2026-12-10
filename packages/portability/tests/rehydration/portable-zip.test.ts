@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — portable zip archive manager: rejects zip-slip and symlink-like entries before extraction
 import { describe, expect, it } from "vitest";
 
 import {

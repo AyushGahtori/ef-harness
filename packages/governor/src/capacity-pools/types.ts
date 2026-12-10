@@ -61,7 +61,7 @@ export const DISK_WRITE_KINDS = [
 ] as const;
 export type DiskWriteKind = (typeof DISK_WRITE_KINDS)[number];
 
-export const SANDBOX_TIERS = ["A", "B", "C", "D", "E", "UNSANDBOXED"] as const;
+export const SANDBOX_TIERS = ["A", "B", "C", "D", "E", "UNSANDBOXED", "worktree"] as const;
 export type SandboxTier = (typeof SANDBOX_TIERS)[number];
 
 export const THINKING_PHASES = ["thinking", "waiting_for_run_slot", "running"] as const;

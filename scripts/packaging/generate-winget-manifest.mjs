@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { scanTextForLeftoverBranding } from "./branding-scan.mjs";
 import { ensureDir } from "./lib/paths.mjs";
 
@@ -186,7 +187,7 @@ function parseArgs(argv) {
   return { packageId, version, url, sha256, arch, outputDir };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const args = parseArgs(process.argv.slice(2));
   const result = generateWingetManifests({
     packageId: args.packageId,

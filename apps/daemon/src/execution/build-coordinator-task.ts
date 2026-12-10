@@ -22,6 +22,7 @@ import {
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { dispatchForeignRuntimeAttempt } from "./foreign-runtime-registry.js";
 import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
+import { briefSourceIds, holdReasonFor } from "./build-swarm-signals.js";
 import {
   buildCheckCommand,
   collectAcceptancePlan,
@@ -62,6 +63,12 @@ export async function runSingleTask(
   readonly integrationSha?: string;
 }> {
   if (self.paused || self.stopped || self.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
+    self.emit([
+      {
+        type: "build.task_held",
+        payload: { taskId: task.taskId, reason: holdReasonFor({ paused: self.paused, stopped: self.stopped }) },
+      },
+    ]);
     return { taskId: task.taskId, outcome: "held" };
   }
   if (task.writeScope.length === 0) {
@@ -94,13 +101,30 @@ export async function runSingleTask(
     : null;
   const configDir = path.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
   let worktreePath = "";
+  // Set only when this attempt is accepted: its branch then stays until the feature integrates.
+  let keepBranch = false;
   let releaseMcp: (() => Promise<void>) | null = null;
   const adapterRef: { current: opencode.OpenCodeRuntimeAdapter | null } = { current: null };
   let sessionId: string | null = null;
 
   try {
     git.branch(branchName, baseCommitSha);
-    worktreePath = git.checkout(branchName, slotName);
+    worktreePath = await git.checkout(branchName, slotName);
+    const population = git.populationFor(worktreePath);
+    // Only projects with a package manager can miss or fail here: a project with no lockfile has nothing to report.
+    if (population !== null && population.manager !== null && population.method !== "pool-hit") {
+      self.emit([
+        {
+          type: "build.task_debug",
+          payload: {
+            taskId: task.taskId,
+            reason: population.method === "pool-miss" ? "dependency_pool_miss" : "dependency_population_none",
+            detail: population.detail,
+            populateMs: population.ms,
+          },
+        },
+      ]);
+    }
     self.ensureFeatureBranch(git, task.featureId, baseCommitSha);
     // Create the directories the write scope names before the worker starts: opencode writes
     // relative to the worktree root, and with no src/ directory it put the file next to README.md,
@@ -229,6 +253,22 @@ export async function runSingleTask(
         }
       : baseConnection;
 
+    // The brief is the context this builder is handed before its first action. The swarm log records the
+    // builder (with the model the attempt runs) and the slice it received from this event.
+    self.emit([
+      {
+        type: "build.task_brief",
+        payload: {
+          taskId: task.taskId,
+          title: task.title,
+          attemptId,
+          attemptNumber,
+          model: workerPolicy ? workerPolicy.model : baseConnection.model,
+          itemIds: briefSourceIds(task),
+        },
+      },
+    ]);
+
     // One sandbox per attempt: it serves the leased `harness.run` tool, the red-before-green
     // proof, and candidate verification.
     const sandbox = await self.createCheckSandbox(runtime);
@@ -251,7 +291,6 @@ export async function runSingleTask(
         worktreePath,
         engine: sandbox.engine,
         artifacts: sandbox.artifacts,
-        unsandboxedOptIn: self.sandboxChoice?.unsandboxedOptIn === true,
       }),
     });
     releaseMcp = () => mcpLease.close();
@@ -284,6 +323,12 @@ export async function runSingleTask(
         onOpenCodeAdapter: (created) => {
           adapterRef.current = created;
           self.activeAdapters.add(created);
+        },
+        onPermissionRelay: (relay) => {
+          self.permissionRelays.set(attemptId, relay);
+        },
+        onPermissionRequest: (card) => {
+          self.emit([{ type: "build.permission_requested", payload: { ...card } }]);
         },
         onOpenCodeSession: (sid, mode, pid) => {
           sessionId = sid;
@@ -444,11 +489,19 @@ export async function runSingleTask(
           baseUrl: baseConnection.baseUrl,
           apiKey: connection.apiKey ?? "",
           now: self.now,
+          ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
+          ...(self.opts.onKnowledgeCall ? { onKnowledgeCall: self.opts.onKnowledgeCall } : {}),
         });
       }
     }
 
     if (self.paused || self.stopped || self.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
+      self.emit([
+        {
+          type: "build.task_held",
+          payload: { taskId: task.taskId, reason: holdReasonFor({ paused: self.paused, stopped: self.stopped }) },
+        },
+      ]);
       git.commitAll(worktreePath, `WIP checkpoint ${task.taskId} (${attemptId})`);
       return { taskId: task.taskId, outcome: "held" };
     }
@@ -545,7 +598,7 @@ export async function runSingleTask(
       let baseSlot = "";
       let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
       try {
-        baseSlot = git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
+        baseSlot = await git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
         verdict = await proveRedBeforeGreen({
           checks: plan.checks,
           runner: sandbox.runner,
@@ -695,6 +748,8 @@ export async function runSingleTask(
         },
       },
     ]);
+    keepBranch = true;
+    self.attemptBranches.retain(task.featureId, branchName);
     return { taskId: task.taskId, outcome: "accepted", integrationSha: featureSha };
   } finally {
     // Retire the attempt credential so a finished attempt can never keep spending.
@@ -702,6 +757,7 @@ export async function runSingleTask(
     if (retiredToken) self.attemptPolicies.delete(retiredToken);
     self.attemptTokens.delete(attemptId);
     self.activeSessions.delete(attemptId);
+    self.permissionRelays.delete(attemptId);
     if (adapterRef.current && sessionId) {
       try {
         await adapterRef.current.terminate(sessionId);
@@ -716,6 +772,15 @@ export async function runSingleTask(
         git.removeSlot(worktreePath);
       } catch {
         // Worktree slot cleanup best-effort on stop.
+      }
+    }
+    // The worktree goes first, so the branch is free to delete. A stale ref never blocks a later attempt: each attempt
+    // has a new id and therefore a new branch name.
+    if (!keepBranch) {
+      try {
+        git.dropBranch(branchName);
+      } catch {
+        // Best-effort ref cleanup.
       }
     }
     // The ACP child can still hold the config directory for a moment after terminate() on

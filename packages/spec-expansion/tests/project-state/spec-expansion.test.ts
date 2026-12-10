@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — spec expansion over ProjectStateDb: keeps the deterministic schedule solver for stubs that disable WASM
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -137,7 +138,7 @@ describe("spec expansion over ProjectStateDb", () => {
     expect(expands.some((edge) => edge.dst === "decision:W-schedule:schedule.cutoff")).toBe(true);
     expect(generator.listCells(workItemId).length).toBe(generated.cellCount);
     expect(generator.listMaterializedRequirements(workItemId).some((item) => item.id === cutoffId)).toBe(true);
-  }, 60_000);
+  });
 });
 
 function record(fields: unknown): Record<string, unknown> {

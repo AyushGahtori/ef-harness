@@ -116,6 +116,7 @@ export function oracleRequirementsFromModelInput(input: unknown): RequirementInp
 export function normalizeFeaturePlanPayload(raw: unknown, context: FeaturePlanNormalizeContext): unknown {
   if (!isRecord(raw)) return raw;
   const payload = structuredClone(raw);
+  nullBlankExportNames(payload);
   stringifyExample(payload.journey_check);
   const groups = ["tasks", "wiring_tasks"] as const;
   const tasks: Record<string, unknown>[] = [];
@@ -150,6 +151,24 @@ export function normalizeFeaturePlanPayload(raw: unknown, context: FeaturePlanNo
   return payload;
 }
 
+/**
+ * A check or held-back case names its entry point; its export name is either a non-empty string or null. A missing, empty
+ * or non-string export name becomes null (WP10.3), so the schema reads it as "exports nothing" instead of failing the feature.
+ */
+function nullBlankExportNames(value: unknown, depth = 0): void {
+  if (depth > 12 || value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) nullBlankExportNames(item, depth + 1);
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  if ("entry_point" in record) {
+    const name = record.export_name;
+    if (typeof name !== "string" || name.trim().length === 0) record.export_name = null;
+  }
+  for (const child of Object.values(record)) nullBlankExportNames(child, depth + 1);
+}
+
 export function normalizeOracleAuthorPayload(raw: unknown): unknown {
   if (!isRecord(raw)) return raw;
   const payload = structuredClone(raw);
@@ -178,9 +197,14 @@ export function normalizeOracleAuthorPayload(raw: unknown): unknown {
   return payload;
 }
 
-export function assertPlannerCandidate(raw: unknown, featureId: string, context: PlanContext | null): void {
+export function assertPlannerCandidate(
+  raw: unknown,
+  featureId: string,
+  context: PlanContext | null,
+  options: { readonly requireLeafRequirements?: boolean } = {},
+): void {
   const doc = FeaturePlannerV1Schema.parse(raw, featureId);
-  if (context) validateFeaturePlan(doc, context);
+  if (context) validateFeaturePlan(doc, context, { requireLeafRequirements: options.requireLeafRequirements === true });
 }
 
 export function assertOracleCandidate(raw: unknown, input: unknown, repair: boolean): void {

@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — extractWorkItemsFromVisionReconciler (F-SB-01): skips keep_verified items and resolves missing focus_paths via FocusPathsPort
 import { describe, expect, it } from "vitest";
 import {
   extractWorkItemsFromVisionReconciler,

@@ -1,6 +1,14 @@
 const TABLE_LEAK =
   /scope_criteria|discovery_batches|discovery_scopes|work_items|change_sets|node_versions/i;
-const RAW_KEY = /\b[a-z][a-z0-9]*(?:\.[a-z0-9_]+){1,}\b/i;
+/**
+ * A dotted key from the criteria catalog (`billing.activation`), limited to the real namespaces (spec 16 WP12). Other
+ * dotted words such as "Next.js", "package.json" and "e.g. admins" are ordinary text and stay.
+ */
+const RAW_KEY =
+  /\b(?:product|project|auth|billing|data|delivery|deploy|privacy|workflows|actors|constraints|integrations|messaging|tenancy|time)\.[a-z0-9_]+\b/i;
+const RAW_KEY_GLOBAL = new RegExp(RAW_KEY.source, "gi");
+const CHOICE_PLACEHOLDER = /^\s*Choice\s+\d+\s*$/i;
+const OPTION_FALLBACK = "This option";
 const REGEX_LITERAL = /\/[^/\n]+\/[gimsuy]*/;
 const TOKEN = /[a-z0-9_]+/giu;
 
@@ -80,9 +88,38 @@ export function plainLabel(label: string, criterionIds: readonly string[]): stri
   return "this product choice";
 }
 
-export function cleanOptionLabel(label: string, index: number, criterionIds: readonly string[]): string {
-  if (isUserFacingClean(label, criterionIds)) return label;
-  return `Choice ${index + 1}`;
+/**
+ * The text an option shows. A clean label is kept as it is. A label with a leaked catalog key loses only that key. If
+ * nothing usable is left, the option id is turned into words (`opt_admin_seeded_catalog` becomes "Admin seeded catalog").
+ * It never returns a "Choice N" placeholder.
+ */
+export function cleanOptionLabel(label: string, optionId: string, criterionIds: readonly string[]): string {
+  const direct = label.trim();
+  if (isUsableOptionText(direct, criterionIds)) return direct;
+  const stripped = direct
+    .replace(RAW_KEY_GLOBAL, " ")
+    .replace(/\s+/gu, " ")
+    .replace(/^[\s:;,\-–—]+|[\s:;,\-–—]+$/gu, "")
+    .trim();
+  if (isUsableOptionText(stripped, criterionIds)) return stripped;
+  const fromId = optionLabelFromId(optionId);
+  if (isUsableOptionText(fromId, criterionIds)) return fromId;
+  return OPTION_FALLBACK;
+}
+
+/** An option id as words: `opt_admin_seeded_catalog` becomes "Admin seeded catalog". Empty when the id has no words. */
+export function optionLabelFromId(optionId: string): string {
+  const body = optionId
+    .trim()
+    .replace(/^opt[_-]/iu, "")
+    .replace(/[_.\-]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return body.length === 0 ? "" : body.charAt(0).toUpperCase() + body.slice(1);
+}
+
+function isUsableOptionText(text: string, criterionIds: readonly string[]): boolean {
+  return text.length > 0 && !CHOICE_PLACEHOLDER.test(text) && isUserFacingClean(text, criterionIds);
 }
 
 export function joinAnd(labels: readonly string[]): string {

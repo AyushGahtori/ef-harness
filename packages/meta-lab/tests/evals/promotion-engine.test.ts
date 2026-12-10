@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — PairedStatisticalPromotionEngine: promotes quality win when b=7 and c=0
 import { describe, expect, it } from "vitest";
 import { PairedStatisticalPromotionEngine } from "../../src/evals/index.js";
 import type { PairedContinuousCase, PromotionDecisionInput } from "../../src/evals/index.js";

@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — spec-expansion F-SB-02 keep_verified skipping: skips matrices when all settled nodes are marked keep_verified
 import { describe, expect, it } from "vitest";
 import {
   evaluateApplicability,

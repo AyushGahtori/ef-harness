@@ -1,0 +1,9 @@
+// A reused server is only reusable with its registration file. Without one, the probe polls a file the CLI never wrote.
+function reusableServer() {
+  return (
+    !app.isPackaged &&
+    process.env.OPENCODE_DESKTOP_REUSE_SERVER === "1" &&
+    Boolean(process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE)
+  )
+}
+

@@ -51,6 +51,7 @@ export async function verifyThroughEntailmentGate(
     readonly premises: readonly string[];
   },
   entry: DepthCatalogEntry,
+  threadId: string | null,
 ): Promise<"settled" | "conflict" | "pending_verification" | "open" | "rejected"> {
   const graph = new InMemoryKnowledgeGraph();
   const settledFacts = runtime.discovery.repo
@@ -92,7 +93,7 @@ export async function verifyThroughEntailmentGate(
 
   const turnsById = new Map(
     runtime.discovery.repo
-      .listTurns()
+      .listTurns({ threadId })
       .map((t) => [t.id, { id: t.id, author: t.author, text: t.text }]),
   );
   const routing = self.modelGateway.routingSummary();
@@ -316,6 +317,7 @@ export function applyAskValueDelegation(
   depth: DepthRuntime,
   catalogData: CatalogPackData,
   userTranscript: string,
+  threadId: string | null,
 ): string[] {
   if (userTranscript.trim().length < 80) return [];
   const delegated: string[] = [];
@@ -440,7 +442,7 @@ export function applyAskValueDelegation(
       {
         scope: "Routine convention default",
         limits: ["local_mvp_default"],
-        turn: runtime.discovery.repo.listTurns().at(-1)?.id ?? "turn-0001",
+        turn: runtime.discovery.repo.listTurns({ threadId }).at(-1)?.id ?? "turn-0001",
       },
     );
     if (!delegated.includes(criterionId)) delegated.push(criterionId);

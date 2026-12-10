@@ -1,3 +1,4 @@
+// covers: AREA-STEER — durable budget stops: keeps stop events and reservations on ProjectStateDb across a new store
 import { describe, expect, it } from "vitest";
 import { bindBudgetLedger, openProjectStateDb } from "@ef-harness/db";
 import fs from "node:fs";

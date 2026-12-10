@@ -132,6 +132,12 @@ export interface GraphViewNode {
   readonly skeletonLocked: boolean;
   readonly x: number;
   readonly y: number;
+  /** The source file the node describes, when its record names one (a brownfield module's `fields.path`). */
+  readonly filePath?: string;
+  /** The line in `filePath`, when the record names one. */
+  readonly line?: number;
+  /** The Mermaid source of an architecture diagram node (`arch_role: "diagram"`). Drawn in the Diagrams section. */
+  readonly diagramSource?: string;
 }
 
 export interface GraphViewEdge {

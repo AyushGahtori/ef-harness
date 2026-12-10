@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — brownfield barrel: exports l0, l1, l2, opening, repo profile, and test-health
 import { describe, expect, it } from "vitest";
 import * as brownfield from "../src/index.js";
 

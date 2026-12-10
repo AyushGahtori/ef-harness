@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { GlobalBrokerDb, ProjectStateDb } from "@ef-harness/db";
-import { assertCredentialTarget, WindowsDpapiMaterialStore } from "./dpapi-store.js";
+import { assertCredentialTarget, sharedDpapiMaterialStore } from "./dpapi-store.js";
 import { VaultHmac } from "./hmac.js";
 import { plaintextTestVaultEnabled, TestPlaintextMaterialStore } from "./test-plaintext-store.js";
 import { SqliteVaultMetadataStore } from "./metadata-store.js";
@@ -60,6 +60,8 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
   private readonly metadata: GlobalDbRepo;
   private readonly ownsMetadata: boolean;
   private readonly material: SecretMaterialStore;
+  /** True when the material store is the process-wide DPAPI bridge: this instance must not close it. */
+  private readonly sharesMaterial: boolean;
   private readonly purge: SecretPurgeEngine | null;
   private readonly prober: ProviderSecretProberPort | null;
   private readonly logsDir: string | null;
@@ -80,11 +82,12 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
       this.metadata = new SqliteVaultMetadataStore(options.global, options.state);
       this.ownsMetadata = true;
     }
+    this.sharesMaterial = options.materialStore === undefined && !plaintextTestVaultEnabled();
     this.material =
       options.materialStore ??
       (plaintextTestVaultEnabled()
         ? new TestPlaintextMaterialStore(options.vaultDir)
-        : new WindowsDpapiMaterialStore(options.vaultDir));
+        : sharedDpapiMaterialStore(options.vaultDir));
     this.purge = options.purge ?? null;
     this.prober = options.prober ?? null;
     this.logsDir = options.logsDir ?? null;
@@ -236,7 +239,7 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
     if (this.ownsMetadata && this.metadata instanceof SqliteVaultMetadataStore) {
       this.metadata.close();
     }
-    await this.material.close();
+    if (!this.sharesMaterial) await this.material.close();
   }
 
   private async persist(

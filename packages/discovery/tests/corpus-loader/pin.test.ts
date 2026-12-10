@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — project corpus pin: pins corpus_bundle_hash and preserves settled decisions and scope_criteria across an upgra
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

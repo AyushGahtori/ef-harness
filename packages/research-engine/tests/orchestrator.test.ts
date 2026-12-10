@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — FeatureResearchOrchestrator: keeps the researcher tool-less, drops hidden injection, and stores only a grounded quote
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

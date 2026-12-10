@@ -76,22 +76,23 @@ export class DependencyIntentAggregator {
   private readonly freshness: SmartBranchFreshnessSync;
   private readonly supplyChain: SupplyChainGate;
 
-  aggregate(intents: readonly DependencyIntent[]): DependencyAggregateResult {
+  async aggregate(intents: readonly DependencyIntent[]): Promise<DependencyAggregateResult> {
     this.pending.push(...intents);
     if (this.draining) {
       return joinedResult(this.branches.integrationRef);
     }
     this.draining = true;
     try {
-      const batch: DependencyIntent[] = [];
-      while (this.pending.length > 0) batch.push(...this.pending.splice(0, this.pending.length));
-      return this.apply(batch);
+      let result = await this.apply(this.pending.splice(0, this.pending.length));
+      // Intents that arrived while an apply was awaiting (slot checkout, freshness syncs) get a follow-up pass, never stranded.
+      while (this.pending.length > 0) result = await this.apply(this.pending.splice(0, this.pending.length));
+      return result;
     } finally {
       this.draining = false;
     }
   }
 
-  private apply(initial: readonly DependencyIntent[]): DependencyAggregateResult {
+  private async apply(initial: readonly DependencyIntent[]): Promise<DependencyAggregateResult> {
     let batch = [...initial];
     const integrationRef = this.branches.integrationRef;
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -110,7 +111,7 @@ export class DependencyIntentAggregator {
       }
       const old = revParse(this.repo, integrationRef);
       this.serial += 1;
-      const slot = this.pool.acquireDetached({
+      const slot = await this.pool.acquireDetached({
         slotId: `lockfile-${this.serial}`,
         sha: old,
         featureId: null,
@@ -136,10 +137,11 @@ export class DependencyIntentAggregator {
         const next = commitTree(slot.path, tree, old, message);
         const lease = this.leases.acquire(integrationRef, AGGREGATOR_HOLDER, old);
         this.leases.advance(integrationRef, lease.holder, lease.epoch, next, old);
-        const propagated = this.branches.listActive().map((feature) => {
-          const applied = this.freshness.applyDue(feature.featureId);
-          return { featureId: feature.featureId, action: applied.action };
-        });
+        const propagated: DependencyAggregateResult["propagated"][number][] = [];
+        for (const feature of this.branches.listActive()) {
+          const applied = await this.freshness.applyDue(feature.featureId);
+          propagated.push({ featureId: feature.featureId, action: applied.action });
+        }
         return {
           status: "applied",
           commitSha: next,

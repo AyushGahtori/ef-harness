@@ -1,3 +1,4 @@
+import { NEXT_APP_FILE_GLOBS as NEXT_ROUTE_FILES, globMatches } from "../feature-plan/scope.js";
 import { fieldOf, globToPrefix, parseTaskMarkdown, type ParsedTask } from "./parse.js";
 
 export const CONTRADICTION_TYPES = [
@@ -30,6 +31,10 @@ export interface ArchitectureFacts {
   readonly featureRoots?: Readonly<Record<string, string>>;
   /** Paths any task may write besides its feature root. */
   readonly sharedRoots?: readonly string[];
+  /** Next.js App Router (WP15): feature tasks may also write src/app pages and src/app/api routes. */
+  readonly nextAppRouter?: boolean;
+  /** Routes the Phase 0 scaffold owns, written as "METHOD /path" (see PHASE0_ROUTES in master-plan/phase0-catalog.ts). */
+  readonly phase0Routes?: readonly string[];
   /** Entities an ADR or convention says are append-only. */
   readonly appendOnly?: readonly string[];
   /** Maps a task to its feature when the task text does not carry an `F-...` id. */
@@ -41,10 +46,46 @@ const OWNERSHIP_VERB = /\b(?:implement|implements|add|adds|create|creates|serve|
 const DESTRUCTIVE_VERB = /\b(?:clear|clears|delete|deletes|remove|removes|truncate|truncates|purge|purges|wipe|wipes|drop|drops)\b/i;
 const NEGATION = /\b(?:never|not|no|without|cannot|can't|don't|must not|do not)\b/i;
 
+const EXPECTED_MISSING_STATUS = /\b40[45]\b/;
+
+/**
+ * Routes a task expects to miss: the text after the route on the same line names a 404 or 405 status
+ * (for example "GET /x/unknown returns 404"). Such a route is a test of an absent route, not a contradiction.
+ */
+function routesExpectedMissing(text: string): Set<string> {
+  const missing = new Set<string>();
+  for (const line of text.split("\n")) {
+    for (const match of line.matchAll(ROUTE)) {
+      const after = line.slice((match.index ?? 0) + match[0].length);
+      if (EXPECTED_MISSING_STATUS.test(after)) missing.add(normalizeRoute(match[1] as string, match[2] as string));
+    }
+  }
+  return missing;
+}
+
+/**
+ * A route is known when a contract route has the same method and shape: a concrete value such as
+ * `match_123` matches a `:p` parameter segment of a known route.
+ */
+function isKnownRoute(route: string, known: ReadonlySet<string>): boolean {
+  if (known.has(route)) return true;
+  const [method = "", ...rest] = route.split(" ");
+  const segments = rest.join(" ").split("/");
+  for (const candidate of known) {
+    const [candidateMethod = "", ...candidateRest] = candidate.split(" ");
+    if (candidateMethod !== method) continue;
+    const candidateSegments = candidateRest.join(" ").split("/");
+    if (candidateSegments.length !== segments.length) continue;
+    if (candidateSegments.every((segment, index) => segment === segments[index] || segment === ":p")) return true;
+  }
+  return false;
+}
+
 export function normalizeRoute(method: string, path: string): string {
   const cleaned = path
     .replace(/[?#].*$/, "")
-    .replace(/[.,;:]+$/, "")
+    // Markdown emphasis after a route (`GET /health**`) is not part of the route.
+    .replace(/[.,;:*]+$/, "")
     .replace(/\/+$/, "")
     .replace(/:[A-Za-z_]\w*|\{[^}]+\}/g, ":p");
   return `${method.toUpperCase()} ${cleaned === "" ? "/" : cleaned}`;
@@ -83,7 +124,11 @@ function planTasks(plan: string | readonly ParsedTask[]): readonly ParsedTask[] 
 export function findContradictions(plan: string | readonly ParsedTask[], architecture: ArchitectureFacts): ContradictionIssue[] {
   const tasks = planTasks(plan);
   const issues: ContradictionIssue[] = [];
-  const knownRoutes = new Set((architecture.contracts ?? []).flatMap((contract) => (contract.route === undefined ? [] : routesIn(contract.route))));
+  // Phase 0 routes (for example GET /health from P0.7) are owned by the scaffold, not by a feature contract.
+  const knownRoutes = new Set([
+    ...(architecture.contracts ?? []).flatMap((contract) => (contract.route === undefined ? [] : routesIn(contract.route))),
+    ...(architecture.phase0Routes ?? []).flatMap((route) => routesIn(route)),
+  ]);
   const routeOwners = new Map<string, number[]>();
   const exportOwners = new Map<string, number[]>();
 
@@ -92,8 +137,9 @@ export function findContradictions(plan: string | readonly ParsedTask[], archite
 
     // route_not_in_contracts
     if (architecture.contracts !== undefined) {
+      const expectedMissing = routesExpectedMissing(textual.join("\n"));
       for (const route of new Set(routesIn(textual.join("\n")))) {
-        if (!knownRoutes.has(route)) {
+        if (!isKnownRoute(route, knownRoutes) && !expectedMissing.has(route)) {
           issues.push({ type: "route_not_in_contracts", taskNumber: task.number, detail: `${route} is not a route of any contract` });
         }
       }
@@ -110,7 +156,8 @@ export function findContradictions(plan: string | readonly ParsedTask[], archite
         const prefix = globToPrefix(entry);
         const inside = prefix === rootPrefix || prefix.startsWith(`${rootPrefix}/`);
         const allowed = shared.some((s) => prefix === s || prefix.startsWith(`${s}/`));
-        if (!inside && !allowed) {
+        const nextRoute = architecture.nextAppRouter === true && NEXT_ROUTE_FILES.some((pattern) => globMatches(pattern, entry));
+        if (!inside && !allowed && !nextRoute) {
           issues.push({ type: "file_outside_feature_root", taskNumber: task.number, detail: `${entry} is outside ${feature ?? ""} root ${root}` });
         }
       }

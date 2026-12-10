@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { attemptLayout, checkoutAttemptFolder, disposeAttemptFolder } from "@ef-harness/sandbox";
 import { collectRemovedSymbols, runStaticAudit } from "./audit.js";
 import {
   ARCHIVE_CHECKPOINT_PREFIX,
@@ -153,10 +154,20 @@ export class FeatureUndoExecutor {
     const featureIds = inventories.map((item) => item.featureId);
     const fastPath = inventories.every((item) => item.fastPathCandidate);
     const lease = this.deps.lease.acquire(previousSha);
-    const slot = path.join(tmpdir(), `ef-undo-${process.pid}-${randomBytes(4).toString("hex")}`);
+    const attemptRoot = mkdtempSync(path.join(tmpdir(), "ef-undo-"));
+    const attemptsDir = path.join(attemptRoot, "attempts");
+    const attemptId = `undo-${randomBytes(8).toString("hex")}`;
+    const layout = attemptLayout(attemptsDir, attemptId);
     let committed = "";
     try {
-      this.deps.git.ok(["worktree", "add", "--detach", slot, INTEGRATION_BRANCH]);
+      const sealed = await checkoutAttemptFolder({
+        attemptRoot: attemptsDir,
+        attemptId,
+        fill: async (worktree) => {
+          this.deps.git.ok(["worktree", "add", "--detach", worktree, INTEGRATION_BRANCH]);
+        },
+      });
+      const slot = sealed.worktreePath;
       const slotGit = this.deps.git.child(slot);
       if (fastPath) this.revertAll(slotGit, inventories);
       else this.surgicalAll(slot, inventories, dataHandling);
@@ -234,7 +245,10 @@ export class FeatureUndoExecutor {
         retired,
       });
     } finally {
-      this.deps.git.run(["worktree", "remove", "--force", slot]);
+      const removed = this.deps.git.run(["worktree", "remove", "--force", layout.worktreePath]);
+      if (removed.status !== 0) this.deps.git.run(["worktree", "prune"]);
+      disposeAttemptFolder(layout);
+      rmSync(attemptRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
       this.deps.lease.release(lease.epoch);
     }
   }

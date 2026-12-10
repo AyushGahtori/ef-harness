@@ -19,11 +19,22 @@ const DEPENDENCY_DENY =
  * Local stand-in for Task 142 `DeterministicSupervisionPolicyEngine`.
  * Pure synchronous decisions. Swap the class at integration.
  */
+export interface DeterministicSupervisionPolicyEngineOptions {
+  /** Reads a monotonic clock in milliseconds. Default: `performance.now`. Tests inject one to stay off real time. */
+  readonly now?: () => number;
+}
+
 export class DeterministicSupervisionPolicyEngine {
+  private readonly now: () => number;
+
+  constructor(options: DeterministicSupervisionPolicyEngineOptions = {}) {
+    this.now = options.now ?? (() => performance.now());
+  }
+
   evaluate(request: SupervisionRequest, context: PolicyContext): PolicyDecision {
-    const started = performance.now();
+    const started = this.now();
     const decision = this.decide(request, context);
-    const elapsedMs = performance.now() - started;
+    const elapsedMs = this.now() - started;
     if (decision.effect === "allow") return { effect: "allow", elapsedMs };
     return { effect: "deny", reason: decision.reason, elapsedMs };
   }

@@ -1,0 +1,77 @@
+/*
+ * The Reef view switcher and the per-view layout of the Reef panel (Wave 4). Dark, like the panel (spec §13: dark only in
+ * v1), so an embedded panel in the host's dark mode reads as part of the host. Colours follow the spec tokens.
+ */
+
+.reef-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid #26262a;
+  background: #0b0b0c;
+  color: #ececef;
+  font-family: Inter, system-ui, sans-serif;
+}
+
+.reef-switcher-tab {
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #9a9aa2;
+  font: 600 12px/1.2 Inter, system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+}
+
+.reef-switcher-tab:hover {
+  background: #1b1b1e;
+  color: #ececef;
+}
+
+.reef-switcher-tab[aria-selected="true"] {
+  border-color: #3b82f6;
+  background: #1b1b1e;
+  color: #ececef;
+}
+
+.reef-switcher-tab:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* Reduced motion: the switcher changes state at once, with no fade. */
+@media (prefers-reduced-motion: reduce) {
+  .reef-switcher-tab {
+    transition: none;
+  }
+}
+
+/* Swarm: the side panel alone, the stage is not drawn and the panel takes the whole width. */
+.swarm-root[data-reef-view="swarm"] .swarm-stage {
+  display: none;
+}
+
+.swarm-root[data-reef-view="swarm"] .swarm-panel-wrap {
+  width: 100% !important;
+  max-width: none;
+}
+
+.swarm-root[data-reef-view="swarm"] .swarm-resizer {
+  display: none;
+}
+
+/* Office and Board: the panel's body is hidden, and the shell's own surface shows below the switcher. */
+.swarm-root[data-reef-view="office"] .swarm-body,
+.swarm-root[data-reef-view="board"] .swarm-body {
+  display: none;
+}

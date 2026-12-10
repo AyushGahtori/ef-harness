@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — readiness bounded deferrals: defers an optional criterion and lists it for the plan preview
 import { describe, expect, it } from "vitest";
 import { patchNodeFields } from "../../src/readiness/index.js";
 import {

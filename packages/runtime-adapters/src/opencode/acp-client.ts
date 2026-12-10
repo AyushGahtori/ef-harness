@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
-import { OpenCodeAdapterError } from "./errors.js";
+import { AcpRpcError, OpenCodeAdapterError } from "./errors.js";
 import { isRecord } from "./json.js";
 import { commandForBinary } from "./spawn.js";
 import { ACP_FRAME_LIMIT_BYTES } from "./types.js";
@@ -66,7 +66,7 @@ export class AcpConnection {
       this.stderrText = `${this.stderrText}${chunk}`.slice(-65_536);
     });
     child.on("exit", () => {
-      this.rejectAll(new OpenCodeAdapterError("protocol", "opencode acp exited"));
+      this.rejectAll(new OpenCodeAdapterError("protocol", "The engine ACP connection exited"));
     });
   }
 
@@ -178,7 +178,9 @@ export class AcpConnection {
       if (message.error !== undefined) {
         const record = isRecord(message.error) ? message.error : {};
         const text = typeof record.message === "string" ? record.message : "ACP error";
-        pending.reject(new OpenCodeAdapterError("protocol", text));
+        const rpcCode = typeof record.code === "number" ? record.code : undefined;
+        const data = isRecord(record.data) ? record.data : undefined;
+        pending.reject(new AcpRpcError(text, rpcCode, data));
         return;
       }
       pending.resolve(message.result);

@@ -42,6 +42,13 @@ export function pickerInjectionScript(origin: string): string {
   var origin = ${originLiteral};
   var document = window.document;
   function post(payload) {
+    // A click pick goes to the EF host through the channel the guest preload exposes (window.__efPickSend, which the
+    // plugin's preview guest preload installs). A webview guest is its own top frame, so postMessage to the parent
+    // never reaches the host.
+    if (payload && payload.gesture === "click" && typeof window.__efPickSend === "function") {
+      window.__efPickSend(payload);
+      return;
+    }
     window.parent.postMessage(payload, origin);
   }
   window.__efPointToFix = {

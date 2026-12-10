@@ -1,43 +1,111 @@
-# OpenCode v2.4.5 Fork Patch Kit (`F1`–`F10`)
+# OpenCode v2.4.5 Fork Patch Kit (`F1`–`F18`)
 
-This directory documents the bounded patch set (`F1`–`F10`) applied to the upstream **OpenCode v2.4.5** repository (`AyushGahtori/ef-harness-app`) to produce the fused **EF Harness** desktop application.
+This directory documents the patch set (`F1`–`F18`) applied to the upstream **OpenCode v2.4.5** checkout to produce the fused **EF Harness** desktop app. The patches are applied only through the kit, never by hand.
 
-- **Upstream pin:** OpenCode `v2.4.5`
-- **Executable / Brand:** `EF Harness` (`com.efharness.desktop`, `EFHarness.Desktop`)
+- **Upstream pin:** OpenCode `v2.4.5`, commit `891bb1ba27226896e237752663fa4d9e5067ed1d`
+- **Fork clone:** `ef-harness-app` (sibling of this repo), branch `ef/main`
+- **Product identity:** `EF Harness`, appId `com.efharness.desktop` (dev `com.efharness.desktop.dev`, beta `com.efharness.desktop.beta`), AUMID `EFHarness.Desktop`
 - **Deep link scheme:** `ef-harness://`
-- **Bundled CLI:** `ef-cli` / `ef-cli.exe`
-- **Machine-readable specs & tooling:** [`scripts/opencode-fork/patches.mjs`](../../scripts/opencode-fork/patches.mjs), [`apply-patches.mjs`](../../scripts/opencode-fork/apply-patches.mjs), [`verify-patches.mjs`](../../scripts/opencode-fork/verify-patches.mjs)
+- **Bundled CLI:** `ef-cli` / `ef-cli.exe`; the installed command is `ef` / `ef.exe` (`F15`)
+- **Tooling:** [`patches.mjs`](../../scripts/opencode-fork/patches.mjs) (specs), [`engine.mjs`](../../scripts/opencode-fork/engine.mjs) (anchor engine), [`apply-patches.mjs`](../../scripts/opencode-fork/apply-patches.mjs), [`verify-patches.mjs`](../../scripts/opencode-fork/verify-patches.mjs)
 
-## Patch Budget (`F1`–`F10`)
+The paths in the earlier draft of this document (`packages/opencode/...`, `packages/desktop/src/identity.ts`, `apps/desktop/...`) do not exist in OpenCode v2.4.5. The table below lists the real files.
 
-| ID | Target in OpenCode v2.4.5 | Purpose |
-| --- | --- | --- |
-| `F1` | `packages/opencode/src/global/index.ts` | Set `app = "ef-harness"` so XDG/AppData state is isolated from stock OpenCode. |
-| `F2` | `packages/desktop/src/identity.ts` | Brand desktop identity (`appName: "EF Harness"`, `appId: "com.efharness.desktop"`, `userModelId: "EFHarness.Desktop"`). |
-| `F3` | `packages/desktop/electron-builder.config.ts` | Set `productName: "EF Harness"`, `executableName: "EF Harness"`, `electronFuses` with `runAsNode: false`, and `extraResources` for `harnessd/`, `ef-renderer/`, `plugins/ef-harness/`, and `THIRD_PARTY_LICENSES.md`. |
-| `F4` | `packages/opencode/script/build.ts`, `packages/desktop/electron-builder.config.ts` | Rename bundled CLI binary from `opencode(.exe)` to `ef-cli(.exe)`. |
-| `F5` | `packages/opencode/src/config/global-seed.ts` | Seed default global config with `resources/plugins/ef-harness` and default agent `ef-company`. |
-| `F6` | `packages/desktop/src/deep-link.ts`, `packages/desktop/electron-builder.config.ts` | Register `ef-harness://` deep-link protocol (replacing `opencode://`). |
-| `F7` | `packages/desktop/build/nsis/uninstall-preserve-repos.nsh`, `electron-builder.config.ts` | Integrate `uninstall-preserve-repos.nsh` (`!macro customUninstall`) so user Git repos are never deleted and cache removal is opt-in. |
-| `F8` | `THIRD_PARTY_LICENSES.md`, `packages/desktop/src/about.ts` | Include explicit MIT attribution notice for OpenCode v2.4.5 and surface it in About. |
-| `F9` | `packages/desktop/src/main/env-node.ts` | Set `EF_HARNESS_NODE` to `resources/harnessd/node(.exe)` and `EF_HARNESS_RENDERER_DIR` to `resources/ef-renderer` (required because `F3` disables `ELECTRON_RUN_AS_NODE`). |
-| `F10` | `packages/opencode/src/session/revert-hook.ts` | Add `session.revert.stage` pre-hook so the EF Harness plugin can veto/annotate revert before staging. |
+## How the engine works
+
+- Each edit replaces exact, unique anchors in the real upstream file. A missing or ambiguous anchor fails with the patch id and file, for example `[F2] packages/desktop/src/main/identity.ts: anchor not found (upstream text moved or changed)`. Nothing is skipped silently.
+- Anchors are matched on LF-normalized text. Windows checkouts use CRLF; the file's own line ending is restored on write, so the diff stays on the edited lines.
+- Pass 1 validates every edit in memory. Only when all 18 patches resolve does pass 2 write to disk, so a moved anchor leaves the clone untouched.
+- Each edit carries `requiredMarkers` and `forbiddenMarkers`. A file whose markers are all present is reported as `already-applied`; re-applying over a patched tree writes nothing.
+- A deterministic receipt `.ef-fork-patches.json` (no timestamp) is written at the clone root.
+
+## Patch table
+
+| ID | Name | Real files (OpenCode v2.4.5) | Purpose |
+| --- | --- | --- | --- |
+| `F1` | app-id-isolation | `packages/util/src/global.ts` | `const app = "ef-harness"`. The global roots built from `app` (`packages/util/src/global-roots.ts`) become `<XDG_DATA_HOME or %USERPROFILE%\.local\share>\ef-harness`, isolated from stock OpenCode. Electron's own `userData` is derived from the appId and is not changed by this patch. The state-root consumers (`packages/client/src/service-probe.ts`, `packages/desktop/src/main/service/background-service.ts`, `packages/desktop/src/main/native/logging.ts`, `packages/desktop/script/dev.ts`, `packages/desktop/perf/startup.bench.ts`) and the test `packages/client/test/service-fallback.test.ts` read the same root, so the desktop and the CLI agree on where the service file lives. The EF managed-service port is the stock channel port plus 2 (`EF_PORT_OFFSET` in `packages/cli/src/services/service-config.ts`: latest 0xC0E0, which Windows maps to 28896), so a stock service and an EF service run at the same time. The CLI tests that build these roots by hand, the Windows sidecar fixture in `packages/app/src/runtime/server/registry.test.ts`, and the new test `packages/cli/test/service-config-ef-port.test.ts` follow the new segment and port. |
+| `F2` | desktop-identity | `packages/desktop/src/main/identity.ts`, `packages/desktop/src/main/windows/appearance.ts`, `packages/desktop/src/main/windows/early.ts` | Prod productName `EF Harness` (dev `EF Harness Dev`, beta `EF Harness Beta`); `EFHarness.Desktop` AUMID; window title `EF Harness`. The splash has no text node (SVG wordmark only), so no splash text is changed. The test `packages/desktop/src/main/identity.test.ts` asserts the new names and AUMID. |
+| `F3` | electron-builder-identity-and-resources | `packages/desktop/electron-builder.config.ts` | appId `com.efharness.desktop*`, productName `EF Harness*`; `extraResources` adds `harnessd/**`, `ef-renderer/**`, `plugins/ef-harness/**`, `THIRD_PARTY_LICENSES.md` from `resources/`. Asserts `runAsNode: false` and NSIS `perMachine: false` (existing upstream values, verified). |
+| `F4` | ef-cli-rename | `packages/cli/script/build.ts`, `packages/desktop/electron-builder.config.ts`, `packages/desktop/script/utils.ts`, `packages/desktop/script/dev.ts`, `packages/desktop/src/main/service/desktop-cli.ts`, `packages/desktop/src/main/service/sidecar-probe.ts`, `packages/desktop/perf/startup.bench.ts` | Bundled binary `ef-cli(.exe)`, `ef-cli.version`, `resources/ef-cli*`. Every desktop lookup, copy, probe and packaging check uses the new name. The root command name (the `OPENCODE_CLI_NAME` define in `build.ts`) is `ef`, so `--help` USAGE and `--version` name the command the user runs, not `opencode`. |
+| `F5` | global-config-seed | `packages/core/src/config/ef-defaults.ts` (new), `packages/core/src/config/discovery.ts`, `packages/core/src/config/plugin/source.ts` | `seedDefaultGlobalConfig(configDir)` writes `opencode.json` with `$schema`, and with `default_agent: "ef-company"` plus the `plugin` entry only when the bundled EF plugin is built (`package.json` and `dist/server/index.js`). It writes only when no global config exists, with an exclusive `wx` create. `config/plugin/source.ts` skips a missing plugin path, or a directory with no built entrypoint, with a warning, so the service starts without EF. |
+| `F6` | ef-harness-deep-link | `packages/desktop/src/main/lifecycle/environment.ts`, `packages/desktop/src/shared/deep-links.ts`, `packages/app/src/shell/deep-links/machine.ts`, `packages/desktop/electron-builder.config.ts` | Registers and parses only `ef-harness:`. The stock `opencode://` scheme is not claimed, so an EF build never steals links from a stock OpenCode install. Consequence: the Console sign-in return flow (which uses `opencode://`) cannot complete for EF builds. |
+| `F7` | nsis-uninstall-preserve-repos | `packages/desktop/resources/windows/installer.nsh` | `!macro customUnInstall` (the electron-builder hook name): user Git repos are never deleted; AppData cache removal is opt-in and limited to `$PROFILE\.cache\ef-harness`. |
+| `F8` | mit-attribution | `packages/desktop/resources/THIRD_PARTY_LICENSES.md` (new), `packages/app/src/shell/commands/desktop-menu.ts`, `packages/desktop/src/shared/ipc-rpc/menu.ts`, `packages/desktop/src/main/native/menu-actions.ts`, `packages/app/src/runtime/i18n/desktop-native.ts`, and the tests `desktop-menu.test.ts` and `desktop-native.test.ts` | MIT attribution for OpenCode v2.4.5, generated from the upstream `LICENSE`. Adds Help > Third-party licenses on every platform, which opens the shipped file with `shell.openPath`, and Help > About EF Harness on Windows, which calls `app.showAboutPanel`. macOS keeps its native App > About. |
+| `F9` | sidecar-runtime-env | `packages/desktop/src/main/service/ef-runtime-env.ts` (new), `packages/desktop/src/main/service/background-service.ts` | `EF_HARNESS_NODE` (bundled `harnessd` Node runtime), `EF_HARNESS_RENDERER_DIR` (`resources/ef-renderer`) and `EF_HARNESS_PLUGIN_DIR` (the first built plugin directory) are passed to the sidecar through `ensure({ env })`. Plugin candidates are the explicit environment value, then in a dev run the sibling `ef-harness/apps/opencode-plugin`, then the bundled `plugins/ef-harness`. Needed because `F3` disables `ELECTRON_RUN_AS_NODE`. |
+| `F10` | session-revert-stage-hook | `packages/plugin/src/effect/session.ts`, `packages/core/src/session/error.ts`, `packages/core/src/session.ts`, `packages/core/src/session/revert.ts` | New `revert.stage` plugin hook (`SessionRevertStage`). `SessionRevert.stage` reads `PluginHooks.Service` with `Effect.serviceOption`, so it adds no environment requirement. A plugin `veto` fails the stage with the typed `Session.RevertVetoedError` (in the public `revert.stage` error union), not a defect. |
+| `F11` | system-tray-close-to-tray | `packages/desktop/src/main/system-tray.ts` (new), `packages/desktop/src/main/lifecycle/index.ts` | Tray installed after the first window exists. Closing the window hides it to the tray and keeps the app and its `harnessd` running. Tray menu: Open / Pause all / Quit. Pause all pauses each project with an active build or worker through harnessd's `build.pauseProject` (a refused pause is shown as an error). Quit confirms while a build runs, using harnessd's state. Keep-running stops the last-window quit. A second `ef <dir>` opens that folder in the running app. |
+| `F12` | visible-strings | `packages/app/index.html`, `packages/desktop/src/renderer/index.html`, `packages/app/src/app.tsx`, `packages/app/src/shell/shell.tsx`, `packages/app/src/session/route.tsx`, `packages/app/src/shell/titlebar/windows-menu.tsx`, `packages/app/src/runtime/i18n/desktop-native.ts`, `packages/cli/src/commands/commands.ts`, and the new test `desktop-native-branding.test.ts` | Renames the English product name in page and window titles, the Windows app-menu heading, the desktop-native English menus and dialogs, and the CLI command descriptions. Upstream identifiers (`opencode.json`, `OPENCODE_*`, `opencode/` service tags, `@opencode/` scopes, Console, URLs, i18n keys) are unchanged. |
+| `F13` | sidecar-probe-and-dev-launch | `packages/client/src/service-probe.ts`, `packages/client/src/promise/service.ts`, `packages/client/src/effect/service.ts`, `packages/client/src/service-contender.ts`, `packages/client/src/pty-handoff.ts`, `packages/cli/src/services/service-registration.ts`, `packages/cli/src/server-process.ts`, `packages/desktop/src/main/service/background-service.ts`, `packages/desktop/src/main/service/desktop-cli.ts`, `packages/desktop/src/main/service/cli-version.ts`, `packages/desktop/script/dev.ts`, `packages/desktop/script/dev-profile.ts`, `packages/desktop/src/main/lifecycle/environment-env.ts`, the new test `packages/client/test/service-diagnostics.test.ts`, the new tests `packages/client/test/startup-timeout-parity.test.ts` and `packages/client/test/pty-handoff.test.ts`, and the tests `packages/desktop/script/dev-profile.test.ts` and `packages/desktop/src/main/lifecycle/environment-env.test.ts` | Fixes the background-service startup timeout (`docs/plans/FORK-SIDECAR-ROOT-CAUSE.md`). Wildcard bind addresses register and probe as loopback. A startup timeout names the attempts, their stderr and the last probe, in both the Promise and Effect clients (`describeProbe` and `timeoutError` in `service-probe.ts`). A dev run with a locked profile reuses a registered service only when its pid runs and its server answers with the registration's password (Basic auth, with the pid checked in the response body); otherwise it starts its own isolated server in a clone, and the isolated profile keeps its own `XDG_CONFIG_HOME`. The dev desktop launches the CLI with the launching bun (`BUN_EXE`). `PtyHandoff.prepare` has unit tests in `pty-handoff.test.ts`. |
+| `F14` | sidebar-project-slot | `packages/plugin/src/gui/builtin.ts` (the `sidebar.project` key and `SidebarProjectSlotInput`), `packages/app/src/runtime/plugin/render.tsx` (`slotContributions`, used by `PluginSlot`), `packages/app/src/home/projects/view.tsx` (mounted in `HomeProjectSlot`), and the new test `packages/app/src/runtime/plugin/sidebar-project-slot.test.ts` | Adds the `sidebar.project` plugin slot, which receives `{ directory, projectId, title }` for each project in the home list. `PluginSlot` renders only the contributions for its own slot, in ascending `order`, so an empty slot renders nothing. Idempotent. |
+| `F15` | installed-cli-name | `install` (the installer), `packages/desktop/src/main/service/installed-cli-path.ts` (new), `packages/desktop/src/main/service/desktop-cli.ts`, `packages/app/src/runtime/i18n/desktop-native.ts`, and the new test `packages/desktop/src/main/service/installed-cli-path.test.ts` | The installed command is `ef` (`ef.exe` on Windows). `installedCliPath(home)` returns where the desktop installs it, and `desktop.cli.installed.message` names `ef`. The installer writes `ef` (`APP=ef`), its `opencode2` alias runs `ef`, and its run-command hint prints `ef`. |
+| `F16` | stale-registration-eviction | `packages/client/src/service-probe.ts` (`staleRegistration`, `evictStale`, `processAlive`, the `foreign` flag), `packages/client/src/promise/service.ts`, `packages/client/src/effect/service.ts`, `packages/client/src/service-contender.ts` (`stopRunning`), and the new test `packages/client/test/service-eviction.test.ts` | A registration whose owner pid is not running is evicted at once, so the ensure starts its attempt without waiting out the spawn delay. A live owner whose URL answers as another process (`foreign`) is evicted the same way. An unreadable or slow owner is left to the ensure loop. An ensure that fails or times out stops the attempts it started: SIGTERM, then SIGKILL for any still running after the poll window. The PTY handoff sidecar is kept for the next service. |
+| `F17` | stale-test-repairs | `packages/desktop/electron-builder.config.test.ts`, `packages/client/test/service-contender-pool.test.ts`, `packages/client/test/promise-service.test.ts`, `packages/client/test/service.test.ts` | Repairs the tests the patches broke: the EF app ids (F3), the EF exclude and resource entries (F3, F4), ESRCH treated as already exited in the descendant teardown, and the two survivor assertions now expect a failed ensure to have stopped its survivor (F16). |
+| `F18` | solid-test-jsx-mount | `packages/ui/test/solid-jsx.ts` (`autoImportJSX: true`), and the new test `packages/app/src/runtime/plugin/sidebar-project-slot-mount.test.tsx` | The shared test preload emits the automatic Solid JSX runtime import, so a test can mount real JSX. The new test mounts the real `PluginSlot` for `sidebar.project` (only the host lookup is mocked) and checks order, filtering and the empty fallback. |
+
+### Known limitations (see the fork-kit report for details)
+
+- `F11` the tray's Pause all and the Quit confirmation are covered by unit tests with a protocol-real harnessd double. They were not exercised in a running build.
+- `F11` uses `resources/icons/icon.png` for every badge state.
+- `F2` does not change the splash text, because the splash has no text node.
+- `F8` menu labels are English only. Other locales fall back to the English strings for `desktop.menu.thirdPartyLicenses` and `desktop.menu.about`.
+- `F12` the wordmark and logo SVG art still spell `opencode` (it needs new art), and the non-English locale strings are unchanged.
+- `F14` the `sidebar.project` slot is mount-tested through the canonical test preload (`F18`). That test runs in bun with mocked host lookup, not in an installed or running build.
+- `F16` the stale rule is narrowed on purpose: an owner whose answer is unreadable or slow is not evicted, so a service that is still starting keeps its registration (guarded by the concurrent-start test). The original 120 s stall was not reproduced; a planted dead-pid dev run reaches ready after the eviction.
+- `F15` non-English locale strings still name `opencode`. The English message is tested.
+- `F1` changes the data root only. The user-agent string in `packages/core/src/app.ts` and project `.opencode` directory names are unchanged.
+- `F1` gives the EF managed service its own port (stock + 2), so the stock service on 28894 and the EF service on 28896 run together. Before F1 both builds shared one port and a running stock service blocked EF. The conformance row `service.managed-port` starts both services at the same time and checks that each answers with its own password.
+- `F1` the desktop's Windows sidecar fixture moved from 28894 to 28896 in `packages/app/src/runtime/server/registry.test.ts`. That fixture is the only app-side reference to the port.
+- `F5` the "configured plugin path does not exist; skipping" warning is logged only when a plugin is loaded. `plugin list`, `debug config` and `serve` do not load it, so both builds behave the same there. The conformance row `plugin.missing-path-skipped` records that gap.
 
 ## Usage
 
-1. Stage EF Harness fusion resources:
+1. Apply the patches to a clean OpenCode v2.4.5 checkout (the clone must be on `ef/main`, at the pinned commit):
    ```powershell
-   node scripts/packaging/stage-fusion-bundle.mjs --output <path-to-fork>/resources
+   node scripts/opencode-fork/apply-patches.mjs --target "C:\Users\Ayush\Desktop\ef harness\ef-harness-app"
    ```
-2. Apply patches to a clean OpenCode v2.4.5 checkout:
+   A second run is a no-op. `--dry-run` validates without writing.
+2. Verify all `F1`–`F18` invariants and the branding scan on the lines the kit adds:
    ```powershell
-   node scripts/opencode-fork/apply-patches.mjs --target <path-to-fork>
+   node scripts/opencode-fork/verify-patches.mjs --target "C:\Users\Ayush\Desktop\ef harness\ef-harness-app"
    ```
-3. Verify all `F1`–`F10` invariants and run the CI branding scan:
-   ```powershell
-   node scripts/opencode-fork/verify-patches.mjs --target <path-to-fork>
-   ```
-4. Self-check the patch kit without a local fork clone:
+3. Check the kit definitions without a clone:
    ```powershell
    node scripts/opencode-fork/verify-patches.mjs --self-check
    ```
+
+## Conformance: stock v2.4.5 against the patched build
+
+`scripts/opencode-fork/conformance/` runs the same inputs through the stock OpenCode v2.4.5 CLI and the patched EF CLI, and classifies every row.
+
+- **Prerequisite (once):** a stock tree of the pinned commit with its dependencies, outside the clone, for example:
+  ```powershell
+  git -C "C:\Users\Ayush\Desktop\ef harness\ef-harness-app" archive HEAD | tar -x -C C:\efc\stock
+  cd C:\efc\stock; bun install --frozen-lockfile
+  ```
+- **One command** (builds both single-target binaries into `--dist`, then runs every row):
+  ```powershell
+  node scripts/opencode-fork/conformance/run.mjs --build --stock-tree C:\efc\stock --patched-tree "C:\Users\Ayush\Desktop\ef harness\ef-harness-app" --dist C:\efc\dist --out C:\efc\conformance
+  ```
+  To reuse binaries already built, pass `--stock-exe <opencode.exe> --patched-exe <ef-cli.exe>` instead of `--build`. `--only <substring>` runs matching rows. Exit status is 0 only when every row passes. `results.json` in `--out` holds every row with its failures and the OpenAPI pointers that differ.
+- **Row kinds.** `same`: the normalized output and the exit code are identical on both builds. `intended`: the outputs differ, and the patched output maps back to the stock output only through the tokens of the named F-patch (`BRANDING_TOKENS` in `cases.mjs`: `F1` `ef-harness`/`opencode`, `F4` `ef-cli` and `ef`/`opencode`, `F12` `EF Harness`/`OpenCode`). An intended row whose outputs do not differ fails, because the patch is not doing anything. Auto-discovered `--help` rows follow the same rule, and each command and nested subcommand gets one.
+- **Normalization** (`normalize.mjs`): the isolation root, project, binary directory and fixtures become placeholders in every spelling of a Windows path; UUIDs, IDs, timestamps, durations, PIDs, IPs, ports, and version strings are masked. Each run gets its own `XDG_*`, `HOME` and `USERPROFILE`, and its own project directory.
+- **Managed service.** Any command that is not `--help` may start the managed background service in its isolation. The runner always stops it with `service stop` under the same environment before deleting the directory. It never stops by name. The `service.managed-port` row starts the stock and EF managed services at the same time (`concurrentServiceRun` in `run.mjs`) and checks that each answers `/openapi.json` with its own password while the other one runs.
+- **Unit tests:** `node --test scripts/opencode-fork/conformance/conformance.test.mjs` covers `normalize`, the `--help` subcommand parser, the OpenAPI diff helpers and the seeded-document transform (23 tests). The patch kit has its own tests: `node --test scripts/opencode-fork/patches.test.mjs`.
+- **P3.1 runtime-adapter suite:** `scripts/opencode-fork/conformance/runtime-adapter-suite.mjs` drives the ten `AgentRuntimeAdapter` methods of the real OpenCode adapter (`packages/runtime-adapters/src/opencode/runtime-adapter.ts`, loaded from its TypeScript source with bun; the EF harness package is not edited) against a compiled `ef-cli.exe`. Run it with `bun scripts/opencode-fork/conformance/runtime-adapter-suite.mjs --binary <ef-cli.exe> --out <dir>`. The existing `packages/runtime-adapters/src/conformance/` suite (probes P01 to P10) runs against behavior doubles; its live transport speaks a one-line JSON protocol that `ef-cli.exe` does not implement, so it is not used here. The provider is a closed local port, so no model is reached and no real credential is used.
+- **Last full run** (`--build`, one command, 244 s): 70 rows, 8 `same`, 62 `intended`, 0 `fail`, no leftover isolation directories. `service.managed-port` passed with the stock managed service on 28894 and the EF one on 28896, each answering `/openapi.json` with its own password while the other ran (`answeredTogether`). The `api.route-set-and-schema` row found 205 identical routes and 4 allowlisted schema pointers.
+- **Last P3.1 run** (`runtime-adapter-suite.mjs` against the patched `ef-cli.exe`, fresh output directory): 8 pass (probe, authStatus, startSession, interrupt, resume, usage, terminate, dispose), 1 partial (`respondPermission`), 0 fail, 1 blocked (`sendTurn`), no leftover processes. `resume` passes: the binary rejects `session/load` without `mcpServers` (`Invalid params`, `mcpServers: Required value is missing`), so the adapter now sends the harness MCP server with it, and the session's own native id loads (`supported=true`). `sendTurn` is blocked: with the closed local port the binary replies `Authentication required: provider authentication required`, which the adapter reports as `model provider unreachable: openai`. An unreachable endpoint and a rejected key look the same to the binary. `respondPermission` is partial: only the unknown-request error path ran, since a permission request needs a model turn.
+- **Model pin:** the binary ignores the config's `model` key when that model is not in its catalog, and then answers with another model (`Model.default` in `packages/core/src/model.ts`: the last session's model, then the first available text model, which is a free OpenCode model). The adapter now pins `<provider>/<model>` on every new session with `session/set_config_option` (`configId` `model`), checks that the reply reports the pinned value, and refuses an unset model (`model_not_configured`) or one the binary does not know (`model_pin_failed`). The fork is not changed; it should refuse instead of falling back, which would need a kit patch. Probe: `bun scripts/opencode-fork/conformance/model-pin-probe.mjs --binary <ef-cli.exe> --out <dir>` (3 checks, exit 0 when all pass).
+- **Suite exit:** `runtime-adapter-suite.mjs` exits on its own after writing `p31-results.json`, killing only the `ef-cli` PIDs this run started (exit 0 on pass, 1 on fail, missing or leftover).
+- **Not covered:** Windows `SIGTERM` is a forced stop, so the serve row checks that the process exits and the port is released, not that it shuts down cleanly. The installer's `ef` command is not run.
+
+## Launching the fused app
+
+`ef [dir]` (or `pnpm fused:start`, which runs `node scripts/bin/ef.mjs`) starts EF Harness in one command. Resolution order, first hit wins; a configured `EF_HARNESS_APP` that does not exist is an error, never a fallback:
+
+1. `EF_HARNESS_APP` (explicit executable).
+2. Installed app (Windows): the shipped layout `<install>\resources\bin\..\..\EF Harness.exe`, then `%LOCALAPPDATA%\Programs\EF Harness\EF Harness.exe`, then `%ProgramFiles%\EF Harness\EF Harness.exe` (last resort; our per-user NSIS build never writes there).
+3. Sibling dev build `..\ef-harness-app\packages\desktop`: runs `bun run dev` with bun's folder prepended to `PATH`. Bun is looked up on `PATH`, then `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Oven-sh.Bun_...\bun-windows-x64\bun.exe`, then `%USERPROFILE%\.bun\bin\bun.exe`. `EF_HARNESS_APP_DEV_COMMAND` (a JSON argv array) replaces the default `bun run dev`; it exists for tests and unusual setups.
+
+The app is spawned detached with an argv array (no shell). A folder is passed as `--project <absolute path>`, which keeps spaces and Unicode intact. The launcher never starts the legacy `apps/desktop` shell.
+
+Shims: `scripts/bin/ef.cmd` (Windows) and `scripts/bin/ef` (POSIX). `stageLauncherShims` in `scripts/packaging/lib/fusion-staging.mjs` copies them into `resources/bin`, and the NSIS installer puts that folder on the user PATH.

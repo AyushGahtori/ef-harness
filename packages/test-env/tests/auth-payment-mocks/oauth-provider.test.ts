@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — LocalOAuthMockProvider: serves discovery, JWKS, code exchange, and a valid login with role claims
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { request as httpRequest } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";

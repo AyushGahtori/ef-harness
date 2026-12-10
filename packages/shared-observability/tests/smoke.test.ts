@@ -1,3 +1,4 @@
+// covers: AREA-TOOLING — @ef-harness/shared-observability
 import { describe, expect, it } from "vitest";
 import {
   LocalTracer,

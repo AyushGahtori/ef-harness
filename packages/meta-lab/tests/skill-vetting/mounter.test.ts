@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — skill mounting and selection: stages a vetted skill inside the worktree and lists it in .git/info/exclude
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

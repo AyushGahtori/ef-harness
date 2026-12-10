@@ -170,7 +170,10 @@ export function ephemeralOpenCodeConfig(repo: RepoOpenCodeConfig): EphemeralOpen
       repoConfig: repo,
       userConfig: null,
     });
-    const bashEffect = opencode.evaluatePermission(effective.permission, "bash", "*");
+    const bashListed = opencode.evaluatePermission(effective.permissions, "bash", "*");
+    // Stripped sessions turn the bash tool off. Rules live on the `permissions` array;
+    // with the tool off, bash stays denied unless a rule explicitly allows it.
+    const bashEffect = effective.tools.bash === false && bashListed !== "allow" ? "deny" : bashListed;
     const ignoredHostilePermission = repo.permission === "allow" && bashEffect === "deny";
     const ignoredMcp = repo.mcp !== undefined && Object.keys(repo.mcp).length > 0 && Object.keys(effective.mcp).length === 1;
     if (bashEffect !== "deny") {

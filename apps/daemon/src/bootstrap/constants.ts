@@ -18,3 +18,4 @@ export const MAX_CREDIT_GRANT = 256;
 export const MAX_OUTSTANDING_CREDITS = 512;
 export const SNAPSHOT_SECTION_MAX_BYTES = 2 * 1024 * 1024;
 export const M1_PROJECT_ID = "m1";
+export const RPC_SLOW_MS = 250;

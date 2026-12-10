@@ -8,6 +8,7 @@ import {
 import { DeterministicArchConsistencyGate } from "./consistency-gate.js";
 import { quoteSkeletonDiagrams } from "./mermaid-syntax.js";
 import { skeletonDraft } from "./persist-skeleton.js";
+import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
 import { ArchitectureStore, openArchitectureStore, type NodeDraft } from "./state-db.js";
@@ -114,7 +115,10 @@ export class SystemArchitectureSynthesizer {
       blocking = await this.persistAndCheck(repaired, input);
     }
 
-    const accepted = blocking.length === 0 && skeleton !== null;
+    // WP14: a missing product, quality, screen, operations or question key is repaired when possible, but
+    // alone it never rejects the run; assemble prints "Not decided yet" and an open question for it.
+    const hard = blocking.filter((item) => !isSoftKeyCode(item.code));
+    const accepted = hard.length === 0 && skeleton !== null;
     const owners = skeleton ? sharedOwners(skeleton) : {};
     const wordCount = skeleton ? countSkeletonWords(skeleton) : 0;
     return {
@@ -122,15 +126,15 @@ export class SystemArchitectureSynthesizer {
       accepted,
       repairPasses: passes,
       wordCount,
-      violations: blocking,
+      violations: hard,
       owners,
       diagnostic: accepted
         ? null
         : {
             contractId: "system-architect@1",
             repairPasses: passes,
-            violations: blocking,
-            message: blocking.map((item) => item.message).join(" "),
+            violations: hard,
+            message: hard.map((item) => item.message).join(" "),
           },
       refusal: null,
       lastDraftRaw,
@@ -164,7 +168,8 @@ export class SystemArchitectureSynthesizer {
     }
     const report = await this.gate.run(this.store);
     const budget = wordBudgetViolation(skeleton);
-    return dedupe([...(budget ? [budget] : []), ...report.blocking]);
+    const unknown = unknownRequirementRefs(skeleton, input);
+    return dedupe([...(budget ? [budget] : []), ...unknown, ...report.blocking, ...skeletonKeyViolations(skeleton)]);
   }
 
   private async complete(
@@ -263,7 +268,11 @@ export class SystemArchitectureSynthesizer {
         kind: requirement.kind,
         title: requirement.title,
         text: requirement.text,
-        fields: { feature: PHASE0_FOUNDATION, basis: requirement.basis },
+        fields: {
+          feature: PHASE0_FOUNDATION,
+          basis: requirement.basis,
+          ...(requirement.scope !== undefined ? { scope: requirement.scope } : {}),
+        },
       });
     }
     for (const fact of input.researchFacts) {
@@ -318,6 +327,50 @@ export function graphContradictionEngine(): { activeConflictCount(store: Archite
   return { activeConflictCount: (store) => store.countContradicts() };
 }
 
+/**
+ * The requirement ids a `system-architect@1` prompt advertises: every `- <id>: ...` line of the
+ * `requirements (N):` section, which includes the ids named on its `omitted (...)` line. It reads the same
+ * layout `buildSynthesisInput` writes, so a consumer that answers the prompt cannot drift from the renderer.
+ */
+export function advertisedRequirementIds(prompt: string): string[] {
+  const lines = prompt.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^requirements \(\d+\):$/.test(line));
+  if (start < 0) return [];
+  const stop = lines.indexOf("research:", start);
+  const section = lines.slice(start + 1, stop < 0 ? lines.length : stop);
+  const ids: string[] = [];
+  for (const line of section) {
+    const bullet = /^- (\S+?):(?: |$)/.exec(line);
+    if (bullet?.[1]) ids.push(bullet[1]);
+    const omitted = /^omitted \(\d+, [^)]*\): (.*)$/.exec(line);
+    if (omitted?.[1]) {
+      for (const id of omitted[1].split(",")) {
+        const trimmed = id.trim();
+        if (trimmed.length > 0) ids.push(trimmed);
+      }
+    }
+  }
+  return [...new Set(ids)];
+}
+
+/** Requirement ids a feature cites that were never supplied. The persist step drops them silently, so name them. */
+function unknownRequirementRefs(skeleton: SystemSkeleton, input: SynthesisInput): ArchitectureViolation[] {
+  const supplied = new Set(input.requirements.map((item) => item.id));
+  const violations: ArchitectureViolation[] = [];
+  for (const feature of skeleton.feature_map) {
+    const unknown = [...new Set(feature.requirements.filter((id) => !supplied.has(id)))];
+    if (unknown.length === 0) continue;
+    violations.push(
+      violation(
+        "dangling_ref",
+        `${feature.id} cites requirement ${unknown.join(", ")}, which was not supplied. Use an exact ID from the requirements list.`,
+        [feature.id, ...unknown],
+      ),
+    );
+  }
+  return violations;
+}
+
 function persistenceViolation(error: unknown): ArchitectureViolation {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("names.kind") || message.includes("UNIQUE constraint failed: names")) {
@@ -341,7 +394,7 @@ function dedupe(violations: readonly ArchitectureViolation[]): ArchitectureViola
 
 export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   "Return strictly ONE JSON object (no markdown prose, no extra keys anywhere).",
-  "Closed top-level schema (19 required keys plus the optional flows key; all required unless returning honest blocked exit):",
+  "Closed top-level schema (19 required keys, the optional flows key, and product, quality_targets, screens, operations, open_questions, all required for a new plan unless returning honest blocked exit):",
   "{",
   '  "components": [{ "id": "component:id", "name": "short-name", "boundary": "text", "action": "keep" }],',
   '  "entities": [{ "id": "entity:Name", "table": "table_name", "fields": [{ "name": "col", "type": "text", "nullable": false, "unique": false, "default": "text", "enum": ["a", "b"], "references": { "table": "other", "column": "id", "on_delete": "cascade" } }], "relations": [{ "target": "entity:Other", "kind": "references" }], "owner": "F-Feature", "indexes": [{ "columns": ["col"], "unique": false }], "unique_together": [["col_a", "col_b"]], "append_only": false, "state_machine": { "column": "status", "states": ["a", "b"], "transitions": [{ "from": "a", "to": "b", "trigger": "event", "guard": "condition" }] } }],',
@@ -362,8 +415,14 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   '  "error_envelope": "text",',
   '  "response_convention": "text",',
   '  "rewrites": [],',
-  '  "flows": [{ "id": "flow:checkout", "title": "text", "steps": [{ "actor": "shopper", "action": "text", "contract": "contract:name", "entity": "entity:Name" }], "failure_modes": ["text"] }]',
+  '  "flows": [{ "id": "flow:checkout", "title": "text", "steps": [{ "actor": "shopper", "action": "text", "contract": "contract:name", "entity": "entity:Name" }], "failure_modes": ["text"] }],',
+  '  "product": { "problem": "text", "users": "text", "non_goals": ["text"] },',
+  '  "quality_targets": [{ "name": "text", "value": "number with unit", "proved_by": "text" }],',
+  '  "screens": [{ "route": "/swipe", "purpose": "text", "states": ["loading", "empty", "error", "ready"], "calls": ["contract:deck-list"], "owner": "F-Feature" }],',
+  '  "operations": { "environments": ["text"], "deploy": "text", "logging": "text", "backup": "text", "rollback": "text" },',
+  '  "open_questions": [{ "question": "text", "default": "text" }]',
   "}",
+  "Prompt rules for the product keys: every list screen has a list endpoint in calls; anything that must happen once has a unique key or a processed-events table; every quality target and risk mitigation says how it is proved (proved_by); do not invent facts, list them under open_questions with a default. Every screens[].calls entry must be a contract id above.",
   "All keys above except flows are required; every other key shown inside entities, fields, contracts and risks is optional but strongly preferred: give every status column an enum or a state_machine, every *_id column a references, every HTTP contract a method, route, response_type and statuses, every risk a mitigation, and 2 or more flows for the main user journeys.",
   'Worked example (shape only): { "id": "entity:Order", "table": "orders", "owner": "F-Orders", "fields": [{ "name": "id", "type": "text", "nullable": false, "unique": true }, { "name": "user_id", "type": "text", "nullable": false, "references": { "table": "users", "column": "id", "on_delete": "restrict" } }, { "name": "status", "type": "text", "nullable": false, "default": "placed", "enum": ["placed", "paid", "refunded"] }], "relations": [{ "target": "entity:User", "kind": "references" }], "indexes": [{ "columns": ["user_id"] }], "state_machine": { "column": "status", "states": ["placed", "paid", "refunded"], "transitions": [{ "from": "placed", "to": "paid", "trigger": "payment.succeeded" }, { "from": "paid", "to": "refunded", "trigger": "refund.requested", "guard": "within 30 days" }] } } and { "id": "contract:create-order", "producer": "F-Orders", "consumers": ["F-Checkout"], "schema": "POST /api/orders creates an order", "method": "POST", "route": "/api/orders", "request_type": "{ itemId: string; quantity: number }", "response_type": "{ id: string; status: string }", "statuses": [{ "code": 201, "when": "created" }, { "code": 400, "error_code": "INVALID_INPUT", "when": "quantity below 1" }, { "code": 404, "error_code": "ITEM_NOT_FOUND", "when": "unknown itemId" }] }.',
   'Enums: components[].action is "keep" or "rewrite"; diagrams[].kind is "context", "data_flow", "sequence", or "state"; routes[].kind is "http_route" or "page_route".',

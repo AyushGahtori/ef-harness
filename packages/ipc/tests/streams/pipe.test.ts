@@ -26,6 +26,8 @@ import type {
   DiffSource,
 } from "../../src/streams/ports.js";
 import { descriptor, fillPattern, makeTempDir, patternHash, waitFor, writePatternFile } from "./support.js";
+import { useFakeWindowsSecurity } from "../support/fake-security-host.js";
+useFakeWindowsSecurity();
 
 const PROJECT = "proj-a";
 const TWENTY_FIVE_MB = 25 * 1024 * 1024;
@@ -94,7 +96,7 @@ describe("named-pipe artifact streaming", () => {
     await writePatternFile(fileSmall, SMALL);
     hash25 = hashFile(file25);
     expect(hash25).toBe(patternHash(TWENTY_FIVE_MB));
-  }, 60_000);
+  }, 5_000);
 
   afterAll(async () => {
     if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
@@ -140,7 +142,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 60_000);
+  }, 5_000);
 
   it("keeps session.ping, build.stop, and chat.send under 10 ms while 3 streams run", async () => {
     const catalog = new FileArtifactCatalog();
@@ -179,7 +181,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 60_000);
+  }, 5_000);
 
   it("lets build.stop pass queued channel 1 chunks and round-robins two streams", async () => {
     const catalog = new FileArtifactCatalog();
@@ -233,7 +235,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 30_000);
+  }, 5_000);
 
   it("cleans up disconnect, cancel, zero-byte, missing, corrupt, and invalid credits", async () => {
     const catalog = new FileArtifactCatalog();
@@ -278,10 +280,7 @@ describe("named-pipe artifact streaming", () => {
     const running = await start(catalog, { initialCredits: 4, creditWindow: 4 });
     try {
       const empty = await running.client.openArtifact("empty");
-      const emptyDownload = await Promise.race([
-        running.client.readStream(empty.streamId),
-        new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("zero-byte hung")), 1000)),
-      ]);
+      const emptyDownload = await running.client.readStream(empty.streamId);
       expect(emptyDownload).toMatchObject({
         complete: true,
         byteLength: 0,
@@ -331,7 +330,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 30_000);
+  }, 5_000);
 
   it("drops late credits and late chunks after stream.close and rejects -1, 999999, and 2^31", async () => {
     const catalog = new FileArtifactCatalog();
@@ -371,7 +370,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 20_000);
+  }, 5_000);
 
   it("releases an idle stream and reports a missing or corrupt blob without closing the pipe", async () => {
     const flaky = (error: Error): ArtifactByteSource => {
@@ -457,7 +456,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await idle.stop();
     }
-  }, 20_000);
+  }, 5_000);
 
   it("serves log.range and diff.get viewports and still answers ping after a 1 MB reject", async () => {
     const calls: Array<{ method: string; args: readonly unknown[] }> = [];
@@ -589,7 +588,6 @@ describe("named-pipe artifact streaming", () => {
       );
       const codec = new StreamFrameCodec();
       const answered = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("oversized frame wedged the pipe")), 5000);
         probe.on("data", (chunk: Buffer) => {
           for (const event of codec.push(chunk)) {
             if (event.kind !== "frame" || event.channel !== 0) continue;
@@ -598,7 +596,6 @@ describe("named-pipe artifact streaming", () => {
               result?: { ok?: boolean };
             };
             if (message.id === 7 && message.result?.ok === true) {
-              clearTimeout(timer);
               resolve();
             }
           }
@@ -611,7 +608,7 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 20_000);
+  }, 5_000);
 
   it("verifies evidence SHA-256 on the uncompressed bytes of a zstd artifact", async () => {
     const raw = Buffer.from("evidence-bytes-for-cas");
@@ -642,5 +639,5 @@ describe("named-pipe artifact streaming", () => {
     } finally {
       await running.stop();
     }
-  }, 20_000);
+  }, 5_000);
 });

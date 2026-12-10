@@ -1,3 +1,4 @@
+import { isNextStack } from "../stack-names.js";
 import { MasterPlanError } from "./errors.js";
 import { phase0Catalog } from "./phase0-catalog.js";
 import {
@@ -25,7 +26,7 @@ export class Phase0RecipeGenerator {
     const profile = planningProfile(input.projectKind, input.brownfield);
     const capabilities = resolvePhase0Capabilities(input);
     const ids = expectedPhase0Ids(profile, capabilities);
-    const catalog = phase0Catalog(profile);
+    const catalog = phase0Catalog(profile, { nextWeb: !profile.brownfield && isNextStack(input.stack) });
     const recipes: Phase0Recipe[] = [];
     for (const id of ids) {
       const found = catalog.get(id);

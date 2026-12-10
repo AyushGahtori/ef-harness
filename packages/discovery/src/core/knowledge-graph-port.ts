@@ -66,6 +66,21 @@ export interface TurnRow {
   readonly target: string | null;
   readonly text: string;
   readonly createdAt: number;
+  /**
+   * The chat thread (OpenCode session id) that wrote the turn. Null for rows written before thread ids existed ("legacy").
+   * Turn ids stay unique per project; the thread only scopes what a model sees (see `ListTurnsOptions`).
+   */
+  readonly threadId?: string | null;
+}
+
+/**
+ * Which turns `listTurns` returns:
+ * - no options: every turn in the project (unscoped; the pipeline and counters use this);
+ * - `{ threadId: "<id>" }`: only that thread's turns. Legacy rows (NULL) are not included;
+ * - `{ threadId: null }`: only legacy rows (NULL). A call with no thread id never sees another thread's turns.
+ */
+export interface ListTurnsOptions {
+  readonly threadId?: string | null;
 }
 
 export interface OperationRow {
@@ -130,7 +145,9 @@ export interface KnowledgeGraphRepo {
   getOpenBatch(workItemId: string): BatchRow | null;
   updateBatch(id: string, patch: { cursor?: number; status?: BatchStatus }): void;
   insertTurn(row: TurnRow): void;
-  listTurns(): TurnRow[];
+  listTurns(options?: ListTurnsOptions): TurnRow[];
+  /** Gives the legacy (unthreaded) turns to `threadId`, once per project. Returns how many rows it claimed. */
+  claimLegacyTurns(threadId: string): number;
   getTurn(id: string): TurnRow | null;
   countTurns(): number;
   getOperation(opId: string): OperationRow | null;

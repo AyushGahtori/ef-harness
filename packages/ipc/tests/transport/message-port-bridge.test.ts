@@ -1,3 +1,4 @@
+// covers: AREA-IPC — transport messageportbridge
 import { describe, expect, it } from "vitest";
 import { BINARY_STREAM_CHANNEL, FrameCodec, JSON_RPC_CHANNEL, MessagePortBridge } from "../../src/transport/index.js";
 

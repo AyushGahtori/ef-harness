@@ -1,4 +1,4 @@
-export const SANDBOX_TIERS = ["A", "B", "C", "D", "UNSANDBOXED"] as const;
+export const SANDBOX_TIERS = ["A", "B", "C", "D", "UNSANDBOXED", "worktree"] as const;
 export type SandboxTier = (typeof SANDBOX_TIERS)[number];
 
 export const EXECUTION_MODES = ["own_loop", "wrapped", "stripped"] as const;
@@ -35,11 +35,15 @@ export interface SandboxedCommandRequest {
   readonly secrets?: readonly RegisteredSecret[];
   readonly attemptTempDir?: string;
   readonly traceParentId?: string;
+  /** Aborting cancels the command where the isolation tier can stop a running process (see the tier providers). */
+  readonly signal?: AbortSignal;
 }
 
 export interface SandboxedCommandResult {
   readonly tier: SandboxTier;
   readonly mode: ExecutionMode;
+  /** For tier "worktree": "C" when the low-integrity guard ran the command, "none" when no OS guard did. */
+  readonly guard?: "C" | "none";
   readonly exitCode: number;
   readonly timedOut: boolean;
   readonly oomKilled: boolean;

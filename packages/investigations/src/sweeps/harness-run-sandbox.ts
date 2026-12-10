@@ -1,4 +1,4 @@
-import { HarnessRunEngine, SandboxTierHoldError } from "@ef-harness/sandbox";
+import { HarnessRunEngine, SandboxTierHoldError, attemptSiblingPaths } from "@ef-harness/sandbox";
 import type { SandboxedRunnerPort } from "./ports.js";
 
 export class HarnessRunSandbox implements SandboxedRunnerPort {
@@ -17,6 +17,8 @@ export class HarnessRunSandbox implements SandboxedRunnerPort {
       const result = await this.engine.executeSandboxedCommand({
         attemptId: this.attemptId,
         worktreePath: cwd,
+        // A sealed attempt keeps its temp folder beside the worktree. Tier C refuses any other temp path.
+        attemptTempDir: attemptSiblingPaths(cwd).tempPath,
         command: [command, ...args],
         timeoutMs,
       });

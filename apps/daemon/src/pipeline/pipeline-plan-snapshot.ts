@@ -6,6 +6,8 @@ import { type PlanningStageSuccess } from "./planning-stage.js";
 import type { PersistedPlanSnapshot } from "./pipeline-orchestrator.js";
 
 export const META_PIPELINE_PLAN = "pipeline_plan_snapshot";
+/** The chat thread whose developer turns feed the product brief; kept so a Retry after a restart reads the same thread. */
+export const META_PIPELINE_THREAD = "pipeline_thread_id";
 
 export function toPersistedPlanSnapshot(
   plan: PlanningStageSuccess,

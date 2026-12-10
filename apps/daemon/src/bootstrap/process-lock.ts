@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { isUnverifiedStartToken, queryStartTime, queryStartTimeAsync } from "@ef-harness/db";
 
 export interface DaemonLockRecord {
   readonly pid: number;
@@ -8,12 +8,11 @@ export interface DaemonLockRecord {
 
 /**
  * A live PID is not ownership. Windows reuses PIDs, so the lock stores the
- * process start token and a later open compares that token.
+ * process start token and a later open compares that token. The token is the
+ * same OS value the state database uses (@ef-harness/db queryStartTime).
  */
 export function readProcessStartTime(pid: number): string | null {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  if (process.platform === "win32") return readWindowsStartTime(pid);
-  return readPosixStartTime(pid);
+  return queryStartTime(pid);
 }
 
 export function daemonLockHeld(file: string): boolean {
@@ -21,16 +20,38 @@ export function daemonLockHeld(file: string): boolean {
   if (!record) return false;
   if (record.pid === process.pid) return false;
   if (!pidAlive(record.pid)) return false;
+  // An unverified token has no OS value to compare with yet. Treat the lock as held while the pid is alive.
+  if (isUnverifiedStartToken(record.processStartTime)) return true;
   const observed = readProcessStartTime(record.pid);
   if (observed === null) return true;
   return observed === record.processStartTime;
 }
 
+/**
+ * Writes the lock without waiting on the OS. The exact start token is resolved right after, off the boot path
+ * (resolveDaemonLockStartTime); until then the token is `pending:<pid>`, which counts as held while the pid is alive.
+ */
 export function writeDaemonLock(file: string): void {
-  const observed = readProcessStartTime(process.pid);
-  const processStartTime = observed ?? `uptime:${process.pid}:${Math.round(process.uptime() * 1000)}`;
-  const body = JSON.stringify({ pid: process.pid, processStartTime });
-  fs.writeFileSync(file, body);
+  writeRecord(file, { pid: process.pid, processStartTime: `pending:${process.pid}` });
+  // Deferred so this call makes no OS query at all; the query runs on the next turn of the event loop.
+  setImmediate(() => {
+    void resolveDaemonLockStartTime(file).catch(() => undefined);
+  });
+}
+
+/**
+ * Replaces this process's pending token with its exact OS start token. It does nothing when the lock has been removed
+ * (shutdown) or now belongs to another pid. If the OS cannot answer, the token stays pending and the lock stays held
+ * while the pid is alive.
+ */
+export async function resolveDaemonLockStartTime(file: string): Promise<void> {
+  const pending = readDaemonLock(file);
+  if (!pending || pending.pid !== process.pid || !isUnverifiedStartToken(pending.processStartTime)) return;
+  const exact = await queryStartTimeAsync(process.pid);
+  if (exact === null) return;
+  const current = readDaemonLock(file);
+  if (!current || current.pid !== process.pid) return;
+  writeRecord(file, { pid: process.pid, processStartTime: exact });
 }
 
 export function readDaemonLock(file: string): DaemonLockRecord | null {
@@ -54,6 +75,13 @@ export function readDaemonLock(file: string): DaemonLockRecord | null {
   }
 }
 
+function writeRecord(file: string, record: DaemonLockRecord): void {
+  // Write-then-rename so a reader never sees a half-written lock.
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(record));
+  fs.renameSync(temp, file);
+}
+
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -61,48 +89,5 @@ function pidAlive(pid: number): boolean {
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
     return code === "EPERM";
-  }
-}
-
-function readWindowsStartTime(pid: number): string | null {
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    `try { $proc = Get-Process -Id ${pid} -ErrorAction Stop; Write-Output ([DateTimeOffset]::new($proc.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()) } catch { exit 3 }`,
-  ].join("; ");
-  try {
-    const stdout = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 15_000,
-    });
-    const value = stdout.trim();
-    return /^-?\d+$/.test(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function readPosixStartTime(pid: number): string | null {
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const close = stat.lastIndexOf(")");
-    if (close < 0) return null;
-    const fields = stat.slice(close + 2).split(" ");
-    const startTicks = fields[19];
-    return startTicks && /^\d+$/.test(startTicks) ? startTicks : null;
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-    if (code === "ENOENT") return null;
-  }
-  try {
-    const stdout = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 5_000,
-    });
-    const value = stdout.trim();
-    return value.length > 0 ? value : null;
-  } catch {
-    return null;
   }
 }

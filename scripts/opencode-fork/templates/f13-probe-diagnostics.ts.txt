@@ -1,0 +1,27 @@
+/** One registration pass: the registration read from disk and what its owner answered. */
+export type Registration = {
+  readonly info: Info | undefined
+  readonly service: LocalService | undefined
+  readonly timedOut: boolean
+}
+
+// The first line of a startup timeout keeps its exact text: the desktop retries on it (cli-version.ts). The lines after
+// it say what the attempts did and what the last probe saw. The Promise and Effect clients share this message.
+export function timeoutError(attempts: readonly string[], probe: string) {
+  const lines = ["Timed out waiting for the background service to start", `Last probe: ${probe}`]
+  lines.push(attempts.length > 0 ? "Startup attempts:" : "Startup attempts: none started", ...attempts)
+  return new Error(lines.join("\n"))
+}
+
+/** What the last registration probe saw, in words for the timeout message. */
+export function describeProbe(file: string, registration: Registration) {
+  if (registration.info === undefined) return `no registration at ${file}`
+  const url = registration.info.url
+  if (registration.service === undefined)
+    return registration.timedOut
+      ? `registered at ${url}, but /api/info did not answer before the request timeout`
+      : `registered at ${url}, but /api/info did not match this instance (fetch error, pid or version mismatch)`
+  const compatible = registration.service.compatible ? "" : " (incompatible)"
+  return `registered at ${url}, /api/info ${registration.service.state}${compatible}`
+}
+

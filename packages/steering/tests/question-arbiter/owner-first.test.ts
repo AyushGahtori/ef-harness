@@ -1,3 +1,4 @@
+// covers: AREA-STEER — OwnerFirstQuestionFilter: answers a settled entity-schema question in under 5ms with zero interruption
 import { describe, expect, it } from "vitest";
 import { submitKind, mailboxOf, openArbiter, ownersOf, request } from "./harness.js";
 

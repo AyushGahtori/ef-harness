@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — opening rubric map and prompts: defines the five opening prompts and one pipeline for both presentation modes
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,12 +52,14 @@ interface Fixture {
 }
 
 function createFixture(options?: {
+  /** A state file on disk, for tests that close and reopen it. Otherwise the state is in memory (a file costs 1 to 2.5 s on Windows). */
+  durable?: boolean;
   catalog?: ActiveCatalog;
   rubricMap?: OpeningRubricMap;
   start?: boolean;
 }): Fixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-d069-"));
-  const dbPath = path.join(dir, "state.db");
+  const dbPath = options?.durable ? path.join(dir, "state.db") : ":memory:";
   const draftDir = path.join(dir, "drafts");
   let clock = 1_700_000_000_000;
   const now = () => {
@@ -241,6 +244,8 @@ describe("discovery session core", () => {
   });
 
   it("persists work items, scopes, criteria, and the open batch cursor across reopen", () => {
+    ctx.cleanup();
+    ctx = createFixture({ durable: true });
     ctx.session.placeBatch({
       workItemId: ctx.workItemId,
       id: "batch-1",
@@ -307,6 +312,8 @@ describe("discovery session core", () => {
   });
 
   it("keeps drafts, silence, and a closed laptop from committing turns, scope, or model calls", () => {
+    ctx.cleanup();
+    ctx = createFixture({ durable: true });
     const versions = ctx.repo.listDecisions().map((decision) => [decision.id, decision.version]);
     const scopes = ctx.repo.listScopes(ctx.workItemId);
     ctx.session.saveDraft({ workItemId: ctx.workItemId, target: "opening.1", text: "lun" });

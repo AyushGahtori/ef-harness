@@ -7,6 +7,12 @@ export const BINARY_STREAM_CHANNEL = 1 as const;
 /** Channel 0 payload ceiling. Matches Task 008 `JSON_IPC_MAX_BYTES`. */
 export const JSON_IPC_MAX_BYTES = 4_194_304;
 
+/**
+ * Hard ceiling for one channel 0 frame as the client reads it. A reply between JSON_IPC_MAX_BYTES and this is read in full,
+ * so only its own request fails ("reply too large"). Above it, the stream is treated as broken and the socket is destroyed.
+ */
+export const JSON_IPC_HARD_MAX_BYTES = 67_108_864;
+
 /** Channel 1 chunk ceiling. Matches Task 008 `BINARY_CHUNK_BYTES`. */
 export const BINARY_CHUNK_BYTES = 65_536;
 

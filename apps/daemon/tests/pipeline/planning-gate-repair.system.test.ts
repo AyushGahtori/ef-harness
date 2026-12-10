@@ -9,7 +9,7 @@ import { openCanvasDaemonSession } from "../../src/canvas/session.js";
 import { createModelGateway } from "../../src/models/model-gateway.js";
 import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
-import { completenessOutcomeOf } from "../../src/pipeline/planning-plan-gate.js";
+import { completenessOutcomeOf, softRepairsOf } from "../../src/pipeline/planning-plan-gate.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { ResearchStage } from "../../src/pipeline/research-stage.js";
 import { SpecExpansionStage } from "../../src/pipeline/spec-expansion-stage.js";
@@ -175,7 +175,7 @@ describe("a plan the completeness gate rejects is repaired, then stops with plai
       compilation: null,
       errors: [g5Message],
       // Built by the same function the stage uses, so the repair hint is the one the owner's stage sends.
-      completeness: completenessOutcomeOf([], [{ rule: "G5", featureId: "F-Onboarding", subject: "chk-1", message: g5Message }]),
+      completeness: completenessOutcomeOf([], softRepairsOf([{ rule: "G5", featureId: "F-Onboarding", subject: "chk-1", message: g5Message }])),
     });
     // The final attempt's stage turns the G5 leftover into a warning and succeeds; the stub returns a non-gate stop after it.
     const planning = vi

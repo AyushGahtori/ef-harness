@@ -70,6 +70,7 @@ export const CENTER_TABS = [
   { id: "xray", label: "X-Ray", ownerTask: "Brownfield B3" },
   { id: "combination", label: "Combination", ownerTask: "Wave 6 CB-25" },
   { id: "projects", label: "All projects", ownerTask: "Fusion M1" },
+  { id: "swarm", label: "Swarm", ownerTask: "Reef phase 1" },
 ] as const;
 
 export type CenterTabId = (typeof CENTER_TABS)[number]["id"];
@@ -505,5 +506,6 @@ export function emptyTabScratch(): Record<CenterTabId, string> {
     xray: "",
     combination: "",
     projects: "",
+    swarm: "",
   };
 }

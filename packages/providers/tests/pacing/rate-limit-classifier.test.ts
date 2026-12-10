@@ -1,3 +1,4 @@
+// covers: AREA-CONN — pacing 429 versus usage-limit classifier
 import { describe, expect, it } from "vitest";
 import {
   AimdConcurrencyRegulator,
@@ -6,6 +7,8 @@ import {
   rateLimitLabel,
 } from "../../src/pacing/index.js";
 import { signal } from "./harness.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 const NOW = Date.UTC(2026, 10, 22, 12, 0, 0);
 

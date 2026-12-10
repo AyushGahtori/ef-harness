@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, expect } from "vitest";
 import {
   MemoryOwnerDirectory,
@@ -11,15 +8,13 @@ import {
   type WorkerQuestionRequest,
 } from "../../src/question-arbiter/index.js";
 
+// Both databases are in memory: a file database costs 1 to 2.5 s to create on Windows (fsync), and no test here reopens one.
 const openRuntimes: QuestionArbiterRuntime[] = [];
-const directories: string[] = [];
 
 export function openArbiter(now: () => number = () => 0): QuestionArbiterRuntime {
-  const dir = mkdtempSync(join(tmpdir(), "qa-116-"));
-  directories.push(dir);
   const runtime = openQuestionArbiter({
-    stateDbPath: join(dir, "state.db"),
-    telemetryDbPath: join(dir, "telemetry.db"),
+    stateDbPath: ":memory:",
+    telemetryDbPath: ":memory:",
     now,
   });
   openRuntimes.push(runtime);
@@ -28,10 +23,6 @@ export function openArbiter(now: () => number = () => 0): QuestionArbiterRuntime
 
 afterEach(() => {
   while (openRuntimes.length > 0) openRuntimes.pop()?.close();
-  while (directories.length > 0) {
-    const dir = directories.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 export function request(overrides: Partial<WorkerQuestionRequest> & Pick<WorkerQuestionRequest, "text" | "waitingTaskId">): WorkerQuestionRequest {

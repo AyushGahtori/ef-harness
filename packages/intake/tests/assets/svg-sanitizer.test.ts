@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — BrandAssetSanitizer.sanitizeSvg: strips script and external image refs and keeps the vector path
 import { describe, expect, it } from "vitest";
 import { BrandAssetSanitizer } from "../../src/assets/index.js";
 

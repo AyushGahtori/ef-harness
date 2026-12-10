@@ -16,7 +16,10 @@ export interface EfPluginConfig {
   readonly daemonEntry: string | undefined;
   /** Version stamp the running daemon must report; a mismatch parks it and starts the one we ship. */
   readonly daemonVersion: string | undefined;
+  /** How long a connect (pipe attach, hello) may wait. */
   readonly launchTimeoutMs: number;
+  /** How long a daemon may take to boot after it is spawned (a cold import can take 8 to 27 s). */
+  readonly bootTimeoutMs: number;
   /** Upper bound for one chat turn, which can run a whole discovery pipeline on a slow model. */
   readonly turnTimeoutMs: number;
   readonly logFile: string | undefined;
@@ -49,6 +52,24 @@ export function defaultPipePath(profileDir: string, env: Env = process.env): str
   return path.join(profileDir, "harnessd.sock");
 }
 
+/**
+ * The daemon bundle (apps/daemon/dist-bundle/harnessd.mjs, BUG-003) is opt-in: used only when EF_DAEMON_BUNDLED=1, it exists,
+ * it is at least as new as the dist entry it was built from, and EF_DAEMON_UNBUNDLED is not 1. Off by default (measured
+ * 2026-12-10: warm bundled start 10.4 s vs dist 5.6 s; cold is a tie). Anything else keeps dist exactly as before.
+ */
+export function preferBundle(distEntry: string, env: Env = process.env): string {
+  if (env.EF_DAEMON_BUNDLED !== "1" || env.EF_DAEMON_UNBUNDLED === "1") return distEntry;
+  const daemonDir = path.dirname(path.dirname(path.dirname(distEntry)));
+  if (path.basename(distEntry) !== "harnessd-main.js" || path.basename(path.dirname(distEntry)) !== "bootstrap") return distEntry;
+  if (path.basename(path.dirname(path.dirname(distEntry))) !== "dist") return distEntry;
+  const bundle = path.join(daemonDir, "dist-bundle", "harnessd.mjs");
+  try {
+    return fs.statSync(bundle).mtimeMs >= fs.statSync(distEntry).mtimeMs ? bundle : distEntry;
+  } catch {
+    return distEntry;
+  }
+}
+
 /** Looks for the built daemon next to a source checkout or inside a packaged `resources/harnessd` folder. */
 export function findDaemonEntry(startDirs: readonly string[], env: Env = process.env): string | undefined {
   const explicit = text(env.EF_HARNESS_DAEMON_ENTRY);
@@ -63,7 +84,7 @@ export function findDaemonEntry(startDirs: readonly string[], env: Env = process
     for (let depth = 0; depth < 10; depth += 1) {
       for (const relative of relatives) {
         const candidate = path.join(dir, relative);
-        if (fs.existsSync(candidate)) return candidate;
+        if (fs.existsSync(candidate)) return preferBundle(candidate, env);
       }
       const parent = path.dirname(dir);
       if (parent === dir) break;
@@ -75,7 +96,9 @@ export function findDaemonEntry(startDirs: readonly string[], env: Env = process
 
 /** Same stamp rule as apps/daemon `buildStamp()`: the built module's mtime and size. */
 export function stampForEntry(entry: string): string {
-  const stat = fs.statSync(path.join(path.dirname(entry), "paths.js"));
+  // A bundle has no paths.js beside it; its stamp is the dist build it came from, so the version stays the same.
+  const folder = path.basename(path.dirname(entry)) === "dist-bundle" ? path.join(path.dirname(path.dirname(entry)), "dist", "bootstrap") : path.dirname(entry);
+  const stat = fs.statSync(path.join(folder, "paths.js"));
   return `0.0.0+${Math.round(stat.mtimeMs).toString(36)}.${stat.size.toString(36)}`;
 }
 
@@ -110,6 +133,7 @@ export function resolveConfig(
     daemonEntry,
     daemonVersion,
     launchTimeoutMs: numberOf(options.launchTimeoutMs ?? env.EF_PLUGIN_LAUNCH_TIMEOUT_MS, 30_000),
+    bootTimeoutMs: numberOf(options.bootTimeoutMs ?? env.EF_PLUGIN_BOOT_TIMEOUT_MS, 90_000),
     turnTimeoutMs: numberOf(options.turnTimeoutMs ?? env.EF_PLUGIN_TURN_TIMEOUT_MS, 20 * 60_000),
     logFile: text(options.logFile) ?? text(env.EF_PLUGIN_LOG),
   };

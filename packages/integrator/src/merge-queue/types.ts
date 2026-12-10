@@ -202,6 +202,8 @@ export interface GateResult {
   readonly regressionPassed: boolean;
   readonly parallel: true;
   readonly coveredFeatureIds: readonly string[];
+  /** Copies of the journeys' proof logs, or null when no journey wrote one. Kept after the worktree is removed. */
+  readonly evidenceDir: string | null;
   /** Files present in the merged worktree. Unwritten file scopes are pruned against this list. */
   readonly treeFiles: readonly string[];
 }

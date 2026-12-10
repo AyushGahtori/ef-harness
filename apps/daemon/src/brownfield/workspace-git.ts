@@ -61,13 +61,14 @@ export function createWorkspaceGit(runner: l0Scan.MinGitCommandRunner = l0Scan.c
   return {
     readState(root) {
       const head = out(root, ["rev-parse", "HEAD"])?.trim() ?? null;
-      const status = out(root, ["status", "--porcelain", "-uall"]) ?? "";
+      // --no-optional-locks: reading the status never refreshes the checkout's .git/index (Vision section 3).
+      const status = out(root, ["--no-optional-locks", "status", "--porcelain", "-uall"]) ?? "";
       const dirtyPaths = statusPaths(status).filter((rel) => !rel.startsWith(".ef-harness/"));
       return { headSha: head && head.length > 0 ? head : null, dirtyPaths, dirtyHash: hashDirty(root, dirtyPaths) };
     },
     changedBetween(root, fromSha, toSha) {
       if (out(root, ["cat-file", "-e", `${fromSha}^{commit}`]) === null) return null;
-      const diff = out(root, ["diff", "--name-only", "--no-renames", fromSha, toSha]);
+      const diff = out(root, ["--no-optional-locks", "diff", "--name-only", "--no-renames", fromSha, toSha]);
       if (diff === null) return null;
       return diff
         .split(/\r?\n/)

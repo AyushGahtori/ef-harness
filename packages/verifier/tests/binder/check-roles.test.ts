@@ -1,5 +1,6 @@
+// covers: AREA-VERIFY — check roles on a partially built feature (F-SB-10): a preservation check passes on a baseline that already works, with no flag set
 import { describe, expect, it } from "vitest";
-import { RedBeforeGreenGate, kernelRun } from "../../src/binder/index.js";
+import { RedBeforeGreenGate, kernelRun } from "../../src/binder/red-before-green.js";
 import {
   checkRoleOf,
   isPreservationCheck,

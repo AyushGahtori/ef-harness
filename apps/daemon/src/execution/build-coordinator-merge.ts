@@ -28,7 +28,6 @@ import type { BuildCoordinator } from "./build-coordinator.js";
 import {
   evaluateScreenWorkspaceEvidence,
   HARNESS_VERSION,
-  META_SANDBOX_UNSANDBOXED,
   normalizePosixRel,
   type PlannedTaskRow,
   projectDataDirOf,
@@ -133,9 +132,7 @@ export async function landAcceptedFeatures(
   const landed: Record<string, string> = {};
   const refused: Record<string, string> = {};
   const dataDir = projectDataDirOf(runtime);
-  const choice =
-    self.sandboxChoice ??
-    (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+  const choice = self.sandboxChoice ?? (await openEnforcingSelector());
   self.sandboxChoice = choice;
   const baselineFingerprints = new Set(
     readBaselineDebt(runtime.stateDb).map((row) => row.fingerprint),
@@ -194,6 +191,8 @@ export async function landAcceptedFeatures(
       const hit = report.landed.find((item) => item.featureId === featureId);
       if (hit !== undefined && hit.mergeSha.length > 0) {
         landed[featureId] = hit.mergeSha;
+        // The feature is in harness/integration now, so its accepted attempt branches are no longer needed.
+        for (const branch of self.attemptBranches.releaseFeature(featureId)) git.dropBranch(branch);
         earlierDone.push(featureId);
         self.emit([
           {
@@ -278,7 +277,7 @@ export async function buildMergeRequest(
   let auditedPaths: string[] = [];
   let changedFiles: readonly ChangedFile[] = [];
   try {
-    slot = git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
+    slot = await git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
     for (const spec of checksToRun) {
       checkIds.push(spec.checkId);
       const run = await sandbox.runner.run({

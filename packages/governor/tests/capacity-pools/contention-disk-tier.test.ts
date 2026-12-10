@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — session cap, disk lane, tier E, and contention: parks the two longest-idle foreign sessions before the resident count can stay over the ca
 import { describe, expect, it } from "vitest";
 import { ManualClock } from "../../src/capacity-pools/clock.js";
 import {

@@ -1,3 +1,4 @@
+// covers: AREA-DB — budget ledger schema scenarios
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BudgetLedgerRepo,

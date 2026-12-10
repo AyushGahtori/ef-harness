@@ -106,14 +106,37 @@ export function rejectPastedConnectionKey(rawKey: string): { readonly outcome: "
   return { outcome: "rejected", message: decision.message };
 }
 
+/**
+ * The saved key exists but could not be read (vault or database failure). Distinct from "no key saved", which is a
+ * `null` result, so chat can say why it has no reply instead of reporting that no key is configured.
+ */
+export class SavedProviderKeyUnavailableError extends Error {
+  constructor(reason: string) {
+    super(`Could not read your saved provider key: ${reason}`);
+    this.name = "SavedProviderKeyUnavailableError";
+  }
+}
+
+function describeReadFailure(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 240);
+}
+
 export async function readNewestEnabledProviderKey(
   ctx: ConnectionKeyContext,
 ): Promise<{ readonly provider: ApiKeyProviderId; readonly apiKey: string } | null> {
+  let latest: { readonly provider: string } | undefined;
   try {
     const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
     const enabled = connections.list().filter((row) => row.enabled);
-    const latest = enabled.sort((left, right) => right.createdAt - left.createdAt)[0];
-    if (!latest || !CONNECTION_PROVIDERS.has(latest.provider)) return null;
+    latest = enabled.sort((left, right) => right.createdAt - left.createdAt)[0];
+  } catch (error) {
+    throw new SavedProviderKeyUnavailableError(describeReadFailure(error));
+  }
+  if (!latest || !CONNECTION_PROVIDERS.has(latest.provider as ApiKeyProviderId)) return null;
+  const provider = latest.provider as ApiKeyProviderId;
+  let apiKey: string | null;
+  try {
+    const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
     const vault = new WindowsDpapiSecretsVault({
       global: ctx.broker,
       state: ctx.project,
@@ -131,12 +154,12 @@ export async function readNewestEnabledProviderKey(
         },
       }),
     });
-    const apiKey = await manager.readEnabledKey(latest.provider);
-    if (!apiKey || apiKey.trim().length === 0) return null;
-    return { provider: latest.provider, apiKey };
-  } catch {
-    return null;
+    apiKey = await manager.readEnabledKey(provider);
+  } catch (error) {
+    throw new SavedProviderKeyUnavailableError(describeReadFailure(error));
   }
+  if (!apiKey || apiKey.trim().length === 0) return null;
+  return { provider, apiKey };
 }
 
 export async function saveConnectionKey(

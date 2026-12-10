@@ -1,0 +1,10 @@
+/**
+ * F25: the config's file name. It differs from the registration's only when both live in one folder. An isolated
+ * desktop profile points the state and config directories at the same place, and both files were service-local.json,
+ * so a config write (password, remote) landed on the registration file.
+ */
+export function configFileName(name: string, config: string, state: string) {
+  if (path.resolve(config) !== path.resolve(state)) return name
+  return name.replace(/\.json$/, ".config.json")
+}
+

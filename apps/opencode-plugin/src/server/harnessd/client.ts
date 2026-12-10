@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { NamedPipeClient } from "@ef-harness/ipc";
+import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js";
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
 
@@ -12,7 +12,7 @@ export interface HarnessdEvent {
 }
 
 /** harnessd's project-scoped calls (`isProjectScoped` in apps/daemon/src/bootstrap/daemon-server.ts). */
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix."];
 const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
 
 export function isProjectScoped(method: string): boolean {
@@ -50,6 +50,11 @@ export class HarnessdClient extends EventEmitter {
   private lastSeq = 0;
   private epoch = 0;
   private subscribed = false;
+  /**
+   * True while events.subscribe runs: the batch it returns replays the events missed while disconnected. Named
+   * catchingUpFlag because the public accessor `catchingUp` takes the name.
+   */
+  private catchingUpFlag = false;
   private closed = false;
   private hostRegistration: HostRegistrationOptions | null = null;
   private hostRequestHandler: HostRequestHandler | null = null;
@@ -152,20 +157,30 @@ export class HarnessdClient extends EventEmitter {
   private async subscribe(): Promise<void> {
     if (this.closed || this.subscribed) return;
     if (this.epoch === 0) await this.rebase();
-    let result = (await this.rawCall<Record<string, unknown>>("events.subscribe", {
-      since_seq: this.lastSeq,
-      stream_epoch: this.epoch,
-    })) as { status?: string };
-    if (result.status === "resync_required") {
-      this.log("client.resync", { lastSeq: this.lastSeq, epoch: this.epoch });
-      await this.rebase();
-      this.emit("resync");
-      result = (await this.rawCall("events.subscribe", { since_seq: this.lastSeq, stream_epoch: this.epoch })) as {
-        status?: string;
-      };
+    this.catchingUpFlag = true;
+    try {
+      let result = (await this.rawCall<Record<string, unknown>>("events.subscribe", {
+        since_seq: this.lastSeq,
+        stream_epoch: this.epoch,
+      })) as { status?: string };
+      if (result.status === "resync_required") {
+        this.log("client.resync", { lastSeq: this.lastSeq, epoch: this.epoch });
+        await this.rebase();
+        this.emit("resync");
+        result = (await this.rawCall("events.subscribe", { since_seq: this.lastSeq, stream_epoch: this.epoch })) as {
+          status?: string;
+        };
+      }
+      this.subscribed = result.status === "live";
+      this.log("client.subscribed", { status: result.status, from: this.lastSeq, epoch: this.epoch });
+    } finally {
+      this.catchingUpFlag = false;
     }
-    this.subscribed = result.status === "live";
-    this.log("client.subscribed", { status: result.status, from: this.lastSeq, epoch: this.epoch });
+  }
+
+  /** True while the subscribe batch that replays missed events is being read. */
+  get catchingUp(): boolean {
+    return this.catchingUpFlag;
   }
 
   private async rebase(): Promise<void> {
@@ -187,13 +202,23 @@ export class HarnessdClient extends EventEmitter {
     if (!Array.isArray(events)) return;
     for (const raw of events) {
       const event = raw as HarnessdEvent;
+      // Ephemeral events (live model thinking, daemon `broadcast` only) are never stored, so they carry the daemon's
+      // current head sequence, not a new one. They skip the cursor: gating them on `seq` dropped every one of them.
+      if (event?.ephemeral === true && typeof event.type === "string") {
+        this.dispatch(event);
+        continue;
+      }
       if (typeof event?.seq !== "number" || event.seq <= this.lastSeq) continue;
       this.lastSeq = event.seq;
-      try {
-        this.emit("event", event);
-      } catch (error) {
-        this.log("client.listener_failed", { type: event.type, error: String(error) });
-      }
+      this.dispatch(event);
+    }
+  }
+
+  private dispatch(event: HarnessdEvent): void {
+    try {
+      this.emit("event", event);
+    } catch (error) {
+      this.log("client.listener_failed", { type: event.type, error: String(error) });
     }
   }
 

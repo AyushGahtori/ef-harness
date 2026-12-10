@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — ProviderSecretProber: uses the five second postgres timeout by default
 import net from "node:net";
 import { describe, expect, it } from "vitest";
 import {

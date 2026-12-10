@@ -1,7 +1,13 @@
 import path from "node:path";
 import tseslint from "typescript-eslint";
 import importPlugin from "eslint-plugin-import";
-import { DAG_RANK } from "./scripts/layers.mjs";
+import { DAG_RANK, TEST_ONLY_PACKAGES } from "./scripts/layers.mjs";
+
+/** A test file: anything under a tests folder, or named *.test.* / *.system.test.* / *.release.test.*. */
+function isTestFile(filename) {
+  const normalized = filename.replaceAll("\\", "/");
+  return /\/tests?\//.test(normalized) || /\.(system|release)?\.?test\.[cm]?[jt]sx?$/.test(normalized);
+}
 
 const SOURCE_GLOBS = [
   "packages/**/*.ts",
@@ -35,6 +41,7 @@ const layerBoundary = {
       deep: "Import {{spec}} bypasses the package barrel src/index.ts.",
       upward: "Layer {{from}} cannot import {{spec}} (layer {{to}}).",
       unknown: "Unknown workspace package in import {{spec}}.",
+      testOnlySource: "Only test files may import {{spec}}; src must not depend on the test tooling.",
     },
   },
   create(context) {
@@ -44,6 +51,17 @@ const layerBoundary = {
       if (spec.startsWith("@ef-harness/")) {
         const rest = spec.slice("@ef-harness/".length);
         const [id, ...extra] = rest.split("/");
+        if (id && TEST_ONLY_PACKAGES.includes(id)) {
+          if (extra.length > 0) {
+            context.report({ node, messageId: "deep", data: { spec } });
+            return;
+          }
+          // The test tooling: only test files import it. Its own src is the package itself.
+          if (sourceId !== id && !isTestFile(context.filename)) {
+            context.report({ node, messageId: "testOnlySource", data: { spec } });
+          }
+          return;
+        }
         if (!id || DAG_RANK[id] === undefined) {
           context.report({ node, messageId: "unknown", data: { spec } });
           return;

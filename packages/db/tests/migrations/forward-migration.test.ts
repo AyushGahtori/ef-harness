@@ -1,3 +1,4 @@
+// covers: AREA-DB — forward-only migration
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,6 +13,8 @@ import { STATE_V3_MIGRATION_NAME } from "../../src/migrations/v3.js";
 import { GLOBAL_EF_LINKS_MIGRATION_NAME, STATE_DURABLE_TURNS_MIGRATION_NAME } from "../../src/migrations/durable-turns.js";
 import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
 import { STATE_V5_MIGRATION_NAME } from "../../src/migrations/v5.js";
+import { STATE_V8_SWARM_EVENTS_MIGRATION_NAME } from "../../src/migrations/swarm-events.js";
+import { STATE_V9_DISCOVERY_TURN_THREAD_MIGRATION_NAME } from "../../src/migrations/discovery-turn-thread.js";
 import {
   GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,
   STATE_V6_MIGRATION_NAME,
@@ -264,7 +267,7 @@ describe("forward-only migration", () => {
     });
   });
 
-    it("migrates production state to version 7 and global to version 4", async () => {
+    it("migrates production state to version 8 and global to version 4", async () => {
     await withDir(async (dir) => {
       const projectDir = path.join(dir, "alpha");
       fs.mkdirSync(projectDir, { recursive: true });
@@ -291,7 +294,9 @@ describe("forward-only migration", () => {
         `state:5:${STATE_V4_MIGRATION_NAME}`,
         `state:6:${STATE_V5_MIGRATION_NAME}`,
         `state:7:${STATE_V6_MIGRATION_NAME}`,
+        `state:8:${STATE_V8_SWARM_EVENTS_MIGRATION_NAME}`,
         `global:4:${GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME}`,
+        `state:9:${STATE_V9_DISCOVERY_TURN_THREAD_MIGRATION_NAME}`,
       ]);
       const runner = new MigrationRunner({
         globalDbPath: globalPath,
@@ -312,7 +317,7 @@ describe("forward-only migration", () => {
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
       if (!opened.ok) return;
-      expect(opened.toVersion).toBe(7);
+      expect(opened.toVersion).toBe(9);
       expect(opened.applied.map((row) => row.name)).toEqual([
         STATE_V2_MIGRATION_NAME,
         STATE_V3_MIGRATION_NAME,
@@ -320,9 +325,11 @@ describe("forward-only migration", () => {
         STATE_V4_MIGRATION_NAME,
         STATE_V5_MIGRATION_NAME,
         STATE_V6_MIGRATION_NAME,
+        STATE_V8_SWARM_EVENTS_MIGRATION_NAME,
+        STATE_V9_DISCOVERY_TURN_THREAD_MIGRATION_NAME,
       ]);
       expect(opened.backupPath).not.toBeNull();
-      expect(userVersion(statePath, "state")).toBe(7);
+      expect(userVersion(statePath, "state")).toBe(9);
       withConnection(statePath, "state", true, (conn) => {
         for (const table of ["model_sessions", "model_session_turns", "chat_turns", "run_claims"]) {
           expect(scalar(conn, `SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name = '${table}'`)).toBe(1);

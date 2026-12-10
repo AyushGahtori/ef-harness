@@ -5,7 +5,7 @@ import type {
   SteeringSnapshotSection,
   WelcomeBackSnapshotSection,
 } from "@ef-harness/shared-contracts";
-import { CREW_PRESETS } from "@ef-harness/shared-contracts";
+import { CREW_PRESETS } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
 import { escapeHtml } from "./escape.js";
 
 /** Crew presets, canonical casing (see `CREW_PRESETS` in shared-contracts). */
@@ -35,7 +35,7 @@ const MAX_LISTED_ROUTES = 3;
  */
 export function renderSpecPlanSurface(model: PlanSurfaceModel): string {
   return [
-    `<section data-surface="plan-preview">${renderPlanPreviewCard(model)}</section>`,
+    `<section data-surface="plan-preview" data-testid="ef-plan-preview">${renderPlanPreviewCard(model)}</section>`,
     `<section data-surface="plan-tree">${renderPlanTable(model.plan)}</section>`,
     `<section data-surface="plan-runtime">${renderRuntimeStatus(model.runtime)}${renderSteeringStatus(model.steering)}</section>`,
   ].join("");
@@ -73,7 +73,7 @@ export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
     : "";
   const startButton = approved
     ? `<p data-plan-approved="true" role="status">Approved. The build coordinator has the start signal.</p>`
-    : `<button type="button" data-command="plan-approve-start"${model.buildStartEnabled && !needsSandboxOptIn ? "" : " disabled"}>Start build</button>`;
+    : `<button type="button" data-testid="ef-start-build" data-command="plan-approve-start"${model.buildStartEnabled && !needsSandboxOptIn ? "" : " disabled"}>Start build</button>`;
   return [
     `<h2>Plan preview</h2>`,
     `<p data-plan-message="true" role="status">${escapeHtml(model.planMessage.length > 0 ? model.planMessage : preview.message)}</p>`,
@@ -137,7 +137,7 @@ export function renderRuntimeStatus(runtime: RuntimeSnapshotSection | null): str
   const probe = runtime.probe;
   const label =
     runtime.activeRuntime === "opencode"
-      ? `OpenCode${probe?.version ? ` ${probe.version}` : ""}`
+      ? `Engine${probe?.version ? ` ${probe.version}` : ""}`
       : runtime.activeRuntime === "worker-loop"
         ? "@ef-harness/worker-loop fallback"
         : "no coding runtime";

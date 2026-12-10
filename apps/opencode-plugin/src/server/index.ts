@@ -9,15 +9,32 @@ import { registerCommands, statusText } from "./commands.js";
 import { resolveConfig } from "./config.js";
 import { PlanForms } from "./forms.js";
 import { HarnessdClient, type HarnessdEvent } from "./harnessd/client.js";
-import { ensureHarnessd } from "./harnessd/launch.js";
-import { createLog } from "./log.js";
-import { ProgressFeed } from "./progress.js";
+import { withinMs } from "./harnessd/bounded.js";
+import { ensureHarnessd, probeDaemon } from "./harnessd/launch.js";
+import { DaemonSupervisor } from "./harnessd/supervisor.js";
+import { createFileLog, createLog, defaultLogFile, type PluginLog } from "./log.js";
+import { defaultProfileDir } from "./config.js";
 import { ProjectMap } from "./project-map.js";
 import { EfTurns, type Storage } from "./turn.js";
 import { EfRpc } from "../rpc.js";
 import { NeedsYouWatcher } from "./needs-you.js";
+import { PermissionCardWatcher } from "./permission-cards.js";
 import { HostModelGateway, registerGatewayAgent } from "./models.js";
 import { changesStatus, createRpcHandlers } from "./rpc-handlers.js";
+import { ChatTargetStore } from "../chat-target.js";
+import crypto from "node:crypto";
+import { ActionForms } from "./action-forms.js";
+import { DiscoveryFlow } from "./discovery-controls.js";
+import { folderState, shouldOfferStarter } from "./starter.js";
+import { offerStarterOnce } from "./offer-claim.js";
+import { OpenHook } from "./open-hook.js";
+import { offerWelcomeBack, readWelcomeBack, shouldOfferWelcomeBack } from "./welcome-back.js";
+import { XrayFlow } from "./xray-flow.js";
+import { UndoFlow } from "./undo-flow.js";
+import { SteeringPreviewFlow } from "./steering-preview-flow.js";
+import { FixMyselfFlow } from "./fix-myself-flow.js";
+import { ShipFlow } from "./ship-flow.js";
+import { wireLiveSurfaces } from "./live-wiring.js";
 
 const here = (() => {
   try {
@@ -27,16 +44,40 @@ const here = (() => {
   }
 })();
 
+const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+
+/** Bounds on the waits setup no longer holds the header for (B6). */
+const HOST_STEP_MS = 5_000;
+const PROBE_MS = 3_000;
+
+/**
+ * One host registration, bounded and logged (B6). A host that never answers leaves this one feature off and says so in
+ * the log; it never holds the RPC surface, the status header or the daemon launch.
+ */
+async function hostStep(log: PluginLog, name: string, work: () => unknown): Promise<void> {
+  try {
+    await withinMs(Promise.resolve().then(work), HOST_STEP_MS, `host step ${name} did not answer within ${HOST_STEP_MS} ms`);
+  } catch (error) {
+    log("setup.host_step_failed", { step: name, error: String(error) });
+  }
+}
+
 /**
  * The EF Harness server plugin for OpenCode v2. `setup` wires one harnessd connection into: the EF Company
  * agent and EF Brain virtual model (D2), the question bridge (D3), progress as synthetic items (D4), the plan
  * form, slash commands and project mapping (D9). Nothing here talks to a language model.
  */
-export default Plugin.define({
-  id: "ef-harness",
-  setup: async (ctx) => {
+type PluginSetupContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0];
+
+/**
+ * Plugin init, once per folder. It is wrapped by `diagnosedSetup`, so a failure anywhere in here is written to the plugin
+ * log before the host sees it (B7).
+ */
+async function setupPlugin(ctx: PluginSetupContext) {
     const config = resolveConfig(ctx.options as Record<string, unknown>, process.env, [ctx.location.directory, here, process.cwd()]);
-    const log = createLog(config.logFile);
+    const log = config.logFile === undefined ? createFileLog(defaultLogFile(config.profileDir)) : createLog(config.logFile);
+    // The first line of every init: written before any await, so a startup that never finishes still shows it started (B6).
+    log("setup.start", { directory: ctx.location.directory, pipePath: config.pipePath, autoLaunch: config.autoLaunch });
     const client = new HarnessdClient(config, log);
     const storage = ctx.storage as unknown as Storage;
     const projects = new ProjectMap(client, ctx.location.directory, log);
@@ -48,41 +89,51 @@ export default Plugin.define({
     // Fusion M1: every project-scoped harnessd call from this folder names this folder's project.
     client.projectScope = () => projects.projectId;
     const turns = new EfTurns(client, projects, storage, log);
+    // The Canvas or Preview target the next chat message is about (P1.3): one per folder, read by each user message.
+    const chatTargets = new ChatTargetStore();
+    turns.chatTarget = chatTargets;
     const coexistence = new CoexistenceGuard(ctx.location.directory);
     const chatActions = new EfChatActions(client, projects, ctx.session as never, log);
     const ours = (event: HarnessdEvent): boolean =>
       event.projectId === null || event.projectId === undefined || event.projectId === projects.projectId;
 
-    // Start harnessd lazily and retry a failed start on the next call instead of failing OpenCode's startup.
-    let ready: Promise<void> | undefined;
-    let started = false;
-    let recovering: Promise<void> | undefined;
-    client.gate = () => {
-      if (started && !client.connected) {
-        // harnessd went away (crash, restart, update). The pipe client keeps reconnecting by itself and re-reads
-        // the token, so all that is missing is a daemon to connect to.
-        recovering ??= (async () => {
-          const { outcome } = await ensureHarnessd(config, log);
-          log("setup.daemon_recovered", { outcome });
-          await client.waitConnected(config.launchTimeoutMs);
-        })().finally(() => {
-          recovering = undefined;
-        });
-        return recovering;
-      }
-      ready ??= (async () => {
-        const { outcome } = await ensureHarnessd(config, log);
+    // Start harnessd lazily through the supervisor (P0.3.3): one launch at a time, backoff between automatic retries,
+    // a stop after the automatic attempts, and a manual Retry that re-reads the config. Nothing here fails OpenCode's startup.
+    let attached = false;
+    // Filled in once the status push exists below; a launch that reports before then has nothing to push yet.
+    let onBackendChange: () => void = () => undefined;
+    const supervisor = new DaemonSupervisor({
+      resolve: () => resolveConfig(ctx.options as Record<string, unknown>, process.env, [ctx.location.directory, here, process.cwd()]),
+      isConnected: () => client.connected,
+      // A matching daemon listening now, so a failed supervisor recovers on its own (see DaemonSupervisor.listeningNow).
+      probe: async (current) => {
+        // Bounded: a probe that never answers must not hold a recovering launch (B6).
+        const answer = await withinMs(probeDaemon(current), PROBE_MS, `daemon probe did not answer within ${PROBE_MS} ms`).catch(() => null);
+        return answer !== null && (current.daemonVersion === undefined || answer.daemonVersion === current.daemonVersion);
+      },
+      launch: async (current) => {
+        const { outcome } = await ensureHarnessd(current, log);
         log("setup.daemon", { outcome });
-        await client.connect();
-        started = true;
-      })().catch((error: unknown) => {
-        ready = undefined;
-        log("setup.daemon_failed", { error: String(error) });
-        throw error;
-      });
-      return ready;
-    };
-    void client.gate().catch(() => undefined);
+        if (!attached) {
+          // Bounded: a connect that never completes must fail the attempt (banner, Retry), not leave the backend "starting".
+          await withinMs(
+            client.connect(),
+            current.launchTimeoutMs,
+            `harnessd did not become ready: the pipe connection to ${current.pipePath} was not accepted within ${current.launchTimeoutMs} ms`,
+          );
+          attached = true;
+        } else {
+          // harnessd went away (crash, restart, update). The pipe client keeps reconnecting by itself and re-reads
+          // the token, so all that is missing is a daemon to connect to.
+          await client.waitConnected(current.launchTimeoutMs);
+        }
+      },
+      log,
+      onChange: () => onBackendChange(),
+    });
+    client.gate = () => supervisor.ensureReady();
+    // The first launch starts at init, not on the first chat turn (B6). A failure is a banner, not a startup error.
+    void supervisor.ensureReady().catch(() => undefined);
 
     const speak = async (sessionID: string, outcome: Parameters<typeof turns.scripted.set>[1]): Promise<void> => {
       turns.scripted.set(sessionID, outcome);
@@ -91,13 +142,19 @@ export default Plugin.define({
       } catch (error) {
         log("speak.switch_agent_failed", { error: String(error) });
       }
-      await ctx.session.synthetic({ sessionID, text: "[EF] reply", description: "EF Harness reply", metadata: { ef: true }, resume: true } as never);
+      try {
+        await ctx.session.synthetic({ sessionID, text: "[EF] reply", description: "EF Harness reply", metadata: { ef: true }, resume: true } as never);
+      } catch (error) {
+        // The turn never started, so the scripted outcome must not wait for the person's next message.
+        turns.scripted.delete(sessionID);
+        throw error;
+      }
     };
     const say = (sessionID: string, text: string): Promise<void> => speak(sessionID, { text });
 
     // RPC events to the GUI and TUI parts; a no-op until the contract is registered below.
     const emitter: { emit?: (name: string, data: Record<string, unknown>) => Promise<void> } = {};
-    const emitEvent = async (name: "status" | "milestone" | "needsYou" | "openPanel", data: Record<string, unknown>): Promise<void> => {
+    const emitEvent = async (name: "status" | "milestone" | "needsYou" | "permissionCards" | "openPanel" | "openSettings", data: Record<string, unknown>): Promise<void> => {
       try {
         await emitter.emit?.(name, data);
       } catch (error) {
@@ -105,88 +162,154 @@ export default Plugin.define({
       }
     };
 
-    const forms = new PlanForms(client, { create: (input) => ctx.session.form.create(input as never) }, say, log);
-    const feed = new ProgressFeed(
-      client,
-      () => projects.sessionIDs,
-      (input) => ctx.session.synthetic(input as never),
+    // Native forms the plugin opens for one decision each: welcome-back, the starter, the X-Ray retry, /undo. A failed
+    // handler reports into the session in words the person can act on.
+    const actionForms = new ActionForms(
+      { create: (input) => ctx.session.form.create(input as never) },
       log,
-      (milestone, event) => {
-        const session = projects.sessionIDs.at(-1);
-        if (!session) return;
-        if (milestone.type === "pipeline.plan_preview") {
-          void forms.offer(session).catch((error: unknown) => log("form.plan_offer_failed", { error: String(error) }));
-        } else if (milestone.type === "pipeline.failed") {
-          void forms.offerRetry(session, event.seq, milestone.text).catch((error: unknown) => log("form.retry_offer_failed", { error: String(error) }));
-        }
-        void emitEvent("milestone", { type: milestone.type, text: milestone.text, seq: event.seq, projectId: projects.projectId });
-      },
-      ours,
+      (sessionID, message) => say(sessionID, message),
     );
-    feed.start();
-
-    await registerBrainProvider(ctx as never, BRAIN_PACKAGE);
-    await registerEfAgent(ctx as never);
-    await registerGatewayAgent(ctx as never);
-    const hostModels = new HostModelGateway(ctx as never, log);
-    await ctx.session.hook("context", (event) => {
-      hostModels.applyContext(event as never);
+    const discovery = new DiscoveryFlow({ client, log, recentThread: () => projects.recentSessionID });
+    const xray = new XrayFlow({
+      client,
+      forms: actionForms,
+      log,
+      say,
+      openPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
     });
+    const undo = new UndoFlow({ client, forms: actionForms, log, say });
+    const fixMyself = new FixMyselfFlow({ client, forms: actionForms, say });
+    const ship = new ShipFlow({ client, forms: actionForms, say });
+    // Mid-build change card (MUST 4): a chat message that would hold a running task waits for Apply or Cancel. Apply sends
+    // the same text through the real steering path, with the gate skipped so it is not asked again.
+    const steeringPreview = new SteeringPreviewFlow({
+      client,
+      forms: actionForms,
+      post: speak,
+      apply: (sid, text) =>
+        turns.userText(sid, text, `steer-apply-${crypto.randomUUID()}`, { skipSteeringGate: true, selectTarget: turns.takeHeldTarget(sid) }),
+      log,
+    });
+    turns.steeringGate = (sid, text) => steeringPreview.gate(sid, text);
+
+    const forms = new PlanForms(
+      client,
+      { create: (input) => ctx.session.form.create(input as never) },
+      say,
+      log,
+      { openSettings: () => void emitEvent("openSettings", {}) },
+    );
+    // The milestone feed, the planning follow and the Canvas on architecture: one wiring (live-wiring.ts), shared with the tests.
+    let lastSpendUsd: number | null = null;
+    const live = wireLiveSurfaces({
+      client,
+      turns,
+      sessions: () => projects.sessionIDs,
+      projectId: () => projects.projectId,
+      accepts: ours,
+      post: (input) => ctx.session.synthetic(input as never),
+      speak: (sessionID, outcome) => speak(sessionID, outcome),
+      costUsd: () => lastSpendUsd,
+      log,
+      openPanel: (panel) => void emitEvent("openPanel", { panel, directory: ctx.location.directory }),
+      emitMilestone: (milestone, event) =>
+        void emitEvent("milestone", { type: milestone.type, text: milestone.text, seq: event.seq, projectId: projects.projectId }),
+      offerPlanForm: (sessionID) => forms.offer(sessionID),
+      offerRetryForm: (sessionID, seq, text) => forms.offerRetry(sessionID, seq, text),
+    });
+
+    // Host registrations run in the background, one at a time, each bounded and logged (B6). None of them holds the RPC
+    // surface, the status header or the daemon launch; a host that never answers one leaves that one feature off.
+    const hostModels = new HostModelGateway(ctx as never, log);
     client.registerHost({ kind: "opencode", capabilities: ["models"] }, (method, params) =>
       hostModels.handleRequest(method, params),
     );
-    await ctx.aisdk.hook(
-      "sdk",
-      (event) => {
-        if (event.package !== BRAIN_PACKAGE) return;
-        event.sdk = { languageModel: (modelID: string) => new HarnessdBrainModel(modelID, client, turns, log) };
-      },
-      { providerID: PROVIDER_ID },
-    );
-    await ctx.session.hook(
-      "title",
-      (event) => {
-        event.result = projects.project?.title ?? "EF Harness project";
-      },
-      { providerID: PROVIDER_ID },
-    );
-    await ctx.session.hook(
-      "compaction",
-      async (event) => {
-        event.result = { summary: await statusText(client).catch(() => "EF Harness project; see /status.") };
-      },
-      { providerID: PROVIDER_ID },
-    );
-    await ctx.command.transform((editor) =>
-      registerCommands(editor as never, {
-        client,
-        turns,
-        log,
-        ensureProject: (sessionID) => projects.ensureOpen(sessionID),
-        speak,
-        switchToEfAgent: async (sessionID) => {
-          await ctx.session.switchAgent({ sessionID, agent: AGENT_ID } as never).catch(() => undefined);
-        },
-        openPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
-      }),
-    );
-
-    const toolApi = (ctx as unknown as {
-      tool?: {
-        hook?(
-          event: "execute.before",
-          handler: (input: { sessionID: string; tool: string; args?: Record<string, unknown> }) => Promise<void> | void,
-        ): Promise<unknown>;
-      };
-    }).tool;
-    await toolApi?.hook?.("execute.before", (input) => {
-      coexistence.checkToolExecution({
-        sessionID: input.sessionID,
-        tool: input.tool,
-        ...(input.args ? { args: input.args } : {}),
-        isEfSession: projects.hasSession(input.sessionID),
+    void (async () => {
+      await hostStep(log, "brain_provider", () => registerBrainProvider(ctx as never, BRAIN_PACKAGE));
+      await hostStep(log, "ef_agent", () => registerEfAgent(ctx as never));
+      await hostStep(log, "gateway_agent", () => registerGatewayAgent(ctx as never));
+      await hostStep(log, "context_hook", () =>
+        ctx.session.hook("context", (event) => {
+          hostModels.applyContext(event as never);
+        }),
+      );
+      await hostStep(log, "sdk_hook", () =>
+        ctx.aisdk.hook(
+          "sdk",
+          (event) => {
+            if (event.package !== BRAIN_PACKAGE) return;
+            event.sdk = {
+              languageModel: (modelID: string) => new HarnessdBrainModel(modelID, client, turns, log, ours, () => lastSpendUsd),
+            };
+          },
+          { providerID: PROVIDER_ID },
+        ),
+      );
+      await hostStep(log, "title_hook", () =>
+        ctx.session.hook(
+          "title",
+          (event) => {
+            event.result = projects.project?.title ?? "EF Harness project";
+          },
+          { providerID: PROVIDER_ID },
+        ),
+      );
+      await hostStep(log, "compaction_hook", () =>
+        ctx.session.hook(
+          "compaction",
+          async (event) => {
+            event.result = { summary: await statusText(client).catch(() => "EF Harness project; see /status.") };
+          },
+          { providerID: PROVIDER_ID },
+        ),
+      );
+      await hostStep(log, "commands", () =>
+        ctx.command.transform((editor) =>
+          registerCommands(editor as never, {
+            client,
+            turns,
+            log,
+            ensureProject: (sessionID) => projects.ensureOpen(sessionID),
+            hasProject: () => projects.project !== null,
+            speak,
+            switchToEfAgent: async (sessionID) => {
+              await ctx.session.switchAgent({ sessionID, agent: AGENT_ID } as never).catch(() => undefined);
+            },
+            // The session that asked (`/reef`) rides along, so only the window showing it opens the panel.
+            openPanel: (panel, sessionID) =>
+              emitEvent("openPanel", {
+                panel,
+                directory: ctx.location.directory,
+                ...(sessionID === undefined ? {} : { sessionID }),
+              }),
+            discovery,
+            xray,
+            undo,
+            fixMyself,
+            ship,
+            directory: ctx.location.directory,
+          }),
+        ),
+      );
+      await hostStep(log, "tool_guard", () => {
+        const toolApi = (ctx as unknown as {
+          tool?: {
+            hook?(
+              event: "execute.before",
+              handler: (input: { sessionID: string; tool: string; args?: Record<string, unknown> }) => Promise<void> | void,
+            ): Promise<unknown>;
+          };
+        }).tool;
+        return toolApi?.hook?.("execute.before", (input) => {
+          coexistence.checkToolExecution({
+            sessionID: input.sessionID,
+            tool: input.tool,
+            ...(input.args ? { args: input.args } : {}),
+            isEfSession: projects.hasSession(input.sessionID),
+          });
+        });
       });
-    });
+    })();
 
     let disposed = false;
     void (async () => {
@@ -194,6 +317,7 @@ export default Plugin.define({
         for await (const event of ctx.event.subscribe()) {
           if (disposed) break;
           await forms.onOpenCodeEvent(event).catch((error: unknown) => log("form.event_failed", { error: String(error) }));
+          await actionForms.onOpenCodeEvent(event).catch((error: unknown) => log("action_form.event_failed", { error: String(error) }));
           await chatActions.onHostEvent(event).catch((error: unknown) => log("chat_action.event_failed", { error: String(error) }));
         }
       } catch (error) {
@@ -201,6 +325,52 @@ export default Plugin.define({
       }
     })();
 
+    // The opening hook, once per plugin instance, when a window shows one of this folder's sessions. In order: the
+    // welcome-back of a project with prior state (its form runs nothing until Resume), else the five-question starter on
+    // an empty writable folder with no discovery yet. An existing repo with code gets its X-Ray either way.
+    // Armed until the daemon is connected: a session event during a daemon start does nothing and the next one runs it.
+    // Two windows on one project both run this; the daemon's offer claims let only one of them offer each step (MUST 6).
+    const openHook = new OpenHook(
+      () => client.connected,
+      async (sessionID) => {
+        try {
+          const folder = folderState(ctx.location.directory);
+          await projects.ensureKnown();
+          const welcome = readWelcomeBack(await projects.welcomeBackOnce());
+          if (shouldOfferWelcomeBack(welcome)) {
+            await offerWelcomeBack({ client, forms: actionForms, say }, sessionID, welcome);
+          } else {
+            const snapshot = rec(await client.call("snapshot.get", {}, { timeoutMs: 30_000 }).catch(() => null));
+            const discoveryTurns = Number(rec(rec(rec(snapshot.sections).discovery).historySummary).turnCount ?? 0);
+            const starter = shouldOfferStarter({ folder, discoveryTurns, alreadyOffered: false });
+            if (starter.offer) {
+              await offerStarterOnce(client, actionForms, sessionID, async (sid, story) => {
+                await speak(sid, await turns.userText(sid, story, `starter-${crypto.randomUUID()}`));
+              }, say);
+              return;
+            }
+          }
+          // X-Ray does not start on open (owner decision): it runs on `/xray` or a `workspace.scan` request only.
+        } catch (error) {
+          log("open_hook.failed", { error: String(error) });
+        }
+      },
+    );
+    const openFolder = async (sessionID: string): Promise<void> => {
+      await openHook.run(sessionID);
+    };
+
+    // An EF turn or command names this folder's project for the first time: the opening hook runs for that session.
+    projects.onSessionOpened = (sessionID) => void openFolder(sessionID);
+
+    // Planning failed and nothing has started since: the header says so (the daemon still reports the discovery phase).
+    let planningStopped = false;
+    client.on("event", (event: HarnessdEvent) => {
+      if (!ours(event)) return;
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+      if (event.type === "pipeline.failed") planningStopped = true;
+      else if (event.type === "pipeline.plan_preview" || (event.type === "pipeline.stage" && payload.status === "started" && payload.stage !== "discovery")) planningStopped = false;
+    });
     const handlers = createRpcHandlers({
       client,
       projects,
@@ -208,20 +378,68 @@ export default Plugin.define({
       directory: ctx.location.directory,
       ensureProject: () => projects.ensureKnown(),
       emitOpenPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
+      backend: () => supervisor.snapshot,
+      retryBackend: () => supervisor.retry(),
+      discovery,
+      chatTarget: chatTargets,
+      onSessionOpen: openFolder,
+      onChanged: () => pushStatus(),
+      planningStopped: () => planningStopped,
+      showPlan: (sessionID) => forms.showPlan(sessionID),
     });
-    const registration = await ctx.rpc.register(EfRpc, {
-      status: async () => (await handlers.status()) as never,
+    // The status a window sees also drives the budget park: a new park gets one form, and an unparked budget clears it.
+    const currentStatus = async () => {
+      const value = await handlers.status();
+      lastSpendUsd = typeof value.budget?.usdSpent === "number" ? value.budget.usdSpent : lastSpendUsd;
+      observePark(value);
+      return value;
+    };
+    const observePark = (value: { connected: boolean; projectId: string | null; budget: { parked: boolean; parkedReason: "project_budget" | "daily_spend" | null; usdSpent: number; usdLimit: number | null } }): void => {
+      if (!value.connected || value.projectId === null) return;
+      for (const sessionID of projects.sessionIDs) {
+        if (!value.budget.parked || value.budget.parkedReason === null) {
+          forms.clearPark(sessionID);
+          continue;
+        }
+        // The park names this folder's project, so "Wait for reset" pauses that project only.
+        const park = {
+          reason: value.budget.parkedReason,
+          usdSpent: value.budget.usdSpent,
+          usdLimit: value.budget.usdLimit,
+          projectId: value.projectId,
+        };
+        void forms.offerPark(sessionID, park).catch((error: unknown) => log("form.park_offer_failed", { error: String(error) }));
+      }
+    };
+    // Registered at once, and not awaited: the surface answers while the host is still settling its hooks (B6).
+    // Setup carries on, so the status pushes, the watchers and the first launch are never held behind the host.
+    void Promise.resolve(ctx.rpc.register(EfRpc, {
+      status: async () => (await currentStatus()) as never,
+      retryDaemon: async () => (await handlers.retryDaemon()) as never,
+      retryRun: async (input) => (await handlers.retryRun(input)) as never,
       snapshot: async () => (await handlers.snapshot()) as never,
       projects: async () => (await handlers.projects()) as never,
-      setForeground: async () => (await handlers.setForeground()) as never,
+      setForeground: async (input) => (await handlers.setForeground(input)) as never,
       openPanel: async (input) => (await handlers.openPanel(input)) as never,
       roleModels: async () => (await handlers.roleModels()) as never,
       setRoleModels: async (input) => (await handlers.setRoleModels(input)) as never,
       saveKey: async (input) => (await handlers.saveKey(input)) as never,
       approvePlan: async () => (await handlers.approvePlan()) as never,
       buildControl: async (input) => (await handlers.buildControl(input)) as never,
-    });
-    emitter.emit = registration.events.emit as unknown as (name: string, data: Record<string, unknown>) => Promise<void>;
+      acceptRecommended: async () => (await handlers.acceptRecommended()) as never,
+      setAutopilot: async (input) => (await handlers.setAutopilot(input)) as never,
+      setStage: async (input) => (await handlers.setStage(input)) as never,
+      setChatTarget: async (input) => (await handlers.setChatTarget(input)) as never,
+      permissionAnswer: async (input) => (await handlers.permissionAnswer(input)) as never,
+      contextPanel: async () => (await handlers.contextPanel()) as never,
+      changeAnswer: async (input) => (await handlers.changeAnswer(input)) as never,
+    })).then(
+      (registration) => {
+        emitter.emit = registration.events.emit as unknown as (name: string, data: Record<string, unknown>) => Promise<void>;
+        log("rpc.registered");
+      },
+      (error: unknown) => log("rpc.register_failed", { error: String(error) }),
+    );
 
     // The header slot follows this folder's status: pushed on connection changes and on events that move it.
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -229,18 +447,37 @@ export default Plugin.define({
       if (statusTimer) return;
       statusTimer = setTimeout(() => {
         statusTimer = undefined;
-        void handlers
-          .status()
+        void currentStatus()
           .then((value) => emitEvent("status", value as unknown as Record<string, unknown>))
           .catch((error: unknown) => log("rpc.status_push_failed", { error: String(error) }));
       }, 500);
     };
     client.on("connected", pushStatus);
-    client.on("disconnected", pushStatus);
+    // A new daemon (restart, update) or a missed stretch of events: refresh the header and cost now, and say so in the log.
+    client.on("resync", () => {
+      log("client.resync_ui_refresh");
+      pushStatus();
+    });
+    client.on("disconnected", () => {
+      pushStatus();
+      // harnessd dropped (crash, update, exit): recover now, so a failed restart shows its banner without a user action.
+      if (attached) void supervisor.ensureReady().catch(() => undefined);
+    });
     client.on("event", (event: HarnessdEvent) => {
       if (ours(event)) coexistence.onDaemonEvent(event);
       if (ours(event) && changesStatus(event)) pushStatus();
+      // A new decision card: Autopilot, if it is on, answers what it can (one pass at a time, stops at must-ask).
+      if (ours(event) && event.type === "discovery.card") {
+        void discovery.continueAutopilot().catch((error: unknown) => log("autopilot.failed", { error: String(error) }));
+      }
+      // The brownfield pass reports into the newest EF session of this folder.
+      if (ours(event) && event.type.startsWith("brownfield.")) {
+        const session = projects.sessionIDs.at(-1);
+        if (session) void xray.onEvent(event, session).catch((error: unknown) => log("xray.event_failed", { error: String(error) }));
+      }
     });
+
+    onBackendChange = pushStatus;
 
     const needsYou = new NeedsYouWatcher(
       client,
@@ -256,15 +493,48 @@ export default Plugin.define({
       log,
     );
     needsYou.start();
+    // Shell asks of this folder's build: each card is an Allow once / Deny choice in the session's window bottom.
+    const permissionCards = new PermissionCardWatcher(client, {
+      projectId: () => projects.projectId,
+      emit: (cards) => emitEvent("permissionCards", { projectId: projects.projectId, cards: [...cards] }),
+    });
+    permissionCards.start();
 
     log("setup.done", { directory: ctx.location.directory, pipePath: config.pipePath });
     return async () => {
       disposed = true;
-      feed.stop();
+      live.stop();
       needsYou.stop();
+      permissionCards.stop();
       if (statusTimer) clearTimeout(statusTimer);
+      supervisor.dispose();
       await client.close().catch(() => undefined);
       log("cleanup");
     };
-  },
+}
+
+/**
+ * Writes `setup.enter` as the very first thing init does, and `setup.failed` (with the stack) before rethrowing anything
+ * setup throws (B7). The file is the one the rest of the plugin logs to: EF_PLUGIN_LOG, else the profile's logs folder.
+ */
+const diagnosedSetup =
+  (run: (ctx: PluginSetupContext) => Promise<() => Promise<void>>) =>
+  async (ctx: PluginSetupContext): Promise<() => Promise<void>> => {
+    const env = process.env;
+    const options = (ctx as unknown as { options?: Record<string, unknown> }).options ?? {};
+    const value = (input: unknown): string | undefined => (typeof input === "string" && input.length > 0 ? input : undefined);
+    const file = value(options.logFile) ?? value(env.EF_PLUGIN_LOG) ?? defaultLogFile(value(options.profileDir) ?? defaultProfileDir(env));
+    const early = createFileLog(file);
+    early("setup.enter", { directory: (ctx as unknown as { location?: { directory?: unknown } }).location?.directory ?? null });
+    try {
+      return await run(ctx);
+    } catch (error) {
+      early("setup.failed", { error: String(error), stack: error instanceof Error ? (error.stack ?? null) : null });
+      throw error;
+    }
+  };
+
+export default Plugin.define({
+  id: "ef-harness",
+  setup: diagnosedSetup(setupPlugin),
 });

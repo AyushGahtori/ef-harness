@@ -10,7 +10,7 @@ import type { PluginLog } from "./log.js";
  *  - emits the `needsYou` RPC event, which the GUI part turns into a desktop notification whose click opens that
  *    session (`ctx.attention.notify`).
  */
-export type NeedsYouReason = "question" | "plan_ready" | "task_parked" | "build_waiting";
+export type NeedsYouReason = "question" | "plan_ready" | "task_parked" | "build_waiting" | "permission_request";
 
 export interface NeedsYou {
   readonly key: string;
@@ -24,6 +24,14 @@ const rec = (value: unknown): Record<string, unknown> => (value && typeof value 
 export function needsYouFor(event: HarnessdEvent): NeedsYou | null {
   const payload = rec(event.payload);
   switch (event.type) {
+    case "build.permission_requested": {
+      // A shell command the build's agent asked to run; it is held until answered (denied after the adapter timeout).
+      const requestId = typeof payload.requestId === "string" ? payload.requestId : null;
+      if (requestId === null) return null;
+      const detail = typeof payload.detail === "string" && payload.detail.length > 0 ? `: ${payload.detail}` : "";
+      const tool = typeof payload.tool === "string" ? payload.tool : "a command";
+      return { key: `permission:${requestId}`, reason: "permission_request", text: `The build wants to run ${tool}${detail}. Approve or deny it.` };
+    }
     case "discovery.card": {
       const card = rec(payload.card);
       const questions = Array.isArray(card.questions) ? card.questions.length : 0;

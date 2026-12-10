@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — HttpRecordReplayProvider: scrubs secrets into CAS and fails offline replay without dialing upstream
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {

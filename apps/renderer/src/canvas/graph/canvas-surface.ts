@@ -1,8 +1,9 @@
 import { createElement, type ReactNode } from "react";
+import { MermaidView } from "../MermaidView.js";
 import { renderAccessibleCanvasList } from "./accessible-list-view.js";
 import { h } from "./dom.js";
 import { ReactFlowCanvasView } from "./react-flow-canvas-view.js";
-import type { CanvasGraphSnapshot } from "./types.js";
+import type { CanvasGraphSnapshot, GraphViewNode } from "./types.js";
 
 const ZOOM_PILLS = ["Level 1", "Level 2", "Level 3", "Level 4"] as const;
 const STATUS_FILTERS = [
@@ -15,6 +16,27 @@ const STATUS_FILTERS = [
   "Done",
 ] as const;
 const LAYER_TOGGLES = ["Today", "Change", "Both"] as const;
+
+/**
+ * The architecture diagrams as drawn pictures, not as the raw Mermaid text (BUG-021). Shown only when a visible diagram
+ * node carries a source; a Canvas with none renders nothing here.
+ */
+export function renderDiagramsSection(nodes: readonly GraphViewNode[]): ReactNode {
+  const diagrams = nodes.filter((node) => !node.dimmed && node.diagramSource !== undefined);
+  if (diagrams.length === 0) return null;
+  return h(
+    "section",
+    { "aria-label": "Diagrams" },
+    ...diagrams.map((node) =>
+      createElement(
+        "figure",
+        { key: node.id, "data-diagram-node": node.id },
+        createElement("figcaption", null, node.label),
+        createElement(MermaidView, { id: node.id, source: node.diagramSource ?? "" }),
+      ),
+    ),
+  );
+}
 
 export function renderCanvasSurface(snapshot: CanvasGraphSnapshot): ReactNode {
   return h(
@@ -50,6 +72,7 @@ export function renderCanvasSurface(snapshot: CanvasGraphSnapshot): ReactNode {
       "Minimap",
     ),
     createElement(ReactFlowCanvasView, { snapshot }),
+    renderDiagramsSection(snapshot.nodes),
     renderAccessibleCanvasList(snapshot.nodes),
   );
 }

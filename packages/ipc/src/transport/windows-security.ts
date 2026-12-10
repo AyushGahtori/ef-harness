@@ -162,6 +162,16 @@ class WindowsSecurityHost {
 
 let hostPromise: Promise<WindowsSecurityHost> | undefined;
 
+/**
+ * Test seam (no production caller). Replaces the PowerShell-backed security host with a fake so fast tests never start
+ * a process. Pass undefined to go back to the real host (started on the next call).
+ */
+export function setWindowsSecurityHostForTests(
+  host: Pick<WindowsSecurityHost, "sid" | "fixPipe" | "readPipeSddl" | "lockFile" | "readFileSddl"> | undefined,
+): void {
+  hostPromise = host ? Promise.resolve(host as WindowsSecurityHost) : undefined;
+}
+
 export function windowsSecurityAvailable(): boolean {
   return process.platform === "win32";
 }

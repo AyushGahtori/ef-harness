@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — role and label locators: compiles contracts to getByRole, getByText, and getByTestId only
 import { describe, expect, it } from "vitest";
 import {
   assertNoBrittleLocators,

@@ -65,6 +65,8 @@ export function projectCanvasGraph(input: ProjectGraphInput): CanvasGraphSnapsho
       skeletonLocked: node.skeletonLocked,
       x: pos?.x ?? 0,
       y: pos?.y ?? 0,
+      ...(node.kind === "feature" ? {} : sourcePlaceOf(node)),
+      ...diagramSourceOf(node),
     });
   }
 
@@ -96,6 +98,28 @@ export function projectCanvasGraph(input: ProjectGraphInput): CanvasGraphSnapsho
     searchArmed: false,
     panning: false,
   };
+}
+
+/**
+ * The source place a canvas node describes, read from its record: `fields.path` names the file and a positive integer
+ * `fields.line` names the line in it. A record that names no file gives no keys at all.
+ */
+export function sourcePlaceOf(node: CanonicalGraphNode): { filePath?: string; line?: number } {
+  const raw = node.fields.path;
+  if (typeof raw !== "string" || raw.trim() === "") return {};
+  const place: { filePath?: string; line?: number } = { filePath: raw.trim() };
+  const line = node.fields.line;
+  if (typeof line === "number" && Number.isInteger(line) && line > 0) place.line = line;
+  return place;
+}
+
+/**
+ * The Mermaid source of a diagram node (`fields.arch_role === "diagram"`, the text the persist step stores). Only a
+ * diagram carries it, so ordinary nodes keep their plain labels.
+ */
+export function diagramSourceOf(node: CanonicalGraphNode): { diagramSource?: string } {
+  if (node.fields.arch_role !== "diagram") return {};
+  return node.text.trim() === "" ? {} : { diagramSource: node.text };
 }
 
 const LEVEL1_CLUSTER_CAP = 15;

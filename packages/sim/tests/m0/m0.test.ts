@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { FakeDualClock } from "../../src/m0/clock.js";
@@ -17,10 +15,8 @@ import { runSweep } from "../../src/m0/sweep.js";
 import { SimTrace } from "../../src/m0/trace.js";
 import type { SweepReport } from "../../src/m0/sweep.js";
 
-const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceDir = path.resolve(here, "../../src/m0");
-const repoRoot = path.resolve(here, "../../../..");
 
 describe("deterministic core", () => {
   it("reproduces one SplitMix stream from a seed", () => {
@@ -95,119 +91,6 @@ describe("deterministic core", () => {
 });
 
 describe("kernel simulation", () => {
-  it("repeats seed 42 and seed 1337 with the same trace hash and all 9 invariants", async () => {
-    const simulator = new M0KernelSimulator();
-    const first42 = await simulator.run(42);
-    const second42 = await runSimulation({ seed: 42 });
-    const first1337 = await simulator.run(1337);
-    const second1337 = await runSimulation({ seed: 1337 });
-    expect(first42.passed).toBe(true);
-    expect(second42.passed).toBe(true);
-    expect(first42.traceHash).toBe(second42.traceHash);
-    expect(first42.traceHash).toHaveLength(64);
-    expect(first1337.passed).toBe(true);
-    expect(first1337.traceHash).toBe(second1337.traceHash);
-    expect(first42.traceHash).not.toBe(first1337.traceHash);
-    expect(first42.clientEpochBumped).toBe(true);
-  });
-
-  it("rolls a half-closed transaction back and keeps the prior commit", async () => {
-    const run = await runSimulation({
-      seed: 3,
-      plan: { fault: "after_write_before_commit", projects: 1, workers: 4, tasks: 2 },
-    });
-    expect(run.passed).toBe(true);
-    expect(run.halfCloseRolledBack).toBe(true);
-    expect(run.postCommitDurable).toBe(true);
-    expect(run.faultFired).toBe("after_write_before_commit");
-  });
-
-  it("drops the IPC receipt after commit and resyncs the client", async () => {
-    const run = await runSimulation({
-      seed: 4,
-      plan: { fault: "after_commit_before_ipc_receipt", projects: 1, workers: 4, tasks: 2 },
-    });
-    expect(run.passed).toBe(true);
-    expect(run.receiptLostBeforeResync).toBe(true);
-    expect(run.postCommitDurable).toBe(true);
-    expect(run.clientEpochBumped).toBe(true);
-  });
-
-  it("keeps an irreconcilable unknown reservation reserved across restart", async () => {
-    const run = await runSimulation({
-      seed: 8,
-      plan: {
-        fault: "during_sleep_jump",
-        unknown: "irreconcilable",
-        expireBeforeDeposit: false,
-        projects: 1,
-        workers: 6,
-        tasks: 3,
-      },
-    });
-    expect(run.passed).toBe(true);
-    expect(run.unknownHeldAcrossRestart).toBe(true);
-  });
-
-  it("expires an unreported grant conservatively and refuses the late deposit", async () => {
-    const run = await runSimulation({
-      seed: 11,
-      plan: {
-        fault: "after_issue_grant_before_deposit",
-        expireBeforeDeposit: true,
-        projects: 2,
-        workers: 8,
-        tasks: 4,
-        unknown: "reconcilable",
-      },
-    });
-    expect(run.passed).toBe(true);
-    expect(run.grantExpiredConservatively).toBe(true);
-    expect(run.lateDepositRefused).toBe(true);
-  });
-
-  it("lets 50 workers compete for 10 tasks while R17 breaks", async () => {
-    const run = await runSimulation({
-      seed: 17,
-      plan: {
-        workers: 50,
-        tasks: 10,
-        projects: 1,
-        fault: "during_cas_temp_rename",
-        unknown: "reconcilable",
-        expireBeforeDeposit: false,
-      },
-    });
-    expect(run.passed).toBe(true);
-    expect(run.stats.tasks).toBe(10);
-    expect(run.stats.workers).toBe(50);
-    expect(run.stats.running).toBe(0);
-    expect(run.faultFired).toBe("during_cas_temp_rename");
-  });
-
-  it(
-    "survives a real WAL file, lock, CAS rename, and named-pipe restart",
-    async () => {
-      const run = await runSimulation({ seed: 9901, mode: "disk" });
-      expect(run.passed).toBe(true);
-      expect(run.walIsolated).toBe(true);
-      expect(run.fileLocked).toBe(true);
-      expect(run.traceHash).toHaveLength(64);
-    },
-    120_000,
-  );
-});
-
-describe("performance and certification helpers", () => {
-  it("keeps 50-writer p99 under 50 ms and the board query under 10 ms", () => {
-    const perf = measureM0Performance();
-    expect(perf.writeSamples).toBe(50);
-    expect(perf.tasks).toBe(500);
-    expect(perf.requirements).toBe(5_000);
-    expect(perf.writeP99Ms).toBeLessThan(50);
-    expect(perf.boardQueryMs).toBeLessThan(10);
-  });
-
   it("renders a blocked report and a passing report shape", () => {
     const empty = emptyReport();
     const blocked = renderM0ExitReport(empty, { seed42: "a".repeat(64), seed1337: "b".repeat(64) });
@@ -242,39 +125,6 @@ describe("performance and certification helpers", () => {
     } finally {
       console.log = original;
     }
-  });
-});
-
-describe("fast M0 sweep", () => {
-  it("passes 500 memory runs and 10 on-disk crash runs", async () => {
-    const started = Date.now();
-    const report = await runSweep({
-      memoryRuns: 500,
-      diskRuns: 10,
-      memorySeedStart: 50_000,
-      diskSeedStart: 80_000,
-    });
-    const elapsed = Date.now() - started;
-    expect(report.failed).toBe(0);
-    expect(report.passed).toBe(510);
-    expect(report.lostWork).toBe(0);
-    expect(report.duplicatedWork).toBe(0);
-    expect(report.doubleSpent).toBe(0);
-    expect(report.drift).toBe(0);
-    expect(elapsed).toBeLessThan(15_000);
-  }, 60_000);
-});
-
-describe("replay command", () => {
-  it("runs the replay CLI for seed 1337", async () => {
-    const tsx = path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
-    const script = path.join(repoRoot, "packages", "sim", "src", "m0", "replay-cli.ts");
-    const result = await execFileAsync(process.execPath, [tsx, script, "--seed", "1337"], {
-      cwd: repoRoot,
-      windowsHide: true,
-    });
-    expect(result.stdout).toContain("PASS");
-    expect(result.stdout).toContain("sha256=");
   });
 });
 

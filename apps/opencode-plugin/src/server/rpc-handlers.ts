@@ -1,12 +1,24 @@
-import type { EfStatus, PanelId } from "../rpc.js";
-import { PANELS } from "../rpc.js";
+import { ChatTargetStore, parseSelectTarget } from "../chat-target.js";
+import type { BackendState, BudgetStatus, DiscoveryState, EfContextPanel, EfStatus, ModelAccess, PanelId, ProjectStageId, StoppedRun } from "../rpc.js";
+import { PANELS, PROJECT_STAGE_IDS } from "../rpc.js";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
+import type { DiscoveryFlow } from "./discovery-controls.js";
+import { readContextFill, readDiscoveryQaEntries } from "./context-panel.js";
+import { retryPlanning } from "./plan-flow.js";
+import { listProjectFiles } from "./project-files.js";
 import type { PluginLog } from "./log.js";
 import { startBuild } from "./plan-flow.js";
 import type { ProjectMap } from "./project-map.js";
+import { withinMs } from "./harnessd/bounded.js";
+import type { PlanShown } from "./forms.js";
 
 const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
 const opId = (name: string): string => `gui-${name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+const NO_MODELS: ModelAccess = { known: false, roleModels: 0, connections: 0 };
+const NO_BUDGET: BudgetStatus = { usdSpent: 0, usdLimit: null, allowancePct: null, parked: false, parkedReason: null };
+
+const PLANNING_STAGES: ReadonlySet<string> = new Set(["spec_expansion", "research", "architecture", "planning", "plan_preview"]);
 
 export interface RpcHandlerPorts {
   readonly client: HarnessdClient;
@@ -16,7 +28,49 @@ export interface RpcHandlerPorts {
   /** Opens (or finds) this folder's EF project; the session id is a stand-in when the GUI asks before any turn. */
   ensureProject(): Promise<unknown>;
   emitOpenPanel(panel: PanelId): Promise<void>;
+  /** The launch supervisor's state (P0.3.3). */
+  backend(): BackendState;
+  /** Manual Retry: a real launch through the supervisor; joins one already in flight. */
+  retryBackend(): Promise<BackendState>;
+  /** Accept-all, Autopilot and the stage (harnessd's discovery controls). */
+  readonly discovery: DiscoveryFlow;
+  /** The Canvas or Preview target the next chat message is about (P1.3); one per folder. */
+  readonly chatTarget?: ChatTargetStore;
+  /** A window showed one of this folder's sessions: the opening hook (welcome-back, starter, X-Ray) runs here, once. */
+  onSessionOpen?(sessionID: string): Promise<void>;
+  /** Something the header shows changed: the caller schedules a status push. */
+  onChanged?(): void;
+  /** True after planning failed and until a stage starts again: the header says "Planning stopped", not "Discovering". */
+  planningStopped?(): boolean;
+  /** Posts the saved plan's Start build form into a session; undefined when there is no plan to show. */
+  readonly showPlan?: (sessionID: string) => Promise<PlanShown | undefined>;
 }
+
+/** The header's phase: after a planning failure the daemon still reports the discovery phase; the plugin names it honestly. */
+export function headerPhase(phase: string | null, planningStopped: boolean): string | null {
+  // A project phase "stopped" (the daemon's own failed-planning phase, once it reports it) always reads as Planning stopped.
+  if (phase === "stopped") return "planning_stopped";
+  return planningStopped && DISCOVERY_PHASES.has(phase) ? "planning_stopped" : phase;
+}
+
+/** The phases a header would show as Discovering: after a failure none of them may stay on screen (BUG-015). */
+const DISCOVERY_PHASES: ReadonlySet<string | null> = new Set<string | null>([null, "discovering", "discovery", "questions", "planning"]);
+
+/** True when the saved plan was rejected, i.e. a planning run failed, so the header says Planning stopped after a restart. */
+export function planRejectedIn(snapshot: unknown): boolean {
+  return rec(rec(rec(snapshot).sections).plan).status === "rejected";
+}
+
+/** How long a saved-plan read is reused by the header, so status pushes do not each read the whole snapshot. */
+const SAVED_PLAN_CACHE_MS = 5_000;
+
+const DISCOVERY_CACHE_MS = 1_500;
+/** Longest a status push waits for the discovery controls before it answers without the stage. */
+const DISCOVERY_WAIT_MS = 3_000;
+/** Longest any one status sub-call may take before the header answers without it (B6). */
+const STATUS_STEP_MS = 3_000;
+/** How long after a timed-out status step the header keeps saying the backend is busy (B8). */
+const BUSY_WINDOW_MS = 15_000;
 
 /**
  * The server side of `EfRpc` (src/rpc.ts). Every handler acts on this instance's folder: the harnessd calls carry
@@ -24,7 +78,152 @@ export interface RpcHandlerPorts {
  */
 export function createRpcHandlers(ports: RpcHandlerPorts) {
   const { client } = ports;
+
+  /**
+   * One status sub-call, bounded (B6): a slow or failing daemon answers the fallback after STATUS_STEP_MS, so the header
+   * can never hang on a single read. The call keeps running in the background; its result is simply not used.
+   */
+  const bounded = <T,>(work: () => Promise<T>, fallback: T, step: string): Promise<T> =>
+    withinMs(Promise.resolve().then(work), STATUS_STEP_MS, `status ${step} did not answer within ${STATUS_STEP_MS} ms`).catch(
+      (error: unknown) => {
+        const text = String(error);
+        // A step that did not answer while the pipe is up means the daemon is busy, not gone (B8). The saved-plan read is
+        // left out: `plan.get` waits for the pipeline to go idle, so it is slow for the whole of a build by design.
+        if (text.includes("did not answer") && step !== "saved_plan") lastStepTimeoutAt = Date.now();
+        ports.log("rpc.status_step_failed", { step, error: text });
+        return fallback;
+      },
+    );
+  /** When a status step last timed out: a recent one, with the pipe up, makes the header say the backend is busy (B8). */
+  let lastStepTimeoutAt = 0;
+  const busyNow = (): boolean => Date.now() - lastStepTimeoutAt < BUSY_WINDOW_MS;
+
+  /** Role models, saved connections: the inputs to the "Connect a model" gate. Unknown until harnessd answers. */
+  const modelAccess = async (): Promise<ModelAccess> => {
+    try {
+      const roles = rec(await client.call("models.roles.get", {}, { timeoutMs: 10_000 })).roles;
+      const roleCount = roles && typeof roles === "object" ? Object.values(roles as Record<string, unknown>).filter((model) => typeof model === "string" && model.length > 0).length : 0;
+      const connections = await client.call<unknown>("connections.list", {}, { timeoutMs: 10_000 });
+      const connectionCount = Array.isArray(connections) ? connections.length : 0;
+      return { known: true, roleModels: roleCount, connections: connectionCount };
+    } catch (error) {
+      ports.log("rpc.models_failed", { error: String(error) });
+      return NO_MODELS;
+    }
+  };
+
+  /** Spend against the project's cap, and whether builds are parked for budget. */
+  const budget = async (): Promise<BudgetStatus> => {
+    try {
+      const body = rec(await client.call("budget.status", {}, { timeoutMs: 10_000 }));
+      const spent = typeof body.spentMicroUsd === "number" ? body.spentMicroUsd : 0;
+      const cap = typeof body.capMicroUsd === "number" ? body.capMicroUsd : 0;
+      const pct = typeof body.allowancePct === "number" && Number.isFinite(body.allowancePct) ? body.allowancePct : null;
+      const reason = body.parkedReason === "project_budget" || body.parkedReason === "daily_spend" ? body.parkedReason : null;
+      return {
+        usdSpent: Math.max(0, spent) / 1_000_000,
+        usdLimit: cap > 0 ? cap / 1_000_000 : null,
+        allowancePct: pct === null ? null : Math.min(100, Math.max(0, pct)),
+        parked: body.parked === true,
+        parkedReason: reason,
+      };
+    } catch (error) {
+      ports.log("rpc.budget_failed", { error: String(error) });
+      return NO_BUDGET;
+    }
+  };
+
+  /** The stage, Autopilot and open decisions: cached briefly, so a burst of status pushes makes one harnessd call. */
+  let discoveryCache: { readonly at: number; readonly value: DiscoveryState | null } | null = null;
+  let discoveryPending: Promise<DiscoveryState | null> | null = null;
+  const discoveryLoad = (): Promise<DiscoveryState | null> => {
+    if (discoveryPending) return discoveryPending;
+    discoveryPending = ports.discovery
+      .controls()
+      .then((value) => {
+        discoveryCache = { at: Date.now(), value };
+        return value;
+      })
+      .catch((error: unknown) => {
+        ports.log("rpc.discovery_failed", { error: String(error) });
+        discoveryCache = { at: Date.now(), value: null };
+        return null;
+      })
+      .finally(() => {
+        discoveryPending = null;
+      });
+    return discoveryPending;
+  };
+  /**
+   * The status push waits at most DISCOVERY_WAIT_MS for the stage. A slow or failing read answers null, and the chip
+   * shows the default stage ("Stage: MVP (default)") instead of staying on loading. The read keeps running and fills the cache.
+   */
+  const discoveryState = async (): Promise<DiscoveryState | null> => {
+    if (discoveryCache && Date.now() - discoveryCache.at < DISCOVERY_CACHE_MS) return discoveryCache.value;
+    const load = discoveryLoad();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bounded = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), DISCOVERY_WAIT_MS);
+    });
+    try {
+      return await Promise.race([load, bounded]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+  const changed = (): void => {
+    discoveryCache = null;
+    ports.onChanged?.();
+  };
+
+  let savedPlan: { readonly at: number; readonly rejected: boolean } | null = null;
+  /** Whether harnessd's saved plan was rejected. Read only when the header would otherwise say Discovering, and cached briefly. */
+  const savedPlanRejected = async (): Promise<boolean> => {
+    const now = Date.now();
+    if (savedPlan && now - savedPlan.at < SAVED_PLAN_CACHE_MS) return savedPlan.rejected;
+    // `plan.get` returns the plan section alone (B8). The whole snapshot (`snapshot.get`) runs startup probes, a sandbox
+    // probe and the board, and did not answer inside the status bound on a healthy daemon.
+    // `noWait`: the stored plan now, not after a running build goes idle (plan.get waits for idle otherwise).
+    const details = await bounded(() => client.call<unknown>("plan.get", { noWait: true }, { timeoutMs: 15_000 }), undefined, "saved_plan");
+    // No answer keeps the last known one, and is remembered for the cache window: a build keeps the pipeline busy, so
+    // asking again on every status would wait the full bound each time.
+    if (details === undefined) {
+      const kept = savedPlan?.rejected ?? false;
+      savedPlan = { at: now, rejected: kept };
+      return kept;
+    }
+    const rejected = planRejectedIn({ sections: { plan: rec(rec(details).plan) } });
+    savedPlan = { at: now, rejected };
+    return rejected;
+  };
+
   const status = async (): Promise<EfStatus> => {
+    const result = await statusRaw();
+    // The live failure event first; without one (after a restart, or a missed event) the saved plan says it.
+    const live = ports.planningStopped?.() === true;
+    const stopped = live || (DISCOVERY_PHASES.has(result.phase) && (await savedPlanRejected()));
+    const phase = headerPhase(result.phase, stopped);
+    // Busy: the pipe is up but a status step did not answer, so the backend is working, not starting (B8).
+    return { ...result, phase, busy: busyNow() };
+  };
+
+  /** Read from harnessd's saved state, so Retry is still offered after a restart or a missed failure event. */
+  const stoppedRun = async (): Promise<StoppedRun | null> => {
+    try {
+      const resume = rec(await bounded(() => client.call("resume.status", {}, { timeoutMs: 15_000 }), {}, "stopped_run"));
+      const stage = typeof resume.nextStage === "string" ? resume.nextStage : "";
+      const error = typeof resume.lastError === "string" && resume.lastError.length > 0 ? resume.lastError : null;
+      if (resume.canResume !== true || !PLANNING_STAGES.has(stage) || (resume.interrupted !== true && error === null)) return null;
+      return { stage, error };
+    } catch (error) {
+      ports.log("rpc.resume_status_failed", { error: String(error) });
+      return null;
+    }
+  };
+
+  const statusRaw = async (): Promise<EfStatus> => {
+    // A session reopened after a restart has run nothing yet, so the folder's project is not known until asked.
+    if (client.connected && ports.projects.projectId === null) await bounded(async () => ports.projects.lookup?.(), undefined, "lookup");
     const base: EfStatus = {
       connected: client.connected,
       directory: ports.directory,
@@ -36,40 +235,112 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       spentMicroUsd: null,
       building: false,
       sequence: client.sequence,
+      backend: ports.backend(),
+      models: NO_MODELS,
+      budget: NO_BUDGET,
     };
-    if (!client.connected || base.projectId === null) return base;
+    if (!client.connected) return base;
+    const [models, spend] = await Promise.all([bounded(modelAccess, NO_MODELS, "models"), bounded(budget, NO_BUDGET, "budget")]);
+    const withSpend: EfStatus = { ...base, models, budget: spend, spentMicroUsd: Math.round(spend.usdSpent * 1_000_000) || null };
+    if (withSpend.projectId === null) return withSpend;
+    const [discovery, stopped] = await Promise.all([discoveryState(), stoppedRun()]);
     try {
-      const summary = rec(await client.call("projects.summary", {}, { timeoutMs: 15_000 }));
+      const summary = rec(await bounded(() => client.call("projects.summary", {}, { timeoutMs: 15_000 }), {}, "summary"));
       const rows = Array.isArray(summary.projects) ? summary.projects.map(rec) : [];
-      const row = rows.find((candidate) => candidate.projectId === base.projectId);
-      if (!row) return base;
+      const row = rows.find((candidate) => candidate.projectId === withSpend.projectId);
+      if (!row) return { ...withSpend, discovery, stopped };
       return {
-        ...base,
-        title: typeof row.title === "string" ? row.title : base.title,
-        phase: typeof row.phase === "string" ? row.phase : base.phase,
+        ...withSpend,
+        title: typeof row.title === "string" ? row.title : withSpend.title,
+        phase: typeof row.phase === "string" ? row.phase : withSpend.phase,
         workers: typeof row.workers === "number" ? row.workers : 0,
         needsYou: typeof row.needsYou === "number" ? row.needsYou : 0,
-        spentMicroUsd: typeof row.spentMicroUsd === "number" ? row.spentMicroUsd : null,
+        spentMicroUsd: typeof row.spentMicroUsd === "number" ? row.spentMicroUsd : withSpend.spentMicroUsd,
         building: row.building === true,
+        discovery,
+        stopped,
       };
     } catch (error) {
       ports.log("rpc.status_failed", { error: String(error) });
-      return base;
+      return { ...withSpend, discovery, stopped };
     }
   };
 
   return {
     status,
+    retryDaemon: async (): Promise<BackendState> => ports.retryBackend(),
+    retryRun: async (input?: unknown) => {
+      await ports.ensureProject();
+      // Progress and the plan form are posted into the folder's EF sessions, so name the one the click came from.
+      const sessionID = rec(input).sessionID;
+      if (typeof sessionID === "string" && sessionID.length > 0) ports.projects.noteSession(sessionID);
+      // A finished plan is only shown again: that reads the saved plan and calls no model.
+      if (rec(input).showPlan === true) {
+        const shown = typeof sessionID === "string" ? await ports.showPlan?.(sessionID) : undefined;
+        if (!shown) throw new Error("The saved plan could not be shown. Say /retry to run planning again.");
+        // One form per plan: a click while it is open posts nothing and says where it is (B8).
+        if (shown.shown === "already") {
+          return { triggered: false, alreadyShown: true, message: "The plan is already in this chat, above. Press it there to start the build." };
+        }
+        return { triggered: false, alreadyShown: false, message: "The saved plan is in the chat." };
+      }
+      const result = await retryPlanning(client);
+      changed();
+      return result;
+    },
     snapshot: async () => {
       await ports.ensureProject();
       return client.call("snapshot.get", {}, { timeoutMs: 30_000 });
     },
     projects: () => client.call("projects.summary", {}, { timeoutMs: 30_000 }),
-    setForeground: async () => {
+    setForeground: async (input?: unknown) => {
       await ports.ensureProject();
+      const sessionID = rec(input).sessionID;
+      if (typeof sessionID === "string" && sessionID.length > 0) {
+        // Fire-and-forget: the opening hook makes its own calls and posts into the session; the window does not wait for it.
+        void ports.onSessionOpen?.(sessionID).catch((error: unknown) => ports.log("rpc.open_hook_failed", { error: String(error) }));
+      }
       const projectId = ports.projects.projectId;
       if (projectId === null) return { foregroundProjectId: null };
       return client.call("projects.setForeground", { projectId });
+    },
+    acceptRecommended: async () => {
+      await ports.ensureProject();
+      const result = await ports.discovery.acceptRecommended();
+      changed();
+      return { accepted: result.accepted, heldMustAsk: result.heldMustAsk, text: result.text };
+    },
+    setAutopilot: async (input: unknown) => {
+      await ports.ensureProject();
+      const enabled = rec(input).enabled;
+      if (typeof enabled !== "boolean") throw new Error("enabled must be true or false");
+      const result = await ports.discovery.setAutopilot(enabled);
+      changed();
+      return { enabled: result.enabled };
+    },
+    setStage: async (input: unknown) => {
+      await ports.ensureProject();
+      const stage = rec(input).stage;
+      if (typeof stage !== "string" || !(PROJECT_STAGE_IDS as readonly string[]).includes(stage)) {
+        throw new Error(`stage must be one of ${PROJECT_STAGE_IDS.join(", ")}`);
+      }
+      const result = await ports.discovery.setStage(stage as ProjectStageId);
+      changed();
+      return result;
+    },
+    /** `{ target }` replaces the held Canvas or Preview target; `{ target: null }` clears it (P1.3). Never reaches harnessd. */
+    setChatTarget: async (input: unknown) => {
+      const store = ports.chatTarget;
+      if (!store) throw new Error("this folder has no chat target");
+      const raw = rec(input).target;
+      if (raw === null || raw === undefined) {
+        store.clear();
+        return { target: null };
+      }
+      const target = parseSelectTarget(raw);
+      if (!target) throw new Error("target must name a Canvas node or a Preview element");
+      store.point(target);
+      return { target };
     },
     openPanel: async (input: unknown) => {
       const panel = rec(input).panel;
@@ -78,6 +349,46 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       }
       await ports.emitOpenPanel(panel as PanelId);
       return { opened: panel };
+    },
+    /**
+     * The EF Context panel's read: the status, the project's context fill, and every asked discovery question. The fill
+     * and the questions fail on their own; each failure is logged and shows as "not reported".
+     */
+    contextPanel: async (): Promise<EfContextPanel> => {
+      const current = await status();
+      const projectId = current.projectId;
+      const files = listProjectFiles(ports.directory);
+      if (projectId === null || !client.connected) return { status: current, fill: null, questions: null, files };
+      const [fill, questions] = await Promise.all([
+        readContextFill(client, projectId).catch((error: unknown) => {
+          ports.log("rpc.context_fill_failed", { error: String(error) });
+          return null;
+        }),
+        client.call("discovery.qa", {}, { timeoutMs: 15_000 }).then(readDiscoveryQaEntries, (error: unknown) => {
+          ports.log("rpc.discovery_qa_failed", { error: String(error) });
+          return null;
+        }),
+      ]);
+      return { status: current, fill, questions, files };
+    },
+    /** Answers, or changes the answer of, one discovery question: the `discovery.answer` the Chosen-for-you override uses. */
+    changeAnswer: async (input: unknown) => {
+      const record = rec(input);
+      const criterionId = typeof record.criterionId === "string" ? record.criterionId.trim() : "";
+      const freeText = typeof record.freeText === "string" ? record.freeText.trim() : "";
+      if (criterionId.length === 0) throw new Error("criterionId is required");
+      if (freeText.length === 0) throw new Error("The answer is empty.");
+      if (freeText.length > 4_000) throw new Error("The answer is longer than 4000 characters.");
+      await ports.ensureProject();
+      const result = rec(
+        await client.call(
+          "discovery.answer",
+          { questionId: criterionId, freeText, ...(ports.projects.recentSessionID ? { threadId: ports.projects.recentSessionID } : {}) },
+          { timeoutMs: 60_000, opId: opId("answer") },
+        ),
+      );
+      changed();
+      return { accepted: result.accepted === true };
     },
     roleModels: () => client.call("models.roles.get", {}),
     setRoleModels: (input: unknown) => client.call("models.roles.set", { roles: rec(input).roles ?? {} }),
@@ -89,15 +400,28 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
         throw new Error("provider and rawKey are required");
       }
       const label = typeof record.label === "string" && record.label.trim().length > 0 ? record.label.trim() : `${provider} key`;
-      const result = rec(
-        await client.call("connections.saveKey", { projectId: ports.projects.projectId ?? "m1", label, rawKey: rawKey.trim(), provider }),
-      );
-      // Only the outcome goes back to the window: never the key, never a vault reference.
-      return { outcome: typeof result.outcome === "string" ? result.outcome : "unknown" };
+      // The key is stored in the open folder's project vault, so the call names that project. A fixed id would file the
+      // key under another project; with no folder open there is nowhere to store it, and the window is told so (BUG-043).
+      await ports.ensureProject();
+      const projectId = ports.projects.projectId;
+      if (!projectId) throw new Error("Open a project folder first, then save the key again.");
+      const result = rec(await client.call("connections.saveKey", { projectId, label, rawKey: rawKey.trim(), provider }));
+      // Only the outcome and the daemon's readable message go back to the window: never the key, never a vault reference.
+      const message = typeof result.message === "string" && result.message.trim().length > 0 ? result.message.trim() : undefined;
+      return { outcome: typeof result.outcome === "string" ? result.outcome : "unknown", ...(message ? { message } : {}) };
     },
     approvePlan: async () => {
       await ports.ensureProject();
       return startBuild(client);
+    },
+    /** Allow once or Deny for a shell ask. The daemon refuses an ask that is no longer pending; that error comes back as is. */
+    permissionAnswer: async (input: unknown) => {
+      const params = rec(input);
+      return client.call(
+        "build.permissionAnswer",
+        { attemptId: params.attemptId, requestId: params.requestId, decision: params.decision },
+        { timeoutMs: 15_000 },
+      );
     },
     buildControl: async (input: unknown) => {
       await ports.ensureProject();

@@ -65,6 +65,6 @@ export type {
   UsageTotals,
   VersionProbe,
 } from "./types.js";
-export { bundledEfCliPath, commandForBinary, resolveOpenCodeBinaryPath } from "./spawn.js";
-export { mergeUsageWithRelay, parseAcpUsageUpdate, parseRelayUsage, readCostMicroUsd, toReceipt } from "./usage.js";
+export { bundledEfCliCandidates, bundledEfCliPath, commandForBinary, resolveOpenCodeBinaryPath } from "./spawn.js";
+export { mergeUsageWithRelay, parseAcpUsageUpdate, parsePromptUsage, parseRelayUsage, readCostMicroUsd, toReceipt } from "./usage.js";
 export { compareSemver, probeOpenCodeBinary } from "./version-gate.js";

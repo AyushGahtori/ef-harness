@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — corpus loader adversarial fixtures: rejects an unrecognized touches tag with the file, question id, and the 28 valid tags
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { attemptSiblingPaths } from "@ef-harness/sandbox";
 import { AcpRpcError, JSON_RPC_INVALID_PARAMS, JSON_RPC_PERMISSION_DENIED } from "./errors.js";
 import { makeEvent, type NormalizedRuntimeEventBus } from "./events.js";
 import type { HarnessRunPort, SandboxedCommandResult } from "./harness.js";
@@ -165,6 +166,9 @@ export class AcpHostFsAndTerminalBridge {
         attemptId: session.attemptId,
         taskId: session.taskId,
         worktreePath: session.worktreeRoot,
+        // The session worktree must be a sealed attempt folder (created by the app through the sandbox helper). An
+        // unsealed folder is refused by the sandbox with a typed error, which lands on this terminal as "killed".
+        attemptTempDir: attemptSiblingPaths(session.worktreeRoot).tempPath,
         cwd: params.cwd ?? session.cwd,
         command: params.command,
         jobId: commandJob.jobId,

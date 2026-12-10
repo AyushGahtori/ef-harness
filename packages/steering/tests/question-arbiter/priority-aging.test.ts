@@ -1,3 +1,4 @@
+// covers: AREA-STEER — priority, aging, and focus mode: ranks P0 above P1 above P2 above P3 above P4
 import { describe, expect, it } from "vitest";
 import { AGING_NUDGE_MS, CALM_BATCH_MS } from "../../src/question-arbiter/index.js";
 import { openArbiter, request } from "./harness.js";

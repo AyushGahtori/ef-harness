@@ -8,9 +8,11 @@ import {
   DEFAULT_BACKOFF_MAX_MS,
   DEFAULT_HEARTBEAT_MS,
   DEFAULT_MAX_OUTBOUND_BYTES,
+  JSON_IPC_HARD_MAX_BYTES,
   RPC_PROTOCOL_MISMATCH,
   type ProtocolVersion,
 } from "./constants.js";
+import { CHANNEL0_MAX_FRAME_BYTES } from "../protocol/constants.js";
 import { ConnectionClosedError, ProtocolVersionMismatchError } from "./errors.js";
 import { FrameCodec } from "./frame-codec.js";
 import {
@@ -35,6 +37,10 @@ export interface NamedPipeClientOptions {
   readonly clientVersion?: string;
   readonly protocol?: ProtocolVersion;
   readonly heartbeatMs?: number;
+  /** Consecutive missed pings before the socket is destroyed. One miss (a busy event loop) never tears the link down. */
+  readonly heartbeatMisses?: number;
+  /** How long one ping may take before it counts as a miss. Separate from the request timeout. */
+  readonly heartbeatTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly backoffBaseMs?: number;
   readonly backoffMaxMs?: number;
@@ -80,6 +86,8 @@ export class NamedPipeClient extends EventEmitter {
   private readonly clientVersion: string;
   private readonly protocol: ProtocolVersion;
   private readonly heartbeatMs: number;
+  private readonly heartbeatMisses: number;
+  private readonly heartbeatTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly backoffBaseMs: number;
   private readonly backoffMaxMs: number;
@@ -89,7 +97,7 @@ export class NamedPipeClient extends EventEmitter {
   private readonly opIdInParams: boolean;
   private socket: net.Socket | undefined;
   private writer: SocketWriter | undefined;
-  private codec = new FrameCodec();
+  private codec = new FrameCodec({ jsonHardLimit: JSON_IPC_HARD_MAX_BYTES });
   private readonly pending = new Map<number, PendingRequest>();
   private nextId = 1;
   private authed = false;
@@ -115,6 +123,8 @@ export class NamedPipeClient extends EventEmitter {
     this.clientVersion = options.clientVersion ?? "0.0.0";
     this.protocol = options.protocol ?? CURRENT_PROTOCOL;
     this.heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+    this.heartbeatMisses = Math.max(1, Math.floor(options.heartbeatMisses ?? 3));
+    this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 20_000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
     this.backoffMaxMs = options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS;
@@ -126,6 +136,9 @@ export class NamedPipeClient extends EventEmitter {
       this.firstResolve = resolve;
       this.firstReject = reject;
     });
+    // A client closed before anyone awaited start() (a plugin instance disposed during a reload) must not raise an unhandled
+    // rejection in the host process; callers that do await start() still see the rejection.
+    this.firstConnected.catch(() => undefined);
   }
 
   get connected(): boolean {
@@ -255,6 +268,8 @@ export class NamedPipeClient extends EventEmitter {
         timer,
       });
     });
+    // If the write below fails, `hello` is never awaited: its later rejection is already reported by the thrown error.
+    hello.catch(() => undefined);
     const writer = this.writer;
     if (!writer) throw new ConnectionClosedError("not connected");
     await writer.write(
@@ -294,6 +309,10 @@ export class NamedPipeClient extends EventEmitter {
         this.emit("binary", { streamId: frame.streamId, payload: frame.payload });
         continue;
       }
+      if (frame.payload.byteLength > CHANNEL0_MAX_FRAME_BYTES) {
+        if (!this.rejectOversizedReply(frame.payload)) return;
+        continue;
+      }
       let parsed: unknown;
       try {
         parsed = decodeJsonPayload(frame);
@@ -325,6 +344,30 @@ export class NamedPipeClient extends EventEmitter {
     }
   }
 
+  /**
+   * A reply above CHANNEL0_MAX_FRAME_BYTES fails only its own request, and the socket stays up. Returns false when the frame
+   * cannot be matched to a request (not JSON): the stream can no longer be trusted, so the socket is destroyed.
+   */
+  private rejectOversizedReply(payload: Uint8Array): boolean {
+    const bytes = payload.byteLength;
+    let id: unknown;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload).toString("utf8")) as { id?: unknown } | null;
+      id = parsed?.id;
+    } catch {
+      this.logger.warn("client oversized frame unparsable", { bytes });
+      this.socket?.destroy();
+      return false;
+    }
+    if (typeof id !== "number") return true;
+    const waiter = this.pending.get(id);
+    if (!waiter) return true;
+    clearTimeout(waiter.timer);
+    this.pending.delete(id);
+    waiter.reject(new Error(`reply too large (${bytes} bytes)`));
+    return true;
+  }
+
   private async loadToken(): Promise<string> {
     if (this.tokenPath) {
       try {
@@ -341,16 +384,35 @@ export class NamedPipeClient extends EventEmitter {
     throw new Error("unable to read session token");
   }
 
+  /**
+   * One ping per interval, never two at once. The socket is destroyed only after `heartbeatMisses` consecutive misses;
+   * a ping timeout rejects only its own ping (request() drops just that pending entry), never other in-flight requests.
+   */
   private startHeartbeat(): void {
     this.stopHeartbeat();
     if (this.heartbeatMs <= 0) return;
-    this.heartbeat = setInterval(() => {
-      this.request("session.ping", {})
-        .then(() => undefined)
+    let misses = 0;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      this.request("session.ping", {}, undefined, this.heartbeatTimeoutMs)
+        .then(() => {
+          misses = 0;
+        })
         .catch(() => {
+          // A ping that fails after the link was stopped (close, detach) is not a miss of this link.
+          if (this.heartbeat !== timer) return;
+          misses += 1;
+          if (misses < this.heartbeatMisses) return;
+          this.logger.warn("named pipe heartbeat lost", { misses });
           this.socket?.destroy();
+        })
+        .finally(() => {
+          inFlight = false;
         });
     }, this.heartbeatMs);
+    this.heartbeat = timer;
   }
 
   private stopHeartbeat(): void {

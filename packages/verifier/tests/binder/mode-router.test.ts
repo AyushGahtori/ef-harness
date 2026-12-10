@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — BinderModeRouter: defaults to contract-bound for user-facing and directly declared entries
 import { describe, expect, it } from "vitest";
 import { BinderModeRouter } from "../../src/binder/index.js";
 import { printEntry } from "./fixtures.js";

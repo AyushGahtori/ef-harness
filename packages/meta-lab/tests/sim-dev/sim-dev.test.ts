@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — sim-dev harnesses: drives scripted regression deterministically and flags unmatched questions
 import { describe, expect, it } from "vitest";
 import {
   AnonymizedSessionReplayer,

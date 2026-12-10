@@ -41,6 +41,28 @@ export type IntegratedDispatch =
   | { readonly handled: false }
   | { readonly handled: true; readonly result: unknown };
 
+// The methods dispatchCanvasDaemon (canvas/session.ts) handles. A test keeps this list equal to that function's cases.
+export const CANVAS_METHODS: ReadonlySet<string> = new Set([
+  "canvas.architecture.publish",
+  "canvas.architecture.snapshot",
+  "canvas.intent.ask",
+  "canvas.intent.autoStart",
+  "canvas.intent.highlight",
+  "canvas.intent.impact",
+  "canvas.intent.reopen",
+  "canvas.intent.vocabulary",
+  "canvas.layout.clearLevel",
+  "canvas.layout.clearUnpinned",
+  "canvas.layout.load",
+  "canvas.layout.upsert",
+  "canvas.tabs.insertNodes",
+  "canvas.tabs.linkEdge",
+  "canvas.tabs.readOutline",
+  "canvas.tabs.readiness",
+  "composer.dictation.setRecording",
+  "composer.focus.begin",
+]);
+
 export function handleIntegratedMethod(
   method: string,
   params: Record<string, unknown>,
@@ -62,7 +84,8 @@ export function handleIntegratedMethod(
   if (method === "diagnostics.rebuildTelemetry") {
     return { handled: true, result: rebuild(ctx) };
   }
-  if (ctx.canvasSession) {
+  // Only canvas methods open the canvas session. Opening it for every RPC made the first call of a fresh daemon 0.5 to 1.5 s slower.
+  if (ctx.canvasSession && CANVAS_METHODS.has(method)) {
     const canvas = dispatchCanvasDaemon(ctx.canvasSession(), method, params);
     if (canvas.handled) return canvas;
   }

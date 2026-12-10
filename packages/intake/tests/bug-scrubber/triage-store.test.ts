@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — ToolLessIssueTriager: builds a symptom card from a tool-less model reply and frames hostile text as data
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

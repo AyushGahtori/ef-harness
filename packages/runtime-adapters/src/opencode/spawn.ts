@@ -1,23 +1,60 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/**
+ * Where the installer puts the bundled ef-cli, in the order the resolver checks it: the resources root first (the NSIS
+ * install ships resources/ef-cli.exe), then resources/bin (the launcher folder). Empty when no resources path is known.
+ */
+export function bundledEfCliCandidates(options?: {
+  readonly resourcesPath?: string;
+  readonly platform?: NodeJS.Platform;
+}): string[] {
+  const resourcesPath =
+    options?.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (!resourcesPath || resourcesPath.trim().length === 0) return [];
+  const platform = options?.platform ?? process.platform;
+  const name = platform === "win32" ? "ef-cli.exe" : "ef-cli";
+  return [path.join(resourcesPath, name), path.join(resourcesPath, "bin", name)];
+}
+
+/** The first bundled ef-cli candidate (the resources root), or null when no resources path is known. */
 export function bundledEfCliPath(options?: {
   readonly resourcesPath?: string;
   readonly platform?: NodeJS.Platform;
 }): string | null {
-  const resourcesPath =
-    options?.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (!resourcesPath || resourcesPath.trim().length === 0) return null;
-  const platform = options?.platform ?? process.platform;
-  return path.join(resourcesPath, platform === "win32" ? "ef-cli.exe" : "ef-cli");
+  return bundledEfCliCandidates(options)[0] ?? null;
 }
 
+/**
+ * True when `target` can be launched: a regular, non-empty file that is executable. On Windows the launchable
+ * extensions are .exe, .cmd and .bat (a file with no executable extension is not a runnable binary there). On POSIX
+ * the X_OK access bit is required. A zero-byte stub is never usable.
+ */
+export function isUsableBinary(target: string, platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size === 0) return false;
+    if (platform === "win32") return /\.(exe|cmd|bat)$/i.test(target);
+    fs.accessSync(target, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Picks the binary the OpenCode adapter runs, in this order: an explicit configured path (anything but "opencode"),
+ * OPENCODE_BINARY, the bundled ef-cli(.exe) under process.resourcesPath, a global npm opencode.cmd on Windows, and
+ * finally "opencode" on PATH. A bundled candidate that is missing, not a regular file, empty or not executable is
+ * skipped, so an install without the bundle still resolves to a separate OpenCode.
+ */
 export function resolveOpenCodeBinaryPath(
   configured?: string,
   options?: {
     readonly resourcesPath?: string;
     readonly platform?: NodeJS.Platform;
     readonly existsSync?: (target: string) => boolean;
+    readonly isUsable?: (target: string) => boolean;
     readonly env?: Readonly<Record<string, string | undefined>>;
   },
 ): string {
@@ -31,11 +68,11 @@ export function resolveOpenCodeBinaryPath(
     return fromEnv;
   }
   const exists = options?.existsSync ?? fs.existsSync;
-  const bundled = bundledEfCliPath(options);
-  if (bundled && exists(bundled)) {
-    return bundled;
-  }
   const platform = options?.platform ?? process.platform;
+  const usable = options?.isUsable ?? ((target: string) => isUsableBinary(target, platform));
+  for (const bundled of bundledEfCliCandidates(options)) {
+    if (exists(bundled) && usable(bundled)) return bundled;
+  }
   if (platform === "win32") {
     const npmGlobal = env.APPDATA?.trim();
     if (npmGlobal && npmGlobal.length > 0) {

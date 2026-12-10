@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import type { GitWorkspace } from "@ef-harness/planner";
+import { observeKnowledgePort, type KnowledgeCallObserver } from "./knowledge-call-observer.js";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
@@ -82,6 +83,15 @@ export interface NativeWorkerDriverInput {
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => number;
   readonly maxSteps?: number;
+  /** Observes each knowledge-base call (kb.*) the builder makes, with its request and delivery. Must not throw. */
+  readonly onKnowledgeCall?: KnowledgeCallObserver;
+  /** Observes every tool call the builder makes, for the Reef swarm log. Must not throw. */
+  readonly onToolCall?: (call: {
+    readonly taskId: string;
+    readonly model: string;
+    readonly name: string;
+    readonly args: Record<string, unknown>;
+  }) => void;
 }
 
 function makeToolBody(
@@ -401,6 +411,12 @@ function createProtocolModelStream(input: {
   readonly featureId?: string;
   readonly taskId?: string;
   readonly now?: () => number;
+  readonly onToolCall?: (call: {
+    readonly taskId: string;
+    readonly model: string;
+    readonly name: string;
+    readonly args: Record<string, unknown>;
+  }) => void;
 }): ModelStreamPort {
   const adapter = createProtocolAdapter(input.protocol);
   const route = routeForProvider(input.provider);
@@ -468,6 +484,14 @@ function createProtocolModelStream(input: {
             };
           } else if (event.type === "tool_call") {
             emittedOutput = true;
+            if (input.onToolCall && input.taskId !== undefined) {
+              input.onToolCall({
+                taskId: input.taskId,
+                model: input.model,
+                name: event.call.name,
+                args: { ...event.call.arguments },
+              });
+            }
             yield {
               type: "tool_call",
               callId: event.call.callId,
@@ -706,6 +730,7 @@ export async function runNativeWorkerLoopAttempt(
       featureId: input.featureId,
       taskId: input.taskId,
       now,
+      ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
     }),
     context: new LocalSixZoneContextBuilder(),
     budget: {
@@ -899,7 +924,7 @@ export async function runNativeWorkerLoopAttempt(
         }
       },
     },
-    kb: {
+    kb: observeKnowledgePort(input.onKnowledgeCall, { taskId: input.taskId }, {
       async call(name, args) {
         const id = typeof args.id === "string" ? args.id.trim() : "";
         const query = typeof args.query === "string" ? args.query.trim() : id;
@@ -929,7 +954,7 @@ export async function runNativeWorkerLoopAttempt(
           output: JSON.stringify({ query, rows }),
         });
       },
-    },
+    }),
     notes: {
       apply(current, patch) {
         return {

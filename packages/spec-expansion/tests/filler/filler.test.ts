@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — ordered cell filler: validates builtin policies and cross-cutting rules as concrete EARS
 import { describe, expect, it } from "vitest";
 import {
   CROSS_CUTTING_RULES,

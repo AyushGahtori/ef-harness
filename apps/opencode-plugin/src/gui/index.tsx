@@ -1,10 +1,59 @@
 /** @jsxImportSource solid-js */
 import { Command, ComposerPill, MenuItem, Panel, Plugin, SettingsPage, Slot, usePanel, type Context, type PanelTab } from "@opencode/plugin/gui";
-import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
-import { EfRpc, PANELS, type EfStatus, type PanelId } from "../rpc.js";
+import { Schema } from "effect";
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import type { SelectTarget } from "../chat-target.js";
+import { EfRpc, PANELS, type EfContextPanel, type EfStatus, type PanelId, type ProjectStageId } from "../rpc.js";
 import { EfEmbeds } from "./contract.js";
+import { EfContextSection } from "./context-panel.js";
+import { applySelectEvent, chatChipPillView, folderForProject, WindowChatTarget } from "./chat-target-state.js";
+import { DictationController, speechRecognitionFactory } from "./dictation.js";
+import { dictationStatusView } from "./dictation-status.js";
+import { errorText } from "./error-text.js";
+import { keyOutcomeText } from "./key-outcome.js";
+import { askStatusUntilAnswered } from "./status-retry.js";
+import { permissionAnswerInput, permissionCardRow, readPermissionCards, type PermissionCardInput, type PermissionDecision } from "./permission-cards.js";
 import { main } from "./main.js";
-import { notification, PANEL_TITLES, pillView, readNotice, readOpenPanel, readRoles, readStatus, ROLE_LABELS, statusLine } from "./view-model.js";
+import { focusOrOpenPanel, panelRequestTargetsWindow } from "./panel-open.js";
+import { STAGE_WHAT_CHANGES, stageChipLabel, stageRows } from "./stage-picker.js";
+import { createPaintCache, paintCacheKey, readPaintCache, type RestoredPaint } from "./paint-cache.js";
+import {
+  acceptPillView,
+  autopilotPillView,
+  headerView,
+  layoutBanners,
+  modelGate,
+  notification,
+  PANEL_TITLES,
+  pillView,
+  projectBadgeLine,
+  readNotice,
+  readOpenPanel,
+  readRoles,
+  readStatus,
+  ROLE_LABELS,
+  type BannerItem,
+} from "./view-model.js";
+
+// The sidebar.project slot is added by the EF OpenCode fork (kit patch F14, packages/plugin/src/gui/builtin.ts). The
+// stock SlotMap does not declare it, so the plugin declares the input the row passes (see F14 for its fields).
+declare module "@opencode/plugin/gui" {
+  interface SlotMap {
+    "sidebar.project": {
+      readonly directory: string;
+      readonly projectId: string | undefined;
+      readonly title: string;
+    };
+    // The side panel's top strip (kit patch F27, packages/plugin/src/gui/registries.ts): a panel body's owning plugin and tab.
+    "session.panel.top": SlotMap["session.panel.end"] & {
+      readonly plugin: string;
+      readonly tab: PanelTab;
+    };
+  }
+}
+
+/** The owning plugin of OpenCode's built-in Context tab: its id in packages/gui-plugins/src/renderer.ts. */
+const CONTEXT_TAB_PLUGIN = "context";
 
 /**
  * The EF plugin's window part (fusion plan section 7, `src/gui/index.tsx`). Thin on purpose (plan risk table: the GUI
@@ -12,8 +61,10 @@ import { notification, PANEL_TITLES, pillView, readNotice, readOpenPanel, readRo
  * plugin's server part (`EfRpc`), which acts on the folder's EF project.
  *
  * - Side panels: Office, Board, Canvas, Spec / Plan, Preview, Ship, Diagnostics and All projects.
- * - `session.header` slot: the folder's EF status line.
- * - Composer pill: the model team; it opens the EF settings page.
+ * - `session.header` slot: the folder's status, restored from the last live status until harnessd answers (P0.3.2).
+ * - `window.bottom` slot: the backend failure banner with Retry (P0.3.3), the "Connect a model to start" gate
+ *   (P1.1.1) and the budget park notice.
+ * - Composer pill: the model team and spend; it opens the EF settings page.
  * - EF settings page: a model per harnessd role, and the API key hand-off into harnessd's vault.
  * - Needs-you notices become desktop notifications; a session switch makes its EF project harnessd's foreground.
  */
@@ -27,12 +78,17 @@ const PANEL_ICONS = {
   ship: "cloud-upload",
   diagnostics: "speed-test",
   projects: "sessions-stack",
+  xray: "magnifying-glass",
+  combination: "flask",
+  swarm: "split",
 } as const satisfies Record<PanelId, string>;
 
 const SETTINGS_PAGE = "ef-harness";
 const KEY_PROVIDERS = ["deepseek", "anthropic", "openai", "openrouter", "gemini"] as const;
-
-
+/** How long a status change waits before it is written to the paint cache. */
+const PAINT_DEBOUNCE_MS = 500;
+/** How often the gate re-asks OpenCode for its host models while no usable model exists. */
+const GATE_POLL_MS = 4_000;
 
 function rpc(ctx: Context) {
   // Read the client where it is called: OpenCode gives a new one after its server restarts.
@@ -44,19 +100,23 @@ function at(directory: string) {
 }
 
 /** Each folder's EF status, filled by `status` calls and kept current by the server part's `status` events. */
-function createStatusStore(ctx: Context) {
+function createStatusStore(ctx: Context, onLive: (status: EfStatus) => void) {
   const [byFolder, setByFolder] = createSignal<Readonly<Record<string, EfStatus>>>({});
   const asked = new Set<string>();
   const put = (directory: string, value: EfStatus | undefined): void => {
-    if (value) setByFolder((current) => ({ ...current, [directory]: value }));
+    if (!value) return;
+    setByFolder((current) => ({ ...current, [directory]: value }));
+    if (value.connected) onLive(value);
   };
-  const refresh = async (directory: string): Promise<void> => {
-    try {
-      put(directory, readStatus(await rpc(ctx).status({}, at(directory))));
-    } catch {
-      // The server part is starting or the folder has no plugin instance yet; the next event fills it in.
-    }
-  };
+  // The folder has no plugin instance yet, or it is busy: ask again, bounded (B7, B8, status-retry.ts). A status event fills it in too.
+  const refresh = (directory: string): Promise<void> =>
+    askStatusUntilAnswered({
+      ask: async () => readStatus(await rpc(ctx).status({}, at(directory))),
+      put: (value) => put(directory, value),
+      // The status RPC does not boot a folder's location; a location-scoped request does.
+      boot: () => void ctx.client.model.list({ types: ["chat"], location: { directory } }).catch(() => undefined),
+      schedule: (run, delayMs) => void setTimeout(run, delayMs),
+    });
   rpc(ctx).events.on("status", (event) => put(event.location.directory, readStatus(event.data)), { signal: ctx.signal });
   return {
     get(directory: string | undefined): EfStatus | undefined {
@@ -67,7 +127,50 @@ function createStatusStore(ctx: Context) {
       }
       return byFolder()[directory];
     },
+    /** Every folder's last status, so the window-level banner can read a backend failure from any folder. */
+    all(): readonly EfStatus[] {
+      return Object.values(byFolder());
+    },
     refresh,
+  };
+}
+
+type PaintStore = { readonly value: { readonly cache: unknown } | undefined; set(next: { cache: unknown }): void };
+
+/**
+ * The paint cache (P0.3.2): the last live status of each folder, in window storage. The store is per folder, and the
+ * value is read only after it loads; until then the header shows "starting", never a blank.
+ */
+function createPaintStore(ctx: Context) {
+  const stores = new Map<string, PaintStore>();
+  const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  const storeFor = (directory: string): PaintStore => {
+    const key = paintCacheKey(directory);
+    let store = stores.get(key);
+    if (!store) {
+      store = ctx.storage.store(key, { schema: Schema.Struct({ cache: Schema.Unknown }), initial: { cache: null } }) as PaintStore;
+      stores.set(key, store);
+    }
+    return store;
+  };
+  return {
+    restored(directory: string | undefined): RestoredPaint | undefined {
+      if (!directory) return undefined;
+      return readPaintCache(storeFor(directory).value?.cache, directory, Date.now());
+    },
+    remember(status: EfStatus, roles: Readonly<Record<string, string>>): void {
+      const cache = createPaintCache(status, roles, Date.now());
+      if (!cache) return;
+      const directory = status.directory;
+      clearTimeout(pending.get(directory));
+      pending.set(
+        directory,
+        setTimeout(() => {
+          pending.delete(directory);
+          storeFor(directory).set({ cache });
+        }, PAINT_DEBOUNCE_MS),
+      );
+    },
   };
 }
 
@@ -97,7 +200,30 @@ function createRoleStore(ctx: Context) {
   };
 }
 
-/** The panel content: the embed that shows this surface of this folder's EF project. */
+/**
+ * The host (OpenCode) models usable by EF, per folder. Undefined until the first answer, so the gate waits.
+ * Polled while the gate's condition holds, so a model connected in OpenCode clears the gate without a reload.
+ */
+function createHostModelStore(ctx: Context) {
+  const [counts, setCounts] = createSignal<Readonly<Record<string, number>>>({});
+  const load = async (directory: string): Promise<void> => {
+    try {
+      const list = await ctx.client.model.list({ types: ["chat"], location: { directory } });
+      const hosts = list.data.filter((model) => model.providerID !== "ef-harness").length;
+      setCounts((current) => ({ ...current, [directory]: hosts }));
+    } catch {
+      // Left unknown: the gate keeps waiting rather than showing on a failed read.
+    }
+  };
+  return {
+    count(directory: string | undefined): number | undefined {
+      return directory ? counts()[directory] : undefined;
+    },
+    load,
+  };
+}
+
+/** The EF panel content: the embed that shows this surface of this folder's EF project. */
 function EmbedPanel(props: { ctx: Context; panel: PanelId; directory: () => string; status: () => EfStatus | undefined }): JSX.Element {
   const frame = usePanel();
   const [embed, setEmbed] = createSignal<string>();
@@ -116,7 +242,7 @@ function EmbedPanel(props: { ctx: Context; panel: PanelId; directory: () => stri
         setEmbed(id);
         setError(undefined);
       })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+      .catch((cause: unknown) => setError(errorText(cause)));
   });
   return (
     <props.ctx.embeds.View id={embed()} visible={frame.visible()} page={`${props.panel}:${projectId() ?? "-"}`} class="h-full w-full">
@@ -127,11 +253,116 @@ function EmbedPanel(props: { ctx: Context; panel: PanelId; directory: () => stri
   );
 }
 
-function HeaderStatus(props: { line: () => string; compact: () => boolean }): JSX.Element {
+/** The chip's popover: the full label (the chip itself shows a shortened one) and the × that stops talking about it. */
+function ChatTargetMenu(props: { target: SelectTarget; onClear: () => void }): JSX.Element {
   return (
-    <span data-ef-status title={props.line()} style={{ "white-space": "nowrap", overflow: "hidden", "text-overflow": "ellipsis", opacity: 0.8 }}>
+    <div data-ef-chat-target-menu style={{ display: "flex", gap: "8px", "align-items": "flex-start", padding: "4px 8px", "max-width": "360px" }}>
+      <span title={`Talking about: ${props.target.label}`} style={{ flex: 1, "overflow-wrap": "anywhere" }}>
+        {`Talking about: ${props.target.label}`}
+      </span>
+      <button type="button" aria-label="Stop talking about this" title="Stop talking about this" onClick={props.onClear}>
+        ×
+      </button>
+    </div>
+  );
+}
+
+/** A small, slow spinner for the one calm launch state. Its keyframes ship with it, so no stylesheet is needed. */
+function Spinner(): JSX.Element {
+  return (
+    <>
+      <style>{"@keyframes ef-spin { to { transform: rotate(360deg); } }"}</style>
+      <span
+        aria-hidden="true"
+        data-ef-spinner
+        style={{
+          display: "inline-block",
+          width: "9px",
+          height: "9px",
+          "margin-right": "6px",
+          "vertical-align": "middle",
+          "border-radius": "50%",
+          border: "1.5px solid currentColor",
+          "border-top-color": "transparent",
+          opacity: 0.6,
+          animation: "ef-spin 1.2s linear infinite",
+        }}
+      />
+    </>
+  );
+}
+
+function HeaderStatus(props: { line: () => string; kind: () => string; busy: () => boolean; compact: () => boolean }): JSX.Element {
+  return (
+    <span data-ef-status data-ef-status-kind={props.kind()} data-testid={props.kind() === "restored" ? "ef-restored-from" : undefined} title={props.line()} style={{ "white-space": "nowrap", overflow: "hidden", "text-overflow": "ellipsis", opacity: 0.8 }}>
+      <Show when={props.busy() && !props.compact()}>
+        <Spinner />
+      </Show>
       {props.compact() ? "EF" : props.line()}
     </span>
+  );
+}
+
+/** The window-bottom strip: a backend failure or retry, the model gate, or the budget park. Never a blank screen. */
+function BannerStrip(props: { items: () => readonly BannerItem[]; retrying: () => boolean; onAction: (item: BannerItem) => void }): JSX.Element {
+  return (
+    <Show when={props.items().length > 0}>
+      <div data-ef-banners style={{ display: "flex", "flex-direction": "column", gap: "4px", padding: "6px 12px" }}>
+        <For each={props.items()}>
+          {(item) => (
+            <div data-ef-banner={item.id} data-testid={item.action === "connect" ? "ef-connect-gate" : undefined} data-tone={item.tone} role={item.tone === "danger" ? "alert" : "status"} style={{ display: "flex", gap: "12px", "align-items": "center" }}>
+              <span style={{ flex: 1, overflow: "hidden", "text-overflow": "ellipsis" }}>
+                <Show when={item.busy === true}>
+                  <Spinner />
+                </Show>
+                <strong>{item.title}.</strong> <Show when={item.detail.length > 0}><span style={{ opacity: 0.85 }}>{item.detail}</span></Show>
+              </span>
+              <Show when={item.action !== "none"}>
+                <button
+                  type="button"
+                  data-ef-action={item.action}
+                  disabled={(item.action === "retry" || item.action === "retry_run" || item.action === "show_plan") && props.retrying()}
+                  onClick={() => props.onAction(item)}
+                >
+                  {item.action === "show_plan" ? "Resume" : item.action === "retry" || item.action === "retry_run" ? (props.retrying() ? "Retrying…" : "Retry") : item.action === "connect" ? "Connect a model" : "Budget settings"}
+                </button>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+function PermissionCardStrip(props: {
+  cards: () => readonly PermissionCardInput[];
+  onAnswer: (card: PermissionCardInput, decision: PermissionDecision) => void;
+}): JSX.Element {
+  return (
+    <Show when={props.cards().length > 0}>
+      <div data-ef-permission-cards style={{ display: "flex", "flex-direction": "column", gap: "4px", padding: "6px 12px" }}>
+        <For each={props.cards()}>
+          {(card) => {
+            const row = permissionCardRow(card);
+            return (
+              <div data-ef-permission={row.requestId} data-testid="ef-perm-card" role="status" style={{ display: "flex", gap: "12px", "align-items": "center" }}>
+                <span style={{ flex: 1, overflow: "hidden", "text-overflow": "ellipsis" }}>
+                  <strong>{row.title}.</strong> <code>{row.command}</code>
+                </span>
+                <For each={row.buttons}>
+                  {(button) => (
+                    <button type="button" data-ef-permission-decision={button.decision} data-testid={button.decision === "allow" ? "ef-perm-allow" : undefined} onClick={() => props.onAnswer(card, button.decision)}>
+                      {button.label}
+                    </button>
+                  )}
+                </For>
+              </div>
+            );
+          }}
+        </For>
+      </div>
+    </Show>
   );
 }
 
@@ -139,6 +370,7 @@ function SettingsView(props: {
   ctx: Context;
   roles: ReturnType<typeof createRoleStore>;
   directory: () => string | undefined;
+  refreshStatus: (directory: string) => void;
 }): JSX.Element {
   const { ctx } = props;
   const [models, setModels] = createSignal<ReadonlyArray<{ value: string; label: string }>>([]);
@@ -177,7 +409,11 @@ function SettingsView(props: {
     setSaving(true);
     props.roles
       .save(next, props.directory())
-      .catch((cause: unknown) => ctx.toast.show({ title: "EF model not saved", description: String(cause), variant: "error" }))
+      .then(() => {
+        const directory = props.directory();
+        if (directory) props.refreshStatus(directory);
+      })
+      .catch((cause: unknown) => ctx.toast.show({ title: "EF model not saved", description: errorText(cause), variant: "error" }))
       .finally(() => setSaving(false));
   };
   const saveKey = (): void => {
@@ -187,10 +423,10 @@ function SettingsView(props: {
     rpc(ctx)
       .saveKey({ provider: provider(), rawKey: key }, directory ? at(directory) : undefined)
       .then((answer) => {
-        const outcome = answer && typeof answer === "object" ? (answer as { outcome?: unknown }).outcome : undefined;
-        setKeyOutcome(typeof outcome === "string" ? outcome : "saved");
+        setKeyOutcome(keyOutcomeText(answer));
+        if (directory) props.refreshStatus(directory);
       })
-      .catch((cause: unknown) => setKeyOutcome(`not saved: ${String(cause)}`))
+      .catch((cause: unknown) => setKeyOutcome(`not saved: ${errorText(cause)}`))
       .finally(() => setRawKey(""));
   };
   return (
@@ -231,17 +467,53 @@ function SettingsView(props: {
 }
 
 export function setup(ctx: Context): void {
-  const statuses = createStatusStore(ctx);
   const roles = createRoleStore(ctx);
+  const paint = createPaintStore(ctx);
+  const hostModels = createHostModelStore(ctx);
+  const statuses = createStatusStore(ctx, (status) => paint.remember(status, roles.roles(status.directory)));
   const current = () => ctx.sessions.current();
   const panelKey = (panel: PanelId): string => `${ctx.id}:${panel}`;
+  const [retrying, setRetrying] = createSignal(false);
+  // The saved plans this window has shown in a chat (B8): the banner then reads "Plan shown in chat" for that session.
+  const [shownPlans, setShownPlans] = createSignal<Readonly<Record<string, true>>>({});
+  const planKey = (directory: string, sessionID: string | undefined): string => `${directory}\u0000${sessionID ?? ""}`;
 
-  const openPanel = (panel: PanelId, directory?: string): boolean => {
+  // Canvas and Preview pointing (P1.3): the held target, kept in step with the server part's copy of it.
+  const [chatVersion, setChatVersion] = createSignal(0);
+  const chatTarget = new WindowChatTarget({
+    point: async (directory, target) => {
+      await rpc(ctx).setChatTarget({ target }, at(directory));
+    },
+    clear: async (directory) => {
+      await rpc(ctx).setChatTarget({ target: null }, at(directory));
+    },
+  });
+  chatTarget.subscribe(() => setChatVersion((version) => version + 1));
+  // Dictation into the composer (P1.3): the host's speech API when it has one; no button otherwise.
+  const [dictationVersion, setDictationVersion] = createSignal(0);
+  const dictation = new DictationController({
+    create: speechRecognitionFactory(globalThis as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+  dictation.subscribe(() => setDictationVersion((version) => version + 1));
+  /** The folder of an EF project (see `folderForProject`), for a pointed-at target's embed. */
+  const directoryForProject = (projectId: string | null): string | undefined =>
+    folderForProject(projectId, current()?.directory, statuses.all());
+
+  // `sessionID` is the session that asked (`/reef`): only the window showing it acts (panel-open.ts).
+  const openPanel = (panel: PanelId, directory?: string, sessionID?: string): boolean => {
     const session = current();
-    if (!session || (directory !== undefined && session.directory !== directory)) return false;
-    ctx.layout.open(panelKey(panel), session, { tab: "select" });
+    const targets = panelRequestTargetsWindow(
+      { directory: directory ?? null, sessionID: sessionID ?? null },
+      { sessionID: session?.id ?? null, directory: session?.directory ?? null },
+    );
+    if (!session || !targets) return false;
+    // An open panel is focused, not added a second time (panel-open.ts).
+    focusOrOpenPanel(ctx.layout, panelKey(panel), session);
     return true;
   };
+  const openSettings = (): void => ctx.layout.settings(SETTINGS_PAGE);
 
   // Tabs are cached by id so a session switch does not render their labels again.
   const tabs = new Map<PanelId, PanelTab>();
@@ -298,9 +570,168 @@ export function setup(ctx: Context): void {
     run: () => ctx.layout.settings(SETTINGS_PAGE),
   });
 
+  // Header: the live status once harnessd answers; before that, the restored one; never a blank.
   ctx.add(Slot, {
     at: "session.header",
-    render: (input) => <HeaderStatus line={() => statusLine(statuses.get(input.session.directory))} compact={() => input.compact} />,
+    render: (input) => {
+      const directory = (): string => input.session.directory;
+      const view = () => headerView({ live: statuses.get(directory()), restored: paint.restored(directory()) });
+      return <HeaderStatus line={() => view().text} kind={() => view().kind} busy={() => view().busy === true} compact={() => input.compact} />;
+    },
+  });
+
+  // The EF section at the top of OpenCode's Context tab (kit patch F27 adds the slot). Only that tab's panel in an EF
+  // session shows it; any other tab or session renders nothing, so the stock Context tab is unchanged there.
+  ctx.add(Slot, {
+    at: "session.panel.top",
+    render: (input) => {
+      if (input.plugin !== CONTEXT_TAB_PLUGIN || input.tab.id !== "main") return undefined;
+      return (
+        <EfContextSection
+          directory={() => input.session.directory}
+          status={() => statuses.get(input.session.directory)}
+          load={async (directory) => (await rpc(ctx).contextPanel({}, at(directory))) as EfContextPanel}
+          openFile={(file) => ctx.links.open({ href: file, session: input.session, exact: true })}
+          openPanel={(command) => {
+            if (!ctx.commands.run(command)) ctx.toast.show({ title: "That panel is not available in this window" });
+          }}
+          answer={async (directory, criterionId, freeText) => {
+            await rpc(ctx).changeAnswer({ criterionId, freeText }, at(directory));
+            void statuses.refresh(directory);
+          }}
+        />
+      );
+    },
+  });
+
+  // Banners (layoutBanners decides where): a failed or retrying launch with Retry is window-level, so it shows with no
+  // EF session open; the model gate and the budget park belong to the current session's project.
+  const bannerItems = (): BannerItem[] => {
+    // Every folder with an OpenCode session is asked once for its status, so a backend failure anywhere is seen.
+    for (const ref of ctx.sessions.list()) statuses.get(ref.location?.directory);
+    const directory = current()?.directory;
+    const status = directory ? statuses.get(directory) : undefined;
+    const layout = layoutBanners({
+      backends: statuses.all().map((value) => value.backend),
+      session: status
+        ? {
+            gate: modelGate({ status, hostModels: hostModels.count(directory) }) === "gate",
+            budget: status.budget,
+            stopped: status.stopped ?? null,
+            planShown: shownPlans()[planKey(directory ?? "", current()?.id)] === true,
+          }
+        : undefined,
+      now: Date.now(),
+    });
+    return [...layout.window, ...layout.session];
+  };
+  const onBannerAction = (item: BannerItem): void => {
+    if (item.action === "retry_run" || item.action === "show_plan" || item.action === "focus_plan") {
+      const folder = current()?.directory;
+      if (!folder) return;
+      const sessionID = current()?.id;
+      const showPlan = item.action !== "retry_run";
+      setRetrying(true);
+      void rpc(ctx)
+        .retryRun({ sessionID, showPlan }, at(folder))
+        .then((result) => {
+          if (!showPlan) return;
+          // The plan is in this chat now (posted by this click, or already there): the banner says so, and a repeat click
+          // only points at it. One click, one form (B8).
+          setShownPlans((shown) => ({ ...shown, [planKey(folder, sessionID)]: true }));
+          if ((result as { alreadyShown?: unknown } | undefined)?.alreadyShown === true) {
+            ctx.toast.show({ title: "The plan is already in this chat", description: "It is above. Press Start build there.", variant: "default" });
+          }
+        })
+        .catch((error: unknown) => ctx.toast.show({ title: "That did not start", description: errorText(error), variant: "error" }))
+        .finally(() => {
+          setRetrying(false);
+          void statuses.refresh(folder);
+        });
+      return;
+    }
+    if (item.action !== "retry") {
+      openSettings();
+      return;
+    }
+    const directory = current()?.directory;
+    setRetrying(true);
+    void rpc(ctx)
+      .retryDaemon({}, directory ? at(directory) : undefined)
+      .catch(() => undefined)
+      .finally(() => setRetrying(false));
+  };
+  // Shell asks of the current build: the server sends the waiting set; a click answers one and the set shrinks when the
+  // daemon confirms (build.permission_decided), or at once when the daemon refuses an ask that already ended.
+  const [permissionCards, setPermissionCards] = createSignal<PermissionCardInput[]>([]);
+  rpc(ctx).events.on(
+    "permissionCards",
+    (event) => {
+      setPermissionCards(readPermissionCards(event.data));
+    },
+    { signal: ctx.signal },
+  );
+  const answerCard = (card: PermissionCardInput, decision: PermissionDecision): void => {
+    const directory = current()?.directory;
+    void rpc(ctx)
+      .permissionAnswer(permissionAnswerInput(card, decision), directory ? at(directory) : undefined)
+      .catch((error: unknown) => {
+        setPermissionCards(permissionCards().filter((item) => item.requestId !== card.requestId));
+        ctx.toast.show({ title: "That command is no longer waiting for an answer", description: errorText(error), variant: "error" });
+      });
+  };
+  ctx.add(Slot, {
+    at: "window.bottom",
+    render: () => (
+      <>
+        <BannerStrip items={bannerItems} retrying={retrying} onAction={onBannerAction} />
+        <PermissionCardStrip cards={permissionCards} onAnswer={answerCard} />
+      </>
+    ),
+  });
+
+  // The chip above the composer: "Talking about: <label>". Its popover holds the full label and the × that clears it.
+  const shownTarget = (directory: string | undefined, projectId: string | null | undefined) => {
+    chatVersion();
+    return chatTarget.shownFor(directory, projectId ?? null);
+  };
+  ctx.add(ComposerPill, {
+    id: "ef-chat-target",
+    show: (input) => {
+      const target = shownTarget(input.session.directory, statuses.get(input.session.directory)?.projectId);
+      if (!target) return undefined;
+      return chatChipPillView(target);
+    },
+    menu: (input) => {
+      const target = shownTarget(input.session.directory, statuses.get(input.session.directory)?.projectId);
+      if (!target) return <span />;
+      return (
+        <ChatTargetMenu
+          target={target}
+          onClear={() => {
+            chatTarget.clear();
+            input.close();
+          }}
+        />
+      );
+    },
+  });
+
+  // The dictation button: words go into the draft at the cursor. It never sends; with no speech API it is not shown.
+  ctx.add(ComposerPill, {
+    id: "ef-dictate",
+    show: (input) => {
+      dictationVersion();
+      const view = dictationStatusView(dictation.state(), dictation.supported());
+      if (!view) return undefined;
+      return {
+        label: view.label,
+        icon: "outline-audio",
+        ...(view.tone ? { tone: view.tone } : {}),
+        title: view.title,
+        run: () => dictation.toggle((text) => input.screen.composer.insert(text)),
+      };
+    },
   });
 
   ctx.add(ComposerPill, {
@@ -313,10 +744,144 @@ export function setup(ctx: Context): void {
         label: view.label,
         icon: "models",
         ...(view.tone ? { tone: view.tone } : {}),
-        title: "EF model team",
-        run: () => ctx.layout.settings(SETTINGS_PAGE),
+        title: "EF model team and budget",
+        run: openSettings,
       };
     },
+  });
+
+  // The discovery controls (MUST 2-4). Each one is a harnessd call through the server part, for this window's folder.
+  const acceptRecommended = async (directory: string): Promise<void> => {
+    try {
+      const result = (await rpc(ctx).acceptRecommended({}, at(directory))) as { text?: unknown };
+      const message = typeof result.text === "string" ? result.text : "Recommended answers accepted.";
+      void ctx.attention.notify({ title: "EF Harness", message, id: `ef-accept-${Date.now().toString(36)}` });
+    } catch (error) {
+      void ctx.attention.notify({ title: "EF Harness", message: `Accept did not go through: ${errorText(error)}`, id: `ef-accept-${Date.now().toString(36)}` });
+    }
+    void statuses.refresh(directory);
+  };
+  const setAutopilot = async (directory: string, enabled: boolean): Promise<void> => {
+    await rpc(ctx).setAutopilot({ enabled }, at(directory)).catch(() => undefined);
+    void statuses.refresh(directory);
+  };
+  const setStage = async (directory: string, stage: ProjectStageId): Promise<void> => {
+    await rpc(ctx).setStage({ stage }, at(directory)).catch(() => undefined);
+    void statuses.refresh(directory);
+  };
+
+  ctx.add(ComposerPill, {
+    id: "ef-accept",
+    show: (input) => {
+      const status = statuses.get(input.session.directory);
+      if (!status || status.projectId === null || !status.discovery) return undefined;
+      const view = acceptPillView(status.discovery);
+      return {
+        label: view.label,
+        icon: "checklist",
+        ...(view.tone ? { tone: view.tone } : {}),
+        title: "Accept every recommended answer in the open batch. Must-ask questions stay open for you.",
+        run: () => void acceptRecommended(input.session.directory),
+      };
+    },
+  });
+
+  ctx.add(ComposerPill, {
+    id: "ef-autopilot",
+    show: (input) => {
+      const status = statuses.get(input.session.directory);
+      if (!status || status.projectId === null || !status.discovery) return undefined;
+      const view = autopilotPillView(status.discovery);
+      const enabled = status.discovery.autopilot.enabled;
+      return {
+        label: view.label,
+        icon: "speed-test",
+        ...(view.tone ? { tone: view.tone } : {}),
+        title: "Autopilot answers routine questions until discovery is done, and stops at must-ask ones. Turning it off stops it before its next decision.",
+        run: () => void setAutopilot(input.session.directory, !enabled),
+      };
+    },
+  });
+
+  // The stage picker: each stage explains itself in one line, the current one has a check mark, and the popup says what
+  // a change does (stage-picker.ts). The menu reads the live stage, so it follows a change made while it is open.
+  ctx.add(ComposerPill, {
+    id: "ef-stage",
+    show: (input) => {
+      const status = statuses.get(input.session.directory);
+      if (!status || status.projectId === null) return undefined;
+      return {
+        label: stageChipLabel(status.discovery),
+        icon: "models",
+        title: `Project stage. ${STAGE_WHAT_CHANGES}`,
+      };
+    },
+    menu: (input) => {
+      const directory = input.session.directory;
+      const current = () => statuses.get(directory)?.discovery?.stage ?? null;
+      return (
+        <div data-slot="ef-stage-menu" style={{ display: "flex", "flex-direction": "column", gap: "6px", padding: "4px", "max-width": "360px" }}>
+          <div style={{ "font-weight": "600" }}>Project stage</div>
+          <div style={{ opacity: 0.8, "font-size": "12px" }}>{STAGE_WHAT_CHANGES}</div>
+          <For each={stageRows(current())}>
+            {(row) => (
+              <button
+                type="button"
+                data-stage={row.id}
+                aria-current={row.current ? "true" : undefined}
+                onClick={() => {
+                  input.close();
+                  void setStage(directory, row.id);
+                }}
+                style={{
+                  display: "flex",
+                  "flex-direction": "column",
+                  "align-items": "flex-start",
+                  gap: "2px",
+                  padding: "6px 8px",
+                  "text-align": "left",
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  color: "inherit",
+                }}
+              >
+                <span style={{ "font-weight": row.current ? "600" : "400" }}>
+                  {row.current ? "✓ " : ""}
+                  {row.label}
+                </span>
+                <span style={{ opacity: 0.75, "font-size": "12px" }}>{row.line}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      );
+    },
+  });
+
+  // Project badges (MUST 7). The badge sits on each project row of the home sidebar, through the sidebar.project slot
+  // that the EF fork adds (F14). A build without that slot never mounts the sidebar badge, so the session location menu
+  // keeps the badge as its fallback. Both read the same live status for the project's directory.
+  const [sidebarBadgeCount, setSidebarBadgeCount] = createSignal(0);
+  const projectBadge = (directory: string) => {
+    const line = (): string | null => {
+      const status = statuses.get(directory);
+      if (!status || status.projectId === null) return null;
+      return projectBadgeLine({ phase: status.phase, workers: status.workers, needsYou: status.needsYou });
+    };
+    return <span data-slot="ef-project-badge">{line() ?? ""}</span>;
+  };
+  ctx.add(Slot, {
+    at: "sidebar.project",
+    render: (input) => {
+      setSidebarBadgeCount((count) => count + 1);
+      onCleanup(() => setSidebarBadgeCount((count) => count - 1));
+      return projectBadge(input.directory);
+    },
+  });
+  ctx.add(Slot, {
+    at: "session.location.menu",
+    render: (input) => <Show when={sidebarBadgeCount() === 0}>{projectBadge(input.session.directory)}</Show>,
   });
 
   ctx.add(SettingsPage, {
@@ -328,7 +893,9 @@ export function setup(ctx: Context): void {
       ...ROLE_LABELS.map((row) => ({ id: `ef-role-${row.role}`, title: `EF ${row.label} model`, description: row.hint })),
       { id: "ef-key", title: "EF API key", keywords: "key vault provider" },
     ],
-    render: () => <SettingsView ctx={ctx} roles={roles} directory={() => current()?.directory} />,
+    render: () => (
+      <SettingsView ctx={ctx} roles={roles} directory={() => current()?.directory} refreshStatus={(directory) => void statuses.refresh(directory)} />
+    ),
   });
 
   // A background project needs the person: a desktop notification whose click opens its EF session.
@@ -355,17 +922,41 @@ export function setup(ctx: Context): void {
     "openPanel",
     (event) => {
       const request = readOpenPanel(event.data, PANELS);
-      if (request) openPanel(request.panel, request.directory ?? event.location.directory);
+      if (request) openPanel(request.panel, request.directory ?? event.location.directory, request.sessionID ?? undefined);
     },
     { signal: ctx.signal },
   );
+
+  // The park form's "Switch model" choice: the window opens the EF settings page.
+  rpc(ctx).events.on("openSettings", () => openSettings(), { signal: ctx.signal });
 
   // The All projects panel's Open button: show that project's session, or a new one in its folder.
   if (ctx.desktop) {
     ctx.main(EfEmbeds).on("openProject", (projectId) => {
       void openProject(ctx, projectId);
     });
+    // A Canvas node or Preview element was pointed at (P1.3). With no folder for its project (not connected), nothing shows.
+    ctx.main(EfEmbeds).on("selectTarget", (event) => {
+      applySelectEvent(chatTarget, directoryForProject, event);
+    });
+    ctx.main(EfEmbeds).on("targetGone", (event) => {
+      if (event.kind !== "canvas_node" && event.kind !== "preview_element") return;
+      chatTarget.gone(event.projectId, event.kind, event.id);
+    });
   }
+
+  // While no usable model exists, ask OpenCode again on a timer, so a model connected there clears the gate live.
+  const gateTimer = setInterval(() => {
+    const directory = current()?.directory;
+    const status = directory ? statuses.get(directory) : undefined;
+    if (directory && status && status.models.known && status.models.roleModels === 0 && status.models.connections === 0) {
+      void hostModels.load(directory);
+    }
+  }, GATE_POLL_MS);
+  ctx.signal.addEventListener("abort", () => clearInterval(gateTimer), { once: true });
+
+  // A project switch drops the chat target held for the folder it leaves (P1.3).
+  createEffect(on(() => current()?.directory, (directory) => chatTarget.switchTo(directory), { defer: true }));
 
   // A session switch is a project switch (plan section 15 C): its EF project becomes harnessd's foreground.
   createEffect(
@@ -375,7 +966,7 @@ export function setup(ctx: Context): void {
         return directory && statuses.get(directory)?.projectId ? directory : undefined;
       },
       (directory) => {
-        if (directory) void rpc(ctx).setForeground({}, at(directory)).catch(() => undefined);
+        if (directory) void rpc(ctx).setForeground({ sessionID: current()?.id }, at(directory)).catch(() => undefined);
       },
     ),
   );
@@ -416,5 +1007,3 @@ async function openProject(ctx: Context, projectId: string): Promise<void> {
 }
 
 export default Plugin.define({ setup, main });
-
-

@@ -28,7 +28,15 @@ export async function probeRuntime(
   self: BuildCoordinator,
   overrideBinaryPath?: string,
   explicitRuntime?: ActiveProjectRuntime | null,
-  options?: { readonly preferredRuntime?: RuntimeSelectionMode; readonly geminiOptIn?: boolean },
+  options?: {
+    readonly preferredRuntime?: RuntimeSelectionMode;
+    readonly geminiOptIn?: boolean;
+    /**
+     * The startup probe passes a runner whose fixed OpenCode commands were run off the event loop. Other callers leave
+     * it out and get the synchronous runner, as before.
+     */
+    readonly prefetchOpenCode?: (binaryPath: string) => Promise<opencode.CommandRunner>;
+  },
 ): Promise<RuntimeProbeRecord> {
   const runtime = explicitRuntime ?? self.opts.projectRuntime.activeProject();
   const binaryPath = defaultOpenCodeBinaryPath(overrideBinaryPath ?? self.opts.openCodeBinaryPath);
@@ -44,9 +52,12 @@ export async function probeRuntime(
         paid: false,
       };
 
+  const commandRunner = options?.prefetchOpenCode
+    ? await options.prefetchOpenCode(binaryPath)
+    : createWindowsCompatibleCommandRunner();
   const adapter = new opencode.OpenCodeRuntimeAdapter({
     binaryPath,
-    commandRunner: createWindowsCompatibleCommandRunner(),
+    commandRunner,
     spawnAcp: createWindowsCompatibleAcpSpawner(),
     jobs: self.jobs,
     connection: probeConnection,
@@ -59,6 +70,7 @@ export async function probeRuntime(
     openCodeBinaryPath: binaryPath,
     openCodeConnection: probeConnection,
     openCodeJobs: self.jobs,
+    openCodeCommandRunner: commandRunner,
     ...(options?.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
   });
 
@@ -78,7 +90,7 @@ export async function probeRuntime(
 
   const fallbackActive = activeRuntime === "worker-loop";
   const fallbackNotice = fallbackActive
-    ? `OpenCode probe unavailable at "${binaryPath}" (${probe.message}); falling back to @ef-harness/worker-loop.`
+    ? `Engine probe unavailable at "${binaryPath}" (${probe.message}); falling back to @ef-harness/worker-loop.`
     : null;
 
   const record: RuntimeProbeRecord = {
@@ -170,13 +182,16 @@ export async function readVaultKeyInMemory(
 ): Promise<{ readonly provider: string; readonly apiKey: string } | null> {
   const broker = self.opts.getBroker();
   if (!broker) return null;
-  const fromVault = await readNewestEnabledProviderKey({
-    broker,
-    project: runtime.stateDb,
-    profileDir: self.opts.profileDir,
-  });
-  if (fromVault) return fromVault;
-  return null;
+  // A probe only asks whether a key is usable; an unreadable key is reported as "no key" here, as it was before.
+  try {
+    return await readNewestEnabledProviderKey({
+      broker,
+      project: runtime.stateDb,
+      profileDir: self.opts.profileDir,
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**

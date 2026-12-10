@@ -230,7 +230,12 @@ while ($true) {
   } catch {
     $code = 'store'
     if ($line -match '"op"\\s*:\\s*"get"') { $code = 'reenter' }
-    [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":false,"code":"' + $code + '"}'))
+    $inner = $_.Exception
+    while ($inner.InnerException) { $inner = $inner.InnerException }
+    $native = -1
+    if ($inner -is [ComponentModel.Win32Exception]) { $native = $inner.NativeErrorCode }
+    $detail = ('win32=' + $native + ' ' + [string]$inner.Message).Replace('"', ' ').Replace([string][char]13, ' ').Replace([string][char]10, ' ').Replace([string][char]92, '/')
+    [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":false,"code":"' + $code + '","detail":"' + $detail + '"}'))
   }
 }
 `.replace("${CSHARP}", CSHARP);
@@ -241,21 +246,46 @@ interface BridgeResponse {
   readonly missing?: boolean;
   readonly plainB64?: string;
   readonly code?: string;
+  /** The Win32 native error code and message from the bridge, so a failed save says why it failed. */
+  readonly detail?: string;
 }
 
 interface Pending {
   resolve(value: BridgeResponse): void;
   reject(error: Error): void;
+  /** The bridge attempt the request was written to. Only that attempt's child may answer or fail it. */
+  readonly attempt: number;
 }
+
+/** How long a freshly started DPAPI bridge gets to print its ready line. A cold PowerShell start can take this long. */
+export const BRIDGE_START_MS = 45_000;
+
+/** Starts the bridge process for a script. The default runs Windows PowerShell; tests inject a fake. */
+export type BridgeStarter = (scriptPath: string) => ChildProcessWithoutNullStreams;
+
+const startPowerShellBridge: BridgeStarter = (scriptPath) => {
+  const powershell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return spawn(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath], {
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    shell: false,
+  });
+};
 
 export class WindowsDpapiMaterialStore implements SecretMaterialStore {
   private child: ChildProcessWithoutNullStreams | null = null;
   private ready: Promise<void> | null = null;
+  /** Counts bridge starts. The attempt that owns `child` is `childAttempt`; events from any other child are ignored. */
+  private attempt = 0;
+  private childAttempt = 0;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private stderr = "";
 
-  constructor(private readonly vaultDir: string) {
+  constructor(
+    private readonly vaultDir: string,
+    private readonly startBridge: BridgeStarter = startPowerShellBridge,
+  ) {
     if (process.platform !== "win32") {
       throw new VaultError("dpapi_windows_only", "Windows DPAPI is only available on Windows.");
     }
@@ -276,7 +306,7 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
 
   async readAndUnprotect(target: string): Promise<Buffer | null> {
     assertCredentialTarget(target);
-    const response = await this.request({ op: "get", target, overflowPath: "" });
+    const response = await this.requestRetryingStart({ op: "get", target, overflowPath: "" });
     if (response.missing) return null;
     if (!response.ok || !response.plainB64) {
       throw new CredentialsNeedReentryError();
@@ -301,6 +331,11 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     });
   }
 
+  /** Starts the bridge now, so the first key read does not pay the cold PowerShell start. Rejects when it cannot start. */
+  async warm(): Promise<void> {
+    await this.ensureReady();
+  }
+
   async close(): Promise<void> {
     const child = this.child;
     this.child = null;
@@ -323,20 +358,38 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     }
   }
 
+  /**
+   * A read whose bridge did not start (it timed out, or exited during startup) retries once on a fresh bridge. A second
+   * failure propagates; the daemon reports it as a saved key that could not be read.
+   */
+  private async requestRetryingStart(body: Record<string, string>): Promise<BridgeResponse> {
+    try {
+      return await this.request(body);
+    } catch (error) {
+      if (!(error instanceof VaultError) || error.code !== "dpapi_bridge") throw error;
+      return this.request(body);
+    }
+  }
+
   private async request(body: Record<string, string>): Promise<BridgeResponse> {
     await this.ensureReady();
     const child = this.child;
     if (!child) throw new VaultError("dpapi_closed", "The DPAPI bridge is not running.");
+    const attempt = this.childAttempt;
     const id = this.nextId;
     this.nextId += 1;
     const response = new Promise<BridgeResponse>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, attempt });
     });
     child.stdin.write(`${JSON.stringify({ id, ...body })}\n`);
     const result = await response;
     if (!result.ok) {
       if (result.code === "reenter" || body.op === "get") throw new CredentialsNeedReentryError();
-      throw new VaultError("dpapi_store", "Windows DPAPI or Credential Manager rejected the vault operation.");
+      const reason = result.detail ? ` (${result.detail.slice(0, 240)})` : "";
+      throw new VaultError(
+        "dpapi_store",
+        `Windows DPAPI or Credential Manager rejected the vault operation${reason}.`,
+      );
     }
     return result;
   }
@@ -347,32 +400,31 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     if (!existsSync(scriptPath)) {
       writeFileSync(scriptPath, BRIDGE_BODY, "utf8");
     }
-    const powershell = path.join(
-      process.env.SystemRoot ?? "C:\\Windows",
-      "System32",
-      "WindowsPowerShell",
-      "v1.0",
-      "powershell.exe",
-    );
-    const child = spawn(
-      powershell,
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
-      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: false },
-    );
+    const attempt = (this.attempt += 1);
+    const child = this.startBridge(scriptPath);
     this.child = child;
+    this.childAttempt = attempt;
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
       this.stderr = (this.stderr + chunk).slice(-4_000);
     });
     child.on("exit", () => {
+      // Fails only the requests written to this attempt. A killed child exits later and must not reject a newer attempt.
       for (const [id, pending] of this.pending) {
+        if (pending.attempt !== attempt) continue;
         this.pending.delete(id);
         pending.reject(new VaultError("dpapi_closed", "The DPAPI bridge exited."));
+      }
+      if (this.child === child) {
+        this.child = null;
+        this.ready = null;
       }
     });
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
-      const trimmed = line.replace(/^\uFEFF/, "").trim();
+      // Output from a child this store no longer uses (killed after a start timeout) is ignored.
+      if (this.child !== child) return;
+      const trimmed = line.replace(/^﻿/, "").trim();
       if (!trimmed.startsWith("{")) return;
       let parsed: BridgeResponse;
       try {
@@ -383,15 +435,22 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
       }
       if (!("id" in parsed)) return;
       const pending = this.pending.get(parsed.id);
-      if (!pending) return;
+      if (!pending || pending.attempt !== attempt) return;
       this.pending.delete(parsed.id);
       pending.resolve(parsed);
     });
     this.ready = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
+        // No ready line in time: kill this bridge and forget it, so the next call starts a fresh one.
+        if (this.child === child) {
+          this.child = null;
+          this.ready = null;
+        }
+        child.kill();
         reject(new VaultError("dpapi_bridge", "Windows DPAPI bridge did not start."));
-      }, 20_000);
+      }, BRIDGE_START_MS);
       const onLine = (line: string) => {
+        if (this.child !== child) return;
         if (line.includes('"ready":true')) {
           clearTimeout(timer);
           lines.off("line", onLine);
@@ -401,11 +460,30 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
       lines.on("line", onLine);
       child.on("exit", () => {
         clearTimeout(timer);
+        if (this.child === child) {
+          this.child = null;
+          this.ready = null;
+        }
         reject(new VaultError("dpapi_bridge", "Windows DPAPI bridge exited during startup."));
       });
     });
     return this.ready;
   }
+}
+
+const sharedStores = new Map<string, WindowsDpapiMaterialStore>();
+
+/**
+ * The one bridge per vault directory in this process. Vault instances on the same directory share it, so a warm start
+ * and the reads that follow use the same PowerShell. Its owner is the process: a vault instance does not close it.
+ */
+export function sharedDpapiMaterialStore(vaultDir: string): WindowsDpapiMaterialStore {
+  const key = path.resolve(vaultDir);
+  const existing = sharedStores.get(key);
+  if (existing) return existing;
+  const store = new WindowsDpapiMaterialStore(vaultDir);
+  sharedStores.set(key, store);
+  return store;
 }
 
 function bridgeScriptPath(): string {

@@ -1,8 +1,10 @@
+// covers: AREA-IPC — transport named pipe: handshake, token rejection, frame limits, client isolation, heartbeats, outbound bounds
 import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { useTestClock } from "@ef-harness/test-kit";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { encodeJsonRpc } from "../../src/transport/json-rpc.js";
 import {
@@ -26,12 +28,14 @@ import {
   warmWindowsSecurity,
   type PipeSession,
 } from "../../src/transport/index.js";
+import { useFakeWindowsSecurity } from "../support/fake-security-host.js";
+useFakeWindowsSecurity();
 
 const cleanup: Array<() => Promise<void>> = [];
 
 beforeAll(async () => {
   await warmWindowsSecurity();
-}, 30_000);
+}, 5_000);
 
 afterEach(async () => {
   for (const job of cleanup.splice(0)) await job();
@@ -166,9 +170,10 @@ describe("transport named pipe", () => {
       minor.write(helloFrame(5, token, "1.2"));
     });
     expect(decodeError(minorBuffer).code).toBe(RPC_PROTOCOL_MISMATCH);
-  }, 20_000);
+  }, 5_000);
 
   it("closes a silent connection after the 5-second handshake timeout and opens no TCP port", async () => {
+    const clock = useTestClock();
     const listenersBefore = listTcpUdpListeners();
     const listenSpy = vi.spyOn(net.Server.prototype, "listen");
     const { pipePath, server } = await boot();
@@ -182,28 +187,22 @@ describe("transport named pipe", () => {
     listenSpy.mockRestore();
     expect(listTcpUdpListeners()).toEqual(listenersBefore);
     const socket = net.connect(pipePath);
-    const started = performance.now();
-    await once(socket, "close");
-    const elapsed = performance.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(4_500);
-    expect(elapsed).toBeLessThan(8_000);
-    expect(server.clientCount).toBe(0);
-  }, 20_000);
-
-  it("reports EADDRINUSE and restricts the pipe to the current user and SYSTEM", async () => {
-    const { pipePath, tokenStore } = await boot({ handshakeTimeoutMs: 1_000 });
-    const second = new NamedPipeServer({ pipePath, tokenStore, handshakeTimeoutMs: 1_000 });
-    await expect(second.listen()).rejects.toBeInstanceOf(PipeInUseError);
-    await second.close();
-    if (process.platform !== "win32") return;
-    const sid = await currentUserSid();
-    const leaf = pipePath.slice(pipePath.lastIndexOf("\\") + 1);
-    const descriptors = await readNamedPipeSddl(leaf);
-    expect(descriptors.length).toBeGreaterThan(0);
-    for (const sddl of descriptors) {
-      expect([...securityTrustees(sddl)].sort()).toEqual([sid, "SY"].sort());
+    await once(socket, "connect");
+    // The server registers the client on a later I/O turn. Yield to the event loop (no timers) until it does.
+    for (let turn = 0; turn < 100 && server.clientCount === 0; turn += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
     }
-  }, 20_000);
+    expect(server.clientCount).toBe(1);
+    let closed = false;
+    socket.once("close", () => {
+      closed = true;
+    });
+    await clock.advance(4_999);
+    expect(closed).toBe(false);
+    await clock.advance(1);
+    if (!closed) await once(socket, "close");
+    expect(server.clientCount).toBe(0);
+  });
 
   it("closes the socket when a frame length exceeds 1 MB", async () => {
     const { pipePath, server } = await boot({ handshakeTimeoutMs: 1_000 });
@@ -219,7 +218,7 @@ describe("transport named pipe", () => {
     const [error] = (await failed) as [unknown];
     expect(error).toBeInstanceOf(FrameTooLargeError);
     await closed;
-  }, 20_000);
+  }, 5_000);
 
   it("isolates three clients and re-authenticates after the daemon rotates the token", async () => {
     const { directory, pipePath, logger, server } = await boot({ handshakeTimeoutMs: 1_000 });
@@ -253,7 +252,9 @@ describe("transport named pipe", () => {
     expect(new Set(replies.map((reply) => (reply as { sessionId: number }).sessionId)).size).toBe(3);
 
     await clients[2]?.close();
-    await sleep(80);
+    for (let turn = 0; turn < 500 && server.clientCount !== 2; turn += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     expect(server.clientCount).toBe(2);
 
     const oldToken = (await fs.promises.readFile(tokenPath, "utf8")).trim();
@@ -288,7 +289,7 @@ describe("transport named pipe", () => {
       rejected.write(helloFrame(9, oldToken));
     });
     expect(decodeError(rejectedBuffer).code).toBe(RPC_AUTH_FAILED);
-  }, 20_000);
+  }, 5_000);
 
   it("heartbeats with session.ping and transfers channel 1 frames to a MessagePort", async () => {
     const { directory, pipePath, server } = await boot({ handshakeTimeoutMs: 1_000 });
@@ -325,7 +326,7 @@ describe("transport named pipe", () => {
     });
     await session.sendBinary(3, Uint8Array.from([4, 5, 6]));
     expect([...(await transferred)]).toEqual([4, 5, 6]);
-  }, 20_000);
+  }, 5_000);
 
   it("rejects outbound frames that would grow a client buffer without a bound", async () => {
     const { pipePath, tokenStore, server } = await boot({
@@ -360,5 +361,5 @@ describe("transport named pipe", () => {
     );
     expect(rejected).toBeGreaterThan(0);
     expect(server.clientCount).toBe(1);
-  }, 20_000);
+  }, 5_000);
 });

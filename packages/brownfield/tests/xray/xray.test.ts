@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — clusterAppAreas: clusters files deterministically into app_area clusters with health, anomalies, and compon
 import { describe, expect, it } from "vitest";
 import { xray } from "../../src/index.js";
 

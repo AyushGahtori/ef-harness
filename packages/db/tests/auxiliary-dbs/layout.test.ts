@@ -1,3 +1,4 @@
+// covers: AREA-DB — harness data layout
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

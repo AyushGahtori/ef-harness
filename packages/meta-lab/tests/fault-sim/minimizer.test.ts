@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — MinimalFaultReproducerExporter: shrinks a 12-fault synthetic schedule to at most 2 minimal triggers
 import { describe, expect, it } from "vitest";
 import {
   MinimalFaultReproducerExporter,

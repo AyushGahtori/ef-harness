@@ -52,6 +52,7 @@ export function createLivePreviewDaemonRunner(options: CreateLivePreviewOptions)
     templates,
     testEnv: templates,
   });
+  const timings = resolvePreviewTimings(options.timings);
   return new LivePreviewDaemonRunner({
     projectId: options.projectId,
     headSha: options.headSha,
@@ -65,10 +66,11 @@ export function createLivePreviewDaemonRunner(options: CreateLivePreviewOptions)
     demo,
     fallback: new LastGoodPreviewFallbackStore(
       path.join(options.dataDir, "preview-state"),
-      resolvePreviewTimings(options.timings).healthyBootWindowMs,
+      timings.healthyBootWindowMs,
+      timings.crashDetectMs,
     ),
     scheduler: options.scheduler ?? systemPreviewScheduler,
-    timings: resolvePreviewTimings(options.timings),
+    timings,
     engine,
     shutdown: async () => {
       await worktrees.shutdown();

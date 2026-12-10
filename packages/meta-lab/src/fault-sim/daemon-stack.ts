@@ -19,6 +19,17 @@ const BUDGET_LIMIT_UNITS = 100;
 let stackSerial = 0;
 let sharedResume: resume.ForeignRuntimeResumeCoordinator | undefined;
 
+/**
+ * The simulated stack never asks the host which processes are alive. The default probe runs `tasklist` (or `ps`)
+ * synchronously on every cold open, which cost about 2 s per seed on Windows, and it made a seed depend on whatever
+ * git.exe processes other tools happened to be running.
+ */
+const SIMULATED_HOST_PROCESSES = {
+  reliable: true,
+  isAlive: (): boolean => false,
+  liveGitPids: (): readonly number[] => [],
+};
+
 function bootResumeCoordinator(): resume.ForeignRuntimeResumeCoordinator {
   if (sharedResume) return sharedResume;
   sharedResume = resume.createForeignRuntimeResumeCoordinator({
@@ -99,7 +110,7 @@ export class SimulatedDaemonStack {
   coldOpenReconcile(): void {
     const reader = new DatabaseSync(this.project.databasePath, { readOnly: true });
     try {
-      openColdOpenReconciler(reader);
+      openColdOpenReconciler(reader, undefined, SIMULATED_HOST_PROCESSES);
     } finally {
       reader.close();
     }

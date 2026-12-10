@@ -1,9 +1,5 @@
-import {
-  ConnectionsSaveKeyParamsSchema,
-  ConnectionsUsageParamsSchema,
-  publicUsageReceipt,
-  type UsageReceiptInput,
-} from "@ef-harness/shared-contracts";
+import { ConnectionsSaveKeyParamsSchema, ConnectionsUsageParamsSchema } from "@ef-harness/shared-contracts/packets/rpc.js";
+import { publicUsageReceipt, type UsageReceiptInput } from "@ef-harness/shared-contracts/usage-receipt-ledger.js";
 import type { ConnectionKeyHandoff } from "./secrets.js";
 
 export interface ConnectionsMessagePort {

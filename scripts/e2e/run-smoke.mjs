@@ -1,0 +1,786 @@
+#!/usr/bin/env node
+// Wave 5 live smoke driver (VISION-TO-PRODUCT-PLAN P3.3). Drives real harnessd processes over their named pipes on
+// scratch profiles and fixture repos. Scenarios: greenfield, brownfield, resume (kill + restart + second project).
+//
+//   node scripts/e2e/run-smoke.mjs [--scenario greenfield|brownfield|resume|all] [--runs N] [--dry-run] [--help]
+//
+//   --scenario   which scenario to run (default all)
+//   --runs N     repeat the chosen scenarios N times, each from a fresh scratch profile (default 1)
+//   --dry-run    run everything that needs no model: fixtures, X-Ray, kill/restart/restore on a planned project,
+//                two projects at once. build.start and the change request are skipped.
+//   --help       usage and the manual GUI checklist
+//
+// Provider key: read ONLY from the process env var EF_E2E_PROVIDER_KEY (provider name from EF_E2E_PROVIDER,
+// default "deepseek"). It goes straight into connections.saveKey over the pipe. It is never written to disk or to
+// logs, and every line this driver prints is passed through redact() first.
+//
+// Isolation: each run uses its own temp profile (EF_HARNESS_PROFILE), its own pipe (EF_HARNESS_PIPE with a random
+// suffix) and its own fixture repos. Daemons are children of this process. RAM is summed over the process trees
+// rooted at the daemon pids this process spawned, found from parent-pid links (never by process name). Only pids
+// this driver spawned are ever killed.
+import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const HARNESSD = pathToFileURL(path.join(REPO, "apps/daemon/dist/bootstrap/harnessd-main.js")).href;
+const IPC = pathToFileURL(path.join(REPO, "packages/ipc/dist/index.js")).href;
+const BS = String.fromCharCode(92);
+
+const SCENARIOS = ["greenfield", "brownfield", "resume"];
+const HELP = `run-smoke.mjs: Wave 5 live smoke (P3.3). Usage:
+
+  node scripts/e2e/run-smoke.mjs [--scenario greenfield|brownfield|resume|all] [--runs N] [--dry-run]
+
+  greenfield  empty fixture, discovery, plan, two parallel build tasks, merge queue idle
+  brownfield  fixture with pre-existing test debt; X-Ray baseline, change request, baseline-aware build, verified merge
+  resume      kill harnessd (own pid only) mid-build or on a planned project, restart on the same profile,
+              check restore, welcome-back Resume, and a second concurrent project
+  --dry-run   no model calls: everything except the change request and build.start
+  Key: set EF_E2E_PROVIDER_KEY in the environment only. It is never written to disk or logs.
+
+Automated assertions are printed in the results table. GUI-only checks are NOT asserted here; check them by hand:
+  [ ] Reef stage renders the workers and the Head with no layout overflow (greenfield, during build)
+  [ ] Swarm / Board / Canvas panels update live while the build runs (greenfield)
+  [ ] X-Ray panel opens and lists the baseline debt for the brownfield repo (brownfield)
+  [ ] "Restored from HH:MM" header appears after restart, and the mid-sentence resume is offered (resume)
+  [ ] Welcome-back "Resume" prompt is visible and blocks dispatch until clicked (resume, full run)
+  [ ] Second project shows its own notification and the sidebar badge; clicking it jumps to that project (resume)
+  [ ] Tray icon stays alive after closing the window mid-build; reopen from tray (resume)
+  [ ] Preview and point-to-fix work on the built greenfield app; /ship opens a PR (greenfield, full run)
+`;
+
+const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+  process.stdout.write(HELP);
+  process.exit(0);
+}
+const DRY_RUN = args.includes("--dry-run");
+function argValue(name, fallback) {
+  const i = args.indexOf(name);
+  if (i < 0) return fallback;
+  const v = args[i + 1];
+  if (v === undefined || v.startsWith("--")) throw new Error(`${name} needs a value`);
+  return v;
+}
+const SCENARIO_ARG = argValue("--scenario", "all");
+if (SCENARIO_ARG !== "all" && !SCENARIOS.includes(SCENARIO_ARG)) {
+  throw new Error(`--scenario must be greenfield, brownfield, resume or all (got ${SCENARIO_ARG})`);
+}
+const CHOSEN = SCENARIO_ARG === "all" ? SCENARIOS : [SCENARIO_ARG];
+const RUNS = (() => {
+  const n = Number(argValue("--runs", "1"));
+  if (!Number.isInteger(n) || n < 1 || n > 20) throw new Error("--runs takes an integer 1..20");
+  return n;
+})();
+const PROVIDER_KEY = process.env.EF_E2E_PROVIDER_KEY ?? "";
+const PROVIDER = process.env.EF_E2E_PROVIDER ?? "deepseek";
+const STEP_TIMEOUT_MS = Number(process.env.EF_E2E_STEP_TIMEOUT_MIN ?? 30) * 60_000;
+const BUILD_TIMEOUT_MS = Number(process.env.EF_E2E_BUILD_TIMEOUT_MIN ?? 60) * 60_000;
+const XRAY_TIMEOUT_MS = 10 * 60_000;
+/** Task states that mean an agent is working (used for the parallelism count). */
+const ACTIVE_STATES = new Set(["LEASED", "CODING", "STATIC_AUDIT", "CLEAN_VERIFY"]);
+/** Methods that take an op id in their params (mutating or retry-deduped on the daemon side). */
+const OP_ID_METHODS = new Set([
+  "project.create",
+  "connections.saveKey",
+  "discovery.autopilot",
+  "plan.approveStart",
+  "build.start",
+  "build.resume",
+  "daemon.shutdown",
+]);
+
+/** Every output line goes through here so the provider key never reaches stdout or stderr. */
+function redact(text) {
+  let out = String(text);
+  if (PROVIDER_KEY.length > 0) out = out.split(PROVIDER_KEY).join("[REDACTED]");
+  return out;
+}
+function log(msg) {
+  process.stdout.write(`${redact(msg)}\n`);
+}
+function errText(error) {
+  return redact(error instanceof Error ? error.message : String(error));
+}
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+async function waitFor(pred, ms, label) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await sleep(500);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+// ---------- process tree and RAM ----------
+
+/** One PowerShell call: every process with its parent pid, working set (bytes) and command line. */
+function listProcesses() {
+  const ps = spawnSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-Command",
+      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,CommandLine | ConvertTo-Json -Compress",
+    ],
+    { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (ps.status !== 0) throw new Error(`process listing failed: ${redact(ps.stderr ?? "")}`);
+  const raw = JSON.parse(ps.stdout.trim() || "[]");
+  return Array.isArray(raw) ? raw : [raw];
+}
+
+/** Pids of the process tree rooted at `rootPid` (root included), from the parent-pid links of `procs`. */
+function descendantsOf(procs, rootPid) {
+  const children = new Map();
+  for (const p of procs) {
+    const list = children.get(p.ParentProcessId) ?? [];
+    list.push(p.ProcessId);
+    children.set(p.ParentProcessId, list);
+  }
+  const seen = new Set([rootPid]);
+  const queue = [rootPid];
+  while (queue.length > 0) {
+    const pid = queue.shift();
+    for (const child of children.get(pid) ?? []) {
+      if (!seen.has(child)) {
+        seen.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return seen;
+}
+
+/** Samples the working set of the process trees under `rootsFn()` once per second until stop() is called. */
+function startRamSampler(rootsFn) {
+  const samples = [];
+  let busy = false;
+  let peakTreePids = 0;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    try {
+      const roots = rootsFn();
+      if (roots.length === 0) return;
+      const procs = listProcesses();
+      const tree = new Set();
+      for (const root of roots) for (const pid of descendantsOf(procs, root)) tree.add(pid);
+      peakTreePids = Math.max(peakTreePids, tree.size);
+      let bytes = 0;
+      for (const p of procs) if (tree.has(p.ProcessId)) bytes += Number(p.WorkingSetSize) || 0;
+      samples.push({ mb: bytes / (1024 * 1024) });
+    } catch {
+      samples.push({ mb: NaN });
+    } finally {
+      busy = false;
+    }
+  }, 1000);
+  return {
+    stop() {
+      clearInterval(timer);
+      const valid = samples.filter((s) => Number.isFinite(s.mb));
+      const peak = valid.reduce((m, s) => Math.max(m, s.mb), 0);
+      const avg = valid.length ? valid.reduce((a, s) => a + s.mb, 0) / valid.length : 0;
+      return { samples: samples.length, validSamples: valid.length, peakMb: peak, avgMb: avg, peakProcs: peakTreePids };
+    },
+  };
+}
+
+// ---------- real-state counters (compared before and after each run) ----------
+
+function countFiles(dir) {
+  if (!fs.existsSync(dir)) return 0;
+  let n = 0;
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else n += 1;
+    }
+  };
+  walk(dir);
+  return n;
+}
+
+function realStateSnapshot() {
+  const home = os.homedir();
+  const appData = process.env.APPDATA ?? path.join(home, "AppData", "Roaming");
+  const efState = path.join(home, ".local", "state", "ef-harness");
+  const appDirs = fs.existsSync(appData) ? fs.readdirSync(appData).filter((name) => name.startsWith("com.efharness.")) : [];
+  let appFiles = 0;
+  for (const name of appDirs) appFiles += countFiles(path.join(appData, name));
+  return { efStateFiles: countFiles(efState), appDataDirs: appDirs.length, appDataFiles: appFiles };
+}
+
+// ---------- git fixtures ----------
+
+function git(cwd, argv) {
+  const r = spawnSync("git", ["-c", "user.email=e2e@example.invalid", "-c", "user.name=e2e", ...argv], {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (r.status !== 0) throw new Error(`git ${argv[0]} failed: ${redact(r.stderr || r.stdout)}`);
+  return r.stdout.trim();
+}
+
+function commitAll(dir, message) {
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", message]);
+  return git(dir, ["rev-parse", "HEAD"]);
+}
+
+/** Greenfield: an empty repo with one README (no code yet). */
+function makeGreenfieldFixture(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  fs.writeFileSync(path.join(dir, "README.md"), "# Totals fixture\n\nTiny greenfield repo for the EF Harness smoke.\n");
+  return commitAll(dir, "chore: fixture");
+}
+
+/**
+ * Brownfield: existing code with pre-existing debt. The "legacy rounding" test fails on main before any change, and
+ * src/totals.js carries an unused variable (lint debt). A baseline-aware gate must ignore both and block only new
+ * regressions.
+ */
+function makeBrownfieldFixture(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "test"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "src", "totals.js"),
+    "// pre-existing lint debt: unused variable below\nconst legacyUnused = 1;\nexport function totals(rows) {\n  return rows.reduce((a, r) => a + r.amount, 0);\n}\n",
+  );
+  fs.writeFileSync(
+    path.join(dir, "test", "totals.test.js"),
+    [
+      'import { test } from "node:test";',
+      'import assert from "node:assert/strict";',
+      'import { totals } from "../src/totals.js";',
+      'test("sums amounts", () => assert.equal(totals([{ amount: 2 }, { amount: 3 }]), 5));',
+      '// pre-existing debt, fails on main before any change:',
+      'test("legacy rounding", () => assert.equal(totals([{ amount: 0.1 }, { amount: 0.2 }]), 0.3));',
+      "",
+    ].join("\n"),
+  );
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "totals-fixture", version: "0.0.0", type: "module", scripts: { test: "node --test" } }, null, 2) + "\n",
+  );
+  fs.writeFileSync(path.join(dir, "README.md"), "# Totals (brownfield fixture)\n\nExisting repo with pre-existing test and lint debt.\n");
+  return commitAll(dir, "chore: brownfield fixture with pre-existing debt");
+}
+
+function worktreeCount(dir) {
+  return git(dir, ["worktree", "list", "--porcelain"]).split(/\r?\n/).filter((l) => l.startsWith("worktree ")).length;
+}
+
+// ---------- daemon and pipe ----------
+
+async function startDaemon(profile, suffix) {
+  const env = {
+    ...process.env,
+    EF_HARNESS_PROFILE: profile,
+    EF_HARNESS_PIPE: `${BS}${BS}.${BS}pipe${BS}${suffix}`,
+    EF_HARNESS_IDLE_MS: "3600000",
+  };
+  // main() is called explicitly; importing the module does not self-start (argv[1] check).
+  const code = `const m = await import(${JSON.stringify(HARNESSD)}); await m.main(process.env);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
+    env,
+    stdio: ["ignore", "ignore", "pipe"],
+    windowsHide: true,
+  });
+  let stderr = "";
+  child.stderr.on("data", (c) => {
+    stderr += String(c);
+  });
+  child.exitInfo = null;
+  child.once("exit", (code2) => {
+    child.exitInfo = { code: code2, stderr: stderr.slice(-2000) };
+  });
+  // A ready file from a killed daemon can linger, so readiness means the ready file names THIS child's pid.
+  const readyFromThisChild = () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(profile, "harnessd.ready.json"), "utf8")).pid === child.pid;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    await waitFor(() => readyFromThisChild() || child.exitInfo !== null, 60_000, "daemon ready");
+  } catch (error) {
+    // The child is not in the scenario's daemon list yet, so a ready timeout used to leak it and keep this
+    // driver alive on the stderr pipe. Kill only this child, and keep its stderr on the error.
+    const tail = redact(stderr.slice(-1500));
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    throw new Error(`${errText(error)}${tail.length > 0 ? `: ${tail}` : ""}`);
+  }
+  if (child.exitInfo) throw new Error(`daemon exited during startup: ${redact(child.exitInfo.stderr)}`);
+  return child;
+}
+
+async function openPipe(profile, suffix) {
+  const ipc = await import(IPC);
+  const client = new ipc.NamedPipeClient({
+    pipePath: `${BS}${BS}.${BS}pipe${BS}${suffix}`,
+    tokenPath: path.join(profile, "session.token"),
+    clientName: "e2e-smoke",
+    clientVersion: "0.0.0",
+    requestTimeoutMs: STEP_TIMEOUT_MS,
+    maxRetries: 2,
+  });
+  await client.start();
+  return client;
+}
+
+function rpc(client, method, params = {}, timeoutMs) {
+  const sent = OP_ID_METHODS.has(method) ? { ...params, op_id: `smoke-${method}-${crypto.randomUUID()}` } : params;
+  return client.request(method, sent, undefined, timeoutMs);
+}
+
+/** Sums numeric token and cost fields from usage summary rows (field names are read from the rows). */
+function summarizeUsage(summary) {
+  const totals = { tokens: 0, costMicroUsd: 0, rows: 0 };
+  const rows = Array.isArray(summary?.rows) ? summary.rows : [];
+  totals.rows = rows.length;
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row)) {
+      if (typeof value !== "number") continue;
+      if (/token/i.test(key)) totals.tokens += value;
+      if (/cost|usd|price/i.test(key)) totals.costMicroUsd += value;
+    }
+  }
+  return totals;
+}
+
+// ---------- build observation (shared by greenfield, brownfield and resume) ----------
+
+/** Polls snapshot.get until the merge queue is idle and no task is live. Updates the row's parallel and worktree counts. */
+async function waitForBuildIdle(ctx, fixtureDir, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let board = null;
+  while (Date.now() < deadline) {
+    const snap = await rpc(ctx.client, "snapshot.get", {});
+    board = snap?.sections?.board ?? board;
+    const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
+    const live = tasks.filter((t) => t.live === true || ACTIVE_STATES.has(String(t.state))).length;
+    ctx.row.maxParallelAgents = Math.max(ctx.row.maxParallelAgents, live);
+    ctx.row.worktreesCreated = Math.max(ctx.row.worktreesCreated, worktreeCount(fixtureDir) - 1);
+    if (board?.capacity?.mergeQueueIdle === true && live === 0 && tasks.length > 0) return board;
+    await sleep(5000);
+  }
+  throw new Error("build did not reach an idle merge queue before the build timeout");
+}
+
+function acceptedCount(board) {
+  return (board?.tasks ?? []).filter((t) => /ACCEPTED|MERGED/.test(String(t.state))).length;
+}
+
+// ---------- run context ----------
+
+/** Per-run state: daemons spawned, their pids, fixtures, the current pipe client, and the result row. */
+function newContext(scenario, index) {
+  const tag = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), `ef-smoke-${scenario}-${tag}-`));
+  const profile = path.join(base, "profile");
+  fs.mkdirSync(profile, { recursive: true });
+  const ctx = {
+    scenario,
+    base,
+    profile,
+    suffix: `efharness-e2e-smoke-${tag}`,
+    fixtures: [],
+    daemons: [],
+    daemon: null,
+    client: null,
+    sampler: null,
+    spawnedTreePids: new Set(),
+    row: {
+      scenario,
+      run: index,
+      mode: DRY_RUN ? "dry-run" : "full",
+      result: "FAIL",
+      wallSec: 0,
+      tokens: "n/a",
+      costMicroUsd: "n/a",
+      maxParallelAgents: 0,
+      worktreesCreated: 0,
+      worktreesRemoved: null,
+      worktreesLeft: 0,
+      peakRamMb: 0,
+      avgRamMb: 0,
+      ramSamples: 0,
+      leftoverProcesses: null,
+      stateDelta: null,
+      profileRemoved: false,
+      failure: null,
+      assertions: [],
+      steps: [],
+    },
+  };
+  return ctx;
+}
+
+/** Boots (or re-boots) the daemon on this run's profile and pipe, and connects a client to it. */
+async function bootDaemon(ctx) {
+  const child = await startDaemon(ctx.profile, ctx.suffix);
+  ctx.daemons.push(child);
+  ctx.daemon = child;
+  ctx.client = await openPipe(ctx.profile, ctx.suffix);
+  if (!ctx.sampler) ctx.sampler = startRamSampler(() => ctx.daemons.filter((d) => d.exitInfo === null).map((d) => d.pid));
+  return child;
+}
+
+/** Records this daemon's tree now, then kills only that daemon's own pid tree (taskkill /T on our pid). */
+async function killDaemon(ctx) {
+  const child = ctx.daemon;
+  if (!child || child.exitInfo !== null) return;
+  for (const pid of descendantsOf(listProcesses(), child.pid)) ctx.spawnedTreePids.add(pid);
+  spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+  await waitFor(() => child.exitInfo !== null, 30_000, "killed daemon exit");
+  if (ctx.client) {
+    await ctx.client.close().catch(() => undefined);
+    ctx.client = null;
+  }
+  ctx.row.steps.push(`daemon-killed(pid=${child.pid})`);
+}
+
+/** Graceful stop over the daemon's own RPC; falls back to the pid-scoped kill. */
+async function stopDaemon(ctx) {
+  const child = ctx.daemon;
+  if (!child || child.exitInfo !== null) return;
+  for (const pid of descendantsOf(listProcesses(), child.pid)) ctx.spawnedTreePids.add(pid);
+  try {
+    const shut = await openPipe(ctx.profile, ctx.suffix);
+    await rpc(shut, "daemon.shutdown", {}, 30_000).catch(() => undefined);
+    await shut.close().catch(() => undefined);
+    await waitFor(() => child.exitInfo !== null, 30_000, "daemon exit");
+  } catch {
+    // Fall through to the pid-scoped kill below.
+  }
+  if (child.exitInfo === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+  if (ctx.client) {
+    await ctx.client.close().catch(() => undefined);
+    ctx.client = null;
+  }
+}
+
+function assertThat(ctx, label, ok, detail = "") {
+  ctx.row.assertions.push({ label, ok: Boolean(ok), detail: redact(detail) });
+  if (!ok) throw new Error(`assertion failed: ${label}${detail ? ` (${redact(detail)})` : ""}`);
+  ctx.row.steps.push(`ok: ${label}`);
+}
+
+/** Records an observation without failing the run (for shapes that depend on a live model). */
+function observe(ctx, label, value) {
+  ctx.row.steps.push(`observed: ${label}=${redact(JSON.stringify(value)).slice(0, 300)}`);
+}
+
+async function finishRun(ctx, startedAt) {
+  const row = ctx.row;
+  try {
+    if (ctx.sampler) {
+      const sampled = ctx.sampler.stop();
+      ctx.sampler = null;
+      row.peakRamMb = Math.round(sampled.peakMb);
+      row.avgRamMb = Math.round(sampled.avgMb);
+      row.ramSamples = sampled.validSamples;
+      row.peakTreePids = sampled.peakProcs;
+    }
+  } catch {
+    // Sampler stop is best-effort in the cleanup path.
+  }
+  await stopDaemon(ctx).catch((error) => {
+    row.failure = `${row.failure ?? ""} stop: ${errText(error)}`.trim();
+  });
+  // Any daemon that is still alive (for example one a scenario did not stop) is terminated by its own pid.
+  for (const child of ctx.daemons) {
+    if (child.exitInfo === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+  }
+  // Cleanup proof: no tree pid still alive, and no process whose command line names this run's profile or pipe.
+  await sleep(1000);
+  const after = listProcesses();
+  const stillTree = [...ctx.spawnedTreePids].filter((pid) => after.some((p) => p.ProcessId === pid));
+  const byMarker = after.filter(
+    (p) => typeof p.CommandLine === "string" && (p.CommandLine.includes(ctx.profile) || p.CommandLine.includes(ctx.suffix)),
+  );
+  row.leftoverProcesses = stillTree.length + byMarker.length;
+  // Worktrees still registered after the daemon stopped: created during the run minus what is left.
+  let leftover = 0;
+  for (const f of ctx.fixtures) {
+    if (!fs.existsSync(f.dir)) continue;
+    leftover += Math.max(0, worktreeCount(f.dir) - f.worktreesBefore);
+  }
+  row.worktreesLeft = leftover;
+  row.worktreesRemoved = Math.max(0, row.worktreesCreated - leftover);
+  const stateAfter = realStateSnapshot();
+  row.stateDelta = {
+    efStateFiles: stateAfter.efStateFiles - ctx.stateBefore.efStateFiles,
+    appDataDirs: stateAfter.appDataDirs - ctx.stateBefore.appDataDirs,
+    appDataFiles: stateAfter.appDataFiles - ctx.stateBefore.appDataFiles,
+  };
+  // EF_E2E_KEEP_PROFILE=1 keeps the scratch profile for diagnosis (dry-run only; a keyed run never keeps a profile).
+  const keep = process.env.EF_E2E_KEEP_PROFILE === "1" && DRY_RUN;
+  if (keep) log(`kept scratch profile for diagnosis: ${ctx.base}`);
+  try {
+    if (!keep) fs.rmSync(ctx.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    row.failure = `${row.failure ?? ""} cleanup: ${errText(error)}`.trim();
+  }
+  row.profileRemoved = !fs.existsSync(ctx.base);
+  const cleanOk =
+    row.leftoverProcesses === 0 && row.stateDelta.efStateFiles === 0 && row.stateDelta.appDataFiles === 0 && row.profileRemoved && row.worktreesLeft === 0;
+  if (!cleanOk) {
+    row.result = "FAIL";
+    row.failure = `${row.failure ?? ""} cleanup proof failed`.trim();
+  }
+  row.wallSec = Math.round((Date.now() - startedAt) / 1000);
+  return row;
+}
+
+// ---------- scenarios ----------
+
+async function scenarioGreenfield(ctx) {
+  const fixture = path.join(ctx.base, "fixture");
+  const head = makeGreenfieldFixture(fixture);
+  ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
+  await bootDaemon(ctx);
+  ctx.row.steps.push("daemon-up");
+  const project = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Totals fixture" }, STEP_TIMEOUT_MS);
+  const projectId = project?.project?.projectId;
+  assertThat(ctx, "project.create returned a projectId", projectId);
+  await saveKeyIfFull(ctx, projectId);
+  await rpc(ctx.client, "discovery.autopilot", {}, STEP_TIMEOUT_MS);
+  ctx.row.steps.push("discovery-autopilot");
+  const plan = await rpc(ctx.client, "plan.get", {});
+  assertThat(ctx, "plan.get returned a plan", plan && typeof plan === "object");
+  await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
+  ctx.row.steps.push("plan-approve-start");
+  if (DRY_RUN) return;
+  await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+  const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
+  const accepted = acceptedCount(board);
+  assertThat(ctx, "at least 2 tasks accepted or merged", accepted >= 2, `accepted=${accepted}`);
+  assertThat(ctx, "max parallel live tasks is at least 2", ctx.row.maxParallelAgents >= 2, `max=${ctx.row.maxParallelAgents}`);
+  assertThat(ctx, "harness/integration advanced past the fixture", git(fixture, ["rev-parse", "harness/integration"]) !== head);
+  await captureUsage(ctx);
+}
+
+async function scenarioBrownfield(ctx) {
+  const fixture = path.join(ctx.base, "fixture");
+  makeBrownfieldFixture(fixture);
+  const head = git(fixture, ["rev-parse", "HEAD"]);
+  ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
+  await bootDaemon(ctx);
+  const created = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Totals brownfield" }, STEP_TIMEOUT_MS);
+  const projectId = created?.project?.projectId;
+  assertThat(ctx, "project.create returned a projectId", projectId);
+  // X-Ray: the daemon scans a non-empty repo on open. Wait for a brownfield/X-Ray section, then check its baseline.
+  const xray = await waitForXray(ctx);
+  observe(ctx, "xray-section-keys", Object.keys(xray.sections));
+  observe(ctx, "xray-section", xray.section);
+  const xrayText = JSON.stringify(xray.section);
+  const brokenTest = xrayText.match(/\{"id":"[^"]+","kind":"broken_test"[^}]*\}/);
+  if (brokenTest) observe(ctx, "broken_test", brokenTest[0]);
+  // A "broken_test" anomaly is only produced from the baseline test-health input (xray-service testHealth status
+  // "broken" with failingPaths or the suite summary). The file-name check alone would pass without B1, so it is not used.
+  assertThat(
+    ctx,
+    "X-Ray carries the baseline broken-test anomaly from pre-existing failing tests",
+    /"kind":"broken_test"/.test(xrayText),
+    "no broken_test anomaly: the baseline test health did not reach X-Ray",
+  );
+  await saveKeyIfFull(ctx, projectId);
+  if (DRY_RUN) return;
+  // Change request, then the baseline-aware build. The change must not be rejected for the pre-existing debt.
+  await rpc(ctx.client, "chat.send", {
+    target: null,
+    text: "Add a formatCents(n) helper that returns a string like \"$1.50\", with a test.",
+    clauses: [],
+  });
+  ctx.row.steps.push("change-requested");
+  await rpc(ctx.client, "discovery.autopilot", {}, STEP_TIMEOUT_MS);
+  await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
+  await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+  const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
+  const accepted = acceptedCount(board);
+  assertThat(ctx, "the change was accepted and merged (verified merge)", accepted >= 1, `accepted=${accepted}`);
+  const rejectedForDebt = (board.tasks ?? []).some((t) => /legacy rounding|pre-existing/i.test(JSON.stringify(t)) && !/ACCEPTED|MERGED/.test(String(t.state)));
+  assertThat(ctx, "no task was blocked by the pre-existing debt", !rejectedForDebt);
+  assertThat(ctx, "harness/integration advanced past the fixture", git(fixture, ["rev-parse", "harness/integration"]) !== head);
+  await captureUsage(ctx);
+}
+
+/** Polls the snapshot until an X-Ray / brownfield section is present and no longer running. */
+async function waitForXray(ctx) {
+  const deadline = Date.now() + XRAY_TIMEOUT_MS;
+  let snap = null;
+  while (Date.now() < deadline) {
+    snap = await rpc(ctx.client, "snapshot.get", {});
+    const sections = snap?.sections ?? {};
+    const key = Object.keys(sections).find((k) => /brownfield|xray|x_ray|x-ray/i.test(k));
+    // The X-Ray snapshot is null until the brownfield service has finished its baseline steps (B1 test health
+    // runs before the xray step). A null section is "not built yet", never a completed X-Ray.
+    if (key && sections[key] !== null && sections[key] !== undefined) {
+      return { sections, section: sections[key] };
+    }
+    await sleep(3000);
+  }
+  throw new Error(`X-Ray did not complete within ${XRAY_TIMEOUT_MS / 60000} min; section keys: ${Object.keys(snap?.sections ?? {}).join(",")}`);
+}
+
+async function scenarioResume(ctx) {
+  const fixtureA = path.join(ctx.base, "fixture-a");
+  const fixtureB = path.join(ctx.base, "fixture-b");
+  const headA = makeGreenfieldFixture(fixtureA);
+  makeGreenfieldFixture(fixtureB);
+  ctx.fixtures.push({ dir: fixtureA, worktreesBefore: worktreeCount(fixtureA) });
+  ctx.fixtures.push({ dir: fixtureB, worktreesBefore: worktreeCount(fixtureB) });
+
+  await bootDaemon(ctx);
+  const created = await rpc(ctx.client, "project.create", { workspaceDir: fixtureA, title: "Resume project" }, STEP_TIMEOUT_MS);
+  const projectA = created?.project?.projectId;
+  assertThat(ctx, "project A created", projectA);
+  await saveKeyIfFull(ctx, projectA);
+  await rpc(ctx.client, "discovery.autopilot", {}, STEP_TIMEOUT_MS);
+  const planBefore = await rpc(ctx.client, "plan.get", {});
+  const planIdBefore = planBefore?.planId ?? planBefore?.plan?.planId ?? null;
+  await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
+  ctx.row.steps.push("planned-and-approved");
+
+  if (!DRY_RUN) {
+    await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
+    // Kill only once a task is actually live, so the kill lands mid-build.
+    const liveDeadline = Date.now() + STEP_TIMEOUT_MS;
+    let live = 0;
+    while (Date.now() < liveDeadline && live === 0) {
+      const snap = await rpc(ctx.client, "snapshot.get", {});
+      live = (snap?.sections?.board?.tasks ?? []).filter((t) => t.live === true || ACTIVE_STATES.has(String(t.state))).length;
+      if (live === 0) await sleep(2000);
+    }
+    assertThat(ctx, "a task was live when harnessd was killed", live > 0);
+  }
+
+  await killDaemon(ctx);
+  await bootDaemon(ctx);
+  ctx.row.steps.push("daemon-restarted-same-profile");
+
+  const reopened = await rpc(ctx.client, "project.open", { workspaceDir: fixtureA }, STEP_TIMEOUT_MS);
+  assertThat(ctx, "project A reopens after the restart", reopened?.project?.projectId === projectA, `got=${reopened?.project?.projectId}`);
+  const snapAfter = await rpc(ctx.client, "snapshot.get", { projectId: projectA });
+  const restoreKeys = Object.keys(snapAfter?.sections ?? {});
+  observe(ctx, "sections-after-restart", restoreKeys);
+  const welcome = snapAfter?.sections?.welcomeBack ?? reopened?.welcomeBack ?? null;
+  observe(ctx, "welcomeBack", welcome);
+  if (DRY_RUN) {
+    const planAfter = await rpc(ctx.client, "plan.get", {});
+    const planIdAfter = planAfter?.planId ?? planAfter?.plan?.planId ?? null;
+    assertThat(ctx, "the planned project keeps its plan across the restart", planIdBefore === null || planIdBefore === planIdAfter, `before=${planIdBefore} after=${planIdAfter}`);
+  } else {
+    assertThat(ctx, "welcome-back state is present after the kill", welcome !== null);
+    assertThat(
+      ctx,
+      "welcome-back reports the build blocked until Resume",
+      welcome?.blockedUntilResume === true || /resume/i.test(JSON.stringify(welcome)),
+      JSON.stringify(welcome).slice(0, 200),
+    );
+    await rpc(ctx.client, "build.resume", {}, BUILD_TIMEOUT_MS);
+    const board = await waitForBuildIdle(ctx, fixtureA, BUILD_TIMEOUT_MS);
+    assertThat(ctx, "the build resumed and accepted at least one task after the restart", acceptedCount(board) >= 1);
+    assertThat(ctx, "harness/integration advanced after resume", git(fixtureA, ["rev-parse", "harness/integration"]) !== headA);
+  }
+
+  // Second concurrent project: created while A is open, gets its own project scope and state.
+  const createdB = await rpc(ctx.client, "project.create", { workspaceDir: fixtureB, title: "Second project" }, STEP_TIMEOUT_MS);
+  const projectB = createdB?.project?.projectId;
+  assertThat(ctx, "second project created while the first is open", projectB && projectB !== projectA);
+  const snapA = await rpc(ctx.client, "snapshot.get", { projectId: projectA });
+  const snapB = await rpc(ctx.client, "snapshot.get", { projectId: projectB });
+  const titleA = snapA?.sections?.project?.title;
+  const titleB = snapB?.sections?.project?.title;
+  assertThat(ctx, "each project snapshot is its own scope", titleA !== titleB && snapA?.sections?.project?.projectId !== snapB?.sections?.project?.projectId, `A=${titleA} B=${titleB}`);
+  observe(ctx, "second-project-phase", snapB?.sections?.project?.phase);
+  await captureUsage(ctx);
+}
+
+async function saveKeyIfFull(ctx, projectId) {
+  if (DRY_RUN) return;
+  if (!PROVIDER_KEY) throw new Error("EF_E2E_PROVIDER_KEY is not set (full run needs a provider key; use --dry-run without it)");
+  const saved = await rpc(ctx.client, "connections.saveKey", {
+    projectId,
+    label: `E2E ${PROVIDER} (scratch)`,
+    rawKey: PROVIDER_KEY,
+    provider: PROVIDER,
+  });
+  assertThat(ctx, "vault accepted the provider key", saved?.outcome === "saved", `outcome=${String(saved?.outcome)}`);
+}
+
+async function captureUsage(ctx) {
+  try {
+    const totals = summarizeUsage(await rpc(ctx.client, "connections.usage", { op: "summarize" }));
+    ctx.row.tokens = totals.tokens;
+    ctx.row.costMicroUsd = totals.costMicroUsd;
+  } catch (error) {
+    ctx.row.steps.push(`usage-unavailable: ${errText(error)}`);
+  }
+}
+
+const SCENARIO_FN = { greenfield: scenarioGreenfield, brownfield: scenarioBrownfield, resume: scenarioResume };
+
+async function runScenario(scenario, index) {
+  const startedAt = Date.now();
+  const ctx = newContext(scenario, index);
+  ctx.stateBefore = realStateSnapshot();
+  try {
+    await SCENARIO_FN[scenario](ctx);
+    ctx.row.result = "PASS";
+  } catch (error) {
+    ctx.row.failure = errText(error);
+  }
+  return finishRun(ctx, startedAt);
+}
+
+// ---------- main ----------
+
+async function main() {
+  if (!DRY_RUN && PROVIDER_KEY.length === 0) {
+    log("Full run needs EF_E2E_PROVIDER_KEY in the environment. Use --dry-run to run without a key.");
+    process.exitCode = 2;
+    return;
+  }
+  const rows = [];
+  for (let i = 1; i <= RUNS; i += 1) {
+    for (const scenario of CHOSEN) {
+      log(`--- run ${i}/${RUNS} scenario=${scenario} (${DRY_RUN ? "dry-run" : "full"}) ---`);
+      rows.push(await runScenario(scenario, i));
+    }
+  }
+  log("");
+  log("| run | scenario | mode | result | wall s | tokens | cost (micro-USD) | max parallel | worktrees created | worktrees removed | peak RAM MB | avg RAM MB | leftover procs | state delta | profile removed | failure |");
+  log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  for (const r of rows) {
+    log(
+      `| ${r.run} | ${r.scenario} | ${r.mode} | ${r.result} | ${r.wallSec} | ${r.tokens} | ${r.costMicroUsd} | ${r.maxParallelAgents} | ${r.worktreesCreated} | ${r.worktreesRemoved} | ${r.peakRamMb} | ${r.avgRamMb} | ${r.leftoverProcesses} | ${JSON.stringify(r.stateDelta)} | ${r.profileRemoved} | ${r.failure ?? ""} |`,
+    );
+  }
+  log("");
+  for (const r of rows) {
+    log(`${r.scenario} run ${r.run} assertions: ${r.assertions.map((a) => `${a.ok ? "PASS" : "FAIL"} ${a.label}`).join("; ") || "none"}`);
+    log(`${r.scenario} run ${r.run} steps: ${r.steps.join(" | ")}`);
+  }
+  if (rows.some((r) => r.result !== "PASS")) process.exitCode = 1;
+}
+
+main().catch((error) => {
+  log(`driver failed: ${errText(error)}`);
+  process.exitCode = 1;
+});

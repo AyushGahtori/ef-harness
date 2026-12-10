@@ -1,0 +1,38 @@
+/** Whether a process is running. EPERM means it runs under another user. */
+export function processAlive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as { code?: string }).code === "EPERM"
+  }
+}
+
+/**
+ * A registration is stale when its owner is not running, or when a live owner answers as another process (its URL is served by
+ * a different pid). An owner whose answer is unreadable or slow is not stale: the ensure loop handles it, and counts a slow owner
+ * as unresponsive, so a service that is still starting is not evicted.
+ */
+export function staleRegistration(registration: Registration, alive: (pid: number) => boolean = processAlive) {
+  const info = registration.info
+  if (info === undefined) return false
+  if (!alive(info.pid)) return true
+  return registration.foreign === true
+}
+
+/**
+ * Removes the registration when it still names `info`. The PTY handoff sidecar stays: the next service completes it.
+ */
+export async function evictStale(info: Info, file: string) {
+  const text = await readFile(file, "utf8").catch(() => undefined)
+  if (text === undefined) return
+  let current: Info
+  try {
+    current = JSON.parse(text) as Info
+  } catch {
+    return
+  }
+  if (!same(current, info)) return
+  await rm(file, { force: true })
+}
+

@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — RiskTriggeredTopicGenerator: filters language basics and keeps high-risk topics inside the 3% cap
 import { describe, expect, it } from "vitest";
 import { RiskTriggeredTopicGenerator } from "../src/public.js";
 

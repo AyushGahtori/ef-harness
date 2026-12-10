@@ -81,7 +81,7 @@ describe("XrayFlow on an existing repo", () => {
     expect(says[0]?.text).toContain("Nothing in your checkout changes.");
   });
 
-  it("a folder with no commits gets a message and no panel, scan or harnessd call", async () => {
+  it("a folder with no commits gets no panel, scan, harnessd call or message on open", async () => {
     const dir = tempDir("uncommitted");
     git(dir, ["init", "-q"]);
     fs.writeFileSync(path.join(dir, "main.go"), "package main\n");
@@ -89,7 +89,7 @@ describe("XrayFlow on an existing repo", () => {
     expect(await flow.begin("s1", dir)).toBe("skipped");
     expect(opened).toEqual([]);
     expect(calls).toEqual([]);
-    expect(says.at(-1)?.text).toContain("no commits yet");
+    expect(says).toEqual([]);
   });
 
   it("a folder that is not a repo does nothing", async () => {

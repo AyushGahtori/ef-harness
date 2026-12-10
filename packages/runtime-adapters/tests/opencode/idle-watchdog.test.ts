@@ -1,3 +1,4 @@
+// covers: AREA-RUNTIME — watchturnidle (fake clock)
 import { describe, expect, it } from "vitest";
 import { OpenCodeAdapterError } from "../../src/opencode/errors.js";
 import { idleTimeoutForEffort, watchTurnIdle } from "../../src/opencode/idle-watchdog.js";

@@ -1,12 +1,14 @@
 import type { MainContext } from "@opencode/plugin/gui/main";
 import type { MessagePortMain, WebContentsView } from "electron";
+import { readSelectMessage } from "../chat-target.js";
 import { EfEmbeds } from "./contract.js";
 import type { EmbedRequest } from "./embed-request.js";
 import { EmbedPipeBridge, type BridgePort, type BridgeSocket, type EmbedBridgeIo } from "./embed-bridge.js";
 import { EmbedRegistry, type EmbedHandle } from "./embed-registry.js";
 import { checkRequest, embedQuery, PROJECT_ID } from "./embed-request.js";
-import { resolveEmbedPaths, type EmbedPaths } from "./paths.js";
-import { EMBED_CHANNELS, EMBED_PRELOAD_CJS } from "./preload.js";
+import { rendererSearchDirs, resolveEmbedPaths, type EmbedPaths } from "./paths.js";
+import { EMBED_CHANNELS, EMBED_PRELOAD_CJS, PREVIEW_GUEST_PRELOAD_CJS } from "./preload.js";
+import { enforceGuestPreferences, PREVIEW_PICK_CHANNEL, previewPickHandler, type PreviewOwner } from "./preview-pick.js";
 
 /**
  * The EF plugin's Electron-main part (fusion plan D8, `src/gui/main.ts`). For each EF panel a window shows, it
@@ -32,7 +34,13 @@ export async function main(ctx: MainContext): Promise<void> {
   const os = await load<typeof import("node:os")>("node:os");
   const path = await load<typeof import("node:path")>("node:path");
   const here = typeof __dirname === "string" ? __dirname : process.cwd();
-  const startDirs = [here, path.dirname(process.execPath), process.resourcesPath ?? here, process.cwd()];
+  const startDirs = rendererSearchDirs({
+    pluginDir: process.env.EF_HARNESS_PLUGIN_DIR,
+    here,
+    execDir: path.dirname(process.execPath),
+    resourcesDir: process.resourcesPath,
+    cwd: process.cwd(),
+  });
   const paths: EmbedPaths = resolveEmbedPaths(
     ctx.options,
     process.env,
@@ -52,6 +60,8 @@ export async function main(ctx: MainContext): Promise<void> {
   fs.mkdirSync(paths.profileDir, { recursive: true });
   const preloadPath = path.join(paths.profileDir, "opencode-embed-preload.cjs");
   fs.writeFileSync(preloadPath, EMBED_PRELOAD_CJS);
+  const guestPreloadPath = path.join(paths.profileDir, "opencode-preview-guest-preload.cjs");
+  fs.writeFileSync(guestPreloadPath, PREVIEW_GUEST_PRELOAD_CJS);
 
   const io: EmbedBridgeIo = {
     connect: (pipePath) => net.connect(pipePath) as unknown as BridgeSocket,
@@ -67,6 +77,8 @@ export async function main(ctx: MainContext): Promise<void> {
   };
 
   const registry = new EmbedRegistry<EmbedHandle>();
+  // The Preview embeds, by their WebContents id: a pick from a Preview guest goes to the embed that hosts the guest.
+  const previewOwners = new Map<number, PreviewOwner>();
   let counter = 0;
 
   const createEmbed = (request: EmbedRequest, windowId: number): EmbedHandle => {
@@ -79,9 +91,12 @@ export async function main(ctx: MainContext): Promise<void> {
         sandbox: true,
         nodeIntegration: false,
         partition: "persist:ef-harness",
+        // Only the Preview panel hosts a <webview> (the page it previews); every other embed keeps the tag off.
+        webviewTag: request.panel === "preview",
       },
     });
     const contents = view.webContents;
+    const ownerKey = contents.id;
     let bridge: EmbedPipeBridge | null = null;
     let theme: "light" | "dark" = request.theme;
     const attachPort = (): void => {
@@ -104,6 +119,24 @@ export async function main(ctx: MainContext): Promise<void> {
       if (typeof projectId !== "string" || !PROJECT_ID.test(projectId)) return;
       provider.emit("openProject", projectId, windowId);
     });
+    // Canvas and Preview pointing (P1.3): a message the page could not have made well is dropped here, not forwarded.
+    contents.ipc.on(EMBED_CHANNELS.selectTarget, (_event, raw: unknown) => {
+      const message = readSelectMessage(raw);
+      if (!message) return;
+      if (message.op === "select") {
+        provider.emit("selectTarget", { projectId: request.projectId, target: message.target }, windowId);
+        return;
+      }
+      provider.emit("targetGone", { projectId: request.projectId, kind: message.kind, id: message.id }, windowId);
+    });
+    if (request.panel === "preview") {
+      previewOwners.set(ownerKey, { projectId: request.projectId, windowId });
+      contents.once("destroyed", () => previewOwners.delete(ownerKey));
+      // The guest page the Preview shows gets our guest preload and sandbox, whatever the page's own tag asked for.
+      contents.on("will-attach-webview", (_event, webPreferences) =>
+        enforceGuestPreferences(webPreferences, guestPreloadPath),
+      );
+    }
     if (paths.rendererIndex) void contents.loadFile(paths.rendererIndex, { search: embedQuery({ ...request, theme }) });
     else void contents.loadURL(missingRendererPage());
     const embed = ctx.embeds.create(view, window);
@@ -119,6 +152,7 @@ export async function main(ctx: MainContext): Promise<void> {
       dispose() {
         bridge?.stop();
         bridge = null;
+        previewOwners.delete(ownerKey);
         embed.dispose();
         if (!contents.isDestroyed()) contents.close();
       },
@@ -138,10 +172,19 @@ export async function main(ctx: MainContext): Promise<void> {
     },
   });
 
+  // Preview picks (P1.3): one listener for every Preview guest; a pick is routed by the guest's host embed.
+  const onPreviewPick = previewPickHandler(previewOwners, (owner, target) =>
+    provider.emit("selectTarget", { projectId: owner.projectId, target }, owner.windowId),
+  );
+  electron.ipcMain.on(PREVIEW_PICK_CHANNEL, onPreviewPick);
+
   ctx.windows.on("close", (window) => {
     registry.releaseWindow(window.id);
   });
-  ctx.onCleanup(() => registry.disposeAll());
+  ctx.onCleanup(() => {
+    electron.ipcMain.removeListener(PREVIEW_PICK_CHANNEL, onPreviewPick);
+    registry.disposeAll();
+  });
 }
 
 /**

@@ -1,3 +1,4 @@
+// covers: AREA-STEER — NoRunUntilResumeGate: blocks workers, file edits, token spend, and git until an explicit Resume
 import { describe, expect, it } from "vitest";
 import {
   NoRunUntilResumeGate,

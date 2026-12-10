@@ -1,3 +1,4 @@
+// covers: AREA-IPC — transport framecodec
 import { Buffer } from "node:buffer";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";

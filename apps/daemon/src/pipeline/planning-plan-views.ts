@@ -151,6 +151,10 @@ export async function exportPlanViews(
   });
   const exportResult = await exporter.exportAll();
   const viewsDir = path.join(self.workspaceDir, ".harness", "views");
+  const viewFileCount = exportResult.written.filter((filePath) => filePath !== ".manifest.json").length;
+  if (viewFileCount > 0) {
+    self.onPipelineActivity?.({ stage: "planning", kind: "file", status: "done", text: `Wrote ${String(viewFileCount)} plan view files` });
+  }
 
   const savedPlans = readFeaturePlanFiles(
     path.join(args.plansExportDir, "features"),
@@ -184,6 +188,7 @@ export async function exportPlanViews(
     masterPlan: args.masterPlan,
   });
   for (const filePath of written) self.emitCreatedFile(filePath);
+  emitPlanFileActivity(self, written, args.plansExportDir);
 
   const markdownFiles: string[] = [];
   const mermaidFiles: string[] = [];
@@ -209,6 +214,31 @@ export async function exportPlanViews(
     mermaid: uniqueMmd,
     all: [...uniqueMd, ...uniqueMmd],
   };
+}
+
+/**
+ * One line per top-level plan file ("Wrote ARCHITECTURE.md"), and one summary line per folder: 70 task files read as
+ * "Wrote 70 task files in tasks/", never 70 separate lines.
+ */
+function emitPlanFileActivity(self: PlanningStage, written: readonly string[], rootDir: string): void {
+  const sink = self.onPipelineActivity;
+  if (!sink) return;
+  const folders = new Map<string, string[]>();
+  for (const absolute of written) {
+    const relative = path.relative(rootDir, absolute).replaceAll("\\", "/");
+    const slash = relative.indexOf("/");
+    if (slash < 0) {
+      const projectPath = path.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
+      sink({ stage: "planning", kind: "file", status: "done", path: projectPath, text: `Wrote ${relative}` });
+      continue;
+    }
+    const folder = relative.slice(0, slash);
+    folders.set(folder, [...(folders.get(folder) ?? []), relative]);
+  }
+  for (const [folder, files] of folders) {
+    const noun = folder === "tasks" ? "task files" : "files";
+    sink({ stage: "planning", kind: "file", status: "done", text: `Wrote ${String(files.length)} ${noun} in ${folder}/` });
+  }
 }
 
 export function rehydrateHiddenChecks(
@@ -266,82 +296,4 @@ export function emitCreatedFile(self: PlanningStage, filePath: string): void {
   } catch {
     // A file-list listener must not fail plan export.
   }
-}
-
-function formatPlanSummaryMarkdown(
-  masterPlan: MasterPlan,
-  compiledTasks: readonly CompiledTaskSummary[],
-  traceability: TraceabilityVerificationSummary,
-  preview: PlanPreviewSummary,
-  leafPlan: LeafTaskPlanSummary,
-): string {
-  const phase0 = compiledTasks.filter((t) => t.band === "phase0");
-  const waveTasks = compiledTasks.filter((t) => t.band !== "phase0");
-  const waveNumbers = [...new Set(waveTasks.map((t) => t.waveIndex ?? 1))].sort((a, b) => a - b);
-  const waveSections: string[] = [];
-  for (const waveNum of waveNumbers) {
-    const tasksInWave = waveTasks.filter((t) => (t.waveIndex ?? 1) === waveNum);
-    waveSections.push(`## Wave ${String(waveNum)} Compiled Tasks`, "");
-    for (const task of tasksInWave) {
-      waveSections.push(
-        `- **${task.taskId}** [${task.featureId}] (${task.level}): ${task.title} — sha: \`${task.sliceSha256.slice(0, 12)}\``,
-      );
-    }
-    waveSections.push("");
-  }
-  const lines = [
-    `# Master Plan (${masterPlan.planId})`,
-    "",
-    `- **Project:** ${masterPlan.projectId} (${masterPlan.projectKind})`,
-    `- **Walking Skeleton:** ${masterPlan.walkingSkeletonFeatureId}`,
-    `- **Crew Preset:** ${preview.preset} (peak workers: ${String(preview.peakWorkers)})`,
-    `- **Estimated Planned Cost:** ${preview.plannedCostLabel}`,
-    `- **Estimated Wall Clock:** ${preview.wallClockLabel} (critical path: ${String(preview.criticalPathMinutes)}m, speedup: ${String(preview.parallelSpeedupFactor)}x)`,
-    `- **Traceability:** ${traceability.passed ? "PASSED" : "FAILED"} (visible checks: ${String(traceability.visibleCheckCount)}, sealed checks: ${String(traceability.sealedCheckCount)})`,
-    "",
-    "## Build Budget",
-    "",
-    `- **Leaf tasks:** ${String(leafPlan.leafTaskCount)} of a ${String(leafPlan.maxLeafTasksTotal)}-leaf wave ceiling (${String(leafPlan.maxLeafTasksPerFeature)} per feature); ${String(leafPlan.requirementSpecCount)} requirement specs traced through ${String(leafPlan.requirementGroupCount)} slice groups.`,
-    `- **Merged slices:** ${String(leafPlan.mergedLeafCount)}${leafPlan.mergedLeafCount > 0 ? " (smallest slices rolled up to respect the ceiling; every requirement and check preserved)" : ""}`,
-    `- **Planning time:** ${String(leafPlan.planningElapsedMs)} ms of a ${String(leafPlan.planningDeadlineMs)} ms deadline${leafPlan.deadlineExceeded ? " (EXCEEDED: task brief expansion stopped early, traceability intact)" : ""}`,
-    ...leafPlan.features.map(
-      (feature) =>
-        `- **Slice plan ${feature.featureId}:** ${String(feature.sliceCount)} matrix slice(s) -> ${String(feature.sliceTaskCount)} slice task(s) -> ${String(feature.leafTaskCount)} leaf task(s) for ${String(feature.requirementCount)} requirement(s)`,
-    ),
-    ...leafPlan.warnings.map((warning) => `- **Warning:** ${warning}`),
-    "",
-    "## Phase 0 Foundation Recipes",
-    "",
-    ...phase0.map(
-      (task) =>
-        `- **${task.taskId}** (${task.level}): ${task.title} — scope: \`${task.writeScope.join(", ")}\``,
-    ),
-    "",
-    ...waveSections,
-  ];
-  return lines.join("\n");
-}
-
-function formatDependencyMermaid(graph: DependencyGraphSummary): string {
-  const lines = ["flowchart LR"];
-  for (const feature of graph.features) {
-    const safeId = feature.id.replace(/[^A-Za-z0-9_]/g, "_");
-    lines.push(`  ${safeId}["${feature.id}: ${feature.title.replaceAll('"', "'")}"]`);
-  }
-  for (const feature of graph.features) {
-    const src = feature.id.replace(/[^A-Za-z0-9_]/g, "_");
-    for (const dep of feature.dependsOn) {
-      const dst = dep.replace(/[^A-Za-z0-9_]/g, "_");
-      lines.push(`  ${src} -->|depends_on| ${dst}`);
-    }
-  }
-  for (const task of graph.tasks) {
-    const safeId = task.id.replace(/[^A-Za-z0-9_]/g, "_");
-    lines.push(`  ${safeId}["${task.id}"]`);
-    for (const dep of task.dependsOn) {
-      const dst = dep.replace(/[^A-Za-z0-9_]/g, "_");
-      lines.push(`  ${safeId} -->|depends_on| ${dst}`);
-    }
-  }
-  return `${lines.join("\n")}\n`;
 }

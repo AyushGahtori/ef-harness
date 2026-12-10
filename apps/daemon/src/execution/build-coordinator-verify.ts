@@ -42,7 +42,6 @@ import {
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import {
-  META_SANDBOX_UNSANDBOXED,
   type PlannedTaskRow,
   projectDataDirOf,
   randomHex,
@@ -58,18 +57,14 @@ export async function createCheckSandboxImpl(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
 ): Promise<CheckSandbox> {
-  const choice =
-    self.sandboxChoice ??
-    (await openEnforcingSelector(runtime.stateDb.getMeta(META_SANDBOX_UNSANDBOXED) === "true"));
+  const choice = self.sandboxChoice ?? (await openEnforcingSelector());
   self.sandboxChoice = choice;
   const open = (dataDir: string): CheckSandbox =>
     createCheckSandbox({
       dataDir,
       projectId: runtime.projectId,
-      stateDbPath: runtime.stateDbPath,
       isolation: choice.selector,
       tierProvider: choice.provider,
-      unsandboxedOptIn: choice.unsandboxedOptIn,
     });
   try {
     const sandbox = open(projectDataDirOf(runtime));
@@ -234,7 +229,7 @@ export async function verifyInCleanCheckout(
 
   const slots: WorktreeSlotManagerPort = {
     async checkoutImmutable(req) {
-      const slotPath = git.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
+      const slotPath = await git.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
       return {
         slotId: `verify-${attemptId}`,
         commitSha: req.commitSha,

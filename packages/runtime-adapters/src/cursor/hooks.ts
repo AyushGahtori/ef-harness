@@ -3,14 +3,18 @@ import type { BeforeShellInput, HookDecision, HookScope, PreToolUseInput } from 
 import { parseAgentUsage, parseRunUsage, shouldPauseForOnDemand, usedPpm } from "./usage.js";
 
 export class CursorUsageAndHookController {
-  constructor(private readonly scope: HookScope) {}
+  /** `now` reads a monotonic clock in milliseconds; tests inject one. Default: `performance.now`. */
+  constructor(
+    private readonly scope: HookScope,
+    private readonly now: () => number = () => performance.now(),
+  ) {}
 
   preToolUse(input: PreToolUseInput): HookDecision {
-    return withElapsed(() => decidePreToolUse(this.scope, input));
+    return withElapsed(() => decidePreToolUse(this.scope, input), this.now);
   }
 
   beforeShellExecution(input: BeforeShellInput): HookDecision {
-    return withElapsed(() => decideBeforeShell(this.scope, input));
+    return withElapsed(() => decideBeforeShell(this.scope, input), this.now);
   }
 
   parseRunUsage(raw: unknown, partialInterrupted = false) {
@@ -36,8 +40,8 @@ export class CursorUsageAndHookController {
   }
 }
 
-function withElapsed(decide: () => Omit<HookDecision, "elapsedMs">): HookDecision {
-  const started = performance.now();
+function withElapsed(decide: () => Omit<HookDecision, "elapsedMs">, now: () => number): HookDecision {
+  const started = now();
   const decision = decide();
-  return { ...decision, elapsedMs: performance.now() - started };
+  return { ...decision, elapsedMs: now() - started };
 }

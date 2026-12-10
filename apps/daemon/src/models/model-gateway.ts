@@ -15,9 +15,11 @@ import {
   type ApiKeyProviderId,
 } from "@ef-harness/providers";
 import {
+  GATEWAY_ROLES,
   USAGE_RECEIPT_SCHEMA,
   UsageReceiptLedger,
   extractFencedJson,
+  type GatewayRole,
   type UsageReceiptInput,
 } from "@ef-harness/shared-contracts";
 import {
@@ -83,17 +85,6 @@ import {
 export const DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD = 10_000_000;
 export const DEFAULT_CALL_RESERVATION_MICRO_USD = 1_000;
 
-export const GATEWAY_ROLES = [
-  "discoveryPrimary",
-  "discoveryStrongerReviewer",
-  "planner",
-  "worker",
-  "architect",
-  "featurePlanner",
-  "taskAuthor",
-  "narrativeWriter",
-] as const;
-
 /** Roles that plan and write the architecture and plan pack. They default to the strong model. */
 export const PLANNING_GATEWAY_ROLES: ReadonlySet<GatewayRole> = new Set<GatewayRole>([
   "architect",
@@ -102,7 +93,7 @@ export const PLANNING_GATEWAY_ROLES: ReadonlySet<GatewayRole> = new Set<GatewayR
   "narrativeWriter",
 ]);
 
-export type GatewayRole = (typeof GATEWAY_ROLES)[number];
+export { GATEWAY_ROLES, type GatewayRole };
 
 export type ModelGatewayErrorCode =
   | "no_provider_key"
@@ -282,7 +273,7 @@ export class HostModelAdapter {
   ): Promise<HostModelResponse> {
     if (!this.isAvailable()) {
       throw new ModelGatewayError(
-        `No connected OpenCode host available for opencode:${payload.providerID}/${payload.modelID}.`,
+        `No connected model engine available for ${payload.providerID}/${payload.modelID}.`,
         "provider_error",
       );
     }
@@ -697,6 +688,30 @@ function repriceDeepSeekReceiptJson(data: unknown, estimator: apiKeys.VersionedP
 }
 
 export class ModelGateway {
+  private readonly callProgressListeners = new Set<() => void>();
+
+  /**
+   * Calls `listener` on every model activity event and every finished call, whichever stage or role made it. A stage
+   * watchdog subscribes for the length of its stage, so a stage that is making model calls is never judged stalled just
+   * because its own hooks stayed quiet. Returns the unsubscribe function.
+   */
+  onCallProgress(listener: () => void): () => void {
+    this.callProgressListeners.add(listener);
+    return () => {
+      this.callProgressListeners.delete(listener);
+    };
+  }
+
+  private notifyCallProgress(): void {
+    for (const listener of this.callProgressListeners) {
+      try {
+        listener();
+      } catch {
+        // A watchdog listener must never break a model call.
+      }
+    }
+  }
+
   private readonly connectionsCtx: ConnectionKeyContext | undefined;
   private readonly telemetry: TelemetryDb | undefined;
   private readonly resolveTelemetry: (() => TelemetryDb | undefined) | undefined;
@@ -704,7 +719,7 @@ export class ModelGateway {
   private readonly resolveProjectId: (() => string | undefined) | undefined;
   private readonly defaultFeature: string;
   private readonly defaultTaskId: string;
-  private readonly capMicroUsd: number;
+  private capMicroUsd: number;
   private readonly explicitBaseUrl: string | undefined;
   private readonly transport: ChatTransport | undefined;
   private readonly fetchImpl: typeof fetch | undefined;
@@ -895,7 +910,7 @@ export class ModelGateway {
       if (hostModel) {
         if (!this.hostAdapter) {
           throw new ModelGatewayError(
-            `No OpenCode host bridge configured for ${hostModel.raw}.`,
+            `No engine bridge configured for ${hostModel.raw}.`,
             "unsupported_provider",
           );
         }
@@ -1294,20 +1309,32 @@ export class ModelGateway {
       let lastFlushAt = callStartedAt;
       let lastOutputEmitAt = 0;
       let lastOutputChars = 0;
-      const noteOutput = (at: number): void => {
+      // The retry attempt the deltas belong to: the plugin keys its verdicts by callId and attempt (a retry reuses the callId).
+      let currentAttempt = 0;
+      // Carried by every model.thinking.delta of this call (contract 2d): the attempt, and whether the answer is structured JSON
+      // (the plugin hides its raw text; outputDelta itself is still sent for resume).
+      const structuredCall = input.expectJson === true || input.responseSchema !== undefined;
+      const deltaMeta = (): { readonly attempt: number; readonly structured: boolean } => ({ attempt: currentAttempt, structured: structuredCall });
+      // Streamed answer text (not reasoning). `outputDelta` carries the redacted chunk produced since the
+      // last emit, so a provider without reasoning tokens still shows its draft. `force` skips the throttle
+      // so the tail of the answer is never dropped at settle time.
+      const noteOutput = (at: number, force = false): void => {
         if (collectedText.length === 0) return;
         if (collectedText.length === lastOutputChars) return;
-        if (lastOutputChars > 0 && at - lastOutputEmitAt < 250) return;
+        if (!force && lastOutputChars > 0 && at - lastOutputEmitAt < 250) return;
         lastOutputEmitAt = at;
+        const outputDelta = redactChatText(redactor.redact(collectedText.slice(lastOutputChars)));
         lastOutputChars = collectedText.length;
         emitActivity(
           {
             type: "model.thinking.delta",
             payload: {
               callId,
+              ...deltaMeta(),
               projectId,
               stage,
               textDelta: "",
+              outputDelta,
               outputChars: collectedText.length,
               elapsedMs: Math.max(0, at - callStartedAt),
             },
@@ -1317,6 +1344,7 @@ export class ModelGateway {
       };
       let activitySettled = false;
       const emitActivity = (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }): void => {
+        this.notifyCallProgress();
         try {
           this.onActivity?.(event, opts);
         } catch {
@@ -1335,6 +1363,7 @@ export class ModelGateway {
             type: "model.thinking.delta",
             payload: {
               callId,
+              ...deltaMeta(),
               projectId,
               stage,
               textDelta,
@@ -1356,7 +1385,7 @@ export class ModelGateway {
         if (activitySettled) return;
         activitySettled = true;
         flushReasoning();
-        noteOutput(this.now());
+        noteOutput(this.now(), true);
         const rawMessage = error instanceof Error ? error.message : status === "failed" ? "The model call failed." : "";
         const errorMessage = rawMessage.length > 0 ? redactChatText(redactor.redact(rawMessage)) : "";
         emitActivity({
@@ -1393,6 +1422,7 @@ export class ModelGateway {
       });
 
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+        currentAttempt = attempt;
         const requestId = `gw-${role}-${crypto.randomUUID()}`;
         const turnRequest: ModelTurnRequest = {
           model,
@@ -1420,10 +1450,16 @@ export class ModelGateway {
           redactor,
           idleTimeoutMs: protectedMaxIdle(input.taskProfile, reasoningEffort),
           signal: turnAbort.signal,
-          fetchImpl: this.buildBridgeFetch(protocolFamily, redactor, this.fetchImpl),
+          fetchImpl: this.buildBridgeFetch(
+            protocolFamily,
+            redactor,
+            this.fetchImpl,
+            protectedMaxIdle(input.taskProfile, reasoningEffort),
+          ),
         };
 
         collectedText = "";
+        lastOutputChars = 0;
         structuredText = "";
         finalUsage = null;
         try {
@@ -1640,7 +1676,7 @@ export class ModelGateway {
   ): Promise<GatewayTurnResult> {
     if (!this.hostAdapter) {
       throw new ModelGatewayError(
-        `No OpenCode host bridge configured for ${hostModel.raw}.`,
+        `No engine bridge configured for ${hostModel.raw}.`,
         "unsupported_provider",
       );
     }
@@ -1854,6 +1890,11 @@ export class ModelGateway {
       }
     }
     return total;
+  }
+
+  /** Sets the project budget cap (`budget.setCap`); the caller has already refused values at or below zero. */
+  setBudgetCapMicroUsd(next: number): void {
+    this.capMicroUsd = next;
   }
 
   remainingBudgetMicroUsd(): number {
@@ -2097,6 +2138,7 @@ export class ModelGateway {
       this.memoryLedger.insert([receipt]);
     }
     this.onUsageRecorded?.(projectId);
+    this.notifyCallProgress();
     this.onLog?.("info", "model call usage recorded", {
       projectId,
       role: input.role,
@@ -2138,6 +2180,7 @@ export class ModelGateway {
     protocol: ProtocolFamily,
     redactor: SecretRedactorPort,
     fallbackFetch?: typeof fetch,
+    headerTimeoutMs: number = HEADER_TIMEOUT_MS,
   ): typeof fetch {
     const transport = this.transport;
     const baseFetch = fallbackFetch ?? this.fetchImpl ?? fetch;
@@ -2158,7 +2201,7 @@ export class ModelGateway {
         truncated = reply.truncated === true || reply.body.length > BODY_CAP;
         headers = new Headers({ "content-type": looksLikeSse(rawBody) ? "text/event-stream" : "application/json" });
       } else {
-        const response = await baseFetch(input, init);
+        const response = await fetchWithHeaderDeadline(baseFetch, input, init, headerTimeoutMs);
         const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
         if (!response.ok || contentType.includes("text/event-stream")) {
           return response;
@@ -2453,6 +2496,12 @@ function defaultEffortForRole(role: GatewayRole): ReasoningEffort {
 }
 
 function protectedMaxIdle(profile: TaskProfile | undefined, effort: ReasoningEffort | undefined): number {
+  // Tests shrink the stall window so a hung stream is covered without waiting minutes.
+  const testCap = process.env.EF_HARNESS_TEST_MAX_IDLE_MS;
+  if (testCap !== undefined && testCap !== "") {
+    const ms = Number(testCap);
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
   const protect =
     profile?.kind === "architecture" ||
     profile?.kind === "planning" ||
@@ -2485,6 +2534,47 @@ function isRetryableGatewayStreamError(error: unknown): boolean {
     if (status === 429 || status === 502 || status === 503 || status === 504) return true;
   }
   return false;
+}
+
+/** Longest a provider may take to send response headers when no idle budget applies. The stream's idle timer starts only after them. */
+const HEADER_TIMEOUT_MS = 120_000;
+
+/**
+ * Waits for a provider's response headers for at most `timeoutMs`. The stream's own idle timer only starts once headers
+ * arrive, so a provider that accepts the connection and never answers would otherwise hold the call (and its stage)
+ * forever with no error. The timeout error names "Timeout", so the gateway's retry path treats it like a stream drop.
+ */
+async function fetchWithHeaderDeadline(
+  baseFetch: typeof fetch,
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init?.signal ?? undefined;
+  const onCallerAbort = (): void => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new ModelGatewayError(
+          `Timeout: the provider sent no response within ${String(timeoutMs)} ms.`,
+          "provider_error",
+        ),
+      );
+      controller.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([baseFetch(input, { ...init, signal: controller.signal }), deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
+  }
 }
 
 function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {

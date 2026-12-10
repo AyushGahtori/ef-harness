@@ -1,3 +1,4 @@
+// covers: AREA-DB — effects ledger on projectstatedb
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";

@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — meta-lab combination & efficiency suites (CB-28): registers the 3 frozen combination suites with deterministic manifest digests
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";

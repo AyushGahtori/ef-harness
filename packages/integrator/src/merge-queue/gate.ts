@@ -1,11 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createCompletenessGateRunner, type LeafAuditInput } from "@ef-harness/completeness-gate";
 import { GitSafetyScanner } from "@ef-harness/git-engine";
-import { HarnessRunEngine, SandboxTierHoldError, WarmExecutionPool, createHostSandboxSelector, type SandboxTierSelector } from "@ef-harness/sandbox";
+import {
+  HarnessRunEngine,
+  SandboxTierHoldError,
+  WarmExecutionPool,
+  attemptSiblingPaths,
+  createHostSandboxSelector,
+  type IsolationResolver,
+  WorktreeIsolationSelector,
+} from "@ef-harness/sandbox";
 import {
   CleanVerifierRunner,
   type CasRetention,
@@ -35,19 +43,27 @@ interface StepOutcome {
 export interface CombinedRegressionGateOptions {
   readonly telemetryDbPath?: string;
   readonly artifactRoot?: string;
+  /**
+   * Parent of the per-gate evidence folders. Each journey's `proof-*.log` is copied out of the sealed worktree there,
+   * passing or failing, before the worktree is removed.
+   */
+  readonly evidenceRoot?: string;
   /** Pre-probed host selector. Isolation is always attached. */
-  readonly isolation?: SandboxTierSelector;
-  /** Explicit project opt-in used only when `isolation` is omitted. */
-  readonly runUnsandboxed?: boolean;
+  readonly isolation?: IsolationResolver;
 }
+
+/** Proof logs a journey writes at its worktree root (for example `proof-F-Menu.log`). */
+const PROOF_LOG = /^proof-.+.log$/;
 
 export class CombinedRegressionGate {
   private readonly harness: HarnessRunEngine;
+  private readonly evidenceRoot: string;
   private readonly telemetryDir: string;
   private readonly ownsTelemetryDir: boolean;
   private readonly verifier: CleanVerifierRunner;
 
   constructor(options: CombinedRegressionGateOptions = {}) {
+    this.evidenceRoot = options.evidenceRoot ?? path.join(tmpdir(), "ef-mq-evidence");
     if (options.telemetryDbPath) {
       this.telemetryDir = path.dirname(options.telemetryDbPath);
       this.ownsTelemetryDir = false;
@@ -64,9 +80,7 @@ export class CombinedRegressionGate {
       selector: new WarmExecutionPool({ size: 6 }),
       isolation:
         options.isolation ??
-        createHostSandboxSelector({
-          settings: { runUnsandboxed: options.runUnsandboxed === true, pinTierDForLinuxParity: false },
-        }),
+        new WorktreeIsolationSelector({ hardening: createHostSandboxSelector() }),
     });
     this.verifier = new CleanVerifierRunner({
       slots: {
@@ -180,13 +194,26 @@ export class CombinedRegressionGate {
       parallel: true,
       coveredFeatureIds: suite.coveredFeatureIds,
       treeFiles: listWorktreeFiles(input.worktree),
+      evidenceDir: this.captureEvidence(input.worktree),
     };
   }
 
+  /** Copies every journey's proof log out of the worktree, passing or not, so it survives the worktree removal. */
+  private captureEvidence(worktree: string): string | null {
+    const names = readdirSync(worktree).filter((name) => PROOF_LOG.test(name));
+    if (names.length === 0) return null;
+    const dir = path.join(this.evidenceRoot, `gate-${Date.now()}-${randomBytes(4).toString("hex")}`);
+    mkdirSync(dir, { recursive: true });
+    for (const name of names) copyFileSync(path.join(worktree, name), path.join(dir, name));
+    return dir;
+  }
+
   private async runPinned(request: PinnedRunRequest): Promise<PinnedRunResult> {
+    // The merge worktree is a sealed attempt folder (MergeWorktreePort). Its sandbox temp is the sealed sibling.
     const result = await this.harness.executeSandboxedCommand({
       attemptId: request.attemptId,
       worktreePath: request.cwd,
+      attemptTempDir: attemptSiblingPaths(request.cwd).tempPath,
       cwd: request.cwd,
       command: request.command,
       priority: "verifier",

@@ -300,42 +300,111 @@ export function stageFusionPlugin(resourcesRoot) {
 }
 
 /**
- * Writes explicit MIT attribution for the OpenCode v2.4.5 fork and bundled components.
+ * Copies the `ef` launcher (ef.cmd, ef, ef.mjs) from scripts/bin into `resources/bin/`.
+ * The NSIS customInstall macro (nsis-fusion.mjs) puts `$INSTDIR\resources\bin` on the user PATH,
+ * so these files make `ef` runnable from any terminal after install.
  *
  * @param {string} resourcesRoot
  */
-export function writeThirdPartyLicenses(resourcesRoot) {
-  const text = [
-    "# Third-Party Licenses",
-    "",
-    "EF Harness Desktop includes components built on OpenCode v2.4.5.",
-    "",
-    "## OpenCode (MIT License)",
-    "",
-    "Copyright (c) Anomaly Innovations / OpenCode Contributors",
-    "",
-    "Permission is hereby granted, free of charge, to any person obtaining a copy",
-    'of this software and associated documentation files (the "Software"), to deal',
-    "in the Software without restriction, including without limitation the rights",
-    "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
-    "copies of the Software, and to permit persons to whom the Software is",
-    "furnished to do so, subject to the following conditions:",
-    "",
-    "The above copyright notice and this permission notice shall be included in all",
-    "copies or substantial portions of the Software.",
-    "",
-    'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
-    "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
-    "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
-    "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
-    "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
-    "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
-    "SOFTWARE.",
-    "",
-  ].join("\n");
+export function stageLauncherShims(resourcesRoot) {
+  const src = path.join(repoRoot(), "scripts", "bin");
+  const binRoot = path.join(resourcesRoot, "bin");
+  ensureDir(binRoot);
+  const files = ["ef.cmd", "ef", "ef.mjs"];
+  for (const name of files) {
+    const from = path.join(src, name);
+    if (!fs.existsSync(from)) {
+      throw new Error(`Missing launcher shim source: ${from}`);
+    }
+    fs.copyFileSync(from, path.join(binRoot, name));
+  }
+  return { binRoot, files };
+}
+
+/**
+ * Copies the verified third-party license notice into the staged resources root.
+ *
+ * The notice is authored once, by the fork kit (F8), in the fork clone at packages/desktop/resources/. electron-builder
+ * ships that same file through extraResources, so staging copies the identical bytes rather than generating its own
+ * text. A missing or empty source fails the staging run.
+ *
+ * @param {string} resourcesRoot
+ * @param {string} [sourcePath] override for tests; defaults to the fork clone's F8 notice
+ * @returns {string} the staged license path
+ */
+export function stageThirdPartyLicenses(resourcesRoot, sourcePath = forkLicenseSourcePath()) {
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error("missing third-party license notice " + sourcePath + " (authored by the fork kit, F8)");
+  }
+  if (fs.statSync(sourcePath).size === 0) {
+    throw new Error("empty third-party license notice " + sourcePath);
+  }
   const licensePath = path.join(resourcesRoot, "THIRD_PARTY_LICENSES.md");
-  fs.writeFileSync(licensePath, text, "utf8");
+  fs.copyFileSync(sourcePath, licensePath);
   return licensePath;
+}
+
+function forkLicenseSourcePath() {
+  return path.resolve(repoRoot(), "..", "ef-harness-app", "packages", "desktop", "resources", "THIRD_PARTY_LICENSES.md");
+}
+
+/**
+ * Copies the discovery prompt assets to the paths `packages/discovery/src/prompts/ports.ts` reads through
+ * `repositoryRoot()`: `opening-prompts.md` and `skills/infer-or-ask/SKILL.md` under the resources root.
+ *
+ * @param {string} resourcesRoot
+ */
+export function stageDiscoveryPromptAssets(resourcesRoot) {
+  const root = repoRoot();
+  const pairs = [
+    [path.join(root, "opening-prompts.md"), path.join(resourcesRoot, "opening-prompts.md")],
+    [
+      path.join(root, "skills", "infer-or-ask", "SKILL.md"),
+      path.join(resourcesRoot, "skills", "infer-or-ask", "SKILL.md"),
+    ],
+  ];
+  for (const [src, dest] of pairs) {
+    if (!fs.existsSync(src) || fs.statSync(src).size === 0) {
+      throw new Error(`Missing discovery prompt asset: ${src}`);
+    }
+    ensureDir(path.dirname(dest));
+    fs.copyFileSync(src, dest);
+  }
+  return pairs.map(([, dest]) => dest);
+}
+
+/**
+ * Copies the web-tree-sitter runtime and grammar wasm to the paths the bundled daemon loads them from:
+ * `harnessd/app/web-tree-sitter.wasm` (resolved from import.meta.url) and `harnessd/app/grammars/<name>.wasm`.
+ *
+ * @param {string} resourcesRoot
+ * @param {string} harnessdRoot
+ */
+export function stageDaemonWasm(resourcesRoot, harnessdRoot) {
+  const wasmRoot = path.join(resourcesRoot, "wasm");
+  const appRoot = path.join(harnessdRoot, "app");
+  const runtimeSrc = path.join(wasmRoot, "tree-sitter.wasm");
+  if (!fs.existsSync(runtimeSrc)) {
+    throw new Error(`Missing web-tree-sitter runtime: ${runtimeSrc}`);
+  }
+  ensureDir(appRoot);
+  fs.copyFileSync(runtimeSrc, path.join(appRoot, "web-tree-sitter.wasm"));
+  const grammarDir = path.join(appRoot, "grammars");
+  ensureDir(grammarDir);
+  for (const name of ["tree-sitter-javascript.wasm", "tree-sitter-typescript.wasm", "tree-sitter-tsx.wasm"]) {
+    const src = path.join(wasmRoot, name);
+    if (!fs.existsSync(src)) {
+      throw new Error(`Missing tree-sitter grammar: ${src}`);
+    }
+    fs.copyFileSync(src, path.join(grammarDir, name));
+  }
+  // The bundled z3-solver loads `z3-built.wasm` beside the daemon bundle, so the runtime file moves there.
+  const z3Src = path.join(wasmRoot, "z3.wasm");
+  if (!fs.existsSync(z3Src)) {
+    throw new Error(`Missing z3 runtime: ${z3Src}`);
+  }
+  fs.copyFileSync(z3Src, path.join(appRoot, "z3-built.wasm"));
+  fs.rmSync(z3Src);
 }
 
 /**
@@ -357,9 +426,13 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
   const harnessdRoot = path.join(resourcesRoot, "harnessd");
   const nodeInfo = stageNode24Binary(harnessdRoot, { nodeBin: options.nodeBin });
   const daemonInfo = await bundleHarnessDaemon(harnessdRoot);
+  stageDaemonWasm(resourcesRoot, harnessdRoot);
   const { rendererRoot } = stageEfRenderer(resourcesRoot);
   const { pluginRoot } = stageFusionPlugin(resourcesRoot);
-  const licensePath = writeThirdPartyLicenses(resourcesRoot);
+  // The verified F8 notice (same bytes electron-builder ships via extraResources) goes in before the manifest is written.
+  const licensePath = stageThirdPartyLicenses(resourcesRoot);
+  stageDiscoveryPromptAssets(resourcesRoot);
+  const launcherInfo = stageLauncherShims(resourcesRoot);
   const manifest = writeIntegrityManifest(resourcesRoot, { mode });
   const nsisInfo = options.nsisIncludePath
     ? writeFusionNsisInclude(options.nsisIncludePath)
@@ -371,6 +444,7 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
     rendererRoot,
     pluginRoot,
     licensePath,
+    launcherBinRoot: launcherInfo.binRoot,
     nodeInfo,
     daemonInfo,
     manifestPath: manifest.manifestPath,
