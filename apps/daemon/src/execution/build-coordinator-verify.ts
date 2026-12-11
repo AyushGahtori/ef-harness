@@ -234,7 +234,7 @@ export async function verifyInCleanCheckout(
 
   const slots: WorktreeSlotManagerPort = {
     async checkoutImmutable(req) {
-      const slotPath = git.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
+      const slotPath = await git.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
       return {
         slotId: `verify-${attemptId}`,
         commitSha: req.commitSha,

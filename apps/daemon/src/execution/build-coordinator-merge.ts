@@ -278,7 +278,7 @@ export async function buildMergeRequest(
   let auditedPaths: string[] = [];
   let changedFiles: readonly ChangedFile[] = [];
   try {
-    slot = git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
+    slot = await git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
     for (const spec of checksToRun) {
       checkIds.push(spec.checkId);
       const run = await sandbox.runner.run({

@@ -100,7 +100,7 @@ export async function runSingleTask(
 
   try {
     git.branch(branchName, baseCommitSha);
-    worktreePath = git.checkout(branchName, slotName);
+    worktreePath = await git.checkout(branchName, slotName);
     self.ensureFeatureBranch(git, task.featureId, baseCommitSha);
     // Create the directories the write scope names before the worker starts: opencode writes
     // relative to the worktree root, and with no src/ directory it put the file next to README.md,
@@ -545,7 +545,7 @@ export async function runSingleTask(
       let baseSlot = "";
       let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
       try {
-        baseSlot = git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
+        baseSlot = await git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
         verdict = await proveRedBeforeGreen({
           checks: plan.checks,
           runner: sandbox.runner,

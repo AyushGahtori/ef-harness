@@ -68,7 +68,7 @@ export async function runInvestigationSweep(input: {
             encoding: "utf8",
           });
           if (existing.status !== 0) git.branch(name, integrationHead);
-          slot = git.checkout(name, `sweep-${slug}`);
+          slot = await git.checkout(name, `sweep-${slug}`);
           return { branch: name, worktreePath: slot };
         },
         discardSweepBranch: () => {

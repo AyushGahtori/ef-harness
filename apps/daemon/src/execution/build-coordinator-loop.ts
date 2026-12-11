@@ -1,9 +1,11 @@
 /** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
 
 import { spawnSync } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { repoProfile } from "@ef-harness/brownfield";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
+import { agentSlotsFor } from "@ef-harness/sandbox";
 import {
   GitWorkspace,
   NodeCommandRunner,
@@ -27,6 +29,29 @@ import {
   toProjectKind,
   toTaskHoldReason,
 } from "./build-coordinator-support.js";
+
+/** Attempt refs whose feature has not landed stay. Everything else is residue from a landed feature. */
+function attemptRefsToKeep(
+  repo: string,
+  tasks: readonly PlannedTaskRow[],
+  landedFeatureIds: ReadonlySet<string>,
+): Set<string> {
+  const keep = new Set<string>();
+  const listed = spawnSync(
+    "git",
+    ["for-each-ref", "--format=%(refname:short)", "refs/heads/harness/t"],
+    { cwd: repo, encoding: "utf8", windowsHide: true },
+  );
+  if (listed.status !== 0 || typeof listed.stdout !== "string") return keep;
+  const taskById = new Map(tasks.map((task) => [task.taskId, task]));
+  for (const name of listed.stdout.split(/\r?\n/)) {
+    if (name.length === 0) continue;
+    const taskId = name.split("/")[2];
+    const task = taskId === undefined ? undefined : taskById.get(taskId);
+    if (!task || !landedFeatureIds.has(task.featureId)) keep.add(name);
+  }
+  return keep;
+}
 
 export async function executeBuildLoop(
   self: BuildCoordinator,
@@ -157,6 +182,25 @@ export async function executeBuildLoop(
         break;
       }
 
+      // Free RAM above the reserve, one slot per agent. Tasks past the cap are not admitted:
+      // an open grant for a task this pass does not run would block the next pass.
+      const agentSlots = agentSlotsFor({ freeRamMb: os.freemem() / (1024 * 1024) });
+      const slotTasks = selected.slice(0, agentSlots);
+      const queuedForSlot = selected.slice(agentSlots);
+      if (queuedForSlot.length > 0) {
+        self.emit([
+          {
+            type: "build.task_debug",
+            payload: {
+              taskId: queuedForSlot[0]!.taskId,
+              reason: "queued_for_agent_slot",
+              agentSlots,
+              queued: queuedForSlot.length,
+            },
+          },
+        ]);
+      }
+
       multiProjectBroker?.reclaimExpiredGrants(self.now());
       const pacingBridge = self.getAllowancePacing(runtime.projectId);
       const keyInfo = await self.readVaultKeyInMemory(runtime);
@@ -169,7 +213,7 @@ export async function executeBuildLoop(
         readonly grantId: string;
         readonly brokerGrantId?: string;
       }> = [];
-      for (const task of selected) {
+      for (const task of slotTasks) {
         const admission = await pacingBridge.gateSchedulerAdmission({
           governor,
           connectionId: pacingConnectionId,
@@ -345,6 +389,10 @@ export async function executeBuildLoop(
         },
       ]);
     }
+    // A feature that landed no longer needs its attempt refs. A refused feature keeps its accepted branch.
+    git.sweepAttemptBranches(
+      attemptRefsToKeep(git.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))),
+    );
   }
 
   let finalPhaseStatus: "completed" | "paused" | "stopped" | "failed" = self.stopped

@@ -61,7 +61,7 @@ export async function completionAudit(
     };
   }
 
-  const slotPath = git.checkout(integrationSha, `final-audit-${randomHex(4)}`);
+  const slotPath = await git.checkout(integrationSha, `final-audit-${randomHex(4)}`);
   self.syncKnowledgeGraphLastRev(runtime.stateDb);
   const store = FinalAuditStore.fromState(runtime.stateDb);
   const controller = new CompletionWaveController({ stateDb: runtime.stateDb, store });
