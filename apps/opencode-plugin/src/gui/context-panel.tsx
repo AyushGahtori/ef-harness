@@ -28,10 +28,52 @@ const STYLE = `
 [data-ef-context] .ef-new{width:7px;height:7px;border-radius:50%;background:var(--ef-accent);flex:none;animation:ef-pulse 1.4s ease-in-out infinite}
 [data-ef-context] .ef-flash{animation:ef-flash 1.6s ease-out 1}
 
+@keyframes ef-spin{to{transform:rotate(360deg)}}
+[data-ef-context] .ef-spin{animation:ef-spin .8s linear infinite}
 @keyframes ef-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.8)}}
 @keyframes ef-flash{from{background:rgba(110,168,255,.28)}to{background:transparent}}
 @media (prefers-reduced-motion:reduce){[data-ef-context] *{animation:none!important;transition:none!important}}
 `;
+
+/**
+ * What the panel last showed, per folder. The Context tab unmounts when the person opens Review or another tab, so
+ * without this every return started from "Loading…" and read everything again.
+ */
+interface PanelMemory {
+  panel: EfContextPanel | undefined;
+  toggled: ReadonlySet<string>;
+  files: ReadonlySet<string> | null;
+  answers: ReadonlyMap<string, string> | null;
+}
+const MEMORY = new Map<string, PanelMemory>();
+const memoryFor = (directory: string): PanelMemory => {
+  let memory = MEMORY.get(directory);
+  if (!memory) {
+    memory = { panel: undefined, toggled: new Set(), files: null, answers: null };
+    MEMORY.set(directory, memory);
+  }
+  return memory;
+};
+
+/** The parts of a read the panel draws. A read that changed none of them does not redraw anything. */
+const drawn = (value: EfContextPanel | undefined): string => JSON.stringify([value?.files ?? null, value?.questions ?? null, value?.git ?? null]);
+
+/** Keeps the object of every row that did not change, so only new or changed rows are redrawn when a list updates. */
+function stableList<T>(key: (item: T) => string): (next: readonly T[]) => T[] {
+  let previous = new Map<string, { item: T; text: string }>();
+  return (next) => {
+    const current = new Map<string, { item: T; text: string }>();
+    const out = next.map((item) => {
+      const text = JSON.stringify(item);
+      const old = previous.get(key(item));
+      const kept = old && old.text === text ? old.item : item;
+      current.set(key(item), { item: kept, text });
+      return kept;
+    });
+    previous = current;
+    return out;
+  };
+}
 
 const svg = (path: string, size = 14): JSX.Element => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ flex: "none" }}>
@@ -46,6 +88,7 @@ const ICONS = {
   test: "M6.2 2h3.6M7 2v4.2L3.4 12.4c-.5.9.1 1.8 1 1.8h7.2c.9 0 1.5-.9 1-1.8L9 6.2V2M5 10h6",
   code: "m5.5 4.5-3 3.5 3 3.5M10.5 4.5l3 3.5-3 3.5",
   check: "m3.5 8.4 3 3 6-6.4",
+  refresh: "M13.2 8a5.2 5.2 0 1 1-1.6-3.8M13.4 2.4v3.2h-3.2",
   clock: "M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2ZM8 4.8V8l2.2 1.4",
   plan: "M3 3.5h10M3 8h10M3 12.5h6",
   architecture: "M8 1.8 14 5v6L8 14.2 2 11V5l6-3.2ZM2 5l6 3.2L14 5M8 8.2v6",
@@ -79,20 +122,22 @@ export interface EfContextSectionProps {
  * collapsible, live), and every discovery question with its answer and a Change answer action.
  */
 export function EfContextSection(props: EfContextSectionProps): JSX.Element {
-  const [panel, setPanel] = createSignal<EfContextPanel>();
+  const memory = memoryFor(props.directory());
+  const [panel, setPanel] = createSignal<EfContextPanel | undefined>(memory.panel);
+  const [refreshing, setRefreshing] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
   const [editing, setEditing] = createSignal<string | null>(null);
   const [draft, setDraft] = createSignal("");
   const [notice, setNotice] = createSignal<string>();
-  const [toggled, setToggled] = createSignal<ReadonlySet<string>>(new Set());
+  const [toggled, setToggled] = createSignal<ReadonlySet<string>>(memory.toggled);
   const [fresh, setFresh] = createSignal<ReadonlySet<string>>(new Set());
   const [freshAnswers, setFreshAnswers] = createSignal<ReadonlySet<string>>(new Set());
   const [reviewHint, setReviewHint] = createSignal(false);
   let explorer: HTMLDivElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
-  let seenFiles: ReadonlySet<string> | null = null;
-  let seenAnswers: ReadonlyMap<string, string> | null = null;
+  let seenFiles = memory.files;
+  let seenAnswers = memory.answers;
   const poll = setInterval(() => {
     const phase = props.status()?.phase ?? "";
     if (WORKING_PHASE.test(phase) && (typeof document === "undefined" || document.visibilityState !== "hidden")) reload();
@@ -107,37 +152,44 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
   const markChanges = (value: EfContextPanel): void => {
     const files = value.files ?? [];
     const added = newFiles(seenFiles, files);
-    seenFiles = new Set(files);
+    seenFiles = memory.files = new Set(files);
     if (added.length > 0) {
       setFresh((current) => new Set([...current, ...added]));
       setTimeout(() => alive && setFresh((current) => new Set([...current].filter((file) => !added.includes(file)))), FRESH_MS);
     }
     const answers = new Map((value.questions ?? []).map((entry) => [entry.criterionId, entry.answer] as const));
     const changed = seenAnswers === null ? [] : [...answers].filter(([id, answer]) => answer.length > 0 && seenAnswers!.get(id) !== answer).map(([id]) => id);
-    seenAnswers = answers;
+    seenAnswers = memory.answers = answers;
     if (changed.length > 0) {
       setFreshAnswers((current) => new Set([...current, ...changed]));
       setTimeout(() => alive && setFreshAnswers((current) => new Set([...current].filter((id) => !changed.includes(id)))), FRESH_MS);
     }
   };
 
-  const reload = (): void => {
+  const reload = (manual = false): void => {
     if (!props.status()?.projectId) return;
+    if (manual) setRefreshing(true);
     props.load(props.directory()).then(
       (value) => {
         if (!alive) return;
-        markChanges(value);
-        setPanel(value);
+        setRefreshing(false);
         setFailure(undefined);
+        // A read that changed nothing the panel draws leaves the page exactly as it is.
+        if (drawn(value) === drawn(panel())) return;
+        markChanges(value);
+        memory.panel = value;
+        setPanel(value);
       },
       (error: unknown) => {
-        if (alive) setFailure(errorText(error));
+        if (!alive) return;
+        setRefreshing(false);
+        setFailure(errorText(error));
       },
     );
   };
   const scheduleReload = (): void => {
     clearTimeout(timer);
-    timer = setTimeout(reload, RELOAD_MS);
+    timer = setTimeout(() => reload(), RELOAD_MS);
   };
 
   // The first read, then one after each status change (a stage, a spend, a new answer).
@@ -145,6 +197,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     on(
       () => props.status()?.sequence,
       () => scheduleReload(),
+      { defer: memory.panel !== undefined },
     ),
   );
 
@@ -173,17 +226,20 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     setToggled((current) => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
+      memory.toggled = next;
       return next;
     });
 
   const files = () => panel()?.files ?? [];
-  const rows = createMemo(() => explorerRows({ files: files(), toggled: toggled(), collapseByDefault: files().length > AUTO_COLLAPSE_ABOVE, fresh: fresh() }));
+  const keepRows = stableList<ExplorerRow>((row) => row.id);
+  const rows = createMemo(() => keepRows(explorerRows({ files: files(), toggled: toggled(), collapseByDefault: files().length > AUTO_COLLAPSE_ABOVE, fresh: fresh() })));
+  const keepQuestions = stableList<ReturnType<typeof questionRows>[number]>((row) => row.criterionId);
   const questions = createMemo(() => {
     const entries = panel()?.questions;
     if (!entries) return [];
     // Waiting questions first, so what needs the person is at the top; the order inside each group is harnessd's.
     const all = questionRows(entries);
-    return [...all.filter((row) => row.waiting), ...all.filter((row) => !row.waiting)];
+    return keepQuestions([...all.filter((row) => row.waiting), ...all.filter((row) => !row.waiting)]);
   });
   const progress = createMemo(() => answerProgress(panel()?.questions ?? []));
 
@@ -231,7 +287,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
       );
     }
     return (
-      <button type="button" class="ef-row text-12-regular text-text-base" data-ef-file={row.file} title={row.file} onClick={() => props.openFile(row.file)} style={{ "padding-left": pad }}>
+      <button type="button" class="ef-row text-12-regular text-text-base" data-ef-file={row.file} title={row.fileKind === "test" ? `${row.file}\nA journey test: it runs this feature's main flow end to end.` : row.file} onClick={() => props.openFile(row.file)} style={{ "padding-left": pad }}>
         <span style={{ width: "12px", flex: "none" }} />
         <span style={{ color: KIND_COLOR[row.fileKind], display: "inline-flex" }}>{svg(ICONS[KIND_ICON[row.fileKind]])}</span>
         <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>{row.label}</span>
@@ -252,9 +308,19 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
             <div class="text-14-medium text-text-strong" style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
               {status()?.title ? `EF · ${status()?.title}` : "EF"}
             </div>
-            <Show when={phaseLabel(status()?.phase ?? null)}>
-              {(label) => <span class="ef-pill" data-ef-context-phase style={{ "margin-left": "auto" }}>{label()}</span>}
-            </Show>
+            <button
+              type="button"
+              class="ef-btn"
+              data-ef-refresh
+              title="Refresh files and answers"
+              aria-label="Refresh files and answers"
+              disabled={refreshing()}
+              onClick={() => reload(true)}
+              style={{ padding: "3px 5px", "line-height": 0, "margin-left": "auto" }}
+            >
+              <span class={refreshing() ? "ef-spin" : undefined} style={{ display: "inline-flex" }}>{svg(ICONS.refresh)}</span>
+            </button>
+            <Show when={phaseLabel(status()?.phase ?? null)}>{(label) => <span class="ef-pill" data-ef-context-phase>{label()}</span>}</Show>
           </div>
           <div class="text-12-regular text-text-weak" data-ef-context-stage>
             {status() ? `${stageAndPhaseLine(status()!)} · ${costLine(status()!)}` : "Loading…"}
