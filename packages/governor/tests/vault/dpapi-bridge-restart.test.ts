@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BRIDGE_START_MS, WindowsDpapiMaterialStore, type BridgeStarter } from "../../src/vault/dpapi-store.js";
 import { VaultError } from "../../src/vault/types.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const TARGET = "EFHarness:vault:test-secret";
 const SECRET = "sk-test-secret";

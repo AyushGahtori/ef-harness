@@ -21,6 +21,7 @@ import {
   resolveFolder,
   withPrepended,
 } from "./ef.mjs";
+import { repoRoot } from "@ef-harness/test-kit";
 
 // Windows-style fixtures are plain strings; resolveAppTarget only calls the injected stat().
 const WIN_REPO = "C:\\Users\\Ayush\\Desktop\\ef harness\\ef-harness";

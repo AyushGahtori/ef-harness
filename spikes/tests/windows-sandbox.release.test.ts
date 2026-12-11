@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const windowsSandboxDir = path.resolve(here, "..", "windows-sandbox");
-const testEntry = path.join(windowsSandboxDir, "windows-sandbox.test.mjs");
+const testEntry = path.join(windowsSandboxDir, "windows-sandbox.release.test.mjs");
 
 function runNodeTest(file: string, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {

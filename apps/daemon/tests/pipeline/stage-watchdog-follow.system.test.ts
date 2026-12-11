@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { StageStalledError, StageWatchdog } from "../../src/pipeline/stage-watchdog.js";
 import { ModelGateway } from "../../src/models/model-gateway.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

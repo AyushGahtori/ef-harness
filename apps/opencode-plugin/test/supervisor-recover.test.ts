@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveConfig } from "../src/server/config.js";
 import { BackendUnavailableError, DaemonSupervisor, type SupervisorPorts } from "../src/server/harnessd/supervisor.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 let pipeSeq = 0;
 

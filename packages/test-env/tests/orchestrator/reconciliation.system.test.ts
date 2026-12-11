@@ -18,6 +18,7 @@ import {
   waitForReady,
 } from "../../src/orchestrator/index.js";
 import { createHarness, spawnSleeper, yamlCommand } from "./support.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 describe("readiness, secrets, and startup reconciliation", () => {
   it("parses http, tcp, and stdout probes and fails a closed port within the timeout", async () => {

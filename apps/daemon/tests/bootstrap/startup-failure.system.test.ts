@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHarnessDaemon } from "../../src/bootstrap/daemon-server.js";
 import { LAST_FATAL_FILE, installHarnessdCrashHandlers, optionsFromEnv, recordStartupFailure, reportMainFailure } from "../../src/bootstrap/harnessd-main.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 let dir = "";
 beforeEach(() => {

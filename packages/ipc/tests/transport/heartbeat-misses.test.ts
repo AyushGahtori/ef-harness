@@ -1,6 +1,7 @@
 // covers: AREA-IPC — a single missed heartbeat ping does not tear the pipe down or fail other requests; the socket is destroyed only after N consecutive misses
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NamedPipeClient } from "../../src/transport/named-pipe-client.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 interface PendingEntry {
   resolve: (value: unknown) => void;

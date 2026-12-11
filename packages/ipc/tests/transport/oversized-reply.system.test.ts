@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JSON_RPC_CHANNEL } from "../../src/transport/constants.js";
 import { NamedPipeClient } from "../../src/transport/named-pipe-client.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 interface Waiter {
   resolve: (value: unknown) => void;

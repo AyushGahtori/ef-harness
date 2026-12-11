@@ -3,6 +3,7 @@ import { ConcurrencyPerfVerifier } from "../../src/surfaces/concurrency-perf-ver
 import { createAsyncBarrier } from "../../src/surfaces/ports/barrier.js";
 import type { HostCpuSampler } from "../../src/surfaces/ports/cpu.js";
 import { listen, readBody, sendJson, verifierContext } from "./support.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 type Mode = "optimistic" | "last-write" | "corrupt" | "slow";
 

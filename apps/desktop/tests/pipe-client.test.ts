@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { FrameCodec } from "../src/bootstrap/frame-codec.js";
 import { PipeClientBridge, type PortLike } from "../src/bootstrap/pipe-client.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 describe("PipeClientBridge", () => {
   it("delivers a coalesced hello and event to two windows without dropping or duplicating bytes", async () => {

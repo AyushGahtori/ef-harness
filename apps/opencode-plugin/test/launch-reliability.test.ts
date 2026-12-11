@@ -8,6 +8,7 @@ import { withinMs } from "../src/server/harnessd/bounded.js";
 import { verifyPipeHolder } from "../src/server/harnessd/launch.js";
 import { DaemonSupervisor, classifyLaunchError } from "../src/server/harnessd/supervisor.js";
 import { createFileLog, defaultLogFile } from "../src/server/log.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const holderConfig = { pipePath: "\\\\.\\pipe\\efharness-test-a", profileDir: "C:/profile-a", tokenPath: "C:/profile-a/session.token" };
 const probeOf = { daemonVersion: "0.0.0+x", pid: 4242 };

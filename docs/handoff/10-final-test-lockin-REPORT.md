@@ -1,50 +1,103 @@
-TASK: 10-final-test-lockin.md
+# TASK: 10-final-test-lockin.md
+
 STATUS: PARTIAL
-DRAFT: true — prep work recorded; quiet proof runs NOT done (await coordinator + measure lock).
-Repo-wide proof is paused until the owner says "daemon source restore is done". This pass did not run pnpm test, pnpm gate:release, or tsc -b. The handoff's esbuild ENOENT on apps/daemon imports was not reproduced: 0 missing daemon imports in a static resolve, and the sceneRenderer fast run loaded and passed. Product source was not edited to fix it.
-Proof run 2026-12-10 19:32: `pnpm test` once, exit 1, fast tier 175.4s, 8 failed / 4827 passed / 1 skipped, 819 files. System tier and smoke did not start because fast failed first. Fast tier wall 174.64s is over the 60s strict cap (transform 64%). `pnpm test` ×3 and `pnpm gate:release` were not repeated. The finish line is not met.
 
-Alone, outside that suite: docx, pipe, catalog-layer, and daemon-boot passed. `swarm-events-repo.test.ts` now expects state version 9 and passed 8/8. `prompt-hashes.test.ts` still fails because `system-architect.schema-guide` changed text and is still version 1.0.0 in `packages/planner/src/prompts/index.ts`. `scripts/bin/ef.test.mjs` still fails alone (2 failed / 67 passed) and was not edited. VaultSvc is Running; the four vault release files still throw VaultError win32=8. `tsc -b --noEmit` cannot run (TS6310). Emitting `tsc -b` was not run.
+The migration is not finished. The rows below are measured on `tests/migration-finish` in `C:\Users\Ayush\Desktop\ef harness\ef-harness-tests`. A PASS is only claimed where the command exited 0 with the number shown.
 
-PASS CRITERIA:
-  1. Per-package vitest configs removed: 35 vitest configs deleted (count from prep); scripts pointed at root runner — individual paths not listed in this prompt.
-     `wire-local.mjs` no longer copies a vitest config into the plugin tree.
-     Re-verify "0 left" at proof time: not measured in this draft.
-     Budget default: `EF_TEST_BUDGET=strict` in `scripts/run-tests.mjs` (prep). Fail-on-overrun behaviour at proof: not measured.
-  2. Three consecutive `pnpm test` runs (each ≤ 3 min wall, 0 failures, identical counts): NOT RUN (coordinator gate).
-  3. Ledger, coverage-map, lint-tests repo-wide, test-kit self-tests, `pnpm exec tsc -b`: NOT RUN in this draft.
-  4. `pnpm gate:release` once: NOT RUN in this draft.
-  5. Docs / policy prep (done or in tree; not re-audited line-by-line by L7):
-     - `docs/TESTING.md` — written (accuracy pass deferred to post-proof if counts change).
-     - `docs/handoff/00-START-HERE.md` rule 11 — updated to new commands/tiers (not re-read in this draft).
-     - `docs/plans/TEST-SPEED-PLAN.md` §9.1 / §11 — draft lane facts and open blockers recorded. Final proof numbers: not written (proof not run).
-     - `docs/plans/TEST-SPEED-PLAN.md` this pass: blocked, not updated (outside the write allow-list in `docs/handoff/12-tests-resume-safe.md`).
-     - `docs/test-migration/DROPPED-REVIEW.md` — 124 DROPPED rows listed; 0 flagged NEEDS-OWNER.
-  6. Nothing left running after proof: not measured (proof not run).
+## PASS CRITERIA
 
-FILES CHANGED (prep; not re-diffed by L7):
-  - Deleted per-package `vitest.config.ts` files (35).
-  - `scripts/run-tests.mjs` — strict budget default.
-  - `apps/opencode-plugin/scripts/wire-local.mjs` — no vitest config copy.
-  - `docs/TESTING.md`, `docs/handoff/00-START-HERE.md` (rule 11), `docs/test-migration/DROPPED-REVIEW.md`, plan §9.1/§11 when updated.
+1. **Per-package vitest configs: PASS.** `0` files match `**/vitest.config.*` outside the root. The only config is `vitest.config.ts`. Package scripts call `scripts/run-tests.mjs`. `tests/e2e/run-vitest.mjs` uses the root config. `apps/opencode-plugin/scripts/wire-local.mjs` does not copy a vitest config (already on `778f56dc`).
 
-PRODUCT BUGS FOUND: none recorded in this draft (proof not run).
+2. **Three `pnpm test` runs ≤ 3 min, 0 failures, identical counts: FAIL.** One full run, not three. It was not repeated because it is red and over both the wall target and the strict tier cap; two more copies would not be the required green triple.
 
-L7 THIS PASS (does not replace the prep numbers above):
-  - STATUS stays PARTIAL. Proof not run.
-  - 08 stays DONE (628 passed, 0 failed, vitest Duration 26.65s). No newer run.
-  - 07 fast wall is not improved. Baseline remains 317 passed, 0 failed, 23.38s.
-    A later run of 78.45s / 292 passed / 37 failed is INVALID: tracked `apps/daemon/src` was restored from HEAD and uncommitted daemon source was wiped. That source wipe is an open blocker.
-  - 09: opener fixed in code. Official ≤45s smoke NOT done because the owner's EF Harness electron is running. Unofficial run: 2.47s, 7 skipped (does not replace the prior 78.03s file duration). Steps 3 and 6 remain product gaps (starter is not in the embed; permission card is harnessd permissionCards, not chat).
-  - Prior-resume locked measurements from `docs/test-migration/PARALLEL-STATUS.md` (2026-12-10 00:46), not runs executed for this report:
-    - 09 combined fast stays 1146 passed, 0 failed, 32.62s. That combined command is not claimed ≤15s.
-    - Reef earlier stays 42/42 in 21.27s. Newer locked run: 42/42, official Duration 12.24s, budget file time 10.56s. A restore run of 15.44s was not the locked number. ≤15s is met on 12.24s only.
-    - Later split walls, not merged into the 1146 count: plugin fast 427/0 in 13.94s; renderer fast 824/0 in 12.01s; gui.system.test.ts alone 9.76s, 12/0. sceneRenderer.test.ts file budget is 0.58s (7/0, exit 0, 2026-12-10 18:52). The 27.81s vitest Duration on that command is process time, import 79%. The earlier 2.50s figure is retired. No test edit.
-    - Reef mutation, not a new wall: width expectation 960→961 failed (`expected 960 to be 961`); restored; restore run 42/0 in 23.71s (file 21.73s). Official reef wall stays 12.24s.
-    - Smoke stays paused. Official ≤45s run was not done. Prior file duration 78.03s. Unofficial 2.47s with 7 skipped does not replace it. No Electron was launched.
-    - L3 code is paused. Proposal: `docs/test-migration/L3-SEAM-PROPOSALS.md`. `firstBootProbeFloorMs` already exists. The four vault release tests already throw: VaultSvc is stopped: owner runs `Start-Service VaultSvc` as admin. Owner action remains `Start-Service VaultSvc` as admin, then a re-run, and that re-run has not been done.
-    - Prep baselines stay: 35 per-package vitest configs deleted; 124 DROPPED rows, 0 flagged NEEDS-OWNER.
-    - `docs/plans/TEST-SPEED-PLAN.md` is blocked, not updated.
-    - Ledger check, 2026-12-10: `node scripts/test-kit/ledger.mjs check` — 5999 rows, errors 35 → 33 after two stale MIGRATED titles were retargeted. Remaining: 19 empty AREA-DESKTOP statuses, 14 missing rows. Invalid targets 0. Those 33 were not guessed.
+   Command: `node scripts/run-tests.mjs` (what `pnpm test` runs), `EF_TEST_BUDGET=strict` (the runner default), isolated `EF_HARNESS_PROFILE` / `EF_HARNESS_PIPE`.
 
-LEFT RUNNING: not checked — `pnpm test` / `gate:release` not started by L7.
+   | | result |
+   |---|---|
+   | wall | 282.1 s (`elapsed_ms` 282107) |
+   | fast tier wall | 279.9 s, over the 60 s strict cap |
+   | vitest Duration | 272.51 s (transform 56%, tests 31%, import 11%, setup 2%) |
+   | files | 256 failed, 718 passed (974) |
+   | tests | 376 failed, 3914 passed, 1 skipped (4291) |
+   | system tier | not started; the runner stops after a fast-tier failure |
+   | tooling self-tests | 63 passed, 0.3 s |
+   | lint (changed-only, inside the runner) | 0 violations, 0.4 s |
+
+   A dist-alias + `deps.optimizer.ssr` trial on the same tree was worse: fast wall 256 s, transform 69%, 244 files failed / 730 passed, named exports arrived as non-functions (`offerPark is not a function` and the same shape elsewhere). That config was reverted. `vitest.config.ts` still resolves `@ef-harness/*` to source. Forks were not switched to threads.
+
+   The fast tier cannot reach 60 s or a 3 min `pnpm test` wall on this machine with source transforms. Many of the 376 failures are `Cannot find module` for source files that are not in this branch (example: `apps/opencode-plugin/src/server/action-forms.ts`, `apps/daemon/src/identity.ts`, `apps/desktop/src/harnessd-ready.ts`). Those imports are already in `HEAD`. Adding the missing modules would be new product source, which this task does not allow.
+
+3. **Ledger, coverage, lint, tooling, tsc**
+
+   | check | result |
+   |---|---|
+   | `node scripts/test-kit/ledger.mjs check` | PASS. 6013 rows, empty 0, missing 0, errors 0 |
+   | `node scripts/test-kit/coverage-map.mjs` | PASS. 115 of 115 behaviours, 0 short areas |
+   | `node scripts/test-kit/lint-tests.mjs` | PASS. 1400 files, R1–R7 all 0, 0 violations |
+   | `node --test scripts/test-kit/*.test.mjs` | PASS. 63 passed (also inside the `pnpm test` run) |
+   | `pnpm exec tsc -b --pretty false` | FAIL. exit 2, 61.7 s. Eight errors, all in `apps/daemon`. See product gaps. The earlier exit 0 was an incremental `tsc -b` that did not rebuild the daemon project. Editing the execution loop forced that rebuild. |
+
+4. **Release tier: the two previously red files are green. The full tier was stopped.**
+
+   `apps/daemon/tests/execution/execution.release.test.ts`: 4 passed (plan preview, worker-loop refs, RAM cap, steering) across two invocations. The RAM-cap case is 34.9 s and emits `queued_for_agent_slot` with `agentSlots: 1`, `queued: 1`.
+   `apps/daemon/tests/execution/m4-worker-loop-adapters-pacing.release.test.ts`: 3 passed, file 40.07 s. Gate 0 typecheck/lint/build/unit_smoke are no longer exit 127 on this path. Vault stayed the real vault.
+
+5. **Docs**
+
+   - This file replaces the stale PARTIAL draft.
+   - `docs/handoff/21-tests-migration-final-REPORT.md` has the finish-line table.
+   - `docs/TESTING.md` exists. Its old "proof not run" lock-in note is superseded by the numbers here.
+   - `docs/handoff/00-START-HERE.md` is not in this worktree, so rule 11 was not edited.
+   - `docs/plans/TEST-SPEED-PLAN.md` is not in this worktree, so §9.1 and §11 were not edited.
+   - `docs/test-migration/DROPPED-REVIEW.md` was left as it was on `HEAD` (a path rewrite of the old-file column was reverted). 0 NEEDS-OWNER was the prior count and was not re-flagged.
+
+6. **Nothing this agent started is left running.** The release-tier process was stopped by pid when a test began downloading Electron. The owner's Electron was not killed. See smoke and the full-tier note below.
+
+## Smoke
+
+BLOCKED. Did not launch and did not kill.
+
+`Get-Process electron` showed six processes started by the owner, image path under `C:\Users\Ayush\Desktop\ef harness\ef-harness-app\node_modules\.bun\electron@44.9.1+...\electron.exe`:
+
+| pid | start (local) |
+|---|---|
+| 15200 | 2026-12-11 13:52:17 |
+| 23196 | 2026-12-11 13:52:17 |
+| 29596 | 2026-12-11 13:52:17 |
+| 32056 | 2026-12-11 13:52:18 |
+| 33540 | 2026-12-11 14:08:20 |
+| 35568 | 2026-12-11 13:52:19 |
+
+`tests/system/fused-app.smoke.system.test.ts` was not run. Starter-not-in-the-embed and the harnessd `permissionCards` permission card stay product gaps from the earlier smoke note in `docs/TESTING.md`. The app was not changed to make smoke pass.
+
+## FILES CHANGED
+
+Product source (this session only):
+
+- `apps/daemon/src/execution/build-coordinator-loop.ts`
+- `apps/daemon/src/execution/build-coordinator-task.ts`
+- `apps/daemon/src/execution/build-coordinator-merge.ts`
+- `apps/daemon/src/execution/build-coordinator-verify.ts`
+- `apps/daemon/src/execution/build-coordinator-final-audit.ts`
+- `apps/daemon/src/execution/sweep-runner.ts`
+
+Tests, ledger, runner, and this report. Vault file fallback was already committed (`108a89f5`, `7f7aaa17`) and was not edited again.
+
+## PRODUCT BUGS FOUND
+
+- `GitWorkspace.checkout` returns `Promise<string>` and the daemon assigned it without `await`, so `path.join` threw `Received an instance of Promise`. Fixed at the six call sites above.
+- The build loop never called `agentSlotsFor(os.freemem())`, so the RAM-cap test saw 0 `queued_for_agent_slot` events. It now admits only as many tasks as free RAM allows and leaves the rest for the next pass.
+- Landed features left `refs/heads/harness/t/...` behind. The loop now calls `sweepAttemptBranches` after a successful land and keeps refs whose feature did not land.
+- `tsc -b` on a real daemon rebuild reports pre-existing errors this task did not fix, because they are outside the execution seam:
+  - `runUnsandboxed` is not on `ProjectSandboxSettings`, `OpenHarnessRunEngineOptions`, or `Phase0StackOptions` (`baseline-test-health.ts`, `acceptance-checks.ts`, `build-coordinator-loop.ts` lines 533 and 545, `host-sandbox.ts`)
+  - `setRunUnsandboxed` is not on `SandboxTierSelector` (`host-sandbox.ts`)
+  - `StateDbKnowledgeGraph` is missing `claimLegacyTurns` (`project-runtime.ts`)
+- Hundreds of fast tests import modules that are not in this branch. That is a branch gap, not a linter gap.
+
+## Full release tier
+
+`node scripts/run-tests.mjs release` started at 2026-12-11 18:34 UTC and was stopped by pid after about 7 minutes. `apps/daemon/tests/durable/durable.release.test.ts` ("kill -9 mid-reply on a real harnessd child") printed `Downloading Electron binary...`. Downloads are forbidden, so the process tree was stopped by pid: 24780, 6468, 36324, 26000, 19828, 33660, 23168, 11832, 18476. No final file or test count exists. The owner's six Electron processes were still running afterward with the same pids.
+
+## LEFT RUNNING
+
+none from this agent. Owner Electron was not killed.

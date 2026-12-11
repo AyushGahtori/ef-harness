@@ -34,6 +34,7 @@ import { STATE_V4_MIGRATION_NAME } from "../../src/migrations/v4.js";
 import { STATE_V5_MIGRATION_NAME } from "../../src/migrations/v5.js";
 import { STATE_V6_MIGRATION_NAME } from "../../src/migrations/v6.js";
 import { STATE_V8_SWARM_EVENTS_MIGRATION_NAME } from "../../src/migrations/swarm-events.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const require = createRequire(import.meta.url);
 const opened: ProjectStateDb[] = [];

@@ -15,6 +15,7 @@ import {
   type JobTerminationHandle,
 } from "../../src/auth-payment-mocks/index.js";
 import { closeServer, listenLoopback } from "../../src/auth-payment-mocks/http-util.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const closers: Array<() => void> = [];
 

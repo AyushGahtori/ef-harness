@@ -9,6 +9,7 @@ import {
   gitRevParse,
   readCheckoutSnapshot,
 } from "../../src/execution/build-coordinator-final-audit.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 // The helpers take the coordinator only for its shape; none of them reads it.
 const NO_COORDINATOR = undefined as never;

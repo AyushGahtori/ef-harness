@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { runStartupProbeJob } from "../../src/bootstrap/startup-probe-runner.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-startup-probe-"));
 afterAll(() => {

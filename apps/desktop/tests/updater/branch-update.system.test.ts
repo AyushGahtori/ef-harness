@@ -14,6 +14,7 @@ import {
   type CommandRunner,
   type UpdateStatus,
 } from "../../src/updater/branch-update.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const BRANCH = "cursor/sample-update";
 

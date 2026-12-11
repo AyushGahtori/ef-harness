@@ -6,15 +6,15 @@ Status: MIGRATED | MERGED | MOVED-RELEASE | REPLACED-BY-SMOKE (step N) | DROPPED
 
 | old file | old test | new file::test | status |
 |---|---|---|---|
-| benchmarks/tests/semi-built-vibe-app.test.ts | satisfies all 5 brownfield pass criteria deterministically on real state.db and git objects | benchmarks/tests/semi-built-vibe-app.release.test.ts | MOVED-RELEASE |
-| spikes/tests/smoke.test.ts | publishes a stable package identity | benchmarks/tests/smoke.release.test.ts | MOVED-RELEASE |
-| corpus/tests/catalog.test.ts | loads core, data, auth, and web-api-cli questions with anchors resolved | corpus/tests/catalog.release.test.ts | MOVED-RELEASE |
-| corpus/tests/catalog.test.ts | loads X-01 through X-14, UP-01 through UP-08, and ten seam templates | corpus/tests/catalog.release.test.ts | MOVED-RELEASE |
-| corpus/tests/catalog.test.ts | keeps every elaboration and conflict option id attached to a loaded question | corpus/tests/catalog.release.test.ts | MOVED-RELEASE |
-| corpus/tests/catalog.test.ts | loads the 87 v1 questions from core, wave 1, and wave 2 | corpus/tests/catalog.release.test.ts | MOVED-RELEASE |
-| corpus/tests/catalog.test.ts | hashes the bundled files stably and includes the web-api-cli manifest | corpus/tests/catalog.release.test.ts | MOVED-RELEASE |
-| corpus/tests/catalog.test.ts | rejects a document whose alias count exceeds the cap | corpus/tests/catalog.release.test.ts | MOVED-RELEASE |
-| spikes/tests/smoke.test.ts | publishes a stable package identity | corpus/tests/smoke.release.test.ts | MOVED-RELEASE |
+| benchmarks/tests/semi-built-vibe-app.test.ts | satisfies all 5 brownfield pass criteria deterministically on real state.db and git objects | benchmarks/tests/semi-built-vibe-app.system.test.ts | MOVED-RELEASE |
+| spikes/tests/smoke.test.ts | publishes a stable package identity | benchmarks/tests/smoke.test.ts | MOVED-RELEASE |
+| corpus/tests/catalog.test.ts | loads core, data, auth, and web-api-cli questions with anchors resolved | corpus/tests/catalog.test.ts | MOVED-RELEASE |
+| corpus/tests/catalog.test.ts | loads X-01 through X-14, UP-01 through UP-08, and ten seam templates | corpus/tests/catalog.test.ts | MOVED-RELEASE |
+| corpus/tests/catalog.test.ts | keeps every elaboration and conflict option id attached to a loaded question | corpus/tests/catalog.test.ts | MOVED-RELEASE |
+| corpus/tests/catalog.test.ts | loads the 87 v1 questions from core, wave 1, and wave 2 | corpus/tests/catalog.test.ts | MOVED-RELEASE |
+| corpus/tests/catalog.test.ts | hashes the bundled files stably and includes the web-api-cli manifest | corpus/tests/catalog.test.ts | MOVED-RELEASE |
+| corpus/tests/catalog.test.ts | rejects a document whose alias count exceeds the cap | corpus/tests/catalog.test.ts | MOVED-RELEASE |
+| spikes/tests/smoke.test.ts | publishes a stable package identity | corpus/tests/smoke.test.ts | MOVED-RELEASE |
 | spikes/tests/smoke.test.ts | publishes a stable package identity | packages/shared-observability/tests/smoke.test.ts::publishes a stable package identity | MIGRATED |
 | packages/shared-observability/tests/smoke.test.ts | delegates redactSecrets and formatLog to the shared SecretRedactor | packages/shared-observability/tests/smoke.test.ts::delegates redactSecrets and formatLog to the shared SecretRedactor | MIGRATED |
 | packages/shared-observability/tests/smoke.test.ts | re-exports canonical telemetry primitives and redacts split chunks across every byte offset | packages/shared-observability/tests/smoke.test.ts::re-exports canonical telemetry primitives and redacts split chunks across every byte offset | MIGRATED |
@@ -150,8 +150,8 @@ Status: MIGRATED | MERGED | MOVED-RELEASE | REPLACED-BY-SMOKE (step N) | DROPPED
 | spikes/windows-sandbox/windows-sandbox.test.mjs | absent tiers throw and do not claim a blocked probe |  | DROPPED: spike finished; decision in product |
 | spikes/windows-sandbox/windows-sandbox.test.mjs | deny-read snapshot ignores files created after the scan |  | DROPPED: spike finished; decision in product |
 | spikes/windows-sandbox/windows-sandbox.test.mjs | tier detection, job cleanup, and red-team probes |  | DROPPED: spike finished; decision in product |
-| benchmarks/tests/smoke.test.ts | publishes a stable package identity | benchmarks/tests/smoke.release.test.ts | MOVED-RELEASE |
-| corpus/tests/smoke.test.ts | publishes a stable package identity | corpus/tests/smoke.release.test.ts | MOVED-RELEASE |
+| benchmarks/tests/smoke.test.ts | publishes a stable package identity | benchmarks/tests/smoke.test.ts | MOVED-RELEASE |
+| corpus/tests/smoke.test.ts | publishes a stable package identity | corpus/tests/smoke.test.ts | MOVED-RELEASE |
 | packages/shared-observability/tests/smoke.test.ts | publishes a stable package identity | packages/shared-observability/tests/smoke.test.ts::publishes a stable package identity | MIGRATED |
 | packages/sim/tests/smoke.test.ts | publishes a stable package identity | packages/sim/tests/smoke.test.ts::publishes a stable package identity | MIGRATED |
 | spikes/tests/execution-capacity.test.ts | (no it/test titles parsed) |  | DROPPED: old file is not in the tree |

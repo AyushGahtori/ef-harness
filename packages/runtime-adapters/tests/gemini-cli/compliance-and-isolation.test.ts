@@ -24,6 +24,7 @@ import {
   makeWorktree,
   removeWorktree,
 } from "./support.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const marker = personalGeminiMarker();
 const vendor = forbiddenVendorToken();

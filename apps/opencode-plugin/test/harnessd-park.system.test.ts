@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveConfig } from "../src/server/config.js";
 import { parkDaemon, probeDaemon, readReadyIdentity, retireStaleDaemon } from "../src/server/harnessd/launch.js";
 import { builtDaemonPresent, sleep, startRealDaemon, until } from "./support/live.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const START_MS = 60_000;
 

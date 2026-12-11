@@ -4,6 +4,7 @@ import {
   createArchitectureRefresh,
 } from "../../src/app/architecture-refresh.js";
 import type { DaemonEvent } from "../../src/shell/types.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 function event(type: string, payload: Record<string, unknown>): DaemonEvent {
   return { seq: 1, streamEpoch: "e", topic: "pipeline", type, payload };

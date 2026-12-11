@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { authorTasks, type AuthoredTask, type TaskAuthorNode, type TaskAuthorPort, type AuthorWorld } from "../../src/task-author/index.js";
 import { assembleGoldPlan } from "../../src/views-export/gold-plans/assemble.js";
 import { swipeFixture } from "./fixture.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 function worldOfFirstTasks(count: number): AuthorWorld {
   const plan = assembleGoldPlan(swipeFixture());

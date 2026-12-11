@@ -208,7 +208,26 @@ async function runCoverage(filters) {
   return (await runVitest(["--project", "fast", "--coverage", ...filters])).code;
 }
 
+/**
+ * packages/test-kit's esbuild copy does not see pnpm's optional @esbuild/win32-x64 link.
+ * Point at the binary already installed in the store. No download.
+ */
+function ensureEsbuildBinary() {
+  if (process.env.ESBUILD_BINARY_PATH && fs.existsSync(process.env.ESBUILD_BINARY_PATH)) return;
+  const store = path.join(ROOT, "node_modules", ".pnpm");
+  if (!fs.existsSync(store)) return;
+  for (const name of fs.readdirSync(store)) {
+    if (!name.startsWith("@esbuild+win32-x64@")) continue;
+    const exe = path.join(store, name, "node_modules", "@esbuild", "win32-x64", "esbuild.exe");
+    if (fs.existsSync(exe)) {
+      process.env.ESBUILD_BINARY_PATH = exe;
+      return;
+    }
+  }
+}
+
 async function main() {
+  ensureEsbuildBinary();
   const [mode = "all", ...rest] = process.argv.slice(2);
   fs.mkdirSync(RESULTS, { recursive: true });
 

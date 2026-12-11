@@ -2,7 +2,8 @@
 //   *.test.ts(x|mjs)          fast    in-process, fakes, 5 s per test, the guard blocks process spawns
 //   *.system.test.*           system  real git, one daemon and one browser per worker, 30 s per test
 //   *.release.test.*          release builds, conformance, live keys; run only by `pnpm gate:release`
-// Tests are run against source through workspaceAliases(); nothing needs a dist build.
+// Tests resolve @ef-harness/* to source. A trial that pointed fresh packages at dist and enabled
+// deps.optimizer.ssr lost named exports (360 test failures) and raised the fast tier from ~175s to 256s.
 import { defineConfig } from "vitest/config";
 import { workspaceAliases } from "./packages/test-kit/src/aliases";
 

@@ -18,6 +18,7 @@ import {
   type RedisServerRuntime,
 } from "../../src/services/index.js";
 import { envRequest, makeTemp, removeTemp } from "./helpers.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 class FakeRedisLauncher implements RedisClusterLauncher {
   calls = 0;

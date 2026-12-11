@@ -4,6 +4,7 @@ import type { HarnessdClient } from "../src/server/harnessd/client.js";
 import type { ProjectMap } from "../src/server/project-map.js";
 import { CANNOT_CHECK_TEXT, SteeringPreviewFlow } from "../src/server/steering-preview-flow.js";
 import { EfTurns, type Storage } from "../src/server/turn.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 /**
  * The chat send path with the steering gate (BUG-031, BUG-032, BUG-033b). Every backend call and the project open are recorded
