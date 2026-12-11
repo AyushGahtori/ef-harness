@@ -17,6 +17,7 @@ import { defaultProfileDir } from "./config.js";
 import { ProjectMap } from "./project-map.js";
 import { EfTurns, type Storage } from "./turn.js";
 import { EfRpc } from "../rpc.js";
+import { createPlanningRepairModel, progressSpendUsd } from "../gui/view-model.js";
 import { NeedsYouWatcher } from "./needs-you.js";
 import { PermissionCardWatcher } from "./permission-cards.js";
 import { HostModelGateway, registerGatewayAgent } from "./models.js";
@@ -28,6 +29,7 @@ import { DiscoveryFlow } from "./discovery-controls.js";
 import { folderState, shouldOfferStarter } from "./starter.js";
 import { offerStarterOnce } from "./offer-claim.js";
 import { OpenHook } from "./open-hook.js";
+import { planningRetryFromResume } from "./stopped-retry.js";
 import { offerWelcomeBack, readWelcomeBack, shouldOfferWelcomeBack } from "./welcome-back.js";
 import { XrayFlow } from "./xray-flow.js";
 import { UndoFlow } from "./undo-flow.js";
@@ -154,7 +156,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
 
     // RPC events to the GUI and TUI parts; a no-op until the contract is registered below.
     const emitter: { emit?: (name: string, data: Record<string, unknown>) => Promise<void> } = {};
-    const emitEvent = async (name: "status" | "milestone" | "needsYou" | "permissionCards" | "openPanel" | "openSettings", data: Record<string, unknown>): Promise<void> => {
+    const emitEvent = async (name: "status" | "milestone" | "needsYou" | "permissionCards" | "openPanel" | "openSettings" | "planningRepair", data: Record<string, unknown>): Promise<void> => {
       try {
         await emitter.emit?.(name, data);
       } catch (error) {
@@ -350,6 +352,13 @@ async function setupPlugin(ctx: PluginSetupContext) {
               return;
             }
           }
+          // A planning run that stopped is still waiting. Post the same Retry card the failure ended with, in this chat.
+          const retry = planningRetryFromResume(await client.call("resume.status", {}, { timeoutMs: 15_000 }).catch(() => null));
+          if (retry) {
+            await speak(sessionID, await turns.retryOffer(retry.message, "reopen:planning")).catch((error: unknown) => {
+              log("open_hook.retry_failed", { error: String(error) });
+            });
+          }
           // X-Ray does not start on open (owner decision): it runs on `/xray` or a `workspace.scan` request only.
         } catch (error) {
           log("open_hook.failed", { error: String(error) });
@@ -361,15 +370,27 @@ async function setupPlugin(ctx: PluginSetupContext) {
     };
 
     // An EF turn or command names this folder's project for the first time: the opening hook runs for that session.
-    projects.onSessionOpened = (sessionID) => void openFolder(sessionID);
+    // A chat of this project that opens joins the project's live planning view, even when the run started elsewhere (B10).
+    projects.onSessionOpened = (sessionID) => {
+      void openFolder(sessionID);
+      live.attach(sessionID);
+    };
 
     // Planning failed and nothing has started since: the header says so (the daemon still reports the discovery phase).
     let planningStopped = false;
+    const repair = createPlanningRepairModel();
+    let repairJson = "";
     client.on("event", (event: HarnessdEvent) => {
       if (!ours(event)) return;
       const payload = (event.payload ?? {}) as Record<string, unknown>;
       if (event.type === "pipeline.failed") planningStopped = true;
       else if (event.type === "pipeline.plan_preview" || (event.type === "pipeline.stage" && payload.status === "started" && payload.stage !== "discovery")) planningStopped = false;
+      repair.apply(event);
+      const next = JSON.stringify(repair.block);
+      if (next === repairJson) return;
+      repairJson = next;
+      if (repair.block.passLine === null && repair.block.gaps.length === 0 && repair.block.filesLine === null && repair.block.stopped === null) return;
+      void emitEvent("planningRepair", repair.block as unknown as Record<string, unknown>);
     });
     const handlers = createRpcHandlers({
       client,
@@ -390,7 +411,10 @@ async function setupPlugin(ctx: PluginSetupContext) {
     // The status a window sees also drives the budget park: a new park gets one form, and an unparked budget clears it.
     const currentStatus = async () => {
       const value = await handlers.status();
-      lastSpendUsd = typeof value.budget?.usdSpent === "number" ? value.budget.usdSpent : lastSpendUsd;
+      // Header and progress lines share the project ledger total (`spentMicroUsd`), not `budget.usdSpent`.
+      // Unknown (null) must not become 0. A confirmed ledger zero is a real 0.
+      const ledgerUsd = progressSpendUsd(value);
+      if (ledgerUsd !== null) lastSpendUsd = ledgerUsd;
       observePark(value);
       return value;
     };
@@ -417,6 +441,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       status: async () => (await currentStatus()) as never,
       retryDaemon: async () => (await handlers.retryDaemon()) as never,
       retryRun: async (input) => (await handlers.retryRun(input)) as never,
+      acceptWarnings: async () => (await handlers.acceptWarnings()) as never,
       snapshot: async () => (await handlers.snapshot()) as never,
       projects: async () => (await handlers.projects()) as never,
       setForeground: async (input) => (await handlers.setForeground(input)) as never,

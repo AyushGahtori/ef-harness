@@ -1,3 +1,4 @@
+import { withDerivedContracts } from "./architecture-contracts.js";
 import { DEFAULT_ARCHITECT_INPUT_BUDGET_CHARS, fitArchitectInput } from "./architecture-input-budget.js";
 import { humanizeSlug, type PipelineActivitySink } from "./pipeline-activity.js";
 import { SYSTEM_ARCHITECT_PROMPT_ENTRY } from "../prompts/system-architect.js";
@@ -349,8 +350,13 @@ export class ArchitectureStage {
       }
 
       new SkeletonLockEnforcer().lock(store, timestamp);
-      const nodes = store.listNodes();
+      const listed = store.listNodes();
       const edges = store.listEdges();
+      const completed = withDerivedContracts(listed);
+      const nodes = completed.nodes;
+      if (completed.added.length > 0) {
+        this.onLog?.("info", "architecture.contracts.completed", { count: completed.added.length });
+      }
 
       try {
         this.persistToStateDb(nodes, edges, timestamp);

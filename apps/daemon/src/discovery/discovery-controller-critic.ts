@@ -8,6 +8,7 @@ import {
   type OpeningReviewResult,
   type ProjectLocalCriticQuestion,
 } from "@ef-harness/discovery";
+import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
 import { type ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { DiscoveryController } from "./discovery-controller.js";
 import {
@@ -162,6 +163,8 @@ export async function runProjectLocalCriticIfNeeded(
   startedAt = self.now(),
   sourceTurnIds: readonly string[] = [],
 ): Promise<void> {
+  const plan = readPersistedPlan(runtime.stateDb);
+  if (plan.status === "rejected" || plan.status === "ready") return;
   const decisions = runtime.discovery.repo.listDecisions();
   const settledSummary = decisions
     .filter((d) => d.fields.status === "settled")

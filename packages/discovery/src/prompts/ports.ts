@@ -601,16 +601,17 @@ export function buildPromptEnvelope(input: {
     const source = escapeUntrusted(block.source).replaceAll('"', "&quot;");
     return `<data source="${source}">\n${escapeUntrusted(block.text)}\n</data>`;
   };
-  const stableParts: string[] = [];
-  if (input.userText !== undefined) {
-    stableParts.push(`<user>\n${escapeUntrusted(input.userText)}\n</user>`);
-  }
+  // Instruction first (the cache prefix). The newest user text is last, so a new turn does not change the prefix.
+  const stableParts: string[] = [instruction];
   for (const block of input.stableData ?? []) stableParts.push(dataBlock(block));
-  const volatileParts = [...(input.data ?? []).map(dataBlock), instruction];
+  const volatileParts = (input.data ?? []).map(dataBlock);
+  if (input.userText !== undefined) {
+    volatileParts.push(`<user>\n${escapeUntrusted(input.userText)}\n</user>`);
+  }
   const stable = stableParts.join("\n");
   const volatile = volatileParts.join("\n");
   return {
-    text: stable.length > 0 ? `${stable}\n${volatile}` : volatile,
+    text: volatile.length > 0 ? `${stable}\n${volatile}` : stable,
     stable,
     volatile,
     instruction,

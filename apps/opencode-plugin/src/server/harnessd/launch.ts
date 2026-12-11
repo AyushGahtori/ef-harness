@@ -7,11 +7,14 @@ import path from "node:path";
 import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js";
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
+import { ProfileMismatchError, otherServedProfile } from "./profile-check.js";
 import { bootGraceMs, isAlive, liveDaemonPid, readFatalSince, startAndAwaitDaemon, tryAcquireSpawnLock } from "./spawn-guard.js";
 
 export interface DaemonProbe {
   readonly daemonVersion: string;
   readonly pid: number;
+  /** Set when the pipe answers for another profile (the daemon is not used). */
+  readonly servedProfile?: string;
 }
 
 /** One short-lived `session.hello`. Null when nothing is listening, the token is missing or auth fails. */
@@ -29,7 +32,8 @@ export async function probeDaemon(config: EfPluginConfig, timeoutMs = 1_500): Pr
     await client.start();
     const hello = client.hello;
     if (!hello) return null;
-    return { daemonVersion: hello.daemonVersion, pid: hello.pid ?? 0 };
+    const servedProfile = otherServedProfile(hello.profile, config.profileDir);
+    return { daemonVersion: hello.daemonVersion, pid: hello.pid ?? 0, ...(servedProfile !== null ? { servedProfile } : {}) };
   } catch {
     return null;
   } finally {
@@ -191,12 +195,53 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 export type LaunchOutcome = "reused" | "started" | "restarted";
 
+/** How long the plugin waits for another launcher's ready.json and pipe before it starts its own daemon. */
+export const PEER_READY_WAIT_MS = 20_000;
+
+export interface PeerWaitDeps {
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
+  /** True when this profile's harnessd.ready.json exists. */
+  readonly readyFile: () => boolean;
+  readonly pipeOpen: () => Promise<boolean>;
+  readonly probe: () => Promise<DaemonProbe | null>;
+}
+
+/**
+ * Waits up to 20s for ready.json and a pipe that answers this profile, including the profile check.
+ * Returns the daemon when both are up. Returns null when the wait ends with no ready file, so the caller may spawn once.
+ * A ready file that never answers does not spawn a second daemon.
+ */
+export async function waitForPeerDaemon(deps: PeerWaitDeps): Promise<DaemonProbe | null> {
+  const deadline = deps.now() + PEER_READY_WAIT_MS;
+  let readySeen = false;
+  while (deps.now() < deadline) {
+    const ready = deps.readyFile();
+    if (ready) readySeen = true;
+    if (ready && (await deps.pipeOpen())) {
+      const answer = await deps.probe();
+      if (answer?.servedProfile !== undefined) throw new ProfileMismatchError(answer.servedProfile);
+      if (answer) return answer;
+    }
+    const remaining = deadline - deps.now();
+    if (remaining <= 0) break;
+    await deps.sleep(Math.min(200, remaining));
+  }
+  if (readySeen || deps.readyFile()) {
+    throw new Error("harnessd ready.json is present but the daemon did not answer within 20s; no second daemon was started");
+  }
+  return null;
+}
+
 /**
  * Make sure a harnessd matching this plugin is listening. Port of the desktop launcher's `ensureHarnessd`:
  * a version mismatch parks the old daemon and starts the one we ship; a missing daemon is started.
  * The daemon is started detached so closing OpenCode never stops a build.
  */
 export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Promise<{ probe: DaemonProbe; outcome: LaunchOutcome }> {
+  // A pipe that answers for another profile is refused before anything is spawned: a second daemon could not take the lock anyway.
+  const answered = await probeDaemon(config).catch(() => null);
+  if (answered?.servedProfile !== undefined) throw new ProfileMismatchError(answered.servedProfile);
   let outcome: LaunchOutcome = "reused";
   const current = await verifyPipeHolder(config, {
     probe: () => probeDaemon(config),
@@ -234,6 +279,24 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
     outcome = "restarted";
   } else {
     outcome = "started";
+    // ef may already be starting this profile. Wait for its ready file and pipe before spawning another daemon.
+    const peer = await waitForPeerDaemon({
+      now: () => Date.now(),
+      sleep,
+      readyFile: () => {
+        try {
+          return fs.existsSync(path.join(config.profileDir, "harnessd.ready.json"));
+        } catch {
+          return false;
+        }
+      },
+      pipeOpen: () => pipeAccepts(config.pipePath),
+      probe: () => probeDaemon(config),
+    });
+    if (peer) {
+      log("launch.reused", { pid: peer.pid, version: peer.daemonVersion, waited: true });
+      return { probe: peer, outcome: "reused" };
+    }
   }
   const next = await startAndAwaitDaemon({
     spawn: () => spawnDaemon(config, log),

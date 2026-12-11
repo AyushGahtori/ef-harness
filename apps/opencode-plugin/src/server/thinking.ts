@@ -64,7 +64,9 @@ export function statusHeader(event: HarnessdEvent): string | null {
 }
 
 /** Event types a follow turn prints through LiveProgress; the Thinking header skips them there so no line appears twice. */
-export const isLiveProgressType = (type: string): boolean => type.startsWith("pipeline.") || type.startsWith("canvas.");
+const PLANNING_REPAIR_TYPES = new Set(["planning.repair.pass", "planning.gap", "planning.files_changed"]);
+export const isLiveProgressType = (type: string): boolean =>
+  type.startsWith("pipeline.") || type.startsWith("canvas.") || PLANNING_REPAIR_TYPES.has(type);
 
 export interface ThoughtDelta {
   readonly kind: "reasoning" | "output";

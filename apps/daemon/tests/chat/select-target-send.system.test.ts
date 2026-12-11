@@ -71,6 +71,8 @@ beforeAll(async () => {
     handshakeMs: 500,
   });
   await daemon.hello();
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ef-select-ws-"));
+  await daemon.call("project.open", { workspaceDir: workspace });
 });
 
 afterAll(async () => {

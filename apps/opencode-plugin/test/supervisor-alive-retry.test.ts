@@ -79,7 +79,7 @@ describe("automatic retries while a daemon pid is alive", () => {
     supervisor.dispose();
   });
 
-  it("the default cap is 8 automatic attempts", async () => {
+  it("the default cap is 5 automatic attempts (plan 24, item 4)", async () => {
     const fixed = config();
     const counter = { launches: 0 };
     const supervisor = new DaemonSupervisor({
@@ -96,8 +96,8 @@ describe("automatic retries while a daemon pid is alive", () => {
     });
     await supervisor.ensureReady().catch(() => undefined);
     await clock.advance(200);
-    expect(counter.launches).toBe(8);
-    expect(supervisor.snapshot.maxAutoAttempts).toBe(8);
+    expect(counter.launches).toBe(5);
+    expect(supervisor.snapshot.maxAutoAttempts).toBe(5);
     supervisor.dispose();
   });
 

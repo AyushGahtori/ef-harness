@@ -46,7 +46,7 @@ import {
   planningDeadlineFor,
 } from "./planning-stage-support.js";
 import { repairRequirementLinks } from "./planning-gate-repair.js";
-import { FeaturePlanUnrecoverableError, PlanningProviderMissingError } from "./planning-feature-model.js";
+import { FeaturePlanUnrecoverableError, PlanningProviderMissingError, startAuthorTaskDetailsForStage } from "./planning-feature-model.js";
 import { SavedProviderKeyUnavailableError } from "../connections/usage-and-keys.js";
 import {
   createRequirementGroupIdAllocator,
@@ -618,10 +618,14 @@ export async function run(
 
   // Task author: runs once the feature plans are committed and before the graph compiles.
   if (input.skipTaskAuthor !== true) {
-    await self.authorTaskDetails(featurePlans, masterPlan, {
-      useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
-      parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
-    });
+    if (signal.aborted) return cancelled();
+    await startAuthorTaskDetailsForStage(self, () =>
+      self.authorTaskDetails(featurePlans, masterPlan, {
+        useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
+        parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
+        signal,
+      }),
+    );
   }
 
   if (self.deadlineReached(deadlineAt)) {
@@ -741,7 +745,9 @@ export async function run(
     });
   }
   const completenessOutcome =
-    completenessSplit.blocking.length + softFailing.length > 0 ? completenessOutcomeOf(completenessSplit.blocking, softRepairsOf(softFailing)) : null;
+    completenessSplit.blocking.length + softFailing.length > 0
+      ? completenessOutcomeOf(completenessSplit.blocking, softRepairsOf(softFailing), softFailing)
+      : null;
 
   // WP13: tasks that contradict the architecture (routes outside the contracts, duplicate owners, Next.js layout). Warnings only.
   const contradictionTasks = plannedTasksForContradictions(featurePlans);

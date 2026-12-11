@@ -1,8 +1,14 @@
 import type { FeaturePlanDocument, PlannedTask } from "@ef-harness/planner";
 import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 
-/** How many times planning re-plans only the features the traceability gate named, before it stops with a visible error. */
-export const MAX_GATE_REPAIR_ATTEMPTS = 2;
+/** Repair passes that patch the current plans. Replaces a full feature redesign (`MAX_GATE_REPAIR_ATTEMPTS` was 2). */
+export const MAX_REPAIR_PASSES = 3;
+
+/** Repair spend may not exceed this fraction of the first planning pass's spend. */
+export const REPAIR_SPEND_CAP_RATIO = 0.5;
+
+/** The cap never drops below this, so a cheap resumed first pass does not leave a retry with no repair budget. */
+export const REPAIR_SPEND_FLOOR_MICRO_USD = 100_000;
 
 export interface RequirementLinkRepair {
   readonly featureId: string;

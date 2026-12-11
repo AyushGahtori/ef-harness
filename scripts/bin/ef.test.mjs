@@ -604,7 +604,8 @@ describe("launch log and early-death watch", () => {
     const sibling = path.join(path.resolve(WIN_REPO, "..", "ef-harness-app"), "packages", "desktop", "package.json");
     const { spawnImpl, calls } = scriptedSpawn({ output: "An entry point is required in the electron vite main config\n", exitCode: 1, log });
     const errs = [];
-    const code = await main(["C:\\Mi Proyecto"], {
+    // The profile is named with --profile: a profile inherited from the shell is refused without it (plan 24, item 2).
+    const code = await main(["--profile", profile, "C:\\Mi Proyecto"], {
       platform: "win32",
       cwd: WIN_REPO,
       repoRoot: WIN_REPO,

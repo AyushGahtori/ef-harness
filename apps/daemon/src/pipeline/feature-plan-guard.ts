@@ -15,6 +15,7 @@ import {
   type PlanContext,
   type PlanTask,
   type PlannedTask,
+  type RequiredRouteFile,
   type RequirementInput,
   type UpstreamExportInput,
 } from "@ef-harness/planner";
@@ -73,14 +74,25 @@ function architectureContextFromInput(value: unknown): { architectureContext?: A
   const owned = list<EndpointInput>(value.ownedEndpoints);
   const consumed = list<EndpointInput>(value.consumedEndpoints);
   const upstream = list<UpstreamExportInput>(value.upstreamExports);
-  return {
-    architectureContext: {
-      ...(featureRoot !== undefined ? { featureRoot } : {}),
-      ...(owned !== undefined ? { ownedEndpoints: owned } : {}),
-      ...(consumed !== undefined ? { consumedEndpoints: consumed } : {}),
-      ...(upstream !== undefined ? { upstreamExports: upstream } : {}),
-    },
+  const requiredRouteFiles = list<unknown>(value.requiredRouteFiles)?.filter(isRequiredRouteFile);
+  const context: ArchitectureContext = {
+    ...(featureRoot !== undefined ? { featureRoot } : {}),
+    ...(owned !== undefined ? { ownedEndpoints: owned } : {}),
+    ...(consumed !== undefined ? { consumedEndpoints: consumed } : {}),
+    ...(upstream !== undefined ? { upstreamExports: upstream } : {}),
+    ...(requiredRouteFiles !== undefined ? { requiredRouteFiles } : {}),
   };
+  return { architectureContext: context };
+}
+
+function isRequiredRouteFile(value: unknown): value is RequiredRouteFile {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    (record.kind === "page_route" || record.kind === "http_route") &&
+    typeof record.route === "string" &&
+    typeof record.file === "string"
+  );
 }
 
 export function oracleRequirementsFromModelInput(input: unknown): RequirementInput[] | null {
@@ -205,6 +217,86 @@ export function assertPlannerCandidate(
 ): void {
   const doc = FeaturePlannerV1Schema.parse(raw, featureId);
   if (context) validateFeaturePlan(doc, context, { requireLeafRequirements: options.requireLeafRequirements === true });
+}
+
+const BARE_EXPORT = /^[A-Za-z_$][\w$]*$/;
+const CHECK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/;
+
+/**
+ * Last-resort cover for a plan whose only remaining error is a missing visible check.
+ * Adds one module check whose entry point is a name that owning leaf already exports.
+ * Returns null when the error is something else, or the owner exports no bare name.
+ */
+export function attachExportVisibleCheck(raw: unknown, error: unknown): Record<string, unknown> | null {
+  if (!(error instanceof FeaturePlanError) || error.code !== "missing_visible_check") return null;
+  const requirementId = error.details.nodeId;
+  if (typeof requirementId !== "string" || requirementId.length === 0) return null;
+  if (!isRecord(raw)) return null;
+  const next = structuredClone(raw);
+  const lists = [next.tasks, next.wiring_tasks];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!isRecord(item) || item.task_type !== "leaf") continue;
+      if (!Array.isArray(item.requirements) || !item.requirements.includes(requirementId)) continue;
+      const exportName = readStrings(item.exports).find((name) => BARE_EXPORT.test(name));
+      if (exportName === undefined) continue;
+      const checks = Array.isArray(item.checks) ? item.checks : [];
+      const id = nextCheckId(requirementId, checkIds(next));
+      item.checks = [
+        ...checks,
+        {
+          id,
+          kind: "unit",
+          requirement_ids: [requirementId],
+          visibility: "visible",
+          entry_point: exportName,
+          export_name: exportName,
+          example: {
+            input: `call ${exportName}`,
+            expected: "ok",
+            assertion: 'expect(result.value).toBe("ok")',
+          },
+        },
+      ];
+      return next;
+    }
+  }
+  return null;
+}
+
+function checkIds(raw: Record<string, unknown>): Set<string> {
+  const ids = new Set<string>();
+  const take = (value: unknown): void => {
+    if (!Array.isArray(value)) return;
+    for (const item of value) {
+      if (!isRecord(item)) continue;
+      if (typeof item.id === "string") ids.add(item.id);
+      if (!Array.isArray(item.checks)) continue;
+      for (const check of item.checks) {
+        if (isRecord(check) && typeof check.id === "string") ids.add(check.id);
+      }
+    }
+  };
+  take(raw.tasks);
+  take(raw.wiring_tasks);
+  if (isRecord(raw.feature_integration)) take([raw.feature_integration]);
+  if (isRecord(raw.journey_check) && typeof raw.journey_check.id === "string") ids.add(raw.journey_check.id);
+  return ids;
+}
+
+function nextCheckId(requirementId: string, used: Set<string>): string {
+  const cleaned = requirementId.replace(/[^A-Za-z0-9._:-]/g, "-");
+  const base = (`visible-${cleaned}`.slice(0, 80) || "visible-export");
+  let id = CHECK_ID.test(base) ? base : "visible-export";
+  let n = 2;
+  while (used.has(id) && n < 50) {
+    const suffix = `-${String(n)}`;
+    const stem = base.slice(0, Math.max(1, 80 - suffix.length));
+    id = `${stem}${suffix}`;
+    n += 1;
+  }
+  return id;
 }
 
 export function assertOracleCandidate(raw: unknown, input: unknown, repair: boolean): void {

@@ -41,6 +41,7 @@ export {
   briefMentionsExistingCode,
   existingCodeQuestion,
   isCrowdedFolder,
+  isPlanningResumeText,
   parseExistingCodeAnswer,
   settleExistingCodeAnswer,
   type ExistingCodeChoice,

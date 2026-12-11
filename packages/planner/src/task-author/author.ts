@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import { buildTaskContextPacket, type AuthorWorld, type TaskContextPacket } from "./context-packet.js";
 import { deterministicTaskDetail } from "./deterministic.js";
+import { InternalIdError, assertNoInternalIds } from "./internal-ids.js";
 import { TASK_AUTHOR_PROMPT_VERSION } from "./prompt.js";
 import { TASK_DETAIL_SCHEMA, parseTaskDetail, type TaskDetail } from "./schema.js";
 import { validateTaskDetail, validationContextFor } from "./validate.js";
@@ -62,6 +63,8 @@ export interface AuthorTasksInput {
    * is cut short (a stall, a crash, a stop) loses no paid model work. An error thrown here never fails the run.
    */
   readonly onAuthored?: (task: AuthoredTask) => void;
+  /** When aborted, authoring stops before the next model call. */
+  readonly signal?: AbortSignal;
 }
 
 /** `sha256(packet + prompt_version)`: the cache key stored in `task.fields.detail_hash`. */
@@ -97,7 +100,9 @@ export function featureRecordsOf(packets: readonly TaskContextPacket[]): Feature
 
 export function featurePart(packet: TaskContextPacket, records?: FeatureRecords): string {
   const body = records === undefined ? packet.feature : { ...packet.feature, ...records };
-  return `Feature context (same for every task of this feature):\n${JSON.stringify(body)}`;
+  const text = `Feature context (same for every task of this feature):\n${JSON.stringify(body)}`;
+  assertNoInternalIds(text);
+  return text;
 }
 
 /** With feature records, the task part names contracts, entities and rules by id; their text is in the feature part. */
@@ -111,7 +116,9 @@ export function taskPart(packet: TaskContextPacket, withRecords = false): string
         citable: undefined,
       }
     : packet.task;
-  return `Write task-detail@1 for this task.\n${JSON.stringify(body)}`;
+  const text = `Write task-detail@1 for this task.\n${JSON.stringify(body)}`;
+  assertNoInternalIds(text);
+  return text;
 }
 
 /**
@@ -140,6 +147,7 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
     }
     return out;
   }
+  input.signal?.throwIfAborted();
   const first = pending[0];
   if (first === undefined) return out;
   const parent = port.open(first.packet.shared);
@@ -155,13 +163,14 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
   let next = 0;
   const worker = async (): Promise<void> => {
     for (;;) {
+      input.signal?.throwIfAborted();
       const index = next;
       next += 1;
       const item = pending[index];
       if (item === undefined) return;
       const feature = featureNodes.get(item.packet.feature.featureId);
       if (feature === undefined) continue;
-      const authored = await authorOne(world, item.packet, item.hash, feature.fork(`task:${item.task.id}`), input.onFallback);
+      const authored = await authorOne(world, item.packet, item.hash, feature.fork(`task:${item.task.id}`), input.onFallback, input.signal);
       out.set(item.task.id, authored);
       try {
         input.onAuthored?.(authored);
@@ -204,7 +213,12 @@ async function authorOne(
   hash: string,
   node: TaskAuthorNode,
   onFallback: ((taskId: string, reason: string) => void) | undefined,
+  signal?: AbortSignal,
 ): Promise<AuthoredTask> {
+  const stop = (): void => {
+    signal?.throwIfAborted();
+  };
+  stop();
   const taskId = packet.task.task.id;
   const meta: TaskAuthorCallMeta = { taskId, featureId: packet.feature.featureId };
   const context = validationContextFor(world, taskId);
@@ -214,6 +228,8 @@ async function authorOne(
     onFallback?.(taskId, reason);
     return derived(taskId, packet, hash, calls, repairs, reason);
   };
+  const aborted = (error: unknown): boolean =>
+    signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
   const check = (raw: Record<string, unknown>): { detail: TaskDetail } | { problems: string[] } => {
     const parsed = parseTaskDetail({ ...raw, schema: TASK_DETAIL_SCHEMA, basis: "model" });
     if (parsed.detail === null) return { problems: [...parsed.errors] };
@@ -221,11 +237,13 @@ async function authorOne(
     return problems.length === 0 ? { detail: parsed.detail } : { problems };
   };
   try {
+    stop();
     calls += 1;
     let base = await node.ask(taskPart(packet, true), meta);
     if (base === null) return fail("the model returned no JSON object");
     let verdict = check(base);
     while ("problems" in verdict && repairs < MAX_TASK_AUTHOR_REPAIRS) {
+      stop();
       repairs += 1;
       calls += 1;
       const response = await node.repair(verdict.problems, meta);
@@ -244,6 +262,7 @@ async function authorOne(
     if ("problems" in verdict) return fail(verdict.problems.join("; "));
     return { taskId, detail: verdict.detail, basis: "model", hash, cached: false, modelCalls: calls, repairs };
   } catch (error) {
+    if (aborted(error) || error instanceof InternalIdError) throw error;
     return fail(error instanceof Error ? error.message : String(error));
   }
 }

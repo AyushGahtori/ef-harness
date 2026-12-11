@@ -6,7 +6,7 @@ Read 10 December 2026. No source files were changed. No model API was called. Pr
 
 A measured medium swipe-shop plan cost **$1.875** on Sunday 6 December 2026 (143 DeepSeek calls, all inside the off-peak window). One clean pass of the same calls, still on `deepseek-v4-pro` with thinking left on, is about **$1.26**. That is already under the $2–3 the owner remembers, and off-peak pricing is already in the number: the same tokens at peak would be about **$3.75**. The remaining gap to under $1 is the task-author wave. Those 77 calls cost **$1.016** by themselves, because they run on `deepseek-v4-pro` with thinking on, and **76% of their output tokens are reasoning**. Turning thinking off for that role, and keeping the strong model for architecture and feature planning, brings one pass to about **$0.65**. Moving only the task author to `deepseek-flash` brings one pass to about **$0.54**. Against the measured $1.875, that is **$1.22–$1.34 less (65–71%)**. Against the $1.26 one-pass bill, it is **$0.61–$0.72 less (48–57%)**.
 
-The named Swipe Shop project `proj-4c425a26763e13b9` has no surviving usage rows (see Not checked). The $2.27 figure in `docs/handoff/15-planning-quality-fix-plan.md` was not recomputed. The ledger below is `proj-c07d2b4023561da4` ("shoping tinder", Desktop `\tinder`): same product shape, 77 task-author calls, full token splits, price table `2026.12-deepseek-offpeak`.
+The ledger below is `proj-c07d2b4023561da4` ("shoping tinder", Desktop `\tinder`): 77 task-author calls, full token splits, price table `2026.12-deepseek-offpeak`. The Swipe Shop project `proj-4c425a26763e13b9` is a second ledger, **$2.276** across 199 calls (9–10 December), measured later from `run-logs-2026-12-10-2240\harnessd.jsonl`. How its repair loop spent that money is in [Completeness-gate repair](#completeness-gate-repair).
 
 ## Official prices (10 December 2026)
 
@@ -174,6 +174,107 @@ Savings below are for this measured day unless the row says "one pass". One pass
 - **quality risk:** high if repairs are removed. None for the schema-example fix.
 - **confidence:** CONFIRMED for the dollars. LIKELY that the lint repairs were doing useful work.
 
+## Completeness-gate repair
+
+Added 11 December 2026. This is the planning loop the owner described: a feature planner, a task writer, a program that checks the plan, then a repair. The check is against the current code and against the Swipe Shop log (`proj-4c425a26763e13b9`, 199 calls, **$2.276**).
+
+### What one planning pass does
+
+1. **Feature planner**, one call per feature, `deepseek-v4-pro`, effort `max`. On Swipe Shop that was 9 features (Core, Auth, TestOps, Catalog, Engagement, Onboarding, Swipe-Deck, Matches, Checkout): 9 calls, **$0.369** (mean **$0.041**). Four in-feature patch repairs at effort `low` added **$0.015**.
+2. **Task writer**, one call per task, same model, effort `high`. The first wave was 67 writes plus 15 patch repairs, **$1.159**. Mean successful write **$0.016**. About three quarters of those output tokens are reasoning, same shape as the Sunday run.
+3. **Plan checker**, no model. `checkPlanCompleteness` in `packages/planner/src/graph-compiler/plan-completeness-gate.ts`. G1 a contract has no producing task. G2 a page or route has no task that writes its file. G3 a task is still a `LEAFGROUP`. G6 a capability has no task. G7 a risk or quality target names no task. G8 operations fields are empty. Those six stop the run. G4 (a missing dependency edge) and G5 (a check entry point, including a module check that expects a sentence) are warnings. The only G5 that triggers a repair is a bare name no task exports (`planning-plan-gate.ts:25-38`).
+4. **Repair**, up to two times (`MAX_GATE_REPAIR_ATTEMPTS = 2` in `planning-gate-repair.ts:4`). The loop is `pipeline-orchestrator-execute.ts:695-710`.
+
+The three example gaps map onto those rules as follows.
+
+| Gap | Rule in the code | Does it send the feature back? |
+| --- | --- | --- |
+| The home page `/` has no task that builds it, filed under Auth | G2. The message is `page_route / has no task writing src/app/page.tsx` when the route's architecture node is Auth (`plan-completeness-gate.ts:196-205`). The owner-facing line is `the / page` (`planning-plan-gate.ts:289-293`). | Yes. Only the feature that owns that route. |
+| `POST /api/deck/swipe` is not in the API list, filed under Deck | This is the feature-plan validator, not the completeness gate: `Check … calls …, which is not an owned or consumed endpoint` (`packages/planner/src/feature-plan/validate-plan.ts:256`). It runs inside step 1, on that feature's own call. | It asks that feature for a patch (effort `low`, up to two tries, `planning-feature-model.ts:351`). It does not start the other features again. |
+| A Catalog check expects a sentence instead of a result | G5: `check … is a module check but expects a prose sentence` (`plan-completeness-gate.ts:237-238`). | No. That G5 is a warning. Catalog is not re-planned for it. |
+
+### The repair does not send every feature back
+
+`completenessOutcomeOf` (`planning-plan-gate.ts:335-354`) groups blocking failures by `featureId` and skips `phase0` and `phase0-foundation`. The orchestrator deletes only those ids from `completedFeatures`, plus any feature that owns a task the traceability compiler named (`offendingFeatureIds`, `planning-gate-repair.ts:56-66`). The next `planOnce` hits `cachedFeatureStillMatches` (`planning-stage-support.ts:456-459`) and logs `planning.feature.resumed_from_checkpoint` for everyone else. Those features make no feature-planner call.
+
+The Swipe Shop log agrees. There is no `planning.gate_repair` line. Feature planner at `max` ran **9 times, once**. After the first pass stalled ("Planning is taking longer than expected") and, later, after `traceability_gate_failed`, both retries resumed all 9 features from the checkpoint. They did not pay for a second design of Auth, Catalog, and the rest.
+
+What the retries did pay for is task writes. After the checkpoint resumes:
+
+| When (UTC) | Task-author calls | $ | Why they ran |
+| --- | ---: | ---: | --- |
+| 9 Dec 21:41–22:45, first pass | 82 (67 high, 15 low) | 1.159 | The original task wave, plus patch repairs |
+| 9 Dec 23:00–23:02 | 14 (8 high, 6 low) | 0.154 | Retry after the stall. Features were resumed. Tasks that had fallen back (`LEAFGROUP-`, `fetch failed`) were written again |
+| 10 Dec 08:44–08:52 | 18 (9 high, 9 low) | 0.319 | Retry after the traceability failure. Same: features resumed, a handful of tasks rewritten, several `terminated` after a gateway retry |
+
+Those two retries are **$0.473**, 21% of the $2.276, on top of a first pass that already included its own repairs. They are not a second copy of all 9 feature designs.
+
+The failure that stopped Swipe Shop was the old traceability compiler, not G2: "Tasks lack a requirement: auth-session-cookie, auth-session-route, …" and "Leaf task auth-firebase-admin declares 5 responsibilities". Current code answers that without a model. `repairRequirementLinks` (`planning-gate-repair.ts:20-52`) attaches an existing requirement id before the task author runs, and `leafResponsibilities` (`planning-gate-repair.ts:87-88`) reports one responsibility, the task goal, however many behaviors the plan lists. The unit test is built from that Auth plan (`planning-gate-repair.test.ts:31-32`). A run on today's code should not re-plan the shop to fix those two messages.
+
+### What a named feature still pays
+
+When the gate does name a feature, the live path redesigns it. It does not patch it.
+
+The gap list is stored on `gateRepairNotes` and appended only on the adapter path, as a second user message: "The last plan failed these checks. Fix each one" (`planning-feature-model.ts:250-252`). A real daemon uses sessions (`featureSessionFactory`, line 380: `if (sessionFactory !== undefined) return await runWithSession`). That path asks with `serializeForPrompt(originalInput)` only (lines 326-332). The previous plan and the gap list are not in the prompt. `fresh()` (lines 430-440) also closes any existing conversation for that feature, so the model cannot continue from the answer it already gave. The new call is `taskProfile: { kind: "planning", criticality: "critical" }`, and planning roles keep their own effort (`model-gateway.ts:1260-1266`), which for `featurePlanner` is `max` (`model-gateway.ts:2493`).
+
+Then `authorTaskDetails` runs for every task (`planning-stage-run.ts:619-624`). A task whose packet hash is unchanged makes no call (`author.ts:177-185`). A replanned feature changes that hash, so every task of that feature is written again at effort `high`. A task in another feature is rewritten only when its packet changes, which happens if it lists the replanned task as upstream or downstream (`context-packet.ts:156-158`). The wave-architecture step that runs at the start of every `planOnce` is the deterministic JIT synthesizer (`feature-arch/project-state.ts:50`). It does not call the model.
+
+Priced from the Swipe Shop means:
+
+| Repair shape | Feature planner | Task writer | Together |
+| --- | ---: | ---: | ---: |
+| One feature, full redesign at `max`, then its tasks rewritten (about 7 of the 67 writes) | $0.041 | $0.11 | **about $0.15** |
+| Three features with a gap (Auth, Deck, Catalog), same treatment | $0.123 | $0.33 | **about $0.45** |
+| All 9 features sent back, which the current loop does not do | $0.369 | $1.060 | **$1.43**, almost the whole first planning pass ($1.54 of feature planner + task writer) |
+
+A patch is the `low` calls already in the log: feature-planner patches averaged **$0.0038**, task-author patches in the first wave averaged **$0.0066**. Patching the one feature that owns the gap, and leaving the other features' tasks on disk, is about **$0.01** instead of **$0.15** for a full redesign of that feature, and instead of **$1.43** if every feature were sent back.
+
+### The change that matches the cheaper repair
+
+In `runWithSession` (`planning-feature-model.ts:318`), when `gateRepairNotes[featureId]` is non-empty, do not open a fresh session and do not send the original brief alone. Continue the feature's existing session with `session.repair`, and put two things in the instruction: the gap lines, and the current feature plan. Set the effort to `low` for that call (`patch_repair` already does this on the in-feature validator loop). In `authorTaskDetails`, skip every task whose feature was not in the offender list and whose packet hash is unchanged. That last skip already exists; the missing piece is not regenerating the feature plan from scratch, so the hash stays stable for every feature that had no gap.
+
+Quality risk of patching instead of redesigning is low for a missing page task or a route that needs one added name. It is high if the gap means the feature's split is wrong and a patch would paper over it. The gate message should stay in the prompt either way, which it does not on the session path today.
+
+## Other loops that respend
+
+Same log, same question: where else does a small failure, or a check that could have been a patch, pay for a large model call again. Dollars are Swipe Shop (`$2.276` total). Task-author reasoning on the first wave is already F1 and is not repeated here.
+
+### The task writer keeps going after the run has already failed
+
+At 22:41:08 UTC the stage was failed with "Planning is taking longer than expected." In the next 10 minutes the log still records **27 task-author calls, $0.360**. Across the whole file, **59 of 114 task-author calls, $0.832**, are timestamped after that failure. $0.360 is the run that had already been declared dead. The other **$0.473** is the two later retries (23:02 and 08:47), which resumed all 9 features from the checkpoint and still rewrote tasks, because those tasks had not been stored.
+
+`authorTaskDetails` is invoked without the run's abort signal (`planning-stage-run.ts:621-624`). The function accepts `signal` (`planning-feature-model.ts:568`) and the port only forwards it when it is passed (`planning-feature-model.ts:695`). `cancel()` aborts `planningAbort` (`planning-stage.ts:412-413`). The task-author calls never see that abort, so a stall or a stop does not stop the queue. Overlaps BUG-014.
+
+**Fix:** pass `signal` into `authorTaskDetails`, and return before the next task when it is aborted. Do not start a task whose write scope or title contains `LEAFGROUP` (below); store nothing for it until the feature planner has split it.
+
+**Saving:** **$0.36** on this run for the calls after the failure, and the **$0.47** retry only shrinks if the first wave's finished tasks are checkpointed before the stall. Quality risk: none.
+
+### Placeholder tasks are sent to the model, then rejected
+
+The feature planner can emit a task whose write scope is a file named `LEAFGROUP-009.ts`. The task author is then forbidden to write the string `LEAFGROUP-` (`packages/planner/src/task-author/validate.ts:14`) and forbidden to name any file outside that write scope (`validate.ts:22-28`). A real path fails the scope check. The placeholder string fails the phrase check. The call is discarded and a template is stored. The completeness gate then blocks the feature anyway: G3 fires when the title or write scope still contains `LEAFGROUP` (`plan-completeness-gate.ts:211-212`), and task author runs *before* that gate (`planning-stage-run.ts:619` versus the gate further down).
+
+The owner's plan has this exact trio, and the log rejected them on every pass: `task-F-Engagement-LEAFGROUP-009`, `task-F-Onboarding-LEAFGROUP-010`, `task-F-Onboarding-LEAFGROUP-011` (also the fixture in `packages/planner/tests/graph-compiler/plan-completeness-gate.test.ts:56-61`). Each pass paid a task-author call that could not be accepted, and a later repair of that feature redesigns it at effort `max` (the previous section).
+
+**Fix:** do not call the task author for a task whose id, title, or write scope contains `LEAFGROUP`. Fail that feature at G3 first, with the gap list, and patch rather than redesign. Give the feature planner a write scope that is a real path so a later author call can succeed.
+
+**Saving:** the discarded calls on this log are the small `low` repairs matched to those three ids (about **$0.01 to $0.05** each, repeated on three runs). The larger cost is the feature redesign those failures trigger, about **$0.15** per feature from the table above. Quality risk: none. A placeholder task is not a plan.
+
+### Every feature pays a second thinking pass for hidden checks
+
+After the feature planner, `IndependentOracleAuthorSealer` (`packages/planner/src/feature-plan/independent-oracle-author-sealer.ts:45-74`) calls `oracle-author@1` for that feature. The call's profile is `kind: "planning"`, `criticality: "critical"`, so the effort is `max` (`task-model-policy.ts:115-121`). It is supposed to be independent of the task split, which is why it exists. On Swipe Shop that was 9 calls, **$0.070**, and **80,355 of 110,306 output tokens were reasoning** (73%). Three of them then needed a `low` patch because `requirement_ids` was not an array, the same schema miss as the Sunday run. One of the max calls ($0.017, F-TestOps) was followed by a template because the DPAPI key bridge did not start.
+
+**Fix:** keep the separate call, and set its effort to `low` or `off`. It returns a list of checks, not the feature design. Fix the schema example so `requirement_ids` is always an array, which removes the patch.
+
+**Saving:** most of **$0.070**. The reasoning alone is 80,355 × $0.60/1M = **$0.048**. Quality risk: low for turning thinking down on a checklist. High if the oracle is removed and the feature planner grades its own work.
+
+### Same shape, small dollars
+
+These match the pattern and are not worth a redesign by themselves.
+
+- **Research** made 6 calls with one prefix hash and a 4.7% cache hit (`model.stage_tokens` for the stage: 32,912 input, 1,536 hit, **$0.005**). The shared brief was resent six times. One call, or a prefix that hits, is the same fix as F5.
+- **Architecture repair** is already a patch (`buildRepairInstruction` asks for an RFC 6902 patch and the session keeps the draft). The first repair on this run still missed the cache: 43,212 input tokens, 0 hit, 610 output, **$0.030**. The second repair hit 43,136 of 43,645 and cost **$0.006**. Waiting for that prefix to persist, or sending only the patch instruction, is the difference.
+- **Discovery critic** ran 5 times at effort `max`, **$0.024**, with 21,663 reasoning tokens. One critic at the end of discovery is enough. `discovery-controller-critic.ts:305` hard-codes `max`.
+
 ## Off-peak
 
 **Official window, read 10 December 2026** from <https://api-docs.deepseek.com/quick_start/pricing> footnote (2), and the 16 August 2026 change log at <https://api-docs.deepseek.com/updates/>. Off-peak is half of peak for every component (cache hit, cache miss, output), both models. Peak is Monday–Friday 01:00–04:00 UTC and 06:00–10:00 UTC, excluding Chinese public holidays. Weekends and Chinese public holidays are off-peak all day. There is no separate reasoning discount.
@@ -191,7 +292,8 @@ For a machine in UTC+1 those peak windows are 02:00–05:00 and 07:00–11:00 lo
 These are the changes with the most dollars and the least quality risk. F1 and the task-author half of F3 overlap; pick one.
 
 1. **F1.** `taskAuthor` reasoning effort `off`. About **$0.62** on this wave. Risk low. One pass of this project shape lands near **$0.65**, under $1, with architect and feature planner still on v4-pro at `max`.
-2. **F2.** Do not author all 77 tasks after a missing key or a templated feature. About **$0.61** of this day was earlier rejected bursts, and the final $1.16 wave still failed the gate after the F-Deck key fallback. Risk none.
+2. **F2.** Do not author all 77 tasks after a missing key or a templated feature. About **$0.61** of the Sunday run was earlier rejected bursts. Risk none.
+3. **Pass the abort signal into `authorTaskDetails`.** On Swipe Shop, **$0.36** of task-author calls landed after the stage had already failed, and **$0.47** more was a retry of tasks that were never stored. Risk none. Skip `LEAFGROUP` tasks so those calls are not made and then thrown away.
 3. **F3, task author only**, if F1 is declined. Move `taskAuthor` to `deepseek-flash`. About **$0.72**. Risk low. Do not move architect or feature planner.
 4. **Holiday list** in `isDeepSeekOffPeakUtc`. $0 on this run. Stops a 2× bookkeeping error on Chinese public holidays.
 5. **F5.** Put the discovery instruction first and the new user text last. Under **$0.02**. Risk none. Worth doing while touching that prompt, not for the bill.
@@ -214,7 +316,7 @@ Leave feature-planner and architect effort at `max` until a side-by-side plan sa
 
 ## Not checked
 
-- **`proj-4c425a26763e13b9` (Swipe Shop) usage rows.** `%LOCALAPPDATA%\EFHarness-dev\logs\harnessd.jsonl` is two lines from 9 December 2026, 20:49 UTC (listening, then the sandbox probe). No `model call usage recorded`. The dev profile's `global.db` has no projects. The prod log and prod `global.db` contain `proj-c07d2b4023561da4` and `proj-79be44318ea9e0ed` only. Plan files for the shop sit in `Documents\Default Project` (features written 9 December, 23:10–23:31 local) with no `telemetry.db`. The $2.27 in the handoff note was not recomputed.
+- **Swipe Shop profile databases.** The live `%LOCALAPPDATA%` logs still do not hold `proj-4c425a26763e13b9`. The usage rows used above are the copy at `run-logs-2026-12-10-2240\harnessd.jsonl` (199 calls, $2.276). That file has no per-call cache-hit field on every line, so the Sunday run remains the one used for the accounting check.
 - **DeepSeek's own invoice.** The ledger is EF's estimate. It matches the official formula to the micro-USD. It was not compared to the DeepSeek dashboard.
 - **Chinese public holidays in December 2026.** The code ignores them. This run was a Sunday, so the omission does not change it.
 - **An earlier project, `proj-79be44318ea9e0ed`.** The prod jsonl has 159 usage lines totalling $1.584 (2–6 December), many without a cache field. A telemetry backup has 98 receipts totalling $1.166 on price table `2026.11-gateway`, including retired model names `deepseek-chat` and `deepseek-reasoner`. Those 20-call recomputes were not done. `EXTRA_MODEL_RATES` still carries rates for those retired names (`model-gateway.ts:423-440`); they are not on the current price page.

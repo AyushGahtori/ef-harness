@@ -253,14 +253,57 @@ export function taskProfileForWorkerBand(
 }
 
 /**
+ * Mainland China public-holiday dates (the 放假 days, not the 调休 makeup workdays), as UTC calendar dates.
+ * 2026: 国务院办公厅关于2026年部分节假日安排的通知, 国办发明电〔2025〕7号 (2025-11-04).
+ * https://www.gov.cn/zhengce/content/202511/content_7047090.htm
+ * 2027: 国务院办公厅关于2027年部分节假日安排的通知, 国办发明电〔2026〕10号 (2026-11-05).
+ * https://www.gov.cn/zhengce/content/202611/content_7085101.htm
+ * Both years were read from those State Council notices.
+ */
+const CHINA_PUBLIC_HOLIDAYS_UTC: ReadonlySet<string> = expandHolidayRanges([
+  ["2026-01-01", "2026-01-03"],
+  ["2026-02-15", "2026-02-23"],
+  ["2026-04-04", "2026-04-06"],
+  ["2026-05-01", "2026-05-05"],
+  ["2026-06-19", "2026-06-21"],
+  ["2026-09-25", "2026-09-27"],
+  ["2026-10-01", "2026-10-07"],
+  ["2027-01-01", "2027-01-03"],
+  ["2027-02-05", "2027-02-13"],
+  ["2027-04-03", "2027-04-05"],
+  ["2027-05-01", "2027-05-05"],
+  ["2027-06-09", "2027-06-09"],
+  ["2027-09-15", "2027-09-15"],
+  ["2027-10-01", "2027-10-07"],
+]);
+
+function expandHolidayRanges(ranges: readonly (readonly [string, string])[]): ReadonlySet<string> {
+  const dates = new Set<string>();
+  for (const [start, end] of ranges) {
+    const cursor = new Date(`${start}T00:00:00Z`);
+    const last = new Date(`${end}T00:00:00Z`);
+    while (cursor.getTime() <= last.getTime()) {
+      const year = cursor.getUTCFullYear();
+      const month = String(cursor.getUTCMonth() + 1).padStart(2, "0");
+      const day = String(cursor.getUTCDate()).padStart(2, "0");
+      dates.add(`${year}-${month}-${day}`);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+  }
+  return dates;
+}
+
+/**
  * DeepSeek-V4.1-Flash (`deepseek-flash`) off-peak schedule (50% pricing):
  * Peak (100%) is Mon-Fri 01:00-04:00 UTC and 06:00-10:00 UTC only.
- * All other hours and all weekends (Sat/Sun UTC) are off-peak (50%).
+ * All other hours, all weekends (Sat/Sun UTC), and the dated Chinese public holidays above are off-peak (50%).
  */
 export function isDeepSeekOffPeakUtc(timestampMs: number): boolean {
   const date = new Date(timestampMs);
   const day = date.getUTCDay();
   if (day === 0 || day === 6) return true;
+  const holiday = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+  if (CHINA_PUBLIC_HOLIDAYS_UTC.has(holiday)) return true;
   const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
   const inPeakWindow1 = minutes >= 1 * 60 && minutes < 4 * 60;
   const inPeakWindow2 = minutes >= 6 * 60 && minutes < 10 * 60;

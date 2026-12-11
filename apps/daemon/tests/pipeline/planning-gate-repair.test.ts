@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FeaturePlanDocument, PlannedTask } from "@ef-harness/planner";
 import {
-  MAX_GATE_REPAIR_ATTEMPTS,
+  MAX_REPAIR_PASSES,
   gateTaskIds,
   leafResponsibilities,
   offendingFeatureIds,
@@ -107,7 +107,7 @@ describe("gate failure repair is bounded and targeted", () => {
   });
 
   it("allows a small, fixed number of automatic repairs before the failure stands", () => {
-    expect(MAX_GATE_REPAIR_ATTEMPTS).toBeGreaterThanOrEqual(1);
-    expect(MAX_GATE_REPAIR_ATTEMPTS).toBeLessThanOrEqual(3);
+    expect(MAX_REPAIR_PASSES).toBeGreaterThanOrEqual(1);
+    expect(MAX_REPAIR_PASSES).toBeLessThanOrEqual(3);
   });
 });

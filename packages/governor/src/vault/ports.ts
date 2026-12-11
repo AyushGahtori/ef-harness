@@ -92,7 +92,7 @@ export interface VaultSecretSource {
 
 export interface SecretMaterialStore {
   protectAndWrite(target: string, plaintext: Buffer, overflowPath: string): Promise<void>;
-  readAndUnprotect(target: string): Promise<Buffer | null>;
+  readAndUnprotect(target: string, overflowPath?: string): Promise<Buffer | null>;
   deleteMaterial(target: string, overflowPath: string): Promise<void>;
   replaceStoredCiphertext(target: string, ciphertext: Buffer, overflowPath: string): Promise<void>;
   close(): Promise<void>;

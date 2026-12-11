@@ -30,7 +30,7 @@ export type {
 } from "./ports.js";
 export { RelationsToEdgesNormalizer, collectEdges, stripRelationFields } from "./relations-to-edges-normalizer.js";
 export { FeaturePlannerV1Schema, OracleAuthorV1Schema } from "./schema.js";
-export { assertDisjointWriteScopes, assertTaskBounds, scopesOverlap } from "./scope.js";
+export { assertDisjointWriteScopes, assertTaskBounds, routeMatches, scopesOverlap } from "./scope.js";
 export { FeaturePlanDatabase, RELATIONS_IN_FIELDS_SQL } from "./state-db.js";
 export type { StoredHiddenCheck, StoredNode } from "./state-db.js";
 export { TOUCH_TAGS, isTouchTag } from "./touches.js";
@@ -48,6 +48,7 @@ export {
 } from "./types.js";
 export type {
   ArchitectureContext,
+  RequiredRouteFile,
   CheckKind,
   ContractInput,
   ContractStatusInput,
@@ -63,6 +64,7 @@ export type {
   ModelRoster,
   OracleAuthorDocument,
   OracleIndependence,
+  PlannedCheck,
   PlannedTask,
   PlannerOracleModel,
   RequirementInput,
@@ -71,5 +73,15 @@ export type {
   VisibleExample,
   WorkerBrief,
 } from "./types.js";
-export { validateFeaturePlan } from "./validate-plan.js";
+export { validateFeaturePlan, taskHasRunnableCheck } from "./validate-plan.js";
 export { compileWorkerBrief } from "./worker-brief.js";
+export {
+  expandRequirementIds,
+  rememberRequirementGroup,
+  clearRequirementGroups,
+  snapshotRequirementGroups,
+  stampRequirementGroups,
+  focusRequirements,
+  OTHER_REQUIREMENTS_LINE,
+} from "./requirement-groups.js";
+export type { RequirementGroupMember, RequirementGroupRecord } from "./requirement-groups.js";

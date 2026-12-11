@@ -1,5 +1,6 @@
 import { FeaturePlanError } from "./errors.js";
 import { fieldBindIssue, knownResponseFields } from "./field-bind.js";
+import { classifyJourneyEntry } from "./journey-script.js";
 import { lintOracleCase } from "./oracle-lint.js";
 import type { PlanContext } from "./ports.js";
 import {
@@ -9,11 +10,13 @@ import {
   assertNoPhase0OwnedWrites,
   assertWithinFeatureRoot,
   describeEndpoints,
+  normalizePath,
   routeMatches,
   routesInText,
 } from "./scope.js";
+import { entryPointKind, expectsProse } from "../graph-compiler/plan-completeness-gate.js";
 import { isNextStack } from "../stack-names.js";
-import type { EndpointInput, FeaturePlanDocument, PlannedCheck, PlannedTask } from "./types.js";
+import type { ArchitectureContext, EndpointInput, FeaturePlanDocument, PlannedCheck, PlannedTask } from "./types.js";
 
 export interface FeaturePlanValidationOptions {
   /**
@@ -137,15 +140,29 @@ export function validateFeaturePlan(
         { nodeId: requirement.id },
       );
     }
-    const visible = owners.flatMap((task) => task.checks).filter((check) => check.requirementIds.includes(requirement.id));
+    const visible = owners.flatMap((task) =>
+      task.checks.filter((check) => coversRequirement(check, requirement.id, task.exports ?? [])),
+    );
     if (visible.length === 0) {
       throw new FeaturePlanError(
         "missing_visible_check",
-        `Requirement ${requirement.id} has no check. Add a check whose requirement_ids include ${requirement.id} to the task that implements it (${owners.map((task) => task.id).join(", ")}), with a visible entry point and an expected result.`,
+        `Requirement ${requirement.id} has no visible check. On ${owners.map((task) => task.id).join(", ")}, add a check whose requirement_ids include ${requirement.id}. A visible entry point is a route (GET /api/items), a page (/items or /items role=button[name=Save]), or a name that task exports.`,
         { nodeId: requirement.id },
       );
     }
   }
+}
+
+/**
+ * A check covers a requirement when it names that requirement and its entry point is visible:
+ * a route (`GET /api/items`), a page (`/items`, `/items role=…`, or `role=…`), or a name that same
+ * task exports. A task that owns no requirement is not asked for one.
+ */
+function coversRequirement(check: PlannedCheck, requirementId: string, taskExports: readonly string[]): boolean {
+  if (!check.requirementIds.includes(requirementId)) return false;
+  const entry = classifyJourneyEntry(check.entryPoint, check.exportName ?? null);
+  if (entry.kind === "api" || entry.kind === "page") return true;
+  return taskExports.includes(check.entryPoint.trim());
 }
 
 function assertTouches(task: PlannedTask): void {
@@ -183,6 +200,13 @@ function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
 }
 
 function assertCheckClean(check: PlannedCheck): void {
+  if (expectsProse(check.example.expected)) {
+    throw new FeaturePlanError(
+      "check_expected_prose",
+      `Check ${check.id} expected is a prose sentence. expected is a value or shape ({ ok: true, orderId: string }, 200, [], throws BudgetError), never a sentence.`,
+      { checkId: check.id },
+    );
+  }
   const issues = lintOracleCase({
     assertion: check.example.assertion,
     input: check.example.input,
@@ -224,6 +248,7 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
   if (root !== undefined && root.length > 0) {
     for (const task of all) assertWithinFeatureRoot(task, root, nextRoutes);
   }
+  assertRequiredRouteFiles(all, architecture);
   const endpoints: EndpointInput[] = [...(architecture.ownedEndpoints ?? []), ...(architecture.consumedEndpoints ?? [])];
   if (endpoints.length === 0) return;
   const responseTypes = new Map<string, string>();
@@ -256,6 +281,50 @@ function assertArchitectureRules(all: readonly PlannedTask[], document: FeatureP
       );
     }
   }
+}
+
+function assertRequiredRouteFiles(all: readonly PlannedTask[], architecture: ArchitectureContext): void {
+  for (const required of architecture.requiredRouteFiles ?? []) {
+    const file = normalizePath(required.file);
+    const written = all.some((task) => task.files.some((item) => normalizePath(item) === file));
+    if (!written) {
+      throw new FeaturePlanError(
+        "route_file_missing",
+        `Route ${required.route} needs a task that writes ${required.file} (a thin adapter that calls this feature's code). Add it to an existing task or add one task.`,
+        { route: required.route, file: required.file },
+      );
+    }
+  }
+  const requiredFiles = (architecture.requiredRouteFiles ?? []).map((required) => required.file);
+  if (requiredFiles.length === 0) return;
+  for (const task of all) {
+    if (taskHasRunnableCheck(task, requiredFiles)) continue;
+    throw new FeaturePlanError(
+      "missing_visible_check",
+      `Task ${task.id} needs a runnable check: a route or page check when it writes a required route file, otherwise a module check with a concrete expected.`,
+      { taskId: task.id },
+    );
+  }
+}
+
+/**
+ * A task that writes a required route file still needs a runnable check: a route or page check.
+ * Tasks with no required route file are covered by the per-requirement visible-check rule.
+ */
+export function taskHasRunnableCheck(task: PlannedTask, requiredFiles: readonly string[]): boolean {
+  const concrete = task.checks.filter((check) => {
+    const expected = check.example.expected.trim();
+    return expected.length > 0 && !expectsProse(expected);
+  });
+  const writesSurface = task.files.some((file) => requiredFiles.some((required) => normalizePath(required) === normalizePath(file)));
+  if (writesSurface) {
+    return concrete.some((check) => {
+      const kind = entryPointKind(check.entryPoint);
+      return kind === "route" || kind === "page";
+    });
+  }
+  if (task.requirementIds.length === 0) return true;
+  return concrete.length > 0;
 }
 
 /**

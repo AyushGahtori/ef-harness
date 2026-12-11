@@ -123,6 +123,20 @@ describe("settling the answer (E6)", () => {
     expect(p.saveSummary).not.toHaveBeenCalled();
   });
 
+  it("continue and retry do not count as start fresh", async () => {
+    const p = ports(async () => ({ kind: "none", text: "x" }));
+    const state = { asked: true, choice: null, entries: ["a.txt"] } as const;
+    const result = await settleExistingCodeAnswer({ text: "continue", folder: FOLDER, state }, p);
+    expect(result).toEqual({ line: null, choice: null });
+    expect(p.recordChoice).not.toHaveBeenCalled();
+    const retry = await settleExistingCodeAnswer(
+      { text: "Retry from where it stopped", folder: FOLDER, state },
+      p,
+    );
+    expect(retry).toEqual({ line: null, choice: null });
+    expect(p.recordChoice).not.toHaveBeenCalled();
+  });
+
   it("an unclear reply settles as start fresh and never scans", async () => {
     const p = ports(async () => ({ kind: "none", text: "x" }));
     const result = await settleExistingCodeAnswer(

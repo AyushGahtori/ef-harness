@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import {
   lookupNamedQuery,
   ReaderPool,
@@ -31,7 +32,7 @@ import { bigintToNumber } from "./integers.js";
 import { createStderrAuxiliaryLogger } from "./logger.js";
 import { expirePortLeases, leasePort, listPortLeases, releasePort } from "./port-leases.js";
 import { currentProcessIdentity } from "./process-identity.js";
-import { normalizeProjectPath } from "./project-path.js";
+import { canonicalProjectPath } from "./project-path.js";
 import {
   assertNonEmpty,
   assertSafeInteger,
@@ -114,6 +115,14 @@ export interface OpenGlobalBrokerDbOptions {
   readonly now?: () => number;
 }
 
+/** What startup did to make the registry match the project folders on disk. */
+export interface RegistryReconcileReport {
+  readonly registered: readonly string[];
+  readonly orphans: readonly string[];
+  readonly needsRepair: readonly string[];
+  readonly offline: readonly string[];
+}
+
 export interface AdapterConformanceKey {
   readonly adapterId: string;
   readonly cliVersion: string;
@@ -132,6 +141,8 @@ export interface AdapterConformanceWrite extends AdapterConformanceKey {
 export class GlobalBrokerDb implements DbHandle {
   private closed = false;
   private readersPool: ReaderPool | undefined;
+  /** One line for the person, set when a corrupt global.db was replaced from a backup. */
+  startupNotice: string | null = null;
 
   private constructor(
     private readonly conn: SqliteConnection,
@@ -156,44 +167,70 @@ export class GlobalBrokerDb implements DbHandle {
       });
     }
     const lock = acquireBrokerLock(layout.globalLockPath);
+    let notice: string | null = null;
     try {
-      if (!fs.existsSync(layout.globalDbPath)) {
-        createGlobalDatabase(layout.globalDbPath, randomBytes(16).toString("hex"), now());
-      } else if (fs.statSync(layout.globalDbPath).size === 0) {
-        throw new GlobalDatabaseCorruptError("global.db is empty");
+      // An explicit integrity check before anything else reads the file. A file that fails it is repaired from the newest
+      // backup that passes (the bad file is kept, never overwritten), instead of being opened as if it were fine.
+      if (fs.existsSync(layout.globalDbPath) && fs.statSync(layout.globalDbPath).size > 0 && !integrityOk(layout.globalDbPath)) {
+        notice = restoreGlobalFromBackup(layout, logger);
       }
-      try {
-        upgradeDatabaseOnOpen({
-          dbPath: layout.globalDbPath,
-          targetDb: "global",
-          appVersion: "0.0.0",
-          backupsDir: path.join(layout.root, "backups"),
-          globalDbPath: layout.globalDbPath,
-        });
-      } catch (error) {
-        if (error instanceof DatabaseNewerThanAppError) {
-          throw new GlobalSchemaVersionError(error.userVersion, error.maxKnownVersion);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const db = this.openLocked(layout, lock, identity, now);
+          db.startupNotice = notice;
+          if (notice !== null) db.reconcileProjects();
+          return db;
+        } catch (error) {
+          if (attempt === 1 || !isGlobalCorrupt(error)) throw error;
+          notice = restoreGlobalFromBackup(layout, logger);
         }
-        if (isSqliteCorruption(error)) {
-          throw new GlobalDatabaseCorruptError(error instanceof Error ? error.message : "corrupt");
-        }
-        throw error;
       }
-      const conn = openVerifiedGlobal(layout.globalDbPath);
-      try {
-        const deviceId = readDeviceId(conn);
-        const owner = conn.runImmediate(() => {
-          conn.exec(DEVICE_ID_GUARDS);
-          const epoch = nextWriterEpoch(conn);
-          return writeOwner(conn, identity, epoch, now());
-        });
-        return new GlobalBrokerDb(conn, lock, layout, deviceId, owner);
-      } catch (error) {
-        conn.close();
-        throw error;
-      }
+      throw new GlobalDatabaseCorruptError("global.db could not be opened");
     } catch (error) {
       lock.release();
+      throw error;
+    }
+  }
+
+  private static openLocked(
+    layout: HarnessDataLayout,
+    lock: BrokerLock,
+    identity: ProcessIdentity,
+    now: () => number,
+  ): GlobalBrokerDb {
+    if (!fs.existsSync(layout.globalDbPath)) {
+      createGlobalDatabase(layout.globalDbPath, randomBytes(16).toString("hex"), now());
+    } else if (fs.statSync(layout.globalDbPath).size === 0) {
+      throw new GlobalDatabaseCorruptError("global.db is empty");
+    }
+    try {
+      upgradeDatabaseOnOpen({
+        dbPath: layout.globalDbPath,
+        targetDb: "global",
+        appVersion: "0.0.0",
+        backupsDir: path.join(layout.root, "backups"),
+        globalDbPath: layout.globalDbPath,
+      });
+    } catch (error) {
+      if (error instanceof DatabaseNewerThanAppError) {
+        throw new GlobalSchemaVersionError(error.userVersion, error.maxKnownVersion);
+      }
+      if (isSqliteCorruption(error)) {
+        throw new GlobalDatabaseCorruptError(error instanceof Error ? error.message : "corrupt");
+      }
+      throw error;
+    }
+    const conn = openVerifiedGlobal(layout.globalDbPath);
+    try {
+      const deviceId = readDeviceId(conn);
+      const owner = conn.runImmediate(() => {
+        conn.exec(DEVICE_ID_GUARDS);
+        const epoch = nextWriterEpoch(conn);
+        return writeOwner(conn, identity, epoch, now());
+      });
+      return new GlobalBrokerDb(conn, lock, layout, deviceId, owner);
+    } catch (error) {
+      conn.close();
       throw error;
     }
   }
@@ -313,7 +350,7 @@ export class GlobalBrokerDb implements DbHandle {
   registerProject(input: RegisterProjectInput): ProjectRecord {
     this.assertOpen();
     const id = assertNonEmpty(input.id, "project id");
-    const projectPath = normalizeProjectPath(input.path);
+    const projectPath = canonicalProjectPath(input.path);
     const displayName = assertNonEmpty(input.displayName, "display name");
     const schemaVersion = assertSafeInteger(input.schemaVersion, "schemaVersion");
     const status = input.status ?? "ok";
@@ -323,8 +360,7 @@ export class GlobalBrokerDb implements DbHandle {
       if (this.conn.get("SELECT id FROM projects WHERE id = ?", id) !== undefined) {
         throw new ProjectAlreadyExistsError(id);
       }
-      const duplicate = this.conn.get("SELECT id FROM projects WHERE path = ?", projectPath);
-      if (duplicate !== undefined) throw new DuplicateProjectPathError(projectPath);
+      if (this.matchProjectPath(projectPath) !== null) throw new DuplicateProjectPathError(projectPath);
       this.conn.run(
         `INSERT INTO projects(id, path, display_name, schema_version, status, last_opened_at, last_seen_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -348,9 +384,7 @@ export class GlobalBrokerDb implements DbHandle {
 
   findProjectByPath(projectPath: string): ProjectRecord | null {
     this.assertOpen();
-    const canonical = normalizeProjectPath(projectPath);
-    const row = this.conn.get("SELECT * FROM projects WHERE path = ?", canonical);
-    return row === undefined ? null : mapProject(row);
+    return this.matchProjectPath(projectPath);
   }
 
   listProjects(): readonly ProjectRecord[] {
@@ -359,18 +393,75 @@ export class GlobalBrokerDb implements DbHandle {
   }
 
   updateProjectPath(id: string, projectPath: string): ProjectRecord {
-    const canonical = normalizeProjectPath(projectPath);
+    const canonical = canonicalProjectPath(projectPath);
     return this.write(() => {
       this.requireProject(id);
-      const duplicate = this.conn.get(
-        "SELECT id FROM projects WHERE path = ? AND id <> ?",
-        canonical,
-        id,
-      );
-      if (duplicate !== undefined) throw new DuplicateProjectPathError(canonical);
+      const duplicate = this.matchProjectPath(canonical);
+      if (duplicate !== null && duplicate.id !== id) throw new DuplicateProjectPathError(canonical);
       this.conn.run("UPDATE projects SET path = ? WHERE id = ?", canonical, id);
       return this.requireProject(id);
     });
+  }
+
+  /**
+   * Makes the registry match the project folders on disk. A folder with a state database and a workspace
+   * path is registered. A registered project whose state database is missing is marked `needs_repair` and
+   * is not recreated. A registered project whose workspace folder is gone is marked `offline`. Nothing is deleted.
+   */
+  reconcileProjects(): RegistryReconcileReport {
+    this.assertOpen();
+    const registered: string[] = [];
+    const orphans: string[] = [];
+    const needsRepair: string[] = [];
+    const offline: string[] = [];
+    const onDisk = new Map<string, { readonly workspace: string | null }>();
+    if (fs.existsSync(this.layout.projectsDir)) {
+      for (const name of fs.readdirSync(this.layout.projectsDir)) {
+        if (!name.startsWith("proj-")) continue;
+        const statePath = this.layout.projectStatePath(name);
+        if (!fs.existsSync(statePath)) {
+          if (this.getProject(name) === null) orphans.push(name);
+          continue;
+        }
+        onDisk.set(name, { workspace: readStateWorkspace(statePath) });
+      }
+    }
+    for (const record of this.listProjects()) {
+      if (record.status === "removed") continue;
+      const statePath = this.layout.projectStatePath(record.id);
+      if (!fs.existsSync(statePath)) {
+        if (record.status !== "needs_repair") this.setProjectStatus(record.id, "needs_repair");
+        needsRepair.push(record.id);
+        continue;
+      }
+      const workspace = onDisk.get(record.id)?.workspace ?? record.path;
+      if (!fs.existsSync(workspace)) {
+        if (record.status !== "offline") this.setProjectStatus(record.id, "offline");
+        offline.push(record.id);
+      }
+    }
+    for (const [id, info] of onDisk) {
+      if (this.getProject(id) !== null) continue;
+      if (info.workspace === null) {
+        orphans.push(id);
+        continue;
+      }
+      const folderExists = fs.existsSync(info.workspace);
+      try {
+        this.registerProject({
+          id,
+          path: info.workspace,
+          displayName: path.basename(info.workspace) || id,
+          schemaVersion: PRODUCTION_SCHEMA_VERSION,
+          status: folderExists ? "ok" : "offline",
+        });
+        if (folderExists) registered.push(id);
+        else offline.push(id);
+      } catch {
+        orphans.push(id);
+      }
+    }
+    return { registered, orphans, needsRepair, offline };
   }
 
   markProjectOpened(id: string, at: number): ProjectRecord {
@@ -1045,6 +1136,23 @@ export class GlobalBrokerDb implements DbHandle {
     return this.conn.runImmediate(fn);
   }
 
+  private matchProjectPath(projectPath: string): ProjectRecord | null {
+    let canonical: string;
+    try {
+      canonical = canonicalProjectPath(projectPath);
+    } catch {
+      return null;
+    }
+    const row = this.conn.get("SELECT * FROM projects WHERE path = ?", canonical);
+    if (row !== undefined) return mapProject(row);
+    // A row stored in another spelling (case, separators, a short 8.3 name, a junction) is still this folder.
+    for (const candidate of this.conn.all("SELECT * FROM projects")) {
+      const record = mapProject(candidate);
+      if (sameStoredPath(record.path, canonical)) return record;
+    }
+    return null;
+  }
+
   private requireProject(id: string): ProjectRecord {
     const row = this.conn.get("SELECT * FROM projects WHERE id = ?", id);
     if (row === undefined) throw new ProjectNotFoundError(id);
@@ -1106,6 +1214,107 @@ function removeStaleInitFiles(filePath: string): void {
   for (const name of fs.readdirSync(directory)) {
     if (!name.startsWith(prefix) || !name.includes(".init.tmp")) continue;
     removeWithRetry(path.join(directory, name));
+  }
+}
+
+function sameStoredPath(stored: string, requested: string): boolean {
+  try {
+    return canonicalProjectPath(stored) === canonicalProjectPath(requested);
+  } catch {
+    return false;
+  }
+}
+
+function isGlobalCorrupt(error: unknown): boolean {
+  return error instanceof GlobalDatabaseCorruptError || isSqliteCorruption(error);
+}
+
+/**
+ * Keeps the bad file, then copies the newest backup that passes integrity_check into place.
+ * The backup is a quiescent VACUUM INTO snapshot, so the copy is not a copy of a live WAL.
+ * Returns the one line for the user. With no good backup the live path is left absent so the next open
+ * creates a registry and project folders on disk are registered again.
+ */
+function restoreGlobalFromBackup(layout: HarnessDataLayout, logger: AuxiliaryLogger): string {
+  const kept = quarantineGlobal(layout.globalDbPath);
+  const backup = newestHealthyBackup(layout.root);
+  if (backup === null) {
+    const message = `global.db was corrupt and no backup passed integrity_check. The bad file was kept as ${path.basename(kept)}. Projects found on disk are registered again.`;
+    logger.warn({ code: "global_db_corrupt", message, details: { kept } });
+    return message;
+  }
+  fs.copyFileSync(backup, layout.globalDbPath);
+  const message = `Restored global.db from ${path.basename(backup)}. The bad file was kept as ${path.basename(kept)}.`;
+  logger.warn({
+    code: "global.repaired",
+    message,
+    details: { backup, kept },
+  });
+  return message;
+}
+
+function quarantineGlobal(filePath: string): string {
+  const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
+  const dest = `${filePath}.corrupt-${stamp}`;
+  moveAside(filePath, dest);
+  moveAside(`${filePath}-wal`, `${dest}-wal`);
+  moveAside(`${filePath}-shm`, `${dest}-shm`);
+  moveAside(`${filePath}-journal`, `${dest}-journal`);
+  return dest;
+}
+
+function moveAside(from: string, to: string): void {
+  if (!fs.existsSync(from)) return;
+  fs.renameSync(from, to);
+}
+
+function newestHealthyBackup(root: string): string | null {
+  const dir = path.join(root, "backups", "global");
+  if (!fs.existsSync(dir)) return null;
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith(".db") && !name.includes(".tmp"))
+    .map((name) => path.join(dir, name))
+    .sort((left, right) => fs.statSync(right).mtimeMs - fs.statSync(left).mtimeMs);
+  for (const file of files) {
+    if (integrityOk(file)) return file;
+  }
+  return null;
+}
+
+function integrityOk(filePath: string): boolean {
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(filePath, { readOnly: true });
+  } catch {
+    return false;
+  }
+  try {
+    const rows = db.prepare("PRAGMA integrity_check").all() as Array<{ integrity_check?: string }>;
+    return rows.length === 1 && rows[0]?.integrity_check === "ok";
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+function readStateWorkspace(statePath: string): string | null {
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(statePath, { readOnly: true });
+  } catch {
+    return null;
+  }
+  try {
+    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get("project_workspace_dir") as
+      | { value?: string }
+      | undefined;
+    return typeof row?.value === "string" && row.value.length > 0 ? row.value : null;
+  } catch {
+    return null;
+  } finally {
+    db.close();
   }
 }
 

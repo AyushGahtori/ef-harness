@@ -55,7 +55,9 @@ export function contextFill(record: Record<string, unknown>, ctx: SwarmRpcContex
     "SELECT at, payload_json FROM swarm_events WHERE project_id = :project_id AND t = 'context.updated' ORDER BY seq DESC LIMIT 1",
     { project_id: projectId },
   ) as { at: number; payload_json: string } | undefined;
-  if (!row) return { percent: null, updatedAt: null };
+  if (!row) {
+    return { percent: null, updatedAt: null };
+  }
   let fill: unknown;
   try {
     fill = (JSON.parse(row.payload_json) as { fill?: unknown }).fill;
@@ -63,7 +65,8 @@ export function contextFill(record: Record<string, unknown>, ctx: SwarmRpcContex
     return { percent: null, updatedAt: null };
   }
   if (typeof fill !== "number" || !Number.isFinite(fill)) return { percent: null, updatedAt: null };
-  return { percent: Math.round(Math.min(1, Math.max(0, fill)) * 100), updatedAt: Number(row.at) };
+  const percent = Math.round(Math.min(1, Math.max(0, fill)) * 100);
+  return { percent, updatedAt: Number(row.at) };
 }
 
 export function swarmEventsSince(record: Record<string, unknown>, ctx: SwarmRpcContext): SwarmEventsSinceResult {

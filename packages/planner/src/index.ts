@@ -600,9 +600,18 @@ export {
   splitModuleExport,
   MAX_BEHAVIORS,
   buildArchitectureContextView,
+  expandRequirementIds,
+  rememberRequirementGroup,
+  snapshotRequirementGroups,
+  stampRequirementGroups,
+  taskHasRunnableCheck,
+  assertDisjointWriteScopes,
+  assertTaskBounds,
+  routeMatches,
 } from "./feature-plan/index.js";
 export type {
   ArchitectureContext,
+  RequiredRouteFile,
   ContractStatusInput,
   EndpointInput,
   UpstreamExportInput,
@@ -611,13 +620,14 @@ export type {
   ModelRoster as FeaturePlanModelRoster,
   OracleAuthorDocument,
   PlanContext,
+  PlannedCheck,
   PlannedTask,
   PlannerOracleModel,
   RequirementInput,
   SealReceipt,
 } from "./feature-plan/index.js";
 export { DeterministicGraphCompiler, persistCompiledGraph, TraceabilitySqlGate } from "./graph-compiler/index.js";
-export { checkPlanCompleteness, entryPointKind, expectsProse, nextRouteFile } from "./graph-compiler/plan-completeness-gate.js";
+export { checkPlanCompleteness, entryPointKind, expectsProse, isNextjs, nextRouteFile } from "./graph-compiler/plan-completeness-gate.js";
 export { capabilitiesFromDecisions, CAPABILITY_KEYWORDS } from "./graph-compiler/capabilities.js";
 export type { CapabilityNode } from "./graph-compiler/capabilities.js";
 export { createKitchenAppWavePlan } from "./graph-compiler/kitchen-plan.js";
@@ -1229,7 +1239,7 @@ export type {
   SpendGuard,
 } from "./plan-preview/index.js";
 export * from "./plan-quality/index.js";
-export { PLANNER_PROMPTS } from "./prompts/index.js";
+export { PLANNER_PROMPTS, FEATURE_PLANNER_ERROR_LINES, FEATURE_PLANNER_RULES_TEXT } from "./prompts/index.js";
 export {
   MAX_NARRATIVE_REPAIRS,
   NARRATIVE_PROMPT_VERSION,

@@ -1,9 +1,11 @@
+import fs from "node:fs";
 import path from "node:path";
 import {
   bindCoordinatorWriteQueue,
   bindOutbox,
   ensureHarnessDataLayout,
   GlobalBrokerDb,
+  healStateDatabase,
   openDatabase,
   openProjectStateDb,
   TelemetryDb,
@@ -56,6 +58,58 @@ const silentLogger = {
   warn(): void {},
   error(): void {},
 };
+
+/**
+ * Runs the existing state.db healer on m1 before it is opened. When the file cannot be repaired, the live
+ * file is moved aside (the healer's own copy is kept) so startup can create an empty m1 instead of crashing.
+ * The returned message is the degraded banner; null means m1 opened from a healthy or repaired file.
+ */
+export function prepareM1Database(
+  databasePath: string,
+  log: (level: "warn" | "error", message: string, fields?: Record<string, unknown>) => void,
+): { readonly degraded: string | null } {
+  const backupDirectory = path.join(path.dirname(databasePath), "backups");
+  const healed = healStateDatabase({
+    databasePath,
+    backupDirectory,
+    now: Date.now(),
+    logger: {
+      info() {},
+      warn(message, fields) {
+        log("warn", message, fieldsRecord(fields));
+      },
+      error(message, fields) {
+        log("error", message, fieldsRecord(fields));
+      },
+    },
+  });
+  if (healed.status !== "unrecoverable") return { degraded: null };
+  moveM1Aside(databasePath);
+  log("error", "startup.m1_degraded", { keptCopy: healed.keptCopy });
+  return {
+    degraded:
+      "The m1 database was damaged and could not be repaired. A copy was kept. Projects still open. Features that depended on the old m1 data are off.",
+  };
+}
+
+/** Moves the live m1 file out of the way so a later open creates a new one. The healer's `.corrupt-` copy stays. */
+function moveM1Aside(databasePath: string): void {
+  const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    const source = `${databasePath}${suffix}`;
+    if (!fs.existsSync(source)) continue;
+    try {
+      fs.renameSync(source, `${databasePath}.unopened-${stamp}${suffix}`);
+    } catch {
+      // The open that follows reports the failure if the damaged file is still in place.
+    }
+  }
+}
+
+function fieldsRecord(fields: unknown): Record<string, unknown> {
+  if (fields && typeof fields === "object" && !Array.isArray(fields)) return fields as Record<string, unknown>;
+  return {};
+}
 
 export function openHarnessDatabases(globalPath: string, statePath: string, appVersion: string): OpenDatabases {
   const profile = path.dirname(globalPath);

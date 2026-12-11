@@ -3,6 +3,7 @@ import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import type { ProjectMap } from "./project-map.js";
 import { retryPlanning } from "./plan-flow.js";
+import { ACCEPT_WARNINGS_LABEL, PLAN_ACCEPT_WARNINGS_ACTION, REPAIR_RETRY_LABEL } from "../gui/view-model.js";
 import {
   cardToQuestion,
   isOpenCard,
@@ -22,6 +23,10 @@ export interface ResumeFromOffset {
 /** The two answers of the retry card a failed planning run ends with (B3.1). */
 export const RETRY_LABEL = "Retry from where it stopped";
 export const NOT_NOW_LABEL = "Not now";
+/** The recovered run's card (B10): "Continue" runs the same `plan.retry` as "Retry from where it stopped". */
+export const CONTINUE_LABEL = "Continue";
+/** The repair-stop card (plan section 3). Same words as the header buttons. */
+export { ACCEPT_WARNINGS_LABEL, REPAIR_RETRY_LABEL };
 
 export interface TurnOutcome {
   readonly text: string;
@@ -64,6 +69,15 @@ interface ChatLike {
 
 /** Errors that mean the daemon did not take a send (the connection dropped, or harnessd is starting again): retried (B8). */
 const SEND_RETRYABLE = /connection closed|ConnectionClosed|did not answer|starting again|not running/i;
+
+/**
+ * The exact label of a retry or recovery card, as its answer arrives from the question dock (B11). Only the exact label
+ * counts: a longer message that happens to contain it is the person's own words, and goes to the chat.
+ */
+export function isRetryCardAnswer(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed === RETRY_LABEL || trimmed === CONTINUE_LABEL;
+}
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -123,6 +137,12 @@ export class EfTurns {
    * Apply or Cancel), or null to send the message now.
    */
   steeringGate: ((sessionID: string, text: string) => Promise<TurnOutcome | null>) | null = null;
+
+  /** A chat message started in this session (B10): the live planning view may attach to it. */
+  onSend: ((sessionID: string) => void) | null = null;
+
+  /** No chat turn is in flight any more (B10): deferred attaches of the live planning view run now. */
+  onIdle: (() => void) | null = null;
 
   /**
    * The Canvas or Preview target the person pointed at (P1.3). The brain model reads it for each user message, so the
@@ -184,6 +204,7 @@ export class EfTurns {
       .finally(() => {
         this.inFlight.delete(key);
         this.lastTurnEndedAt = Date.now();
+        if (this.inFlight.size === 0) this.onIdle?.();
       });
     this.inFlight.set(key, started);
     return started;
@@ -209,6 +230,10 @@ export class EfTurns {
       readonly selectTarget?: SelectTarget | null;
     },
   ): Promise<TurnOutcome> {
+    // A retry card's label, typed or picked in the question dock, is planning's answer: plan.retry runs once, with no
+    // chat-model turn (B11). Anything else is the chat's own message.
+    if (isRetryCardAnswer(text)) return this.once(`card:${opId}`, () => this.retryAnswer(text));
+    this.onSend?.(sessionID);
     return this.once(`chat:${opId}`, async () => {
       // Read once, now: a selection made while this message is in flight is for the next message.
       const pointed = options?.selectTarget ?? null;
@@ -304,9 +329,62 @@ export class EfTurns {
     return { text: failure, question: { toolCallId, input } };
   }
 
+  /**
+   * The card a run that was resumed after a restart offers (B10): Continue and Retry from where it stopped. Both run the
+   * same `plan.retry`; the card is keyed so one recovery posts one card.
+   */
+  async recoveryOffer(failure: string, failureKey: string): Promise<TurnOutcome> {
+    this.cardKeys.add(failureKey);
+    const toolCallId = `ef-r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await this.storage.set(`retrymap:${toolCallId}`, { kind: "retry" } as never);
+    const input: QuestionToolInput = {
+      questions: [
+        {
+          header: "Planning was interrupted",
+          question: "Continue planning from where it stopped?",
+          options: [
+            { label: CONTINUE_LABEL, description: "Picks the run up where it stopped. Progress shows here." },
+            { label: RETRY_LABEL, description: "Runs planning again from where it stopped. Finished work is kept." },
+          ],
+        },
+      ],
+    };
+    return { text: failure, question: { toolCallId, input } };
+  }
+
+  /**
+   * The card when a repair pass stops with gaps left. Retry is `plan.retry`. Accept with warnings is
+   * `plan.acceptWarnings` and is only sent when every remaining gap is G4 or G5. A missing daemon handler
+   * is reported; it is not treated as success.
+   */
+  async repairStopOffer(failure: string, failureKey: string, acceptEnabled: boolean): Promise<TurnOutcome> {
+    this.cardKeys.add(failureKey);
+    const toolCallId = `ef-r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await this.storage.set(`retrymap:${toolCallId}`, { kind: "repair-stop", acceptEnabled } as never);
+    const input: QuestionToolInput = {
+      questions: [
+        {
+          header: "Planning stopped",
+          question: "Retry planning, or accept the remaining warnings?",
+          options: [
+            { label: REPAIR_RETRY_LABEL, description: "Runs planning again from where it stopped. Finished work is kept." },
+            {
+              label: ACCEPT_WARNINGS_LABEL,
+              description: acceptEnabled
+                ? "Keeps the plan. Only G4 and G5 gaps are still open."
+                : "Unavailable while a gap other than G4 or G5 remains.",
+            },
+          ],
+        },
+      ],
+    };
+    return { text: failure, question: { toolCallId, input } };
+  }
+
   /** Retry runs the same `plan.retry` as /retry, once per card. Any other answer, "Not now" included, calls nothing. */
-  private async retryAnswer(resultText: string): Promise<TurnOutcome> {
-    if (!resultText.includes(RETRY_LABEL)) {
+  private async retryAnswer(resultText: string, mapped?: unknown): Promise<TurnOutcome> {
+    if (asRecord(mapped).kind === "repair-stop") return this.repairStopAnswer(resultText, asRecord(mapped).acceptEnabled === true);
+    if (!resultText.includes(RETRY_LABEL) && !resultText.includes(CONTINUE_LABEL)) {
       return { text: "Planning stays stopped. Say /retry when you want to run it again from where it stopped." };
     }
     try {
@@ -319,12 +397,39 @@ export class EfTurns {
     }
   }
 
+  /** Accept is refused while a non-G4/G5 gap remains. A daemon that has no handler does not count as accepted. */
+  private async repairStopAnswer(resultText: string, acceptEnabled: boolean): Promise<TurnOutcome> {
+    if (resultText.includes(ACCEPT_WARNINGS_LABEL)) {
+      if (!acceptEnabled) {
+        return { text: "Accept with warnings stays off while a gap other than G4 or G5 remains. Retry is still available." };
+      }
+      try {
+        const result = asRecord(await this.client.call(PLAN_ACCEPT_WARNINGS_ACTION, { wait: false }, { timeoutMs: 120_000 }));
+        if (result.accepted === true || result.triggered === true) {
+          return { text: typeof result.message === "string" ? result.message : "Accepted with warnings." };
+        }
+        return { text: "Accept with warnings was not applied. The backend has no handler for it yet." };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log("turn.accept_warnings_failed", { error: message });
+        return { text: `Accept with warnings was not applied: ${message}` };
+      }
+    }
+    if (resultText.includes(REPAIR_RETRY_LABEL) || resultText.includes(RETRY_LABEL) || resultText.includes(CONTINUE_LABEL)) {
+      return this.retryAnswer(RETRY_LABEL);
+    }
+    return { text: "Planning stays stopped. Say /retry when you want to run it again from where it stopped." };
+  }
+
   answers(sessionID: string, toolCallId: string, resultText: string): Promise<TurnOutcome> {
     return this.once(`answers:${toolCallId}`, async () => {
       await this.projects.ensureOpen(sessionID);
-      if (await this.storage.get(`retrymap:${toolCallId}`)) return this.retryAnswer(resultText);
+      const retryMapped = await this.storage.get(`retrymap:${toolCallId}`);
+      if (retryMapped) return this.retryAnswer(resultText, retryMapped);
       const map = (await this.storage.get(`qmap:${toolCallId}`)) as BridgeMap | undefined;
       if (!map) {
+        // A retry or recovery card whose id is not in the map (a restart, a copy of the card): its label still runs planning (B11).
+        if (resultText.includes(RETRY_LABEL) || resultText.includes(CONTINUE_LABEL)) return this.retryAnswer(resultText);
         this.log("turn.answers_unknown_call", { toolCallId });
         return { text: "That question is no longer open. Tell me what you'd like to change, or type your next message." };
       }

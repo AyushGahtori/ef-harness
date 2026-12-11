@@ -70,6 +70,71 @@ export function parseExistingCodeAnswer(text: string, folder: string): ExistingC
   return null;
 }
 
+/** Continue / Retry after planning stopped. These are not answers to the existing-code question. */
+/** Whole-message resume phrases (after normalising): the message must be one of these, nothing more (B9.1). */
+const RESUME_PHRASES: readonly string[] = [
+  "continue",
+  "retry",
+  "resume",
+  "go on",
+  "keep going",
+  "carry on",
+  "pick up where you left off",
+  "retry from where it stopped",
+  "run planning again",
+  "press retry",
+];
+
+/** One-word resume intents a typo may reach: the message must be one word within edit distance 2 of one of these. */
+const RESUME_WORDS: readonly string[] = ["continue", "retry", "resume"];
+
+/** Shortest one-word typo that counts: "try", "yes" or "ok" can never be a typo of a resume word (B9.1). */
+const MIN_TYPO_LENGTH = 5;
+
+/** A short message only: a real answer is never swallowed, however it reads (B9.1). */
+const MAX_RESUME_CHARS = 60;
+
+/** Lower case, punctuation and "pls" removed, spaces collapsed. "/retry!" reads as "retry"; "continue pls" as "continue". */
+export function normalizeResumeText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .split(" ")
+    .filter((word) => word.length > 0 && word !== "pls")
+    .join(" ");
+}
+
+/** Levenshtein distance between two strings (a transposition counts as two edits). */
+export function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current.push(Math.min(current[j - 1]! + 1, previous[j]! + 1, previous[j - 1]! + cost));
+    }
+    previous = current;
+  }
+  return previous[b.length]!;
+}
+
+/**
+ * True when the whole message is a request to resume the planning run that stopped: "continue", "retry", "resume",
+ * "go on", "keep going", "carry on", "pick up where you left off", "/retry", with punctuation, case or "pls" around it,
+ * or a one-word typo of continue, retry or resume ("contniue", "contineu", "retyr"). A longer message is an answer,
+ * so "continue with stripe payments" is not a resume.
+ */
+export function isPlanningResumeText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length >= MAX_RESUME_CHARS) return false;
+  const normalized = normalizeResumeText(trimmed);
+  if (normalized.length === 0) return false;
+  if (RESUME_PHRASES.includes(normalized)) return true;
+  if (normalized.includes(" ")) return false;
+  if (normalized.length < MIN_TYPO_LENGTH) return false;
+  return RESUME_WORDS.some((word) => editDistance(normalized, word) <= 2);
+}
+
 /** The question line appended to a reply, or null when no question is due. Asked at most once per project. */
 export function existingCodeQuestion(input: {
   readonly text: string;
@@ -101,6 +166,7 @@ export async function settleExistingCodeAnswer(
   ports: ExistingCodePorts,
 ): Promise<ExistingCodeAnswerResult> {
   if (!input.state.asked || input.state.choice !== null) return { line: null, choice: null };
+  if (isPlanningResumeText(input.text)) return { line: null, choice: null };
   const parsed = parseExistingCodeAnswer(input.text, input.folder);
   const choice: ExistingCodeChoice = parsed ?? { kind: "start_fresh" };
   if (choice.kind === "start_fresh") {

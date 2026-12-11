@@ -3,6 +3,7 @@ import type { BackendState, LaunchFailureCode } from "../../rpc.js";
 import type { EfPluginConfig } from "../config.js";
 import type { PluginLog } from "../log.js";
 import { withinMs } from "./bounded.js";
+import { ProfileMismatchError } from "./profile-check.js";
 import { liveDaemonPid, terminateHungDaemon } from "./spawn-guard.js";
 
 /**
@@ -80,6 +81,8 @@ export function backendMessage(state: BackendState): string {
 /** Maps a launch error to a code the banner can explain. Pure, and driven by the messages `launch.ts` raises. */
 export function classifyLaunchError(error: unknown, config: EfPluginConfig): { code: LaunchFailureCode; reason: string } {
   const message = error instanceof Error ? error.message : String(error);
+  // The pipe answers for another profile: the message is the one fix. Not retried: the user runs `ef stop`, then `ef`.
+  if (error instanceof ProfileMismatchError) return { code: "profile_mismatch", reason: message };
   if (config.daemonEntry === undefined) {
     return {
       code: "missing_entry",
@@ -119,7 +122,10 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
   return { code: "unknown", reason: message.slice(0, 200) || "unknown error" };
 }
 
-const NON_RETRYABLE: ReadonlySet<LaunchFailureCode> = new Set(["missing_node", "missing_entry"]);
+const NON_RETRYABLE: ReadonlySet<LaunchFailureCode> = new Set(["missing_node", "missing_entry", "profile_mismatch"]);
+
+/** Automatic retry waits after the 1st, 2nd, 3rd and 4th failure (plan 24, item 4). */
+export const DEFAULT_RETRY_SCHEDULE_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000];
 
 export class DaemonSupervisor {
   private current: BackendState;
@@ -129,6 +135,8 @@ export class DaemonSupervisor {
   private readonly maxAutoAttempts: number;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
+  /** True when the caller set its own backoff: the doubling rule then applies instead of the default schedule. */
+  private readonly explicitBackoff: boolean;
   private readonly probeIntervalMs: number;
   private readonly attemptTimeoutMs: number | undefined;
   private readonly daemonAlive: (config: EfPluginConfig) => boolean;
@@ -146,9 +154,12 @@ export class DaemonSupervisor {
     this.hungKillMs = ports.hungKillMs ?? 120_000;
     this.busyRetryMs = ports.busyRetryMs ?? 3_000;
     this.now = ports.now ?? (() => Date.now());
-    this.maxAutoAttempts = ports.maxAutoAttempts ?? 8;
-    this.baseBackoffMs = ports.baseBackoffMs ?? 2_000;
-    this.maxBackoffMs = ports.maxBackoffMs ?? 30_000;
+    // Five automatic tries, then the banner's Retry button (plan 24, item 4). Without an explicit backoff, the waits are
+    // 1 s, 2 s, 5 s, 10 s (DEFAULT_RETRY_SCHEDULE_MS); an explicit base or cap keeps the doubling rule.
+    this.maxAutoAttempts = ports.maxAutoAttempts ?? 5;
+    this.explicitBackoff = ports.baseBackoffMs !== undefined || ports.maxBackoffMs !== undefined;
+    this.baseBackoffMs = ports.baseBackoffMs ?? 1_000;
+    this.maxBackoffMs = ports.maxBackoffMs ?? 10_000;
     this.probeIntervalMs = ports.probeIntervalMs ?? 2_000;
     this.attemptTimeoutMs = ports.attemptTimeoutMs;
     this.daemonAlive = ports.daemonAlive ?? ((config) => liveDaemonPid(config.profileDir) !== null);
@@ -346,7 +357,9 @@ export class DaemonSupervisor {
   }
 
   private schedule(): void {
-    const delay = Math.min(this.maxBackoffMs, this.baseBackoffMs * 2 ** Math.max(0, this.failures - 1));
+    const delay = this.explicitBackoff
+      ? Math.min(this.maxBackoffMs, this.baseBackoffMs * 2 ** Math.max(0, this.failures - 1))
+      : (DEFAULT_RETRY_SCHEDULE_MS[Math.min(DEFAULT_RETRY_SCHEDULE_MS.length, Math.max(1, this.failures)) - 1] ?? 10_000);
     this.set({
       state: "retrying",
       attempt: this.current.attempt,

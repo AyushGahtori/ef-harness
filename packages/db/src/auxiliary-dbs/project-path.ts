@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { InvalidProjectIdError, InvalidProjectPathError } from "./errors.js";
 
@@ -18,6 +19,24 @@ export function normalizeProjectPath(input: string): string {
   if (trimmed.length === 0) throw new InvalidProjectPathError("project path is empty");
   if (process.platform === "win32") return normalizeWindowsPath(trimmed);
   return normalizePosixPath(trimmed);
+}
+
+/**
+ * The path a project is known by. Resolves `.` and `..`, follows a junction or symlink, expands an
+ * 8.3 short name, then applies {@link normalizeProjectPath}. A path that is not on disk yet is
+ * normalized without a filesystem lookup.
+ */
+export function canonicalProjectPath(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.length === 0) throw new InvalidProjectPathError("project path is empty");
+  const resolved = path.resolve(trimmed);
+  let physical = resolved;
+  try {
+    if (fs.existsSync(resolved)) physical = fs.realpathSync.native(resolved);
+  } catch {
+    physical = resolved;
+  }
+  return normalizeProjectPath(physical);
 }
 
 function normalizeWindowsPath(input: string): string {

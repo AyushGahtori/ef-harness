@@ -38,11 +38,13 @@ import {
   summarizeIssueMessage,
 } from "./pipeline-orchestrator-reopen.js";
 import { StageStalledError, StageWatchdog, type StageWatchdogOptions } from "./stage-watchdog.js";
-import { MAX_GATE_REPAIR_ATTEMPTS, gateTaskIds, offendingFeatureIds } from "./planning-gate-repair.js";
+import { gapsFromPlanResult, joinRepairLabels, readPlanningSpend, repairPlanning, type RepairGap } from "./planning-repair.js";
+import { buildRepairHooks, leftGapsPayload, repairSpendReader } from "./planning-repair-hooks.js";
+import { frameworkFromStack, incompleteMessage, readFeatureRoutes } from "./planning-plan-gate.js";
+import type { FeaturePlanDocument } from "@ef-harness/planner";
 import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { activityText, type PipelineActivity } from "./pipeline-activity.js";
 import { isTaskInstruction } from "@ef-harness/discovery";
-import { incompleteMessage } from "./planning-plan-gate.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 
 export interface BriefTurnSource {
@@ -644,17 +646,15 @@ export async function executePipeline(
   });
 
   cancelPlanning = () => planningStage.cancel();
+  // Shutdown stops this run's planning model calls through the same cancel the stall watchdog uses.
+  self.stopActiveStage = () => cancelPlanning();
   let planResult: Awaited<ReturnType<PlanningStage["run"]>>;
   // Every feature planned so far, from the saved run and from this one. A gate repair re-plans only the features it names.
   const completedFeatures: Record<string, DevCompletedFeature> = {
     ...(dev.checkpoint?.stages.planning?.completedFeatures ?? {}),
   };
-  // Set before each repair attempt: the completeness messages per feature, and whether non-final attempts need leaf requirements.
-  let planRepair: { notes: Readonly<Record<string, readonly string[]>>; requireLeafRequirements: boolean; finalGateRepair: boolean } = {
-    notes: {},
-    requireLeafRequirements: false,
-    finalGateRepair: false,
-  };
+  const repairContracts = [...planningInputs.contracts];
+  let repairLeft: readonly RepairGap[] = [];
   const planOnce = (): ReturnType<PlanningStage["run"]> => planningStage.run({
       projectId,
       workItemId,
@@ -663,11 +663,10 @@ export async function executePipeline(
       architecture: archResult.lockedSkeleton,
       features: planningInputs.features,
       requirements: planningInputs.requirements,
-      contracts: planningInputs.contracts,
+      contracts: repairContracts,
       entities: planningInputs.entities,
-      gateRepairNotes: planRepair.notes,
-      requireLeafRequirements: planRepair.requireLeafRequirements,
-      finalGateRepair: planRepair.finalGateRepair,
+      // A leftover G5 stays a gap for the repair loop. It is never quietly turned into a warning here.
+      finalGateRepair: false,
       stackOverview: `${runtime.title} (${projectKind})`,
       universalRules: [
         ...specResult.expandedSpec.rules
@@ -689,39 +688,47 @@ export async function executePipeline(
       },
     });
   try {
+    const spendAtStart = readPlanningSpend(() => self.modelGateway.spentMicroUsd());
     planResult = await guardPlanning();
-    // A plan the traceability gate rejects is repaired in place, a bounded number of times: only the features the gate
-    // named are planned again, everything else is kept. After that the failure stands, with Retry.
-    for (let attempt = 1; attempt <= MAX_GATE_REPAIR_ATTEMPTS && !planResult.ok && planResult.reason === "traceability_gate_failed"; attempt += 1) {
-      const offenders = [
-        ...new Set([...(planResult.completeness?.featureIds ?? []), ...offendingFeatureIds(gateTaskIds(planResult), completedFeatures)]),
-      ];
-      if (offenders.length === 0) break;
-      self.onLog?.("warn", "planning.gate_repair", { projectId, attempt, features: offenders, message: planResult.message.slice(0, 400) });
-      for (const featureId of offenders) delete completedFeatures[featureId];
-      // Non-final repair attempts also ask every requirement to have a leaf task. The final attempt keeps only the safety net.
-      planRepair = {
-        notes: planResult.completeness?.notesByFeature ?? {},
-        requireLeafRequirements: attempt < MAX_GATE_REPAIR_ATTEMPTS,
-        finalGateRepair: attempt >= MAX_GATE_REPAIR_ATTEMPTS,
-      };
-      planResult = await guardPlanning();
-    }
-    if (!planResult.ok && planResult.reason === "traceability_gate_failed" && planResult.completeness && planResult.completeness.blocking.length > 0) {
-      // Blocking completeness failures are still there: stop in plain words. The named features' saved plans are dropped,
-      // so Retry plans only those features again.
-      const missing = planResult.completeness.missing;
-      for (const featureId of planResult.completeness.featureIds) {
-        delete completedFeatures[featureId];
-        self.dropDevFeature(dev, featureId);
+    const spendAfterFirst = readPlanningSpend(() => self.modelGateway.spentMicroUsd());
+    const firstPassMicroUsd =
+      spendAtStart.known && spendAfterFirst.known && spendAtStart.value !== null && spendAfterFirst.value !== null
+        ? spendAfterFirst.value - spendAtStart.value
+        : null;
+    if (!planResult.ok && planResult.reason === "traceability_gate_failed") {
+      const plansNow = (): FeaturePlanDocument[] => Object.values(completedFeatures).map((feature) => feature.featurePlan);
+      const outcome = await repairPlanning({
+        completedFeatures,
+        initialGaps: gapsFromPlanResult(planResult, plansNow()),
+        routes: readFeatureRoutes(stateDb),
+        framework: frameworkFromStack(archResult.lockedSkeleton?.stack ?? []),
+        contracts: repairContracts,
+        hooks: buildRepairHooks({
+          self,
+          dev,
+          planningStage,
+          completedFeatures,
+          spend: repairSpendReader(self, firstPassMicroUsd),
+          recheck: async () => {
+            planResult = await guardPlanning();
+            const all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            return { blocking: all.filter((gap) => gap.blocking), all };
+          },
+        }),
+      });
+      repairLeft = outcome.left;
+      if (outcome.stop !== "clear" && !planResult.ok) {
+        const labels = [...new Set(outcome.left.map((gap) => gap.label).filter((label) => label.length > 0))];
+        const missing = labels.length > 0 ? joinRepairLabels(labels) : (planResult.completeness?.missing ?? "");
+        const plain = incompleteMessage(missing.length > 0 ? missing : "part of the plan");
+        planResult = { ...planResult, reason: "plan_incomplete", message: plain, errors: [plain] };
       }
-      const plain = incompleteMessage(missing);
-      planResult = { ...planResult, reason: "plan_incomplete", message: plain, errors: [plain] };
     }
   } catch (error) {
     return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
   }
 
+  const leftPayload = leftGapsPayload(repairLeft);
   if (!planResult.ok) {
     const snapshot: PersistedPlanSnapshot = {
       status: "rejected",
@@ -737,6 +744,7 @@ export async function executePipeline(
       estimatedCostMicroUsd: "0",
       error: planResult.message,
       updatedAt: self.now(),
+      ...(leftPayload ? { repairGaps: leftPayload.gaps, acceptAllowed: leftPayload.acceptAllowed } : {}),
     };
     const failurePacketPath = self.writeStageFailure(projectId, "planning", planResult.message);
     self.savePlanSnapshot(stateDb, { ...snapshot, failurePacketPath });
@@ -772,6 +780,7 @@ export async function executePipeline(
           reason: planResult.reason,
           message: planResult.message,
           ...(failurePacketPath ? { failurePacketPath } : {}),
+          ...(leftPayload ?? {}),
         },
       },
     ]);
@@ -780,6 +789,7 @@ export async function executePipeline(
       stage: "planning",
       reason: planResult.reason,
       errors: planResult.errors,
+      ...(leftPayload ?? {}),
     };
   }
 

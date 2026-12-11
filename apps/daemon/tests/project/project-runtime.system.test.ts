@@ -191,36 +191,12 @@ describe("ProjectRuntimeManager", () => {
     expect(manager3.listTurns()).toHaveLength(41);
   });
 
-  it("ensureActiveProject creates a deterministic default project and reloads it across restarts", async () => {
+  it("ensureActiveProject does not create a project when none is open", async () => {
     const profileDir = trackDir(makeTempDir("ensure-profile"));
     const defaultRootDir = path.join(profileDir, "projects");
-
     const manager1 = trackManager(new ProjectRuntimeManager({ profileDir }));
-    const first = await manager1.ensureActiveProject({ defaultRootDir });
-
-    expect(first.workspaceDir).toBe(path.join(path.resolve(defaultRootDir), "default"));
-    expect(first.title).toBe("Default Project");
-    expect(fs.existsSync(path.join(first.workspaceDir, ".git"))).toBe(true);
-    expect(fs.existsSync(first.stateDbPath)).toBe(true);
-
-    manager1.appendTurn({ role: "user", text: "Hello default project" });
-    manager1.setPhase("planning");
-
-    // Second call on same manager returns the same active project.
-    const secondSame = await manager1.ensureActiveProject({ defaultRootDir });
-    expect(secondSame.projectId).toBe(first.projectId);
-    expect(secondSame.workItemId).toBe(first.workItemId);
-    expect(secondSame.turns).toHaveLength(1);
-    manager1.close();
-
-    // Fresh manager reloads the persisted active project.
-    const manager2 = trackManager(new ProjectRuntimeManager({ profileDir }));
-    const reloaded = await manager2.ensureActiveProject({ defaultRootDir });
-    expect(reloaded.projectId).toBe(first.projectId);
-    expect(reloaded.workItemId).toBe(first.workItemId);
-    expect(reloaded.workspaceDir).toBe(first.workspaceDir);
-    expect(reloaded.phase).toBe("planning");
-    expect(reloaded.turns.map((turn) => turn.text)).toEqual(["Hello default project"]);
+    await expect(manager1.ensureActiveProject({ defaultRootDir })).rejects.toThrow(/No project is open/);
+    expect(fs.existsSync(path.join(defaultRootDir, "default"))).toBe(false);
   });
 
   it("ensureActiveProject restores the last explicitly opened project instead of creating a new default", async () => {

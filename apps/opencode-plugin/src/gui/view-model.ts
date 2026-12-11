@@ -87,6 +87,7 @@ export function statusLine(status: EfStatus | undefined): string {
   const spend = formatSpend(status.spentMicroUsd);
   if (spend) parts.push(spend);
   if (status.needsYou > 0) parts.push(`Inbox ${status.needsYou}`);
+  if (status.m1Degraded) parts.push("m1 offline");
   return parts.join(" · ");
 }
 
@@ -227,6 +228,7 @@ const LAUNCH_HINT: Readonly<Record<LaunchFailureCode, string>> = {
   port_busy: "Press Retry once the other program is closed.",
   timeout: "Press Retry. If it fails again, read the backend log.",
   spawn_failed: "Press Retry.",
+  profile_mismatch: "Run ef stop in a terminal, then ef.",
   unknown: "Press Retry.",
 };
 
@@ -369,6 +371,7 @@ export function readStatus(value: unknown): EfStatus | undefined {
     models: readModels(record.models),
     budget: readBudget(record.budget),
     stopped: readStopped(record.stopped),
+    ...(typeof record.m1Degraded === "string" && record.m1Degraded.length > 0 ? { m1Degraded: record.m1Degraded } : {}),
   };
 }
 
@@ -378,7 +381,7 @@ function readStopped(value: unknown): StoppedRun | null {
   return { stage: record.stage, error: typeof record.error === "string" ? record.error : null };
 }
 
-const LAUNCH_CODES: ReadonlyArray<LaunchFailureCode> = ["missing_node", "missing_entry", "port_busy", "timeout", "spawn_failed", "unknown"];
+const LAUNCH_CODES: ReadonlyArray<LaunchFailureCode> = ["missing_node", "missing_entry", "port_busy", "timeout", "spawn_failed", "profile_mismatch", "unknown"];
 
 function readBackend(value: unknown): BackendState {
   const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -462,4 +465,277 @@ export function readOpenPanel(
     directory: typeof record.directory === "string" ? record.directory : null,
     sessionID: typeof record.sessionID === "string" ? record.sessionID : null,
   };
+}
+
+/**
+ * Planning repair (plan section 3). Agent C emits `planning.repair.pass`, `planning.gap`, and `planning.files_changed`.
+ * The header block and the chat lines are both this function of those events.
+ */
+
+/** Daemon method the Retry button sends. Already implemented (`plan.retry`). */
+export const PLAN_RETRY_ACTION = "plan.retry";
+/** Daemon method Accept with warnings sends. No handler yet: the UI forwards it and does not treat a miss as success. */
+export const PLAN_ACCEPT_WARNINGS_ACTION = "plan.acceptWarnings";
+export const REPAIR_RETRY_LABEL = "Retry";
+export const ACCEPT_WARNINGS_LABEL = "Accept with warnings";
+
+export type RepairGapState = "found" | "fixing" | "fixed" | "left";
+export type RepairGapRung = "auto" | "task" | "feature" | "architect";
+
+export interface RepairGapView {
+  readonly gapId: string;
+  readonly rule: string;
+  readonly state: RepairGapState;
+  readonly line: string;
+}
+
+export interface RepairStopCard {
+  readonly text: string;
+  readonly retry: { readonly actionId: typeof PLAN_RETRY_ACTION; readonly label: typeof REPAIR_RETRY_LABEL; readonly enabled: true };
+  readonly accept: {
+    readonly actionId: typeof PLAN_ACCEPT_WARNINGS_ACTION;
+    readonly label: typeof ACCEPT_WARNINGS_LABEL;
+    readonly enabled: boolean;
+  };
+}
+
+/** The compact block under the header. `stopped` is the Retry / Accept with warnings card. */
+export interface PlanningRepairBlock {
+  readonly passLine: string | null;
+  readonly gapsSummary: string | null;
+  readonly gaps: readonly RepairGapView[];
+  readonly filesLine: string | null;
+  readonly stopped: RepairStopCard | null;
+}
+
+const EMPTY_REPAIR: PlanningRepairBlock = { passLine: null, gapsSummary: null, gaps: [], filesLine: null, stopped: null };
+
+const GAP_STATES = new Set<RepairGapState>(["found", "fixing", "fixed", "left"]);
+const GAP_RUNGS = new Set<RepairGapRung>(["auto", "task", "feature", "architect"]);
+
+interface RepairGap {
+  readonly gapId: string;
+  readonly rule: string;
+  readonly featureId: string;
+  readonly label: string;
+  readonly state: RepairGapState;
+  readonly rung: RepairGapRung;
+}
+
+interface RepairMemory {
+  pass: number | null;
+  max: number | null;
+  gapsBefore: number | null;
+  gapsAfter: number | null;
+  readonly gaps: Map<string, RepairGap>;
+  readonly files: string[];
+  filesCapped: boolean;
+  terminal: boolean;
+}
+
+const recOf = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+
+const finite = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+/** USD from the project ledger total (`spentMicroUsd` on the status the header already shows). Null when unknown. Zero stays zero. */
+export function progressSpendUsd(status: { readonly spentMicroUsd?: number | null } | null | undefined): number | null {
+  const micro = status?.spentMicroUsd;
+  if (typeof micro !== "number" || !Number.isFinite(micro)) return null;
+  return micro / 1_000_000;
+}
+
+function displayLabel(label: string): string {
+  return label.replace(/^the\s+/i, "");
+}
+
+/** One gap line. State picks the mark; rung picks the words in the parentheses. */
+export function repairGapLine(gap: RepairGap): string {
+  const label = displayLabel(gap.label);
+  const mark = gap.state === "fixed" ? "✓" : gap.state === "fixing" ? "⟳" : gap.state === "left" ? "✗" : "·";
+  if (gap.state === "fixing") return `${mark} ${label} (fixing)`;
+  if (gap.state === "found") return `${mark} ${label} (found)`;
+  if (gap.state === "fixed" && gap.rung === "auto") return `${mark} ${label}: route file added (auto)`;
+  const rung = gap.rung === "auto" ? "auto" : gap.rung === "task" ? "task repair" : gap.rung === "feature" ? "feature repair" : "asking architect";
+  return `${mark} ${label} (${rung})`;
+}
+
+function readGap(payload: Record<string, unknown>): RepairGap | null {
+  const gapId = typeof payload.gapId === "string" ? payload.gapId : "";
+  const rule = typeof payload.rule === "string" ? payload.rule : "";
+  const state = payload.state;
+  const rung = payload.rung;
+  if (gapId.length === 0 || rule.length === 0) return null;
+  if (typeof state !== "string" || !GAP_STATES.has(state as RepairGapState)) return null;
+  if (typeof rung !== "string" || !GAP_RUNGS.has(rung as RepairGapRung)) return null;
+  return {
+    gapId,
+    rule,
+    featureId: typeof payload.featureId === "string" ? payload.featureId : "",
+    label: typeof payload.label === "string" && payload.label.length > 0 ? payload.label : gapId,
+    state: state as RepairGapState,
+    rung: rung as RepairGapRung,
+  };
+}
+
+function isTerminalRepair(type: string, payload: Record<string, unknown>): boolean {
+  if (type === "pipeline.failed") return true;
+  return type === "pipeline.stage" && (payload.status === "stopped" || payload.status === "failed");
+}
+
+function emptyMemory(): RepairMemory {
+  return { pass: null, max: null, gapsBefore: null, gapsAfter: null, gaps: new Map(), files: [], filesCapped: false, terminal: false };
+}
+
+function remainingGaps(memory: RepairMemory): RepairGap[] {
+  return [...memory.gaps.values()].filter((gap) => gap.state !== "fixed");
+}
+
+function blockFrom(memory: RepairMemory): PlanningRepairBlock {
+  const passLine = memory.pass !== null && memory.max !== null ? `Checking plan · pass ${memory.pass} of ${memory.max}` : null;
+  const gaps = [...memory.gaps.values()].map((gap) => ({
+    gapId: gap.gapId,
+    rule: gap.rule,
+    state: gap.state,
+    line: repairGapLine(gap),
+  }));
+  const open = remainingGaps(memory);
+  const left = memory.gaps.size > 0 ? open.length : memory.gapsAfter;
+  const gapsSummary = memory.gapsBefore !== null && left !== null ? `Gaps: ${memory.gapsBefore} found → ${left} left` : null;
+  const filesLine = memory.files.length === 0 ? null : `Files changed: ${memory.files.join(", ")}${memory.filesCapped ? " …" : ""}`;
+  const budgetUsed = memory.pass !== null && memory.max !== null && memory.pass >= memory.max && (memory.gapsAfter ?? 0) > 0;
+  const leftCount = left ?? 0;
+  const stopping = (memory.terminal || budgetUsed) && memory.pass !== null && leftCount > 0;
+  const stopped: RepairStopCard | null = stopping
+    ? {
+        text: `Planning stopped after ${memory.pass} ${memory.pass === 1 ? "pass" : "passes"} · ${leftCount} ${leftCount === 1 ? "gap" : "gaps"} left`,
+        retry: { actionId: PLAN_RETRY_ACTION, label: REPAIR_RETRY_LABEL, enabled: true },
+        accept: {
+          actionId: PLAN_ACCEPT_WARNINGS_ACTION,
+          label: ACCEPT_WARNINGS_LABEL,
+          enabled: open.length > 0 && open.every((gap) => gap.rule === "G4" || gap.rule === "G5"),
+        },
+      }
+    : null;
+  return { passLine, gapsSummary, gaps, filesLine, stopped };
+}
+
+function noteRepair(memory: RepairMemory, event: { readonly type: string; readonly payload?: unknown }): void {
+  const payload = recOf(event.payload);
+  if (event.type === "planning.repair.pass") {
+    const pass = finite(payload.pass);
+    const max = finite(payload.max);
+    const gapsBefore = finite(payload.gapsBefore);
+    const gapsAfter = finite(payload.gapsAfter);
+    if (pass !== null) memory.pass = pass;
+    if (max !== null) memory.max = max;
+    if (gapsBefore !== null) memory.gapsBefore = gapsBefore;
+    if (gapsAfter !== null) memory.gapsAfter = gapsAfter;
+    return;
+  }
+  if (event.type === "planning.gap") {
+    const gap = readGap(payload);
+    if (gap) memory.gaps.set(gap.gapId, gap);
+    return;
+  }
+  if (event.type === "planning.files_changed" && Array.isArray(payload.files)) {
+    for (const file of payload.files) {
+      if (typeof file !== "string" || file.length === 0 || memory.files.includes(file)) continue;
+      if (memory.files.length >= 20) {
+        memory.filesCapped = true;
+        break;
+      }
+      memory.files.push(file);
+    }
+    return;
+  }
+  if (isTerminalRepair(event.type, payload)) memory.terminal = true;
+}
+
+function chatLinesFor(event: { readonly type: string; readonly payload?: unknown }, memory: RepairMemory): string[] {
+  const payload = recOf(event.payload);
+  if (event.type === "planning.repair.pass") {
+    const pass = memory.pass;
+    const max = memory.max;
+    const before = finite(payload.gapsBefore);
+    const after = finite(payload.gapsAfter);
+    if (pass === null || max === null || before === null) return [];
+    const lines = [`Plan check found ${before} gaps. Fixing them: pass ${pass} of ${max}`];
+    if (after !== null) lines.push(`Pass ${pass} of ${max} done. Gaps: ${before} found → ${after} left`);
+    return lines;
+  }
+  if (event.type === "planning.gap") {
+    const gap = memory.gaps.get(typeof payload.gapId === "string" ? payload.gapId : "");
+    return gap ? [repairGapLine(gap)] : [];
+  }
+  return [];
+}
+
+/** Fold the repair events into the header block. Later gap events replace the same `gapId`. */
+export function reducePlanningRepair(events: readonly { readonly type: string; readonly payload?: unknown }[]): PlanningRepairBlock {
+  const memory = emptyMemory();
+  for (const event of events) noteRepair(memory, event);
+  const block = blockFrom(memory);
+  return block.passLine === null && block.gaps.length === 0 && block.filesLine === null && block.stopped === null ? EMPTY_REPAIR : block;
+}
+
+export interface PlanningRepairModel {
+  apply(event: { readonly type: string; readonly payload?: unknown }): readonly string[];
+  readonly block: PlanningRepairBlock;
+}
+
+/** Live fold: chat lines for one event, and the block the header shows after it. */
+export function createPlanningRepairModel(): PlanningRepairModel {
+  const memory = emptyMemory();
+  let block: PlanningRepairBlock = EMPTY_REPAIR;
+  return {
+    get block() {
+      return block;
+    },
+    apply(event) {
+      const wasStopped = block.stopped !== null;
+      noteRepair(memory, event);
+      block = blockFrom(memory);
+      const lines = chatLinesFor(event, memory);
+      if (!wasStopped && block.stopped) lines.push(block.stopped.text);
+      return lines;
+    },
+  };
+}
+
+function readStop(value: unknown): RepairStopCard | null {
+  const record = recOf(value);
+  if (typeof record.text !== "string" || record.text.length === 0) return null;
+  const accept = recOf(record.accept);
+  return {
+    text: record.text,
+    retry: { actionId: PLAN_RETRY_ACTION, label: REPAIR_RETRY_LABEL, enabled: true },
+    accept: {
+      actionId: PLAN_ACCEPT_WARNINGS_ACTION,
+      label: ACCEPT_WARNINGS_LABEL,
+      enabled: accept.enabled === true,
+    },
+  };
+}
+
+/** The `planningRepair` GUI event, or null when it has nothing to draw. */
+export function readPlanningRepair(value: unknown): PlanningRepairBlock | null {
+  const record = recOf(value);
+  const gaps = Array.isArray(record.gaps)
+    ? record.gaps.flatMap((item) => {
+        const gap = recOf(item);
+        const state = gap.state;
+        if (typeof gap.gapId !== "string" || typeof gap.line !== "string") return [];
+        if (typeof state !== "string" || !GAP_STATES.has(state as RepairGapState)) return [];
+        return [{ gapId: gap.gapId, rule: typeof gap.rule === "string" ? gap.rule : "", state: state as RepairGapState, line: gap.line }];
+      })
+    : [];
+  const block: PlanningRepairBlock = {
+    passLine: typeof record.passLine === "string" ? record.passLine : null,
+    gapsSummary: typeof record.gapsSummary === "string" ? record.gapsSummary : null,
+    gaps,
+    filesLine: typeof record.filesLine === "string" ? record.filesLine : null,
+    stopped: readStop(record.stopped),
+  };
+  if (block.passLine === null && block.gaps.length === 0 && block.filesLine === null && block.stopped === null) return null;
+  return block;
 }

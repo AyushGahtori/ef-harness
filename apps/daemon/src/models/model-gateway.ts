@@ -875,7 +875,8 @@ export class ModelGateway {
       // transcript with the format guide (cached across turns). Without a split, it stays in `prompt`.
       stageGuide: [
         "Return exactly one valid JSON object matching the closed schema in <instruction>. Do not include reasoning, prose, or markdown fences.",
-        ...(parts?.instruction ? [parts.instruction] : []),
+        // The envelope already places <instruction> at the start of the stable bytes. Do not send it twice.
+        ...(parts?.instruction && !parts.stable.startsWith("<instruction>") ? [parts.instruction] : []),
       ].join("\n\n"),
       snapshot: "project",
       conversation: "discovery",
@@ -1263,7 +1264,7 @@ export class ModelGateway {
       const baseEffort =
         input.reasoningEffort ??
         policyEffort ??
-        (creds.provider === "deepseek" ? defaultEffortForRole(role) : undefined);
+        (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : undefined);
       const outputCeiling = outputCeilingForProvider(creds.provider);
       const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : undefined;
       const effectiveMaxOutputTokens =
@@ -1965,6 +1966,13 @@ export class ModelGateway {
     }
   }
 
+  /**
+   * Reads the saved provider key once. The key is not logged or stored. Callers retry a failure themselves.
+   */
+  probeSavedProviderKey(): Promise<void> {
+    return this.resolveCredentials().then(() => undefined);
+  }
+
   private async resolveCredentials(): Promise<ProviderResolved> {
     if (this.providerOverride) {
       if (this.providerOverride.apiKey.trim().length === 0) {
@@ -2489,9 +2497,19 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function defaultEffortForRole(role: GatewayRole): ReasoningEffort {
+/**
+ * Task-author effort for a planning write (`taskKind: "planning"`).
+ * The owner runs the A/B (5 real tasks at each setting) and only then may set this to "off".
+ */
+export const TASK_AUTHOR_PLANNING_EFFORT: ReasoningEffort = "high";
+
+export function defaultEffortForRole(role: GatewayRole, taskKind?: string): ReasoningEffort {
+  if (role === "taskAuthor") {
+    if (taskKind === "patch_repair") return "low";
+    return TASK_AUTHOR_PLANNING_EFFORT;
+  }
   if (role === "planner" || role === "discoveryStrongerReviewer" || role === "architect" || role === "featurePlanner") return "max";
-  if (role === "worker" || role === "taskAuthor" || role === "narrativeWriter") return "high";
+  if (role === "worker" || role === "narrativeWriter") return "high";
   return "low";
 }
 

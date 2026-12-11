@@ -35,6 +35,8 @@ export interface DevPlanningCheckpoint {
   readonly phase0Recipes?: readonly Phase0Recipe[];
   readonly wave1ArchResult?: WaveArchitectureResult | null;
   readonly completedFeatures?: Readonly<Record<string, DevCompletedFeature>>;
+  /** Feature ids whose bodies live in `dev-checkpoints/<workItem>/planning/<featureId>.json`. */
+  readonly completedFeatureIds?: readonly string[];
   readonly partialFeaturePlans?: Readonly<Record<string, unknown>>;
 }
 
@@ -134,12 +136,18 @@ export function computeDecisionsHash(stateDb: { writer: { all: (sql: string) => 
 }
 
 export function loadCheckpoint(projectDataDir: string, workItemId: string): CheckpointLoad | CheckpointLoadFailure {
+  const live = liveCheckpoints.get(liveKey(projectDataDir, workItemId));
+  if (live) return { ok: true, checkpoint: live.checkpoint };
+  return loadCheckpointFromDisk(projectDataDir, workItemId);
+}
+
+function loadCheckpointFromDisk(projectDataDir: string, workItemId: string): CheckpointLoad | CheckpointLoadFailure {
   const file = checkpointFile(projectDataDir, workItemId);
   const primary = readCheckpointFile(file);
-  if (primary.ok) return primary;
+  if (primary.ok) return { ok: true, checkpoint: attachFeatureFiles(projectDataDir, primary.checkpoint) };
   if (primary.reason === "missing" || primary.reason === "corrupt") {
     const backup = readCheckpointFile(`${file}.bak`);
-    if (backup.ok) return backup;
+    if (backup.ok) return { ok: true, checkpoint: attachFeatureFiles(projectDataDir, backup.checkpoint) };
   }
   return primary;
 }
@@ -160,19 +168,25 @@ function readCheckpointFile(file: string): CheckpointLoad | CheckpointLoadFailur
 }
 
 export function saveAtomic(projectDataDir: string, checkpoint: DevPipelineCheckpoint): void {
-  const file = checkpointFile(projectDataDir, checkpoint.workItemId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (fs.existsSync(file)) {
-    try {
-      fs.copyFileSync(file, `${file}.bak`);
-    } catch {
-      // The previous file remains the recovery copy when the backup copy is locked.
-    }
+  const key = liveKey(projectDataDir, checkpoint.workItemId);
+  const existing = liveCheckpoints.get(key);
+  if (existing?.timer) {
+    clearTimeout(existing.timer);
+    existing.timer = null;
   }
-  const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
-  const body = JSON.stringify(encodeBigInts(redactCheckpoint(checkpoint)), null, 2);
-  fs.writeFileSync(tmp, body, "utf8");
-  renameReplacing(tmp, file);
+  const features = checkpoint.stages.planning?.completedFeatures ?? {};
+  for (const [featureId, feature] of Object.entries(features)) {
+    writeJsonAtomic(featureFile(projectDataDir, checkpoint.workItemId, featureId), { featureId, feature });
+  }
+  writeIndex(projectDataDir, checkpoint);
+  liveCheckpoints.set(key, {
+    dir: projectDataDir,
+    workItemId: checkpoint.workItemId,
+    checkpoint,
+    dirtyFeatures: new Set(),
+    deletedFeatures: new Set(),
+    timer: null,
+  });
 }
 
 function renameReplacing(from: string, to: string): void {
@@ -206,19 +220,33 @@ export function patchStage(
     readonly now?: number;
   },
 ): DevPipelineCheckpoint {
-  const loaded = loadCheckpoint(projectDataDir, base.workItemId);
-  const current: DevPipelineCheckpoint = loaded.ok
-    ? loaded.checkpoint
-    : {
-        schema: "dev-checkpoint@1",
-        projectId: base.projectId,
-        workItemId: base.workItemId,
-        decisionsHash: base.decisionsHash,
-        updatedAt: patch.now ?? Date.now(),
-        lastFailedStage: null,
-        lastError: null,
-        stages: {},
-      };
+  const key = liveKey(projectDataDir, base.workItemId);
+  let live = liveCheckpoints.get(key);
+  if (!live) {
+    const loaded = loadCheckpointFromDisk(projectDataDir, base.workItemId);
+    const current: DevPipelineCheckpoint = loaded.ok
+      ? loaded.checkpoint
+      : {
+          schema: "dev-checkpoint@1",
+          projectId: base.projectId,
+          workItemId: base.workItemId,
+          decisionsHash: base.decisionsHash,
+          updatedAt: patch.now ?? Date.now(),
+          lastFailedStage: null,
+          lastError: null,
+          stages: {},
+        };
+    live = {
+      dir: projectDataDir,
+      workItemId: base.workItemId,
+      checkpoint: current,
+      dirtyFeatures: new Set(),
+      deletedFeatures: new Set(),
+      timer: null,
+    };
+    liveCheckpoints.set(key, live);
+  }
+  const current = live.checkpoint;
   const stages = { ...current.stages };
   if (patch.stage === "planning" && patch.featureId && patch.removeFeature === true) {
     const planning = { ...(stages.planning ?? {}) };
@@ -241,7 +269,28 @@ export function patchStage(
     lastError: patch.lastError === undefined ? current.lastError : redactChatText(patch.lastError ?? ""),
     stages,
   };
-  saveAtomic(projectDataDir, next);
+  live.checkpoint = next;
+  const featureNote = patch.stage === "planning" && typeof patch.featureId === "string" && (patch.feature !== undefined || patch.removeFeature === true);
+  if (featureNote && patch.featureId) {
+    if (patch.removeFeature === true) {
+      live.deletedFeatures.add(patch.featureId);
+      live.dirtyFeatures.delete(patch.featureId);
+    } else {
+      live.dirtyFeatures.add(patch.featureId);
+      live.deletedFeatures.delete(patch.featureId);
+    }
+    scheduleFeatureWrite(live);
+    return next;
+  }
+  if (live.timer) {
+    clearTimeout(live.timer);
+    live.timer = null;
+  }
+  // A planning value is the stage-end snapshot: flush every feature body, not only the ones already waiting.
+  if (patch.stage === "planning" && patch.value) {
+    for (const featureId of Object.keys(next.stages.planning?.completedFeatures ?? {})) live.dirtyFeatures.add(featureId);
+  }
+  writeDirtyFeatures(live);
   return next;
 }
 
@@ -280,8 +329,13 @@ export function patchStageQueued(
 
 export function clearCheckpoint(projectDataDir: string, workItemId: string, fromStage?: ResumeStage): void {
   const file = checkpointFile(projectDataDir, workItemId);
+  const key = liveKey(projectDataDir, workItemId);
+  const live = liveCheckpoints.get(key);
+  if (live?.timer) clearTimeout(live.timer);
   if (!fromStage || fromStage === "discovery" || fromStage === "spec_expansion") {
     fs.rmSync(file, { force: true });
+    fs.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
+    liveCheckpoints.delete(key);
     return;
   }
   const loaded = loadCheckpoint(projectDataDir, workItemId);
@@ -290,7 +344,10 @@ export function clearCheckpoint(projectDataDir: string, workItemId: string, from
   const stages = { ...loaded.checkpoint.stages };
   if (rank <= STAGE_RANK.research) delete stages.research;
   if (rank <= STAGE_RANK.architecture) delete stages.architecture;
-  if (rank <= STAGE_RANK.planning) delete stages.planning;
+  if (rank <= STAGE_RANK.planning) {
+    delete stages.planning;
+    fs.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
+  }
   saveAtomic(projectDataDir, { ...loaded.checkpoint, stages, updatedAt: Date.now() });
 }
 
@@ -502,6 +559,149 @@ export function decodeBigInts(value: unknown): unknown {
     return out;
   }
   return value;
+}
+
+/** Feature notes wait at least this long before they touch disk. Stage end and shutdown flush sooner. */
+export const CHECKPOINT_WRITE_DEBOUNCE_MS = 1_000;
+
+interface LiveCheckpoint {
+  readonly dir: string;
+  readonly workItemId: string;
+  checkpoint: DevPipelineCheckpoint;
+  dirtyFeatures: Set<string>;
+  deletedFeatures: Set<string>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const liveCheckpoints = new Map<string, LiveCheckpoint>();
+let checkpointExitHooked = false;
+
+function liveKey(projectDataDir: string, workItemId: string): string {
+  return `${path.resolve(projectDataDir)}\0${workItemId}`;
+}
+
+function featureDir(projectDataDir: string, workItemId: string): string {
+  return path.join(projectDataDir, "dev-checkpoints", safeToken(workItemId), "planning");
+}
+
+function featureFile(projectDataDir: string, workItemId: string, featureId: string): string {
+  return path.join(featureDir(projectDataDir, workItemId), `${safeToken(featureId)}.json`);
+}
+
+function ensureCheckpointExitHook(): void {
+  if (checkpointExitHooked) return;
+  checkpointExitHooked = true;
+  // "exit" runs on process.exit() too; "beforeExit" does not. The flush is synchronous, which an exit handler requires.
+  process.on("exit", () => {
+    flushCheckpointWrites();
+  });
+}
+
+/** Writes every debounced feature note now. The timer is cleared first, so shutdown is not waiting on it. */
+export function flushCheckpointWrites(): void {
+  for (const live of liveCheckpoints.values()) {
+    if (live.timer) {
+      clearTimeout(live.timer);
+      live.timer = null;
+    }
+    if (live.dirtyFeatures.size === 0 && live.deletedFeatures.size === 0) continue;
+    writeDirtyFeatures(live);
+  }
+}
+
+function scheduleFeatureWrite(live: LiveCheckpoint): void {
+  ensureCheckpointExitHook();
+  if (live.timer) return;
+  const timer = setTimeout(() => {
+    live.timer = null;
+    if (live.dirtyFeatures.size === 0 && live.deletedFeatures.size === 0) return;
+    try {
+      writeDirtyFeatures(live);
+    } catch {
+      // A locked or full disk must not take the daemon down from a timer. The notes stay in memory and the next note or the stage-end flush writes them.
+      for (const featureId of Object.keys(live.checkpoint.stages.planning?.completedFeatures ?? {})) live.dirtyFeatures.add(featureId);
+    }
+  }, CHECKPOINT_WRITE_DEBOUNCE_MS);
+  if (typeof timer.unref === "function") timer.unref();
+  live.timer = timer;
+}
+
+function writeDirtyFeatures(live: LiveCheckpoint): void {
+  if (!fs.existsSync(live.dir)) {
+    liveCheckpoints.delete(liveKey(live.dir, live.workItemId));
+    return;
+  }
+  const dirty = [...live.dirtyFeatures];
+  const deleted = [...live.deletedFeatures];
+  live.dirtyFeatures.clear();
+  live.deletedFeatures.clear();
+  const planning = live.checkpoint.stages.planning;
+  for (const featureId of deleted) {
+    fs.rmSync(featureFile(live.dir, live.workItemId, featureId), { force: true });
+  }
+  for (const featureId of dirty) {
+    const feature = planning?.completedFeatures?.[featureId];
+    const file = featureFile(live.dir, live.workItemId, featureId);
+    if (!feature) {
+      fs.rmSync(file, { force: true });
+      continue;
+    }
+    writeJsonAtomic(file, { featureId, feature });
+  }
+  writeIndex(live.dir, live.checkpoint);
+}
+
+function writeIndex(projectDataDir: string, checkpoint: DevPipelineCheckpoint): void {
+  const file = checkpointFile(projectDataDir, checkpoint.workItemId);
+  if (fs.existsSync(file)) {
+    try {
+      fs.copyFileSync(file, `${file}.bak`);
+    } catch {
+      // The previous file remains the recovery copy when the backup copy is locked.
+    }
+  }
+  writeJsonAtomic(file, redactCheckpoint(indexCheckpoint(checkpoint)));
+}
+
+function indexCheckpoint(checkpoint: DevPipelineCheckpoint): DevPipelineCheckpoint {
+  const planning = checkpoint.stages.planning;
+  if (!planning) return checkpoint;
+  const completedFeatureIds = Object.keys(planning.completedFeatures ?? {});
+  const rest: DevPlanningCheckpoint = { ...planning };
+  delete (rest as { completedFeatures?: unknown }).completedFeatures;
+  return {
+    ...checkpoint,
+    stages: { ...checkpoint.stages, planning: { ...rest, completedFeatureIds } },
+  };
+}
+
+function writeJsonAtomic(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
+  fs.writeFileSync(tmp, JSON.stringify(encodeBigInts(value), null, 2), "utf8");
+  renameReplacing(tmp, file);
+}
+
+/** Feature files overlay an old single-file checkpoint. A directory that is not there leaves the file unchanged. */
+function attachFeatureFiles(projectDataDir: string, checkpoint: DevPipelineCheckpoint): DevPipelineCheckpoint {
+  const folder = featureDir(projectDataDir, checkpoint.workItemId);
+  if (!fs.existsSync(folder)) return checkpoint;
+  const planning: DevPlanningCheckpoint = { ...(checkpoint.stages.planning ?? {}) };
+  const completed: Record<string, DevCompletedFeature> = { ...(planning.completedFeatures ?? {}) };
+  for (const name of fs.readdirSync(folder)) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const parsed = decodeBigInts(JSON.parse(fs.readFileSync(path.join(folder, name), "utf8"))) as {
+        featureId?: unknown;
+        feature?: unknown;
+      };
+      if (typeof parsed.featureId !== "string" || !parsed.feature || typeof parsed.feature !== "object") continue;
+      completed[parsed.featureId] = parsed.feature as DevCompletedFeature;
+    } catch {
+      // One damaged feature file does not hide the rest of the checkpoint.
+    }
+  }
+  return { ...checkpoint, stages: { ...checkpoint.stages, planning: { ...planning, completedFeatures: completed } } };
 }
 
 function safeToken(value: string): string {

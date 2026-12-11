@@ -101,6 +101,13 @@ export interface ContractStatusInput {
   readonly when: string;
 }
 
+/** A page or HTTP route this feature must write, filled by the daemon for Next.js. Absent or empty for other stacks. */
+export interface RequiredRouteFile {
+  readonly kind: "page_route" | "http_route";
+  readonly route: string;
+  readonly file: string;
+}
+
 /** An endpoint a feature owns or consumes. Checks of kind `api` may only call these. */
 export interface EndpointInput {
   readonly method?: string;
@@ -124,6 +131,8 @@ export interface ArchitectureContext {
   readonly errorEnvelope?: string;
   readonly ownedEndpoints?: readonly EndpointInput[];
   readonly consumedEndpoints?: readonly EndpointInput[];
+  /** Route files the plan must write. Empty or absent means none (non-Next stacks). */
+  readonly requiredRouteFiles?: readonly RequiredRouteFile[];
   readonly upstreamExports?: readonly UpstreamExportInput[];
   readonly adrs?: readonly { readonly id: string; readonly title: string }[];
 }
@@ -188,6 +197,22 @@ export interface FeaturePlanDocument {
   readonly tasks: readonly PlannedTask[];
   readonly integration: PlannedTask;
   readonly journeyCheck: PlannedCheck;
+  /**
+   * Leaf groups expanded for the task author. Absent on plans saved before this field.
+   * Task `requirementIds` stay as group ids.
+   */
+  readonly requirementGroups?: readonly {
+    readonly featureId: string;
+    readonly groupId: string;
+    readonly members: readonly {
+      readonly id: string;
+      readonly text: string;
+      readonly entityId?: string | null;
+      readonly touches?: readonly string[];
+      readonly files?: readonly string[];
+      readonly title?: string;
+    }[];
+  }[];
 }
 
 export interface HeldBackCase {
@@ -274,6 +299,8 @@ export interface WorkerBrief {
     readonly assertion: string;
   }[];
   readonly checks_hidden_count: number;
+  /** Present when this task was shown only some of a leaf group's requirements. */
+  readonly other_requirements?: string;
 }
 
 export interface ModelRepair {

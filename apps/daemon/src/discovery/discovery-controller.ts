@@ -46,6 +46,7 @@ import {
   type CachedAnswerResult,
   type CatalogPackData,
   combinedUserTranscript,
+  projectUserTranscript,
   formatDiscoveryReply,
   META_ACTIVE_CORPUS_PACKS,
   META_ACTIVE_SEAMS,
@@ -273,7 +274,10 @@ export class DiscoveryController {
       readProjectLocalQuestions(runtime.stateDb),
     );
     const depth = this.buildDepthRuntime(runtime, catalogData, text, threadId);
-    const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
+    const userTranscript = projectUserTranscript(
+      runtime.discovery.repo.listTurns(threadId === null ? { threadId: null } : { threadId }),
+      runtime.discovery.repo.listTurns(),
+    );
 
     const startedAt = this.now();
     try {
@@ -619,7 +623,10 @@ export class DiscoveryController {
   ): DepthRuntime {
     const catalog = new CatalogIndex(catalogData.depthCatalog);
     const floor = new MustAskPolicyFloor(userText);
-    for (const turn of runtime.discovery.repo.listTurns(threadId === undefined ? undefined : { threadId })) {
+    const scopedTurns = runtime.discovery.repo.listTurns(threadId === undefined ? undefined : { threadId });
+    const projectTurns = threadId === undefined ? scopedTurns : runtime.discovery.repo.listTurns();
+    const remembered = projectTurns.length > scopedTurns.length ? projectTurns : scopedTurns;
+    for (const turn of remembered) {
       if (turn.author === "developer") floor.noteUserText(turn.text);
     }
     const store = new StateDbDepthDecisionStore(

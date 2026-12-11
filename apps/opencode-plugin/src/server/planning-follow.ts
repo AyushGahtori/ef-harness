@@ -1,33 +1,87 @@
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { catchUpLine } from "./catch-up.js";
 import { formatElapsed, LiveProgress } from "./live-progress.js";
 import { failureKeyOf } from "./retry-dedupe.js";
 import type { TurnOutcome } from "./turn.js";
 
 /**
- * Shows a planning run that started outside a chat turn (the approval, a retry from the command line, a restart after a
- * daemon change) as one live "Updates" turn: current step with a timer, each model call, token and cost ticks, the soft
- * limit notice, and how it ended with its duration. It opens when the first non-discovery `pipeline.stage started`
- * arrives and nobody else is already streaming, and closes on `plan_preview`, `pipeline.failed` or a stage complete of
- * `planning`. A run that goes quiet for `idleCloseMs` (no events at all) closes too, so a turn never hangs forever.
+ * The live view of a planning run, for every chat of the project (B10). A run is tracked as soon as a live stage event
+ * arrives, whoever started it: a restart's recovery, another chat, the command line. Each chat of this project attaches to
+ * the run: it gets one catch-up line (features done, the task being written, the cost), then the lines from then on, as
+ * one live "Updates" turn. A chat attaches once per run, so a line is never printed twice. A run ends on `plan_preview`,
+ * `pipeline.failed`, a failed or stopped stage, or a planning complete; a run that goes quiet for `idleCloseMs` ends too.
+ * A chat turn in flight shows its own run's lines, so attaches made while one runs wait for it to finish.
  */
 export interface FollowDeps {
   readonly client: Pick<HarnessdClient, "on" | "off">;
+  /** Every chat of this folder's project. Each one attaches to a live run. */
   readonly sessions: () => readonly string[];
   readonly busy: () => boolean;
   /** Starts a scripted turn on this session with the follow outcome. */
   readonly speak: (sessionID: string, outcome: TurnOutcome) => Promise<void>;
   readonly accepts: (event: HarnessdEvent) => boolean;
+  /** This folder's project. An event that names another project is never shown here (B10). Null when not known yet. */
+  readonly projectId?: () => string | null;
   /** Offers the retry card a failed run ends with (B3.1). Without it the follow says how to retry in text only. */
   readonly retryOffer?: (failure: string, failureKey: string) => Promise<TurnOutcome>;
+  /** The repair-stop card: Retry (`plan.retry`) and Accept with warnings (`plan.acceptWarnings`). */
+  readonly repairStopOffer?: (failure: string, failureKey: string, acceptEnabled: boolean) => Promise<TurnOutcome>;
+  /** The card of a run resumed after a restart (B10): Continue and Retry from where it stopped. Posted once per key. */
+  readonly recoveryOffer?: (failure: string, failureKey: string) => Promise<TurnOutcome>;
+  /** The feature counts for the catch-up line, read from the daemon (read only). Null when the read failed. */
+  readonly features?: () => Promise<{ readonly cachedFeatureCount: number; readonly totalFeatureCount: number } | null>;
   readonly costUsd?: () => number | null;
   readonly log: PluginLog;
   readonly now?: () => number;
   readonly idleCloseMs?: number;
 }
 
+type Outcome = { text: string; question?: TurnOutcome["question"] };
+
+/** One chat's place in a run: its lines queue until the catch-up is written and the turn's writer is ready. */
+interface Attachment {
+  /** The first chat to attach to a run: it alone gets the failure's retry card. */
+  readonly primary: boolean;
+  write: ((line: string) => void) | null;
+  readonly queue: string[];
+  open: boolean;
+}
+
+interface ActiveRun {
+  readonly progress: LiveProgress;
+  readonly startedAt: number;
+  /** By session: a chat attaches to a run once. */
+  readonly attachments: Map<string, Attachment>;
+  /** The lines of the run's first event, while the chats it attaches to are being attached (empty otherwise). */
+  startLines: string[];
+  readonly end: Promise<Outcome>;
+  resolveEnd: (outcome: Outcome) => void;
+  ended: boolean;
+  failedBy: string;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+const rec = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
+
+/** A stage that starts or is still running: the run this view follows (the discovery stage is the chat's own). */
+function startsRun(event: HarnessdEvent): boolean {
+  const payload = rec(event.payload);
+  return (
+    event.type === "pipeline.stage" &&
+    typeof payload.stage === "string" &&
+    payload.stage !== "discovery" &&
+    (payload.status === "started" || payload.status === "running")
+  );
+}
+
 export class PlanningFollower {
-  private active = false;
+  private run: ActiveRun | null = null;
+  /** Chats that asked to attach while a chat turn was in flight: attached when the turns go idle. */
+  private readonly pendingAttach = new Set<string>();
+  /** The recovery card waiting to be posted, and the keys already posted (one card per key). */
+  private cardKey: string | null = null;
+  private readonly cardPosted = new Set<string>();
   private readonly listener = (event: HarnessdEvent): void => this.onEvent(event);
 
   constructor(private readonly deps: FollowDeps) {}
@@ -38,28 +92,204 @@ export class PlanningFollower {
 
   stop(): void {
     this.deps.client.off("event", this.listener);
+    if (this.run?.timer) clearTimeout(this.run.timer);
+    this.run = null;
+  }
+
+  /** A chat of this project shows up (opened, sent to): it attaches to the live run, or gets the recovery card. */
+  attach(sessionID: string): void {
+    if (this.deps.busy()) {
+      this.pendingAttach.add(sessionID);
+      return;
+    }
+    this.attachNow(sessionID);
+  }
+
+  /** The chat turns went idle: the attaches that waited for them happen now. */
+  flushPending(): void {
+    if (this.deps.busy()) return;
+    const waiting = [...this.pendingAttach];
+    this.pendingAttach.clear();
+    for (const sessionID of waiting) this.attachNow(sessionID);
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private ofThisProject(event: HarnessdEvent): boolean {
+    const wanted = this.deps.projectId?.() ?? null;
+    const named = rec(event.payload).projectId;
+    return wanted === null || typeof named !== "string" || named === wanted;
   }
 
   private onEvent(event: HarnessdEvent): void {
-    if (this.active || !this.deps.accepts(event) || event.type !== "pipeline.stage") return;
-    const payload = (event.payload ?? {}) as Record<string, unknown>;
-    const live = payload.status === "started" || payload.status === "running";
-    if (!live || payload.stage === "discovery" || typeof payload.stage !== "string") return;
-    const session = this.deps.sessions().at(-1);
-    if (!session || this.deps.busy()) return;
-    this.active = true;
-    const progress = new LiveProgress({ ...(this.deps.costUsd ? { costUsd: this.deps.costUsd } : {}) });
-    const lead = progress.ingest(event, (this.deps.now ?? Date.now)());
-    void this.deps
-      .speak(session, { text: "", follow: { run: (write) => this.run(progress, lead, write) } })
-      .catch((error: unknown) => this.deps.log("planning_follow.failed", { error: String(error) }))
-      .finally(() => {
-        this.active = false;
+    if (!this.deps.accepts(event) || !this.ofThisProject(event)) return;
+    if (event.type === "recovery.pipeline_resumed") {
+      const payload = rec(event.payload);
+      this.cardKey = `recovery:${String(payload.projectId ?? "")}:${String(payload.claimId ?? "")}`;
+      this.attachAll();
+      return;
+    }
+    let fresh = false;
+    if (!this.run) {
+      if (!startsRun(event)) return;
+      this.run = this.newRun();
+      fresh = true;
+    }
+    const run = this.run;
+    this.arm(run);
+    const lines = run.progress.ingest(event, this.now());
+    if (run.progress.result) {
+      this.fanOut(run, lines);
+      if (run.progress.result.kind === "failed") run.failedBy = failureKeyOf(event);
+      this.finish(run);
+      return;
+    }
+    if (fresh) {
+      // The chats attached by the run's own first event get that event's lines, not a catch-up of nothing.
+      run.startLines = lines;
+      this.attachAll();
+      run.startLines = [];
+      return;
+    }
+    this.fanOut(run, lines);
+    this.attachAll();
+  }
+
+  /** Every chat of the project attaches to the live run (or waits while a chat turn runs). Each chat only once. */
+  private attachAll(): void {
+    for (const sessionID of this.deps.sessions()) this.attach(sessionID);
+  }
+
+  private attachNow(sessionID: string): void {
+    this.attachCard(sessionID);
+    const run = this.run;
+    if (!run || run.attachments.has(sessionID)) return;
+    const attachment: Attachment = { primary: run.attachments.size === 0, write: null, queue: [], open: false };
+    run.attachments.set(sessionID, attachment);
+    if (run.startLines.length > 0) {
+      attachment.queue.push(...run.startLines);
+      attachment.open = true;
+    } else {
+      this.catchUp(run, attachment);
+    }
+    this.deps
+      .speak(sessionID, { text: "", follow: { run: (write) => this.bind(run, attachment, write) } })
+      .catch((error: unknown) => this.deps.log("planning_follow.failed", { error: String(error) }));
+  }
+
+  /** The one catch-up line, first in the chat: read from the daemon's feature counts and the run's live state (read only). */
+  private catchUp(run: ActiveRun, attachment: Attachment): void {
+    const line = (features: { readonly cachedFeatureCount: number; readonly totalFeatureCount: number } | null): string =>
+      catchUpLine({
+        features,
+        task: run.progress.taskProgress,
+        stage: run.progress.currentStage,
+        costUsd: this.deps.costUsd?.() ?? null,
       });
+    if (!this.deps.features) {
+      attachment.queue.push(line(null));
+      attachment.open = true;
+      return;
+    }
+    this.deps.features().then(
+      (features) => {
+        attachment.queue.unshift(line(features));
+        attachment.open = true;
+        this.drain(attachment);
+      },
+      () => {
+        attachment.queue.unshift(line(null));
+        attachment.open = true;
+        this.drain(attachment);
+      },
+    );
+  }
+
+  private fanOut(run: ActiveRun, lines: readonly string[]): void {
+    for (const line of lines) {
+      for (const attachment of run.attachments.values()) {
+        attachment.queue.push(line);
+        this.drain(attachment);
+      }
+    }
+  }
+
+  private drain(attachment: Attachment): void {
+    if (!attachment.open || !attachment.write) return;
+    while (attachment.queue.length > 0) attachment.write(attachment.queue.shift() as string);
+  }
+
+  /** The turn's writer: its queued lines go out now, in order; the turn ends with the run. */
+  private bind(run: ActiveRun, attachment: Attachment, write: (line: string) => void): Promise<Outcome> {
+    attachment.write = write;
+    this.drain(attachment);
+    return run.end.then((outcome) => (attachment.primary ? outcome : { text: outcome.text }));
+  }
+
+  /** The recovery card, once per key, in the first chat that attaches. */
+  private attachCard(sessionID: string): void {
+    const key = this.cardKey;
+    if (key === null || this.cardPosted.has(key) || !this.deps.recoveryOffer) return;
+    this.cardPosted.add(key);
+    const text = "This run was resumed after a restart. Continue, or retry it from where it stopped. Progress shows here.";
+    this.deps
+      .recoveryOffer(text, key)
+      .then((outcome) => this.deps.speak(sessionID, outcome))
+      .catch((error: unknown) => this.deps.log("planning_follow.recovery_card_failed", { error: String(error) }));
+  }
+
+  private newRun(): ActiveRun {
+    let resolveEnd: (outcome: Outcome) => void = () => undefined;
+    const end = new Promise<Outcome>((resolve) => {
+      resolveEnd = resolve;
+    });
+    return {
+      progress: new LiveProgress({ ...(this.deps.costUsd ? { costUsd: this.deps.costUsd } : {}) }),
+      startedAt: this.now(),
+      attachments: new Map(),
+      startLines: [],
+      end,
+      resolveEnd,
+      ended: false,
+      failedBy: "project:",
+      timer: undefined,
+    };
+  }
+
+  private arm(run: ActiveRun): void {
+    if (run.timer) clearTimeout(run.timer);
+    run.timer = setTimeout(() => this.finish(run), this.deps.idleCloseMs ?? 30 * 60_000);
+  }
+
+  private finish(run: ActiveRun): void {
+    if (run.ended) return;
+    run.ended = true;
+    if (run.timer) clearTimeout(run.timer);
+    if (this.run === run) this.run = null;
+    const end = run.progress.result;
+    const took = formatElapsed(this.now() - run.startedAt);
+    const outcome: Promise<Outcome> | Outcome =
+      end?.kind === "failed"
+        ? this.failedOutcome(`${end.text}\nSay /retry to run it again from where it stopped. (Ran ${took}.)`, run.failedBy, run.progress.repairBlock)
+        : end?.kind === "done"
+          ? { text: `${end.text} (${took} in this view.)` }
+          : { text: `Stopped watching the plan after ${took} with no news. Check the Reef, or say /retry.` };
+    void Promise.resolve(outcome).then(run.resolveEnd);
   }
 
   /** The closing text of a failed run, with the retry card when one can be offered. */
-  private async failedOutcome(text: string, failureKey: string): Promise<{ text: string; question?: TurnOutcome["question"] }> {
+  private async failedOutcome(text: string, failureKey: string, repair: { readonly stopped: { readonly text: string; readonly accept: { readonly enabled: boolean } } | null } | null = null): Promise<Outcome> {
+    const stopped = repair?.stopped;
+    if (stopped && this.deps.repairStopOffer) {
+      try {
+        const offered = await this.deps.repairStopOffer(stopped.text, failureKey, stopped.accept.enabled);
+        return offered.question ? { text: stopped.text, question: offered.question } : { text: stopped.text };
+      } catch (error) {
+        this.deps.log("planning_follow.repair_stop_failed", { error: String(error) });
+      }
+    }
     if (!this.deps.retryOffer) return { text };
     try {
       const offered = await this.deps.retryOffer(text, failureKey);
@@ -68,47 +298,5 @@ export class PlanningFollower {
       this.deps.log("planning_follow.retry_offer_failed", { error: String(error) });
       return { text };
     }
-  }
-
-  private run(
-    progress: LiveProgress,
-    lead: readonly string[],
-    write: (line: string) => void,
-  ): Promise<{ text: string; question?: TurnOutcome["question"] }> {
-    const now = this.deps.now ?? Date.now;
-    const startedAt = now();
-    const idleCloseMs = this.deps.idleCloseMs ?? 30 * 60_000;
-    return new Promise((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // The event that ended the run, for the retry card and the native form to agree on one failure (B4.3).
-      let failedBy = "project:";
-      const finish = (): void => {
-        this.deps.client.off("event", onEvent);
-        if (timer) clearTimeout(timer);
-        const end = progress.result;
-        const took = formatElapsed(now() - startedAt);
-        if (end?.kind === "failed") {
-          void this.failedOutcome(`${end.text}\nSay /retry to run it again from where it stopped. (Ran ${took}.)`, failedBy).then(resolve);
-        }
-        else if (end?.kind === "done") resolve({ text: `${end.text} (${took} in this view.)` });
-        else resolve({ text: `Stopped watching the plan after ${took} with no news. Check the Reef, or say /retry.` });
-      };
-      const arm = (): void => {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(finish, idleCloseMs);
-      };
-      const onEvent = (event: HarnessdEvent): void => {
-        if (!this.deps.accepts(event)) return;
-        arm();
-        for (const line of progress.ingest(event, now())) write(line);
-        if (progress.result) {
-          if (progress.result.kind === "failed") failedBy = failureKeyOf(event);
-          finish();
-        }
-      };
-      for (const line of lead) write(line);
-      arm();
-      this.deps.client.on("event", onEvent);
-    });
   }
 }

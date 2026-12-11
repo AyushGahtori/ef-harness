@@ -43,6 +43,8 @@ export interface SessionHelloResult {
   /** Feature tags when the peer reports `capabilities` as a string list (harnessd does); empty otherwise. */
   readonly features: readonly string[];
   readonly pid?: number;
+  /** The profile folder the daemon serves (absolute). Undefined for a daemon that predates the field. */
+  readonly profile?: string;
   readonly capabilities: {
     readonly jsonRpc: true;
     readonly binaryStreams: true;
@@ -189,6 +191,7 @@ export function readHelloResult(value: unknown): SessionHelloResult | undefined 
     daemonVersion: value.daemonVersion,
     features,
     ...(typeof value.pid === "number" ? { pid: value.pid } : {}),
+    ...(typeof value.profile === "string" ? { profile: value.profile } : {}),
     capabilities: {
       jsonRpc: true,
       binaryStreams: true,

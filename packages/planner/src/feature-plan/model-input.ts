@@ -2,7 +2,7 @@ import type { DescribedResponse } from "@ef-harness/shared-contracts";
 
 import { FeaturePlanError } from "./errors.js";
 import type { PlanContext } from "./ports.js";
-import { MAX_BEHAVIORS, type ArchitectureContext, type ContractInput, type RequirementInput, type VisibleExample } from "./types.js";
+import { MAX_BEHAVIORS, type ArchitectureContext, type ContractInput, type RequiredRouteFile, type RequirementInput, type VisibleExample } from "./types.js";
 
 const FORBIDDEN_ORACLE_KEYS = new Set([
   "tasks",
@@ -41,6 +41,8 @@ export interface ArchitectureContextView {
   readonly contracts: readonly { readonly id: string; readonly route: string; readonly schemaText: string | null; readonly responseType: string | null }[];
   readonly upstreamExports: NonNullable<ArchitectureContext["upstreamExports"]>;
   readonly adrs: NonNullable<ArchitectureContext["adrs"]>;
+  /** Sorted by file. Empty when the architecture names no required route files. */
+  readonly requiredRouteFiles: readonly RequiredRouteFile[];
 }
 
 export interface OracleRequirementView {
@@ -110,6 +112,9 @@ export function buildArchitectureContextView(context: PlanContext): Architecture
     })),
     upstreamExports: [...(architecture.upstreamExports ?? [])].sort((a, b) => a.feature.localeCompare(b.feature)),
     adrs: byId(architecture.adrs ?? []),
+    requiredRouteFiles: [...(architecture.requiredRouteFiles ?? [])].sort(
+      (a, b) => a.file.localeCompare(b.file) || a.route.localeCompare(b.route),
+    ),
   };
 }
 

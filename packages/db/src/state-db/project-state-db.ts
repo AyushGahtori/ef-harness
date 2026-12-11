@@ -29,6 +29,7 @@ import { createDefaultLogger } from "./logger.js";
 import { ensureProjectDirectories, resolveProjectPaths, type ProjectPaths } from "./paths.js";
 import { classifyOwner, currentProcessIdentity } from "./process-identity.js";
 import { SafeModeController } from "./safe-mode.js";
+import { healStateDatabase } from "./self-heal.js";
 import { sleepMs } from "./rename-retry.js";
 import {
   asSafeInteger,
@@ -170,6 +171,14 @@ export class ProjectStateDb implements DbHandle {
       discardSqliteFile(this.paths.initTempPath);
       if (!fs.existsSync(this.paths.databasePath)) {
         this.publishNewDatabase();
+      } else {
+        // Repair a damaged file before any session or safe-mode flag is written into it.
+        healStateDatabase({
+          databasePath: this.paths.databasePath,
+          backupDirectory: this.paths.backupDirectory,
+          logger: this.logger,
+          now: this.clock(),
+        });
       }
       this.migrateForward();
       this.modeValue = "readwrite";

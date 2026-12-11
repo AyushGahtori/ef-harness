@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { GlobalBrokerDb, ProjectStateDb } from "@ef-harness/db";
@@ -312,7 +312,7 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
   private async readValue(meta: SecretMetadata): Promise<string> {
     const cached = this.cache.get(meta.secretId);
     if (cached !== undefined) return cached;
-    const bytes = await this.material.readAndUnprotect(meta.credentialTarget);
+    const bytes = await this.material.readAndUnprotect(meta.credentialTarget, this.overflowPath(meta.secretId));
     if (!bytes) throw new CredentialsNeedReentryError();
     const value = bytes.toString("utf8");
     bytes.fill(0);
@@ -344,7 +344,7 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
   }
 
   private overflowPath(secretId: string): string {
-    return path.join(this.vaultDir, "blobs", `${secretId}.bin`);
+    return path.join(this.vaultDir, "blobs", overflowBlobName(secretId));
   }
 
   private writeLog(event: "put" | "rotate" | "delete", meta: SecretMetadata, verifiedStatus: VerifiedStatus): void {
@@ -363,6 +363,14 @@ export class WindowsDpapiSecretsVault implements VaultSecretSource {
 
 export function credentialTargetFor(secretId: string): string {
   return `EFHarness:vault:${secretId}`;
+}
+
+/**
+ * File name for a secret's DPAPI blob. Secret ids such as `api-key:<id>` contain `:`, which Windows
+ * rejects in a file path. The name is a hash so the path is always legal and stable.
+ */
+export function overflowBlobName(secretId: string): string {
+  return `${createHash("sha256").update(secretId).digest("hex")}.bin`;
 }
 
 export function createSecretId(now: number): string {

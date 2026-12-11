@@ -35,6 +35,7 @@ import { serializeForPrompt } from "../models/prompt-serialize.js";
 import {
   assertOracleCandidate,
   assertPlannerCandidate,
+  attachExportVisibleCheck,
   featureSlugOf,
   formatFeaturePlanError,
   normalizeFeaturePlanPayload,
@@ -95,6 +96,52 @@ export class FeaturePlanUnrecoverableError extends Error {
 }
 
 /**
+ * Reads the provider key, and retries that read once, before deciding whether task authoring may start.
+ * A templated feature or a key read that fails both times does not call `author`.
+ */
+export async function startAuthorTaskDetails(input: {
+  readonly templated: boolean;
+  readonly readKey: () => Promise<unknown>;
+  readonly author: () => Promise<void>;
+}): Promise<{ readonly keyAttempts: number; readonly started: boolean }> {
+  let keyAttempts = 0;
+  let keyOk = false;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    keyAttempts += 1;
+    try {
+      await input.readKey();
+      keyOk = true;
+      break;
+    } catch {
+      keyOk = false;
+    }
+  }
+  if (input.templated || !keyOk) return { keyAttempts, started: false };
+  await input.author();
+  return { keyAttempts, started: true };
+}
+
+/** The stage's key probe, then `author` only when no feature was templated and the key read succeeded. */
+export async function startAuthorTaskDetailsForStage(
+  self: PlanningStage,
+  author: () => Promise<void>,
+): Promise<void> {
+  const decision = await startAuthorTaskDetails({
+    templated: self.featureFallbackIds.size > 0,
+    readKey: async () => {
+      await self.modelGateway?.probeSavedProviderKey();
+    },
+    author,
+  });
+  if (!decision.started) {
+    self.onLog?.("info", "planning.task_author.skipped", {
+      templated: self.featureFallbackIds.size,
+      keyAttempts: decision.keyAttempts,
+    });
+  }
+}
+
+/**
  * True when a failed feature call must stop the run instead of becoming a stand-in plan: an aborted run, a credential the
  * user has to repair, a feature the stage already could not plan, or a network failure that the retries did not clear.
  */
@@ -120,6 +167,30 @@ export function repairHint(error: unknown, raw: unknown, routes: readonly string
     hints.push(`this feature's contract routes are ${routes.join(", ")}`);
   }
   return hints.length > 0 ? `${message}. ${hints.join(". ")}` : message;
+}
+
+/**
+ * After the last repair, keep a plan when its only remaining error is a missing visible check
+ * and the owning task exports a name we can turn into a module check. Other errors stay failures.
+ */
+function recoverVisibleChecks(
+  raw: Record<string, unknown>,
+  error: unknown,
+  acceptPlan: (value: Record<string, unknown>) => unknown,
+): unknown | undefined {
+  let current = raw;
+  let pending: unknown = error;
+  for (let step = 0; step < 8; step += 1) {
+    const covered = attachExportVisibleCheck(current, pending);
+    if (covered === null) return undefined;
+    try {
+      return acceptPlan(covered);
+    } catch (next) {
+      pending = next;
+      current = covered;
+    }
+  }
+  return undefined;
 }
 
 /** The first value stored under `key` anywhere in the payload, quoted, or "missing" when there is none. */
@@ -308,10 +379,12 @@ export function guardFeatureModel(
         );
         let base = isJsonRecord(first.parsed) ? first.parsed : null;
         if (base === null) return recordFallback("unparsed");
-        let message: string;
+        let message = "";
+        let lastValidationError: unknown;
         try {
           return accept(base);
         } catch (error) {
+          lastValidationError = error;
           message = repairHint(error, base, routes);
           self.onLog?.("warn", "planning.feature_model.validation_failed", {
             role: request.role,
@@ -332,14 +405,20 @@ export function guardFeatureModel(
           const next = applyPatchedOutput(repaired.parsed, base);
           if (typeof next === "string") {
             message = `the patch was rejected: ${next}`;
+            lastValidationError = undefined;
             continue;
           }
           base = next;
           try {
             return accept(base);
           } catch (error) {
+            lastValidationError = error;
             message = repairHint(error, base, routes);
           }
+        }
+        if (lastValidationError !== undefined) {
+          const recovered = recoverVisibleChecks(base, lastValidationError, accept);
+          if (recovered !== undefined) return recovered;
         }
         return recordFallback(message);
       };
@@ -378,7 +457,15 @@ export function guardFeatureModel(
               `The previous JSON failed validation: ${message}. Fix ONLY those issues. Return strictly conforming JSON.`,
             );
             const repairedParsed = isJsonRecord(repaired.parsed) ? repaired.parsed : null;
-            if (repairedParsed) return accept(repairedParsed);
+            if (repairedParsed) {
+              try {
+                return accept(repairedParsed);
+              } catch (error) {
+                const recovered = recoverVisibleChecks(repairedParsed, error, accept);
+                if (recovered !== undefined) return recovered;
+                throw error;
+              }
+            }
           }
         }
       } catch (error) {
@@ -526,6 +613,8 @@ export async function authorTaskDetails(
   masterPlan: MasterPlan,
   options: { readonly useModel: boolean; readonly parallelism: number; readonly signal?: AbortSignal },
 ): Promise<void> {
+  // A failed or cancelled stage must not start another task-author call.
+  if (options.signal?.aborted) return;
   try {
     const nodeRows = self.stateDb.writer.all(
       `SELECT id, kind, title, text, fields, status FROM nodes WHERE status IN ('draft', 'active') ORDER BY id`,
@@ -602,8 +691,7 @@ export async function authorTaskDetails(
         persisted.add(task.taskId);
       },
     };
-    // `onAuthored` is read by @ef-harness/planner from the build that adds it; an older build ignores it and the final commit below stores everything.
-    const authored = await authorTasks(authorInput);
+    const authored = await authorTasks(options.signal !== undefined ? { ...authorInput, signal: options.signal } : authorInput);
     const mutations: Array<{
       op: "update";
       id: string;

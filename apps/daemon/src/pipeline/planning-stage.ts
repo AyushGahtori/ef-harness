@@ -126,6 +126,12 @@ export interface PlanningFeatureSpec {
   readonly journey?: readonly string[];
   readonly screens?: readonly unknown[];
   readonly routeHints?: readonly string[];
+  /** Architecture `names` of kind page_route or http_route. Same rows the completeness gate reads. */
+  readonly names?: readonly {
+    readonly kind: "page_route" | "http_route";
+    readonly value: string;
+    readonly method?: string | null;
+  }[];
   readonly tags?: readonly string[];
   readonly schemaDeltas?: FeatureArchFeatureInput["schemaDeltas"];
   readonly rules?: FeatureArchFeatureInput["rules"];
@@ -146,6 +152,8 @@ export interface PlanningContractSpec {
   readonly responseType?: string;
   readonly requestType?: string;
   readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
+  /** Set on a stub contract whose request and response shapes are decided by the feature plan. */
+  readonly origin?: "derived";
 }
 
 export interface PlanningEntitySpec {

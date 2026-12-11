@@ -1,4 +1,5 @@
 import { definePrompt } from "@ef-harness/shared-contracts";
+import { FEATURE_PLANNER_RULES_TEXT } from "@ef-harness/planner";
 
 /** feature-planner.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
@@ -24,16 +25,22 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   'If kind is "ui", the check MUST reference an accessible hook (getByRole(...), getByLabelText(...), getByTestId(...), aria-label, or data-testid) and NEVER Tailwind utility classes (bg-*, text-*, flex-*, className).',
   "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a non-loopback https:// URL, or a private src/... file path inside check input, expected, assertion, or entry_point.",
   "Every supplied requirement id appears in some tasks[].requirements.",
+  "A task with an empty requirements array may set checks to []. It may also include checks that are not visible. Setup, data, and glue tasks do not need a visible check.",
+  "Every requirement needs at least one visible check on a task whose requirements include that requirement id. Count those checks across the tasks that own the requirement.",
+  "A visible entry_point is a route (GET /api/items), a page (/items or /items role=button[name=Save]), or a name listed in that same task's exports.",
+  'Example: task catalog-leaf has requirements ["REQ-catalog"] and exports ["listCatalog"]. Its check has requirement_ids ["REQ-catalog"], entry_point "listCatalog", export_name "listCatalog", and example.assertion expect(result.value).toBe("ok").',
   "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
+  FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.0.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.2.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [
   "Closed oracle-author@1 keys only: schema, held_back, rubrics.",
   'schema must be "oracle-author@1".',
   "held_back items have only: check_id, requirement_ids, input, expected, rule_id, diversity, kind, entry_point, export_name, assertion.",
+  'requirement_ids is always a JSON array of strings, even when there is one id. Example: "requirement_ids": ["REQ-budget"]. Never a bare string.',
   "input, expected, and assertion MUST be non-empty strings. NEVER nest a JSON object or array.",
   'diversity is "happy" | "boundary" | "negative" | "adversarial".',
   "rubrics items have only: check_id, criteria, threshold.",
@@ -45,5 +52,5 @@ const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [
   "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a live non-loopback URL, or a private src/... path.",
 ].join("\n");
 
-export const ORACLE_AUTHOR_GUIDE_PROMPT = definePrompt({ id: "oracle-author.schema-guide", version: "1.0.0", text: ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT });
+export const ORACLE_AUTHOR_GUIDE_PROMPT = definePrompt({ id: "oracle-author.schema-guide", version: "1.1.0", text: ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT });
 

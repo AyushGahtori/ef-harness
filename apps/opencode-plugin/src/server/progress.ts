@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { failureHint } from "./live-progress.js";
 
 export interface Milestone {
   readonly key: string;
@@ -48,7 +49,7 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
       return { key: `plan:${String(payload.planId ?? event.seq)}`, type, text: `Plan ready (${tasks}${workers}). Waiting for your Start build.` };
     }
     case "pipeline.failed":
-      return { key: `pipeline.failed:${event.seq}`, type, text: `Planning stopped at ${label(stage || "a stage")}: ${String(payload.message ?? payload.reason ?? "unknown error")} Say /retry to run it again from where it stopped.${failureDetails(payload)}` };
+      return { key: `pipeline.failed:${event.seq}`, type, text: `Planning stopped at ${label(stage || "a stage")}: ${failureHint(String(payload.message ?? payload.reason ?? "unknown error"))} Say /retry to run it again from where it stopped.${failureDetails(payload)}` };
     case "build.wave_scheduled":
       return { key: `wave:${String(payload.wave ?? payload.waveId ?? event.seq)}`, type, text: `Wave ${String(payload.wave ?? payload.waveId ?? "")} scheduled`.trim() };
     case "build.task_accepted":

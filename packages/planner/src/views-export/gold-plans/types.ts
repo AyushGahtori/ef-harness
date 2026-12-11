@@ -118,4 +118,20 @@ export interface GoldPlanInput {
   readonly traceabilityPassed?: boolean;
   /** Waves, Phase 0 recipes and the completion wave. Without it waves fall back to one wave. */
   readonly masterPlan?: MasterPlan;
+  /**
+   * Leaf groups for the task author. Member ids and EARS sentences. The daemon passes
+   * `requirementGroupsForAuthor()` from planning-leaf-tasks. Saved feature plans may carry the same field.
+   */
+  readonly requirementGroups?: readonly {
+    readonly featureId: string;
+    readonly groupId: string;
+    readonly members: readonly {
+      readonly id: string;
+      readonly text: string;
+      readonly entityId?: string | null;
+      readonly touches?: readonly string[];
+      readonly files?: readonly string[];
+      readonly title?: string;
+    }[];
+  }[];
 }

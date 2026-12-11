@@ -4,12 +4,12 @@
     "sha256": "cef05b0ece180d549f746bc4e06468e1eadabd13c701a7deb280c405215d5731"
   },
   "feature-planner.schema-guide": {
-    "version": "1.0.0",
-    "sha256": "fa79fcdbf2d1922005f30ec94ee38046e0791063aac57af17bd8fffe83639a95"
+    "version": "1.2.0",
+    "sha256": "dbc48c39b8688d51060f21e158782ffb14de1417da652561febad07357b8d530"
   },
   "oracle-author.schema-guide": {
-    "version": "1.0.0",
-    "sha256": "253bdd34a1c50b81a5833483f1f87ff32dea9f67a710d91c8284722558538c47"
+    "version": "1.1.0",
+    "sha256": "7a283f2ebd6ec93b1bdc9a9cb6501fb1181e54b882432460da75a5e6f47ae0a0"
   },
   "role.architect": {
     "version": "1.0.0",

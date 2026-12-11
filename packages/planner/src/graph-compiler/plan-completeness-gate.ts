@@ -133,7 +133,7 @@ export function nextRouteFile(route: GateRoute): string {
   return route.kind === "page_route" ? `${dir}/page.tsx` : `${dir}/route.ts`;
 }
 
-function isNextjs(framework: string | undefined): boolean {
+export function isNextjs(framework: string | undefined): boolean {
   return framework !== undefined && framework.toLowerCase().replace(/[\s.]/g, "") === "nextjs";
 }
 

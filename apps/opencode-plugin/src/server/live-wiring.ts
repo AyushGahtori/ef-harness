@@ -3,6 +3,7 @@ import type { PluginLog } from "./log.js";
 import { CanvasAutoOpen } from "./canvas-auto-open.js";
 import { type Milestone, ProgressFeed, type SyntheticPoster } from "./progress.js";
 import { PlanningFollower } from "./planning-follow.js";
+import { featuresFromResumeStatus } from "./catch-up.js";
 import { failureKeyOf, offerNativeRetryUnlessShown } from "./retry-dedupe.js";
 import type { EfTurns, TurnOutcome } from "./turn.js";
 
@@ -32,6 +33,8 @@ export interface LiveSurfaceDeps {
 
 export interface LiveSurfaces {
   stop(): void;
+  /** A chat of this project shows up (opened, sent to): it joins the project's live planning view (B10). */
+  attach(sessionID: string): void;
 }
 
 export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
@@ -66,11 +69,19 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
     busy: () => turns.busy,
     speak: (sessionID, outcome) => deps.speak(sessionID, outcome),
     accepts: deps.accepts,
+    projectId: deps.projectId,
     retryOffer: (failure, failureKey) => turns.retryOffer(failure, failureKey),
+    repairStopOffer: (failure, failureKey, acceptEnabled) => turns.repairStopOffer(failure, failureKey, acceptEnabled),
+    recoveryOffer: (failure, failureKey) => turns.recoveryOffer(failure, failureKey),
+    // The catch-up reads the daemon's feature counts (read only); a failed read leaves the line without them.
+    features: () => client.call("resume.status", {}, { timeoutMs: 3_000 }).then(featuresFromResumeStatus, () => null),
     costUsd: deps.costUsd,
     log,
   });
   follower.start();
+  // A chat sent to attaches to the live run; the attaches a busy chat turn deferred happen when the turns go idle (B10).
+  turns.onSend = (sessionID) => follower.attach(sessionID);
+  turns.onIdle = () => follower.flushPending();
 
   // Architecture ready opens the Canvas once per run (BUG-020). Events replayed after a reconnect are history, not news:
   // the client flags the subscribe batch that replays them (`catchingUp`).
@@ -86,5 +97,6 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
       follower.stop();
       client.off("event", onCanvasEvent);
     },
+    attach: (sessionID) => follower.attach(sessionID),
   };
 }

@@ -30,6 +30,7 @@ import {
   type ResumeStage,
 } from "../resume/checkpoint-store.js";
 import { encodePlanBigInts } from "./pipeline-planning-inputs.js";
+import { warningsAcceptable } from "./planning-repair.js";
 import {
   emptyPlanPreviewSection,
   emptyPlanSection,
@@ -56,7 +57,10 @@ export interface PipelineBusEvent {
     | "pipeline.failed"
     | "pipeline.activity"
     | "canvas.architecture.published"
-    | "discovery.card";
+    | "discovery.card"
+    | "planning.repair.pass"
+    | "planning.gap"
+    | "planning.files_changed";
   readonly payload: Record<string, unknown>;
 }
 
@@ -122,6 +126,16 @@ export interface PersistedPlanSnapshot {
   readonly error: string | null;
   readonly updatedAt: number | null;
   readonly failurePacketPath?: string | null;
+  /** Gaps left when planning stopped. Kept after Accept so G4 and G5 stay visible. */
+  readonly repairGaps?: readonly {
+    readonly gapId: string;
+    readonly rule: string;
+    readonly featureId: string;
+    readonly label: string;
+    readonly state: "left";
+  }[];
+  /** True only when every remaining gap rule is G4 or G5. */
+  readonly acceptAllowed?: boolean;
 }
 
 export interface DevResumeRunOptions {
@@ -150,7 +164,32 @@ export type PipelineRunOutcome =
       readonly stage: string;
       readonly reason: string;
       readonly errors: readonly string[];
+      /** Gaps still open after repair. Accept is valid only when every rule is G4 or G5. */
+      readonly gaps?: readonly {
+        readonly gapId: string;
+        readonly rule: string;
+        readonly featureId: string;
+        readonly label: string;
+        readonly state: "left";
+      }[];
+      readonly acceptAllowed?: boolean;
     };
+
+/** Longest a shutdown waits for an in-flight pipeline run after it has been stopped (plan 24 add-on: exit within 15 s). */
+export const SHUTDOWN_STAGE_WAIT_MS = 10_000;
+
+/** Resolves true when `settled` settles, false when `ms` passes first. The timer is always cleared. */
+export async function boundedWait(settled: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([settled.then(() => true), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 /**
  * Coordinates the post-discovery pipeline:
@@ -184,6 +223,8 @@ export class PipelineOrchestrator {
   private readonly stageStartedAt = new Map<string, number>();
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
+  /** Set per run by the execute path: stops the run's active stage (its model calls), used at shutdown. */
+  stopActiveStage: (() => void) | null = null;
   disposed = false;
 
   constructor(options: PipelineOrchestratorOptions) {
@@ -240,15 +281,21 @@ export class PipelineOrchestrator {
     }
   }
 
-  async abortAndAwait(): Promise<void> {
+  /**
+   * Shutdown. The run in flight is stopped, not waited for: its active stage is cancelled, so its model calls end. A planning
+   * run then ends as "cancelled", which saves its plan as rejected and sets the project "stopped". The wait is bounded by
+   * `waitMs`; after that the caller carries on, because the checkpoint is already saved and recovery resumes on the next start.
+   */
+  async abortAndAwait(waitMs = SHUTDOWN_STAGE_WAIT_MS): Promise<void> {
     this.disposed = true;
     if (this.pendingTimer) {
       clearImmediate(this.pendingTimer);
       this.pendingTimer = null;
     }
-    if (this.inFlight) {
-      await this.inFlight.catch(() => undefined);
-    }
+    const run = this.inFlight;
+    if (!run) return;
+    this.stopActiveStage?.();
+    await boundedWait(run.catch(() => undefined), waitMs);
   }
 
   /** Cancel any queued pipeline tick and wait for an in-flight run without disposing the orchestrator. */
@@ -337,6 +384,97 @@ export class PipelineOrchestrator {
     this.inFlight = promise;
     void promise.catch(() => undefined);
     return { started: true, status: "running" };
+  }
+
+  /**
+   * `plan.acceptWarnings`: leave a warning-only planning stop (every remaining gap is G4 or G5).
+   * Checkpoints stay. Planning is not run again. The phase becomes `plan_preview`, the same step a
+   * clean plan reaches before the owner starts the build.
+   */
+  acceptWarnings(): { readonly accepted: true; readonly status: "plan_preview"; readonly message: string } {
+    if (this.disposed) throw new Error("Daemon is stopping.");
+    if (this.inFlight) throw new Error("Planning is still running.");
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) throw new Error("No active project is open.");
+    if (runtime.phase !== "stopped") throw new Error("Planning is not stopped.");
+    const stored = readPersistedPlan(runtime.stateDb);
+    if (stored.status !== "rejected" || stored.stage !== "planning") {
+      throw new Error("The latest stop is not a planning failure.");
+    }
+    const gaps = stored.repairGaps ?? [];
+    if (!warningsAcceptable(gaps, stored.acceptAllowed)) {
+      throw new Error("Accept with warnings is only valid when every remaining gap is G4 or G5.");
+    }
+    const dir = path.dirname(runtime.stateDbPath);
+    const hash = computeDecisionsHash(runtime.stateDb);
+    const loaded = loadCheckpoint(dir, runtime.workItemId);
+    if (loaded.ok && loaded.checkpoint.decisionsHash === hash) {
+      const planning = loaded.checkpoint.stages.planning;
+      if (planning) {
+        patchStage(dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: hash }, {
+          stage: "planning",
+          value: { ...planning, completedAt: planning.completedAt ?? this.now() },
+          now: this.now(),
+          lastFailedStage: null,
+          lastError: null,
+        });
+      }
+    }
+    const planId = stored.planId;
+    const cost = BigInt(stored.estimatedCostMicroUsd || "0");
+    const approval =
+      planId !== null && planId.length > 0
+        ? new ApprovalGateStore(runtime.stateDb, this.now).prepareForPreview({
+            planId,
+            planEpoch: 1,
+            taskCount: stored.tasks.length,
+            estimatedCostMicroUsd: cost,
+            ...(stored.planPreview?.preset ? { preset: stored.planPreview.preset } : {}),
+          })
+        : null;
+    const next = {
+      ...stored,
+      status: "ready" as const,
+      stage: "plan_preview",
+      updatedAt: this.now(),
+    };
+    this.savePlanSnapshot(runtime.stateDb, next);
+    this.setPhaseSafe("plan_preview");
+    this.emit([
+      {
+        type: "pipeline.stage",
+        payload: {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          stage: "planning",
+          status: "complete",
+        },
+      },
+      {
+        type: "pipeline.stage",
+        payload: {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          stage: "plan_preview",
+          status: "complete",
+        },
+      },
+      {
+        type: "pipeline.plan_preview",
+        payload: {
+          projectId: runtime.projectId,
+          workItemId: runtime.workItemId,
+          planId,
+          taskCount: stored.tasks.length,
+          waitingForExplicitStart: approval?.decision.waitingForExplicitStart ?? true,
+        },
+      },
+    ]);
+    return {
+      accepted: true,
+      status: "plan_preview",
+      message: "Accepted with warnings. Review the plan, then start the build when you are ready.",
+    };
   }
 
   planSnapshotSection(runtime: ActiveProjectRuntime | null): PlanSnapshotSection {

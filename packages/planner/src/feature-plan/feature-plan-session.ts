@@ -22,6 +22,7 @@ import type {
   SealReceipt,
   WorkerBrief,
 } from "./types.js";
+import { stampRequirementGroups } from "./requirement-groups.js";
 import { compileWorkerBrief } from "./worker-brief.js";
 import type { FeatureArchitectureConsistency } from "./ports.js";
 
@@ -185,7 +186,7 @@ export class FeaturePlanningSession {
       checkIds: sealed.map((row) => row.id),
       caseCount: sealed.length,
     };
-    this.plan = plan;
+    this.plan = stampRequirementGroups(plan);
     this.receipt = receipt;
     this.requirements = input.requirements;
     this.compileStartedAt = null;
@@ -242,7 +243,7 @@ export class FeaturePlanningSession {
   }
 
   private remember(input: SessionInput, plan: FeaturePlanDocument, receipt: SealReceipt): void {
-    this.plan = plan;
+    this.plan = stampRequirementGroups(plan);
     this.receipt = receipt;
     this.requirements = input.requirements;
     this.contracts = input.contracts;

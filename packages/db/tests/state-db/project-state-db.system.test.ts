@@ -563,10 +563,14 @@ describe("state-db bootstrap", () => {
     let opened: ProjectStateDb | undefined;
     try {
       opened = open({ projectId, rootDir: root });
-      expect(opened.isSafeMode()).toBe(true);
-      expect(opened.getSafeModeStatus()?.reason).toBe("corrupt");
-      expect(opened.getSafeModeStatus()?.priority).toBe("high");
-      expect(() => opened.setMeta("after_corrupt", "no")).toThrow(ProjectSafeModeError);
+      // The open repairs the file before a session starts (self-heal). Only an unrepairable file stays in safe mode.
+      if (opened.isSafeMode()) {
+        expect(opened.getSafeModeStatus()?.reason).toBe("corrupt");
+        expect(opened.getSafeModeStatus()?.priority).toBe("high");
+        expect(() => opened.setMeta("after_corrupt", "no")).toThrow(ProjectSafeModeError);
+      } else {
+        expect(fs.readdirSync(projectDir).some((name) => name.startsWith("state.db.corrupt-"))).toBe(true);
+      }
     } catch (error) {
       expect(error).toBeInstanceOf(ProjectSafeModeError);
       if (error instanceof ProjectSafeModeError) expect(error.reason).toBe("corrupt");

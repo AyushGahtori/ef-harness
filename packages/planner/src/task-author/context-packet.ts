@@ -1,3 +1,9 @@
+import {
+  catalogFrom,
+  focusRequirements,
+  groupMapFrom,
+  type RequirementGroupMember,
+} from "../feature-plan/requirement-groups.js";
 import { RULE_CATALOG, matchingRules } from "../slicer/rules.js";
 
 /** A check as the author sees it. */
@@ -96,6 +102,12 @@ export interface AuthorWorld {
   readonly errorEnvelope: string;
   readonly stack: readonly { readonly name: string; readonly version: string; readonly boundary: string }[];
   readonly featureRootOf: (featureId: string) => string;
+  /**
+   * Member sentences for leaf groups. The plan's requirement ids may stay as group ids;
+   * the packet the model reads uses these members instead.
+   */
+  readonly requirementMembers?: readonly RequirementGroupMember[];
+  readonly memberIdsByGroupId?: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface TaskContextPacket {
@@ -124,15 +136,45 @@ export interface TaskContextPacket {
     readonly featureRoot: string;
     /** Every id an invariant's `source_id` may cite for this task. */
     readonly citable: readonly string[];
+    /** One to five member requirements. Absent when this task has no leaf group. */
+    readonly must?: readonly { readonly id: string; readonly text: string }[];
+    readonly other_requirements?: string;
   };
 }
 
 /** The plan-wide ids a citation may use, whatever the task. */
 export const ALWAYS_CITABLE = ["arch:conventions", "arch:topology"] as const;
 
+type FocusedMust = readonly { readonly id: string; readonly text: string }[];
+
+function shownTask(world: AuthorWorld, task: AuthorTask): { task: AuthorTask; must: FocusedMust; other: string | null } {
+  const map = groupMapFrom(world.memberIdsByGroupId, task.featureId);
+  const focused = focusRequirements(
+    {
+      featureId: task.featureId,
+      requirementIds: task.requirementIds,
+      entityIds: task.entityIds,
+      touches: task.touches,
+      exports: task.exports,
+      goal: task.goal,
+      files: task.files,
+    },
+    map,
+    catalogFrom(world.requirementMembers, task.featureId, task.requirementIds),
+  );
+  if (!focused.grouped) return { task, must: [], other: null };
+  return {
+    task: { ...task, requirementIds: focused.ids },
+    must: focused.must,
+    other: focused.other,
+  };
+}
+
 export function buildTaskContextPacket(world: AuthorWorld, taskId: string): TaskContextPacket {
-  const task = world.tasks.find((item) => item.id === taskId);
-  if (task === undefined) throw new Error(`Unknown task ${taskId}`);
+  const stored = world.tasks.find((item) => item.id === taskId);
+  if (stored === undefined) throw new Error(`Unknown task ${taskId}`);
+  const view = shownTask(world, stored);
+  const task = view.task;
   const featureRoot = world.featureRootOf(task.featureId);
   const contractById = new Map(world.contracts.map((contract) => [contract.id, contract]));
   const cited = new Map<string, AuthorContract & { role: "produces" | "consumes" | "calls" }>();
@@ -153,10 +195,10 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
   const catalog = matchingRules(task.touches).map((rule) => ({ id: rule.id, text: rule.text, touches: task.touches }));
   const system = world.rules.filter((rule) => rule.touches.some((tag) => task.touches.includes(tag)));
   const rules = [...catalog.filter((rule) => RULE_CATALOG.some((entry) => entry.id === rule.id)), ...system];
-  const downstream = world.tasks.filter((other) => other.dependsOn.includes(task.id));
-  const upstream = task.dependsOn.flatMap((id) => {
+  const downstream = world.tasks.filter((other) => other.dependsOn.includes(stored.id)).map((other) => shownTask(world, other).task);
+  const upstream = stored.dependsOn.flatMap((id) => {
     const found = world.tasks.find((other) => other.id === id);
-    return found === undefined ? [] : [{ task: found, exports: found.exports }];
+    return found === undefined ? [] : [{ task: shownTask(world, found).task, exports: found.exports }];
   });
   const decisions = world.decisions.slice(0, 4);
   const citable = [
@@ -177,7 +219,19 @@ export function buildTaskContextPacket(world: AuthorWorld, taskId: string): Task
       adrs: world.adrs,
       flows: world.flows,
     },
-    task: { task, contracts: [...cited.values()], entities, rules, decisions, upstream, downstream, featureRoot, citable: [...new Set(citable)] },
+    task: {
+      task,
+      contracts: [...cited.values()],
+      entities,
+      rules,
+      decisions,
+      upstream,
+      downstream,
+      featureRoot,
+      citable: [...new Set(citable)],
+      ...(view.must.length > 0 ? { must: view.must } : {}),
+      ...(view.other !== null ? { other_requirements: view.other } : {}),
+    },
   };
 }
 
@@ -192,5 +246,7 @@ export function knownSourceIds(world: AuthorWorld): Set<string> {
     ...world.contracts.map((contract) => contract.id),
     ...world.entities.map((entity) => entity.id),
     ...world.tasks.flatMap((task) => task.requirementIds),
+    ...(world.requirementMembers ?? []).map((member) => member.id),
+    ...[...groupMapFrom(world.memberIdsByGroupId, undefined).values()].flat(),
   ]);
 }

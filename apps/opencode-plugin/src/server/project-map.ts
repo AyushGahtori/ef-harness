@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
@@ -9,9 +10,21 @@ export interface ProjectRef {
   readonly phase: string;
 }
 
+/** Same folder, including letter case, a trailing slash, an 8.3 short name, and a junction. */
 const normalize = (dir: string): string => {
   const resolved = path.resolve(dir);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  let physical = resolved;
+  try {
+    if (fs.existsSync(resolved)) physical = fs.realpathSync.native(resolved);
+  } catch {
+    physical = resolved;
+  }
+  if (process.platform !== "win32") {
+    return physical.length > 1 ? physical.replace(/\/+$/u, "") : physical;
+  }
+  const root = /^[A-Za-z]:\\$/u.test(physical);
+  const folded = root ? physical : `${physical.slice(0, 2)}${physical.slice(2).replace(/\\+$/u, "")}`;
+  return folded.toLowerCase();
 };
 
 function readProject(value: unknown): ProjectRef | null {

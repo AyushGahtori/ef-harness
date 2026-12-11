@@ -120,6 +120,10 @@ describe("task-model-policy", () => {
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 12, 0))).toBe(true);
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 2, 16, 30))).toBe(true);
     expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 11, 5, 2, 0))).toBe(true);
+    // 2026-05-01 is a Friday inside the 01:00-04:00 UTC peak window, and a State Council holiday.
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 4, 1, 2, 0))).toBe(true);
+    // 2026-05-06 is a Wednesday in that same peak window, and not a holiday.
+    expect(isDeepSeekOffPeakUtc(Date.UTC(2026, 4, 6, 2, 0))).toBe(false);
   });
 
   it("never raises effort on retry and routes patch repairs at low effort", () => {

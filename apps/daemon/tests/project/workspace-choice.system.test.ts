@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
-import { allocateSubfolder, classifyWorkspace, slugForTitle } from "../../src/project/workspace-choice.js";
+import { allocateSubfolder, classifyWorkspace, refuseSubfolderIn, slugForTitle } from "../../src/project/workspace-choice.js";
 
 const dirs: string[] = [];
 const managers: ProjectRuntimeManager[] = [];
@@ -121,5 +121,13 @@ describe("workspace helpers", () => {
     const folder = path.join(os.tmpdir(), "wc-alloc");
     const taken = new Set([path.join(folder, "ef-project"), path.join(folder, "ef-project-2")]);
     expect(allocateSubfolder(folder, "ef-project", (candidate) => taken.has(candidate))).toBe(path.join(folder, "ef-project-3"));
+  });
+
+  it("refuses a subfolder in the home folder or a drive root, and allows an ordinary folder", () => {
+    // The home folder is injected, so this never looks at the real one.
+    const home = path.join(os.tmpdir(), "wc-home");
+    expect(() => refuseSubfolderIn(home, home)).toThrow("Pick a project folder, not your home folder.");
+    expect(() => refuseSubfolderIn(path.parse(home).root, home)).toThrow("Pick a project folder, not a drive root.");
+    expect(() => refuseSubfolderIn(path.join(home, "Desktop"), home)).not.toThrow();
   });
 });

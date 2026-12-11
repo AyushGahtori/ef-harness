@@ -40,6 +40,15 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+// The one pipe-name rule, shared with the daemon and the plugin (see packages/ipc/src/transport/pipe-name.mjs).
+import {
+  DEV_PIPE_PREFIX,
+  DEV_PROFILE_NAME,
+  defaultLocalAppData,
+  pipePathForProfile,
+  profileMismatchMessage,
+  servedOtherProfile,
+} from "../../packages/ipc/src/transport/pipe-name.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const APP_EXE_NAME = "EF Harness.exe";
@@ -76,10 +85,14 @@ export class EfLaunchError extends Error {
 }
 
 const USAGE_TEXT = [
-  "Usage: ef [dir] | ef --version",
+  "Usage: ef [dir] [--profile <dir>] | ef stop | ef status | ef doctor | ef --version",
   "",
   "  ef            open EF Harness (last project / app default)",
   "  ef <dir>      open EF Harness on <dir> (must be an existing folder)",
+  "  ef stop       stop this profile's backend: park it, wait, then end its verified pid",
+  "  ef status     show the profile, pipe, backend pid and whether the pipe answers",
+  "  ef doctor     check the profile: global.db integrity, one daemon per profile, the pipe",
+  "  --profile <dir>  use this profile. Required when EF_HARNESS_PROFILE or EF_HARNESS_PIPE is set in the shell.",
   "  ef --version  print the shipped version, or the sibling fork version in a dev checkout (does not start the app)",
   "  ef --timing   print how long each launch phase took (dev checkout)",
   "  ef --prepare-only  build or reuse the CLI and start harnessd, without opening the window (dev checkout)",
@@ -507,8 +520,7 @@ export function launchDetached(plan, { spawnImpl = nodeSpawn, logFile, watchMs =
 
 export const ENV_PREBUILT_OFF = "EF_HARNESS_NO_PREBUILT";
 export const ENV_PREBUILT_FLAG = "OPENCODE_DESKTOP_PREBUILT_CLI";
-export const DEV_PROFILE_NAME = "EFHarness-dev";
-export const DEV_PIPE_PREFIX = "efharness-dev-";
+export { DEV_PIPE_PREFIX, DEV_PROFILE_NAME };
 export const DAEMON_ENTRY_REL = ["apps", "daemon", "dist", "bootstrap", "harnessd-main.js"];
 export const CLI_DIR_REL = ["packages", "cli"];
 export const CLI_PREBUILT_REL = ["packages", "desktop", "resources"];
@@ -541,16 +553,13 @@ export function currentUsername() {
  * started here is the one the window and the plugin find. EF_HARNESS_PROFILE / EF_HARNESS_PIPE override them.
  */
 export function devRuntime({ env, platform, username, homedir }) {
-  const defaultProfile = path.join(nonEmpty(env.LOCALAPPDATA) ?? path.join(homedir, "AppData", "Local"), DEV_PROFILE_NAME);
+  const localAppData = defaultLocalAppData(env, homedir);
+  const defaultProfile = path.join(localAppData, DEV_PROFILE_NAME);
   const override = nonEmpty(env.EF_HARNESS_PROFILE);
   const profileDir = override ?? defaultProfile;
-  const profileOverridden = override !== undefined && !samePath(override, defaultProfile);
-  // A profile that is not the default dev profile gets its own pipe name (a short hash of the profile folder), so two
-  // profiles can never share one pipe: the daemon of the other profile would answer with a token this profile cannot use.
-  const profileTag = profileOverridden ? `-${crypto.createHash("sha256").update(path.resolve(override).toLowerCase()).digest("hex").slice(0, 8)}` : "";
+  // The pipe name comes from the one shared rule (packages/ipc pipe-name.mjs), which the daemon and the plugin also use.
   const pipePath =
-    nonEmpty(env.EF_HARNESS_PIPE) ??
-    (platform === "win32" ? `\\\\.\\pipe\\${DEV_PIPE_PREFIX}${sanitizeName(username)}${profileTag}` : path.join(profileDir, "harnessd.sock"));
+    nonEmpty(env.EF_HARNESS_PIPE) ?? pipePathForProfile({ profileDir, userName: username, localAppData, platform });
   return { profileDir, pipePath };
 }
 
@@ -696,7 +705,12 @@ export async function helloDaemon({ pipePath, tokenPath, timeoutMs = 3_000, conn
   try {
     const [hello] = await pipeRequests({ pipePath, token, timeoutMs, connect });
     if (hello === null || typeof hello !== "object" || typeof hello.daemonVersion !== "string") return null;
-    return { pid: typeof hello.pid === "number" ? hello.pid : 0, daemonVersion: hello.daemonVersion };
+    // `profile` is the profile the daemon serves (absolute); older daemons do not report it.
+    return {
+      pid: typeof hello.pid === "number" ? hello.pid : 0,
+      daemonVersion: hello.daemonVersion,
+      ...(typeof hello.profile === "string" ? { profile: hello.profile } : {}),
+    };
   } catch {
     return null;
   }
@@ -778,6 +792,167 @@ async function waitForPidExit(pid, ms, { alive, sleep }) {
     await sleep(100);
   }
   return true;
+}
+
+/** Takes `--profile <dir>` (or `--profile=<dir>`) out of the arguments. The folder is explicit, never guessed. */
+export function takeProfileFlag(args) {
+  const rest = [];
+  let profile = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === "--profile" || arg.startsWith("--profile=")) {
+      const value = arg === "--profile" ? args[i + 1] : arg.slice("--profile=".length);
+      if (arg === "--profile") i += 1;
+      if (typeof value !== "string" || value.trim() === "" || (arg === "--profile" && value.startsWith("-"))) {
+        throw new EfLaunchError("USAGE", "ef: --profile needs a folder, for example: ef --profile \"C:\\path\\to\\profile\"", EXIT.USAGE);
+      }
+      profile = value;
+      continue;
+    }
+    rest.push(arg);
+  }
+  return { profile, rest };
+}
+
+/**
+ * A profile or pipe inherited from the shell (EF_HARNESS_PROFILE / EF_HARNESS_PIPE) is refused unless `--profile` says which
+ * profile to use: a stale shell variable silently started the backend on another profile's data (plan 24, incident 1).
+ * Returns the message to print, or null when the start may go ahead.
+ */
+export function profileEnvRefusal({ env, profileFlag }) {
+  if (profileFlag !== null) return null;
+  const inherited = ["EF_HARNESS_PROFILE", "EF_HARNESS_PIPE"].filter((name) => nonEmpty(env[name]) !== undefined);
+  if (inherited.length === 0) return null;
+  const profile = nonEmpty(env.EF_HARNESS_PROFILE);
+  const fix = profile !== undefined ? `ef --profile "${profile}"` : "unset the variable, or pass --profile";
+  return `ef: ${inherited.join(" and ")} is set in this shell, so ef will not guess the profile.\nFix: ${fix}  (or unset ${inherited.join(" ")})`;
+}
+
+/** The environment a start uses: the inherited one, with EF_HARNESS_PROFILE set from --profile and the old pipe dropped. */
+export function withProfileFlag(env, profileFlag) {
+  if (profileFlag === null) return env;
+  const next = { ...env, EF_HARNESS_PROFILE: profileFlag };
+  delete next.EF_HARNESS_PIPE;
+  return next;
+}
+
+/** The command line of a process, or null when it cannot be read. Windows asks CIM; elsewhere ps. Never throws. */
+/**
+ * True when a command line runs node on harnessd-main.js: the executable is node, and a later argument is that script.
+ * A shell whose command text merely mentions the script does not match. Same rule as the plugin's isHarnessdCommandLine.
+ */
+export function isHarnessdCommandLine(commandLine) {
+  const tokens = [];
+  const token = /"([^"]*)"|(\S+)/g;
+  let match;
+  while ((match = token.exec(commandLine)) !== null) tokens.push(match[1] ?? match[2] ?? "");
+  const base = (value) => (value.split(/[\\/]/).pop() ?? "").toLowerCase();
+  const exe = tokens[0];
+  if (exe === undefined || !/^node(\.exe)?$/.test(base(exe))) return false;
+  return tokens.slice(1).some((value) => base(value) === "harnessd-main.js");
+}
+
+export function readProcessCommandLine(pid, platform = process.platform) {
+  try {
+    if (platform === "win32") {
+      const out = execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${String(pid)}").CommandLine`],
+        { encoding: "utf8", timeout: 5_000, windowsHide: true },
+      ).trim();
+      return out === "" ? null : out;
+    }
+    const out = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 5_000 }).trim();
+    return out === "" ? null : out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `ef stop`: park the daemon of this profile over its pipe, wait, then terminate its pid only when that pid's command line
+ * names harnessd-main.js AND harnessd.ready.json names this profile. Anything else is left running and says why.
+ */
+export async function stopDaemon({
+  runtime,
+  park = parkDaemonOverPipe,
+  alive = isPidAlive,
+  readReady = readReadyFile,
+  readCommandLine = (pid) => readProcessCommandLine(pid),
+  terminate = (pid) => process.kill(pid),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  gracefulMs = 10_000,
+  terminateMs = 5_000,
+}) {
+  const ready = readReady(runtime.profileDir);
+  if (!ready || typeof ready.pid !== "number") return { stopped: false, reason: "no harnessd.ready.json in this profile: nothing to stop" };
+  if (!alive(ready.pid)) return { stopped: true, pid: ready.pid, how: "already exited" };
+  const tokenPath = path.join(runtime.profileDir, "session.token");
+  await park({ pipePath: runtime.pipePath, tokenPath }).catch(() => undefined);
+  if (await waitForPidExit(ready.pid, gracefulMs, { alive, sleep })) return { stopped: true, pid: ready.pid, how: "graceful" };
+  const commandLine = readCommandLine(ready.pid);
+  const verified = commandLine !== null && isHarnessdCommandLine(commandLine) && ready.pid !== process.pid;
+  if (!verified || !samePath(String(ready.profile ?? ""), runtime.profileDir)) {
+    return { stopped: false, pid: ready.pid, reason: `pid ${ready.pid} did not exit after park, and it is not verified as this profile's harnessd (command line or profile does not match), so it was left running` };
+  }
+  terminate(ready.pid);
+  if (await waitForPidExit(ready.pid, terminateMs, { alive, sleep })) return { stopped: true, pid: ready.pid, how: "terminated" };
+  return { stopped: false, pid: ready.pid, reason: `pid ${ready.pid} is still running after terminate` };
+}
+
+/** Reads a SQLite file's integrity_check with node:sqlite, read-only. "ok", "missing", or the error text. */
+export async function integrityOfFile(file) {
+  if (!fs.existsSync(file)) return "missing";
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const rows = db.prepare("PRAGMA integrity_check").all();
+      return rows.length === 1 && rows[0].integrity_check === "ok" ? "ok" : String(rows[0]?.integrity_check ?? "failed");
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** The daemon the profile's files describe: the ready file's pid (alive or not), and the lock's pid. */
+export function profileDaemonState(runtime, { alive = isPidAlive } = {}) {
+  const ready = readReadyFile(runtime.profileDir);
+  let lockPid = null;
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(runtime.profileDir, "daemon.lock"), "utf8"));
+    if (typeof lock.pid === "number") lockPid = lock.pid;
+  } catch {
+    lockPid = null;
+  }
+  return {
+    readyPid: ready?.pid ?? null,
+    readyVersion: ready?.daemonVersion ?? null,
+    readyAlive: ready?.pid !== undefined && alive(ready.pid),
+    lockPid,
+    lockAlive: lockPid !== null && alive(lockPid),
+  };
+}
+
+/** `ef status` and `ef doctor` output for one profile. The doctor fails on a corrupt global.db or two live daemons. */
+export async function lifecycleReport(command, runtime, { probe = probeNamedPipe, alive = isPidAlive } = {}) {
+  const lines = [];
+  const checks = [];
+  const state = profileDaemonState(runtime, { alive });
+  const answering = await probe(runtime.pipePath);
+  const running = state.readyAlive ? `pid ${String(state.readyPid)} (version ${String(state.readyVersion)})` : "not running";
+  lines.push(`profile: ${runtime.profileDir}`, `pipe:    ${runtime.pipePath}`, `harnessd: ${running}`, `pipe answering: ${answering ? "yes" : "no"}`);
+  if (command === "status") return { lines, ok: true };
+  const dbFile = path.join(runtime.profileDir, "global.db");
+  const integrity = await integrityOfFile(dbFile);
+  checks.push(["profile folder", fs.existsSync(runtime.profileDir) ? "ok" : "FAIL: folder is missing"]);
+  checks.push(["global.db integrity", integrity === "missing" ? "ok (not created yet)" : integrity === "ok" ? "ok" : `FAIL: ${integrity}`]);
+  checks.push(["one daemon per profile", state.lockAlive && state.readyAlive && state.lockPid !== state.readyPid ? `FAIL: lock pid ${String(state.lockPid)} and ready pid ${String(state.readyPid)} are both alive` : "ok"]);
+  checks.push(["daemon answering", state.readyAlive && !answering ? "FAIL: harnessd is running but its pipe does not answer" : "ok"]);
+  for (const [name, result] of checks) lines.push(`${result.startsWith("FAIL") ? "FAIL" : "ok  "} ${name}${result.startsWith("FAIL") ? `: ${result.slice(6)}` : result.startsWith("ok (") ? ` ${result.slice(2)}` : ""}`);
+  return { lines, ok: checks.every(([, result]) => !result.startsWith("FAIL")) };
 }
 
 /** harnessd.ready.json in the profile: { pid, daemonVersion }, or null when missing or unreadable. */
@@ -883,6 +1058,9 @@ export async function startHarnessd({
     const running = await hello({ pipePath: runtime.pipePath, tokenPath: path.join(runtime.profileDir, "session.token") });
     // Something answers the pipe but its hello failed (token, starting up): a second daemon could not take the lock, so none starts.
     if (running === null) return { status: "unverified", entry, stamp, pid: undefined };
+    // The pipe answers for another profile: that daemon is not used, and no second one may start on this pipe.
+    const other = servedOtherProfile(running.profile, runtime.profileDir);
+    if (other !== null) return { status: "other-profile", entry, stamp, pid: undefined, fatal: profileMismatchMessage(other) };
     if (stamp === undefined || running.daemonVersion === stamp) return { status: "running", entry, stamp, pid: undefined };
     await retire({ stale: running, runtime });
     replaced = true;
@@ -1715,7 +1893,7 @@ export function stripInspectFlags(nodeOptions) {
 }
 
 export async function main(argv, deps = {}) {
-  const env = deps.env ?? process.env;
+  const inheritedEnv = deps.env ?? process.env;
   const platform = deps.platform ?? process.platform;
   const cwd = deps.cwd ?? process.cwd();
   const repoRoot = deps.repoRoot ?? defaultRepoRoot();
@@ -1725,7 +1903,8 @@ export async function main(argv, deps = {}) {
   const out = deps.out ?? ((s) => process.stdout.write(`${s}\n`));
   const err = deps.err ?? ((s) => process.stderr.write(`${s}\n`));
   try {
-    const { launcher, rest } = splitLauncherFlags(argv);
+    const { launcher, rest: flagRest } = splitLauncherFlags(argv);
+    const { profile: profileFlag, rest } = takeProfileFlag(flagRest);
     const { dir, help, version } = parseArgs(rest);
     if (help) {
       out(USAGE_TEXT);
@@ -1734,6 +1913,23 @@ export async function main(argv, deps = {}) {
     if (version) {
       out(`ef v${shippedEfVersion(selfDir, repoRoot)}`);
       return EXIT.OK;
+    }
+    const refusal = profileEnvRefusal({ env: inheritedEnv, profileFlag });
+    if (refusal !== null) {
+      err(refusal);
+      return EXIT.USAGE;
+    }
+    const env = withProfileFlag(inheritedEnv, profileFlag);
+    if (dir === "stop" || dir === "status" || dir === "doctor") {
+      const runtime = devRuntime({ env, platform, username: deps.username ?? currentUsername(), homedir: deps.homedir ?? os.homedir() });
+      if (dir === "stop") {
+        const result = await stopDaemon({ runtime });
+        out(result.stopped ? `ef: stopped harnessd pid ${String(result.pid)} (${result.how})` : `ef: ${result.reason}`);
+        return result.stopped ? EXIT.OK : EXIT.SPAWN_FAILED;
+      }
+      const report = await lifecycleReport(dir, runtime);
+      for (const line of report.lines) out(line);
+      return dir === "doctor" && !report.ok ? EXIT.SPAWN_FAILED : EXIT.OK;
     }
     const folder = resolveFolder(dir, { cwd, stat });
     const target = resolveAppTarget({ env, platform, cwd, repoRoot, selfDir, stat });

@@ -13,15 +13,15 @@
   },
   "system-architect.schema-guide": {
     "version": "1.0.0",
-    "sha256": "c6e5e77f8609e58da126f474655dc0c80a636d5917eceb73b41e658388bbc9e7"
+    "sha256": "f44195653b9053d93e628f1e38a15329b1ea470419132599ce30216075f5948e"
   },
   "task-author.role": {
     "version": "1.0.0",
     "sha256": "747fa78269f7dbd022b9a8454f13cfe7375506fa756246a7de7f5c25b5b76843"
   },
   "task-author.schema-guide": {
-    "version": "1.0.0",
-    "sha256": "a95cac5d8749667d332652cf99c45dd749c03b49dd8b3538cd6646b44a4469be"
+    "version": "1.1.0",
+    "sha256": "2bb61a58af9769d8596e404fb4e301b8a90a4357dec6b32807c0f2847f3d5cc5"
   },
   "task-author.stage-guide": {
     "version": "1.0.0",

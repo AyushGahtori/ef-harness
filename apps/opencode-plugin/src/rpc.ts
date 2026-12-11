@@ -26,6 +26,11 @@ export const EfRpc = {
     retryDaemon: { input: anything, output: anything },
     /** harnessd `plan.retry`: a stopped planning run continues from its saved work. */
     retryRun: { input: anything, output: anything },
+    /**
+     * harnessd `plan.acceptWarnings`: keep a stopped plan whose remaining gaps are only G4 or G5.
+     * The daemon may not handle this yet. The plugin forwards the call and does not treat a missing method as success.
+     */
+    acceptWarnings: { input: anything, output: anything },
     /** harnessd `snapshot.get` for this folder's project. */
     snapshot: { input: anything, output: anything },
     /** harnessd `projects.summary`: every EF project, for sidebar badges and All projects. */
@@ -75,6 +80,8 @@ export const EfRpc = {
     openPanel: { schema: object },
     /** Open the EF Harness settings page (a model choice, from the park form). */
     openSettings: { schema: object },
+    /** The planning-repair block under the header: passes, gaps, files, and the stop card. */
+    planningRepair: { schema: object },
   },
 } as const satisfies Rpc.PortableDefinition;
 
@@ -84,7 +91,7 @@ export type EfRpcDefinition = typeof EfRpc;
 export type BackendStateName = "idle" | "starting" | "retrying" | "ready" | "failed";
 
 /** Why a launch failed, in terms the banner can explain. */
-export type LaunchFailureCode = "missing_node" | "missing_entry" | "port_busy" | "timeout" | "spawn_failed" | "unknown";
+export type LaunchFailureCode = "missing_node" | "missing_entry" | "port_busy" | "timeout" | "spawn_failed" | "profile_mismatch" | "unknown";
 
 export interface BackendState {
   readonly state: BackendStateName;
@@ -160,6 +167,8 @@ export interface EfStatus {
   readonly stopped?: StoppedRun | null;
   /** True while the pipe is up but harnessd did not answer a status read lately: the backend is busy, not starting (B8). */
   readonly busy?: boolean;
+  /** Set when the daemon started with a damaged m1 database. Projects still open. */
+  readonly m1Degraded?: string | null;
 }
 
 export interface StoppedRun {

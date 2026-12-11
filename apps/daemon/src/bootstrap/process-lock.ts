@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { isUnverifiedStartToken, queryStartTime, queryStartTimeAsync } from "@ef-harness/db";
 
 export interface DaemonLockRecord {
@@ -73,6 +74,36 @@ export function readDaemonLock(file: string): DaemonLockRecord | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Takes the single-writer lock atomically: the file is created with O_EXCL, so two daemons starting at once cannot both
+ * win. Returns false when a lock file already exists (the caller checks whether its holder is alive). The start token
+ * is resolved off the boot path, as in writeDaemonLock.
+ */
+export function createDaemonLockExclusive(file: string): boolean {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "wx");
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    fs.writeSync(fd, JSON.stringify({ pid: process.pid, processStartTime: `pending:${process.pid}` }));
+  } finally {
+    fs.closeSync(fd);
+  }
+  scheduleDaemonLockStartTime(file);
+  return true;
+}
+
+/** Resolves this process's pending lock token to its exact OS start token, on the next turn of the event loop. */
+export function scheduleDaemonLockStartTime(file: string): void {
+  setImmediate(() => {
+    void resolveDaemonLockStartTime(file).catch(() => undefined);
+  });
 }
 
 function writeRecord(file: string, record: DaemonLockRecord): void {

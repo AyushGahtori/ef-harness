@@ -124,8 +124,8 @@ function missingContractResult(featureIds: string[]) {
   };
 }
 
-describe("a plan the completeness gate rejects is repaired, then stops with plain words", () => {
-  it("re-plans the named feature with the gate message, and stops with Retry when it is still missing", async () => {
+describe("a plan the completeness gate rejects is repaired in place, then stops with plain words", () => {
+  it("keeps the finished features and stops with Retry when the gap is still missing", async () => {
     const { orchestrator, runtimeMgr } = setUpProject();
     await openProject(runtimeMgr);
     vi.spyOn(SpecExpansionStage.prototype, "run").mockResolvedValue(COMPLETE_SPEC as never);
@@ -135,17 +135,15 @@ describe("a plan the completeness gate rejects is repaired, then stops with plai
 
     const outcome = (await orchestrator.runIfReady()) as { status: string; stage?: string; reason?: string; errors?: string[]; message?: string } | null;
 
-    // First plan, then two repairs: the gate names the feature each time and it is planned again.
+    // First plan, then two rechecks that do not redesign the feature. The gap does not shrink, so the third pass is not started.
     expect(planning).toHaveBeenCalledTimes(3);
-    const inputs = planning.mock.calls.map((call) => call[0] as { gateRepairNotes?: Record<string, string[]>; requireLeafRequirements?: boolean });
-    expect(inputs[0]?.gateRepairNotes ?? {}).toEqual({});
+    const inputs = planning.mock.calls.map((call) => call[0] as { requireLeafRequirements?: boolean; cachedPlanning?: { completedFeatures?: Record<string, unknown> } });
     expect(inputs[0]?.requireLeafRequirements ?? false).toBe(false);
-    // Non-final repair attempt: the gate message is the hint and the leaf-requirement rule is on.
-    expect(inputs[1]?.gateRepairNotes?.["F-Onboarding"]?.[0]).toContain("contract:onboarding-profile");
-    expect(inputs[1]?.requireLeafRequirements).toBe(true);
-    // Final attempt: the hint stays, the leaf-requirement rule is off (the safety net still runs).
-    expect(inputs[2]?.gateRepairNotes?.["F-Onboarding"]?.[0]).toContain("contract:onboarding-profile");
-    expect(inputs[2]?.requireLeafRequirements).toBe(false);
+    expect(inputs[1]?.requireLeafRequirements ?? false).toBe(false);
+    expect(inputs[2]?.requireLeafRequirements ?? false).toBe(false);
+    for (const input of inputs) {
+      expect(input.cachedPlanning?.completedFeatures ?? {}).toEqual(inputs[0]?.cachedPlanning?.completedFeatures ?? {});
+    }
 
     // Still missing: the stop names the missing thing in plain words, with no ids, and tells the owner to press Retry.
     expect(outcome).toMatchObject({ status: "rejected", stage: "planning", reason: "plan_incomplete" });
@@ -155,13 +153,14 @@ describe("a plan the completeness gate rejects is repaired, then stops with plai
     expect(text).not.toMatch(/contract:|F-Onboarding/);
     expect(runtimeMgr.getPhase()).toBe("stopped");
   }, 120_000);
-  it("an unknown G5 entry point gets one repair round; leftovers on the final attempt are warnings, not a failure", async () => {
+  it("an unknown G5 entry point stops with the gap listed and Accept allowed", async () => {
     const { orchestrator, runtimeMgr } = setUpProject();
     await openProject(runtimeMgr);
     vi.spyOn(SpecExpansionStage.prototype, "run").mockResolvedValue(COMPLETE_SPEC as never);
     vi.spyOn(ResearchStage.prototype, "run").mockResolvedValue({ status: "complete", citations: [] } as never);
     vi.spyOn(ArchitectureStage.prototype, "run").mockResolvedValue(ACCEPTED_ARCHITECTURE as never);
     const g5Message = 'F-Onboarding G5: check chk-1 entry point "submitWaitlist" is not a module file, METHOD /path, /path, or an exported name.';
+    const g5Failure = { rule: "G5" as const, featureId: "F-Onboarding", subject: "chk-1", message: g5Message };
     const g5Result = () => ({
       ok: false,
       status: "rejected",
@@ -174,26 +173,18 @@ describe("a plan the completeness gate rejects is repaired, then stops with plai
       traceability: null,
       compilation: null,
       errors: [g5Message],
-      // Built by the same function the stage uses, so the repair hint is the one the owner's stage sends.
-      completeness: completenessOutcomeOf([], softRepairsOf([{ rule: "G5", featureId: "F-Onboarding", subject: "chk-1", message: g5Message }])),
+      completeness: {
+        ...completenessOutcomeOf([], softRepairsOf([g5Failure])),
+        softFailures: [g5Failure],
+      },
     });
-    // The final attempt's stage turns the G5 leftover into a warning and succeeds; the stub returns a non-gate stop after it.
-    const planning = vi
-      .spyOn(PlanningStage.prototype, "run")
-      .mockImplementation(async (input: unknown) => {
-        const flag = (input as { finalGateRepair?: boolean }).finalGateRepair === true;
-        return (flag ? { ...g5Result(), reason: "feature_plans_failed", message: "stub final attempt", completeness: undefined } : g5Result()) as never;
-      });
+    const planning = vi.spyOn(PlanningStage.prototype, "run").mockImplementation(async () => g5Result() as never);
 
-    const outcome = (await orchestrator.runIfReady()) as { status: string; reason?: string } | null;
+    const outcome = (await orchestrator.runIfReady()) as { status: string; reason?: string; acceptAllowed?: boolean; gaps?: { rule: string }[] } | null;
 
-    // One initial plan, one repair round, and the final attempt: three calls, the last one with the leftover-warning flag.
     expect(planning).toHaveBeenCalledTimes(3);
-    const inputs = planning.mock.calls.map((call) => call[0] as { gateRepairNotes?: Record<string, string[]>; finalGateRepair?: boolean });
-    expect(inputs[1]?.gateRepairNotes?.["F-Onboarding"]?.[0]).toContain("must be a route (METHOD /path)");
-    expect(inputs[1]?.finalGateRepair).toBe(false);
-    expect(inputs[2]?.finalGateRepair).toBe(true);
-    // The G5 leftover itself never becomes a plan_incomplete stop.
-    expect(outcome?.reason).not.toBe("plan_incomplete");
+    expect(outcome?.reason).toBe("plan_incomplete");
+    expect(outcome?.acceptAllowed).toBe(true);
+    expect(outcome?.gaps?.map((gap) => gap.rule)).toEqual(["G5"]);
   }, 120_000);
 });

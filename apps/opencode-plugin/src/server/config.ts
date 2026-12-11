@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipePathForProfile } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
 
 export interface EfPluginConfig {
   /** Named pipe (Windows) or unix socket (everywhere else) harnessd listens on. */
@@ -31,11 +32,6 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function sanitize(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9._-]/g, "_");
-  return cleaned.length > 0 ? cleaned : "user";
-}
-
 export function defaultProfileDir(env: Env = process.env): string {
   const override = text(env.EF_HARNESS_PROFILE);
   if (override) return override;
@@ -45,11 +41,19 @@ export function defaultProfileDir(env: Env = process.env): string {
   return path.join(text(env.XDG_DATA_HOME) ?? path.join(os.homedir(), ".local", "share"), "EFHarness");
 }
 
+/**
+ * The pipe for this profile when EF_HARNESS_PIPE is unset. The same rule the launcher and the daemon use (packages/ipc
+ * pipe-name.mjs), so the three always agree on the name of one profile.
+ */
 export function defaultPipePath(profileDir: string, env: Env = process.env): string {
   const override = text(env.EF_HARNESS_PIPE);
   if (override) return override;
-  if (process.platform === "win32") return `\\\\.\\pipe\\efharness-${sanitize(os.userInfo().username)}`;
-  return path.join(profileDir, "harnessd.sock");
+  return pipePathForProfile({
+    profileDir,
+    userName: os.userInfo().username,
+    localAppData: text(env.LOCALAPPDATA) ?? path.join(os.homedir(), "AppData", "Local"),
+    platform: process.platform,
+  });
 }
 
 /**

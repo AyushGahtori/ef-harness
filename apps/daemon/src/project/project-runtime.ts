@@ -8,9 +8,9 @@ import {
   GlobalBrokerDb,
   ProjectStateDb,
   TelemetryDb,
+  canonicalProjectPath,
   defaultHarnessDataRoot,
   ensureHarnessDataLayout,
-  normalizeProjectPath,
   openProjectStateDb,
   resolveProjectPaths,
   type SqliteConnection,
@@ -33,7 +33,7 @@ import {
 import { initializeNewRepo } from "@ef-harness/git-engine";
 import { scopedProjectId } from "./project-scope.js";
 import { META_CHOSEN_FOLDER } from "../discovery/discovery-existing-code.js";
-import { allocateSubfolder, classifyWorkspace, sameFolder, slugForTitle } from "./workspace-choice.js";
+import { allocateSubfolder, classifyWorkspace, refuseSubfolderIn, sameFolder, slugForTitle } from "./workspace-choice.js";
 import { repriceStaleDeepSeekReceipts } from "../models/model-gateway.js";
 
 export const PROJECT_PIPELINE_PHASES = [
@@ -326,6 +326,7 @@ export class ProjectRuntimeManager {
       .filter((record) => record.status !== "removed" && fs.existsSync(record.path) && sameFolder(path.dirname(record.path), folder))
       .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
     if (child) return { kind: "existing", workspaceDir: child.path };
+    refuseSubfolderIn(folder);
     const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs.existsSync(candidate) || broker.findProjectByPath(candidate) !== null);
     return { kind: "subfolder", workspaceDir };
   }
@@ -353,9 +354,16 @@ export class ProjectRuntimeManager {
 
     const broker = this.requireBroker();
     const timestamp = this.now();
-    const existing = broker.findProjectByPath(resolvedWorkspace);
+    // A row with this folder's id is this folder's project even when its stored path is spelled differently: it is opened,
+    // never registered a second time (that would fail with ProjectAlreadyExistsError).
+    const existing = broker.findProjectByPath(resolvedWorkspace) ?? broker.getProject(deriveProjectId(resolvedWorkspace));
     const candidateId = existing ? existing.id : deriveProjectId(resolvedWorkspace);
     const candidatePaths = resolveProjectPaths(candidateId, this.profileDir);
+    if (existing?.status === "needs_repair" && !fs.existsSync(candidatePaths.databasePath)) {
+      throw new Error(
+        `Project ${existing.id} needs repair: its state database is missing and was not recreated.`,
+      );
+    }
     const isNewBrownfieldRepo =
       !existing &&
       !fs.existsSync(candidatePaths.databasePath) &&
@@ -427,8 +435,7 @@ export class ProjectRuntimeManager {
       return this.openProject({ workspaceDir: defaultWorkspaceDir });
     }
 
-    const title = input.title?.trim() ? input.title.trim() : "Default Project";
-    return this.createProject({ workspaceDir: defaultWorkspaceDir, title });
+    throw new Error("No project is open. Open a folder to start one.");
   }
 
   /** The project of the current scope (see project-scope.ts), else the foreground project. */
@@ -1091,7 +1098,7 @@ function ensureDirectory(dirPath: string): void {
 }
 
 function deriveProjectId(workspaceDir: string): string {
-  const canonical = normalizeProjectPath(path.resolve(workspaceDir));
+  const canonical = canonicalProjectPath(workspaceDir);
   const digest = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
   return `proj-${digest}`;
 }

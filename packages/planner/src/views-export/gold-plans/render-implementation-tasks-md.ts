@@ -137,6 +137,14 @@ function testTarget(task: GoldTask): string {
   return feature === "" ? "tests" : feature.replace(/^src\//, "tests/");
 }
 
+/** A behaviour check. File-exists lines are omitted once a task has one of these. */
+function hasRealCheck(task: GoldTask): boolean {
+  return task.checks.some((check) => {
+    const expected = check.expected.trim();
+    return expected.length > 0 && !/^file exists$/i.test(expected);
+  });
+}
+
 function renderTaskFile(context: Context, task: GoldTask): string {
   const { plan } = context;
   const pad = padOf(context);
@@ -221,7 +229,7 @@ function renderTaskFile(context: Context, task: GoldTask): string {
     "",
     "#### Verification, Testing And Acceptance Criteria",
     "",
-    ...(task.expectedOutputs ?? []).map((output) => `- Confirm after the steps run: Expected output exists: ${tick(output)}`),
+    ...(hasRealCheck(task) ? [] : (task.expectedOutputs ?? []).map((output) => `- Confirm after the steps run: Expected output exists: ${tick(output)}`)),
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
     `- Run ${tick(`pnpm exec vitest run ${testTarget(task)}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`,
     `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,

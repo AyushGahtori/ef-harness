@@ -247,6 +247,19 @@ export function assertMatchingWorkItem(
  * The developer's words the models judge from. A task instruction ("Read docs/x.md and execute it") is left out, so it
  * cannot become the product description (WP11).
  */
+/**
+ * The words the models should treat as the product. A new chat thread after a restart has only the
+ * latest message; the project's earlier turns still hold the brief, so the longer text wins.
+ */
+export function projectUserTranscript(
+  turnsInThread: readonly { readonly author: "developer" | "harness"; readonly text: string }[],
+  turnsInProject: readonly { readonly author: "developer" | "harness"; readonly text: string }[],
+): string {
+  const scoped = combinedUserTranscript(turnsInThread);
+  const all = combinedUserTranscript(turnsInProject);
+  return all.trim().length > scoped.trim().length ? all : scoped;
+}
+
 export function combinedUserTranscript(
   turns: readonly { readonly author: "developer" | "harness"; readonly text: string }[],
 ): string {

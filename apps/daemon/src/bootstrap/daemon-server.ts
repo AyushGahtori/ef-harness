@@ -30,6 +30,9 @@ import {
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import { isPlanningResumeText } from "@ef-harness/discovery";
+import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
+import { chatPromptMessages, resumeLead } from "../resume/resume-reply.js";
 import { ResumeController } from "../resume/resume-controller.js";
 import type { ResumeStage } from "../resume/checkpoint-store.js";
 import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
@@ -56,14 +59,15 @@ import {
 import {
   checkpointTruncate,
   openHarnessDatabases,
+  prepareM1Database,
   type OpenDatabases,
   type SqlDb,
   type WalCheckpoint,
 } from "./databases.js";
-import { daemonLockHeld, readDaemonLock, writeDaemonLock } from "./process-lock.js";
+import { createDaemonLockExclusive, daemonLockHeld, readDaemonLock } from "./process-lock.js";
 import { removeStaleReadyFile } from "./ready-file.js";
 import { FrameCodec } from "./frame-codec.js";
-import { FrameTooLargeError, PipeInUseError } from "./errors.js";
+import { DaemonAlreadyRunningError, FrameTooLargeError, PipeInUseError } from "./errors.js";
 import {
   globalDatabasePath,
   lockFilePath,
@@ -112,7 +116,8 @@ import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/pro
 import { SteeringHandler } from "../steering/steering-handler.js";
 import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../project/project-context-registry.js";
 import { runInProject, scopedProjectId, scopedTo } from "../project/project-scope.js";
-import { summarizeProjects } from "../project/projects-summary.js";
+import { PROJECT_SUMMARY_TTL_MS, summarizeProjects, type CachedProjectSummary } from "../project/projects-summary.js";
+import { flushCheckpointWrites } from "../resume/checkpoint-store.js";
 import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
 import { setVolatileTextSink } from "../models/prompt-layout.js";
 import {
@@ -239,9 +244,143 @@ interface Conn {
   projectFilter: ReadonlySet<string> | null;
 }
 
+/**
+ * Planned `events.batch` chunks stay under this size. Measured as the UTF-8 length of the JSON-RPC
+ * notification, accumulated from each event's `JSON.stringify` size before any chunk is encoded.
+ */
+export const EVENT_BATCH_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Reconnect catch-up keeps this many newest events per project, plus one `events.resync` marker when
+ * anything older is left out. The 2,294-event / 4.36 MB batch averaged ~1.9 KB per event, so 200 events
+ * is about 380 KB: under {@link EVENT_BATCH_MAX_BYTES} for a normal event, with room if a few are larger.
+ */
+export const CATCHUP_REPLAY_MAX_EVENTS = 200;
+
+/** Resync marker inside an `events.batch` envelope. Same row shape as every other stored event. */
+export const EVENTS_RESYNC_TYPE = "events.resync";
+
+export interface BatchEvent {
+  readonly seq: number;
+  readonly id: string;
+  readonly type: string;
+  readonly payload: unknown;
+  readonly projectId?: string | null;
+  readonly ephemeral?: boolean;
+}
+
+export interface PlannedBatch {
+  readonly from_seq: number;
+  readonly to_seq: number;
+  readonly events: readonly BatchEvent[];
+}
+
+const BATCH_NOTICE_OVERHEAD = Buffer.byteLength(
+  JSON.stringify({ jsonrpc: "2.0", method: "events.batch", params: { from_seq: 0, to_seq: 0, events: [] } }),
+  "utf8",
+);
+
+function eventPassesFilter(event: BatchEvent, filter: ReadonlySet<string> | null | undefined): boolean {
+  if (filter == null) return true;
+  return event.projectId === null || event.projectId === undefined || filter.has(event.projectId);
+}
+
+/**
+ * Split `all` into contiguous seq spans whose encoded `events.batch` notifications stay under `maxBytes`.
+ * A project filter omits other projects' rows from `events` but the span still covers them, so a client
+ * cursor does not see a gap. One event larger than the cap is its own chunk.
+ */
+export function planEventBatches(
+  all: readonly BatchEvent[],
+  filter: ReadonlySet<string> | null | undefined = null,
+  maxBytes: number = EVENT_BATCH_MAX_BYTES,
+): PlannedBatch[] {
+  if (all.length === 0) return [];
+  const chunks: PlannedBatch[] = [];
+  let included: BatchEvent[] = [];
+  let bytes = BATCH_NOTICE_OVERHEAD;
+  let spanFrom = 0;
+  let spanTo = 0;
+  let open = false;
+  const flush = (): void => {
+    if (!open) return;
+    chunks.push({ from_seq: spanFrom, to_seq: spanTo, events: included.slice() });
+    included = [];
+    bytes = BATCH_NOTICE_OVERHEAD;
+    open = false;
+  };
+  for (const event of all) {
+    const passes = eventPassesFilter(event, filter);
+    // +1 for the comma between JSON array elements. The first element has no comma, so this stays under the cap.
+    const size = passes ? Buffer.byteLength(JSON.stringify(event), "utf8") + 1 : 0;
+    if (open && passes && included.length > 0 && bytes + size > maxBytes) flush();
+    if (!open) {
+      spanFrom = event.seq;
+      open = true;
+    }
+    spanTo = event.seq;
+    if (!passes) continue;
+    included.push(event);
+    bytes += size;
+    if (bytes > maxBytes) flush();
+  }
+  flush();
+  return chunks;
+}
+
+/**
+ * Keep the newest `maxPerProject` events of each project. When older rows are dropped, the result
+ * still starts at the original first seq: one `events.resync` marker occupies the earliest omitted
+ * seq and names the omitted range. Nothing is dropped without that marker.
+ *
+ * Marker shape (a normal batch row, `projectId: null` so every subscriber sees it):
+ * `{ seq, id: "events-resync-<from>-<to>", type: "events.resync", projectId: null,
+ *    payload: { reason: "catchup_capped", omitted, maxPerProject, fromSeq, toSeq } }`
+ */
+export function capCatchupReplay<T extends BatchEvent>(
+  rows: readonly T[],
+  maxPerProject: number = CATCHUP_REPLAY_MAX_EVENTS,
+): T[] {
+  if (rows.length === 0 || maxPerProject < 1) return [];
+  const groups = new Map<string, T[]>();
+  for (const event of rows) {
+    const key = event.projectId ?? "";
+    const list = groups.get(key);
+    if (list) list.push(event);
+    else groups.set(key, [event]);
+  }
+  const omitted: T[] = [];
+  const kept: T[] = [];
+  for (const list of groups.values()) {
+    const drop = Math.max(0, list.length - maxPerProject);
+    omitted.push(...list.slice(0, drop));
+    kept.push(...list.slice(drop));
+  }
+  if (omitted.length === 0) return rows.slice();
+  kept.sort((left, right) => left.seq - right.seq);
+  const earliest = omitted.reduce((min, event) => (event.seq < min.seq ? event : min));
+  const latest = omitted.reduce((max, event) => (event.seq > max.seq ? event : max));
+  const marker = {
+    seq: earliest.seq,
+    id: `events-resync-${String(earliest.seq)}-${String(latest.seq)}`,
+    type: EVENTS_RESYNC_TYPE,
+    projectId: null,
+    payload: {
+      reason: "catchup_capped",
+      omitted: omitted.length,
+      maxPerProject,
+      fromSeq: earliest.seq,
+      toSeq: latest.seq,
+    },
+  } as T;
+  return [...kept, marker].sort((left, right) => left.seq - right.seq);
+}
+
 /** When no client has said hello by then, the startup probes run anyway so the cached results still get filled. */
 const STARTUP_PROBE_FALLBACK_MS = 15_000;
 const MUTATING = new Set(["build.stop", "build.start", "build.pauseAll", "daemon.parkAndExit", "daemon.shutdown"]);
+/** A shutdown that has not finished by then exits anyway (plan 24 add-on: exit within 15 s). */
+export const SHUTDOWN_EXIT_DEADLINE_MS = 15_000;
 /**
  * Calls an OpenCode retry or a flaky pipe can repeat. Each is made safe to repeat by op id (see durable/op-dedupe.ts);
  * the op id stays optional because the renderer sends per-launch counters.
@@ -254,7 +393,7 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix."];
@@ -286,6 +425,10 @@ export class HarnessDaemon {
   private startupProbesDone: Promise<void> | null = null;
   private server: net.Server | null = null;
   private bundle: OpenDatabases | null = null;
+  /** Set when m1 could not be repaired. Projects still open; the status body carries this for the header. */
+  private m1DegradedMessage: string | null = null;
+  private readonly summaryCache = new Map<string, CachedProjectSummary>();
+  private readonly summaryInvalidated = new Set<string>();
   private token = "";
   private epoch = 1;
   private rev = 1;
@@ -423,13 +566,28 @@ export class HarnessDaemon {
    * daemon) gives the lock back: a dead owner's lock must not hide the daemon that still holds the pipe.
    */
   async start(): Promise<void> {
+    // While starting, say where it is every 5 s, so a slow migration or recovery is never a silent hang.
+    const startedAt = Date.now();
+    this.startupPhase = "begin";
+    this.startupProgress = setInterval(() => {
+      this.log("info", "startup.progress", { phase: this.startupPhase, elapsedMs: Date.now() - startedAt });
+    }, 5_000);
+    this.startupProgress.unref();
     try {
       await this.startUnguarded();
     } catch (error) {
       this.releaseOwnLock();
       throw error;
+    } finally {
+      if (this.startupProgress) clearInterval(this.startupProgress);
+      this.startupProgress = undefined;
+      this.startupPhase = "listening";
     }
   }
+
+  /** The step a starting daemon is in (for `startup.progress`). */
+  private startupPhase = "idle";
+  private startupProgress: ReturnType<typeof setInterval> | undefined;
 
   private releaseOwnLock(): void {
     try {
@@ -442,15 +600,27 @@ export class HarnessDaemon {
 
   private async startUnguarded(): Promise<void> {
     fs.mkdirSync(this.opts.profileDir, { recursive: true });
+    // The first line of harnessd.jsonl for every start, so a silent hang after this point is visible.
+    this.log("info", "startup.begin", { pid: process.pid, profile: this.opts.profileDir, pipe: this.opts.pipePath });
+    this.startupPhase = "acquire_lock";
     this.acquireLock();
+    this.startupPhase = "open_databases";
     // We hold the exclusive daemon lock, so a ready file whose pid is dead belongs to a daemon that crashed.
     const staleReady = removeStaleReadyFile(this.opts.profileDir);
     if (staleReady === "removed") this.log("warn", "removed ready file left by a daemon that is no longer running");
-    let opened = openHarnessDatabases(
-      globalDatabasePath(this.opts.profileDir),
-      stateDatabasePath(this.opts.profileDir),
-      this.opts.daemonVersion,
-    );
+    const m1Path = stateDatabasePath(this.opts.profileDir);
+    const prepared = prepareM1Database(m1Path, (level, message, fields) => this.log(level, message, fields ?? {}));
+    this.m1DegradedMessage = prepared.degraded;
+    let opened: OpenDatabases;
+    try {
+      opened = openHarnessDatabases(globalDatabasePath(this.opts.profileDir), m1Path, this.opts.daemonVersion);
+    } catch (error) {
+      if (this.m1DegradedMessage === null) {
+        this.m1DegradedMessage = `The m1 database could not be opened (${error instanceof Error ? error.message : "unknown"}). Projects still open. Features that use m1 are off.`;
+        this.log("error", "startup.m1_degraded", { cause: error instanceof Error ? error.message : "unknown" });
+      }
+      opened = openHarnessDatabases(globalDatabasePath(this.opts.profileDir), m1Path, this.opts.daemonVersion);
+    }
     // If a prior parked daemon (already recorded in harnessd.shutdown.json with no ready lock)
     // lingered in the OS process table without releasing meta.owner, reclaim m1/state.db now that
     // daemon.lock has been acquired exclusively.
@@ -494,6 +664,18 @@ export class HarnessDaemon {
       telemetry: opened.telemetry,
       onLog: (level, msg, fields) => this.log(level, msg, fields),
     });
+    if (opened.broker.startupNotice) this.log("warn", opened.broker.startupNotice, {});
+    try {
+      this.startupPhase = "reconcile";
+      const registry = opened.broker.reconcileProjects();
+      const changed =
+        registry.registered.length + registry.orphans.length + registry.needsRepair.length + registry.offline.length;
+      if (changed > 0) this.log("info", "project registry reconciled", { ...registry });
+    } catch (error) {
+      this.log("warn", "project registry reconcile failed", {
+        cause: error instanceof Error ? error.message : "unknown",
+      });
+    }
     const storedBudgetCap = readBudgetCap(opened.broker);
     this.modelGateway =
       this.opts.modelGateway ??
@@ -598,6 +780,7 @@ export class HarnessDaemon {
     // Recovery of an interrupted project starts before the first client can connect, and dispatch waits for it.
     this.recoveryGate = this.recoverActiveProjectOnStart();
     this.server = net.createServer((socket) => this.onSocket(socket));
+    this.startupPhase = "listen";
     await this.listenWithRetry();
     this.dailyBackupHelper?.start();
     if (this.opts.simTask && (!this.task.wasRestored() || this.task.isActive())) {
@@ -797,6 +980,27 @@ export class HarnessDaemon {
     return this.currentContext()?.steering ?? null;
   }
 
+  /**
+   * Runs the shutdown and then exits. If it has not finished within SHUTDOWN_EXIT_DEADLINE_MS, the process exits anyway: the
+   * stopped run's checkpoint is already saved, and recovery resumes on the next start.
+   */
+  private exitAfterShutdown(reason: string, exitProcess: ((code: number) => void) | undefined): void {
+    const deadline = setTimeout(() => {
+      this.log("warn", "shutdown.deadline", { reason, deadlineMs: SHUTDOWN_EXIT_DEADLINE_MS });
+      exitProcess?.(0);
+    }, SHUTDOWN_EXIT_DEADLINE_MS);
+    void this.shutdown(reason).then(
+      () => {
+        clearTimeout(deadline);
+        exitProcess?.(0);
+      },
+      () => {
+        clearTimeout(deadline);
+        exitProcess?.(1);
+      },
+    );
+  }
+
   async shutdown(reason: string): Promise<ShutdownReceipt> {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.shutdownPromise = this.finishShutdown(reason);
@@ -818,6 +1022,8 @@ export class HarnessDaemon {
     }
     for (const conn of [...this.clients]) this.drop(conn);
     this.hostBridge.dispose();
+    // Model calls still in flight (planning, discovery, any stage) are aborted first, so no run keeps planning after a stop.
+    this.modelGateway?.abortAllInFlight("daemon shutdown");
     // Every project's pipeline and build stops, not only the foreground one.
     const contexts = this.contexts;
     if (contexts) {
@@ -849,6 +1055,8 @@ export class HarnessDaemon {
     // Reef: write any throttled worker actions still pending, while the project state databases are open.
     this.swarm.flushPending();
     this.swarm.dispose();
+    // Checkpoint notes are debounced. Flush before the process drops them, and do not hold a lock across that wait.
+    flushCheckpointWrites();
     const bundle = this.bundle;
     if (bundle) await bundle.queue.drainAndClose();
     const readersClosed = bundle ? bundle.readers.closeAll() : 0;
@@ -894,11 +1102,21 @@ export class HarnessDaemon {
     return receipt;
   }
 
+  /**
+   * The single-writer lock, taken before any database opens. It is created atomically (O_EXCL), so two daemons starting at
+   * once cannot both win. A holder that is alive refuses this start with its pid; a holder that is gone leaves a stale lock,
+   * which is replaced.
+   */
   private acquireLock(): void {
     const file = lockFilePath(this.opts.profileDir);
-    if (daemonLockHeld(file)) throw new PipeInUseError(this.opts.pipePath);
-    if (fs.existsSync(file)) fs.rmSync(file, { force: true });
-    writeDaemonLock(file);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (createDaemonLockExclusive(file)) return;
+      if (daemonLockHeld(file)) {
+        throw new DaemonAlreadyRunningError(readDaemonLock(file)?.pid ?? null, this.opts.profileDir, this.opts.pipePath);
+      }
+      fs.rmSync(file, { force: true });
+    }
+    throw new DaemonAlreadyRunningError(readDaemonLock(file)?.pid ?? null, this.opts.profileDir, this.opts.pipePath);
   }
 
   private async listenWithRetry(): Promise<void> {
@@ -1079,6 +1297,8 @@ export class HarnessDaemon {
       daemonVersion: this.opts.daemonVersion,
       protocol: CURRENT_PROTOCOL,
       pid: process.pid,
+      // The profile this daemon serves, absolute and normalized. A client compares it with its own profile before using the pipe.
+      profile: path.resolve(this.opts.profileDir),
       capabilities: ["m1", "events", "diff", "build.stop", "host"],
     });
     this.touchIdle();
@@ -1175,16 +1395,7 @@ export class HarnessDaemon {
         this.reply(conn, id, result);
         const reason = method === "daemon.parkAndExit" ? "version-mismatch" : "rpc";
         const exitProcess = this.opts.exitProcess;
-        setImmediate(() => {
-          void this.shutdown(reason).then(
-            () => {
-              exitProcess?.(0);
-            },
-            () => {
-              exitProcess?.(1);
-            },
-          );
-        });
+        setImmediate(() => this.exitAfterShutdown(reason, exitProcess));
         return DEFERRED;
       }
       if (detach) {
@@ -1250,6 +1461,7 @@ export class HarnessDaemon {
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
     if (method === "plan.retry") return this.planRetryRpc(record);
+    if (method === "plan.acceptWarnings") return this.planAcceptWarningsRpc(record);
     // Resume is a product feature: checkpoints are always kept and the person can resume interrupted planning.
     if (method === "resume.status") return this.devResumeStatusRpc();
     if (method === "resume.run") return this.devResumeRpc(record);
@@ -1561,6 +1773,7 @@ export class HarnessDaemon {
             ? 1
             : 0,
       state: view.live ? view.state : this.buildCoordinator?.isRunning === true ? "BUILDING" : "IDLE",
+      m1Degraded: this.m1DegradedMessage,
     };
   }
 
@@ -2121,6 +2334,20 @@ export class HarnessDaemon {
     };
   }
 
+  /**
+   * `plan.acceptWarnings`: keep a stopped plan whose remaining gaps are only G4 or G5.
+   * Does not return `accepted` or `triggered` when a harder gap is still open.
+   */
+  private async planAcceptWarningsRpc(params: Record<string, unknown>): Promise<unknown> {
+    PlanRetryParamsSchema.parse(withoutOperation(params));
+    await this.requireDiscoveryController().ensureProject();
+    try {
+      return this.requirePipelineOrchestrator().acceptWarnings();
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   /** The developer setting (`developer_mode` in global.db settings, or EF_HARNESS_DEVELOPER=1). Off by default. */
   private developerModeEnabled(): boolean {
     if (process.env.EF_HARNESS_DEVELOPER === "1") return true;
@@ -2396,6 +2623,38 @@ export class HarnessDaemon {
     const pointed = readSelectTarget(params.selectTarget);
     // The chat thread (OpenCode session) the message came from: scopes the discovery transcript it is judged against.
     const threadId = readChatThreadId(params.threadId);
+    const mode = this.chatModeFor(runtime);
+    const savedPlan = readPersistedPlan(runtime.stateDb);
+    const resumePlan =
+      isPlanningResumeText(effectiveText) &&
+      savedPlan.status !== "reopen_discovery" &&
+      (runtime.phase === "stopped" ||
+        runtime.phase === "planning" ||
+        savedPlan.status === "rejected" ||
+        savedPlan.status === "ready");
+    if (resumePlan) {
+      // What was running and what comes next, read before the restart changes the checkpoint (B9.2). Read only.
+      const pipeline = this.requirePipelineOrchestrator();
+      const lead = resumeLead(runtime, pipeline.isRunning());
+      try {
+        const resumed = await pipeline.retry({ wait: false });
+        const started = "started" in resumed ? resumed.started : resumed.status === "plan_preview";
+        return {
+          accepted: true,
+          messages: controller.listChatMessages(),
+          reply: started
+            ? `${lead} Your answers and finished work are kept. Progress shows here.`
+            : "Planning is already running from where it stopped. Progress shows here.",
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          accepted: false,
+          messages: controller.listChatMessages(),
+          reply: `Planning could not be restarted: ${message}`,
+        };
+      }
+    }
     const result = await this.runChatTurn(
       runtime,
       {
@@ -2550,7 +2809,11 @@ export class HarnessDaemon {
     ]);
     try {
       const result = await modelGateway.adapterForRole("planner").completeTurn({
-        messages: controller.listChatMessages().map((line) => ({ role: line.role, text: line.text })),
+        // While planning is stopped the model is told it cannot change how planning runs (B11).
+        messages: chatPromptMessages(
+          controller.listChatMessages(),
+          runtime.phase === "stopped" || readPersistedPlan(runtime.stateDb).status === "rejected",
+        ),
         feature: `phase:${runtime.phase}`,
         stage: "chat",
         snapshot: "project",
@@ -2717,9 +2980,17 @@ export class HarnessDaemon {
     conn.subscribed = true;
     conn.capturing = true;
     const rows = this.eventsAfter(since);
+    const replay = capCatchupReplay(rows);
+    if (replay.some((event) => event.type === EVENTS_RESYNC_TYPE)) {
+      this.log("debug", "ipc.catchup_capped", {
+        rows: rows.length,
+        sent: replay.length,
+        maxPerProject: CATCHUP_REPLAY_MAX_EVENTS,
+      });
+    }
     const lastRow = rows.at(-1);
     const replayMax = lastRow ? lastRow.seq : since;
-    if (rows.length > 0) this.sendBatch(conn, rows);
+    if (replay.length > 0) this.sendBatch(conn, replay);
     const live = conn.buffered.filter((event) => event.seq > replayMax);
     conn.buffered.length = 0;
     conn.capturing = false;
@@ -2866,6 +3137,7 @@ export class HarnessDaemon {
   }
 
   private publishBusEvents(events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[]): void {
+    this.invalidateProjectSummaries(events);
     try {
       this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
     } finally {
@@ -3120,30 +3392,40 @@ export class HarnessDaemon {
   }
 
   private sendBatch(conn: Conn, all: readonly StoredEvent[]): void {
-    const first = all[0];
-    const last = all.at(-1);
-    if (!first || !last) return;
-    // A project filter skips other projects' events but keeps the batch's seq range, so the client's cursor still
-    // advances (envelopes may skip seqs inside [from_seq, to_seq], see packages/ipc reduce-batch.ts).
-    const filter = conn.projectFilter;
-    const events = filter
-      ? all.filter((event) => event.projectId === null || event.projectId === undefined || filter.has(event.projectId))
-      : all;
-    const params = { from_seq: first.seq, to_seq: last.seq, events };
+    // Split before encoding. A project filter skips other projects' events but each chunk keeps its seq span.
+    const chunks = planEventBatches(all, conn.projectFilter, EVENT_BATCH_MAX_BYTES);
+    if (chunks.length === 0) return;
+    if (chunks.length > 1) {
+      this.log("debug", "ipc.events_batch_split", {
+        method: "events.batch",
+        chunks: chunks.length,
+        events: all.length,
+      });
+    }
+    for (const chunk of chunks) this.deliverBatch(conn, chunk);
+  }
+
+  /** Send one planned chunk. An unexpected frame overflow still halves; that path is an error, a planned split is not. */
+  private deliverBatch(conn: Conn, chunk: PlannedBatch): void {
+    const params = { from_seq: chunk.from_seq, to_seq: chunk.to_seq, events: chunk.events };
     try {
       this.notify(conn, "events.batch", params);
     } catch (error) {
       const byteLength = Buffer.byteLength(JSON.stringify(params), "utf8");
       this.log("error", "ipc.notify_frame_too_large", {
         method: "events.batch",
-        eventCount: events.length,
+        eventCount: chunk.events.length,
         byteLength,
         error: error instanceof Error ? error.message : String(error),
       });
-      if (events.length > 1) {
-        const mid = Math.ceil(events.length / 2);
-        this.sendBatch(conn, events.slice(0, mid));
-        this.sendBatch(conn, events.slice(mid));
+      if (chunk.events.length > 1) {
+        const mid = Math.ceil(chunk.events.length / 2);
+        const left = chunk.events.slice(0, mid);
+        const right = chunk.events.slice(mid);
+        const leftLast = left.at(-1);
+        const rightLast = right.at(-1);
+        if (left[0] && leftLast) this.deliverBatch(conn, { from_seq: left[0].seq, to_seq: leftLast.seq, events: left });
+        if (right[0] && rightLast) this.deliverBatch(conn, { from_seq: right[0].seq, to_seq: rightLast.seq, events: right });
       }
     }
   }
@@ -3282,16 +3564,7 @@ export class HarnessDaemon {
       const exitProcess = this.opts.exitProcess;
       // Until the first window authenticates, the longer initial wait applies, so a pre-started daemon outlives a slow window.
       const delay = this.everAuthed ? this.opts.idleMs : Math.max(this.opts.idleMs, this.opts.initialIdleMs ?? this.opts.idleMs);
-      this.idleTimer = setTimeout(() => {
-        void this.shutdown("idle").then(
-          () => {
-            exitProcess?.(0);
-          },
-          () => {
-            exitProcess?.(1);
-          },
-        );
-      }, delay);
+      this.idleTimer = setTimeout(() => this.exitAfterShutdown("idle", exitProcess), delay);
     }
   }
 
@@ -3300,7 +3573,7 @@ export class HarnessDaemon {
       pid: process.pid,
       pipe: this.opts.pipePath,
       daemonVersion: this.opts.daemonVersion,
-      profile: this.opts.profileDir,
+      profile: path.resolve(this.opts.profileDir),
       electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE === "1",
       readers: this.bundle?.readers.size ?? 0,
     };
@@ -3367,21 +3640,44 @@ export class HarnessDaemon {
     }
   }
 
+  /** Drops one project's cached summary so the next call reads it again. A missing id marks every cached project. */
+  private invalidateProjectSummaries(events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[]): void {
+    for (const event of events) {
+      if (!summaryInvalidatingEvent(event.type)) continue;
+      const named = event.payload.projectId;
+      if (typeof named === "string" && named.length > 0) {
+        this.summaryInvalidated.add(named);
+        continue;
+      }
+      for (const id of this.summaryCache.keys()) this.summaryInvalidated.add(id);
+    }
+  }
+
   /** `projects.summary` (plan section 15.4 B): one row per EF project, for sidebar badges and the All projects panel. */
   private projectsSummaryRpc(): unknown {
     const runtime = this.requireProjectRuntime();
     const broker = this.requireBundle().broker;
     const gateway = this.modelGateway;
+    const openIds = new Set(runtime.listOpenProjects().map((project) => project.projectId));
     return {
       foregroundProjectId: runtime.foregroundProjectId(),
+      m1Degraded: this.m1DegradedMessage,
       projects: summarizeProjects({
         records: broker.listProjects(),
         profileDir: this.opts.profileDir,
         foregroundProjectId: runtime.foregroundProjectId(),
-        open: (projectId) =>
-          runInProject(projectId, () => {
+        cache: {
+          now: Date.now(),
+          ttlMs: PROJECT_SUMMARY_TTL_MS,
+          entries: this.summaryCache,
+          invalidated: this.summaryInvalidated,
+          isOpen: (projectId) => openIds.has(projectId),
+        },
+        open: (projectId) => {
+          if (!openIds.has(projectId)) return null;
+          return runInProject(projectId, () => {
             const project = runtime.activeProject();
-            if (!project) return null;
+            if (!project || project.projectId !== projectId) return null;
             const context = this.contexts?.peek(projectId);
             return {
               stateDb: project.stateDb,
@@ -3390,7 +3686,8 @@ export class HarnessDaemon {
               building: context?.build.isRunning ?? false,
               spentMicroUsd: gateway ? gateway.spentMicroUsd() : null,
             };
-          }),
+          });
+        },
       }),
     };
   }
@@ -3476,6 +3773,17 @@ export class HarnessDaemon {
     const line = token.length > 0 ? raw.replaceAll(token, "[redacted]") : raw;
     fs.appendFileSync(file, `${line}\n`);
   }
+}
+
+/** Phase, plan snapshot, and spend: the summary for that project is stale. */
+function summaryInvalidatingEvent(type: string): boolean {
+  return (
+    type === "spend.updated" ||
+    type === "pipeline.plan_preview" ||
+    type === "pipeline.failed" ||
+    type === "pipeline.stage" ||
+    type === "pipeline.reopen_discovery"
+  );
 }
 
 function isResumeStage(value: unknown): value is ResumeStage {

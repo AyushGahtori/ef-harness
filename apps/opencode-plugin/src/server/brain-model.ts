@@ -163,6 +163,8 @@ export class HarnessdBrainModel {
         // The failure of a planning run this turn started, if it ended in one (B3.1). Held in an object: a closure
         // assignment to a plain `let` would read back as null here.
         const runFailure: { text: string | null; key: string } = { text: null, key: "project:" };
+        // Same reason as runFailure: a `let` written inside onEvent is still null after the await.
+        const runRepair: { stopped: { readonly text: string; readonly accept: { readonly enabled: boolean } } | null } = { stopped: null };
         const onEvent = (event: HarnessdEvent): void => {
           if (!accepts(event)) return;
           const now = Date.now();
@@ -178,6 +180,7 @@ export class HarnessdBrainModel {
               if (runLines.result?.kind === "failed") {
                 runFailure.text = runLines.result.text;
                 runFailure.key = failureKeyOf(event);
+                runRepair.stopped = runLines.repairBlock.stopped;
               }
             }
           }
@@ -225,7 +228,10 @@ export class HarnessdBrainModel {
         }
         // A chat turn that started a planning run which ended in failure closes with the retry card (B3.1).
         if (!outcome.question && runFailure.text !== null) {
-          const offered = await turns.retryOffer(runFailure.text, runFailure.key).catch(() => null);
+          const stopped = runRepair.stopped;
+          const offered = stopped
+            ? await turns.repairStopOffer(stopped.text, runFailure.key, stopped.accept.enabled).catch(() => null)
+            : await turns.retryOffer(runFailure.text, runFailure.key).catch(() => null);
           if (offered?.question) outcome = { ...outcome, question: offered.question };
         }
         if (reasoningOpen) controller.enqueue({ type: "reasoning-end", id: reasoningId });

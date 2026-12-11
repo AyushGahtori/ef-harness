@@ -302,6 +302,7 @@ export function buildPlanningInputs(
           );
           const screenPaths = featureRoutes?.screens ?? [];
           const writePaths = buildFeatureWritePaths(slug, topologyDirs);
+          const names = readFeatureRouteNames(node.fields);
           return {
             id: node.id,
             slug,
@@ -311,6 +312,7 @@ export function buildPlanningInputs(
             surface,
             ...(endpoints.length > 0 ? { endpoints } : {}),
             ...(screenPaths.length > 0 ? { routeHints: screenPaths } : {}),
+            ...(names.length > 0 ? { names } : {}),
             writePaths,
           };
         })
@@ -418,6 +420,24 @@ function readTopologyDirectories(arch: ArchitectureStageAccepted): readonly stri
     }
   }
   return dirs;
+}
+
+function readFeatureRouteNames(fields: Readonly<Record<string, unknown>>): NonNullable<PlanningFeatureSpec["names"]> {
+  const names = fields.names;
+  if (!Array.isArray(names)) return [];
+  const out: NonNullable<PlanningFeatureSpec["names"]>[number][] = [];
+  for (const entry of names) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    if ((record.kind !== "page_route" && record.kind !== "http_route") || typeof record.value !== "string") continue;
+    const method = record.method === null ? null : typeof record.method === "string" ? record.method : undefined;
+    out.push({
+      kind: record.kind,
+      value: record.value,
+      ...(method !== undefined ? { method } : {}),
+    });
+  }
+  return out;
 }
 
 function collectRoutesByFeature(

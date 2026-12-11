@@ -63,6 +63,8 @@ export function planRejectedIn(snapshot: unknown): boolean {
 
 /** How long a saved-plan read is reused by the header, so status pushes do not each read the whole snapshot. */
 const SAVED_PLAN_CACHE_MS = 5_000;
+/** How long one `projects.summary` answer is reused. Status pushes stay event-driven; the summary itself is not polled faster than this. */
+const SUMMARY_REUSE_MS = 5_000;
 
 const DISCOVERY_CACHE_MS = 1_500;
 /** Longest a status push waits for the discovery controls before it answers without the stage. */
@@ -96,6 +98,7 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     );
   /** When a status step last timed out: a recent one, with the pipe up, makes the header say the backend is busy (B8). */
   let lastStepTimeoutAt = 0;
+  let summaryCache: { at: number; value: Record<string, unknown> } | null = null;
   const busyNow = (): boolean => Date.now() - lastStepTimeoutAt < BUSY_WINDOW_MS;
 
   /** Role models, saved connections: the inputs to the "Connect a model" gate. Unknown until harnessd answers. */
@@ -245,10 +248,17 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     if (withSpend.projectId === null) return withSpend;
     const [discovery, stopped] = await Promise.all([discoveryState(), stoppedRun()]);
     try {
-      const summary = rec(await bounded(() => client.call("projects.summary", {}, { timeoutMs: 15_000 }), {}, "summary"));
+      let summary: Record<string, unknown>;
+      if (summaryCache && Date.now() - summaryCache.at < SUMMARY_REUSE_MS) {
+        summary = summaryCache.value;
+      } else {
+        summary = rec(await bounded(() => client.call("projects.summary", {}, { timeoutMs: 15_000 }), {}, "summary"));
+        if (Array.isArray(summary.projects)) summaryCache = { at: Date.now(), value: summary };
+      }
       const rows = Array.isArray(summary.projects) ? summary.projects.map(rec) : [];
       const row = rows.find((candidate) => candidate.projectId === withSpend.projectId);
-      if (!row) return { ...withSpend, discovery, stopped };
+      const m1Degraded = typeof summary.m1Degraded === "string" && summary.m1Degraded.length > 0 ? summary.m1Degraded : null;
+      if (!row) return { ...withSpend, discovery, stopped, m1Degraded };
       return {
         ...withSpend,
         title: typeof row.title === "string" ? row.title : withSpend.title,
@@ -259,6 +269,7 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
         building: row.building === true,
         discovery,
         stopped,
+        m1Degraded,
       };
     } catch (error) {
       ports.log("rpc.status_failed", { error: String(error) });
@@ -287,6 +298,14 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       const result = await retryPlanning(client);
       changed();
       return result;
+    },
+    /**
+     * `plan.acceptWarnings`. Forwarded as-is. A daemon without this method rejects the call; that rejection is the result,
+     * not a success.
+     */
+    acceptWarnings: async () => {
+      await ports.ensureProject();
+      return client.call("plan.acceptWarnings", { wait: false }, { timeoutMs: 30_000 });
     },
     snapshot: async () => {
       await ports.ensureProject();

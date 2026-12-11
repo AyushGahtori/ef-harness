@@ -166,6 +166,32 @@ function Remove-Overflow([string]$overflow) {
     Remove-Item -LiteralPath $overflow -Force
   }
 }
+function Test-StoreFull($errorRecord) {
+  $inner = $errorRecord.Exception
+  if ($null -eq $inner) { return $false }
+  while ($inner.InnerException) { $inner = $inner.InnerException }
+  return ($inner -is [ComponentModel.Win32Exception] -and $inner.NativeErrorCode -eq 8)
+}
+function Save-DpapiCipher([string]$target, [string]$overflow, [byte[]]$cipher) {
+  $inCred = $false
+  if ($cipher.Length -le 2560) {
+    try {
+      [EfVaultNative]::WriteCred($target, $cipher)
+      Remove-Overflow $overflow
+      $inCred = $true
+    } catch {
+      if (-not (Test-StoreFull $_)) { throw }
+    }
+  }
+  if ($inCred) { return }
+  if (-not $overflow) { throw 'Credential Manager is full and no vault file was given' }
+  $dir = Split-Path -Parent $overflow
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+  [IO.File]::WriteAllBytes($overflow, $cipher)
+  try { Write-FilePointer $target $overflow } catch {
+    if (-not (Test-StoreFull $_)) { throw }
+  }
+}
 [Console]::Out.WriteLine('{"ready":true}')
 while ($true) {
   $line = [Console]::In.ReadLine()
@@ -182,21 +208,19 @@ while ($true) {
       'put' {
         $plain = [Convert]::FromBase64String([string]$req.plainB64)
         $cipher = [EfVaultNative]::Protect($plain, (Get-Entropy))
-        if ($cipher.Length -le 2560) {
-          [EfVaultNative]::WriteCred($target, $cipher)
-          Remove-Overflow $overflow
-        } else {
-          $dir = Split-Path -Parent $overflow
-          if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-          [IO.File]::WriteAllBytes($overflow, $cipher)
-          Write-FilePointer $target $overflow
-        }
+        Save-DpapiCipher $target $overflow $cipher
         [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true}'))
       }
       'get' {
         $blob = [EfVaultNative]::ReadCred($target)
+        $cipher = $null
         if ($null -eq $blob) {
-          [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true,"missing":true}'))
+          if ($overflow -and (Test-Path -LiteralPath $overflow)) {
+            $cipher = [IO.File]::ReadAllBytes($overflow)
+          } else {
+            [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true,"missing":true}'))
+            continue
+          }
         } else {
           $cipher = $blob
           if (Test-FilePointer $blob) {
@@ -204,10 +228,10 @@ while ($true) {
             if (-not (Test-Path -LiteralPath $file)) { throw 'missing blob' }
             $cipher = [IO.File]::ReadAllBytes($file)
           }
-          $plain = [EfVaultNative]::Unprotect($cipher, (Get-Entropy))
-          $b64 = [Convert]::ToBase64String($plain)
-          [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true,"plainB64":"' + $b64 + '"}'))
         }
+        $plain = [EfVaultNative]::Unprotect($cipher, (Get-Entropy))
+        $b64 = [Convert]::ToBase64String($plain)
+        [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true,"plainB64":"' + $b64 + '"}'))
       }
       'del' {
         $blob = [EfVaultNative]::ReadCred($target)
@@ -304,9 +328,10 @@ export class WindowsDpapiMaterialStore implements SecretMaterialStore {
     if (existsSync(overflowPath)) await lockDownOwnerOnly(overflowPath);
   }
 
-  async readAndUnprotect(target: string): Promise<Buffer | null> {
+  async readAndUnprotect(target: string, overflowPath = ""): Promise<Buffer | null> {
     assertCredentialTarget(target);
-    const response = await this.requestRetryingStart({ op: "get", target, overflowPath: "" });
+    if (overflowPath.length > 0) assertOverflow(this.vaultDir, overflowPath);
+    const response = await this.requestRetryingStart({ op: "get", target, overflowPath });
     if (response.missing) return null;
     if (!response.ok || !response.plainB64) {
       throw new CredentialsNeedReentryError();

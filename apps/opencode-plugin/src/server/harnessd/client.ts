@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { NamedPipeClient } from "@ef-harness/ipc/transport/named-pipe-client.js";
 import type { EfPluginConfig } from "../config.js";
+import { ProfileMismatchError, otherServedProfile } from "./profile-check.js";
 import type { PluginLog } from "../log.js";
 
 /** One row of harnessd's durable event stream, as delivered inside an `events.batch` notification. */
@@ -58,6 +59,8 @@ export class HarnessdClient extends EventEmitter {
   private closed = false;
   private hostRegistration: HostRegistrationOptions | null = null;
   private hostRequestHandler: HostRequestHandler | null = null;
+  /** Set when the pipe answered for another profile: that daemon is closed and never used (see connect). */
+  private profileMismatch: ProfileMismatchError | null = null;
   /** Awaited before every public call: lets the plugin start harnessd lazily and retry a failed start. */
   gate: (() => Promise<void>) | undefined;
   /**
@@ -84,6 +87,14 @@ export class HarnessdClient extends EventEmitter {
     this.pipe.on("events", (params: unknown) => this.onBatch(params));
     this.pipe.on("notification", (notification: unknown) => this.onNotification(notification));
     this.pipe.on("connected", () => {
+      // The daemon must serve this client's profile. One that serves another is closed here and never used.
+      const other = otherServedProfile(this.pipe.hello?.profile, this.config.profileDir);
+      if (other !== null) {
+        this.profileMismatch = new ProfileMismatchError(other);
+        this.log("client.profile_mismatch", { served: other, expected: this.config.profileDir });
+        void this.pipe.close();
+        return;
+      }
       this.subscribed = false;
       this.emit("connected");
       void this.subscribe().catch((error: unknown) => {
@@ -123,6 +134,7 @@ export class HarnessdClient extends EventEmitter {
   /** Resolves once the daemon accepted `session.hello`. */
   async connect(): Promise<void> {
     await this.pipe.start();
+    if (this.profileMismatch !== null) throw this.profileMismatch;
   }
 
   /**

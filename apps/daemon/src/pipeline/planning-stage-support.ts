@@ -7,14 +7,19 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   FeaturePlanningSession,
+  isNextjs,
+  nextRouteFile,
   type ArchitectureContext,
   type EndpointInput,
   type FeaturePlanDocument,
+  type GateRoute,
   type HeldBackCase,
   type FeaturePlanModelRoster,
   type OwnershipMap,
+  type RequiredRouteFile,
   type SealReceipt,
 } from "@ef-harness/planner";
+
 import type { ModelSession } from "../models/model-session.js";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import type {
@@ -213,7 +218,35 @@ export function buildFeatureArchitectureContext(input: {
     consumedEndpoints: consumed,
     upstreamExports,
     adrs: input.facts.adrs,
+    requiredRouteFiles: requiredRouteFilesFor(input.feature, input.facts),
   };
+}
+
+/**
+ * Next.js route files for this feature's `names` (page_route / http_route), the same entries
+ * `readFeatureRoutes` reads. Other stacks get an empty list so G2 is not invented here.
+ * The file path is `nextRouteFile` — `[id]` segments are not computed locally.
+ */
+export function requiredRouteFilesFor(
+  feature: { readonly id: string; readonly names?: PlanningFeatureSpec["names"] },
+  facts: ArchitectureFacts,
+): RequiredRouteFile[] {
+  if (!facts.stack.some((item) => isNextjs(item.name))) return [];
+  const files: RequiredRouteFile[] = [];
+  for (const name of feature.names ?? []) {
+    if (name.kind !== "page_route" && name.kind !== "http_route") continue;
+    const route = routePathOf(name.value);
+    if (route.length === 0) continue;
+    const gate: GateRoute = { featureId: feature.id, kind: name.kind, value: route };
+    files.push({ kind: name.kind, route, file: nextRouteFile(gate) });
+  }
+  return files;
+}
+
+function routePathOf(value: string): string {
+  const trimmed = value.trim();
+  const embedded = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S+)$/i.exec(trimmed);
+  return embedded?.[1] ?? trimmed;
 }
 
 export const MAX_FEATURE_REPAIRS = 2;
@@ -222,15 +255,74 @@ export interface FeatureSessionFactory {
   sessionFor(role: string, featureId: string): ModelSession;
 }
 
+export interface PatchedOutputOptions {
+  /**
+   * When set, `removeTaskIds` may only name these tasks (the ones the gaps named).
+   * Any other removal is rejected and the base plan is left unchanged.
+   */
+  readonly removableTaskIds?: readonly string[];
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+export function isSemanticRepair(response: Record<string, unknown>): boolean {
+  return "addTasks" in response || "changeTasks" in response || "removeTaskIds" in response || "reasons" in response;
+}
+
+/**
+ * Applies `{ addTasks, changeTasks, removeTaskIds, reasons }` onto a feature plan.
+ * Unchanged tasks keep their original objects so their author hash stays the same.
+ */
+export function applySemanticRepair(
+  response: Record<string, unknown>,
+  base: Record<string, unknown>,
+  options: PatchedOutputOptions | undefined,
+): Record<string, unknown> | string {
+  const tasks = base.tasks;
+  if (!Array.isArray(tasks)) return "the feature plan has no tasks array";
+  const removeIds = stringList(response.removeTaskIds);
+  if (options?.removableTaskIds !== undefined) {
+    const allowed = new Set(options.removableTaskIds);
+    const illegal = removeIds.filter((id) => !allowed.has(id));
+    if (illegal.length > 0) return `refused to remove tasks not named in the gaps: ${illegal.join(", ")}`;
+  }
+  const integrationId = isJsonRecord(base.integration) && typeof base.integration.id === "string" ? base.integration.id : "";
+  if (integrationId.length > 0 && removeIds.includes(integrationId)) return "refused to remove the feature integration task";
+  const removed = new Set(removeIds);
+  const next = tasks.filter((task) => !(isJsonRecord(task) && typeof task.id === "string" && removed.has(task.id)));
+  const changes = Array.isArray(response.changeTasks) ? response.changeTasks : [];
+  for (const change of changes) {
+    if (!isJsonRecord(change) || typeof change.id !== "string" || change.id.length === 0) return "a changeTasks entry has no id";
+    const index = next.findIndex((task) => isJsonRecord(task) && task.id === change.id);
+    if (index < 0) return `changeTasks names unknown task ${change.id}`;
+    const current = next[index];
+    if (!isJsonRecord(current)) return `changeTasks names unknown task ${change.id}`;
+    next[index] = { ...current, ...change };
+  }
+  const adds = Array.isArray(response.addTasks) ? response.addTasks : [];
+  for (const add of adds) {
+    if (!isJsonRecord(add) || typeof add.id !== "string" || add.id.length === 0) return "an addTasks entry has no id";
+    if (next.some((task) => isJsonRecord(task) && task.id === add.id)) return `addTasks duplicates ${add.id}`;
+    next.push(add);
+  }
+  return { ...base, tasks: next };
+}
+
 /**
  * Applies a patch-shaped repair response to the previous output. A full replacement (it carries
- * `schema`) is accepted as is. Returns the new output, or the reason it cannot be used.
+ * `schema`) is accepted as is. An R2 repair `{ addTasks, changeTasks, removeTaskIds, reasons }`
+ * is applied onto the current plan. Returns the new output, or the reason it cannot be used.
  */
 export function applyPatchedOutput(
   response: Record<string, unknown> | undefined,
   base: Record<string, unknown>,
+  options?: PatchedOutputOptions,
 ): Record<string, unknown> | string {
   if (response === undefined) return "the response was not JSON";
+  if (isSemanticRepair(response) && !("patch" in response)) return applySemanticRepair(response, base, options);
   if ("schema" in response && !("patch" in response)) return response;
   try {
     const next: unknown = applyJsonPatch(base, parsePatchResponse(response));

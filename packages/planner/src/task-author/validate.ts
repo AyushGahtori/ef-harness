@@ -67,5 +67,69 @@ export function validateTaskDetail(detail: TaskDetail, context: ValidateContext)
   for (const phrase of AUTHOR_BLOCKLIST) {
     if (text.includes(phrase.toLowerCase())) problems.push(`contains the generic or internal phrase "${phrase}"; say something specific to this task`);
   }
+  if (hasCodeBody(detail)) problems.push("code_body: give the signature and shape, not the implementation");
+  for (const id of foreignDecisions(detail, context.sourceIds)) {
+    problems.push(`decision ${id} is not a decision of this project`);
+  }
   return problems;
+}
+
+const DECISION_ID = /\b(?:D-[A-Za-z0-9][A-Za-z0-9_-]*|adr:[A-Za-z0-9][\w.:-]*|ADR-\d+)\b/g;
+
+function foreignDecisions(detail: TaskDetail, sourceIds: ReadonlySet<string>): string[] {
+  const prose = [
+    ...detail.scope_steps.flatMap((step) => [step.title, step.detail]),
+    ...detail.edge_cases.flatMap((item) => [item.case, item.handling]),
+    ...detail.invariants.flatMap((item) => [item.name, item.rule]),
+    ...detail.handoff_to.map((item) => item.what),
+    detail.acceptance,
+  ].join("\n");
+  const found = new Set<string>();
+  for (const match of prose.matchAll(DECISION_ID)) {
+    const id = match[0];
+    if (id !== undefined && !sourceIds.has(id)) found.add(id);
+  }
+  return [...found];
+}
+
+function hasCodeBody(detail: TaskDetail): boolean {
+  const prose = [
+    ...detail.scope_steps.flatMap((step) => [step.title, step.detail]),
+    ...detail.edge_cases.flatMap((item) => [item.case, item.handling]),
+    ...detail.invariants.flatMap((item) => [item.name, item.rule]),
+    ...detail.handoff_to.map((item) => item.what),
+    detail.acceptance,
+  ];
+  return prose.some((text) => fencedBodies(text).some((body) => !isSignatureOrShape(body) && codeLines(body) > 5));
+}
+
+function fencedBodies(text: string): string[] {
+  const bodies: string[] = [];
+  const withoutFences = text.replace(/```[^\n]*\n([\s\S]*?)```/g, (_all, body: string) => {
+    bodies.push(body);
+    return "";
+  });
+  for (const match of withoutFences.matchAll(/`([^`]+)`/g)) {
+    const body = match[1] ?? "";
+    if (body.includes("\n")) bodies.push(body);
+  }
+  return bodies;
+}
+
+function codeLines(body: string): number {
+  return body.split("\n").filter((line) => line.trim().length > 0).length;
+}
+
+/** A signature or a type shape is a peek, not an implementation. */
+function isSignatureOrShape(body: string): boolean {
+  const lines = body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("//"));
+  if (lines.length === 0) return true;
+  const shape = /^(?:export\s+)?(?:type|interface|enum)\b/;
+  const signature = /^(?:export\s+)?(?:async\s+)?function\s+\w+[^]*\)\s*(?::\s*[\w<>,\s[\]{}|&]+)?\s*;?\s*$/;
+  const field = /^[\w"'][\w"'.]*\??\s*:\s*.+;?$/;
+  const brace = /^[{}[\],;]+$/;
+  return lines.every((line) => shape.test(line) || signature.test(line) || field.test(line) || brace.test(line));
 }

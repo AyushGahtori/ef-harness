@@ -1,4 +1,5 @@
 import type { HarnessdEvent } from "./harnessd/client.js";
+import { createPlanningRepairModel, type PlanningRepairBlock } from "../gui/view-model.js";
 
 /**
  * The live "what is it doing now" lines of a planning run, built from harnessd's events: the current step with a running
@@ -17,6 +18,15 @@ const STEP_NAMES: Record<string, string> = {
 };
 
 export const stepName = (stage: string): string => STEP_NAMES[stage] ?? `Working on ${stage.replaceAll("_", " ")}`;
+
+/**
+ * The line a failure shows. A missing provider key names the fix (B9.5): "Add your key in Connections, then press Retry",
+ * not only "press Retry". Other messages stay as the backend wrote them.
+ */
+export function failureHint(message: string): string {
+  if (/no enabled provider key/i.test(message)) return "Add your provider key in Connections, then press Retry.";
+  return message;
+}
 
 /**
  * One `pipeline.activity` line (contract 2a): the daemon's plain-English text, or `Wrote <path>` for a file with no text.
@@ -72,9 +82,22 @@ export class LiveProgress {
   private lastLine: string | null = null;
   private readonly open = new Map<string, string>();
   private readonly timerEveryMs: number;
+  private readonly repair = createPlanningRepairModel();
 
   constructor(private readonly options: LiveProgressOptions = {}) {
     this.timerEveryMs = options.timerEveryMs ?? 15_000;
+  }
+
+  /** The header block for this run's repair events: passes, gaps, files, and the stop card. */
+  get repairBlock(): PlanningRepairBlock {
+    return this.repair.block;
+  }
+
+  private task: { index: number; total: number } | null = null;
+
+  /** The task the run is writing now, or null before any task event. */
+  get taskProgress(): { readonly index: number; readonly total: number } | null {
+    return this.task;
   }
 
   get currentStage(): string | null {
@@ -91,6 +114,13 @@ export class LiveProgress {
 
   /** The lines for one event, in order. An activity line that repeats the line just written is dropped. */
   ingest(event: HarnessdEvent, nowMs: number = Date.now()): string[] {
+    // The task being written ("Writing task 34 of 60"): the catch-up of a chat that attaches later reads it (B10).
+    if (event.type === "pipeline.activity") {
+      const payload = rec(event.payload);
+      if (payload.kind === "task" && typeof payload.index === "number" && typeof payload.total === "number") {
+        this.task = { index: payload.index, total: payload.total };
+      }
+    }
     const lines = this.linesFor(event, nowMs);
     const repeat = event.type === "pipeline.activity" && lines.length === 1 && lines[0] === this.lastLine;
     const fresh = repeat ? [] : lines;
@@ -112,6 +142,26 @@ export class LiveProgress {
       case "pipeline.stage": {
         if (stage === "discovery") return [];
         const status = payload.status;
+        // The run's end states (B9.4): a failed or stopped stage ends the live view, and so does the plan being ready.
+        // Without this the follow kept its spinner until the idle timer (30 min) closed it.
+        if (status === "failed" || status === "stopped") {
+          const already = this.repair.block.stopped !== null;
+          const repairLines = this.repair.apply(event);
+          const repairText = this.repair.block.stopped?.text ?? null;
+          if (repairText) {
+            this.ended = { kind: "failed", text: repairText };
+            if (already) return [];
+            return repairLines.length > 0 ? [...repairLines] : [repairText];
+          }
+          const message = typeof payload.message === "string" ? payload.message : typeof payload.reason === "string" ? payload.reason : "";
+          const where = stage ? ` at ${stage.replaceAll("_", " ")}` : "";
+          this.ended = { kind: "failed", text: `Planning stopped${where}${message ? `: ${failureHint(message)}` : "."}` };
+          return [this.ended.text];
+        }
+        if (stage === "plan_preview" && status === "complete") {
+          this.ended = { kind: "done", text: "The plan is ready.", ms: 0 };
+          return [];
+        }
         if (status === "started") {
           this.stage = stage;
           this.lastTimerAt = nowMs;
@@ -137,10 +187,21 @@ export class LiveProgress {
         this.ended = { kind: "done", text: "The plan is ready.", ms: 0 };
         return [];
       case "pipeline.failed": {
+        const already = this.repair.block.stopped !== null;
+        const repairLines = this.repair.apply(event);
+        const repairText = this.repair.block.stopped?.text;
         const message = typeof payload.message === "string" ? payload.message : typeof payload.reason === "string" ? payload.reason : "unknown error";
-        this.ended = { kind: "failed", text: `Planning stopped${stage ? ` at ${stage.replaceAll("_", " ")}` : ""}: ${message}` };
+        this.ended = {
+          kind: "failed",
+          text: repairText ?? `Planning stopped${stage ? ` at ${stage.replaceAll("_", " ")}` : ""}: ${failureHint(message)}`,
+        };
+        if (repairText && !already) return [...repairLines];
         return [];
       }
+      case "planning.repair.pass":
+      case "planning.gap":
+      case "planning.files_changed":
+        return [...this.repair.apply(event)];
       case "model.thinking.started": {
         const callId = typeof payload.callId === "string" ? payload.callId : "";
         const label = typeof payload.label === "string" && payload.label.length > 0 ? payload.label : typeof payload.role === "string" ? payload.role : "model";
@@ -156,7 +217,8 @@ export class LiveProgress {
         this.tokens += used;
         const failed = payload.status === "failed";
         const cost = this.options.costUsd?.();
-        const costText = typeof cost === "number" ? `, $${cost.toFixed(2)} so far` : "";
+        // Unknown spend is null. A confirmed ledger zero is 0 and may read as $0.00. Never treat unknown as zero.
+        const costText = typeof cost === "number" && Number.isFinite(cost) ? `, $${cost.toFixed(2)} so far` : "";
         const took = elapsed === null ? "" : ` in ${formatElapsed(elapsed)}`;
         return [`${failed ? "Model call failed" : "Model call finished"}: ${label}${took} (${String(used)} tokens, ${String(this.tokens)} total${costText})`];
       }
@@ -168,7 +230,7 @@ export class LiveProgress {
   private timerLine(stage: string, elapsed: number | null): string {
     const base = `${stepName(stage)}… ${elapsed === null ? "" : formatElapsed(elapsed)}`.trimEnd();
     const cost = this.options.costUsd?.();
-    const extra = [this.tokens > 0 ? `${String(this.tokens)} tokens` : "", typeof cost === "number" ? `$${cost.toFixed(2)}` : ""].filter((part) => part.length > 0);
+    const extra = [this.tokens > 0 ? `${String(this.tokens)} tokens` : "", typeof cost === "number" && Number.isFinite(cost) ? `$${cost.toFixed(2)}` : ""].filter((part) => part.length > 0);
     return extra.length > 0 ? `${base} (${extra.join(", ")})` : base;
   }
 }

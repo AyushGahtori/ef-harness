@@ -177,8 +177,24 @@ export interface HungDaemonDeps {
 }
 
 /**
- * Terminates the profile's hung harnessd. Only a pid that is alive AND whose command line names a harnessd is killed: a pid
- * reused by another program, or one whose command line cannot be read, is left alone. Returns the pids killed.
+ * True when a command line runs node on harnessd-main.js: the executable is node, and a later argument is that script.
+ * A shell whose command text merely mentions the script (for example `powershell -c "... harnessd-main ..."`) does not match.
+ */
+export function isHarnessdCommandLine(commandLine: string): boolean {
+  const tokens: string[] = [];
+  const token = /"([^"]*)"|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(commandLine)) !== null) tokens.push(match[1] ?? match[2] ?? "");
+  const base = (value: string): string => (value.split(/[\\/]/).pop() ?? "").toLowerCase();
+  const exe = tokens[0];
+  if (exe === undefined || !/^node(\.exe)?$/.test(base(exe))) return false;
+  return tokens.slice(1).some((value) => base(value) === "harnessd-main.js");
+}
+
+/**
+ * Terminates the profile's hung harnessd. Only a pid that is alive AND whose command line runs harnessd-main.js under node is
+ * killed: a pid reused by another program, a shell that only mentions the script, or one whose command line cannot be read,
+ * is left alone. This process is never a candidate. Returns the pids killed.
  */
 export async function terminateHungDaemon(profileDir: string, deps: HungDaemonDeps = {}): Promise<number[]> {
   const alive = deps.alive ?? ((pid: number) => isAlive(pid));
@@ -186,9 +202,9 @@ export async function terminateHungDaemon(profileDir: string, deps: HungDaemonDe
   const kill = deps.kill ?? ((pid: number) => process.kill(pid));
   const killed: number[] = [];
   for (const pid of profileDaemonPids(profileDir)) {
-    if (!alive(pid)) continue;
+    if (pid === process.pid || !alive(pid)) continue;
     const text = await commandLine(pid);
-    if (text === null || !/harnessd/i.test(text)) {
+    if (text === null || !isHarnessdCommandLine(text)) {
       deps.log?.("supervisor.hung_skip", { pid, reason: text === null ? "no command line" : "not a harnessd" });
       continue;
     }

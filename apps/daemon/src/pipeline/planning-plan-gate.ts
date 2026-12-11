@@ -68,6 +68,8 @@ export interface PlanCompletenessOutcome {
   readonly notesByFeature: Readonly<Record<string, readonly string[]>>;
   /** Plain words, no ids: "the onboarding profile contract, the /onboarding page and POST /api/waitlist endpoint". */
   readonly missing: string;
+  /** Soft gate failures (unknown G5 entry points) that still fail a non-final run. */
+  readonly softFailures?: readonly CompletenessFailure[];
 }
 
 /** The stack name the gate needs for G2 ("Next.js" selects the App Router file mapping). */
@@ -281,6 +283,11 @@ function humanize(subject: string): string {
   return subject.replace(/^(contract|capability|cap):/, "").replace(/[-_]+/g, " ").trim();
 }
 
+/** One gap in plain words. No ids: the owner reads this. Shared with the repair events. */
+export function plainGapLabel(failure: CompletenessFailure): string {
+  return plainItem(failure);
+}
+
 /** One blocking failure in plain words. No ids: the owner reads this. */
 function plainItem(failure: CompletenessFailure): string {
   switch (failure.rule) {
@@ -335,6 +342,7 @@ export function softRepairsOf(failures: readonly CompletenessFailure[]): SoftRep
 export function completenessOutcomeOf(
   blocking: readonly CompletenessFailure[],
   soft: readonly SoftRepair[] = [],
+  softFailures: readonly CompletenessFailure[] = [],
 ): PlanCompletenessOutcome {
   const notes: Record<string, string[]> = {};
   for (const failure of blocking) {
@@ -351,6 +359,7 @@ export function completenessOutcomeOf(
     featureIds: Object.keys(notes),
     notesByFeature: notes,
     missing: plainMissingList(blocking),
+    ...(softFailures.length > 0 ? { softFailures } : {}),
   };
 }
 

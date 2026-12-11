@@ -21,6 +21,9 @@ import {
   acceptPillView,
   autopilotPillView,
   headerView,
+  PLAN_ACCEPT_WARNINGS_ACTION,
+  PLAN_RETRY_ACTION,
+  readPlanningRepair,
   layoutBanners,
   modelGate,
   notification,
@@ -33,6 +36,7 @@ import {
   readStatus,
   ROLE_LABELS,
   type BannerItem,
+  type PlanningRepairBlock,
 } from "./view-model.js";
 
 // The sidebar.project slot is added by the EF OpenCode fork (kit patch F14, packages/plugin/src/gui/builtin.ts). The
@@ -292,6 +296,39 @@ function Spinner(): JSX.Element {
   );
 }
 
+function PlanningRepairStrip(props: { view: PlanningRepairBlock; onAction: (actionId: string) => void }): JSX.Element {
+  const view = props.view;
+  return (
+    <div data-ef-repair style={{ display: "flex", "flex-direction": "column", gap: "2px", "font-size": "12px", "line-height": "1.35", opacity: 0.9, "white-space": "normal" }}>
+      <Show when={view.passLine}>
+        <div data-ef-repair-pass>{view.passLine}</div>
+      </Show>
+      <Show when={view.gapsSummary}>
+        <details data-ef-repair-gaps>
+          <summary>{view.gapsSummary}</summary>
+          <For each={view.gaps}>{(gap) => <div data-ef-repair-gap={gap.gapId}>{gap.line}</div>}</For>
+        </details>
+      </Show>
+      <Show when={view.filesLine}>
+        <div data-ef-repair-files>{view.filesLine}</div>
+      </Show>
+      <Show when={view.stopped}>
+        {(stopped) => (
+          <div data-ef-repair-stop style={{ display: "flex", gap: "8px", "align-items": "center", "flex-wrap": "wrap" }}>
+            <span style={{ flex: "1 1 12rem" }}>{stopped().text}</span>
+            <button type="button" data-ef-action={stopped().retry.actionId} disabled={!stopped().retry.enabled} onClick={() => props.onAction(stopped().retry.actionId)}>
+              {stopped().retry.label}
+            </button>
+            <button type="button" data-ef-action={stopped().accept.actionId} disabled={!stopped().accept.enabled} onClick={() => props.onAction(stopped().accept.actionId)}>
+              {stopped().accept.label}
+            </button>
+          </div>
+        )}
+      </Show>
+    </div>
+  );
+}
+
 function HeaderStatus(props: { line: () => string; kind: () => string; busy: () => boolean; compact: () => boolean }): JSX.Element {
   return (
     <span data-ef-status data-ef-status-kind={props.kind()} data-testid={props.kind() === "restored" ? "ef-restored-from" : undefined} title={props.line()} style={{ "white-space": "nowrap", overflow: "hidden", "text-overflow": "ellipsis", opacity: 0.8 }}>
@@ -471,7 +508,38 @@ export function setup(ctx: Context): void {
   const paint = createPaintStore(ctx);
   const hostModels = createHostModelStore(ctx);
   const statuses = createStatusStore(ctx, (status) => paint.remember(status, roles.roles(status.directory)));
+  const [repairByFolder, setRepairByFolder] = createSignal<Readonly<Record<string, PlanningRepairBlock>>>({});
+  rpc(ctx).events.on(
+    "planningRepair",
+    (event) => {
+      const block = readPlanningRepair(event.data);
+      if (!block) return;
+      setRepairByFolder((current) => ({ ...current, [event.location.directory]: block }));
+    },
+    { signal: ctx.signal },
+  );
   const current = () => ctx.sessions.current();
+  const repairAction = (directory: string, actionId: string): void => {
+    const sessionID = current()?.id;
+    if (actionId === PLAN_RETRY_ACTION) {
+      void rpc(ctx)
+        .retryRun({ sessionID }, at(directory))
+        .catch((error: unknown) => ctx.toast.show({ title: "That did not start", description: errorText(error), variant: "error" }));
+      return;
+    }
+    if (actionId !== PLAN_ACCEPT_WARNINGS_ACTION) return;
+    void rpc(ctx)
+      .acceptWarnings({}, at(directory))
+      .then((result) => {
+        const body = result && typeof result === "object" ? (result as { accepted?: unknown; triggered?: unknown; message?: unknown }) : {};
+        if (body.accepted === true || body.triggered === true) {
+          ctx.toast.show({ title: typeof body.message === "string" ? body.message : "Accepted with warnings" });
+          return;
+        }
+        ctx.toast.show({ title: "Accept with warnings was not applied", description: "The backend has no handler for it yet.", variant: "error" });
+      })
+      .catch((error: unknown) => ctx.toast.show({ title: "Accept with warnings was not applied", description: errorText(error), variant: "error" }));
+  };
   const panelKey = (panel: PanelId): string => `${ctx.id}:${panel}`;
   const [retrying, setRetrying] = createSignal(false);
   // The saved plans this window has shown in a chat (B8): the banner then reads "Plan shown in chat" for that session.
@@ -576,7 +644,15 @@ export function setup(ctx: Context): void {
     render: (input) => {
       const directory = (): string => input.session.directory;
       const view = () => headerView({ live: statuses.get(directory()), restored: paint.restored(directory()) });
-      return <HeaderStatus line={() => view().text} kind={() => view().kind} busy={() => view().busy === true} compact={() => input.compact} />;
+      const repair = () => repairByFolder()[directory()];
+      return (
+        <div data-ef-header style={{ display: "flex", "flex-direction": "column", gap: "2px", "min-width": "0" }}>
+          <HeaderStatus line={() => view().text} kind={() => view().kind} busy={() => view().busy === true} compact={() => input.compact} />
+          <Show when={input.compact ? undefined : repair()}>
+            {(block) => <PlanningRepairStrip view={block()} onAction={(actionId) => repairAction(directory(), actionId)} />}
+          </Show>
+        </div>
+      );
     },
   });
 

@@ -40,12 +40,36 @@ export interface OpenProjectFacts {
   readonly spentMicroUsd: number | null;
 }
 
+/** How long a cached summary may be reused before an open project is read again. */
+export const PROJECT_SUMMARY_TTL_MS = 5_000;
+
+/** One project's last summary. `foreground` is filled in again on each call. */
+export interface CachedProjectSummary {
+  readonly at: number;
+  readonly row: ProjectSummaryRow;
+}
+
+/**
+ * Per-project cache for `projects.summary`. Closed projects never call `open` and never open `state.db`;
+ * they use the registry row plus the last cached values. An open project is read again only after the TTL
+ * or after its entry is invalidated.
+ */
+export interface ProjectSummaryCache {
+  readonly now: number;
+  readonly ttlMs: number;
+  readonly entries: Map<string, CachedProjectSummary>;
+  readonly invalidated: Set<string>;
+  isOpen(projectId: string): boolean;
+}
+
 export interface SummarizeProjectsInput {
   readonly records: readonly ProjectRecord[];
   readonly profileDir: string;
   readonly foregroundProjectId: string | null;
   /** The live facts of a project open in this process, or null when it is not open. */
   open(projectId: string): OpenProjectFacts | null;
+  /** When set, closed projects are not opened and a fresh cache hit does not call `open`. */
+  readonly cache?: ProjectSummaryCache;
 }
 
 interface StateFacts {
@@ -58,29 +82,82 @@ export function summarizeProjects(input: SummarizeProjectsInput): ProjectSummary
   const rows: ProjectSummaryRow[] = [];
   for (const record of input.records) {
     if (record.status === "removed") continue;
+    const cache = input.cache;
+    if (cache && !cache.isOpen(record.id)) {
+      rows.push(closedRow(record, input.foregroundProjectId, cache.entries.get(record.id)?.row));
+      continue;
+    }
+    if (cache && cache.isOpen(record.id)) {
+      const hit = cache.entries.get(record.id);
+      if (hit && !cache.invalidated.has(record.id) && cache.now - hit.at < cache.ttlMs) {
+        rows.push({ ...hit.row, open: true, foreground: record.id === input.foregroundProjectId });
+        continue;
+      }
+    }
     const live = safeOpen(input, record.id);
-    const facts = live ? readLive(live) : readFromDisk(record.id, input.profileDir);
-    const reasons: ("question" | "plan_ready" | "build_paused")[] = [];
-    if (cardHasQuestions(facts.card)) reasons.push("question");
-    if (facts.phase === "plan_preview") reasons.push("plan_ready");
-    if (facts.phase === "paused") reasons.push("build_paused");
-    rows.push({
-      projectId: record.id,
-      title: live?.title ?? record.displayName,
-      workspaceDir: record.path,
-      status: record.status,
-      phase: facts.phase,
-      open: live !== null,
-      foreground: record.id === input.foregroundProjectId,
-      building: live?.building ?? false,
-      workers: live?.workers ?? 0,
-      needsYou: reasons.length,
-      needsYouReasons: reasons,
-      spentMicroUsd: live?.spentMicroUsd ?? null,
-      lastActivityAt: facts.lastTurnAt ?? record.lastOpenedAt ?? null,
-    });
+    const facts = live ? readLive(live) : cache ? emptyFacts() : readFromDisk(record.id, input.profileDir);
+    const row = rowFrom(record, input.foregroundProjectId, live, facts);
+    if (cache && live) {
+      cache.entries.set(record.id, { at: cache.now, row });
+      cache.invalidated.delete(record.id);
+    }
+    rows.push(row);
   }
   return rows.sort((left, right) => (right.lastActivityAt ?? 0) - (left.lastActivityAt ?? 0));
+}
+
+function emptyFacts(): StateFacts {
+  return { phase: null, card: null, lastTurnAt: null };
+}
+
+/** A project that is not open: the registry row, filled with the last cached phase and spend when we have one. */
+function closedRow(
+  record: ProjectRecord,
+  foregroundProjectId: string | null,
+  cached: ProjectSummaryRow | undefined,
+): ProjectSummaryRow {
+  return {
+    projectId: record.id,
+    title: record.displayName,
+    workspaceDir: record.path,
+    status: record.status,
+    phase: cached?.phase ?? null,
+    open: false,
+    foreground: record.id === foregroundProjectId,
+    building: false,
+    workers: 0,
+    needsYou: cached?.needsYou ?? 0,
+    needsYouReasons: cached?.needsYouReasons ?? [],
+    spentMicroUsd: cached?.spentMicroUsd ?? null,
+    lastActivityAt: cached?.lastActivityAt ?? record.lastOpenedAt ?? null,
+  };
+}
+
+function rowFrom(
+  record: ProjectRecord,
+  foregroundProjectId: string | null,
+  live: OpenProjectFacts | null,
+  facts: StateFacts,
+): ProjectSummaryRow {
+  const reasons: ("question" | "plan_ready" | "build_paused")[] = [];
+  if (cardHasQuestions(facts.card)) reasons.push("question");
+  if (facts.phase === "plan_preview") reasons.push("plan_ready");
+  if (facts.phase === "paused") reasons.push("build_paused");
+  return {
+    projectId: record.id,
+    title: live?.title ?? record.displayName,
+    workspaceDir: record.path,
+    status: record.status,
+    phase: facts.phase,
+    open: live !== null,
+    foreground: record.id === foregroundProjectId,
+    building: live?.building ?? false,
+    workers: live?.workers ?? 0,
+    needsYou: reasons.length,
+    needsYouReasons: reasons,
+    spentMicroUsd: live?.spentMicroUsd ?? null,
+    lastActivityAt: facts.lastTurnAt ?? record.lastOpenedAt ?? null,
+  };
 }
 
 function safeOpen(input: SummarizeProjectsInput, projectId: string): OpenProjectFacts | null {

@@ -92,6 +92,8 @@ export class StartupRecovery {
         claims.noteAttempt(claim.id);
         pipelineResumed = true;
         this.ports.log("info", "recovery.pipeline_resume", { projectId: runtime.projectId, claimId: claim.id });
+        // The chat learns of it on the bus: its live view attaches, and it offers Continue / Retry once (B10).
+        this.ports.emit("recovery.pipeline_resumed", { projectId: runtime.projectId, claimId: claim.id });
         void this.ports.resumePipeline(runtime).catch((error: unknown) => {
           this.ports.log("error", "recovery.pipeline_resume_failed", {
             projectId: runtime.projectId,

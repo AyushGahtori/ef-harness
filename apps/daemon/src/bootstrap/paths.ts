@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { pipePathForProfile } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
 
 export function sanitizeUser(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -35,7 +36,16 @@ export function defaultPipePath(
   warn: (message: string) => void = () => undefined,
 ): string {
   const override = env.EF_HARNESS_PIPE;
-  let pipePath = override && override.length > 0 ? override : userPipePath(os.userInfo().username);
+  // Unset: the pipe of the profile this daemon serves, from the one shared rule (packages/ipc pipe-name.mjs).
+  let pipePath =
+    override && override.length > 0
+      ? override
+      : pipePathForProfile({
+          profileDir: defaultProfileDir(env),
+          userName: os.userInfo().username,
+          localAppData: env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"),
+          platform,
+        });
   // A caller whose shell collapsed `\\` to `\` sends `\.\pipe\<name>`: that one leading backslash is restored, with a warning.
   if (platform === "win32" && pipePath.toLowerCase().startsWith("\\.\\pipe\\")) {
     const restored = `\\${pipePath}`;

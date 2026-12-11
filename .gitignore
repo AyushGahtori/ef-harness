@@ -25,3 +25,4 @@ coverage/
 # Stray duplicate checkout kept inside this working tree (see connection_plan_fix.md section 2).
 ef-harness/
 packages/governor/prebuilt/
+P/harnessd-spawn.lock

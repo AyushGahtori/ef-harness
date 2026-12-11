@@ -1,6 +1,7 @@
 // covers: AREA-DB — global broker database
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { canonicalAssetAbsolute } from "@ef-harness/shared-contracts";
 import {
@@ -8,7 +9,6 @@ import {
   createCollectingLogger,
   DuplicateProjectPathError,
   GlobalBrokerDb,
-  GlobalDatabaseCorruptError,
   InvalidProjectStatusError,
   InvalidSettingValueError,
   PortLeaseConflictError,
@@ -27,6 +27,17 @@ import {
 } from "../../src/auxiliary-dbs/index.js";
 import { useTempDirs } from "./lifecycle.js";
 import { corruptHeader, projectPath } from "./temp-root.js";
+
+function writeStateDb(root: string, id: string, workspace: string | null): void {
+  const dir = path.join(root, "projects", id);
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(path.join(dir, "state.db"));
+  db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  if (workspace !== null) {
+    db.prepare("INSERT INTO meta(key, value) VALUES ('project_workspace_dir', ?)").run(workspace);
+  }
+  db.close();
+}
 
 const identity: ProcessIdentity = {
   pid: 4242,
@@ -116,15 +127,23 @@ describe("global broker database", () => {
     expect(ddl).toContain("device_id is immutable");
   });
 
-  it("refuses a second writer while the broker lock is held and does not replace a corrupt global.db", () => {
+  it("refuses a second writer while the broker lock is held and keeps a corrupt global.db", () => {
     const root = dirs.root("global-lock");
     const first = open(root);
     expect(() => GlobalBrokerDb.open({ root, identity })).toThrow(BrokerLockHeldError);
     const filePath = first.filePath;
     first.close();
     corruptHeader(filePath);
-    expect(() => GlobalBrokerDb.open({ root, identity })).toThrow(GlobalDatabaseCorruptError);
-    expect(fs.readFileSync(filePath).subarray(0, 16).equals(Buffer.alloc(16, 0))).toBe(true);
+    const events: AuxiliaryLogEvent[] = [];
+    const healed = open(root, events);
+    expect(healed.startupNotice).toMatch(/no backup passed integrity_check/);
+    expect(healed.startupNotice).toMatch(/kept as/);
+    const kept = fs.readdirSync(root).filter((name) => name.startsWith("global.db.corrupt-"));
+    expect(kept).toHaveLength(1);
+    const keptPath = path.join(root, kept[0] ?? "");
+    expect(fs.readFileSync(keptPath).subarray(0, 16).equals(Buffer.alloc(16, 0))).toBe(true);
+    expect(events.some((event) => event.code === "global_db_corrupt")).toBe(true);
+    healed.close();
   });
 
   it("registers projects, canonicalizes Windows paths, and preserves pins when a drive goes offline", () => {
@@ -421,6 +440,68 @@ describe("global broker database", () => {
         fetchedAt,
       )?.artifactHash,
     ).toBe("hash-4");
+  });
+
+  it("restores the newest backup that passes integrity_check and keeps the bad file", () => {
+    const root = dirs.root("heal");
+    const db = open(root);
+    db.registerProject({
+      id: "alpha",
+      path: projectPath("Alpha"),
+      displayName: "Alpha",
+      schemaVersion: 3,
+    });
+    const filePath = db.filePath;
+    db.close();
+    const backups = path.join(root, "backups", "global");
+    fs.mkdirSync(backups, { recursive: true });
+    const good = path.join(backups, "daily-global-2026-12-01.db");
+    fs.copyFileSync(filePath, good);
+    const bad = path.join(backups, "daily-global-2099-01-01.db");
+    fs.writeFileSync(bad, Buffer.alloc(4096, 0));
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(bad, later, later);
+    corruptHeader(filePath);
+    const healed = open(root);
+    expect(healed.getProject("alpha")?.displayName).toBe("Alpha");
+    expect(healed.startupNotice).toContain("daily-global-2026-12-01.db");
+    expect(fs.readdirSync(root).some((name) => name.startsWith("global.db.corrupt-"))).toBe(true);
+  });
+
+  it("registers an on-disk project, marks a missing state database needs_repair, and marks a missing folder offline", () => {
+    const root = dirs.root("reconcile");
+    const workspace = dirs.root("reconcile-ws");
+    const gone = dirs.root("reconcile-gone");
+    fs.mkdirSync(workspace, { recursive: true });
+    fs.mkdirSync(gone, { recursive: true });
+    writeStateDb(root, "proj-orphan1", workspace);
+    writeStateDb(root, "proj-gonefolder", gone);
+    writeStateDb(root, "proj-nopath", null);
+    const db = open(root);
+    db.registerProject({
+      id: "proj-missingdb",
+      path: projectPath("Missing"),
+      displayName: "Missing",
+      schemaVersion: 3,
+    });
+    db.registerProject({
+      id: "proj-gonefolder",
+      path: gone,
+      displayName: "Gone",
+      schemaVersion: 3,
+    });
+    fs.rmSync(gone, { recursive: true, force: true });
+    const report = db.reconcileProjects();
+    expect(report.registered).toContain("proj-orphan1");
+    expect(db.getProject("proj-orphan1")?.status).toBe("ok");
+    expect(report.orphans).toContain("proj-nopath");
+    expect(db.getProject("proj-nopath")).toBeNull();
+    expect(report.needsRepair).toContain("proj-missingdb");
+    expect(db.getProject("proj-missingdb")?.status).toBe("needs_repair");
+    expect(fs.existsSync(path.join(root, "projects", "proj-missingdb", "state.db"))).toBe(false);
+    expect(report.offline).toContain("proj-gonefolder");
+    expect(db.getProject("proj-gonefolder")?.status).toBe("offline");
+    expect(fs.existsSync(path.join(root, "projects", "proj-gonefolder", "state.db"))).toBe(true);
   });
 
   it("warns when the data root is moved to a world-readable location and still opens", () => {

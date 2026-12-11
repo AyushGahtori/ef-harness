@@ -1,5 +1,8 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { l0Scan } from "@ef-harness/brownfield";
+import { canonicalProjectPath } from "@ef-harness/db";
 
 /**
  * Where a project lives when it is created or first opened (owner decision): an empty folder is used as it is; a folder
@@ -61,9 +64,39 @@ export function allocateSubfolder(folder: string, slug: string, isTaken: (candid
   throw new Error(`no free subfolder name under ${folder}`);
 }
 
-/** Whether two paths name the same folder (Windows paths compare without case). */
+/**
+ * A subfolder project is never created inside the home folder or a drive root: those are not one project's folder. Throws
+ * the message the owner sees; the caller creates nothing.
+ */
+export function refuseSubfolderIn(folder: string, home: string = os.homedir()): void {
+  if (isSystemFolder(folder)) {
+    throw new Error("Pick a project folder, not a system folder.");
+  }
+  if (!l0Scan.isTooBroadToScan(folder, home)) return;
+  const isRoot = path.resolve(folder) === path.parse(path.resolve(folder)).root;
+  throw new Error(isRoot ? "Pick a project folder, not a drive root." : "Pick a project folder, not your home folder.");
+}
+
+/** Whether two paths name the same folder, including case, a short 8.3 name, and a junction. */
 export function sameFolder(left: string, right: string): boolean {
-  const a = path.resolve(left);
-  const b = path.resolve(right);
-  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  try {
+    return canonicalProjectPath(left) === canonicalProjectPath(right);
+  } catch {
+    const a = path.resolve(left);
+    const b = path.resolve(right);
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  }
+}
+
+/** Windows system directories are not a place to create a project subfolder. */
+function isSystemFolder(folder: string): boolean {
+  if (process.platform !== "win32") return false;
+  const resolved = path.resolve(folder);
+  const { root } = path.parse(resolved);
+  const names = ["windows", "program files", "program files (x86)", "programdata"];
+  const lower = resolved.toLowerCase();
+  return names.some((name) => {
+    const base = path.join(root, name).toLowerCase();
+    return lower === base || lower.startsWith(`${base}\\`);
+  });
 }

@@ -101,7 +101,19 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
   const flows = mergeFlows(active);
-  const world = authorWorld({ tasks: assembled.tasks, contracts, entities, adrs, decisions, flows, conventions, errorEnvelope, stack, active });
+  const world = authorWorld({
+    tasks: assembled.tasks,
+    contracts,
+    entities,
+    adrs,
+    decisions,
+    flows,
+    conventions,
+    errorEnvelope,
+    stack,
+    active,
+    requirementGroups: requirementGroupsOf(input),
+  });
   const tasks = withDetails(assembled.tasks, world, active);
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
@@ -628,6 +640,46 @@ function commonRoot(files: readonly string[], featureId: string): string {
   return root === "" ? `src/${featureId.replace(/^F-/, "").toLowerCase()}` : root;
 }
 
+function requirementGroupsOf(input: GoldPlanInput): ReturnType<typeof readRequirementGroups> {
+  const fromPlans = input.featurePlans.flatMap((plan) => (isRecord(plan) ? readRequirementGroups(plan.requirementGroups) : []));
+  const explicit = readRequirementGroups(input.requirementGroups);
+  const byId = new Map<string, ReturnType<typeof readRequirementGroups>[number]>();
+  for (const group of [...fromPlans, ...explicit]) byId.set(group.groupId, group);
+  return [...byId.values()];
+}
+
+function readRequirementGroups(value: unknown): {
+  featureId: string;
+  groupId: string;
+  members: { id: string; text: string; entityId?: string | null; touches?: string[]; files?: string[]; title?: string }[];
+}[] {
+  if (!Array.isArray(value)) return [];
+  const groups: ReturnType<typeof readRequirementGroups> = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.groupId !== "string" || item.groupId.length === 0) continue;
+    if (!Array.isArray(item.members)) continue;
+    const members = item.members.flatMap((member) => {
+      if (!isRecord(member) || typeof member.id !== "string" || member.id.length === 0) return [];
+      if (typeof member.text !== "string" || member.text.length === 0) return [];
+      return [{
+        id: member.id,
+        text: member.text,
+        ...(typeof member.entityId === "string" || member.entityId === null ? { entityId: member.entityId } : {}),
+        ...(Array.isArray(member.touches) ? { touches: member.touches.filter((tag): tag is string => typeof tag === "string") } : {}),
+        ...(Array.isArray(member.files) ? { files: member.files.filter((file): file is string => typeof file === "string") } : {}),
+        ...(typeof member.title === "string" ? { title: member.title } : {}),
+      }];
+    });
+    if (members.length === 0) continue;
+    groups.push({
+      featureId: typeof item.featureId === "string" ? item.featureId : "",
+      groupId: item.groupId,
+      members,
+    });
+  }
+  return groups;
+}
+
 function authorWorld(input: {
   readonly tasks: readonly GoldTask[];
   readonly contracts: readonly GoldContract[];
@@ -639,6 +691,7 @@ function authorWorld(input: {
   readonly errorEnvelope: string;
   readonly stack: AssembledPlan["stack"];
   readonly active: GoldPlanInput["nodes"];
+  readonly requirementGroups: ReturnType<typeof readRequirementGroups>;
 }): AuthorWorld {
   const tasks: AuthorTask[] = input.tasks.map((task) => ({
     id: task.id,
@@ -712,6 +765,12 @@ function authorWorld(input: {
     errorEnvelope: input.errorEnvelope,
     stack: input.stack,
     featureRootOf,
+    ...(input.requirementGroups.length === 0
+      ? {}
+      : {
+          memberIdsByGroupId: new Map(input.requirementGroups.map((group) => [group.groupId, group.members.map((member) => member.id)] as const)),
+          requirementMembers: input.requirementGroups.flatMap((group) => group.members),
+        }),
   };
 }
 

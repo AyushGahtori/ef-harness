@@ -35,13 +35,14 @@ export type {
   AdapterConformanceKey,
   AdapterConformanceWrite,
   OpenGlobalBrokerDbOptions,
+  RegistryReconcileReport,
 } from "./global-broker-db.js";
 export { CodeIndexDb } from "./code-index-db.js";
 export type { CommitSymbol, OpenCodeIndexDbOptions } from "./code-index-db.js";
 export { createCollectingLogger, createStderrAuxiliaryLogger } from "./logger.js";
 export { PORT_MAX, PORT_MIN } from "./port-leases.js";
 export { currentProcessIdentity } from "./process-identity.js";
-export { normalizeProjectPath } from "./project-path.js";
+export { canonicalProjectPath, normalizeProjectPath } from "./project-path.js";
 export { loadCanonicalSchema, schemaTableNames } from "./schema-file.js";
 export type { SchemaKind } from "./schema-file.js";
 export {

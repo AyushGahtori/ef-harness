@@ -1,6 +1,6 @@
 /** Leaf task synthesis: requirement grouping, slicing and merging to the wave ceiling. */
 
-import { type CompiledTaskBrief, type MustBandOversizeRefusal } from "@ef-harness/planner";
+import { type CompiledTaskBrief, type MustBandOversizeRefusal, rememberRequirementGroup } from "@ef-harness/planner";
 import type {
   LeafTaskFeatureSummary,
   PlanningFeatureSpec,
@@ -283,6 +283,18 @@ export function toGroupedRequirement(
   const nodeKinds = new Set(members.map((member) => member.nodeKind ?? "spec_item"));
   const touches = [...new Set(members.flatMap((member) => member.touches ?? []))];
   const kind = kinds.size === 1 ? ([...kinds][0] ?? defaultKind) : defaultKind;
+  rememberRequirementGroup(
+    feature.id,
+    groupId,
+    members.map((member) => ({
+      id: member.id,
+      text: member.ears,
+      entityId: member.entityId ?? null,
+      touches: [...(member.touches ?? [])],
+      files: [...(member.files ?? [])],
+      title: member.title,
+    })),
+  );
   return {
     id: groupId,
     featureId: feature.id,
@@ -315,26 +327,7 @@ function sharedMemberValue<T>(
   return members.every((member) => read(member) === value) ? value : null;
 }
 
-/**
- * Restores requirement-level traceability after grouping: a group id expands to its member specs,
- * a plain requirement id stays itself, and duplicates are dropped so one requirement cannot be
- * reported twice for the same task or check.
- */
-export function expandRequirementIds(
-  requirementIds: readonly string[],
-  memberIdsByGroupId: ReadonlyMap<string, readonly string[]>,
-): string[] {
-  const expanded: string[] = [];
-  const seen = new Set<string>();
-  for (const requirementId of requirementIds) {
-    for (const memberId of memberIdsByGroupId.get(requirementId) ?? [requirementId]) {
-      if (seen.has(memberId)) continue;
-      seen.add(memberId);
-      expanded.push(memberId);
-    }
-  }
-  return expanded;
-}
+export { expandRequirementIds, snapshotRequirementGroups as requirementGroupsForAuthor } from "@ef-harness/planner";
 
 export function isOversizeRefusal(
   value: CompiledTaskBrief | MustBandOversizeRefusal | null,
