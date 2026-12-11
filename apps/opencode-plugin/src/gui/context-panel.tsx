@@ -244,7 +244,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
 
   return (
     <Show when={status()?.projectId}>
-      <section data-ef-context data-testid="ef-context" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "12px 16px" }}>
+      <section data-ef-context data-testid="ef-context" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "12px 16px", flex: "0 1 auto", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }}>
         <style>{STYLE}</style>
 
         <div class="ef-card" style={{ display: "flex", "flex-direction": "column", gap: "8px", padding: "12px" }}>
@@ -287,7 +287,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
             <span class="ef-count" style={{ "margin-left": "0" }}>{files().length}</span>
           </div>
           <Show when={files().length > 0} fallback={<div class="text-12-regular text-text-weak" style={{ padding: "4px 6px" }}>{panel() ? "No files yet. They appear here as EF writes them." : "Loading…"}</div>}>
-            <div style={{ display: "flex", "flex-direction": "column", "max-height": "320px", "overflow-y": "auto" }}>
+            <div style={{ display: "flex", "flex-direction": "column" }}>
               <For each={rows()}>{(row) => renderRow(row)}</For>
             </div>
           </Show>
