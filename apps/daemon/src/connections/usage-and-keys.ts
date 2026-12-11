@@ -273,6 +273,32 @@ export function loadUsageLedger(telemetry: TelemetryDb): UsageReceiptLedger {
   return ledger;
 }
 
+/**
+ * Reads receipts written since the last call: the first call reads all of them, later calls only the new rows.
+ * A running total built on this costs one small query per status call instead of a scan of the whole table.
+ */
+export class UsageReceiptTail {
+  private afterId = 0;
+  constructor(readonly telemetry: TelemetryDb) {}
+
+  readNew(): UsageReceiptRow[] {
+    const rows: UsageReceiptRow[] = [];
+    for (;;) {
+      const page = this.telemetry.readPage({ limit: 500, afterId: this.afterId });
+      if (page.length === 0) break;
+      for (const record of page) {
+        const row = receiptFromMetric(record.data);
+        if (row) rows.push(row);
+      }
+      const last = page[page.length - 1];
+      if (!last) break;
+      this.afterId = last.id;
+      if (page.length < 500) break;
+    }
+    return rows;
+  }
+}
+
 /** Every persisted usage receipt in write order, optionally for one project. Older receipts lack the cache fields. */
 export function readUsageReceiptRows(
   telemetry: TelemetryDb,

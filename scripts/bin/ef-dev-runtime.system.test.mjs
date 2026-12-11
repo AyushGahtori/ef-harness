@@ -80,9 +80,20 @@ describe("profile, pipe and daemon stamp (same defaults as script/dev.ts and the
     expect(sanitizeName("")).toBe("user");
   });
 
-  it("computes the daemon stamp the plugin computes (0.0.0+<mtime>.<size>, base 36)", () => {
-    expect(daemonStamp({ mtimeMs: 1_000_000.4, size: 36 })).toBe(`0.0.0+${Math.round(1_000_000.4).toString(36)}.${(36).toString(36)}`);
-    expect(daemonStamp(null)).toBeUndefined();
+  it("computes the daemon stamp from the whole build: any changed file changes it", () => {
+    const dist = path.join(root, "stamp-build", "dist", "bootstrap");
+    fs.mkdirSync(dist, { recursive: true });
+    const entry = path.join(dist, "harnessd-main.js");
+    fs.writeFileSync(entry, "//\n");
+    fs.writeFileSync(path.join(dist, "paths.js"), "//\n");
+    const before = daemonStamp(entry);
+    expect(before).toMatch(/^0\.0\.0\+[0-9a-z]+\.[0-9a-z]+$/);
+    // A file other than the entry or paths.js changes: tsc leaves the entry alone, and the stamp must still move.
+    fs.writeFileSync(path.join(dist, "other.js"), "// a later change\n");
+    fs.utimesSync(path.join(dist, "other.js"), new Date(), new Date(Date.now() + 5_000));
+    expect(daemonStamp(entry)).not.toBe(before);
+    expect(daemonStamp(undefined)).toBeUndefined();
+    expect(daemonStamp(path.join(root, "no-such", "dist", "x.js"))).toBeUndefined();
   });
 
   it("finds the built daemon entry, and refuses a configured entry that is missing", () => {
@@ -114,7 +125,7 @@ describe("startHarnessd", () => {
       calls.push({ command, args, options });
       return Object.assign(new EventEmitter(), { pid: 4242, unref: () => unref++ });
     };
-    const result = await startHarnessd({ env: { PATH: "x" }, repoRoot: "R", runtime, spawnImpl, probePipe: async () => false, stat, nodeBin: "node" });
+    const result = await startHarnessd({ env: { PATH: "x" }, repoRoot: "R", runtime, spawnImpl, probePipe: async () => false, stat, stampOf: () => "0.0.0+t.1", nodeBin: "node" });
     expect(result.status).toBe("started");
     expect(result.pid).toBe(4242);
     expect(calls).toHaveLength(1);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildStampForEntry } from "../../../../packages/ipc/src/transport/build-stamp.mjs";
 import { pipePathForProfile } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
 
 export function sanitizeUser(name: string): string {
@@ -98,17 +99,12 @@ export function repositoryRoot(startDir: string): string {
 }
 
 /**
- * Build stamp used for stale-daemon detection. Both the desktop launcher and the daemon read the
- * same built module, so its mtime+size changes on every rebuild and `ensureHarnessd` can park an
- * old daemon instead of silently reusing it (both sides used to hardcode "0.0.0").
+ * Build stamp used for stale-daemon detection. The launcher, the plugin and the daemon share one rule
+ * (packages/ipc build-stamp.mjs): the newest mtime and total size of the whole build, so a change to
+ * any file makes `ensureHarnessd` park an old daemon instead of silently reusing it.
  */
 export function buildStamp(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.EF_HARNESS_BUILD_STAMP;
   if (override && override.length > 0) return override;
-  try {
-    const stat = fs.statSync(fileURLToPath(import.meta.url));
-    return `0.0.0+${Math.round(stat.mtimeMs).toString(36)}.${stat.size.toString(36)}`;
-  } catch {
-    return "0.0.0";
-  }
+  return buildStampForEntry(fileURLToPath(import.meta.url));
 }

@@ -19,5 +19,7 @@ export { hueSlotFor, handleFor, toolCallToAction } from "./swarm-identity.js";
 export { artifactBytesOf, discoveryPurposeOf } from "./swarm-project-facts.js";
 export { initialSwarmRunState, reduceSwarmEvent } from "./swarm-state.js";
 export type { SwarmRunState } from "./swarm-state.js";
+export { SWARM_SNAPSHOT_EVERY, swarmSnapshotFile } from "./swarm-snapshot.js";
+export type { SwarmSnapshot, SwarmSnapshotStore } from "./swarm-snapshot.js";
 export { defaultTextRedactor, redactSwarmEvent } from "./swarm-text.js";
 export type { TextRedactor } from "./swarm-text.js";

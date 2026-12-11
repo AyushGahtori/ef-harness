@@ -1644,8 +1644,13 @@ export class HarnessDaemon {
   private async budgetStatusRpc(): Promise<unknown> {
     const gateway = this.modelGateway;
     if (!gateway) throw new RpcError(RPC_INTERNAL_ERROR, "model gateway is not ready");
+    const started = performance.now();
     const summary = gateway.routingSummary();
+    const summaryMs = performance.now() - started;
     const daily = this.buildCoordinator?.checkGlobalDailySpendCap(Date.now()) ?? null;
+    const dailyMs = performance.now() - started - summaryMs;
+    // A slow status call names its slow step, so a stall is never a mystery again.
+    if (summaryMs + dailyMs > 100) this.log("warn", "budget.status.slow_steps", { summaryMs: Math.round(summaryMs), dailyMs: Math.round(dailyMs) });
     return {
       ...budgetStatusBody({
         spentMicroUsd: summary.spentMicroUsd,

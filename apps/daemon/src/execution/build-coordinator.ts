@@ -3,7 +3,7 @@ import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
 import type { GlobalBrokerDb, ProjectStateDb, TelemetryDb } from "@ef-harness/db";
 import type { broker as portabilityBroker } from "@ef-harness/portability";
-import { readUsageReceiptRows } from "../connections/usage-and-keys.js";
+import { UsageReceiptTail } from "../connections/usage-and-keys.js";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
   FinalAuditStore,
@@ -335,6 +335,8 @@ export class BuildCoordinator {
   lastProbe: RuntimeProbeRecord | null = null;
   relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private pacingBridge: DaemonAllowancePacingBridge | null = null;
+  /** Spend per UTC day, built from receipts once and topped up with new rows only. */
+  private dailySpend: { readonly tail: UsageReceiptTail; readonly byDay: Map<number, number> } | null = null;
   sandboxChoice: EnforcingSandbox | null = null;
   paused = false;
   stopped = false;
@@ -383,12 +385,13 @@ export class BuildCoordinator {
     const d = new Date(nowMs);
     const dayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
     try {
-      let spentMicroUsd = 0;
-      for (const row of readUsageReceiptRows(telemetry)) {
-        if (row.timestamp >= dayStartMs) {
-          spentMicroUsd += row.costMicroUsd;
-        }
+      if (this.dailySpend?.tail.telemetry !== telemetry) this.dailySpend = { tail: new UsageReceiptTail(telemetry), byDay: new Map() };
+      const { tail, byDay } = this.dailySpend;
+      for (const row of tail.readNew()) {
+        const day = Date.UTC(new Date(row.timestamp).getUTCFullYear(), new Date(row.timestamp).getUTCMonth(), new Date(row.timestamp).getUTCDate());
+        byDay.set(day, (byDay.get(day) ?? 0) + row.costMicroUsd);
       }
+      const spentMicroUsd = byDay.get(dayStartMs) ?? 0;
       return { allowed: spentMicroUsd < capMicroUsd, spentMicroUsd, capMicroUsd };
     } catch {
       return { allowed: true, spentMicroUsd: 0, capMicroUsd };

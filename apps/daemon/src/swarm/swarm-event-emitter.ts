@@ -9,6 +9,14 @@ import {
 } from "@ef-harness/shared-contracts";
 import { ActionThrottle, type ActionThrottleTimers } from "./action-throttle.js";
 import { KNOWLEDGE_FALLBACK_KIND } from "./swarm-identity.js";
+import {
+  anchorOf,
+  readSnapshot,
+  restoreSnapshot,
+  snapshotOf,
+  SWARM_SNAPSHOT_EVERY,
+  type SwarmSnapshotStore,
+} from "./swarm-snapshot.js";
 import { isLiveWorker, openRequestsOf, reduceSwarmEvent, type SwarmRunState } from "./swarm-state.js";
 import { defaultTextRedactor, redactSwarmEvent, type TextRedactor } from "./swarm-text.js";
 
@@ -35,6 +43,8 @@ export interface SwarmEmitterOptions {
   /** Free-text redactor applied before persistence and publish. Defaults to the shared secret redactor. */
   readonly redact?: TextRedactor;
   readonly sleepGraceMs?: number;
+  /** Where the reduced state is saved every SWARM_SNAPSHOT_EVERY events, so a restart replays only what came after. */
+  readonly snapshots?: SwarmSnapshotStore;
 }
 
 const REPLAY_PAGE = 500;
@@ -69,6 +79,9 @@ export class SwarmEventEmitter {
   private readonly sleepGraceMs: number;
   private readonly sleepTimers = new Map<string, unknown>();
   private readOnlyLogged = false;
+  /** The last event this emitter knows is in the log (seq and stored text), and how many were added since the last snapshot. */
+  private last: { readonly seq: number; readonly payloadJson: string } | null = null;
+  private sinceSnapshot = 0;
 
   constructor(private readonly options: SwarmEmitterOptions) {
     this.timers = options.timers ?? defaultTimers;
@@ -119,12 +132,13 @@ export class SwarmEventEmitter {
     if (valid.t === "worker.removed") this.closeOpenRequests(valid.id, valid.at);
 
     let seq: number;
+    const payloadJson = JSON.stringify(valid);
     try {
       seq = this.options.repo.appendNext({
         projectId: this.options.projectId,
         t: valid.t,
         at: valid.at,
-        payloadJson: JSON.stringify(valid),
+        payloadJson,
         appendedAt: this.options.now(),
       });
     } catch (error) {
@@ -134,6 +148,9 @@ export class SwarmEventEmitter {
 
     const envelope: SwarmEventEnvelope = { seq, projectId: this.options.projectId, event: valid };
     reduceSwarmEvent(this.options.state, valid);
+    this.last = { seq, payloadJson };
+    this.sinceSnapshot += 1;
+    if (this.sinceSnapshot >= SWARM_SNAPSHOT_EVERY) this.saveSnapshot();
     this.afterPersist(valid, workerId);
     if (this.options.onPersisted) {
       try {
@@ -169,6 +186,7 @@ export class SwarmEventEmitter {
   dispose(): void {
     this.throttle.flushAll();
     this.throttle.dispose();
+    if (this.sinceSnapshot > 0) this.saveSnapshot();
     for (const handle of this.sleepTimers.values()) this.timers.clearTimeout(handle);
     this.sleepTimers.clear();
   }
@@ -177,8 +195,9 @@ export class SwarmEventEmitter {
    * Rebuilds run state from the persisted log. Call once, before live emits, when the emitter is
    * created for a project that already has events (daemon restart or reopened project).
    */
-  rehydrate(): { readonly applied: number; readonly skipped: number; readonly latestSeq: number } {
-    let cursor = 0;
+  rehydrate(): { readonly applied: number; readonly skipped: number; readonly latestSeq: number; readonly snapshotSeq: number } {
+    let cursor = this.restoreFromSnapshot();
+    const snapshotSeq = cursor;
     let applied = 0;
     let skipped = 0;
     for (;;) {
@@ -192,6 +211,7 @@ export class SwarmEventEmitter {
           t: row.t,
           payloadJson: row.payloadJson,
         });
+        this.last = { seq: row.seq, payloadJson: row.payloadJson };
         if (!decoded.ok) {
           skipped += 1;
           this.log("info", "swarm.replay_skipped", { seq: row.seq, t: decoded.t, reason: decoded.reason });
@@ -202,10 +222,49 @@ export class SwarmEventEmitter {
       }
       if (rows.length < REPLAY_PAGE) break;
     }
+    this.sinceSnapshot = applied + skipped;
+    if (this.sinceSnapshot >= SWARM_SNAPSHOT_EVERY) this.saveSnapshot();
     for (const [workerId, worker] of this.options.state.workers) {
       if (!worker.removed && worker.status === "done") this.scheduleSleep(workerId);
     }
-    return { applied, skipped, latestSeq: this.options.repo.maxSeq(this.options.projectId) };
+    return { applied, skipped, latestSeq: this.options.repo.maxSeq(this.options.projectId), snapshotSeq };
+  }
+
+  /**
+   * Loads the saved state and returns the seq it covers (0 when there is none or it cannot be trusted: the whole log is
+   * then replayed). A snapshot is used only when its version and project match, its shape is whole, the log still
+   * has its event at that seq, and that event's stored text hashes to the saved anchor.
+   */
+  private restoreFromSnapshot(): number {
+    const store = this.options.snapshots;
+    if (!store) return 0;
+    const raw = store.load();
+    if (raw === null) return 0;
+    const checked = readSnapshot(raw, this.options.projectId);
+    if (typeof checked === "string") {
+      this.log("warn", "swarm.snapshot_ignored", { reason: checked });
+      return 0;
+    }
+    const row = this.options.repo.since(this.options.projectId, checked.seq - 1, 1)[0];
+    if (row === undefined || row.seq !== checked.seq || anchorOf(row.payloadJson) !== checked.anchor) {
+      this.log("warn", "swarm.snapshot_ignored", { reason: "log_mismatch", seq: checked.seq });
+      return 0;
+    }
+    restoreSnapshot(this.options.state, checked);
+    this.last = { seq: row.seq, payloadJson: row.payloadJson };
+    return checked.seq;
+  }
+
+  /** Saves the state as of the last known event. A failed save is logged and never stops the run. */
+  private saveSnapshot(): void {
+    const store = this.options.snapshots;
+    if (!store || this.last === null || this.options.readOnly) return;
+    try {
+      store.save(snapshotOf(this.options.projectId, this.last.seq, this.last.payloadJson, this.options.state));
+      this.sinceSnapshot = 0;
+    } catch (error) {
+      this.log("warn", "swarm.snapshot_save_failed", { message: messageOf(error) });
+    }
   }
 
   /**

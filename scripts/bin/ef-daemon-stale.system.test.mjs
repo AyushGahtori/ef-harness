@@ -119,7 +119,7 @@ describe("startHarnessd with a daemon already on the pipe", () => {
     const entry = path.join(dist, "harnessd-main.js");
     fs.writeFileSync(entry, "//\n");
     fs.writeFileSync(path.join(dist, "paths.js"), "// built\n");
-    return { entry, stamp: daemonStamp(fs.statSync(path.join(dist, "paths.js"))) };
+    return { entry, stamp: daemonStamp(entry) };
   }
   const runtime = () => ({ profileDir: root, pipePath: "pipe-under-test" });
 

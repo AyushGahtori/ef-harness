@@ -13,6 +13,7 @@ import {
   type SwarmSignal,
   type ToolCallSignal,
 } from "./bus-mapper.js";
+import { swarmSnapshotFile } from "./swarm-snapshot.js";
 import { SwarmEventEmitter, type SwarmLogLevel } from "./swarm-event-emitter.js";
 import { initialSwarmRunState } from "./swarm-state.js";
 
@@ -145,6 +146,7 @@ export class SwarmHub {
       state: initialSwarmRunState(),
       now: this.now,
       readOnly: ref.readOnly,
+      snapshots: swarmSnapshotFile(ref.stateDb.databasePath, ref.readOnly),
       onPersisted: (envelope) => this.publish(envelope),
       log: this.log,
       ...(this.options.actionIntervalMs !== undefined ? { actionIntervalMs: this.options.actionIntervalMs } : {}),

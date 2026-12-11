@@ -76,7 +76,7 @@ import {
 } from "../diagnostics/live-activity.js";
 import {
   insertUsageReceipts,
-  loadUsageLedger,
+  UsageReceiptTail,
   readUsageReceiptRows,
   readNewestEnabledProviderKey,
   type ConnectionKeyContext,
@@ -102,6 +102,9 @@ export type ModelGatewayErrorCode =
   | "budget_exhausted"
   | "provider_error"
   | "invalid_json";
+
+/** How long a status call may reuse the provider read from the connections table. */
+const PROVIDER_STATUS_TTL_MS = 3_000;
 
 export class ModelGatewayError extends Error {
   readonly code: ModelGatewayErrorCode;
@@ -737,6 +740,9 @@ export class ModelGateway {
   private readonly hostAdapter: HostModelAdapter | undefined;
   private readonly estimator: apiKeys.VersionedPriceTableEstimator;
   private readonly memoryLedger = new UsageReceiptLedger();
+  /** The persisted ledger, kept in memory and topped up with new rows only (see ledgerNow). */
+  private spendTail: { readonly tail: UsageReceiptTail; readonly ledger: UsageReceiptLedger } | undefined;
+  private providerSeen: { readonly at: number; readonly provider: ApiKeyProviderId | null } | undefined;
   /** Per-stage and per-feature token and cache numbers for this process. */
   readonly tokenLedger = new TokenLedger();
   private readonly activeAbortControllers = new Set<AbortController>();
@@ -1881,9 +1887,8 @@ export class ModelGateway {
   }
 
   spentMicroUsd(): number {
-    const telemetry = this.activeTelemetry();
     const projectId = this.activeProjectId();
-    const ledger = telemetry ? loadUsageLedger(telemetry) : this.memoryLedger;
+    const ledger = this.ledgerNow();
     let total = 0;
     for (const aggregate of ledger.apiAggregates()) {
       if (aggregate.axis === "project" && aggregate.key === projectId) {
@@ -1891,6 +1896,18 @@ export class ModelGateway {
       }
     }
     return total;
+  }
+
+  /** The usage ledger, read once and then topped up with only the rows written since. A new telemetry database starts a new ledger. */
+  private ledgerNow(): UsageReceiptLedger {
+    const telemetry = this.activeTelemetry();
+    if (!telemetry) return this.memoryLedger;
+    if (this.spendTail?.tail.telemetry !== telemetry) {
+      this.spendTail = { tail: new UsageReceiptTail(telemetry), ledger: new UsageReceiptLedger() };
+    }
+    const fresh = this.spendTail.tail.readNew();
+    if (fresh.length > 0) this.spendTail.ledger.insert(fresh);
+    return this.spendTail.ledger;
   }
 
   /** Sets the project budget cap (`budget.setCap`); the caller has already refused values at or below zero. */
@@ -1903,7 +1920,8 @@ export class ModelGateway {
   }
 
   routingSummary(): ModelRoutingSummary {
-    const activeProvider = this.detectActiveProvider();
+    // Polled by the status calls: a provider read a moment ago is reused. Model calls always read it fresh.
+    const activeProvider = this.recentActiveProvider();
     const roles = this.rolesMap(activeProvider ?? "openai");
     return {
       activeProvider,
@@ -1947,6 +1965,14 @@ export class ModelGateway {
       this.onLog?.("warn", "model-gateway.settings_role_model.failed", { role, ...describeError(error) });
       return undefined;
     }
+  }
+
+  private recentActiveProvider(): ApiKeyProviderId | null {
+    const now = this.now();
+    if (this.providerSeen && now - this.providerSeen.at < PROVIDER_STATUS_TTL_MS) return this.providerSeen.provider;
+    const provider = this.detectActiveProvider();
+    this.providerSeen = { at: now, provider };
+    return provider;
   }
 
   private detectActiveProvider(): ApiKeyProviderId | null {

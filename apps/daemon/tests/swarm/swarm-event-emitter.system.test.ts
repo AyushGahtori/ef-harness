@@ -142,7 +142,7 @@ describe("SwarmEventEmitter against a real SQLite file", () => {
     const after = emitterFor(reopened);
     const replay = after.rehydrate();
 
-    expect(replay).toEqual({ applied: 2, skipped: 0, latestSeq: 2 });
+    expect(replay).toEqual({ applied: 2, skipped: 0, latestSeq: 2, snapshotSeq: 0 });
     expect(after.state.workers.has("build:t-001")).toBe(true);
     expect(after.emit({ t: "worker.status", at: 3, id: "build:t-001", status: "done" })?.seq).toBe(3);
   });
@@ -156,7 +156,7 @@ describe("SwarmEventEmitter against a real SQLite file", () => {
 
     const replay = emitterFor(db).rehydrate();
 
-    expect(replay).toEqual({ applied: 2, skipped: 1, latestSeq: 3 });
+    expect(replay).toEqual({ applied: 2, skipped: 1, latestSeq: 3, snapshotSeq: 0 });
     expect(logs.some((line) => line.message === "swarm.replay_skipped")).toBe(true);
   });
 

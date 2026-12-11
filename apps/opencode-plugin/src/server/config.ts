@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildStampForEntry } from "../../../../packages/ipc/src/transport/build-stamp.mjs";
 import { pipePathForProfile } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
 
 export interface EfPluginConfig {
@@ -98,12 +99,9 @@ export function findDaemonEntry(startDirs: readonly string[], env: Env = process
   return undefined;
 }
 
-/** Same stamp rule as apps/daemon `buildStamp()`: the built module's mtime and size. */
+/** The stamp of the build `entry` belongs to: the one shared rule (packages/ipc build-stamp.mjs), the same the daemon reports. */
 export function stampForEntry(entry: string): string {
-  // A bundle has no paths.js beside it; its stamp is the dist build it came from, so the version stays the same.
-  const folder = path.basename(path.dirname(entry)) === "dist-bundle" ? path.join(path.dirname(path.dirname(entry)), "dist", "bootstrap") : path.dirname(entry);
-  const stat = fs.statSync(path.join(folder, "paths.js"));
-  return `0.0.0+${Math.round(stat.mtimeMs).toString(36)}.${stat.size.toString(36)}`;
+  return buildStampForEntry(entry);
 }
 
 function numberOf(value: unknown, fallback: number): number {

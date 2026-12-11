@@ -49,6 +49,8 @@ import {
   profileMismatchMessage,
   servedOtherProfile,
 } from "../../packages/ipc/src/transport/pipe-name.mjs";
+import { buildStampForEntry } from "../../packages/ipc/src/transport/build-stamp.mjs";
+import { classifyAppProcesses, listAppProcesses, restartStaleApp, stopAppGroup } from "./ef-app-group.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const APP_EXE_NAME = "EF Harness.exe";
@@ -576,10 +578,10 @@ export function samePath(a, b) {
   return norm(a) === norm(b);
 }
 
-/** The version stamp of a built daemon: the same rule as the plugin's stampForEntry (paths.js mtime and size). */
-export function daemonStamp(pathsStat) {
-  if (!pathsStat) return undefined;
-  return `0.0.0+${Math.round(pathsStat.mtimeMs).toString(36)}.${pathsStat.size.toString(36)}`;
+/** The version stamp of a built daemon: the one shared rule (packages/ipc build-stamp.mjs) the plugin and the daemon use too. */
+export function daemonStamp(entry) {
+  const stamp = entry === undefined ? "0.0.0" : buildStampForEntry(entry);
+  return stamp === "0.0.0" ? undefined : stamp;
 }
 
 /** Where the built daemon entry is: EF_HARNESS_DAEMON_ENTRY when set (and present), else the repo's build output. */
@@ -1044,6 +1046,7 @@ export async function startHarnessd({
   spawnImpl = nodeSpawn,
   probePipe = probeNamedPipe,
   stat = defaultStat,
+  stampOf = daemonStamp,
   nodeBin,
   hello = helloDaemonPatient,
   retire = retireStaleDaemon,
@@ -1051,8 +1054,7 @@ export async function startHarnessd({
 }) {
   const entry = resolveDaemonEntry({ env, repoRoot, stat });
   if (entry === undefined) return { status: "no-entry", entry: undefined, stamp: undefined, pid: undefined };
-  const pathsStat = stat(path.join(path.dirname(entry), "paths.js"));
-  const stamp = daemonStamp(pathsStat ?? null);
+  const stamp = stampOf(entry);
   let replaced = false;
   if (await probePipe(runtime.pipePath)) {
     const running = await hello({ pipePath: runtime.pipePath, tokenPath: path.join(runtime.profileDir, "session.token") });
@@ -1923,6 +1925,13 @@ export async function main(argv, deps = {}) {
     if (dir === "stop" || dir === "status" || dir === "doctor") {
       const runtime = devRuntime({ env, platform, username: deps.username ?? currentUsername(), homedir: deps.homedir ?? os.homedir() });
       if (dir === "stop") {
+        // The window and its service first, so they do not spin against a daemon that is going away; then the daemon.
+        // Only on a real run: tests inject spawnImpl and must never touch the processes of a running app.
+        if (platform === "win32" && deps.spawnImpl === undefined) {
+          const group = classifyAppProcesses(await (deps.listApp ?? listAppProcesses)(), { forkDir: path.resolve(repoRoot, "..", SIBLING_FORK_DIR_NAME) });
+          const stoppedApp = await stopAppGroup(group, { kill: deps.killTree ?? ((pid) => killProcessTree(pid, { platform })) });
+          if (stoppedApp.length > 0) out(`ef: stopped the app window and its service (${stoppedApp.length} process${stoppedApp.length === 1 ? "" : "es"})`);
+        }
         const result = await stopDaemon({ runtime });
         out(result.stopped ? `ef: stopped harnessd pid ${String(result.pid)} (${result.how})` : `ef: ${result.reason}`);
         return result.stopped ? EXIT.OK : EXIT.SPAWN_FAILED;
@@ -1944,6 +1953,10 @@ export async function main(argv, deps = {}) {
         fsDeps: deps.staleFs,
         profileDir: deps.profileDir ?? devRuntime({ env, platform: process.platform, username: currentUsername(), homedir: os.homedir() }).profileDir,
       });
+    }
+    // A service that still runs an older plugin build would keep the old plugin: close the app so the launch below is a fresh one.
+    if (target.source === "sibling-dev" && platform === "win32" && deps.spawnImpl === undefined) {
+      await restartStaleApp({ repoRoot, forkDir: path.resolve(repoRoot, "..", SIBLING_FORK_DIR_NAME), kill: deps.killTree ?? ((pid) => killProcessTree(pid, { platform })), out, list: deps.listApp ?? listAppProcesses });
     }
     const plan = buildLaunchPlan({ target, folder, env });
     const started = now();
