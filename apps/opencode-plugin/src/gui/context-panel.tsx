@@ -12,6 +12,8 @@ const RELOAD_MS = 800;
 const POLL_MS = 5_000;
 /** How long a new file keeps its "new" dot. */
 const FRESH_MS = 8_000;
+/** If harnessd has not answered by then, OpenCode's own Context body comes back rather than leaving the tab empty. */
+const STATUS_WAIT_MS = 6_000;
 const WORKING_PHASE = /plan|build|discover|spec|research|architect|run/i;
 
 const STYLE = `
@@ -112,6 +114,8 @@ export interface EfContextSectionProps {
   readonly openFile: (file: string) => void;
   /** Runs one of OpenCode's own panel commands: its Review (changes) tab or its file browser. */
   readonly openPanel: (command: "review.open" | "file.browse") => void;
+  /** Hides OpenCode's own Context body (session stats, raw messages) below this section; EF's panel replaces it. */
+  readonly hideBody: (hidden: boolean) => void;
   /** Answers, or changes the answer of, one question (`changeAnswer`). */
   readonly answer: (directory: string, criterionId: string, freeText: string) => Promise<void>;
 }
@@ -257,6 +261,19 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
   };
 
   const status = () => props.status();
+  // EF's panel replaces OpenCode's own Context body. It is hidden from the first paint (the status is not known yet) and
+  // comes back only for a folder that is not an EF project, or when harnessd never answers.
+  const [gaveUp, setGaveUp] = createSignal(false);
+  const giveUpTimer = setTimeout(() => setGaveUp(true), STATUS_WAIT_MS);
+  onCleanup(() => {
+    clearTimeout(giveUpTimer);
+    props.hideBody(false);
+  });
+  createEffect(() => {
+    const current = status();
+    const knownOtherProject = current !== undefined && !current.projectId;
+    props.hideBody(!knownOtherProject && !(current === undefined && gaveUp()));
+  });
   const spendPercent = (): number | null => {
     const budget = status()?.budget;
     if (!budget || budget.usdLimit === null || budget.usdLimit <= 0) return null;
@@ -299,7 +316,16 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
   };
 
   return (
-    <Show when={status()?.projectId}>
+    <Show
+      when={status()?.projectId}
+      fallback={
+        <Show when={status() === undefined && !gaveUp()}>
+          <div class="text-12-regular text-text-weak" data-ef-context-loading style={{ padding: "16px" }}>
+            Loading EF project…
+          </div>
+        </Show>
+      }
+    >
       <section data-ef-context data-testid="ef-context" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "12px 16px", flex: "0 1 auto", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }}>
         <style>{STYLE}</style>
 

@@ -696,6 +696,7 @@ export function setup(ctx: Context): void {
           directory={() => input.session.directory}
           status={() => statuses.get(input.session.directory)}
           load={async (directory) => (await rpc(ctx).contextPanel({}, at(directory))) as EfContextPanel}
+          hideBody={input.hideBody}
           openFile={(file) => ctx.links.open({ href: file, session: input.session, exact: true })}
           openPanel={(command) => {
             if (!ctx.commands.run(command)) ctx.toast.show({ title: "That panel is not available in this window" });
