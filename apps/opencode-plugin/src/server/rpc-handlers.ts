@@ -5,7 +5,7 @@ import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { DiscoveryFlow } from "./discovery-controls.js";
 import { readContextFill, readDiscoveryQaEntries } from "./context-panel.js";
 import { retryPlanning } from "./plan-flow.js";
-import { listProjectFiles } from "./project-files.js";
+import { insideGitRepo, listProjectFiles } from "./project-files.js";
 import type { PluginLog } from "./log.js";
 import { startBuild } from "./plan-flow.js";
 import type { ProjectMap } from "./project-map.js";
@@ -377,7 +377,8 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       const current = await status();
       const projectId = current.projectId;
       const files = listProjectFiles(ports.directory);
-      if (projectId === null || !client.connected) return { status: current, fill: null, questions: null, files };
+      const git = insideGitRepo(ports.directory);
+      if (projectId === null || !client.connected) return { status: current, fill: null, questions: null, files, git };
       const [fill, questions] = await Promise.all([
         readContextFill(client, projectId).catch((error: unknown) => {
           ports.log("rpc.context_fill_failed", { error: String(error) });
@@ -388,7 +389,7 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
           return null;
         }),
       ]);
-      return { status: current, fill, questions, files };
+      return { status: current, fill, questions, files, git };
     },
     /** Answers, or changes the answer of, one discovery question: the `discovery.answer` the Chosen-for-you override uses. */
     changeAnswer: async (input: unknown) => {

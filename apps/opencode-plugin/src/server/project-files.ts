@@ -3,7 +3,7 @@ import path from "node:path";
 
 /** The folders harnessd writes a project's plan and feature files into. */
 const EF_FOLDERS = [".ef-harness/plans", "features"];
-const MAX_FILES = 200;
+const MAX_FILES = 400;
 
 /** The files EF created in a project folder, as `/`-separated paths relative to it. Missing folders list nothing. */
 export function listProjectFiles(directory: string): string[] {
@@ -25,4 +25,15 @@ export function listProjectFiles(directory: string): string[] {
   };
   for (const folder of EF_FOLDERS) walk(folder);
   return found;
+}
+
+/** True when the folder, or a folder above it, is a git repository: OpenCode's Review tab has changes to show only then. */
+export function insideGitRepo(directory: string): boolean {
+  let dir = path.resolve(directory);
+  for (;;) {
+    if (fs.existsSync(path.join(dir, ".git"))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
 }

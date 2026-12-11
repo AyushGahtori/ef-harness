@@ -207,6 +207,8 @@ export interface EfContextPanel {
   readonly questions: readonly DiscoveryQaEntry[] | null;
   /** The files EF created in the folder, relative to it. */
   readonly files?: readonly string[];
+  /** True when the folder is inside a git repository, so OpenCode's Review tab can show changes. */
+  readonly git?: boolean;
 }
 
 export interface NeedsYouNotice {
