@@ -74,6 +74,7 @@ import {
   type LiveActivityEvent,
   type LiveThinkingStage,
 } from "../diagnostics/live-activity.js";
+import { planningStageOfRole, type PlanningEffortStage } from "./planning-effort-settings.js";
 import {
   insertUsageReceipts,
   UsageReceiptTail,
@@ -306,6 +307,8 @@ export interface ModelGatewayOptions {
   readonly roleModels?: Partial<Record<GatewayRole, string>>;
   /** Per-role model overrides read from the connection settings store at call time. Absent: ignored. */
   readonly roleModelSettings?: () => Partial<Record<GatewayRole, string>> | undefined;
+  /** The thinking level chosen per planning stage on the EF composer (read on every call). */
+  readonly planningEffortSettings?: () => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined;
   readonly now?: () => number;
   readonly onActivity?: (event: LiveActivityEvent, opts?: { readonly ephemeral?: boolean }) => void;
   readonly onUsageRecorded?: (projectId: string) => void;
@@ -730,6 +733,7 @@ export class ModelGateway {
   private readonly overrideAdapters: Partial<Record<GatewayRole, DiscoveryModelProtocolAdapter>>;
   private readonly roleModelsOverride: Partial<Record<GatewayRole, string>>;
   private readonly roleModelSettings: (() => Partial<Record<GatewayRole, string>> | undefined) | undefined;
+  private readonly planningEffortSettings: (() => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined) | undefined;
   private readonly now: () => number;
   private readonly resolveProjectSnapshot: (() => unknown) | undefined;
   private readonly snapshotEpochs = new ProjectSnapshotEpochs();
@@ -765,6 +769,7 @@ export class ModelGateway {
     this.overrideAdapters = options.overrideAdapters ?? {};
     this.roleModelsOverride = options.roleModels ?? {};
     this.roleModelSettings = options.roleModelSettings;
+    this.planningEffortSettings = options.planningEffortSettings;
     this.now = options.now ?? Date.now;
     this.resolveProjectSnapshot = options.resolveProjectSnapshot;
     this.onActivity = options.onActivity;
@@ -997,7 +1002,7 @@ export class ModelGateway {
         profile: safeProfile,
         route,
         ...(request.reasoningEffort === undefined && creds.provider === "deepseek"
-          ? { reasoningEffort: defaultEffortForRole(role) }
+          ? { reasoningEffort: this.chosenEffort(role) ?? defaultEffortForRole(role) }
           : {}),
       };
       const callOptions: AdapterCallOptions = {
@@ -1269,6 +1274,7 @@ export class ModelGateway {
         planningRole && input.taskProfile?.kind !== "patch_repair" ? undefined : resolvedPolicy?.reasoningEffort;
       const baseEffort =
         input.reasoningEffort ??
+        (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : undefined) ??
         policyEffort ??
         (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : undefined);
       const outputCeiling = outputCeilingForProvider(creds.provider);
@@ -1954,6 +1960,13 @@ export class ModelGateway {
     const override = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
     if (override && override.trim().length > 0) return override.trim();
     return DEFAULT_ROLE_MODELS[provider][role];
+  }
+
+  /** The level the person chose for this role's stage on the EF composer. A repair keeps its own low effort. */
+  private chosenEffort(role: GatewayRole, taskKind?: string): ReasoningEffort | undefined {
+    if (taskKind === "patch_repair") return undefined;
+    const stage = planningStageOfRole(role);
+    return stage === undefined ? undefined : this.planningEffortSettings?.()?.[stage];
   }
 
   /** Reads the per-role model from the settings store when one is wired; a missing or failing store is ignored. */

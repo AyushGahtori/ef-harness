@@ -448,6 +448,8 @@ async function setupPlugin(ctx: PluginSetupContext) {
       openPanel: async (input) => (await handlers.openPanel(input)) as never,
       roleModels: async () => (await handlers.roleModels()) as never,
       setRoleModels: async (input) => (await handlers.setRoleModels(input)) as never,
+      planningEffort: async () => (await handlers.planningEffort()) as never,
+      setPlanningEffort: async (input) => (await handlers.setPlanningEffort(input)) as never,
       saveKey: async (input) => (await handlers.saveKey(input)) as never,
       approvePlan: async () => (await handlers.approvePlan()) as never,
       buildControl: async (input) => (await handlers.buildControl(input)) as never,

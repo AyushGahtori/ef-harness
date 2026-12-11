@@ -100,7 +100,7 @@ import { DiscoveryController, type DiscoveryBusEvent } from "../discovery/discov
 import { chatNoReplyError, isNoReplyCause } from "../discovery/discovery-controller-support.js";
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { saveKeyFailure } from "../connections/save-key-failure.js";
-import { createModelGateway, GATEWAY_ROLES, type ModelGateway } from "../models/model-gateway.js";
+import { createModelGateway, defaultEffortForRole, GATEWAY_ROLES, type ModelGateway } from "../models/model-gateway.js";
 import { settledDecisionsSnapshot } from "../discovery/settled-snapshot.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
 import { openEnforcingSelector } from "../execution/host-sandbox.js";
@@ -119,6 +119,13 @@ import { runInProject, scopedProjectId, scopedTo } from "../project/project-scop
 import { PROJECT_SUMMARY_TTL_MS, summarizeProjects, type CachedProjectSummary } from "../project/projects-summary.js";
 import { flushCheckpointWrites } from "../resume/checkpoint-store.js";
 import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
+import {
+  PLANNING_EFFORT_LEVELS,
+  PLANNING_EFFORT_STAGES,
+  readPlanningEffort,
+  REPRESENTATIVE_ROLE,
+  writePlanningEffort,
+} from "../models/planning-effort-settings.js";
 import { setVolatileTextSink } from "../models/prompt-layout.js";
 import {
   allowancePctFromTelemetry,
@@ -690,6 +697,7 @@ export class HarnessDaemon {
         projectId: M1_PROJECT_ID,
         // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
         roleModelSettings: () => readRoleModels(opened.broker),
+        planningEffortSettings: () => readPlanningEffort(opened.broker),
         hostBridge: {
           hasHost: (capability?: string) => this.hostBridge.hasHost(capability),
           requestModel: (payload, options) =>
@@ -1317,6 +1325,15 @@ export class HarnessDaemon {
     // Handled before project scoping: it names one project and must never fall back to the foreground one.
     if (method === "build.pauseProject") return this.pauseProjectRpc(record);
     if (method === "models.roles.get") return { roles: readRoleModels(this.requireBundle().broker), available: [...GATEWAY_ROLES] };
+    if (method === "planning.effort.get") return this.planningEffortBody();
+    if (method === "planning.effort.set") {
+      try {
+        writePlanningEffort(this.requireBundle().broker, withoutOperation(record));
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid effort");
+      }
+      return this.planningEffortBody();
+    }
     if (method === "models.roles.set") {
       try {
         return { roles: writeRoleModels(this.requireBundle().broker, withoutOperation(record)) };
@@ -1638,6 +1655,20 @@ export class HarnessDaemon {
       await build.pauseAll(this.projectRuntime?.activeProject() ?? null, "rpc:build.pauseProject");
       return { paused: true, projectId: resolved, state: "PAUSED" };
     });
+  }
+
+  /** `planning.effort.get`: each stage's chosen level, its built-in default, and the levels on offer. */
+  private planningEffortBody(): unknown {
+    const chosen = readPlanningEffort(this.requireBundle().broker);
+    return {
+      levels: [...PLANNING_EFFORT_LEVELS],
+      stages: PLANNING_EFFORT_STAGES.map((stage) => ({
+        stage,
+        effort: chosen[stage] ?? defaultEffortForRole(REPRESENTATIVE_ROLE[stage]),
+        default: defaultEffortForRole(REPRESENTATIVE_ROLE[stage]),
+        chosen: chosen[stage] !== undefined,
+      })),
+    };
   }
 
   /** `budget.status`: the project's spend against its cap, whether builds are parked for budget, and the allowance. */

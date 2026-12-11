@@ -13230,6 +13230,64 @@ function isDeepSeekOffPeakUtc(timestampMs) {
 // dist/models/model-gateway.js
 init_send_chat();
 init_live_activity();
+
+// dist/models/planning-effort-settings.js
+var PLANNING_EFFORT_SETTING = "planning_effort";
+var PLANNING_EFFORT_STAGES = ["architecture", "planning", "task"];
+var PLANNING_EFFORT_LEVELS = ["off", "low", "high", "max"];
+var STAGE_OF_ROLE = {
+  architect: "architecture",
+  planner: "planning",
+  featurePlanner: "planning",
+  taskAuthor: "task"
+};
+function planningStageOfRole(role) {
+  return STAGE_OF_ROLE[role];
+}
+var REPRESENTATIVE_ROLE = {
+  architecture: "architect",
+  planning: "featurePlanner",
+  task: "taskAuthor"
+};
+function readPlanningEffort(store) {
+  const raw = store.getSetting(PLANNING_EFFORT_SETTING);
+  let value = raw;
+  if (typeof raw === "string") {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      value = null;
+    }
+  }
+  const out = {};
+  if (!value || typeof value !== "object")
+    return out;
+  for (const stage of PLANNING_EFFORT_STAGES) {
+    const level = value[stage];
+    if (PLANNING_EFFORT_LEVELS.includes(level))
+      out[stage] = level;
+  }
+  return out;
+}
+function writePlanningEffort(store, input) {
+  const record = input && typeof input === "object" ? input : {};
+  const stage = record.stage;
+  if (!PLANNING_EFFORT_STAGES.includes(stage))
+    throw new Error(`unknown stage: ${String(stage)}`);
+  const effort = record.effort;
+  if (effort !== null && !PLANNING_EFFORT_LEVELS.includes(effort)) {
+    throw new Error(`effort must be one of ${PLANNING_EFFORT_LEVELS.join(", ")}`);
+  }
+  const next = readPlanningEffort(store);
+  if (effort === null)
+    delete next[stage];
+  else
+    next[stage] = effort;
+  store.setSetting(PLANNING_EFFORT_SETTING, JSON.stringify(next));
+  return next;
+}
+
+// dist/models/model-gateway.js
 init_usage_and_keys();
 var DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD = 1e7;
 var DEFAULT_CALL_RESERVATION_MICRO_USD = 1e3;
@@ -13629,6 +13687,7 @@ var ModelGateway = class {
   overrideAdapters;
   roleModelsOverride;
   roleModelSettings;
+  planningEffortSettings;
   now;
   resolveProjectSnapshot;
   snapshotEpochs = new ProjectSnapshotEpochs();
@@ -13663,6 +13722,7 @@ var ModelGateway = class {
     this.overrideAdapters = options.overrideAdapters ?? {};
     this.roleModelsOverride = options.roleModels ?? {};
     this.roleModelSettings = options.roleModelSettings;
+    this.planningEffortSettings = options.planningEffortSettings;
     this.now = options.now ?? Date.now;
     this.resolveProjectSnapshot = options.resolveProjectSnapshot;
     this.onActivity = options.onActivity;
@@ -13864,7 +13924,7 @@ var ModelGateway = class {
         model,
         profile: safeProfile,
         route,
-        ...request.reasoningEffort === void 0 && creds.provider === "deepseek" ? { reasoningEffort: defaultEffortForRole(role) } : {}
+        ...request.reasoningEffort === void 0 && creds.provider === "deepseek" ? { reasoningEffort: this.chosenEffort(role) ?? defaultEffortForRole(role) } : {}
       };
       const callOptions = {
         ...options,
@@ -14092,7 +14152,7 @@ var ModelGateway = class {
       const planningRole = PLANNING_GATEWAY_ROLES.has(role);
       const model = roleOverride && roleOverride.trim().length > 0 ? roleOverride.trim() : resolvedPolicy && !planningRole ? resolvedPolicy.model : this.modelForRole(creds.provider, role);
       const policyEffort = planningRole && input.taskProfile?.kind !== "patch_repair" ? void 0 : resolvedPolicy?.reasoningEffort;
-      const baseEffort = input.reasoningEffort ?? policyEffort ?? (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : void 0);
+      const baseEffort = input.reasoningEffort ?? (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : void 0) ?? policyEffort ?? (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : void 0);
       const outputCeiling = outputCeilingForProvider(creds.provider);
       const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : void 0;
       const effectiveMaxOutputTokens = input.maxOutputTokens ?? kindCeiling ?? (creds.provider === "deepseek" ? DEEPSEEK_MAX_OUTPUT_TOKENS : void 0);
@@ -14694,6 +14754,13 @@ var ModelGateway = class {
     if (override && override.trim().length > 0)
       return override.trim();
     return DEFAULT_ROLE_MODELS[provider][role];
+  }
+  /** The level the person chose for this role's stage on the EF composer. A repair keeps its own low effort. */
+  chosenEffort(role, taskKind) {
+    if (taskKind === "patch_repair")
+      return void 0;
+    const stage = planningStageOfRole(role);
+    return stage === void 0 ? void 0 : this.planningEffortSettings?.()?.[stage];
   }
   /** Reads the per-role model from the settings store when one is wired; a missing or failing store is ignored. */
   settingsRoleModel(role) {
@@ -73060,6 +73127,7 @@ var HarnessDaemon = class {
       projectId: M1_PROJECT_ID,
       // Role models chosen on the EF settings page in OpenCode (fusion D5); read on every call.
       roleModelSettings: () => readRoleModels(opened.broker),
+      planningEffortSettings: () => readPlanningEffort(opened.broker),
       hostBridge: {
         hasHost: (capability) => this.hostBridge.hasHost(capability),
         requestModel: (payload, options) => this.hostBridge.request("models.generate", payload, {
@@ -73651,6 +73719,16 @@ var HarnessDaemon = class {
       return this.pauseProjectRpc(record);
     if (method === "models.roles.get")
       return { roles: readRoleModels(this.requireBundle().broker), available: [...GATEWAY_ROLES] };
+    if (method === "planning.effort.get")
+      return this.planningEffortBody();
+    if (method === "planning.effort.set") {
+      try {
+        writePlanningEffort(this.requireBundle().broker, withoutOperation(record));
+      } catch (error) {
+        throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid effort");
+      }
+      return this.planningEffortBody();
+    }
     if (method === "models.roles.set") {
       try {
         return { roles: writeRoleModels(this.requireBundle().broker, withoutOperation(record)) };
@@ -74041,6 +74119,19 @@ var HarnessDaemon = class {
       await build.pauseAll(this.projectRuntime?.activeProject() ?? null, "rpc:build.pauseProject");
       return { paused: true, projectId: resolved, state: "PAUSED" };
     });
+  }
+  /** `planning.effort.get`: each stage's chosen level, its built-in default, and the levels on offer. */
+  planningEffortBody() {
+    const chosen = readPlanningEffort(this.requireBundle().broker);
+    return {
+      levels: [...PLANNING_EFFORT_LEVELS],
+      stages: PLANNING_EFFORT_STAGES.map((stage) => ({
+        stage,
+        effort: chosen[stage] ?? defaultEffortForRole(REPRESENTATIVE_ROLE[stage]),
+        default: defaultEffortForRole(REPRESENTATIVE_ROLE[stage]),
+        chosen: chosen[stage] !== void 0
+      }))
+    };
   }
   /** `budget.status`: the project's spend against its cap, whether builds are parked for budget, and the allowance. */
   async budgetStatusRpc() {

@@ -411,6 +411,11 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     },
     roleModels: () => client.call("models.roles.get", {}),
     setRoleModels: (input: unknown) => client.call("models.roles.set", { roles: rec(input).roles ?? {} }),
+    planningEffort: () => client.call("planning.effort.get", {}),
+    setPlanningEffort: (input: unknown) => {
+      const record = rec(input);
+      return client.call("planning.effort.set", { stage: record.stage, effort: record.effort ?? null });
+    },
     saveKey: async (input: unknown) => {
       const record = rec(input);
       const provider = record.provider;

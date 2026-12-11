@@ -43,6 +43,10 @@ export const EfRpc = {
     roleModels: { input: anything, output: anything },
     /** harnessd `models.roles.set {roles}`. */
     setRoleModels: { input: object, output: anything },
+    /** harnessd `planning.effort.get`: each planning stage's thinking level, its default, and the levels on offer. */
+    planningEffort: { input: anything, output: anything },
+    /** harnessd `planning.effort.set {stage, effort}`: `effort: null` goes back to the stage's default. */
+    setPlanningEffort: { input: object, output: anything },
     /** Phase A key hand-off: harnessd `connections.saveKey` into its vault. The key never comes back out. */
     saveKey: { input: object, output: anything },
     /** The explicit Start build click: `plan.approveStart` then `build.start`. */

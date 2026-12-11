@@ -16,6 +16,7 @@ import { permissionAnswerInput, permissionCardRow, readPermissionCards, type Per
 import { main } from "./main.js";
 import { focusOrOpenPanel, panelRequestTargetsWindow } from "./panel-open.js";
 import { STAGE_WHAT_CHANGES, stageChipLabel, stageRows } from "./stage-picker.js";
+import { levelRows, readPlanningEffort, THINKING_HELP, thinkingChipLabel, type PlanningEffortView, type PlanningStageId } from "./thinking-picker.js";
 import { createPaintCache, paintCacheKey, readPaintCache, type RestoredPaint } from "./paint-cache.js";
 import {
   acceptPillView,
@@ -200,6 +201,33 @@ function createRoleStore(ctx: Context) {
     async save(next: Record<string, string>, directory?: string): Promise<void> {
       const answer = await rpc(ctx).setRoleModels({ roles: next }, directory ? at(directory) : undefined);
       setRoles(readRoles(answer));
+    },
+  };
+}
+
+/** The thinking level of each planning stage (architecture, planning, task): read once, then kept as the person changes it. */
+function createThinkingStore(ctx: Context) {
+  const [view, setView] = createSignal<PlanningEffortView | null>(null);
+  let loaded = false;
+  const load = async (directory?: string): Promise<void> => {
+    try {
+      setView(readPlanningEffort(await rpc(ctx).planningEffort({}, directory ? at(directory) : undefined)));
+      loaded = true;
+    } catch {
+      loaded = false;
+    }
+  };
+  return {
+    view(directory?: string): PlanningEffortView | null {
+      if (!loaded) {
+        loaded = true;
+        void load(directory);
+      }
+      return view();
+    },
+    async set(stage: PlanningStageId, effort: string | null, directory?: string): Promise<void> {
+      const answer = await rpc(ctx).setPlanningEffort({ stage, effort }, directory ? at(directory) : undefined);
+      setView(readPlanningEffort(answer) ?? view());
     },
   };
 }
@@ -505,6 +533,7 @@ function SettingsView(props: {
 
 export function setup(ctx: Context): void {
   const roles = createRoleStore(ctx);
+  const thinking = createThinkingStore(ctx);
   const paint = createPaintStore(ctx);
   const hostModels = createHostModelStore(ctx);
   const statuses = createStatusStore(ctx, (status) => paint.remember(status, roles.roles(status.directory)));
@@ -930,6 +959,88 @@ export function setup(ctx: Context): void {
               </button>
             )}
           </For>
+        </div>
+      );
+    },
+  });
+
+  // The thinking selector: how hard architecture, planning and task writing think. Each stage opens its own list of levels,
+  // with a check on the one in use and a "Default" mark (thinking-picker.ts). The change applies to the next model call.
+  ctx.add(ComposerPill, {
+    id: "ef-thinking",
+    show: (input) => {
+      if (!statuses.get(input.session.directory)) return undefined;
+      return {
+        label: thinkingChipLabel(thinking.view(input.session.directory)),
+        icon: "models",
+        title: `Planning thinking. ${THINKING_HELP}`,
+      };
+    },
+    menu: (input) => {
+      const directory = input.session.directory;
+      const [open, setOpen] = createSignal<PlanningStageId | null>(null);
+      const rowStyle = {
+        display: "flex",
+        "justify-content": "space-between",
+        "align-items": "center",
+        gap: "12px",
+        padding: "6px 8px",
+        "text-align": "left",
+        background: "transparent",
+        border: "none",
+        cursor: "pointer",
+        color: "inherit",
+        width: "100%",
+      } as const;
+      return (
+        <div data-slot="ef-thinking-menu" style={{ display: "flex", "flex-direction": "column", gap: "2px", padding: "4px", "max-width": "340px" }}>
+          <div style={{ "font-weight": "600", padding: "0 8px" }}>Planning thinking</div>
+          <div style={{ opacity: 0.8, "font-size": "12px", padding: "0 8px 6px" }}>{THINKING_HELP}</div>
+          <Show when={thinking.view(directory)} fallback={<div style={{ opacity: 0.7, padding: "6px 8px" }}>Loading…</div>}>
+            {(view) => (
+              <For each={view().stages}>
+                {(stage) => (
+                  <>
+                    <button
+                      type="button"
+                      data-stage={stage.stage}
+                      aria-expanded={open() === stage.stage ? "true" : "false"}
+                      onClick={() => setOpen(open() === stage.stage ? null : stage.stage)}
+                      style={rowStyle}
+                    >
+                      <span>{stage.label}</span>
+                      <span style={{ opacity: 0.8 }}>
+                        {levelRows(stage, view().levels).find((row) => row.current)?.label ?? stage.effort} {open() === stage.stage ? "⌄" : "›"}
+                      </span>
+                    </button>
+                    <Show when={open() === stage.stage}>
+                      <div style={{ opacity: 0.75, "font-size": "12px", padding: "0 8px 4px" }}>{stage.line}</div>
+                      <For each={levelRows(stage, view().levels)}>
+                        {(row) => (
+                          <button
+                            type="button"
+                            data-level={row.level}
+                            aria-current={row.current ? "true" : undefined}
+                            onClick={() => {
+                              input.close();
+                              void thinking.set(stage.stage, row.isDefault ? null : row.level, directory).catch(() => undefined);
+                            }}
+                            style={{ ...rowStyle, "padding-left": "20px" }}
+                          >
+                            <span style={{ "font-weight": row.current ? "600" : "400" }}>{row.label}</span>
+                            <span style={{ opacity: 0.75, "font-size": "12px" }}>
+                              {row.isDefault ? "Default " : ""}
+                              {row.current ? "✓" : ""}
+                            </span>
+                          </button>
+                        )}
+                      </For>
+                    </Show>
+                  </>
+                )}
+              </For>
+            )}
+          </Show>
         </div>
       );
     },
