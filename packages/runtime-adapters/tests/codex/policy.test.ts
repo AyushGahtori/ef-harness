@@ -1,8 +1,10 @@
+// covers: AREA-RUNTIME — codex policy and quota math
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { LocalDeterministicSupervisionPolicyEngine } from "../../src/codex/policy.js";
+import { steppingClock } from "../support/clock.js";
 import { assertSafeCodexArgs, assertSafeCodexConfig } from "../../src/codex/process.js";
 import { renderConfig } from "../../src/codex/codex-home.js";
 import { parseCodexRateLimits } from "../../src/codex/rate-limit.js";
@@ -31,7 +33,7 @@ describe("codex policy and quota math", () => {
   it("allows in-scope edits and denies escapes, pushes, and installs in under 2 ms", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "ef-codex-policy-"));
     writeFileSync(path.join(root, "keep.ts"), "export const keep = 1;\n");
-    const engine = new LocalDeterministicSupervisionPolicyEngine();
+    const engine = new LocalDeterministicSupervisionPolicyEngine({ now: steppingClock(0.5) });
     const measure = (request: SupervisionRequest): number => {
       const samples: number[] = [];
       for (let index = 0; index < 5; index += 1) {
@@ -98,6 +100,7 @@ describe("codex policy and quota math", () => {
     }
     const engine = new LocalDeterministicSupervisionPolicyEngine({
       realpath: (target) => (target === link ? path.join(outside, "secret.txt") : target),
+      now: steppingClock(0.5),
     });
     engine.decide({
       worktreeRoot: root,

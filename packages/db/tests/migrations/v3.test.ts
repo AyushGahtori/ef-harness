@@ -1,3 +1,4 @@
+// covers: AREA-DB — state v3 migration (model sessions)
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -53,7 +54,7 @@ describe("state v3 migration (model sessions)", () => {
       await runner.migrateOnStartup();
       const opened = await runner.openProject({ id: "alpha", stateDbPath: statePath });
       expect(opened.ok).toBe(true);
-      expect(userVersion(statePath, "state")).toBe(7);
+      expect(userVersion(statePath, "state")).toBe(9);
       withConnection(statePath, "state", false, (conn) => {
         expect(scalar(conn, "SELECT count(*) AS c FROM model_sessions")).toBe(0);
         expect(scalar(conn, "SELECT count(*) AS c FROM model_session_turns")).toBe(0);

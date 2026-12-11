@@ -13,7 +13,6 @@ const pkg = path.resolve(here, "..");
 const pairs = [
   ["package.proposed.json", "package.json"],
   ["tsconfig.proposed.json", "tsconfig.json"],
-  ["vitest.proposed.config.ts", "vitest.config.ts"],
 ];
 for (const [from, to] of pairs) fs.copyFileSync(path.join(pkg, from), path.join(pkg, to));
 const gitDir = execFileSync("git", ["rev-parse", "--git-dir"], { cwd: pkg, encoding: "utf8" }).trim();

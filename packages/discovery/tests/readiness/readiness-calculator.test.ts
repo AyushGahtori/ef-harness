@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — readiness calculator: matches the schema-test R10 readiness fixture bit for bit
 import { describe, expect, it } from "vitest";
 import { namedQuery } from "../../src/readiness/index.js";
 import {

@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — GitHubAuthConnector: reuses gh auth with one-click and stores in vault
 import { describe, expect, it, vi } from "vitest";
 import { GitHubAuthConnector } from "../../src/github/auth-connector.js";
 import { MockDeviceOAuth, InMemoryVault } from "./mock-github-api.js";

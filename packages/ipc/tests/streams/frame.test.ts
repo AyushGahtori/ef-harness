@@ -1,3 +1,4 @@
+// covers: AREA-IPC — binary frame layout
 import { describe, expect, it } from "vitest";
 import { CHUNK_BYTES, JSON_RPC_MAX_BYTES } from "../../src/streams/constants.js";
 import {

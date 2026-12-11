@@ -1,3 +1,4 @@
+// covers: AREA-DB — integration holder epoch
 import { afterEach, describe, expect, it } from "vitest";
 import { FeatureDoneRefusedError, FOUNDATION_GATE_META_KEY, StaleEpochError } from "../../src/lifecycles/index.js";
 import {

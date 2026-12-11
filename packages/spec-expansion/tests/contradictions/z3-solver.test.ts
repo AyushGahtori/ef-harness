@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — Z3UnsatCoreSolver: enforces a 2000 ms cap and a default seed
 import { describe, expect, it } from "vitest";
 import {
   Z3UnsatCoreSolver,

@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — environment manifest: parses the Phase 0 manifest, extra services, and tier
 import { describe, expect, it } from "vitest";
 import {
   EnvironmentManifestSchema,

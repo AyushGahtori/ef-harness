@@ -1,6 +1,9 @@
+// covers: AREA-CONN — routerevocationparkhandler
 import { describe, expect, it } from "vitest";
 import { RouteRevocationParkHandler, type PolicyRoute } from "../../src/policy/index.js";
 import { editablePolicy } from "./fixtures.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("RouteRevocationParkHandler", () => {
   it("checkpoints the active step, emits one card, and blocks new dispatches", () => {

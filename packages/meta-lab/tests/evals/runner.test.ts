@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — ThreeLevelEvalRunner: aborts level 1 when real benchmark grades drop more than 5%
 import { afterEach, describe, expect, it } from "vitest";
 import { BenchmarkContaminationError, cleanupAllHermeticWorkspaces } from "../../src/benchmarks/index.js";
 import {

@@ -267,7 +267,6 @@ export {
   SANDBOX_TIER_IDS,
   SandboxTierSelector,
   TIER_C_CAPABILITIES,
-  TIER_C_MARKER,
   TIER_INSUFFICIENT_OFFERS,
   TIER_PREFERENCE,
   TaskHeldError,
@@ -571,6 +570,63 @@ export {
   stripAnsi,
 } from "./harness-run/index.js";
 export { createHostSandboxSelector } from "./tier-c-d-selector/index.js";
+export {
+  SandboxTierDetector,
+  detectSandboxTiers,
+  enforcingVerdictOf,
+  hostTierAvailabilityProbe,
+} from "./tier-c-d-selector/index.js";
+export type {
+  DetectSandboxTiersInput,
+  EnforcingVerdict,
+  SandboxTierDetection,
+  TierAvailability,
+  TierAvailabilityProbe,
+  TierOutcome,
+  TierVerdictRow,
+} from "./tier-c-d-selector/index.js";
+
+export {
+  AttemptFolderAclDriftError,
+  AttemptFolderBusyError,
+  AttemptFolderFillError,
+  AttemptFolderInvalidIdError,
+  AttemptFolderLinkRefusedError,
+  AttemptFolderLockedError,
+  AttemptFolderNotSealedError,
+  AttemptRootForeignError,
+  ATTEMPT_LOCK_SUFFIX,
+  ATTEMPT_MARKER_SUFFIX,
+  ATTEMPT_ROOT_SENTINEL,
+  ATTEMPT_TEMP_SUFFIX,
+  attemptLayout,
+  attemptSiblingPaths,
+  checkoutAttemptFolder,
+  createTierCAttemptFolderAcl,
+  defaultAttemptFolderAcl,
+  disposeAttemptFolder,
+  inspectSealedAttempt,
+  NOOP_ATTEMPT_FOLDER_ACL,
+  releaseAttemptFolderMarks,
+  removeTreeWithRetry,
+  scheduleAttemptTreeRemoval,
+  detachedRemovalAvailable,
+} from "./attempt-folder/index.js";
+export type { DetachedRemoval, DetachedRemovalOptions } from "./attempt-folder/index.js";
+export type {
+  AclCheckTarget,
+  AttemptAclState,
+  AttemptFingerprints,
+  AttemptFolderAclPort,
+  AttemptLayout,
+  AttemptMarker,
+  AttemptOutcome,
+  CheckoutAttemptFolderRequest,
+  DisposeAttemptFolderOptions,
+  SealedAttemptFolder,
+  SealedInspection,
+  WalkCounts,
+} from "./attempt-folder/index.js";
 export type { HostSandboxSelectorOptions } from "./tier-c-d-selector/index.js";
 export type {
   ArtifactManager,
@@ -580,7 +636,6 @@ export type {
   ExecutionMode as HarnessRunExecutionMode,
   ExecutionSlot,
   HarnessRunEngineDeps,
-  OsCommandSupervisor,
   LocalTracer,
   PolicyDecision,
   PolicyDenial,
@@ -598,3 +653,20 @@ export type {
   TraceSpan,
   WindowsJobManager as HarnessRunWindowsJobManager,
 } from "./harness-run/index.js";
+
+export {
+  WorktreeIsolationSelector,
+  isSealedWithGuard,
+  describeIsolation,
+  agentSlotsFor,
+  DEFAULT_RESERVE_RAM_MB,
+  DEFAULT_RAM_PER_AGENT_MB,
+} from "./worktree-isolation/index.js";
+export type {
+  IsolationResolver,
+  WorktreeIsolationOptions,
+  HardeningTier,
+  IsolationDescription,
+  IsolationGuard,
+  AgentCapacityInput,
+} from "./worktree-isolation/index.js";

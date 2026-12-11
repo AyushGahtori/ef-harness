@@ -50,6 +50,89 @@ export interface WindowsJobManagerOptions {
   readonly logger?: StructuredLogger;
 }
 
+/** ERROR_NOT_ENOUGH_QUOTA: the job active-process limit is momentarily full, which clears when a member exits. */
+const WIN32_NOT_ENOUGH_QUOTA = 1816;
+const ASSIGN_RETRY_DEADLINE_MS = 2_000;
+const ASSIGN_RETRY_INTERVAL_MS = 25;
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Assigns a child that a caller spawned itself. Two outcomes are not failures of the job:
+ * - the child exited before, or while, it joined: reported as `process_exited`, with nothing left to supervise;
+ * - the job active-process limit is momentarily full (1816): retried until a member exits, within a bounded deadline.
+ * Any other failure is rethrown as the helper reported it.
+ */
+async function assignWithRetry<T>(pid: number, attempt: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + ASSIGN_RETRY_DEADLINE_MS;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const win32 = error instanceof JobObjectError ? (error.win32 ?? undefined) : undefined;
+      if (!processAlive(pid)) {
+        throw new JobObjectError("process_exited", `process ${pid} exited before it joined the job`, win32);
+      }
+      if (win32 !== WIN32_NOT_ENOUGH_QUOTA || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, ASSIGN_RETRY_INTERVAL_MS));
+    }
+  }
+}
+
+/**
+ * Spawns a child into a job. The helper creates the child suspended, assigns it, and resumes it. When the assignment is
+ * refused because the job active-process limit is full (1816), the helper has already terminated that child, so nothing
+ * leaks and the whole spawn can be retried until a member exits, within the same bounded deadline as `assignWithRetry`.
+ */
+async function spawnWithRetry<T>(attempt: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + ASSIGN_RETRY_DEADLINE_MS;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const refusedByQuota =
+        error instanceof JobObjectError &&
+        error.win32 === WIN32_NOT_ENOUGH_QUOTA &&
+        error.message === "AssignProcessToJobObject failed";
+      if (!refusedByQuota || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, ASSIGN_RETRY_INTERVAL_MS));
+    }
+  }
+}
+
+/**
+ * One shared `process` exit listener for every manager that holds a live job, not one per manager. Each manager registers
+ * its exit callback here while it has live jobs and removes it when the last one closes, so the listener count stays at
+ * one (or zero) however many managers are open.
+ */
+const exitCallbacks = new Set<() => void>();
+let sharedExitHookInstalled = false;
+
+function onSharedExit(): void {
+  for (const callback of exitCallbacks) callback();
+}
+
+function holdExitCallback(callback: () => void): void {
+  exitCallbacks.add(callback);
+  if (sharedExitHookInstalled) return;
+  sharedExitHookInstalled = true;
+  process.on("exit", onSharedExit);
+}
+
+function dropExitCallback(callback: () => void): void {
+  if (!exitCallbacks.delete(callback)) return;
+  if (exitCallbacks.size > 0 || !sharedExitHookInstalled) return;
+  sharedExitHookInstalled = false;
+  process.off("exit", onSharedExit);
+}
+
 export class WindowsJobManager implements ProcessSupervisor {
   private readonly registry: ProjectStateDb;
   private readonly ownsRegistry: boolean;
@@ -61,6 +144,12 @@ export class WindowsJobManager implements ProcessSupervisor {
   private readonly onExit = (): void => {
     this.activeHelper?.killSync();
   };
+  /**
+   * The exit hook is held only while at least one job is live. Every manager instance used to add a `process` exit
+   * listener that stayed until dispose(), so each adapter that was never disposed leaked one; the listener count now
+   * returns to its baseline when the last job closes.
+   */
+  private exitHookInstalled = false;
 
   constructor(options: WindowsJobManagerOptions = {}) {
     if (options.registry && options.stateDbPath) {
@@ -76,7 +165,19 @@ export class WindowsJobManager implements ProcessSupervisor {
       throw new JobObjectError("invalid_options", "WindowsJobManager requires a ProjectStateDb or stateDbPath");
     }
     this.logger = options.logger ?? new JsonLineLogger();
-    process.on("exit", this.onExit);
+  }
+
+  private trackExitHook(): void {
+    if (this.exitHookInstalled || this.disposed) return;
+    this.exitHookInstalled = true;
+    holdExitCallback(this.onExit);
+  }
+
+  private releaseExitHookIfIdle(): void {
+    if (!this.exitHookInstalled) return;
+    for (const live of this.jobs.values()) if (!live.closed) return;
+    this.exitHookInstalled = false;
+    dropExitCallback(this.onExit);
   }
 
   async createJob(spec: JobSpec): Promise<JobHandle> {
@@ -127,6 +228,7 @@ export class WindowsJobManager implements ProcessSupervisor {
       terminationReason: null,
     };
     this.jobs.set(handle.id, live);
+    this.trackExitHook();
     if (timeoutMs !== null) this.armTimeout(live, timeoutMs);
     return handle;
   }
@@ -138,7 +240,7 @@ export class WindowsJobManager implements ProcessSupervisor {
   ): Promise<SpawnedProcess> {
     const live = this.require(job);
     const helper = await this.helper();
-    const assigned = await helper.assignPid(live.nativeId, pid);
+    const assigned = await assignWithRetry(pid, () => helper.assignPid(live.nativeId, pid));
     const spawned: SpawnedProcess = {
       slot: -assigned.pid,
       pid: assigned.pid,
@@ -153,14 +255,16 @@ export class WindowsJobManager implements ProcessSupervisor {
   async spawnInJob(job: JobHandle, request: SpawnRequest): Promise<SpawnedProcess> {
     const live = this.require(job);
     const helper = await this.helper();
-    const spawnedNative = await helper.spawn({
-      jobId: live.nativeId,
-      application: request.file,
-      commandLine: windowsCommandLine(request.file, request.args),
-      capture: false,
-      resume: request.resume !== false,
-      ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
-    });
+    const spawnedNative = await spawnWithRetry(() =>
+      helper.spawn({
+        jobId: live.nativeId,
+        application: request.file,
+        commandLine: windowsCommandLine(request.file, request.args),
+        capture: false,
+        resume: request.resume !== false,
+        ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+      }),
+    );
     const spawned: SpawnedProcess = {
       slot: spawnedNative.slot,
       pid: spawnedNative.pid,
@@ -201,6 +305,7 @@ export class WindowsJobManager implements ProcessSupervisor {
     const live = this.jobs.get(job.id);
     if (!live || live.closed) return;
     live.closed = true;
+    this.releaseExitHookIfIdle();
     this.clearTimer(live);
     const nativeId = live.nativeId;
     if (nativeId === 0) return;
@@ -250,14 +355,16 @@ export class WindowsJobManager implements ProcessSupervisor {
     try {
       const helper = await this.helper();
       const live = this.require(job);
-      const spawnedNative = await helper.spawn({
-        jobId: live.nativeId,
-        application: request.file,
-        commandLine: windowsCommandLine(request.file, request.args),
-        capture: true,
-        resume: true,
-        ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
-      });
+      const spawnedNative = await spawnWithRetry(() =>
+        helper.spawn({
+          jobId: live.nativeId,
+          application: request.file,
+          commandLine: windowsCommandLine(request.file, request.args),
+          capture: true,
+          resume: true,
+          ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+        }),
+      );
       const spawned: SpawnedProcess = {
         slot: spawnedNative.slot,
         pid: spawnedNative.pid,
@@ -333,14 +440,16 @@ export class WindowsJobManager implements ProcessSupervisor {
     this.activeHelper = null;
     this.helperPromise = null;
     this.disposed = true;
-    process.off("exit", this.onExit);
+    this.exitHookInstalled = false;
+    dropExitCallback(this.onExit);
     if (this.ownsRegistry) this.registry.close();
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    process.off("exit", this.onExit);
+    this.exitHookInstalled = false;
+    dropExitCallback(this.onExit);
     for (const live of [...this.jobs.values()]) {
       if (!live.closed) await this.closeJob(live.handle);
     }

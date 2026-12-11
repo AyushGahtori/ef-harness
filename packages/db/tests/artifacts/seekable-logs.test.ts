@@ -1,3 +1,4 @@
+// covers: AREA-DB — seekable zstd logs
 import { TextDecoder } from "node:util";
 import { zstdDecompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -152,7 +153,7 @@ describe("seekable zstd logs", () => {
     } finally {
       fx.close();
     }
-  }, 60_000);
+  }, 5_000);
 
   it("reads lines 95000-95100 of a 10 MB log from the covering frames only", () => {
     const fx = openFixture();
@@ -172,7 +173,7 @@ describe("seekable zstd logs", () => {
     } finally {
       fx.close();
     }
-  }, 60_000);
+  }, 5_000);
 
   it("caps matches and rejects catastrophic regular expressions before decompressing", () => {
     const fx = openFixture();

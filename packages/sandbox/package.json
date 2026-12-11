@@ -12,15 +12,16 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json --pretty false",
-    "typecheck": "tsc -b --pretty false",
+    "build": "tsc -p tsconfig.json --pretty false && node scripts/copy-broker-asset.mjs",
+    "typecheck": "tsc -b --pretty false && node scripts/copy-broker-asset.mjs",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests"
   },
   "dependencies": {
     "@ef-harness/shared-contracts": "workspace:*"
   },
   "devDependencies": {
+    "@ef-harness/test-kit": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",

@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — post-deploy read-only smoke: loads public routes at 375px and 1440px without mutating or calling Stripe
 import { afterEach, describe, expect, it } from "vitest";
 import {
   InMemoryCasBlobStore,

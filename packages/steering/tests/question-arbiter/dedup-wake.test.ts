@@ -1,3 +1,4 @@
+// covers: AREA-STEER — QuestionDedupSubscriberStore: collapses five identical questions into one card and wakes every subscriber
 import { describe, expect, it } from "vitest";
 import { INBOX_HOLD_REASON } from "../../src/question-arbiter/index.js";
 import { openArbiter, request } from "./harness.js";

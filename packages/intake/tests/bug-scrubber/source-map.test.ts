@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — SourceMapStackMapper: resolves a local minified frame and never calls fetch
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";

@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — candidate acceptance transaction: loads the canonical acceptance statements from schema/queries.sql
 import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { CandidateAcceptanceCoordinator, canonicalQueriesPath } from "../../src/acceptance/coordinator.js";

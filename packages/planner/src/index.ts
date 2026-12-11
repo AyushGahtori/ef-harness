@@ -70,6 +70,7 @@ export {
   SkeletonLockEnforcer,
   SystemArchitectureSynthesizer,
   WORD_BUDGET,
+  advertisedRequirementIds,
   countSkeletonWords,
   fatalPrecheck,
   graphContradictionEngine,
@@ -616,6 +617,23 @@ export type {
   SealReceipt,
 } from "./feature-plan/index.js";
 export { DeterministicGraphCompiler, persistCompiledGraph, TraceabilitySqlGate } from "./graph-compiler/index.js";
+export { checkPlanCompleteness, entryPointKind, expectsProse, nextRouteFile } from "./graph-compiler/plan-completeness-gate.js";
+export { capabilitiesFromDecisions, CAPABILITY_KEYWORDS } from "./graph-compiler/capabilities.js";
+export type { CapabilityNode } from "./graph-compiler/capabilities.js";
+export { createKitchenAppWavePlan } from "./graph-compiler/kitchen-plan.js";
+export type {
+  CompletenessFailure,
+  GateCapability,
+  GateCheck,
+  GateContract,
+  GateOperations,
+  GateQualityTarget,
+  GateRisk,
+  GateRoute,
+  GateTask,
+  PlanCompletenessInput,
+  RouteKind,
+} from "./graph-compiler/plan-completeness-gate.js";
 export type {
   CompilationDiagnostic,
   BrownfieldName,
@@ -678,7 +696,15 @@ export type {
   StyleguideVerification,
   UiPlaywrightContractVerifierPort as DesignSystemUiPlaywrightContractVerifierPort,
 } from "./design-system/index.js";
-export { GitWorkspace, PostMergeSmokeChecker, SequentialBuildRunner, StateDb } from "./sequential-runner/index.js";
+export {
+  dependencyStoreRootOf,
+  GitWorkspace,
+  PostMergeSmokeChecker,
+  removeWarmPool,
+  SequentialBuildRunner,
+  StateDb,
+} from "./sequential-runner/index.js";
+export type { DependencyOptions, PopulationResult } from "./sequential-runner/index.js";
 export type {
   AuditResult,
   CleanVerifierHarnessPort,

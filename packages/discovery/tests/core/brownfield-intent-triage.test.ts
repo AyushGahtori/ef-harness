@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — brownfield intent form, rescue prompts, and 5-way triage: supports the 3 intents, F-SB-12 conventions policies, and 5 rescue prompts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

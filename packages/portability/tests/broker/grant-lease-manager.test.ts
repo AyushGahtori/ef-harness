@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — CrossProjectGrantLeaseManager: never over-allocates a shared $2.50 OpenRouter balance across concurrent projects
 import { describe, expect, it } from "vitest";
 
 import {

@@ -60,7 +60,11 @@ import { errorMessage, ExclusiveWriterLock, sqliteErrorCode } from "./writer-loc
 
 const openProjects = new Map<string, ProjectStateDb>();
 
-/** Test hook: closes every project database still open in this process. Workers reuse this module. */
+/**
+ * Test hook: closes every project database still open in this process and returns how many it closed. A worker that
+ * keeps its modules (vitest isolate: false) shares this registry between files; a daemon left running by one file
+ * would otherwise block the next file from opening the same project id.
+ */
 export function closeOpenProjectStateDbs(): number {
   const dbs = [...openProjects.values()];
   for (const db of dbs) db.close();

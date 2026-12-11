@@ -15,7 +15,7 @@
     "build": "tsc -p tsconfig.json --pretty false && node --input-type=module -e \"import fs from 'node:fs'; fs.cpSync('assets/office', 'dist/assets/office', { recursive: true });\" && node scripts/bundle-app.mjs",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "node ../../scripts/run-tests.mjs fast apps/renderer"
   },
   "dependencies": {
     "@ef-harness/ipc": "workspace:*",

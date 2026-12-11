@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — database url: matches the SCRAM-SHA-256 and MD5 handshake vectors
 import net from "node:net";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";

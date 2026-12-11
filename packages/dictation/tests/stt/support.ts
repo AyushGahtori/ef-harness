@@ -49,6 +49,13 @@ export function words(
     .map((word) => ({ text: word, probability }));
 }
 
+const liveEngines: { stop(): void }[] = [];
+
+/** Stops every engine that createSession() made, so its silence timers never outlive the test (the file would fail the handle check). */
+export function stopSessionEngines(): void {
+  for (const engine of liveEngines.splice(0)) engine.stop();
+}
+
 export function createSession(options: SessionOptions = {}) {
   const calibration = new InMemoryMachineCalibration(
     options.calibration ?? { totalRamMb: 32_768, gpuVramMb: 8_192, pressure: "GREEN" },
@@ -74,6 +81,7 @@ export function createSession(options: SessionOptions = {}) {
     },
     options.vocabulary === undefined ? {} : { vocabulary: new MemoryVocabulary(options.vocabulary) },
   );
+  liveEngines.push(engine);
   return { engine, calibration, gpu, components, jobs, decoder, speech, composer, capture };
 }
 

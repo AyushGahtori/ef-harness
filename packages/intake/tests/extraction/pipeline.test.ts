@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — intake extraction pipeline: merges a requirement restated on two pages onto one node with both locators
 import { describe, expect, it } from "vitest";
 import { assembleNormalizedDocument } from "../../src/extraction/document.js";
 import { ScriptedEntailmentAdapter, SemanticEntailmentGate } from "../../src/extraction/entailment.js";

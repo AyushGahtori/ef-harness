@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — GPU whisper priority: reserves Whisper ahead of a queued Ollama dispatch
 import { describe, expect, it } from "vitest";
 import { GpuWhisperPriorityArbiter } from "../../src/admission/gpu-whisper-priority-arbiter.js";
 import { WHISPER_VRAM_MB } from "../../src/admission/thresholds.js";

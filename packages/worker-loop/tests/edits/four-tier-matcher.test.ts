@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — FourTierMatcher: matches exact text at tier 1 and rejects a second copy
 import { describe, expect, it } from "vitest";
 import {
   AmbiguousEditMatchError,

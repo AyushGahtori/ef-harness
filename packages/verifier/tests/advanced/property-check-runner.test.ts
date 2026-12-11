@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — PropertyCheckRunner: catches a broken X-04 money rounding function, shrinks it, and replays the saved seed
 import { describe, expect, it } from "vitest";
 import {
   PropertyCheckRunner,

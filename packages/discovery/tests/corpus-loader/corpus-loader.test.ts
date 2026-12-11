@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — M2 core data auth corpus: loads exactly 18 core, 6 data, and 5 auth questions
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

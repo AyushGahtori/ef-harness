@@ -1,7 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// covers: AREA-STEER — steering durable wire: writes canonical user_pause holds and keeps router@1 targets (in memory; the on-disk check is durable-wire-disk.system.test.ts)
+import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TelemetryDb } from "@ef-harness/db";
 import { SpecialistStateDb } from "@ef-harness/planner";
@@ -17,12 +15,13 @@ import * as stateFile from "../../src/router/state-file.js";
  * removed, otherwise Windows refuses to delete the still-open state.db/telemetry.db (EPERM).
  */
 const cleanups: Array<() => void> = [];
-const tempDirs: string[] = [];
 
 /**
  * The assembly opens state.db (openSteeringState) and telemetry.db (TelemetryDb.open) itself and
  * exposes no close(), so capture those two handles while it is being built and close them first.
  */
+let capturedState: DatabaseSync | null = null;
+
 function createAssemblyCapturingDbHandles(
   seed: Parameters<typeof createFourRouteSteeringDispatcher>[0],
 ): ReturnType<typeof createFourRouteSteeringDispatcher> {
@@ -30,6 +29,7 @@ function createAssemblyCapturingDbHandles(
   const openTelemetry = TelemetryDb.open;
   const stateSpy = vi.spyOn(stateFile, "openSteeringState").mockImplementation((location: string) => {
     const db = openState(location);
+    capturedState = db;
     cleanups.push(() => db.close());
     return db;
   });
@@ -48,17 +48,14 @@ function createAssemblyCapturingDbHandles(
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-  for (const dir of tempDirs.splice(0).reverse()) {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
-  }
+  capturedState = null;
 });
 
 describe("steering durable wire", () => {
   it("writes canonical user_pause holds and keeps router@1 targets", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ef-steering-"));
-    tempDirs.push(dir);
-    const stateDbPath = join(dir, "state.db");
-    const telemetryDbPath = join(dir, "telemetry.db");
+    // In memory: a file database costs 1 to 2.5 s to create on Windows (fsync), and the wiring under test does not need one.
+    const stateDbPath = ":memory:";
+    const telemetryDbPath = ":memory:";
     const askDb = SpecialistStateDb.memory();
     cleanups.push(() => askDb.close());
     const assembly = createAssemblyCapturingDbHandles({
@@ -73,7 +70,8 @@ describe("steering durable wire", () => {
     });
     const paused = assembly.stopController.pauseFeature("F-Orders", "m1");
     expect(paused.holdsAdded).toEqual(["T-Orders"]);
-    const db = new DatabaseSync(stateDbPath);
+    const db = capturedState;
+    if (!db) throw new Error("state database was not opened");
     const hold = db.prepare("SELECT reason FROM task_holds WHERE task = 'T-Orders'").get() as
       | { reason?: string }
       | undefined;
@@ -83,7 +81,6 @@ describe("steering durable wire", () => {
       | { value?: string }
       | undefined;
     expect(control?.value).toBe("RUNNING");
-    db.close();
 
     const answer = await assembly.dispatcher.dispatchReadOnlyQuery({
       msgSeq: "q1",
@@ -92,7 +89,7 @@ describe("steering durable wire", () => {
     expect(answer.route).toBe(1);
     expect(answer.receipt.detail.answer?.length).toBeGreaterThan(0);
 
-    const routerDb = join(dir, "router.db");
+    const routerDb = ":memory:";
     const model: RouterModelPort = {
       usesProvider: true,
       complete(prompt: RouterPrompt): unknown {

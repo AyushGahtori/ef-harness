@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — uppercase governor pressure crosses hysteresis into the three pools: feeds GREEN, YELLOW, ORANGE, and RED without a casing error
 import { describe, expect, it } from "vitest";
 import { DiskHeadroomGuard } from "../../src/admission/disk-headroom-guard.js";
 import { GpuWhisperPriorityArbiter } from "../../src/admission/gpu-whisper-priority-arbiter.js";

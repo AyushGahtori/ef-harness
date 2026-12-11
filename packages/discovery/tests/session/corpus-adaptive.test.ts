@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — adaptive selector over the v1 corpus: selects a batch from all 87 bundled questions
 import { describe, expect, it } from "vitest";
 import { selectLoadedCorpusBatch } from "../../src/session/corpus-adaptive.js";
 

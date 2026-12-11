@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — ast-scanners: hard-fails a bare unfinished marker
 import { describe, expect, it } from "vitest";
 import { computeStaticAuditFingerprint, StaticAuditAstEngine } from "../../src/ast-scanners/index.js";
 import type { StaticAuditFinding } from "../../src/ast-scanners/index.js";

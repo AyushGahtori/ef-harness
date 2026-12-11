@@ -1,3 +1,4 @@
+// covers: AREA-DB — wave paperwork envelopes
 import { afterEach, describe, expect, it } from "vitest";
 import { CrossWaveBorrowError, ScopeBindingError } from "../../src/ledger/index.js";
 import { createTestLedger } from "./support.js";

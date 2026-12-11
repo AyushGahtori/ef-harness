@@ -1,3 +1,4 @@
+// covers: AREA-STEER — sweep-guards: expands all six casing/plural variants for MealOrder
 import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import {

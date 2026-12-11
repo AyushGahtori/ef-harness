@@ -36,6 +36,7 @@ export {
   readProjectStatus,
 } from "./needs-repair.js";
 export { PRODUCTION_SCHEMA_VERSION, productionMigrations } from "./production.js";
+export { STATE_V8_SWARM_EVENTS_MIGRATION_NAME, stateV8SwarmEventsMigration } from "./swarm-events.js";
 export { GITHUB_RATE_STATE_SQL, stateV2Sql } from "./v2.js";
 export {
   GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,

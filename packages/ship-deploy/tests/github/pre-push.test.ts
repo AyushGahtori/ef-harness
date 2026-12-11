@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — PrePushGuard: flags public repositories
 import { describe, expect, it } from "vitest";
 import { PrePushGuard } from "../../src/github/pre-push.js";
 import { GitHubRateAwareQueue } from "../../src/github/rate-queue.js";

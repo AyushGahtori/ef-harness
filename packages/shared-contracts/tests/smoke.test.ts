@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — @ef-harness/shared-contracts
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";

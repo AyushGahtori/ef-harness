@@ -1,3 +1,4 @@
+// covers: AREA-DB — schema trigger guards
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DuplicateLogicalNameError,

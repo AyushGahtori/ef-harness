@@ -1,20 +1,11 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+// covers: AREA-EXEC — learned footprints on GlobalBrokerDb: a 14-field calibration row survives a reopen
+import { describe, expect, it } from "vitest";
 import { GlobalBrokerDb } from "@ef-harness/db";
+import { tempDir } from "@ef-harness/test-kit";
 import { LearnedFootprintStore } from "../../src/admission/learned-footprint-store.js";
 import { openGlobalBrokerPort } from "../../src/admission/global-broker-port.js";
 import type { JobObjectFootprintReading } from "../../src/admission/ports/hardware-snapshot.js";
 import { GiB } from "../../src/admission/thresholds.js";
-
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0)) {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  }
-});
 
 function reading(partial: Partial<JobObjectFootprintReading>): JobObjectFootprintReading {
   return {
@@ -31,8 +22,7 @@ function reading(partial: Partial<JobObjectFootprintReading>): JobObjectFootprin
 
 describe("learned footprints on GlobalBrokerDb", () => {
   it("round-trips the 14-field calibration row", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-footprints-"));
-    roots.push(root);
+    const root = tempDir("footprints");
     const db = GlobalBrokerDb.open({ root });
     try {
       const store = new LearnedFootprintStore(openGlobalBrokerPort(db));

@@ -1,3 +1,4 @@
+// covers: AREA-CONN — pacing aimd concurrency regulator
 import { describe, expect, it } from "vitest";
 import {
   AIMD_COOLDOWN_MS,
@@ -5,6 +6,8 @@ import {
   AimdConcurrencyRegulator,
   RETRY_AFTER_CAP_MS,
 } from "../../src/pacing/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 function regulator(caps: { connectionMaxCap?: number; hardwareCap?: number } = {}) {
   let now = 0;

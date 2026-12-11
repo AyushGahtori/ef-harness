@@ -18,6 +18,11 @@ export interface LockedSystemArchitecture {
   readonly stabilize?: boolean;
   /** F-SB-08: Additive brownfield capability gaps (e.g. "database", "auth", "ui"). */
   readonly capabilityGaps?: readonly string[];
+  /**
+   * Stack names from the architecture skeleton, for example ["Next.js", "TypeScript"]. Optional: when absent,
+   * Phase 0 is exactly the existing catalog. "Next.js" selects the Next.js scaffold (WP15).
+   */
+  readonly stack?: readonly string[];
   /** F-SB-09: Subsystems explicitly authorized for replace_rebuild in brownfield mode. */
   readonly authorizedRewriteSubsystemIds?: readonly string[];
 }

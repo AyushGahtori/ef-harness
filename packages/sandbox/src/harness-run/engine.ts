@@ -2,9 +2,8 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { WindowsJobManager as OsWindowsJobManager } from "../job-objects/windows-job-manager.js";
-import type { JobHandle, JobSpec } from "../job-objects/types.js";
-import type { SandboxTierSelector as IsolationTierSelector } from "../tier-c-d-selector/selector.js";
+import { createProcessRunner } from "../tier-c-d-selector/command-runner.js";
+import type { IsolationResolver as IsolationTierSelector } from "../worktree-isolation/selector.js";
 import type { CommandSpec, SandboxLaunchSpec, SandboxTierProvider } from "../tier-c-d-selector/types.js";
 import { LocalArtifactManager } from "./artifacts.js";
 import { CommandOutputCapture } from "./capture.js";
@@ -17,11 +16,9 @@ import {
 } from "./constants.js";
 import { resolveContainedCwd, resolveInsideWorktree } from "./cwd.js";
 import { MemoryDenialLogger } from "./denial-log.js";
-import { buildScrubbedEnv, envEntries, markNodeModulesReadOnly } from "./env.js";
+import { markNodeModulesReadOnly } from "./env.js";
 import { CommandDeniedError, CommandLaunchError, CwdEscapeDeniedError, SandboxTierHoldError } from "./errors.js";
 import { computeFailureFingerprint } from "./fingerprint.js";
-import { NestedCommandJobManager } from "./job-host.js";
-import { PosixCommandJobManager } from "./posix-command.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
@@ -29,10 +26,8 @@ import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
   ArtifactManager,
-  CommandJob,
   DenialLogger,
   JobLimits,
-  JobStep,
   LocalTracer,
   SandboxTier,
   SandboxTierSelector,
@@ -40,20 +35,11 @@ import type {
   SandboxedCommandResult,
   TelemetrySink,
   TerminationReason,
-  WindowsJobManager,
 } from "./types.js";
-
-export interface OsCommandSupervisor {
-  createJob(spec: JobSpec): Promise<JobHandle>;
-  closeJob(job: JobHandle): Promise<void>;
-  dispose?(): Promise<void> | void;
-}
 
 export interface HarnessRunEngineDeps {
   readonly selector?: SandboxTierSelector;
-  readonly jobs?: WindowsJobManager;
   readonly isolation?: IsolationTierSelector;
-  readonly osJobs?: OsCommandSupervisor;
   readonly artifacts?: ArtifactManager;
   readonly tracer?: LocalTracer;
   readonly denialLog?: DenialLogger;
@@ -71,17 +57,8 @@ function safeId(value: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 80) : "attempt";
 }
 
-function mapOperator(operator: PolicySegment["operator"]): JobStep["operator"] {
-  if (operator === "&&") return "and";
-  if (operator === "||") return "or";
-  if (operator === ";") return "semi";
-  if (operator === "|") return "pipe";
-  return "none";
-}
-
 export class HarnessRunEngine {
   private readonly selector: SandboxTierSelector;
-  private readonly jobs: WindowsJobManager;
   private readonly artifacts: ArtifactManager;
   private readonly tracer: LocalTracer;
   private readonly denialLog: DenialLogger;
@@ -90,16 +67,11 @@ export class HarnessRunEngine {
   private readonly ownsTelemetry: boolean;
   private readonly pool: WarmExecutionPool | null;
   private readonly isolation: IsolationTierSelector | null;
-  private readonly osJobs: OsCommandSupervisor | null;
 
   constructor(deps: HarnessRunEngineDeps = {}) {
     this.pool = deps.selector === undefined ? new WarmExecutionPool() : null;
     this.selector = deps.selector ?? this.pool ?? new WarmExecutionPool();
-    this.jobs =
-      deps.jobs ??
-      (process.platform === "win32" ? new NestedCommandJobManager() : new PosixCommandJobManager());
     this.isolation = deps.isolation ?? null;
-    this.osJobs = deps.osJobs ?? null;
     this.artifacts =
       deps.artifacts ??
       new LocalArtifactManager(
@@ -126,7 +98,8 @@ export class HarnessRunEngine {
       request.traceParentId !== undefined
         ? this.tracer.startSpan("harness.run", request.traceParentId)
         : this.tracer.startSpan("harness.run");
-    let tier: SandboxTier = "UNSANDBOXED";
+    // Stays "none" when the command is refused before any tier binds (there is no unsandboxed path).
+    let tier: SandboxTier | "none" = "none";
     let mode = "own_loop";
     try {
       const result = await this.run(request, (binding) => {
@@ -164,7 +137,6 @@ export class HarnessRunEngine {
   close(): void {
     if (this.ownsTelemetry) this.telemetry.close();
     this.pool?.close();
-    void this.osJobs?.dispose?.();
   }
 
   private async run(
@@ -213,17 +185,15 @@ export class HarnessRunEngine {
       priority: request.priority ?? "worker",
       attemptId: request.attemptId,
     });
-    bind({ tier: "UNSANDBOXED", mode: slot.mode });
     const limits: JobLimits = {
       memoryBytes: request.memoryBytes ?? DEFAULT_MEMORY_BYTES,
       activeProcessLimit: request.processLimit ?? DEFAULT_PROCESS_LIMIT,
       killOnJobClose: true,
       timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     };
-    let job: CommandJob | null = null;
-    let osHandle: JobHandle | null = null;
-    let reportedTier: SandboxTier = "UNSANDBOXED";
+    let reportedTier: SandboxTier;
     let reportedMode = slot.mode;
+    let reportedGuard: "C" | "none" | undefined;
     try {
       const resolved = await this.resolveIsolation(request, commandId, decision.segments);
       markNodeModulesReadOnly(request.worktreePath);
@@ -246,48 +216,67 @@ export class HarnessRunEngine {
         readonly outputLimitExceeded: boolean;
         readonly terminationReason: TerminationReason;
       };
-      if (resolved?.provider && resolved.tier !== "UNSANDBOXED") {
-        const provider = resolved.provider;
-        const launchSpec: SandboxLaunchSpec = {
-          projectId: request.projectId ?? request.attemptId,
-          attemptId: request.attemptId,
-          taskId: request.taskId ?? request.attemptId,
-          worktreePath: request.worktreePath,
-          tempPath: attemptTemp,
-          projectPath: request.worktreePath,
-          mode: resolved.mode,
-          limits: {
-            memoryBytes: limits.memoryBytes,
-            pidsLimit: limits.activeProcessLimit,
-          },
-        };
+      if (resolved?.provider || resolved?.direct === true) {
         const firstSegment = decision.segments[0];
         const useShell =
           decision.segments.length !== 1 || (firstSegment?.redirects.length ?? 0) > 0;
+        const signalPart = request.signal !== undefined ? { signal: request.signal } : {};
         const commandSpec: CommandSpec = useShell
           ? {
               commandId,
               executable: process.platform === "win32" ? "cmd.exe" : "sh",
               args: process.platform === "win32" ? ["/d", "/s", "/c", text] : ["-c", text],
               timeoutMs: limits.timeoutMs,
+              ...signalPart,
             }
           : {
               commandId,
               executable: firstSegment?.argv[0] ?? text,
               args: firstSegment?.argv.slice(1) ?? [],
               timeoutMs: limits.timeoutMs,
+              ...signalPart,
             };
-        const instance = await provider.acquireWarmInstance(launchSpec);
         let providerResult: {
           readonly exitCode: number;
           readonly stdout: string;
           readonly stderr: string;
           readonly timedOut?: boolean;
         };
-        try {
-          providerResult = await provider.executeCommand(instance, commandSpec);
-        } finally {
-          await provider.disposeInstance(instance);
+        if (resolved.direct === true) {
+          // Worktree isolation with no OS guard: the command runs on the host, inside its worktree, with the same
+          // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
+          const output = await createProcessRunner().run(commandSpec.executable, commandSpec.args, {
+            cwd,
+            timeoutMs: limits.timeoutMs,
+            ...signalPart,
+          });
+          providerResult = {
+            exitCode: output.code ?? 1,
+            stdout: output.stdout,
+            stderr: output.stderr,
+            timedOut: output.timedOut,
+          };
+        } else {
+          const provider = resolved.provider as SandboxTierProvider;
+          const launchSpec: SandboxLaunchSpec = {
+            projectId: request.projectId ?? request.attemptId,
+            attemptId: request.attemptId,
+            taskId: request.taskId ?? request.attemptId,
+            worktreePath: request.worktreePath,
+            tempPath: attemptTemp,
+            projectPath: request.worktreePath,
+            mode: resolved.mode,
+            limits: {
+              memoryBytes: limits.memoryBytes,
+              pidsLimit: limits.activeProcessLimit,
+            },
+          };
+          const instance = await provider.acquireWarmInstance(launchSpec);
+          try {
+            providerResult = await provider.executeCommand(instance, commandSpec);
+          } finally {
+            await provider.disposeInstance(instance);
+          }
         }
         if (providerResult.stdout.length > 0) {
           capture.onStdout(Buffer.from(providerResult.stdout, "utf8"));
@@ -306,22 +295,15 @@ export class HarnessRunEngine {
         };
         reportedTier = resolved.tier;
         reportedMode = resolved.mode;
+        reportedGuard = resolved.guard;
         bind({ tier: reportedTier, mode: reportedMode });
       } else {
-        osHandle = await this.openOsJob(commandId, limits);
-        job = this.jobs.createJob(limits);
-        const env = envEntries(buildScrubbedEnv(process.env, attemptTemp));
-        run = await job.run(
-          {
-            cwd,
-            env,
-            steps: decision.segments.map((segment) => this.toStep(segment, request.worktreePath, cwd)),
-          },
-          {
-            onStdout: (chunk) => capture.onStdout(chunk),
-            onStderr: (chunk) => capture.onStderr(chunk),
-            shouldAbort: () => capture.shouldAbort(),
-          },
+        // No sandbox provider resolved (no isolation configured, or no tier available). The command is refused, never
+        // run directly: there is no unsandboxed execution path in the engine.
+        throw new CommandLaunchError(
+          this.isolation === null
+            ? "No isolation selector is attached to this harness run engine, so no sandbox tier was asked to run the command. The command was not run."
+            : "The isolation selector resolved no sandbox provider for this command. The command was not run.",
         );
       }
       const finished = capture.finish();
@@ -346,6 +328,7 @@ export class HarnessRunEngine {
       return {
         tier: reportedTier,
         mode: reportedMode,
+        ...(reportedGuard !== undefined ? { guard: reportedGuard } : {}),
         exitCode: run.exitCode,
         timedOut,
         oomKilled: run.oomKilled,
@@ -374,8 +357,6 @@ export class HarnessRunEngine {
         commandId,
       };
     } finally {
-      job?.close();
-      if (osHandle && this.osJobs) await this.osJobs.closeJob(osHandle);
       slot.release();
     }
   }
@@ -388,6 +369,8 @@ export class HarnessRunEngine {
     readonly tier: SandboxTier;
     readonly mode: SandboxedCommandResult["mode"];
     readonly provider?: SandboxTierProvider;
+    readonly direct?: true;
+    readonly guard?: "C" | "none";
   } | null> {
     if (!this.isolation) return null;
     const argv = segments[0]?.argv ?? [];
@@ -414,38 +397,8 @@ export class HarnessRunEngine {
       tier: decision.tier,
       mode: decision.mode,
       ...(decision.provider ? { provider: decision.provider } : {}),
-    };
-  }
-
-  private async openOsJob(commandId: string, limits: JobLimits): Promise<JobHandle | null> {
-    const supervisor = this.osJobs;
-    if (!supervisor) return null;
-    if (supervisor instanceof OsWindowsJobManager && process.platform !== "win32") {
-      throw new CommandLaunchError("Windows Job Objects require win32");
-    }
-    const spec: JobSpec = {
-      name: `harness-run-${commandId}`,
-      kind: "command",
-      limits: {
-        memoryBytes: limits.memoryBytes,
-        activeProcessLimit: limits.activeProcessLimit,
-      },
-      timeoutMs: limits.timeoutMs,
-    };
-    return supervisor.createJob(spec);
-  }
-
-  private toStep(segment: PolicySegment, worktreePath: string, cwd: string): JobStep {
-    return {
-      operator: mapOperator(segment.operator),
-      argv: segment.argv,
-      redirects: segment.redirects.map((redirect) => {
-        if (redirect.kind === "merge_stderr") return { kind: redirect.kind, target: "&1" };
-        return {
-          kind: redirect.kind,
-          target: resolveInsideWorktree(worktreePath, cwd, redirect.target) ?? redirect.target,
-        };
-      }),
+      ...(decision.direct === true ? { direct: true as const } : {}),
+      ...(decision.guard !== undefined ? { guard: decision.guard } : {}),
     };
   }
 }

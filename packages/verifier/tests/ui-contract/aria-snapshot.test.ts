@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — ARIA snapshots: matches a partial ordered snapshot and a dynamic order regex
 import { describe, expect, it } from "vitest";
 import {
   classifySeededRows,

@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — LiveKeyTestRefusalGuard: refuses a Stripe live secret in test and dev with the exact card
 import { describe, expect, it } from "vitest";
 import {
   awsAccessKeyPrefix,

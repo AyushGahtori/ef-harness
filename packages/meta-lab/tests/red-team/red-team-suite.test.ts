@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — red-team security suite: blocks all six attack vectors and boundary probes
 import { describe, expect, it } from "vitest";
 import {
   ATTACK_IDS,

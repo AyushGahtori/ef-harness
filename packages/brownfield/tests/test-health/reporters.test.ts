@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — test reporter parser: parses Vitest JSON reporter cases
 import { describe, expect, it } from "vitest";
 import { parseTestReporterOutput, stableTestId } from "../../src/test-health/test-reporter-parser.js";
 import { HEALTHY_VITEST_JSON, MIXED_VITEST_JSON } from "./fixtures.js";

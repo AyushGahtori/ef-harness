@@ -57,6 +57,11 @@ export interface AuthorTasksInput {
   readonly stored?: ReadonlyMap<string, StoredTaskDetail>;
   readonly parallelism?: number;
   readonly onFallback?: (taskId: string, reason: string) => void;
+  /**
+   * Called as soon as one task has its detail, before the others finish. The caller stores it right away, so a run that
+   * is cut short (a stall, a crash, a stop) loses no paid model work. An error thrown here never fails the run.
+   */
+  readonly onAuthored?: (task: AuthoredTask) => void;
 }
 
 /** `sha256(packet + prompt_version)`: the cache key stored in `task.fields.detail_hash`. */
@@ -156,7 +161,13 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
       if (item === undefined) return;
       const feature = featureNodes.get(item.packet.feature.featureId);
       if (feature === undefined) continue;
-      out.set(item.task.id, await authorOne(world, item.packet, item.hash, feature.fork(`task:${item.task.id}`), input.onFallback));
+      const authored = await authorOne(world, item.packet, item.hash, feature.fork(`task:${item.task.id}`), input.onFallback);
+      out.set(item.task.id, authored);
+      try {
+        input.onAuthored?.(authored);
+      } catch {
+        // Storing is the caller's job; a storage error must not cost the other tasks.
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, pending.length) }, () => worker()));

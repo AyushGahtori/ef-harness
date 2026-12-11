@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — stage promotion, demotion, cap, and ledger override: preserves explicit decisions and opens only the production delta
 import { afterEach, describe, expect, it } from "vitest";
 import { DepthSession } from "../../src/depth/index.js";
 import type { DepthCatalogEntry } from "../../src/depth/index.js";

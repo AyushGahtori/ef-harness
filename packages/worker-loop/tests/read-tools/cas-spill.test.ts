@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — ToolOutputShrinker CasBlobStore spill: stores a 500 KB redacted tool log and returns a head and tail excerpt
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

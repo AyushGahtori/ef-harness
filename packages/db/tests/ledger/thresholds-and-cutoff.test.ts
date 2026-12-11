@@ -1,3 +1,4 @@
+// covers: AREA-DB — spend thresholds and p95 stream cutoff
 import { afterEach, describe, expect, it } from "vitest";
 import { estimateP95OutputUnits } from "../../src/ledger/index.js";
 import { createTestLedger } from "./support.js";

@@ -1,7 +1,9 @@
+import * as childProcess from "node:child_process";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 import type { StaleOwnerReason, WriterOwner } from "./types.js";
 
 export interface ProcessIdentity {
@@ -18,6 +20,17 @@ export type OwnerClassification =
   | { kind: "reused"; reason: StaleOwnerReason };
 
 let cachedIdentity: ProcessIdentity | undefined;
+
+type StartTimeReader = (pid: number) => string | null;
+let startTimeReaderForTests: StartTimeReader | undefined;
+
+/**
+ * Test seam (no production caller). Replaces the OS query (PowerShell on Windows, ps or /proc on POSIX) so fast tests
+ * never start a process. Pass undefined to restore the real query.
+ */
+export function setProcessStartTimeReaderForTests(reader: StartTimeReader | undefined): void {
+  startTimeReaderForTests = reader;
+}
 
 export function currentProcessIdentity(): ProcessIdentity {
   if (!cachedIdentity) {
@@ -69,28 +82,182 @@ export function pidExists(pid: number): boolean {
 export function queryStartTime(pid: number): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   if (cachedIdentity && pid === cachedIdentity.pid) return cachedIdentity.processStartTime;
+  if (startTimeReaderForTests) return startTimeReaderForTests(pid);
   if (process.platform === "win32") return queryWindowsStartTime(pid);
   return queryPosixStartTime(pid);
 }
 
+/** Runs a Windows helper and returns its stdout; throws when it cannot run or exits non-zero. */
+export type WindowsCommandRunner = (file: string, args: readonly string[]) => string;
+
+const defaultWindowsCommandRunner: WindowsCommandRunner = (file, args) =>
+  execFileSync(file, [...args], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+
+let windowsCommandRunnerForTests: WindowsCommandRunner | undefined;
+
+/**
+ * Test seam (no production caller). Replaces the Windows command runner so fast tests never start cscript or
+ * PowerShell. Pass undefined to restore the real runner.
+ */
+export function setWindowsCommandRunnerForTests(runner: WindowsCommandRunner | undefined): void {
+  windowsCommandRunnerForTests = runner;
+}
+
+/**
+ * Windows start time as epoch milliseconds, the same value the PowerShell `Get-Process` query returns. The primary
+ * source is WMI `Win32_Process.CreationDate` read through cscript (about 0.3 s here, against 3 to 4 s for
+ * powershell.exe on the same loaded box). WMI's CreationDate and Get-Process StartTime come from the same kernel
+ * creation time, so the converted value is identical and persisted owner rows keep matching. PowerShell is the
+ * fallback when WMI cannot answer.
+ */
 function queryWindowsStartTime(pid: number): string | null {
+  return queryWindowsStartTimeWith(pid, windowsCommandRunnerForTests ?? defaultWindowsCommandRunner);
+}
+
+export function queryWindowsStartTimeWith(pid: number, run: WindowsCommandRunner): string | null {
+  try {
+    const fromWmi = queryWmiStartTime(pid, run);
+    if (fromWmi !== null) return fromWmi;
+  } catch {
+    // cscript or WMI could not answer; the PowerShell query below yields the same value.
+  }
+  return queryPowerShellStartTime(pid, run);
+}
+
+const WMI_CREATION_DATE_RE = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\.(\d{3})\d{3}([+-]\d{3})$/;
+
+/**
+ * Converts a WMI CreationDate (`yyyymmddHHMMSS.mmmmmm+UUU`: local wall-clock time, then the UTC offset in minutes)
+ * to the epoch-millisecond string that PowerShell's `DateTimeOffset.ToUnixTimeMilliseconds()` returns.
+ */
+export function wmiCreationDateToEpochMs(value: string): string | null {
+  const match = WMI_CREATION_DATE_RE.exec(value.trim());
+  if (!match) return null;
+  // The regex guarantees every group is digits (with an optional sign on the offset), so Number() is exact here.
+  const field = (index: number): number => Number(match[index]);
+  const wallClockAsUtc = Date.UTC(field(1), field(2) - 1, field(3), field(4), field(5), field(6)) + field(7);
+  return String(wallClockAsUtc - field(8) * 60_000);
+}
+
+const WMI_PROBE_LINES = [
+  "Set args = WScript.Arguments",
+  'Set svc = GetObject("winmgmts:")',
+  'Set procs = svc.ExecQuery("SELECT CreationDate FROM Win32_Process WHERE ProcessId = " & args(0))',
+  "For Each p In procs",
+  "  WScript.Echo p.CreationDate",
+  "Next",
+];
+
+/** Writes the WMI probe once under a content-hashed name in the temp dir and returns its path. */
+function wmiProbePath(): string {
+  const body = WMI_PROBE_LINES.join("\r\n") + "\r\n";
+  const digest = createHash("sha256").update(body).digest("hex").slice(0, 16);
+  const probePath = path.join(os.tmpdir(), `ef-harness-wmi-creation-date-${digest}.vbs`);
+  if (!fs.existsSync(probePath)) fs.writeFileSync(probePath, body, "utf8");
+  return probePath;
+}
+
+/** First non-empty line of the WMI probe output, converted; null when WMI returned no row. */
+function wmiStartTimeFromOutput(stdout: string): string | null {
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    return wmiCreationDateToEpochMs(trimmed);
+  }
+  return null;
+}
+
+/** The PowerShell query prints the epoch-ms integer on success. */
+function powerShellStartTimeFromOutput(stdout: string): string | null {
+  const value = stdout.trim();
+  return /^-?\d+$/.test(value) ? value : null;
+}
+
+// pid is an integer checked by queryStartTime, so it is safe to pass as an argument.
+function wmiArgs(pid: number): readonly string[] {
+  return ["//NoLogo", wmiProbePath(), String(pid)];
+}
+
+function powerShellArgs(pid: number): readonly string[] {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     `try { $process = Get-Process -Id ${pid} -ErrorAction Stop; Write-Output ([DateTimeOffset]::new($process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()) } catch { exit 3 }`,
   ].join("; ");
+  return ["-NoProfile", "-NonInteractive", "-Command", script];
+}
+
+function queryWmiStartTime(pid: number, run: WindowsCommandRunner): string | null {
+  return wmiStartTimeFromOutput(run("cscript.exe", wmiArgs(pid)));
+}
+
+function queryPowerShellStartTime(pid: number, run: WindowsCommandRunner): string | null {
   try {
-    const stdout = execFileSync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { encoding: "utf8", windowsHide: true, timeout: 15_000 },
-    );
-    const value = stdout.trim();
-    return /^-?\d+$/.test(value) ? value : null;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.length === 0) return null;
+    return powerShellStartTimeFromOutput(run("powershell.exe", powerShellArgs(pid)));
+  } catch {
     return null;
   }
+}
+
+const defaultAsyncWindowsRunner: AsyncWindowsCommandRunner = (file, args) =>
+  new Promise<string>((resolve, reject) => {
+    // Namespace access: the renderer bundle shims child_process with only execFileSync, and this path runs in the daemon.
+    childProcess.execFile(file, [...args], { encoding: "utf8", windowsHide: true, timeout: 15_000 }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+  });
+
+/**
+ * Same value as queryWindowsStartTimeWith, but never blocks the event loop. Used off the boot path, where a
+ * synchronous 1 to 3 s query would stall the daemon.
+ */
+export async function queryWindowsStartTimeAsyncWith(
+  pid: number,
+  run: AsyncWindowsCommandRunner,
+): Promise<string | null> {
+  try {
+    const fromWmi = wmiStartTimeFromOutput(await run("cscript.exe", wmiArgs(pid)));
+    if (fromWmi !== null) return fromWmi;
+  } catch {
+    // cscript or WMI could not answer; PowerShell below yields the same value.
+  }
+  try {
+    return powerShellStartTimeFromOutput(await run("powershell.exe", powerShellArgs(pid)));
+  } catch {
+    return null;
+  }
+}
+
+export type AsyncWindowsCommandRunner = (file: string, args: readonly string[]) => Promise<string>;
+
+/**
+ * Asynchronous start-time query with the same value and seams as queryStartTime. Own-process identity is not read from
+ * the cache here: the caller asks for the exact OS value.
+ */
+export async function queryStartTimeAsync(pid: number): Promise<string | null> {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  if (startTimeReaderForTests) return startTimeReaderForTests(pid);
+  if (process.platform === "win32") {
+    return queryWindowsStartTimeAsyncWith(pid, windowsAsyncRunnerForTests ?? defaultAsyncWindowsRunner);
+  }
+  return queryPosixStartTime(pid);
+}
+
+let windowsAsyncRunnerForTests: AsyncWindowsCommandRunner | undefined;
+
+/** Test seam (no production caller) for the asynchronous Windows runner. Pass undefined to restore the real runner. */
+export function setAsyncWindowsCommandRunnerForTests(runner: AsyncWindowsCommandRunner | undefined): void {
+  windowsAsyncRunnerForTests = runner;
+}
+
+/**
+ * Start-time tokens that were written without an OS value: `pending:` (the lock is written before the exact query
+ * finishes) and `uptime:` (written by older builds when the query failed). Neither can match an OS value, so a holder
+ * with such a token is treated as held while its pid is alive. Failing closed here stops a second daemon from starting
+ * while the first is still booting.
+ */
+export function isUnverifiedStartToken(token: string): boolean {
+  return token.startsWith("pending:") || token.startsWith("uptime:");
 }
 
 function queryPosixStartTime(pid: number): string | null {

@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — leaf and feature static audit: passes a declared T02 export for T03, fails when the feature never uses it, then passes on
 import { describe, expect, it } from "vitest";
 import { createCompletenessGateRunner } from "../../src/gate/index.js";
 import type { ProducedContract, SchemaFieldPlan } from "../../src/gate/index.js";

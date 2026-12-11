@@ -37,6 +37,7 @@ export function rewriteDatabaseSecret(
     candidates: 0,
     inbox_items: 0,
     turn_log: 0,
+    swarm_events: 0,
   };
   const hashMap: Record<string, string> = {};
   const touchedNodes: TouchedNode[] = [];
@@ -67,7 +68,11 @@ export function rewriteDatabaseSecret(
          OR instr(coalesce(checkpoint_commit,''), :secret) > 0`,
     scan.variants,
   );
+  const swarmEventRefs = hasTable(db, "swarm_events")
+    ? collect(db, "SELECT CAST(seq AS TEXT) AS ref FROM swarm_events WHERE instr(payload_json, :secret) > 0", scan.variants)
+    : new Set<string>();
   const stateRowsTouched =
+    swarmEventRefs.size +
     nodeIds.size +
     versionRefs.size +
     turnIds.size +
@@ -95,6 +100,9 @@ export function rewriteDatabaseSecret(
     counts["candidates"] = rewriteJsonColumn(db, "candidates", "id", "payload", candidateIds, scan);
     counts["inbox_items"] = rewriteJsonColumn(db, "inbox_items", "id", "payload", inboxIds, scan);
     counts["turn_log"] = rewriteTurnLog(db, turnLogRefs, scan);
+    const swarmGuardSql = dropSwarmEventsUpdateGuard(db);
+    counts["swarm_events"] = rewriteSwarmEvents(db, swarmEventRefs, scan);
+    restoreSwarmEventsUpdateGuard(db, swarmGuardSql);
     restoreNodesVersionGuard(db);
     db.exec("COMMIT");
   } catch (error) {
@@ -342,4 +350,45 @@ function redactNullable(
   if (value === null) return { text: null, replaced: false };
   const redacted = replaceVariants(value, scan.variants, scan.placeholder);
   return { text: redacted.text, replaced: redacted.replaced };
+}
+
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+/**
+ * swarm_events is append-only: an update trigger aborts every UPDATE. A purge is the one sanctioned rewrite, so the
+ * update trigger is taken off for the rewrite and put back with its exact stored definition, inside the same
+ * transaction. The delete trigger stays in place: rows are never removed, only their secret text is replaced.
+ */
+function dropSwarmEventsUpdateGuard(db: DatabaseSync): string | null {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'swarm_events_no_update'")
+    .get() as { sql?: unknown } | undefined;
+  const sql = typeof row?.sql === "string" ? row.sql : null;
+  db.exec("DROP TRIGGER IF EXISTS swarm_events_no_update");
+  return sql;
+}
+
+function restoreSwarmEventsUpdateGuard(db: DatabaseSync, sql: string | null): void {
+  if (sql !== null) db.exec(sql);
+}
+
+/** Replaces the secret inside each matching swarm event's payload. The payload must stay valid JSON. */
+function rewriteSwarmEvents(db: DatabaseSync, seqs: ReadonlySet<string>, scan: VariantScan): number {
+  if (seqs.size === 0) return 0;
+  const select = db.prepare("SELECT payload_json AS payload FROM swarm_events WHERE seq = ?");
+  const update = db.prepare("UPDATE swarm_events SET payload_json = ? WHERE seq = ?");
+  let changed = 0;
+  for (const ref of seqs) {
+    const seq = Number(ref);
+    const row = select.get(seq);
+    if (!row) continue;
+    const payload = replaceVariants(sqlText(row["payload"]), scan.variants, scan.placeholder);
+    if (!payload.replaced) continue;
+    assertJsonText(payload.text, "swarm_events");
+    update.run(payload.text, seq);
+    changed += 1;
+  }
+  return changed;
 }

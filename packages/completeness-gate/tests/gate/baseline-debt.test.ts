@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — baseline debt scoping (F-SB-04): the baseline scan sees the planted marker with the same rule id a diff audit uses
 import { describe, expect, it } from "vitest";
 import {
   baselineDebtFingerprint,

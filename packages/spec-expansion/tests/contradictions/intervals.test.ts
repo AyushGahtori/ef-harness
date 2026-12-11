@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — interval conflicts: flags 10:45 before an 11:00 cutoff using minutes-of-day
 import { describe, expect, it } from "vitest";
 import { IntervalConflictDetector, type IntervalSource } from "../../src/contradictions/index.js";
 

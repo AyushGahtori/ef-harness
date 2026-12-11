@@ -1,49 +1,130 @@
 import type { AssembledPlan } from "./assemble.js";
 import type { GoldTask } from "./types.js";
 
-export function renderImplementationTasks(plan: AssembledPlan): string {
-  const numbered = plan.tasks;
-  const last = numbered.at(-1)?.number ?? 0;
+export interface DocFile {
+  readonly path: string;
+  readonly body: string;
+}
+
+/** The index (shared rules once, then a table) and one file per task under `tasks/`. */
+export interface TaskDocuments {
+  readonly index: string;
+  readonly files: readonly DocFile[];
+}
+
+/** Task numbers are at least three digits, and as wide as the task count needs. */
+export function taskNumberWidth(count: number): number {
+  return Math.max(3, String(count).length);
+}
+
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+
+/** `[a-z0-9-]` only, at most 50 characters, and never a Windows device name. */
+export function taskSlug(id: string): string {
+  const base = id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50).replace(/-+$/g, "");
+  const slug = base.length > 0 ? base : "task";
+  return RESERVED_NAME.test(slug) ? `${slug}-task` : slug;
+}
+
+/** `NNN-<slug>.md`: the number makes every file name unique, so the slug cannot collide. */
+export function taskFileName(number: number, id: string, width: number): string {
+  return `${String(number).padStart(width, "0")}-${taskSlug(id)}.md`;
+}
+
+interface Context {
+  readonly plan: AssembledPlan;
+  readonly width: number;
+  readonly numberOf: ReadonlyMap<string, number>;
+  readonly fileOf: ReadonlyMap<string, string>;
+}
+
+export function renderImplementationTasks(plan: AssembledPlan): TaskDocuments {
+  const width = taskNumberWidth(plan.tasks.length);
+  const numberOf = new Map(plan.tasks.map((task) => [task.id, task.number ?? 0] as const));
+  const fileOf = new Map(plan.tasks.map((task) => [task.id, taskFileName(task.number ?? 0, task.id, width)] as const));
+  const context: Context = { plan, width, numberOf, fileOf };
+  return {
+    index: renderIndex(context),
+    files: plan.tasks.map((task) => ({ path: `tasks/${fileOf.get(task.id) ?? ""}`, body: renderTaskFile(context, task) })),
+  };
+}
+
+const tick = (value: string): string => `\`${value}\``;
+const cell = (value: string): string => value.replaceAll("|", "\\|");
+
+function padOf(context: Context): (value: number) => string {
+  return (value: number): string => String(value).padStart(context.width, "0");
+}
+
+function renderIndex(context: Context): string {
+  const { plan } = context;
+  const pad = padOf(context);
+  const last = plan.tasks.at(-1)?.number ?? 0;
   const lines = [
     "# Implementation tasks",
     "",
     "## Purpose And Scope",
     "",
-    `Tasks Task 001 through Task ${pad(last)}. ${String(plan.features.length)} active features.`,
+    `Tasks ${pad(1)} through ${pad(last)}, one file each under [tasks/](tasks/). ${String(plan.features.length)} active features.`,
     "",
-    "## Architectural Ground Truth And Non-Negotiable Invariants",
+    "## Shared Rules",
+    "",
+    "Every task follows these rules. The task files do not repeat them.",
+    "",
+    "### Architectural Ground Truth And Non-Negotiable Invariants",
     "",
     ...plan.conventions.map((item) => `- ${item}`),
     plan.errorEnvelope.length > 0 ? `- Error envelope: ${plan.errorEnvelope}` : "- Use the shared error envelope.",
     "",
-    "## Multi-Agent Git Worktree, Branch And Harmony Protocol",
+    "### Multi-Agent Git Worktree, Branch And Harmony Protocol",
     "",
     "Each task uses branch `task/NNN-<slug>`, commits only on that branch, and writes `.agent-handoffs/task-NNN.md`.",
+    "Run the task's own tests and `pnpm exec tsc --noEmit` before handing off.",
     "",
-    "## Target Code Map",
+    "### Target Code Map",
     "",
     ...plan.features.map((feature) => `- ${feature.id}`),
     "",
-    "## Complete Traceability Matrix",
+    "### Complete Traceability Matrix",
     "",
     ...plan.entities.map((entity) => `- ${entity.table} owned by ${entity.owner}`),
     "",
     "## Tasks",
     "",
+    "| Task | Title | Wave | Level | Depends on | File |",
+    "| --- | --- | --- | --- | --- | --- |",
   ];
-  for (const task of numbered) lines.push(renderTask(plan, task.number ?? 0, task), "");
+  for (const task of plan.tasks) {
+    const file = context.fileOf.get(task.id) ?? "";
+    lines.push(
+      `| ${pad(task.number ?? 0)} | ${cell(task.title)} | ${String(task.wave)} | ${task.level} | ${indexDependsOn(context, task)} | [${file}](tasks/${file}) |`,
+    );
+  }
+  lines.push("");
   return lines.join("\n");
 }
 
-function dependsOnText(task: GoldTask): string {
+/** Numbers only, for the index table; an unknown dependency is named, never hidden. */
+function indexDependsOn(context: Context, task: GoldTask): string {
+  const pad = padOf(context);
+  const deps = task.deps ?? task.dependsOn.map((id) => ({ id, number: null as number | null }));
+  if (deps.length === 0) return "none";
+  return deps.map((dep) => (dep.number === null ? `unresolved: ${dep.id}` : pad(dep.number))).join(", ");
+}
+
+/** A dependency as a link to its own task file; an unknown one stays as plain text. */
+function dependsOnLinks(context: Context, task: GoldTask): string {
+  const pad = padOf(context);
   const deps = task.deps ?? task.dependsOn.map((id) => ({ id, number: null as number | null }));
   if (deps.length === 0) return "none";
   return deps
-    .map((dep) => (dep.number === null ? `unresolved: ${dep.id}` : `Task ${pad(dep.number)} (${dep.id})`))
+    .map((dep) => {
+      if (dep.number === null) return `unresolved: ${dep.id}`;
+      const file = context.fileOf.get(dep.id);
+      return file === undefined ? `Task ${pad(dep.number)} (${dep.id})` : `[Task ${pad(dep.number)} (${dep.id})](${file})`;
+    })
     .join(", ");
 }
-
-const tick = (value: string): string => `\`${value}\``;
 
 /** Path to type-check or test with: the check's own test file when it names one, else the feature's test folder. */
 function testTarget(task: GoldTask): string {
@@ -56,12 +137,16 @@ function testTarget(task: GoldTask): string {
   return feature === "" ? "tests" : feature.replace(/^src\//, "tests/");
 }
 
-function renderTask(plan: AssembledPlan, number: number, task: GoldTask): string {
+function renderTaskFile(context: Context, task: GoldTask): string {
+  const { plan } = context;
+  const pad = padOf(context);
+  const number = task.number ?? 0;
   const label = `Task ${pad(number)}`;
-  const byId = new Map(plan.tasks.map((item) => [item.id, item.number ?? 0] as const));
+  const branch = `task/${pad(number)}-${taskSlug(task.id)}`;
   const ref = (id: string): string => {
-    const n = byId.get(id);
-    return n === undefined || n === 0 ? id : `Task ${pad(n)} (${id})`;
+    const n = context.numberOf.get(id);
+    const file = context.fileOf.get(id);
+    return n === undefined || n === 0 || file === undefined ? id : `[Task ${pad(n)} (${id})](${file})`;
   };
   const detail = task.detail;
   const consumers = (detail?.handoff_to ?? []).map((item) => ref(item.task));
@@ -80,11 +165,15 @@ function renderTask(plan: AssembledPlan, number: number, task: GoldTask): string
     "",
     `- Task ID & Wave: ${label} / wave ${String(task.wave)} (${task.id})`,
     `- Level: ${task.level}`,
-    `- Depends On: ${dependsOnText(task)}`,
-    `- Git Branch: task/${pad(number)}-${slug(task.id)}`,
+    `- Depends On: ${dependsOnLinks(context, task)}`,
+    `- Git Branch: ${branch}`,
     `- Owned Write Scope: ${task.writeScope.length === 0 ? "see feature root" : task.writeScope.map(tick).join(", ")}`,
     contractsLine,
     ...(entities.length > 0 ? [`- Entities Touched: ${entities.join(", ")}`] : []),
+    "",
+    "#### Goal",
+    "",
+    task.goal.length > 0 ? task.goal : `${task.title}.`,
     "",
     "#### Scope And Implementation Requirements",
     "",
@@ -125,7 +214,7 @@ function renderTask(plan: AssembledPlan, number: number, task: GoldTask): string
     "",
     "#### Multi-Agent Harmony And Branch Isolation",
     "",
-    `- Commit only on task/${pad(number)}-${slug(task.id)} and record the handoff at .agent-handoffs/task-${pad(number)}.md.`,
+    `- Commit only on ${branch} and record the handoff at .agent-handoffs/task-${pad(number)}.md.`,
     ...(detail && detail.handoff_to.length > 0
       ? detail.handoff_to.map((item) => `- Handoff to ${ref(item.task)}: it ${item.what}.`)
       : [`- Handoff: none. No task depends on ${label}${task.type === "feature_integration" || task.type === "completion" ? ", because it closes its feature or the whole build" : ", so its result is read only through its own checks"}.`]),
@@ -135,15 +224,10 @@ function renderTask(plan: AssembledPlan, number: number, task: GoldTask): string
     ...(task.expectedOutputs ?? []).map((output) => `- Confirm after the steps run: Expected output exists: ${tick(output)}`),
     ...task.checks.map((check) => `- ${check.id} (${check.kind}) ${tick(check.entryPoint)} ${check.exportName} input: ${check.input} expected: ${check.expected} ${tick(check.assertion)}`),
     `- Run ${tick(`pnpm exec vitest run ${testTarget(task)}`)} and ${tick("pnpm exec tsc --noEmit")}; both must pass.`,
-    `- Acceptance: ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
+    `- Acceptance (definition of done): ${detail?.acceptance ?? `${task.title} is complete when its checks pass.`}`,
+    "",
+    `Index: [IMPLEMENTATION_TASKS.md](../IMPLEMENTATION_TASKS.md).`,
+    "",
   ];
   return lines.filter((line) => line !== undefined).join("\n");
-}
-
-function pad(value: number): string {
-  return String(value).padStart(3, "0");
-}
-
-function slug(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "task";
 }

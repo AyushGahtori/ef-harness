@@ -1,6 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
+import { attemptLayout, checkoutAttemptFolder, disposeAttemptFolder } from "@ef-harness/sandbox";
 import { TOKEN_ROLE_NAMES } from "./foundation-files.js";
 import { GitIntegrationRepo } from "./git-repo.js";
 import { captureStyleguidePair } from "./screenshot.js";
@@ -57,6 +61,20 @@ interface Sink {
   lockfileHash: string;
 }
 
+/** Removes the Gate 0 attempt: its git worktree registration, its sealed siblings, and the owned temp root. */
+function removeAttemptCheckout(repoRoot: string, attemptRoot: string, attemptId: string, owned: string): void {
+  const layout = attemptLayout(attemptRoot, attemptId);
+  for (const args of [["worktree", "remove", "--force", layout.worktreePath], ["worktree", "prune"]]) {
+    try {
+      execFileSync("git", ["-C", repoRoot, ...args], { stdio: "pipe" });
+    } catch {
+      // Not registered (checkout failed before git ran) or already removed. The directory cleanup below still runs.
+    }
+  }
+  disposeAttemptFolder(layout);
+  fs.rmSync(owned, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+}
+
 /**
  * Foundation Gate 0. Wave 1 stays blocked until every active proof is green:
  * typecheck, lint, build, smoke, test-env teardown, migrations, styleguide,
@@ -75,7 +93,48 @@ export class FoundationGate0Verifier {
     },
   ) {}
 
-  async verify(input: Gate0VerifyInput): Promise<Gate0Evaluation> {
+  /** One verification at a time, so the attempt folder that `workdir` names is never shared between runs. */
+  private queue: Promise<unknown> = Promise.resolve();
+  /** The sealed attempt folder that commands and the baseline run in during one `verify` call. */
+  private workdir: string | null = null;
+
+  verify(input: Gate0VerifyInput): Promise<Gate0Evaluation> {
+    const run = this.queue.then(() => this.verifyInAttempt(input));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Gate 0 never runs commands in the repository the user owns (a brownfield repo is refused by the sandbox). HEAD is
+   * checked out into a fresh attempt folder: prepared empty and marked by the sandbox helper, filled by git, sealed.
+   * The folder is removed after the verdict.
+   */
+  private async verifyInAttempt(input: Gate0VerifyInput): Promise<Gate0Evaluation> {
+    const owned = fs.mkdtempSync(path.join(os.tmpdir(), "ef-p0-gate0-"));
+    const attemptRoot = path.join(owned, "attempts");
+    const attemptId = `gate0-${randomBytes(8).toString("hex")}`;
+    try {
+      const sealed = await checkoutAttemptFolder({
+        attemptRoot,
+        attemptId,
+        fill: async (worktree) => {
+          execFileSync("git", ["-C", this.deps.repo.root, "worktree", "add", "--detach", worktree, "HEAD"], { stdio: "pipe" });
+        },
+      });
+      this.workdir = sealed.worktreePath;
+      return await this.verifyIn(input);
+    } finally {
+      this.workdir = null;
+      removeAttemptCheckout(this.deps.repo.root, attemptRoot, attemptId, owned);
+    }
+  }
+
+  private requireWorkdir(): string {
+    if (this.workdir === null) throw new Error("Gate 0 commands run only inside a sealed attempt folder");
+    return this.workdir;
+  }
+
+  private async verifyIn(input: Gate0VerifyInput): Promise<Gate0Evaluation> {
     const active = new Set(input.activeTaskIds);
     const sink = emptySink();
     const entry = discoverEntry(this.deps.repo.root);
@@ -183,7 +242,7 @@ export class FoundationGate0Verifier {
     stdoutNeedle?: string,
   ): Promise<void> {
     const started = Date.now();
-    const outcome = await this.deps.commands.run({ id, display, argv }, this.deps.repo.root);
+    const outcome = await this.deps.commands.run({ id, display, argv }, this.requireWorkdir());
     sink.commands.push({
       id,
       command: display,
@@ -393,7 +452,7 @@ export class FoundationGate0Verifier {
       return;
     }
     const started = Date.now();
-    const report = await input.baseline.run(this.deps.repo.root);
+    const report = await input.baseline.run(this.requireWorkdir());
     const failures = report.results.filter((result) => result.status === "fail");
     // A failure the repo already had, or lint (which never blocks), is reported but cannot fail Gate 0.
     const quarantine = failures.filter((result) => result.preExisting || result.advisory === true).map((result) => result.id);

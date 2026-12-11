@@ -52,6 +52,16 @@ export class BrownfieldL0RepoScanner {
     );
   }
 
+  /**
+   * Stores a result produced by collectL0Snapshot (run off the daemon's loop): the same cache and observed-fact writes
+   * scan() does at its end, so a collected pass and a direct scan leave the same state behind.
+   */
+  persistCollected(collected: { readonly result: L0ScanResult; readonly dirtyMtimes: readonly number[] }): void {
+    const hash = this.persister.computeSnapshotHash(collected.result.headSha, collected.dirtyMtimes);
+    this.persister.saveCache(hash, collected.result);
+    this.persister.persistObservedFacts(collected.result);
+  }
+
   scan(options: BrownfieldL0ScanOptions): L0ScanResult {
     const started = performance.now();
     const root = path.resolve(options.repoRoot);
@@ -112,7 +122,7 @@ export class BrownfieldL0RepoScanner {
   }
 }
 
-function collectDirtyMtimes(root: string, isGit: boolean, git: MinGitRepoInspectorPort): number[] {
+export function collectDirtyMtimes(root: string, isGit: boolean, git: MinGitRepoInspectorPort): number[] {
   if (!isGit) return [];
   const mtimes: number[] = [];
   for (const rel of git.statusPaths(root)) {

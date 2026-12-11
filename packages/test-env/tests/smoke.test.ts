@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — @ef-harness/test-env: publishes a stable package identity
 import { describe, expect, it } from "vitest";
 import { layer, packageName } from "../src/index.js";
 

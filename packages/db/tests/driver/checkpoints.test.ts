@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestClock } from "@ef-harness/test-kit";
 import { openDatabase, WalCheckpointScheduler } from "../../src/driver/index.js";
 import { tempDatabaseDir } from "./temp.js";
 
@@ -6,6 +7,7 @@ const opened: Array<{ close: () => void }> = [];
 const temps: Array<{ cleanup: () => void }> = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const db of opened.splice(0)) db.close();
   for (const temp of temps.splice(0)) temp.cleanup();
 });
@@ -38,6 +40,7 @@ describe("WAL checkpoint scheduler", () => {
   });
 
   it("fires PASSIVE from the timer and truncates the WAL file when the writer closes", async () => {
+    const clock = useTestClock();
     const temp = trackTemp();
     const location = temp.file("state.db");
     const db = openDatabase({ location, role: "state" });
@@ -49,7 +52,7 @@ describe("WAL checkpoint scheduler", () => {
     });
     db.exec("CREATE TABLE docs(id INTEGER PRIMARY KEY, body TEXT)");
     db.run("INSERT INTO docs(body) VALUES ('wal')");
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await clock.advance(80);
     expect(scheduler.checkpoints).toContain("PASSIVE");
     db.close();
     const { existsSync, statSync } = await import("node:fs");

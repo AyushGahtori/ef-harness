@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — BrandAssetRegistry and Phase 0 emission: stores a sanitized asset in CAS and a brand_asset node in state.db
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -131,7 +132,7 @@ describe("BrandAssetRegistry and Phase 0 emission", () => {
     );
     expect(findings.map((finding) => finding.reason)).toEqual(["stock-cdn", "broken-relative-path"]);
     expect(findings[0]?.message).toContain("BRAND_ASSETS");
-  }, 20_000);
+  });
 });
 
 async function openRegistry(designSystem?: DesignSystemScaffoldBuilderPort): Promise<BrandAssetRegistry> {

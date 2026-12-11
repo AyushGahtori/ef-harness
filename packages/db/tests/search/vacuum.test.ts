@@ -1,3 +1,4 @@
+// covers: AREA-DB — vacuum rowid stability
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";

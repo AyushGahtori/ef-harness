@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — ship-deploy C71 wire: exports the six ship-deploy modules
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

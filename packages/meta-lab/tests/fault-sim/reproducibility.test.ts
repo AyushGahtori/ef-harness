@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — fault-sim reproducibility: replays an identical fault trace for the same seed
 import { describe, expect, it } from "vitest";
 import { faultTraceIdentical, FullDaemonFaultSimulator } from "../../src/fault-sim/index.js";
 
@@ -13,6 +14,5 @@ describe("fault-sim reproducibility", () => {
     expect(first.traceHash).toBe(second.traceHash);
     expect(first.passed).toBe(true);
     },
-    30_000,
   );
 });

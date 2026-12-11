@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+// covers: AREA-DICTATION — retraction, OS fallback, audio retention, and devices: strike-through previews the preceding clause and stays reversible
+import { afterEach, describe, expect, it } from "vitest";
 import {
   DOWNLOAD_LOCAL_WHISPER,
   MIC_DISCONNECTED,
@@ -6,7 +7,9 @@ import {
   buildWhisperCppArgs,
   selectWhisperModel,
 } from "../../src/stt/index.js";
-import { createSession, silencePcm, speechPcm, words } from "./support.js";
+import { createSession, silencePcm, speechPcm, stopSessionEngines, words } from "./support.js";
+
+afterEach(stopSessionEngines);
 
 describe("retraction, OS fallback, audio retention, and devices", () => {
   it("strike-through previews the preceding clause and stays reversible", async () => {

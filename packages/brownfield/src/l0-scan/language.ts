@@ -43,4 +43,14 @@ const ALWAYS_SKIP = new Set([
   "vendor",
   "__pycache__",
   "target",
+  // Build outputs, caches and tool folders: never source the architecture is read from.
+  "out",
+  "coverage",
+  ".turbo",
+  ".cache",
+  ".nuxt",
+  ".svelte-kit",
+  ".venv",
+  "venv",
+  ".parcel-cache",
 ]);

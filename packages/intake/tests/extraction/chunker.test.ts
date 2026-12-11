@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — StructuralDocumentChunker: keeps every sentence locator aligned with the normalized document
 import { describe, expect, it } from "vitest";
 import { StructuralDocumentChunker } from "../../src/extraction/chunker.js";
 import { assembleNormalizedDocument } from "../../src/extraction/document.js";

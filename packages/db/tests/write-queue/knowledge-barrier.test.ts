@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestClock } from "@ef-harness/test-kit";
 
 import { CoordinatorWriteQueue, canonicalQuery } from "../../src/write-queue/index.js";
 import { openState, scalar, type OpenedState } from "./state-db.js";
@@ -45,6 +46,7 @@ const openDatabases: OpenedState[] = [];
 const queues: CoordinatorWriteQueue[] = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
   for (const queue of queues.splice(0)) await queue.drainAndClose();
   for (const opened of openDatabases.splice(0)) opened.close();
 });
@@ -164,6 +166,7 @@ describe("write-queue knowledge barrier", () => {
   });
 
   it("keeps a committed barrier receipt when post-commit propagation throws, then retries", async () => {
+    const clock = useTestClock();
     const opened = openState({ extraSql: KNOWLEDGE_DDL });
     openDatabases.push(opened);
     const logs: string[] = [];
@@ -192,7 +195,7 @@ describe("write-queue knowledge barrier", () => {
     });
     expect(receipt.result.version).toBe(2);
     expect(logs).toContain("knowledge_propagation_failed");
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await clock.advance(80);
     expect(calls).toBeGreaterThanOrEqual(2);
     expect(scalar(opened.database, "SELECT version AS n FROM nodes WHERE id = 'R17'")).toBe(2);
   });

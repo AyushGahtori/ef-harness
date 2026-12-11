@@ -1,3 +1,4 @@
+// covers: AREA-IPC — credit window and channel priority
 import { describe, expect, it } from "vitest";
 import { BinaryStreamManager } from "../../src/streams/binary-stream-manager.js";
 import { CHUNK_BYTES, EMPTY_SHA256 } from "../../src/streams/constants.js";

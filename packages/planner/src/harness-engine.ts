@@ -8,8 +8,6 @@ export interface OpenHarnessRunEngineOptions {
   readonly artifactRoot?: string;
   /** Already probed selector. Isolation is always attached. */
   readonly isolation?: SandboxTierSelector;
-  /** Explicit opt-in used only when `isolation` is omitted. */
-  readonly runUnsandboxed?: boolean;
 }
 
 /** A sandboxed command engine with a private telemetry file so parallel tests do not share one database. */
@@ -21,9 +19,7 @@ export function openHarnessRunEngine(options: OpenHarnessRunEngineOptions = {}):
     artifactRoot: options.artifactRoot ?? path.join(root!, "artifacts"),
     isolation:
       options.isolation ??
-      createHostSandboxSelector({
-        settings: { runUnsandboxed: options.runUnsandboxed === true, pinTierDForLinuxParity: false },
-      }),
+      createHostSandboxSelector(),
   });
   if (root) {
     const originalClose = engine.close.bind(engine);

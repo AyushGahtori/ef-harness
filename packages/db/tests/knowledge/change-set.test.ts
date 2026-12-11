@@ -1,3 +1,4 @@
+// covers: AREA-DB — knowledge change sets
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DanglingReferenceError,

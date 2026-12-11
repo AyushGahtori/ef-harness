@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — selector performance: selects a batch from 500 questions and 1000 criteria in under 5 ms
 import { describe, expect, it } from "vitest";
 import {
   GreedyQuestionSelector,

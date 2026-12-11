@@ -1,3 +1,4 @@
+// covers: AREA-TESTENV — sqlite bulk load: keeps foreign keys enabled and preserves boundaries
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {

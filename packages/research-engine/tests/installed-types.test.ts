@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — InstalledTypeApiVerifier: confirms real exports from fixture .d.ts files and overrides stale web docs
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

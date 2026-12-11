@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — post-deploy rollback policy and shipped receipt: does not dispatch a rollback when the effect ledger refuses to dispatch
 import { afterEach, describe, expect, it } from "vitest";
 import {
   EnvironmentRollbackPolicyController,

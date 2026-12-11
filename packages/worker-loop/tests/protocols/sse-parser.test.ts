@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — SseByteParser: reassembles JSON and UTF-8 characters split one byte at a time
 import { describe, expect, it } from "vitest";
 import { SseByteParser } from "../../src/protocols/index.js";
 

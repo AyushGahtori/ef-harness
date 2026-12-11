@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — force push guard: forbids blind force push on harness-state
 import { describe, expect, it } from "vitest";
 
 import { ForcePushForbiddenError, assertHarnessStatePushAllowed } from "../../src/rehydration/index.js";

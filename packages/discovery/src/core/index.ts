@@ -33,8 +33,40 @@ export {
   InvalidRubricMapError,
   UnknownQuestionError,
 } from "./errors.js";
-export type { KnowledgeGraphRepo } from "./knowledge-graph-port.js";
+export type { KnowledgeGraphRepo, ListTurnsOptions } from "./knowledge-graph-port.js";
 export { LocalSqliteKnowledgeGraph } from "./local-sqlite-knowledge-graph.js";
+export { claimLegacyTurnsStatement, turnThreadScope } from "./turn-thread-scope.js";
+export {
+  BRIEF_SENSITIVE_CRITERIA,
+  REPLACEABLE_BRIEF_CRITERIA,
+  briefCreditGate,
+  describePlanningChange,
+  evidenceTurnIds,
+  isProductBrief,
+  isTaskInstruction,
+  retireBriefScopedDecisions,
+  shouldAskWhichProduct,
+  WHICH_PRODUCT_QUESTION,
+  type BriefCreditGate,
+} from "./brief-detection.js";
+export {
+  EF_OWN_FOLDER_ENTRIES,
+  EXISTING_CODE_CRITERION,
+  EXISTING_CODE_DECISION_ID,
+  EXISTING_CODE_QUESTION,
+  EXISTING_CODE_QUESTION_NO_FILES,
+  briefMentionsExistingCode,
+  existingCodeQuestion,
+  isCrowdedFolder,
+  parseExistingCodeAnswer,
+  settleExistingCodeAnswer,
+  type ExistingCodeAnswerResult,
+  type ExistingCodeChoice,
+  type ExistingCodeScan,
+  TOO_BROAD_LINE,
+  type ExistingCodePorts,
+  type ExistingCodeState,
+} from "./existing-code.js";
 export {
   DeterministicOpeningReviewer,
   type OpeningReview,

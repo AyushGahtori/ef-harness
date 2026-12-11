@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — @ef-harness/governor: publishes a stable package identity
 import { describe, expect, it } from "vitest";
 import {
   AttestedVsVerifiedBadgePolicy,

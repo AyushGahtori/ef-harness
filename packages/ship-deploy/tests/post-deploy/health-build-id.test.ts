@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — post-deploy health and build id: accepts a loopback 200 whose JSON build id matches the expected commit
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DevArtifactLeakError,

@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — canary quarantine harness: rejects a subtle process.env logging lure and promotes a clean skill
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

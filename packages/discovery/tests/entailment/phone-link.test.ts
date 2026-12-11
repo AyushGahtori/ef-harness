@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — Review Area B phone-link entailment: accepts mobile web and leaves offline and native open for both phone quotes
 import { describe, expect, it } from "vitest";
 import {
   earnsReadinessCredit,

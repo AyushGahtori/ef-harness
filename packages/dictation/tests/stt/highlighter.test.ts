@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+// covers: AREA-DICTATION — amber low-confidence critical spans: underlines the unsure negation and time and ignores the rest of the sentence
+import { afterEach, describe, expect, it } from "vitest";
 import { LOW_CONFIDENCE_P, LowConfidenceCriticalSpanHighlighter, VERIFY_OR_EDIT } from "../../src/stt/index.js";
 import { MemoryVocabulary } from "../../src/stt/index.js";
 import type { HypothesisToken } from "../../src/stt/index.js";
-import { createSession, speechPcm } from "./support.js";
+import { createSession, speechPcm, stopSessionEngines } from "./support.js";
+
+afterEach(stopSessionEngines);
 
 function token(text: string, probability: number, semanticClass?: HypothesisToken["semanticClass"]): HypothesisToken {
   if (semanticClass === undefined) return { text, probability };

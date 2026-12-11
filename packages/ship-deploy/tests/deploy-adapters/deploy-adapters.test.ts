@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — NameOnlySyncEnvController: emits name-only diffs with zero secret bytes in approval lines
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {

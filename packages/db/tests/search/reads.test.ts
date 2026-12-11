@@ -1,3 +1,4 @@
+// covers: AREA-DB — negative search reads
 import { afterEach, describe, expect, it } from "vitest";
 import { computeResultSetHash } from "../../src/search/canonical.js";
 import { SearchReadLimitReached } from "../../src/search/errors.js";

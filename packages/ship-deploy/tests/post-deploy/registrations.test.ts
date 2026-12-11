@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — post-deploy external registration receipts: prints copyable webhook values and records verified versus attested honestly
 import { describe, expect, it } from "vitest";
 import {
   ExternalRegistrationReceiptManager,

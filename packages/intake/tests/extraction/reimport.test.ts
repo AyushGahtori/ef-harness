@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — re-import diff mode: extracts only modified and new sections and feeds the deltas to hybrid revision
 import { describe, expect, it } from "vitest";
 import { assembleNormalizedDocument } from "../../src/extraction/document.js";
 import { FakeModelAdapter } from "../../src/extraction/fake-model.js";

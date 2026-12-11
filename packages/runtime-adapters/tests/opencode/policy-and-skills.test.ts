@@ -1,7 +1,9 @@
+// covers: AREA-RUNTIME — localdeterministicsupervisionpolicyengine
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { steppingClock } from "../support/clock.js";
 import {
   LocalDeterministicSupervisionPolicyEngine,
   OpenCodeSkillMounter,
@@ -27,7 +29,7 @@ function worktree(): string {
 describe("LocalDeterministicSupervisionPolicyEngine", () => {
   it("allows in-scope edits, denies escapes, and answers in under 2 ms once warm", () => {
     const dir = worktree();
-    const engine = new LocalDeterministicSupervisionPolicyEngine();
+    const engine = new LocalDeterministicSupervisionPolicyEngine({ now: steppingClock(0.5) });
     engine.warm(dir);
     const outside = engine.decide({
       worktreePath: dir,
@@ -75,7 +77,7 @@ describe("LocalDeterministicSupervisionPolicyEngine", () => {
       repeatCount: 1,
     });
     expect(bash.decision).toBe("deny");
-    expect(bash.reason).toContain("harness.run");
+    expect(bash.reason).toContain("answered by the host");
     const web = engine.decide({
       worktreePath: dir,
       writeScope: ["src/**"],

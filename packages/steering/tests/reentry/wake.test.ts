@@ -1,3 +1,4 @@
+// covers: AREA-STEER — reconcileAfterWake: classifies a short wake, a 30 minute boundary, and a long or changed wake
 import { describe, expect, it } from "vitest";
 import {
   ColdOpenReconciler,

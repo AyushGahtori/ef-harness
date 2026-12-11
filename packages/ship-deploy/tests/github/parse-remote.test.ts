@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — parseGitHubRemote: parses https remotes
 import { describe, expect, it } from "vitest";
 import { containsEmbeddedToken, parseGitHubRemote } from "../../src/github/parse-remote.js";
 

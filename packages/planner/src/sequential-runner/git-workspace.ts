@@ -1,7 +1,25 @@
+import { createHash, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { type DependencyOptions, DependencyPool, populateWorktree } from "./dependency-pool.js";
+import type { PopulationResult } from "./dependency-population.js";
+import type { WorkspacePort } from "./workspace-port.js";
+import {
+  ATTEMPT_LOCK_SUFFIX,
+  ATTEMPT_MARKER_SUFFIX,
+  ATTEMPT_ROOT_SENTINEL,
+  ATTEMPT_TEMP_SUFFIX,
+  attemptLayout,
+  checkoutAttemptFolder,
+  detachedRemovalAvailable,
+  disposeAttemptFolder,
+  releaseAttemptFolderMarks,
+  removeTreeWithRetry,
+  scheduleAttemptTreeRemoval,
+  type DetachedRemoval,
+} from "@ef-harness/sandbox";
 
 interface GitResult {
   status: number;
@@ -9,11 +27,85 @@ interface GitResult {
   stderr: string;
 }
 
-export class GitWorkspace {
+const ATTEMPT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const ATTEMPT_SIBLING_SUFFIXES = [ATTEMPT_TEMP_SUFFIX, ATTEMPT_MARKER_SUFFIX, ATTEMPT_LOCK_SUFFIX] as const;
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** True when `candidate` is nested inside `root`. A sibling that only shares the path prefix is outside. */
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const resolvedRoot = path.resolve(root);
+  const resolvedChild = path.resolve(candidate);
+  const prefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`;
+  if (process.platform === "win32") return resolvedChild.toLowerCase().startsWith(prefix.toLowerCase());
+  return resolvedChild.startsWith(prefix);
+}
+
+
+/** The attempt id an entry under attempts/ belongs to: the worktree, or its sibling temp, marker or lock. */
+function attemptIdOfEntry(entry: string): string | null {
+  if (entry === ATTEMPT_ROOT_SENTINEL) return null;
+  for (const suffix of ATTEMPT_SIBLING_SUFFIXES) {
+    if (entry.endsWith(suffix)) {
+      const id = entry.slice(0, -suffix.length);
+      return ATTEMPT_ID.test(id) ? id : null;
+    }
+  }
+  return ATTEMPT_ID.test(entry) ? entry : null;
+}
+
+/**
+ * Attempt ids allow letters, digits, `_` and `-`. Slot names carry task ids, which contain dots, so the id is a readable
+ * prefix plus a digest of the full name. Deterministic: the same slot name always maps to the same attempt folder.
+ */
+export function attemptIdForSlot(slotName: string): string {
+  const readable = slotName.replace(/[^A-Za-z0-9_-]/g, "-").replace(/^[-_]+/, "").slice(0, 40) || "slot";
+  const digest = createHash("sha256").update(slotName).digest("hex").slice(0, 12);
+  return `${readable}-${digest}`;
+}
+
+/**
+ * Waits, bounded by `deadline`, for the detached removals in `removals` to delete their trees. A tree is no longer waited
+ * on once its child has exited: when the tree is still there, the leftover is logged and kept. Blocking waits use Atomics.wait,
+ * which does not run the event loop, so the child is checked with the process table, not with its exit event.
+ */
+export function waitForDetachedRemovals(
+  removals: ReadonlyMap<string, DetachedRemoval>,
+  deadline: number,
+  pause: (ms: number) => void = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  log: (message: string) => void = (message) => console.error(message),
+): void {
+  for (const [trash, removal] of removals) {
+    while (fs.existsSync(trash)) {
+      if (!removal.isRunning()) {
+        log(`detached removal exited, tree left: ${trash}`);
+        break;
+      }
+      if (Date.now() >= deadline) {
+        log(`detached removal still running at the wait bound, tree left: ${trash}`);
+        break;
+      }
+      pause(250);
+    }
+  }
+}
+
+export class GitWorkspace implements WorkspacePort {
   readonly slotRoot: string;
 
-  constructor(readonly repo: string, slotRoot?: string) {
+  /** Dependency population result per attempt worktree path, for diagnostics. Checkouts run concurrently, so one slot is not enough. */
+  private readonly populations = new Map<string, PopulationResult>();
+  /** Renamed-out attempt trees this instance handed to a detached removal. dispose() waits for exactly these. */
+  private readonly detachedTrash = new Map<string, DetachedRemoval>();
+  private readonly pool: DependencyPool | null;
+
+  constructor(readonly repo: string, slotRoot?: string, dependencies?: DependencyOptions) {
     this.slotRoot = slotRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), "ef095-slots-"));
+    this.pool = dependencies ? new DependencyPool(dependencies) : null;
+    // Every start sweeps. The hand-off does not wait, and sweepLeftoverRemovals logs instead of throwing.
+    this.sweepLeftoverRemovals();
   }
 
   init(): void {
@@ -29,29 +121,141 @@ export class GitWorkspace {
     this.must(["branch", name, from]);
   }
 
+  /**
+   * Deletes a local branch and reports whether it is gone. Callers remove the attempt worktree first. Forced (-D)
+   * because an attempt commit is not an ancestor of any integration branch, so git's merged check would keep it.
+   * A branch that is already gone returns false. A branch checked out in the repository itself is refused by git.
+   */
+  dropBranch(name: string): boolean {
+    if (this.git(["show-ref", "--verify", "--quiet", `refs/heads/${name}`]).status !== 0) return false;
+    return this.git(["branch", "-D", name]).status === 0;
+  }
+
+  /** The population result of the checkout that produced `worktreePath`, or null when none ran. */
+  populationFor(worktreePath: string): PopulationResult | null {
+    return this.populations.get(worktreePath) ?? null;
+  }
+
+  /**
+   * Deletes every harness/t attempt ref except the `keep` set. Attempt refs of a feature that is accepted but not yet merged
+   * are passed in `keep`. Anything else is residue from an earlier process (a crash, or a feature refused after its accepted
+   * attempt), so it is swept at the start of a build.
+   */
+  sweepAttemptBranches(keep: ReadonlySet<string> = new Set()): number {
+    const listed = this.git(["for-each-ref", "--format=%(refname:short)", "refs/heads/harness/t"]);
+    if (listed.status !== 0) return 0;
+    let removed = 0;
+    for (const name of listed.stdout.split(/\r?\n/).filter((line) => line.length > 0)) {
+      if (keep.has(name)) continue;
+      if (this.dropBranch(name)) removed++;
+    }
+    return removed;
+  }
+
   head(ref: string): string {
     return this.must(["rev-parse", ref]).stdout.trim();
   }
 
-  checkout(ref: string, slotName: string): string {
+  /**
+   * Checks `ref` out into a fresh attempt folder under `<slotRoot>/attempts`. The sandbox helper prepares the folder
+   * EMPTY and applies the Tier C marks, this app fills it with `git worktree add`, and the helper seals it. Sandboxed
+   * commands run only in a folder prepared this way, never in the repository itself.
+   */
+  async checkout(ref: string, slotName: string): Promise<string> {
+    const attemptRoot = path.join(this.slotRoot, "attempts");
+    const attemptId = attemptIdForSlot(slotName);
+    // Each checkout is a fresh attempt: drop an earlier slot and its sealed record before preparing.
+    this.removeSlot(attemptLayout(attemptRoot, attemptId).worktreePath);
+    // The warm-pool refills pause for the whole checkout, so no install competes with worktree add or the seal.
+    this.pool?.hold();
+    try {
+      const sealed = await checkoutAttemptFolder({
+        attemptRoot,
+        attemptId,
+        fill: async (worktree) => {
+          // checkout.workers=0 writes the files on every CPU: about 1.5 s against 4 s for one worker on a 5.4k-file repo.
+          this.must(["-c", "checkout.workers=0", "worktree", "add", "--detach", worktree, ref]);
+          // Dependencies arrive before the seal, as Medium-integrity trees renamed in from outside the Low tree.
+          if (this.pool !== null) this.populations.set(worktree, await populateWorktree(worktree, this.pool));
+        },
+      });
+      return sealed.worktreePath;
+    } finally {
+      this.pool?.release();
+    }
+  }
+
+  /** Host-only merge slot. Git runs here, never a sandboxed command, so it is neither prepared nor marked. */
+  private plainCheckout(ref: string, slotName: string): string {
     const slot = path.join(this.slotRoot, slotName);
-    fs.rmSync(slot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+    removeTreeWithRetry(slot);
     fs.mkdirSync(this.slotRoot, { recursive: true });
     this.must(["worktree", "add", "--detach", slot, ref]);
     return slot;
   }
 
+  /**
+   * Takes an attempt worktree off the checkout path. The worktree is renamed out of the slot folder (one rename, no ACL
+   * write), git forgets it, and a detached process releases the Tier C marks and deletes the tree in the background. The
+   * release walks every object in the tree, so the caller never waits for it. Returns false when the rename is refused:
+   * the caller then removes the tree in place, as before.
+   */
+  private detachAttempt(attemptRoot: string, id: string, resolved: string): boolean {
+    if (fs.existsSync(resolved)) {
+      const trashRoot = `${this.slotRoot}-removing`;
+      // No removal script means no detached delete: leave the tree where it is and let the caller remove it in place.
+      if (!detachedRemovalAvailable()) {
+        console.error(`GitWorkspace: detached removal script missing, tree left in place: ${resolved}`);
+        return false;
+      }
+      const trash = path.join(trashRoot, randomBytes(6).toString("hex"));
+      try {
+        fs.mkdirSync(trashRoot, { recursive: true });
+        fs.renameSync(resolved, trash);
+      } catch {
+        return false;
+      }
+      let removal: DetachedRemoval;
+      try {
+        removal = scheduleAttemptTreeRemoval(trash);
+      } catch (error) {
+        // The child could not start: put the tree back where it was and let the caller remove it in place.
+        fs.renameSync(trash, resolved);
+        console.error(`GitWorkspace: detached removal did not start, tree restored: ${resolved}: ${errorText(error)}`);
+        return false;
+      }
+      this.git(["worktree", "prune"]);
+      this.detachedTrash.set(trash, removal);
+    } else {
+      this.git(["worktree", "prune"]);
+    }
+    // The temp folder, marker and lock are small and carry no user deny, so they are removed here.
+    disposeAttemptFolder(attemptLayout(attemptRoot, id), undefined, { releaseMarks: false });
+    return true;
+  }
+
   removeSlot(slot: string): void {
     if (!slot) return;
-    let removed = this.git(["worktree", "remove", "--force", slot]);
+    const resolved = path.resolve(slot);
+    const attemptRoot = path.dirname(resolved);
+    const id = path.basename(resolved);
+    const isAttempt = path.basename(attemptRoot) === "attempts" && ATTEMPT_ID.test(id);
+    if (isAttempt && this.detachAttempt(attemptRoot, id, resolved)) return;
+    // The protection marks the app placed (user-SID DELETE denies on .git and node_modules, DELETE_CHILD on the root)
+    // would block git and rm from deleting the slot. Release them first, so the app's own removal never races them.
+    if (isAttempt) releaseAttemptFolderMarks(attemptLayout(attemptRoot, id));
+    let removed = this.git(["worktree", "remove", "--force", resolved]);
     if (removed.status !== 0) {
       this.git(["worktree", "prune"]);
-      removed = this.git(["worktree", "remove", "--force", slot]);
+      removed = this.git(["worktree", "remove", "--force", resolved]);
     }
     if (removed.status !== 0) {
-      fs.rmSync(slot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+      // Bounded backoff while a handle is still held. Fails with AttemptFolderLockedError naming the path.
+      removeTreeWithRetry(resolved);
       this.git(["worktree", "prune"]);
     }
+    // An attempt slot also owns its sibling temp folder, marker and lock. Remove them with the worktree.
+    if (isAttempt) disposeAttemptFolder(attemptLayout(attemptRoot, id), undefined, { releaseMarks: false });
   }
 
   commitAll(slot: string, message: string): string | null {
@@ -121,7 +325,7 @@ export class GitWorkspace {
 
   mergeIntoIntegration(featureBranch: string): { ok: true; sha: string; previous: string } | { ok: false; message: string } {
     const previous = this.head("harness/integration");
-    const slot = this.checkout(previous, `merge-${Date.now()}`);
+    const slot = this.plainCheckout(previous, `merge-${Date.now()}`);
     try {
       const merged = this.gitIn(slot, ["merge", "--no-ff", "--no-edit", featureBranch, "-m", `integrate ${featureBranch}`]);
       if (merged.status !== 0) {
@@ -143,6 +347,58 @@ export class GitWorkspace {
     return output.stdout.split(/\r?\n/).filter((line) => line.length > 0);
   }
 
+  /**
+   * Startup sweep: hands every attempt tree a crashed run left under `<slotRoot>-removing` to a detached removal, and
+   * returns how many it started. Only this project's own removing folder is read. Junctions and symbolic links are
+   * skipped: the release walks the tree a link points at, so a link would reach outside the slot root. The hand-off does
+   * not wait, and a failure is logged rather than thrown. These trees are not recorded for dispose(): a crashed run's
+   * leftover is never waited on.
+   */
+  sweepLeftoverRemovals(): number {
+    const trashRoot = `${this.slotRoot}-removing`;
+    try {
+      if (!fs.existsSync(trashRoot)) return 0;
+      let names: string[];
+      try {
+        names = fs.readdirSync(trashRoot);
+      } catch (error) {
+        console.error(`GitWorkspace startup sweep could not read ${trashRoot}: ${errorText(error)}`);
+        return 0;
+      }
+      let scheduled = 0;
+      for (const name of names) {
+        const trash = path.join(trashRoot, name);
+        if (!isInsideDirectory(trashRoot, trash)) continue;
+        let stat: fs.Stats;
+        try {
+          stat = fs.lstatSync(trash);
+        } catch (error) {
+          console.error(`GitWorkspace startup sweep could not stat ${trash}: ${errorText(error)}`);
+          continue;
+        }
+        if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+        try {
+          scheduleAttemptTreeRemoval(trash);
+          scheduled++;
+        } catch (error) {
+          console.error(`GitWorkspace startup sweep could not schedule removal of ${trash}: ${errorText(error)}`);
+        }
+      }
+      // No repository yet (construction can run before init): there is no worktree list to prune.
+      if (scheduled > 0 && fs.existsSync(this.repo)) {
+        try {
+          this.git(["worktree", "prune"]);
+        } catch (error) {
+          console.error(`GitWorkspace startup sweep could not prune worktrees: ${errorText(error)}`);
+        }
+      }
+      return scheduled;
+    } catch (error) {
+      console.error(`GitWorkspace startup sweep of ${trashRoot} failed: ${errorText(error)}`);
+      return 0;
+    }
+  }
+
   dispose(): void {
     const listed = this.git(["worktree", "list", "--porcelain"]);
     const paths = listed.stdout
@@ -151,7 +407,30 @@ export class GitWorkspace {
       .map((line) => line.slice("worktree ".length).trim())
       .filter((item) => path.resolve(item) !== path.resolve(this.repo));
     for (const item of paths) this.removeSlot(item);
-    fs.rmSync(this.slotRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+    // Attempt folders this instance created but git no longer lists (for example after a crash) are removed too.
+    const attemptsDir = path.join(this.slotRoot, "attempts");
+    if (fs.existsSync(attemptsDir)) {
+      const ids = new Set<string>();
+      for (const entry of fs.readdirSync(attemptsDir)) {
+        const id = attemptIdOfEntry(entry);
+        if (id !== null) ids.add(id);
+      }
+      for (const id of ids) disposeAttemptFolder(attemptLayout(attemptsDir, id));
+    }
+    this.awaitDetachedRemovals();
+    removeTreeWithRetry(this.slotRoot);
+  }
+
+  /**
+   * Waits, bounded, for the detached removals this instance started, then removes their empty folder. The removing folder
+   * sits beside the slot root, so the slot root cannot be deleted whole while one of them still runs. Only this instance's
+   * own trees are waited for: a tree a crashed run left behind is never waited on.
+   */
+  private awaitDetachedRemovals(): void {
+    waitForDetachedRemovals(this.detachedTrash, Date.now() + 300_000);
+    this.detachedTrash.clear();
+    const trashRoot = `${this.slotRoot}-removing`;
+    if (fs.existsSync(trashRoot) && fs.readdirSync(trashRoot).length === 0) fs.rmdirSync(trashRoot);
   }
 
   porcelain(): string {

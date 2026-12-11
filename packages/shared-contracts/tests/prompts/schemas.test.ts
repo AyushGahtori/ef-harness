@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — prompt output schemas
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {

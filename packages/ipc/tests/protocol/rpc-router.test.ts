@@ -1,3 +1,4 @@
+// covers: AREA-IPC — rpcrouter
 import { describe, expect, it } from "vitest";
 import { OpIdReusedError } from "../../src/protocol/errors.js";
 import {

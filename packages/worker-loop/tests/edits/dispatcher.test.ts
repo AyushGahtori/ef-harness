@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — EditToolDispatcher: offers only the trained edit format plus write_new_file
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

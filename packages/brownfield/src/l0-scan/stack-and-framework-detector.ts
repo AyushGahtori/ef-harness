@@ -11,6 +11,11 @@ import type {
 } from "./types.js";
 import type { ScannedFile } from "./types.js";
 
+/** Source files larger than this are not read for env references (generated bundles and dumps, not hand-written code). */
+export const ENV_SCAN_MAX_FILE_BYTES = 512 * 1024;
+/** Upper bound for the env-reference pass over a whole tree. */
+export const ENV_SCAN_DEADLINE_MS = 3_000;
+
 function readText(root: string, rel: string): string | null {
   try {
     return fs.readFileSync(path.join(root, rel), "utf8");
@@ -211,14 +216,19 @@ export class StackAndFrameworkDetector {
       const text = readText(root, name);
       if (text) envContract.push(...parseEnvExample(text, name as ".env.example" | ".env.sample"));
     }
+    // Names are kept in a Set (the old per-match list scan was O(matches x names)). Files over ENV_SCAN_MAX_FILE_BYTES are
+    // skipped, and the pass stops after ENV_SCAN_DEADLINE_MS, so a large tree cannot hold the daemon for seconds.
+    const seenEnv = new Set(envContract.map((v) => v.name));
+    const envDeadline = performance.now() + ENV_SCAN_DEADLINE_MS;
     for (const file of files) {
-      if (file.isBinary || !/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file.path)) continue;
+      if (performance.now() > envDeadline) break;
+      if (file.isBinary || file.bytes > ENV_SCAN_MAX_FILE_BYTES || !/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file.path)) continue;
       const text = readText(root, file.path);
       if (!text) continue;
-      const matches = text.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g);
-      for (const match of matches) {
+      for (const match of text.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) {
         const varName = match[1];
-        if (varName && !envContract.some((v) => v.name === varName)) {
+        if (varName && !seenEnv.has(varName)) {
+          seenEnv.add(varName);
           envContract.push({ name: varName, source: "source_ref" });
         }
       }

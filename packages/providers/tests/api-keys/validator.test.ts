@@ -1,3 +1,4 @@
+// covers: AREA-CONN — zerotokenapikeyvalidator
 import { describe, expect, it } from "vitest";
 import {
   anthropicConsolePrefix,
@@ -15,6 +16,8 @@ import {
   type ModelListTransport,
   type ValidationLogger,
 } from "../../src/api-keys/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 const BODY = "BODY136UNIQUEORANGE";
 

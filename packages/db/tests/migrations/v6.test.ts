@@ -1,3 +1,4 @@
+// covers: AREA-DB — v6 combination subsystem migrations
 import { describe, expect, it } from "vitest";
 import {
   GLOBAL_COMBINATION_HANDOFFS_MIGRATION_NAME,
@@ -21,7 +22,8 @@ describe("v6 combination subsystem migrations", () => {
     );
 
     expect(productionMigrations).toContain(stateV6Migration);
-    expect(productionMigrations.at(-1)).toBe(globalCombinationHandoffsMigration);
+    // Later migrations (state v9, discovery turn thread) are appended after this one.
+    expect(productionMigrations).toContain(globalCombinationHandoffsMigration);
     expect(() => validateMigrationRegistry(productionMigrations)).not.toThrow();
   });
 });

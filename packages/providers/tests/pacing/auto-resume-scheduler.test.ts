@@ -1,3 +1,4 @@
+// covers: AREA-CONN — pacing opt-in auto-resume scheduler
 import { describe, expect, it } from "vitest";
 import {
   AUTO_RESUME_JITTER_MS,
@@ -5,6 +6,8 @@ import {
   DISK_HEADROOM_MIN_BYTES,
 } from "../../src/pacing/index.js";
 import type { ResumePreflightPort } from "../../src/pacing/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 function preflight(patch: Partial<ResumePreflightPort> & { freeBytes?: number } = {}): ResumePreflightPort {
   const freeBytes = patch.freeBytes ?? DISK_HEADROOM_MIN_BYTES;

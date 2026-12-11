@@ -1,3 +1,4 @@
+// covers: AREA-DB — multi-reason holds
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {

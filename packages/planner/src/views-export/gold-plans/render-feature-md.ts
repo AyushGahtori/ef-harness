@@ -23,7 +23,7 @@ export function renderFeatureMd(plan: AssembledPlan, feature: GoldFeature): stri
     "## Owned entities",
     "",
     ...(entities.length > 0
-      ? entities.map((entity) => `- \`${entity.table}\` (${entity.id}): ${entity.columns.map((c) => c.name).join(", ")}`)
+      ? entities.map((entity) => `- \`${entity.table}\`: ${entity.columns.map((c) => c.name).join(", ")}`)
       : ["- none"]),
     "",
     "## Tasks",

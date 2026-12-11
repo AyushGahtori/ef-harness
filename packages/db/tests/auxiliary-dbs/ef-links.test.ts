@@ -1,3 +1,4 @@
+// covers: AREA-DB — ef_links in global.db
 import { describe, expect, it } from "vitest";
 import { GlobalBrokerDb, type ProcessIdentity } from "../../src/auxiliary-dbs/index.js";
 import { useTempDirs } from "./lifecycle.js";

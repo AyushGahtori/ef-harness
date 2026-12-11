@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — registerGitHubEffectReconcilers: finds an existing PR instead of creating a duplicate
 import { describe, expect, it } from "vitest";
 import { registerGitHubEffectReconcilers } from "../../src/github/reconcilers.js";
 import { GitHubRateAwareQueue } from "../../src/github/rate-queue.js";

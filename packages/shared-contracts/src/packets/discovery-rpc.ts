@@ -48,6 +48,8 @@ export type IntakeAttachment = z.infer<typeof IntakeAttachmentSchema>;
 export const DiscoveryAnswerParamsSchema = z
   .object({
     workItemId: idSchema.optional(),
+    /** The chat thread (OpenCode session) answering. Scopes the transcript the answer's model reads and labels the turn. */
+    threadId: idSchema.optional(),
     questionId: idSchema,
     optionsVersion: nonNegativeIntSchema.optional(),
     selectedOptionIds: z.array(idSchema).max(32).optional(),
@@ -68,6 +70,8 @@ export type DiscoveryAnswerParams = z.infer<typeof DiscoveryAnswerParamsSchema>;
 export const DiscoveryAcceptRecommendedParamsSchema = z
   .object({
     workItemId: idSchema.optional(),
+    /** The chat thread asking. Scopes the transcript the must-ask floor reads. */
+    threadId: idSchema.optional(),
     batchId: idSchema.optional(),
     scope: z.enum(["batch", "open"]).optional(),
     includeMustAsk: z.boolean().optional(),
@@ -79,6 +83,7 @@ export type DiscoveryAcceptRecommendedParams = z.infer<typeof DiscoveryAcceptRec
 export const DiscoveryAutopilotParamsSchema = z
   .object({
     workItemId: idSchema.optional(),
+    threadId: idSchema.optional(),
     enabled: z.boolean().optional(),
     cancelAfter: nonNegativeIntSchema.optional(),
   })
@@ -89,6 +94,7 @@ export type DiscoveryAutopilotParams = z.infer<typeof DiscoveryAutopilotParamsSc
 export const DiscoverySkipOrDeferParamsSchema = z
   .object({
     workItemId: idSchema.optional(),
+    threadId: idSchema.optional(),
     questionId: idSchema,
     reason: shortTextSchema.optional(),
     revisitWave: shortTextSchema.optional(),
@@ -281,13 +287,36 @@ export const ProjectSnapshotInfoSchema = z
   .strict();
 export type ProjectSnapshotInfo = z.infer<typeof ProjectSnapshotInfoSchema>;
 
+/**
+ * Every harnessd role that takes a model (the EF settings page assigns one per role). This is the single list:
+ * the daemon's model gateway, the role-model settings store and the role schema below all read it.
+ */
+export const GATEWAY_ROLES = [
+  "discoveryPrimary",
+  "discoveryStrongerReviewer",
+  "planner",
+  "worker",
+  "architect",
+  "featurePlanner",
+  "taskAuthor",
+  "narrativeWriter",
+] as const;
+
+export type GatewayRole = (typeof GATEWAY_ROLES)[number];
+
+type GatewayRoleModelsShape = {
+  readonly [R in GatewayRole]: z.ZodOptional<typeof shortTextSchema>;
+};
+
+/**
+ * A role left out uses the provider's default model, so every key is optional. Unknown keys are refused
+ * (`.strict()`), which catches typos. A payload from an older app version carrying only the original four
+ * roles still parses.
+ */
 export const GatewayRoleModelsSchema = z
-  .object({
-    discoveryPrimary: shortTextSchema,
-    discoveryStrongerReviewer: shortTextSchema,
-    planner: shortTextSchema,
-    worker: shortTextSchema,
-  })
+  .object(
+    Object.fromEntries(GATEWAY_ROLES.map((role) => [role, shortTextSchema.optional()])) as GatewayRoleModelsShape,
+  )
   .strict();
 export type GatewayRoleModels = z.infer<typeof GatewayRoleModelsSchema>;
 

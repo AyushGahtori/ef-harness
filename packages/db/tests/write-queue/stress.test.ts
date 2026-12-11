@@ -1,3 +1,4 @@
+// covers: AREA-DB — write-queue latency
 import { afterEach, describe, expect, it } from "vitest";
 
 import { CoordinatorWriteQueue } from "../../src/write-queue/index.js";
@@ -111,5 +112,5 @@ describe("write-queue latency", () => {
     ).toBeLessThan(50);
     expect(metrics.p99Ms).toBeLessThan(50);
     expect(metrics.operationsRejected).toBe(0);
-  }, 30_000);
+  }, 5_000);
 });

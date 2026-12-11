@@ -306,6 +306,86 @@ export function skeletonDraft(
     );
   }
 
+  // WP14 product keys. Ids are made unique within this skeleton only: an earlier repair pass's nodes are
+  // not re-keyed here, so a repaired key replaces the same ids rather than leaving stale ones behind.
+  const used = new Set<string>();
+  const uniqueId = (base: string): string => {
+    let id = base;
+    for (let counter = 2; used.has(id); counter += 1) id = `${base}-${String(counter)}`;
+    used.add(id);
+    return id;
+  };
+  if (skeleton.product !== undefined) {
+    const product = skeleton.product;
+    addNode(
+      node("arch:product", "arch_node", product.problem, `Users: ${product.users} Not in scope: ${product.non_goals.join("; ")}`, {
+        feature: PHASE0_FOUNDATION,
+        basis: "derived",
+        arch_role: "product",
+        problem: product.problem,
+        users: product.users,
+        non_goals: product.non_goals,
+      }),
+    );
+  }
+  for (const target of skeleton.quality_targets ?? []) {
+    addNode(
+      node(uniqueId(`quality:${slug(target.name) || "target"}`), "arch_node", target.name, `${target.value}; proved by ${target.proved_by}`, {
+        feature: PHASE0_FOUNDATION,
+        basis: "derived",
+        arch_role: "quality_target",
+        value: target.value,
+        proved_by: target.proved_by,
+      }),
+    );
+  }
+  for (const screen of skeleton.screens ?? []) {
+    addNode(
+      node(uniqueId(`screen:${slug(screen.route) || "root"}`), "arch_node", screen.route, screen.purpose, {
+        feature: PHASE0_FOUNDATION,
+        basis: "derived",
+        arch_role: "screen",
+        route: screen.route,
+        purpose: screen.purpose,
+        states: screen.states,
+        calls: screen.calls,
+        screen_owner: screen.owner,
+      }),
+    );
+  }
+  if (skeleton.operations !== undefined) {
+    const operations = skeleton.operations;
+    addNode(
+      node(
+        "arch:operations",
+        "arch_node",
+        "Operations",
+        `Environments: ${operations.environments.join(", ")}. Deploy: ${operations.deploy} Logging: ${operations.logging} Backup: ${operations.backup} Rollback: ${operations.rollback}`,
+        {
+          feature: PHASE0_FOUNDATION,
+          basis: "derived",
+          arch_role: "operations",
+          environments: operations.environments,
+          deploy: operations.deploy,
+          logging: operations.logging,
+          backup: operations.backup,
+          rollback: operations.rollback,
+        },
+      ),
+    );
+  }
+  for (const item of skeleton.open_questions ?? []) {
+    addNode(
+      node(uniqueId(`question:${slug(item.question).slice(0, 48) || "open"}`), "arch_node", item.question, `Default: ${item.default}`, {
+        feature: PHASE0_FOUNDATION,
+        basis: "derived",
+        arch_role: "open_question",
+        question: item.question,
+        default: item.default,
+      }),
+    );
+  }
+
   const edges: EdgeDraft[] = [];
   const seen = new Set<string>();
   const addEdge = (src: string, type: string, dst: string): void => {

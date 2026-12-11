@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — five-layer engine: detects every layer, blocks readiness, and runs the model only after layers 1-4
 import { describe, expect, it } from "vitest";
 import {
   CONTRADICTION_EDGE_TYPE,

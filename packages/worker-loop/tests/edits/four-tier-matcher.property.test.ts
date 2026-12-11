@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — FourTierMatcher properties: preserves CRLF and leaves every untouched line intact
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {

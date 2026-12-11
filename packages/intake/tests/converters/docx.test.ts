@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — DOCX converter: emits paragraph indexes, headings, and table cells
 import { describe, expect, it } from "vitest";
 import { DocxConverter, verifyBlockQuote } from "../../src/converters/index.js";
 import { createCanonicalHash } from "../../src/converters/ports/canonical-hash.js";
@@ -51,7 +52,7 @@ describe("DOCX converter", () => {
     for (const block of result.document.blocks) {
       expect(verifyBlockQuote(result.document, block)).toBe(true);
     }
-  }, 30_000);
+  });
 
   it("strips XXE entities and macros", async () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -71,5 +72,5 @@ describe("DOCX converter", () => {
     expect(result.document.warnings.map((warning) => warning.code)).toEqual(
       expect.arrayContaining(["xxe_blocked", "macros_stripped"]),
     );
-  }, 30_000);
+  });
 });

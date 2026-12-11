@@ -1,3 +1,4 @@
+// covers: AREA-APP — @ef-harness/e2e package identity (layer 5, stable name)
 import { describe, expect, it } from "vitest";
 import { layer, packageName } from "../src/index.js";
 

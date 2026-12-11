@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — corpus-wave1: loads 28 questions and at least 45 elaborations
 import { describe, expect, it } from "vitest";
 import {
   DenominatorDeltaExplainer,

@@ -1,3 +1,4 @@
+// covers: AREA-VERIFY — AiFeatureVerifier: drives a stub model through prompt assembly, malformed JSON, retry, fallback, and cost cap
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {

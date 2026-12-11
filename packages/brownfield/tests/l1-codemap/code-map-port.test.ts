@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — CodeIndexCodeMap: splits requests into lower-case words and drops filler
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

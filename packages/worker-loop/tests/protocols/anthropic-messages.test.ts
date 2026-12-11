@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — AnthropicMessagesAdapter: pins ephemeral cache breakpoints and replays thinking blocks verbatim
 import { describe, expect, it } from "vitest";
 import { AnthropicMessagesAdapter } from "../../src/protocols/index.js";
 import { callOptions, collect, profiles, request, sse, withMock, writeSse } from "./support.js";

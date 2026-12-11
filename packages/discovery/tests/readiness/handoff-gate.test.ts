@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — readiness handoff gate: transitions to ready and emits discovery.scope_ready only when planning is allowed
 import { describe, expect, it } from "vitest";
 import {
   addDecision,

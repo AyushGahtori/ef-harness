@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — exact McNemar p-values: matches known analytical tables
 import { describe, expect, it } from "vitest";
 import {
   BOOTSTRAP_RESAMPLES,

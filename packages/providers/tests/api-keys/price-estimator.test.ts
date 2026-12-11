@@ -1,3 +1,4 @@
+// covers: AREA-CONN — versionedpricetableestimator
 import { describe, expect, it } from "vitest";
 import {
   decimalDollarsToMicroUsd,
@@ -10,6 +11,8 @@ import {
   VersionedPriceTableEstimator,
   type ModelMicroUsdRates,
 } from "../../src/api-keys/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("VersionedPriceTableEstimator", () => {
   it("prices every token bucket as exact integer micro-USD and applies cached-read rates", () => {

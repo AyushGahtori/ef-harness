@@ -14,13 +14,43 @@ const SCAFFOLD_FILES = [
   "tests/phase0/scaffold-smoke.test.ts",
 ] as const;
 
+/** Routes the Phase 0 scaffold serves; a plan's check that calls one is not a missing contract (scorecard check 3). */
+// GET /health (P0.7 health check), GET /__styleguide (P0.4 dev styleguide), GET /preview (P0.8 preview entry).
+export const PHASE0_ROUTES: readonly string[] = ["GET /health", "GET /__styleguide", "GET /preview"];
+
+/** Next.js scaffold files Phase 0 owns on top of SCAFFOLD_FILES (WP15). */
+const NEXT_SCAFFOLD_FILES = [
+  "next.config.mjs",
+  "src/app/layout.tsx",
+  "src/app/globals.css",
+  "src/components/navigation/AppNavigation.tsx",
+] as const;
+
+// The navigation component is part of this scaffold (P0.1), not a parallel recipe: layout.tsx mounts it, and
+// two recipes may not write the same file. It links the main screens so the shell has links from the start.
+const NEXT_SCAFFOLD_STEPS = [
+  "Create the package manifest with a private name, type module, next, react, react-dom, and scripts for dev, build, typecheck, lint, and test.",
+  "Add next.config.mjs, a strict TypeScript config, an ESLint flat config, and a Prettier config.",
+  "Write .env.example with empty values and no live credentials.",
+  "Add src/components/navigation/AppNavigation.tsx: a named export with a next/link entry for each main screen the architecture lists (for example Deck, Liked, and Orders).",
+  "Add the root layout src/app/layout.tsx that mounts AppNavigation above the page children, and src/app/globals.css. Feature tasks add their own src/app pages and src/app/api routes.",
+  "Add vitest.config.ts and tests/phase0/scaffold-smoke.test.ts that imports src/app/layout.tsx.",
+  "Install dependencies via the package manager and commit a clean pnpm-lock.yaml.",
+];
+
 function recipe(input: Phase0Recipe): Phase0Recipe {
   return input;
 }
 
-export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Phase0Recipe> {
+export function phase0Catalog(
+  profile: PlanningProfile,
+  options: { readonly nextWeb?: boolean } = {},
+): ReadonlyMap<string, Phase0Recipe> {
   const cli = profile.projectKind === "cli_tool" && !profile.brownfield;
-  const entry = cli ? "src/cli.ts" : "src/server.ts";
+  // Next.js owns its own entry (the root layout) and its scaffold files; other stacks keep src/server.ts or src/cli.ts.
+  const nextWeb = options.nextWeb === true && !profile.brownfield;
+  const entry = nextWeb ? "src/app/layout.tsx" : cli ? "src/cli.ts" : "src/server.ts";
+  const scaffoldWrites = nextWeb ? [...SCAFFOLD_FILES, ...NEXT_SCAFFOLD_FILES] : [...SCAFFOLD_FILES, entry];
   const ui = isUiProjectKind(profile.projectKind) && !profile.brownfield;
   const smokeScope = ui
     ? ["tests/smoke/**", "tests/e2e/**", "playwright.config.ts", "test-env/**", ".github/workflows/ci.yml"]
@@ -50,8 +80,8 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
       stage: "serial",
       dependsOn: [],
       level: "Junior",
-      writeScope: [...SCAFFOLD_FILES, entry],
-      steps: [
+      writeScope: scaffoldWrites,
+      steps: nextWeb ? NEXT_SCAFFOLD_STEPS : [
         "Create the package manifest with a private name, type module, and scripts for typecheck, lint, and test.",
         "Add a strict TypeScript config, an ESLint flat config, and a Prettier config.",
         "Write .env.example with empty values and no live credentials.",
@@ -59,7 +89,7 @@ export function phase0Catalog(profile: PlanningProfile): ReadonlyMap<string, Pha
         `Add the runnable entry module ${entry}.`,
         "Install dependencies via the package manager and commit a clean pnpm-lock.yaml.",
       ],
-      expectedOutputs: [...SCAFFOLD_FILES, entry],
+      expectedOutputs: scaffoldWrites,
       refs: ["package-manager"],
     }),
     recipe({

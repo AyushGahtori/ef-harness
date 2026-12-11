@@ -15,7 +15,7 @@
     "build": "tsc -p tsconfig.json --pretty false",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "node ../../scripts/run-tests.mjs fast packages/spec-expansion"
   },
   "dependencies": {
     "@ef-harness/db": "workspace:*",

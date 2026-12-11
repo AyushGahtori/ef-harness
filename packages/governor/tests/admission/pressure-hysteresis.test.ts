@@ -1,4 +1,6 @@
+// covers: AREA-EXEC — pressure hysteresis: pins the 10s enter, 30s recover, and 0s emergency timers
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTestClock } from "@ef-harness/test-kit";
 import { DiskHeadroomGuard } from "../../src/admission/disk-headroom-guard.js";
 import { PressureHysteresisStateMachine } from "../../src/admission/pressure-hysteresis-state-machine.js";
 import { SyntheticTelemetryProvider } from "../../src/admission/ports/synthetic-telemetry-provider.js";
@@ -27,16 +29,17 @@ describe("pressure hysteresis", () => {
   });
 
   it("enters ORANGE only after a sustained 10s breach and can skip YELLOW", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
+    let clock = useTestClock(0);
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider(), {
       baseWarmSlots: 2,
     });
     machine.observe(Date.now(), orangeRam);
-    vi.setSystemTime(9_999);
+    clock.restore();
+    clock = useTestClock(9_999);
     expect(machine.observe(Date.now(), orangeRam)).toBeNull();
     expect(machine.pressure).toBe("GREEN");
-    vi.setSystemTime(10_000);
+    clock.restore();
+    clock = useTestClock(10_000);
     const shift = machine.observe(Date.now(), orangeRam);
     expect(machine.pressure).toBe("ORANGE");
     expect(shift?.from).toBe("GREEN");
@@ -54,9 +57,8 @@ describe("pressure hysteresis", () => {
     expect(machine.events).toHaveLength(1);
   });
 
-  it("absorbs a 3 second RAM spike with zero flapping transitions", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
+  it("absorbs a 3 second RAM spike with zero flapping transitions", async () => {
+    let clock = useTestClock(0);
     const provider = new SyntheticTelemetryProvider();
     provider.setFrom(0, orangeRam);
     provider.setFrom(3_000, greenRam);
@@ -68,9 +70,9 @@ describe("pressure hysteresis", () => {
       },
     });
     machine.start(1_000);
-    vi.advanceTimersByTime(3_000);
+    await clock.advance(3_000);
     expect(machine.pressure).toBe("GREEN");
-    vi.advanceTimersByTime(20_000);
+    await clock.advance(20_000);
     expect(machine.pressure).toBe("GREEN");
     expect(machine.events).toHaveLength(0);
     expect(seen).toEqual([]);
@@ -79,38 +81,38 @@ describe("pressure hysteresis", () => {
     machine.stop();
   });
 
-  it("stays ORANGE when headroom returns for only 15s and then dips again", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
+  it("stays ORANGE when headroom returns for only 15s and then dips again", async () => {
+    let clock = useTestClock(0);
     const provider = new SyntheticTelemetryProvider();
     provider.setFrom(0, orangeRam);
     const machine = new PressureHysteresisStateMachine(provider);
     machine.start(1_000);
-    vi.advanceTimersByTime(12_000);
+    await clock.advance(12_000);
     expect(machine.pressure).toBe("ORANGE");
     expect(machine.events.map((event) => `${event.from}->${event.to}`)).toEqual(["GREEN->ORANGE"]);
     provider.setFrom(12_000, greenRam);
-    vi.advanceTimersByTime(15_000);
+    await clock.advance(15_000);
     expect(machine.pressure).toBe("ORANGE");
     provider.setFrom(27_000, orangeRam);
-    vi.advanceTimersByTime(12_000);
+    await clock.advance(12_000);
     expect(machine.pressure).toBe("ORANGE");
     expect(machine.events).toHaveLength(1);
     machine.stop();
   });
 
   it("recovers only after 30s of clean headroom", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
+    let clock = useTestClock(0);
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     machine.observe(0, orangeRam);
     machine.observe(10_000, orangeRam);
     expect(machine.pressure).toBe("ORANGE");
     machine.observe(10_000, greenRam);
-    vi.setSystemTime(39_999);
+    clock.restore();
+    clock = useTestClock(39_999);
     expect(machine.observe(Date.now(), greenRam)?.to).toBeUndefined();
     expect(machine.pressure).toBe("ORANGE");
-    vi.setSystemTime(40_000);
+    clock.restore();
+    clock = useTestClock(40_000);
     const recovered = machine.observe(Date.now(), greenRam);
     expect(recovered?.to).toBe("GREEN");
     expect(recovered?.elapsedMs).toBe(30_000);
@@ -119,8 +121,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("jumps to RED in 0s on LowMemoryResourceNotification", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(4_000);
+    let clock = useTestClock(4_000);
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     machine.observe(0, greenRam);
     const shift = machine.observe(
@@ -144,8 +145,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("jumps to RED in 0s when a drive drops under 2 GB", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(2_500);
+    let clock = useTestClock(2_500);
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     const shift = machine.observe(
       Date.now(),
@@ -160,7 +160,7 @@ describe("pressure hysteresis", () => {
   });
 
   it("does not treat a sub-4% RAM reading as an instant emergency", () => {
-    vi.useFakeTimers();
+    let clock = useTestClock();
     const machine = new PressureHysteresisStateMachine(new SyntheticTelemetryProvider());
     machine.observe(0, redRam);
     expect(machine.observe(3_000, redRam)).toBeNull();

@@ -1,3 +1,4 @@
+// covers: AREA-STEER — four-route steering dispatcher: answers read-only questions with citations and zero holds
 import { describe, expect, it } from "vitest";
 import {
   PAUSE_GRACE_MS,
@@ -421,9 +422,7 @@ describe("four-route steering dispatcher", () => {
     });
 
     const staleEpoch = fresh.runtime.controlEpoch - 1;
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50);
-    });
+    await new Promise((resolve) => setImmediate(resolve));
     await expect(
       fresh.stopController.acceptCandidate({
         workerId: "W-2",

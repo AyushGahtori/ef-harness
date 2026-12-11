@@ -1,3 +1,4 @@
+// covers: AREA-STEER — C45 steering on ProjectStateDb: exports router, dispatcher, holds, question arbiter, and reentry
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

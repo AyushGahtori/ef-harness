@@ -439,6 +439,9 @@ function richSchemaViolations(active: readonly GraphNode[]): ArchitectureViolati
 function isRequirement(node: GraphNode): boolean {
   if (!REQUIREMENT_KINDS.has(node.kind)) return false;
   if (node.kind === "rule" && node.fields.system_rule === true) return false;
+  // A deferred or out-of-scope requirement is not expected to land in a feature yet.
+  const scope = readString(node.fields, "scope");
+  if (scope === "deferred" || scope === "out_of_scope") return false;
   return true;
 }
 

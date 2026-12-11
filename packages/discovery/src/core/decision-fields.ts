@@ -55,6 +55,8 @@ export interface DecisionFields {
   readonly rule?: string;
   readonly premises?: readonly string[];
   readonly entailment_verdict?: string;
+  /** Turn ids the critic read when it proposed this decision (WP11: lets a replaced brief retire its questions). */
+  readonly source_turns?: readonly string[];
 }
 
 /** Frozen discovery node shape. `criterionId` mirrors `criterion` when omitted. */
@@ -196,6 +198,9 @@ function applyOptional(base: DecisionFields, record: Record<string, unknown>): D
   next = copyString(next, record, "rationale");
   next = copyString(next, record, "rule");
   next = copyString(next, record, "entailment_verdict");
+  if (isStringArray(record.source_turns)) {
+    next = { ...next, source_turns: record.source_turns };
+  }
   if (isStringArray(record.derivedFromIds)) {
     next = { ...next, derivedFromIds: record.derivedFromIds };
   }
@@ -242,6 +247,7 @@ export function decisionFieldsJson(fields: DecisionFields): Record<string, unkno
   if (fields.rule !== undefined) json.rule = fields.rule;
   if (fields.premises !== undefined) json.premises = fields.premises;
   if (fields.entailment_verdict !== undefined) json.entailment_verdict = fields.entailment_verdict;
+  if (fields.source_turns !== undefined) json.source_turns = fields.source_turns;
   return json;
 }
 

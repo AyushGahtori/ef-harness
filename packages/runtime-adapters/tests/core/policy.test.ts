@@ -1,7 +1,9 @@
+// covers: AREA-RUNTIME — policy engine: worktree and symlink escapes, command allow/ask/deny table, git and network denial
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { steppingClock } from "../support/clock.js";
 import {
   DEFAULT_LEASED_MCP_TOOLS,
   DIRECT_INSTALL_DENY_REASON,
@@ -9,7 +11,7 @@ import {
   type SupervisionContext,
 } from "../../src/core/index.js";
 
-const engine = new DeterministicSupervisionPolicyEngine();
+const engine = new DeterministicSupervisionPolicyEngine({ now: steppingClock(0.5) });
 
 function memoryRealpath(links: ReadonlyMap<string, string> = new Map()): (target: string) => string {
   return (target: string) => {

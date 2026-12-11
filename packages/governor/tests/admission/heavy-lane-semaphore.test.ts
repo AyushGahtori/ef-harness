@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — heavy lane semaphore: verifier before worker, FIFO inside a role, permits follow RAM tiers
 import { describe, expect, it } from "vitest";
 import { HeavyLaneSemaphore } from "../../src/admission/heavy-lane-semaphore.js";
 import { GB16_MB, GB32_MB, maxHeavyPermits } from "../../src/admission/thresholds.js";

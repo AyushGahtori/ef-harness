@@ -105,6 +105,52 @@ async function runPrompt(id, text) {
     send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
     return;
   }
+  // The binary's own replies for a model provider that cannot be reached, and for an auth failure.
+  if (text.includes("MODE:provider-down")) {
+    send({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32603,
+        message: "Can't reach 127.0.0.1. Check the network connection. (connect ECONNREFUSED 127.0.0.1:9)",
+        data: { errorName: "provider.transport" },
+      },
+    });
+    return;
+  }
+  if (text.includes("MODE:provider-auth")) {
+    send({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32000, message: "Authentication required: provider authentication required", data: {} },
+    });
+    return;
+  }
+  // Reports the model this session is pinned to, so a test can see which model answered.
+  if (text.includes("MODE:echo-model")) {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: selectedModel ?? "none" } },
+      },
+    });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  // A reply whose usage rides on the prompt result, not on a usage_update notification.
+  if (text.includes("MODE:prompt-usage")) {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 4, cachedReadTokens: 3, thoughtTokens: 1 },
+      },
+    });
+    return;
+  }
   const high = text.includes("MODE:usage-high");
   const v2Usage = text.includes("MODE:usage-v2");
   if (v2Usage) {
@@ -169,7 +215,8 @@ async function runPrompt(id, text) {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text },
   });
-  if (!high) {
+  // The shell request is sent only for a prompt that asks for it: the adapter holds a shell request for the host's answer.
+  if (!high && text.includes("SHELL_REQUEST")) {
     await requestPermission({
       toolCallId: "bash-1",
       kind: "execute",
@@ -204,6 +251,12 @@ async function runPrompt(id, text) {
   writeAgentFiles();
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
 }
+
+// The models the binary's catalog offers. A `model` option outside this list is rejected, as the
+// binary rejects an unknown model; the session's selected model is what `MODE:echo-model` reports.
+// openai/gpt-4o is the daemon's production default for the openai provider (providerRoute), so the real binary offers it.
+const CATALOG = new Set(["openai/gpt-test", "openai/gpt-4o", "ollama/llama"]);
+let selectedModel = null;
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
@@ -242,6 +295,21 @@ rl.on("line", (line) => {
       void runPrompt(msg.id, text);
       return;
     }
+    if (msg.method === "session/set_config_option") {
+      const configId = msg.params?.configId;
+      const value = msg.params?.value;
+      if (configId !== "model") {
+        send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: `Invalid params: unknown config option: ${configId}`, data: { configId } } });
+        return;
+      }
+      if (!CATALOG.has(value)) {
+        send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: `Invalid params: model not found: ${value}`, data: { modelId: value } } });
+        return;
+      }
+      selectedModel = value;
+      send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [{ id: "model", currentValue: selectedModel }] } });
+      return;
+    }
     if (msg.method === "session/cancel") {
       for (const waiter of cancelWaiters) waiter();
       cancelWaiters.length = 0;
@@ -249,12 +317,30 @@ rl.on("line", (line) => {
       return;
     }
     if (msg.method === "session/load") {
+      // The binary decodes `mcpServers` as required on session/load (its schema has no default), so a
+      // load without it is rejected as invalid params before the session is looked up.
+      if (!Array.isArray(msg.params?.mcpServers)) {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: {
+            code: -32602,
+            message: "Invalid params",
+            data: { _errors: [], mcpServers: { _errors: ["Required value is missing"] } },
+          },
+        });
+        return;
+      }
       const requested = msg.params?.sessionId;
       if (requested === "missing") {
         send({
           jsonrpc: "2.0",
           id: msg.id,
-          error: { code: -32001, message: "SESSION_NOT_FOUND" },
+          error: {
+            code: -32602,
+            message: "Invalid params: session not found: missing",
+            data: { sessionId: "missing" },
+          },
         });
         return;
       }

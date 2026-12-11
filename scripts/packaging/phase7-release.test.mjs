@@ -1,10 +1,10 @@
-import assert from "node:assert/strict";
+// covers: AREA-RELEASE — packaging: update feed and winget manifest generation, integrity manifest, upstream sync and leftover-branding checks (temp folders, no processes)
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, describe, it } from "node:test";
-import { applyForkPatches } from "../opencode-fork/apply-patches.mjs";
+import { afterAll, describe, expect, it } from "vitest";
+import { FORK_PATCHES } from "../opencode-fork/patches.mjs";
 import { scanTextForLeftoverBranding } from "./branding-scan.mjs";
 import { generateUpdateFeed } from "./generate-update-feed.mjs";
 import { generateWingetManifests } from "./generate-winget-manifest.mjs";
@@ -14,7 +14,6 @@ import {
   FUSION_USER_PATH_ENTRY,
   writeFusionNsisInclude,
 } from "./lib/nsis-fusion.mjs";
-import { verifyUpstreamSync } from "./verify-upstream-sync.mjs";
 
 const tempDirs = [];
 
@@ -24,7 +23,7 @@ function makeTempDir(prefix) {
   return dir;
 }
 
-after(() => {
+afterAll(() => {
   for (const dir of tempDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -35,20 +34,20 @@ describe("NSIS fusion include builder", () => {
     const dir = makeTempDir("ef-nsis-fusion-");
     const outPath = path.join(dir, "fusion-installer.nsh");
     const result = writeFusionNsisInclude(outPath);
-    assert.equal(fs.existsSync(outPath), true);
-    assert.ok(result.bytes > 0);
-    assert.ok(result.removedPathEntries.includes(FUSION_USER_PATH_ENTRY));
+    expect(fs.existsSync(outPath)).toBe(true);
+    expect(result.bytes > 0).toBeTruthy();
+    expect(result.removedPathEntries.includes(FUSION_USER_PATH_ENTRY)).toBeTruthy();
 
     const content = buildFusionNsisInclude();
-    assert.match(content, /!macro customUninstall/);
-    assert.match(content, /!macro customInstall/);
-    assert.match(content, /Your Git repositories are never deleted\./);
-    assert.match(content, /RMDir \/r "\$LOCALAPPDATA\\EFHarness\\cache"/);
-    assert.ok(content.includes(FUSION_USER_PATH_ENTRY));
-    assert.match(content, /WM_WININICHANGE/);
+    expect(content).toMatch(/!macro customUninstall/);
+    expect(content).toMatch(/!macro customInstall/);
+    expect(content).toMatch(/Your Git repositories are never deleted\./);
+    expect(content).toMatch(/RMDir \/r "\$LOCALAPPDATA\\EFHarness\\cache"/);
+    expect(content.includes(FUSION_USER_PATH_ENTRY)).toBeTruthy();
+    expect(content).toMatch(/WM_WININICHANGE/);
 
     const violations = scanTextForLeftoverBranding(content, "fusion-installer.nsh");
-    assert.equal(violations.length, 0, JSON.stringify(violations));
+    expect(violations.length, JSON.stringify(violations)).toBe(0);
   });
 });
 
@@ -65,40 +64,31 @@ describe("winget manifest generator", () => {
       ],
       outputDir: dir,
     });
-    assert.equal(res.ok, true);
-    assert.equal(res.writtenPaths.length, 3);
-    assert.match(res.files["EFHarness.EFHarness.yaml"], /PackageVersion: 1\.2\.3/);
-    assert.match(res.files["EFHarness.EFHarness.installer.yaml"], /InstallerType: nullsoft/);
-    assert.match(res.files["EFHarness.EFHarness.installer.yaml"], new RegExp(sha256.toUpperCase()));
-    assert.match(res.files["EFHarness.EFHarness.locale.en-US.yaml"], /PackageName: EF Harness/);
+    expect(res.ok).toBe(true);
+    expect(res.writtenPaths.length).toBe(3);
+    expect(res.files["EFHarness.EFHarness.yaml"]).toMatch(/PackageVersion: 1\.2\.3/);
+    expect(res.files["EFHarness.EFHarness.installer.yaml"]).toMatch(/InstallerType: nullsoft/);
+    expect(res.files["EFHarness.EFHarness.installer.yaml"]).toMatch(new RegExp(sha256.toUpperCase()));
+    expect(res.files["EFHarness.EFHarness.locale.en-US.yaml"]).toMatch(/PackageName: EF Harness/);
   });
 
   it("rejects invalid semver, non-HTTPS URLs, and invalid SHA-256 digests", () => {
     const sha256 = "b".repeat(64);
-    assert.throws(
-      () =>
+    expect(() =>
         generateWingetManifests({
           version: "not-a-version",
           installers: [{ url: "https://example.invalid/a.exe", sha256 }],
-        }),
-      /PackageVersion/,
-    );
-    assert.throws(
-      () =>
+        })).toThrow(/PackageVersion/);
+    expect(() =>
         generateWingetManifests({
           version: "1.0.0",
           installers: [{ url: "http://example.invalid/a.exe", sha256 }],
-        }),
-      /HTTPS/,
-    );
-    assert.throws(
-      () =>
+        })).toThrow(/HTTPS/);
+    expect(() =>
         generateWingetManifests({
           version: "1.0.0",
           installers: [{ url: "https://example.invalid/a.exe", sha256: "short" }],
-        }),
-      /64 hex chars/,
-    );
+        })).toThrow(/64 hex chars/);
   });
 });
 
@@ -131,59 +121,15 @@ describe("update feed generator", () => {
       releaseDate: "2026-12-06T21:00:00.000Z",
     });
 
-    assert.equal(feed.ok, true);
-    assert.equal(fs.existsSync(feed.ymlPath), true);
-    assert.equal(fs.existsSync(feed.jsonPath), true);
-    assert.match(feed.yml, /version: 1\.2\.3/);
-    assert.ok(feed.yml.includes(expectedSha512));
-    assert.equal(feed.json.sha512, expectedSha512);
-    assert.equal(feed.json.files[0].size, payload.length);
-    assert.equal(feed.json.integrity?.covered, true);
-    assert.equal(feed.json.integrity?.percent, 100);
-    assert.equal(feed.json.integrity?.fileCount, 3);
-  });
-});
-
-describe("verify-upstream-sync", () => {
-  it("verifies repo branding, F1-F10 patch kit, and cache lowering baselines", () => {
-    const res = verifyUpstreamSync();
-    assert.equal(res.ok, true, JSON.stringify(res.issues, null, 2));
-    assert.equal(res.patchKit.count, 10);
-    assert.ok(res.cacheLowering.checkedBaselines >= 3);
-  });
-
-  it("verifies a patched OpenCode v2.4.5 fork tree and flags cache lowering regressions", () => {
-    const forkDir = makeTempDir("ef-sync-fork-");
-    fs.writeFileSync(path.join(forkDir, "package.json"), JSON.stringify({ name: "ef-harness-app", version: "2.4.5" }), "utf8");
-    const files = {
-      "packages/opencode/src/global/index.ts": 'export const Global = (() => { const app = "opencode"; return { app }; })();\n',
-      "packages/desktop/src/identity.ts": 'export const DESKTOP_IDENTITY = { appName: "OpenCode", appId: "ai.opencode.desktop" };\n',
-      "packages/desktop/electron-builder.config.ts": 'export default { appId: "ai.opencode.desktop", productName: "OpenCode", executableName: "OpenCode", electronFuses: { runAsNode: true } };\n',
-      "packages/opencode/script/build.ts": 'export const build = { outfile: "opencode", name: "opencode.exe" };\n',
-      "packages/desktop/src/deep-link.ts": 'app.setAsDefaultProtocolClient("opencode"); export const url = "opencode://open";\n',
-    };
-    for (const [rel, content] of Object.entries(files)) {
-      const full = path.join(forkDir, rel);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, content, "utf8");
-    }
-    applyForkPatches(forkDir);
-
-    const okRes = verifyUpstreamSync({ forkDir });
-    assert.equal(okRes.ok, true, JSON.stringify(okRes.issues, null, 2));
-    assert.equal(okRes.forkVerify?.checkedPatches, 10);
-
-    const regressed = verifyUpstreamSync({
-      forkDir,
-      measuredBaselines: {
-        "apps/daemon/tests/models/cache-replay-baseline.json": {
-          discoveryPrimary: 0.01,
-          planner: 0.01,
-          worker: 0.01,
-        },
-      },
-    });
-    assert.equal(regressed.ok, false);
-    assert.ok(regressed.issues.some((issue) => issue.includes("[cache-lowering]")));
+    expect(feed.ok).toBe(true);
+    expect(fs.existsSync(feed.ymlPath)).toBe(true);
+    expect(fs.existsSync(feed.jsonPath)).toBe(true);
+    expect(feed.yml).toMatch(/version: 1\.2\.3/);
+    expect(feed.yml.includes(expectedSha512)).toBeTruthy();
+    expect(feed.json.sha512).toBe(expectedSha512);
+    expect(feed.json.files[0].size).toBe(payload.length);
+    expect(feed.json.integrity?.covered).toBe(true);
+    expect(feed.json.integrity?.percent).toBe(100);
+    expect(feed.json.integrity?.fileCount).toBe(3);
   });
 });

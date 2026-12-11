@@ -1,3 +1,4 @@
+// covers: AREA-RUNTIME — opencodecompactioncontroller
 import { describe, expect, it } from "vitest";
 import { OpenCodeCompactionController } from "../../src/opencode/index.js";
 import type { UsageTotals } from "../../src/opencode/index.js";

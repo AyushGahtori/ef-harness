@@ -58,6 +58,9 @@ const EXPORTABLE_TABLES = new Set([
   "evidence",
   "outbox",
   "change_sets",
+  // The Reef swarm log stores action objects, board text, task summaries and errors. It is exported with the
+  // project, so a secret in it counts as reaching an exportable table.
+  "swarm_events",
 ]);
 
 const REMOTE_REQUIRED =
@@ -368,8 +371,14 @@ export class SecretPurgeEngine {
         "turn_log",
         "SELECT attempt || ':' || step AS ref FROM turn_log WHERE instr(coalesce(result_summary,''), :secret) > 0",
       ],
+      [
+        "swarm_events",
+        "SELECT CAST(seq AS TEXT) AS ref FROM swarm_events WHERE instr(payload_json, :secret) > 0",
+      ],
     ];
     for (const [table, sql] of queries) {
+      // swarm_events arrived with state v8. A state database opened without that migration has no such table to scan.
+      if (table === "swarm_events" && !this.tableExists(table)) continue;
       const statement = this.db.prepare(sql);
       for (const variant of variants) {
         for (const row of statement.all({ secret: variant.value })) {
@@ -377,6 +386,10 @@ export class SecretPurgeEngine {
         }
       }
     }
+  }
+
+  private tableExists(name: string): boolean {
+    return this.db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
   }
 
   private scanCas(variants: readonly SecretVariant[], add: (occurrence: SecretOccurrence) => void): void {

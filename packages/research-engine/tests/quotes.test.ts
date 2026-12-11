@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — TokenBasedQuoteMatcher: accepts a whitespace-normalized verbatim quote
 import { describe, expect, it } from "vitest";
 import { TokenBasedQuoteMatcher } from "../src/public.js";
 

@@ -11,6 +11,8 @@ import {
   SessionTokenStore,
   testPipePath,
 } from "../../src/transport/index.js";
+import { useFakeWindowsSecurity } from "../support/fake-security-host.js";
+useFakeWindowsSecurity();
 
 const closers: Array<() => Promise<void> | void> = [];
 
@@ -116,6 +118,8 @@ describe("ipc project binding", () => {
       for (const connection of connections.values()) connection.close();
       await binding.dbWriteQueue.drainAndClose();
       if (!stateDb.isClosed()) stateDb.close();
+      // socket.destroy() releases its pipe handle on a later loop turn. Yield (no timers) before the leak check.
+      for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve));
       fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     });
 
@@ -172,5 +176,5 @@ describe("ipc project binding", () => {
     expect(stale.highWaterSeq).toBe(1);
     expect(binding.outbox.ackDelivery("EV-1", "scheduler", 20)).toBe(true);
     expect(Array.isArray(binding.readModels.getFeatureRollups())).toBe(true);
-  }, 20_000);
+  }, 5_000);
 });

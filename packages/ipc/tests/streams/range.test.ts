@@ -1,3 +1,4 @@
+// covers: AREA-IPC — viewport log and diff handlers
 import { describe, expect, it } from "vitest";
 import { JSON_RPC_MAX_BYTES } from "../../src/streams/constants.js";
 import { ArtifactNotFoundError, PayloadExceedsJsonCapError } from "../../src/streams/errors.js";

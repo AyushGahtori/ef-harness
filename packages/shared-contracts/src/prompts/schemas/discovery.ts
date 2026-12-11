@@ -94,6 +94,8 @@ const BatchResolveSuccessSchema = z
     delegation: DelegationSchema.nullable(),
     conflict: z.array(ConflictSpanSchema).nullable(),
     missing_detail: z.string().trim().min(1).nullable(),
+    // BUG-035: the model sometimes echoes a question text. Optional and ignored; the parser in packages/discovery accepts it too.
+    question_text: z.string().nullable().optional(),
   })
   .strict()
   .superRefine((value, ctx) => {

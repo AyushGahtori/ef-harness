@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — readiness transitive prerequisites: blocks S-Checkout while S-Auth still has an open must-ask
 import { describe, expect, it } from "vitest";
 import {
   addDecision,

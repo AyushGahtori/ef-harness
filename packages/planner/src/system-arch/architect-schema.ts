@@ -1,5 +1,10 @@
 import {
   type ArchitectureViolation,
+  type OpenQuestionSpec,
+  type OperationsSpec,
+  type ProductSpec,
+  type QualityTargetSpec,
+  type ScreenSpec,
   type SystemSkeleton,
   violation,
   WORD_BUDGET,
@@ -138,6 +143,11 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
       "response_convention",
       "rewrites",
       "flows",
+      "product",
+      "quality_targets",
+      "screens",
+      "operations",
+      "open_questions",
     ],
     "skeleton",
     errors,
@@ -162,6 +172,14 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
   const responseConvention = readText(value.response_convention, "response_convention", errors);
   const rewrites = value.rewrites === undefined ? [] : readIdList(value.rewrites, "rewrites", errors);
   const flows = value.flows === undefined ? undefined : readArray(value.flows, "flows", errors, readFlow);
+  // WP14 keys are optional here, so a draft without them still loads; the synthesizer asks for them.
+  const product = value.product === undefined ? undefined : readProduct(value.product, "product", errors);
+  const qualityTargets =
+    value.quality_targets === undefined ? undefined : readArray(value.quality_targets, "quality_targets", errors, readQualityTarget);
+  const screens = value.screens === undefined ? undefined : readArray(value.screens, "screens", errors, readScreen);
+  const operations = value.operations === undefined ? undefined : readOperations(value.operations, "operations", errors);
+  const openQuestions =
+    value.open_questions === undefined ? undefined : readArray(value.open_questions, "open_questions", errors, readOpenQuestion);
   if (
     !components ||
     !entities ||
@@ -215,7 +233,70 @@ function readSkeleton(value: Record<string, unknown>, errors: string[]): SystemS
     response_convention: responseConvention,
     rewrites,
     ...(flows !== undefined ? { flows } : {}),
+    ...(product !== undefined && product !== null ? { product } : {}),
+    ...(qualityTargets !== undefined && qualityTargets !== null ? { quality_targets: qualityTargets } : {}),
+    ...(screens !== undefined && screens !== null ? { screens } : {}),
+    ...(operations !== undefined && operations !== null ? { operations } : {}),
+    ...(openQuestions !== undefined && openQuestions !== null ? { open_questions: openQuestions } : {}),
   };
+}
+
+function readProduct(value: unknown, path: string, errors: string[]): ProductSpec | null {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["problem", "users", "non_goals"], path, errors);
+  const problem = readText(record.problem, `${path}.problem`, errors);
+  const users = readText(record.users, `${path}.users`, errors);
+  const nonGoals = readTextList(record.non_goals, `${path}.non_goals`, errors);
+  if (!problem || !users || !nonGoals) return null;
+  return { problem, users, non_goals: nonGoals };
+}
+
+function readQualityTarget(value: unknown, path: string, errors: string[]): QualityTargetSpec | null {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["name", "value", "proved_by"], path, errors);
+  const name = readText(record.name, `${path}.name`, errors);
+  const targetValue = readText(record.value, `${path}.value`, errors);
+  const provedBy = readText(record.proved_by, `${path}.proved_by`, errors);
+  if (!name || !targetValue || !provedBy) return null;
+  return { name, value: targetValue, proved_by: provedBy };
+}
+
+function readScreen(value: unknown, path: string, errors: string[]): ScreenSpec | null {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["route", "purpose", "states", "calls", "owner"], path, errors);
+  const route = readText(record.route, `${path}.route`, errors);
+  const purpose = readText(record.purpose, `${path}.purpose`, errors);
+  const states = readTextList(record.states, `${path}.states`, errors);
+  const calls = record.calls === undefined ? [] : readIdList(record.calls, `${path}.calls`, errors);
+  const owner = readId(record.owner, `${path}.owner`, errors);
+  if (!route || !purpose || !states || !calls || !owner) return null;
+  return { route, purpose, states, calls, owner };
+}
+
+function readOperations(value: unknown, path: string, errors: string[]): OperationsSpec | null {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["environments", "deploy", "logging", "backup", "rollback"], path, errors);
+  const environments = readTextList(record.environments, `${path}.environments`, errors);
+  const deploy = readText(record.deploy, `${path}.deploy`, errors);
+  const logging = readText(record.logging, `${path}.logging`, errors);
+  const backup = readText(record.backup, `${path}.backup`, errors);
+  const rollback = readText(record.rollback, `${path}.rollback`, errors);
+  if (!environments || !deploy || !logging || !backup || !rollback) return null;
+  return { environments, deploy, logging, backup, rollback };
+}
+
+function readOpenQuestion(value: unknown, path: string, errors: string[]): OpenQuestionSpec | null {
+  const record = expectRecord(value, path, errors);
+  if (!record) return null;
+  exactKeys(record, ["question", "default"], path, errors);
+  const question = readText(record.question, `${path}.question`, errors);
+  const fallback = readText(record.default, `${path}.default`, errors);
+  if (!question || !fallback) return null;
+  return { question, default: fallback };
 }
 
 function readComponent(value: unknown, path: string, errors: string[]) {

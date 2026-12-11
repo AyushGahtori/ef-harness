@@ -294,7 +294,66 @@ function isAllowlisted(argv: readonly string[], worktreePath: string, cwd: strin
   return false;
 }
 
+/** Node's built-in test runner flags that take no value. */
+const NODE_TEST_BOOLEAN_FLAGS = new Set(["--test", "--test-only", "--test-force-exit", "--experimental-test-coverage"]);
+/** Node's built-in test runner flags that take one value. `--test-reporter` is limited to built-in reporters below. */
+const NODE_TEST_VALUE_FLAGS = new Set([
+  "--test-reporter",
+  "--test-name-pattern",
+  "--test-skip-pattern",
+  "--test-concurrency",
+  "--test-timeout",
+]);
+const NODE_TEST_BUILTIN_REPORTERS = new Set(["spec", "tap", "dot", "junit"]);
+
+/**
+ * `node --test [flags] [paths]`: the built-in test runner. Every positional must resolve inside the run's cwd. Only
+ * the flags above are accepted. Anything that loads code (`-e`, `-p`, `-r`, `--import`, `--loader`), that opens a
+ * debugger (`--inspect*`), that names a custom reporter module, or that is unknown denies the whole command.
+ */
+function nodeTestRunAllowed(rest: readonly string[], worktreePath: string, cwd: string): boolean {
+  let afterDoubleDash = false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (arg === undefined) return false;
+    if (afterDoubleDash) {
+      if (!pathInside(worktreePath, cwd, arg)) return false;
+      continue;
+    }
+    if (arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      const eq = arg.indexOf("=");
+      const name = eq >= 0 ? arg.slice(0, eq) : arg;
+      const inline = eq >= 0 ? arg.slice(eq + 1) : undefined;
+      if (NODE_TEST_BOOLEAN_FLAGS.has(name)) {
+        if (inline !== undefined) return false;
+        continue;
+      }
+      if (NODE_TEST_VALUE_FLAGS.has(name)) {
+        let value = inline;
+        if (value === undefined) {
+          value = rest[i + 1];
+          i += 1;
+        }
+        if (value === undefined || value.startsWith("-")) return false;
+        if (name === "--test-reporter" && !NODE_TEST_BUILTIN_REPORTERS.has(value)) return false;
+        continue;
+      }
+      // Anything else (-e, -p, -r, --import, --loader, --inspect*, --test-reporter-destination, unknown flags) is denied.
+      return false;
+    }
+    if (!pathInside(worktreePath, cwd, arg)) return false;
+  }
+  return true;
+}
+
 function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string): boolean {
+  if (argv[1] === "--test") return nodeTestRunAllowed(argv.slice(2), worktreePath, cwd);
+  // `--test=...` and other test-runner spellings are not the built-in runner; they never reach the generic path.
+  if (argv[1]?.startsWith("--test")) return false;
   let index = 1;
   let sawEval = false;
   while (index < argv.length) {

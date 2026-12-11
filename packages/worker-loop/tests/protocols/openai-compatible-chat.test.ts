@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — OpenAICompatibleChatAdapter: accumulates tool-call deltas, usage, and OpenRouter cost headers
 import { describe, expect, it } from "vitest";
 import { OpenAICompatibleChatAdapter } from "../../src/protocols/index.js";
 import { callOptions, collect, profiles, request, sseData, withMock, writeSse } from "./support.js";

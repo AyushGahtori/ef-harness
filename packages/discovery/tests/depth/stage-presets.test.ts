@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — ask_value: is a deterministic integer product of impact and uncertainty
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ASK_THRESHOLD,

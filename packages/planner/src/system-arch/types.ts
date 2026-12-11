@@ -2,7 +2,8 @@ export const PHASE0_FOUNDATION = "phase0-foundation";
 
 export const WORD_BUDGET = 12_000;
 
-export const MAX_REPAIR_PASSES = 3;
+/** Spec: IMPLEMENTATION_TASKS.md, bounded automated repair loop, "at most 2 targeted repair passes". */
+export const MAX_REPAIR_PASSES = 2;
 
 export const VIOLATION_CODES = [
   "dangling_ref",
@@ -21,9 +22,29 @@ export const VIOLATION_CODES = [
   "status_column_unconstrained",
   "duplicate_contract_route",
   "flow_step_unresolved",
+  "missing_product",
+  "missing_quality_targets",
+  "missing_screens",
+  "missing_operations",
+  "missing_open_questions",
+  "screen_call_unresolved",
 ] as const;
 
 export type ViolationCode = (typeof VIOLATION_CODES)[number];
+
+/**
+ * WP14: the keys a new plan must carry. A missing one is repairable; if it is still missing after the
+ * repair passes, the run is accepted anyway and the section says "Not decided yet" with an open question.
+ */
+export const MISSING_KEY_CODES = [
+  "missing_product",
+  "missing_quality_targets",
+  "missing_screens",
+  "missing_operations",
+  "missing_open_questions",
+] as const;
+
+export type MissingKeyCode = (typeof MISSING_KEY_CODES)[number];
 
 export const REPAIRABLE_CODES = [
   "dangling_ref",
@@ -35,6 +56,12 @@ export const REPAIRABLE_CODES = [
   "status_column_unconstrained",
   "duplicate_contract_route",
   "flow_step_unresolved",
+  "missing_product",
+  "missing_quality_targets",
+  "missing_screens",
+  "missing_operations",
+  "missing_open_questions",
+  "screen_call_unresolved",
 ] as const;
 
 export type RepairableCode = (typeof REPAIRABLE_CODES)[number];
@@ -64,6 +91,11 @@ export interface SettledRequirement {
   readonly title: string;
   readonly text: string;
   readonly basis: "explicit" | "derived" | "delegated" | "defaulted" | "proposed" | "observed";
+  /**
+   * Requirements explicitly deferred or out of scope are kept in the graph but are not required to be
+   * traceable to a feature (the consistency gate skips them). Absent means in scope.
+   */
+  readonly scope?: "in_scope" | "deferred" | "out_of_scope";
 }
 
 export interface ResearchFactInput {
@@ -293,6 +325,44 @@ export interface RouteSpec {
  * Prompt-contract `system-architect@1` object plus the upfront skeleton sections.
  * The extra sections are a local port until Task 009 grows `SystemArchitectV1Schema`.
  */
+/** WP14 product brief: the problem, who it is for, and what it does not do. */
+export interface ProductSpec {
+  readonly problem: string;
+  readonly users: string;
+  readonly non_goals: readonly string[];
+}
+
+/** WP14 quality target. `proved_by` says how it is checked; `value` is a number with its unit. */
+export interface QualityTargetSpec {
+  readonly name: string;
+  readonly value: string;
+  readonly proved_by: string;
+}
+
+/** WP14 screen. `calls` are contract ids (they must resolve); `owner` is the feature that builds it. */
+export interface ScreenSpec {
+  readonly route: string;
+  readonly purpose: string;
+  readonly states: readonly string[];
+  readonly calls: readonly string[];
+  readonly owner: string;
+}
+
+/** WP14 operations: where it runs and how it is deployed, logged, backed up and rolled back. */
+export interface OperationsSpec {
+  readonly environments: readonly string[];
+  readonly deploy: string;
+  readonly logging: string;
+  readonly backup: string;
+  readonly rollback: string;
+}
+
+/** WP14 open question: something the architect could not state from the inputs, with the default used. */
+export interface OpenQuestionSpec {
+  readonly question: string;
+  readonly default: string;
+}
+
 export interface SystemSkeleton {
   readonly components: readonly ComponentSpec[];
   readonly entities: readonly EntitySpec[];
@@ -315,6 +385,12 @@ export interface SystemSkeleton {
   readonly rewrites: readonly string[];
   /** Named end-to-end journeys (optional). */
   readonly flows?: readonly FlowSpec[];
+  /** WP14 keys (optional in parsing so old drafts load; a new plan must carry them, see MISSING_KEY_CODES). */
+  readonly product?: ProductSpec;
+  readonly quality_targets?: readonly QualityTargetSpec[];
+  readonly screens?: readonly ScreenSpec[];
+  readonly operations?: OperationsSpec;
+  readonly open_questions?: readonly OpenQuestionSpec[];
 }
 
 export interface StructuredDiagnostic {

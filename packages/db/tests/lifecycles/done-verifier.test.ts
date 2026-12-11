@@ -1,3 +1,4 @@
+// covers: AREA-DB — verifyfeaturedoneconditions
 import { afterEach, describe, expect, it } from "vitest";
 import { FeatureDoneRefusedError } from "../../src/lifecycles/index.js";
 import {

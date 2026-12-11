@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — adversarial skill fixtures: hard-rejects a unicode tag block before execution
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

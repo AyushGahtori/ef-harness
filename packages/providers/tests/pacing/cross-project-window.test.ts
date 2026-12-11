@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { AllowancePacingController, harnessCeilingPpm } from "../../src/pacing/index.js";
 import { chatGptRegistration, createHarness } from "./harness.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 const START = Date.UTC(2026, 10, 22, 12, 0, 0);
 const CONNECTION = "chatgpt-plus";
@@ -36,12 +38,12 @@ describe("pacing cross-project shared window", () => {
     const [first, second] = await Promise.all([
       projectA.repo.withTransaction(async (tx) => {
         const before = tx.require(CONNECTION).windows[0]?.usedPpm ?? -1;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise((resolve) => setImmediate(resolve));
         const result = tx.tryAddEstimated(CONNECTION, "5h", 100_000, ceiling);
         return { before, ...result };
       }),
       projectA.repo.withTransaction(async (tx) => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => setImmediate(resolve));
         const before = tx.require(CONNECTION).windows[0]?.usedPpm ?? -1;
         const result = tx.tryAddEstimated(CONNECTION, "5h", 100_000, ceiling);
         return { before, ...result };

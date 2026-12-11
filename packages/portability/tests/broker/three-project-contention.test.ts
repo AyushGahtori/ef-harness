@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — GlobalMultiProjectBroker · three-project contention: simulates shared subscription, API balance, slots, and heavy lane without over-allocation
 import { describe, expect, it } from "vitest";
 
 import { buildThreeProjectBroker } from "./fixtures.js";

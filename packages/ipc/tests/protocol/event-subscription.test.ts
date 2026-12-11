@@ -1,3 +1,4 @@
+// covers: AREA-IPC — eventsubscriptionserver
 import { describe, expect, it } from "vitest";
 import { EventSubscriptionServer } from "../../src/protocol/event-subscription-server.js";
 import type { EventsBatch } from "../../src/protocol/envelopes.js";

@@ -1,3 +1,4 @@
+// covers: AREA-DB — write-queue group commit
 import { afterEach, describe, expect, it } from "vitest";
 
 import {

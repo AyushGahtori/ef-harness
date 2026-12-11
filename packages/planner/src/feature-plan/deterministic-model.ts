@@ -37,7 +37,7 @@ export function deterministicFeaturePlan(input: unknown): unknown {
   const featureId = plan.featureId;
   const leaves = plan.requirements.map((requirement) => leafTask(featureId, requirement, plan));
   const integrationId = `integration-${safe(featureId)}`;
-  const journey = journeyCheck(featureId, plan.featureTitle);
+  const journey = journeyCheck(featureId, plan);
   return {
     schema: "feature-planner@1",
     tasks: leaves,
@@ -123,18 +123,21 @@ function visibleExample(requirement: RequirementInput): { input: string; expecte
   };
 }
 
-function journeyCheck(featureId: string, title: string): Record<string, unknown> {
+/**
+ * The feature's journey runs the feature's first requirement through its own entry point and example. The model does
+ * not invent a page or a role: a feature with no requirement has no journey to run.
+ */
+function journeyCheck(featureId: string, plan: PlannerModelInput): Record<string, unknown> {
+  const first = plan.requirements[0];
   return {
     id: `journey-${safe(featureId)}`,
-    kind: "ui",
+    kind: first ? first.kind : "ui",
     requirement_ids: [],
     visibility: "visible",
-    entry_point: "role=main[name=Feature]",
-    example: {
-      input: `open ${title}`,
-      expected: "ready",
-      assertion: "expect(screen.getByRole('main', { name: 'Feature' })).toBeVisible()",
-    },
+    entry_point: first ? first.entryPoint : "",
+    example: first
+      ? visibleExample(first)
+      : { input: "", expected: "", assertion: "" },
   };
 }
 

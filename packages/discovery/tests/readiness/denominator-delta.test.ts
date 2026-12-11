@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — readiness denominator deltas: explains billing criteria added after enabling Stripe
 import { describe, expect, it } from "vitest";
 import { SilentDenominatorJumpError } from "../../src/readiness/index.js";
 import {

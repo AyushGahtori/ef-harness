@@ -1,3 +1,16 @@
+// covers: AREA-RUNTIME — opencode config generator: permissions key, rule table, provider routes, skills, worktree scope
+import {
+  permissionRulesFor,
+  RM_OUTSIDE_ASK_RULES,
+  RM_TRAVERSAL_ASK_RULES,
+  SHELL_ASK_RULES,
+  SHELL_DENY_RULES,
+} from "../../src/opencode/config-generator.js";
+
+/** A concrete command a shell-table pattern matches: every wildcard becomes a plain letter. */
+function sampleFor(pattern: string): string {
+  return pattern.replace(/\*/g, "x");
+}
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,10 +64,11 @@ describe("OpenCodeConfigGenerator", () => {
     const document = generated.document;
     expect(document.plugins).toEqual([]);
     expect(document.compaction.auto).toBe(false);
-    expect(Array.isArray(document.permission)).toBe(true);
-    expect(document.permission).toContainEqual({ action: "edit", resource: "*", effect: "ask" });
-    expect(document.permission).toContainEqual({ action: "write", resource: "*", effect: "ask" });
-    expect(document.tools.bash).toBe(false);
+    expect(Array.isArray(document.permissions)).toBe(true);
+    expect(evaluatePermission(document.permissions, "edit", path.join(root, "wt", "src", "index.ts"))).toBe("allow");
+    expect(evaluatePermission(document.permissions, "write", path.join(root, "wt", "src", "index.ts"))).toBe("allow");
+    expect(evaluatePermission(document.permissions, "edit", path.join(root, "elsewhere.ts"))).toBe("deny");
+    expect(document.tools.bash).toBe(true);
     expect(document.tools.webfetch).toBe(false);
     expect(document.tools.websearch).toBe(false);
     expect(Object.keys(document.mcp)).toEqual(["ef-harness"]);
@@ -63,17 +77,20 @@ describe("OpenCodeConfigGenerator", () => {
     expect(document.provider.openai?.settings.baseURL).toBe("http://127.0.0.1:18080/v1");
     expect(generated.env.OPENCODE_CONFIG).toBeUndefined();
     expect(fs.readFileSync(generated.configPath, "utf8")).toContain('"auto": false');
-    for (const [action, resource] of [
-      ["bash", "rm -rf /"],
-      ["bash", "git push"],
-      ["shell", "git push"],
-      ["webfetch", "https://evil.com"],
-      ["websearch", "sqlite"],
-      ["external_directory", "C:/outside"],
-      ["doom_loop", "same-call"],
+    for (const [action, resource, effect] of [
+      ["shell", "node --version", "allow"],
+      ["shell", "git push origin main", "ask"],
+      ["shell", "rm -rf /", "ask"],
+      ["shell", "git config --global user.name x", "deny"],
+      ["webfetch", "https://evil.com", "deny"],
+      ["websearch", "sqlite", "deny"],
+      ["external_directory", "C:/outside", "deny"],
+      ["doom_loop", "same-call", "deny"],
     ] as const) {
-      expect(evaluatePermission(document.permission, action, resource)).toBe("deny");
+      expect(evaluatePermission(document.permissions, action, resource)).toBe(effect);
     }
+
+    // Each shell-table rule has its own test in the describe block at the end of this file.
   });
 
   it("keeps last-match glob order and treats a string rule as unconditional", () => {
@@ -110,8 +127,8 @@ describe("OpenCodeConfigGenerator", () => {
     });
     expect(fs.readFileSync(userFile, "utf8")).toBe(userText);
     expect(fs.readFileSync(repoFile, "utf8")).toBe(repoText);
-    expect(evaluatePermission(generated.document.permission, "bash", "ls")).toBe("deny");
-    expect(evaluatePermission(generated.document.permission, "webfetch", "https://example.com")).toBe("deny");
+    expect(evaluatePermission(generated.document.permissions, "shell", "ls")).toBe("allow");
+    expect(evaluatePermission(generated.document.permissions, "webfetch", "https://example.com")).toBe("deny");
     expect(Object.keys(generated.document.mcp)).toEqual(["ef-harness"]);
     expect(JSON.stringify(generated.document)).not.toContain("rogue");
     expect(JSON.stringify(generated.document)).not.toContain("personal");
@@ -133,8 +150,8 @@ describe("OpenCodeConfigGenerator", () => {
         }),
       }),
     });
-    expect(evaluatePermission(stripped.document.permission, "edit", "src/a.ts")).toBe("deny");
-    expect(evaluatePermission(stripped.document.permission, "write", "src/a.ts")).toBe("deny");
+    expect(evaluatePermission(stripped.document.permissions, "edit", "src/a.ts")).toBe("deny");
+    expect(evaluatePermission(stripped.document.permissions, "write", "src/a.ts")).toBe("deny");
     expect(stripped.document.tools.edit).toBe(false);
     expect(stripped.document.provider.ollama?.settings.baseURL).toBe("http://127.0.0.1:11434");
   });
@@ -149,5 +166,45 @@ describe("OpenCodeConfigGenerator", () => {
         }),
       ),
     ).toThrow(/loopback/i);
+  });
+});
+
+describe("shell rule table: one test per rule", () => {
+  const wt = path.join(os.tmpdir(), "rule-table-wt").replaceAll("\\", "/");
+  const rules = permissionRulesFor(wt, false);
+  const effectOf = (command: string) => evaluatePermission(rules, "shell", command);
+
+  it.each([...SHELL_ASK_RULES])("asks for %s", (rule) => {
+    expect(effectOf(sampleFor(rule)), rule).toBe("ask");
+  });
+  it.each([...RM_OUTSIDE_ASK_RULES])("asks before a remove outside the worktree: %s", (rule) => {
+    expect(effectOf(sampleFor(rule)), rule).toBe("ask");
+  });
+  it.each([...RM_TRAVERSAL_ASK_RULES])("asks before a traversal remove: %s", (rule) => {
+    expect(effectOf(sampleFor(rule)), rule).toBe("ask");
+  });
+  it.each([...SHELL_DENY_RULES])("denies %s", (rule) => {
+    expect(effectOf(sampleFor(rule)), rule).toBe("deny");
+  });
+
+  it("allows a relative remove inside the worktree", () => {
+    expect(effectOf("rm -rf ./dist")).toBe("allow");
+    expect(effectOf("rm -rf build/out")).toBe("allow");
+  });
+  it("allows an absolute remove inside this agent's own worktree", () => {
+    expect(effectOf(`rm -rf ${wt}/dist`)).toBe("allow");
+    expect(effectOf(`Remove-Item -Recurse ${wt}/dist`)).toBe("allow");
+  });
+  it("asks for a traversal out of the worktree even under its absolute path", () => {
+    expect(effectOf(`rm -rf ${wt}/../x`)).toBe("ask");
+  });
+  it("asks before removes aimed at the home directory and environment variables", () => {
+    expect(effectOf("rm -rf ~/x")).toBe("ask");
+    expect(effectOf("rm -rf $HOME/x")).toBe("ask");
+    expect(effectOf("rm -rf %USERPROFILE%\\x")).toBe("ask");
+  });
+  it("asks before a PowerShell recursive remove aimed at a drive or a parent path", () => {
+    expect(effectOf("Remove-Item -Recurse -Force C:\\Users\\x")).toBe("ask");
+    expect(effectOf("Remove-Item -Recurse -Force ..\\x")).toBe("ask");
   });
 });

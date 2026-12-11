@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — disk headroom guard: uses the exact 15 GB, 5 GB, and 2 GB thresholds
 import { describe, expect, it } from "vitest";
 import { DiskHeadroomGuard } from "../../src/admission/disk-headroom-guard.js";
 import { DISK_EMERGENCY_BYTES, DISK_PAUSE_BYTES, DISK_WARN_BYTES, GiB } from "../../src/admission/thresholds.js";

@@ -69,9 +69,9 @@ export class DiscoveryBatchBuilder {
       const primary = criteria.get(pick.primaryCriterionId) ?? covered[0];
       const nag = guard.adjust(pick.question, covered, criterionIds);
       const why = resolveWhy(pick, covered, primary?.label ?? "this product choice", criterionIds);
-      const options = nag.options.map((option, index) => ({
+      const options = nag.options.map((option) => ({
         id: option.id,
-        label: cleanOptionLabel(option.label, index, criterionIds),
+        label: cleanOptionLabel(option.label, option.id, criterionIds),
         recommended: option.recommended,
       }));
       const multipleChoice = options.length > 0;

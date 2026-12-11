@@ -11,6 +11,7 @@ export { ArchitectureStore, openArchitectureStore } from "./state-db.js";
 export type { ChangeSetDraft, EdgeDraft, GraphEdge, GraphNode, NameRecord, NodeDraft } from "./state-db.js";
 export {
   SystemArchitectureSynthesizer,
+  advertisedRequirementIds,
   buildRepairInstruction,
   buildSynthesisInput,
   graphContradictionEngine,

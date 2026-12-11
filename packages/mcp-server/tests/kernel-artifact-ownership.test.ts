@@ -1,3 +1,4 @@
+// covers: AREA-MCP — kernel artifact ownership: declares an artifact only for the attempt named in artifact_refs
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";

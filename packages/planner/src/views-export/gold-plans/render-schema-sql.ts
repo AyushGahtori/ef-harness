@@ -73,8 +73,20 @@ export function resolveParentTable(
   return null;
 }
 
+export interface SchemaSqlReport {
+  readonly sql: string;
+  /** Indexes that were left out because they name a column the table does not have. */
+  readonly skippedIndexes: readonly string[];
+}
+
 export function renderSchemaSql(entities: readonly GoldEntity[]): string {
+  return renderSchemaSqlWithReport(entities).sql;
+}
+
+export function renderSchemaSqlWithReport(entities: readonly GoldEntity[]): SchemaSqlReport {
   const tableNames = new Set(entities.map((entity) => entity.table));
+  const usedIndexNames = new Set<string>();
+  const skippedIndexes: string[] = [];
   const { ordered, cycle } = topo(entities, tableNames);
   const lines = [
     "PRAGMA foreign_keys = ON;",
@@ -103,20 +115,86 @@ export function renderSchemaSql(entities: readonly GoldEntity[]): string {
         }
       }
       let check = "";
+      const states = stateCheckStates(entity, column.name, extras);
       if (extras.enum) check = ` CHECK (${column.name} IN (${extras.enum.map(quoteSql).join(", ")}))`;
+      else if (states) check = ` CHECK (${column.name} IN (${states.map(quoteSql).join(", ")}))`;
       else if (isBooleanType(column.type)) check = ` CHECK (${column.name} IN (0,1))`;
       return `  ${column.name} ${sqlType(column.type)}${pk}${nullSql}${unique}${def}${ref}${check}`;
     });
     if (!entity.columns.some((column) => column.name === "id")) cols.unshift("  id TEXT PRIMARY KEY");
     lines.push(`CREATE TABLE IF NOT EXISTS ${entity.table} (`, cols.join(",\n"), ");", "");
-    for (const column of entity.columns) {
-      if (column.name === "user_id" || column.name === "deleted_at" || column.name.endsWith("_id")) {
-        lines.push(`CREATE INDEX IF NOT EXISTS idx_${entity.table}_${column.name} ON ${entity.table}(${column.name});`);
-      }
+    const planned = plannedIndexes(entity);
+    for (const note of planned.skipped) {
+      skippedIndexes.push(note);
+      lines.push(`-- skipped index: ${note}`);
+    }
+    for (const index of planned.indexes) {
+      const name = indexName(entity.table, index.columns, index.unique, usedIndexNames);
+      lines.push(`CREATE ${index.unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${name} ON ${entity.table}(${index.columns.join(", ")});`);
     }
     lines.push("");
   }
-  return lines.join("\n");
+  return { sql: lines.join("\n"), skippedIndexes };
+}
+
+/** The state names of the entity's state machine when it sits on this column and the column has no enum. */
+function stateCheckStates(entity: GoldEntity, columnName: string, extras: ColumnExtras): readonly string[] | null {
+  const machine = entity.stateMachine;
+  if (extras.enum || !machine || machine.column !== columnName || machine.states.length === 0) return null;
+  return machine.states;
+}
+
+interface PlannedIndex {
+  readonly columns: readonly string[];
+  readonly unique: boolean;
+}
+
+/**
+ * One table's indexes: declared indexes, unique-together sets, then the automatic `_id`, `user_id`
+ * and `deleted_at` indexes. Duplicates by column list collapse, and unique wins. An index that names
+ * a missing column is skipped and reported.
+ */
+function plannedIndexes(entity: GoldEntity): { indexes: PlannedIndex[]; skipped: string[] } {
+  const declared: PlannedIndex[] = [
+    ...(entity.indexes ?? []).map((index) => ({ columns: index.columns, unique: index.unique === true })),
+    ...(entity.uniqueTogether ?? []).map((columns) => ({ columns, unique: true })),
+    ...entity.columns
+      .filter((column) => column.name === "user_id" || column.name === "deleted_at" || column.name.endsWith("_id"))
+      .map((column) => ({ columns: [column.name], unique: false })),
+  ];
+  // The renderer adds an id primary key to a table that declares no id column.
+  const columnNames = new Set(entity.columns.map((column) => column.name));
+  columnNames.add("id");
+  // A single-column UNIQUE already written on the column is the same constraint, so no second index.
+  const inlineUnique = new Set(entity.columns.filter((column) => extrasOf(column).unique === true).map((column) => column.name));
+  const byColumns = new Map<string, { columns: readonly string[]; unique: boolean }>();
+  const skipped: string[] = [];
+  for (const index of declared) {
+    if (index.columns.length === 0) continue;
+    const missing = index.columns.find((name) => !columnNames.has(name));
+    if (missing !== undefined) {
+      skipped.push(`${entity.table}(${index.columns.join(", ")}): no column ${missing}`);
+      continue;
+    }
+    const key = index.columns.join(",");
+    const existing = byColumns.get(key);
+    if (existing) existing.unique = existing.unique || index.unique;
+    else byColumns.set(key, { columns: index.columns, unique: index.unique });
+  }
+  const indexes = [...byColumns.values()].filter(
+    (index) => !(index.unique && index.columns.length === 1 && inlineUnique.has(index.columns[0] as string)),
+  );
+  return { indexes, skipped };
+}
+
+/** `ux_<table>_<cols>` or `idx_<table>_<cols>`, lowercase and [a-z0-9_], with a counter on a clash. */
+function indexName(table: string, columns: readonly string[], unique: boolean, used: Set<string>): string {
+  const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "x";
+  const base = `${unique ? "ux" : "idx"}_${slug(table)}_${slug(columns.join("_"))}`;
+  let name = base;
+  for (let counter = 2; used.has(name); counter += 1) name = `${base}_${counter}`;
+  used.add(name);
+  return name;
 }
 
 function topo(

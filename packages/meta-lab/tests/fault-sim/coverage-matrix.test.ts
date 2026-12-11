@@ -1,3 +1,4 @@
+// covers: AREA-METALAB — fault coverage matrix: reports >0 hits on every registered TX hook after aggregation
 import { describe, expect, it } from "vitest";
 import { coverageReportJson, emptyCoverageMatrix, recordFaultHit } from "../../src/fault-sim/index.js";
 

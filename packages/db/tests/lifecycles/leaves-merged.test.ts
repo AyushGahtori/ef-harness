@@ -1,3 +1,4 @@
+// covers: AREA-DB — advance_feature_leaves_merged
 import { afterEach, describe, expect, it } from "vitest";
 import { countEvent, insertFeatureRuntime, insertNode, insertTask, listOutbox, openLifecycle, readFeatureState, type HarnessHandle } from "./fixture.js";
 

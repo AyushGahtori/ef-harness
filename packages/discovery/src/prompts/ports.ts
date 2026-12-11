@@ -209,10 +209,16 @@ export function parseBatchProposal(value: unknown, pathName: string): { proposal
       "delegation",
       "conflict",
       "missing_detail",
+      // BUG-035: the model sometimes echoes a question text. The closed schema allows it (optional, string or null)
+      // and the value is not used.
+      "question_text",
     ],
     pathName,
     issues,
   );
+  if (!(value.question_text === undefined || value.question_text === null || typeof value.question_text === "string")) {
+    issues.push({ path: `${pathName}.question_text`, message: "question_text must be a string, null, or omitted" });
+  }
   if (typeof value.criterion !== "string" || value.criterion.trim() === "") {
     issues.push({ path: `${pathName}.criterion`, message: "criterion is required" });
   }

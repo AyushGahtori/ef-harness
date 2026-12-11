@@ -1,3 +1,4 @@
+// covers: AREA-DB — globtopathprefix
 import { describe, expect, it } from "vitest";
 import { globToPathPrefix } from "../../src/leases/index.js";
 import { countRows, openState, textValue } from "./harness.js";

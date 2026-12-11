@@ -1,3 +1,4 @@
+// covers: AREA-DB — search performance
 import { afterEach, describe, expect, it } from "vitest";
 import { openMemory, type SearchFixture } from "./fixture.js";
 
@@ -42,6 +43,6 @@ describe("search performance", () => {
       expect(page.hasMore).toBe(true);
       expect(listMs).toBeLessThan(200);
     },
-    60_000,
+    5_000,
   );
 });

@@ -1,3 +1,4 @@
+// covers: AREA-CONN — nosilentpaidfallbackguard
 import { describe, expect, it } from "vitest";
 import {
   FallbackBlockedNeedsConsentError,
@@ -17,6 +18,8 @@ import {
   type GuardConnection,
   type ProjectFallbackPolicy,
 } from "../../src/fallback-guard/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 const CAP = 2 * MICRO_USD_PER_DOLLAR;
 

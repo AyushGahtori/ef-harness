@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — applyjsonpatch
 import { describe, expect, it } from "vitest";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "../src/json-patch/index.js";
 

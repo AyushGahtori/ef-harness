@@ -1,5 +1,7 @@
+// covers: AREA-SHIP — GitHubRateAwareQueue: serializes mutations with minimum spacing
 import { describe, expect, it, vi } from "vitest";
 import { GlobalBrokerDb } from "@ef-harness/db";
+import { useTestClock } from "@ef-harness/test-kit";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,7 +34,7 @@ describe("GitHubRateAwareQueue", () => {
   });
 
   it("honors retry-after on secondary rate limits", async () => {
-    vi.useFakeTimers();
+    const clock = useTestClock();
     let calls = 0;
     const transport = {
       send: async () => {
@@ -53,11 +55,11 @@ describe("GitHubRateAwareQueue", () => {
     });
     now.mockImplementation(() => (calls === 1 ? 0 : 1_200));
     const pending = queue.request({ method: "POST", path: "/x", mutating: true });
-    await vi.runAllTimersAsync();
+    await clock.runAll();
     const response = await pending;
     expect(response.status).toBe(200);
     expect(pauses.some((p) => p.includes("GitHub rate limit"))).toBe(true);
-    vi.useRealTimers();
+    clock.restore();
   });
 
   it("shares mutation counters per GitHub account through global.db", async () => {

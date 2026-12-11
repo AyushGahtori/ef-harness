@@ -10,6 +10,7 @@ import {
 } from "../../task-author/index.js";
 import type { NarrativeSectionDoc } from "../../system-arch/narrative-writer.js";
 import { narrativeOf } from "./narrative.js";
+import { exportModules, resolveBareExport } from "../../feature-plan/journey-script.js";
 import type { GoldCheck, GoldColumn, GoldContract, GoldEntity, GoldFlow, GoldPlanInput, GoldStateMachine, GoldTask, GoldTaskType } from "./types.js";
 
 export interface GoldFeature {
@@ -48,6 +49,17 @@ export interface AssembledPlan {
   readonly world: AuthorWorld;
   /** Numbered narrative sections: the stored `doc_section` nodes, or the offline derivation. */
   readonly narrative: readonly NarrativeSectionDoc[];
+  /** WP14 content the architect was asked for; each list is empty and `product`/`operations` absent when not given. */
+  readonly architect: ArchitectKeys;
+}
+
+export interface ArchitectKeys {
+  readonly product?: { readonly problem: string; readonly users: string; readonly nonGoals: readonly string[] };
+  readonly qualityTargets: readonly { readonly name: string; readonly value: string; readonly provedBy: string }[];
+  readonly screens: readonly { readonly route: string; readonly purpose: string; readonly states: readonly string[]; readonly calls: readonly string[]; readonly owner: string }[];
+  readonly operations?: { readonly environments: readonly string[]; readonly deploy: string; readonly logging: string; readonly backup: string; readonly rollback: string };
+  /** The architect's questions, then one "Not decided yet" question per key it left out. */
+  readonly openQuestions: readonly { readonly question: string; readonly default: string }[];
 }
 
 export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
@@ -58,6 +70,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const adrs = mergeAdrs(active, draft.adrs);
   const env = mergeEnv(active, draft.env_manifest);
   const risks = mergeRisks(active, draft.risks);
+  const architect = architectKeys(active);
   const stack = arrayOf(draft.stack).flatMap(stackRow);
   const topology = isRecord(draft.topology) && Array.isArray(draft.topology.directories)
     ? draft.topology.directories.filter((item): item is string => typeof item === "string")
@@ -83,7 +96,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
     };
   });
-  const assembled = assembleTasks(input);
+  const assembled = resolveTaskExports(assembleTasks(input));
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
@@ -92,7 +105,7 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
   const tasks = withDetails(assembled.tasks, world, active);
   const sources = sourceTexts({ contracts, entities, adrs, decisions, world });
   const narrative = narrativeOf({ features, stack, conventions, decisions, adrs, flows, entities, contracts, world }, active);
-  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative };
+  return { entities, contracts, adrs, env, risks, flows, stack, topology, diagrams, decisions, features, tasks, conventions, errorEnvelope, unresolved, sources, world, narrative, architect };
 }
 
 const TYPE_RANK: Record<GoldTaskType, number> = {
@@ -102,6 +115,19 @@ const TYPE_RANK: Record<GoldTaskType, number> = {
   feature_integration: 3,
   completion: 4,
 };
+
+/**
+ * A check whose entry point is a bare name that a task exports (`sessionContext`) becomes a module check: the exporting
+ * task's module file with that export name. That keeps the gate (G5) and the journey script on the same footing.
+ */
+function resolveTaskExports(assembled: { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] }): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
+  const modules = exportModules(assembled.tasks);
+  const tasks = assembled.tasks.map((task) => ({
+    ...task,
+    checks: task.checks.map((check) => ({ ...check, ...resolveBareExport(check, modules) })),
+  }));
+  return { tasks, unresolved: assembled.unresolved };
+}
 
 function assembleTasks(input: GoldPlanInput): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
   const master = input.masterPlan;
@@ -338,7 +364,7 @@ function indexFrom(value: unknown): { columns: string[]; unique?: boolean }[] {
 
 function machineFrom(value: unknown): { stateMachine: GoldStateMachine } | Record<string, never> {
   if (!isRecord(value) || typeof value.column !== "string") return {};
-  const states = stringList(value.states);
+  const states = stateNames(value.states);
   const transitions = arrayOf(value.transitions).flatMap((item) => {
     if (!isRecord(item) || typeof item.from !== "string" || typeof item.to !== "string") return [];
     return [{
@@ -349,6 +375,70 @@ function machineFrom(value: unknown): { stateMachine: GoldStateMachine } | Recor
     }];
   });
   return states.length < 2 ? {} : { stateMachine: { column: value.column, states, transitions } };
+}
+
+const NOT_ASKED_QUESTIONS = {
+  product: "What problem does the product solve, who uses it, and what is out of scope?",
+  quality_targets: "Which measurable quality targets apply, and how is each one proved?",
+  screens: "Which screens does a user see, and which contracts does each screen call?",
+  operations: "Where does the product run, and how is it deployed, logged, backed up and rolled back?",
+} as const;
+
+/**
+ * Reads the WP14 nodes persisted by persist-skeleton.ts. A key the architect left out has no node, so it
+ * gets a "Not decided yet" open question here; the renderer prints the same fallback in its section.
+ */
+function architectKeys(nodes: GoldPlanInput["nodes"]): ArchitectKeys {
+  const byRole = (role: string): GoldPlanInput["nodes"] => nodes.filter((node) => node.fields.arch_role === role);
+  const productNode = byRole("product")[0];
+  const operationsNode = byRole("operations")[0];
+  const product =
+    productNode === undefined
+      ? undefined
+      : { problem: textOf(productNode.fields.problem), users: textOf(productNode.fields.users), nonGoals: stringList(productNode.fields.non_goals) };
+  const operations =
+    operationsNode === undefined
+      ? undefined
+      : {
+          environments: stringList(operationsNode.fields.environments),
+          deploy: textOf(operationsNode.fields.deploy),
+          logging: textOf(operationsNode.fields.logging),
+          backup: textOf(operationsNode.fields.backup),
+          rollback: textOf(operationsNode.fields.rollback),
+        };
+  const qualityTargets = byRole("quality_target").map((node) => ({
+    name: node.title,
+    value: textOf(node.fields.value),
+    provedBy: textOf(node.fields.proved_by),
+  }));
+  const screens = byRole("screen").map((node) => ({
+    route: textOf(node.fields.route),
+    purpose: textOf(node.fields.purpose),
+    states: stringList(node.fields.states),
+    calls: stringList(node.fields.calls),
+    owner: textOf(node.fields.screen_owner),
+  }));
+  const asked = byRole("open_question").map((node) => ({
+    question: textOf(node.fields.question),
+    default: textOf(node.fields.default),
+  }));
+  const notDecided = [
+    ...(product === undefined || product.nonGoals.length === 0 ? [NOT_ASKED_QUESTIONS.product] : []),
+    ...(qualityTargets.length === 0 ? [NOT_ASKED_QUESTIONS.quality_targets] : []),
+    ...(screens.length === 0 ? [NOT_ASKED_QUESTIONS.screens] : []),
+    ...(operations === undefined || operations.environments.length === 0 ? [NOT_ASKED_QUESTIONS.operations] : []),
+  ].map((question) => ({ question, default: "Not decided yet" }));
+  return {
+    ...(product !== undefined ? { product } : {}),
+    qualityTargets,
+    screens,
+    ...(operations !== undefined ? { operations } : {}),
+    openQuestions: [...asked, ...notDecided],
+  };
+}
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 function mergeFlows(nodes: GoldPlanInput["nodes"]): GoldFlow[] {
@@ -502,6 +592,16 @@ function diagramSlug(id: string, kind: string): string {
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/** A state is a name, or an object carrying its name in `name`, `state` or `id`. */
+function stateNames(value: unknown): string[] {
+  return arrayOf(value).flatMap((item) => {
+    if (typeof item === "string") return item.length > 0 ? [item] : [];
+    if (!isRecord(item)) return [];
+    const name = [item.name, item.state, item.id].find((candidate) => typeof candidate === "string" && candidate.length > 0);
+    return typeof name === "string" ? [name] : [];
+  });
 }
 
 function arrayOf(value: unknown): unknown[] {

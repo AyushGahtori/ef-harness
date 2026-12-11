@@ -1,6 +1,9 @@
+// covers: AREA-CONN — climinversiongate
 import { describe, expect, it } from "vitest";
 import { CliMinVersionGate, CLI_RUNTIMES } from "../../src/policy/index.js";
 import { createEngine } from "./fixtures.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("CliMinVersionGate", () => {
   it("blocks outdated and denylisted CLIs with an upgrade card", () => {

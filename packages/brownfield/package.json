@@ -16,7 +16,7 @@
     "pretest": "node scripts/copy-grammars.mjs",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run --config vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts --project fast tests"
   },
   "dependencies": {
     "@ef-harness/db": "workspace:*",

@@ -1,12 +1,15 @@
+// covers: AREA-DICTATION — LocalWhisperSttEngine vocabulary pipeline: builds the prompt, applies learned corrections and spoken ids, and reloads GlobalBrokerDb
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { GlobalBrokerDb } from "@ef-harness/db";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { FrozenGlobalVocabularyStore, GlobalBrokerVocabularyDriver } from "../../src/vocabulary/index.js";
 import { MemoryProjectStateCatalog } from "../../src/vocabulary/memory-store.js";
 import { createDictationVocabularyPipeline } from "../../src/stt/vocabulary-pipeline.js";
-import { createSession, speechPcm, words } from "./support.js";
+import { createSession, speechPcm, stopSessionEngines, words } from "./support.js";
+
+afterEach(stopSessionEngines);
 
 describe("LocalWhisperSttEngine vocabulary pipeline", () => {
   it("builds the prompt, applies learned corrections and spoken ids, and reloads GlobalBrokerDb", async () => {

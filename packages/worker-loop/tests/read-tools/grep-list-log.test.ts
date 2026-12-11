@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — grep and list: caps grep at 50 matches and states the exact total
 import { describe, expect, it } from "vitest";
 import {
   InvalidLineRangeError,

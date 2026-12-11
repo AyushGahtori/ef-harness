@@ -1,3 +1,4 @@
+// covers: AREA-SPEC — semantic pair sweep: buckets 400 requirements by entity instead of comparing every pair
 import { describe, expect, it } from "vitest";
 import {
   SemanticPairConflictSweeper,

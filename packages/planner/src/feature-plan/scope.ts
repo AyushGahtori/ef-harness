@@ -107,6 +107,19 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${source}$`, "i");
 }
 
+/** A feature task may not write schema or migration files; Phase 0 owns them. */
+export function assertNoPhase0OwnedWrites(task: PlannedTask): void {
+  for (const file of task.files) {
+    if (PHASE0_OWNED_GLOBS.some((pattern) => globMatches(pattern, file))) {
+      throw new FeaturePlanError(
+        "phase0_owned_file",
+        `Task ${task.id} writes ${file}; only Phase 0 writes db/ schema and migrations. Remove it from this task and read db/schema.sql instead.`,
+        { taskId: task.id, file },
+      );
+    }
+  }
+}
+
 /** `src/features/deck` gives `deck`. */
 export function featureSlugFromRoot(featureRoot: string): string {
   const parts = normalizePath(featureRoot).split("/").filter((part) => part.length > 0);
@@ -117,12 +130,23 @@ export function featureSlugFromRoot(featureRoot: string): string {
  * Every file a task writes lives under the feature's one root, or under `tests/<slug>/`.
  * The message names the offending file and the allowed roots so the repair patch can fix it.
  */
-export function assertWithinFeatureRoot(task: PlannedTask, featureRoot: string): void {
+/** Next.js (WP15): feature tasks may also write their own pages and API routes under the App Router. */
+export const NEXT_APP_FILE_GLOBS = ["src/app/**/page.tsx", "src/app/api/**/route.ts"] as const;
+
+/** Only Phase 0 writes the database schema and migrations (WP15 item 3). */
+export const PHASE0_OWNED_GLOBS = ["db/**"] as const;
+
+export function assertWithinFeatureRoot(
+  task: PlannedTask,
+  featureRoot: string,
+  extraAllowed: readonly string[] = [],
+): void {
   const root = normalizePath(featureRoot).replace(/\/+$/, "");
   const tests = `tests/${featureSlugFromRoot(root)}`;
   for (const file of task.files) {
     const normalized = normalizePath(file);
     if (normalized.startsWith(`${root}/`) || normalized.startsWith(`${tests}/`)) continue;
+    if (extraAllowed.some((pattern) => globMatches(pattern, normalized))) continue;
     throw new FeaturePlanError(
       "file_outside_feature_root",
       `Task ${task.id} writes ${file}, which is outside ${featureRoot}/ and ${tests}/; move it under ${featureRoot}/`,

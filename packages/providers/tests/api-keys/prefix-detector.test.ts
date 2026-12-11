@@ -1,3 +1,4 @@
+// covers: AREA-CONN — apikeyprefixdetector
 import { describe, expect, it } from "vitest";
 import {
   anthropicConsolePrefix,
@@ -11,6 +12,8 @@ import {
   openAiStandardPrefix,
   openRouterPrefix,
 } from "../../src/api-keys/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 const BODY = "BODY136UNIQUEORANGE";
 

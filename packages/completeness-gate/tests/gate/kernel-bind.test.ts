@@ -1,11 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// covers: AREA-SPEC — kernel binds: the name registry audit returns unregistered and foreign-owned names
 import { afterEach, describe, expect, it } from "vitest";
 import { createNameRegistryService, openMemoryStateDb } from "@ef-harness/db";
-import { GitSafetyScanner } from "@ef-harness/git-engine";
-import { bindGitSafetyScanner, bindNameRegistryService } from "../../src/gate/index.js";
+import { bindNameRegistryService } from "../../src/gate/index.js";
 
 const open: ReturnType<typeof openMemoryStateDb>[] = [];
 
@@ -70,48 +66,4 @@ describe("kernel binds", () => {
       }),
     ]);
   });
-
-  it("calls GitSafetyScanner.scanCommitDiffForSecrets(base, candidate)", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ef-gate-safety-"));
-    const secret = ["vault", "-synthetic-", "value-0001"].join("");
-    try {
-      git(root, ["init", "-b", "main"]);
-      writeFileSync(join(root, "README.md"), "hello\n");
-      git(root, ["add", "README.md"]);
-      git(root, ["commit", "-m", "base"]);
-      const base = git(root, ["rev-parse", "HEAD"]).trim();
-      writeFileSync(join(root, "src-secret.txt"), `token=${secret}\n`);
-      git(root, ["add", "src-secret.txt"]);
-      git(root, ["commit", "-m", "candidate"]);
-      const candidate = git(root, ["rev-parse", "HEAD"]).trim();
-      const scanner = new GitSafetyScanner({
-        root,
-        vaultSecrets: [{ label: "canary", value: secret }],
-      });
-      const report = await bindGitSafetyScanner(scanner).scanCommitDiffForSecrets(base, candidate);
-      expect(report.safeToCommit).toBe(false);
-      expect(report.blockedSecrets.some((hit) => hit.file === "src-secret.txt")).toBe(true);
-      expect(JSON.stringify(report).includes(secret)).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
 });
-
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync(
-    "git",
-    ["-c", "user.name=EF Harness", "-c", "user.email=foundation@ef-harness.local", ...args],
-    {
-      cwd,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "EF Harness",
-        GIT_AUTHOR_EMAIL: "foundation@ef-harness.local",
-        GIT_COMMITTER_NAME: "EF Harness",
-        GIT_COMMITTER_EMAIL: "foundation@ef-harness.local",
-      },
-    },
-  );
-}

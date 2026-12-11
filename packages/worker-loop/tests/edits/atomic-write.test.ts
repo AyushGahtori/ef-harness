@@ -1,3 +1,4 @@
+// covers: AREA-EXEC — atomicWriteFile: retries Windows EPERM renames and never writes a partial target
 import { describe, expect, it } from "vitest";
 import { atomicWriteFile, type AtomicFs } from "../../src/edits/index.js";
 

@@ -1,3 +1,4 @@
+// covers: AREA-CONN — signedproviderpolicyengine
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -10,6 +11,8 @@ import {
   type PolicyRoute,
 } from "../../src/policy/index.js";
 import { createEngine, editablePolicy, signPolicy } from "./fixtures.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("SignedProviderPolicyEngine", () => {
   it("loads the bundled signed policy offline without fetching", () => {

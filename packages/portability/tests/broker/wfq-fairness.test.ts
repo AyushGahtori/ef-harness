@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — WeightedFairQueueArbiter: preserves exact class weights with zero starvation across competing queues
 import { describe, expect, it } from "vitest";
 
 import { PRIORITY_CLASS_WEIGHTS, WeightedFairQueueArbiter } from "../../src/broker/index.js";

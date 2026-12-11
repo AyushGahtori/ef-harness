@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — opening flow: exposes brownfield quick prompts including finish_project and stabilize and skips greenfie
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CrewPresetSchema, normalizeCrewPreset } from "../vocabularies/index.js";
+import { CrewPresetSchema, normalizeCrewPreset } from "../vocabularies/runtime.js";
 import {
   SNAPSHOT_SECTION_MAX_BYTES,
   createJsonValueSchema,

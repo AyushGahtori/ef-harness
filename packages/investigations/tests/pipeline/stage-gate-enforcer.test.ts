@@ -1,3 +1,4 @@
+// covers: AREA-STEER — StageGateEnforcer: hard-blocks production src writes during CLEAN_REPRO
 import { describe, expect, it } from "vitest";
 import {
   PermanentTestsIncompleteError,

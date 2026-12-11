@@ -1,10 +1,11 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { attemptSiblingPaths } from "@ef-harness/sandbox";
 import { openHarnessRunEngine } from "../harness-engine.js";
 import { CandidateAcceptanceCoordinator, type AcceptanceCoordinatorOptions } from "@ef-harness/verifier";
 
 import { StateDb } from "./state-db.js";
-import { GitWorkspace } from "./git-workspace.js";
+import type { WorkspacePort } from "./workspace-port.js";
 import type {
   AuditResult,
   CleanVerifierHarnessPort,
@@ -71,6 +72,7 @@ async function checkSources(worktree: string, attemptId: string, failure: string
       const result = await engine.executeSandboxedCommand({
         attemptId,
         worktreePath: worktree,
+        attemptTempDir: attemptSiblingPaths(worktree).tempPath,
         cwd: worktree,
         command: [process.execPath, "--check", file],
         timeoutMs: 15_000,
@@ -132,7 +134,7 @@ export class LocalFeatureIntegrator implements FeatureIntegratorPort {
 
   constructor(
     private readonly db: StateDb,
-    private readonly git: GitWorkspace,
+    private readonly git: WorkspacePort,
   ) {
     this.acceptance = new CandidateAcceptanceCoordinator({ db: sqlDatabase(db) });
   }
@@ -197,7 +199,7 @@ function sqlDatabase(db: StateDb): SqlDatabase {
 export class LocalFeatureDoneGate implements FeatureDoneGatePort {
   constructor(
     private readonly db: StateDb,
-    private readonly git: GitWorkspace,
+    private readonly git: WorkspacePort,
   ) {}
 
   evaluate(featureId: string, integration: FeatureIntegrationResult): SevenConditionReport {

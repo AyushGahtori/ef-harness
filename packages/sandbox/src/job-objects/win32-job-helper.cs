@@ -408,7 +408,16 @@ internal static class Win32JobHelper
         {
             if (!AssignProcessToJobObject(job.Handle, process))
             {
-                WriteLine(Error(id, "AssignProcessToJobObject failed", Marshal.GetLastWin32Error()));
+                int win32 = Marshal.GetLastWin32Error();
+                // A process that has already terminated still has an open handle, so OpenProcess succeeds, but the join is
+                // refused (ACCESS_DENIED). Report it as process_exited: nothing is left to supervise.
+                uint exitCode;
+                if (GetExitCodeProcess(process, out exitCode) && exitCode != STILL_ACTIVE)
+                {
+                    WriteLine(ErrorWithCode(id, "process_exited", "process exited before it joined the job", win32));
+                    return;
+                }
+                WriteLine(Error(id, "AssignProcessToJobObject failed", win32));
                 return;
             }
             Identity identity = ReadIdentity(process);
@@ -857,6 +866,11 @@ internal static class Win32JobHelper
     static string Error(int id, string message, int win32)
     {
         return new JsonBuilder().Prop("id", id).Prop("ok", false).Prop("error", message).Prop("win32", win32).End();
+    }
+
+    static string ErrorWithCode(int id, string code, string message, int win32)
+    {
+        return new JsonBuilder().Prop("id", id).Prop("ok", false).Prop("error", message).Prop("win32", win32).Prop("code", code).End();
     }
 
     static object Require(Dictionary<string, object> msg, string key)

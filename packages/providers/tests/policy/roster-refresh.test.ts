@@ -1,9 +1,12 @@
+// covers: AREA-CONN — policy roster refresh
 import { describe, expect, it } from "vitest";
 import {
   VersionedModelRosterPort,
   type RosterModelRecord,
 } from "../../src/policy/index.js";
 import { createEngine, editablePolicy, signPolicy } from "./fixtures.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("policy roster refresh", () => {
   it("merges prices, capabilities, and deprecations while preserving pins and local models", () => {

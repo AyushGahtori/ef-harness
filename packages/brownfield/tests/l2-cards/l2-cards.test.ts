@@ -1,3 +1,4 @@
+// covers: AREA-BROWN — RequestDrivenFocusSelector: narrows a 200-file fixture to <= 20 relevant files
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

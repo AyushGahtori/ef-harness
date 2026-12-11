@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — markdown, HTML, CSV, and image converters: keeps markdown structure and strips stealth unicode plus hidden HTML
 import { describe, expect, it } from "vitest";
 import {
   CsvTsvConverter,

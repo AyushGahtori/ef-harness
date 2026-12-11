@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — DeterministicSchemaContractImporter: parses OpenAPI 3.0 JSON with exact methods, fields, and status codes at zero model tokens
 import { describe, expect, it } from "vitest";
 import { ImportBatchSummarizer } from "../../src/extraction/batch-summary.js";
 import { InMemoryKnowledgeGraph } from "../../src/extraction/graph.js";

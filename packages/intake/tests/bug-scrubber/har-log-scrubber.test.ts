@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — HarAndLogScrubber: redacts every auth header, keeps status codes, and leaves unrelated headers
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import { formatRedactionBadge, HarAndLogScrubber } from "../../src/bug-scrubber/index.js";

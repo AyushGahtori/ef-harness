@@ -1,3 +1,4 @@
+// covers: AREA-CONTRACTS — response field contract
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 

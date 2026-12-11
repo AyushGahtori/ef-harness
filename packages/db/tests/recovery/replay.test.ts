@@ -1,3 +1,4 @@
+// covers: AREA-DB — replay hooks
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,7 +12,7 @@ import {
 import { createDatabaseFromSchema, readSchema } from "../../src/recovery/sqlite-io.js";
 import { makeTempRoot, removeTempRoot } from "./fixture.js";
 
-describe("replay hooks", { timeout: 60_000 }, () => {
+describe("replay hooks", { timeout: 5_000 }, () => {
   it("parses Harness trailers, history segments, and the newest checkpoint per task", () => {
     const trailers = parseHarnessTrailers(
       [

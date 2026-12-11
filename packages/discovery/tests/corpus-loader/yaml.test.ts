@@ -1,3 +1,4 @@
+// covers: AREA-INTAKE — strict corpus parsers: parses mappings, sequences, and flow collections
 import { describe, expect, it } from "vitest";
 import { JsonParseError, YamlParseError } from "../../src/corpus-loader/errors.js";
 import { corpusBundleHash } from "../../src/corpus-loader/hash.js";

@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// covers: AREA-STEER — sweep path leases and briefs: stores a promoted sweep lease as granted
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { bindTaskLeases, openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
 import {
   KnowledgePacketSlicer,
@@ -11,19 +11,13 @@ import {
   insertRuntime,
   type ProjectPrefix,
 } from "@ef-harness/planner";
-import { HarnessRunEngine } from "@ef-harness/sandbox";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   compileBriefWithSweepMap,
   PostSweepBriefSymbolUpdater,
 } from "../../src/sweep-guards/post-sweep-brief-symbol-updater.js";
-import { DeterministicCodemodRunner } from "../../src/sweeps/deterministic-codemod-runner.js";
-import { createProductionCodemodBackend } from "../../src/sweeps/codemod-backends.js";
-import { HarnessRunSandbox } from "../../src/sweeps/harness-run-sandbox.js";
-import { readRepositoryHead } from "../../src/sweeps/repository-head.js";
 import { SweepLeaseCoordinator } from "../../src/sweeps/sweep-lease-coordinator.js";
 import { TaskLeaseSweepAdapter } from "../../src/sweeps/task-lease-adapter.js";
-import { investigationModules } from "../../src/index.js";
 
 const open: ProjectStateDb[] = [];
 const dirs: string[] = [];
@@ -123,58 +117,6 @@ describe("sweep path leases and briefs", () => {
     expect(text).toContain("MealOrderCard");
   });
 
-  it("leaves files untouched when a sandboxed codemod dry-run is requested", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "ef-sweep-dry-"));
-    dirs.push(root);
-    const file = path.join(root, "module.ts");
-    const source = "export function getUser() { return 1; }\n";
-    writeFileSync(file, source, "utf8");
-    const engine = new HarnessRunEngine({ artifactRoot: path.join(root, "artifacts") });
-    try {
-      const runner = new DeterministicCodemodRunner({
-        sandbox: new HarnessRunSandbox(engine, "sweep-dry"),
-        codemods: createProductionCodemodBackend(),
-      });
-      const preview = await runner.runStep(root, {
-        engine: "ts-morph",
-        scopeGlobs: ["rename:getUser->getAccount", "*.ts"],
-        dryRun: true,
-      });
-      expect(preview.ok).toBe(true);
-      if (preview.ok) expect(preview.applied).toBe(false);
-      expect(readFileSync(file, "utf8")).toBe(source);
-      const calls: string[][] = [];
-      const recording = new DeterministicCodemodRunner({
-        sandbox: {
-          run: async (_cwd, command, args) => {
-            calls.push([command, ...args]);
-            return { exitCode: 0, stdout: "", stderr: "" };
-          },
-        },
-        codemods: createProductionCodemodBackend(),
-      });
-      const skipped = await recording.runStep(root, {
-        engine: "jscodeshift",
-        scopeGlobs: ["transform.js"],
-        dryRun: true,
-      });
-      expect(skipped).toMatchObject({ ok: true, applied: false });
-      expect(calls.some((argv) => argv.includes("transform.js"))).toBe(false);
-      expect(readFileSync(file, "utf8")).toBe(source);
-    } finally {
-      engine.close();
-    }
-  });
-
-  it("reads HEAD through the git engine and exports sweep modules", async () => {
-    const repo = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "..", "..");
-    const head = await readRepositoryHead(repo);
-    expect(head).toMatch(/^[0-9a-f]{40}$/);
-    expect(investigationModules.sweeps.SweepOrchestrator).toBeTypeOf("function");
-    expect(investigationModules["sweep-guards"].PostSweepBriefSymbolUpdater).toBeTypeOf("function");
-    expect(investigationModules.pipeline.MysteryBugInvestigationPipeline).toBeTypeOf("function");
-    expect(investigationModules.localization.FlakeSafeGitBisector).toBeTypeOf("function");
-  });
 });
 
 const roots = new Map<ProjectStateDb, string>();

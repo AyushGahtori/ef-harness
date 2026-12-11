@@ -1,5 +1,11 @@
 import { BatchResolveV1Schema, EntailmentCheckerV1Schema } from "@ef-harness/shared-contracts";
 
+import {
+  briefCreditGate,
+  evidenceTurnIds,
+  isTaskInstruction,
+  retireBriefScopedDecisions,
+} from "./brief-detection.js";
 import { chunkTurnWithOffsets } from "./chunk-turn.js";
 import type { DecisionFields, EvidenceSpan } from "./decision-fields.js";
 import { valueSatisfiesLimits } from "./decision-fields.js";
@@ -279,6 +285,8 @@ export class DiscoverySessionManager {
       title: string;
       neededForPlanning?: boolean;
       critical?: boolean;
+      /** Turns the proposal was read from (WP11). Written once, when the decision is created. */
+      sourceTurnIds?: readonly string[];
     }[];
   }): ScopeSnapshot {
     return this.repo.transaction(() => {
@@ -294,7 +302,12 @@ export class DiscoverySessionManager {
             id: added.decisionId,
             title: added.title,
             text: "",
-            fields: openFields(added.criterionId, input.workItemId),
+            fields: {
+              ...openFields(added.criterionId, input.workItemId),
+              ...(added.sourceTurnIds && added.sourceTurnIds.length > 0
+                ? { source_turns: [...added.sourceTurnIds] }
+                : {}),
+            },
             changeSetId: change.id,
             rev: change.rev,
           });
@@ -396,7 +409,8 @@ export class DiscoverySessionManager {
     return this.drafts.load(workItemId);
   }
 
-  send(input: { workItemId: string; text: string; target: string | null; opId: string }): SendResult {
+  send(input: { workItemId: string; text: string; target: string | null; opId: string; threadId?: string | null }): SendResult {
+    const threadId = input.threadId ?? null;
     const text = input.text.normalize("NFC");
     const hash = requestHash({
       kind: "discovery.send",
@@ -410,19 +424,19 @@ export class DiscoverySessionManager {
 
     let result: SendResult;
     if (isBlank(text)) {
-      result = this.commitEmpty(input.workItemId, input.target, text, input.opId, hash);
+      result = this.commitEmpty(input.workItemId, input.target, text, input.opId, hash, threadId);
     } else if (isConfusion(text)) {
-      result = this.commitClarify(input.workItemId, input.target, text, input.opId, hash);
+      result = this.commitClarify(input.workItemId, input.target, text, input.opId, hash, threadId);
     } else if (isDecideForMe(text) && anchorInterpretations(input.target)) {
-      result = this.commitAnchor(input.workItemId, input.target, text, input.opId, hash);
+      result = this.commitAnchor(input.workItemId, input.target, text, input.opId, hash, threadId);
     } else if (isDontKnow(text)) {
-      result = this.commitRecommendation(input.workItemId, input.target, text, input.opId, hash);
+      result = this.commitRecommendation(input.workItemId, input.target, text, input.opId, hash, threadId);
     } else {
       const review = this.reviewer.review(text, input.target);
       const release = classifyReleaseIntent(text);
       const question = input.target ? this.repo.findDecisionByQuestionId(input.target) : null;
       if (question && review.evidence.length === 0 && release.length === 0 && !review.delegation) {
-        result = this.commitBatchAnswer(input.workItemId, question, text, input.opId, hash);
+        result = this.commitBatchAnswer(input.workItemId, question, text, input.opId, hash, threadId);
       } else {
         result = this.commitStory(
           input.workItemId,
@@ -432,6 +446,7 @@ export class DiscoverySessionManager {
           hash,
           review,
           release,
+          threadId,
         );
       }
     }
@@ -444,6 +459,7 @@ export class DiscoverySessionManager {
     text: string;
     target: string | null;
     opId: string;
+    threadId?: string | null;
   }): Promise<SendResult> {
     const result = this.send(input);
     if (this.model?.resolveBatch) {
@@ -475,6 +491,7 @@ export class DiscoverySessionManager {
     criterionId: string;
     value: string;
     opId: string;
+    threadId?: string | null;
   }): DelegationSelectionResult {
     const hash = requestHash({
       kind: "discovery.select_delegated_value",
@@ -515,7 +532,7 @@ export class DiscoverySessionManager {
         rev: change.rev,
         expectedVersion: fresh.version,
       });
-      const turn = this.insertTurn(input.workItemId, input.criterionId, input.value);
+      const turn = this.insertTurn(input.workItemId, input.criterionId, input.value, input.threadId ?? null);
       const stored: DelegationSelectionResult = {
         workItemId: input.workItemId,
         criterionId: input.criterionId,
@@ -532,7 +549,7 @@ export class DiscoverySessionManager {
     return result;
   }
 
-  moveFeatureToLater(input: { workItemId: string; feature: string; opId: string }): ScopeSnapshot {
+  moveFeatureToLater(input: { workItemId: string; feature: string; opId: string; threadId?: string | null }): ScopeSnapshot {
     const hash = requestHash({
       kind: "discovery.move_to_later",
       workItemId: input.workItemId,
@@ -571,7 +588,7 @@ export class DiscoverySessionManager {
       const snapshot = this.advanceScope(input.workItemId, change.rev, reason, [], {
         [decision.id]: false,
       });
-      this.insertTurn(input.workItemId, criterionId, `Move ${input.feature} to later`);
+      this.insertTurn(input.workItemId, criterionId, `Move ${input.feature} to later`, input.threadId ?? null);
       this.remember(input.opId, "discovery.move_to_later", hash, snapshot, change.rev);
       return snapshot;
     });
@@ -590,10 +607,11 @@ export class DiscoverySessionManager {
     text: string,
     opId: string,
     hash: string,
+    threadId: string | null,
   ): SendResult {
     return this.repo.transaction(() => {
       const change = this.chatChange("Empty answer");
-      const turn = this.insertTurn(workItemId, target, text);
+      const turn = this.insertTurn(workItemId, target, text, threadId);
       const result = this.baseResult({
         workItemId,
         turn,
@@ -614,13 +632,14 @@ export class DiscoverySessionManager {
     text: string,
     opId: string,
     hash: string,
+    threadId: string | null,
   ): SendResult {
     const decision = this.resolveQuestion(workItemId, target);
     const title = this.requireWorkItem(workItemId).title;
     return this.repo.transaction(() => {
       const before = this.batchSummary(workItemId);
       const change = this.chatChange(`Clarify ${decision.fields.question_id ?? ""}`);
-      const turn = this.insertTurn(workItemId, decision.fields.question_id ?? target, text);
+      const turn = this.insertTurn(workItemId, decision.fields.question_id ?? target, text, threadId);
       const result = this.baseResult({
         workItemId,
         turn,
@@ -645,12 +664,13 @@ export class DiscoverySessionManager {
     text: string,
     opId: string,
     hash: string,
+    threadId: string | null,
   ): SendResult {
     const interpretations = anchorInterpretations(target);
     if (!interpretations) throw new DiscoveryStateError("not an anchor");
     return this.repo.transaction(() => {
       const change = this.chatChange("Ask for the smallest anchor");
-      const turn = this.insertTurn(workItemId, target, text);
+      const turn = this.insertTurn(workItemId, target, text, threadId);
       const result = this.baseResult({
         workItemId,
         turn,
@@ -673,10 +693,11 @@ export class DiscoverySessionManager {
     text: string,
     opId: string,
     hash: string,
+    threadId: string | null,
   ): SendResult {
     return this.repo.transaction(() => {
       const change = this.chatChange("Offer a recommendation");
-      const turn = this.insertTurn(workItemId, target, text);
+      const turn = this.insertTurn(workItemId, target, text, threadId);
       const result = this.baseResult({
         workItemId,
         turn,
@@ -698,6 +719,7 @@ export class DiscoverySessionManager {
     text: string,
     opId: string,
     hash: string,
+    threadId: string | null,
   ): SendResult {
     return this.repo.transaction(() => {
       const change = this.chatChange(`Answer ${decision.fields.question_id ?? decision.id}`);
@@ -723,7 +745,7 @@ export class DiscoverySessionManager {
         this.repo.updateBatch(batch.id, { cursor: batch.cursor + 1 });
         batchSummary = this.batchSummary(workItemId);
       }
-      const turn = this.insertTurn(workItemId, fresh.fields.question_id ?? null, text);
+      const turn = this.insertTurn(workItemId, fresh.fields.question_id ?? null, text, threadId);
       const result = this.baseResult({
         workItemId,
         turn,
@@ -749,11 +771,12 @@ export class DiscoverySessionManager {
     hash: string,
     review: OpeningReview,
     release: readonly ReleaseIntent[],
+    threadId: string | null,
   ): SendResult {
     return this.repo.transaction(() => {
       const change = this.chatChange("Commit discovery turn");
       this.applyPending(change.id, change.rev);
-      const turn = this.insertTurn(workItemId, target, text);
+      const turn = this.insertTurn(workItemId, target, text, threadId);
       let credit = this.applyReview(workItemId, turn.id, text, review, change.id, change.rev);
       const releaseWrite = this.applyRelease(workItemId, release, change.rev, change.id);
       credit += releaseWrite.credit;
@@ -828,10 +851,20 @@ export class DiscoverySessionManager {
     const bump = (before: DecisionRecord, after: DecisionRecord) => {
       if (before.credit === 0 && after.credit === 1) granted += 1;
     };
+    const replaced: Array<{ readonly sourceTurnIds: readonly string[] }> = [];
     for (const explicit of review.explicitValues) {
       const current = load(explicit.criterionId);
-      if (!current || current.fields.status === "settled") continue;
+      if (!current) continue;
+      // WP11: an instruction turn never settles purpose, audience or workflows; a newer brief may replace an old value.
+      const gate = briefCreditGate({
+        criterionId: explicit.criterionId,
+        turnText: text,
+        turnId,
+        current: current.fields,
+      });
+      if (gate === "block" || gate === "keep") continue;
       assertExactQuote(text, explicit);
+      if (gate === "replace") replaced.push({ sourceTurnIds: evidenceTurnIds(current.fields.evidence) });
       const after = save(current, {
         ...stripBasis(current.fields),
         status: "settled",
@@ -840,6 +873,14 @@ export class DiscoverySessionManager {
         evidence: appendEvidence(current.fields.evidence, evidenceFrom(explicit, turnId)),
       });
       bump(current, after);
+    }
+    if (replaced.length > 0) {
+      // The replaced brief's turns and every instruction turn: open critic questions read only from those are not applicable.
+      const retiredTurnIds = new Set<string>(replaced.flatMap((item) => [...item.sourceTurnIds]));
+      for (const turn of this.repo.listTurns()) {
+        if (isTaskInstruction(turn.text)) retiredTurnIds.add(turn.id);
+      }
+      retireBriefScopedDecisions(this.repo, { changeSetId, rev, retiredTurnIds });
     }
     for (const criterionId of review.partialCriteria) {
       const current = load(criterionId);
@@ -862,6 +903,7 @@ export class DiscoverySessionManager {
     for (const example of review.acceptanceExamples) {
       const current = load("workflows.primary");
       if (!current) continue;
+      if (isTaskInstruction(text)) continue;
       assertExactQuote(text, example);
       const examples = [...(current.fields.acceptance_examples ?? []), example.quote];
       const next: DecisionFields = {
@@ -1095,7 +1137,16 @@ export class DiscoverySessionManager {
     else this.repo.transaction(write);
   }
 
-  private insertTurn(workItemId: string, target: string | null, text: string): { id: string; sequence: number } {
+  /**
+   * Turn ids stay unique per project (`turns.id` is the primary key), so numbering counts every thread's turns. The
+   * thread only scopes what a model reads back (`listTurns({ threadId })`).
+   */
+  private insertTurn(
+    workItemId: string,
+    target: string | null,
+    text: string,
+    threadId: string | null,
+  ): { id: string; sequence: number } {
     void workItemId;
     const sequence = this.repo.countTurns() + 1;
     const id = `turn-${String(sequence).padStart(4, "0")}`;
@@ -1105,6 +1156,7 @@ export class DiscoverySessionManager {
       target,
       text,
       createdAt: this.now(),
+      threadId,
     });
     return { id, sequence };
   }

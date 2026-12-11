@@ -1,10 +1,10 @@
-import { SandboxTierHoldError } from "@ef-harness/sandbox";
+import { SandboxTierHoldError, attemptSiblingPaths } from "@ef-harness/sandbox";
 import { openHarnessRunEngine, type OpenHarnessRunEngineOptions } from "../harness-engine.js";
 import type { CommandOutcome, CommandRequest, CommandRunner } from "./ports.js";
 
 /**
  * Gate 0 commands run inside `HarnessRunEngine`. The engine owns the process
- * tree. An unsandboxed run happens only when the caller passes that opt-in.
+ * tree. Every command runs through the sandbox; there is no unsandboxed path.
  */
 export class NodeCommandRunner implements CommandRunner {
   readonly runs: string[] = [];
@@ -22,6 +22,7 @@ export class NodeCommandRunner implements CommandRunner {
       const result = await this.engine.executeSandboxedCommand({
         attemptId: `phase0-${request.id}`,
         worktreePath: cwd,
+        attemptTempDir: attemptSiblingPaths(cwd).tempPath,
         cwd,
         command: argv,
         timeoutMs: request.timeoutMs ?? 15_000,

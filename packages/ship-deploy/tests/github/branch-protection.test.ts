@@ -1,3 +1,4 @@
+// covers: AREA-SHIP — BranchProtectionPolicyReader: locks protected main to PR mode
 import { describe, expect, it } from "vitest";
 import { BranchProtectionPolicyReader } from "../../src/github/branch-protection.js";
 import { GitHubRateAwareQueue } from "../../src/github/rate-queue.js";

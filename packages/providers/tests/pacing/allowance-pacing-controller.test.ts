@@ -1,3 +1,4 @@
+// covers: AREA-CONN — pacing allowance controller
 import { describe, expect, it } from "vitest";
 import {
   CHECKPOINT_STOP_ACTIONS,
@@ -6,6 +7,8 @@ import {
 } from "../../src/pacing/index.js";
 import type { SlotDecision } from "../../src/pacing/index.js";
 import { chatGptRegistration, createHarness, signal } from "./harness.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 const START = Date.UTC(2026, 10, 22, 12, 0, 0);
 const CONNECTION = "chatgpt-plus";

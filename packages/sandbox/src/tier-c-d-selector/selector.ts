@@ -28,7 +28,6 @@ import { TIER_PREFERENCE } from "./types.js";
 export const TIER_INSUFFICIENT_OFFERS = [
   { id: "setup_tier_b", label: "Set up Tier B (one-time admin)" },
   { id: "install_docker_tier_d", label: "Install Docker (Tier D)" },
-  { id: "unsandboxed_red_warning_override", label: "Run unsandboxed for this project (red warning)" },
 ] as const;
 
 export interface SelectorProviders {
@@ -43,7 +42,6 @@ export interface SelectorDependencies {
   readonly settings?: ProjectSandboxSettings;
   readonly pathClassifier?: (target: string) => Promise<PathClass> | PathClass;
   readonly now?: () => string;
-  readonly unsandboxedRunner?: (task: TaskSandboxSpec, command: CommandSpec) => Promise<void>;
 }
 
 export interface RunDecision {
@@ -55,6 +53,10 @@ export interface RunDecision {
   readonly executed: false;
   readonly explanation: string;
   readonly provider?: SandboxTierProvider;
+  /** Worktree isolation with no OS guard: the engine runs the command on the host, inside the worktree. */
+  readonly direct?: true;
+  /** For tier "worktree": whether the low-integrity guard ran the command. */
+  readonly guard?: "C" | "none";
 }
 
 export interface HoldDecision {
@@ -103,7 +105,6 @@ export class SandboxTierSelector {
   private readonly providers: SelectorProviders;
   private readonly pathClassifier: SelectorDependencies["pathClassifier"];
   private readonly now: () => string;
-  private readonly unsandboxedRunner: SelectorDependencies["unsandboxedRunner"];
   private readonly probes = new Map<SandboxTierId, TierProbeResult>();
   private probed = false;
   private readonly receiptLog: VerificationReceipt[] = [];
@@ -111,10 +112,9 @@ export class SandboxTierSelector {
 
   constructor(deps: SelectorDependencies) {
     this.providers = deps.providers;
-    this.settings = deps.settings ?? { runUnsandboxed: false, pinTierDForLinuxParity: false };
+    this.settings = deps.settings ?? { pinTierDForLinuxParity: false };
     this.pathClassifier = deps.pathClassifier;
     this.now = deps.now ?? (() => new Date().toISOString());
-    this.unsandboxedRunner = deps.unsandboxedRunner;
     if (deps.providers.tierC) assertTierCHonesty(deps.providers.tierC);
   }
 
@@ -124,10 +124,6 @@ export class SandboxTierSelector {
 
   get taskCards(): readonly TaskCardStamp[] {
     return this.cardLog;
-  }
-
-  setRunUnsandboxed(enabled: boolean): void {
-    this.settings.runUnsandboxed = enabled;
   }
 
   async ensureProbed(): Promise<void> {
@@ -172,17 +168,6 @@ export class SandboxTierSelector {
 
   async resolve(input: ResolveInput): Promise<ResolveDecision> {
     await this.ensureProbed();
-    if (this.settings.runUnsandboxed) {
-      return {
-        kind: "run",
-        tier: "UNSANDBOXED",
-        mode: input.runtime.kind === "foreign_agent" && input.runtime.requestedMode === "stripped" ? "stripped" : input.runtime.kind === "own_loop" ? "own_loop" : input.runtime.requestedMode === "wrapped" ? "wrapped" : "own_loop",
-        redBannerWarning: true,
-        executed: false,
-        explanation:
-          "The developer explicitly enabled run unsandboxed for this project. Every task card and verification receipt keeps the red warning and the UNSANDBOXED stamp.",
-      };
-    }
     const eligibility = isTaskEligibleForTierC(input.task, input.runtime);
     const pathClass = await this.classify(input.task.projectPath);
     const networkPath = pathClass !== "local";
@@ -212,17 +197,13 @@ export class SandboxTierSelector {
   async execute(input: ResolveInput): Promise<ExecutionOutcome> {
     const decision = await this.resolve(input);
     if (decision.kind === "hold") throw new TaskHeldError(decision.hold);
-    if (decision.tier === "UNSANDBOXED") {
-      if (!this.settings.runUnsandboxed) {
-        throw new Error("Refusing unsandboxed execution without the explicit red-warning opt-in.");
-      }
-      if (this.unsandboxedRunner) await this.unsandboxedRunner(input.task, input.command);
-    } else if (decision.provider) {
-      const launch = this.launchSpec(input, decision.mode);
-      const instance = await decision.provider.acquireWarmInstance(launch);
-      if (decision.mode === "wrapped") await decision.provider.spawnWrappedProcess(launch);
-      else await decision.provider.executeCommand(instance, input.command);
-    }
+    // Every run decision carries a sandbox provider. A decision without one is refused, never run directly.
+    const provider = decision.provider;
+    if (!provider) throw new Error(`Tier ${decision.tier} has no sandbox provider; the task was not run.`);
+    const launch = this.launchSpec(input, decision.mode);
+    const instance = await provider.acquireWarmInstance(launch);
+    if (decision.mode === "wrapped") await provider.spawnWrappedProcess(launch);
+    else await provider.executeCommand(instance, input.command);
     const receipt = this.recordReceipt(input, decision);
     const taskCard = this.recordCard(input, decision);
     return { decision, receipt, taskCard };
@@ -319,7 +300,7 @@ export class SandboxTierSelector {
       tier: decision.tier,
       mode: decision.mode,
       sandboxTier: decision.tier,
-      redBannerWarning: decision.tier === "UNSANDBOXED" || decision.redBannerWarning,
+      redBannerWarning: decision.redBannerWarning,
       recordedAt: this.now(),
       ...(decision.badge ? { badge: decision.badge } : {}),
     };
@@ -329,14 +310,13 @@ export class SandboxTierSelector {
   }
 
   private recordCard(input: ResolveInput, decision: RunDecision): TaskCardStamp {
-    const unsandboxed = this.settings.runUnsandboxed || decision.tier === "UNSANDBOXED";
     const card: TaskCardStamp = {
       taskId: input.task.taskId,
-      sandboxTier: unsandboxed ? "UNSANDBOXED" : decision.tier,
-      redBannerWarning: unsandboxed,
+      sandboxTier: decision.tier,
+      redBannerWarning: false,
       mode: decision.mode,
       held: false,
-      ...(decision.badge && !unsandboxed ? { badge: decision.badge } : {}),
+      ...(decision.badge ? { badge: decision.badge } : {}),
     };
     const frozen = Object.freeze(card);
     this.cardLog.push(frozen);

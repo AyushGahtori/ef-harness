@@ -1,3 +1,4 @@
+// covers: AREA-IPC — snapshot.get
 import { describe, expect, it } from "vitest";
 import {
   CHANNEL0_MAX_FRAME_BYTES,

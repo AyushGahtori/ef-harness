@@ -1,3 +1,4 @@
+// covers: AREA-DB — fts5 query fuzz
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { openMemory, seedKitchen, type SearchFixture } from "./fixture.js";

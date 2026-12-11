@@ -1,9 +1,12 @@
+// covers: AREA-CONN — pacing model allowance weight learner
 import { describe, expect, it } from "vitest";
 import {
   ModelAllowanceWeightLearner,
   RESERVATION_SAFETY_MARGIN,
   formatFiveHourShare,
 } from "../../src/pacing/index.js";
+import { useFakeProcessIdentity } from "../support/fake-process-identity.js";
+useFakeProcessIdentity();
 
 describe("pacing model allowance weight learner", () => {
   it("seeds k[model] from a signed policy prior and reserves tokens × k × 1.3", () => {

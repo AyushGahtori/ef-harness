@@ -245,7 +245,7 @@ describe("claimTask", () => {
       fixture.close();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
-  }, 20_000);
+  }, 5_000);
 });
 
 describe("lease renewal and expiry", () => {

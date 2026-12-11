@@ -1,3 +1,4 @@
+// covers: AREA-STEER — ReconciledActionQueue: applies only confirmed items and leaves commit-answered questions open
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
