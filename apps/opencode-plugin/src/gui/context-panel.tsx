@@ -12,7 +12,7 @@ const RELOAD_MS = 800;
 const POLL_MS = 5_000;
 /** How long a new file keeps its "new" dot. */
 const FRESH_MS = 8_000;
-/** If harnessd has not answered by then, OpenCode's own Context body comes back rather than leaving the tab empty. */
+/** If harnessd has not answered by then, the tab says so instead of staying on "Loading". */
 const STATUS_WAIT_MS = 6_000;
 const WORKING_PHASE = /plan|build|discover|spec|research|architect|run/i;
 
@@ -114,8 +114,6 @@ export interface EfContextSectionProps {
   readonly openFile: (file: string) => void;
   /** Runs one of OpenCode's own panel commands: its Review (changes) tab or its file browser. */
   readonly openPanel: (command: "review.open" | "file.browse") => void;
-  /** Hides OpenCode's own Context body (session stats, raw messages) below this section; EF's panel replaces it. */
-  readonly hideBody: (hidden: boolean) => void;
   /** Answers, or changes the answer of, one question (`changeAnswer`). */
   readonly answer: (directory: string, criterionId: string, freeText: string) => Promise<void>;
 }
@@ -261,19 +259,10 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
   };
 
   const status = () => props.status();
-  // EF's panel replaces OpenCode's own Context body. It is hidden from the first paint (the status is not known yet) and
-  // comes back only for a folder that is not an EF project, or when harnessd never answers.
+  // The Context tab has no other body: this section is all of it. Until harnessd answers it says it is loading.
   const [gaveUp, setGaveUp] = createSignal(false);
   const giveUpTimer = setTimeout(() => setGaveUp(true), STATUS_WAIT_MS);
-  onCleanup(() => {
-    clearTimeout(giveUpTimer);
-    props.hideBody(false);
-  });
-  createEffect(() => {
-    const current = status();
-    const knownOtherProject = current !== undefined && !current.projectId;
-    props.hideBody(!knownOtherProject && !(current === undefined && gaveUp()));
-  });
+  onCleanup(() => clearTimeout(giveUpTimer));
   const spendPercent = (): number | null => {
     const budget = status()?.budget;
     if (!budget || budget.usdLimit === null || budget.usdLimit <= 0) return null;
@@ -319,11 +308,13 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     <Show
       when={status()?.projectId}
       fallback={
-        <Show when={status() === undefined && !gaveUp()}>
-          <div class="text-12-regular text-text-weak" data-ef-context-loading style={{ padding: "16px" }}>
-            Loading EF project…
-          </div>
-        </Show>
+        <div class="text-12-regular text-text-weak" data-ef-context-loading style={{ padding: "16px" }}>
+          {status() !== undefined
+            ? "This folder is not an EF project yet."
+            : gaveUp()
+              ? "EF Harness has not answered. Check that it is running, then reopen this tab."
+              : "Loading EF project…"}
+        </div>
       }
     >
       <section data-ef-context data-testid="ef-context" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "12px 16px", flex: "0 1 auto", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" }}>
