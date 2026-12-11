@@ -327,11 +327,16 @@ describe("repair loop", () => {
     };
     await repairPlanning({
       completedFeatures,
-      initialGaps: [classifyFailure(failure, [featurePlan])],
+      // A G5 alone is a warning and starts no repair. Next to a blocking gap the loop runs, and G5 is fixed one task at a time.
+      initialGaps: [
+        classifyFailure(failure, [featurePlan]),
+        classifyFailure({ rule: "G6", featureId: "F-Deck", subject: "cap:deck", message: "F-Deck G6: capability cap:deck has no task." }),
+      ],
       routes: [],
       framework: "Express",
       contracts: [],
       hooks: hooks({
+        patchFeature: async () => ({ plannerCalls: 0, authorCalls: 0 }),
         patchTask: async (_featureId, taskId) => {
           called.push(taskId);
           const current = completedFeatures["F-Deck"]!.featurePlan;

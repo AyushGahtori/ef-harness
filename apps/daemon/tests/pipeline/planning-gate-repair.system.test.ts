@@ -153,7 +153,7 @@ describe("a plan the completeness gate rejects is repaired in place, then stops 
     expect(text).not.toMatch(/contract:|F-Onboarding/);
     expect(runtimeMgr.getPhase()).toBe("stopped");
   }, 120_000);
-  it("an unknown G5 entry point stops with the gap listed and Accept allowed", async () => {
+  it("an unknown G5 entry point is a warning: planning runs once more with it as a warning and goes on", async () => {
     const { orchestrator, runtimeMgr } = setUpProject();
     await openProject(runtimeMgr);
     vi.spyOn(SpecExpansionStage.prototype, "run").mockResolvedValue(COMPLETE_SPEC as never);
@@ -178,13 +178,19 @@ describe("a plan the completeness gate rejects is repaired in place, then stops 
         softFailures: [g5Failure],
       },
     });
-    const planning = vi.spyOn(PlanningStage.prototype, "run").mockImplementation(async () => g5Result() as never);
+    const planning = vi
+      .spyOn(PlanningStage.prototype, "run")
+      .mockImplementation(async (input: unknown) => {
+        const settled = (input as { finalGateRepair?: boolean }).finalGateRepair === true;
+        return (settled ? { ...g5Result(), reason: "feature_plans_failed", message: "stub after warnings", completeness: undefined } : g5Result()) as never;
+      });
 
     const outcome = (await orchestrator.runIfReady()) as { status: string; reason?: string; acceptAllowed?: boolean; gaps?: { rule: string }[] } | null;
 
-    expect(planning).toHaveBeenCalledTimes(3);
-    expect(outcome?.reason).toBe("plan_incomplete");
-    expect(outcome?.acceptAllowed).toBe(true);
-    expect(outcome?.gaps?.map((gap) => gap.rule)).toEqual(["G5"]);
+    expect(planning).toHaveBeenCalledTimes(2);
+    const inputs = planning.mock.calls.map((call) => call[0] as { finalGateRepair?: boolean });
+    expect(inputs[0]?.finalGateRepair).toBe(false);
+    expect(inputs[1]?.finalGateRepair).toBe(true);
+    expect(outcome?.reason).not.toBe("plan_incomplete");
   }, 120_000);
 });

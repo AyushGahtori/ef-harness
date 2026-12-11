@@ -654,6 +654,12 @@ export async function executePipeline(
     ...(dev.checkpoint?.stages.planning?.completedFeatures ?? {}),
   };
   const repairContracts = [...planningInputs.contracts];
+  let acceptSoftGaps = false;
+  /** Only warnings (G4, G5) are left: run the stage once more with them as warnings, so planning continues to the preview. */
+  const settleWarnings = (): ReturnType<typeof guardPlanning> => {
+    acceptSoftGaps = true;
+    return guardPlanning();
+  };
   let repairLeft: readonly RepairGap[] = [];
   const planOnce = (): ReturnType<PlanningStage["run"]> => planningStage.run({
       projectId,
@@ -665,8 +671,8 @@ export async function executePipeline(
       requirements: planningInputs.requirements,
       contracts: repairContracts,
       entities: planningInputs.entities,
-      // A leftover G5 stays a gap for the repair loop. It is never quietly turned into a warning here.
-      finalGateRepair: false,
+      // False: a G5 leftover is reported, so the repair loop sees it. True: it becomes a warning and planning goes on.
+      finalGateRepair: acceptSoftGaps,
       stackOverview: `${runtime.title} (${projectKind})`,
       universalRules: [
         ...specResult.expandedSpec.rules
@@ -697,9 +703,10 @@ export async function executePipeline(
         : null;
     if (!planResult.ok && planResult.reason === "traceability_gate_failed") {
       const plansNow = (): FeaturePlanDocument[] => Object.values(completedFeatures).map((feature) => feature.featurePlan);
+      const initialGaps = gapsFromPlanResult(planResult, plansNow());
       const outcome = await repairPlanning({
         completedFeatures,
-        initialGaps: gapsFromPlanResult(planResult, plansNow()),
+        initialGaps,
         routes: readFeatureRoutes(stateDb),
         framework: frameworkFromStack(archResult.lockedSkeleton?.stack ?? []),
         contracts: repairContracts,
@@ -711,12 +718,18 @@ export async function executePipeline(
           spend: repairSpendReader(self, firstPassMicroUsd),
           recheck: async () => {
             planResult = await guardPlanning();
-            const all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            let all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            if (!planResult.ok && all.length > 0 && !all.some((gap) => gap.blocking)) {
+              planResult = await settleWarnings();
+              all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            }
             return { blocking: all.filter((gap) => gap.blocking), all };
           },
         }),
       });
       repairLeft = outcome.left;
+      // Nothing blocking was ever found (a G4/G5-only plan): the loop did not run, so settle the warnings here.
+      if (!planResult.ok && initialGaps.length > 0 && !initialGaps.some((gap) => gap.blocking)) planResult = await settleWarnings();
       if (outcome.stop !== "clear" && !planResult.ok) {
         const labels = [...new Set(outcome.left.map((gap) => gap.label).filter((label) => label.length > 0))];
         const missing = labels.length > 0 ? joinRepairLabels(labels) : (planResult.completeness?.missing ?? "");

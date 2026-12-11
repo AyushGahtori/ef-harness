@@ -9694,7 +9694,7 @@ function classifyFailure(failure2, plans = []) {
     message: failure2.message,
     label: gapLabel(failure2, plans),
     phase0,
-    blocking: BLOCKING.has(failure2.rule) || failure2.rule === "G5" && !phase0 && rung !== "auto",
+    blocking: BLOCKING.has(failure2.rule),
     rung
   };
 }
@@ -11923,6 +11923,11 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
     ...dev.checkpoint?.stages.planning?.completedFeatures ?? {}
   };
   const repairContracts = [...planningInputs.contracts];
+  let acceptSoftGaps = false;
+  const settleWarnings = () => {
+    acceptSoftGaps = true;
+    return guardPlanning();
+  };
   let repairLeft = [];
   const planOnce = () => planningStage.run({
     projectId,
@@ -11934,8 +11939,8 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
     requirements: planningInputs.requirements,
     contracts: repairContracts,
     entities: planningInputs.entities,
-    // A leftover G5 stays a gap for the repair loop. It is never quietly turned into a warning here.
-    finalGateRepair: false,
+    // False: a G5 leftover is reported, so the repair loop sees it. True: it becomes a warning and planning goes on.
+    finalGateRepair: acceptSoftGaps,
     stackOverview: `${runtime.title} (${projectKind})`,
     universalRules: [
       ...specResult.expandedSpec.rules.filter((rule) => !/=>\s*(?:not_applicable|open_[a-z_]+)\b/i.test(rule.text) && !rule.id.includes(":not_applicable")).map((rule) => `${rule.id}: ${rule.text}`),
@@ -11955,9 +11960,10 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
     const firstPassMicroUsd = spendAtStart.known && spendAfterFirst.known && spendAtStart.value !== null && spendAfterFirst.value !== null ? spendAfterFirst.value - spendAtStart.value : null;
     if (!planResult.ok && planResult.reason === "traceability_gate_failed") {
       const plansNow = () => Object.values(completedFeatures).map((feature) => feature.featurePlan);
+      const initialGaps = gapsFromPlanResult(planResult, plansNow());
       const outcome = await repairPlanning({
         completedFeatures,
-        initialGaps: gapsFromPlanResult(planResult, plansNow()),
+        initialGaps,
         routes: readFeatureRoutes(stateDb),
         framework: frameworkFromStack(archResult.lockedSkeleton?.stack ?? []),
         contracts: repairContracts,
@@ -11969,12 +11975,18 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
           spend: repairSpendReader(self, firstPassMicroUsd),
           recheck: async () => {
             planResult = await guardPlanning();
-            const all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            let all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            if (!planResult.ok && all.length > 0 && !all.some((gap) => gap.blocking)) {
+              planResult = await settleWarnings();
+              all = planResult.ok ? [] : gapsFromPlanResult(planResult, plansNow());
+            }
             return { blocking: all.filter((gap) => gap.blocking), all };
           }
         })
       });
       repairLeft = outcome.left;
+      if (!planResult.ok && initialGaps.length > 0 && !initialGaps.some((gap) => gap.blocking))
+        planResult = await settleWarnings();
       if (outcome.stop !== "clear" && !planResult.ok) {
         const labels = [...new Set(outcome.left.map((gap) => gap.label).filter((label) => label.length > 0))];
         const missing2 = labels.length > 0 ? joinRepairLabels(labels) : planResult.completeness?.missing ?? "";

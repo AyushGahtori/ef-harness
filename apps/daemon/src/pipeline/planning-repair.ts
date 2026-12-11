@@ -76,7 +76,7 @@ export function classifyFailure(failure: CompletenessFailure, plans: readonly Fe
     message: failure.message,
     label: gapLabel(failure, plans),
     phase0,
-    blocking: BLOCKING.has(failure.rule) || (failure.rule === "G5" && !phase0 && rung !== "auto"),
+    blocking: BLOCKING.has(failure.rule),
     rung,
   };
 }
