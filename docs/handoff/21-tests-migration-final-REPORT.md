@@ -93,7 +93,7 @@ One-line re-exports that only imported a file which had moved to `*.release.test
 
 - Branch: `tests/migration-finish`. Do not merge from this report.
 - Commits already on the branch: `778f56dc` test: lock the suite onto one root vitest config; `e1db7e2b` chore: keep daemon bundles out of the branch; plus the vault commits `7f7aaa17` and `108a89f5`.
-- New commits are listed in the session return after they are created.
+- New commits: `e054d50e` fix(execution): await worktree checkout and cap agents by free RAM; `e1f338fd` test: move over-tier tests and record the lock-in measurements.
 - Files likely to conflict with `main`: `apps/daemon/src/execution/build-coordinator-*.ts`, `apps/daemon/src/execution/sweep-runner.ts`, `apps/daemon/tests/execution/execution.release.test.ts`, `vitest.config.ts`, `scripts/run-tests.mjs`, `docs/test-migration/ledger/AREA-TOOLING.md`, and every renamed test path above. `main` has a large uncommitted tree in the other checkout; this branch does not contain that tree.
 - Prompt hashes: do not regenerate `system-architect.schema-guide` from this branch. If `main` later changes that prompt text, regenerate the hash on `main` after the text lands. This branch did not change it.
 
