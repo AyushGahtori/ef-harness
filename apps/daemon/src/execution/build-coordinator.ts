@@ -1,3 +1,4 @@
+import type { BuildCrew } from "./build-crew.js";
 import os from "node:os";
 import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
@@ -311,6 +312,8 @@ export class BuildCoordinator {
   readonly attemptTokens = new Map<string, string>();
   /** Task id to the reason its last attempt was rejected, quoted into the next brief. */
   readonly retryFeedback = new Map<string, string>();
+  /** Agents at once, and model and thinking per level, as saved by `/build`. Read when a build starts. */
+  crew: BuildCrew = {};
   /** Serialises leaf integration so parallel tasks of one feature cannot race on its branch. */
   integrationQueue: Promise<void> = Promise.resolve();
   private readonly sandboxJobs = createMemoryJobManager();

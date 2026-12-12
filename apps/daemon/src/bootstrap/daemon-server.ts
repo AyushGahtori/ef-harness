@@ -1,3 +1,4 @@
+import { BUILD_CREW_SETTING, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { parsePermissionAnswer, type PermissionAnswerParams } from "../execution/permission-relay.js";
 import crypto from "node:crypto";
 import { readAttemptDiff } from "./attempt-diff.js";
@@ -1539,6 +1540,14 @@ export class HarnessDaemon {
         throw new RpcError(RPC_INVALID_REQUEST, decision.reason);
       }
       const coordinator = this.requireBuildCoordinator();
+      if (typeof params.crew === "string" && params.crew.trim().length > 0) {
+        const broker = this.requireBundle().broker;
+        try {
+          broker.setSetting(BUILD_CREW_SETTING, JSON.stringify(parseBuildCrew(params.crew, readBuildCrew(broker))));
+        } catch (error) {
+          throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid build settings");
+        }
+      }
       // Write-ahead claim: a crash leaves it open, and the next start reports the build as waiting for Resume.
       const claims = new RunClaimStore(runtime.stateDb);
       const claim = claims.open({

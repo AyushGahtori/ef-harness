@@ -1,5 +1,6 @@
 /** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
 
+import { readBuildCrew } from "./build-crew.js";
 import { stackOverviewOf } from "./stack-overview.js";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -112,10 +113,11 @@ export async function executeBuildLoop(
     }
   }
 
+  self.crew = readBuildCrew(self.opts.getBroker?.());
   await self.ensureIntegrationBranch(runtime.workspaceDir);
   const governor = await ThreePoolCapacityScheduler.create({
     totalRamGb: self.totalRamGb,
-    dagDisjointWidth: 4,
+    dagDisjointWidth: self.crew.maxAgents ?? 4,
   });
   const maxRetries = Math.max(0, options.maxRetriesPerTask ?? 2);
   const retryCounts = new Map<string, number>();
@@ -232,7 +234,8 @@ export async function executeBuildLoop(
         readonly brokerGrantId?: string;
       }> = [];
       // Coding agents are capped by free RAM. Tasks past the cap stay ready for the next pass: they are queued, not held.
-      const agentSlots = currentAgentSlots();
+      // Free RAM is the ceiling; the developer's own number can only lower it.
+      const agentSlots = Math.min(currentAgentSlots(), self.crew.maxAgents ?? Number.MAX_SAFE_INTEGER);
       if (selected.length > agentSlots) {
         self.emit([
           {

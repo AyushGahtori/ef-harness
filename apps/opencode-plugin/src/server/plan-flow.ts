@@ -64,7 +64,7 @@ export async function retryPlanning(client: HarnessdClient): Promise<{ readonly 
 }
 
 /** The explicit "Start build" click: approve the plan preview, then ask the coordinator to run. */
-export async function startBuild(client: HarnessdClient): Promise<StartResult> {
+export async function startBuild(client: HarnessdClient, crew = ""): Promise<StartResult> {
   const plan = readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }));
   if (!plan.available) return { started: false, message: describePlan(plan) };
   const approval = rec(
@@ -79,7 +79,7 @@ export async function startBuild(client: HarnessdClient): Promise<StartResult> {
     return { started: false, message: str(decision.message) ?? "The plan was not approved." };
   }
   const started = rec(
-    await client.call("build.start", { wait: false }, { opId: `build-${crypto.randomUUID()}`, timeoutMs: 120_000 }),
+    await client.call("build.start", { wait: false, ...(crew.trim() ? { crew } : {}) }, { opId: `build-${crypto.randomUUID()}`, timeoutMs: 120_000 }),
   );
   return started.started === true
     ? { started: true, message: "Build started. I'll post progress here as the work moves." }

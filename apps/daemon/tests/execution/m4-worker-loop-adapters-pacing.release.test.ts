@@ -351,6 +351,8 @@ describe("M4: NativeWorkerLoop, foreign runtime registry, and AllowancePacingCon
         onEvents: (evts) => events.push(...evts),
       });
 
+      // What `/build L1=gpt-4o-mini:low` saves: this task is level L1.
+      opened.broker.setSetting("build_crew", JSON.stringify({ levels: { L1: { model: "gpt-4o-mini", effort: "low" } } }));
       coordinator.sandboxChoice = hostCommandSandboxChoice();
       const result = await coordinator.startBuild(created);
       expect(result.runtimeMode).toBe("worker-loop");
@@ -375,6 +377,7 @@ describe("M4: NativeWorkerLoop, foreign runtime registry, and AllowancePacingCon
       });
       expect(observedAuth).toBe(`Bearer ${vaultKey}`);
       expect(llmServer.requests.length).toBeGreaterThanOrEqual(4);
+      expect(JSON.parse(llmServer.requests[0] ?? "{}")).toMatchObject({ model: "gpt-4o-mini" });
       // The model was offered tools it can actually fill in, and got real answers back.
       const offered = JSON.parse(llmServer.requests[0] ?? "{}") as {
         tools?: Array<{ function: { name: string; parameters: { properties?: Record<string, unknown> } } }>;

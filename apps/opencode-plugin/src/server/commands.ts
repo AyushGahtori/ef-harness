@@ -158,7 +158,7 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
   });
   define("plan", "Show the plan summary", async () => describePlan(readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }))));
   define("retry", "Run planning again from where it stopped", async () => (await retryPlanning(client)).message);
-  define("build", "Approve the plan and start the build", async () => (await startBuild(client)).message);
+  define("build", "Start the build: /build agents=3 L1=low L3=max", async (_session, args) => (await startBuild(client, args)).message);
   define("pause", "Pause the build at the next safe point", async () => {
     await client.call("build.pauseAll", {}, { opId: opId("pause") });
     return "Build paused.";

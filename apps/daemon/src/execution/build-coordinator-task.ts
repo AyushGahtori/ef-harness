@@ -254,16 +254,20 @@ export async function runSingleTask(
             taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
           )
         : null;
-    if (workerPolicy) {
+    // The developer's choice for this task level wins over the built-in policy.
+    const chosen = self.crew.levels?.[task.level as "L1" | "L2" | "L3"];
+    const workerModel = chosen?.model ?? workerPolicy?.model;
+    const workerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
+    if (workerModel !== undefined || workerEffort !== undefined) {
       self.attemptPolicies.set(attemptToken, {
-        model: workerPolicy.model,
-        reasoningEffort: workerPolicy.reasoningEffort,
+        model: workerModel ?? baseConnection.model,
+        ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
       });
     }
     const connection: opencode.ProviderConnection = keyInfo
       ? {
           ...baseConnection,
-          ...(workerPolicy ? { model: workerPolicy.model } : {}),
+          ...(workerModel !== undefined ? { model: workerModel } : {}),
           apiKey: attemptToken,
         }
       : baseConnection;
@@ -278,7 +282,7 @@ export async function runSingleTask(
           title: task.title,
           attemptId,
           attemptNumber,
-          model: workerPolicy ? workerPolicy.model : baseConnection.model,
+          model: workerModel ?? baseConnection.model,
           itemIds: briefSourceIds(task),
         },
       },
@@ -500,8 +504,8 @@ export async function runSingleTask(
           requirements: task.implementsRequirementIds,
           level: task.level,
           provider: baseConnection.provider,
-          model: workerPolicy ? workerPolicy.model : baseConnection.model,
-          ...(workerPolicy ? { reasoningEffort: workerPolicy.reasoningEffort } : {}),
+          model: workerModel ?? baseConnection.model,
+          ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
           baseUrl: baseConnection.baseUrl,
           apiKey: connection.apiKey ?? "",
           now: self.now,
