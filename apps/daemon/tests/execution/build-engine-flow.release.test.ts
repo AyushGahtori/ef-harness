@@ -53,7 +53,7 @@ async function build(
   const profileDir = tempProfile("ef-flow-prof-");
   const workspaceDir = tempProfile("ef-flow-ws-");
   cleanup.push(profileDir, workspaceDir);
-  const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir));
+  const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "test");
   const manager = new ProjectRuntimeManager({ profileDir, broker: opened.broker });
   try {
     const runtime = await manager.createProject({ workspaceDir, title: "Flow" });
@@ -89,6 +89,7 @@ async function build(
     manager.close();
     opened.broker.close();
     opened.project.close();
+    opened.telemetry.close();
   }
 }
 

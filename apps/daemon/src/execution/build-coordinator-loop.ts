@@ -1,5 +1,6 @@
 /** BuildCoordinator: the wave build loop and the Phase 0 bootstrap. */
 
+import { stackOverviewOf } from "./stack-overview.js";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -575,7 +576,7 @@ export async function runPhase0IfNeeded(
         ? new RepoBaselineRunner({ commands: commandRunner, profile: existingRepo })
         : null,
     now: self.now,
-    stackOverview: `${runtime.title} ${planSnapshot.projectKind ?? ""}`.trim(),
+    stackOverview: stackOverviewOf(runtime.stateDb, runtime.title, planSnapshot.projectKind ?? ""),
   });
   try {
     const controller: Phase0ExecutionController = stack.controller;

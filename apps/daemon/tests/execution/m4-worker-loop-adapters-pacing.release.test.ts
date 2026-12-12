@@ -115,7 +115,16 @@ async function startLoopbackOpenAiServer(options: {
         "x-ratelimit-remaining-requests": "95",
       });
 
+      // The agent first looks something up and asks a question, in its own wording, then does the work.
       if (turn === 1) {
+        res.end(sseToolCallChunk("call_search", "kb.search", { query: "how should the calculator add two numbers" }));
+        return;
+      }
+      if (turn === 2) {
+        res.end(sseToolCallChunk("call_ask", "harness.ask_owner", { question: "Should add accept strings?" }));
+        return;
+      }
+      if (turn === 3) {
         res.end(
           sseToolCallChunk("call_write_1", "write_new_file", {
             path: "src/index.ts",
@@ -365,7 +374,19 @@ describe("M4: NativeWorkerLoop, foreign runtime registry, and AllowancePacingCon
         provider: TIER_D_DOUBLE_PROVIDER_TITLE,
       });
       expect(observedAuth).toBe(`Bearer ${vaultKey}`);
-      expect(llmServer.requests.length).toBeGreaterThanOrEqual(2);
+      expect(llmServer.requests.length).toBeGreaterThanOrEqual(4);
+      // The model was offered tools it can actually fill in, and got real answers back.
+      const offered = JSON.parse(llmServer.requests[0] ?? "{}") as {
+        tools?: Array<{ function: { name: string; parameters: { properties?: Record<string, unknown> } } }>;
+      };
+      const ask = offered.tools?.find((tool) => tool.function.name.includes("ask_owner"));
+      expect(ask?.function.parameters.properties).toHaveProperty("question");
+      // The search result itself is in the next request, not just "3 records".
+      expect(llmServer.requests[1]).toContain('\\"id\\":\\"');
+      expect(llmServer.requests[1]).toContain("<data>");
+      expect(llmServer.requests[2]).toContain("The owner will not answer during this attempt");
+      const questions = created.stateDb.writer.all("SELECT subject FROM inbox_items WHERE kind = 'question'", []);
+      expect(questions).toEqual([{ subject: "Should add accept strings?" }]);
 
       // Prove NativeWorkerLoop persisted turn_log and attempt_checkpoints in state.db.
       const turnCount = created.stateDb.writer

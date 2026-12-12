@@ -556,7 +556,8 @@ export class NativeWorkerLoop {
     const memory = body.memory ?? current.workingMemory;
     const checks = body.checkResults.length > 0 ? body.checkResults : current.lastCheckResults;
     const toolCall = call ? toolCallRecord(call.name, call.arguments) : null;
-    const summary = body.summary;
+    // The next request is built from this log, so it has to carry what the tool returned, not only the one-line summary.
+    const summary = withOutput(body.summary, body.output);
     const repeatStuck =
       toolCall !== null &&
       !summary.startsWith("malformed:") &&
@@ -869,4 +870,12 @@ export class NativeWorkerLoop {
       throw new Error("model token counts must be non-negative safe integers");
     }
   }
+}
+
+const MAX_TOOL_OUTPUT_CHARS = 16_000;
+
+function withOutput(summary: string, output: string): string {
+  if (output.length === 0 || output === summary) return summary;
+  const shown = output.length > MAX_TOOL_OUTPUT_CHARS ? `${output.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n[truncated]` : output;
+  return `${summary}\n<data>\n${shown}\n</data>`;
 }

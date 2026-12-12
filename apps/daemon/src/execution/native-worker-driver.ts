@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ProjectStateDb, SqlValue, TelemetryDb } from "@ef-harness/db";
 import type { GitWorkspace } from "@ef-harness/planner";
 import { observeKnowledgePort, type KnowledgeCallObserver } from "./knowledge-call-observer.js";
+import { createWorkerKnowledge, fileWorkerNote, harnessToolSpec } from "./worker-tools.js";
 import type { HarnessRunEngine } from "@ef-harness/sandbox";
 import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
@@ -277,12 +278,8 @@ function buildToolDefinitions(allowedNames: readonly string[]): ToolDefinition[]
         },
       });
     } else {
-      defs.push({
-        name,
-        description: `Invoke ${name}`,
-        kind: "function",
-        parameters: { type: "object", properties: {} },
-      });
+      const spec = harnessToolSpec(name);
+      if (spec) defs.push({ name, kind: "function", ...spec });
     }
   }
   return defs;
@@ -926,32 +923,17 @@ export async function runNativeWorkerLoopAttempt(
     },
     kb: observeKnowledgePort(input.onKnowledgeCall, { taskId: input.taskId }, {
       async call(name, args) {
-        const id = typeof args.id === "string" ? args.id.trim() : "";
-        const query = typeof args.query === "string" ? args.query.trim() : id;
-        let rows: readonly Record<string, unknown>[];
-        if (id.length > 0 && name.endsWith("get")) {
-          rows = input.stateDb.writer.all(
-            "SELECT id, kind, title, text, fields FROM nodes WHERE id = ? AND status = 'active' LIMIT 5",
-            [id] as SqlValue[],
-          ) as readonly Record<string, unknown>[];
-        } else if (query.length > 0) {
-          const pattern = `%${query}%`;
-          rows = input.stateDb.writer.all(
-            `SELECT id, kind, title, text FROM nodes
-             WHERE status = 'active' AND (id LIKE ? OR kind LIKE ? OR title LIKE ? OR text LIKE ?)
-             ORDER BY id ASC LIMIT 20`,
-            [pattern, pattern, pattern, pattern] as SqlValue[],
-          ) as readonly Record<string, unknown>[];
-        } else {
-          rows = input.stateDb.writer.all(
-            "SELECT id, kind, title, text FROM nodes WHERE status = 'active' ORDER BY id ASC LIMIT 20",
-            [] as SqlValue[],
-          ) as readonly Record<string, unknown>[];
-        }
+        const arg = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
+        const id = arg("id");
+        const query = arg("query") || arg("name") || arg("topic");
+        const rows = createWorkerKnowledge(input.stateDb).lookup({ id, query });
         return makeToolBody({
           ok: true,
-          summary: `${name} (${String(rows.length)} nodes)`,
-          output: JSON.stringify({ query, rows }),
+          summary: `${name} (${String(rows.length)} records)`,
+          output:
+            rows.length > 0
+              ? JSON.stringify({ query: query || id, rows })
+              : "Nothing matches. Try fewer or different words, or state an assumption and continue.",
         });
       },
     }),
@@ -973,17 +955,33 @@ export async function runNativeWorkerLoopAttempt(
     },
     askOwner: {
       async ask(question) {
-        return makeToolBody({ ok: true, summary: "asked owner", output: question });
+        fileWorkerNote(input.stateDb, { taskId: input.taskId, subject: question, detail: question, now: Date.now() });
+        const related = createWorkerKnowledge(input.stateDb).lookup({ query: question }).slice(0, 3);
+        return makeToolBody({
+          ok: true,
+          summary: "question saved for the owner",
+          output: [
+            "The owner will not answer during this attempt. Make the safest assumption, note it with notes.update and continue.",
+            ...related.map((record) => `Related record ${record.id}: ${record.title}. ${record.text}`),
+          ].join("\n"),
+        });
       },
     },
     flagBlocked: {
       async flag(reason) {
-        return makeToolBody({ ok: true, summary: "flagged blocked", output: reason });
+        fileWorkerNote(input.stateDb, { taskId: input.taskId, subject: `Blocked: ${reason}`, detail: reason, now: Date.now() });
+        return makeToolBody({ ok: true, summary: "flagged blocked", output: "Recorded for the owner." });
       },
     },
     disputeTest: {
       async dispute(checkId, counterexample) {
-        return makeToolBody({ ok: true, summary: `disputed ${checkId}`, output: counterexample });
+        fileWorkerNote(input.stateDb, {
+          taskId: input.taskId,
+          subject: `Disputed check ${checkId}`,
+          detail: counterexample,
+          now: Date.now(),
+        });
+        return makeToolBody({ ok: true, summary: `disputed ${checkId}`, output: "Recorded. The check still applies to this attempt." });
       },
     },
     submit: {

@@ -328,9 +328,9 @@ describe("spiral and stall guards", () => {
     const okResult = await recovered.loop.runAttempt(recovered.id);
     expect(okResult.outcome).toBe("submitted");
     const recoverTurns = recovered.coordinator.turns(recovered.id);
-    expect(recoverTurns[0]?.resultSummary).toBe("error: NearestCandidateError");
-    expect(recoverTurns[1]?.resultSummary).toBe("error: FreshRegionViewError");
-    expect(recoverTurns[2]?.resultSummary).toBe("error: ReplaceLinesUnlockedError");
+    expect(recoverTurns[0]?.resultSummary?.split("\n")[0]).toBe("error: NearestCandidateError");
+    expect(recoverTurns[1]?.resultSummary?.split("\n")[0]).toBe("error: FreshRegionViewError");
+    expect(recoverTurns[2]?.resultSummary?.split("\n")[0]).toBe("error: ReplaceLinesUnlockedError");
     expect(recovered.files.read("src/recover.ts")).toBe("export const value = 2;\n/*formatted*/\n");
     expect(recovered.formatted).toEqual([["src/recover.ts"]]);
 

@@ -37,7 +37,7 @@ function tokensJson(): string {
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
   const dependencies: Record<string, string> = {};
-  if (/\bnext(?:\.?js)?\b/.test(stack)) {
+  if (/\bnext(?:\.js|js| \d+)\b/.test(stack)) {
     dependencies.next = "^15.0.0";
     dependencies.react = "^19.0.0";
     dependencies["react-dom"] = "^19.0.0";
@@ -57,6 +57,11 @@ function packageJson(_entryPath: string, stackOverview?: string): string {
         test: "node tests/phase0/scaffold-smoke.mjs",
       },
       dependencies,
+      devDependencies: {
+        typescript: "^5.7.0",
+        "@types/node": "^22.0.0",
+        ...(/\bvitest\b/.test(stack) ? { vitest: "^3.0.0" } : {}),
+      },
     },
     null,
     2,
@@ -94,19 +99,33 @@ export function filesForTask(
         `),
         "scripts/phase0/typecheck.mjs": script(`
           import { spawnSync } from "node:child_process";
-          import { existsSync, readFileSync } from "node:fs";
+          import { existsSync, readdirSync, readFileSync } from "node:fs";
+          import { stripTypeScriptTypes } from "node:module";
           import path from "node:path";
           const tscBin = path.resolve("node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
           if (existsSync(tscBin)) {
             const res = spawnSync(tscBin, ["--noEmit"], { stdio: "inherit" });
             process.exit(res.status ?? 1);
           }
-          const entry = existsSync("src/server.ts") ? "src/server.ts" : "src/cli.ts";
-          if (!existsSync(entry) || readFileSync(entry, "utf8").trim().length === 0) {
-            process.stderr.write("missing entry for typecheck\\n");
+          // Without TypeScript installed types cannot be checked, but broken syntax still has to fail.
+          const files = existsSync("src")
+            ? readdirSync("src", { recursive: true }).map(String).filter((file) => file.endsWith(".ts"))
+            : [];
+          if (files.length === 0 || typeof stripTypeScriptTypes !== "function") {
+            process.stderr.write("cannot check: no sources, or this Node has no TypeScript parser\\n");
             process.exit(1);
           }
-          process.stdout.write("typecheck ok\\n");
+          let broken = 0;
+          for (const file of files) {
+            try {
+              stripTypeScriptTypes(readFileSync(path.join("src", file), "utf8"), { mode: "transform" });
+            } catch (error) {
+              process.stderr.write("src/" + file + ": " + error.message + "\\n");
+              broken += 1;
+            }
+          }
+          if (broken > 0) process.exit(1);
+          process.stdout.write("syntax ok (types not checked: typescript is not installed)\\n");
         `),
         "scripts/phase0/lint.mjs": script(`
           import { existsSync } from "node:fs";
