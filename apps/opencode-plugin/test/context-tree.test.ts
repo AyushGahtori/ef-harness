@@ -18,6 +18,7 @@ describe("context file explorer", () => {
     expect(sectionOf("ARCHITECTURE.md")).toBe("architecture");
     expect(sectionOf("PLAN.md")).toBe("plan");
     expect(sectionOf("features/F-Auth.json")).toBe("features");
+    expect(sectionOf("features/F-Auth/journey.test.mjs")).toBe("tests");
     expect(sectionOf("tasks/001-login.md")).toBe("tasks");
     expect(sectionOf("src/x.ts")).toBe("other");
   });
@@ -27,12 +28,14 @@ describe("context file explorer", () => {
     expect(rows.filter((row) => row.kind === "section").map((row) => `${row.label}:${row.kind === "section" ? row.count : 0}`)).toEqual([
       "Plan:1",
       "Architecture:1",
-      "Features:3",
+      "Features:2",
       "Tasks:1",
+      "Tests:1",
     ]);
     const labels = rows.map((row) => `${row.kind[0]}${String(row.depth)}${row.label}`);
     expect(labels).toContain("f1F-Auth");
-    // The journey test sits inside its feature folder; the feature JSON files sit beside it, at the section level.
+    // The journey test sits in the Tests section, in a folder named after its feature.
+    expect(labels).toContain("f1F-Auth");
     expect(labels).toContain("f2journey.test.mjs");
     expect(labels).toContain("f1F-Deck.json");
   });
@@ -40,10 +43,11 @@ describe("context file explorer", () => {
   it("hides a closed section's rows and honours collapse-by-default", () => {
     const closed = explorerRows({ files, toggled: new Set(["s:features"]), collapseByDefault: false, fresh: new Set() });
     expect(closed.some((row) => row.kind === "file" && row.label === "F-Deck.json")).toBe(false);
+    expect(closed.some((row) => row.kind === "file" && row.label === "journey.test.mjs")).toBe(true);
     const big = explorerRows({ files, toggled: new Set(), collapseByDefault: true, fresh: new Set() });
     expect(big.some((row) => row.kind === "folder" && row.label === "F-Auth" && !row.open)).toBe(true);
     expect(big.some((row) => row.label === "journey.test.mjs")).toBe(false);
-    expect(big.filter((row) => row.kind === "section")).toHaveLength(4);
+    expect(big.filter((row) => row.kind === "section")).toHaveLength(5);
   });
 
   it("marks fresh files and never marks the first read", () => {

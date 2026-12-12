@@ -7,18 +7,19 @@ import type { DiscoveryQaEntry } from "../rpc.js";
 
 const PLAN_PREFIX = ".ef-harness/plans/";
 
-export type SectionId = "plan" | "architecture" | "features" | "tasks" | "notes" | "other";
+export type SectionId = "plan" | "architecture" | "features" | "tasks" | "tests" | "notes" | "other";
 
 export const SECTIONS: Readonly<Record<SectionId, { readonly label: string; readonly hint: string }>> = {
   plan: { label: "Plan", hint: "The plan documents" },
   architecture: { label: "Architecture", hint: "Stack, features and contracts" },
   features: { label: "Features", hint: "One file per feature, plus its journey test" },
   tasks: { label: "Tasks", hint: "One instruction page per task" },
+  tests: { label: "Tests", hint: "Journey tests: each runs a feature's main flow end to end, as a check after the build" },
   notes: { label: "Notes", hint: "Decisions and notes" },
   other: { label: "Other", hint: "Other files EF wrote" },
 };
 
-const SECTION_ORDER: readonly SectionId[] = ["plan", "architecture", "features", "tasks", "notes", "other"];
+const SECTION_ORDER: readonly SectionId[] = ["plan", "architecture", "features", "tasks", "tests", "notes", "other"];
 
 /** The path without EF's plans folder, so "features/F-Auth.json" reads the same wherever it was written. */
 export function displayPath(file: string): string {
@@ -27,6 +28,8 @@ export function displayPath(file: string): string {
 
 /** Which section a file belongs to, from its display path. */
 export function sectionOf(display: string): SectionId {
+  // Every test file goes into one Tests section, wherever EF wrote it.
+  if (fileKind(display.split("/").pop()!) === "test") return "tests";
   const segments = display.split("/");
   const first = segments[0]!.toLowerCase();
   if (segments.length === 1) {
@@ -99,7 +102,7 @@ export function explorerRows(input: ExplorerInput): ExplorerRow[] {
     }
     const segments = display.split("/");
     // A section named after its own folder (features/, tasks/) does not repeat that folder inside itself.
-    const inner = segments.length > 1 && sectionOf(display) !== "other" && ["features", "tasks", "architecture", "notes", "decisions", "docs"].includes(segments[0]!.toLowerCase()) ? segments.slice(1) : segments;
+    const inner = segments.length > 1 && section !== "other" && ["features", "tasks", "architecture", "notes", "decisions", "docs"].includes(segments[0]!.toLowerCase()) ? segments.slice(1) : segments;
     let node = root;
     for (const segment of inner.slice(0, -1)) {
       let child = node.folders.get(segment);
