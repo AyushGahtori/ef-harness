@@ -2292,10 +2292,10 @@ var init_draft_files = __esm({
       }
       /** Writes one file under the draft folder. Never throws: a draft that cannot be written must not stop planning. */
       write(relative, text7) {
-        if (this.written.get(relative) === text7)
+        const absolute = path4.join(this.dir, relative);
+        if (this.written.get(relative) === text7 && fs3.existsSync(absolute))
           return;
         try {
-          const absolute = path4.join(this.dir, relative);
           fs3.mkdirSync(path4.dirname(absolute), { recursive: true });
           fs3.writeFileSync(absolute, text7, "utf8");
           this.written.set(relative, text7);
@@ -2348,6 +2348,36 @@ ${grouped(architecture.edges, (e9) => e9.type, (e9) => `\`${e9.src}\` \u2192 \`$
 
 ${tasks.map(row).join("\n")}
 `);
+        this.pruneTasks(plan.featureId, new Set(tasks.map((task) => safeName(task.id))));
+      }
+      /** A re-planned feature has new task ids: the pages of tasks it no longer has are removed, never the ones it still has. */
+      pruneTasks(featureId, keep) {
+        const folder = `tasks/${safeName(featureId)}`;
+        try {
+          for (const name of fs3.readdirSync(path4.join(this.dir, folder))) {
+            if (!name.endsWith(".md") || keep.has(name.slice(0, -3)))
+              continue;
+            fs3.rmSync(path4.join(this.dir, folder, name), { force: true });
+            this.written.delete(`${folder}/${name}`);
+          }
+        } catch {
+        }
+      }
+      /**
+       * A stage that runs again makes what came after it stale. `spec` removes every draft; `architecture` removes the
+       * architecture, the features and the tasks but keeps the spec.
+       */
+      reset(from) {
+        const stale = from === "spec" ? ["spec", "architecture", "features", "tasks"] : ["architecture", "features", "tasks"];
+        for (const folder of stale) {
+          try {
+            fs3.rmSync(path4.join(this.dir, folder), { recursive: true, force: true });
+          } catch {
+          }
+        }
+        for (const key of [...this.written.keys()])
+          if (stale.some((folder) => key.startsWith(`${folder}/`)))
+            this.written.delete(key);
       }
       /** One task's page, written the moment its detail is authored. */
       task(task, detail) {
@@ -2902,6 +2932,7 @@ async function authorTaskDetails(self, featurePlans, masterPlan, options) {
       const result = authored.get(node.id);
       if (result === void 0 || node.kind === "contract" || node.kind === "entity")
         continue;
+      draftFiles(self.workspaceDir).task({ id: node.id, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, result.detail);
       if (result.cached && node.fields.detail_hash === result.hash)
         continue;
       if (persisted.has(node.id))
@@ -5429,6 +5460,7 @@ function writeFeaturePlanFile(self, featureId, plan) {
     const filePath = path7.join(dir, `${featureId}.json`);
     fs4.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
     self.emitCreatedFile(filePath);
+    draftFiles(self.workspaceDir).feature(plan);
   } catch {
   }
 }
@@ -5458,6 +5490,7 @@ var init_planning_plan_views = __esm({
   "dist/pipeline/planning-plan-views.js"() {
     "use strict";
     init_live_activity();
+    init_draft_files();
     init_planning_stage_support();
   }
 });
@@ -11497,6 +11530,7 @@ function buildRepairHooks(input) {
     };
     completedFeatures[featureId] = saved;
     self.noteDevFeature(input.dev, featureId, saved);
+    draftFiles(planningStage.workspaceDir).feature(patched.plan);
   };
   const ask = async (role, effort, featureId, label, body, taskId) => {
     const result = await self.modelGateway.adapterForRole(role).completeJson({
@@ -11586,6 +11620,7 @@ var init_planning_repair_hooks = __esm({
     init_planning_gate_repair();
     init_planning_repair();
     init_planning_repair_patch();
+    init_draft_files();
   }
 });
 
@@ -11649,6 +11684,8 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
       payload: { projectId, workItemId, stage: "spec_expansion", status: "started" }
     }
   ]);
+  if (!dev.reuseSpec)
+    draftFiles(runtime.workspaceDir).reset("spec");
   const specStage = new SpecExpansionStage({
     disableZ3Wasm: self.disableZ3Wasm,
     ...self.specExpanderModel ? { model: self.specExpanderModel } : {},
@@ -11834,6 +11871,8 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
     };
   }
   self.setPhaseSafe("architecture");
+  if (!dev.reuseArchitecture)
+    draftFiles(runtime.workspaceDir).reset("architecture");
   const architectureStartedAt = self.now();
   self.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "architecture" });
   self.emit([
@@ -12116,7 +12155,6 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
     onFeatureCompleted: (featureId, data) => {
       planWatch.touch();
       completedFeatures[featureId] = data;
-      draftFiles(runtime.workspaceDir).feature(data.featurePlan);
       self.noteDevFeature(dev, featureId, data);
     }
   });

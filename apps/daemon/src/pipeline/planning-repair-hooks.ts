@@ -9,6 +9,7 @@ import { acceptAllowed, applyFeatureRepairPatch, readPlanningSpend, type RepairG
 import { REPAIR_PATCH_GUIDE, type PatchedFeature } from "./planning-repair-patch.js";
 import type { PipelineOrchestrator } from "./pipeline-orchestrator.js";
 import type { PlanningStage } from "./planning-stage.js";
+import { draftFiles } from "./draft-files.js";
 
 export interface RepairHookInput {
   readonly self: PipelineOrchestrator;
@@ -62,6 +63,7 @@ export function buildRepairHooks(input: RepairHookInput): RepairHooks {
     };
     completedFeatures[featureId] = saved;
     self.noteDevFeature(input.dev, featureId, saved);
+    draftFiles(planningStage.workspaceDir).feature(patched.plan);
   };
 
   const ask = async (

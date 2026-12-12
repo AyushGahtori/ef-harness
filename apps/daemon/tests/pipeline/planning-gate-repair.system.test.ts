@@ -55,10 +55,11 @@ function setUpProject(): { orchestrator: PipelineOrchestrator; runtimeMgr: Proje
   };
 }
 
-async function openProject(manager: ProjectRuntimeManager): Promise<void> {
+async function openProject(manager: ProjectRuntimeManager): Promise<string> {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ef-gate-repair-ws-"));
   cleanup.push(() => removeQuietly(workspace));
   await manager.createProject({ workspaceDir: workspace, title: "Gate repair fixture" });
+  return workspace;
 }
 
 const COMPLETE_SPEC = {
@@ -127,7 +128,7 @@ function missingContractResult(featureIds: string[]) {
 describe("a plan the completeness gate rejects is repaired in place, then stops with plain words", () => {
   it("keeps the finished features and stops with Retry when the gap is still missing", async () => {
     const { orchestrator, runtimeMgr } = setUpProject();
-    await openProject(runtimeMgr);
+    const workspace = await openProject(runtimeMgr);
     vi.spyOn(SpecExpansionStage.prototype, "run").mockResolvedValue(COMPLETE_SPEC as never);
     vi.spyOn(ResearchStage.prototype, "run").mockResolvedValue({ status: "complete", citations: [] } as never);
     vi.spyOn(ArchitectureStage.prototype, "run").mockResolvedValue(ACCEPTED_ARCHITECTURE as never);
@@ -152,6 +153,10 @@ describe("a plan the completeness gate rejects is repaired in place, then stops 
     expect(text).toContain("Press Retry");
     expect(text).not.toMatch(/contract:|F-Onboarding/);
     expect(runtimeMgr.getPhase()).toBe("stopped");
+    // A stopped plan keeps its drafts: the spec and the architecture were written live, and nothing removed them.
+    const draft = path.join(workspace, ".ef-harness", "draft");
+    expect(fs.existsSync(path.join(draft, "spec", "requirements.md"))).toBe(true);
+    expect(fs.existsSync(path.join(draft, "architecture", "nodes.md"))).toBe(true);
   }, 120_000);
   it("an unknown G5 entry point is a warning: planning runs once more with it as a warning and goes on", async () => {
     const { orchestrator, runtimeMgr } = setUpProject();

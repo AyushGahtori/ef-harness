@@ -81,9 +81,10 @@ export class DraftFiles {
 
   /** Writes one file under the draft folder. Never throws: a draft that cannot be written must not stop planning. */
   private write(relative: string, text: string): void {
-    if (this.written.get(relative) === text) return;
+    const absolute = path.join(this.dir, relative);
+    // Same text and still on disk: nothing to do. A file the person deleted is written again.
+    if (this.written.get(relative) === text && fs.existsSync(absolute)) return;
     try {
-      const absolute = path.join(this.dir, relative);
       fs.mkdirSync(path.dirname(absolute), { recursive: true });
       fs.writeFileSync(absolute, text, "utf8");
       this.written.set(relative, text);
@@ -142,6 +143,37 @@ export class DraftFiles {
       `- **${oneLine(task.goal)}** (\`${task.id}\`)${task.level ? ` · ${task.level}` : ""}${task.dependsOn?.length ? ` · after ${task.dependsOn.map((id) => `\`${id}\``).join(", ")}` : ""}${task.files?.length ? `\n  - files: ${task.files.map((file) => `\`${file}\``).join(", ")}` : ""}`;
     const tasks = [...plan.tasks, plan.integration];
     this.write(`features/${safeName(plan.featureId)}.md`, `# ${plan.featureId} (${String(tasks.length)} tasks)\n\n${tasks.map(row).join("\n")}\n`);
+    this.pruneTasks(plan.featureId, new Set(tasks.map((task) => safeName(task.id))));
+  }
+
+  /** A re-planned feature has new task ids: the pages of tasks it no longer has are removed, never the ones it still has. */
+  private pruneTasks(featureId: string, keep: ReadonlySet<string>): void {
+    const folder = `tasks/${safeName(featureId)}`;
+    try {
+      for (const name of fs.readdirSync(path.join(this.dir, folder))) {
+        if (!name.endsWith(".md") || keep.has(name.slice(0, -3))) continue;
+        fs.rmSync(path.join(this.dir, folder, name), { force: true });
+        this.written.delete(`${folder}/${name}`);
+      }
+    } catch {
+      // No folder yet: nothing to prune.
+    }
+  }
+
+  /**
+   * A stage that runs again makes what came after it stale. `spec` removes every draft; `architecture` removes the
+   * architecture, the features and the tasks but keeps the spec.
+   */
+  reset(from: "spec" | "architecture"): void {
+    const stale = from === "spec" ? ["spec", "architecture", "features", "tasks"] : ["architecture", "features", "tasks"];
+    for (const folder of stale) {
+      try {
+        fs.rmSync(path.join(this.dir, folder), { recursive: true, force: true });
+      } catch {
+        // A leftover folder is rewritten or pruned later.
+      }
+    }
+    for (const key of [...this.written.keys()]) if (stale.some((folder) => key.startsWith(`${folder}/`))) this.written.delete(key);
   }
 
   /** One task's page, written the moment its detail is authored. */

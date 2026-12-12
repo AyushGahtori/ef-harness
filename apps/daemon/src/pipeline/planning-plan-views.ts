@@ -16,6 +16,7 @@ import {
   type ViewNode,
 } from "@ef-harness/planner";
 import { describePlanArtifact } from "../diagnostics/live-activity.js";
+import { draftFiles } from "./draft-files.js";
 import type {
   CompiledTaskSummary,
   DependencyGraphSummary,
@@ -270,6 +271,8 @@ export function writeFeaturePlanFile(
     const filePath = path.join(dir, `${featureId}.json`);
     fs.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
     self.emitCreatedFile(filePath);
+    // Called for a feature planned now and for one resumed from the checkpoint, so both have a draft.
+    draftFiles(self.workspaceDir).feature(plan);
   } catch {
     // The checkpoint already holds the plan if the workspace file cannot be written.
   }

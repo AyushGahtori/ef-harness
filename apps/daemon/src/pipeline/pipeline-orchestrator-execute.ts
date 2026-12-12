@@ -129,6 +129,8 @@ export async function executePipeline(
     },
   ]);
 
+  // A stage that runs again makes the drafts after it stale; a reused stage keeps them.
+  if (!dev.reuseSpec) draftFiles(runtime.workspaceDir).reset("spec");
   const specStage = new SpecExpansionStage({
     disableZ3Wasm: self.disableZ3Wasm,
     ...(self.specExpanderModel ? { model: self.specExpanderModel } : {}),
@@ -336,6 +338,7 @@ export async function executePipeline(
   }
 
   self.setPhaseSafe("architecture");
+  if (!dev.reuseArchitecture) draftFiles(runtime.workspaceDir).reset("architecture");
   const architectureStartedAt = self.now();
   self.onLog?.("info", "pipeline.stage.start", { projectId, workItemId, stage: "architecture" });
   self.emit([
@@ -693,7 +696,6 @@ export async function executePipeline(
       onFeatureCompleted: (featureId, data) => {
         planWatch.touch();
         completedFeatures[featureId] = data;
-        draftFiles(runtime.workspaceDir).feature(data.featurePlan);
         self.noteDevFeature(dev, featureId, data);
       },
     });

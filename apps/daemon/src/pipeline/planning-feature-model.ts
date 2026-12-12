@@ -703,6 +703,8 @@ export async function authorTaskDetails(
     for (const node of nodes) {
       const result = authored.get(node.id);
       if (result === undefined || node.kind === "contract" || node.kind === "entity") continue;
+      // Tasks reused from a stored detail never reach onAuthored, so every page is written here too (unchanged ones are skipped).
+      draftFiles(self.workspaceDir).task({ id: node.id, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, result.detail as DraftTaskDetail);
       if (result.cached && node.fields.detail_hash === result.hash) continue;
       if (persisted.has(node.id)) continue;
       mutations.push({
