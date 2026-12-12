@@ -1,6 +1,32 @@
 # 29 — Startup speed: findings and implementation plan
 
-Written 2026-12-12. Nothing below is implemented yet.
+Written 2026-12-12. Carried out the same day; see **Results** first, because measuring changed several findings.
+
+## Results
+
+Three instrumented launches with nothing to rebuild (times from running `ef`):
+
+| Moment | Launch 2 | Launch 3 |
+|---|---|---|
+| Window ready | 5.4 s | 4.6 s |
+| Backend connected | 11.8 s | 10.7 s |
+| Context panel, saved data | 22 s | 21 s |
+| Context panel, live data | 25 s | 24 s |
+
+The first launch, which did rebuild, reported the window at 20 s and the backend at 30 s.
+
+| Step | Outcome |
+|---|---|
+| Saved panel drawn before the daemon answers | Done. Live data now follows about 3 s after saved. |
+| Needless rebuild (F1) | Done: `dist/.ef-built` stamp. The plugin builds after the daemon is started. |
+| Parallel status and questions reads | Done. |
+| Plugin screen load (F8) | Done earlier: listed 1.5 s after page load, evaluated 0.7 s later. |
+| Own start time (F4) | **Dropped.** Measured 0.25 s, not 1.4 s (profiling inflated it). |
+| Database check (F5) | **Dropped.** Measured 0.1 s, not 1.2 s. |
+| Lazy imports (F3) | **Dropped.** The graph is about 2,900 files and 5.5 s. Bundling and the compile cache gave no gain; the one isolated candidate (test tooling) is under 1 s. A real gain needs a large restructuring of `daemon-server`. |
+| Snapshot warm-up (F7) | **Not done.** The panel does not call `snapshot.get`. |
+
+**What is left:** about 8 s between the main window loading and the saved panel appearing, of which the plugin takes 2 s. The rest is OpenCode's own session view in dev mode. The next thing to try is running a built app instead of the Vite dev server; its gain has not been measured.
 
 ## Goal
 
