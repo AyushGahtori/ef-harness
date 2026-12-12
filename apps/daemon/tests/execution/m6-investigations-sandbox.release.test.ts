@@ -108,6 +108,11 @@ describe("M6 investigations and worker sandbox", () => {
     try {
       const runtimeMgr = new ProjectRuntimeManager({ profileDir, appVersion: "0.1.0-test", broker: opened.broker });
       const created = await runtimeMgr.createProject({ workspaceDir, title: "M6 Sweep" });
+      // A folder that already holds code gets a new project subfolder, so the prepared repo is moved into it.
+      for (const name of fs.readdirSync(workspaceDir)) {
+        const from = path.join(workspaceDir, name);
+        if (path.resolve(from) !== path.resolve(created.workspaceDir)) fs.cpSync(from, path.join(created.workspaceDir, name), { recursive: true, force: true });
+      }
       const probed = hostCommandSandboxChoice();
 
       const gateway = createModelGateway({
@@ -152,7 +157,7 @@ describe("M6 investigations and worker sandbox", () => {
       });
       expect(refused.ok).toBe(false);
       expect(refused.detail).toContain("outside the lease");
-      expect(runGit(workspaceDir, ["show", "harness/integration:src/bug.ts"])).toContain("function broken");
+      expect(runGit(created.workspaceDir, ["show", "harness/integration:src/bug.ts"])).toContain("function broken");
       expect(grantedLeases.some((row) => row.sweepId === "sweep-outside" && row.mode === "granted")).toBe(true);
 
       const renamed = await coordinator.runInvestigationSweep(created, {
@@ -166,7 +171,7 @@ describe("M6 investigations and worker sandbox", () => {
         file: "src/greet.ts",
       });
       expect(renamed, JSON.stringify({ renamed, events })).toMatchObject({ ok: true });
-      expect(runGit(workspaceDir, ["show", "harness/integration:src/greet.ts"])).toContain("function hello");
+      expect(runGit(created.workspaceDir, ["show", "harness/integration:src/greet.ts"])).toContain("function hello");
       const landed = events.find((event) => event.type === "sweep.landed" && event.payload.sweepId === "sweep-rename");
       expect(landed?.payload.integrationSha).toEqual(expect.any(String));
       const verified = events.find((event) => event.type === "sweep.verified" && event.payload.sweepId === "sweep-rename");
@@ -183,7 +188,7 @@ describe("M6 investigations and worker sandbox", () => {
         file: "src/bug.ts",
       });
       expect(fixed, JSON.stringify({ fixed, events: events.slice(-6) })).toMatchObject({ ok: true });
-      expect(runGit(workspaceDir, ["show", "harness/integration:src/bug.ts"])).toContain("function repaired");
+      expect(runGit(created.workspaceDir, ["show", "harness/integration:src/bug.ts"])).toContain("function repaired");
       expect(grantedLeases.some((row) => row.sweepId === "sweep-rename" && row.mode === "granted")).toBe(true);
       expect(grantedLeases.some((row) => row.sweepId === "sweep-bugfix" && row.mode === "granted")).toBe(true);
       expect(events.some((event) => event.type === "sweep.progress" && event.payload.sweepId === "sweep-rename")).toBe(
@@ -192,7 +197,7 @@ describe("M6 investigations and worker sandbox", () => {
       expect(events.some((event) => event.type === "sweep.progress" && event.payload.sweepId === "sweep-bugfix")).toBe(
         true,
       );
-      const changed = runGit(workspaceDir, ["diff", "--name-only", base, "harness/integration"]);
+      const changed = runGit(created.workspaceDir, ["diff", "--name-only", base, "harness/integration"]);
       const files = changed.split(/\r?\n/).filter(Boolean);
       expect(files.length).toBeGreaterThan(0);
       for (const file of files) {

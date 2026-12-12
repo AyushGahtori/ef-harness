@@ -1,10 +1,10 @@
 /** BuildCoordinator: clean-checkout verification of a task candidate. */
 
+import { createBuildAuditRunner } from "./audit-blocking.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  createCompletenessGateRunner,
   type ChangedFile,
   type WorkspaceFile,
 } from "@ef-harness/completeness-gate";
@@ -297,7 +297,7 @@ export async function verifyInCleanCheckout(
     },
   };
 
-  const gate = bindCompletenessGate(createCompletenessGateRunner(), (input) =>
+  const gate = bindCompletenessGate(createBuildAuditRunner(), (input) =>
     verifierLeafAudit({
       taskId: input.taskId,
       featureId: task.featureId,

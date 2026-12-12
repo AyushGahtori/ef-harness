@@ -376,7 +376,7 @@ describe("M4: NativeWorkerLoop, foreign runtime registry, and AllowancePacingCon
       expect(Number(cpCount?.c ?? 0)).toBeGreaterThanOrEqual(1);
 
       // Prove src/index.ts landed on harness/integration.
-      const landedContent = runGit(workspaceDir, ["show", "harness/integration:src/index.ts"]);
+      const landedContent = runGit(created.workspaceDir, ["show", "harness/integration:src/index.ts"]);
       expect(landedContent).toContain("export function add(a: number, b: number)");
 
       runtimeMgr.close();

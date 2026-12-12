@@ -1,10 +1,11 @@
 /** BuildCoordinator: integration branches, leaf commits and feature landing. */
 
+import { composeAttemptBase, landingOrder } from "./attempt-base.js";
+import { createBuildAuditRunner } from "./audit-blocking.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  createCompletenessGateRunner,
   type ChangedFile,
   type WorkspaceFile,
 } from "@ef-harness/completeness-gate";
@@ -116,6 +117,49 @@ export async function integrateLeafCommit(
   });
 }
 
+/** Re-runs the checks of already landed features on this feature merged with integration. */
+async function earlierFeaturesStillPass(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  sandbox: Awaited<ReturnType<BuildCoordinator["createCheckSandbox"]>>,
+  featureId: string,
+  earlierDone: readonly string[],
+): Promise<boolean> {
+  if (earlierDone.length === 0) return true;
+  const merged = composeAttemptBase({ repo: git.repo, featureId, dependencyFeatureIds: [] });
+  if (!merged.ok) return false;
+  const tasks = self.loadWaveTasks(runtime.stateDb);
+  const slot = await git.checkout(merged.sha, `regress-${featureId}-${randomHex(2)}`);
+  try {
+    for (const earlier of earlierDone) {
+      const earlierTasks = tasks.filter((task) => task.featureId === earlier);
+      const first = earlierTasks[0];
+      if (first === undefined) continue;
+      const plan = collectAcceptancePlan({
+        stateDb: runtime.stateDb,
+        taskId: first.taskId,
+        featureId: earlier,
+        requirementIds: [...new Set(earlierTasks.flatMap((task) => task.implementsRequirementIds))],
+      });
+      for (const spec of plan.checks) {
+        const run = await sandbox.runner.run({ attemptId: `regress-${featureId}`, checkoutPath: slot, spec });
+        if (run.status === "pass") continue;
+        self.emit([
+          {
+            type: "build.feature_refused",
+            payload: { featureId, reason: "earlier_feature_regressed", earlier, checkId: spec.checkId },
+          },
+        ]);
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    git.removeSlot(slot);
+  }
+}
+
 /**
  * The feature boundary. Every accepted feature is enqueued on the serialized
  * `ProjectMergeQueue`, which merges `harness/f/<feature>` into `harness/integration` with
@@ -159,7 +203,7 @@ export async function landAcceptedFeatures(
       queue.recover();
     }
     const accepted = new Set(acceptedTaskIds);
-    const featureIds = [...new Set(tasks.map((task) => task.featureId))];
+    const featureIds = landingOrder(tasks, accepted);
     const earlierDone: string[] = [];
     for (const featureId of featureIds) {
       if (self.paused || self.stopped) break;
@@ -247,6 +291,10 @@ export async function buildMergeRequest(
   const first = featureTasks[0];
   if (first === undefined) return null;
   const integrationBase = git.head("harness/integration");
+  // Judge what will actually land: the feature merged with everything already on integration. The bare feature branch
+  // lacks features landed since it was cut, and a diff against it reads them as deleted.
+  const composed = composeAttemptBase({ repo: git.repo, featureId, dependencyFeatureIds: [] });
+  const merged = composed.ok ? composed.sha : tip;
   const requirementIds = [
     ...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds)),
   ];
@@ -277,7 +325,7 @@ export async function buildMergeRequest(
   let auditedPaths: string[] = [];
   let changedFiles: readonly ChangedFile[] = [];
   try {
-    slot = await git.checkout(tip, `land-${featureId}-${randomHex(2)}`);
+    slot = await git.checkout(merged, `land-${featureId}-${randomHex(2)}`);
     for (const spec of checksToRun) {
       checkIds.push(spec.checkId);
       const run = await sandbox.runner.run({
@@ -287,8 +335,9 @@ export async function buildMergeRequest(
       });
       if (run.status !== "pass") checksPass = false;
     }
+    if (!(await earlierFeaturesStillPass(self, runtime, git, sandbox, featureId, earlierDone))) checksPass = false;
     // Real feature-level static audit over the merged tip (the integrator's own commits included).
-    const changed = readChangedWorkspaceFiles(git, integrationBase, tip, slot, true);
+    const changed = readChangedWorkspaceFiles(git, integrationBase, merged, slot, true);
     changedFiles = changed.changedFiles;
     auditedPaths = [
       ...new Set([
@@ -299,12 +348,12 @@ export async function buildMergeRequest(
         ),
       ]),
     ];
-    const report = createCompletenessGateRunner().runLeafStaticAudit(
+    const report = createBuildAuditRunner().runLeafStaticAudit(
       verifierLeafAudit({
         taskId: `feature:${featureId}`,
         featureId,
         baseRef: integrationBase,
-        candidateRef: tip,
+        candidateRef: merged,
         writeScope: featureScopes,
         files: changedFiles,
         workspaceFiles: changed.workspaceFiles,
@@ -370,7 +419,8 @@ export async function buildMergeRequest(
       ],
       screenBearing,
       openCcrIds: [],
-      earlierDoneFeatureIds: [...earlierDone],
+      // The queue can only re-run regressions stored as test files under features/<id>/. The rest were re-run above.
+      earlierDoneFeatureIds: earlierDone.filter((id) => fs.existsSync(path.join(runtime.workspaceDir, "features", id))),
     },
     taskIds: featureTasks.map((task) => task.taskId),
     requirementIds,
@@ -379,7 +429,7 @@ export async function buildMergeRequest(
     staticAuditPaths:
       auditedPaths.length > 0
         ? auditedPaths
-        : self.diffPaths(runtime.workspaceDir, integrationBase, tip),
+        : self.diffPaths(runtime.workspaceDir, integrationBase, merged),
     seriousFindingIds: [],
   };
 }

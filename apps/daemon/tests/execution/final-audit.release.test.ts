@@ -216,8 +216,7 @@ describe("BuildCoordinator post-build final audit", () => {
           featureId: "feat-beta",
           taskId: "task-beta",
           title: "Beta formats tag",
-          state: "ACCEPTED",
-          writeScope: ["src/beta.ts"],
+          writeScope: ["src/beta.ts", "src/main.ts"],
           check: {
             checkId: "check-beta",
             entryPoint: "src/beta.ts",

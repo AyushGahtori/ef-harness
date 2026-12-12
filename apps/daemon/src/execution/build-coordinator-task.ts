@@ -1,11 +1,12 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
+import { createBuildAuditRunner } from "./audit-blocking.js";
+import { composeAttemptBase } from "./attempt-base.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
   CompletenessGateRunner,
-  createCompletenessGateRunner,
   type ChangedFile,
   type GateStaticAuditReport,
 } from "@ef-harness/completeness-gate";
@@ -84,7 +85,22 @@ export async function runSingleTask(
   const attemptNumber = (retryCounts.get(task.taskId) ?? 0) + 1;
   retryCounts.set(task.taskId, attemptNumber);
   const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
-  const baseCommitSha = git.head("harness/integration");
+  self.ensureFeatureBranch(git, task.featureId, git.head("harness/integration"));
+  const base = composeAttemptBase({
+    repo: git.repo,
+    featureId: task.featureId,
+    dependencyFeatureIds: self
+      .loadWaveTasks(runtime.stateDb)
+      .filter((other) => task.dependsOn.includes(other.taskId))
+      .map((other) => other.featureId),
+  });
+  if (!base.ok) {
+    self.emit([
+      { type: "build.task_failed", payload: { taskId: task.taskId, reason: "dependency_merge_conflict", conflictWith: base.conflictWith } },
+    ]);
+    return { taskId: task.taskId, outcome: "failed" };
+  }
+  const baseCommitSha = base.sha;
   const branchName = `harness/t/${task.taskId}/${attemptId}`;
   const slotName = `wt-${task.taskId}-${attemptId}`;
 
@@ -125,7 +141,6 @@ export async function runSingleTask(
         },
       ]);
     }
-    self.ensureFeatureBranch(git, task.featureId, baseCommitSha);
     // Create the directories the write scope names before the worker starts: opencode writes
     // relative to the worktree root, and with no src/ directory it put the file next to README.md,
     // outside the planned path, so every acceptance check then looked for a missing file.
@@ -462,6 +477,7 @@ export async function runSingleTask(
             "rejected",
             fallbackRes.summary,
           );
+          self.retryFeedback.set(task.taskId, fallbackRes.summary);
           return { taskId: task.taskId, outcome: "retry" };
         }
       } else {
@@ -533,7 +549,7 @@ export async function runSingleTask(
 
     // Completeness Gate static audit on candidate diff.
     self.updateTaskState(runtime.stateDb, task.taskId, "STATIC_AUDIT", attemptId, true);
-    const gateRunner: CompletenessGateRunner = createCompletenessGateRunner();
+    const gateRunner: CompletenessGateRunner = createBuildAuditRunner();
     const staticAuditReport: GateStaticAuditReport = gateRunner.runLeafStaticAudit(
       verifierLeafAudit({
         taskId: task.taskId,
@@ -578,6 +594,7 @@ export async function runSingleTask(
         findingSummary,
       );
       retryCounts.set(`${task.taskId}:hint`, 1);
+      self.retryFeedback.set(task.taskId, findingSummary);
       self.emit([
         {
           type: "build.task_failed",
@@ -705,6 +722,18 @@ export async function runSingleTask(
         ladderSummary || verification.workerFacing.summary,
       );
       retryCounts.set(`${task.taskId}:hint`, attemptNumber);
+      // Only what the worker is allowed to see: the hint ladder or the worker-facing summary, never a sealed case.
+      self.retryFeedback.set(
+        task.taskId,
+        [
+          ladderSummary,
+          verification.workerFacing.summary,
+          ...verification.workerFacing.checks.filter((c) => c.status !== "pass").map((c) => `${c.checkId}: ${c.message}`),
+          ...verification.workerFacing.messages,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
       return { taskId: task.taskId, outcome: "retry" };
     }
 
@@ -712,15 +741,23 @@ export async function runSingleTask(
     const screenBearing = plan.checks.some(
       (check) => check.surface === "browser" || check.kind === "ui",
     );
-    const integration = await self.integrateLeafCommit(
-      runtime.workspaceDir,
-      task,
-      candidateSha,
-      checkId,
-      requirementId,
-      workspaceFiles,
-      { accepted: verification.accepted, screenBearing },
+    // Leaves finishing together must not move the same feature branch at once.
+    const integrating = self.integrationQueue.then(() =>
+      self.integrateLeafCommit(
+        runtime.workspaceDir,
+        task,
+        candidateSha,
+        checkId,
+        requirementId,
+        workspaceFiles,
+        { accepted: verification.accepted, screenBearing },
+      ),
     );
+    self.integrationQueue = integrating.then(
+      () => undefined,
+      () => undefined,
+    );
+    const integration = await integrating;
 
     if (integration.status === "blocked" || integration.commitSha === null) {
       const msg = `Integrator blocked ${task.taskId}: ${integration.failedConditions.join(",")}`;
@@ -749,6 +786,7 @@ export async function runSingleTask(
       },
     ]);
     keepBranch = true;
+    self.retryFeedback.delete(task.taskId);
     self.attemptBranches.retain(task.featureId, branchName);
     return { taskId: task.taskId, outcome: "accepted", integrationSha: featureSha };
   } finally {
@@ -869,6 +907,13 @@ export function buildHintLadderFeedback(
   return `Hint Step 2: check ${first.checkId} expected=${JSON.stringify(first.expected)} observed=${JSON.stringify(first.observed)}.`;
 }
 
+const RETRY_FEEDBACK_CHARS = 3_000;
+
+function retryFeedbackSection(feedback: string | undefined): string {
+  if (!feedback) return "";
+  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. The worktree has been reset, so write the complete change again.`;
+}
+
 export function compileNarrowBrief(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -878,6 +923,7 @@ export function compileNarrowBrief(
   hintStep?: number,
 ): string {
   const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ")}.`;
+  const feedback = retryFeedbackSection(self.retryFeedback.get(task.taskId));
   let persistedCompiledBrief = "";
   try {
     const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [
@@ -895,8 +941,8 @@ export function compileNarrowBrief(
   if (persistedCompiledBrief.length > 0) {
     const compactBrief = persistedCompiledBrief.replace(/\n{3,}/g, "\n\n");
     return hintStep
-      ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.`
-      : compactBrief;
+      ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.${feedback}`
+      : `${compactBrief}${feedback}`;
   }
   const sliceGraph: SliceGraph = {
     taskId: task.taskId,
@@ -941,8 +987,8 @@ export function compileNarrowBrief(
   // The attempt MCP lease serves kb.get/kb.search and harness.run, so the brief advertises them.
   const baseText = rawText.replace(/\n{3,}/g, "\n\n");
   return hintStep
-    ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.`
-    : baseText;
+    ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.${feedback}`
+    : `${baseText}${feedback}`;
 }
 
 export function emitCodedFiles(

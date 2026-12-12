@@ -399,7 +399,9 @@ export async function executeBuildLoop(
 
   // Feature boundary: accepted features are merged into harness/integration by the serialized
   // merge queue, never by the leaf integrator. `landed` is the only source of integration SHAs.
-  if (!self.paused && !self.stopped && failedTaskIds.length === 0 && acceptedTaskIds.length > 0) {
+  // Complete features land even when an unrelated task failed; landAcceptedFeatures holds back the dependent ones.
+  let unlandedFeatures: Record<string, string> = {};
+  if (!self.paused && !self.stopped && acceptedTaskIds.length > 0) {
     const landing = await self.landAcceptedFeatures(
       runtime,
       git,
@@ -413,11 +415,12 @@ export async function executeBuildLoop(
         }
       }
     }
-    if (Object.keys(landing.landed).length === 0) {
+    unlandedFeatures = landing.refused;
+    if (Object.keys(landing.refused).length > 0) {
       self.emit([
         {
           type: "build.feature_refused",
-          payload: { featureId: null, refused: landing.refused, reason: "no_feature_landed" },
+          payload: { featureId: null, refused: landing.refused, reason: "feature_not_landed" },
         },
       ]);
     }
@@ -431,7 +434,7 @@ export async function executeBuildLoop(
     ? "stopped"
     : self.paused
       ? "paused"
-      : failedTaskIds.length > 0
+      : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0
         ? "failed"
         : "completed";
 

@@ -818,11 +818,8 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         windowsHide: true,
       });
       expect(refs.status).toBe(0);
-      // Feature A integrated, so its branches are gone, including the failed first attempt of task A. Feature B was
-      // refused by the merge queue, so its accepted branch stays until it integrates.
-      const left = refs.stdout.trim().split(/\r?\n/).filter((line) => line.length > 0);
-      expect(left).toHaveLength(1);
-      expect(left[0]).toMatch(/^refs\/heads\/harness\/t\/task-slot-b\/att-task-slot-b-1-/);
+      // Both features integrated, so no attempt branch is left, including the failed first attempt of task A.
+      expect(refs.stdout.trim()).toBe("");
       runtimeMgr.close();
     } finally {
       freemem.mockRestore();

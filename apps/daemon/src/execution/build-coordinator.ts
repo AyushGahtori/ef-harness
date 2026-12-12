@@ -309,6 +309,10 @@ export class BuildCoordinator {
   readonly jobs: opencode.WindowsJobObjectPort = new opencode.OsOpenCodeJob();
   degradedNotified = false;
   readonly attemptTokens = new Map<string, string>();
+  /** Task id to the reason its last attempt was rejected, quoted into the next brief. */
+  readonly retryFeedback = new Map<string, string>();
+  /** Serialises leaf integration so parallel tasks of one feature cannot race on its branch. */
+  integrationQueue: Promise<void> = Promise.resolve();
   private readonly sandboxJobs = createMemoryJobManager();
   readonly scheduler = new HeftCriticalPathScheduler();
   readonly slicer = new KnowledgePacketSlicer();
