@@ -56,6 +56,7 @@ import {
   toGroupedRequirement,
 } from "./planning-leaf-tasks.js";
 import { checkPlanCompleteness, findContradictions, type CompletenessFailure } from "@ef-harness/planner";
+import { draftFiles } from "./draft-files.js";
 import {
   addRealDependencies,
   reviewPromptFor,
@@ -1045,6 +1046,8 @@ export async function run(
     leafPlan,
     plansExportDir: input.plansExportDir ?? path.join(self.workspaceDir, ".ef-harness", "plans"),
   });
+  // The final plan pack now holds everything the drafts showed, so they go.
+  draftFiles(self.workspaceDir).clear();
 
   return {
     ok: true,

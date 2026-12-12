@@ -46,6 +46,7 @@ import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { activityText, type PipelineActivity } from "./pipeline-activity.js";
 import { isTaskInstruction } from "@ef-harness/discovery";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import { draftFiles } from "./draft-files.js";
 
 export interface BriefTurnSource {
   readonly projectUserTurns: () => readonly { readonly text: string }[];
@@ -206,6 +207,7 @@ export async function executePipeline(
     elapsedMs: specElapsedMs,
     requirements: specResult.expandedSpec.requirements.length,
   });
+  draftFiles(runtime.workspaceDir).specification(specResult.expandedSpec);
   if (!dev.reuseSpec) {
     self.noteDevStage(dev, "spec_expansion", {
       completedAt: self.now(),
@@ -553,6 +555,7 @@ export async function executePipeline(
     requirements: planningInputs.requirements.length,
     features: planningInputs.features.length,
   });
+  if (archResult.status === "accepted") draftFiles(runtime.workspaceDir).architecture(archResult);
   if (!dev.reuseArchitecture && archResult.status === "accepted") {
     self.noteDevStage(dev, "architecture", { completedAt: self.now(), accepted: archResult });
   }
@@ -690,6 +693,7 @@ export async function executePipeline(
       onFeatureCompleted: (featureId, data) => {
         planWatch.touch();
         completedFeatures[featureId] = data;
+        draftFiles(runtime.workspaceDir).feature(data.featurePlan);
         self.noteDevFeature(dev, featureId, data);
       },
     });

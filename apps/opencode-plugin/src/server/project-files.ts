@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** The folders harnessd writes a project's plan and feature files into. */
-const EF_FOLDERS = [".ef-harness/plans", "features"];
+const EF_FOLDERS = [".ef-harness/draft", ".ef-harness/plans", "features"];
 const MAX_FILES = 400;
 
 /** The files EF created in a project folder, as `/`-separated paths relative to it. Missing folders list nothing. */

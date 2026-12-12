@@ -6,10 +6,12 @@ import type { DiscoveryQaEntry } from "../rpc.js";
  */
 
 const PLAN_PREFIX = ".ef-harness/plans/";
+const DRAFT_PREFIX = ".ef-harness/draft/";
 
-export type SectionId = "plan" | "architecture" | "features" | "tasks" | "tests" | "notes" | "other";
+export type SectionId = "draft" | "plan" | "architecture" | "features" | "tasks" | "tests" | "notes" | "other";
 
 export const SECTIONS: Readonly<Record<SectionId, { readonly label: string; readonly hint: string }>> = {
+  draft: { label: "Draft", hint: "Work in progress: EF writes these as it thinks. The final plan replaces them when planning succeeds." },
   plan: { label: "Plan", hint: "The plan documents" },
   architecture: { label: "Architecture", hint: "Stack, features and contracts" },
   features: { label: "Features", hint: "One file per feature, plus its journey test" },
@@ -19,15 +21,17 @@ export const SECTIONS: Readonly<Record<SectionId, { readonly label: string; read
   other: { label: "Other", hint: "Other files EF wrote" },
 };
 
-const SECTION_ORDER: readonly SectionId[] = ["plan", "architecture", "features", "tasks", "tests", "notes", "other"];
+const SECTION_ORDER: readonly SectionId[] = ["draft", "plan", "architecture", "features", "tasks", "tests", "notes", "other"];
 
 /** The path without EF's plans folder, so "features/F-Auth.json" reads the same wherever it was written. */
 export function displayPath(file: string): string {
+  if (file.startsWith(DRAFT_PREFIX)) return file.slice(".ef-harness/".length);
   return file.startsWith(PLAN_PREFIX) ? file.slice(PLAN_PREFIX.length) : file;
 }
 
 /** Which section a file belongs to, from its display path. */
 export function sectionOf(display: string): SectionId {
+  if (display.startsWith("draft/")) return "draft";
   // Every test file goes into one Tests section, wherever EF wrote it.
   if (fileKind(display.split("/").pop()!) === "test") return "tests";
   const segments = display.split("/");
@@ -102,7 +106,7 @@ export function explorerRows(input: ExplorerInput): ExplorerRow[] {
     }
     const segments = display.split("/");
     // A section named after its own folder (features/, tasks/) does not repeat that folder inside itself.
-    const inner = segments.length > 1 && section !== "other" && ["features", "tasks", "architecture", "notes", "decisions", "docs"].includes(segments[0]!.toLowerCase()) ? segments.slice(1) : segments;
+    const inner = segments.length > 1 && section !== "other" && ["draft", "features", "tasks", "architecture", "notes", "decisions", "docs"].includes(segments[0]!.toLowerCase()) ? segments.slice(1) : segments;
     let node = root;
     for (const segment of inner.slice(0, -1)) {
       let child = node.folders.get(segment);

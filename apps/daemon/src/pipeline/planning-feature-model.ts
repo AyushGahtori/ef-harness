@@ -43,6 +43,7 @@ import {
   planContextFromModelInput,
 } from "./feature-plan-guard.js";
 import type { PlanningStage } from "./planning-stage.js";
+import { draftFiles, type DraftTaskDetail } from "./draft-files.js";
 import {
   applyPatchedOutput,
   type ArchitectureFacts,
@@ -689,6 +690,7 @@ export async function authorTaskDetails(
           ],
         });
         persisted.add(task.taskId);
+        draftFiles(self.workspaceDir).task({ id: task.taskId, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, task.detail as DraftTaskDetail);
       },
     };
     const authored = await authorTasks(options.signal !== undefined ? { ...authorInput, signal: options.signal } : authorInput);

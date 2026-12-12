@@ -19,6 +19,7 @@ describe("context file explorer", () => {
     expect(sectionOf("PLAN.md")).toBe("plan");
     expect(sectionOf("features/F-Auth.json")).toBe("features");
     expect(sectionOf("features/F-Auth/journey.test.mjs")).toBe("tests");
+    expect(sectionOf(displayPath(".ef-harness/draft/tasks/F-Auth/t1.md"))).toBe("draft");
     expect(sectionOf("tasks/001-login.md")).toBe("tasks");
     expect(sectionOf("src/x.ts")).toBe("other");
   });
@@ -71,5 +72,22 @@ describe("answer progress", () => {
     expect(answerProgress([]).line).toBe("No questions yet");
     expect(answerProgress([entry("a"), entry("")]).line).toBe("1 of 2 answered");
     expect(answerProgress([entry("a")]).line).toBe("All 1 answered");
+  });
+});
+
+describe("draft files", () => {
+  it("show as a Draft section first, with their folders", () => {
+    const rows = explorerRows({
+      files: [".ef-harness/draft/spec/requirements.md", ".ef-harness/draft/tasks/F-Auth/login.md", ".ef-harness/plans/features/F-Auth.json"],
+      toggled: new Set(),
+      collapseByDefault: false,
+      fresh: new Set(),
+    });
+    const sections = rows.filter((row) => row.kind === "section").map((row) => row.label);
+    expect(sections).toEqual(["Draft", "Features"]);
+    const labels = rows.map((row) => row.label);
+    expect(labels).toContain("spec");
+    expect(labels).toContain("tasks");
+    expect(labels).toContain("login.md");
   });
 });
