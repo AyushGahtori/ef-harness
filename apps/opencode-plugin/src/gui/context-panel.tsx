@@ -48,10 +48,32 @@ interface PanelMemory {
   answers: ReadonlyMap<string, string> | null;
 }
 const MEMORY = new Map<string, PanelMemory>();
+
+/**
+ * The last panel a folder showed survives a restart, so the next window draws files and questions at once and the
+ * read of a cold daemon (several seconds on the first start) only replaces them. A bad or missing entry is no panel.
+ */
+const SAVED_KEY = "ef.contextPanel:";
+const savedPanel = (directory: string): EfContextPanel | undefined => {
+  try {
+    const text = globalThis.localStorage?.getItem(SAVED_KEY + directory);
+    return text ? (JSON.parse(text) as EfContextPanel) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const savePanel = (directory: string, panel: EfContextPanel): void => {
+  try {
+    globalThis.localStorage?.setItem(SAVED_KEY + directory, JSON.stringify(panel));
+  } catch {
+    // A full or blocked store only costs the instant first draw next time.
+  }
+};
+
 const memoryFor = (directory: string): PanelMemory => {
   let memory = MEMORY.get(directory);
   if (!memory) {
-    memory = { panel: undefined, toggled: new Set(), files: null, answers: null };
+    memory = { panel: savedPanel(directory), toggled: new Set(), files: null, answers: null };
     MEMORY.set(directory, memory);
   }
   return memory;
@@ -182,6 +204,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
         if (drawn(value) === drawn(panel())) return;
         markChanges(value);
         memory.panel = value;
+        savePanel(props.directory(), value);
         setPanel(value);
       },
       (error: unknown) => {
