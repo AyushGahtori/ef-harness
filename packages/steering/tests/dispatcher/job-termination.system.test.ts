@@ -1,6 +1,7 @@
 // covers: AREA-STEER — ImmediateKernelStopController job termination: kills a child that ignores the interrupt and resets the rehearsal worktree
 import { describe, expect, it } from "vitest";
 import { createFourRouteSteeringDispatcher } from "../../src/dispatcher/index.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 describe("ImmediateKernelStopController job termination", () => {
   it("kills a child that ignores the interrupt and resets the rehearsal worktree", async () => {

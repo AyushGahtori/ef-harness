@@ -4,6 +4,7 @@ import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
 import { STUCK_THRESHOLD_MS } from "../../src/cockpit/health/types.js";
 import { board, worker } from "./support.js";
 import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 describe("5-minute stuck clock", () => {
   const engines: BoardHealthSignalEngine[] = [];

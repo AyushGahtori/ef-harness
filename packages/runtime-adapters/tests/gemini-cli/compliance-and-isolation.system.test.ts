@@ -25,7 +25,11 @@ import {
   makeWorktree,
   removeWorktree,
 } from "./support.js";
+<<<<<<<< HEAD:packages/runtime-adapters/tests/gemini-cli/compliance-and-isolation.system.test.ts
 import { settle } from "../support/wait.js";
+========
+import { repoRoot } from "@ef-harness/test-kit";
+>>>>>>>> tests/migration-finish:packages/runtime-adapters/tests/gemini-cli/compliance-and-isolation.test.ts
 
 const marker = personalGeminiMarker();
 const vendor = forbiddenVendorToken();

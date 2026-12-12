@@ -1,6 +1,7 @@
 // covers: AREA-PLAN — stage watchdog: a silent stage fails visibly, an active stage is never cut short
 import { describe, expect, it } from "vitest";
 import { StageStalledError, StageWatchdog, stageLabel } from "../../src/pipeline/stage-watchdog.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

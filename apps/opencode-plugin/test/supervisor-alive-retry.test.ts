@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EfPluginConfig } from "../src/server/config.js";
 import { attemptBudgetMs, DaemonSupervisor } from "../src/server/harnessd/supervisor.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 let pipeSeq = 0;
 const config = (): EfPluginConfig => {

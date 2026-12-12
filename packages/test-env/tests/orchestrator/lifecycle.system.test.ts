@@ -14,6 +14,7 @@ import {
 } from "../../src/orchestrator/index.js";
 import type { EnvironmentHandle, HardwareAdmissionGate } from "../../src/orchestrator/index.js";
 import { appManifest, createHarness, holdPort, yamlCommand } from "./support.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 function bindWouldSucceed(port: number): Promise<boolean> {
   return new Promise((resolve) => {

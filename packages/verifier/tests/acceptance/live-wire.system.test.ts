@@ -20,6 +20,7 @@ import { RefLeaseManager, bindRefLeaseStateDb, createDirectGitRunner } from "@ef
 import { afterEach, describe, expect, it } from "vitest";
 import { acceptVerifiedCandidate } from "../../src/acceptance/live-bind.js";
 import { EMPTY_SEARCH_RESULT_HASH } from "../../src/acceptance/search-hash.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const TASK = "T07";
 const ATTEMPT = "A-T07-1";

@@ -4,6 +4,7 @@ import { BoardHealthSignalEngine } from "../../src/cockpit/health/engine.js";
 import type { HealthBoardSnapshot } from "../../src/cockpit/health/index.js";
 import { board, worker } from "./support.js";
 import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 describe("throttled backoff countdown", () => {
   const engines: BoardHealthSignalEngine[] = [];

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMBED_CHANNELS, EMBED_PRELOAD_CJS } from "../src/gui/preload.js";
 import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 /**
  * Runs the embed preload against a small fake DOM: the Canvas node markup of `canvas-node-component.ts` (an icon and the

@@ -12,6 +12,7 @@ import {
   verifyStripeSignature,
 } from "../../src/auth-payment-mocks/index.js";
 import { closeServer, listenLoopback, readBody } from "../../src/auth-payment-mocks/http-util.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const providers: StripeMockAndWebhookProvider[] = [];
 const servers: Array<() => Promise<void>> = [];

@@ -24,6 +24,7 @@ import {
 } from "../src/index.js";
 import type { AttemptMcpServer, CallToolResult } from "../src/index.js";
 import { candidate, createWorld } from "./support.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const exec = promisify(execFile);
 

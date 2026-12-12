@@ -17,6 +17,7 @@ import {
   decideLockSafety,
 } from "../../src/reentry/index.js";
 import { coldInput, commit, fakePorts, presentRepo, snapshot } from "./fixture.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 describe("ColdOpenReconciler", () => {
   it("checks all 7 domains in under 2 seconds and blocks dispatch until Resume", () => {

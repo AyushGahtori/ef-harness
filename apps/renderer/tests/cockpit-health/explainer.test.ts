@@ -6,6 +6,7 @@ import { OnDemandCockpitExplainer } from "../../src/cockpit/health/explainer.js"
 import type { HealthSignal, TimelineEvent, WorkerHealthTelemetry } from "../../src/cockpit/health/index.js";
 import { board, failingTests, worker } from "./support.js";
 import { useTestClock } from "@ef-harness/test-kit/clock.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const TYPE_ERROR = "TypeError: Cannot read properties of undefined";
 

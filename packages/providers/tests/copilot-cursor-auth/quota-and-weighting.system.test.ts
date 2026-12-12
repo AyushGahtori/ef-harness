@@ -12,6 +12,7 @@ import {
 } from "../../src/copilot-cursor-auth/index.js";
 import type { CopilotBillingMode, CopilotQuota, GlobalConnectionRecord } from "../../src/copilot-cursor-auth/index.js";
 import { COPILOT_TOKEN, RecordingCheckpoints, RecordingPacing, ScriptedQuota, openCopilotStores } from "./fakes.js";
+import { repoRoot } from "@ef-harness/test-kit";
 
 const RESET = "2026-12-01T00:00:00.000Z";
 

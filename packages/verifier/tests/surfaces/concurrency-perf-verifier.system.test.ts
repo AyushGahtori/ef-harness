@@ -3,11 +3,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ConcurrencyPerfVerifier } from "../../src/surfaces/concurrency-perf-verifier.js";
 import { createAsyncBarrier } from "../../src/surfaces/ports/barrier.js";
 import type { HostCpuSampler } from "../../src/surfaces/ports/cpu.js";
+<<<<<<<< HEAD:packages/verifier/tests/surfaces/concurrency-perf-verifier.system.test.ts
 import { closeAllServers, listen, readBody, sendJson, verifierContext } from "./support.js";
 
 afterEach(async () => {
   await closeAllServers();
 });
+========
+import { listen, readBody, sendJson, verifierContext } from "./support.js";
+import { repoRoot } from "@ef-harness/test-kit";
+>>>>>>>> tests/migration-finish:packages/verifier/tests/surfaces/concurrency-perf-verifier.test.ts
 
 type Mode = "optimistic" | "last-write" | "corrupt" | "slow";
 
