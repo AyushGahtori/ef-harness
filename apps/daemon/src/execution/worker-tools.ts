@@ -95,16 +95,30 @@ export function createWorkerKnowledge(stateDb: ProjectStateDb) {
   };
 }
 
-/** Puts an agent's question or complaint where the owner will see it. */
+/** Most questions and complaints one task may put in the owner's inbox. */
+export const MAX_NOTES_PER_TASK = 5;
+
+/**
+ * Puts an agent's question or complaint where the owner will see it. The same text is filed once however many agents
+ * raise it, and one task cannot flood the inbox. Returns false when nothing new was filed.
+ */
 export function fileWorkerNote(
   stateDb: ProjectStateDb,
   note: { taskId: string; subject: string; detail: string; now: number },
-): void {
+): boolean {
+  const subject = note.subject.slice(0, 200);
+  const known = stateDb.writer.all(
+    `SELECT (SELECT COUNT(*) FROM inbox_items WHERE status = 'open' AND lower(subject) = lower(?)) AS same,
+            (SELECT COUNT(*) FROM inbox_items WHERE kind = 'question' AND json_extract(payload, '$.taskId') = ?) AS mine`,
+    [subject, note.taskId],
+  )[0] as { same: number; mine: number };
+  if (known.same > 0 || known.mine >= MAX_NOTES_PER_TASK) return false;
   const id = `inbox-${note.taskId}-${note.now}-${Math.random().toString(36).slice(2, 8)}`;
   stateDb.writer
     .prepare(
       `INSERT INTO inbox_items(id, kind, subject, owner_role, priority, status, payload, created_at)
        VALUES (?, 'question', ?, 'developer', 80, 'open', ?, ?)`,
     )
-    .run([id, note.subject.slice(0, 200), JSON.stringify({ taskId: note.taskId, detail: note.detail }), note.now]);
+    .run([id, subject, JSON.stringify({ taskId: note.taskId, detail: note.detail }), note.now]);
+  return true;
 }

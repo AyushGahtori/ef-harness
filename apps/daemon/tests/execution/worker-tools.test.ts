@@ -68,4 +68,13 @@ describe("coding agent tools", () => {
     const rows = opened.project.writer.all("SELECT kind, status, subject FROM inbox_items", []);
     expect(rows).toEqual([{ kind: "question", status: "open", subject: "Which database?" }]);
   });
+
+  it("files the same question once and stops one task from flooding the inbox", () => {
+    const file = (taskId: string, subject: string) =>
+      fileWorkerNote(opened.project, { taskId, subject, detail: subject, now: 9 });
+    expect(file("T2", "Which colour?")).toBe(true);
+    expect(file("T3", "which colour?")).toBe(false);
+    const filed = Array.from({ length: 9 }, (_, i) => file("T4", `Question ${i}`));
+    expect(filed.filter(Boolean)).toHaveLength(5);
+  });
 });
