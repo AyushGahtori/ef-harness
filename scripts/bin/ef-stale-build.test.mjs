@@ -73,6 +73,23 @@ describe("buildStaleness", () => {
   });
 });
 
+describe("buildStaleness with a build stamp", () => {
+  it("is fresh after a whole build even when one output was not rewritten", () => {
+    const src = path.join(root, "src");
+    const gui = path.join(root, "dist", "gui.cjs");
+    const server = path.join(root, "dist", "server.js");
+    const stamp = path.join(root, "dist", ".ef-built");
+    touch(server, 1000);
+    touch(path.join(src, "panel.tsx"), 2000);
+    touch(gui, 3000);
+    expect(buildStaleness({ srcDir: src, outputs: [gui, server] })).toMatchObject({ stale: true });
+    touch(stamp, 3000);
+    expect(buildStaleness({ srcDir: src, outputs: [gui, server], stamp })).toEqual({ stale: false });
+    touch(path.join(src, "panel.tsx"), 4000);
+    expect(buildStaleness({ srcDir: src, outputs: [gui, server], stamp })).toMatchObject({ stale: true, reason: "newer-source" });
+  });
+});
+
 describe("ensureFreshDevBuilds", () => {
   function fixture({ pluginStale, desktopStale }) {
     const repoRoot = path.join(root, "repo");

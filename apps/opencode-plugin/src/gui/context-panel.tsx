@@ -43,6 +43,8 @@ const STYLE = `
  */
 interface PanelMemory {
   panel: EfContextPanel | undefined;
+  /** The panel came from window storage (the last run), so it is read again as soon as harnessd answers. */
+  stale: boolean;
   toggled: ReadonlySet<string>;
   files: ReadonlySet<string> | null;
   answers: ReadonlyMap<string, string> | null;
@@ -73,7 +75,7 @@ const savePanel = (directory: string, panel: EfContextPanel): void => {
 const memoryFor = (directory: string): PanelMemory => {
   let memory = MEMORY.get(directory);
   if (!memory) {
-    memory = { panel: savedPanel(directory), toggled: new Set(), files: null, answers: null };
+    memory = { panel: savedPanel(directory), stale: true, toggled: new Set(), files: null, answers: null };
     MEMORY.set(directory, memory);
   }
   return memory;
@@ -132,6 +134,8 @@ export interface EfContextSectionProps {
   readonly directory: () => string;
   /** The folder's last EF status; undefined until harnessd answers. */
   readonly status: () => EfStatus | undefined;
+  /** The status saved from the last run, drawn until harnessd answers. Reads are never started from it. */
+  readonly restored: () => EfStatus | undefined;
   /** Reads the panel for a folder (`contextPanel`). */
   readonly load: (directory: string) => Promise<EfContextPanel>;
   /** Opens one of the project's files in OpenCode's own file tab. */
@@ -200,6 +204,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
         if (!alive) return;
         setRefreshing(false);
         setFailure(undefined);
+        memory.stale = false;
         // A read that changed nothing the panel draws leaves the page exactly as it is.
         if (drawn(value) === drawn(panel())) return;
         markChanges(value);
@@ -224,7 +229,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     on(
       () => props.status()?.sequence,
       () => scheduleReload(),
-      { defer: memory.panel !== undefined },
+      { defer: memory.panel !== undefined && !memory.stale },
     ),
   );
 
@@ -283,7 +288,11 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     explorer?.classList.add("ef-flash");
   };
 
-  const status = () => props.status();
+  // What the section draws. A backend that has not connected yet knows no project, so the saved status stands in.
+  const status = () => {
+    const live = props.status();
+    return live?.projectId || live?.connected ? live : (props.restored() ?? live);
+  };
   // The Context tab has no other body: this section is all of it. Until harnessd answers it says it is loading.
   const [gaveUp, setGaveUp] = createSignal(false);
   const giveUpTimer = setTimeout(() => setGaveUp(true), STATUS_WAIT_MS);

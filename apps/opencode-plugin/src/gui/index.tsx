@@ -695,6 +695,7 @@ export function setup(ctx: Context): void {
         <EfContextSection
           directory={() => input.session.directory}
           status={() => statuses.get(input.session.directory)}
+          restored={() => paint.restored(input.session.directory)?.status}
           load={async (directory) => (await rpc(ctx).contextPanel({}, at(directory))) as EfContextPanel}
           openFile={(file) => ctx.links.open({ href: file, session: input.session, exact: true })}
           openPanel={(command) => {

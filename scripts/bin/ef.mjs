@@ -1632,9 +1632,11 @@ export function buildTimeMs(outputs, { statFile = fs.statSync } = {}) {
 }
 
 /** Stale when an output is missing, or a source file is newer than the oldest output. `file` names what made it stale. */
-export function buildStaleness({ srcDir, outputs }, deps = {}) {
-  const built = buildTimeMs(outputs, deps);
-  if (built === null) return { stale: true, reason: "missing", file: outputs[0] };
+export function buildStaleness({ srcDir, outputs, stamp }, deps = {}) {
+  const oldest = buildTimeMs(outputs, deps);
+  if (oldest === null) return { stale: true, reason: "missing", file: outputs[0] };
+  // A build stamp, when the build writes one, says when the last whole build ended; without it the oldest output does.
+  const built = (stamp ? buildTimeMs([stamp], deps) : null) ?? oldest;
   const newer = firstFileNewerThan(srcDir, built, deps);
   return newer === null ? { stale: false } : { stale: true, reason: "newer-source", file: newer };
 }
@@ -1645,6 +1647,7 @@ export function pluginBuildCheck(repoRoot) {
     pluginDir,
     srcDir: path.join(pluginDir, "src"),
     outputs: [path.join(pluginDir, "dist", "gui-experimental.cjs"), path.join(pluginDir, "dist", "server", "index.js")],
+    stamp: path.join(pluginDir, "dist", ".ef-built"),
   };
 }
 
@@ -1797,6 +1800,17 @@ export function clearBackendFailStamp(profileDir) {
   }
 }
 
+/** Rebuilds the plugin when its sources are newer than its last build; returns whether it did. Throws when the build fails. */
+export function ensureFreshPlugin({ repoRoot, out = () => {}, rebuild = rebuildPlugin, fsDeps = {} }) {
+  const plugin = pluginBuildCheck(repoRoot);
+  if (!buildStaleness(plugin, fsDeps).stale) return false;
+  out("Rebuilding EF plugin…");
+  if (!rebuild(plugin.pluginDir)) {
+    throw new EfLaunchError("PLUGIN_BUILD_FAILED", `ef: the EF plugin build failed. Fix it, then run ef again (pnpm run build in ${plugin.pluginDir}).`, EXIT.SPAWN_FAILED);
+  }
+  return true;
+}
+
 /**
  * Before a dev launch: rebuilds the plugin when its sources are newer than its output (prints "Rebuilding EF plugin…").
  * A desktop build older than its sources stops the launch with the exact build command, unless EF_ALLOW_STALE=1.
@@ -1811,17 +1825,10 @@ export function ensureFreshDevBuilds({
   rebuildBundle = rebuildDaemonBundle,
   fsDeps = {},
   profileDir = null,
+  // False when the caller runs ensureFreshPlugin itself, after it has started the daemon.
+  withPlugin = true,
 }) {
-  const plugin = pluginBuildCheck(repoRoot);
-  const pluginStale = buildStaleness(plugin, fsDeps);
-  let pluginRebuilt = false;
-  if (pluginStale.stale) {
-    out("Rebuilding EF plugin…");
-    if (!rebuild(plugin.pluginDir)) {
-      throw new EfLaunchError("PLUGIN_BUILD_FAILED", `ef: the EF plugin build failed. Fix it, then run ef again (pnpm run build in ${plugin.pluginDir}).`, EXIT.SPAWN_FAILED);
-    }
-    pluginRebuilt = true;
-  }
+  const pluginRebuilt = withPlugin && ensureFreshPlugin({ repoRoot, out, rebuild, fsDeps });
   // The backend (daemon dist + bundle) is stale when a daemon or package source is newer than the last daemon build, or the
   // bundle is missing or older than dist. The rebuild runs the daemon build and then the bundle. A failed build is stamped
   // (<profile>/cache/backend-build-failed.json with the newest source mtime): later launches then skip the rebuild until a
@@ -1948,15 +1955,11 @@ export async function main(argv, deps = {}) {
         desktopDir: target.cwd,
         env,
         out,
-        rebuild: deps.rebuildPlugin,
+        withPlugin: false,
         rebuildBundle: deps.rebuildBundle,
         fsDeps: deps.staleFs,
         profileDir: deps.profileDir ?? devRuntime({ env, platform: process.platform, username: currentUsername(), homedir: os.homedir() }).profileDir,
       });
-    }
-    // A service that still runs an older plugin build would keep the old plugin: close the app so the launch below is a fresh one.
-    if (target.source === "sibling-dev" && platform === "win32" && deps.spawnImpl === undefined) {
-      await restartStaleApp({ repoRoot, forkDir: path.resolve(repoRoot, "..", SIBLING_FORK_DIR_NAME), kill: deps.killTree ?? ((pid) => killProcessTree(pid, { platform })), out, list: deps.listApp ?? listAppProcesses });
     }
     const plan = buildLaunchPlan({ target, folder, env });
     const started = now();
@@ -1978,6 +1981,14 @@ export async function main(argv, deps = {}) {
       // Never inherit a stamp from the shell: it would go stale at the next rebuild (see prepareDevRun).
       delete plan.env.EF_HARNESS_DAEMON_VERSION;
       if (launcher.timing) out(`ef: [timing] ${prep.phases.map((p) => `${p.name} ${p.ms} ms (${p.detail})`).join(" | ")}`);
+    }
+    // The plugin is built after the daemon was started, so the two run side by side.
+    if (target.source === "sibling-dev") {
+      ensureFreshPlugin({ repoRoot, out, rebuild: deps.rebuildPlugin, fsDeps: deps.staleFs });
+    }
+    // A service that still runs an older plugin build would keep the old plugin: close the app so the launch below is a fresh one.
+    if (target.source === "sibling-dev" && platform === "win32" && deps.spawnImpl === undefined) {
+      await restartStaleApp({ repoRoot, forkDir: path.resolve(repoRoot, "..", SIBLING_FORK_DIR_NAME), kill: deps.killTree ?? ((pid) => killProcessTree(pid, { platform })), out, list: deps.listApp ?? listAppProcesses });
     }
     // BUG-045: a dev run starts no inspector unless EF_DEBUG=1. Only the inspector flags are removed from NODE_OPTIONS.
     if (target.source === "sibling-dev" && env[ENV_DEBUG] !== "1") {

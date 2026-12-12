@@ -19,7 +19,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json --pretty false && node scripts/bundle.mjs && vite build --config vite.gui.config.ts",
+    "build": "tsc -p tsconfig.json --pretty false && node scripts/bundle.mjs && vite build --config vite.gui.config.ts && node scripts/stamp.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit --pretty false && tsc -p tsconfig.gui.json --pretty false && tsc -p tsconfig.tui.json --pretty false",
     "lint": "eslint .",
     "test": "vitest run --config ../../vitest.config.ts --project fast test"
