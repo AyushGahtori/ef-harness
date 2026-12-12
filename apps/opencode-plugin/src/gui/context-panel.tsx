@@ -153,6 +153,8 @@ export interface EfContextSectionProps {
  */
 export function EfContextSection(props: EfContextSectionProps): JSX.Element {
   const memory = memoryFor(props.directory());
+  // Startup timing, read from ef-launch.log: when the section first has files to draw, and from where.
+  if (memory.panel && memory.stale) console.info("[ef] context panel: saved data ready");
   const [panel, setPanel] = createSignal<EfContextPanel | undefined>(memory.panel);
   const [refreshing, setRefreshing] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
@@ -204,6 +206,7 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
         if (!alive) return;
         setRefreshing(false);
         setFailure(undefined);
+        if (memory.stale) console.info("[ef] context panel: live data ready");
         memory.stale = false;
         // A read that changed nothing the panel draws leaves the page exactly as it is.
         if (drawn(value) === drawn(panel())) return;
