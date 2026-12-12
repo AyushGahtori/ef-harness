@@ -224,6 +224,14 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     }
   };
 
+  /** `projects.summary`, reused for a few seconds. */
+  const projectsSummary = async (): Promise<Record<string, unknown>> => {
+    if (summaryCache && Date.now() - summaryCache.at < SUMMARY_REUSE_MS) return summaryCache.value;
+    const summary = rec(await bounded(() => client.call("projects.summary", {}, { timeoutMs: 15_000 }), {}, "summary"));
+    if (Array.isArray(summary.projects)) summaryCache = { at: Date.now(), value: summary };
+    return summary;
+  };
+
   const statusRaw = async (): Promise<EfStatus> => {
     // A session reopened after a restart has run nothing yet, so the folder's project is not known until asked.
     if (client.connected && ports.projects.projectId === null) await bounded(async () => ports.projects.lookup?.(), undefined, "lookup");
@@ -243,18 +251,18 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       budget: NO_BUDGET,
     };
     if (!client.connected) return base;
-    const [models, spend] = await Promise.all([bounded(modelAccess, NO_MODELS, "models"), bounded(budget, NO_BUDGET, "budget")]);
+    // The reads are independent, so they run side by side: a cold harnessd answers each slowly, and one after another they added up.
+    const hasProject = base.projectId !== null;
+    const [models, spend, discovery, stopped, summary] = await Promise.all([
+      bounded(modelAccess, NO_MODELS, "models"),
+      bounded(budget, NO_BUDGET, "budget"),
+      hasProject ? discoveryState() : null,
+      hasProject ? stoppedRun() : null,
+      hasProject ? projectsSummary() : ({} as Record<string, unknown>),
+    ]);
     const withSpend: EfStatus = { ...base, models, budget: spend, spentMicroUsd: Math.round(spend.usdSpent * 1_000_000) || null };
-    if (withSpend.projectId === null) return withSpend;
-    const [discovery, stopped] = await Promise.all([discoveryState(), stoppedRun()]);
+    if (!hasProject) return withSpend;
     try {
-      let summary: Record<string, unknown>;
-      if (summaryCache && Date.now() - summaryCache.at < SUMMARY_REUSE_MS) {
-        summary = summaryCache.value;
-      } else {
-        summary = rec(await bounded(() => client.call("projects.summary", {}, { timeoutMs: 15_000 }), {}, "summary"));
-        if (Array.isArray(summary.projects)) summaryCache = { at: Date.now(), value: summary };
-      }
       const rows = Array.isArray(summary.projects) ? summary.projects.map(rec) : [];
       const row = rows.find((candidate) => candidate.projectId === withSpend.projectId);
       const m1Degraded = typeof summary.m1Degraded === "string" && summary.m1Degraded.length > 0 ? summary.m1Degraded : null;
@@ -374,12 +382,14 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
      * and the questions fail on their own; each failure is logged and shows as "not reported".
      */
     contextPanel: async (): Promise<EfContextPanel> => {
-      const current = await status();
-      const projectId = current.projectId;
+      const reading = status();
+      // With the project already known, the questions are read while the status still is.
+      const projectId = ports.projects.projectId ?? (await reading).projectId;
       const files = listProjectFiles(ports.directory);
       const git = insideGitRepo(ports.directory);
-      if (projectId === null || !client.connected) return { status: current, fill: null, questions: null, files, git };
-      const [fill, questions] = await Promise.all([
+      if (projectId === null || !client.connected) return { status: await reading, fill: null, questions: null, files, git };
+      const [current, fill, questions] = await Promise.all([
+        reading,
         readContextFill(client, projectId).catch((error: unknown) => {
           ports.log("rpc.context_fill_failed", { error: String(error) });
           return null;
