@@ -45,7 +45,7 @@ The `/build` words are saved and reused, including by the Start build button. A 
 
 - New tests: a build with real git, checks and merge (`build-engine-flow.release`), agent tools (`worker-tools`), settings (`build-crew`), initialise (`stack-overview`).
 - Each main fix was removed on purpose, one at a time (10 removals). A test failed every time.
-- Full run (2026-12-13, `VaultSvc` running): 57 of 58 build tests passed. The one failure (planning, "invalid x-api-key") also fails on `main`. Details in handoff 33.
+- Build tests (2026-12-13, `VaultSvc` running): all 58 pass. The last one to be fixed was a planning test that still fails on `main`. Details in handoff 33.
 - Fast tests: 5,183 passed. The failures left are timing or process tests that pass alone, fail on `main` too, or are in code this branch did not change.
 
 A fake model cannot show how a real model behaves. The first real build may still find problems.

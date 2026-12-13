@@ -4,7 +4,7 @@ import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type ArchitectModelPort } from "@ef-harness/planner";
+import { type ArchitectModelPort, deterministicFeaturePlan, deterministicOracle } from "@ef-harness/planner";
 
 /** Requirement ids in a system-architect prompt. This branch's planner does not export the parser. */
 function advertisedRequirementIds(prompt: string): string[] {
@@ -332,7 +332,12 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         rawKey: "sk-ant-apisample8841",
         provider: "anthropic",
       });
-      const modelGateway = createModelGateway({ connectionsCtx, telemetry: opened.telemetry });
+      // The saved key is made up, so no request may leave the machine: the provider answers "refused" here.
+      const modelGateway = createModelGateway({
+        connectionsCtx,
+        telemetry: opened.telemetry,
+        fetchImpl: async () => new Response('{"error":{"message":"offline test"}}', { status: 401 }),
+      });
       const readiness = seedSettledDiscoveryDecisions(runtime);
       const orchestrator = new PipelineOrchestrator({
         projectRuntime: runtimeMgr,
@@ -340,6 +345,15 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         canvasSessionFor: (r) => openCanvasDaemonSession({ state: r.stateDb, profileDir }),
         disableZ3Wasm: true,
         architectModel: scriptedArchitectModel(),
+        // The stand-in plan, plus what the plan gate needs and it does not write: a task that owns the contract above.
+        planningFeatureModel: {
+          complete: (request) => {
+            if (request.role !== "feature-planner@1") return deterministicOracle(request.input);
+            const plan = deterministicFeaturePlan(request.input) as { tasks: Array<{ contract_ids: string[] }> };
+            plan.tasks[0]!.contract_ids = ["contract:auth-session"];
+            return plan;
+          },
+        },
       });
 
       const outcome = await orchestrator.run({ discoveryReadiness: readiness });

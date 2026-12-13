@@ -52,7 +52,7 @@ Commit your work before running it. It edits source files and puts each one back
 | 6 | Three tests failed with "VaultSvc is stopped" after a reboot | the Windows credential service was off | start it as administrator: `Start-Service VaultSvc` |
 | 7 | Git flow tests cannot be quick tests | the quick tier blocks starting other programs, and git is one | they are in the release tier, which takes several minutes |
 | 8 | I tried to rehearse the OpenCode route and dropped it | the global `opencode` is too old | **my mistake:** EF's own `ef-cli.exe` 2.4.5 was available and I did not look for it. That route is still not rehearsed |
-| 9 | One planning test fails with "invalid x-api-key" | it fakes the architect but not the feature planner, so that step calls the real provider with a dummy key | not fixed; it also fails on `main` |
+| 9 | One planning test failed with "invalid x-api-key" (it still does on `main`) | it faked the architect but not the feature planner, so that step called the real provider with a made-up key | the planner is faked too, and the test's network is cut. The stand-in plan also needed a task that owns the auth contract, or the plan gate refused it |
 
 Five older tests had to change, because the behaviour they checked changed on purpose or their setup was wrong: the merge queue test (`execution.release`), `final-audit.release`, the two worker tests (`m4`, `m6`) and one spiral-guard test.
 
@@ -69,4 +69,4 @@ Five older tests had to change, because the behaviour they checked changed on pu
 pnpm exec vitest run --project system --project release apps/daemon/tests/execution packages/planner/tests/phase0
 ```
 
-Last run (2026-12-13, with `VaultSvc` running): **57 of 58 passed** in about 16 minutes. The one failure is problem 9.
+Last run (2026-12-13, with `VaultSvc` running): 57 of 58 passed in about 16 minutes. The one failure was problem 9. After fixing it, its file was run again and all 4 of its tests passed, so **all 58 pass**.
