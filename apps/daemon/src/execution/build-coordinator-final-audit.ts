@@ -34,6 +34,8 @@ import { LocalBudgetLedger } from "@ef-harness/providers";
 import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { typeErrors } from "./project-setup.js";
+import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
 
@@ -389,6 +391,10 @@ export async function runLayerAAudit(
   const checkRunner: CheckRunnerPort = {
     async run(kind) {
       const script = scriptNameFor(kind);
+      if (!script && kind === "typecheck") {
+        const errors = await typeErrors(slotPath, null, commandIn(sandbox, slotPath, `final-audit-${kind}-${randomHex(2)}`));
+        return { passed: errors === "", detail: errors === "" ? "no type errors" : errors };
+      }
       if (!script) {
         return { passed: true, detail: `no ${kind} script configured in package.json` };
       }

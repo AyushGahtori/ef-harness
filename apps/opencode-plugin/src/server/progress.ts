@@ -56,6 +56,12 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
       return { key: `accepted:${named(payload) ?? event.seq}`, type, text: `Task ${named(payload) ?? ""} accepted`.replace("  ", " ") };
     case "build.task_failed":
       return { key: `failed:${event.seq}`, type, text: `Task ${named(payload) ?? ""} failed`.replace("  ", " ") };
+    case "build.install_needs_permission":
+      return { key: "install.permission", type, text: String(payload.detail ?? "This project needs packages installed. Allow it with /build install.") };
+    case "build.install_failed":
+      return { key: `install.failed:${event.seq}`, type, text: `Packages could not be installed: ${String(payload.detail ?? "")}`.slice(0, 400) };
+    case "build.merge_resolved":
+      return { key: `merged:${event.seq}`, type, text: `Merged overlapping work on ${String((payload.files as string[] | undefined)?.join(", ") ?? "shared files")}` };
     case "task.parked":
       return { key: `parked:${event.seq}`, type, text: `Task ${named(payload) ?? ""} needs you`.replace("  ", " ") };
     case "build.paused":

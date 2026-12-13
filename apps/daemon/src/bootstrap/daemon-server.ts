@@ -1,4 +1,5 @@
 import { BUILD_CREW_SETTING, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
+import { META_PACKAGE_INSTALL } from "../execution/project-setup.js";
 import { parsePermissionAnswer, type PermissionAnswerParams } from "../execution/permission-relay.js";
 import crypto from "node:crypto";
 import { readAttemptDiff } from "./attempt-diff.js";
@@ -1540,10 +1541,14 @@ export class HarnessDaemon {
         throw new RpcError(RPC_INVALID_REQUEST, decision.reason);
       }
       const coordinator = this.requireBuildCoordinator();
-      if (typeof params.crew === "string" && params.crew.trim().length > 0) {
+      const words = typeof params.crew === "string" ? params.crew.split(/\s+/).filter(Boolean) : [];
+      // `/build install` allows this project's packages to be downloaded; the other words choose the agents.
+      if (words.includes("install")) runtime.stateDb.setMeta(META_PACKAGE_INSTALL, "allowed");
+      const crew = words.filter((word) => word !== "install").join(" ");
+      if (crew.length > 0) {
         const broker = this.requireBundle().broker;
         try {
-          broker.setSetting(BUILD_CREW_SETTING, JSON.stringify(parseBuildCrew(params.crew, readBuildCrew(broker))));
+          broker.setSetting(BUILD_CREW_SETTING, JSON.stringify(parseBuildCrew(crew, readBuildCrew(broker))));
         } catch (error) {
           throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid build settings");
         }

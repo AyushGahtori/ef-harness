@@ -19,7 +19,7 @@ export interface BuildCrew {
   readonly levels?: Partial<Record<(typeof LEVELS)[number], CrewChoice>>;
 }
 
-export const BUILD_CREW_USAGE = `Use: /build agents=1-${MAX_BUILD_AGENTS} L1=<thinking> L2=<model> L3=<model>:<thinking>. Thinking is ${EFFORTS.join(", ")}.`;
+export const BUILD_CREW_USAGE = `Use: /build agents=1-${MAX_BUILD_AGENTS} L1=<thinking> L2=<model> L3=<model>:<thinking>, or install to allow package downloads. Thinking is ${EFFORTS.join(", ")}.`;
 
 const isEffort = (value: string): value is Effort => (EFFORTS as readonly string[]).includes(value);
 

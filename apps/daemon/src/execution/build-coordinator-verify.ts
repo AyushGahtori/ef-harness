@@ -40,6 +40,7 @@ import {
   type CheckSandbox,
 } from "./acceptance-checks.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { typeErrors } from "./project-setup.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import {
   type PlannedTaskRow,
@@ -75,6 +76,24 @@ export async function createCheckSandboxImpl(
     self.checkSandboxes.push(fallback.engine);
     return fallback;
   }
+}
+
+/** Runs a command in the sandbox and reads its whole output back. */
+export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId: string) {
+  return async (command: readonly string[]): Promise<{ readonly exitCode: number; readonly output: string }> => {
+    const raw = await sandbox.engine.executeSandboxedCommand({
+      attemptId: attemptId.replace(/[^A-Za-z0-9._-]+/g, "-"),
+      worktreePath,
+      command: [...command],
+      timeoutMs: 120_000,
+      priority: "verifier",
+    });
+    let output = raw.stdoutSummary;
+    if (raw.artifactId.length > 0) {
+      output = await sandbox.artifacts.readRaw(raw.artifactId).then((bytes) => bytes.toString("utf8"), () => raw.stdoutSummary);
+    }
+    return { exitCode: raw.exitCode, output };
+  };
 }
 
 export async function verifyInCleanCheckout(
@@ -326,6 +345,16 @@ export async function verifyInCleanCheckout(
     supports: () => true,
     collect: async (input) => {
       const results = [];
+      const typed = await typeErrors(
+        input.checkoutPath,
+        changedFiles.map((file) => file.path),
+        commandIn(sandbox, input.checkoutPath, `typecheck-${attemptId}`),
+      );
+      if (typed !== "") {
+        self.typeErrors.set(attemptId, typed);
+        self.recordInboxFinding(runtime.stateDb, task.taskId, `Type errors in ${task.title}`, typed);
+        self.emit([{ type: "build.typecheck_failed", payload: { taskId: task.taskId, attemptId, errors: typed.slice(0, 2000) } }]);
+      }
       for (const chk of input.checks) {
         const spec = specsById.get(chk.checkId);
         if (spec === undefined) {
@@ -347,7 +376,7 @@ export async function verifyInCleanCheckout(
           checkoutPath: input.checkoutPath,
           spec,
         });
-        let pass = executed.status === "pass";
+        let pass = executed.status === "pass" && typed === "";
         if (passCondition !== undefined) {
           const custom = await passCondition(input.checkoutPath);
           pass = pass && custom.pass;
@@ -382,7 +411,8 @@ export async function verifyInCleanCheckout(
           checkId: chk.checkId,
           // The oracle reports the raw observed value; `judgeEvidence` compares it to the sealed
           // expectation in the kernel. A legacy smoke script keeps its `{ ok }` contract.
-          observed: spec.legacy === true ? { ok: pass } : executed.observed,
+          // A failure the oracle cannot see (type errors, an extra pass condition) must not be judged by its value alone.
+          observed: spec.legacy === true ? { ok: pass } : pass || executed.status !== "pass" ? executed.observed : { ok: false },
           hasObserved: true,
           reporterStatus: pass ? ("pass" as const) : ("fail" as const),
           signals: null,

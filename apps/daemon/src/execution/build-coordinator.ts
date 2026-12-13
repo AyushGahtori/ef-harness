@@ -1,4 +1,5 @@
 import type { BuildCrew } from "./build-crew.js";
+import { prepareProject } from "./project-setup.js";
 import os from "node:os";
 import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
@@ -144,6 +145,10 @@ export interface BuildCoordinatorEvent {
     | "build.check_executed"
     | "build.feature_landed"
     | "build.feature_refused"
+    | "build.project_prepared"
+    | "build.install_needs_permission"
+    | "build.install_failed"
+    | "build.typecheck_failed"
     | "build.merge_started"
     | "build.merge_resolved"
     | "build.merge_rejected"
@@ -243,6 +248,8 @@ export interface BuildCoordinatorOptions {
   readonly profileDir: string;
   readonly getBroker: () => GlobalBrokerDb | null;
   readonly getTelemetry?: () => TelemetryDb | null;
+  /** Test seam: replaces the package manager call that writes the lockfile. */
+  readonly lockfileRunner?: import("./project-setup.js").LockfileRunner;
   readonly openCodeBinaryPath?: string;
   readonly totalRamGb?: number;
   readonly now?: () => number;
@@ -344,6 +351,8 @@ export class BuildCoordinator {
   mergeQueueRecovered = false;
   /** The options of the run in progress, for agent work that starts outside a task (the merge agent). */
   runOptions: BuildRunOptions | null = null;
+  /** Type errors of an attempt that failed them, so its retry is told. */
+  readonly typeErrors = new Map<string, string>();
   /** Merges are resolved one at a time, and a conflict two tries could not solve is not tried again. */
   mergeChain: Promise<unknown> = Promise.resolve();
   readonly failedMerges = new Set<string>();
@@ -813,6 +822,12 @@ export class BuildCoordinator {
     hintStep?: number,
   ): string {
     return compileNarrowBrief(this, runtime, task, attemptId, baseCommit, hintStep);
+  }
+
+  /** Writes the project file and, when allowed, the lockfile, outside a build run. */
+  async prepareProjectNow(runtime: ActiveProjectRuntime): Promise<void> {
+    await this.ensureIntegrationBranch(runtime.workspaceDir);
+    await prepareProject(this, runtime, new GitWorkspace(runtime.workspaceDir, path.join(projectDataDirOf(runtime), "slots")));
   }
 
   ensureIntegrationBranch(repoPath: string): Promise<void> {

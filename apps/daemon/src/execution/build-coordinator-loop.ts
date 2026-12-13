@@ -22,6 +22,7 @@ import { openEnforcingSelector } from "./host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { prepareProject } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -131,6 +132,7 @@ export async function executeBuildLoop(
 
   try {
     while (!self.paused && !self.stopped) {
+      await prepareProject(self, runtime, git);
       const allTasks = self.loadWaveTasks(runtime.stateDb);
       const activeHolds = self.loadActiveHolds(runtime.stateDb);
       for (const heldId of activeHolds) heldTaskIds.add(heldId);
@@ -443,6 +445,9 @@ export async function executeBuildLoop(
       : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0
         ? "failed"
         : "completed";
+
+  // A landed task may have added a package.
+  if (finalPhaseStatus === "completed") await prepareProject(self, runtime, git);
 
   const finalAudit =
     finalPhaseStatus === "completed"
