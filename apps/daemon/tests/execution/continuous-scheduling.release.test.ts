@@ -59,8 +59,13 @@ describe("continuous scheduling", () => {
       const taskExecutor: BuildTaskExecutor = async ({ taskId, worktreePath }) => {
         const name = taskId.replace("task-", "");
         order.push(`start ${name}`);
+        const until = async (entry: string, limit: number) => {
+          for (let waited = 0; waited < limit && !order.includes(entry); waited += 200) await sleep(200);
+        };
+        // Both must be at work together, or the order below proves nothing.
+        if (name === "fast") await until("start slow", 30_000);
         // The slow agent is still typing when the dependent task's turn comes.
-        if (name === "slow") for (let waited = 0; waited < 90_000 && !order.includes("start after"); waited += 200) await sleep(200);
+        if (name === "slow") await until("start after", 60_000);
         fs.mkdirSync(path.join(worktreePath, "src"), { recursive: true });
         fs.writeFileSync(path.join(worktreePath, "src", `${name}.ts`), `export function ${name}(value: string): string {\n  return \`${name}:\${value}\`;\n}\n`);
         order.push(`end ${name}`);
@@ -76,7 +81,8 @@ describe("continuous scheduling", () => {
       });
       const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 0, taskExecutor });
       expect(result.acceptedTaskIds, JSON.stringify(order)).toHaveLength(3);
-      expect(order.indexOf("start after")).toBeLessThan(order.indexOf("end slow"));
+      expect(order.indexOf("start slow"), JSON.stringify(order)).toBeLessThan(order.indexOf("end fast"));
+      expect(order.indexOf("start after"), JSON.stringify(order)).toBeLessThan(order.indexOf("end slow"));
     } finally {
       manager.close();
       opened.broker.close();
