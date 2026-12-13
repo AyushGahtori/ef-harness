@@ -1,11 +1,17 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { formatElapsed, LiveProgress } from "../src/server/live-progress.js";
 import { PlanningFollower } from "../src/server/planning-follow.js";
 import { failureDetails, ProgressFeed } from "../src/server/progress.js";
 import { headerPhase } from "../src/server/rpc-handlers.js";
 import { phaseLabel } from "../src/gui/view-model.js";
 import type { HarnessdEvent } from "../src/server/harnessd/client.js";
+
+// A follower holds an idle timer until it is stopped.
+const followers: PlanningFollower[] = [];
+afterEach(() => {
+  for (const follower of followers.splice(0)) follower.stop();
+});
 
 let seq = 0;
 const ev = (type: string, payload: Record<string, unknown>): HarnessdEvent => ({ seq: (seq += 1), id: `e${String(seq)}`, type, payload }) as unknown as HarnessdEvent;
@@ -48,6 +54,7 @@ describe("PlanningFollower", () => {
       log: () => undefined,
     });
     follower.start();
+    followers.push(follower);
     return { bus, outcomes };
   }
   it("opens a live turn when a planning stage starts with no chat turn running, streams lines and closes with the duration", async () => {

@@ -14,6 +14,12 @@ import {
 } from "../src/server/thinking.js";
 import type { EfTurns, TurnOutcome } from "../src/server/turn.js";
 
+// A follower holds an idle timer until it is stopped.
+const followers: PlanningFollower[] = [];
+afterEach(() => {
+  for (const follower of followers.splice(0)) follower.stop();
+});
+
 const ev = (type: string, payload: Record<string, unknown>, seq = 1): HarnessdEvent => ({ seq, type, payload }) as HarnessdEvent;
 
 function collect() {
@@ -259,6 +265,7 @@ describe("PlanningFollower robustness", () => {
       log: () => undefined,
     });
     follower.start();
+    followers.push(follower);
     bus.emit("event", ev("pipeline.stage", { stage: "planning", status: "started" }));
     bus.emit("event", ev("pipeline.stage", { stage: "planning", status: "running", elapsedMs: 5_000 }));
     expect(outcomes).toHaveLength(0);
@@ -281,6 +288,7 @@ describe("PlanningFollower robustness", () => {
       log: () => undefined,
     });
     follower.start();
+    followers.push(follower);
     bus.emit("event", ev("pipeline.stage", { stage: "architecture", status: "started" }));
     const closing = outcomes[0]!.follow!.run(() => undefined);
     bus.emit("event", ev("pipeline.failed", { stage: "architecture", message: "the diagram did not validate" }));

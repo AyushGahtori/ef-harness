@@ -1,11 +1,17 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { HarnessdEvent } from "../src/server/harnessd/client.js";
 import { catchUpLine, featuresFromResumeStatus } from "../src/server/catch-up.js";
 import { PlanningFollower, type FollowDeps } from "../src/server/planning-follow.js";
 
 // B10: a planning run is shown to every chat of its project, whoever started it. A chat attaches once per run, gets one
 // catch-up line first, then the lines from then on. Recovery posts one Continue / Retry card per key.
+
+// A follower holds an idle timer until it is stopped.
+const followers: PlanningFollower[] = [];
+afterEach(() => {
+  for (const follower of followers.splice(0)) follower.stop();
+});
 
 const PROJECT = "proj-1";
 const ev = (type: string, payload: Record<string, unknown>): HarnessdEvent => ({ seq: 1, type, payload }) as never;
@@ -44,6 +50,7 @@ function rig(options: { sessions?: string[]; busy?: boolean; features?: boolean;
   };
   const follower = new PlanningFollower(deps);
   follower.start();
+  followers.push(follower);
   return {
     bus,
     follower,
@@ -171,6 +178,7 @@ describe("the catch-up line (B10.2)", () => {
       idleCloseMs: 60_000,
     });
     follower.start();
+    followers.push(follower);
     bus.emit("event", ev("pipeline.stage", { stage: "planning", status: "running", projectId: PROJECT }));
     sessions.push("ses-1");
     follower.attach("ses-1");
