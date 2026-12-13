@@ -93,7 +93,7 @@ Last full run (2026-12-13, after the PC crash, half the processor, `VaultSvc` of
 | Cause | Tests |
 |---|---|
 | A worker file is not found when tests run from source (brownfield) | 24 |
-| Windows credential service off | 7 |
+| Windows credential service off (all 4 passed once it was started) | 4 |
 | Planning tests whose stand-in model runs out of replies, or whose plan is rejected | about 14 |
 | Daemon tests that answer "No project is open" or time out | about 12 |
 | `OPENCODE_V245_EXE` not set | 3 |

@@ -71,8 +71,7 @@ The app changes that existed only as uncommitted files in `ef-harness-app` are s
 
 - New tests for each piece of work; details in handoff 33.
 - 20 fixes were removed on purpose, one at a time. A test failed every time.
-- All tests, 2026-12-13: 69 fail, out of about 5,900. All 69 fail the same way on `main`, so none comes from this branch.
-- 7 of the 69 stop because the Windows credential service was off. Three of those are build tests that cover changed code, so they are **not yet confirmed** for this round's changes.
+- All tests, 2026-12-13: 69 failed, out of about 5,900, and all 69 failed the same way on `main`. 4 of them only needed the Windows credential service; with it running they pass, the 3 build tests included. The other 65 are older failures, not from this branch.
 - The new Build section on the settings page has been type-checked and built, but nobody has looked at it on screen.
 
 To go back to the old code: `git checkout main`, then rebuild.
