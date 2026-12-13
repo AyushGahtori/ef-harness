@@ -7,6 +7,8 @@ const T = "apps/daemon/tests/execution/";
 const flow = `--project release ${T}build-engine-flow`;
 const m4 = `--project release ${T}m4-worker-loop`;
 const tools = `--project fast ${T}worker-tools`;
+const release = (name) => `--project release ${T}${name}`;
+const system = (name) => `--project system ${T}${name}`;
 // [what is broken, file, find, replace, test that must go red]
 const cases = [
   ["dependency code not merged in", E + "attempt-base.ts", /\[\.\.\.new Set\(input\.dependencyFeatureIds\)\]/, "[]", flow],
@@ -19,6 +21,16 @@ const cases = [
   ["search needs exact words", E + "worker-tools.ts", /if \(all\.length > 0\) return all;/, "return all;", tools],
   ["questions not deduped", E + "worker-tools.ts", /known\.same > 0 \|\| /, "", tools],
   ["agent settings accept anything", E + "build-crew.ts", /count < 1 \|\| count > MAX_BUILD_AGENTS/, "false", `--project fast ${T}build-crew`],
+  ["app model name rejected", E + "build-crew.ts", /colon < 0 \|\| appModel/, "colon < 0", system("build-settings")],
+  ["app subscription not used for builds", E + "build-coordinator-runtime.ts", /subscriptionWorkerModel\(self\.crew, workerRoleModel\(self\)\)/, "null", release("subscription-build")],
+  ["merge keeps only one side", E + "merge-agent.ts", /\(required\.get\(file\) \?\? \[\]\)\.filter/, "[].filter", release("merge-agent")],
+  ["merge edits other files", E + "merge-agent.ts", /if \(touched\.length > 0\) return/, "if (false) return", release("merge-agent")],
+  ["type errors accepted", E + "build-coordinator-verify.ts", /pass \|\| executed\.status !== "pass" \? executed\.observed : \{ ok: false \}/, "executed.observed", release("project-setup")],
+  ["answer not given to agents", E + "build-coordinator-task.ts", /decisionSection\(runtime\.stateDb, task\.featureId\)/, '""', system("owner-answers")],
+  ["brief has no limit", E + "build-coordinator-support.ts", /if \(text\.length <= max\) return text;/, "return text;", `--project fast ${T}brief-limit`],
+  ["packages downloaded unasked", E + "project-setup.ts", /stale && runtime\.stateDb\.getMeta\(META_PACKAGE_INSTALL\) !== "allowed"/, "false", release("project-setup")],
+  ["agents wait for the slowest", E + "build-coordinator-loop.ts", /const outcome = await Promise\.race\(/, "await Promise.all([...running.values()].map((entry) => entry.done));\n      const outcome = await Promise.race(", release("continuous-scheduling")],
+  ["app model not told how to call tools", "apps/daemon/src/models/provider-relay.ts", /toolInstructions\(/, "((..._: unknown[]) => \"\")(", `--project fast apps/daemon/tests/models/`],
 ];
 const sh = (cmd) => spawnSync(cmd, { shell: true, encoding: "utf8", timeout: 400_000 });
 for (const [name, file, find, replace, test] of cases) {
