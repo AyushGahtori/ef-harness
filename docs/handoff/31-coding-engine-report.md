@@ -45,7 +45,7 @@ The `/build` words are saved and reused, including by the Start build button. A 
 
 - New tests: a build with real git, checks and merge (`build-engine-flow.release`), agent tools (`worker-tools`), settings (`build-crew`), initialise (`stack-overview`).
 - Each main fix was removed on purpose, one at a time (10 removals). A test failed every time.
-- Full run: 54 of 58 build tests passed. Three failures were the stopped `VaultSvc`; they last passed before the final small change. One (planning, "invalid x-api-key") also fails on `main`.
+- Full run (2026-12-13, `VaultSvc` running): 57 of 58 build tests passed. The one failure (planning, "invalid x-api-key") also fails on `main`. Details in handoff 33.
 - Fast tests: 5,183 passed. The failures left are timing or process tests that pass alone, fail on `main` too, or are in code this branch did not change.
 
 A fake model cannot show how a real model behaves. The first real build may still find problems.
@@ -54,7 +54,7 @@ A fake model cannot show how a real model behaves. The first real build may stil
 
 | Item | Effect now |
 |---|---|
-| Workers as OpenCode sub-agents in the sub-agent window | Workers run inside EF. Installed OpenCode is 1.19.6; EF needs 2.4.5 to use it |
+| Workers as OpenCode sub-agents in the sub-agent window | Workers run inside EF. Your EF app is 2.4.5, but the background service finds the separate global `opencode` (1.19.6) and rejects it. See handoff 32, section 6 |
 | Fixed project file (`.ef/project.yaml`) | Initialise works from the architecture decisions |
 | Installing the project's packages | They are listed in `package.json`, not installed; types are not checked until installed |
 | Agent that wires features together and solves merge conflicts | A conflict parks the task |
