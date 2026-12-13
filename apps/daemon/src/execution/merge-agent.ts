@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import type { GitWorkspace } from "@ef-harness/planner";
+import { decisionSection } from "../pipeline/owner-answers.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
 import { composeAttemptBase, git as runGit, type AttemptBase } from "./attempt-base.js";
@@ -120,7 +121,7 @@ async function resolveConflict(
       const owner = related.find((task) => task.featureId === featureId) ?? tasks.find((task) => task.featureId === featureId);
       if (owner === undefined) return false;
       self.emit([{ type: "build.merge_started", payload: { featureId, with: theirsRef, files, attempt } }]);
-      const brief = mergeBrief(files, related, problem);
+      const brief = [mergeBrief(files, related, problem), decisionSection(runtime.stateDb, featureId)].filter(Boolean).join("\n\n");
       recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, ours);
       await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours, brief, files });
 

@@ -159,6 +159,18 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
   define("plan", "Show the plan summary", async () => describePlan(readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }))));
   define("retry", "Run planning again from where it stopped", async () => (await retryPlanning(client)).message);
   define("build", "Start the build: /build agents=3 L1=low L3=max", async (_session, args) => (await startBuild(client, args)).message);
+  define("answer", "See what EF asked you, and answer: /answer 2 use Postgres", async (_session, args) => {
+    const listed = rec(await client.call("inbox.list", {}, { timeoutMs: 30_000 }));
+    const items = (Array.isArray(listed.items) ? listed.items : []).map(rec);
+    const found = /^#?(\d+)\s+([\s\S]+)$/.exec(args.trim());
+    const item = found ? items.find((entry) => entry.number === Number(found[1])) : undefined;
+    if (!found || !item) {
+      if (items.length === 0) return "No open questions.";
+      return `Open questions (answer with /answer <number> <your answer>):\n${items.map((entry) => `#${String(entry.number)} ${String(entry.question)}`).join("\n")}`;
+    }
+    await client.call("inbox.resolve", { id: String(item.id), resolution: "answered", answer: found[2]! }, { opId: opId("answer") });
+    return `Saved your answer to #${found[1]!}. Agents on that feature will be told; run /build if the build has stopped.`;
+  });
   define("pause", "Pause the build at the next safe point", async () => {
     await client.call("build.pauseAll", {}, { opId: opId("pause") });
     return "Build paused.";

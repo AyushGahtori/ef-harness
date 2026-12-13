@@ -1,6 +1,7 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
 import { createBuildAuditRunner } from "./audit-blocking.js";
+import { decisionSection } from "../pipeline/owner-answers.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -945,7 +946,8 @@ export function compileNarrowBrief(
   hintStep?: number,
 ): string {
   const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ")}.`;
-  const feedback = retryFeedbackSection(self.retryFeedback.get(task.taskId));
+  const decisions = decisionSection(runtime.stateDb, task.featureId);
+  const feedback = `${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId))}`;
   let persistedCompiledBrief = "";
   try {
     const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [

@@ -195,6 +195,8 @@ export const InboxResolveParamsSchema = z
     project: idSchema.optional(),
     id: idSchema,
     resolution: z.enum(["answered", "dismissed", "superseded"]),
+    /** What the developer said, kept with the question and given to later agents. */
+    answer: z.string().max(4000).optional(),
   })
   .strict();
 

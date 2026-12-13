@@ -1,3 +1,4 @@
+import { answerQuestion, formatQuestions, ownerQuestions } from "../pipeline/owner-answers.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -409,7 +410,8 @@ export class SteeringHandler {
 
     const dispatchPort: steeringRouter.ClauseDispatchPort = {
       readOnlyQuery: () => {
-        const answer = this.answerReadOnlyStatus(runtime);
+        const open = ownerQuestions(runtime.stateDb);
+        const answer = [this.answerReadOnlyStatus(runtime), ...(open.length > 0 ? [formatQuestions(open)] : [])].join("\n");
         replies.push(answer);
         return { ok: true, detail: answer };
       },
@@ -781,15 +783,14 @@ export class SteeringHandler {
   }
 
   private resolveInboxQuestion(db: ProjectStateDb, span: string, fallbackText: string): string {
-    const open = sqlGet(
-      db,
-      "SELECT id, subject FROM inbox_items WHERE status = 'open' ORDER BY created_at DESC LIMIT 1",
-    );
-    if (!open || typeof open.id !== "string") {
-      return `Recorded note: ${span || fallbackText}`;
-    }
-    sqlRun(db, "UPDATE inbox_items SET status = 'answered', resolved_at = ? WHERE id = ?", [this.now(), open.id]);
-    return `Answered inbox item ${open.id} (${typeof open.subject === "string" ? open.subject : "question"}).`;
+    const open = ownerQuestions(db);
+    const text = (span || fallbackText).trim();
+    // "2: use Postgres" or "#2 use Postgres" answers question 2; with one question open the whole message answers it.
+    const numbered = /^(?:answer\s+)?#?(\d+)\s*[:.)-]?\s+([\s\S]+)$/i.exec(text);
+    const item = numbered ? open.find((entry) => entry.number === Number(numbered[1])) : open.length === 1 ? open[0] : undefined;
+    if (item === undefined) return open.length === 0 ? `Recorded note: ${text}` : formatQuestions(open);
+    answerQuestion(db, item.id, numbered ? numbered[2]! : text, this.now());
+    return `Answered inbox item ${item.id} (${item.question}).`;
   }
 
   private addFeatureToScope(

@@ -1,4 +1,5 @@
 import { BUILD_CREW_SETTING, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
+import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
 import { META_PACKAGE_INSTALL } from "../execution/project-setup.js";
 import { parsePermissionAnswer, type PermissionAnswerParams } from "../execution/permission-relay.js";
 import crypto from "node:crypto";
@@ -405,7 +406,7 @@ const DEDUPED = new Set([
 const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings"]);
 const DEFERRED = Symbol("deferred");
 
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox."];
 const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
 
 /** Calls that act on one project and accept an optional `projectId` (plan section 15.4 B). */
@@ -1505,6 +1506,17 @@ export class HarnessDaemon {
     if (method === "preview.url") return this.previewUrlRpc();
     if (method === "preview.start") return this.previewStartRpc(record);
     if (method === "preview.pointToFix") return this.previewPointToFixRpc(record);
+    if (method === "inbox.list" || method === "inbox.resolve") {
+      const runtime = await this.requireDiscoveryController().ensureProject();
+      if (method === "inbox.list") return { items: ownerQuestions(runtime.stateDb) };
+      const id = typeof record.id === "string" ? record.id : "";
+      const resolved =
+        record.resolution === "answered"
+          ? answerQuestion(runtime.stateDb, id, typeof record.answer === "string" ? record.answer : "", Date.now())
+          : null;
+      if (resolved === null) throw new RpcError(RPC_INVALID_REQUEST, "that question is not open");
+      return { resolved: true, item: resolved };
+    }
     if (method === "connections.list") return listConnections(await this.inspectorContext());
     if (method === "budget.status") return this.budgetStatusRpc();
     if (method === "budget.setCap") return this.budgetSetCapRpc(record);

@@ -13,7 +13,7 @@ export interface HarnessdEvent {
 }
 
 /** harnessd's project-scoped calls (`isProjectScoped` in apps/daemon/src/bootstrap/daemon-server.ts). */
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox."];
 const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
 
 export function isProjectScoped(method: string): boolean {
