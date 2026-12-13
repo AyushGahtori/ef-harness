@@ -1,4 +1,5 @@
 // Removes one fix at a time and checks that a test fails. Run from the repository root, with work committed.
+// Words after the file name run only the cases whose name contains one of them.
 import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 
@@ -32,14 +33,28 @@ const cases = [
   ["agents wait for the slowest", E + "build-coordinator-loop.ts", /const outcome = await Promise\.race\(/, "await Promise.all([...running.values()].map((entry) => entry.done));\n      const outcome = await Promise.race(", release("continuous-scheduling")],
   ["app model not told how to call tools", "apps/daemon/src/models/provider-relay.ts", /toolInstructions\(/, "((..._: unknown[]) => \"\")(", `--project fast apps/daemon/tests/models/`],
 ];
+// The file as it was, kept on disk: a crash in the middle of a case is repaired on the next run.
+const UNDO = "test-results/break-undo.json";
+const restore = () => {
+  if (!fs.existsSync(UNDO)) return;
+  const { file, original } = JSON.parse(fs.readFileSync(UNDO, "utf8"));
+  fs.writeFileSync(file, original);
+  fs.rmSync(UNDO);
+  if (file.startsWith("packages/")) execSync("pnpm exec tsc -b", { stdio: "ignore" });
+};
+restore();
+const only = process.argv.slice(2);
 const sh = (cmd) => spawnSync(cmd, { shell: true, encoding: "utf8", timeout: 400_000 });
 for (const [name, file, find, replace, test] of cases) {
+  if (only.length > 0 && !only.some((word) => name.includes(word))) continue;
   const original = fs.readFileSync(file, "utf8");
   if (!find.test(original)) {
     console.log(`SKIPPED (pattern not found): ${name}`);
     continue;
   }
   try {
+    fs.mkdirSync("test-results", { recursive: true });
+    fs.writeFileSync(UNDO, JSON.stringify({ file, original }));
     fs.writeFileSync(file, original.replace(find, replace));
     // Packages are imported from their built output.
     if (file.startsWith("packages/")) execSync("pnpm exec tsc -b", { stdio: "ignore" });
@@ -48,8 +63,7 @@ for (const [name, file, find, replace, test] of cases) {
   } catch (error) {
     console.log(`caught (does not compile): ${name}`);
   } finally {
-    fs.writeFileSync(file, original);
-    if (file.startsWith("packages/")) execSync("pnpm exec tsc -b", { stdio: "ignore" });
+    restore();
   }
 }
 console.log("done");
