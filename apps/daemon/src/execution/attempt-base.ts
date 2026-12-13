@@ -9,9 +9,10 @@ const IDENTITY = {
 
 export type AttemptBase =
   | { readonly ok: true; readonly sha: string }
-  | { readonly ok: false; readonly conflictWith: string };
+  /** `partialSha` is the base composed so far; `conflictWith` is the ref that does not merge into it. */
+  | { readonly ok: false; readonly conflictWith: string; readonly partialSha: string };
 
-function git(repo: string, args: readonly string[]): { readonly status: number; readonly out: string } {
+export function git(repo: string, args: readonly string[]): { readonly status: number; readonly out: string } {
   const result = spawnSync("git", [...args], {
     cwd: repo,
     encoding: "utf8",
@@ -49,10 +50,10 @@ export function composeAttemptBase(input: {
       continue;
     }
     const tree = git(input.repo, ["merge-tree", "--write-tree", current, other.out]);
-    if (tree.status !== 0) return { ok: false, conflictWith: ref };
+    if (tree.status !== 0) return { ok: false, conflictWith: ref, partialSha: current };
     const treeSha = tree.out.split(/\r?\n/)[0] ?? "";
     const commit = git(input.repo, ["commit-tree", treeSha, "-p", current, "-p", other.out, "-m", `base: merge ${ref}`]);
-    if (commit.status !== 0) return { ok: false, conflictWith: ref };
+    if (commit.status !== 0) return { ok: false, conflictWith: ref, partialSha: current };
     current = commit.out;
   }
   return { ok: true, sha: current };

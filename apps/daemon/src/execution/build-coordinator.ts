@@ -144,6 +144,9 @@ export interface BuildCoordinatorEvent {
     | "build.check_executed"
     | "build.feature_landed"
     | "build.feature_refused"
+    | "build.merge_started"
+    | "build.merge_resolved"
+    | "build.merge_rejected"
     | "build.task_accepted"
     | "build.task_failed"
     | "build.paused"
@@ -339,6 +342,11 @@ export class BuildCoordinator {
   readonly checkSandboxes: HarnessRunEngine[] = [];
   /** `ProjectMergeQueue.recover()` runs once per process (startup/crash recovery), never per drain. */
   mergeQueueRecovered = false;
+  /** The options of the run in progress, for agent work that starts outside a task (the merge agent). */
+  runOptions: BuildRunOptions | null = null;
+  /** Merges are resolved one at a time, and a conflict two tries could not solve is not tried again. */
+  mergeChain: Promise<unknown> = Promise.resolve();
+  readonly failedMerges = new Set<string>();
   lastProbe: RuntimeProbeRecord | null = null;
   relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private pacingBridge: DaemonAllowancePacingBridge | null = null;

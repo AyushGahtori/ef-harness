@@ -75,6 +75,8 @@ export async function executeBuildLoop(
   const featureCommits: Record<string, string> = {};
   let gate0Result: Phase0RunResult | null = null;
 
+  self.runOptions = options;
+  self.failedMerges.clear();
   self.opts.projectRuntime.setPhase("building");
 
   await self.ensureGitIntegrationRepo(runtime.workspaceDir);

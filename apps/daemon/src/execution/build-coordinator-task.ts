@@ -1,7 +1,7 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
 import { createBuildAuditRunner } from "./audit-blocking.js";
-import { composeAttemptBase } from "./attempt-base.js";
+import { composeWithMergeAgent } from "./merge-agent.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,6 +50,50 @@ import {
   toWorkerLevel,
 } from "./build-coordinator-support.js";
 
+/** The model, effort and relay credentials one coding attempt runs on. */
+export async function attemptConnection(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  attemptId: string,
+  task: PlannedTaskRow,
+  attemptNumber: number,
+) {
+  const keyInfo = await self.readVaultKeyInMemory(runtime);
+  const baseConnection = await self.providerConnection(runtime, keyInfo);
+  // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
+  const attemptToken = crypto.randomBytes(16).toString("hex");
+  self.attemptTokens.set(attemptId, attemptToken);
+  const workerPolicy =
+    keyInfo?.provider === "deepseek"
+      ? resolveDeepSeekTaskPolicy(
+          taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
+        )
+      : null;
+  // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
+  const chosen = self.crew.levels?.[task.level as "L1" | "L2" | "L3"];
+  const picked = chosen?.model ?? workerRoleModel(self) ?? workerPolicy?.model;
+  // Without an API key only an app subscription model can be reached.
+  const workerModel =
+    baseConnection.connectionId === HOST_CONNECTION_ID && picked?.startsWith("opencode:") !== true
+      ? baseConnection.model
+      : picked;
+  const workerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
+  if (workerModel !== undefined || workerEffort !== undefined) {
+    self.attemptPolicies.set(attemptToken, {
+      model: workerModel ?? baseConnection.model,
+      ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
+    });
+  }
+  const connection: opencode.ProviderConnection = keyInfo || baseConnection.connectionId === HOST_CONNECTION_ID
+    ? {
+        ...baseConnection,
+        ...(workerModel !== undefined ? { model: workerModel } : {}),
+        apiKey: attemptToken,
+      }
+    : baseConnection;
+  return { keyInfo, baseConnection, workerModel, workerEffort, connection };
+}
+
 export async function runSingleTask(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -87,8 +131,7 @@ export async function runSingleTask(
   retryCounts.set(task.taskId, attemptNumber);
   const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
   self.ensureFeatureBranch(git, task.featureId, git.head("harness/integration"));
-  const base = composeAttemptBase({
-    repo: git.repo,
+  const base = await composeWithMergeAgent(self, runtime, git, {
     featureId: task.featureId,
     dependencyFeatureIds: self
       .loadWaveTasks(runtime.stateDb)
@@ -244,39 +287,7 @@ export async function runSingleTask(
             buildScopeAcceptanceScript(task.writeScope),
           ]);
 
-    const keyInfo = await self.readVaultKeyInMemory(runtime);
-    const baseConnection = await self.providerConnection(runtime, keyInfo);
-    // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
-    const attemptToken = crypto.randomBytes(16).toString("hex");
-    self.attemptTokens.set(attemptId, attemptToken);
-    const workerPolicy =
-      keyInfo?.provider === "deepseek"
-        ? resolveDeepSeekTaskPolicy(
-            taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
-          )
-        : null;
-    // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
-    const chosen = self.crew.levels?.[task.level as "L1" | "L2" | "L3"];
-    const picked = chosen?.model ?? workerRoleModel(self) ?? workerPolicy?.model;
-    // Without an API key only an app subscription model can be reached.
-    const workerModel =
-      baseConnection.connectionId === HOST_CONNECTION_ID && picked?.startsWith("opencode:") !== true
-        ? baseConnection.model
-        : picked;
-    const workerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
-    if (workerModel !== undefined || workerEffort !== undefined) {
-      self.attemptPolicies.set(attemptToken, {
-        model: workerModel ?? baseConnection.model,
-        ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
-      });
-    }
-    const connection: opencode.ProviderConnection = keyInfo || baseConnection.connectionId === HOST_CONNECTION_ID
-      ? {
-          ...baseConnection,
-          ...(workerModel !== undefined ? { model: workerModel } : {}),
-          apiKey: attemptToken,
-        }
-      : baseConnection;
+    const { keyInfo, baseConnection, workerModel, workerEffort, connection } = await attemptConnection(self, runtime, attemptId, task, attemptNumber);
 
     // The brief is the context this builder is handed before its first action. The swarm log records the
     // builder (with the model the attempt runs) and the slice it received from this event.

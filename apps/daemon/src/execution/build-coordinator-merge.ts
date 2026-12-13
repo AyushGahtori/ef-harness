@@ -1,6 +1,7 @@
 /** BuildCoordinator: integration branches, leaf commits and feature landing. */
 
 import { composeAttemptBase, landingOrder } from "./attempt-base.js";
+import { composeWithMergeAgent } from "./merge-agent.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -293,7 +294,7 @@ export async function buildMergeRequest(
   const integrationBase = git.head("harness/integration");
   // Judge what will actually land: the feature merged with everything already on integration. The bare feature branch
   // lacks features landed since it was cut, and a diff against it reads them as deleted.
-  const composed = composeAttemptBase({ repo: git.repo, featureId, dependencyFeatureIds: [] });
+  const composed = await composeWithMergeAgent(self, runtime, git, { featureId, dependencyFeatureIds: [] });
   const merged = composed.ok ? composed.sha : tip;
   const requirementIds = [
     ...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds)),
