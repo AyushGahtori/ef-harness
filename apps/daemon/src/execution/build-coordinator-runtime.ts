@@ -3,6 +3,8 @@
 import { opencode } from "@ef-harness/runtime-adapters";
 import { type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
+import { readRoleModels } from "../models/role-model-settings.js";
+import { subscriptionWorkerModel } from "./build-crew.js";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { probeAllForeignRuntimes, type RuntimeSelectionMode } from "./foreign-runtime-registry.js";
 import {
@@ -194,6 +196,15 @@ export async function readVaultKeyInMemory(
   }
 }
 
+export const HOST_CONNECTION_ID = "conn-host";
+const HOST_RELAY_KEY = "app-subscription";
+
+/** The Workers model picked on the EF settings page, if any. */
+export function workerRoleModel(self: BuildCoordinator): string | undefined {
+  const broker = self.opts.getBroker();
+  return broker ? readRoleModels(broker).worker : undefined;
+}
+
 /**
  * Provider connection handed to the OpenCode child: a loopback relay URL (never the real origin),
  * the model that matches the saved provider, and the vault key for the child env only.
@@ -204,6 +215,22 @@ export async function providerConnection(
   keyInfo: { readonly provider: string; readonly apiKey: string } | null,
 ): Promise<opencode.ProviderConnection> {
   if (!keyInfo) {
+    const hostModel =
+      self.opts.hostBridge && (self.opts.hostBridge.hasHost?.("models") ?? true)
+        ? subscriptionWorkerModel(self.crew, workerRoleModel(self))
+        : null;
+    if (hostModel !== null) {
+      // The relay sends every call for this model to the app, so no provider and no real key are involved.
+      const hostRelay = await self.ensureProviderRelay("openai", HOST_RELAY_KEY);
+      return {
+        connectionId: HOST_CONNECTION_ID,
+        provider: toProviderId("openai"),
+        model: hostModel,
+        baseUrl: hostRelay.baseUrl,
+        apiKey: HOST_RELAY_KEY,
+        paid: false,
+      };
+    }
     return {
       connectionId: "conn-local",
       provider: "openai",

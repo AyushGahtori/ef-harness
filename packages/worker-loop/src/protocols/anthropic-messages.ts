@@ -86,7 +86,7 @@ export function prepareAnthropicMessages(
   if (caching && breakpoints.take()) markConversationTail(body.messages as Record<string, unknown>[], control);
   if (request.temperature !== undefined) body.temperature = request.temperature;
   return {
-    url: joinUrl(options.baseUrl, "/v1/messages"),
+    url: messagesUrl(options.baseUrl),
     headers: identityHeaders(
       {
         "x-api-key": options.apiKey,
@@ -105,6 +105,12 @@ export function prepareAnthropicMessages(
     model: request.model,
     route: request.route,
   };
+}
+
+/** A base that already ends in `/v1` (the provider relay's does) must not get a second one. */
+function messagesUrl(baseUrl: string): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  return trimmed.endsWith("/v1") ? `${trimmed}/messages` : joinUrl(trimmed, "/v1/messages");
 }
 
 /**

@@ -257,13 +257,14 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     );
   };
 
-  const toggle = (id: string): void =>
+  const toggle = (id: string): void => {
     setToggled((current) => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
       memory.toggled = next;
       return next;
     });
+  };
 
   const files = () => panel()?.files ?? [];
   const keepRows = stableList<ExplorerRow>((row) => row.id);

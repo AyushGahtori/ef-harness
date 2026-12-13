@@ -24,6 +24,7 @@ import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { dispatchForeignRuntimeAttempt } from "./foreign-runtime-registry.js";
 import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
 import { briefSourceIds, holdReasonFor } from "./build-swarm-signals.js";
+import { HOST_CONNECTION_ID, workerRoleModel } from "./build-coordinator-runtime.js";
 import {
   buildCheckCommand,
   collectAcceptancePlan,
@@ -254,9 +255,14 @@ export async function runSingleTask(
             taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
           )
         : null;
-    // The developer's choice for this task level wins over the built-in policy.
+    // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
     const chosen = self.crew.levels?.[task.level as "L1" | "L2" | "L3"];
-    const workerModel = chosen?.model ?? workerPolicy?.model;
+    const picked = chosen?.model ?? workerRoleModel(self) ?? workerPolicy?.model;
+    // Without an API key only an app subscription model can be reached.
+    const workerModel =
+      baseConnection.connectionId === HOST_CONNECTION_ID && picked?.startsWith("opencode:") !== true
+        ? baseConnection.model
+        : picked;
     const workerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
     if (workerModel !== undefined || workerEffort !== undefined) {
       self.attemptPolicies.set(attemptToken, {
@@ -264,7 +270,7 @@ export async function runSingleTask(
         ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
       });
     }
-    const connection: opencode.ProviderConnection = keyInfo
+    const connection: opencode.ProviderConnection = keyInfo || baseConnection.connectionId === HOST_CONNECTION_ID
       ? {
           ...baseConnection,
           ...(workerModel !== undefined ? { model: workerModel } : {}),

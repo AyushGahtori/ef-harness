@@ -109,19 +109,20 @@ export async function registerGatewayAgent(ctx: GatewayPluginContext): Promise<v
 }
 
 export function layoutToOpenCodeContext(layout: GatewayPromptLayout): {
-  readonly system: Array<{ text: string }>;
+  readonly system: Array<{ type: "text"; text: string }>;
   readonly messages: Array<Record<string, unknown>>;
   readonly lastPrompt: string;
 } {
   const pack = layout.globalPack?.trim() ?? "";
   const t0 = pack.length === 0 ? EF_GLOBAL_PREAMBLE : `${EF_GLOBAL_PREAMBLE}\n\n${pack}`;
-  const system: Array<{ text: string }> = [{ text: t0 }];
+  const system: Array<{ type: "text"; text: string }> = [{ type: "text", text: t0 }];
   if (layout.snapshot) {
     const body =
       typeof layout.snapshot.body === "string"
         ? layout.snapshot.body
         : JSON.stringify(layout.snapshot.body);
     system.push({
+      type: "text",
       text: `<project_snapshot revision="${layout.snapshot.revision}">\n${body}\n</project_snapshot>`,
     });
   }
@@ -152,7 +153,8 @@ export function layoutToOpenCodeContext(layout: GatewayPromptLayout): {
   ];
   const messages = allMessages.map((msg) => ({
     role: msg.role === "assistant" ? "assistant" : "user",
-    parts: [{ type: "text", text: msg.text }],
+    // The app reads `content`; a message without it is not sent.
+    content: [{ type: "text", text: msg.text }],
   }));
   const lastPrompt = layout.volatile.at(-1)?.text ?? t2History.at(-1)?.text ?? roleText;
   return { system, messages, lastPrompt };
@@ -161,7 +163,7 @@ export function layoutToOpenCodeContext(layout: GatewayPromptLayout): {
 /**
  * Hidden-session gateway (Fusion Phase 4): maps EF `ModelSession` / `lineageKey` onto hidden
  * tool-less OpenCode sessions (`ef-gateway`), forks sibling sessions for prefix caching,
- * injects exact `PromptLayout` in the `context` hook, and runs `session.generate`.
+ * injects exact `PromptLayout` in the `generate` hook, and runs `session.generate`.
  */
 export class HostModelGateway {
   private readonly sessionsByKey = new Map<string, string>();
@@ -193,20 +195,16 @@ export class HostModelGateway {
     const lowered = layoutToOpenCodeContext(pending.layout);
     event.system = lowered.system;
     event.messages = lowered.messages;
+    // Keys the app knows: `maxTokens` and `temperature` are generation settings, anything else goes to the provider.
+    // JSON output is asked for in the stage instructions, so no option is needed for it.
     if (pending.maxOutputTokens !== undefined) {
-      event.options.maxOutputTokens = pending.maxOutputTokens;
+      event.options.maxTokens = pending.maxOutputTokens;
     }
     if (pending.temperature !== undefined) {
       event.options.temperature = pending.temperature;
     }
     if (pending.reasoningEffort !== undefined && pending.reasoningEffort !== "off") {
-      event.options.reasoningEffort = pending.reasoningEffort;
-    }
-    if (pending.expectJson || pending.responseSchema) {
-      event.options.expectJson = true;
-      if (pending.responseSchema) {
-        event.options.responseSchema = pending.responseSchema;
-      }
+      event.options[pending.providerID === "anthropic" ? "effort" : "reasoningEffort"] = pending.reasoningEffort;
     }
   }
 

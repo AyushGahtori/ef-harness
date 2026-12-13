@@ -230,11 +230,14 @@ async function setupPlugin(ctx: PluginSetupContext) {
       await hostStep(log, "brain_provider", () => registerBrainProvider(ctx as never, BRAIN_PACKAGE));
       await hostStep(log, "ef_agent", () => registerEfAgent(ctx as never));
       await hostStep(log, "gateway_agent", () => registerGatewayAgent(ctx as never));
-      await hostStep(log, "context_hook", () =>
-        ctx.session.hook("context", (event) => {
-          hostModels.applyContext(event as never);
-        }),
-      );
+      // The app runs `generate` for session.generate and `context` for a normal turn; a gateway call needs the first.
+      for (const kind of ["context", "generate"] as const) {
+        await hostStep(log, `${kind}_hook`, () =>
+          ctx.session.hook(kind, (event) => {
+            hostModels.applyContext(event as never);
+          }),
+        );
+      }
       await hostStep(log, "sdk_hook", () =>
         ctx.aisdk.hook(
           "sdk",

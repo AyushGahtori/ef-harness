@@ -1,8 +1,9 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
 import type { ReasoningEffort } from "@ef-harness/worker-loop";
 import { waveLineageKey } from "./cache-policy.js";
+import { chatEventStream, extractTools, messagesEventStream, parseToolReply, toolInstructions } from "./host-tool-protocol.js";
 import type { HostModelBridge, HostModelRequest } from "./model-gateway.js";
 import { parseOpenCodeHostModel } from "./task-model-policy.js";
 
@@ -477,6 +478,14 @@ function extractMessagesFromBody(rawBody: Buffer): {
   }
 }
 
+function wantsStream(rawBody: Buffer): boolean {
+  try {
+    return (JSON.parse(rawBody.toString("utf8")) as { stream?: unknown }).stream === true;
+  } catch {
+    return false;
+  }
+}
+
 async function forwardToHostBridge(input: {
   readonly hostBridge: HostModelBridge | undefined;
   readonly hostTarget: { readonly providerID: string; readonly modelID: string; readonly raw: string };
@@ -495,16 +504,19 @@ async function forwardToHostBridge(input: {
   const extracted = extractMessagesFromBody(input.rawBody);
   const lastVolatile = extracted.history.at(-1) ?? { role: "user" as const, text: "" };
   const priorHistory = extracted.history.slice(0, -1);
+  const tools = extractTools(input.rawBody);
+  const stageGuide = extracted.systemText || "Worker execution relay.";
   const request: HostModelRequest = {
     role: "worker",
     providerID: input.hostTarget.providerID,
     modelID: input.hostTarget.modelID,
     layout: {
       role: "worker",
-      stageGuide: extracted.systemText || "Worker execution relay.",
+      stageGuide: tools.length > 0 ? `${stageGuide}\n\n${toolInstructions(tools)}` : stageGuide,
       history: priorHistory,
       volatile: [lastVolatile],
     },
+    ...(tools.length > 0 ? { expectJson: true } : {}),
     ...(input.policy?.promptCacheKey ? { lineageKey: input.policy.promptCacheKey } : {}),
     ...(extracted.maxOutputTokens !== undefined ? { maxOutputTokens: extracted.maxOutputTokens } : {}),
     ...(extracted.temperature !== undefined ? { temperature: extracted.temperature } : {}),
@@ -512,6 +524,15 @@ async function forwardToHostBridge(input: {
   };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+  // The worker reads a stream. Headers go out at once and a comment line follows every few seconds, because the app
+  // answers in one piece and may take longer than the worker waits for a silent connection.
+  const streaming = wantsStream(input.rawBody);
+  let keepAlive: NodeJS.Timeout | undefined;
+  if (streaming) {
+    input.res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    input.res.write(": waiting for the app\n\n");
+    keepAlive = setInterval(() => input.res.write(": waiting\n\n"), 10_000);
+  }
   try {
     const response = await input.hostBridge.requestModel(request, {
       signal: controller.signal,
@@ -525,6 +546,15 @@ async function forwardToHostBridge(input: {
     });
     const inTokens = response.tokens?.input ?? 0;
     const outTokens = response.tokens?.output ?? 0;
+    if (streaming) {
+      const reply =
+        tools.length > 0
+          ? parseToolReply(response.text, () => `host_${randomUUID()}`)
+          : { text: response.text, calls: [] };
+      const format = input.suffix === "/messages" ? messagesEventStream : chatEventStream;
+      input.res.end(format(input.hostTarget.raw, reply, { inputTokens: inTokens, outputTokens: outTokens }));
+      return;
+    }
     const payload =
       input.suffix === "/messages"
         ? {
@@ -554,10 +584,16 @@ async function forwardToHostBridge(input: {
     input.res.end(JSON.stringify(payload));
   } catch (error) {
     input.onUpstream?.({ path: input.path, status: 502, elapsedMs: Date.now() - input.started, model: input.hostTarget.raw });
+    // Headers are already sent on a stream, so the only way to report a failure is to drop the connection.
+    if (streaming) {
+      input.res.destroy();
+      return;
+    }
     if (error instanceof RelayError) throw error;
     throw new RelayError(502, error instanceof Error ? error.message : String(error));
   } finally {
     clearTimeout(timer);
+    if (keepAlive) clearInterval(keepAlive);
   }
 }
 

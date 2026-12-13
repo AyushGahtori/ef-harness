@@ -46,6 +46,15 @@ export function parseBuildCrew(text: string, saved: BuildCrew = {}): BuildCrew {
   return { ...(maxAgents === undefined ? {} : { maxAgents }), levels };
 }
 
+/**
+ * The app subscription model to use when no API key is saved: the Workers model from EF settings, else the first one a
+ * level names. Null when the developer picked none, so there is no way to reach a model.
+ */
+export function subscriptionWorkerModel(crew: BuildCrew, workerRole: string | undefined): string | null {
+  const named = [workerRole, ...LEVELS.map((level) => crew.levels?.[level]?.model)];
+  return named.find((model) => model?.startsWith("opencode:") === true) ?? null;
+}
+
 export function readBuildCrew(store: { getSetting(key: string): unknown } | null | undefined): BuildCrew {
   const raw = store?.getSetting(BUILD_CREW_SETTING);
   if (typeof raw !== "string") return {};
