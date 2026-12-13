@@ -1,7 +1,7 @@
 // covers: AREA-EXEC — a slow task holds back only what depends on it
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { BuildCoordinator, type BuildTaskExecutor } from "../../src/execution/build-coordinator.js";
@@ -16,6 +16,7 @@ import { seedMultiFeatureProject } from "./execution-test-helpers.js";
 const cleanup: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of cleanup.splice(0)) {
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -36,6 +37,8 @@ describe("continuous scheduling", () => {
   });
 
   it("starts a dependent task while an unrelated slow one is still running", async () => {
+    // More than one agent slot, whatever memory this machine has free.
+    vi.stubEnv("EF_HARNESS_AGENT_RESERVE_MB", "1");
     const profileDir = tempProfile("ef-sched-prof-");
     const workspaceDir = tempProfile("ef-sched-ws-");
     cleanup.push(profileDir, workspaceDir);

@@ -547,7 +547,7 @@ function SettingsView(props: {
         </For>
       </ctx.ui.SettingsSection>
       <ctx.ui.SettingsSection title="Build" footer={<span>Words typed after /build change these too. A level with no model uses the Workers model above.</span>}>
-        <ctx.ui.SettingsRow id="ef-build-agents" title="Coding agents at once">
+        <ctx.ui.SettingsRow id="ef-build-agents" title="Coding agents at once" description="Fewer run when free memory is low: one more for each 1 GB above 4 GB free.">
           <ctx.ui.Select
             label="Coding agents at once"
             options={CREW_AGENTS}
