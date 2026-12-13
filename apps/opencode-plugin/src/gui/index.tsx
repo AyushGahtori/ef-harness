@@ -35,6 +35,12 @@ import {
   readOpenPanel,
   readRoles,
   readStatus,
+  CREW_AGENTS,
+  CREW_EFFORTS,
+  CREW_LEVELS,
+  readCrew,
+  withLevel,
+  type CrewView,
   ROLE_LABELS,
   type BannerItem,
   type PlanningRepairBlock,
@@ -201,6 +207,29 @@ function createRoleStore(ctx: Context) {
     async save(next: Record<string, string>, directory?: string): Promise<void> {
       const answer = await rpc(ctx).setRoleModels({ roles: next }, directory ? at(directory) : undefined);
       setRoles(readRoles(answer));
+    },
+  };
+}
+
+/** Who builds: read when the settings page opens, saved as the person changes it. */
+function createCrewStore(ctx: Context) {
+  const [crew, setCrew] = createSignal<CrewView>({ levels: {} });
+  let loaded = false;
+  return {
+    crew(directory?: string): CrewView {
+      if (!loaded) {
+        loaded = true;
+        void rpc(ctx)
+          .buildCrew({}, directory ? at(directory) : undefined)
+          .then((answer) => setCrew(readCrew(answer)))
+          .catch(() => {
+            loaded = false;
+          });
+      }
+      return crew();
+    },
+    async save(next: CrewView, directory?: string): Promise<void> {
+      setCrew(readCrew(await rpc(ctx).setBuildCrew({ crew: next }, directory ? at(directory) : undefined)));
     },
   };
 }
@@ -481,6 +510,12 @@ function SettingsView(props: {
       .catch((cause: unknown) => ctx.toast.show({ title: "EF model not saved", description: errorText(cause), variant: "error" }))
       .finally(() => setSaving(false));
   };
+  const crew = createCrewStore(ctx);
+  const saveCrew = (next: CrewView): void => {
+    void crew
+      .save(next, props.directory())
+      .catch((cause: unknown) => ctx.toast.show({ title: "Build settings not saved", description: errorText(cause), variant: "error" }));
+  };
   const saveKey = (): void => {
     const key = rawKey().trim();
     if (key.length === 0) return;
@@ -506,6 +541,37 @@ function SettingsView(props: {
                 value={props.roles.roles(props.directory())[row.role] ?? ""}
                 disabled={saving()}
                 onChange={(value) => choose(row.role, value)}
+              />
+            </ctx.ui.SettingsRow>
+          )}
+        </For>
+      </ctx.ui.SettingsSection>
+      <ctx.ui.SettingsSection title="Build" footer={<span>Words typed after /build change these too. A level with no model uses the Workers model above.</span>}>
+        <ctx.ui.SettingsRow id="ef-build-agents" title="Coding agents at once">
+          <ctx.ui.Select
+            label="Coding agents at once"
+            options={CREW_AGENTS}
+            value={String(crew.crew(props.directory()).maxAgents ?? "")}
+            onChange={(value) => {
+              const { maxAgents: _, ...rest } = crew.crew(props.directory());
+              saveCrew(value ? { ...rest, maxAgents: Number(value) } : rest);
+            }}
+          />
+        </ctx.ui.SettingsRow>
+        <For each={CREW_LEVELS}>
+          {(row) => (
+            <ctx.ui.SettingsRow id={`ef-build-${row.level}`} title={row.label}>
+              <ctx.ui.Select
+                label={`${row.label} model`}
+                options={[{ value: "", label: "Same as Workers" }, ...models()]}
+                value={crew.crew(props.directory()).levels[row.level]?.model ?? ""}
+                onChange={(value) => saveCrew(withLevel(crew.crew(props.directory()), row.level, "model", value))}
+              />
+              <ctx.ui.Select
+                label={`${row.label} thinking`}
+                options={CREW_EFFORTS}
+                value={crew.crew(props.directory()).levels[row.level]?.effort ?? ""}
+                onChange={(value) => saveCrew(withLevel(crew.crew(props.directory()), row.level, "effort", value))}
               />
             </ctx.ui.SettingsRow>
           )}

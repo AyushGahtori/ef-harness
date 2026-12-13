@@ -43,6 +43,10 @@ export const EfRpc = {
     roleModels: { input: anything, output: anything },
     /** harnessd `models.roles.set {roles}`. */
     setRoleModels: { input: object, output: anything },
+    /** harnessd `crew.get`: agents at once, and the model and thinking level per task level. */
+    buildCrew: { input: anything, output: anything },
+    /** harnessd `crew.set {crew}`. */
+    setBuildCrew: { input: object, output: anything },
     /** harnessd `planning.effort.get`: each planning stage's thinking level, its default, and the levels on offer. */
     planningEffort: { input: anything, output: anything },
     /** harnessd `planning.effort.set {stage, effort}`: `effort: null` goes back to the stage's default. */

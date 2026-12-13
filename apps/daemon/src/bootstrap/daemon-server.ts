@@ -1,4 +1,4 @@
-import { BUILD_CREW_SETTING, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
+import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
 import { META_PACKAGE_INSTALL } from "../execution/project-setup.js";
 import { parsePermissionAnswer, type PermissionAnswerParams } from "../execution/permission-relay.js";
@@ -1328,6 +1328,12 @@ export class HarnessDaemon {
     // Handled before project scoping: it names one project and must never fall back to the foreground one.
     if (method === "build.pauseProject") return this.pauseProjectRpc(record);
     if (method === "models.roles.get") return { roles: readRoleModels(this.requireBundle().broker), available: [...GATEWAY_ROLES] };
+    if (method === "crew.get") return { crew: readBuildCrew(this.requireBundle().broker) };
+    if (method === "crew.set") {
+      const broker = this.requireBundle().broker;
+      broker.setSetting(BUILD_CREW_SETTING, JSON.stringify(buildCrewFrom(record.crew)));
+      return { crew: readBuildCrew(broker) };
+    }
     if (method === "planning.effort.get") return this.planningEffortBody();
     if (method === "planning.effort.set") {
       try {

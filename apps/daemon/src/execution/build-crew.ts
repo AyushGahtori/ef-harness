@@ -39,7 +39,9 @@ export function parseBuildCrew(text: string, saved: BuildCrew = {}): BuildCrew {
     if (!level || value.length === 0) throw new Error(`"${word}": ${BUILD_CREW_USAGE}`);
     const colon = value.lastIndexOf(":");
     const tail = value.slice(colon + 1).toLowerCase();
-    if (colon < 0) levels[level] = isEffort(tail) ? { effort: tail } : { model: value };
+    // `opencode:provider/model` names an app subscription model: its only colon is part of the name.
+    const appModel = value.startsWith("opencode:") && value.indexOf(":") === colon;
+    if (colon < 0 || appModel) levels[level] = isEffort(tail) && !appModel ? { effort: tail } : { model: value };
     else if (isEffort(tail)) levels[level] = { model: value.slice(0, colon), effort: tail };
     else throw new Error(`"${word}": ${BUILD_CREW_USAGE}`);
   }
@@ -53,6 +55,22 @@ export function parseBuildCrew(text: string, saved: BuildCrew = {}): BuildCrew {
 export function subscriptionWorkerModel(crew: BuildCrew, workerRole: string | undefined): string | null {
   const named = [workerRole, ...LEVELS.map((level) => crew.levels?.[level]?.model)];
   return named.find((model) => model?.startsWith("opencode:") === true) ?? null;
+}
+
+/** Takes what the settings page sends; anything unknown is dropped. */
+export function buildCrewFrom(value: unknown): BuildCrew {
+  const record = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const count = record["maxAgents"];
+  const levels: NonNullable<BuildCrew["levels"]> = {};
+  const given = typeof record["levels"] === "object" && record["levels"] !== null ? (record["levels"] as Record<string, unknown>) : {};
+  for (const level of LEVELS) {
+    const choice = given[level] as { model?: unknown; effort?: unknown } | undefined;
+    const model = typeof choice?.model === "string" && choice.model.length > 0 ? choice.model : undefined;
+    const effort = typeof choice?.effort === "string" && isEffort(choice.effort) ? choice.effort : undefined;
+    if (model !== undefined || effort !== undefined) levels[level] = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  }
+  const maxAgents = typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= MAX_BUILD_AGENTS ? count : undefined;
+  return { ...(maxAgents === undefined ? {} : { maxAgents }), levels };
 }
 
 export function readBuildCrew(store: { getSetting(key: string): unknown } | null | undefined): BuildCrew {

@@ -739,3 +739,44 @@ export function readPlanningRepair(value: unknown): PlanningRepairBlock | null {
   if (block.passLine === null && block.gaps.length === 0 && block.filesLine === null && block.stopped === null) return null;
   return block;
 }
+
+/** The Build section of the settings page: what `crew.get` answers. */
+export interface CrewView {
+  readonly maxAgents?: number;
+  readonly levels: Readonly<Record<string, { readonly model?: string; readonly effort?: string }>>;
+}
+
+export const CREW_LEVELS = [
+  { level: "L1", label: "Simple tasks (L1)" },
+  { level: "L2", label: "Standard tasks (L2)" },
+  { level: "L3", label: "Hard tasks (L3)" },
+] as const;
+
+export const CREW_EFFORTS = [
+  { value: "", label: "Default thinking" },
+  { value: "off", label: "Thinking off" },
+  { value: "low", label: "Low thinking" },
+  { value: "high", label: "High thinking" },
+  { value: "max", label: "Max thinking" },
+] as const;
+
+export const CREW_AGENTS = [
+  { value: "", label: "Auto (by free memory)" },
+  ...["1", "2", "3", "4", "5", "6", "7", "8"].map((value) => ({ value, label: value })),
+];
+
+export function readCrew(answer: unknown): CrewView {
+  const crew = (answer as { crew?: { maxAgents?: unknown; levels?: unknown } } | null)?.crew;
+  const levels = typeof crew?.levels === "object" && crew.levels !== null ? (crew.levels as CrewView["levels"]) : {};
+  return { ...(typeof crew?.maxAgents === "number" ? { maxAgents: crew.maxAgents } : {}), levels };
+}
+
+/** The crew with one level's model or thinking changed; "" goes back to the default. */
+export function withLevel(crew: CrewView, level: string, field: "model" | "effort", value: string): CrewView {
+  const choice: Record<string, string> = { ...crew.levels[level] };
+  if (value) choice[field] = value;
+  else delete choice[field];
+  const levels: Record<string, { model?: string; effort?: string }> = { ...crew.levels, [level]: choice };
+  if (Object.keys(choice).length === 0) delete levels[level];
+  return { ...crew, levels };
+}

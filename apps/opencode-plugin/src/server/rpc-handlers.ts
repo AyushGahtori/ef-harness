@@ -422,6 +422,8 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     },
     roleModels: () => client.call("models.roles.get", {}),
     setRoleModels: (input: unknown) => client.call("models.roles.set", { roles: rec(input).roles ?? {} }),
+    buildCrew: () => client.call("crew.get", {}),
+    setBuildCrew: (input: unknown) => client.call("crew.set", { crew: rec(input).crew ?? {} }),
     planningEffort: () => client.call("planning.effort.get", {}),
     setPlanningEffort: (input: unknown) => {
       const record = rec(input);
