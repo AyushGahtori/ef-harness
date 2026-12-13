@@ -2,6 +2,7 @@
 
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
+import { stackOverviewOf } from "./stack-overview.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -49,6 +50,7 @@ import {
   sqlRun,
   taskBandForPlannedTask,
   toWorkerLevel,
+  limitBrief,
 } from "./build-coordinator-support.js";
 
 /** The model, effort and relay credentials one coding attempt runs on. */
@@ -302,6 +304,7 @@ export async function runSingleTask(
           attemptNumber,
           model: workerModel ?? baseConnection.model,
           itemIds: briefSourceIds(task),
+          briefChars: compiledBrief.length,
         },
       },
     ]);
@@ -963,7 +966,7 @@ export function compileNarrowBrief(
     // Ignore malformed stored brief metadata and compile fresh slice brief below.
   }
   if (persistedCompiledBrief.length > 0) {
-    const compactBrief = persistedCompiledBrief.replace(/\n{3,}/g, "\n\n");
+    const compactBrief = limitBrief(persistedCompiledBrief.replace(/\n{3,}/g, "\n\n"));
     return hintStep
       ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.${feedback}`
       : `${compactBrief}${feedback}`;
@@ -1000,7 +1003,7 @@ export function compileNarrowBrief(
     graph: sliceGraph,
     project: {
       projectId: runtime.projectId,
-      stackOverview: "TypeScript workspace",
+      stackOverview: stackOverviewOf(runtime.stateDb, runtime.title, self.opts.pipelineOrchestrator.readPlanSnapshot(runtime.stateDb).projectKind ?? ""),
       universalRules: ["Pass static audit and clean verifier checks."],
     },
     attemptId,
@@ -1009,7 +1012,7 @@ export function compileNarrowBrief(
   });
   const rawText = "text" in compiled ? compiled.text : `Task ${task.taskId}: ${task.title}`;
   // The attempt MCP lease serves kb.get/kb.search and harness.run, so the brief advertises them.
-  const baseText = rawText.replace(/\n{3,}/g, "\n\n");
+  const baseText = limitBrief(rawText.replace(/\n{3,}/g, "\n\n"));
   return hintStep
     ? `${baseText}\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly.${feedback}`
     : `${baseText}${feedback}`;

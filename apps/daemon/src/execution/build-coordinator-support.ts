@@ -350,3 +350,24 @@ export function evaluateScreenWorkspaceEvidence(
   }
   return { accessibilityClean: true, layoutClean: true };
 }
+
+/** The most a brief may carry up front, about 4,000 tokens. Everything past it is looked up with search. */
+export const MAX_BRIEF_CHARS = 16_000;
+const CUT = "\n…(cut here: read the rest with kb.search)";
+
+/** Shortens the longest paragraphs until the brief fits, so every section keeps its heading and its start. */
+export function limitBrief(text: string, max = MAX_BRIEF_CHARS): string {
+  if (text.length <= max) return text;
+  const parts = text.split("\n\n");
+  const total = () => parts.reduce((sum, part) => sum + part.length + 2, 0);
+  while (total() > max) {
+    let longest = 0;
+    for (let i = 1; i < parts.length; i += 1) if (parts[i]!.length > parts[longest]!.length) longest = i;
+    const keep = Math.max(200, parts[longest]!.length - (total() - max) - CUT.length);
+    if (keep + CUT.length >= parts[longest]!.length) break;
+    parts[longest] = `${parts[longest]!.slice(0, keep)}${CUT}`;
+  }
+  const joined = parts.join("\n\n");
+  // Very many short paragraphs: cut the end.
+  return joined.length <= max ? joined : `${joined.slice(0, max - CUT.length)}${CUT}`;
+}

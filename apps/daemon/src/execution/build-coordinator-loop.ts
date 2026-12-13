@@ -130,6 +130,27 @@ export async function executeBuildLoop(
   const multiProjectBroker = self.opts.multiProjectBroker;
   multiProjectBroker?.registerProject(runtime.projectId, options.priorityClass ?? "background");
 
+  const settle = (outcome: Awaited<ReturnType<BuildCoordinator["runSingleTask"]>>): void => {
+    if (outcome.outcome === "accepted") {
+      if (!acceptedTaskIds.includes(outcome.taskId)) acceptedTaskIds.push(outcome.taskId);
+      // `integrationSha` from a leaf is the feature-branch tip; integration is recorded only
+      // after the merge queue lands the feature.
+      if (outcome.integrationSha) featureCommits[outcome.taskId] = outcome.integrationSha;
+    } else if (outcome.outcome === "held") {
+      heldTaskIds.add(outcome.taskId);
+      parked.add(outcome.taskId);
+    } else if (outcome.outcome !== "retry" || (retryCounts.get(outcome.taskId) ?? 0) > maxRetries) {
+      inFlightFailures.add(outcome.taskId);
+      if (!failedTaskIds.includes(outcome.taskId)) failedTaskIds.push(outcome.taskId);
+    }
+  };
+
+  /** Coding agents at work now. A finished one is replaced at once, without waiting for the others. */
+  const running = new Map<string, { readonly task: PlannedTaskRow; readonly done: ReturnType<BuildCoordinator["runSingleTask"]> }>();
+  /** Tasks this run gave back as held: not offered again until the next run. */
+  const parked = new Set<string>();
+  const queued = new Set<string>();
+
   try {
     while (!self.paused && !self.stopped) {
       await prepareProject(self, runtime, git);
@@ -150,14 +171,14 @@ export async function executeBuildLoop(
           t.state !== "MERGED_TO_FEATURE" &&
           !inFlightFailures.has(t.taskId),
       );
-      if (pendingTasks.length === 0) break;
+      if (pendingTasks.length === 0 && running.size === 0) break;
 
-      const runnable = pendingTasks.filter((t) => !activeHolds.has(t.taskId));
-      if (runnable.length === 0) break;
+      const runnable = pendingTasks.filter((t) => !activeHolds.has(t.taskId) && !running.has(t.taskId) && !parked.has(t.taskId));
+      if (runnable.length === 0 && running.size === 0) break;
 
       const baseCommitSha = git.head("harness/integration");
       const graph = buildScheduleGraph(allTasks, baseCommitSha);
-      const heldRecords = [...activeHolds].map((taskId) => ({
+      const heldRecords = [...new Set([...activeHolds, ...running.keys(), ...parked])].map((taskId) => ({
         taskId,
         reason: toTaskHoldReason("user_pause"),
         source: "state.db",
@@ -176,7 +197,7 @@ export async function executeBuildLoop(
       const waveTasks = admissions
         .map((a) => runnableMap.get(a.taskId))
         .filter((t): t is PlannedTaskRow =>
-          Boolean(t && !activeHolds.has(t.taskId) && !inFlightFailures.has(t.taskId)),
+          Boolean(t && !activeHolds.has(t.taskId) && !inFlightFailures.has(t.taskId) && !running.has(t.taskId) && !parked.has(t.taskId)),
         );
 
       // A task whose dependencies are not complete is blocked: the Reef shows it waiting on its first unmet
@@ -204,12 +225,14 @@ export async function executeBuildLoop(
         }
       }
 
-      const selected =
-        waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds));
-      if (selected.length === 0) break;
+      // Two agents never work on the same files at once.
+      const selected = (waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds))).filter(
+        (task) => ![...running.values()].some((other) => scopesOverlap(task.writeScope, other.task.writeScope)),
+      );
+      if (selected.length === 0 && running.size === 0) break;
 
       const spendCheck = self.checkGlobalDailySpendCap(self.now());
-      if (!spendCheck.allowed) {
+      if (!spendCheck.allowed && selected.length > 0) {
         for (const task of selected) heldTaskIds.add(task.taskId);
         self.emit([
           {
@@ -222,7 +245,9 @@ export async function executeBuildLoop(
             },
           },
         ]);
-        break;
+        for (const task of selected) parked.add(task.taskId);
+        if (running.size === 0) break;
+        selected.length = 0;
       }
 
       multiProjectBroker?.reclaimExpiredGrants(self.now());
@@ -240,20 +265,23 @@ export async function executeBuildLoop(
       // Coding agents are capped by free RAM. Tasks past the cap stay ready for the next pass: they are queued, not held.
       // Free RAM is the ceiling; the developer's own number can only lower it.
       const agentSlots = Math.min(currentAgentSlots(), self.crew.maxAgents ?? Number.MAX_SAFE_INTEGER);
-      if (selected.length > agentSlots) {
+      const free = Math.max(running.size === 0 ? 1 : 0, agentSlots - running.size);
+      const next = selected[free];
+      if (next !== undefined && !queued.has(next.taskId)) {
+        queued.add(next.taskId);
         self.emit([
           {
             type: "build.task_debug",
             payload: {
-              taskId: selected[agentSlots]!.taskId,
+              taskId: next.taskId,
               reason: "queued_for_agent_slot",
               agentSlots,
-              queued: selected.length - agentSlots,
+              queued: selected.length - free,
             },
           },
         ]);
       }
-      for (const task of selected.slice(0, agentSlots)) {
+      for (const task of selected.slice(0, free)) {
         const admission = await pacingBridge.gateSchedulerAdmission({
           governor,
           connectionId: pacingConnectionId,
@@ -325,40 +353,34 @@ export async function executeBuildLoop(
         }
       }
 
-      if (admittedTasks.length === 0) {
+      if (admittedTasks.length === 0 && running.size === 0) {
         break;
       }
 
-      self.emit([
-        {
-          type: "build.wave_scheduled",
-          payload: {
-            waveTaskIds: admittedTasks.map((entry) => entry.task.taskId),
-            executionCap: governor.warmExecutionCap,
-            thinkingCap: governor.thinkingCap(),
-            pressure: governor.currentPressure(),
+      if (admittedTasks.length > 0) {
+        self.emit([
+          {
+            type: "build.wave_scheduled",
+            payload: {
+              waveTaskIds: admittedTasks.map((entry) => entry.task.taskId),
+              executionCap: governor.warmExecutionCap,
+              thinkingCap: governor.thinkingCap(),
+              pressure: governor.currentPressure(),
+            },
           },
-        },
-      ]);
+        ]);
+      }
 
-      const waveOutcomes = await Promise.all(
-        admittedTasks.map(async ({ task, grantId, brokerGrantId }) => {
+      for (const { task, grantId, brokerGrantId } of admittedTasks) {
+        const done = (async () => {
           try {
-            return await self.runSingleTask(
-              runtime,
-              git,
-              governor,
-              probe,
-              task,
-              options,
-              retryCounts,
-            );
+            return await self.runSingleTask(runtime, git, governor, probe, task, options, retryCounts);
           } finally {
             if (multiProjectBroker && brokerGrantId) {
               try {
                 multiProjectBroker.closeGrant(brokerGrantId, 1_500, self.now());
               } catch {
-                // Best-effort grant closure on wave completion.
+                // Best-effort grant closure when the task ends.
               }
             }
             await pacingBridge
@@ -371,36 +393,20 @@ export async function executeBuildLoop(
               })
               .catch(() => undefined);
           }
-        }),
-      );
-
-      let progressed = false;
-      for (const outcome of waveOutcomes) {
-        if (outcome.outcome === "accepted") {
-          progressed = true;
-          if (!acceptedTaskIds.includes(outcome.taskId)) acceptedTaskIds.push(outcome.taskId);
-          // `integrationSha` from a leaf is the feature-branch tip; integration is recorded only
-          // after the merge queue lands the feature.
-          if (outcome.integrationSha) featureCommits[outcome.taskId] = outcome.integrationSha;
-        } else if (outcome.outcome === "retry") {
-          const tries = retryCounts.get(outcome.taskId) ?? 0;
-          if (tries <= maxRetries) {
-            progressed = true;
-          } else {
-            inFlightFailures.add(outcome.taskId);
-            if (!failedTaskIds.includes(outcome.taskId)) failedTaskIds.push(outcome.taskId);
-          }
-        } else if (outcome.outcome === "held") {
-          heldTaskIds.add(outcome.taskId);
-        } else {
-          inFlightFailures.add(outcome.taskId);
-          if (!failedTaskIds.includes(outcome.taskId)) failedTaskIds.push(outcome.taskId);
-        }
+        })();
+        running.set(task.taskId, { task, done });
       }
 
-      if (!progressed || self.paused || self.stopped) break;
+      const outcome = await Promise.race([...running.values()].map((entry) => entry.done));
+      running.delete(outcome.taskId);
+      settle(outcome);
     }
+    // Paused or stopped: the agents still at work park themselves.
+    for (const entry of [...running.values()]) settle(await entry.done);
+    running.clear();
   } finally {
+    // After an error, let the other agents end before their sandboxes are taken away.
+    await Promise.allSettled([...running.values()].map((entry) => entry.done));
     await self.disposeAdapters();
     self.disposeCheckSandboxes();
   }
@@ -516,6 +522,18 @@ export async function executeBuildLoop(
   }
   self.emit([{ type: "build.completed", payload: { ...summary } }]);
   return summary;
+}
+
+/** Whether two write scopes can name the same file. */
+export function scopesOverlap(left: readonly string[], right: readonly string[]): boolean {
+  const clean = (scope: string) => scope.replaceAll("\\", "/").replace(/^\.\//, "").replace(/[*?{[].*$/, "").replace(/\/+$/, "");
+  return left.some((a) =>
+    right.some((b) => {
+      const x = clean(a);
+      const y = clean(b);
+      return x === y || x === "" || y === "" || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+    }),
+  );
 }
 
 export async function runPhase0IfNeeded(
