@@ -266,6 +266,28 @@ describe("ApiConnectionManager", () => {
     expect(env.connections.metadataText().includes(BODY)).toBe(false);
   });
 
+  it("replaces a DeepSeek key with another sk- key, and still refuses another provider's key", async () => {
+    const replacement = key(openAiStandardPrefix, "1c3d");
+    const env = harness(() => models(["deepseek-chat"]));
+    const saved = await env.manager.savePastedKey({
+      rawKey: key(openAiStandardPrefix),
+      label: "DeepSeek",
+      providerOverride: "deepseek",
+      offline: true,
+    });
+    if (saved.outcome !== "saved") throw new Error("expected save");
+
+    const rotated = await env.manager.rotateKey(saved.connection.connectionId, { rawKey: replacement, offline: true });
+    expect(rotated).toMatchObject({ outcome: "saved", connection: { provider: "deepseek" } });
+
+    const wrong = await env.manager.rotateKey(saved.connection.connectionId, {
+      rawKey: key(anthropicConsolePrefix),
+      offline: true,
+    });
+    expect(wrong.outcome).toBe("rejected");
+    expect(await env.vault.readPlaintextForKernel(saved.connection.vaultRef)).toBe(replacement);
+  });
+
   it("requires HTTPS for custom endpoints except loopback and prompts on an unknown prefix", async () => {
     const env = harness((input) => models([input.url]));
     const unknown = `corp-${BODY}-token`;

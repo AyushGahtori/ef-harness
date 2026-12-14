@@ -123,14 +123,18 @@ export class ApiConnectionManager {
   async rotateKey(connectionId: string, input: RotateApiKeyInput): Promise<SaveApiKeyResult> {
     const existing = this.connections.get(connectionId);
     if (!existing) return { outcome: "rejected", message: "Connection was not found." };
-    const resolved = this.resolveKey(input.rawKey, existing.provider === "custom" ? "custom" : undefined);
-    if ("outcome" in resolved) return resolved;
-    if (resolved.key.provider !== existing.provider) {
+    // The connection already names its provider. Only a prefix that belongs to one other provider shows the key is wrong:
+    // a bare "sk-" reads as OpenAI, but DeepSeek and others issue it too.
+    const detection = this.detector.inspect(input.rawKey);
+    const sameProvider = detection.kind === "detected" && detection.provider === existing.provider;
+    if (!sameProvider && existing.provider !== "custom" && detection.kind === "detected" && detection.keyFamily !== "openai_standard") {
       return {
         outcome: "rejected",
         message: "This key belongs to a different provider. Add a new connection instead of rotating in place.",
       };
     }
+    const resolved = this.resolveKey(input.rawKey, sameProvider ? undefined : existing.provider);
+    if ("outcome" in resolved) return resolved;
     const prepared = this.prepareEndpoint(resolved.key, existing.customBaseUrl ?? undefined);
     if ("outcome" in prepared) return prepared;
 
