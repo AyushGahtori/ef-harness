@@ -49,13 +49,18 @@ export function featureNameList(titles: readonly string[]): string {
 export const PLANNING_STOPPED_NOTE =
   "Planning is stopped. You cannot change how planning runs. To resume, the user presses Retry or types continue. Answer questions only.";
 
-/** The chat prompt: the stopped note first while planning is stopped, then the chat history unchanged (B11). */
+/** What the chat model always gets first. Without it, a request to build something was answered with the code itself. */
+export const CHAT_NOTE =
+  "You are the chat of EF Harness. Never write the project's code or files in your reply: EF's workers write the code after planning, with /build. A request for a different product belongs in a new chat, where it can get its own project.";
+
+/** The chat prompt: the notes first (the stopped one while planning is stopped, B11), then the chat history unchanged. */
 export function chatPromptMessages<T extends { readonly role: "system" | "user" | "assistant" | "tool"; readonly text: string }>(
   lines: readonly T[],
   stopped: boolean,
 ): Array<{ readonly role: "system" | "user" | "assistant" | "tool"; readonly text: string }> {
   const history = lines.map((line) => ({ role: line.role, text: line.text }));
-  return stopped ? [{ role: "system", text: PLANNING_STOPPED_NOTE }, ...history] : history;
+  const notes = [{ role: "system" as const, text: CHAT_NOTE }, ...(stopped ? [{ role: "system" as const, text: PLANNING_STOPPED_NOTE }] : [])];
+  return [...notes, ...history];
 }
 
 /**

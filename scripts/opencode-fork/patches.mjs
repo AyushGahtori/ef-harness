@@ -2430,6 +2430,40 @@ export const FORK_PATCHES = [
       },
     ],
   },
+  {
+    id: "F30",
+    name: "form-created-without-location",
+    description:
+      "A plugin that creates a form while answering an earlier one publishes form.created with no Location, and the client dropped every such event: the card existed on the server and appeared only after a reload. Forms are filed by Session, so the event is now taken without a Location, as form.replied already is. Only a Location-owned (global) form still needs one.",
+    edits: [
+      {
+        file: "packages/client/src/solid/data.ts",
+        steps: [
+          [
+            '      case "form.cancelled":\n        removeForm(event.data.sessionID, event.data.id, event.location)\n        return\n    }\n',
+            '      case "form.cancelled":\n        removeForm(event.data.sessionID, event.data.id, event.location)\n        return\n      case "form.created": {\n' +
+              '        // A card a plugin creates outside a Location\'s context (while answering an earlier card) is published without\n' +
+              "        // one. A Session's cards are filed by Session, so only a Location-owned (\"global\") card needs it.\n" +
+              "        const form = event.data.form\n" +
+              '        if (form.sessionID === "global" && !event.location) return\n' +
+              "        if (store.session.form[form.sessionID]?.some((item) => item.id === form.id)) return\n" +
+              '        setStore("session", "form", form.sessionID, [\n' +
+              "          ...(store.session.form[form.sessionID] ?? []),\n" +
+              '          form.sessionID === "global" ? { ...form, location: event.location } : form,\n' +
+              "        ])\n        return\n      }\n    }\n",
+          ],
+          [
+            '      case "form.created":\n        if (store.session.form[event.data.form.sessionID]?.some((form) => form.id === event.data.form.id)) break\n' +
+              '        setStore("session", "form", event.data.form.sessionID, [\n          ...(store.session.form[event.data.form.sessionID] ?? []),\n' +
+              '          event.data.form.sessionID === "global" ? { ...event.data.form, location } : event.data.form,\n        ])\n        break\n',
+            "",
+          ],
+        ],
+        requiredMarkers: ['if (form.sessionID === "global" && !event.location) return'],
+        forbiddenMarkers: ['event.data.form.sessionID === "global" ? { ...event.data.form, location }'],
+      },
+    ],
+  },
 ]
 
 /** Validates the kit definitions themselves (ids F1..FN contiguous and unique; every edit well formed). */

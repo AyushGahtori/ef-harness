@@ -1,3 +1,4 @@
+import { readFormReply } from "./action-forms.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import type { ProjectMap } from "./project-map.js";
@@ -63,7 +64,7 @@ export class EfChatActions {
     if (!type) return;
 
     if (type === "form.replied") {
-      await this.handleFormReply(body);
+      await this.handleFormReply(event);
       return;
     }
 
@@ -115,7 +116,7 @@ export class EfChatActions {
       await this.sessionApi.form.create({
         sessionID,
         title: "EF Undo",
-        metadata: { kind: "ef.revert", ...(featureId ? { featureId } : {}) },
+        metadata: { kind: "question", ef: "ef.revert", ...(featureId ? { featureId } : {}) },
         fields: [
           {
             key: "decision",
@@ -147,7 +148,7 @@ export class EfChatActions {
       await this.sessionApi.form.create({
         sessionID,
         title: "Move blocked for EF session",
-        metadata: { kind: "ef.move_blocked" },
+        metadata: { kind: "question", ef: "ef.move_blocked" },
         fields: [
           {
             key: "decision",
@@ -224,13 +225,15 @@ export class EfChatActions {
     return { sessionID: importedSessionID, efImport };
   }
 
-  private async handleFormReply(body: Record<string, unknown>): Promise<void> {
-    const formID = String(deepFind(body, "formID") ?? deepFind(body, "id") ?? "");
+  private async handleFormReply(event: unknown): Promise<void> {
+    const reply = readFormReply(event);
+    if (!reply) return;
+    const { formID } = reply;
     const pending = this.openForms.get(formID);
     if (!pending) return;
     this.openForms.delete(formID);
     if (pending.kind === "revert") {
-      const answer = rec(deepFind(body, "answer") ?? deepFind(body, "values"));
+      const answer = reply.answer;
       if (String(answer.decision ?? "") === UNDO_FEATURE_OPTION) {
         await this.client
           .call("undo.execute", { ...(pending.featureId ? { featureId: pending.featureId } : {}), confirmed: true })

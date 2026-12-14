@@ -105,6 +105,8 @@ export function describeDiscovery(discovery: DiscoveryLike | undefined): string 
 /** What the person reads when a message could not be sent: what happened, and how to retry. */
 export function unsentText(reason: string): string {
   const short = reason.replace(/\s+/g, " ").trim().slice(0, 160);
+  // Retrying cannot help here: there is no model to reply with until a key is added.
+  if (/add a provider key/i.test(short)) return "There is no model key yet. Add a provider key in Connections, then send your message again.";
   return `EF Harness could not send that message to the backend, so it was not applied. Send it again in a moment to retry.${short.length > 0 ? ` (${short})` : ""}`;
 }
 
@@ -137,6 +139,14 @@ export class EfTurns {
    * Apply or Cancel), or null to send the message now.
    */
   steeringGate: ((sessionID: string, text: string) => Promise<TurnOutcome | null>) | null = null;
+
+  /**
+   * Asked before a user message ties its chat to this folder's project. It returns the outcome to post instead (the chat
+   * is being asked whether this is a new project), or null to send the message here.
+   */
+  projectGate: ((sessionID: string, text: string) => Promise<TurnOutcome | null>) | null = null;
+  /** A line to open this chat's next reply with (where its project was just put), taken once. */
+  takeArrivalNote: ((sessionID: string) => Promise<string | undefined>) | null = null;
 
   /** A chat message started in this session (B10): the live planning view may attach to it. */
   onSend: ((sessionID: string) => void) | null = null;
@@ -218,7 +228,18 @@ export class EfTurns {
     await this.storage.set(`resume:${opId}`, null as never);
   }
 
-  userText(
+  async userText(
+    sessionID: string,
+    text: string,
+    opId: string,
+    options?: Parameters<EfTurns["sendUserText"]>[3],
+  ): Promise<TurnOutcome> {
+    const outcome = await this.sendUserText(sessionID, text, opId, options);
+    const note = await this.takeArrivalNote?.(sessionID);
+    return note ? { ...outcome, text: outcome.text ? `${note}\n\n${outcome.text}` : note } : outcome;
+  }
+
+  private sendUserText(
     sessionID: string,
     text: string,
     opId: string,
@@ -226,6 +247,7 @@ export class EfTurns {
       readonly resumeFrom?: ResumeFromOffset;
       readonly workItemId?: string;
       readonly skipSteeringGate?: boolean;
+      readonly skipProjectGate?: boolean;
       /** The Canvas or Preview target this message is about; sent as `chat.send`'s `selectTarget` when set. */
       readonly selectTarget?: SelectTarget | null;
     },
@@ -240,6 +262,11 @@ export class EfTurns {
       try {
         // The folder's project is opened before the gate, so the gate's preview and chat.send both name this folder's project (BUG-033b).
         const workItemId = options?.workItemId ?? this.projects.workItemFor(sessionID);
+        if (options?.skipProjectGate !== true && this.projectGate) {
+          // Before ensureOpen, which links this chat to the folder's project.
+          const asked = await this.projectGate(sessionID, text);
+          if (asked) return asked;
+        }
         await this.projects.ensureOpen(sessionID, workItemId);
         if (options?.skipSteeringGate !== true && this.steeringGate) {
           const held = await this.steeringGate(sessionID, text);

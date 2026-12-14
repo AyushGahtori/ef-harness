@@ -32,6 +32,17 @@ export function findInEvent(value: unknown, key: string, depth = 0): unknown {
   return undefined;
 }
 
+/**
+ * Reads a `form.replied` event, or null for any other event. OpenCode sends
+ * `{ id: <event id>, type, data: { id: <form id>, sessionID, answer } }`: the form's id is `data.id`, never the outer one.
+ */
+export function readFormReply(event: unknown): { readonly formID: string; readonly answer: Readonly<Record<string, unknown>> } | null {
+  const body = rec(event);
+  if (body.type !== "form.replied") return null;
+  const formID = String(findInEvent(body, "formID") ?? rec(body.data).id ?? "");
+  return { formID, answer: rec(findInEvent(body, "answer") ?? findInEvent(body, "values")) };
+}
+
 export interface FormOptionSpec {
   readonly value: string;
   readonly label: string;
@@ -83,13 +94,12 @@ export class ActionForms {
 
   /** Routes `form.replied`. Returns true when one of this router's forms was answered. */
   async onOpenCodeEvent(event: unknown): Promise<boolean> {
-    const body = rec(event);
-    if (body.type !== "form.replied") return false;
-    const formID = String(findInEvent(body, "formID") ?? findInEvent(body, "id") ?? "");
+    const reply = readFormReply(event);
+    if (!reply) return false;
+    const { formID, answer } = reply;
     const entry = this.handlers.get(formID);
     if (!entry) return false;
     this.handlers.delete(formID);
-    const answer = rec(findInEvent(body, "answer") ?? findInEvent(body, "values"));
     const decision = typeof answer.decision === "string" ? answer.decision : "";
     try {
       await entry.handle({ formID, decision, answer });

@@ -1,6 +1,6 @@
 // covers: B11 — while planning is stopped the chat model is told it cannot change how planning runs; the history is unchanged.
 import { describe, expect, it } from "vitest";
-import { chatPromptMessages, PLANNING_STOPPED_NOTE } from "../../src/resume/resume-reply.js";
+import { chatPromptMessages, PLANNING_STOPPED_NOTE, CHAT_NOTE } from "../../src/resume/resume-reply.js";
 
 const history = [
   { role: "user" as const, text: "make the checkout faster" },
@@ -9,10 +9,16 @@ const history = [
 ];
 
 describe("the chat prompt while planning is stopped (B11)", () => {
-  it("starts with the fixed note, then the chat history in order", () => {
+  it("starts with the fixed notes, then the chat history in order", () => {
     const messages = chatPromptMessages(history, true);
-    expect(messages[0]).toEqual({ role: "system", text: PLANNING_STOPPED_NOTE });
-    expect(messages.slice(1)).toEqual(history);
+    expect(messages.slice(0, 2)).toEqual([{ role: "system", text: CHAT_NOTE }, { role: "system", text: PLANNING_STOPPED_NOTE }]);
+    expect(messages.slice(2)).toEqual(history);
+  });
+
+  it("the chat model is always told it does not write the project's code", () => {
+    expect(CHAT_NOTE).toContain("Never write the project's code or files");
+    expect(CHAT_NOTE).toContain("/build");
+    expect(CHAT_NOTE).toContain("new chat");
   });
 
   it("the note says the model cannot change how planning runs, and how to resume", () => {
@@ -21,11 +27,11 @@ describe("the chat prompt while planning is stopped (B11)", () => {
     expect(PLANNING_STOPPED_NOTE).toContain("Answer questions only");
   });
 
-  it("adds nothing while planning is not stopped", () => {
-    expect(chatPromptMessages(history, false)).toEqual(history);
+  it("adds no stopped note while planning is not stopped", () => {
+    expect(chatPromptMessages(history, false)).toEqual([{ role: "system", text: CHAT_NOTE }, ...history]);
   });
 
-  it("an empty history while stopped is just the note", () => {
-    expect(chatPromptMessages([], true)).toEqual([{ role: "system", text: PLANNING_STOPPED_NOTE }]);
+  it("an empty history while stopped is just the notes", () => {
+    expect(chatPromptMessages([], true)).toEqual([{ role: "system", text: CHAT_NOTE }, { role: "system", text: PLANNING_STOPPED_NOTE }]);
   });
 });

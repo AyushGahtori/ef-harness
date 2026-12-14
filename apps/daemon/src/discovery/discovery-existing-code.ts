@@ -42,7 +42,8 @@ export function readTopLevelEntries(folder: string, projectFolder: string): stri
     ? path.basename(projectFolder)
     : null;
   return names
-    .filter((name) => !EF_OWN_FOLDER_ENTRIES.has(name) && name !== ownSubfolder)
+    // Git history alone is not files of the owner's: a folder EF has just created holds only that.
+    .filter((name) => name !== ".git" && !EF_OWN_FOLDER_ENTRIES.has(name) && name !== ownSubfolder)
     .sort((a, b) => a.localeCompare(b));
 }
 

@@ -90,9 +90,12 @@ export async function startLive(options: LiveOptions = {}): Promise<Live> {
   ) as Record<string, string>;
   // Installed the way a user's plugin is: in the (sandboxed) GLOBAL config, so the project folder stays truly
   // fresh. A `.opencode/` folder inside the project would make harnessd treat the folder as an existing repo.
-  const pluginDir = path.join(dirs.config!, "opencode", "plugins");
-  fs.mkdirSync(pluginDir, { recursive: true });
-  fs.copyFileSync(bundledPlugin, path.join(pluginDir, "ef-harness.js"));
+  // Stock OpenCode reads `<config>/opencode`; the EF app's own OpenCode build reads `<config>/ef-harness`.
+  for (const app of ["opencode", "ef-harness"]) {
+    const pluginDir = path.join(dirs.config!, app, "plugins");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.copyFileSync(bundledPlugin, path.join(pluginDir, "ef-harness.js"));
+  }
   for (const [relative, content] of Object.entries(options.projectFiles ?? {})) {
     const target = path.join(dirs.project!, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -215,7 +218,10 @@ export async function startLive(options: LiveOptions = {}): Promise<Live> {
         }
       }
       await sleep(300);
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      // Windows can still hold the folder while the processes wind down. A leftover temp folder is not a test failure.
+      try {
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {}
     },
   };
 }

@@ -28,6 +28,8 @@ export const ProjectCreateParamsSchema = z
       message: "title must not be empty",
     }),
     workItemId: idSchema.optional(),
+    separate: z.boolean().optional(),
+    inPlace: z.boolean().optional(),
   })
   .strict();
 export type ProjectCreateParams = z.infer<typeof ProjectCreateParamsSchema>;

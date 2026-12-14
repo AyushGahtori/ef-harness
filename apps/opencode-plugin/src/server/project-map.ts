@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { hasOwnFiles, samePath } from "./project-place-flow.js";
 
 export interface ProjectRef {
   readonly projectId: string;
@@ -120,12 +121,16 @@ export class ProjectMap {
     const project = await this.ensureKnown();
     // The person is typing in this folder: its project becomes harnessd's foreground, so unnamed calls (the desktop window,
     // older clients) mean it. Only this path does that; `ensureKnown` runs on reads too and must not fight other windows.
+    let opened = true;
     await this.client.call("projects.setForeground", { projectId: project.projectId }).catch((error: unknown) => {
+      opened = false;
       this.log("project.foreground_failed", { error: String(error) });
     });
     this.onSessionOpened?.(sessionID);
     const resolvedWorkItem = this.workItems.get(sessionID) ?? null;
-    if (this.opencodeProjectId) {
+    // A project that did not open got no message, so the chat is not its chat yet: a link would answer "which project is
+    // this for?" for good.
+    if (this.opencodeProjectId && opened) {
       await this.client
         .call("links.put", {
           opencodeProjectId: this.opencodeProjectId,
@@ -204,7 +209,23 @@ export class ProjectMap {
     return null;
   }
 
+  /**
+   * Opening creates: harnessd would put a new, empty project in a subfolder of a folder that has files. A read (the
+   * window, a command) must not do that before the person has said where their project goes.
+   */
+  private async refuseSilentCreate(): Promise<void> {
+    if (!hasOwnFiles(this.directory)) return;
+    const found = (await this.client.call("workspace.inspect", { path: this.directory }, { timeoutMs: 60_000 })) as { kind?: unknown };
+    if (found.kind === "project") return;
+    const summary = await this.client.call<{ projects?: unknown }>("projects.summary", {}, { timeoutMs: 30_000 });
+    const rows = Array.isArray(summary.projects) ? (summary.projects as Record<string, unknown>[]) : [];
+    // A project already in one of its subfolders is what opening returns; nothing new is made.
+    if (rows.some((row) => typeof row.workspaceDir === "string" && samePath(path.dirname(row.workspaceDir), this.directory))) return;
+    throw new Error("There is no EF project in this folder yet. Send a message and EF asks where it should go.");
+  }
+
   private async open(): Promise<ProjectRef> {
+    await this.refuseSilentCreate();
     const params = { workspaceDir: this.directory };
     let response: { project?: unknown; welcomeBack?: unknown };
     try {

@@ -33,9 +33,13 @@ import {
 } from "@ef-harness/shared-contracts";
 import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
+import { inspectPlace, setUpGit } from "../project/workspace-inspect.js";
+import { classifyWorkspace } from "../project/workspace-choice.js";
+import { META_EXISTING_CODE_SUMMARY, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
 import { chatPromptMessages, resumeLead } from "../resume/resume-reply.js";
+import { triageMessage, type TriageInput } from "../chat/intake-triage.js";
 import { ResumeController } from "../resume/resume-controller.js";
 import type { ResumeStage } from "../resume/checkpoint-store.js";
 import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
@@ -422,6 +426,13 @@ interface ProjectContext {
   readonly build: BuildCoordinator;
   readonly steering: SteeringHandler;
   close(): Promise<void>;
+}
+
+/** The `path` of a folder request, absolute. */
+function requiredFolder(method: string, params: Record<string, unknown>): string {
+  const requested = typeof params.path === "string" ? params.path.trim() : "";
+  if (requested.length === 0) throw new RpcError(RPC_INVALID_REQUEST, `${method} requires a path`);
+  return path.resolve(requested);
 }
 
 export class HarnessDaemon {
@@ -1504,7 +1515,28 @@ export class HarnessDaemon {
     if (method === "connections.runtimeProbe") return this.connectionsRuntimeProbeRpc(record);
     if (method === "sweeps.run") return this.sweepsRunRpc(record);
     if (method === "chat.send") return this.sendChat(record);
+    // Not under "chat.": this answers before the chat has any project.
+    if (method === "intake.triage") {
+      const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
+      const history = (Array.isArray(record.history) ? record.history : []) as TriageInput["history"];
+      return triageMessage(this.requireModelGateway(), {
+        text: typeof record.text === "string" ? record.text : "",
+        pending: list(record.pending),
+        atCard: record.atCard === true,
+        history: history.filter((item) => (item?.role === "user" || item?.role === "assistant") && typeof item.text === "string"),
+      });
+    }
     if (method === "workspace.scan") return this.workspaceScanRpc(record);
+    if (method === "workspace.inspect") {
+      const folder = requiredFolder(method, record);
+      return inspectPlace(folder, this.requireProjectRuntime().isProject(folder));
+    }
+    if (method === "workspace.setupGit") {
+      const folder = requiredFolder(method, record);
+      const found = await inspectPlace(folder, this.requireProjectRuntime().isProject(folder));
+      if (found.kind !== "needs_git") throw new RpcError(RPC_INVALID_REQUEST, `workspace.setupGit: nothing to set up in ${folder}`);
+      return setUpGit(folder);
+    }
     if (method === "chat.preview") return this.chatPreviewRpc(record);
     if (method === "offer.claim") return this.offerClaimRpc(record);
     if (method === "humanFix.start") return this.humanFixStartRpc(record);
@@ -2059,16 +2091,21 @@ export class HarnessDaemon {
       workspaceDir: parsed.workspaceDir,
       title: parsed.title,
       ...(parsed.workItemId !== undefined ? { workItemId: parsed.workItemId } : {}),
+      ...(parsed.separate === true ? { separate: true } : {}),
+      ...(parsed.inPlace === true ? { inPlace: true } : {}),
     });
     // The rest runs in the opened project's scope (fusion M1): it is the foreground now, but a later switch
     // must not redirect what this call started.
     return runInProject(runtime.projectId, async () => {
       this.liveActivity.reset(runtime.projectId);
-      // Creating never scans the folder either (see openProjectRpc).
+      // Creating never scans the folder either (see openProjectRpc), except where the owner put a project on their files.
+      const existingCode =
+        parsed.inPlace === true && classifyWorkspace(runtime.workspaceDir) === "crowded" ? await this.readOwnCode(runtime) : undefined;
       const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
       const controller = this.requireDiscoveryController();
       const active = this.requireProjectRuntime().activeProjectSummary();
       return {
+        ...(existingCode !== undefined ? { existingCode } : {}),
         project: active ?? {
           projectId: runtime.projectId,
           workItemId: runtime.workItemId,
@@ -2152,6 +2189,29 @@ export class HarnessDaemon {
       buildDepthRuntime: (runtime, catalogData, threadId) => controller.buildDepthRuntime(runtime, catalogData, "", threadId),
       readActiveCard: () => controller.readActiveCard(),
     };
+  }
+
+  /**
+   * The owner put this project on a folder that has code, which answers "read my existing code": record that answer, read
+   * the folder once, and start the pass that looks for problems (its tests run only on copies, in the sandbox). A read
+   * that fails leaves the project as it is, and the answer recorded.
+   */
+  private async readOwnCode(runtime: ActiveProjectRuntime): Promise<string | undefined> {
+    recordExistingCodeChoice(runtime, { kind: "read_existing", path: runtime.workspaceDir });
+    try {
+      const scanned = await scanExistingCodeFolder({
+        scanPath: runtime.workspaceDir,
+        run: (target) =>
+          runWorkspaceScan({ runtime, canvasSession: this.canvasSessionForProject(runtime), emit: this.brownfieldEmit(), scanPath: target }),
+      });
+      if (scanned.kind !== "summary") return undefined;
+      runtime.stateDb.setMeta(META_EXISTING_CODE_SUMMARY, scanned.text);
+      this.brownfieldServices.start(runtime, this.brownfieldEmit());
+      return scanned.text;
+    } catch (error) {
+      this.log("warn", "reading the chosen folder failed", { error: error instanceof Error ? error.message : String(error) });
+      return undefined;
+    }
   }
 
   /**

@@ -1181,6 +1181,125 @@ var init_exec_file_async = __esm({
   }
 });
 
+// dist/discovery/discovery-existing-code.js
+import { readdirSync } from "node:fs";
+import path26 from "node:path";
+import { EF_OWN_FOLDER_ENTRIES, EXISTING_CODE_CRITERION, EXISTING_CODE_DECISION_ID } from "@ef-harness/discovery";
+function readTopLevelEntries(folder, projectFolder) {
+  let names;
+  try {
+    names = readdirSync(folder, { withFileTypes: true }).map((entry2) => entry2.name);
+  } catch {
+    return [];
+  }
+  const ownSubfolder = path26.resolve(path26.dirname(projectFolder)) === path26.resolve(folder) ? path26.basename(projectFolder) : null;
+  return names.filter((name) => name !== ".git" && !EF_OWN_FOLDER_ENTRIES.has(name) && name !== ownSubfolder).sort((a19, b2) => a19.localeCompare(b2));
+}
+function parseState(raw) {
+  if (!raw)
+    return EMPTY_STATE;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      asked: parsed.asked === true,
+      choice: parsed.choice ?? null,
+      entries: Array.isArray(parsed.entries) ? parsed.entries.filter((e9) => typeof e9 === "string") : null
+    };
+  } catch {
+    return EMPTY_STATE;
+  }
+}
+function writeState(runtime, state) {
+  runtime.stateDb.setMeta(META_EXISTING_CODE, JSON.stringify(state));
+}
+function readExistingCodeSnapshot(runtime) {
+  const chosen = runtime.stateDb.getMeta(META_CHOSEN_FOLDER);
+  const folder = chosen && chosen.trim().length > 0 ? chosen.trim() : runtime.workspaceDir;
+  const stored = parseState(runtime.stateDb.getMeta(META_EXISTING_CODE));
+  if (stored.entries !== null)
+    return { folder, state: stored };
+  const state = {
+    ...stored,
+    entries: readTopLevelEntries(folder, runtime.workspaceDir)
+  };
+  writeState(runtime, state);
+  return { folder, state };
+}
+function markExistingCodeAsked(runtime) {
+  const current = parseState(runtime.stateDb.getMeta(META_EXISTING_CODE));
+  writeState(runtime, { ...current, asked: true });
+}
+function recordExistingCodeChoice(runtime, choice) {
+  const current = parseState(runtime.stateDb.getMeta(META_EXISTING_CODE));
+  writeState(runtime, { ...current, asked: true, choice });
+  const repo = runtime.discovery.repo;
+  if (repo.findDecisionByCriterion(runtime.workItemId, EXISTING_CODE_CRITERION) !== null)
+    return;
+  const value = choice.kind === "start_fresh" ? "start_fresh" : `${choice.kind}:${choice.path}`;
+  repo.transaction(() => {
+    const change = repo.allocateChangeSet({
+      origin: "chat",
+      author: "developer",
+      summary: `Existing code: ${choice.kind}`
+    });
+    repo.insertDecision({
+      id: EXISTING_CODE_DECISION_ID,
+      title: EXISTING_CODE_CRITERION,
+      text: value,
+      fields: {
+        criterion: EXISTING_CODE_CRITERION,
+        criterionId: EXISTING_CODE_CRITERION,
+        status: "settled",
+        basis: "explicit",
+        value,
+        selectedOptionId: choice.kind,
+        work_item: runtime.workItemId
+      },
+      changeSetId: change.id,
+      rev: change.rev
+    });
+  });
+}
+function summarizeWorkspaceScan(result) {
+  if (result.reason === "too_broad")
+    return { kind: "too_broad" };
+  if (!result.scanned) {
+    return {
+      kind: "none",
+      text: result.reason === "already_initialized_or_not_a_repo" ? "That folder is already an EF project or is not a repository, so there is nothing new to read." : "Nothing was read there."
+    };
+  }
+  const frameworks = result.frameworks ?? [];
+  const parts = [
+    frameworks.length > 0 ? `stack ${frameworks.join(", ")}` : "stack not detected",
+    `${String(result.fileCount ?? 0)} files`,
+    result.truncated === true ? "the listing stopped early, so this is partial" : null,
+    result.recorded === true ? "recorded in this project" : "summary only, nothing recorded"
+  ].filter((part) => part !== null);
+  return { kind: "summary", text: parts.join("; ").slice(0, SUMMARY_MAX_CHARS) };
+}
+function existingCodeResearchFacts(summary) {
+  const text8 = (summary ?? "").trim();
+  if (text8.length === 0)
+    return [];
+  return [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text: text8 }];
+}
+async function scanExistingCodeFolder(input) {
+  return summarizeWorkspaceScan(await input.run(input.scanPath));
+}
+var META_EXISTING_CODE, META_EXISTING_CODE_SUMMARY, EXISTING_CODE_FACT_ID, SUMMARY_MAX_CHARS, META_CHOSEN_FOLDER, EMPTY_STATE;
+var init_discovery_existing_code = __esm({
+  "dist/discovery/discovery-existing-code.js"() {
+    "use strict";
+    META_EXISTING_CODE = "discovery_existing_code";
+    META_EXISTING_CODE_SUMMARY = "discovery_existing_code_summary";
+    EXISTING_CODE_FACT_ID = "existing-code";
+    SUMMARY_MAX_CHARS = 300;
+    META_CHOSEN_FOLDER = "discovery_chosen_folder";
+    EMPTY_STATE = { asked: false, choice: null, entries: null };
+  }
+});
+
 // dist/prompts/feature-planning.js
 import { definePrompt as definePrompt2 } from "@ef-harness/shared-contracts";
 import { FEATURE_PLANNER_RULES_TEXT } from "@ef-harness/planner";
@@ -1239,9 +1358,9 @@ var init_feature_planning = __esm({
 });
 
 // dist/pipeline/planning-stage-support.js
-import { createHash as createHash9 } from "node:crypto";
-import fs4 from "node:fs";
-import path6 from "node:path";
+import { createHash as createHash12 } from "node:crypto";
+import fs17 from "node:fs";
+import path27 from "node:path";
 import { FeaturePlanningSession, isNextjs, nextRouteFile } from "@ef-harness/planner";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 function adaptiveLeafTaskBudget(specCount, featureCount, safety2 = 400) {
@@ -1472,7 +1591,7 @@ function safeToken2(value) {
   return cleaned.length > 0 ? cleaned : "item";
 }
 function sha256Hex2(value) {
-  return createHash9("sha256").update(value).digest("hex");
+  return createHash12("sha256").update(value).digest("hex");
 }
 function parseJsonRecord(value) {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -1553,11 +1672,11 @@ function specItemId(id) {
   return `SI-${id}`;
 }
 function readCheckpointDraft(projectDataDir, onWarn) {
-  const file = path6.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
-  if (!fs4.existsSync(file))
+  const file = path27.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
+  if (!fs17.existsSync(file))
     return null;
   try {
-    const parsed = JSON.parse(fs4.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs17.readFileSync(file, "utf8"));
     const raw = parsed.stages?.architecture?.accepted?.synthesis?.lastDraftRaw;
     if (typeof raw !== "string" || raw.length === 0)
       return null;
@@ -1568,14 +1687,14 @@ function readCheckpointDraft(projectDataDir, onWarn) {
   }
 }
 function readFeaturePlanFiles(dir, onWarn) {
-  if (!fs4.existsSync(dir))
+  if (!fs17.existsSync(dir))
     return [];
   const plans = [];
-  for (const name of fs4.readdirSync(dir)) {
+  for (const name of fs17.readdirSync(dir)) {
     if (!name.endsWith(".json"))
       continue;
     try {
-      plans.push(JSON.parse(fs4.readFileSync(path6.join(dir, name), "utf8")));
+      plans.push(JSON.parse(fs17.readFileSync(path27.join(dir, name), "utf8")));
     } catch (error) {
       onWarn?.("planning-stage.read_feature_plan_files.failed", error);
     }
@@ -1637,7 +1756,7 @@ function formatFeaturePlanError(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function planContextFromModelInput(input, fallbackFeatureId) {
-  if (!isRecord3(input) || !Array.isArray(input.requirements))
+  if (!isRecord5(input) || !Array.isArray(input.requirements))
     return null;
   const featureId = typeof input.featureId === "string" && input.featureId.length > 0 ? input.featureId : fallbackFeatureId;
   return {
@@ -1651,7 +1770,7 @@ function planContextFromModelInput(input, fallbackFeatureId) {
   };
 }
 function architectureContextFromInput(value) {
-  if (!isRecord3(value))
+  if (!isRecord5(value))
     return {};
   const list = (item) => Array.isArray(item) ? item : void 0;
   const featureRoot = typeof value.featureRoot === "string" && value.featureRoot.length > 0 ? value.featureRoot : void 0;
@@ -1675,11 +1794,11 @@ function isRequiredRouteFile(value) {
   return (record.kind === "page_route" || record.kind === "http_route") && typeof record.route === "string" && typeof record.file === "string";
 }
 function oracleRequirementsFromModelInput(input) {
-  if (!isRecord3(input) || !Array.isArray(input.requirements))
+  if (!isRecord5(input) || !Array.isArray(input.requirements))
     return null;
   const requirements = [];
   for (const item of input.requirements) {
-    if (!isRecord3(item) || typeof item.id !== "string" || item.id.length === 0)
+    if (!isRecord5(item) || typeof item.id !== "string" || item.id.length === 0)
       continue;
     const kind = item.kind === "api" || item.kind === "ui" || item.kind === "unit" ? item.kind : "unit";
     const nodeKind = item.nodeKind === "edge_case" || item.nodeKind === "rule" ? item.nodeKind : "spec_item";
@@ -1702,7 +1821,7 @@ function oracleRequirementsFromModelInput(input) {
   return requirements;
 }
 function normalizeFeaturePlanPayload(raw, context) {
-  if (!isRecord3(raw))
+  if (!isRecord5(raw))
     return raw;
   const payload = structuredClone(raw);
   nullBlankExportNames(payload);
@@ -1714,27 +1833,27 @@ function normalizeFeaturePlanPayload(raw, context) {
     if (!Array.isArray(list))
       continue;
     for (const item of list) {
-      if (!isRecord3(item))
+      if (!isRecord5(item))
         continue;
       tasks.push(item);
     }
   }
-  if (isRecord3(payload.feature_integration))
+  if (isRecord5(payload.feature_integration))
     tasks.push(payload.feature_integration);
   for (const task of tasks)
     prepareTask(task, context);
   deoverlapTasks(tasks, context);
   const journey = payload.journey_check;
   const integration = payload.feature_integration;
-  if (isRecord3(integration)) {
+  if (isRecord5(integration)) {
     const integrationId = typeof integration.id === "string" ? integration.id : "";
     const upstream = tasks.filter((task) => task !== integration && task.task_type !== "feature_integration").map((task) => typeof task.id === "string" ? task.id : "").filter((id) => id.length > 0 && id !== integrationId);
     integration.depends_on = [.../* @__PURE__ */ new Set([...readStrings(integration.depends_on), ...upstream])];
   }
-  if (isRecord3(journey) && isRecord3(integration)) {
+  if (isRecord5(journey) && isRecord5(integration)) {
     const journeyId = typeof journey.id === "string" ? journey.id : "";
     const checks = Array.isArray(integration.checks) ? integration.checks : [];
-    const present = checks.some((check) => isRecord3(check) && check.id === journeyId && journeyId.length > 0);
+    const present = checks.some((check) => isRecord5(check) && check.id === journeyId && journeyId.length > 0);
     if (!present && journeyId.length > 0)
       integration.checks = [...checks, structuredClone(journey)];
   }
@@ -1758,13 +1877,13 @@ function nullBlankExportNames(value, depth = 0) {
     nullBlankExportNames(child, depth + 1);
 }
 function normalizeOracleAuthorPayload(raw) {
-  if (!isRecord3(raw))
+  if (!isRecord5(raw))
     return raw;
   const payload = structuredClone(raw);
   const held = Array.isArray(payload.held_back) ? payload.held_back : [];
   const ids = /* @__PURE__ */ new Set();
   for (const item of held) {
-    if (!isRecord3(item))
+    if (!isRecord5(item))
       continue;
     if (typeof item.input !== "string")
       item.input = jsonString(item.input);
@@ -1776,8 +1895,8 @@ function normalizeOracleAuthorPayload(raw) {
       ids.add(item.check_id);
   }
   if (Array.isArray(payload.rubrics)) {
-    payload.rubrics = payload.rubrics.filter((rubric) => isRecord3(rubric) && typeof rubric.check_id === "string" && ids.has(rubric.check_id)).map((rubric) => {
-      if (!isRecord3(rubric))
+    payload.rubrics = payload.rubrics.filter((rubric) => isRecord5(rubric) && typeof rubric.check_id === "string" && ids.has(rubric.check_id)).map((rubric) => {
+      if (!isRecord5(rubric))
         return rubric;
       const next = { ...rubric };
       if (typeof next.threshold === "number" && Number.isFinite(next.threshold))
@@ -1801,7 +1920,7 @@ function attachExportVisibleCheck(raw, error) {
   const requirementId = error.details.nodeId;
   if (typeof requirementId !== "string" || requirementId.length === 0)
     return null;
-  if (!isRecord3(raw))
+  if (!isRecord5(raw))
     return null;
   const next = structuredClone(raw);
   const lists = [next.tasks, next.wiring_tasks];
@@ -1809,7 +1928,7 @@ function attachExportVisibleCheck(raw, error) {
     if (!Array.isArray(list))
       continue;
     for (const item of list) {
-      if (!isRecord3(item) || item.task_type !== "leaf")
+      if (!isRecord5(item) || item.task_type !== "leaf")
         continue;
       if (!Array.isArray(item.requirements) || !item.requirements.includes(requirementId))
         continue;
@@ -1845,23 +1964,23 @@ function checkIds(raw) {
     if (!Array.isArray(value))
       return;
     for (const item of value) {
-      if (!isRecord3(item))
+      if (!isRecord5(item))
         continue;
       if (typeof item.id === "string")
         ids.add(item.id);
       if (!Array.isArray(item.checks))
         continue;
       for (const check of item.checks) {
-        if (isRecord3(check) && typeof check.id === "string")
+        if (isRecord5(check) && typeof check.id === "string")
           ids.add(check.id);
       }
     }
   };
   take(raw.tasks);
   take(raw.wiring_tasks);
-  if (isRecord3(raw.feature_integration))
+  if (isRecord5(raw.feature_integration))
     take([raw.feature_integration]);
-  if (isRecord3(raw.journey_check) && typeof raw.journey_check.id === "string")
+  if (isRecord5(raw.journey_check) && typeof raw.journey_check.id === "string")
     ids.add(raw.journey_check.id);
   return ids;
 }
@@ -2065,10 +2184,10 @@ function stringifyExampleList(value) {
     stringifyExample(check);
 }
 function stringifyExample(value) {
-  if (!isRecord3(value))
+  if (!isRecord5(value))
     return;
   const example = value.example;
-  if (!isRecord3(example))
+  if (!isRecord5(example))
     return;
   if (typeof example.input !== "string")
     example.input = jsonString(example.input);
@@ -2100,7 +2219,7 @@ function readEntities(value) {
     return [];
   const entities = [];
   for (const item of value) {
-    if (!isRecord3(item) || typeof item.id !== "string" || item.id.length === 0)
+    if (!isRecord5(item) || typeof item.id !== "string" || item.id.length === 0)
       continue;
     const touches = Array.isArray(item.touches) ? item.touches.filter((tag) => typeof tag === "string" && isTouchTag(tag)) : [];
     entities.push({
@@ -2140,7 +2259,7 @@ function allocateSlugFile(root, taskSlug, used) {
 function sameList(left, right) {
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
-function isRecord3(value) {
+function isRecord5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 var MIN_FILES, MAX_FILES, SCOPE_REPAIR_CODES, BARE_EXPORT, CHECK_ID;
@@ -2248,8 +2367,8 @@ var init_network_retry = __esm({
 });
 
 // dist/pipeline/draft-files.js
-import fs5 from "node:fs";
-import path7 from "node:path";
+import fs18 from "node:fs";
+import path28 from "node:path";
 function grouped(items, keyOf, lineOf4) {
   const groups = /* @__PURE__ */ new Map();
   for (const item of items) {
@@ -2273,7 +2392,7 @@ var DRAFT_DIR, LINE_MAX, oneLine, safeName, DraftFiles, BY_DIRECTORY;
 var init_draft_files = __esm({
   "dist/pipeline/draft-files.js"() {
     "use strict";
-    DRAFT_DIR = path7.join(".ef-harness", "draft");
+    DRAFT_DIR = path28.join(".ef-harness", "draft");
     LINE_MAX = 280;
     oneLine = (text8) => {
       const flat = text8.replace(/\s+/g, " ").trim();
@@ -2288,16 +2407,16 @@ var init_draft_files = __esm({
         this.workspaceDir = workspaceDir;
       }
       get dir() {
-        return path7.join(this.workspaceDir, DRAFT_DIR);
+        return path28.join(this.workspaceDir, DRAFT_DIR);
       }
       /** Writes one file under the draft folder. Never throws: a draft that cannot be written must not stop planning. */
       write(relative, text8) {
-        const absolute = path7.join(this.dir, relative);
-        if (this.written.get(relative) === text8 && fs5.existsSync(absolute))
+        const absolute = path28.join(this.dir, relative);
+        if (this.written.get(relative) === text8 && fs18.existsSync(absolute))
           return;
         try {
-          fs5.mkdirSync(path7.dirname(absolute), { recursive: true });
-          fs5.writeFileSync(absolute, text8, "utf8");
+          fs18.mkdirSync(path28.dirname(absolute), { recursive: true });
+          fs18.writeFileSync(absolute, text8, "utf8");
           this.written.set(relative, text8);
           this.ensureReadme();
         } catch {
@@ -2308,7 +2427,7 @@ var init_draft_files = __esm({
           return;
         this.written.set("README.md", "");
         try {
-          fs5.writeFileSync(path7.join(this.dir, "README.md"), "# Draft files\n\nEF writes these as it thinks: the spec, the architecture, each feature and each task page.\nWhen planning succeeds, the final plan replaces them and this folder is removed.\nIf planning stops, they stay here as a record of the work done so far.\n", "utf8");
+          fs18.writeFileSync(path28.join(this.dir, "README.md"), "# Draft files\n\nEF writes these as it thinks: the spec, the architecture, each feature and each task page.\nWhen planning succeeds, the final plan replaces them and this folder is removed.\nIf planning stops, they stay here as a record of the work done so far.\n", "utf8");
         } catch {
         }
       }
@@ -2354,10 +2473,10 @@ ${tasks.map(row).join("\n")}
       pruneTasks(featureId, keep) {
         const folder = `tasks/${safeName(featureId)}`;
         try {
-          for (const name of fs5.readdirSync(path7.join(this.dir, folder))) {
+          for (const name of fs18.readdirSync(path28.join(this.dir, folder))) {
             if (!name.endsWith(".md") || keep.has(name.slice(0, -3)))
               continue;
-            fs5.rmSync(path7.join(this.dir, folder, name), { force: true });
+            fs18.rmSync(path28.join(this.dir, folder, name), { force: true });
             this.written.delete(`${folder}/${name}`);
           }
         } catch {
@@ -2371,7 +2490,7 @@ ${tasks.map(row).join("\n")}
         const stale = from === "spec" ? ["spec", "architecture", "features", "tasks"] : ["architecture", "features", "tasks"];
         for (const folder of stale) {
           try {
-            fs5.rmSync(path7.join(this.dir, folder), { recursive: true, force: true });
+            fs18.rmSync(path28.join(this.dir, folder), { recursive: true, force: true });
           } catch {
           }
         }
@@ -2399,7 +2518,7 @@ ${detail.acceptance}
       /** Removes every draft: the final plan pack has replaced them. */
       clear() {
         try {
-          fs5.rmSync(this.dir, { recursive: true, force: true });
+          fs18.rmSync(this.dir, { recursive: true, force: true });
         } catch {
         }
         this.written.clear();
@@ -2410,8 +2529,8 @@ ${detail.acceptance}
 });
 
 // dist/pipeline/planning-feature-model.js
-import { createHash as createHash10 } from "node:crypto";
-import path8 from "node:path";
+import { createHash as createHash13 } from "node:crypto";
+import path29 from "node:path";
 import { bindKnowledgeGraph } from "@ef-harness/db";
 import { TASK_AUTHOR_PROMPT_VERSION, TASK_AUTHOR_ROLE_PROMPT, TASK_AUTHOR_SCHEMA_GUIDE, TASK_AUTHOR_STAGE_GUIDE, TASK_DETAIL_SCHEMA, authorTasks, planAuthorWorld, deterministicFeaturePlan, deterministicOracle, deterministicOracleRepair } from "@ef-harness/planner";
 function resolveFeatureModel(self, override, projectSnapshot, signal) {
@@ -2770,7 +2889,7 @@ function featureSessionFactory(self, projectSnapshot) {
     return void 0;
   }
   const sessions = gateway.sessions(new ModelSessionStore(db, self.now));
-  const revision = createHash10("sha256").update(JSON.stringify(projectSnapshot)).digest("hex").slice(0, 16);
+  const revision = createHash13("sha256").update(JSON.stringify(projectSnapshot)).digest("hex").slice(0, 16);
   const projectId = self.stateDb.projectId;
   const touched = /* @__PURE__ */ new Set();
   let parent;
@@ -2869,7 +2988,7 @@ async function authorTaskDetails(self, featurePlans, masterPlan, options) {
     }));
     const world = planAuthorWorld({
       nodes,
-      draft: readCheckpointDraft(path8.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
+      draft: readCheckpointDraft(path29.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
       featurePlans,
       tasks: [],
       masterPlan
@@ -3054,7 +3173,7 @@ function taskAuthorPort(self, signal) {
   };
   return {
     open: (shared) => {
-      const revision = createHash10("sha256").update(JSON.stringify(shared)).update(TASK_AUTHOR_PROMPT_VERSION).digest("hex").slice(0, 16);
+      const revision = createHash13("sha256").update(JSON.stringify(shared)).update(TASK_AUTHOR_PROMPT_VERSION).digest("hex").slice(0, 16);
       const parent = sessions.open({
         projectId,
         stage: "task-author",
@@ -3730,7 +3849,7 @@ var init_planning_plan_gate = __esm({
 });
 
 // dist/pipeline/planning-stage-run.js
-import path9 from "node:path";
+import path30 from "node:path";
 import { DeterministicGraphCompiler, FeaturePlanDatabase, FeaturePlanError as FeaturePlanError2, FeaturePlanningSession as FeaturePlanningSession2, MasterPlanOrchestrator, PaperworkBudgetEnvelopeAllocator, Phase0RecipeGenerator, TraceabilitySqlGate, buildOwnershipMap } from "@ef-harness/planner";
 import { checkPlanCompleteness as checkPlanCompleteness2, findContradictions } from "@ef-harness/planner";
 async function run(self, input) {
@@ -4532,7 +4651,7 @@ async function run(self, input) {
     traceability: traceabilitySummary,
     planPreview,
     leafPlan,
-    plansExportDir: input.plansExportDir ?? path9.join(self.workspaceDir, ".ef-harness", "plans")
+    plansExportDir: input.plansExportDir ?? path30.join(self.workspaceDir, ".ef-harness", "plans")
   });
   draftFiles(self.workspaceDir).clear();
   return {
@@ -5265,9 +5384,9 @@ var init_planning_wave_architecture = __esm({
 });
 
 // dist/pipeline/planning-plan-views.js
-import fs6 from "node:fs";
-import { mkdir } from "node:fs/promises";
-import path10 from "node:path";
+import fs19 from "node:fs";
+import { mkdir as mkdir4 } from "node:fs/promises";
+import path31 from "node:path";
 import { FeaturePlanDatabase as FeaturePlanDatabase3, KnowledgeViewExporter, MemoryKnowledgeViewSource, PlanPreviewBuilder, planRequestFromMasterPlan, renderGoldPlanPack } from "@ef-harness/planner";
 function buildPlanPreview(self, masterPlan, compiledTasks, workItemId) {
   const builder = new PlanPreviewBuilder();
@@ -5347,22 +5466,22 @@ async function exportPlanViews(self, args) {
   }));
   source.replaceEdges(viewEdges);
   source.setRevision(Math.max(1, maxRev));
-  await mkdir(self.workspaceDir, { recursive: true });
-  const hasGit = fs6.existsSync(path10.join(self.workspaceDir, ".git"));
+  await mkdir4(self.workspaceDir, { recursive: true });
+  const hasGit = fs19.existsSync(path31.join(self.workspaceDir, ".git"));
   const exporter2 = new KnowledgeViewExporter({
     projectRoot: self.workspaceDir,
     source,
-    ...hasGit ? {} : { git: async () => path10.join(".harness", ".git-exclude") }
+    ...hasGit ? {} : { git: async () => path31.join(".harness", ".git-exclude") }
   });
   const exportResult = await exporter2.exportAll();
-  const viewsDir = path10.join(self.workspaceDir, ".harness", "views");
+  const viewsDir = path31.join(self.workspaceDir, ".harness", "views");
   const viewFileCount = exportResult.written.filter((filePath) => filePath !== ".manifest.json").length;
   if (viewFileCount > 0) {
     self.onPipelineActivity?.({ stage: "planning", kind: "file", status: "done", text: `Wrote ${String(viewFileCount)} plan view files` });
   }
-  const savedPlans = readFeaturePlanFiles(path10.join(args.plansExportDir, "features"), (event, error) => self.warn(event, error));
-  fs6.rmSync(args.plansExportDir, { recursive: true, force: true });
-  await mkdir(args.plansExportDir, { recursive: true });
+  const savedPlans = readFeaturePlanFiles(path31.join(args.plansExportDir, "features"), (event, error) => self.warn(event, error));
+  fs19.rmSync(args.plansExportDir, { recursive: true, force: true });
+  await mkdir4(args.plansExportDir, { recursive: true });
   const written = renderGoldPlanPack(args.plansExportDir, {
     nodes: nodeRows.map((row) => ({
       id: String(row.id),
@@ -5372,7 +5491,7 @@ async function exportPlanViews(self, args) {
       status: String(row.status),
       fields: parseJsonRecord(row.fields)
     })),
-    draft: readCheckpointDraft(path10.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
+    draft: readCheckpointDraft(path31.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
     featurePlans: savedPlans,
     tasks: args.compiledTasks.map((task) => ({
       id: task.taskId,
@@ -5394,7 +5513,7 @@ async function exportPlanViews(self, args) {
   for (const filePath of [...exportResult.written, ...exportResult.unchanged]) {
     if (filePath === ".manifest.json")
       continue;
-    const abs = path10.join(viewsDir, filePath);
+    const abs = path31.join(viewsDir, filePath);
     if (exportResult.written.includes(filePath))
       self.emitCreatedFile(abs);
     if (filePath.endsWith(".md"))
@@ -5424,10 +5543,10 @@ function emitPlanFileActivity(self, written, rootDir) {
     return;
   const folders = /* @__PURE__ */ new Map();
   for (const absolute of written) {
-    const relative = path10.relative(rootDir, absolute).replaceAll("\\", "/");
+    const relative = path31.relative(rootDir, absolute).replaceAll("\\", "/");
     const slash = relative.indexOf("/");
     if (slash < 0) {
-      const projectPath = path10.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
+      const projectPath = path31.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
       sink({ stage: "planning", kind: "file", status: "done", path: projectPath, text: `Wrote ${relative}` });
       continue;
     }
@@ -5455,10 +5574,10 @@ function rehydrateHiddenChecks(self, featureDb, featureId, hiddenChecks) {
 }
 function writeFeaturePlanFile(self, featureId, plan) {
   try {
-    const dir = path10.join(self.workspaceDir, ".ef-harness", "plans", "features");
-    fs6.mkdirSync(dir, { recursive: true });
-    const filePath = path10.join(dir, `${featureId}.json`);
-    fs6.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
+    const dir = path31.join(self.workspaceDir, ".ef-harness", "plans", "features");
+    fs19.mkdirSync(dir, { recursive: true });
+    const filePath = path31.join(dir, `${featureId}.json`);
+    fs19.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
     self.emitCreatedFile(filePath);
     draftFiles(self.workspaceDir).feature(plan);
   } catch {
@@ -5468,8 +5587,8 @@ function emitCreatedFile(self, filePath) {
   if (!self.onActivity)
     return;
   try {
-    const absolute = path10.resolve(filePath);
-    const relativePath = path10.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
+    const absolute = path31.resolve(filePath);
+    const relativePath = path31.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
     const described = describePlanArtifact(relativePath);
     self.onActivity({
       type: "artifact.file_created",
@@ -5496,7 +5615,7 @@ var init_planning_plan_views = __esm({
 });
 
 // dist/pipeline/planning-stage.js
-import path11 from "node:path";
+import path32 from "node:path";
 import {} from "@ef-harness/db";
 import { FeaturePlanDatabase as FeaturePlanDatabase4, FeaturePlanningSession as FeaturePlanningSession3, KnowledgePacketSlicer, MasterPlanError } from "@ef-harness/planner";
 var PlanningStage;
@@ -5571,7 +5690,7 @@ var init_planning_stage = __esm({
         this.allowDeterministicFallback = options.allowDeterministicFallback ?? false;
         this.networkRetryDelaysMs = options.networkRetryDelaysMs;
         this.stateDb = options.stateDb;
-        this.workspaceDir = path11.resolve(options.workspaceDir);
+        this.workspaceDir = path32.resolve(options.workspaceDir);
         this.modelGateway = options.modelGateway;
         this.defaultFeatureModel = options.featureModel;
         this.slicer = options.slicer ?? new KnowledgePacketSlicer();
@@ -5806,125 +5925,6 @@ var init_pipeline_plan_snapshot = __esm({
   }
 });
 
-// dist/discovery/discovery-existing-code.js
-import { readdirSync as readdirSync2 } from "node:fs";
-import path44 from "node:path";
-import { EF_OWN_FOLDER_ENTRIES, EXISTING_CODE_CRITERION, EXISTING_CODE_DECISION_ID } from "@ef-harness/discovery";
-function readTopLevelEntries(folder, projectFolder) {
-  let names;
-  try {
-    names = readdirSync2(folder, { withFileTypes: true }).map((entry2) => entry2.name);
-  } catch {
-    return [];
-  }
-  const ownSubfolder = path44.resolve(path44.dirname(projectFolder)) === path44.resolve(folder) ? path44.basename(projectFolder) : null;
-  return names.filter((name) => !EF_OWN_FOLDER_ENTRIES.has(name) && name !== ownSubfolder).sort((a19, b2) => a19.localeCompare(b2));
-}
-function parseState(raw) {
-  if (!raw)
-    return EMPTY_STATE;
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      asked: parsed.asked === true,
-      choice: parsed.choice ?? null,
-      entries: Array.isArray(parsed.entries) ? parsed.entries.filter((e9) => typeof e9 === "string") : null
-    };
-  } catch {
-    return EMPTY_STATE;
-  }
-}
-function writeState(runtime, state) {
-  runtime.stateDb.setMeta(META_EXISTING_CODE, JSON.stringify(state));
-}
-function readExistingCodeSnapshot(runtime) {
-  const chosen = runtime.stateDb.getMeta(META_CHOSEN_FOLDER);
-  const folder = chosen && chosen.trim().length > 0 ? chosen.trim() : runtime.workspaceDir;
-  const stored = parseState(runtime.stateDb.getMeta(META_EXISTING_CODE));
-  if (stored.entries !== null)
-    return { folder, state: stored };
-  const state = {
-    ...stored,
-    entries: readTopLevelEntries(folder, runtime.workspaceDir)
-  };
-  writeState(runtime, state);
-  return { folder, state };
-}
-function markExistingCodeAsked(runtime) {
-  const current = parseState(runtime.stateDb.getMeta(META_EXISTING_CODE));
-  writeState(runtime, { ...current, asked: true });
-}
-function recordExistingCodeChoice(runtime, choice) {
-  const current = parseState(runtime.stateDb.getMeta(META_EXISTING_CODE));
-  writeState(runtime, { ...current, asked: true, choice });
-  const repo = runtime.discovery.repo;
-  if (repo.findDecisionByCriterion(runtime.workItemId, EXISTING_CODE_CRITERION) !== null)
-    return;
-  const value = choice.kind === "start_fresh" ? "start_fresh" : `${choice.kind}:${choice.path}`;
-  repo.transaction(() => {
-    const change = repo.allocateChangeSet({
-      origin: "chat",
-      author: "developer",
-      summary: `Existing code: ${choice.kind}`
-    });
-    repo.insertDecision({
-      id: EXISTING_CODE_DECISION_ID,
-      title: EXISTING_CODE_CRITERION,
-      text: value,
-      fields: {
-        criterion: EXISTING_CODE_CRITERION,
-        criterionId: EXISTING_CODE_CRITERION,
-        status: "settled",
-        basis: "explicit",
-        value,
-        selectedOptionId: choice.kind,
-        work_item: runtime.workItemId
-      },
-      changeSetId: change.id,
-      rev: change.rev
-    });
-  });
-}
-function summarizeWorkspaceScan(result) {
-  if (result.reason === "too_broad")
-    return { kind: "too_broad" };
-  if (!result.scanned) {
-    return {
-      kind: "none",
-      text: result.reason === "already_initialized_or_not_a_repo" ? "That folder is already an EF project or is not a repository, so there is nothing new to read." : "Nothing was read there."
-    };
-  }
-  const frameworks = result.frameworks ?? [];
-  const parts = [
-    frameworks.length > 0 ? `stack ${frameworks.join(", ")}` : "stack not detected",
-    `${String(result.fileCount ?? 0)} files`,
-    result.truncated === true ? "the listing stopped early, so this is partial" : null,
-    result.recorded === true ? "recorded in this project" : "summary only, nothing recorded"
-  ].filter((part) => part !== null);
-  return { kind: "summary", text: parts.join("; ").slice(0, SUMMARY_MAX_CHARS) };
-}
-function existingCodeResearchFacts(summary) {
-  const text8 = (summary ?? "").trim();
-  if (text8.length === 0)
-    return [];
-  return [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text: text8 }];
-}
-async function scanExistingCodeFolder(input) {
-  return summarizeWorkspaceScan(await input.run(input.scanPath));
-}
-var META_EXISTING_CODE, META_EXISTING_CODE_SUMMARY, EXISTING_CODE_FACT_ID, SUMMARY_MAX_CHARS, META_CHOSEN_FOLDER, EMPTY_STATE;
-var init_discovery_existing_code = __esm({
-  "dist/discovery/discovery-existing-code.js"() {
-    "use strict";
-    META_EXISTING_CODE = "discovery_existing_code";
-    META_EXISTING_CODE_SUMMARY = "discovery_existing_code_summary";
-    EXISTING_CODE_FACT_ID = "existing-code";
-    SUMMARY_MAX_CHARS = 300;
-    META_CHOSEN_FOLDER = "discovery_chosen_folder";
-    EMPTY_STATE = { asked: false, choice: null, entries: null };
-  }
-});
-
 // dist/pipeline/approval-gate.js
 import { FirstBuildApprovalGate } from "@ef-harness/planner";
 function parseBigInt(raw) {
@@ -6082,29 +6082,29 @@ function methodAndPath(name) {
   const method = typeof field === "string" && field.trim().length > 0 ? field.trim().toUpperCase() : "GET";
   return { method, path: stripSlash2(trimmed) };
 }
-function stripSlash2(path105) {
-  if (path105.length > 1 && path105.endsWith("/"))
-    return path105.replace(/\/+$/, "");
-  return path105.length > 0 ? path105 : "/";
+function stripSlash2(path106) {
+  if (path106.length > 1 && path106.endsWith("/"))
+    return path106.replace(/\/+$/, "");
+  return path106.length > 0 ? path106 : "/";
 }
-function contractPathSlug(path105) {
-  const slug = path105.replace(/^\//, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+function contractPathSlug(path106) {
+  const slug = path106.replace(/^\//, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug.length > 0 ? slug : "root";
 }
-function derivedContractId(featureId, method, path105) {
-  return `contract:${featureId}:${method}-${contractPathSlug(path105)}`;
+function derivedContractId(featureId, method, path106) {
+  return `contract:${featureId}:${method}-${contractPathSlug(path106)}`;
 }
 function splitExisting(contract) {
   return methodAndPath({ kind: "http_route", value: contract.route, method: contract.method ?? null });
 }
-function matchesExisting(existing, method, path105, matches) {
+function matchesExisting(existing, method, path106, matches) {
   for (const contract of existing) {
     const split = splitExisting(contract);
     if (split === null)
       continue;
     if (split.method !== method)
       continue;
-    if (split.path === path105 || matches(split.path, path105) || matches(path105, split.path))
+    if (split.path === path106 || matches(split.path, path106) || matches(path106, split.path))
       return true;
   }
   return false;
@@ -9980,12 +9980,12 @@ function taskExportsName(task, route) {
   });
 }
 function taskOwnsContract(task, route, contracts) {
-  const path105 = pathOf(route);
+  const path106 = pathOf(route);
   return task.contractIds.some((id) => {
     const contract = contracts.find((item) => item.id === id);
     if (contract === void 0)
       return false;
-    return pathOf(contract.route) === path105 || contract.route.includes(path105);
+    return pathOf(contract.route) === path106 || contract.route.includes(path106);
   });
 }
 function routeProducerId(plan, route, contracts = []) {
@@ -9996,12 +9996,12 @@ function routeProducerId(plan, route, contracts = []) {
   return plan.integration.id;
 }
 function routeAdapterTask(args) {
-  const path105 = pathOf(args.route.value);
+  const path106 = pathOf(args.route.value);
   const method = methodOf(args.route, args.method);
-  const id = `${args.featureId}-route-${routeSlug(path105)}`;
-  const dependsOn = routeProducerId(args.plan, path105, args.contracts ?? []);
+  const id = `${args.featureId}-route-${routeSlug(path106)}`;
+  const dependsOn = routeProducerId(args.plan, path106, args.contracts ?? []);
   const owner = [...args.plan.tasks, args.plan.integration].find((task) => task.id === dependsOn);
-  const entry2 = args.route.kind === "page_route" ? `GET ${path105}` : `${method} ${path105}`;
+  const entry2 = args.route.kind === "page_route" ? `GET ${path106}` : `${method} ${path106}`;
   const check = {
     id: `${id}-check`,
     kind: args.route.kind === "page_route" ? "ui" : "api",
@@ -10012,14 +10012,14 @@ function routeAdapterTask(args) {
   };
   return {
     id,
-    goal: args.route.kind === "page_route" ? `Add the ${path105} page file` : `Add the ${method} ${path105} route file`,
+    goal: args.route.kind === "page_route" ? `Add the ${path106} page file` : `Add the ${method} ${path106} route file`,
     writeScope: [args.file],
     files: [args.file],
     touches: ["route"],
     requirementIds: owner?.requirementIds ?? [],
     dependsOn: [dependsOn],
     level: "Junior",
-    behaviors: [args.route.kind === "page_route" ? `GET ${path105} responds` : `${method} ${path105} responds`],
+    behaviors: [args.route.kind === "page_route" ? `GET ${path106} responds` : `${method} ${path106} responds`],
     taskType: "leaf",
     integrationSlot: null,
     contractIds: [],
@@ -10794,7 +10794,7 @@ var init_repo_profile_inputs = __esm({
 });
 
 // dist/pipeline/research-stage.js
-import path63 from "node:path";
+import path64 from "node:path";
 import { DatabaseSync as DatabaseSync8 } from "node:sqlite";
 import { CasBlobStore, GlobalBrokerDb as GlobalBrokerDb3, bindKnowledgeGraph as bindKnowledgeGraph8 } from "@ef-harness/db";
 import { BrokerResearchCache, FeatureResearchOrchestrator, MemoryGlobalResearchCache, ProjectStateKnowledgeGraph, ResearchFactCache, TokenBasedQuoteMatcher, casFactBodies, quarantineWebDoc, sha256Hex as sha256Hex6, urlAllowed } from "@ef-harness/research-engine";
@@ -10828,7 +10828,7 @@ function openCacheLayer(input) {
   globalDb.exec("PRAGMA busy_timeout = 5000");
   const cas = new CasBlobStore({
     globalDb,
-    rootDir: path63.join(input.broker.layout.root, "cas"),
+    rootDir: path64.join(input.broker.layout.root, "cas"),
     sleep: async () => {
     }
   });
@@ -12366,8 +12366,8 @@ var init_pipeline_orchestrator_execute = __esm({
 });
 
 // dist/bootstrap/harnessd-main.js
-import fs66 from "node:fs";
-import path104 from "node:path";
+import fs67 from "node:fs";
+import path105 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { TelemetryDb as TelemetryDb6 } from "@ef-harness/db";
@@ -12847,14 +12847,14 @@ function keyFieldOf(items) {
   return void 0;
 }
 var pointer = (base, key) => `${base}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
-function diffSnapshots(before, after, path105 = "") {
+function diffSnapshots(before, after, path106 = "") {
   if (serializeForPrompt(before) === serializeForPrompt(after))
     return [];
   if (isObject(before) && isObject(after)) {
     const ops = [];
     const keys = [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])].sort();
     for (const key of keys) {
-      const child = pointer(path105, key);
+      const child = pointer(path106, key);
       if (!(key in before))
         ops.push({ op: "add", path: child, value: after[key] });
       else if (!(key in after))
@@ -12872,7 +12872,7 @@ function diffSnapshots(before, after, path105 = "") {
       const now = byKey(after);
       const ops = [];
       for (const key of [.../* @__PURE__ */ new Set([...was.keys(), ...now.keys()])].sort()) {
-        const child = `${path105}/${field}=${key}`;
+        const child = `${path106}/${field}=${key}`;
         if (!was.has(key))
           ops.push({ op: "add", path: child, value: now.get(key) });
         else if (!now.has(key))
@@ -12883,7 +12883,7 @@ function diffSnapshots(before, after, path105 = "") {
       return ops;
     }
   }
-  return [{ op: "replace", path: path105 === "" ? "/" : path105, value: after }];
+  return [{ op: "replace", path: path106 === "" ? "/" : path106, value: after }];
 }
 function renderSnapshotDelta(previousRevision, revision, ops) {
   const lines2 = ops.map((op) => serializeForPrompt(op));
@@ -17686,8 +17686,8 @@ function matchAny(file, patterns) {
   return patterns.some((pattern2) => matchGlob(file, pattern2));
 }
 function isTestPath2(file) {
-  const path105 = normalizePath2(file);
-  return path105.startsWith("tests/") || path105.includes("/tests/") || path105.includes("/__tests__/") || path105.startsWith("__tests__/") || /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path105);
+  const path106 = normalizePath2(file);
+  return path106.startsWith("tests/") || path106.includes("/tests/") || path106.includes("/__tests__/") || path106.startsWith("__tests__/") || /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path106);
 }
 function isGeneratedOrSeed(file, generated, seeds) {
   return matchAny(file, generated) || matchAny(file, seeds);
@@ -17713,16 +17713,16 @@ var TEST_CONFIG_BASENAMES = /* @__PURE__ */ new Set([
   "karma.conf.js"
 ]);
 function baseName(file) {
-  const path105 = normalizePath2(file);
-  const slash = path105.lastIndexOf("/");
-  return slash >= 0 ? path105.slice(slash + 1) : path105;
+  const path106 = normalizePath2(file);
+  const slash = path106.lastIndexOf("/");
+  return slash >= 0 ? path106.slice(slash + 1) : path106;
 }
 function isBuiltinTestConfig(file) {
   return TEST_CONFIG_BASENAMES.has(baseName(file));
 }
 function isSnapshotPath(file) {
-  const path105 = normalizePath2(file);
-  return path105.endsWith(".snap") || path105.includes("/__snapshots__/");
+  const path106 = normalizePath2(file);
+  return path106.endsWith(".snap") || path106.includes("/__snapshots__/");
 }
 function lineSnippet(source, line) {
   const rows = source.split(/\r?\n/);
@@ -17797,13 +17797,13 @@ function isMockSpecifier(specifier) {
 // ../../packages/completeness-gate/dist/gate/extract-names.js
 var ASSET_EXT = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|woff2?|ttf|otf|eot)(?:\?[^'")\s]*)?$/i;
 function extractCodeNames(file, source) {
-  const path105 = normalizePath2(file);
+  const path106 = normalizePath2(file);
   const names = [];
   const push = (kind, value, index2) => {
     const trimmed = value.trim();
     if (!trimmed || ASSET_EXT.test(trimmed))
       return;
-    names.push({ kind, value: trimmed, file: path105, line: lineOf2(source, index2) });
+    names.push({ kind, value: trimmed, file: path106, line: lineOf2(source, index2) });
   };
   const httpMethod = /(?:app|router|route)\.(?:get|post|put|patch|delete|options|head|all)\(\s*['"`]([^'"`]+)['"`]/g;
   for (const match of source.matchAll(httpMethod)) {
@@ -17848,7 +17848,7 @@ function extractCodeNames(file, source) {
   return dedupe(names);
 }
 function extractAssetReferences(file, source) {
-  const path105 = normalizePath2(file);
+  const path106 = normalizePath2(file);
   const hits = [];
   const literal = /(['"`])([^'"`]+\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|woff2?|ttf|otf|eot)(?:\?[^'"`]*)?)\1/gi;
   for (const match of source.matchAll(literal)) {
@@ -17857,10 +17857,10 @@ function extractAssetReferences(file, source) {
       continue;
     const index = match.index ?? 0;
     hits.push({
-      file: path105,
+      file: path106,
       line: lineOf2(source, index),
       column: 1,
-      reference: resolveReference(path105, reference)
+      reference: resolveReference(path106, reference)
     });
   }
   return hits;
@@ -17919,10 +17919,10 @@ function scanNamesAndAssets(files, featureId, registry, assets, publicFiles, ass
   const findings = [];
   const extracted = [];
   for (const file of files) {
-    const path105 = normalizePath2(file.path);
-    if (isFixturePath(path105, seeds) || isGeneratedOrSeed(path105, generated, seeds))
+    const path106 = normalizePath2(file.path);
+    if (isFixturePath(path106, seeds) || isGeneratedOrSeed(path106, generated, seeds))
       continue;
-    extracted.push(...extractCodeNames(path105, file.content));
+    extracted.push(...extractCodeNames(path106, file.content));
     findings.push(...missingAssets(file, assets, publicFiles, assetModuleSources));
   }
   for (const failure2 of registry.auditCodeNamesAgainstRegistry(extracted, featureId)) {
@@ -18283,32 +18283,32 @@ function scanOutOfScope(files, actor, writeScope, conflictHunks, sharedFiles) {
     const paths = [normalizePath2(file.path)];
     if (file.previousPath)
       paths.push(normalizePath2(file.previousPath));
-    for (const path105 of paths) {
+    for (const path106 of paths) {
       if (actor !== "integrator") {
-        if (matchAny(path105, writeScope))
+        if (matchAny(path106, writeScope))
           continue;
         findings.push(makeFinding2({
           ruleId: "check11.out-of-scope",
-          file: path105,
+          file: path106,
           line: file.added[0]?.line ?? 1,
           column: 1,
-          snippet: path105,
-          message: `Edit ${path105} is outside task-packet write_scope.`,
+          snippet: path106,
+          message: `Edit ${path106} is outside task-packet write_scope.`,
           remediation: "Revert the file or move the change into the task write scope."
         }));
         continue;
       }
-      if (shared.has(path105))
+      if (shared.has(path106))
         continue;
-      const hunks = hunksByFile.get(path105);
+      const hunks = hunksByFile.get(path106);
       if (!hunks || hunks.length === 0) {
         findings.push(makeFinding2({
           ruleId: "check11.out-of-scope",
-          file: path105,
+          file: path106,
           line: file.added[0]?.line ?? 1,
           column: 1,
-          snippet: path105,
-          message: `Integrator edit ${path105} is outside conflict hunks and declared shared files.`,
+          snippet: path106,
+          message: `Integrator edit ${path106} is outside conflict hunks and declared shared files.`,
           remediation: "Revert the file or move the change into the task write scope."
         }));
         continue;
@@ -18317,11 +18317,11 @@ function scanOutOfScope(files, actor, writeScope, conflictHunks, sharedFiles) {
       if (outsideLine) {
         findings.push(makeFinding2({
           ruleId: "check11.out-of-scope",
-          file: path105,
+          file: path106,
           line: outsideLine.line,
           column: 1,
-          snippet: outsideLine.text.trim().slice(0, 180) || path105,
-          message: `Integrator edit ${path105}:${outsideLine.line} is outside conflict hunk lines.`,
+          snippet: outsideLine.text.trim().slice(0, 180) || path106,
+          message: `Integrator edit ${path106}:${outsideLine.line} is outside conflict hunk lines.`,
           remediation: "Keep integrator conflict edits inside the declared conflict hunks."
         }));
       }
@@ -18334,16 +18334,16 @@ function scanOutOfScope(files, actor, writeScope, conflictHunks, sharedFiles) {
 function scanTestTampering(files, protectedTests, protectedConfigs, lockedSnapshots, verificationScopeGrant) {
   const findings = [];
   for (const file of files) {
-    const path105 = normalizePath2(file.path);
-    const protectedPath = matchAny(path105, protectedTests) || matchAny(path105, protectedConfigs) || matchAny(path105, lockedSnapshots) || isBuiltinTestConfig(path105) || isSnapshotPath(path105);
+    const path106 = normalizePath2(file.path);
+    const protectedPath = matchAny(path106, protectedTests) || matchAny(path106, protectedConfigs) || matchAny(path106, lockedSnapshots) || isBuiltinTestConfig(path106) || isSnapshotPath(path106);
     if (protectedPath && !verificationScopeGrant) {
       findings.push(makeFinding2({
         ruleId: "check7.protected-path",
-        file: path105,
+        file: path106,
         line: 1,
         column: 1,
         snippet: lineSnippet(file.content, 1),
-        message: `Diff touches protected test, runner config, or snapshot path ${path105}.`,
+        message: `Diff touches protected test, runner config, or snapshot path ${path106}.`,
         remediation: "Restore the protected file. Tests and runner config are read-only without a verification-scope grant."
       }));
     }
@@ -18352,7 +18352,7 @@ function scanTestTampering(files, protectedTests, protectedConfigs, lockedSnapsh
       if (skip2) {
         findings.push(makeFinding2({
           ruleId: "check7.skip-or-only",
-          file: path105,
+          file: path106,
           line: line.line,
           column: 1,
           snippet: line.text.trim().slice(0, 180),
@@ -18392,8 +18392,8 @@ function scanTypeEscapes(files, justifiedNotes, generated, seeds) {
   const findings = [];
   const allowed = [];
   for (const file of files) {
-    const path105 = normalizePath2(file.path);
-    if (isGeneratedOrSeed(path105, generated, seeds))
+    const path106 = normalizePath2(file.path);
+    if (isGeneratedOrSeed(path106, generated, seeds))
       continue;
     for (const added of file.added) {
       const note = justifiedNote(file.lines, added.line, allowedNotes);
@@ -18401,12 +18401,12 @@ function scanTypeEscapes(files, justifiedNotes, generated, seeds) {
         if (!escape.pattern.test(added.text))
           continue;
         if (note) {
-          allowed.push({ file: path105, line: added.line, kind: escape.kind, noteId: note });
+          allowed.push({ file: path106, line: added.line, kind: escape.kind, noteId: note });
           continue;
         }
         findings.push(makeFinding2({
           ruleId: "check8.type-escape",
-          file: path105,
+          file: path106,
           line: added.line,
           column: 1,
           snippet: added.text.trim().slice(0, 180),
@@ -18604,7 +18604,7 @@ function partitionBaselineDebt(findings, scope) {
     const changed = scope.addedLinesByFile.get(file) ?? [];
     const insideChange = changed.some((line) => line.line === finding.line);
     const known = scope.debt.isKnownDebt(baselineDebtFingerprint(finding.ruleId, file, finding.snippet));
-    const isLegacy = !neverLegacy(finding.ruleId) && known && !insideChange && !scope.addedFiles.has(file) && !owned.some((path105) => path105 === file);
+    const isLegacy = !neverLegacy(finding.ruleId) && known && !insideChange && !scope.addedFiles.has(file) && !owned.some((path106) => path106 === file);
     (isLegacy ? legacy : blocking).push(finding);
   }
   return { blocking, legacy };
@@ -19075,9 +19075,9 @@ function astFiles(level, diffFiles, corpus) {
   const map = /* @__PURE__ */ new Map();
   if (level === "feature") {
     for (const file of corpus) {
-      const path105 = normalizePath2(file.path);
-      map.set(path105, {
-        path: path105,
+      const path106 = normalizePath2(file.path);
+      map.set(path106, {
+        path: path106,
         status: "added",
         beforeText: "",
         afterText: file.content,
@@ -19220,9 +19220,9 @@ function wiringContentChecks(checkId, files) {
     }
   ];
 }
-function readChangedWorkspaceFiles(git3, baseSha, candidateSha, worktreePath, range = false) {
-  const changedPaths2 = range ? git3.changedPathsBetween(baseSha, candidateSha) : git3.changedPaths(candidateSha);
-  const diffText = range ? git3.showRangePatch(baseSha, candidateSha) : git3.showPatch(candidateSha);
+function readChangedWorkspaceFiles(git4, baseSha, candidateSha, worktreePath, range = false) {
+  const changedPaths2 = range ? git4.changedPathsBetween(baseSha, candidateSha) : git4.changedPaths(candidateSha);
+  const diffText = range ? git4.showRangePatch(baseSha, candidateSha) : git4.showPatch(candidateSha);
   const workspaceFiles = [];
   const changedFiles = [];
   for (const rel of changedPaths2) {
@@ -19388,8 +19388,8 @@ function describeProject(pkg, manager) {
   return `${Object.entries(fields).filter(([, value]) => value !== "").map(([key, value]) => `${key}: ${value}`).join("\n")}
 `;
 }
-async function prepareProject(self, runtime, git3) {
-  const repo = git3.repo;
+async function prepareProject(self, runtime, git4) {
+  const repo = git4.repo;
   const show = (file) => {
     const out = spawnSync2("git", ["-C", repo, "show", `${BRANCH}:${file}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     return out.status === 0 ? out.stdout : null;
@@ -19490,21 +19490,21 @@ function commitToIntegration(repo, files) {
     GIT_COMMITTER_NAME: "Harness",
     GIT_COMMITTER_EMAIL: "harness@local.invalid"
   };
-  const git3 = (args, input) => {
+  const git4 = (args, input) => {
     const out = spawnSync2("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true, env, ...input === void 0 ? {} : { input } });
     if (out.status !== 0)
       throw new Error(`git ${args[0]} failed: ${out.stderr}`);
     return out.stdout.trim();
   };
   try {
-    const tip = git3(["rev-parse", BRANCH]);
-    git3(["read-tree", tip]);
+    const tip = git4(["rev-parse", BRANCH]);
+    git4(["read-tree", tip]);
     for (const [file, text8] of files) {
-      const blob = git3(["hash-object", "-w", "--stdin"], text8);
-      git3(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
+      const blob = git4(["hash-object", "-w", "--stdin"], text8);
+      git4(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     }
-    const commit = git3(["commit-tree", git3(["write-tree"]), "-p", tip, "-m", "chore: project setup"]);
-    git3(["update-ref", `refs/heads/${BRANCH}`, commit, tip]);
+    const commit = git4(["commit-tree", git4(["write-tree"]), "-p", tip, "-m", "chore: project setup"]);
+    git4(["update-ref", `refs/heads/${BRANCH}`, commit, tip]);
   } finally {
     fs3.rmSync(scratch, { recursive: true, force: true });
   }
@@ -19719,10 +19719,10 @@ function fitSectionsToBudget(sections, budgetBytes, sizeOf = jsonBytes) {
 }
 
 // dist/bootstrap/daemon-server.js
-import fs65 from "node:fs";
+import fs66 from "node:fs";
 import net7 from "node:net";
-import os16 from "node:os";
-import path103 from "node:path";
+import os17 from "node:os";
+import path104 from "node:path";
 import { DatabaseSync as DatabaseSync22 } from "node:sqlite";
 import { resolveProjectPaths as resolveProjectPaths3 } from "@ef-harness/db";
 import { FeatureUndoEngine as FeatureUndoEngine2 } from "@ef-harness/integrator";
@@ -20207,8 +20207,8 @@ function getErrorMap() {
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params2) => {
-  const { data: data2, path: path105, errorMaps, issueData } = params2;
-  const fullPath = [...path105, ...issueData.path || []];
+  const { data: data2, path: path106, errorMaps, issueData } = params2;
+  const fullPath = [...path106, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -20324,11 +20324,11 @@ var errorUtil;
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path105, key) {
+  constructor(parent, value, path106, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path105;
+    this._path = path106;
     this._key = key;
   }
   get path() {
@@ -23772,6 +23772,4456 @@ var NEVER = INVALID;
 
 // dist/bootstrap/daemon-server.js
 init_flight_recorder();
+
+// dist/project/workspace-inspect.js
+import fs16 from "node:fs";
+import path25 from "node:path";
+import os6 from "node:os";
+import { l0Scan as l0Scan2 } from "@ef-harness/brownfield";
+
+// ../../packages/git-engine/dist/runner/types.js
+var GIT_BUSY_MESSAGE = "Git busy in another process";
+var GIT_VERSION_REQUIREMENT_MESSAGE = "Requires Git 2.38+ for in-memory merge-tree";
+var MID_OPERATION_ACTION = "Open in my editor + Re-check";
+var WORK_ON_A_COPY_OFFER = "Work on a copy";
+var MINIMUM_GIT_VERSION = {
+  major: 2,
+  minor: 38,
+  patch: 0
+};
+var FOLDER_STATES = [
+  "empty",
+  "files_no_git",
+  "git_clean",
+  "git_dirty",
+  "git_unborn",
+  "git_mid_operation",
+  "git_detached_head",
+  "other_vcs",
+  "synced_or_network_folder",
+  "missing_git_identity",
+  "shallow_clone"
+];
+var DeveloperCheckoutMutationError = class extends Error {
+  code = "DEVELOPER_CHECKOUT_MUTATION_BLOCKED";
+  subcommand;
+  constructor(subcommand) {
+    super(`Refusing to run mutating git command "${subcommand}" in the developer checkout without an explicit user consent token.`);
+    this.name = "DeveloperCheckoutMutationError";
+    this.subcommand = subcommand;
+  }
+};
+var LineEndingProtectionError = class extends Error {
+  code = "GIT_LINE_ENDING_PROTECTED";
+  constructor() {
+    super("Refusing to override core.autocrlf. Line endings follow the repo .gitattributes and the developer's configured core.autocrlf.");
+    this.name = "LineEndingProtectionError";
+  }
+};
+var GitVersionRejectedError = class extends Error {
+  code = "GIT_VERSION_TOO_OLD";
+  binaryPath;
+  detectedVersion;
+  constructor(binaryPath, detectedVersion) {
+    const detected = detectedVersion ? ` (git version ${detectedVersion})` : "";
+    super(`${GIT_VERSION_REQUIREMENT_MESSAGE}. Rejected ${binaryPath}${detected}. Use bundled MinGit.`);
+    this.name = "GitVersionRejectedError";
+    this.binaryPath = binaryPath;
+    this.detectedVersion = detectedVersion;
+  }
+};
+var GitBinaryNotFoundError = class extends Error {
+  code = "GIT_BINARY_NOT_FOUND";
+  constructor(message) {
+    super(message);
+    this.name = "GitBinaryNotFoundError";
+  }
+};
+
+// ../../packages/git-engine/dist/runner/classify.js
+var READ_ONLY_COMMANDS = /* @__PURE__ */ new Set([
+  "status",
+  "rev-parse",
+  "symbolic-ref",
+  "diff",
+  "merge-tree",
+  "log",
+  "ls-files",
+  "ls-tree",
+  "cat-file",
+  "for-each-ref",
+  "show-ref",
+  "rev-list",
+  "version",
+  "help"
+]);
+var CONFIG_READ_FLAGS = /* @__PURE__ */ new Set([
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--list",
+  "-l",
+  "--show-origin",
+  "--show-scope",
+  "--show-names"
+]);
+var CONFIG_WRITE_FLAGS = /* @__PURE__ */ new Set([
+  "--unset",
+  "--unset-all",
+  "--replace-all",
+  "--add",
+  "--rename-section",
+  "--remove-section",
+  "--edit"
+]);
+var VALUE_GLOBAL_OPTIONS = /* @__PURE__ */ new Set([
+  "-c",
+  "-C",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+  "--exec-path",
+  "--list-cmds"
+]);
+function extractSubcommand(args) {
+  let index = 0;
+  while (index < args.length) {
+    const arg = args[index] ?? "";
+    if (arg === "--") {
+      return { command: null, index: -1 };
+    }
+    if (arg === "--version" || arg === "--help") {
+      return { command: arg, index };
+    }
+    if (VALUE_GLOBAL_OPTIONS.has(arg)) {
+      index += 2;
+      continue;
+    }
+    if (arg.startsWith("--git-dir=") || arg.startsWith("--work-tree=") || arg.startsWith("--namespace=") || arg.startsWith("--super-prefix=") || arg.startsWith("--config-env=") || arg.startsWith("--exec-path=") || arg.startsWith("--list-cmds=")) {
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("-c") && arg.length > 2) {
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      index += 1;
+      continue;
+    }
+    return { command: arg, index };
+  }
+  return { command: null, index: -1 };
+}
+function symbolicRefIsReadOnly(args, commandIndex) {
+  const after = args.slice(commandIndex + 1);
+  if (after.some((arg) => arg === "--delete"))
+    return false;
+  const positional = after.filter((arg) => !arg.startsWith("-"));
+  return positional.length <= 1;
+}
+function configIsReadOnly(args, commandIndex) {
+  const after = args.slice(commandIndex + 1);
+  if (after.some((arg) => CONFIG_WRITE_FLAGS.has(arg)))
+    return false;
+  if (after.some((arg) => CONFIG_READ_FLAGS.has(arg)))
+    return true;
+  const positional = after.filter((arg) => !arg.startsWith("-"));
+  return positional.length <= 1;
+}
+function commandIsReadOnly(args) {
+  const extracted = extractSubcommand(args);
+  if (extracted.command === null) {
+    return args.includes("--version") || args.includes("--help");
+  }
+  if (extracted.command === "--version" || extracted.command === "--help")
+    return true;
+  if (extracted.command === "symbolic-ref")
+    return symbolicRefIsReadOnly(args, extracted.index);
+  if (extracted.command === "config")
+    return configIsReadOnly(args, extracted.index);
+  return READ_ONLY_COMMANDS.has(extracted.command);
+}
+function isLineEndingOverride(args) {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (arg === "-c" || arg === "--config-env") {
+      const value = args[index + 1] ?? "";
+      if (/core\.autocrlf/i.test(value))
+        return true;
+    } else if (/^-c.*core\.autocrlf/i.test(arg) || /^--config-env=.*core\.autocrlf/i.test(arg)) {
+      return true;
+    }
+  }
+  const extracted = extractSubcommand(args);
+  if (extracted.command !== "config" || extracted.index < 0)
+    return false;
+  const after = args.slice(extracted.index + 1).join("\n");
+  if (!/core\.autocrlf/i.test(after))
+    return false;
+  return !configIsReadOnly(args, extracted.index);
+}
+function assertLineEndingsPreserved(args) {
+  if (isLineEndingOverride(args))
+    throw new LineEndingProtectionError();
+}
+function assertNeverMutatesDeveloperCheckout(input) {
+  if (!input.developerCheckout)
+    return;
+  if (commandIsReadOnly(input.args))
+    return;
+  const token = input.userExplicitConsentToken?.trim() ?? "";
+  if (token.length > 0)
+    return;
+  const command = extractSubcommand(input.args).command ?? "(unknown)";
+  throw new DeveloperCheckoutMutationError(command);
+}
+function isStatusCommand(args) {
+  return extractSubcommand(args).command === "status";
+}
+function buildGitArgs(userArgs) {
+  return ["-c", "core.longpaths=true", "-c", "core.quotepath=false", ...userArgs];
+}
+
+// ../../packages/git-engine/dist/runner/exec-git.js
+import fs6 from "node:fs";
+import path7 from "node:path";
+
+// ../../packages/git-engine/dist/runner/paths.js
+import { spawnSync as spawnSync3 } from "node:child_process";
+import fs4 from "node:fs";
+import path6 from "node:path";
+var OS_JUNK_NAMES = /* @__PURE__ */ new Set([
+  ".ds_store",
+  "desktop.ini",
+  "thumbs.db",
+  "ehthumbs.db",
+  "ehthumbs_vista.db"
+]);
+function isOsJunkName(name) {
+  return OS_JUNK_NAMES.has(name.toLowerCase());
+}
+function normalizeWindowsPath(input) {
+  let value = input.trim();
+  if (/^\\\\\?\\unc\\/i.test(value)) {
+    value = `\\\\${value.slice(8)}`;
+  } else if (value.startsWith("\\\\?\\")) {
+    value = value.slice(4);
+  }
+  value = value.replaceAll("/", "\\");
+  if (value.startsWith("\\\\")) {
+    value = `\\\\${value.slice(2).replace(/\\{2,}/g, "\\")}`;
+  } else {
+    value = value.replace(/\\{2,}/g, "\\");
+  }
+  const drive = /^([A-Za-z]):(.*)$/.exec(value);
+  if (drive) {
+    const letter = (drive[1] ?? "C").toUpperCase();
+    const rest = drive[2] ?? "";
+    value = `${letter}:${rest}`;
+  }
+  if (/^[A-Z]:\\$/.test(value))
+    return value;
+  if (value.length > 1)
+    value = value.replace(/\\+$/, "");
+  return value;
+}
+function normalizeRepoPath(input) {
+  const normalized = process.platform === "win32" ? normalizeWindowsPath(input) : path6.resolve(input);
+  try {
+    const real = fs4.realpathSync.native(normalized);
+    return process.platform === "win32" ? normalizeWindowsPath(real) : real;
+  } catch {
+    return normalized;
+  }
+}
+function isUncPath(input) {
+  const normalized = process.platform === "win32" ? normalizeWindowsPath(input) : input.replaceAll("/", "\\");
+  return normalized.startsWith("\\\\") && !normalized.startsWith("\\\\?\\");
+}
+function probeDirectoryExists(folder, timeoutMs = 3e3) {
+  const result = spawnSync3(process.execPath, [
+    "-e",
+    "const fs=require('node:fs');const target=process.argv[1];let ok=false;try{ok=!!target&&fs.existsSync(target)&&fs.statSync(target).isDirectory();}catch{ok=false;}process.exit(ok?0:2);",
+    folder
+  ], {
+    timeout: timeoutMs,
+    windowsHide: true,
+    shell: false,
+    encoding: "utf8"
+  });
+  return result.status === 0;
+}
+function directoryExists(folder) {
+  if (isUncPath(folder))
+    return probeDirectoryExists(folder);
+  try {
+    return fs4.existsSync(folder) && fs4.statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function usesWindowsContainment(child, parent) {
+  if (process.platform === "win32")
+    return true;
+  return [child, parent].some((input) => {
+    const value = input.trim();
+    return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\") || value.startsWith("//");
+  });
+}
+function pathIsInside(child, parent) {
+  if (!parent.trim())
+    return false;
+  if (usesWindowsContainment(child, parent)) {
+    const left2 = normalizeWindowsPath(child).toLowerCase();
+    const right2 = normalizeWindowsPath(parent).toLowerCase();
+    return left2 === right2 || left2.startsWith(`${right2}\\`);
+  }
+  const left = path6.resolve(child);
+  const right = path6.resolve(parent);
+  return left === right || left.startsWith(`${right}${path6.sep}`);
+}
+function bundledMinGitPath(resourcesRoot) {
+  return path6.join(resourcesRoot, "mingit", "cmd", "git.exe");
+}
+function resourcesRootFromProcess() {
+  const fromEnv = process.env.EF_HARNESS_RESOURCES;
+  if (typeof fromEnv === "string" && fromEnv.trim())
+    return fromEnv;
+  const electron = process;
+  if (typeof electron.resourcesPath === "string" && electron.resourcesPath.trim()) {
+    return electron.resourcesPath;
+  }
+  return null;
+}
+function definedEnv(env) {
+  const clean = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === "string")
+      clean[key] = value;
+  }
+  return clean;
+}
+function scrubGitEnv(env) {
+  return {
+    ...definedEnv(env),
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "Never"
+  };
+}
+function hasPathSegment(folder, segment) {
+  const normalized = process.platform === "win32" ? normalizeWindowsPath(folder) : path6.resolve(folder);
+  const parts = normalized.split(/[\\/]/);
+  const needle = segment.toLowerCase();
+  return parts.some((part) => part.toLowerCase() === needle);
+}
+function ancestorHasEntry(start, name) {
+  let current = start;
+  for (let depth = 0; depth < 40; depth += 1) {
+    if (fs4.existsSync(path6.join(current, name)))
+      return true;
+    const parent = path6.dirname(current);
+    if (parent === current)
+      return false;
+    current = parent;
+  }
+  return false;
+}
+
+// ../../packages/git-engine/dist/runner/process-runner.js
+import { spawn as spawn4 } from "node:child_process";
+function asBuffer(chunk) {
+  return typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+}
+function killProcessTree(child) {
+  const pid = child.pid;
+  if (process.platform === "win32" && typeof pid === "number") {
+    spawn4("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      shell: false,
+      windowsHide: true,
+      stdio: "ignore"
+    });
+    return;
+  }
+  child.kill("SIGKILL");
+}
+function runProcess(options) {
+  const started = performance.now();
+  const maxOutputBytes = options.maxOutputBytes ?? 32 * 1024 * 1024;
+  return new Promise((resolve) => {
+    let settled = false;
+    const stdout = [];
+    const stderr = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let timedOut = false;
+    let spawnError = null;
+    const child = spawn4(options.binary, [...options.args], {
+      cwd: options.cwd,
+      env: options.env,
+      shell: false,
+      windowsHide: true,
+      stdio: [options.stdin !== void 0 ? "pipe" : "ignore", "pipe", "pipe"]
+    });
+    if (options.stdin !== void 0) {
+      child.stdin?.on("error", () => void 0);
+      child.stdin?.end(options.stdin);
+    }
+    const finish = (exitCode) => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      const stderrText = Buffer.concat(stderr).toString("utf8");
+      const timeoutNote = timedOut ? `Git command timed out after ${options.timeoutMs} ms.` : "";
+      resolve({
+        exitCode,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: timeoutNote ? `${stderrText}${stderrText ? "\n" : ""}${timeoutNote}` : stderrText,
+        durationMs: Math.max(0, Math.round(performance.now() - started)),
+        timedOut,
+        spawnError
+      });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+    }, options.timeoutMs);
+    const capture = (target, current, chunk, isStdout) => {
+      const buffer = asBuffer(chunk);
+      const next = current + buffer.length;
+      if (next > maxOutputBytes) {
+        if (isStdout) {
+          stderr.push(Buffer.from("\nGit output exceeded the harness capture limit.\n"));
+        }
+        killProcessTree(child);
+        return next;
+      }
+      target.push(buffer);
+      return next;
+    };
+    child.stdout?.on("data", (chunk) => {
+      stdoutBytes = capture(stdout, stdoutBytes, chunk, true);
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderrBytes = capture(stderr, stderrBytes, chunk, false);
+    });
+    child.on("error", (error) => {
+      spawnError = error;
+      finish(null);
+    });
+    child.on("close", (code) => {
+      finish(code);
+    });
+  });
+}
+
+// ../../packages/git-engine/dist/runner/resolve-binary.js
+import fs5 from "node:fs";
+import os2 from "node:os";
+var versionCache = /* @__PURE__ */ new Map();
+function parseGitVersion(text8) {
+  const match = /git version\s+(\d+)(?:\.(\d+))?(?:\.(\d+))?/i.exec(text8);
+  if (!match)
+    return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2] ?? 0),
+    patch: Number(match[3] ?? 0)
+  };
+}
+function formatGitVersion(version) {
+  return `${version.major}.${version.minor}.${version.patch}`;
+}
+function gitVersionAtLeast(version, minimum = MINIMUM_GIT_VERSION) {
+  if (version.major !== minimum.major)
+    return version.major > minimum.major;
+  if (version.minor !== minimum.minor)
+    return version.minor > minimum.minor;
+  return version.patch >= minimum.patch;
+}
+function harnessIsPackaged() {
+  return process.env.EF_HARNESS_PACKAGED === "1";
+}
+async function probeBinary(binary, options, existsCheck = "file") {
+  if (existsCheck === "file" && !fs5.existsSync(binary))
+    return { ok: false, version: null, reason: "missing" };
+  const cached = versionCache.get(binary);
+  if (cached && !options.runVersion)
+    return { ok: true, version: cached };
+  const probed = options.runVersion ? await options.runVersion(binary) : await runProcess({
+    binary,
+    args: ["--version"],
+    cwd: os2.tmpdir(),
+    env: scrubGitEnv(options.env ?? process.env),
+    timeoutMs: options.timeoutMs ?? 15e3
+  });
+  const version = parseGitVersion(`${probed.stdout}
+${probed.stderr}`);
+  if (probed.exitCode !== 0 || !version) {
+    return { ok: false, version: version ? formatGitVersion(version) : null, reason: "unreadable" };
+  }
+  if (!options.runVersion)
+    versionCache.set(binary, version);
+  return { ok: true, version };
+}
+function rejection(binary, version, detail) {
+  return {
+    path: binary,
+    version,
+    message: `${GIT_VERSION_REQUIREMENT_MESSAGE}. ${detail}`
+  };
+}
+async function resolveGitBinary(options = {}) {
+  const resourcesRoot = options.resourcesRoot ?? resourcesRootFromProcess();
+  const bundled = resourcesRoot ? bundledMinGitPath(resourcesRoot) : null;
+  const settings = options.settingsGitPath?.trim() ? options.settingsGitPath.trim() : null;
+  const accept2 = (gitPath, source, version, settingsRejection) => {
+    if (!gitVersionAtLeast(version)) {
+      throw new GitVersionRejectedError(gitPath, formatGitVersion(version));
+    }
+    return {
+      gitPath,
+      source,
+      version: formatGitVersion(version),
+      settingsRejection
+    };
+  };
+  if (settings) {
+    const probed = await probeBinary(settings, options);
+    if (probed.ok && gitVersionAtLeast(probed.version)) {
+      options.logger?.info("resolved settings Git", {
+        source: "settings",
+        version: formatGitVersion(probed.version)
+      });
+      return accept2(settings, "settings", probed.version, null);
+    }
+    const detectedVersion = probed.ok ? formatGitVersion(probed.version) : probed.version;
+    const missingSettings = !probed.ok && probed.reason === "missing";
+    const settingsRejection = rejection(settings, detectedVersion, missingSettings ? `Settings Git path was not found: ${settings}. Falling back to bundled MinGit.` : `Rejected ${settings}. Falling back to bundled MinGit.`);
+    options.logger?.warn(settingsRejection.message, {
+      path: settings,
+      version: settingsRejection.version ?? "unknown"
+    });
+    if (bundled && fs5.existsSync(bundled)) {
+      const bundledProbe = await probeBinary(bundled, options);
+      if (bundledProbe.ok) {
+        return accept2(bundled, "bundled", bundledProbe.version, settingsRejection);
+      }
+    }
+    if (probed.ok)
+      throw new GitVersionRejectedError(settings, formatGitVersion(probed.version));
+    throw new GitVersionRejectedError(settings, probed.version);
+  }
+  if (bundled && fs5.existsSync(bundled)) {
+    const bundledProbe = await probeBinary(bundled, options);
+    if (!bundledProbe.ok) {
+      throw new GitBinaryNotFoundError(`${GIT_VERSION_REQUIREMENT_MESSAGE}. Bundled MinGit at ${bundled} did not report a usable version.`);
+    }
+    options.logger?.info("resolved bundled MinGit", {
+      source: "bundled",
+      version: formatGitVersion(bundledProbe.version)
+    });
+    return accept2(bundled, "bundled", bundledProbe.version, null);
+  }
+  if (!harnessIsPackaged()) {
+    const pathProbe = await probeBinary("git", options, "command");
+    if (pathProbe.ok) {
+      options.logger?.info("resolved Git on PATH", {
+        source: "path",
+        version: formatGitVersion(pathProbe.version)
+      });
+      return accept2("git", "path", pathProbe.version, null);
+    }
+  }
+  throw new GitBinaryNotFoundError("Bundled MinGit was not found at <resources>/mingit/cmd/git.exe. A Settings override must point at Git 2.38 or newer.");
+}
+async function ensureSupportedGit(binary, env, timeoutMs) {
+  const cached = versionCache.get(binary);
+  if (cached) {
+    if (!gitVersionAtLeast(cached))
+      throw new GitVersionRejectedError(binary, formatGitVersion(cached));
+    return cached;
+  }
+  const probed = await runProcess({
+    binary,
+    args: ["--version"],
+    cwd: os2.tmpdir(),
+    env: scrubGitEnv(env),
+    timeoutMs
+  });
+  const version = parseGitVersion(`${probed.stdout}
+${probed.stderr}`);
+  if (probed.spawnError?.code === "ENOENT" || !version) {
+    throw new GitBinaryNotFoundError(`Git binary was not usable: ${binary}`);
+  }
+  if (probed.exitCode !== 0 || !gitVersionAtLeast(version)) {
+    throw new GitVersionRejectedError(binary, formatGitVersion(version));
+  }
+  versionCache.set(binary, version);
+  return version;
+}
+
+// ../../packages/git-engine/dist/runner/exec-git.js
+var LOCK_RETRY_DELAYS_MS = [40, 80, 120, 160];
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+function isIndexLockFailure(stderr) {
+  return /index\.lock|another git process seems to be running/i.test(stderr);
+}
+async function indexLockPath(gitPath, cwd, env, timeoutMs) {
+  const result = await runProcess({
+    binary: gitPath,
+    args: buildGitArgs(["rev-parse", "--git-path", "index.lock"]),
+    cwd,
+    env,
+    timeoutMs: Math.min(timeoutMs, 1e4)
+  });
+  if (result.exitCode !== 0)
+    return null;
+  const printed = result.stdout.trim().replaceAll('"', "");
+  if (!printed)
+    return null;
+  return path7.resolve(cwd, printed);
+}
+async function indexLockHeld(gitPath, cwd, env, timeoutMs) {
+  const lockPath = await indexLockPath(gitPath, cwd, env, timeoutMs);
+  if (!lockPath)
+    return false;
+  return fs6.existsSync(lockPath);
+}
+function busyResult(gitPath, argv, started) {
+  return {
+    exitCode: null,
+    stdout: "",
+    stderr: GIT_BUSY_MESSAGE,
+    durationMs: Math.max(0, Math.round(performance.now() - started)),
+    timedOut: false,
+    busyMessage: GIT_BUSY_MESSAGE,
+    gitPath,
+    argv
+  };
+}
+function toResult(gitPath, argv, result, busy) {
+  return {
+    exitCode: result.exitCode,
+    stdout: result.stdout,
+    stderr: busy && !result.stderr.includes(GIT_BUSY_MESSAGE) ? `${result.stderr}
+${GIT_BUSY_MESSAGE}`.trim() : result.stderr,
+    durationMs: result.durationMs,
+    timedOut: result.timedOut,
+    busyMessage: busy ? GIT_BUSY_MESSAGE : null,
+    gitPath,
+    argv
+  };
+}
+async function execGit(options) {
+  if (options.args.length === 0) {
+    throw new Error("execGit requires a git argument list.");
+  }
+  assertLineEndingsPreserved(options.args);
+  const cwdStatPath = normalizeRepoPath(options.cwd);
+  if (!fs6.existsSync(cwdStatPath) || !fs6.statSync(cwdStatPath).isDirectory()) {
+    throw new Error(`Git working directory does not exist: ${options.cwd}`);
+  }
+  const developerCheckout = options.developerCheckout ?? true;
+  const consent = options.userExplicitConsentToken;
+  assertNeverMutatesDeveloperCheckout({
+    args: options.args,
+    developerCheckout,
+    ...consent !== void 0 ? { userExplicitConsentToken: consent } : {}
+  });
+  const env = scrubGitEnv(options.env ?? process.env);
+  const timeoutMs = options.timeoutMs ?? 3e4;
+  const resolved = options.gitBinary ? null : await resolveGitBinary({
+    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
+    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
+    env,
+    ...options.logger !== void 0 ? { logger: options.logger } : {},
+    timeoutMs
+  });
+  const gitPath = options.gitBinary ?? resolved?.gitPath;
+  if (!gitPath) {
+    throw new GitBinaryNotFoundError("No Git binary was resolved.");
+  }
+  await ensureSupportedGit(gitPath, env, Math.min(timeoutMs, 15e3));
+  const argv = buildGitArgs(options.args);
+  assertLineEndingsPreserved(argv);
+  const started = performance.now();
+  const retries = options.maxLockRetries ?? LOCK_RETRY_DELAYS_MS.length;
+  const statusCommand = isStatusCommand(options.args);
+  if (statusCommand) {
+    for (let attempt2 = 0; attempt2 <= retries; attempt2 += 1) {
+      const held = await indexLockHeld(gitPath, cwdStatPath, env, timeoutMs);
+      if (!held)
+        break;
+      if (attempt2 === retries) {
+        options.logger?.warn(GIT_BUSY_MESSAGE, { command: "status", cwd: cwdStatPath });
+        return busyResult(gitPath, argv, started);
+      }
+      await sleep(LOCK_RETRY_DELAYS_MS[attempt2] ?? 100);
+    }
+  }
+  let attempt = 0;
+  while (true) {
+    const result = await runProcess({
+      binary: gitPath,
+      args: argv,
+      cwd: cwdStatPath,
+      env,
+      timeoutMs,
+      ...options.stdin !== void 0 ? { stdin: options.stdin } : {}
+    });
+    if (result.spawnError?.code === "ENOENT") {
+      throw new GitBinaryNotFoundError(`Git binary was not found: ${gitPath}`);
+    }
+    if (result.spawnError) {
+      throw result.spawnError;
+    }
+    const lockFailure = statusCommand && isIndexLockFailure(result.stderr);
+    if (lockFailure && attempt < retries) {
+      attempt += 1;
+      await sleep(LOCK_RETRY_DELAYS_MS[attempt - 1] ?? 100);
+      continue;
+    }
+    const structured = toResult(gitPath, argv, result, lockFailure);
+    const command = extractSubcommand(options.args).command ?? "git";
+    const fields = {
+      command,
+      exitCode: structured.exitCode === null ? "null" : String(structured.exitCode),
+      durationMs: structured.durationMs,
+      timedOut: structured.timedOut,
+      busy: structured.busyMessage !== null
+    };
+    if (structured.busyMessage || structured.timedOut || structured.exitCode !== null && structured.exitCode !== 0) {
+      options.logger?.warn("git command finished", fields);
+    } else {
+      options.logger?.info("git command finished", fields);
+    }
+    return structured;
+  }
+}
+
+// ../../packages/git-engine/dist/runner/init-repo.js
+import fs7 from "node:fs";
+function requireConsent(token) {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    throw new Error("initializeNewRepo requires an explicit user consent token.");
+  }
+  return trimmed;
+}
+async function runInit(options) {
+  return execGit({
+    args: ["init", "-b", "main"],
+    cwd: options.cwd,
+    userExplicitConsentToken: options.token,
+    developerCheckout: true,
+    ...options.gitBinary !== void 0 ? { gitBinary: options.gitBinary } : {},
+    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
+    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
+    ...options.env !== void 0 ? { env: options.env } : {},
+    ...options.logger !== void 0 ? { logger: options.logger } : {},
+    ...options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}
+  });
+}
+async function initializeNewRepo(options) {
+  const token = requireConsent(options.userExplicitConsentToken);
+  const entries = await fs7.promises.readdir(options.cwd);
+  if (entries.length > 0) {
+    throw new Error(`Refusing to initialize ${options.cwd} because it is not an empty folder.`);
+  }
+  const git4 = await runInit({
+    cwd: options.cwd,
+    token,
+    ...options.gitBinary !== void 0 ? { gitBinary: options.gitBinary } : {},
+    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
+    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
+    ...options.env !== void 0 ? { env: options.env } : {},
+    ...options.logger !== void 0 ? { logger: options.logger } : {},
+    ...options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}
+  });
+  if (git4.exitCode !== 0) {
+    throw new Error(`git init -b main failed: ${git4.stderr || git4.stdout}`);
+  }
+  return { folder: options.cwd, branch: "main", git: git4 };
+}
+
+// ../../packages/git-engine/dist/runner/inspect-folder.js
+import fs8 from "node:fs";
+import path8 from "node:path";
+
+// ../../packages/git-engine/dist/runner/porcelain.js
+function classifyCode(code) {
+  const x2 = code[0] ?? " ";
+  const y2 = code[1] ?? " ";
+  if (x2 === "?" && y2 === "?")
+    return "untracked";
+  if (x2 === "!" && y2 === "!")
+    return "ignored";
+  if (x2 === "U" || y2 === "U" || x2 === "A" && y2 === "A" || x2 === "D" && y2 === "D")
+    return "unmerged";
+  if (x2 === "R" || y2 === "R")
+    return "renamed";
+  if (x2 === "C" || y2 === "C")
+    return "copied";
+  if (x2 === "T" || y2 === "T")
+    return "typechange";
+  if (x2 === "A" || y2 === "A")
+    return "added";
+  if (x2 === "D" || y2 === "D")
+    return "deleted";
+  return "modified";
+}
+function parsePorcelainZ(text8) {
+  if (text8.length === 0)
+    return [];
+  const records = text8.split("\0");
+  if (records[records.length - 1] === "")
+    records.pop();
+  const files = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index] ?? "";
+    if (record.length < 3)
+      continue;
+    const code = record.slice(0, 2);
+    const current = record.slice(3);
+    const kind = classifyCode(code);
+    let originalPath = null;
+    if (kind === "renamed" || kind === "copied") {
+      index += 1;
+      originalPath = records[index] ?? null;
+    }
+    files.push({
+      code,
+      path: current.replaceAll("\\", "/"),
+      originalPath: originalPath?.replaceAll("\\", "/") ?? null,
+      kind
+    });
+  }
+  files.sort((left, right) => left.path.localeCompare(right.path));
+  return files;
+}
+
+// ../../packages/git-engine/dist/runner/inspect-folder.js
+var PRIMARY_PRIORITY = [
+  "git_mid_operation",
+  "git_unborn",
+  "git_detached_head",
+  "git_dirty",
+  "git_clean",
+  "other_vcs",
+  "files_no_git",
+  "empty",
+  "synced_or_network_folder",
+  "missing_git_identity",
+  "shallow_clone"
+];
+var MARKERS = [
+  { name: "MERGE_HEAD", kind: "merge" },
+  { name: "rebase-merge", kind: "rebase" },
+  { name: "rebase-apply", kind: "rebase" },
+  { name: "CHERRY_PICK_HEAD", kind: "cherry_pick" },
+  { name: "REVERT_HEAD", kind: "revert" }
+];
+function choosePrimary(matched) {
+  for (const state of PRIMARY_PRIORITY) {
+    if (matched.has(state))
+      return state;
+  }
+  return "empty";
+}
+function actionsFor(primary, identityMissing) {
+  const actions = [];
+  switch (primary) {
+    case "empty":
+      actions.push("Silent git init");
+      break;
+    case "files_no_git":
+      actions.push("Set up Git here", WORK_ON_A_COPY_OFFER);
+      break;
+    case "git_dirty":
+      actions.push("Include my changes", "Start from my last commit", "Let me commit first");
+      break;
+    case "git_unborn":
+      actions.push("Review baseline commit");
+      break;
+    case "git_mid_operation":
+      actions.push(MID_OPERATION_ACTION);
+      break;
+    case "git_detached_head":
+      actions.push("Pick a branch", "Create harness-base branch");
+      break;
+    case "other_vcs":
+      actions.push(WORK_ON_A_COPY_OFFER);
+      break;
+    case "synced_or_network_folder":
+      actions.push("Continue", "Move project");
+      break;
+    case "missing_git_identity":
+      actions.push("Prompt for user.name and user.email");
+      break;
+    case "git_clean":
+    case "shallow_clone":
+      break;
+    default:
+      break;
+  }
+  if (identityMissing && primary !== "missing_git_identity") {
+    actions.push("Prompt for user.name and user.email");
+  }
+  return actions;
+}
+function detectSyncWarning(folder, env) {
+  const kinds = /* @__PURE__ */ new Set();
+  const unc = isUncPath(folder);
+  if (unc)
+    kinds.add("unc");
+  for (const root of [env.OneDrive, env.OneDriveCommercial, env.OneDriveConsumer]) {
+    if (typeof root === "string" && root.trim() && pathIsInside(folder, root))
+      kinds.add("onedrive");
+  }
+  const profile = env.USERPROFILE || env.HOME;
+  const insideIcloud = typeof profile === "string" && profile.trim().length > 0 && pathIsInside(folder, path8.join(profile, "iCloudDrive"));
+  if (insideIcloud || hasPathSegment(folder, "iCloudDrive"))
+    kinds.add("icloud");
+  if (!unc && fs8.existsSync(folder)) {
+    if (ancestorHasEntry(folder, ".dropbox"))
+      kinds.add("dropbox");
+    if (ancestorHasEntry(folder, ".icloud"))
+      kinds.add("icloud");
+  }
+  if (kinds.size === 0)
+    return null;
+  const ordered = ["dropbox", "icloud", "onedrive", "unc"].filter((kind) => kinds.has(kind));
+  return {
+    kinds: ordered,
+    nonBlocking: true,
+    actions: ["Continue", "Move project"],
+    message: "Sync tools and network folders lock files and slow builds."
+  };
+}
+async function directoryContainsOnlyOsJunk(folder) {
+  let sawJunk = false;
+  let sawReal = false;
+  const walk = async (current) => {
+    const entries = await fs8.promises.readdir(current, { withFileTypes: true });
+    for (const entry2 of entries) {
+      if (entry2.name === ".git" || entry2.name === ".hg")
+        continue;
+      const full = path8.join(current, entry2.name);
+      if (entry2.isDirectory()) {
+        await walk(full);
+        continue;
+      }
+      if (!entry2.isFile())
+        continue;
+      if (isOsJunkName(entry2.name))
+        sawJunk = true;
+      else
+        sawReal = true;
+    }
+  };
+  await walk(folder);
+  return sawJunk && !sawReal;
+}
+function resolvePrintedPath(cwd, printed) {
+  return path8.resolve(cwd, printed.trim().replaceAll('"', ""));
+}
+async function runReadOnly(ctx, args) {
+  if (!commandIsReadOnly(args)) {
+    throw new Error(`inspectWorkspaceFolder refused a non-read-only git command: ${args.join(" ")}`);
+  }
+  return execGit({
+    args,
+    cwd: ctx.folder,
+    env: ctx.env,
+    gitBinary: ctx.gitBinary,
+    timeoutMs: ctx.timeoutMs,
+    developerCheckout: true,
+    ...ctx.logger !== void 0 ? { logger: ctx.logger } : {}
+  });
+}
+function blankIdentity() {
+  return { name: null, email: null, missing: false };
+}
+function buildResult(input) {
+  const primary = choosePrimary(input.matched);
+  const actions = actionsFor(primary, input.identity.missing);
+  if (input.gitBusy)
+    actions.unshift(GIT_BUSY_MESSAGE);
+  if (input.syncWarning) {
+    for (const action of input.syncWarning.actions) {
+      if (!actions.includes(action))
+        actions.push(action);
+    }
+  }
+  return {
+    folder: input.folder,
+    primary,
+    states: FOLDER_STATES.filter((state) => input.matched.has(state)),
+    head: input.head,
+    branch: input.branch,
+    detached: input.detached,
+    dirtyCount: input.dirtyFiles.length,
+    dirtyFiles: input.dirtyFiles,
+    midOperation: input.midOperation,
+    otherVcs: input.otherVcs,
+    syncWarning: input.syncWarning,
+    identity: input.identity,
+    shallow: input.shallow,
+    gitBusy: input.gitBusy,
+    gitBusyMessage: input.gitBusy ? GIT_BUSY_MESSAGE : null,
+    statusReliable: input.statusReliable,
+    onlyOsJunk: input.onlyOsJunk,
+    accessError: input.accessError,
+    gitDir: input.gitDir,
+    actions
+  };
+}
+async function readIdentity(ctx) {
+  const nameResult = await runReadOnly(ctx, ["config", "--get", "user.name"]);
+  const emailResult = await runReadOnly(ctx, ["config", "--get", "user.email"]);
+  const name = nameResult.exitCode === 0 ? nameResult.stdout.trim() : "";
+  const email = emailResult.exitCode === 0 ? emailResult.stdout.trim() : "";
+  const presentName = name.length > 0 ? name : null;
+  const presentEmail = email.length > 0 ? email : null;
+  return {
+    name: presentName,
+    email: presentEmail,
+    missing: presentName === null || presentEmail === null
+  };
+}
+function otherVcsOf(folder) {
+  const systems = [];
+  if (fs8.existsSync(path8.join(folder, ".hg")))
+    systems.push("mercurial");
+  if (fs8.existsSync(path8.join(folder, ".p4config")))
+    systems.push("perforce");
+  if (systems.length === 0)
+    return null;
+  return { systems, offer: WORK_ON_A_COPY_OFFER };
+}
+async function inspectWorkspaceFolder(folder, options = {}) {
+  const env = options.env ?? process.env;
+  const timeoutMs = options.timeoutMs ?? 3e4;
+  const normalizedInput = process.platform === "win32" ? normalizeWindowsPath(folder) : path8.resolve(folder);
+  const syncWarning = detectSyncWarning(folder, env) ?? detectSyncWarning(normalizedInput, env);
+  const exists2 = directoryExists(normalizedInput);
+  if (!exists2) {
+    const matched2 = /* @__PURE__ */ new Set();
+    if (syncWarning)
+      matched2.add("synced_or_network_folder");
+    return buildResult({
+      folder: normalizedInput,
+      matched: matched2,
+      head: null,
+      branch: null,
+      detached: false,
+      dirtyFiles: [],
+      midOperation: null,
+      otherVcs: null,
+      syncWarning,
+      identity: blankIdentity(),
+      shallow: false,
+      gitBusy: false,
+      statusReliable: false,
+      onlyOsJunk: false,
+      accessError: "Folder does not exist or is not a directory.",
+      gitDir: null
+    });
+  }
+  const resolvedFolder = normalizeRepoPath(normalizedInput);
+  const entries = await fs8.promises.readdir(resolvedFolder, { withFileTypes: true });
+  const otherVcs = otherVcsOf(resolvedFolder);
+  const onlyOsJunk = entries.length > 0 && await directoryContainsOnlyOsJunk(resolvedFolder);
+  const gitBinary = options.gitBinary ?? (await resolveGitBinary({
+    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
+    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
+    env,
+    ...options.logger !== void 0 ? { logger: options.logger } : {},
+    timeoutMs
+  })).gitPath;
+  const ctx = {
+    folder: resolvedFolder,
+    env,
+    gitBinary,
+    timeoutMs,
+    ...options.logger !== void 0 ? { logger: options.logger } : {}
+  };
+  const identity = await readIdentity(ctx);
+  const inside = await runReadOnly(ctx, ["rev-parse", "--is-inside-work-tree"]);
+  const isRepo = inside.exitCode === 0 && inside.stdout.trim() === "true";
+  const matched = /* @__PURE__ */ new Set();
+  if (syncWarning)
+    matched.add("synced_or_network_folder");
+  if (identity.missing)
+    matched.add("missing_git_identity");
+  if (otherVcs)
+    matched.add("other_vcs");
+  if (!isRepo) {
+    if (!otherVcs) {
+      if (entries.length === 0)
+        matched.add("empty");
+      else
+        matched.add("files_no_git");
+    }
+    return buildResult({
+      folder: resolvedFolder,
+      matched,
+      head: null,
+      branch: null,
+      detached: false,
+      dirtyFiles: [],
+      midOperation: null,
+      otherVcs,
+      syncWarning,
+      identity,
+      shallow: false,
+      gitBusy: false,
+      statusReliable: true,
+      onlyOsJunk,
+      accessError: null,
+      gitDir: null
+    });
+  }
+  const gitDirResult = await runReadOnly(ctx, ["rev-parse", "--git-dir"]);
+  const gitDir = gitDirResult.exitCode === 0 ? resolvePrintedPath(resolvedFolder, gitDirResult.stdout) : null;
+  const headResult = await runReadOnly(ctx, ["rev-parse", "--verify", "HEAD"]);
+  const unborn = headResult.exitCode !== 0;
+  const head = unborn ? null : headResult.stdout.trim();
+  const symbolic = await runReadOnly(ctx, ["symbolic-ref", "-q", "HEAD"]);
+  const detached = !unborn && symbolic.exitCode !== 0;
+  let branch = null;
+  if (symbolic.exitCode === 0) {
+    const ref = symbolic.stdout.trim();
+    branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+  }
+  const markerNames = [];
+  const kinds = [];
+  for (const marker of MARKERS) {
+    const printed = await runReadOnly(ctx, ["rev-parse", "--git-path", marker.name]);
+    if (printed.exitCode !== 0)
+      continue;
+    const markerPath = resolvePrintedPath(resolvedFolder, printed.stdout);
+    if (fs8.existsSync(markerPath)) {
+      markerNames.push(marker.name);
+      if (!kinds.includes(marker.kind))
+        kinds.push(marker.kind);
+    }
+  }
+  const status = await runReadOnly(ctx, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  const gitBusy = status.busyMessage !== null;
+  const statusReliable = !gitBusy && !status.timedOut && status.exitCode === 0;
+  const dirtyFiles = statusReliable ? parsePorcelainZ(status.stdout) : [];
+  if (dirtyFiles.some((file) => file.kind === "unmerged")) {
+    markerNames.push("unmerged-paths");
+    if (!kinds.includes("conflicts"))
+      kinds.push("conflicts");
+  }
+  const midOperation = kinds.length > 0 ? {
+    active: true,
+    kinds,
+    markers: markerNames,
+    blocked: true,
+    mayFinishOrAbort: false,
+    action: MID_OPERATION_ACTION
+  } : null;
+  const shallowResult = await runReadOnly(ctx, ["rev-parse", "--is-shallow-repository"]);
+  const shallow = shallowResult.exitCode === 0 && shallowResult.stdout.trim() === "true";
+  if (unborn)
+    matched.add("git_unborn");
+  if (detached)
+    matched.add("git_detached_head");
+  if (midOperation)
+    matched.add("git_mid_operation");
+  if (shallow)
+    matched.add("shallow_clone");
+  if (statusReliable && dirtyFiles.length > 0)
+    matched.add("git_dirty");
+  if (statusReliable && dirtyFiles.length === 0 && !unborn && !detached && !midOperation)
+    matched.add("git_clean");
+  if (gitBusy && !unborn && !detached && !midOperation && !matched.has("git_dirty") && !matched.has("git_clean")) {
+    matched.add("git_clean");
+  }
+  return buildResult({
+    folder: resolvedFolder,
+    matched,
+    head,
+    branch,
+    detached,
+    dirtyFiles,
+    midOperation,
+    otherVcs,
+    syncWarning,
+    identity,
+    shallow,
+    gitBusy,
+    statusReliable: statusReliable && !gitBusy,
+    onlyOsJunk,
+    accessError: null,
+    gitDir
+  });
+}
+
+// ../../packages/git-engine/dist/runner/work-on-copy.js
+import crypto3 from "node:crypto";
+import fs9 from "node:fs";
+import path9 from "node:path";
+
+// ../../packages/git-engine/dist/safety-scan/scanner.js
+import { lstat as lstat2, readFile as readFile2, writeFile as writeFile3 } from "node:fs/promises";
+import path13 from "node:path";
+
+// ../../packages/git-engine/dist/safety-scan/diff-text.js
+function unquoteGit(token) {
+  if (token.length >= 2 && token.startsWith('"') && token.endsWith('"')) {
+    return token.slice(1, -1).replaceAll('\\"', '"').replaceAll("\\\\", "\\");
+  }
+  return token;
+}
+function splitGitTokens(body) {
+  const tokens = [];
+  let current = "";
+  let quoted = false;
+  for (let index = 0; index < body.length; index += 1) {
+    const character = body[index];
+    if (character === '"') {
+      quoted = !quoted;
+      current += character;
+      continue;
+    }
+    if (character === " " && !quoted) {
+      if (current.length > 0)
+        tokens.push(current);
+      current = "";
+      continue;
+    }
+    current += character ?? "";
+  }
+  if (current.length > 0)
+    tokens.push(current);
+  return tokens;
+}
+function diffPath(header) {
+  const body = header.slice("diff --git ".length).trim();
+  const parts = splitGitTokens(body);
+  const right = parts[1] ?? parts[0] ?? "unknown";
+  return unquoteGit(right).replace(/^(?:a|b)\//, "");
+}
+function parseUnifiedDiff(diff) {
+  const files = [];
+  let current;
+  let nextLine = 1;
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith("diff --git ")) {
+      if (current)
+        files.push(current);
+      current = { path: diffPath(line), added: [], binary: false };
+      nextLine = 1;
+      continue;
+    }
+    if (!current)
+      continue;
+    if (line.startsWith("Binary files ")) {
+      current.binary = true;
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      const start = hunk?.[1];
+      nextLine = start ? Number(start) : 1;
+      continue;
+    }
+    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("index ") || line.startsWith("new file") || line.startsWith("deleted file") || line.startsWith("similarity ") || line.startsWith("rename ") || line.startsWith("old mode") || line.startsWith("new mode")) {
+      continue;
+    }
+    if (line.startsWith("+")) {
+      current.added.push({ line: nextLine, text: line.slice(1) });
+      nextLine += 1;
+      continue;
+    }
+    if (line.startsWith("-") || line.startsWith("\\"))
+      continue;
+    if (line.startsWith(" "))
+      nextLine += 1;
+  }
+  if (current)
+    files.push(current);
+  return files;
+}
+function splitNulPaths(stdout) {
+  return stdout.split("\0").filter((item) => item.length > 0);
+}
+
+// ../../packages/git-engine/dist/safety-scan/fs-io.js
+import { lstat, open, readdir, readlink } from "node:fs/promises";
+function createNodeIo() {
+  return {
+    async lstat(absolutePath) {
+      return lstat(absolutePath);
+    },
+    async readlink(absolutePath) {
+      return readlink(absolutePath);
+    },
+    async readdir(absolutePath) {
+      return readdir(absolutePath);
+    },
+    async readPrefix(absolutePath, maxBytes) {
+      if (maxBytes <= 0)
+        return Buffer.alloc(0);
+      const handle = await open(absolutePath, "r");
+      try {
+        const buffer = Buffer.alloc(maxBytes);
+        const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+        return buffer.subarray(0, bytesRead);
+      } finally {
+        await handle.close();
+      }
+    }
+  };
+}
+
+// ../../packages/git-engine/dist/safety-scan/git-runner.js
+import path10 from "node:path";
+
+// ../../packages/git-engine/dist/safety-scan/types.js
+var LARGE_FILE_BYTES = 50 * 1024 * 1024;
+var TEXT_SCAN_LIMIT_BYTES = 50 * 1024 * 1024;
+var BINARY_SNIFF_BYTES = 8 * 1024;
+var MIN_VAULT_SECRET_LENGTH = 8;
+var DEFAULT_COMMAND_TIMEOUT_MS = 3e4;
+var MAX_WALK_ENTRIES = 2e5;
+var GitSafetyError = class extends Error {
+  exitCode;
+  constructor(message, exitCode = null) {
+    super(message);
+    this.name = "GitSafetyError";
+    this.exitCode = exitCode;
+  }
+};
+var REVIEW_BANNER = "these look like secrets and will not be committed";
+var BUILD_DIRECTORY_NAMES = [
+  "node_modules",
+  ".venv",
+  "vendor",
+  "target",
+  "dist",
+  "build",
+  ".next"
+];
+var JUNK_FILE_NAMES = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+// ../../packages/git-engine/dist/safety-scan/git-runner.js
+function createDefaultGitRunner(gitBinary) {
+  return {
+    async execGit(args, options) {
+      const consent = options.userExplicitConsentToken;
+      const result = await execGit({
+        args,
+        cwd: options.cwd,
+        timeoutMs: options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+        ...options.env !== void 0 ? { env: { ...options.env } } : {},
+        ...consent !== void 0 ? { userExplicitConsentToken: consent } : {},
+        ...gitBinary !== void 0 ? { gitBinary } : {}
+      });
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        durationMs: result.durationMs
+      };
+    }
+  };
+}
+async function resolveGitPath(git4, repoRoot, gitPath) {
+  const result = await git4.execGit(["rev-parse", "--git-path", gitPath], {
+    cwd: repoRoot,
+    timeoutMs: 1e4
+  });
+  if (result.exitCode !== 0)
+    return void 0;
+  const line = result.stdout.trim().split(/\r?\n/)[0] ?? "";
+  if (!line)
+    return void 0;
+  return path10.resolve(repoRoot, line);
+}
+
+// ../../packages/git-engine/dist/safety-scan/gitignore.js
+function escapeLiteral(value) {
+  return value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+}
+function globBodyToRegExp(body) {
+  let source = "";
+  for (let index = 0; index < body.length; index += 1) {
+    const character = body[index];
+    if (character === "*") {
+      if (body[index + 1] === "*") {
+        if (body[index + 2] === "/") {
+          source += "(?:.*/)?";
+          index += 2;
+          continue;
+        }
+        source += ".*";
+        index += 1;
+        continue;
+      }
+      source += "[^/]*";
+      continue;
+    }
+    if (character === "?") {
+      source += "[^/]";
+      continue;
+    }
+    if (character === "[") {
+      const end = body.indexOf("]", index + 1);
+      if (end > index + 1) {
+        source += `[${body.slice(index + 1, end)}]`;
+        index = end;
+        continue;
+      }
+    }
+    source += escapeLiteral(character ?? "");
+  }
+  return source;
+}
+function parseIgnoreText(text8) {
+  const patterns = [];
+  for (const rawLine of text8.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("\\#"))
+      continue;
+    let working = line;
+    let negation = false;
+    if (working.startsWith("!")) {
+      negation = true;
+      working = working.slice(1);
+    }
+    let directoryOnly = false;
+    if (working.endsWith("/")) {
+      directoryOnly = true;
+      working = working.slice(0, -1);
+    }
+    if (!working)
+      continue;
+    const anchored = working.startsWith("/") || working.slice(1).includes("/");
+    if (working.startsWith("/"))
+      working = working.slice(1);
+    const body = globBodyToRegExp(working);
+    const wrapped = anchored ? `^${body}(?:/.*)?$` : `(?:^|/)${body}(?:/.*)?$`;
+    patterns.push({
+      negation,
+      directoryOnly,
+      regex: new RegExp(wrapped)
+    });
+  }
+  return patterns;
+}
+var IgnoreRules = class {
+  patterns;
+  constructor(text8) {
+    this.patterns = parseIgnoreText(text8);
+  }
+  ignores(relativePath, isDirectory) {
+    const value = relativePath.replaceAll("\\", "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
+    if (!value || value === ".")
+      return false;
+    let ignored = false;
+    for (const pattern2 of this.patterns) {
+      if (!pattern2.regex.test(value))
+        continue;
+      const nested = value.includes("/");
+      if (pattern2.directoryOnly && !isDirectory && !nested)
+        continue;
+      ignored = !pattern2.negation;
+    }
+    return ignored;
+  }
+};
+function normalizeIgnoreLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("!"))
+    return trimmed;
+  return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
+}
+function unifiedDiff(before, after, fileName = ".gitignore") {
+  if (before.replaceAll("\r\n", "\n") === after.replaceAll("\r\n", "\n"))
+    return "";
+  const left = before.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
+  const right = after.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
+  if (before.trim() === "" && after.trim() === "")
+    return "";
+  const leftLines = before.trim() === "" ? [] : left;
+  const rightLines = after.trim() === "" ? [] : right;
+  let start = 0;
+  while (start < leftLines.length && start < rightLines.length && leftLines[start] === rightLines[start]) {
+    start += 1;
+  }
+  let leftEnd = leftLines.length;
+  let rightEnd = rightLines.length;
+  while (leftEnd > start && rightEnd > start && leftLines[leftEnd - 1] === rightLines[rightEnd - 1]) {
+    leftEnd -= 1;
+    rightEnd -= 1;
+  }
+  const oldCount = leftEnd - start;
+  const newCount = rightEnd - start;
+  const oldStart = oldCount === 0 ? start : start + 1;
+  const newStart = newCount === 0 ? start : start + 1;
+  const lines2 = [
+    `--- a/${fileName}`,
+    `+++ b/${fileName}`,
+    `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`
+  ];
+  for (let index = start; index < leftEnd; index += 1) {
+    lines2.push(`-${leftLines[index] ?? ""}`);
+  }
+  for (let index = start; index < rightEnd; index += 1) {
+    lines2.push(`+${rightLines[index] ?? ""}`);
+  }
+  return `${lines2.join("\n")}
+`;
+}
+
+// ../../packages/git-engine/dist/safety-scan/gitleaks.js
+import { mkdtemp as mkdtemp2, mkdir, readFile, rm as rm2, symlink, writeFile as writeFile2, copyFile } from "node:fs/promises";
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { tmpdir as tmpdir2 } from "node:os";
+import path12 from "node:path";
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
+
+// ../../packages/git-engine/dist/safety-scan/process-run.js
+import { spawn as spawn5 } from "node:child_process";
+var OUTPUT_CAP = 1e6;
+function spawnCollect(command, args, options) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn5(command, [...args], {
+      cwd: options.cwd,
+      env: options.env,
+      shell: false,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutLength = 0;
+    let stderrLength = 0;
+    let settled = false;
+    const finish = (result) => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    child.stdout?.on("data", (chunk) => {
+      if (stdoutLength >= OUTPUT_CAP)
+        return;
+      stdoutChunks.push(chunk);
+      stdoutLength += chunk.length;
+    });
+    child.stderr?.on("data", (chunk) => {
+      if (stderrLength >= OUTPUT_CAP)
+        return;
+      stderrChunks.push(chunk);
+      stderrLength += chunk.length;
+    });
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        durationMs: Date.now() - started,
+        timedOut: true
+      });
+    }, options.timeoutMs);
+    child.on("error", () => {
+      finish({
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        durationMs: Date.now() - started,
+        timedOut: false
+      });
+    });
+    child.on("close", (code) => {
+      finish({
+        exitCode: code,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8").slice(0, OUTPUT_CAP),
+        stderr: Buffer.concat(stderrChunks).toString("utf8").slice(0, OUTPUT_CAP),
+        durationMs: Date.now() - started,
+        timedOut: false
+      });
+    });
+  });
+}
+function scrubbedEnv(extra) {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === "string")
+      env[key] = value;
+  }
+  env.GIT_TERMINAL_PROMPT = "0";
+  if (extra) {
+    for (const [key, value] of Object.entries(extra)) {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
+// ../../packages/git-engine/dist/safety-scan/paths.js
+import path11 from "node:path";
+function toPosix(value) {
+  return value.replaceAll("\\", "/");
+}
+function relativePosix(root, absolutePath) {
+  return toPosix(path11.relative(root, absolutePath));
+}
+function isInsideRoot(root, candidate) {
+  const relative = path11.relative(path11.resolve(root), path11.resolve(candidate));
+  if (relative === "")
+    return true;
+  if (relative.startsWith(".."))
+    return false;
+  if (path11.isAbsolute(relative))
+    return false;
+  return true;
+}
+function assertRevision(revision) {
+  if (revision.length === 0 || revision.length > 200) {
+    throw new Error("invalid git revision");
+  }
+  if (revision.startsWith("-") || /[\0\r\n]/.test(revision)) {
+    throw new Error("invalid git revision");
+  }
+  if (!/^[A-Za-z0-9._/^~:@-]+$/.test(revision)) {
+    throw new Error("invalid git revision");
+  }
+}
+function isFixturePath2(relativePath) {
+  const value = toPosix(relativePath);
+  if (/(^|\/)(tests?|__tests__|fixtures?|testdata|__fixtures__)(\/|$)/.test(value)) {
+    return true;
+  }
+  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(value))
+    return true;
+  if (/\.(?:test|spec)\.py$/.test(value))
+    return true;
+  return false;
+}
+function basenamePosix(relativePath) {
+  const value = toPosix(relativePath);
+  const slash = value.lastIndexOf("/");
+  return slash === -1 ? value : value.slice(slash + 1);
+}
+
+// ../../packages/git-engine/dist/safety-scan/secret-rules.js
+var FIXTURE_MARKER = ["test-fixture", "-not-secret"].join("");
+function joined(...parts) {
+  return parts.join("");
+}
+function isPlaceholder(value) {
+  return /replace_me|change_?me|placeholder|example|dummy|sample|not[_-]?a[_-]?real|your[_-]?key|x{4,}|<[^>\n]+>/i.test(value);
+}
+function redactPreview(secret) {
+  const livePrefix2 = joined("sk", "_live_");
+  const prefix = secret.startsWith(livePrefix2) && secret.length > livePrefix2.length + 4 ? livePrefix2 : "";
+  if (secret.length - prefix.length < 6)
+    return "****";
+  return `${prefix}****...****`;
+}
+function shannonEntropy(value) {
+  if (value.length === 0)
+    return 0;
+  const counts = /* @__PURE__ */ new Map();
+  for (const character of value) {
+    counts.set(character, (counts.get(character) ?? 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const probability = count / value.length;
+    entropy -= probability * Math.log2(probability);
+  }
+  return entropy;
+}
+function secretPatterns() {
+  const specs = [
+    ["stripe-live", joined("sk", "_live_", "[A-Za-z0-9_]{8,}"), false, false],
+    ["stripe-test", joined("sk", "_test_", "[A-Za-z0-9_]{16,}"), true, true],
+    ["anthropic", joined("sk-ant", "-", "[A-Za-z0-9_\\-]{8,}"), true, true],
+    ["openai-proj", joined("sk-proj", "-", "[A-Za-z0-9_\\-]{8,}"), true, true],
+    ["openrouter", joined("sk-or-v1", "-", "[A-Za-z0-9_\\-]{8,}"), true, true],
+    ["google-api", "AIza[0-9A-Za-z_\\-]{20,}", true, true],
+    ["github-pat", "github_pat_[A-Za-z0-9_]{16,}", true, true],
+    ["github-token", joined("ghp", "_[A-Za-z0-9]{16,}"), true, true],
+    ["github-oauth", joined("gho", "_[A-Za-z0-9]{16,}"), true, true],
+    ["aws-access-key", joined("AK", "IA", "[0-9A-Z]{16}"), true, true],
+    [
+      "bearer-jwt",
+      "Bearer[ \\t]+[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}",
+      true,
+      true
+    ]
+  ];
+  return specs.map(([id, source, suppressible, allowPlaceholder]) => ({
+    id,
+    expression: new RegExp(source, "g"),
+    suppressible,
+    allowPlaceholder
+  }));
+}
+function pemBlockPattern() {
+  const begin = joined("-----", "BEGIN", " ", "PRIVATE", " ", "KEY-----");
+  const end = joined("-----", "END", " ", "PRIVATE", " ", "KEY-----");
+  return new RegExp(`${begin}[\\s\\S]{0,400}?${end}`, "g");
+}
+function lineNumberAt(text8, index) {
+  let line = 1;
+  const end = Math.min(index, text8.length);
+  for (let cursor2 = 0; cursor2 < end; cursor2 += 1) {
+    if (text8.charCodeAt(cursor2) === 10)
+      line += 1;
+  }
+  return line;
+}
+function markerNear(lines2, lineNumber) {
+  const index = lineNumber - 1;
+  const current = lines2[index] ?? "";
+  const previous = index > 0 ? lines2[index - 1] ?? "" : "";
+  if (current.includes(FIXTURE_MARKER) || previous.includes(FIXTURE_MARKER))
+    return true;
+  const head = lines2.slice(0, 15).join("\n");
+  return head.includes(FIXTURE_MARKER);
+}
+function pushHit(hits, seen, hit) {
+  const key = `${hit.line}\0${hit.ruleId}`;
+  if (seen.has(key))
+    return;
+  seen.add(key);
+  hits.push(hit);
+}
+function encodedForms(value) {
+  const base64 = Buffer.from(value, "utf8").toString("base64");
+  const url = encodeURIComponent(value);
+  const forms = [{ id: "vault-raw", form: value }];
+  if (base64 !== value)
+    forms.push({ id: "vault-base64", form: base64 });
+  if (url !== value)
+    forms.push({ id: "vault-url", form: url });
+  return forms;
+}
+function scanVault(text8, vaultSecrets, hits, seen) {
+  for (const secret of vaultSecrets) {
+    if (secret.value.length < MIN_VAULT_SECRET_LENGTH)
+      continue;
+    for (const form of encodedForms(secret.value)) {
+      let from = 0;
+      while (from <= text8.length) {
+        const index = text8.indexOf(form.form, from);
+        if (index === -1)
+          break;
+        const line = lineNumberAt(text8, index);
+        pushHit(hits, seen, {
+          line,
+          rule: form.id,
+          ruleId: form.id,
+          preview: "****...****",
+          suppressible: false
+        });
+        from = index + form.form.length;
+      }
+    }
+  }
+}
+var BENIGN_ASSIGNMENT = /integrity|checksum|sha-?256|sha-?1|hash|etag|digest|commit|revision|sri/i;
+function isHighEntropyToken(value) {
+  if (value.length < 20 || value.length > 200)
+    return false;
+  if (isPlaceholder(value))
+    return false;
+  if (!/^[A-Za-z0-9+/=_-]+$/.test(value))
+    return false;
+  if (/^[0-9a-f]{40}$/i.test(value) || /^[0-9a-f]{64}$/i.test(value))
+    return false;
+  return shannonEntropy(value) >= 4;
+}
+function scanAssignments(text8, hits, seen) {
+  const lines2 = text8.split(/\r?\n/);
+  const assignment = /^\s*(?:export\s+)?(?:(?:const|let|var)\s+)?["']?([A-Za-z_][\w.-]{0,80})["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{20,200})["']?\s*$/;
+  for (let index = 0; index < lines2.length; index += 1) {
+    const line = lines2[index] ?? "";
+    const match = assignment.exec(line);
+    const name = match?.[1];
+    const value = match?.[2];
+    if (!name || !value)
+      continue;
+    if (BENIGN_ASSIGNMENT.test(name))
+      continue;
+    if (!isHighEntropyToken(value))
+      continue;
+    pushHit(hits, seen, {
+      line: index + 1,
+      rule: "high-entropy",
+      ruleId: "high-entropy",
+      preview: redactPreview(value),
+      suppressible: true
+    });
+  }
+}
+function scanPatterns(text8, hits, seen) {
+  for (const pattern2 of secretPatterns()) {
+    const expression = new RegExp(pattern2.expression.source, "g");
+    for (const match of text8.matchAll(expression)) {
+      const value = match[0] ?? "";
+      if (!value)
+        continue;
+      if (pattern2.allowPlaceholder && isPlaceholder(value))
+        continue;
+      const index = match.index ?? 0;
+      pushHit(hits, seen, {
+        line: lineNumberAt(text8, index),
+        rule: pattern2.id,
+        ruleId: pattern2.id,
+        preview: redactPreview(value),
+        suppressible: pattern2.suppressible
+      });
+    }
+  }
+  const pem = pemBlockPattern();
+  for (const match of text8.matchAll(pem)) {
+    const value = match[0] ?? "";
+    if (!value)
+      continue;
+    const index = match.index ?? 0;
+    pushHit(hits, seen, {
+      line: lineNumberAt(text8, index),
+      rule: "pem-private-key",
+      ruleId: "pem-private-key",
+      preview: "****...****",
+      suppressible: true
+    });
+  }
+  scanBasicAuth(text8, hits, seen);
+}
+function scanBasicAuth(text8, hits, seen) {
+  const expression = /[a-z][a-z0-9+.-]*:\/\/([^/\s:@]{1,80}):([^/\s@]{8,})@/gi;
+  for (const match of text8.matchAll(expression)) {
+    const secret = match[2] ?? "";
+    if (!secret || isPlaceholder(secret) || shannonEntropy(secret) < 3.5)
+      continue;
+    const index = match.index ?? 0;
+    pushHit(hits, seen, {
+      line: lineNumberAt(text8, index),
+      rule: "url-basic-auth",
+      ruleId: "url-basic-auth",
+      preview: "****...****",
+      suppressible: true
+    });
+  }
+}
+function scanTextContent(input) {
+  const hits = [];
+  const seen = /* @__PURE__ */ new Set();
+  scanVault(input.text, input.vaultSecrets, hits, seen);
+  if (input.allowPatterns)
+    scanPatterns(input.text, hits, seen);
+  if (input.allowEntropy)
+    scanAssignments(input.text, hits, seen);
+  if (!isFixturePath2(input.relativePath)) {
+    return hits;
+  }
+  const lines2 = input.text.split(/\r?\n/);
+  return hits.filter((hit) => {
+    if (!hit.suppressible)
+      return true;
+    return !markerNear(lines2, hit.line);
+  });
+}
+var PKCS12_OID = Buffer.from([42, 134, 72, 134, 247, 13, 1, 12]);
+function isKeystoreMagic(prefix) {
+  if (prefix.length >= 4) {
+    const jks = prefix[0] === 254 && prefix[1] === 237 && prefix[2] === 254 && prefix[3] === 237;
+    const jceks = prefix[0] === 206 && prefix[1] === 206 && prefix[2] === 206 && prefix[3] === 206;
+    if (jks || jceks)
+      return true;
+  }
+  return prefix.includes(PKCS12_OID);
+}
+function isPrivateKeyFileName(fileName) {
+  const lower = fileName.toLowerCase();
+  if (lower === "id_rsa" || lower === "id_ed25519" || lower === "id_ecdsa" || lower === "id_dsa") {
+    return true;
+  }
+  return lower.endsWith(".pem") || lower.endsWith(".key") || lower.endsWith(".p12") || lower.endsWith(".pfx") || lower.endsWith(".jks") || lower.endsWith(".keystore");
+}
+function isEnvSecretFileName(fileName) {
+  const lower = fileName.toLowerCase();
+  if (lower === ".env.example" || lower === ".env.sample" || lower === ".env.template") {
+    return false;
+  }
+  return lower === ".env" || lower.startsWith(".env.");
+}
+function canonicalJunkName(fileName) {
+  switch (fileName.toLowerCase()) {
+    case ".ds_store":
+      return ".DS_Store";
+    case "thumbs.db":
+      return "Thumbs.db";
+    case "desktop.ini":
+      return "desktop.ini";
+    default:
+      return void 0;
+  }
+}
+function maskWithRedactor(preview, redact3) {
+  if (!redact3)
+    return preview;
+  try {
+    const masked = redact3(preview);
+    if (typeof masked === "string" && masked.length > 0)
+      return masked;
+  } catch {
+    return preview;
+  }
+  return preview;
+}
+
+// ../../packages/git-engine/dist/safety-scan/gitleaks.js
+function joined2(...parts) {
+  return parts.join("");
+}
+function absentGitleaks() {
+  return {
+    available: false,
+    exitCode: null,
+    outcome: "absent",
+    repairSignal: false,
+    timedOut: false
+  };
+}
+function cleanGitleaks(available, exitCode = 0) {
+  return {
+    available,
+    exitCode,
+    outcome: "clean",
+    repairSignal: false,
+    timedOut: false
+  };
+}
+async function exists(file) {
+  try {
+    await access(file, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function resolveGitleaksBinary(explicit) {
+  if (explicit !== void 0) {
+    return explicit.length > 0 && await exists(explicit) ? explicit : void 0;
+  }
+  const names = process.platform === "win32" ? ["gitleaks.exe"] : ["gitleaks"];
+  const candidates = [];
+  const fromEnv = process.env.EF_HARNESS_GITLEAKS;
+  if (typeof fromEnv === "string" && fromEnv.length > 0)
+    candidates.push(fromEnv);
+  const resources = electronResourcesPath();
+  if (resources) {
+    for (const name of names) {
+      candidates.push(path12.join(resources, "gitleaks", name));
+      candidates.push(path12.join(resources, name));
+    }
+  }
+  for (const candidate of candidates) {
+    if (await exists(candidate))
+      return candidate;
+  }
+  return void 0;
+}
+function electronResourcesPath() {
+  const candidate = process;
+  return typeof candidate.resourcesPath === "string" ? candidate.resourcesPath : void 0;
+}
+function livePrefix() {
+  return joined2("sk", "_live_");
+}
+function readField(record, key) {
+  const value = record[key];
+  return typeof value === "string" ? value : "";
+}
+function readLine(record) {
+  const value = record.StartLine ?? record.startLine ?? record.Line;
+  const line = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(line) || line < 1)
+    return 1;
+  return Math.floor(line);
+}
+function asRecords(parsed) {
+  if (Array.isArray(parsed)) {
+    return parsed.filter((item) => !!item && typeof item === "object");
+  }
+  if (!parsed || typeof parsed !== "object")
+    return void 0;
+  const record = parsed;
+  const nested = record.findings ?? record.Leaks ?? record.leaks;
+  if (!Array.isArray(nested))
+    return void 0;
+  return nested.filter((item) => !!item && typeof item === "object");
+}
+function hitFromRecord(record, vaultSecrets, pathMap) {
+  const rawFile = readField(record, "File") || readField(record, "file");
+  const mapped = pathMap.get(rawFile) ?? pathMap.get(path12.normalize(rawFile)) ?? rawFile;
+  const file = mapped.replaceAll("\\", "/").replace(/^\.\/+/, "");
+  if (!file)
+    return void 0;
+  const secret = readField(record, "Secret") || readField(record, "Match") || readField(record, "secret");
+  const rule = readField(record, "RuleID") || readField(record, "rule") || "gitleaks";
+  const vault3 = vaultSecrets.some((item) => item.value.length >= 8 && secret.includes(item.value));
+  const live = secret.startsWith(livePrefix());
+  const preview = secret.length > 0 ? redactPreview(secret) : "****...****";
+  return {
+    file,
+    line: readLine(record),
+    ruleId: rule.startsWith("gitleaks:") ? rule : `gitleaks:${rule}`,
+    preview,
+    suppressible: !live && !vault3
+  };
+}
+async function runGitleaksDetect(input) {
+  const reportPath = path12.join(tmpdir2(), `ef-gitleaks-${process.pid}-${randomBytes2(8).toString("hex")}.json`);
+  const args = [
+    ...input.argsPrefix ?? [],
+    "detect",
+    "--no-git",
+    "--source",
+    input.source,
+    "--report-format",
+    "json",
+    "--report-path",
+    reportPath
+  ];
+  try {
+    const result = await spawnCollect(input.command, args, {
+      cwd: tmpdir2(),
+      timeoutMs: input.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+      env: scrubbedEnv(input.env)
+    });
+    if (result.timedOut || result.exitCode === null || result.exitCode > 1) {
+      return {
+        status: {
+          available: true,
+          exitCode: result.exitCode,
+          outcome: "crashed",
+          repairSignal: true,
+          timedOut: result.timedOut
+        },
+        hits: []
+      };
+    }
+    if (result.exitCode === 0) {
+      return { status: cleanGitleaks(true, 0), hits: [] };
+    }
+    let parsed;
+    try {
+      const text8 = await readFile(reportPath, "utf8");
+      parsed = JSON.parse(text8);
+    } catch {
+      return {
+        status: {
+          available: true,
+          exitCode: result.exitCode,
+          outcome: "crashed",
+          repairSignal: true,
+          timedOut: false
+        },
+        hits: []
+      };
+    }
+    const records = asRecords(parsed);
+    if (!records) {
+      return {
+        status: {
+          available: true,
+          exitCode: result.exitCode,
+          outcome: "crashed",
+          repairSignal: true,
+          timedOut: false
+        },
+        hits: []
+      };
+    }
+    const pathMap = input.pathMap ?? /* @__PURE__ */ new Map();
+    const hits = [];
+    for (const record of records) {
+      const hit = hitFromRecord(record, input.vaultSecrets ?? [], pathMap);
+      if (hit)
+        hits.push(hit);
+    }
+    return {
+      status: {
+        available: true,
+        exitCode: 1,
+        outcome: hits.length > 0 ? "findings" : "clean",
+        repairSignal: false,
+        timedOut: false
+      },
+      hits
+    };
+  } finally {
+    await rm2(reportPath, { force: true });
+  }
+}
+async function stageFiles(input) {
+  const directory = await mkdtemp2(path12.join(tmpdir2(), "ef-gitleaks-stage-"));
+  const pathMap = /* @__PURE__ */ new Map();
+  for (const relative of input.relativeFiles) {
+    const from = path12.join(input.root, relative);
+    const to = path12.join(directory, relative);
+    await mkdir(path12.dirname(to), { recursive: true });
+    try {
+      await symlink(from, to, "file");
+    } catch {
+      await copyFile(from, to);
+    }
+    pathMap.set(to, relative.replaceAll("\\", "/"));
+    pathMap.set(path12.resolve(to), relative.replaceAll("\\", "/"));
+    pathMap.set(relative.replaceAll("\\", "/"), relative.replaceAll("\\", "/"));
+  }
+  return {
+    directory,
+    pathMap,
+    cleanup: async () => {
+      await rm2(directory, { recursive: true, force: true });
+    }
+  };
+}
+async function writeDiffStage(files) {
+  const directory = await mkdtemp2(path12.join(tmpdir2(), "ef-gitleaks-diff-"));
+  const pathMap = /* @__PURE__ */ new Map();
+  for (const file of files) {
+    const relative = file.path.replaceAll("\\", "/");
+    const to = path12.join(directory, relative);
+    await mkdir(path12.dirname(to), { recursive: true });
+    await writeFile2(to, file.text, "utf8");
+    pathMap.set(to, relative);
+    pathMap.set(path12.resolve(to), relative);
+    pathMap.set(relative, relative);
+  }
+  return {
+    directory,
+    pathMap,
+    cleanup: async () => {
+      await rm2(directory, { recursive: true, force: true });
+    }
+  };
+}
+
+// ../../packages/git-engine/dist/safety-scan/proposal.js
+var STACK_LINES = {
+  node: ["node_modules/", "dist/", "build/", ".next/", "coverage/"],
+  python: [".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", "dist/", "build/"],
+  rust: ["target/"],
+  go: ["vendor/", "bin/"]
+};
+var JUNK_ORDER = [".DS_Store", "Thumbs.db", "desktop.ini"];
+function unique(lines2) {
+  const seen = /* @__PURE__ */ new Set();
+  const result = [];
+  for (const line of lines2) {
+    const key = normalizeIgnoreLine(line);
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    result.push(line);
+  }
+  return result;
+}
+function existingKeys(text8) {
+  const keys = /* @__PURE__ */ new Set();
+  for (const line of text8.split(/\r?\n/)) {
+    const key = normalizeIgnoreLine(line);
+    if (key)
+      keys.add(key);
+  }
+  return keys;
+}
+function buildGitignoreProposal(facts) {
+  const desired = [];
+  for (const stack of facts.stacks) {
+    desired.push(...STACK_LINES[stack]);
+  }
+  if (facts.foundEnv) {
+    desired.push(".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template");
+  }
+  if (facts.foundKeys) {
+    desired.push("*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ed25519");
+  }
+  for (const name of JUNK_ORDER) {
+    if (facts.junkNames.includes(name))
+      desired.push(name);
+  }
+  for (const directory of facts.buildDirs) {
+    desired.push(directory.endsWith("/") ? directory : `${directory}/`);
+  }
+  for (const file of facts.largeFiles) {
+    desired.push(file);
+  }
+  const present = existingKeys(facts.existingGitignore);
+  const suppressed = new Set((facts.suppressedLines ?? []).map((line) => normalizeIgnoreLine(line)));
+  const additions = unique(desired).filter((line) => {
+    const key = normalizeIgnoreLine(line);
+    if (present.has(key))
+      return false;
+    if (suppressed.has(key))
+      return false;
+    return true;
+  });
+  const proposedText = composeGitignore(facts.existingGitignore, additions);
+  return {
+    stack: [...facts.stacks],
+    existingText: facts.existingGitignore,
+    additions,
+    proposedText,
+    proposedGitignoreDiff: unifiedDiff(facts.existingGitignore, proposedText),
+    secretsNotCommitted: [...facts.secretPaths],
+    reviewBanner: REVIEW_BANNER
+  };
+}
+function composeGitignore(existing, additions) {
+  const normalized = existing.replaceAll("\r\n", "\n");
+  if (additions.length === 0) {
+    if (normalized.length === 0)
+      return "";
+    return normalized.endsWith("\n") ? normalized : `${normalized}
+`;
+  }
+  if (normalized.trim().length === 0) {
+    return `${additions.join("\n")}
+`;
+  }
+  const base = normalized.endsWith("\n") ? normalized : `${normalized}
+`;
+  const gap = base.endsWith("\n\n") ? "" : "\n";
+  return `${base}${gap}${additions.join("\n")}
+`;
+}
+function omittedIgnoreLines(proposedText, editedText) {
+  const kept = new Set(editedText.split(/\r?\n/).map((line) => normalizeIgnoreLine(line)).filter((line) => line.length > 0));
+  const omitted = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const line of proposedText.split(/\r?\n/)) {
+    const key = normalizeIgnoreLine(line);
+    if (!key || key.startsWith("#") || seen.has(key) || kept.has(key))
+      continue;
+    seen.add(key);
+    omitted.push(line.trim());
+  }
+  return omitted;
+}
+function splitRejectedAdditions(additions, editedText) {
+  const kept = new Set(editedText.split(/\r?\n/).map((line) => normalizeIgnoreLine(line)).filter((line) => line.length > 0));
+  const accepted = [];
+  const rejected = [];
+  for (const addition of additions) {
+    if (kept.has(normalizeIgnoreLine(addition)))
+      accepted.push(addition);
+    else
+      rejected.push(addition);
+  }
+  return { accepted, rejected };
+}
+
+// ../../packages/git-engine/dist/safety-scan/scanner.js
+var STACK_ORDER = ["node", "python", "rust", "go"];
+var FIXTURE_MARKER2 = ["test-fixture", "-not-secret"].join("");
+function canonicalBuildDirectory(name) {
+  const lower = name.toLowerCase();
+  for (const entry2 of BUILD_DIRECTORY_NAMES) {
+    if (entry2.toLowerCase() === lower)
+      return entry2;
+  }
+  return void 0;
+}
+function errorName(error) {
+  return error instanceof Error && error.name ? error.name : "Error";
+}
+function dedupeFindings2(findings) {
+  const seen = /* @__PURE__ */ new Set();
+  const result = [];
+  for (const finding of findings) {
+    const key = `${finding.file}\0${finding.line}\0${finding.ruleId}`;
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    result.push(finding);
+  }
+  result.sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line || left.ruleId.localeCompare(right.ruleId));
+  return result;
+}
+function isLockFile(name) {
+  return name === "package-lock.json" || name === "pnpm-lock.yaml" || name === "yarn.lock" || name === "Cargo.lock" || name === "go.sum" || name.endsWith(".lock");
+}
+function noteStack(name, stacks) {
+  if (name === "package.json")
+    stacks.add("node");
+  else if (name === "pyproject.toml")
+    stacks.add("python");
+  else if (name === "Cargo.toml")
+    stacks.add("rust");
+  else if (name === "go.mod")
+    stacks.add("go");
+}
+async function readRegularFile(file) {
+  try {
+    const stat3 = await lstat2(file);
+    if (!stat3.isFile() || stat3.size > 1024 * 1024)
+      return "";
+    return await readFile2(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+var GitSafetyScanner = class {
+  root;
+  git;
+  io;
+  redactor;
+  vaultSecrets;
+  gitleaksBinary;
+  gitleaksArgsPrefix;
+  gitleaksTimeoutMs;
+  gitleaksEnv;
+  suppressed;
+  rejected = /* @__PURE__ */ new Set();
+  signals;
+  constructor(options) {
+    this.root = path13.resolve(options.root);
+    this.git = options.git ?? createDefaultGitRunner();
+    this.io = options.io ?? createNodeIo();
+    this.redactor = options.redactor;
+    this.vaultSecrets = options.vaultSecrets ?? [];
+    this.gitleaksBinary = options.gitleaksBinary;
+    this.gitleaksArgsPrefix = options.gitleaksArgsPrefix ?? [];
+    this.gitleaksTimeoutMs = options.gitleaksTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    this.gitleaksEnv = options.gitleaksEnv;
+    this.suppressed = options.suppressedGitignoreLines ?? [];
+  }
+  async scanWorkingTreeForBaseline() {
+    const rootStat = await this.io.lstat(this.root);
+    if (!rootStat.isDirectory()) {
+      throw new GitSafetyError("scan root is not a directory");
+    }
+    const ignore = await this.loadIgnore();
+    const collected = await this.walk(ignore);
+    const gitleaks = await this.scanStaged(collected);
+    const blockedSecrets = dedupeFindings2(collected.blocked);
+    const largeFiles = [...collected.large].sort((left, right) => left.file.localeCompare(right.file));
+    const signals = this.toSignals(collected, blockedSecrets);
+    this.signals = signals;
+    const existingGitignore = await readRegularFile(path13.join(this.root, ".gitignore"));
+    const proposal = buildGitignoreProposal({
+      existingGitignore,
+      suppressedLines: this.suppression(),
+      ...signals
+    });
+    const warnings = [...new Set(collected.warnings)];
+    if (gitleaks.repairSignal)
+      warnings.push("gitleaks-repair");
+    return {
+      blockedSecrets,
+      largeFiles,
+      recommendedIgnores: proposal.additions,
+      proposedGitignoreDiff: proposal.proposedGitignoreDiff,
+      safeToCommit: blockedSecrets.length === 0 && largeFiles.length === 0 && signals.junkNames.length === 0 && signals.buildDirs.length === 0,
+      secretsNotCommitted: signals.secretPaths,
+      gitleaks,
+      warnings: warnings.sort()
+    };
+  }
+  async scanCommitDiffForSecrets(base, candidate) {
+    assertRevision(base);
+    assertRevision(candidate);
+    const names = await this.diffNames(base, candidate);
+    const findings = [];
+    const warnings = [];
+    const contentPaths = [];
+    for (const name of names) {
+      const relative = name.replaceAll("\\", "/");
+      if (relative.includes("..") || relative.startsWith("/") || path13.isAbsolute(name)) {
+        warnings.push("skipped-unsafe-path");
+        continue;
+      }
+      const size = await this.blobSize(candidate, relative);
+      if (size !== void 0 && size > LARGE_FILE_BYTES) {
+        findings.push(this.finding(relative, 1, "large-file", "(file exceeds 50 MB)"));
+        continue;
+      }
+      const baseName2 = basenamePosix(relative);
+      if (isEnvSecretFileName(baseName2)) {
+        findings.push(this.finding(relative, 1, "env-file", "(env file excluded)"));
+      }
+      if (isPrivateKeyFileName(baseName2)) {
+        findings.push(this.finding(relative, 1, "private-key-file", "(private key file)"));
+      }
+      contentPaths.push(relative);
+    }
+    const diffText = await this.loadDiff(base, candidate, contentPaths);
+    const files = parseUnifiedDiff(diffText);
+    for (const file of files) {
+      if (file.added.length === 0)
+        continue;
+      const joined3 = file.added.map((line) => line.text).join("\n");
+      const hits = scanTextContent({
+        text: joined3,
+        relativePath: file.path,
+        vaultSecrets: this.vaultSecrets,
+        allowPatterns: true,
+        allowEntropy: true
+      });
+      for (const hit of hits) {
+        const original = file.added[hit.line - 1]?.line ?? hit.line;
+        findings.push(this.finding(file.path, original, hit.ruleId, hit.preview));
+      }
+    }
+    const gitleaks = await this.gitleaksDiff(files, findings);
+    if (gitleaks.repairSignal)
+      warnings.push("gitleaks-repair");
+    const deduped = dedupeFindings2(findings);
+    return {
+      rejected: deduped.length > 0,
+      severity: deduped.length > 0 ? "interrupt_now" : "clear",
+      findings: deduped,
+      gitleaks,
+      warnings: [...new Set(warnings)].sort()
+    };
+  }
+  async generateGitignoreProposal(input) {
+    if (!this.signals)
+      await this.scanWorkingTreeForBaseline();
+    const signals = this.signals;
+    if (!signals)
+      throw new GitSafetyError("safety scan produced no signals");
+    const existingGitignore = await readRegularFile(path13.join(this.root, ".gitignore"));
+    return buildGitignoreProposal({
+      existingGitignore,
+      stacks: signals.stacks,
+      foundEnv: signals.foundEnv,
+      foundKeys: signals.foundKeys,
+      junkNames: signals.junkNames,
+      buildDirs: signals.buildDirs,
+      largeFiles: signals.largeFiles,
+      secretPaths: signals.secretPaths,
+      suppressedLines: [...this.suppression(), ...input?.suppressedLines ?? []]
+    });
+  }
+  async applyUserEditedProposal(editedText, proposal) {
+    const normalized = editedText.replaceAll("\r\n", "\n");
+    const writtenText = normalized.length === 0 ? "" : normalized.endsWith("\n") ? normalized : `${normalized}
+`;
+    await writeFile3(path13.join(this.root, ".gitignore"), writtenText, "utf8");
+    for (const line of omittedIgnoreLines(proposal.proposedText, writtenText)) {
+      this.rejected.add(line);
+    }
+    const split = splitRejectedAdditions(proposal.additions, writtenText);
+    return {
+      writtenText,
+      rejectedAdditions: split.rejected,
+      acceptedAdditions: split.accepted
+    };
+  }
+  suppression() {
+    return [...this.suppressed, ...this.rejected];
+  }
+  finding(file, line, ruleId, preview) {
+    const redactor2 = this.redactor;
+    return {
+      file,
+      path: file,
+      line,
+      rule: ruleId,
+      ruleId,
+      preview: maskWithRedactor(preview, redactor2 ? (text8) => redactor2.redact(text8) : void 0),
+      severity: "interrupt_now"
+    };
+  }
+  async loadIgnore() {
+    const gitignore = await readRegularFile(path13.join(this.root, ".gitignore"));
+    const excludePath = await resolveGitPath(this.git, this.root, "info/exclude");
+    const exclude = excludePath ? await readRegularFile(excludePath) : "";
+    return new IgnoreRules(`${gitignore}
+${exclude}`);
+  }
+  emptyCollected() {
+    return {
+      blocked: [],
+      large: [],
+      warnings: [],
+      stacks: /* @__PURE__ */ new Set(),
+      foundEnv: false,
+      foundKeys: false,
+      junk: /* @__PURE__ */ new Set(),
+      buildDirs: /* @__PURE__ */ new Set(),
+      stage: [],
+      entries: 0
+    };
+  }
+  async walk(ignore) {
+    const collected = this.emptyCollected();
+    const pending = [{ dir: this.root, statOnly: false }];
+    while (pending.length > 0) {
+      const frame = pending.pop();
+      if (!frame)
+        break;
+      let names;
+      try {
+        names = await this.io.readdir(frame.dir);
+      } catch (error) {
+        collected.warnings.push(`unreadable:${relativePosix(this.root, frame.dir)}:${errorName(error)}`);
+        continue;
+      }
+      for (const name of [...names].sort((left, right) => left.localeCompare(right))) {
+        if (collected.entries >= MAX_WALK_ENTRIES) {
+          collected.warnings.push("walk-limit");
+          return collected;
+        }
+        collected.entries += 1;
+        if (name === ".git")
+          continue;
+        await this.visit(path13.join(frame.dir, name), name, frame.statOnly, ignore, collected, pending);
+      }
+    }
+    return collected;
+  }
+  async visit(absolutePath, name, statOnly, ignore, collected, pending) {
+    let stat3;
+    try {
+      stat3 = await this.io.lstat(absolutePath);
+    } catch (error) {
+      collected.warnings.push(`unreadable:${relativePosix(this.root, absolutePath)}:${errorName(error)}`);
+      return;
+    }
+    const relative = relativePosix(this.root, absolutePath);
+    if (stat3.isSymbolicLink()) {
+      const escapes = await this.symlinkEscapes(absolutePath);
+      if (escapes) {
+        collected.blocked.push(this.finding(relative, 1, "symlink-escape", "(symlink escapes workspace)"));
+      }
+      if (!ignore.ignores(relative, false))
+        this.noteSensitiveName(name, relative, collected);
+      return;
+    }
+    if (stat3.isDirectory()) {
+      if (ignore.ignores(relative, true))
+        return;
+      const buildDir = canonicalBuildDirectory(name);
+      if (buildDir) {
+        collected.buildDirs.add(buildDir);
+        pending.push({ dir: absolutePath, statOnly: true });
+        return;
+      }
+      pending.push({ dir: absolutePath, statOnly });
+      return;
+    }
+    if (!stat3.isFile())
+      return;
+    if (ignore.ignores(relative, false))
+      return;
+    if (!statOnly)
+      noteStack(name, collected.stacks);
+    const junk = canonicalJunkName(name);
+    if (junk)
+      collected.junk.add(junk);
+    this.noteSensitiveName(name, relative, collected);
+    if (stat3.size > LARGE_FILE_BYTES) {
+      collected.large.push({ file: relative, sizeBytes: stat3.size });
+      return;
+    }
+    if (statOnly)
+      return;
+    await this.scanFileContents(absolutePath, relative, name, stat3.size, collected);
+    collected.stage.push(relative);
+  }
+  noteSensitiveName(name, relative, collected) {
+    if (isEnvSecretFileName(name)) {
+      collected.foundEnv = true;
+      collected.blocked.push(this.finding(relative, 1, "env-file", "(env file excluded)"));
+    }
+    if (isPrivateKeyFileName(name)) {
+      collected.foundKeys = true;
+      collected.blocked.push(this.finding(relative, 1, "private-key-file", "(private key file)"));
+    }
+  }
+  async symlinkEscapes(linkPath) {
+    let current = linkPath;
+    const seen = /* @__PURE__ */ new Set();
+    for (let hop = 0; hop < 8; hop += 1) {
+      const key = path13.resolve(current);
+      if (seen.has(key))
+        return true;
+      seen.add(key);
+      let stat3;
+      try {
+        stat3 = await this.io.lstat(current);
+      } catch {
+        return !isInsideRoot(this.root, current);
+      }
+      if (!stat3.isSymbolicLink())
+        return !isInsideRoot(this.root, current);
+      let target;
+      try {
+        target = await this.io.readlink(current);
+      } catch {
+        return true;
+      }
+      const next = path13.resolve(path13.dirname(current), target);
+      if (!isInsideRoot(this.root, next))
+        return true;
+      current = next;
+    }
+    return true;
+  }
+  async scanFileContents(absolutePath, relative, name, size, collected) {
+    let prefix;
+    try {
+      prefix = await this.io.readPrefix(absolutePath, Math.min(Math.max(size, 1), BINARY_SNIFF_BYTES));
+    } catch (error) {
+      collected.warnings.push(`unreadable:${relative}:${errorName(error)}`);
+      return;
+    }
+    if (isKeystoreMagic(prefix)) {
+      collected.foundKeys = true;
+      collected.blocked.push(this.finding(relative, 1, "keystore-magic", "(keystore file)"));
+    }
+    const binary = prefix.includes(0);
+    try {
+      const text8 = binary ? prefix.toString("latin1") : (size <= prefix.length ? prefix : await this.io.readPrefix(absolutePath, size)).toString("utf8");
+      const hits = scanTextContent({
+        text: text8,
+        relativePath: relative,
+        vaultSecrets: this.vaultSecrets,
+        allowPatterns: !binary,
+        allowEntropy: !binary && !isLockFile(name)
+      });
+      for (const hit of hits) {
+        collected.blocked.push(this.finding(relative, hit.line, hit.ruleId, hit.preview));
+      }
+    } catch (error) {
+      collected.warnings.push(`unreadable:${relative}:${errorName(error)}`);
+    }
+  }
+  toSignals(collected, blocked2) {
+    const secretPaths = [...new Set(blocked2.map((finding) => finding.file))].sort();
+    return {
+      stacks: STACK_ORDER.filter((stack) => collected.stacks.has(stack)),
+      foundEnv: collected.foundEnv,
+      foundKeys: collected.foundKeys,
+      junkNames: JUNK_FILE_NAMES.filter((name) => collected.junk.has(name)),
+      buildDirs: BUILD_DIRECTORY_NAMES.filter((name) => collected.buildDirs.has(name)),
+      largeFiles: collected.large.map((file) => file.file).sort(),
+      secretPaths
+    };
+  }
+  async scanStaged(collected) {
+    const binary = await resolveGitleaksBinary(this.gitleaksBinary);
+    if (!binary)
+      return absentGitleaks();
+    if (collected.stage.length === 0)
+      return cleanGitleaks(true, 0);
+    const stage = await stageFiles({ root: this.root, relativeFiles: collected.stage });
+    try {
+      const execution = await runGitleaksDetect({
+        command: binary,
+        argsPrefix: this.gitleaksArgsPrefix,
+        source: stage.directory,
+        timeoutMs: this.gitleaksTimeoutMs,
+        vaultSecrets: this.vaultSecrets,
+        pathMap: stage.pathMap,
+        ...this.gitleaksEnv ? { env: this.gitleaksEnv } : {}
+      });
+      for (const hit of execution.hits) {
+        if (hit.suppressible && await this.fixtureSuppresses(hit.file, hit.line))
+          continue;
+        collected.blocked.push(this.finding(hit.file, hit.line, hit.ruleId, hit.preview));
+      }
+      return execution.status;
+    } finally {
+      await stage.cleanup();
+    }
+  }
+  async fixtureSuppresses(relative, line) {
+    if (!isFixturePath2(relative) || relative.includes("..") || path13.isAbsolute(relative)) {
+      return false;
+    }
+    try {
+      const prefix = await this.io.readPrefix(path13.join(this.root, relative), 64 * 1024);
+      const lines2 = prefix.toString("utf8").split(/\r?\n/);
+      const current = lines2[line - 1] ?? "";
+      const previous = line > 1 ? lines2[line - 2] ?? "" : "";
+      if (current.includes(FIXTURE_MARKER2) || previous.includes(FIXTURE_MARKER2))
+        return true;
+      return lines2.slice(0, 15).join("\n").includes(FIXTURE_MARKER2);
+    } catch {
+      return false;
+    }
+  }
+  async diffNames(base, candidate) {
+    const result = await this.git.execGit(["diff", "--name-only", "-z", "--diff-filter=ACMRT", base, candidate], { cwd: this.root, timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS });
+    if (result.exitCode !== 0)
+      throw new GitSafetyError("git diff failed", result.exitCode);
+    return splitNulPaths(result.stdout);
+  }
+  async blobSize(revision, relative) {
+    const result = await this.git.execGit(["cat-file", "-s", `${revision}:${relative}`], {
+      cwd: this.root,
+      timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS
+    });
+    if (result.exitCode !== 0)
+      return void 0;
+    const size = Number(result.stdout.trim());
+    if (!Number.isFinite(size) || size < 0)
+      return void 0;
+    return size;
+  }
+  async loadDiff(base, candidate, paths) {
+    if (paths.length === 0)
+      return "";
+    const parts = [];
+    for (let index = 0; index < paths.length; index += 40) {
+      const batch = paths.slice(index, index + 40);
+      const result = await this.git.execGit(["diff", "--unified=0", base, candidate, "--", ...batch], { cwd: this.root, timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS });
+      if (result.exitCode !== 0)
+        throw new GitSafetyError("git diff failed", result.exitCode);
+      parts.push(result.stdout);
+    }
+    return parts.join("");
+  }
+  async gitleaksDiff(files, findings) {
+    const binary = await resolveGitleaksBinary(this.gitleaksBinary);
+    if (!binary)
+      return absentGitleaks();
+    const payload = files.filter((file) => file.added.length > 0).map((file) => ({
+      path: file.path,
+      text: file.added.map((line) => line.text).join("\n")
+    }));
+    if (payload.length === 0)
+      return cleanGitleaks(true, 0);
+    const stage = await writeDiffStage(payload);
+    try {
+      const execution = await runGitleaksDetect({
+        command: binary,
+        argsPrefix: this.gitleaksArgsPrefix,
+        source: stage.directory,
+        timeoutMs: this.gitleaksTimeoutMs,
+        vaultSecrets: this.vaultSecrets,
+        pathMap: stage.pathMap,
+        ...this.gitleaksEnv ? { env: this.gitleaksEnv } : {}
+      });
+      for (const hit of execution.hits) {
+        const file = files.find((item) => item.path.replaceAll("\\", "/") === hit.file);
+        const original = file?.added[hit.line - 1]?.line ?? hit.line;
+        if (hit.suppressible && await this.fixtureSuppresses(hit.file, original))
+          continue;
+        findings.push(this.finding(hit.file, original, hit.ruleId, hit.preview));
+      }
+      return execution.status;
+    } finally {
+      await stage.cleanup();
+    }
+  }
+};
+
+// ../../packages/git-engine/dist/safety-scan/exclude.js
+import { lstat as lstat3, mkdir as mkdir2, readFile as readFile3, writeFile as writeFile4 } from "node:fs/promises";
+import path14 from "node:path";
+
+// ../../packages/git-engine/dist/snapshots/manager.js
+import { createHash as createHash9 } from "node:crypto";
+import { lstat as lstat5, mkdir as mkdir3, readFile as readFile4, rm as rm4, writeFile as writeFile5 } from "node:fs/promises";
+import path18 from "node:path";
+
+// ../../packages/git-engine/dist/snapshots/paths.js
+import path15 from "node:path";
+
+// ../../packages/git-engine/dist/snapshots/safety-scan.js
+import { lstat as lstat4, open as open2, readlink as readlink2 } from "node:fs/promises";
+import path16 from "node:path";
+
+// ../../packages/git-engine/dist/snapshots/types.js
+var LARGE_FILE_BYTES2 = 50 * 1024 * 1024;
+
+// ../../packages/git-engine/dist/snapshots/safety-scan.js
+var TEXT_SCAN_LIMIT = 1024 * 1024;
+var FIXTURE_MARKER3 = ["test-fixture", "-not-secret"].join("");
+
+// ../../packages/git-engine/dist/snapshots/temp-index.js
+import { mkdtemp as mkdtemp3, readdir as readdir2, rm as rm3, stat } from "node:fs/promises";
+import os3 from "node:os";
+import path17 from "node:path";
+import { randomUUID as randomUUID2 } from "node:crypto";
+
+// ../../packages/git-engine/dist/worktrees/disk-lane.js
+var DiskLane = class {
+  tail = Promise.resolve();
+  active = 0;
+  maxActive = 0;
+  run(operation) {
+    const run2 = this.tail.then(async () => {
+      this.active += 1;
+      this.maxActive = Math.max(this.maxActive, this.active);
+      try {
+        return await operation();
+      } finally {
+        this.active -= 1;
+      }
+    });
+    this.tail = run2.then(() => void 0, () => void 0);
+    return run2;
+  }
+};
+
+// ../../packages/git-engine/dist/worktrees/errors.js
+var WorktreeSlotError = class extends Error {
+  code;
+  constructor(code, message) {
+    super(message);
+    this.name = new.target.name;
+    this.code = code;
+  }
+};
+var GitCommandFailedError = class extends WorktreeSlotError {
+  args;
+  result;
+  constructor(args, result) {
+    super("git_command_failed", `git ${args.join(" ")} failed (${result.exitCode}): ${trimGitText(result.stderr || result.stdout)}`);
+    this.args = args;
+    this.result = result;
+  }
+};
+var SlotBusyError = class extends WorktreeSlotError {
+  args;
+  result;
+  constructor(args, result) {
+    super("slot_busy", `git ${args.join(" ")} stayed busy after retries: ${trimGitText(result.stderr || result.stdout)}`);
+    this.args = args;
+    this.result = result;
+  }
+};
+var PathBusyError = class extends SlotBusyError {
+  path;
+  holderHint;
+  constructor(target, code, attempts) {
+    super(["rm", target], {
+      exitCode: 1,
+      stdout: "",
+      stderr: `${code}: ${target}`,
+      durationMs: 0
+    });
+    this.path = target;
+    this.holderHint = "Another process still holds this path (a git child of the worktree, an editor, or antivirus). Wait for it to exit or close it, then retry.";
+    this.message = `${target} stayed locked (${code}) after ${String(attempts)} attempts. ${this.holderHint}`;
+  }
+};
+var GitLfsFetchError = class extends WorktreeSlotError {
+  constructor(message) {
+    super("git_lfs_fetch_failed", message);
+  }
+};
+var BeforeSlotResetRequiredError = class extends WorktreeSlotError {
+  constructor() {
+    super("before_slot_reset_required", "beforeSlotReset(slotPath) is required before resetting or removing a worktree slot");
+  }
+};
+var SecretConfigCopyRejectedError = class extends WorktreeSlotError {
+  rejected;
+  constructor(rejected) {
+    const summary = rejected.map((item) => `${item.path} (${item.reason})`).join(", ");
+    super("secret_config_rejected", `refusing to copy secret or vault paths into a worktree: ${summary}`);
+    this.rejected = rejected;
+  }
+};
+var SlotOwnershipError = class extends WorktreeSlotError {
+  constructor(slotPath) {
+    super("ownership_marker_mismatch", `refusing to delete ${slotPath}: missing or mismatched .ef-harness-slot-owner marker`);
+  }
+};
+var IntegrationLeaseRejectedError = class extends WorktreeSlotError {
+  reason;
+  constructor(reason, message) {
+    super("integration_lease_rejected", message);
+    this.reason = reason;
+  }
+};
+var IntegrationWorktreeExclusivityError = class extends WorktreeSlotError {
+  constructor(purpose) {
+    super("integration_worktree_exclusive", `workers and merge-candidate builds cannot execute in the integration worktree (purpose: ${purpose})`);
+  }
+};
+var IntegrationRefMissingError = class extends WorktreeSlotError {
+  constructor() {
+    super("integration_ref_missing", "refs/heads/harness/integration does not exist; pass baseCommit to create it or create the ref first");
+  }
+};
+var IntegrationRefMismatchError = class extends WorktreeSlotError {
+  constructor(expected, actual) {
+    super("integration_ref_mismatch", `fast-forward sha ${expected} does not match refs/heads/harness/integration (${actual}) after CAS`);
+  }
+};
+function trimGitText(value) {
+  const trimmed = value.trim();
+  if (trimmed.length <= 500)
+    return trimmed || "no git output";
+  return `${trimmed.slice(0, 500)}\u2026`;
+}
+
+// ../../packages/git-engine/dist/worktrees/git-runner.js
+function createProcessGitRunner2(options = {}) {
+  const gitBinary = options.gitBinary;
+  const defaultTimeoutMs = options.timeoutMs ?? 18e4;
+  return {
+    async resolveGitBinary() {
+      if (gitBinary !== void 0)
+        return gitBinary;
+      const resolved = await resolveGitBinary({ timeoutMs: defaultTimeoutMs });
+      return resolved.gitPath;
+    },
+    async execGit(args, run2) {
+      const consent = run2.userExplicitConsentToken;
+      const result = await execGit({
+        args,
+        cwd: run2.cwd,
+        timeoutMs: run2.timeoutMs ?? defaultTimeoutMs,
+        developerCheckout: false,
+        ...gitBinary !== void 0 ? { gitBinary } : {},
+        ...consent !== void 0 ? { userExplicitConsentToken: consent } : {},
+        ...run2.env !== void 0 ? { env: overlayEnv(run2.env) } : {}
+      });
+      return {
+        exitCode: result.exitCode ?? 1,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        durationMs: result.durationMs
+      };
+    }
+  };
+}
+function overlayEnv(env) {
+  const merged = { ...process.env };
+  for (const [key, value] of Object.entries(env)) {
+    if (value === void 0)
+      delete merged[key];
+    else
+      merged[key] = value;
+  }
+  return merged;
+}
+
+// ../../packages/git-engine/dist/worktrees/ownership.js
+import fs10 from "node:fs/promises";
+import path19 from "node:path";
+
+// ../../packages/git-engine/dist/worktrees/types.js
+var SLOT_OWNER_MARKER_FILE = ".ef-harness-slot-owner";
+var FAILED_SLOT_RETENTION_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_SLOW_WORKTREE_MS = 1e4;
+var DEFAULT_RECOMMENDED_PARALLELISM = 4;
+var LOCKFILE_NAMES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock"];
+var WARM_DEPENDENCY_EXCLUDES = ["node_modules", ".pnpm-store"];
+
+// ../../packages/git-engine/dist/worktrees/ownership.js
+async function writeSlotOwnerMarker(slotPath, marker) {
+  await fs10.mkdir(slotPath, { recursive: true });
+  const file = path19.join(slotPath, SLOT_OWNER_MARKER_FILE);
+  await fs10.writeFile(file, `${JSON.stringify(marker)}
+`, "utf8");
+}
+async function readSlotOwnerMarker(slotPath) {
+  const file = path19.join(slotPath, SLOT_OWNER_MARKER_FILE);
+  let text8;
+  try {
+    text8 = await fs10.readFile(file, "utf8");
+  } catch (error) {
+    if (isEnoent(error))
+      return null;
+    throw error;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text8);
+  } catch {
+    return null;
+  }
+  if (!isRecord3(parsed))
+    return null;
+  if (parsed.v !== 1)
+    return null;
+  if (typeof parsed.projectId !== "string" || parsed.projectId.length === 0)
+    return null;
+  if (parsed.slotId !== null && typeof parsed.slotId !== "string")
+    return null;
+  if (!isMarkerKind(parsed.kind))
+    return null;
+  return {
+    v: 1,
+    projectId: parsed.projectId,
+    slotId: parsed.slotId,
+    kind: parsed.kind
+  };
+}
+function markerMatchesProject(marker, projectId) {
+  return marker !== null && marker.projectId === projectId;
+}
+function isMarkerKind(value) {
+  return value === "attempt" || value === "integration" || value === "merge" || value === "project-root";
+}
+function isRecord3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isEnoent(error) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
+// ../../packages/git-engine/dist/worktrees/slot-manager.js
+import fs14 from "node:fs/promises";
+import os4 from "node:os";
+import path23 from "node:path";
+
+// ../../packages/git-engine/dist/worktrees/config-copy.js
+import fs11 from "node:fs/promises";
+import path20 from "node:path";
+function resolveEnvironmentManifest(manifest, mainRepoPath) {
+  return {
+    allowlistedConfigFiles: manifest?.allowlistedConfigFiles ?? [],
+    preserveIgnored: manifest?.preserveIgnored ?? [],
+    vaultNames: manifest?.vaultNames ?? [],
+    sourceRoot: manifest?.sourceRoot ?? mainRepoPath
+  };
+}
+function rejectedConfigPath(relativePath, vaultNames) {
+  const normalized = relativePath.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (normalized.length === 0) {
+    return { path: relativePath, reason: "path_traversal" };
+  }
+  if (path20.win32.isAbsolute(normalized) || path20.posix.isAbsolute(normalized)) {
+    return { path: relativePath, reason: "absolute" };
+  }
+  const segments = normalized.split("/");
+  if (segments.some((segment) => segment === ".." || segment === "")) {
+    return { path: relativePath, reason: "path_traversal" };
+  }
+  for (const segment of segments) {
+    if (segment.startsWith(".env")) {
+      return { path: relativePath, reason: "env_file" };
+    }
+    const lower = segment.toLowerCase();
+    if (lower.endsWith(".pem"))
+      return { path: relativePath, reason: "pem" };
+    if (lower.endsWith(".key"))
+      return { path: relativePath, reason: "key" };
+  }
+  const vault3 = new Set(vaultNames.map((name) => name.toLowerCase()));
+  if (vault3.has(normalized.toLowerCase())) {
+    return { path: relativePath, reason: "vault_name" };
+  }
+  for (const segment of segments) {
+    if (vault3.has(segment.toLowerCase())) {
+      return { path: relativePath, reason: "vault_name" };
+    }
+  }
+  return null;
+}
+function assertConfigAllowlistSafe(files, vaultNames) {
+  const rejected = [];
+  for (const file of files) {
+    const reason = rejectedConfigPath(file, vaultNames);
+    if (reason)
+      rejected.push(reason);
+  }
+  if (rejected.length > 0)
+    throw new SecretConfigCopyRejectedError(rejected);
+}
+async function copyAllowlistedConfig(sourceRoot, slotPath, files) {
+  const sourceRootResolved = path20.resolve(sourceRoot);
+  const slotResolved = path20.resolve(slotPath);
+  for (const file of files) {
+    const source = path20.resolve(sourceRootResolved, file);
+    const destination = path20.resolve(slotResolved, file);
+    assertInside(sourceRootResolved, source);
+    assertInside(slotResolved, destination);
+    const stat3 = await fs11.lstat(source);
+    if (stat3.isSymbolicLink()) {
+      throw new SecretConfigCopyRejectedError([{ path: file, reason: "path_traversal" }]);
+    }
+    if (!stat3.isFile()) {
+      throw new Error(`allowlisted config is not a file: ${file}`);
+    }
+    await fs11.mkdir(path20.dirname(destination), { recursive: true });
+    await fs11.copyFile(source, destination);
+  }
+}
+function assertInside(root, candidate) {
+  const relative = path20.relative(root, candidate);
+  if (relative.startsWith("..") || path20.isAbsolute(relative)) {
+    throw new SecretConfigCopyRejectedError([{ path: candidate, reason: "path_traversal" }]);
+  }
+}
+
+// ../../packages/git-engine/dist/worktrees/git-ops.js
+import fs12 from "node:fs/promises";
+import path21 from "node:path";
+function gitOptions(cwd, consentToken) {
+  if (consentToken !== void 0) {
+    return { cwd, userExplicitConsentToken: consentToken };
+  }
+  return { cwd };
+}
+function isTransientBusy(result) {
+  if (result.exitCode === 0)
+    return false;
+  const text8 = `${result.stderr}
+${result.stdout}`;
+  return /EBUSY|EPERM|resource busy|being used by another process|Permission denied/i.test(text8);
+}
+async function gitOk(git4, args, cwd, consentToken) {
+  const result = await git4.execGit(args, gitOptions(cwd, consentToken));
+  if (result.exitCode !== 0)
+    throw new GitCommandFailedError(args, result);
+  return result;
+}
+async function gitRetry(git4, args, cwd, consentToken, sleep2, attempts, baseDelayMs) {
+  let last = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const result = await git4.execGit(args, gitOptions(cwd, consentToken));
+    if (!isTransientBusy(result)) {
+      if (result.exitCode !== 0)
+        throw new GitCommandFailedError(args, result);
+      return result;
+    }
+    last = result;
+    if (attempt < attempts)
+      await sleep2(baseDelayMs * 2 ** (attempt - 1));
+  }
+  throw new SlotBusyError(args, last ?? { exitCode: 1, stdout: "", stderr: "EBUSY", durationMs: 0 });
+}
+function cleanArgs(extraExcludes) {
+  const args = ["clean", "-fd"];
+  const excludes = /* @__PURE__ */ new Set([SLOT_OWNER_MARKER_FILE, ...WARM_DEPENDENCY_EXCLUDES, ...extraExcludes]);
+  for (const exclude of excludes) {
+    if (exclude.length === 0 || exclude.startsWith("-") || exclude.includes("\0") || exclude.includes("..") || exclude.includes("/") || exclude.includes("\\")) {
+      throw new Error(`refusing git clean exclude pattern: ${exclude}`);
+    }
+    args.push("-e", exclude);
+  }
+  return args;
+}
+async function pathExists(target) {
+  try {
+    await fs12.lstat(target);
+    return true;
+  } catch (error) {
+    if (isEnoent2(error))
+      return false;
+    throw error;
+  }
+}
+function samePath(left, right) {
+  return path21.resolve(left).replaceAll("\\", "/").toLowerCase() === path21.resolve(right).replaceAll("\\", "/").toLowerCase();
+}
+function attemptBranchName(taskId, attempt) {
+  return `harness/t/${taskId}/${attempt}`;
+}
+function assertSafeBranchPiece(value, label) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)) {
+    throw new Error(`${label} must be a short safe token, received ${JSON.stringify(value)}`);
+  }
+}
+function assertSafeRelativePath(value, label) {
+  const normalized = value.replaceAll("\\", "/");
+  if (normalized.length === 0 || normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized) || normalized.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+    throw new Error(`${label} must be a relative path without '..': ${value}`);
+  }
+}
+var WINDOWS_LOCK_RETRY_DELAYS_MS = Object.freeze([50, 100, 200, 400, 800]);
+async function rmWithRetry(target, sleep2, attempts, baseDelayMs, options = {}) {
+  const rm9 = options.rm ?? ((path106) => fs12.rm(path106, { recursive: true, force: true }));
+  if (options.beforeCleanup)
+    await options.beforeCleanup();
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await rm9(target);
+      return;
+    } catch (error) {
+      const code = errnoCode(error);
+      if (code === "ENOENT")
+        return;
+      if ((code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") && attempt < attempts) {
+        await sleep2(baseDelayMs * 2 ** (attempt - 1));
+        continue;
+      }
+      if (code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") {
+        if (options.onGiveUp)
+          await options.onGiveUp(target);
+        throw new PathBusyError(target, code, attempt);
+      }
+      throw error;
+    }
+  }
+}
+function parseWorktreePorcelain(stdout) {
+  const items = [];
+  let current = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) {
+      if (current)
+        items.push(current);
+      current = { path: line.slice("worktree ".length), branch: null, detached: false };
+      continue;
+    }
+    if (!current)
+      continue;
+    if (line.startsWith("branch "))
+      current.branch = line.slice("branch ".length);
+    if (line === "detached")
+      current.detached = true;
+  }
+  if (current)
+    items.push(current);
+  return items;
+}
+function latestCheckpointRef(stdout, taskId) {
+  const prefix = `refs/harness/checkpoints/${taskId}/`;
+  let best = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed)
+      continue;
+    const match = /^([0-9a-f]{40}) (refs\/harness\/checkpoints\/\S+)$/.exec(trimmed);
+    if (!match)
+      continue;
+    const sha = match[1];
+    const ref = match[2];
+    if (!sha || !ref || !ref.startsWith(prefix))
+      continue;
+    const suffix = ref.slice(prefix.length);
+    const n4 = /^\d+$/.test(suffix) ? Number(suffix) : -1;
+    if (!best || n4 > best.n)
+      best = { sha, ref, n: n4 };
+  }
+  if (!best)
+    return null;
+  return { sha: best.sha, ref: best.ref };
+}
+function isEnoent2(error) {
+  return errnoCode(error) === "ENOENT";
+}
+function errnoCode(error) {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
+  return void 0;
+}
+
+// ../../packages/git-engine/dist/worktrees/lockfile.js
+import { createHash as createHash10 } from "node:crypto";
+async function hashLockfilesAtCommit(git4, repo, commit, consentToken) {
+  const parts = [];
+  for (const name of LOCKFILE_NAMES) {
+    const spec = `${commit}:${name}`;
+    const exists2 = await git4.execGit(["cat-file", "-e", spec], gitOptions(repo, consentToken));
+    if (exists2.exitCode !== 0) {
+      parts.push(`${name} absent`);
+      continue;
+    }
+    const blob = await git4.execGit(["cat-file", "blob", spec], gitOptions(repo, consentToken));
+    if (blob.exitCode !== 0) {
+      throw new GitCommandFailedError(["cat-file", "blob", spec], blob);
+    }
+    const digest2 = createHash10("sha256").update(blob.stdout).digest("hex");
+    parts.push(`${name} ${digest2}`);
+  }
+  return createHash10("sha256").update(parts.join("\n")).digest("hex");
+}
+
+// ../../packages/git-engine/dist/worktrees/registry.js
+import fs13 from "node:fs/promises";
+import path22 from "node:path";
+function registryPath(projectDir) {
+  return path22.join(projectDir, "registry.json");
+}
+async function readProjectState(projectDir) {
+  const file = registryPath(projectDir);
+  let text8;
+  try {
+    text8 = await fs13.readFile(file, "utf8");
+  } catch (error) {
+    if (isEnoent3(error))
+      return null;
+    throw error;
+  }
+  const parsed = JSON.parse(text8);
+  if (!isRecord4(parsed))
+    throw new Error(`invalid slot registry at ${file}`);
+  return parseProjectState(parsed);
+}
+async function writeProjectState(projectDir, state) {
+  await fs13.mkdir(projectDir, { recursive: true });
+  const file = registryPath(projectDir);
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs13.writeFile(tmp, `${JSON.stringify(state, null, 2)}
+`, "utf8");
+  await fs13.rm(file, { force: true });
+  await fs13.rename(tmp, file);
+}
+function parseProjectState(value) {
+  if (typeof value.projectId !== "string" || typeof value.projectShortId !== "string") {
+    throw new Error("slot registry is missing project identity");
+  }
+  if (typeof value.mainRepoPath !== "string")
+    throw new Error("slot registry is missing mainRepoPath");
+  if (!Array.isArray(value.slots))
+    throw new Error("slot registry slots must be an array");
+  return {
+    projectId: value.projectId,
+    projectShortId: value.projectShortId,
+    mainRepoPath: value.mainRepoPath,
+    integrationLease: parseLease(value.integrationLease),
+    slots: value.slots.map(parseSlot)
+  };
+}
+function parseLease(value) {
+  if (value === null || value === void 0)
+    return null;
+  if (!isRecord4(value) || typeof value.holderId !== "string" || typeof value.epoch !== "number") {
+    throw new Error("slot registry integration lease is invalid");
+  }
+  return { holderId: value.holderId, epoch: value.epoch };
+}
+function parseSlot(value) {
+  if (!isRecord4(value))
+    throw new Error("slot registry entry is invalid");
+  if (typeof value.slotId !== "string" || typeof value.slotPath !== "string" || typeof value.baseCommit !== "string") {
+    throw new Error("slot registry entry is missing identity");
+  }
+  if (!isSlotKind(value.kind) || !isSlotStatus(value.status)) {
+    throw new Error(`slot registry entry ${value.slotId} has an invalid kind or status`);
+  }
+  return {
+    slotId: value.slotId,
+    kind: value.kind,
+    slotPath: value.slotPath,
+    status: value.status,
+    taskId: nullableString(value.taskId),
+    attempt: nullableString(value.attempt),
+    branch: nullableString(value.branch),
+    baseCommit: value.baseCommit,
+    lockfileHash: nullableString(value.lockfileHash),
+    failedAt: typeof value.failedAt === "number" ? value.failedAt : null,
+    purpose: nullableString(value.purpose),
+    taskPaths: stringArray(value.taskPaths),
+    sparsePaths: stringArray(value.sparsePaths),
+    preserveIgnored: stringArray(value.preserveIgnored),
+    allowlistedConfigFiles: stringArray(value.allowlistedConfigFiles),
+    vaultNames: stringArray(value.vaultNames),
+    configSourceRoot: nullableString(value.configSourceRoot),
+    createdAt: typeof value.createdAt === "number" ? value.createdAt : 0,
+    updatedAt: typeof value.updatedAt === "number" ? value.updatedAt : 0
+  };
+}
+function stringArray(value) {
+  if (value === void 0 || value === null)
+    return [];
+  if (!Array.isArray(value))
+    throw new Error("slot registry list field must be an array of strings");
+  const items = [];
+  for (const item of value) {
+    if (typeof item !== "string")
+      throw new Error("slot registry list field must be an array of strings");
+    items.push(item);
+  }
+  return items;
+}
+function nullableString(value) {
+  if (value === null || value === void 0)
+    return null;
+  if (typeof value !== "string")
+    throw new Error("slot registry field must be a string or null");
+  return value;
+}
+function isSlotKind(value) {
+  return value === "attempt" || value === "integration" || value === "merge";
+}
+function isSlotStatus(value) {
+  return value === "active" || value === "free" || value === "failed" || value === "abandoned";
+}
+function isRecord4(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isEnoent3(error) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
+// ../../packages/git-engine/dist/worktrees/short-id.js
+import { createHash as createHash11 } from "node:crypto";
+var ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+function compactShortId(input, length = 6) {
+  const digest2 = createHash11("sha256").update(input).digest();
+  let out = "";
+  for (let index = 0; index < length; index += 1) {
+    const byte = digest2[index] ?? 0;
+    const symbol = ALPHABET[byte % ALPHABET.length];
+    out += symbol ?? "a";
+  }
+  return out;
+}
+
+// ../../packages/git-engine/dist/worktrees/slot-manager.js
+var noopLogger = {
+  warn() {
+    return void 0;
+  },
+  info() {
+    return void 0;
+  }
+};
+var WorktreeSlotManager = class {
+  wtRoot;
+  git;
+  lane;
+  clock;
+  sleep;
+  onEmptySlotCreated;
+  onIntegrationAdvanced;
+  onDependencySyncRequested;
+  logger;
+  slowWorktreeThresholdMs;
+  defaultRecommendedParallelism;
+  failedSlotRetentionMs;
+  busyAttempts;
+  busyBaseDelayMs;
+  consentToken;
+  constructor(options) {
+    this.wtRoot = options.wtRoot;
+    this.git = options.git ?? createProcessGitRunner2();
+    this.lane = options.diskLane ?? new DiskLane();
+    this.clock = options.clock ?? Date.now;
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.onEmptySlotCreated = options.onEmptySlotCreated;
+    this.onIntegrationAdvanced = options.onIntegrationAdvanced;
+    this.onDependencySyncRequested = options.onDependencySyncRequested;
+    this.logger = options.logger ?? noopLogger;
+    this.slowWorktreeThresholdMs = options.slowWorktreeThresholdMs ?? DEFAULT_SLOW_WORKTREE_MS;
+    this.defaultRecommendedParallelism = options.defaultRecommendedParallelism ?? DEFAULT_RECOMMENDED_PARALLELISM;
+    this.failedSlotRetentionMs = options.failedSlotRetentionMs ?? FAILED_SLOT_RETENTION_MS;
+    this.busyAttempts = options.busyAttempts ?? 6;
+    this.busyBaseDelayMs = options.busyBaseDelayMs ?? 50;
+    this.consentToken = options.userExplicitConsentToken;
+  }
+  get diskLane() {
+    return this.lane;
+  }
+  acquireSlot(request) {
+    return this.lane.run(() => this.acquireSlotLocked(request));
+  }
+  resetSlotForAttempt(request) {
+    return this.lane.run(() => this.resetSlotLocked(request));
+  }
+  releaseSlot(request) {
+    return this.lane.run(() => this.releaseSlotLocked(request));
+  }
+  acquireMergeWorktree(request) {
+    return this.lane.run(() => this.acquireMergeLocked(request));
+  }
+  ensureIntegrationWorktree(request) {
+    return this.lane.run(() => this.ensureIntegrationLocked(request));
+  }
+  fastForwardIntegrationWorktree(request) {
+    return this.lane.run(() => this.fastForwardLocked(request));
+  }
+  repairWorktreesAfterMove(request) {
+    return this.lane.run(() => this.repairLocked(request));
+  }
+  pruneStaleWorktrees(request) {
+    return this.lane.run(() => this.pruneLocked(request));
+  }
+  reconcileMissingWorktrees(request) {
+    return this.lane.run(() => this.reconcileLocked(request));
+  }
+  setIntegrationLease(projectId, mainRepoPath, lease) {
+    return this.lane.run(() => this.setLeaseLocked(projectId, mainRepoPath, lease));
+  }
+  assertExecutionAllowed(projectId, mainRepoPath, slotPath, purpose) {
+    return this.lane.run(() => this.assertExecutionLocked(projectId, mainRepoPath, slotPath, purpose));
+  }
+  removeOwnedSlot(projectId, mainRepoPath, slotPath) {
+    return this.lane.run(async () => {
+      const loaded = await this.loadState(projectId, mainRepoPath);
+      await this.removeOwnedDirectory(loaded.state, slotPath);
+      loaded.state.slots = loaded.state.slots.filter((slot) => !samePath(slot.slotPath, slotPath));
+      await this.save(loaded.dir, loaded.state);
+    });
+  }
+  async acquireSlotLocked(request) {
+    const plan = this.planAttempt(request);
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    await this.reconcileMissing(loaded.dir, loaded.state);
+    const reusableReady = await this.firstExistingFreeAttempt(loaded.state);
+    if (reusableReady) {
+      return this.resetRecord(loaded.dir, loaded.state, reusableReady, plan);
+    }
+    return this.createSlot(loaded.dir, loaded.state, {
+      kind: "attempt",
+      slotId: this.allocateSlotId(loaded.state, `${request.projectId}:${plan.branch ?? "slot"}`),
+      purpose: null,
+      plan,
+      reused: false
+    });
+  }
+  async firstExistingFreeAttempt(state) {
+    for (const slot of state.slots) {
+      if (slot.kind === "attempt" && slot.status === "free" && await pathExists(slot.slotPath)) {
+        return slot;
+      }
+    }
+    return void 0;
+  }
+  async resetSlotLocked(request) {
+    const plan = this.planAttempt(request);
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    const slot = loaded.state.slots.find((item) => item.slotId === request.slotId);
+    if (!slot || slot.kind !== "attempt") {
+      throw new WorktreeSlotError("slot_not_found", `attempt slot ${request.slotId} was not found`);
+    }
+    if (!await pathExists(slot.slotPath)) {
+      await this.reconcileMissing(loaded.dir, loaded.state);
+    }
+    const current = loaded.state.slots.find((item) => item.slotId === request.slotId);
+    if (!current)
+      throw new WorktreeSlotError("slot_not_found", `attempt slot ${request.slotId} was not found`);
+    return this.resetRecord(loaded.dir, loaded.state, current, plan);
+  }
+  async releaseSlotLocked(request) {
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    const slot = loaded.state.slots.find((item) => item.slotId === request.slotId);
+    if (!slot)
+      throw new WorktreeSlotError("slot_not_found", `slot ${request.slotId} was not found`);
+    if (slot.kind === "integration") {
+      throw new WorktreeSlotError("integration_worktree_persistent", "the integration worktree is persistent and cannot be released");
+    }
+    if (slot.kind === "merge") {
+      await this.invokeBeforeReset(request.beforeSlotReset, slot.slotPath);
+      await this.removeOwnedDirectory(loaded.state, slot.slotPath);
+      loaded.state.slots = loaded.state.slots.filter((item) => item.slotId !== slot.slotId);
+      await this.save(loaded.dir, loaded.state);
+      await this.gitPrune(loaded.state.mainRepoPath);
+      return;
+    }
+    const now = this.clock();
+    if (request.outcome === "merged") {
+      slot.status = "free";
+      slot.failedAt = null;
+    } else {
+      slot.status = request.outcome;
+      slot.failedAt = now;
+    }
+    slot.updatedAt = now;
+    await this.save(loaded.dir, loaded.state);
+    await this.gitPrune(loaded.state.mainRepoPath);
+  }
+  async acquireMergeLocked(request) {
+    assertProjectId(request.projectId);
+    const commit = await this.resolveCommit(request.mainRepoPath, request.baseCommit);
+    const manifest = resolveEnvironmentManifest(request.environmentManifest, request.mainRepoPath);
+    assertConfigAllowlistSafe(manifest.allowlistedConfigFiles, manifest.vaultNames);
+    const sparsePaths = sparsePathList(request.sparse);
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    return this.createSlot(loaded.dir, loaded.state, {
+      kind: "merge",
+      slotId: this.allocateSlotId(loaded.state, `${request.projectId}:merge:${request.purpose}:${commit}`),
+      purpose: request.purpose,
+      reused: false,
+      plan: {
+        baseCommit: commit,
+        taskId: null,
+        attempt: null,
+        branch: null,
+        taskPaths: request.taskPaths ?? [],
+        sparsePaths,
+        manifest
+      }
+    });
+  }
+  async ensureIntegrationLocked(request) {
+    assertProjectId(request.projectId);
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    await this.reconcileMissing(loaded.dir, loaded.state);
+    const existing = loaded.state.slots.find((slot) => slot.kind === "integration");
+    if (existing && await pathExists(existing.slotPath)) {
+      const head = await gitOk(this.git, ["rev-parse", "HEAD"], existing.slotPath, this.consentToken);
+      return this.toHandle(loaded.state, existing, {
+        reused: true,
+        nodeModulesPreserved: false,
+        lockfileChanged: false,
+        dependencySyncRequested: false,
+        recommendSparseCheckout: false,
+        recommendedParallelism: this.defaultRecommendedParallelism,
+        worktreeAddDurationMs: 0,
+        attemptBranchState: "not-applicable",
+        recreatedFromCheckpoint: null,
+        headCommit: head.stdout.trim()
+      });
+    }
+    const sha = await this.ensureIntegrationRef(request.mainRepoPath, request.baseCommit);
+    return this.createSlot(loaded.dir, loaded.state, {
+      kind: "integration",
+      slotId: "integration",
+      purpose: "app-preview",
+      reused: false,
+      plan: {
+        baseCommit: sha,
+        taskId: null,
+        attempt: null,
+        branch: null,
+        taskPaths: [],
+        sparsePaths: [],
+        manifest: resolveEnvironmentManifest(void 0, request.mainRepoPath)
+      }
+    });
+  }
+  async fastForwardLocked(request) {
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    this.assertLease(loaded.state, request.lease);
+    const slot = loaded.state.slots.find((item) => item.kind === "integration");
+    if (!slot || !await pathExists(slot.slotPath)) {
+      throw new WorktreeSlotError("integration_worktree_missing", "integration worktree does not exist");
+    }
+    const requested = (await gitOk(this.git, ["rev-parse", "--verify", `${request.newSha}^{commit}`], loaded.state.mainRepoPath, this.consentToken)).stdout.trim();
+    const refSha = (await gitOk(this.git, ["rev-parse", "--verify", "refs/heads/harness/integration"], loaded.state.mainRepoPath, this.consentToken)).stdout.trim();
+    if (requested !== refSha)
+      throw new IntegrationRefMismatchError(requested, refSha);
+    const status = await gitOk(this.git, ["status", "--porcelain"], slot.slotPath, this.consentToken);
+    const dirtyBefore = status.stdout.trim().length > 0;
+    if (dirtyBefore) {
+      this.logger.warn({
+        code: "integration_worktree_dirty",
+        message: "integration worktree had unexpected dirty files before fast-forward; resetting it clean",
+        details: { slotPath: slot.slotPath, status: status.stdout.trim().slice(0, 500) }
+      });
+    }
+    const previousSha = (await gitOk(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken)).stdout.trim();
+    const oldHash = slot.lockfileHash ?? await hashLockfilesAtCommit(this.git, loaded.state.mainRepoPath, slot.baseCommit, this.consentToken);
+    const newHash = await hashLockfilesAtCommit(this.git, loaded.state.mainRepoPath, requested, this.consentToken);
+    const lockfileChanged = oldHash !== newHash;
+    await gitRetry(this.git, ["checkout", "--force", "--detach", requested], slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    if (lockfileChanged)
+      await this.wipeWarmDependencies(slot.slotPath);
+    await gitRetry(this.git, cleanArgs(slot.preserveIgnored), slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    await this.ensureSlotMarker(loaded.state, slot);
+    slot.baseCommit = requested;
+    slot.lockfileHash = newHash;
+    slot.updatedAt = this.clock();
+    await this.save(loaded.dir, loaded.state);
+    if (lockfileChanged) {
+      await this.onDependencySyncRequested?.({
+        projectId: request.projectId,
+        slotPath: slot.slotPath,
+        reason: "lockfile_changed",
+        oldHash,
+        newHash
+      });
+    }
+    const event = {
+      type: "integration_worktree_advanced",
+      projectId: request.projectId,
+      slotPath: slot.slotPath,
+      previousSha,
+      newSha: requested,
+      restartPreview: true
+    };
+    await this.onIntegrationAdvanced?.(event);
+    return {
+      slotPath: slot.slotPath,
+      previousSha,
+      newSha: requested,
+      dirtyBefore,
+      restartedPreview: true
+    };
+  }
+  async repairLocked(request) {
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath, { acceptMovedRepo: true });
+    const mainRepoPath = path23.resolve(request.mainRepoPath);
+    const relocated = await this.relocateSlotsUnderProjectDir(loaded.dir, loaded.state);
+    for (const slot of loaded.state.slots) {
+      if (!relocated.has(slot.slotId) || !await pathExists(slot.slotPath))
+        continue;
+      await this.repairMovedSlotLink(mainRepoPath, slot.slotPath);
+    }
+    await gitOk(this.git, ["worktree", "repair"], mainRepoPath, this.consentToken);
+    const repairedSlots = [];
+    for (const slot of loaded.state.slots) {
+      if (!await pathExists(slot.slotPath))
+        continue;
+      let head = await this.git.execGit(["rev-parse", "HEAD"], { cwd: slot.slotPath, ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {} });
+      if (head.exitCode !== 0) {
+        await gitOk(this.git, ["worktree", "repair"], slot.slotPath, this.consentToken);
+        head = await gitOk(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken);
+      }
+      const headCommit = head.stdout.trim();
+      repairedSlots.push({ slotId: slot.slotId, slotPath: slot.slotPath, headCommit });
+    }
+    loaded.state.mainRepoPath = mainRepoPath;
+    await this.save(loaded.dir, loaded.state);
+    return { mainRepoPath, repairedSlots };
+  }
+  async pruneLocked(request) {
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    const now = this.clock();
+    const recycledSlotIds = [];
+    for (const slot of loaded.state.slots) {
+      if ((slot.status === "failed" || slot.status === "abandoned") && slot.failedAt !== null) {
+        if (now - slot.failedAt >= this.failedSlotRetentionMs) {
+          slot.status = "free";
+          slot.failedAt = null;
+          slot.updatedAt = now;
+          recycledSlotIds.push(slot.slotId);
+        }
+      }
+    }
+    await this.save(loaded.dir, loaded.state);
+    await this.gitPrune(loaded.state.mainRepoPath);
+    const recovered = await this.reconcileMissing(loaded.dir, loaded.state);
+    return { recycledSlotIds, recovered };
+  }
+  async reconcileLocked(request) {
+    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
+    const recovered = await this.reconcileMissing(loaded.dir, loaded.state);
+    return { recovered };
+  }
+  async setLeaseLocked(projectId, mainRepoPath, lease) {
+    if (!lease.holderId || !Number.isInteger(lease.epoch) || lease.epoch < 1) {
+      throw new IntegrationLeaseRejectedError("unauthorized", "integration lease holder and epoch must be present");
+    }
+    const loaded = await this.loadState(projectId, mainRepoPath);
+    loaded.state.integrationLease = { holderId: lease.holderId, epoch: lease.epoch };
+    await this.save(loaded.dir, loaded.state);
+  }
+  async assertExecutionLocked(projectId, mainRepoPath, slotPath, purpose) {
+    const loaded = await this.loadState(projectId, mainRepoPath);
+    const slot = loaded.state.slots.find((item) => samePath(item.slotPath, slotPath));
+    if (!slot)
+      throw new WorktreeSlotError("unknown_slot", `no harness slot is registered at ${slotPath}`);
+    if (slot.kind === "integration" && (purpose === "worker" || purpose === "merge-candidate")) {
+      throw new IntegrationWorktreeExclusivityError(purpose);
+    }
+  }
+  planAttempt(request) {
+    assertProjectId(request.projectId);
+    assertSafeBranchPiece(request.taskId, "taskId");
+    const attempt = String(request.attempt);
+    assertSafeBranchPiece(attempt, "attempt");
+    const manifest = resolveEnvironmentManifest(request.environmentManifest, request.mainRepoPath);
+    assertConfigAllowlistSafe(manifest.allowlistedConfigFiles, manifest.vaultNames);
+    for (const taskPath of request.taskPaths ?? [])
+      assertSafeRelativePath(taskPath, "task path");
+    const sparsePaths = sparsePathList(request.sparse);
+    const plan = {
+      baseCommit: request.baseCommit,
+      taskId: request.taskId,
+      attempt,
+      branch: attemptBranchName(request.taskId, attempt),
+      taskPaths: request.taskPaths ?? [],
+      sparsePaths,
+      manifest
+    };
+    if (request.beforeSlotReset)
+      return { ...plan, beforeSlotReset: request.beforeSlotReset };
+    return plan;
+  }
+  async createSlot(projectDir, state, input) {
+    const slotPath = path23.resolve(projectDir, input.slotId);
+    const commit = await this.resolveCommit(state.mainRepoPath, input.plan.baseCommit);
+    let added = false;
+    try {
+      await this.prepareEmptySlot(slotPath);
+      const started = performance.now();
+      await gitRetry(this.git, ["worktree", "add", "--detach", slotPath, commit], state.mainRepoPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+      const worktreeAddDurationMs = performance.now() - started;
+      added = true;
+      await writeSlotOwnerMarker(slotPath, {
+        v: 1,
+        projectId: state.projectId,
+        slotId: input.slotId,
+        kind: input.kind
+      });
+      const now = this.clock();
+      const record = {
+        slotId: input.slotId,
+        kind: input.kind,
+        slotPath,
+        status: "active",
+        taskId: input.plan.taskId,
+        attempt: input.plan.attempt,
+        branch: input.plan.branch,
+        baseCommit: commit,
+        lockfileHash: null,
+        failedAt: null,
+        purpose: input.purpose,
+        taskPaths: [...input.plan.taskPaths],
+        sparsePaths: [...input.plan.sparsePaths],
+        preserveIgnored: [...input.plan.manifest.preserveIgnored],
+        allowlistedConfigFiles: [...input.plan.manifest.allowlistedConfigFiles],
+        vaultNames: [...input.plan.manifest.vaultNames],
+        configSourceRoot: input.plan.manifest.sourceRoot,
+        createdAt: now,
+        updatedAt: now
+      };
+      state.slots.push(record);
+      const finished = await this.applyCheckoutFeatures(state, record, input.plan, false);
+      record.baseCommit = commit;
+      record.lockfileHash = finished.lockfileHash;
+      record.branch = input.plan.branch;
+      record.updatedAt = this.clock();
+      await this.save(projectDir, state);
+      const recommendSparseCheckout = worktreeAddDurationMs > this.slowWorktreeThresholdMs;
+      return this.toHandle(state, record, {
+        reused: false,
+        nodeModulesPreserved: false,
+        lockfileChanged: false,
+        dependencySyncRequested: false,
+        recommendSparseCheckout,
+        recommendedParallelism: recommendSparseCheckout ? Math.max(1, Math.floor(this.defaultRecommendedParallelism / 2)) : this.defaultRecommendedParallelism,
+        worktreeAddDurationMs,
+        attemptBranchState: finished.attemptBranchState,
+        recreatedFromCheckpoint: null,
+        headCommit: finished.headCommit
+      });
+    } catch (error) {
+      state.slots = state.slots.filter((slot) => !samePath(slot.slotPath, slotPath));
+      if (added) {
+        await this.git.execGit(["worktree", "remove", "--force", slotPath], {
+          cwd: state.mainRepoPath,
+          ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+        });
+      } else if (await pathExists(slotPath)) {
+        const entries = await fs14.readdir(slotPath);
+        if (entries.length === 0)
+          await fs14.rmdir(slotPath);
+      }
+      throw error;
+    }
+  }
+  async resetRecord(projectDir, state, slot, plan) {
+    if (!await pathExists(slot.slotPath)) {
+      throw new WorktreeSlotError("slot_missing", `slot directory ${slot.slotPath} is missing`);
+    }
+    await this.invokeBeforeReset(plan.beforeSlotReset, slot.slotPath);
+    const commit = await this.resolveCommit(state.mainRepoPath, plan.baseCommit);
+    const oldHash = slot.lockfileHash ?? await hashLockfilesAtCommit(this.git, state.mainRepoPath, slot.baseCommit, this.consentToken);
+    const newHash = await hashLockfilesAtCommit(this.git, state.mainRepoPath, commit, this.consentToken);
+    const lockfileChanged = oldHash !== newHash;
+    await gitRetry(this.git, ["checkout", "--force", "--detach", commit], slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    if (lockfileChanged)
+      await this.wipeWarmDependencies(slot.slotPath);
+    await gitRetry(this.git, cleanArgs(plan.manifest.preserveIgnored), slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    slot.taskId = plan.taskId;
+    slot.attempt = plan.attempt;
+    slot.branch = plan.branch;
+    slot.baseCommit = commit;
+    slot.status = "active";
+    slot.failedAt = null;
+    slot.taskPaths = [...plan.taskPaths];
+    slot.sparsePaths = [...plan.sparsePaths];
+    slot.preserveIgnored = [...plan.manifest.preserveIgnored];
+    slot.allowlistedConfigFiles = [...plan.manifest.allowlistedConfigFiles];
+    slot.vaultNames = [...plan.manifest.vaultNames];
+    slot.configSourceRoot = plan.manifest.sourceRoot;
+    slot.updatedAt = this.clock();
+    const finished = await this.applyCheckoutFeatures(state, slot, plan, lockfileChanged);
+    slot.lockfileHash = finished.lockfileHash;
+    await this.save(projectDir, state);
+    if (lockfileChanged) {
+      await this.onDependencySyncRequested?.({
+        projectId: state.projectId,
+        slotPath: slot.slotPath,
+        reason: "lockfile_changed",
+        oldHash,
+        newHash
+      });
+    }
+    return this.toHandle(state, slot, {
+      reused: true,
+      nodeModulesPreserved: !lockfileChanged,
+      lockfileChanged,
+      dependencySyncRequested: lockfileChanged,
+      recommendSparseCheckout: false,
+      recommendedParallelism: this.defaultRecommendedParallelism,
+      worktreeAddDurationMs: 0,
+      attemptBranchState: finished.attemptBranchState,
+      recreatedFromCheckpoint: null,
+      headCommit: finished.headCommit
+    });
+  }
+  async applyCheckoutFeatures(state, slot, plan, lockfileChanged) {
+    const attemptBranchState = slot.kind === "attempt" && plan.branch ? await this.ensureAttemptBranch(state, slot.slotPath, plan.branch, slot.slotId) : "not-applicable";
+    if (await this.commitHasPath(state.mainRepoPath, slot.baseCommit, ".gitmodules")) {
+      await gitRetry(this.git, ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--reference", state.mainRepoPath], slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    }
+    await this.fetchMatchingLfs(state.mainRepoPath, slot.slotPath, slot.baseCommit, plan.taskPaths);
+    if (plan.sparsePaths.length > 0) {
+      await this.applySparseCheckout(slot.slotPath, plan.sparsePaths);
+    }
+    if (plan.manifest.allowlistedConfigFiles.length > 0 && plan.manifest.sourceRoot) {
+      await copyAllowlistedConfig(plan.manifest.sourceRoot, slot.slotPath, plan.manifest.allowlistedConfigFiles);
+    }
+    const headCommit = (await gitOk(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken)).stdout.trim();
+    const lockfileHash = lockfileChanged ? await hashLockfilesAtCommit(this.git, state.mainRepoPath, slot.baseCommit, this.consentToken) : slot.lockfileHash ?? await hashLockfilesAtCommit(this.git, state.mainRepoPath, slot.baseCommit, this.consentToken);
+    await this.ensureSlotMarker(state, slot);
+    return { headCommit, lockfileHash, attemptBranchState };
+  }
+  async ensureSlotMarker(state, slot) {
+    await writeSlotOwnerMarker(slot.slotPath, {
+      v: 1,
+      projectId: state.projectId,
+      slotId: slot.slotId,
+      kind: slot.kind
+    });
+  }
+  /**
+   * A moved harness data folder keeps the same `<short-id>/<slot-id>` layout under the
+   * manager's current wtRoot. Point registry entries at that directory, then `git worktree repair`
+   * reconnects the main repo. Directories without this project's marker or a worktree `.git` file
+   * are left untouched.
+   */
+  async relocateSlotsUnderProjectDir(projectDir, state) {
+    const relocated = /* @__PURE__ */ new Set();
+    const root = path23.resolve(projectDir);
+    for (const slot of state.slots) {
+      if (await pathExists(slot.slotPath))
+        continue;
+      const candidate = path23.resolve(root, slot.slotId);
+      const relative = path23.relative(root, candidate);
+      if (relative.length === 0 || relative.startsWith("..") || path23.isAbsolute(relative))
+        continue;
+      if (!await pathExists(candidate))
+        continue;
+      const marker = await readSlotOwnerMarker(candidate);
+      if (marker) {
+        if (!markerMatchesProject(marker, state.projectId) || marker.slotId !== slot.slotId || marker.kind !== slot.kind) {
+          continue;
+        }
+      } else if (!await pathExists(path23.join(candidate, ".git"))) {
+        continue;
+      }
+      slot.slotPath = candidate;
+      await this.ensureSlotMarker(state, slot);
+      relocated.add(slot.slotId);
+    }
+    return relocated;
+  }
+  async repairMovedSlotLink(mainRepoPath, slotPath) {
+    const consent = this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {};
+    await this.git.execGit(["worktree", "repair"], { cwd: slotPath, ...consent });
+    await this.git.execGit(["worktree", "repair", slotPath], { cwd: mainRepoPath, ...consent });
+  }
+  async prepareEmptySlot(slotPath) {
+    if (await pathExists(slotPath)) {
+      const entries = await fs14.readdir(slotPath);
+      if (entries.length > 0) {
+        throw new WorktreeSlotError("slot_path_not_empty", `${slotPath} already exists and is not an empty slot`);
+      }
+    } else {
+      await fs14.mkdir(slotPath, { recursive: true });
+    }
+    await this.onEmptySlotCreated?.(slotPath);
+    const afterHook = await fs14.readdir(slotPath);
+    if (afterHook.length > 0) {
+      throw new WorktreeSlotError("empty_slot_hook_left_files", "onEmptySlotCreated must not create files; git worktree add requires an empty directory");
+    }
+  }
+  async ensureAttemptBranch(state, slotPath, branch, slotId) {
+    const checkedOutAt = await this.branchCheckoutPath(state.mainRepoPath, branch);
+    if (checkedOutAt && !samePath(checkedOutAt, slotPath))
+      return "left-existing";
+    const ownedElsewhere = state.slots.some((slot) => slot.slotId !== slotId && slot.branch === branch && (slot.status === "active" || slot.status === "failed" || slot.status === "abandoned"));
+    if (ownedElsewhere)
+      return "left-existing";
+    const exists2 = await this.refExists(state.mainRepoPath, `refs/heads/${branch}`);
+    if (!exists2) {
+      await gitOk(this.git, ["branch", branch, "HEAD"], slotPath, this.consentToken);
+      return "created";
+    }
+    await gitOk(this.git, ["branch", "-f", branch, "HEAD"], slotPath, this.consentToken);
+    return "updated";
+  }
+  async reconcileMissing(projectDir, state) {
+    const recovered = [];
+    const snapshot2 = [...state.slots];
+    for (const slot of snapshot2) {
+      if (await pathExists(slot.slotPath)) {
+        const marker = await readSlotOwnerMarker(slot.slotPath);
+        if (!marker) {
+          await writeSlotOwnerMarker(slot.slotPath, {
+            v: 1,
+            projectId: state.projectId,
+            slotId: slot.slotId,
+            kind: slot.kind
+          });
+        }
+        continue;
+      }
+      if (slot.status === "free") {
+        state.slots = state.slots.filter((item) => item.slotId !== slot.slotId);
+        continue;
+      }
+      await this.gitPrune(state.mainRepoPath);
+      recovered.push(await this.recreateMissingSlot(state, slot));
+    }
+    await this.save(projectDir, state);
+    return recovered;
+  }
+  async recreateMissingSlot(state, slot) {
+    let checkpointRef = null;
+    let checkpointSha = null;
+    let commit = slot.baseCommit;
+    if (slot.kind === "integration") {
+      const ref = await this.git.execGit(["rev-parse", "--verify", "refs/heads/harness/integration"], {
+        cwd: state.mainRepoPath,
+        ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+      });
+      if (ref.exitCode === 0)
+        commit = ref.stdout.trim();
+    } else if (slot.taskId) {
+      const listed = await this.git.execGit(["for-each-ref", "--format=%(objectname) %(refname)", `refs/harness/checkpoints/${slot.taskId}`], {
+        cwd: state.mainRepoPath,
+        ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+      });
+      if (listed.exitCode === 0) {
+        const latest = latestCheckpointRef(listed.stdout, slot.taskId);
+        if (latest) {
+          checkpointRef = latest.ref;
+          checkpointSha = latest.sha;
+          commit = latest.sha;
+        }
+      }
+    }
+    await this.prepareEmptySlot(slot.slotPath);
+    await gitRetry(this.git, ["worktree", "add", "--detach", slot.slotPath, commit], state.mainRepoPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    await writeSlotOwnerMarker(slot.slotPath, {
+      v: 1,
+      projectId: state.projectId,
+      slotId: slot.slotId,
+      kind: slot.kind
+    });
+    slot.baseCommit = commit;
+    slot.updatedAt = this.clock();
+    if (slot.sparsePaths.length > 0)
+      await this.applySparseCheckout(slot.slotPath, slot.sparsePaths);
+    if (await this.commitHasPath(state.mainRepoPath, commit, ".gitmodules")) {
+      await gitOk(this.git, ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--reference", state.mainRepoPath], slot.slotPath, this.consentToken);
+    }
+    await this.fetchMatchingLfs(state.mainRepoPath, slot.slotPath, commit, slot.taskPaths);
+    await this.ensureSlotMarker(state, slot);
+    const headCommit = (await gitOk(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken)).stdout.trim();
+    this.logger.info({
+      code: "worktree_fenced_and_recreated",
+      message: "missing worktree slot was recreated from its checkpoint ref",
+      details: { slotId: slot.slotId, checkpointRef, checkpointSha, headCommit }
+    });
+    return {
+      slotId: slot.slotId,
+      slotPath: slot.slotPath,
+      action: "fence_and_recreate",
+      checkpointRef,
+      checkpointSha,
+      headCommit
+    };
+  }
+  async applySparseCheckout(slotPath, sparsePaths) {
+    const init = await this.git.execGit(["sparse-checkout", "init", "--cone"], {
+      cwd: slotPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    if (init.exitCode !== 0 && !/already|initialized/i.test(`${init.stderr}
+${init.stdout}`)) {
+      throw new GitCommandFailedError(["sparse-checkout", "init", "--cone"], init);
+    }
+    await gitOk(this.git, ["sparse-checkout", "set", ...sparsePaths], slotPath, this.consentToken);
+  }
+  async fetchMatchingLfs(mainRepoPath, slotPath, commit, taskPaths) {
+    if (!await this.attributesUseLfs(mainRepoPath, commit))
+      return;
+    if (taskPaths.length === 0)
+      return;
+    const include = taskPaths.join(",");
+    const fetched = await this.git.execGit(["lfs", "fetch", `--include=${include}`], {
+      cwd: slotPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    if (fetched.exitCode !== 0) {
+      throw new GitLfsFetchError(fetched.stderr.trim() || fetched.stdout.trim() || "git lfs fetch failed");
+    }
+  }
+  async attributesUseLfs(mainRepoPath, commit) {
+    const blob = await this.git.execGit(["cat-file", "blob", `${commit}:.gitattributes`], {
+      cwd: mainRepoPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    if (blob.exitCode !== 0)
+      return false;
+    return /(^|\n)[^\n]*filter=lfs/.test(blob.stdout);
+  }
+  async wipeWarmDependencies(slotPath) {
+    for (const name of WARM_DEPENDENCY_EXCLUDES) {
+      await rmWithRetry(path23.join(slotPath, name), this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+    }
+  }
+  async invokeBeforeReset(hook, slotPath) {
+    if (!hook)
+      throw new BeforeSlotResetRequiredError();
+    await hook(slotPath);
+  }
+  async removeOwnedDirectory(state, slotPath) {
+    const marker = await readSlotOwnerMarker(slotPath);
+    if (!markerMatchesProject(marker, state.projectId) || marker.kind === "project-root") {
+      throw new SlotOwnershipError(slotPath);
+    }
+    const removed = await this.git.execGit(["worktree", "remove", "--force", slotPath], {
+      cwd: state.mainRepoPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    if (removed.exitCode !== 0 && await pathExists(slotPath)) {
+      const again = await readSlotOwnerMarker(slotPath);
+      if (!markerMatchesProject(again, state.projectId) || again.kind === "project-root") {
+        throw new SlotOwnershipError(slotPath);
+      }
+      await rmWithRetry(slotPath, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+      return;
+    }
+    if (removed.exitCode !== 0)
+      throw new GitCommandFailedError(["worktree", "remove", "--force", slotPath], removed);
+  }
+  async gitPrune(mainRepoPath) {
+    await gitOk(this.git, ["worktree", "prune"], mainRepoPath, this.consentToken);
+  }
+  async ensureIntegrationRef(mainRepoPath, baseCommit) {
+    const existing = await this.git.execGit(["rev-parse", "--verify", "refs/heads/harness/integration"], {
+      cwd: mainRepoPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    if (existing.exitCode === 0)
+      return existing.stdout.trim();
+    if (!baseCommit)
+      throw new IntegrationRefMissingError();
+    const sha = await this.resolveCommit(mainRepoPath, baseCommit);
+    await gitOk(this.git, ["update-ref", "refs/heads/harness/integration", sha], mainRepoPath, this.consentToken);
+    return sha;
+  }
+  assertLease(state, proof) {
+    if (!state.integrationLease) {
+      throw new IntegrationLeaseRejectedError("missing_lease", "no integration lease is held for this project");
+    }
+    if (proof.role !== "project-merge-queue" || proof.holderId !== state.integrationLease.holderId) {
+      throw new IntegrationLeaseRejectedError("unauthorized", "only the project merge queue holding the integration lease may fast-forward it");
+    }
+    if (!Number.isInteger(proof.epoch) || proof.epoch !== state.integrationLease.epoch) {
+      throw new IntegrationLeaseRejectedError("stale_epoch", "integration lease epoch is stale");
+    }
+  }
+  async resolveCommit(mainRepoPath, commit) {
+    const result = await gitOk(this.git, ["rev-parse", "--verify", `${commit}^{commit}`], mainRepoPath, this.consentToken);
+    return result.stdout.trim();
+  }
+  async commitHasPath(mainRepoPath, commit, file) {
+    const result = await this.git.execGit(["cat-file", "-e", `${commit}:${file}`], {
+      cwd: mainRepoPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    return result.exitCode === 0;
+  }
+  async refExists(mainRepoPath, ref) {
+    const result = await this.git.execGit(["show-ref", "--verify", "--quiet", ref], {
+      cwd: mainRepoPath,
+      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
+    });
+    return result.exitCode === 0;
+  }
+  async branchCheckoutPath(mainRepoPath, branch) {
+    const listed = await gitOk(this.git, ["worktree", "list", "--porcelain"], mainRepoPath, this.consentToken);
+    const target = `refs/heads/${branch}`;
+    for (const item of parseWorktreePorcelain(listed.stdout)) {
+      if (item.branch === target)
+        return item.path;
+    }
+    return null;
+  }
+  allocateSlotId(state, seed) {
+    const used = new Set(state.slots.map((slot) => slot.slotId));
+    for (let index = 0; index < 1e3; index += 1) {
+      const id = compactShortId(`${seed}#${index}`);
+      if (!used.has(id))
+        return id;
+    }
+    throw new WorktreeSlotError("short_id_exhausted", "could not allocate a 6-character slot id");
+  }
+  async loadState(projectId, mainRepoPath, options = {}) {
+    assertProjectId(projectId);
+    const resolvedRepo = path23.resolve(mainRepoPath);
+    await gitOk(this.git, ["rev-parse", "--git-dir"], resolvedRepo, this.consentToken);
+    const located = await this.resolveProjectDir(projectId);
+    let state = await readProjectState(located.dir);
+    if (!state) {
+      await fs14.mkdir(located.dir, { recursive: true });
+      await writeSlotOwnerMarker(located.dir, { v: 1, projectId, slotId: null, kind: "project-root" });
+      state = {
+        projectId,
+        projectShortId: located.shortId,
+        mainRepoPath: resolvedRepo,
+        integrationLease: null,
+        slots: []
+      };
+      await this.save(located.dir, state);
+      return { dir: located.dir, state };
+    }
+    if (!samePath(state.mainRepoPath, resolvedRepo)) {
+      if (options.acceptMovedRepo) {
+        state.mainRepoPath = resolvedRepo;
+      } else if (!await pathExists(state.mainRepoPath)) {
+        throw new WorktreeSlotError("main_repo_moved", "the main repo path changed; call repairWorktreesAfterMove before using the relocated repository");
+      } else {
+        throw new WorktreeSlotError("main_repo_path_mismatch", "mainRepoPath does not match the registered repository");
+      }
+    }
+    return { dir: located.dir, state };
+  }
+  async resolveProjectDir(projectId) {
+    for (let index = 0; index < 32; index += 1) {
+      const shortId = compactShortId(index === 0 ? projectId : `${projectId}#${index}`);
+      const dir = path23.join(this.wtRoot, shortId);
+      if (!await pathExists(dir))
+        return { shortId, dir };
+      const marker = await readSlotOwnerMarker(dir);
+      if (marker?.projectId === projectId)
+        return { shortId, dir };
+      const state = await readProjectState(dir);
+      if (state?.projectId === projectId)
+        return { shortId, dir };
+    }
+    throw new WorktreeSlotError("short_id_exhausted", `could not allocate a 6-character id for ${projectId}`);
+  }
+  async save(projectDir, state) {
+    await writeProjectState(projectDir, state);
+  }
+  toHandle(state, slot, extra) {
+    return {
+      projectId: state.projectId,
+      projectShortId: state.projectShortId,
+      slotId: slot.slotId,
+      slotPath: slot.slotPath,
+      kind: slot.kind,
+      mainRepoPath: state.mainRepoPath,
+      baseCommit: slot.baseCommit,
+      headCommit: extra.headCommit,
+      branch: slot.branch,
+      headMode: "detached",
+      reused: extra.reused,
+      nodeModulesPreserved: extra.nodeModulesPreserved,
+      lockfileChanged: extra.lockfileChanged,
+      dependencySyncRequested: extra.dependencySyncRequested,
+      recommendSparseCheckout: extra.recommendSparseCheckout,
+      recommendedParallelism: extra.recommendedParallelism,
+      worktreeAddDurationMs: extra.worktreeAddDurationMs,
+      attemptBranchState: extra.attemptBranchState,
+      recreatedFromCheckpoint: extra.recreatedFromCheckpoint
+    };
+  }
+};
+function assertProjectId(projectId) {
+  if (!projectId || /[\\/\0]/.test(projectId)) {
+    throw new WorktreeSlotError("invalid_project_id", "projectId must be a non-empty path-safe token");
+  }
+}
+function sparsePathList(sparse) {
+  if (!sparse)
+    return [];
+  const combined = [...sparse.readSet, ...sparse.sharedPackages];
+  const unique3 = [];
+  for (const item of combined) {
+    assertSafeRelativePath(item, "sparse path");
+    if (!unique3.includes(item))
+      unique3.push(item);
+  }
+  return unique3;
+}
+
+// dist/project/workspace-choice.js
+import fs15 from "node:fs";
+import os5 from "node:os";
+import path24 from "node:path";
+import { l0Scan } from "@ef-harness/brownfield";
+import { canonicalProjectPath } from "@ef-harness/db";
+var IGNORED_ENTRIES = /* @__PURE__ */ new Set([".ef-harness", ".git"]);
+var WORKSPACE_LISTING_MAX_ENTRIES = 500;
+var DEFAULT_SUBFOLDER_SLUG = "ef-project";
+function classifyWorkspace(dir) {
+  let handle;
+  try {
+    handle = fs15.opendirSync(dir);
+  } catch {
+    return "empty";
+  }
+  try {
+    let seen = 0;
+    for (let entry2 = handle.readSync(); entry2 !== null; entry2 = handle.readSync()) {
+      if (!IGNORED_ENTRIES.has(entry2.name))
+        return "crowded";
+      seen += 1;
+      if (seen >= WORKSPACE_LISTING_MAX_ENTRIES)
+        return "crowded";
+    }
+    return "empty";
+  } finally {
+    handle.closeSync();
+  }
+}
+function slugForTitle(title) {
+  const slug = (title ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
+  return slug.length > 0 ? slug : DEFAULT_SUBFOLDER_SLUG;
+}
+function allocateSubfolder(folder, slug, isTaken = (c8) => fs15.existsSync(c8)) {
+  for (let n4 = 1; n4 < 1e4; n4 += 1) {
+    const candidate = path24.join(folder, n4 === 1 ? slug : `${slug}-${String(n4)}`);
+    if (!isTaken(candidate))
+      return candidate;
+  }
+  throw new Error(`no free subfolder name under ${folder}`);
+}
+function refuseSubfolderIn(folder, home = os5.homedir()) {
+  if (isSystemFolder(folder)) {
+    throw new Error("Pick a project folder, not a system folder.");
+  }
+  if (!l0Scan.isTooBroadToScan(folder, home))
+    return;
+  const isRoot = path24.resolve(folder) === path24.parse(path24.resolve(folder)).root;
+  throw new Error(isRoot ? "Pick a project folder, not a drive root." : "Pick a project folder, not your home folder.");
+}
+function sameFolder(left, right) {
+  try {
+    return canonicalProjectPath(left) === canonicalProjectPath(right);
+  } catch {
+    const a19 = path24.resolve(left);
+    const b2 = path24.resolve(right);
+    return process.platform === "win32" ? a19.toLowerCase() === b2.toLowerCase() : a19 === b2;
+  }
+}
+function isSystemFolder(folder) {
+  if (process.platform !== "win32")
+    return false;
+  const resolved = path24.resolve(folder);
+  const { root } = path24.parse(resolved);
+  const names = ["windows", "program files", "program files (x86)", "programdata"];
+  const lower = resolved.toLowerCase();
+  return names.some((name) => {
+    const base = path24.join(root, name).toLowerCase();
+    return lower === base || lower.startsWith(`${base}\\`);
+  });
+}
+
+// dist/project/workspace-inspect.js
+async function inspectPlace(folder, isProject) {
+  if (!fs16.existsSync(folder))
+    return { kind: "empty" };
+  if (!fs16.statSync(folder).isDirectory())
+    return blocked("That is a file, not a folder.");
+  if (isProject)
+    return { kind: "project" };
+  const unsafe = refusal(folder);
+  if (unsafe !== null)
+    return blocked(unsafe);
+  if (classifyWorkspace(folder) === "empty")
+    return { kind: "empty" };
+  if (!fs16.existsSync(path25.join(folder, ".git"))) {
+    const outer = await trackingRepoAbove(folder);
+    if (outer !== null)
+      return blocked(`That folder is part of the repository "${outer}". Name that folder instead.`);
+    if (holdsRepos(folder))
+      return blocked("That folder holds other projects. Name the one you mean.");
+    return { kind: "needs_git", leftOut: await leftOutOfFirstCommit(folder) };
+  }
+  const state = await inspectWorkspaceFolder(folder);
+  if (state.midOperation)
+    return blocked("Git is in the middle of a merge or rebase there. Finish it in your editor first.");
+  if (state.head === null)
+    return { kind: "needs_git", leftOut: await leftOutOfFirstCommit(folder) };
+  if (state.detached)
+    return blocked("That repository is not on a branch. Check out a branch first.");
+  return { kind: "git", uncommitted: state.dirtyCount };
+}
+async function setUpGit(folder) {
+  const scanner = new GitSafetyScanner({ root: folder });
+  const report = await scanner.scanWorkingTreeForBaseline();
+  if (!fs16.existsSync(path25.join(folder, ".git")))
+    await git(folder, ["init", "-b", "main"]);
+  const proposal = await scanner.generateGitignoreProposal();
+  if (proposal.additions.length > 0)
+    await scanner.applyUserEditedProposal(proposal.proposedText, proposal);
+  await git(folder, ["add", "-A"]);
+  for (const file of [...report.secretsNotCommitted, ...report.largeFiles.map((item) => item.file)]) {
+    await git(folder, ["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", file]);
+  }
+  const identity = await execGit({ args: ["config", "user.email"], cwd: folder });
+  const fallback = identity.stdout.trim().length > 0 ? [] : ["-c", "user.name=EF Harness", "-c", "user.email=harness@local.invalid"];
+  await git(folder, [...fallback, "commit", "--allow-empty", "-m", "chore: baseline of the files already here"]);
+  return { leftOut: leftOutList(report) };
+}
+async function git(cwd, args) {
+  const result = await execGit({ args: [...args], cwd, userExplicitConsentToken: "owner-set-up-git" });
+  if (result.exitCode !== 0)
+    throw new Error(`git ${args.find((arg) => !arg.startsWith("-")) ?? ""} failed: ${result.stderr || result.stdout}`);
+}
+async function leftOutOfFirstCommit(folder) {
+  return leftOutList(await new GitSafetyScanner({ root: folder }).scanWorkingTreeForBaseline());
+}
+function leftOutList(report) {
+  return [.../* @__PURE__ */ new Set([...report.secretsNotCommitted, ...report.largeFiles.map((item) => item.file), ...report.recommendedIgnores])];
+}
+function refusal(folder) {
+  if (l0Scan2.isTooBroadToScan(folder))
+    return "That is your home folder or a whole drive. Name a project folder.";
+  try {
+    refuseSubfolderIn(folder);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+async function trackingRepoAbove(folder) {
+  const home = path25.resolve(os6.homedir()).toLowerCase();
+  for (let dir = path25.dirname(path25.resolve(folder)); dir !== path25.dirname(dir); dir = path25.dirname(dir)) {
+    if (dir.toLowerCase() === home)
+      return null;
+    if (!fs16.existsSync(path25.join(dir, ".git")))
+      continue;
+    const tracked = await execGit({ args: ["ls-files", "--", path25.relative(dir, path25.resolve(folder)).replaceAll("\\", "/")], cwd: dir });
+    return tracked.stdout.trim().length > 0 ? dir : null;
+  }
+  return null;
+}
+function holdsRepos(folder) {
+  return fs16.readdirSync(folder, { withFileTypes: true }).some((entry2) => entry2.isDirectory() && fs16.existsSync(path25.join(folder, entry2.name, ".git")));
+}
+function blocked(reason) {
+  return { kind: "blocked", reason };
+}
+
+// dist/bootstrap/daemon-server.js
+init_discovery_existing_code();
 init_pipeline_plan_snapshot();
 import { isPlanningResumeText } from "@ef-harness/discovery";
 
@@ -23780,9 +28230,9 @@ import { dirname } from "node:path";
 
 // dist/resume/checkpoint-store.js
 init_send_chat();
-import { createHash as createHash11, randomUUID as randomUUID2 } from "node:crypto";
-import fs7 from "node:fs";
-import path12 from "node:path";
+import { createHash as createHash14, randomUUID as randomUUID3 } from "node:crypto";
+import fs20 from "node:fs";
+import path33 from "node:path";
 var STAGE_RANK = {
   discovery: 0,
   spec_expansion: 1,
@@ -23794,7 +28244,7 @@ var STAGE_RANK = {
 };
 var ACTIVE_PHASES = /* @__PURE__ */ new Set(["spec_expansion", "research", "architecture", "planning", "building", "plan_preview"]);
 function checkpointFile(projectDataDir, workItemId) {
-  return path12.join(projectDataDir, "dev-checkpoints", `${safeToken3(workItemId)}.json`);
+  return path33.join(projectDataDir, "dev-checkpoints", `${safeToken3(workItemId)}.json`);
 }
 function computeDecisionsHash(stateDb) {
   const settled = [];
@@ -23813,7 +28263,7 @@ function computeDecisionsHash(stateDb) {
     settled.push({ id, value: redactChatText(text8), status: "settled" });
   }
   settled.sort((a19, b2) => a19.id < b2.id ? -1 : a19.id > b2.id ? 1 : 0);
-  return createHash11("sha256").update(canonicalJson({ settled })).digest("hex");
+  return createHash14("sha256").update(canonicalJson({ settled })).digest("hex");
 }
 function loadCheckpoint(projectDataDir, workItemId) {
   const live = liveCheckpoints.get(liveKey(projectDataDir, workItemId));
@@ -23834,11 +28284,11 @@ function loadCheckpointFromDisk(projectDataDir, workItemId) {
   return primary;
 }
 function readCheckpointFile(file) {
-  if (!fs7.existsSync(file))
+  if (!fs20.existsSync(file))
     return { ok: false, reason: "missing" };
   let parsed;
   try {
-    parsed = decodeBigInts(JSON.parse(fs7.readFileSync(file, "utf8")));
+    parsed = decodeBigInts(JSON.parse(fs20.readFileSync(file, "utf8")));
   } catch (error) {
     return { ok: false, reason: "corrupt", message: error instanceof Error ? error.message : "unreadable checkpoint" };
   }
@@ -23873,7 +28323,7 @@ function renameReplacing(from, to) {
   let last;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      fs7.renameSync(from, to);
+      fs20.renameSync(from, to);
       return;
     } catch (error) {
       const code = error.code;
@@ -23964,8 +28414,8 @@ function clearCheckpoint(projectDataDir, workItemId, fromStage) {
   if (live?.timer)
     clearTimeout(live.timer);
   if (!fromStage || fromStage === "discovery" || fromStage === "spec_expansion") {
-    fs7.rmSync(file, { force: true });
-    fs7.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
+    fs20.rmSync(file, { force: true });
+    fs20.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
     liveCheckpoints.delete(key);
     return;
   }
@@ -23980,13 +28430,13 @@ function clearCheckpoint(projectDataDir, workItemId, fromStage) {
     delete stages.architecture;
   if (rank <= STAGE_RANK.planning) {
     delete stages.planning;
-    fs7.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
+    fs20.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
   }
   saveAtomic(projectDataDir, { ...loaded.checkpoint, stages, updatedAt: Date.now() });
 }
 function inspectResumeSummary(runtime, inFlightActive) {
   const enabled = true;
-  const projectDataDir = path12.dirname(runtime.stateDbPath);
+  const projectDataDir = path33.dirname(runtime.stateDbPath);
   const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
   const corrupt = !loaded.ok && loaded.reason !== "missing";
   const checkpoint = loaded.ok ? loaded.checkpoint : null;
@@ -24182,13 +28632,13 @@ var CHECKPOINT_WRITE_DEBOUNCE_MS = 1e3;
 var liveCheckpoints = /* @__PURE__ */ new Map();
 var checkpointExitHooked = false;
 function liveKey(projectDataDir, workItemId) {
-  return `${path12.resolve(projectDataDir)}\0${workItemId}`;
+  return `${path33.resolve(projectDataDir)}\0${workItemId}`;
 }
 function featureDir(projectDataDir, workItemId) {
-  return path12.join(projectDataDir, "dev-checkpoints", safeToken3(workItemId), "planning");
+  return path33.join(projectDataDir, "dev-checkpoints", safeToken3(workItemId), "planning");
 }
 function featureFile(projectDataDir, workItemId, featureId) {
-  return path12.join(featureDir(projectDataDir, workItemId), `${safeToken3(featureId)}.json`);
+  return path33.join(featureDir(projectDataDir, workItemId), `${safeToken3(featureId)}.json`);
 }
 function ensureCheckpointExitHook() {
   if (checkpointExitHooked)
@@ -24229,7 +28679,7 @@ function scheduleFeatureWrite(live) {
   live.timer = timer;
 }
 function writeDirtyFeatures(live) {
-  if (!fs7.existsSync(live.dir)) {
+  if (!fs20.existsSync(live.dir)) {
     liveCheckpoints.delete(liveKey(live.dir, live.workItemId));
     return;
   }
@@ -24239,13 +28689,13 @@ function writeDirtyFeatures(live) {
   live.deletedFeatures.clear();
   const planning = live.checkpoint.stages.planning;
   for (const featureId of deleted) {
-    fs7.rmSync(featureFile(live.dir, live.workItemId, featureId), { force: true });
+    fs20.rmSync(featureFile(live.dir, live.workItemId, featureId), { force: true });
   }
   for (const featureId of dirty) {
     const feature = planning?.completedFeatures?.[featureId];
     const file = featureFile(live.dir, live.workItemId, featureId);
     if (!feature) {
-      fs7.rmSync(file, { force: true });
+      fs20.rmSync(file, { force: true });
       continue;
     }
     writeJsonAtomic(file, { featureId, feature });
@@ -24254,9 +28704,9 @@ function writeDirtyFeatures(live) {
 }
 function writeIndex(projectDataDir, checkpoint) {
   const file = checkpointFile(projectDataDir, checkpoint.workItemId);
-  if (fs7.existsSync(file)) {
+  if (fs20.existsSync(file)) {
     try {
-      fs7.copyFileSync(file, `${file}.bak`);
+      fs20.copyFileSync(file, `${file}.bak`);
     } catch {
     }
   }
@@ -24275,22 +28725,22 @@ function indexCheckpoint(checkpoint) {
   };
 }
 function writeJsonAtomic(file, value) {
-  fs7.mkdirSync(path12.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp.${process.pid}.${randomUUID2()}`;
-  fs7.writeFileSync(tmp, JSON.stringify(encodeBigInts2(value), null, 2), "utf8");
+  fs20.mkdirSync(path33.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${randomUUID3()}`;
+  fs20.writeFileSync(tmp, JSON.stringify(encodeBigInts2(value), null, 2), "utf8");
   renameReplacing(tmp, file);
 }
 function attachFeatureFiles(projectDataDir, checkpoint) {
   const folder = featureDir(projectDataDir, checkpoint.workItemId);
-  if (!fs7.existsSync(folder))
+  if (!fs20.existsSync(folder))
     return checkpoint;
   const planning = { ...checkpoint.stages.planning ?? {} };
   const completed = { ...planning.completedFeatures ?? {} };
-  for (const name of fs7.readdirSync(folder)) {
+  for (const name of fs20.readdirSync(folder)) {
     if (!name.endsWith(".json"))
       continue;
     try {
-      const parsed = decodeBigInts(JSON.parse(fs7.readFileSync(path12.join(folder, name), "utf8")));
+      const parsed = decodeBigInts(JSON.parse(fs20.readFileSync(path33.join(folder, name), "utf8")));
       if (typeof parsed.featureId !== "string" || !parsed.feature || typeof parsed.feature !== "object")
         continue;
       completed[parsed.featureId] = parsed.feature;
@@ -24330,9 +28780,11 @@ function featureNameList(titles) {
   return `${titles[0]}, ${titles[1]} and ${titles.length - 2} more`;
 }
 var PLANNING_STOPPED_NOTE = "Planning is stopped. You cannot change how planning runs. To resume, the user presses Retry or types continue. Answer questions only.";
+var CHAT_NOTE = "You are the chat of EF Harness. Never write the project's code or files in your reply: EF's workers write the code after planning, with /build. A request for a different product belongs in a new chat, where it can get its own project.";
 function chatPromptMessages(lines2, stopped) {
   const history = lines2.map((line) => ({ role: line.role, text: line.text }));
-  return stopped ? [{ role: "system", text: PLANNING_STOPPED_NOTE }, ...history] : history;
+  const notes = [{ role: "system", text: CHAT_NOTE }, ...stopped ? [{ role: "system", text: PLANNING_STOPPED_NOTE }] : []];
+  return [...notes, ...history];
 }
 function resumeLead(runtime, inFlight) {
   try {
@@ -24352,13 +28804,53 @@ function resumeReplyText(facts) {
   return facts.label.trim().length > 0 ? `Resuming from ${facts.label.toLowerCase()}.` : "Resuming from where it stopped.";
 }
 
+// dist/chat/intake-triage.js
+var PROMPT = [
+  "You are the chat of EF Harness, opened in a folder. You have not read any files in it, and nothing has been planned or built for the latest message.",
+  "Label the latest message:",
+  '"build": it asks you to make, change or fix software or files, and is a new request.',
+  '"add": it adds a detail to the pending build request.',
+  '"go": it asks you to carry on with the pending build request and adds nothing.',
+  '"talk": anything else, such as a question, small talk or an explanation. No files are needed.',
+  'For "talk", answer it briefly in "reply". For the other labels leave "reply" empty and never write code or file contents.',
+  'Answer with JSON only: {"kind":"build"|"add"|"go"|"talk","reply":"..."}'
+].join("\n");
+var AT_CARD = 'The latest message was typed into the box that asks which folder to use. Use "talk" only when it is clearly a question or chat, never for what could be a folder name.';
+var MAX_REPLY = 4e3;
+async function triageMessage(gateway, input) {
+  if (!gateway.routingSummary().configured)
+    return { kind: "unknown" };
+  const pending = input.pending.length > 0 ? `Pending build request:
+${input.pending.join("\n")}` : "No build request is pending.";
+  try {
+    const { parsed } = await gateway.adapterForRole("planner").completeJson({
+      systemPrompt: [PROMPT, pending, ...input.atCard ? [AT_CARD] : []].join("\n\n"),
+      messages: [...input.history, { role: "user", text: input.text }],
+      feature: "intake",
+      stage: "chat",
+      activityLabel: "Chat",
+      taskProfile: { kind: "chat" },
+      maxOutputTokens: 1500,
+      reasoningEffort: "off"
+    });
+    const reply = typeof parsed.reply === "string" ? parsed.reply.trim().slice(0, MAX_REPLY) : "";
+    if (parsed.kind === "talk")
+      return reply.length > 0 ? { kind: "talk", reply } : { kind: "unknown" };
+    if (parsed.kind === "build" || parsed.kind === "add" || parsed.kind === "go")
+      return { kind: parsed.kind };
+    return { kind: "unknown" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
 // dist/resume/resume-controller.js
-import path14 from "node:path";
+import path35 from "node:path";
 
 // dist/resume/context-bundle.js
 init_send_chat();
-import fs8 from "node:fs";
-import path13 from "node:path";
+import fs21 from "node:fs";
+import path34 from "node:path";
 function buildDevContextBundle(runtime, checkpoint, now = Date.now()) {
   const decisions = settledDecisions(runtime.stateDb);
   const tasks = codingRows(runtime.stateDb);
@@ -24398,12 +28890,12 @@ function buildDevContextBundle(runtime, checkpoint, now = Date.now()) {
     failurePacketPath: typeof plan?.failurePacketPath === "string" ? plan.failurePacketPath : null
   };
   const markdown = renderMarkdown(json);
-  const dir = path13.join(path13.dirname(runtime.stateDbPath), "dev-checkpoints");
-  fs8.mkdirSync(dir, { recursive: true });
-  const filePath = path13.join(dir, `context-bundle-${now}.md`);
+  const dir = path34.join(path34.dirname(runtime.stateDbPath), "dev-checkpoints");
+  fs21.mkdirSync(dir, { recursive: true });
+  const filePath = path34.join(dir, `context-bundle-${now}.md`);
   const tmp = `${filePath}.tmp.${process.pid}`;
-  fs8.writeFileSync(tmp, markdown, "utf8");
-  fs8.renameSync(tmp, filePath);
+  fs21.writeFileSync(tmp, markdown, "utf8");
+  fs21.renameSync(tmp, filePath);
   return { markdown, json: encodeBigInts2(json), filePath };
 }
 function renderMarkdown(json) {
@@ -24522,7 +29014,7 @@ var ResumeController = class {
     if (this.pipeline.isRunning() || this.build.isRunning) {
       return { resumed: false, stage: "discovery", skippedStages: [], message: "A pipeline or build is already running." };
     }
-    const projectDataDir = path14.dirname(runtime.stateDbPath);
+    const projectDataDir = path35.dirname(runtime.stateDbPath);
     const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
     const summary = inspectResumeSummary(runtime, false);
     if (!loaded.ok && (loaded.reason === "corrupt" || loaded.reason === "schema_mismatch" || options.useContextBundle)) {
@@ -24580,7 +29072,7 @@ var ResumeController = class {
     const runtime = this.projectRuntime.activeProject();
     if (!runtime)
       return { filePath: "", markdown: "" };
-    const loaded = loadCheckpoint(path14.dirname(runtime.stateDbPath), runtime.workItemId);
+    const loaded = loadCheckpoint(path35.dirname(runtime.stateDbPath), runtime.workItemId);
     const bundle2 = buildDevContextBundle(this.bundleRuntime(runtime), loaded.ok ? loaded.checkpoint : null);
     return { filePath: bundle2.filePath, markdown: bundle2.markdown };
   }
@@ -24588,7 +29080,7 @@ var ResumeController = class {
     const runtime = this.projectRuntime.activeProject();
     if (!runtime)
       return;
-    clearCheckpoint(path14.dirname(runtime.stateDbPath), runtime.workItemId, fromStage);
+    clearCheckpoint(path35.dirname(runtime.stateDbPath), runtime.workItemId, fromStage);
   }
   resumeDiscovery(runtime) {
     const healed = healDiscoveryCache(runtime.stateDb);
@@ -24669,7 +29161,7 @@ function resetInterruptedTasks(stateDb) {
 init_live_activity();
 
 // dist/diagnostics/live-telemetry.js
-import os2 from "node:os";
+import os7 from "node:os";
 import { PressureHysteresisStateMachine, openWindowsResourceTelemetryCollector } from "@ef-harness/governor";
 
 // dist/diagnostics/telemetry-parse.js
@@ -24974,7 +29466,7 @@ function toAdmission(snapshot2) {
     totalCommitMb: mb(snapshot2.memory.totalPageFileBytes),
     availCommitMb: mb(snapshot2.memory.availablePageFileBytes),
     lowMemoryNotification: snapshot2.memory.lowMemoryNotification,
-    cpuCoreCount: os2.availableParallelism(),
+    cpuCoreCount: os7.availableParallelism(),
     cpuLoadRatio: 0,
     defenderCpuRatio: snapshot2.defender.cpuPercent / 100,
     avContentionActive: snapshot2.defender.avContentionActive,
@@ -25022,8 +29514,8 @@ var M1_PROJECT_ID = "m1";
 var RPC_SLOW_MS = 250;
 
 // dist/bootstrap/databases.js
-import fs9 from "node:fs";
-import path15 from "node:path";
+import fs22 from "node:fs";
+import path36 from "node:path";
 import { bindCoordinatorWriteQueue, bindOutbox, ensureHarnessDataLayout, GlobalBrokerDb, healStateDatabase, openDatabase, openProjectStateDb, TelemetryDb } from "@ef-harness/db";
 var silentLogger = {
   info() {
@@ -25034,7 +29526,7 @@ var silentLogger = {
   }
 };
 function prepareM1Database(databasePath, log) {
-  const backupDirectory = path15.join(path15.dirname(databasePath), "backups");
+  const backupDirectory = path36.join(path36.dirname(databasePath), "backups");
   const healed = healStateDatabase({
     databasePath,
     backupDirectory,
@@ -25062,10 +29554,10 @@ function moveM1Aside(databasePath) {
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/gu, "-");
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     const source = `${databasePath}${suffix}`;
-    if (!fs9.existsSync(source))
+    if (!fs22.existsSync(source))
       continue;
     try {
-      fs9.renameSync(source, `${databasePath}.unopened-${stamp}${suffix}`);
+      fs22.renameSync(source, `${databasePath}.unopened-${stamp}${suffix}`);
     } catch {
     }
   }
@@ -25076,7 +29568,7 @@ function fieldsRecord(fields) {
   return {};
 }
 function openHarnessDatabases(globalPath, statePath, appVersion) {
-  const profile = path15.dirname(globalPath);
+  const profile = path36.dirname(globalPath);
   const layout = ensureHarnessDataLayout({ root: profile });
   const broker2 = GlobalBrokerDb.open({ root: profile });
   const project = openProjectStateDb({
@@ -25086,7 +29578,7 @@ function openHarnessDatabases(globalPath, statePath, appVersion) {
     logger: silentLogger
   });
   const telemetry = TelemetryDb.open({ filePath: layout.projectTelemetryPath("m1") });
-  if (path15.resolve(project.databasePath) !== path15.resolve(statePath)) {
+  if (path36.resolve(project.databasePath) !== path36.resolve(statePath)) {
     project.close();
     broker2.close();
     telemetry.close();
@@ -25195,8 +29687,8 @@ function asSqlValue(value) {
 }
 
 // dist/bootstrap/process-lock.js
-import fs10 from "node:fs";
-import path16 from "node:path";
+import fs23 from "node:fs";
+import path37 from "node:path";
 import { isUnverifiedStartToken, queryStartTime, queryStartTimeAsync } from "@ef-harness/db";
 function readProcessStartTime(pid) {
   return queryStartTime(pid);
@@ -25229,11 +29721,11 @@ async function resolveDaemonLockStartTime(file) {
   writeRecord(file, { pid: process.pid, processStartTime: exact });
 }
 function readDaemonLock(file) {
-  if (!fs10.existsSync(file))
+  if (!fs23.existsSync(file))
     return null;
   let text8 = "";
   try {
-    text8 = fs10.readFileSync(file, "utf8").trim();
+    text8 = fs23.readFileSync(file, "utf8").trim();
   } catch {
     return null;
   }
@@ -25254,19 +29746,19 @@ function readDaemonLock(file) {
   }
 }
 function createDaemonLockExclusive(file) {
-  fs10.mkdirSync(path16.dirname(file), { recursive: true });
+  fs23.mkdirSync(path37.dirname(file), { recursive: true });
   let fd;
   try {
-    fd = fs10.openSync(file, "wx");
+    fd = fs23.openSync(file, "wx");
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "EEXIST")
       return false;
     throw error;
   }
   try {
-    fs10.writeSync(fd, JSON.stringify({ pid: process.pid, processStartTime: `pending:${process.pid}` }));
+    fs23.writeSync(fd, JSON.stringify({ pid: process.pid, processStartTime: `pending:${process.pid}` }));
   } finally {
-    fs10.closeSync(fd);
+    fs23.closeSync(fd);
   }
   scheduleDaemonLockStartTime(file);
   return true;
@@ -25278,8 +29770,8 @@ function scheduleDaemonLockStartTime(file) {
 }
 function writeRecord(file, record) {
   const temp = `${file}.${process.pid}.tmp`;
-  fs10.writeFileSync(temp, JSON.stringify(record));
-  fs10.renameSync(temp, file);
+  fs23.writeFileSync(temp, JSON.stringify(record));
+  fs23.renameSync(temp, file);
 }
 function pidAlive(pid) {
   try {
@@ -25292,50 +29784,50 @@ function pidAlive(pid) {
 }
 
 // dist/bootstrap/ready-file.js
-import fs13 from "node:fs";
+import fs26 from "node:fs";
 
 // dist/bootstrap/paths.js
-import fs12 from "node:fs";
-import os3 from "node:os";
-import path19 from "node:path";
+import fs25 from "node:fs";
+import os8 from "node:os";
+import path40 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ../../packages/ipc/src/transport/build-stamp.mjs
-import fs11 from "node:fs";
-import path17 from "node:path";
+import fs24 from "node:fs";
+import path38 from "node:path";
 var BUILD_FOLDERS = /* @__PURE__ */ new Set(["dist", "dist-bundle"]);
 function jsFilesUnder(folder, out) {
   let entries;
   try {
-    entries = fs11.readdirSync(folder, { withFileTypes: true });
+    entries = fs24.readdirSync(folder, { withFileTypes: true });
   } catch {
     return;
   }
   for (const entry2 of entries) {
-    const full = path17.join(folder, entry2.name);
+    const full = path38.join(folder, entry2.name);
     if (entry2.isDirectory()) jsFilesUnder(full, out);
     else if (/\.(?:m?js)$/.test(entry2.name)) out.push(full);
   }
 }
 function buildStampForEntry(entryFile) {
   try {
-    const resolved = path17.resolve(entryFile);
-    let folder = path17.dirname(resolved);
+    const resolved = path38.resolve(entryFile);
+    let folder = path38.dirname(resolved);
     let root = null;
-    while (path17.dirname(folder) !== folder) {
-      if (BUILD_FOLDERS.has(path17.basename(folder))) {
+    while (path38.dirname(folder) !== folder) {
+      if (BUILD_FOLDERS.has(path38.basename(folder))) {
         root = folder;
         break;
       }
-      folder = path17.dirname(folder);
+      folder = path38.dirname(folder);
     }
     const files = [];
     if (root === null) files.push(resolved);
-    else jsFilesUnder(path17.basename(root) === "dist-bundle" ? path17.join(path17.dirname(root), "dist") : root, files);
+    else jsFilesUnder(path38.basename(root) === "dist-bundle" ? path38.join(path38.dirname(root), "dist") : root, files);
     let newest = 0;
     let bytes = 0;
     for (const file of files) {
-      const stat3 = fs11.statSync(file);
+      const stat3 = fs24.statSync(file);
       newest = Math.max(newest, Math.round(stat3.mtimeMs));
       bytes += stat3.size;
     }
@@ -25346,8 +29838,8 @@ function buildStampForEntry(entryFile) {
 }
 
 // ../../packages/ipc/src/transport/pipe-name.mjs
-import crypto3 from "node:crypto";
-import path18 from "node:path";
+import crypto4 from "node:crypto";
+import path39 from "node:path";
 var DEV_PROFILE_NAME = "EFHarness-dev";
 var PROD_PROFILE_NAME = "EFHarness";
 var DEV_PIPE_PREFIX = "efharness-dev-";
@@ -25357,40 +29849,40 @@ function sanitizePipeUser(userName) {
   return cleaned.length > 0 ? cleaned : "user";
 }
 function profileKey(profileDir) {
-  return path18.resolve(profileDir).toLowerCase();
+  return path39.resolve(profileDir).toLowerCase();
 }
 function pipeLeafForProfile({ profileDir, userName, localAppData }) {
   const user = sanitizePipeUser(userName);
-  const profile = path18.resolve(profileDir);
-  if (profileKey(profile) === profileKey(path18.join(localAppData, DEV_PROFILE_NAME))) return `${DEV_PIPE_PREFIX}${user}`;
-  if (profileKey(profile) === profileKey(path18.join(localAppData, PROD_PROFILE_NAME))) return `${PROD_PIPE_PREFIX}${user}`;
-  const tag = crypto3.createHash("sha256").update(profileKey(profile)).digest("hex").slice(0, 8);
+  const profile = path39.resolve(profileDir);
+  if (profileKey(profile) === profileKey(path39.join(localAppData, DEV_PROFILE_NAME))) return `${DEV_PIPE_PREFIX}${user}`;
+  if (profileKey(profile) === profileKey(path39.join(localAppData, PROD_PROFILE_NAME))) return `${PROD_PIPE_PREFIX}${user}`;
+  const tag = crypto4.createHash("sha256").update(profileKey(profile)).digest("hex").slice(0, 8);
   return `${DEV_PIPE_PREFIX}${user}-${tag}`;
 }
 function pipePathForProfile({ profileDir, userName, localAppData, platform }) {
   if (platform === "win32") {
     return `\\\\.\\pipe\\${pipeLeafForProfile({ profileDir, userName, localAppData })}`;
   }
-  return path18.join(path18.resolve(profileDir), "harnessd.sock");
+  return path39.join(path39.resolve(profileDir), "harnessd.sock");
 }
 
 // dist/bootstrap/paths.js
 function profileFromLocalAppData(localAppData) {
-  return path19.join(localAppData, "EFHarness");
+  return path40.join(localAppData, "EFHarness");
 }
 function defaultProfileDir(env = process.env) {
   const override = env.EF_HARNESS_PROFILE;
   if (override && override.length > 0)
     return override;
-  const local = env.LOCALAPPDATA ?? path19.join(os3.homedir(), "AppData", "Local");
+  const local = env.LOCALAPPDATA ?? path40.join(os8.homedir(), "AppData", "Local");
   return profileFromLocalAppData(local);
 }
 function defaultPipePath(env = process.env, platform = process.platform, warn = () => void 0) {
   const override = env.EF_HARNESS_PIPE;
   let pipePath = override && override.length > 0 ? override : pipePathForProfile({
     profileDir: defaultProfileDir(env),
-    userName: os3.userInfo().username,
-    localAppData: env.LOCALAPPDATA ?? path19.join(os3.homedir(), "AppData", "Local"),
+    userName: os8.userInfo().username,
+    localAppData: env.LOCALAPPDATA ?? path40.join(os8.homedir(), "AppData", "Local"),
     platform
   });
   if (platform === "win32" && pipePath.toLowerCase().startsWith("\\.\\pipe\\")) {
@@ -25404,25 +29896,25 @@ function defaultPipePath(env = process.env, platform = process.platform, warn = 
   return pipePath;
 }
 function sessionTokenPath(profileDir) {
-  return path19.join(profileDir, "session.token");
+  return path40.join(profileDir, "session.token");
 }
 function readyFilePath(profileDir) {
-  return path19.join(profileDir, "harnessd.ready.json");
+  return path40.join(profileDir, "harnessd.ready.json");
 }
 function shutdownReceiptPath(profileDir) {
-  return path19.join(profileDir, "harnessd.shutdown.json");
+  return path40.join(profileDir, "harnessd.shutdown.json");
 }
 function lockFilePath(profileDir) {
-  return path19.join(profileDir, "daemon.lock");
+  return path40.join(profileDir, "daemon.lock");
 }
 function logFilePath(profileDir) {
-  return path19.join(profileDir, "logs", "harnessd.jsonl");
+  return path40.join(profileDir, "logs", "harnessd.jsonl");
 }
 function globalDatabasePath(profileDir) {
-  return path19.join(profileDir, "global.db");
+  return path40.join(profileDir, "global.db");
 }
 function stateDatabasePath(profileDir) {
-  return path19.join(profileDir, "projects", "m1", "state.db");
+  return path40.join(profileDir, "projects", "m1", "state.db");
 }
 function buildStamp(env = process.env) {
   const override = env.EF_HARNESS_BUILD_STAMP;
@@ -25444,17 +29936,17 @@ function isProcessAlive(pid) {
 }
 function removeStaleReadyFile(profileDir, alive = isProcessAlive) {
   const file = readyFilePath(profileDir);
-  if (!fs13.existsSync(file))
+  if (!fs26.existsSync(file))
     return "missing";
   let pid;
   try {
-    pid = JSON.parse(fs13.readFileSync(file, "utf8")).pid;
+    pid = JSON.parse(fs26.readFileSync(file, "utf8")).pid;
   } catch {
     pid = void 0;
   }
   if (typeof pid === "number" && alive(pid))
     return "live";
-  fs13.rmSync(file, { force: true });
+  fs26.rmSync(file, { force: true });
   return "removed";
 }
 
@@ -25589,28 +30081,28 @@ function copy(source) {
 }
 
 // dist/bootstrap/session-token.js
-import crypto4 from "node:crypto";
-import fs14 from "node:fs";
-import path20 from "node:path";
+import crypto5 from "node:crypto";
+import fs27 from "node:fs";
+import path41 from "node:path";
 function generateSessionToken() {
-  return crypto4.randomBytes(32).toString("hex");
+  return crypto5.randomBytes(32).toString("hex");
 }
 function timingSafeTokenEqual(left, right) {
-  const a19 = crypto4.createHash("sha256").update(left, "utf8").digest();
-  const b2 = crypto4.createHash("sha256").update(right, "utf8").digest();
-  return crypto4.timingSafeEqual(a19, b2);
+  const a19 = crypto5.createHash("sha256").update(left, "utf8").digest();
+  const b2 = crypto5.createHash("sha256").update(right, "utf8").digest();
+  return crypto5.timingSafeEqual(a19, b2);
 }
 function writeSessionToken(file, token) {
-  fs14.mkdirSync(path20.dirname(file), { recursive: true });
-  const tmp = path20.join(path20.dirname(file), `.session.token.${process.pid}.${crypto4.randomBytes(4).toString("hex")}.tmp`);
-  fs14.writeFileSync(tmp, token, { encoding: "utf8", mode: 384 });
-  fs14.rmSync(file, { force: true });
+  fs27.mkdirSync(path41.dirname(file), { recursive: true });
+  const tmp = path41.join(path41.dirname(file), `.session.token.${process.pid}.${crypto5.randomBytes(4).toString("hex")}.tmp`);
+  fs27.writeFileSync(tmp, token, { encoding: "utf8", mode: 384 });
+  fs27.rmSync(file, { force: true });
   try {
-    fs14.renameSync(tmp, file);
+    fs27.renameSync(tmp, file);
   } catch (error) {
-    fs14.copyFileSync(tmp, file);
-    fs14.rmSync(tmp, { force: true });
-    if (!fs14.existsSync(file))
+    fs27.copyFileSync(tmp, file);
+    fs27.rmSync(tmp, { force: true });
+    if (!fs27.existsSync(file))
       throw error;
   }
 }
@@ -25659,7 +30151,7 @@ function readBoardProjection(db) {
           WHERE i.status = 'open'
           ORDER BY i.priority DESC, i.created_at`).all(), "task");
   const subscribers = db.prepare("SELECT item, task FROM inbox_subscribers").all();
-  const blocked = group(db.prepare(`SELECT e.src AS task, e.dst AS dep, d.title AS title
+  const blocked2 = group(db.prepare(`SELECT e.src AS task, e.dst AS dep, d.title AS title
            FROM edges e
            JOIN nodes d ON d.id = e.dst
           WHERE e.type = 'depends_on' AND e.valid_to_rev IS NULL
@@ -25673,18 +30165,18 @@ function readBoardProjection(db) {
   }
   const attempts = /* @__PURE__ */ new Map();
   for (const row of db.prepare("SELECT id, connection, model, runtime, started_at, ended_at, outcome FROM attempts").all()) {
-    if (isRecord4(row) && typeof row.id === "string")
+    if (isRecord6(row) && typeof row.id === "string")
       attempts.set(row.id, row);
   }
   const openCodeSessions = /* @__PURE__ */ new Map();
   for (const row of db.prepare("SELECT attempt, request_digest FROM turn_log WHERE tool_call = 'opencode.startSession'").all()) {
-    if (isRecord4(row) && typeof row.attempt === "string" && typeof row.request_digest === "string") {
+    if (isRecord6(row) && typeof row.attempt === "string" && typeof row.request_digest === "string") {
       openCodeSessions.set(row.attempt, row.request_digest);
     }
   }
   const candidatesByTask = /* @__PURE__ */ new Map();
   for (const row of db.prepare("SELECT task, commit_sha FROM candidates ORDER BY received_at DESC").all()) {
-    if (isRecord4(row) && typeof row.task === "string" && typeof row.commit_sha === "string") {
+    if (isRecord6(row) && typeof row.task === "string" && typeof row.commit_sha === "string") {
       if (!candidatesByTask.has(row.task))
         candidatesByTask.set(row.task, row.commit_sha);
     }
@@ -25739,7 +30231,7 @@ function readBoardProjection(db) {
       open_inbox_item: itemId,
       inbox_need: openInbox ? text(openInbox, "kind") : null,
       inbox_blocked_tasks: blockedTasks,
-      blocked_by: (blocked.get(task) ?? []).map((edge) => ({
+      blocked_by: (blocked2.get(task) ?? []).map((edge) => ({
         task: text(edge, "dep"),
         title: text(edge, "title")
       })),
@@ -25806,7 +30298,7 @@ function capacityFor(db, tasks) {
 }
 function mergeQueueCount(db) {
   const present = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'merge_queue_items'").get();
-  if (!isRecord4(present))
+  if (!isRecord6(present))
     return 0;
   const row = db.prepare("SELECT COUNT(*) AS n FROM merge_queue_items").get();
   return number(row, "n");
@@ -25814,7 +30306,7 @@ function mergeQueueCount(db) {
 function group(rows, key) {
   const grouped2 = /* @__PURE__ */ new Map();
   for (const row of rows) {
-    if (!isRecord4(row))
+    if (!isRecord6(row))
       continue;
     const id = text(row, key);
     const list = grouped2.get(id);
@@ -25825,11 +30317,11 @@ function group(rows, key) {
   }
   return grouped2;
 }
-function isRecord4(value) {
+function isRecord6(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function text(row, key) {
-  if (!isRecord4(row))
+  if (!isRecord6(row))
     throw new Error(`board row missing ${key}`);
   const value = row[key];
   if (typeof value !== "string")
@@ -25841,7 +30333,7 @@ function textOr(row, key, fallback) {
   return typeof value === "string" && value.length > 0 ? value : fallback;
 }
 function nullableText(row, key) {
-  if (!isRecord4(row))
+  if (!isRecord6(row))
     return null;
   const value = row[key];
   if (value === null || value === void 0)
@@ -25849,7 +30341,7 @@ function nullableText(row, key) {
   return typeof value === "string" ? value : null;
 }
 function number(row, key) {
-  if (!isRecord4(row))
+  if (!isRecord6(row))
     throw new Error(`board row missing ${key}`);
   const value = row[key];
   if (typeof value === "bigint")
@@ -25860,8 +30352,8 @@ function number(row, key) {
 }
 
 // dist/cockpit/inspector-inbox.js
-import fs29 from "node:fs";
-import path43 from "node:path";
+import fs31 from "node:fs";
+import path46 from "node:path";
 import { SeekableLogReader } from "@ef-harness/db";
 import { humanSteps, WindowsDpapiSecretsVault as WindowsDpapiSecretsVault2 } from "@ef-harness/governor";
 import { KnowledgePacketSlicer as KnowledgePacketSlicer2 } from "@ef-harness/planner";
@@ -26374,8 +30866,8 @@ var RouterStore = class _RouterStore {
     const connection = adaptKnowledge(db);
     this.graph = new KnowledgeGraphRepo(connection, knowledgeLoadQueryCatalog(connection, readQueriesSql()));
   }
-  static open(path105) {
-    return new _RouterStore(openSteeringState(path105));
+  static open(path106) {
+    return new _RouterStore(openSteeringState(path106));
   }
   get database() {
     return this.db;
@@ -27873,7 +32365,7 @@ function routerRequest() {
 
 // ../../packages/steering/dist/router/schema.js
 var INTENT_SET = new Set(ROUTER_INTENTS);
-function isRecord5(value) {
+function isRecord7(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function rejectUnknown(record, allowed, label, errors) {
@@ -27883,7 +32375,7 @@ function rejectUnknown(record, allowed, label, errors) {
   }
 }
 function parseSpan(value, errors, textLength) {
-  if (!isRecord5(value)) {
+  if (!isRecord7(value)) {
     errors.push("span must be an object");
     return null;
   }
@@ -27908,7 +32400,7 @@ function parseSpan(value, errors, textLength) {
 }
 function parseClause(value, index, errors, textLength) {
   const label = `clauses[${index}]`;
-  if (!isRecord5(value)) {
+  if (!isRecord7(value)) {
     errors.push(`${label} must be an object`);
     return null;
   }
@@ -27966,14 +32458,14 @@ function parseBlocked(value, errors) {
 }
 function parseRouterV1(value, textLength = null) {
   const errors = [];
-  if (!isRecord5(value)) {
+  if (!isRecord7(value)) {
     return { ok: false, errors: ["router@1 output must be an object"] };
   }
   if ("blocked" in value) {
-    const blocked = parseBlocked(value, errors);
-    if (!blocked || errors.length > 0)
+    const blocked2 = parseBlocked(value, errors);
+    if (!blocked2 || errors.length > 0)
       return { ok: false, errors };
-    return { ok: true, value: blocked };
+    return { ok: true, value: blocked2 };
   }
   rejectUnknown(value, ["clauses"], "router", errors);
   if (!Array.isArray(value.clauses)) {
@@ -28374,7 +32866,7 @@ import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 import { isHoldReason } from "@ef-harness/db";
 
 // ../../packages/steering/dist/dispatcher/local-ports.js
-import { spawn as spawn4 } from "node:child_process";
+import { spawn as spawn6 } from "node:child_process";
 var STUBBORN_CHILD = [
   "process.on('message', () => undefined);",
   "process.on('SIGINT', () => undefined);",
@@ -28387,13 +32879,13 @@ var STUBBORN_CHILD = [
 var AMBIGUITY_REMINDER_AFTER_MS = 10 * 60 * 1e3;
 
 // ../../packages/steering/dist/holds/format.js
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash15 } from "node:crypto";
 
 // ../../packages/steering/dist/holds/database.js
 import { DatabaseSync as DatabaseSync4 } from "node:sqlite";
 
 // ../../packages/steering/dist/state-seed.js
-import { createHash as createHash13 } from "node:crypto";
+import { createHash as createHash16 } from "node:crypto";
 var KERNEL_TASK_STATES = /* @__PURE__ */ new Set([
   "DRAFTED",
   "READY",
@@ -28426,7 +32918,7 @@ function ensureSteeringChangeSet(db) {
 }
 function ensureTaskNode(db, taskId, featureId, title) {
   ensureSteeringChangeSet(db);
-  const hash = createHash13("sha256").update(`${taskId}
+  const hash = createHash16("sha256").update(`${taskId}
 ${featureId}`).digest("hex");
   db.prepare(`INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
      VALUES (?, 'task', 1, ?, ?, '', ?, 'active', ?, 0, 0)
@@ -28636,9 +33128,9 @@ function canonicalInboxStatus(status) {
 }
 
 // ../../packages/steering/dist/question-arbiter/text.js
-import { createHash as createHash14 } from "node:crypto";
+import { createHash as createHash17 } from "node:crypto";
 function sha256Text(value) {
-  return createHash14("sha256").update(value).digest("hex");
+  return createHash17("sha256").update(value).digest("hex");
 }
 function normalizeTopic(text8) {
   return text8.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
@@ -30627,10 +35119,10 @@ function createSpendLedger() {
 }
 
 // ../../packages/steering/dist/reentry/ports.js
-import { spawnSync as spawnSync3 } from "node:child_process";
-import { createHash as createHash15 } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
-import path21 from "node:path";
+import { spawnSync as spawnSync4 } from "node:child_process";
+import { createHash as createHash18 } from "node:crypto";
+import { existsSync, readdirSync as readdirSync2, readFileSync, statfsSync, statSync } from "node:fs";
+import path42 from "node:path";
 function createJournal() {
   const commands = [];
   return {
@@ -30655,7 +35147,7 @@ function createNodeCommandRunner(journal) {
         assertReadOnlyGitArgs(args);
       const rendered = `${command} ${args.join(" ")}`;
       journal.record(rendered);
-      const result = spawnSync3(command, [...args], {
+      const result = spawnSync4(command, [...args], {
         cwd,
         encoding: "utf8",
         windowsHide: true,
@@ -30690,21 +35182,21 @@ function createNodeGitInspector(runner) {
         return { missing: true, code: "ENOENT", message: PROJECT_FOLDER_MOVED };
       }
       try {
-        const branch = gitOk(runner, snapshot2.projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
-        const head = gitOk(runner, snapshot2.projectRoot, ["rev-parse", "HEAD"]);
+        const branch = gitOk2(runner, snapshot2.projectRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+        const head = gitOk2(runner, snapshot2.projectRoot, ["rev-parse", "HEAD"]);
         if (!branch || !head) {
           return unreadableRepo(snapshot2.projectRoot, "The checkout could not be read. Nothing was changed.");
         }
-        const integration = gitOk(runner, snapshot2.projectRoot, [
+        const integration = gitOk2(runner, snapshot2.projectRoot, [
           "rev-parse",
           "--verify",
           "--quiet",
           "harness/integration"
         ]);
-        const originMain = gitOk(runner, snapshot2.projectRoot, ["rev-parse", "--verify", "--quiet", "origin/main"]);
-        const dirty = parsePorcelain(gitOk(runner, snapshot2.projectRoot, ["status", "--porcelain=v1", "-uall"]) ?? "");
+        const originMain = gitOk2(runner, snapshot2.projectRoot, ["rev-parse", "--verify", "--quiet", "origin/main"]);
+        const dirty = parsePorcelain(gitOk2(runner, snapshot2.projectRoot, ["status", "--porcelain=v1", "-uall"]) ?? "");
         const commits = readCommitsSince(runner, snapshot2.projectRoot, snapshot2.recordedHead, originMain);
-        const lockPath = path21.join(snapshot2.projectRoot, ".git", "index.lock");
+        const lockPath = path42.join(snapshot2.projectRoot, ".git", "index.lock");
         let indexLockMtimeMs = null;
         if (existsSync(lockPath))
           indexLockMtimeMs = statSync(lockPath).mtimeMs;
@@ -30730,7 +35222,7 @@ function createNodeGitInspector(runner) {
   };
 }
 function unreadableRepo(projectRoot, message) {
-  const lockPath = path21.join(projectRoot, ".git", "index.lock");
+  const lockPath = path42.join(projectRoot, ".git", "index.lock");
   let indexLockMtimeMs = null;
   if (existsSync(lockPath))
     indexLockMtimeMs = statSync(lockPath).mtimeMs;
@@ -30747,7 +35239,7 @@ function unreadableRepo(projectRoot, message) {
     readError: message
   };
 }
-function gitOk(runner, cwd, args) {
+function gitOk2(runner, cwd, args) {
   const result = runner.run("git", args, cwd);
   if (result.status !== 0)
     return null;
@@ -30757,14 +35249,14 @@ function gitOk(runner, cwd, args) {
 function readCommitsSince(runner, cwd, recordedHead, originMain) {
   if (!recordedHead)
     return [];
-  const listed = gitOk(runner, cwd, ["rev-list", "--reverse", `${recordedHead}..HEAD`]);
+  const listed = gitOk2(runner, cwd, ["rev-list", "--reverse", `${recordedHead}..HEAD`]);
   if (!listed)
     return [];
   const shas = listed.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
   const commits = [];
   for (const sha of shas) {
-    const subject = gitOk(runner, cwd, ["log", "-1", "--format=%s", sha]) ?? "";
-    const names = gitOk(runner, cwd, ["diff-tree", "--no-commit-id", "--name-only", "-r", sha]) ?? "";
+    const subject = gitOk2(runner, cwd, ["log", "-1", "--format=%s", sha]) ?? "";
+    const names = gitOk2(runner, cwd, ["diff-tree", "--no-commit-id", "--name-only", "-r", sha]) ?? "";
     const files = names.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
     let kind = "local";
     if (originMain) {
@@ -30808,9 +35300,9 @@ function auditSlot(runner, slot) {
       indexLockMtimeMs: null
     };
   }
-  const lockPath = path21.join(slot.path, ".git", "index.lock");
+  const lockPath = path42.join(slot.path, ".git", "index.lock");
   const lockPresent = existsSync(lockPath);
-  const liveHead = gitOk(runner, slot.path, ["rev-parse", "HEAD"]);
+  const liveHead = gitOk2(runner, slot.path, ["rev-parse", "HEAD"]);
   let state = "present";
   if (lockPresent)
     state = "locked";
@@ -30828,7 +35320,7 @@ function auditSlot(runner, slot) {
 function createFileViewScanner() {
   return {
     scan(projectRoot) {
-      const dir = path21.join(projectRoot, ".harness", "views");
+      const dir = path42.join(projectRoot, ".harness", "views");
       if (!existsSync(dir))
         return [];
       const found = [];
@@ -30839,16 +35331,16 @@ function createFileViewScanner() {
   };
 }
 function walkMarkdown(root, current, found) {
-  for (const entry2 of readdirSync(current, { withFileTypes: true })) {
-    const full = path21.join(current, entry2.name);
+  for (const entry2 of readdirSync2(current, { withFileTypes: true })) {
+    const full = path42.join(current, entry2.name);
     if (entry2.isDirectory()) {
       walkMarkdown(root, full, found);
       continue;
     }
     if (!entry2.isFile() || !entry2.name.endsWith(".md"))
       continue;
-    const relative = path21.relative(root, full).replaceAll("\\", "/");
-    const sha2564 = createHash15("sha256").update(readFileSync(full)).digest("hex");
+    const relative = path42.relative(root, full).replaceAll("\\", "/");
+    const sha2564 = createHash18("sha256").update(readFileSync(full)).digest("hex");
     found.push({ path: `.harness/views/${relative}`, sha256: sha2564 });
   }
 }
@@ -30856,8 +35348,8 @@ function createFileLockHasher() {
   return {
     hash(projectRoot) {
       return {
-        packageJson: hashFile(path21.join(projectRoot, "package.json")),
-        pnpmLock: hashFile(path21.join(projectRoot, "pnpm-lock.yaml"))
+        packageJson: hashFile(path42.join(projectRoot, "package.json")),
+        pnpmLock: hashFile(path42.join(projectRoot, "pnpm-lock.yaml"))
       };
     }
   };
@@ -30865,7 +35357,7 @@ function createFileLockHasher() {
 function hashFile(file) {
   if (!existsSync(file))
     return null;
-  return createHash15("sha256").update(readFileSync(file)).digest("hex");
+  return createHash18("sha256").update(readFileSync(file)).digest("hex");
 }
 function createDiskHeadroomPort() {
   return {
@@ -31742,19 +36234,19 @@ var ProjectReentryStore = class {
   }
   closeQuestions(ids) {
     this.guard("resolve_commit_answered");
-    this.state.closedQuestionIds = unique([...this.state.closedQuestionIds, ...ids]);
+    this.state.closedQuestionIds = unique2([...this.state.closedQuestionIds, ...ids]);
   }
   verifyTasks(ids) {
     this.guard("verify_tasks");
-    this.state.verifiedTaskIds = unique([...this.state.verifiedTaskIds, ...ids]);
+    this.state.verifiedTaskIds = unique2([...this.state.verifiedTaskIds, ...ids]);
   }
   importViews(paths) {
     this.guard("import_view_edits");
-    this.state.importedViews = unique([...this.state.importedViews, ...paths]);
+    this.state.importedViews = unique2([...this.state.importedViews, ...paths]);
   }
   includeCommits(shas) {
     this.guard("include_manual_commits");
-    this.state.includedCommits = unique([...this.state.includedCommits, ...shas]);
+    this.state.includedCommits = unique2([...this.state.includedCommits, ...shas]);
   }
   includeLockfile() {
     this.guard("include_lockfile");
@@ -31770,22 +36262,22 @@ var ProjectReentryStore = class {
   }
   retireQuestions(ids) {
     this.guard("retire_obsolete_question");
-    this.state.retiredQuestionIds = unique([...this.state.retiredQuestionIds, ...ids]);
+    this.state.retiredQuestionIds = unique2([...this.state.retiredQuestionIds, ...ids]);
   }
   recordHumanSteps(ids) {
     this.guard("record_verified_human_step");
-    this.state.verifiedHumanStepIds = unique([...this.state.verifiedHumanStepIds, ...ids]);
+    this.state.verifiedHumanStepIds = unique2([...this.state.verifiedHumanStepIds, ...ids]);
   }
   recordConformance(requests) {
     this.guard("request_cli_conformance");
-    this.state.conformanceRequests = unique([...this.state.conformanceRequests, ...requests]);
+    this.state.conformanceRequests = unique2([...this.state.conformanceRequests, ...requests]);
   }
   recordWorktreeRecreate(slotIds) {
     this.guard("recreate_worktree");
-    this.state.worktreeRecreateIntents = unique([...this.state.worktreeRecreateIntents, ...slotIds]);
+    this.state.worktreeRecreateIntents = unique2([...this.state.worktreeRecreateIntents, ...slotIds]);
   }
   noteLockRemoved(lockPath) {
-    this.state.removedLocks = unique([...this.state.removedLocks, lockPath]);
+    this.state.removedLocks = unique2([...this.state.removedLocks, lockPath]);
   }
   noteApplied(record) {
     this.state.applied = [...this.state.applied, record];
@@ -31816,7 +36308,7 @@ var ProjectReentryStore = class {
       throw new Error(`forced failure on ${type}`);
   }
 };
-function unique(values) {
+function unique2(values) {
   return [...new Set(values)];
 }
 function nextAttemptNumber(db, taskId) {
@@ -31955,4303 +36447,22 @@ import { bindBudgetLedger, BudgetLedgerRepo, BudgetScopeExistsError } from "@ef-
 
 // ../../packages/steering/dist/budget-stops/state-handle.js
 import { mkdtempSync } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
-import path22 from "node:path";
+import { tmpdir as tmpdir3 } from "node:os";
+import path43 from "node:path";
 import { openProjectStateDb as openProjectStateDb2 } from "@ef-harness/db";
 
 // ../../packages/steering/dist/budget-stops/checkpoints.js
-import fs27 from "node:fs";
-import os7 from "node:os";
-import path41 from "node:path";
+import fs29 from "node:fs";
+import os9 from "node:os";
+import path44 from "node:path";
 
 // ../../packages/steering/dist/budget-stops/git-repo.js
 import { spawnSync as spawnSync5 } from "node:child_process";
-import fs26 from "node:fs";
-
-// ../../packages/git-engine/dist/runner/types.js
-var GIT_BUSY_MESSAGE = "Git busy in another process";
-var GIT_VERSION_REQUIREMENT_MESSAGE = "Requires Git 2.38+ for in-memory merge-tree";
-var MID_OPERATION_ACTION = "Open in my editor + Re-check";
-var WORK_ON_A_COPY_OFFER = "Work on a copy";
-var MINIMUM_GIT_VERSION = {
-  major: 2,
-  minor: 38,
-  patch: 0
-};
-var FOLDER_STATES = [
-  "empty",
-  "files_no_git",
-  "git_clean",
-  "git_dirty",
-  "git_unborn",
-  "git_mid_operation",
-  "git_detached_head",
-  "other_vcs",
-  "synced_or_network_folder",
-  "missing_git_identity",
-  "shallow_clone"
-];
-var DeveloperCheckoutMutationError = class extends Error {
-  code = "DEVELOPER_CHECKOUT_MUTATION_BLOCKED";
-  subcommand;
-  constructor(subcommand) {
-    super(`Refusing to run mutating git command "${subcommand}" in the developer checkout without an explicit user consent token.`);
-    this.name = "DeveloperCheckoutMutationError";
-    this.subcommand = subcommand;
-  }
-};
-var LineEndingProtectionError = class extends Error {
-  code = "GIT_LINE_ENDING_PROTECTED";
-  constructor() {
-    super("Refusing to override core.autocrlf. Line endings follow the repo .gitattributes and the developer's configured core.autocrlf.");
-    this.name = "LineEndingProtectionError";
-  }
-};
-var GitVersionRejectedError = class extends Error {
-  code = "GIT_VERSION_TOO_OLD";
-  binaryPath;
-  detectedVersion;
-  constructor(binaryPath, detectedVersion) {
-    const detected = detectedVersion ? ` (git version ${detectedVersion})` : "";
-    super(`${GIT_VERSION_REQUIREMENT_MESSAGE}. Rejected ${binaryPath}${detected}. Use bundled MinGit.`);
-    this.name = "GitVersionRejectedError";
-    this.binaryPath = binaryPath;
-    this.detectedVersion = detectedVersion;
-  }
-};
-var GitBinaryNotFoundError = class extends Error {
-  code = "GIT_BINARY_NOT_FOUND";
-  constructor(message) {
-    super(message);
-    this.name = "GitBinaryNotFoundError";
-  }
-};
-
-// ../../packages/git-engine/dist/runner/classify.js
-var READ_ONLY_COMMANDS = /* @__PURE__ */ new Set([
-  "status",
-  "rev-parse",
-  "symbolic-ref",
-  "diff",
-  "merge-tree",
-  "log",
-  "ls-files",
-  "ls-tree",
-  "cat-file",
-  "for-each-ref",
-  "show-ref",
-  "rev-list",
-  "version",
-  "help"
-]);
-var CONFIG_READ_FLAGS = /* @__PURE__ */ new Set([
-  "--get",
-  "--get-all",
-  "--get-regexp",
-  "--get-urlmatch",
-  "--list",
-  "-l",
-  "--show-origin",
-  "--show-scope",
-  "--show-names"
-]);
-var CONFIG_WRITE_FLAGS = /* @__PURE__ */ new Set([
-  "--unset",
-  "--unset-all",
-  "--replace-all",
-  "--add",
-  "--rename-section",
-  "--remove-section",
-  "--edit"
-]);
-var VALUE_GLOBAL_OPTIONS = /* @__PURE__ */ new Set([
-  "-c",
-  "-C",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--super-prefix",
-  "--config-env",
-  "--exec-path",
-  "--list-cmds"
-]);
-function extractSubcommand(args) {
-  let index = 0;
-  while (index < args.length) {
-    const arg = args[index] ?? "";
-    if (arg === "--") {
-      return { command: null, index: -1 };
-    }
-    if (arg === "--version" || arg === "--help") {
-      return { command: arg, index };
-    }
-    if (VALUE_GLOBAL_OPTIONS.has(arg)) {
-      index += 2;
-      continue;
-    }
-    if (arg.startsWith("--git-dir=") || arg.startsWith("--work-tree=") || arg.startsWith("--namespace=") || arg.startsWith("--super-prefix=") || arg.startsWith("--config-env=") || arg.startsWith("--exec-path=") || arg.startsWith("--list-cmds=")) {
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("-c") && arg.length > 2) {
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      index += 1;
-      continue;
-    }
-    return { command: arg, index };
-  }
-  return { command: null, index: -1 };
-}
-function symbolicRefIsReadOnly(args, commandIndex) {
-  const after = args.slice(commandIndex + 1);
-  if (after.some((arg) => arg === "--delete"))
-    return false;
-  const positional = after.filter((arg) => !arg.startsWith("-"));
-  return positional.length <= 1;
-}
-function configIsReadOnly(args, commandIndex) {
-  const after = args.slice(commandIndex + 1);
-  if (after.some((arg) => CONFIG_WRITE_FLAGS.has(arg)))
-    return false;
-  if (after.some((arg) => CONFIG_READ_FLAGS.has(arg)))
-    return true;
-  const positional = after.filter((arg) => !arg.startsWith("-"));
-  return positional.length <= 1;
-}
-function commandIsReadOnly(args) {
-  const extracted = extractSubcommand(args);
-  if (extracted.command === null) {
-    return args.includes("--version") || args.includes("--help");
-  }
-  if (extracted.command === "--version" || extracted.command === "--help")
-    return true;
-  if (extracted.command === "symbolic-ref")
-    return symbolicRefIsReadOnly(args, extracted.index);
-  if (extracted.command === "config")
-    return configIsReadOnly(args, extracted.index);
-  return READ_ONLY_COMMANDS.has(extracted.command);
-}
-function isLineEndingOverride(args) {
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? "";
-    if (arg === "-c" || arg === "--config-env") {
-      const value = args[index + 1] ?? "";
-      if (/core\.autocrlf/i.test(value))
-        return true;
-    } else if (/^-c.*core\.autocrlf/i.test(arg) || /^--config-env=.*core\.autocrlf/i.test(arg)) {
-      return true;
-    }
-  }
-  const extracted = extractSubcommand(args);
-  if (extracted.command !== "config" || extracted.index < 0)
-    return false;
-  const after = args.slice(extracted.index + 1).join("\n");
-  if (!/core\.autocrlf/i.test(after))
-    return false;
-  return !configIsReadOnly(args, extracted.index);
-}
-function assertLineEndingsPreserved(args) {
-  if (isLineEndingOverride(args))
-    throw new LineEndingProtectionError();
-}
-function assertNeverMutatesDeveloperCheckout(input) {
-  if (!input.developerCheckout)
-    return;
-  if (commandIsReadOnly(input.args))
-    return;
-  const token = input.userExplicitConsentToken?.trim() ?? "";
-  if (token.length > 0)
-    return;
-  const command = extractSubcommand(input.args).command ?? "(unknown)";
-  throw new DeveloperCheckoutMutationError(command);
-}
-function isStatusCommand(args) {
-  return extractSubcommand(args).command === "status";
-}
-function buildGitArgs(userArgs) {
-  return ["-c", "core.longpaths=true", "-c", "core.quotepath=false", ...userArgs];
-}
-
-// ../../packages/git-engine/dist/runner/exec-git.js
-import fs17 from "node:fs";
-import path24 from "node:path";
-
-// ../../packages/git-engine/dist/runner/paths.js
-import { spawnSync as spawnSync4 } from "node:child_process";
-import fs15 from "node:fs";
-import path23 from "node:path";
-var OS_JUNK_NAMES = /* @__PURE__ */ new Set([
-  ".ds_store",
-  "desktop.ini",
-  "thumbs.db",
-  "ehthumbs.db",
-  "ehthumbs_vista.db"
-]);
-function isOsJunkName(name) {
-  return OS_JUNK_NAMES.has(name.toLowerCase());
-}
-function normalizeWindowsPath(input) {
-  let value = input.trim();
-  if (/^\\\\\?\\unc\\/i.test(value)) {
-    value = `\\\\${value.slice(8)}`;
-  } else if (value.startsWith("\\\\?\\")) {
-    value = value.slice(4);
-  }
-  value = value.replaceAll("/", "\\");
-  if (value.startsWith("\\\\")) {
-    value = `\\\\${value.slice(2).replace(/\\{2,}/g, "\\")}`;
-  } else {
-    value = value.replace(/\\{2,}/g, "\\");
-  }
-  const drive = /^([A-Za-z]):(.*)$/.exec(value);
-  if (drive) {
-    const letter = (drive[1] ?? "C").toUpperCase();
-    const rest = drive[2] ?? "";
-    value = `${letter}:${rest}`;
-  }
-  if (/^[A-Z]:\\$/.test(value))
-    return value;
-  if (value.length > 1)
-    value = value.replace(/\\+$/, "");
-  return value;
-}
-function normalizeRepoPath(input) {
-  const normalized = process.platform === "win32" ? normalizeWindowsPath(input) : path23.resolve(input);
-  try {
-    const real = fs15.realpathSync.native(normalized);
-    return process.platform === "win32" ? normalizeWindowsPath(real) : real;
-  } catch {
-    return normalized;
-  }
-}
-function isUncPath(input) {
-  const normalized = process.platform === "win32" ? normalizeWindowsPath(input) : input.replaceAll("/", "\\");
-  return normalized.startsWith("\\\\") && !normalized.startsWith("\\\\?\\");
-}
-function probeDirectoryExists(folder, timeoutMs = 3e3) {
-  const result = spawnSync4(process.execPath, [
-    "-e",
-    "const fs=require('node:fs');const target=process.argv[1];let ok=false;try{ok=!!target&&fs.existsSync(target)&&fs.statSync(target).isDirectory();}catch{ok=false;}process.exit(ok?0:2);",
-    folder
-  ], {
-    timeout: timeoutMs,
-    windowsHide: true,
-    shell: false,
-    encoding: "utf8"
-  });
-  return result.status === 0;
-}
-function directoryExists(folder) {
-  if (isUncPath(folder))
-    return probeDirectoryExists(folder);
-  try {
-    return fs15.existsSync(folder) && fs15.statSync(folder).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function usesWindowsContainment(child, parent) {
-  if (process.platform === "win32")
-    return true;
-  return [child, parent].some((input) => {
-    const value = input.trim();
-    return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\") || value.startsWith("//");
-  });
-}
-function pathIsInside(child, parent) {
-  if (!parent.trim())
-    return false;
-  if (usesWindowsContainment(child, parent)) {
-    const left2 = normalizeWindowsPath(child).toLowerCase();
-    const right2 = normalizeWindowsPath(parent).toLowerCase();
-    return left2 === right2 || left2.startsWith(`${right2}\\`);
-  }
-  const left = path23.resolve(child);
-  const right = path23.resolve(parent);
-  return left === right || left.startsWith(`${right}${path23.sep}`);
-}
-function bundledMinGitPath(resourcesRoot) {
-  return path23.join(resourcesRoot, "mingit", "cmd", "git.exe");
-}
-function resourcesRootFromProcess() {
-  const fromEnv = process.env.EF_HARNESS_RESOURCES;
-  if (typeof fromEnv === "string" && fromEnv.trim())
-    return fromEnv;
-  const electron = process;
-  if (typeof electron.resourcesPath === "string" && electron.resourcesPath.trim()) {
-    return electron.resourcesPath;
-  }
-  return null;
-}
-function definedEnv(env) {
-  const clean = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === "string")
-      clean[key] = value;
-  }
-  return clean;
-}
-function scrubGitEnv(env) {
-  return {
-    ...definedEnv(env),
-    GIT_TERMINAL_PROMPT: "0",
-    GCM_INTERACTIVE: "Never"
-  };
-}
-function hasPathSegment(folder, segment) {
-  const normalized = process.platform === "win32" ? normalizeWindowsPath(folder) : path23.resolve(folder);
-  const parts = normalized.split(/[\\/]/);
-  const needle = segment.toLowerCase();
-  return parts.some((part) => part.toLowerCase() === needle);
-}
-function ancestorHasEntry(start, name) {
-  let current = start;
-  for (let depth = 0; depth < 40; depth += 1) {
-    if (fs15.existsSync(path23.join(current, name)))
-      return true;
-    const parent = path23.dirname(current);
-    if (parent === current)
-      return false;
-    current = parent;
-  }
-  return false;
-}
-
-// ../../packages/git-engine/dist/runner/process-runner.js
-import { spawn as spawn5 } from "node:child_process";
-function asBuffer(chunk) {
-  return typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-}
-function killProcessTree(child) {
-  const pid = child.pid;
-  if (process.platform === "win32" && typeof pid === "number") {
-    spawn5("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      shell: false,
-      windowsHide: true,
-      stdio: "ignore"
-    });
-    return;
-  }
-  child.kill("SIGKILL");
-}
-function runProcess(options) {
-  const started = performance.now();
-  const maxOutputBytes = options.maxOutputBytes ?? 32 * 1024 * 1024;
-  return new Promise((resolve) => {
-    let settled = false;
-    const stdout = [];
-    const stderr = [];
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let timedOut = false;
-    let spawnError = null;
-    const child = spawn5(options.binary, [...options.args], {
-      cwd: options.cwd,
-      env: options.env,
-      shell: false,
-      windowsHide: true,
-      stdio: [options.stdin !== void 0 ? "pipe" : "ignore", "pipe", "pipe"]
-    });
-    if (options.stdin !== void 0) {
-      child.stdin?.on("error", () => void 0);
-      child.stdin?.end(options.stdin);
-    }
-    const finish = (exitCode) => {
-      if (settled)
-        return;
-      settled = true;
-      clearTimeout(timer);
-      const stderrText = Buffer.concat(stderr).toString("utf8");
-      const timeoutNote = timedOut ? `Git command timed out after ${options.timeoutMs} ms.` : "";
-      resolve({
-        exitCode,
-        stdout: Buffer.concat(stdout).toString("utf8"),
-        stderr: timeoutNote ? `${stderrText}${stderrText ? "\n" : ""}${timeoutNote}` : stderrText,
-        durationMs: Math.max(0, Math.round(performance.now() - started)),
-        timedOut,
-        spawnError
-      });
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killProcessTree(child);
-    }, options.timeoutMs);
-    const capture = (target, current, chunk, isStdout) => {
-      const buffer = asBuffer(chunk);
-      const next = current + buffer.length;
-      if (next > maxOutputBytes) {
-        if (isStdout) {
-          stderr.push(Buffer.from("\nGit output exceeded the harness capture limit.\n"));
-        }
-        killProcessTree(child);
-        return next;
-      }
-      target.push(buffer);
-      return next;
-    };
-    child.stdout?.on("data", (chunk) => {
-      stdoutBytes = capture(stdout, stdoutBytes, chunk, true);
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderrBytes = capture(stderr, stderrBytes, chunk, false);
-    });
-    child.on("error", (error) => {
-      spawnError = error;
-      finish(null);
-    });
-    child.on("close", (code) => {
-      finish(code);
-    });
-  });
-}
-
-// ../../packages/git-engine/dist/runner/resolve-binary.js
-import fs16 from "node:fs";
-import os4 from "node:os";
-var versionCache = /* @__PURE__ */ new Map();
-function parseGitVersion(text8) {
-  const match = /git version\s+(\d+)(?:\.(\d+))?(?:\.(\d+))?/i.exec(text8);
-  if (!match)
-    return null;
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2] ?? 0),
-    patch: Number(match[3] ?? 0)
-  };
-}
-function formatGitVersion(version) {
-  return `${version.major}.${version.minor}.${version.patch}`;
-}
-function gitVersionAtLeast(version, minimum = MINIMUM_GIT_VERSION) {
-  if (version.major !== minimum.major)
-    return version.major > minimum.major;
-  if (version.minor !== minimum.minor)
-    return version.minor > minimum.minor;
-  return version.patch >= minimum.patch;
-}
-function harnessIsPackaged() {
-  return process.env.EF_HARNESS_PACKAGED === "1";
-}
-async function probeBinary(binary, options, existsCheck = "file") {
-  if (existsCheck === "file" && !fs16.existsSync(binary))
-    return { ok: false, version: null, reason: "missing" };
-  const cached = versionCache.get(binary);
-  if (cached && !options.runVersion)
-    return { ok: true, version: cached };
-  const probed = options.runVersion ? await options.runVersion(binary) : await runProcess({
-    binary,
-    args: ["--version"],
-    cwd: os4.tmpdir(),
-    env: scrubGitEnv(options.env ?? process.env),
-    timeoutMs: options.timeoutMs ?? 15e3
-  });
-  const version = parseGitVersion(`${probed.stdout}
-${probed.stderr}`);
-  if (probed.exitCode !== 0 || !version) {
-    return { ok: false, version: version ? formatGitVersion(version) : null, reason: "unreadable" };
-  }
-  if (!options.runVersion)
-    versionCache.set(binary, version);
-  return { ok: true, version };
-}
-function rejection(binary, version, detail) {
-  return {
-    path: binary,
-    version,
-    message: `${GIT_VERSION_REQUIREMENT_MESSAGE}. ${detail}`
-  };
-}
-async function resolveGitBinary(options = {}) {
-  const resourcesRoot = options.resourcesRoot ?? resourcesRootFromProcess();
-  const bundled = resourcesRoot ? bundledMinGitPath(resourcesRoot) : null;
-  const settings = options.settingsGitPath?.trim() ? options.settingsGitPath.trim() : null;
-  const accept2 = (gitPath, source, version, settingsRejection) => {
-    if (!gitVersionAtLeast(version)) {
-      throw new GitVersionRejectedError(gitPath, formatGitVersion(version));
-    }
-    return {
-      gitPath,
-      source,
-      version: formatGitVersion(version),
-      settingsRejection
-    };
-  };
-  if (settings) {
-    const probed = await probeBinary(settings, options);
-    if (probed.ok && gitVersionAtLeast(probed.version)) {
-      options.logger?.info("resolved settings Git", {
-        source: "settings",
-        version: formatGitVersion(probed.version)
-      });
-      return accept2(settings, "settings", probed.version, null);
-    }
-    const detectedVersion = probed.ok ? formatGitVersion(probed.version) : probed.version;
-    const missingSettings = !probed.ok && probed.reason === "missing";
-    const settingsRejection = rejection(settings, detectedVersion, missingSettings ? `Settings Git path was not found: ${settings}. Falling back to bundled MinGit.` : `Rejected ${settings}. Falling back to bundled MinGit.`);
-    options.logger?.warn(settingsRejection.message, {
-      path: settings,
-      version: settingsRejection.version ?? "unknown"
-    });
-    if (bundled && fs16.existsSync(bundled)) {
-      const bundledProbe = await probeBinary(bundled, options);
-      if (bundledProbe.ok) {
-        return accept2(bundled, "bundled", bundledProbe.version, settingsRejection);
-      }
-    }
-    if (probed.ok)
-      throw new GitVersionRejectedError(settings, formatGitVersion(probed.version));
-    throw new GitVersionRejectedError(settings, probed.version);
-  }
-  if (bundled && fs16.existsSync(bundled)) {
-    const bundledProbe = await probeBinary(bundled, options);
-    if (!bundledProbe.ok) {
-      throw new GitBinaryNotFoundError(`${GIT_VERSION_REQUIREMENT_MESSAGE}. Bundled MinGit at ${bundled} did not report a usable version.`);
-    }
-    options.logger?.info("resolved bundled MinGit", {
-      source: "bundled",
-      version: formatGitVersion(bundledProbe.version)
-    });
-    return accept2(bundled, "bundled", bundledProbe.version, null);
-  }
-  if (!harnessIsPackaged()) {
-    const pathProbe = await probeBinary("git", options, "command");
-    if (pathProbe.ok) {
-      options.logger?.info("resolved Git on PATH", {
-        source: "path",
-        version: formatGitVersion(pathProbe.version)
-      });
-      return accept2("git", "path", pathProbe.version, null);
-    }
-  }
-  throw new GitBinaryNotFoundError("Bundled MinGit was not found at <resources>/mingit/cmd/git.exe. A Settings override must point at Git 2.38 or newer.");
-}
-async function ensureSupportedGit(binary, env, timeoutMs) {
-  const cached = versionCache.get(binary);
-  if (cached) {
-    if (!gitVersionAtLeast(cached))
-      throw new GitVersionRejectedError(binary, formatGitVersion(cached));
-    return cached;
-  }
-  const probed = await runProcess({
-    binary,
-    args: ["--version"],
-    cwd: os4.tmpdir(),
-    env: scrubGitEnv(env),
-    timeoutMs
-  });
-  const version = parseGitVersion(`${probed.stdout}
-${probed.stderr}`);
-  if (probed.spawnError?.code === "ENOENT" || !version) {
-    throw new GitBinaryNotFoundError(`Git binary was not usable: ${binary}`);
-  }
-  if (probed.exitCode !== 0 || !gitVersionAtLeast(version)) {
-    throw new GitVersionRejectedError(binary, formatGitVersion(version));
-  }
-  versionCache.set(binary, version);
-  return version;
-}
-
-// ../../packages/git-engine/dist/runner/exec-git.js
-var LOCK_RETRY_DELAYS_MS = [40, 80, 120, 160];
-function sleep(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-function isIndexLockFailure(stderr) {
-  return /index\.lock|another git process seems to be running/i.test(stderr);
-}
-async function indexLockPath(gitPath, cwd, env, timeoutMs) {
-  const result = await runProcess({
-    binary: gitPath,
-    args: buildGitArgs(["rev-parse", "--git-path", "index.lock"]),
-    cwd,
-    env,
-    timeoutMs: Math.min(timeoutMs, 1e4)
-  });
-  if (result.exitCode !== 0)
-    return null;
-  const printed = result.stdout.trim().replaceAll('"', "");
-  if (!printed)
-    return null;
-  return path24.resolve(cwd, printed);
-}
-async function indexLockHeld(gitPath, cwd, env, timeoutMs) {
-  const lockPath = await indexLockPath(gitPath, cwd, env, timeoutMs);
-  if (!lockPath)
-    return false;
-  return fs17.existsSync(lockPath);
-}
-function busyResult(gitPath, argv, started) {
-  return {
-    exitCode: null,
-    stdout: "",
-    stderr: GIT_BUSY_MESSAGE,
-    durationMs: Math.max(0, Math.round(performance.now() - started)),
-    timedOut: false,
-    busyMessage: GIT_BUSY_MESSAGE,
-    gitPath,
-    argv
-  };
-}
-function toResult(gitPath, argv, result, busy) {
-  return {
-    exitCode: result.exitCode,
-    stdout: result.stdout,
-    stderr: busy && !result.stderr.includes(GIT_BUSY_MESSAGE) ? `${result.stderr}
-${GIT_BUSY_MESSAGE}`.trim() : result.stderr,
-    durationMs: result.durationMs,
-    timedOut: result.timedOut,
-    busyMessage: busy ? GIT_BUSY_MESSAGE : null,
-    gitPath,
-    argv
-  };
-}
-async function execGit(options) {
-  if (options.args.length === 0) {
-    throw new Error("execGit requires a git argument list.");
-  }
-  assertLineEndingsPreserved(options.args);
-  const cwdStatPath = normalizeRepoPath(options.cwd);
-  if (!fs17.existsSync(cwdStatPath) || !fs17.statSync(cwdStatPath).isDirectory()) {
-    throw new Error(`Git working directory does not exist: ${options.cwd}`);
-  }
-  const developerCheckout = options.developerCheckout ?? true;
-  const consent = options.userExplicitConsentToken;
-  assertNeverMutatesDeveloperCheckout({
-    args: options.args,
-    developerCheckout,
-    ...consent !== void 0 ? { userExplicitConsentToken: consent } : {}
-  });
-  const env = scrubGitEnv(options.env ?? process.env);
-  const timeoutMs = options.timeoutMs ?? 3e4;
-  const resolved = options.gitBinary ? null : await resolveGitBinary({
-    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
-    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
-    env,
-    ...options.logger !== void 0 ? { logger: options.logger } : {},
-    timeoutMs
-  });
-  const gitPath = options.gitBinary ?? resolved?.gitPath;
-  if (!gitPath) {
-    throw new GitBinaryNotFoundError("No Git binary was resolved.");
-  }
-  await ensureSupportedGit(gitPath, env, Math.min(timeoutMs, 15e3));
-  const argv = buildGitArgs(options.args);
-  assertLineEndingsPreserved(argv);
-  const started = performance.now();
-  const retries = options.maxLockRetries ?? LOCK_RETRY_DELAYS_MS.length;
-  const statusCommand = isStatusCommand(options.args);
-  if (statusCommand) {
-    for (let attempt2 = 0; attempt2 <= retries; attempt2 += 1) {
-      const held = await indexLockHeld(gitPath, cwdStatPath, env, timeoutMs);
-      if (!held)
-        break;
-      if (attempt2 === retries) {
-        options.logger?.warn(GIT_BUSY_MESSAGE, { command: "status", cwd: cwdStatPath });
-        return busyResult(gitPath, argv, started);
-      }
-      await sleep(LOCK_RETRY_DELAYS_MS[attempt2] ?? 100);
-    }
-  }
-  let attempt = 0;
-  while (true) {
-    const result = await runProcess({
-      binary: gitPath,
-      args: argv,
-      cwd: cwdStatPath,
-      env,
-      timeoutMs,
-      ...options.stdin !== void 0 ? { stdin: options.stdin } : {}
-    });
-    if (result.spawnError?.code === "ENOENT") {
-      throw new GitBinaryNotFoundError(`Git binary was not found: ${gitPath}`);
-    }
-    if (result.spawnError) {
-      throw result.spawnError;
-    }
-    const lockFailure = statusCommand && isIndexLockFailure(result.stderr);
-    if (lockFailure && attempt < retries) {
-      attempt += 1;
-      await sleep(LOCK_RETRY_DELAYS_MS[attempt - 1] ?? 100);
-      continue;
-    }
-    const structured = toResult(gitPath, argv, result, lockFailure);
-    const command = extractSubcommand(options.args).command ?? "git";
-    const fields = {
-      command,
-      exitCode: structured.exitCode === null ? "null" : String(structured.exitCode),
-      durationMs: structured.durationMs,
-      timedOut: structured.timedOut,
-      busy: structured.busyMessage !== null
-    };
-    if (structured.busyMessage || structured.timedOut || structured.exitCode !== null && structured.exitCode !== 0) {
-      options.logger?.warn("git command finished", fields);
-    } else {
-      options.logger?.info("git command finished", fields);
-    }
-    return structured;
-  }
-}
-
-// ../../packages/git-engine/dist/runner/init-repo.js
-import fs18 from "node:fs";
-function requireConsent(token) {
-  const trimmed = token.trim();
-  if (!trimmed) {
-    throw new Error("initializeNewRepo requires an explicit user consent token.");
-  }
-  return trimmed;
-}
-async function runInit(options) {
-  return execGit({
-    args: ["init", "-b", "main"],
-    cwd: options.cwd,
-    userExplicitConsentToken: options.token,
-    developerCheckout: true,
-    ...options.gitBinary !== void 0 ? { gitBinary: options.gitBinary } : {},
-    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
-    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
-    ...options.env !== void 0 ? { env: options.env } : {},
-    ...options.logger !== void 0 ? { logger: options.logger } : {},
-    ...options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}
-  });
-}
-async function initializeNewRepo(options) {
-  const token = requireConsent(options.userExplicitConsentToken);
-  const entries = await fs18.promises.readdir(options.cwd);
-  if (entries.length > 0) {
-    throw new Error(`Refusing to initialize ${options.cwd} because it is not an empty folder.`);
-  }
-  const git3 = await runInit({
-    cwd: options.cwd,
-    token,
-    ...options.gitBinary !== void 0 ? { gitBinary: options.gitBinary } : {},
-    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
-    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
-    ...options.env !== void 0 ? { env: options.env } : {},
-    ...options.logger !== void 0 ? { logger: options.logger } : {},
-    ...options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}
-  });
-  if (git3.exitCode !== 0) {
-    throw new Error(`git init -b main failed: ${git3.stderr || git3.stdout}`);
-  }
-  return { folder: options.cwd, branch: "main", git: git3 };
-}
-
-// ../../packages/git-engine/dist/runner/inspect-folder.js
-import fs19 from "node:fs";
-import path25 from "node:path";
-
-// ../../packages/git-engine/dist/runner/porcelain.js
-function classifyCode(code) {
-  const x2 = code[0] ?? " ";
-  const y2 = code[1] ?? " ";
-  if (x2 === "?" && y2 === "?")
-    return "untracked";
-  if (x2 === "!" && y2 === "!")
-    return "ignored";
-  if (x2 === "U" || y2 === "U" || x2 === "A" && y2 === "A" || x2 === "D" && y2 === "D")
-    return "unmerged";
-  if (x2 === "R" || y2 === "R")
-    return "renamed";
-  if (x2 === "C" || y2 === "C")
-    return "copied";
-  if (x2 === "T" || y2 === "T")
-    return "typechange";
-  if (x2 === "A" || y2 === "A")
-    return "added";
-  if (x2 === "D" || y2 === "D")
-    return "deleted";
-  return "modified";
-}
-function parsePorcelainZ(text8) {
-  if (text8.length === 0)
-    return [];
-  const records = text8.split("\0");
-  if (records[records.length - 1] === "")
-    records.pop();
-  const files = [];
-  for (let index = 0; index < records.length; index += 1) {
-    const record = records[index] ?? "";
-    if (record.length < 3)
-      continue;
-    const code = record.slice(0, 2);
-    const current = record.slice(3);
-    const kind = classifyCode(code);
-    let originalPath = null;
-    if (kind === "renamed" || kind === "copied") {
-      index += 1;
-      originalPath = records[index] ?? null;
-    }
-    files.push({
-      code,
-      path: current.replaceAll("\\", "/"),
-      originalPath: originalPath?.replaceAll("\\", "/") ?? null,
-      kind
-    });
-  }
-  files.sort((left, right) => left.path.localeCompare(right.path));
-  return files;
-}
-
-// ../../packages/git-engine/dist/runner/inspect-folder.js
-var PRIMARY_PRIORITY = [
-  "git_mid_operation",
-  "git_unborn",
-  "git_detached_head",
-  "git_dirty",
-  "git_clean",
-  "other_vcs",
-  "files_no_git",
-  "empty",
-  "synced_or_network_folder",
-  "missing_git_identity",
-  "shallow_clone"
-];
-var MARKERS = [
-  { name: "MERGE_HEAD", kind: "merge" },
-  { name: "rebase-merge", kind: "rebase" },
-  { name: "rebase-apply", kind: "rebase" },
-  { name: "CHERRY_PICK_HEAD", kind: "cherry_pick" },
-  { name: "REVERT_HEAD", kind: "revert" }
-];
-function choosePrimary(matched) {
-  for (const state of PRIMARY_PRIORITY) {
-    if (matched.has(state))
-      return state;
-  }
-  return "empty";
-}
-function actionsFor(primary, identityMissing) {
-  const actions = [];
-  switch (primary) {
-    case "empty":
-      actions.push("Silent git init");
-      break;
-    case "files_no_git":
-      actions.push("Set up Git here", WORK_ON_A_COPY_OFFER);
-      break;
-    case "git_dirty":
-      actions.push("Include my changes", "Start from my last commit", "Let me commit first");
-      break;
-    case "git_unborn":
-      actions.push("Review baseline commit");
-      break;
-    case "git_mid_operation":
-      actions.push(MID_OPERATION_ACTION);
-      break;
-    case "git_detached_head":
-      actions.push("Pick a branch", "Create harness-base branch");
-      break;
-    case "other_vcs":
-      actions.push(WORK_ON_A_COPY_OFFER);
-      break;
-    case "synced_or_network_folder":
-      actions.push("Continue", "Move project");
-      break;
-    case "missing_git_identity":
-      actions.push("Prompt for user.name and user.email");
-      break;
-    case "git_clean":
-    case "shallow_clone":
-      break;
-    default:
-      break;
-  }
-  if (identityMissing && primary !== "missing_git_identity") {
-    actions.push("Prompt for user.name and user.email");
-  }
-  return actions;
-}
-function detectSyncWarning(folder, env) {
-  const kinds = /* @__PURE__ */ new Set();
-  const unc = isUncPath(folder);
-  if (unc)
-    kinds.add("unc");
-  for (const root of [env.OneDrive, env.OneDriveCommercial, env.OneDriveConsumer]) {
-    if (typeof root === "string" && root.trim() && pathIsInside(folder, root))
-      kinds.add("onedrive");
-  }
-  const profile = env.USERPROFILE || env.HOME;
-  const insideIcloud = typeof profile === "string" && profile.trim().length > 0 && pathIsInside(folder, path25.join(profile, "iCloudDrive"));
-  if (insideIcloud || hasPathSegment(folder, "iCloudDrive"))
-    kinds.add("icloud");
-  if (!unc && fs19.existsSync(folder)) {
-    if (ancestorHasEntry(folder, ".dropbox"))
-      kinds.add("dropbox");
-    if (ancestorHasEntry(folder, ".icloud"))
-      kinds.add("icloud");
-  }
-  if (kinds.size === 0)
-    return null;
-  const ordered = ["dropbox", "icloud", "onedrive", "unc"].filter((kind) => kinds.has(kind));
-  return {
-    kinds: ordered,
-    nonBlocking: true,
-    actions: ["Continue", "Move project"],
-    message: "Sync tools and network folders lock files and slow builds."
-  };
-}
-async function directoryContainsOnlyOsJunk(folder) {
-  let sawJunk = false;
-  let sawReal = false;
-  const walk = async (current) => {
-    const entries = await fs19.promises.readdir(current, { withFileTypes: true });
-    for (const entry2 of entries) {
-      if (entry2.name === ".git" || entry2.name === ".hg")
-        continue;
-      const full = path25.join(current, entry2.name);
-      if (entry2.isDirectory()) {
-        await walk(full);
-        continue;
-      }
-      if (!entry2.isFile())
-        continue;
-      if (isOsJunkName(entry2.name))
-        sawJunk = true;
-      else
-        sawReal = true;
-    }
-  };
-  await walk(folder);
-  return sawJunk && !sawReal;
-}
-function resolvePrintedPath(cwd, printed) {
-  return path25.resolve(cwd, printed.trim().replaceAll('"', ""));
-}
-async function runReadOnly(ctx, args) {
-  if (!commandIsReadOnly(args)) {
-    throw new Error(`inspectWorkspaceFolder refused a non-read-only git command: ${args.join(" ")}`);
-  }
-  return execGit({
-    args,
-    cwd: ctx.folder,
-    env: ctx.env,
-    gitBinary: ctx.gitBinary,
-    timeoutMs: ctx.timeoutMs,
-    developerCheckout: true,
-    ...ctx.logger !== void 0 ? { logger: ctx.logger } : {}
-  });
-}
-function blankIdentity() {
-  return { name: null, email: null, missing: false };
-}
-function buildResult(input) {
-  const primary = choosePrimary(input.matched);
-  const actions = actionsFor(primary, input.identity.missing);
-  if (input.gitBusy)
-    actions.unshift(GIT_BUSY_MESSAGE);
-  if (input.syncWarning) {
-    for (const action of input.syncWarning.actions) {
-      if (!actions.includes(action))
-        actions.push(action);
-    }
-  }
-  return {
-    folder: input.folder,
-    primary,
-    states: FOLDER_STATES.filter((state) => input.matched.has(state)),
-    head: input.head,
-    branch: input.branch,
-    detached: input.detached,
-    dirtyCount: input.dirtyFiles.length,
-    dirtyFiles: input.dirtyFiles,
-    midOperation: input.midOperation,
-    otherVcs: input.otherVcs,
-    syncWarning: input.syncWarning,
-    identity: input.identity,
-    shallow: input.shallow,
-    gitBusy: input.gitBusy,
-    gitBusyMessage: input.gitBusy ? GIT_BUSY_MESSAGE : null,
-    statusReliable: input.statusReliable,
-    onlyOsJunk: input.onlyOsJunk,
-    accessError: input.accessError,
-    gitDir: input.gitDir,
-    actions
-  };
-}
-async function readIdentity(ctx) {
-  const nameResult = await runReadOnly(ctx, ["config", "--get", "user.name"]);
-  const emailResult = await runReadOnly(ctx, ["config", "--get", "user.email"]);
-  const name = nameResult.exitCode === 0 ? nameResult.stdout.trim() : "";
-  const email = emailResult.exitCode === 0 ? emailResult.stdout.trim() : "";
-  const presentName = name.length > 0 ? name : null;
-  const presentEmail = email.length > 0 ? email : null;
-  return {
-    name: presentName,
-    email: presentEmail,
-    missing: presentName === null || presentEmail === null
-  };
-}
-function otherVcsOf(folder) {
-  const systems = [];
-  if (fs19.existsSync(path25.join(folder, ".hg")))
-    systems.push("mercurial");
-  if (fs19.existsSync(path25.join(folder, ".p4config")))
-    systems.push("perforce");
-  if (systems.length === 0)
-    return null;
-  return { systems, offer: WORK_ON_A_COPY_OFFER };
-}
-async function inspectWorkspaceFolder(folder, options = {}) {
-  const env = options.env ?? process.env;
-  const timeoutMs = options.timeoutMs ?? 3e4;
-  const normalizedInput = process.platform === "win32" ? normalizeWindowsPath(folder) : path25.resolve(folder);
-  const syncWarning = detectSyncWarning(folder, env) ?? detectSyncWarning(normalizedInput, env);
-  const exists2 = directoryExists(normalizedInput);
-  if (!exists2) {
-    const matched2 = /* @__PURE__ */ new Set();
-    if (syncWarning)
-      matched2.add("synced_or_network_folder");
-    return buildResult({
-      folder: normalizedInput,
-      matched: matched2,
-      head: null,
-      branch: null,
-      detached: false,
-      dirtyFiles: [],
-      midOperation: null,
-      otherVcs: null,
-      syncWarning,
-      identity: blankIdentity(),
-      shallow: false,
-      gitBusy: false,
-      statusReliable: false,
-      onlyOsJunk: false,
-      accessError: "Folder does not exist or is not a directory.",
-      gitDir: null
-    });
-  }
-  const resolvedFolder = normalizeRepoPath(normalizedInput);
-  const entries = await fs19.promises.readdir(resolvedFolder, { withFileTypes: true });
-  const otherVcs = otherVcsOf(resolvedFolder);
-  const onlyOsJunk = entries.length > 0 && await directoryContainsOnlyOsJunk(resolvedFolder);
-  const gitBinary = options.gitBinary ?? (await resolveGitBinary({
-    ...options.resourcesRoot !== void 0 ? { resourcesRoot: options.resourcesRoot } : {},
-    ...options.settingsGitPath !== void 0 ? { settingsGitPath: options.settingsGitPath } : {},
-    env,
-    ...options.logger !== void 0 ? { logger: options.logger } : {},
-    timeoutMs
-  })).gitPath;
-  const ctx = {
-    folder: resolvedFolder,
-    env,
-    gitBinary,
-    timeoutMs,
-    ...options.logger !== void 0 ? { logger: options.logger } : {}
-  };
-  const identity = await readIdentity(ctx);
-  const inside = await runReadOnly(ctx, ["rev-parse", "--is-inside-work-tree"]);
-  const isRepo = inside.exitCode === 0 && inside.stdout.trim() === "true";
-  const matched = /* @__PURE__ */ new Set();
-  if (syncWarning)
-    matched.add("synced_or_network_folder");
-  if (identity.missing)
-    matched.add("missing_git_identity");
-  if (otherVcs)
-    matched.add("other_vcs");
-  if (!isRepo) {
-    if (!otherVcs) {
-      if (entries.length === 0)
-        matched.add("empty");
-      else
-        matched.add("files_no_git");
-    }
-    return buildResult({
-      folder: resolvedFolder,
-      matched,
-      head: null,
-      branch: null,
-      detached: false,
-      dirtyFiles: [],
-      midOperation: null,
-      otherVcs,
-      syncWarning,
-      identity,
-      shallow: false,
-      gitBusy: false,
-      statusReliable: true,
-      onlyOsJunk,
-      accessError: null,
-      gitDir: null
-    });
-  }
-  const gitDirResult = await runReadOnly(ctx, ["rev-parse", "--git-dir"]);
-  const gitDir = gitDirResult.exitCode === 0 ? resolvePrintedPath(resolvedFolder, gitDirResult.stdout) : null;
-  const headResult = await runReadOnly(ctx, ["rev-parse", "--verify", "HEAD"]);
-  const unborn = headResult.exitCode !== 0;
-  const head = unborn ? null : headResult.stdout.trim();
-  const symbolic = await runReadOnly(ctx, ["symbolic-ref", "-q", "HEAD"]);
-  const detached = !unborn && symbolic.exitCode !== 0;
-  let branch = null;
-  if (symbolic.exitCode === 0) {
-    const ref = symbolic.stdout.trim();
-    branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
-  }
-  const markerNames = [];
-  const kinds = [];
-  for (const marker of MARKERS) {
-    const printed = await runReadOnly(ctx, ["rev-parse", "--git-path", marker.name]);
-    if (printed.exitCode !== 0)
-      continue;
-    const markerPath = resolvePrintedPath(resolvedFolder, printed.stdout);
-    if (fs19.existsSync(markerPath)) {
-      markerNames.push(marker.name);
-      if (!kinds.includes(marker.kind))
-        kinds.push(marker.kind);
-    }
-  }
-  const status = await runReadOnly(ctx, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-  const gitBusy = status.busyMessage !== null;
-  const statusReliable = !gitBusy && !status.timedOut && status.exitCode === 0;
-  const dirtyFiles = statusReliable ? parsePorcelainZ(status.stdout) : [];
-  if (dirtyFiles.some((file) => file.kind === "unmerged")) {
-    markerNames.push("unmerged-paths");
-    if (!kinds.includes("conflicts"))
-      kinds.push("conflicts");
-  }
-  const midOperation = kinds.length > 0 ? {
-    active: true,
-    kinds,
-    markers: markerNames,
-    blocked: true,
-    mayFinishOrAbort: false,
-    action: MID_OPERATION_ACTION
-  } : null;
-  const shallowResult = await runReadOnly(ctx, ["rev-parse", "--is-shallow-repository"]);
-  const shallow = shallowResult.exitCode === 0 && shallowResult.stdout.trim() === "true";
-  if (unborn)
-    matched.add("git_unborn");
-  if (detached)
-    matched.add("git_detached_head");
-  if (midOperation)
-    matched.add("git_mid_operation");
-  if (shallow)
-    matched.add("shallow_clone");
-  if (statusReliable && dirtyFiles.length > 0)
-    matched.add("git_dirty");
-  if (statusReliable && dirtyFiles.length === 0 && !unborn && !detached && !midOperation)
-    matched.add("git_clean");
-  if (gitBusy && !unborn && !detached && !midOperation && !matched.has("git_dirty") && !matched.has("git_clean")) {
-    matched.add("git_clean");
-  }
-  return buildResult({
-    folder: resolvedFolder,
-    matched,
-    head,
-    branch,
-    detached,
-    dirtyFiles,
-    midOperation,
-    otherVcs,
-    syncWarning,
-    identity,
-    shallow,
-    gitBusy,
-    statusReliable: statusReliable && !gitBusy,
-    onlyOsJunk,
-    accessError: null,
-    gitDir
-  });
-}
-
-// ../../packages/git-engine/dist/runner/work-on-copy.js
-import crypto5 from "node:crypto";
-import fs20 from "node:fs";
-import path26 from "node:path";
-
-// ../../packages/git-engine/dist/safety-scan/scanner.js
-import { lstat as lstat2, readFile as readFile2, writeFile as writeFile3 } from "node:fs/promises";
-import path30 from "node:path";
-
-// ../../packages/git-engine/dist/safety-scan/diff-text.js
-function unquoteGit(token) {
-  if (token.length >= 2 && token.startsWith('"') && token.endsWith('"')) {
-    return token.slice(1, -1).replaceAll('\\"', '"').replaceAll("\\\\", "\\");
-  }
-  return token;
-}
-function splitGitTokens(body) {
-  const tokens = [];
-  let current = "";
-  let quoted = false;
-  for (let index = 0; index < body.length; index += 1) {
-    const character = body[index];
-    if (character === '"') {
-      quoted = !quoted;
-      current += character;
-      continue;
-    }
-    if (character === " " && !quoted) {
-      if (current.length > 0)
-        tokens.push(current);
-      current = "";
-      continue;
-    }
-    current += character ?? "";
-  }
-  if (current.length > 0)
-    tokens.push(current);
-  return tokens;
-}
-function diffPath(header) {
-  const body = header.slice("diff --git ".length).trim();
-  const parts = splitGitTokens(body);
-  const right = parts[1] ?? parts[0] ?? "unknown";
-  return unquoteGit(right).replace(/^(?:a|b)\//, "");
-}
-function parseUnifiedDiff(diff) {
-  const files = [];
-  let current;
-  let nextLine = 1;
-  for (const line of diff.split(/\r?\n/)) {
-    if (line.startsWith("diff --git ")) {
-      if (current)
-        files.push(current);
-      current = { path: diffPath(line), added: [], binary: false };
-      nextLine = 1;
-      continue;
-    }
-    if (!current)
-      continue;
-    if (line.startsWith("Binary files ")) {
-      current.binary = true;
-      continue;
-    }
-    if (line.startsWith("@@")) {
-      const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      const start = hunk?.[1];
-      nextLine = start ? Number(start) : 1;
-      continue;
-    }
-    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("index ") || line.startsWith("new file") || line.startsWith("deleted file") || line.startsWith("similarity ") || line.startsWith("rename ") || line.startsWith("old mode") || line.startsWith("new mode")) {
-      continue;
-    }
-    if (line.startsWith("+")) {
-      current.added.push({ line: nextLine, text: line.slice(1) });
-      nextLine += 1;
-      continue;
-    }
-    if (line.startsWith("-") || line.startsWith("\\"))
-      continue;
-    if (line.startsWith(" "))
-      nextLine += 1;
-  }
-  if (current)
-    files.push(current);
-  return files;
-}
-function splitNulPaths(stdout) {
-  return stdout.split("\0").filter((item) => item.length > 0);
-}
-
-// ../../packages/git-engine/dist/safety-scan/fs-io.js
-import { lstat, open, readdir, readlink } from "node:fs/promises";
-function createNodeIo() {
-  return {
-    async lstat(absolutePath) {
-      return lstat(absolutePath);
-    },
-    async readlink(absolutePath) {
-      return readlink(absolutePath);
-    },
-    async readdir(absolutePath) {
-      return readdir(absolutePath);
-    },
-    async readPrefix(absolutePath, maxBytes) {
-      if (maxBytes <= 0)
-        return Buffer.alloc(0);
-      const handle = await open(absolutePath, "r");
-      try {
-        const buffer = Buffer.alloc(maxBytes);
-        const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
-        return buffer.subarray(0, bytesRead);
-      } finally {
-        await handle.close();
-      }
-    }
-  };
-}
-
-// ../../packages/git-engine/dist/safety-scan/git-runner.js
-import path27 from "node:path";
-
-// ../../packages/git-engine/dist/safety-scan/types.js
-var LARGE_FILE_BYTES = 50 * 1024 * 1024;
-var TEXT_SCAN_LIMIT_BYTES = 50 * 1024 * 1024;
-var BINARY_SNIFF_BYTES = 8 * 1024;
-var MIN_VAULT_SECRET_LENGTH = 8;
-var DEFAULT_COMMAND_TIMEOUT_MS = 3e4;
-var MAX_WALK_ENTRIES = 2e5;
-var GitSafetyError = class extends Error {
-  exitCode;
-  constructor(message, exitCode = null) {
-    super(message);
-    this.name = "GitSafetyError";
-    this.exitCode = exitCode;
-  }
-};
-var REVIEW_BANNER = "these look like secrets and will not be committed";
-var BUILD_DIRECTORY_NAMES = [
-  "node_modules",
-  ".venv",
-  "vendor",
-  "target",
-  "dist",
-  "build",
-  ".next"
-];
-var JUNK_FILE_NAMES = [".DS_Store", "Thumbs.db", "desktop.ini"];
-
-// ../../packages/git-engine/dist/safety-scan/git-runner.js
-function createDefaultGitRunner(gitBinary) {
-  return {
-    async execGit(args, options) {
-      const consent = options.userExplicitConsentToken;
-      const result = await execGit({
-        args,
-        cwd: options.cwd,
-        timeoutMs: options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
-        ...options.env !== void 0 ? { env: { ...options.env } } : {},
-        ...consent !== void 0 ? { userExplicitConsentToken: consent } : {},
-        ...gitBinary !== void 0 ? { gitBinary } : {}
-      });
-      return {
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        durationMs: result.durationMs
-      };
-    }
-  };
-}
-async function resolveGitPath(git3, repoRoot, gitPath) {
-  const result = await git3.execGit(["rev-parse", "--git-path", gitPath], {
-    cwd: repoRoot,
-    timeoutMs: 1e4
-  });
-  if (result.exitCode !== 0)
-    return void 0;
-  const line = result.stdout.trim().split(/\r?\n/)[0] ?? "";
-  if (!line)
-    return void 0;
-  return path27.resolve(repoRoot, line);
-}
-
-// ../../packages/git-engine/dist/safety-scan/gitignore.js
-function escapeLiteral(value) {
-  return value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-}
-function globBodyToRegExp(body) {
-  let source = "";
-  for (let index = 0; index < body.length; index += 1) {
-    const character = body[index];
-    if (character === "*") {
-      if (body[index + 1] === "*") {
-        if (body[index + 2] === "/") {
-          source += "(?:.*/)?";
-          index += 2;
-          continue;
-        }
-        source += ".*";
-        index += 1;
-        continue;
-      }
-      source += "[^/]*";
-      continue;
-    }
-    if (character === "?") {
-      source += "[^/]";
-      continue;
-    }
-    if (character === "[") {
-      const end = body.indexOf("]", index + 1);
-      if (end > index + 1) {
-        source += `[${body.slice(index + 1, end)}]`;
-        index = end;
-        continue;
-      }
-    }
-    source += escapeLiteral(character ?? "");
-  }
-  return source;
-}
-function parseIgnoreText(text8) {
-  const patterns = [];
-  for (const rawLine of text8.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#") || line.startsWith("\\#"))
-      continue;
-    let working = line;
-    let negation = false;
-    if (working.startsWith("!")) {
-      negation = true;
-      working = working.slice(1);
-    }
-    let directoryOnly = false;
-    if (working.endsWith("/")) {
-      directoryOnly = true;
-      working = working.slice(0, -1);
-    }
-    if (!working)
-      continue;
-    const anchored = working.startsWith("/") || working.slice(1).includes("/");
-    if (working.startsWith("/"))
-      working = working.slice(1);
-    const body = globBodyToRegExp(working);
-    const wrapped = anchored ? `^${body}(?:/.*)?$` : `(?:^|/)${body}(?:/.*)?$`;
-    patterns.push({
-      negation,
-      directoryOnly,
-      regex: new RegExp(wrapped)
-    });
-  }
-  return patterns;
-}
-var IgnoreRules = class {
-  patterns;
-  constructor(text8) {
-    this.patterns = parseIgnoreText(text8);
-  }
-  ignores(relativePath, isDirectory) {
-    const value = relativePath.replaceAll("\\", "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
-    if (!value || value === ".")
-      return false;
-    let ignored = false;
-    for (const pattern2 of this.patterns) {
-      if (!pattern2.regex.test(value))
-        continue;
-      const nested = value.includes("/");
-      if (pattern2.directoryOnly && !isDirectory && !nested)
-        continue;
-      ignored = !pattern2.negation;
-    }
-    return ignored;
-  }
-};
-function normalizeIgnoreLine(line) {
-  const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("!"))
-    return trimmed;
-  return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
-}
-function unifiedDiff(before, after, fileName = ".gitignore") {
-  if (before.replaceAll("\r\n", "\n") === after.replaceAll("\r\n", "\n"))
-    return "";
-  const left = before.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
-  const right = after.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
-  if (before.trim() === "" && after.trim() === "")
-    return "";
-  const leftLines = before.trim() === "" ? [] : left;
-  const rightLines = after.trim() === "" ? [] : right;
-  let start = 0;
-  while (start < leftLines.length && start < rightLines.length && leftLines[start] === rightLines[start]) {
-    start += 1;
-  }
-  let leftEnd = leftLines.length;
-  let rightEnd = rightLines.length;
-  while (leftEnd > start && rightEnd > start && leftLines[leftEnd - 1] === rightLines[rightEnd - 1]) {
-    leftEnd -= 1;
-    rightEnd -= 1;
-  }
-  const oldCount = leftEnd - start;
-  const newCount = rightEnd - start;
-  const oldStart = oldCount === 0 ? start : start + 1;
-  const newStart = newCount === 0 ? start : start + 1;
-  const lines2 = [
-    `--- a/${fileName}`,
-    `+++ b/${fileName}`,
-    `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`
-  ];
-  for (let index = start; index < leftEnd; index += 1) {
-    lines2.push(`-${leftLines[index] ?? ""}`);
-  }
-  for (let index = start; index < rightEnd; index += 1) {
-    lines2.push(`+${rightLines[index] ?? ""}`);
-  }
-  return `${lines2.join("\n")}
-`;
-}
-
-// ../../packages/git-engine/dist/safety-scan/gitleaks.js
-import { mkdtemp as mkdtemp2, mkdir as mkdir2, readFile, rm as rm2, symlink, writeFile as writeFile2, copyFile } from "node:fs/promises";
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { tmpdir as tmpdir3 } from "node:os";
-import path29 from "node:path";
-import { constants } from "node:fs";
-import { access } from "node:fs/promises";
-
-// ../../packages/git-engine/dist/safety-scan/process-run.js
-import { spawn as spawn6 } from "node:child_process";
-var OUTPUT_CAP = 1e6;
-function spawnCollect(command, args, options) {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const child = spawn6(command, [...args], {
-      cwd: options.cwd,
-      env: options.env,
-      shell: false,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    const stdoutChunks = [];
-    const stderrChunks = [];
-    let stdoutLength = 0;
-    let stderrLength = 0;
-    let settled = false;
-    const finish = (result) => {
-      if (settled)
-        return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(result);
-    };
-    child.stdout?.on("data", (chunk) => {
-      if (stdoutLength >= OUTPUT_CAP)
-        return;
-      stdoutChunks.push(chunk);
-      stdoutLength += chunk.length;
-    });
-    child.stderr?.on("data", (chunk) => {
-      if (stderrLength >= OUTPUT_CAP)
-        return;
-      stderrChunks.push(chunk);
-      stderrLength += chunk.length;
-    });
-    const timer = setTimeout(() => {
-      child.kill();
-      finish({
-        exitCode: null,
-        stdout: "",
-        stderr: "",
-        durationMs: Date.now() - started,
-        timedOut: true
-      });
-    }, options.timeoutMs);
-    child.on("error", () => {
-      finish({
-        exitCode: null,
-        stdout: "",
-        stderr: "",
-        durationMs: Date.now() - started,
-        timedOut: false
-      });
-    });
-    child.on("close", (code) => {
-      finish({
-        exitCode: code,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8").slice(0, OUTPUT_CAP),
-        stderr: Buffer.concat(stderrChunks).toString("utf8").slice(0, OUTPUT_CAP),
-        durationMs: Date.now() - started,
-        timedOut: false
-      });
-    });
-  });
-}
-function scrubbedEnv(extra) {
-  const env = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (typeof value === "string")
-      env[key] = value;
-  }
-  env.GIT_TERMINAL_PROMPT = "0";
-  if (extra) {
-    for (const [key, value] of Object.entries(extra)) {
-      env[key] = value;
-    }
-  }
-  return env;
-}
-
-// ../../packages/git-engine/dist/safety-scan/paths.js
-import path28 from "node:path";
-function toPosix(value) {
-  return value.replaceAll("\\", "/");
-}
-function relativePosix(root, absolutePath) {
-  return toPosix(path28.relative(root, absolutePath));
-}
-function isInsideRoot(root, candidate) {
-  const relative = path28.relative(path28.resolve(root), path28.resolve(candidate));
-  if (relative === "")
-    return true;
-  if (relative.startsWith(".."))
-    return false;
-  if (path28.isAbsolute(relative))
-    return false;
-  return true;
-}
-function assertRevision(revision) {
-  if (revision.length === 0 || revision.length > 200) {
-    throw new Error("invalid git revision");
-  }
-  if (revision.startsWith("-") || /[\0\r\n]/.test(revision)) {
-    throw new Error("invalid git revision");
-  }
-  if (!/^[A-Za-z0-9._/^~:@-]+$/.test(revision)) {
-    throw new Error("invalid git revision");
-  }
-}
-function isFixturePath2(relativePath) {
-  const value = toPosix(relativePath);
-  if (/(^|\/)(tests?|__tests__|fixtures?|testdata|__fixtures__)(\/|$)/.test(value)) {
-    return true;
-  }
-  if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(value))
-    return true;
-  if (/\.(?:test|spec)\.py$/.test(value))
-    return true;
-  return false;
-}
-function basenamePosix(relativePath) {
-  const value = toPosix(relativePath);
-  const slash = value.lastIndexOf("/");
-  return slash === -1 ? value : value.slice(slash + 1);
-}
-
-// ../../packages/git-engine/dist/safety-scan/secret-rules.js
-var FIXTURE_MARKER = ["test-fixture", "-not-secret"].join("");
-function joined(...parts) {
-  return parts.join("");
-}
-function isPlaceholder(value) {
-  return /replace_me|change_?me|placeholder|example|dummy|sample|not[_-]?a[_-]?real|your[_-]?key|x{4,}|<[^>\n]+>/i.test(value);
-}
-function redactPreview(secret) {
-  const livePrefix2 = joined("sk", "_live_");
-  const prefix = secret.startsWith(livePrefix2) && secret.length > livePrefix2.length + 4 ? livePrefix2 : "";
-  if (secret.length - prefix.length < 6)
-    return "****";
-  return `${prefix}****...****`;
-}
-function shannonEntropy(value) {
-  if (value.length === 0)
-    return 0;
-  const counts = /* @__PURE__ */ new Map();
-  for (const character of value) {
-    counts.set(character, (counts.get(character) ?? 0) + 1);
-  }
-  let entropy = 0;
-  for (const count of counts.values()) {
-    const probability = count / value.length;
-    entropy -= probability * Math.log2(probability);
-  }
-  return entropy;
-}
-function secretPatterns() {
-  const specs = [
-    ["stripe-live", joined("sk", "_live_", "[A-Za-z0-9_]{8,}"), false, false],
-    ["stripe-test", joined("sk", "_test_", "[A-Za-z0-9_]{16,}"), true, true],
-    ["anthropic", joined("sk-ant", "-", "[A-Za-z0-9_\\-]{8,}"), true, true],
-    ["openai-proj", joined("sk-proj", "-", "[A-Za-z0-9_\\-]{8,}"), true, true],
-    ["openrouter", joined("sk-or-v1", "-", "[A-Za-z0-9_\\-]{8,}"), true, true],
-    ["google-api", "AIza[0-9A-Za-z_\\-]{20,}", true, true],
-    ["github-pat", "github_pat_[A-Za-z0-9_]{16,}", true, true],
-    ["github-token", joined("ghp", "_[A-Za-z0-9]{16,}"), true, true],
-    ["github-oauth", joined("gho", "_[A-Za-z0-9]{16,}"), true, true],
-    ["aws-access-key", joined("AK", "IA", "[0-9A-Z]{16}"), true, true],
-    [
-      "bearer-jwt",
-      "Bearer[ \\t]+[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}",
-      true,
-      true
-    ]
-  ];
-  return specs.map(([id, source, suppressible, allowPlaceholder]) => ({
-    id,
-    expression: new RegExp(source, "g"),
-    suppressible,
-    allowPlaceholder
-  }));
-}
-function pemBlockPattern() {
-  const begin = joined("-----", "BEGIN", " ", "PRIVATE", " ", "KEY-----");
-  const end = joined("-----", "END", " ", "PRIVATE", " ", "KEY-----");
-  return new RegExp(`${begin}[\\s\\S]{0,400}?${end}`, "g");
-}
-function lineNumberAt(text8, index) {
-  let line = 1;
-  const end = Math.min(index, text8.length);
-  for (let cursor2 = 0; cursor2 < end; cursor2 += 1) {
-    if (text8.charCodeAt(cursor2) === 10)
-      line += 1;
-  }
-  return line;
-}
-function markerNear(lines2, lineNumber) {
-  const index = lineNumber - 1;
-  const current = lines2[index] ?? "";
-  const previous = index > 0 ? lines2[index - 1] ?? "" : "";
-  if (current.includes(FIXTURE_MARKER) || previous.includes(FIXTURE_MARKER))
-    return true;
-  const head = lines2.slice(0, 15).join("\n");
-  return head.includes(FIXTURE_MARKER);
-}
-function pushHit(hits, seen, hit) {
-  const key = `${hit.line}\0${hit.ruleId}`;
-  if (seen.has(key))
-    return;
-  seen.add(key);
-  hits.push(hit);
-}
-function encodedForms(value) {
-  const base64 = Buffer.from(value, "utf8").toString("base64");
-  const url = encodeURIComponent(value);
-  const forms = [{ id: "vault-raw", form: value }];
-  if (base64 !== value)
-    forms.push({ id: "vault-base64", form: base64 });
-  if (url !== value)
-    forms.push({ id: "vault-url", form: url });
-  return forms;
-}
-function scanVault(text8, vaultSecrets, hits, seen) {
-  for (const secret of vaultSecrets) {
-    if (secret.value.length < MIN_VAULT_SECRET_LENGTH)
-      continue;
-    for (const form of encodedForms(secret.value)) {
-      let from = 0;
-      while (from <= text8.length) {
-        const index = text8.indexOf(form.form, from);
-        if (index === -1)
-          break;
-        const line = lineNumberAt(text8, index);
-        pushHit(hits, seen, {
-          line,
-          rule: form.id,
-          ruleId: form.id,
-          preview: "****...****",
-          suppressible: false
-        });
-        from = index + form.form.length;
-      }
-    }
-  }
-}
-var BENIGN_ASSIGNMENT = /integrity|checksum|sha-?256|sha-?1|hash|etag|digest|commit|revision|sri/i;
-function isHighEntropyToken(value) {
-  if (value.length < 20 || value.length > 200)
-    return false;
-  if (isPlaceholder(value))
-    return false;
-  if (!/^[A-Za-z0-9+/=_-]+$/.test(value))
-    return false;
-  if (/^[0-9a-f]{40}$/i.test(value) || /^[0-9a-f]{64}$/i.test(value))
-    return false;
-  return shannonEntropy(value) >= 4;
-}
-function scanAssignments(text8, hits, seen) {
-  const lines2 = text8.split(/\r?\n/);
-  const assignment = /^\s*(?:export\s+)?(?:(?:const|let|var)\s+)?["']?([A-Za-z_][\w.-]{0,80})["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{20,200})["']?\s*$/;
-  for (let index = 0; index < lines2.length; index += 1) {
-    const line = lines2[index] ?? "";
-    const match = assignment.exec(line);
-    const name = match?.[1];
-    const value = match?.[2];
-    if (!name || !value)
-      continue;
-    if (BENIGN_ASSIGNMENT.test(name))
-      continue;
-    if (!isHighEntropyToken(value))
-      continue;
-    pushHit(hits, seen, {
-      line: index + 1,
-      rule: "high-entropy",
-      ruleId: "high-entropy",
-      preview: redactPreview(value),
-      suppressible: true
-    });
-  }
-}
-function scanPatterns(text8, hits, seen) {
-  for (const pattern2 of secretPatterns()) {
-    const expression = new RegExp(pattern2.expression.source, "g");
-    for (const match of text8.matchAll(expression)) {
-      const value = match[0] ?? "";
-      if (!value)
-        continue;
-      if (pattern2.allowPlaceholder && isPlaceholder(value))
-        continue;
-      const index = match.index ?? 0;
-      pushHit(hits, seen, {
-        line: lineNumberAt(text8, index),
-        rule: pattern2.id,
-        ruleId: pattern2.id,
-        preview: redactPreview(value),
-        suppressible: pattern2.suppressible
-      });
-    }
-  }
-  const pem = pemBlockPattern();
-  for (const match of text8.matchAll(pem)) {
-    const value = match[0] ?? "";
-    if (!value)
-      continue;
-    const index = match.index ?? 0;
-    pushHit(hits, seen, {
-      line: lineNumberAt(text8, index),
-      rule: "pem-private-key",
-      ruleId: "pem-private-key",
-      preview: "****...****",
-      suppressible: true
-    });
-  }
-  scanBasicAuth(text8, hits, seen);
-}
-function scanBasicAuth(text8, hits, seen) {
-  const expression = /[a-z][a-z0-9+.-]*:\/\/([^/\s:@]{1,80}):([^/\s@]{8,})@/gi;
-  for (const match of text8.matchAll(expression)) {
-    const secret = match[2] ?? "";
-    if (!secret || isPlaceholder(secret) || shannonEntropy(secret) < 3.5)
-      continue;
-    const index = match.index ?? 0;
-    pushHit(hits, seen, {
-      line: lineNumberAt(text8, index),
-      rule: "url-basic-auth",
-      ruleId: "url-basic-auth",
-      preview: "****...****",
-      suppressible: true
-    });
-  }
-}
-function scanTextContent(input) {
-  const hits = [];
-  const seen = /* @__PURE__ */ new Set();
-  scanVault(input.text, input.vaultSecrets, hits, seen);
-  if (input.allowPatterns)
-    scanPatterns(input.text, hits, seen);
-  if (input.allowEntropy)
-    scanAssignments(input.text, hits, seen);
-  if (!isFixturePath2(input.relativePath)) {
-    return hits;
-  }
-  const lines2 = input.text.split(/\r?\n/);
-  return hits.filter((hit) => {
-    if (!hit.suppressible)
-      return true;
-    return !markerNear(lines2, hit.line);
-  });
-}
-var PKCS12_OID = Buffer.from([42, 134, 72, 134, 247, 13, 1, 12]);
-function isKeystoreMagic(prefix) {
-  if (prefix.length >= 4) {
-    const jks = prefix[0] === 254 && prefix[1] === 237 && prefix[2] === 254 && prefix[3] === 237;
-    const jceks = prefix[0] === 206 && prefix[1] === 206 && prefix[2] === 206 && prefix[3] === 206;
-    if (jks || jceks)
-      return true;
-  }
-  return prefix.includes(PKCS12_OID);
-}
-function isPrivateKeyFileName(fileName) {
-  const lower = fileName.toLowerCase();
-  if (lower === "id_rsa" || lower === "id_ed25519" || lower === "id_ecdsa" || lower === "id_dsa") {
-    return true;
-  }
-  return lower.endsWith(".pem") || lower.endsWith(".key") || lower.endsWith(".p12") || lower.endsWith(".pfx") || lower.endsWith(".jks") || lower.endsWith(".keystore");
-}
-function isEnvSecretFileName(fileName) {
-  const lower = fileName.toLowerCase();
-  if (lower === ".env.example" || lower === ".env.sample" || lower === ".env.template") {
-    return false;
-  }
-  return lower === ".env" || lower.startsWith(".env.");
-}
-function canonicalJunkName(fileName) {
-  switch (fileName.toLowerCase()) {
-    case ".ds_store":
-      return ".DS_Store";
-    case "thumbs.db":
-      return "Thumbs.db";
-    case "desktop.ini":
-      return "desktop.ini";
-    default:
-      return void 0;
-  }
-}
-function maskWithRedactor(preview, redact3) {
-  if (!redact3)
-    return preview;
-  try {
-    const masked = redact3(preview);
-    if (typeof masked === "string" && masked.length > 0)
-      return masked;
-  } catch {
-    return preview;
-  }
-  return preview;
-}
-
-// ../../packages/git-engine/dist/safety-scan/gitleaks.js
-function joined2(...parts) {
-  return parts.join("");
-}
-function absentGitleaks() {
-  return {
-    available: false,
-    exitCode: null,
-    outcome: "absent",
-    repairSignal: false,
-    timedOut: false
-  };
-}
-function cleanGitleaks(available, exitCode = 0) {
-  return {
-    available,
-    exitCode,
-    outcome: "clean",
-    repairSignal: false,
-    timedOut: false
-  };
-}
-async function exists(file) {
-  try {
-    await access(file, constants.F_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function resolveGitleaksBinary(explicit) {
-  if (explicit !== void 0) {
-    return explicit.length > 0 && await exists(explicit) ? explicit : void 0;
-  }
-  const names = process.platform === "win32" ? ["gitleaks.exe"] : ["gitleaks"];
-  const candidates = [];
-  const fromEnv = process.env.EF_HARNESS_GITLEAKS;
-  if (typeof fromEnv === "string" && fromEnv.length > 0)
-    candidates.push(fromEnv);
-  const resources = electronResourcesPath();
-  if (resources) {
-    for (const name of names) {
-      candidates.push(path29.join(resources, "gitleaks", name));
-      candidates.push(path29.join(resources, name));
-    }
-  }
-  for (const candidate of candidates) {
-    if (await exists(candidate))
-      return candidate;
-  }
-  return void 0;
-}
-function electronResourcesPath() {
-  const candidate = process;
-  return typeof candidate.resourcesPath === "string" ? candidate.resourcesPath : void 0;
-}
-function livePrefix() {
-  return joined2("sk", "_live_");
-}
-function readField(record, key) {
-  const value = record[key];
-  return typeof value === "string" ? value : "";
-}
-function readLine(record) {
-  const value = record.StartLine ?? record.startLine ?? record.Line;
-  const line = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(line) || line < 1)
-    return 1;
-  return Math.floor(line);
-}
-function asRecords(parsed) {
-  if (Array.isArray(parsed)) {
-    return parsed.filter((item) => !!item && typeof item === "object");
-  }
-  if (!parsed || typeof parsed !== "object")
-    return void 0;
-  const record = parsed;
-  const nested = record.findings ?? record.Leaks ?? record.leaks;
-  if (!Array.isArray(nested))
-    return void 0;
-  return nested.filter((item) => !!item && typeof item === "object");
-}
-function hitFromRecord(record, vaultSecrets, pathMap) {
-  const rawFile = readField(record, "File") || readField(record, "file");
-  const mapped = pathMap.get(rawFile) ?? pathMap.get(path29.normalize(rawFile)) ?? rawFile;
-  const file = mapped.replaceAll("\\", "/").replace(/^\.\/+/, "");
-  if (!file)
-    return void 0;
-  const secret = readField(record, "Secret") || readField(record, "Match") || readField(record, "secret");
-  const rule = readField(record, "RuleID") || readField(record, "rule") || "gitleaks";
-  const vault3 = vaultSecrets.some((item) => item.value.length >= 8 && secret.includes(item.value));
-  const live = secret.startsWith(livePrefix());
-  const preview = secret.length > 0 ? redactPreview(secret) : "****...****";
-  return {
-    file,
-    line: readLine(record),
-    ruleId: rule.startsWith("gitleaks:") ? rule : `gitleaks:${rule}`,
-    preview,
-    suppressible: !live && !vault3
-  };
-}
-async function runGitleaksDetect(input) {
-  const reportPath = path29.join(tmpdir3(), `ef-gitleaks-${process.pid}-${randomBytes2(8).toString("hex")}.json`);
-  const args = [
-    ...input.argsPrefix ?? [],
-    "detect",
-    "--no-git",
-    "--source",
-    input.source,
-    "--report-format",
-    "json",
-    "--report-path",
-    reportPath
-  ];
-  try {
-    const result = await spawnCollect(input.command, args, {
-      cwd: tmpdir3(),
-      timeoutMs: input.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
-      env: scrubbedEnv(input.env)
-    });
-    if (result.timedOut || result.exitCode === null || result.exitCode > 1) {
-      return {
-        status: {
-          available: true,
-          exitCode: result.exitCode,
-          outcome: "crashed",
-          repairSignal: true,
-          timedOut: result.timedOut
-        },
-        hits: []
-      };
-    }
-    if (result.exitCode === 0) {
-      return { status: cleanGitleaks(true, 0), hits: [] };
-    }
-    let parsed;
-    try {
-      const text8 = await readFile(reportPath, "utf8");
-      parsed = JSON.parse(text8);
-    } catch {
-      return {
-        status: {
-          available: true,
-          exitCode: result.exitCode,
-          outcome: "crashed",
-          repairSignal: true,
-          timedOut: false
-        },
-        hits: []
-      };
-    }
-    const records = asRecords(parsed);
-    if (!records) {
-      return {
-        status: {
-          available: true,
-          exitCode: result.exitCode,
-          outcome: "crashed",
-          repairSignal: true,
-          timedOut: false
-        },
-        hits: []
-      };
-    }
-    const pathMap = input.pathMap ?? /* @__PURE__ */ new Map();
-    const hits = [];
-    for (const record of records) {
-      const hit = hitFromRecord(record, input.vaultSecrets ?? [], pathMap);
-      if (hit)
-        hits.push(hit);
-    }
-    return {
-      status: {
-        available: true,
-        exitCode: 1,
-        outcome: hits.length > 0 ? "findings" : "clean",
-        repairSignal: false,
-        timedOut: false
-      },
-      hits
-    };
-  } finally {
-    await rm2(reportPath, { force: true });
-  }
-}
-async function stageFiles(input) {
-  const directory = await mkdtemp2(path29.join(tmpdir3(), "ef-gitleaks-stage-"));
-  const pathMap = /* @__PURE__ */ new Map();
-  for (const relative of input.relativeFiles) {
-    const from = path29.join(input.root, relative);
-    const to = path29.join(directory, relative);
-    await mkdir2(path29.dirname(to), { recursive: true });
-    try {
-      await symlink(from, to, "file");
-    } catch {
-      await copyFile(from, to);
-    }
-    pathMap.set(to, relative.replaceAll("\\", "/"));
-    pathMap.set(path29.resolve(to), relative.replaceAll("\\", "/"));
-    pathMap.set(relative.replaceAll("\\", "/"), relative.replaceAll("\\", "/"));
-  }
-  return {
-    directory,
-    pathMap,
-    cleanup: async () => {
-      await rm2(directory, { recursive: true, force: true });
-    }
-  };
-}
-async function writeDiffStage(files) {
-  const directory = await mkdtemp2(path29.join(tmpdir3(), "ef-gitleaks-diff-"));
-  const pathMap = /* @__PURE__ */ new Map();
-  for (const file of files) {
-    const relative = file.path.replaceAll("\\", "/");
-    const to = path29.join(directory, relative);
-    await mkdir2(path29.dirname(to), { recursive: true });
-    await writeFile2(to, file.text, "utf8");
-    pathMap.set(to, relative);
-    pathMap.set(path29.resolve(to), relative);
-    pathMap.set(relative, relative);
-  }
-  return {
-    directory,
-    pathMap,
-    cleanup: async () => {
-      await rm2(directory, { recursive: true, force: true });
-    }
-  };
-}
-
-// ../../packages/git-engine/dist/safety-scan/proposal.js
-var STACK_LINES = {
-  node: ["node_modules/", "dist/", "build/", ".next/", "coverage/"],
-  python: [".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", "dist/", "build/"],
-  rust: ["target/"],
-  go: ["vendor/", "bin/"]
-};
-var JUNK_ORDER = [".DS_Store", "Thumbs.db", "desktop.ini"];
-function unique2(lines2) {
-  const seen = /* @__PURE__ */ new Set();
-  const result = [];
-  for (const line of lines2) {
-    const key = normalizeIgnoreLine(line);
-    if (seen.has(key))
-      continue;
-    seen.add(key);
-    result.push(line);
-  }
-  return result;
-}
-function existingKeys(text8) {
-  const keys = /* @__PURE__ */ new Set();
-  for (const line of text8.split(/\r?\n/)) {
-    const key = normalizeIgnoreLine(line);
-    if (key)
-      keys.add(key);
-  }
-  return keys;
-}
-function buildGitignoreProposal(facts) {
-  const desired = [];
-  for (const stack of facts.stacks) {
-    desired.push(...STACK_LINES[stack]);
-  }
-  if (facts.foundEnv) {
-    desired.push(".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template");
-  }
-  if (facts.foundKeys) {
-    desired.push("*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ed25519");
-  }
-  for (const name of JUNK_ORDER) {
-    if (facts.junkNames.includes(name))
-      desired.push(name);
-  }
-  for (const directory of facts.buildDirs) {
-    desired.push(directory.endsWith("/") ? directory : `${directory}/`);
-  }
-  for (const file of facts.largeFiles) {
-    desired.push(file);
-  }
-  const present = existingKeys(facts.existingGitignore);
-  const suppressed = new Set((facts.suppressedLines ?? []).map((line) => normalizeIgnoreLine(line)));
-  const additions = unique2(desired).filter((line) => {
-    const key = normalizeIgnoreLine(line);
-    if (present.has(key))
-      return false;
-    if (suppressed.has(key))
-      return false;
-    return true;
-  });
-  const proposedText = composeGitignore(facts.existingGitignore, additions);
-  return {
-    stack: [...facts.stacks],
-    existingText: facts.existingGitignore,
-    additions,
-    proposedText,
-    proposedGitignoreDiff: unifiedDiff(facts.existingGitignore, proposedText),
-    secretsNotCommitted: [...facts.secretPaths],
-    reviewBanner: REVIEW_BANNER
-  };
-}
-function composeGitignore(existing, additions) {
-  const normalized = existing.replaceAll("\r\n", "\n");
-  if (additions.length === 0) {
-    if (normalized.length === 0)
-      return "";
-    return normalized.endsWith("\n") ? normalized : `${normalized}
-`;
-  }
-  if (normalized.trim().length === 0) {
-    return `${additions.join("\n")}
-`;
-  }
-  const base = normalized.endsWith("\n") ? normalized : `${normalized}
-`;
-  const gap = base.endsWith("\n\n") ? "" : "\n";
-  return `${base}${gap}${additions.join("\n")}
-`;
-}
-function omittedIgnoreLines(proposedText, editedText) {
-  const kept = new Set(editedText.split(/\r?\n/).map((line) => normalizeIgnoreLine(line)).filter((line) => line.length > 0));
-  const omitted = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const line of proposedText.split(/\r?\n/)) {
-    const key = normalizeIgnoreLine(line);
-    if (!key || key.startsWith("#") || seen.has(key) || kept.has(key))
-      continue;
-    seen.add(key);
-    omitted.push(line.trim());
-  }
-  return omitted;
-}
-function splitRejectedAdditions(additions, editedText) {
-  const kept = new Set(editedText.split(/\r?\n/).map((line) => normalizeIgnoreLine(line)).filter((line) => line.length > 0));
-  const accepted = [];
-  const rejected = [];
-  for (const addition of additions) {
-    if (kept.has(normalizeIgnoreLine(addition)))
-      accepted.push(addition);
-    else
-      rejected.push(addition);
-  }
-  return { accepted, rejected };
-}
-
-// ../../packages/git-engine/dist/safety-scan/scanner.js
-var STACK_ORDER = ["node", "python", "rust", "go"];
-var FIXTURE_MARKER2 = ["test-fixture", "-not-secret"].join("");
-function canonicalBuildDirectory(name) {
-  const lower = name.toLowerCase();
-  for (const entry2 of BUILD_DIRECTORY_NAMES) {
-    if (entry2.toLowerCase() === lower)
-      return entry2;
-  }
-  return void 0;
-}
-function errorName(error) {
-  return error instanceof Error && error.name ? error.name : "Error";
-}
-function dedupeFindings2(findings) {
-  const seen = /* @__PURE__ */ new Set();
-  const result = [];
-  for (const finding of findings) {
-    const key = `${finding.file}\0${finding.line}\0${finding.ruleId}`;
-    if (seen.has(key))
-      continue;
-    seen.add(key);
-    result.push(finding);
-  }
-  result.sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line || left.ruleId.localeCompare(right.ruleId));
-  return result;
-}
-function isLockFile(name) {
-  return name === "package-lock.json" || name === "pnpm-lock.yaml" || name === "yarn.lock" || name === "Cargo.lock" || name === "go.sum" || name.endsWith(".lock");
-}
-function noteStack(name, stacks) {
-  if (name === "package.json")
-    stacks.add("node");
-  else if (name === "pyproject.toml")
-    stacks.add("python");
-  else if (name === "Cargo.toml")
-    stacks.add("rust");
-  else if (name === "go.mod")
-    stacks.add("go");
-}
-async function readRegularFile(file) {
-  try {
-    const stat3 = await lstat2(file);
-    if (!stat3.isFile() || stat3.size > 1024 * 1024)
-      return "";
-    return await readFile2(file, "utf8");
-  } catch {
-    return "";
-  }
-}
-var GitSafetyScanner = class {
-  root;
-  git;
-  io;
-  redactor;
-  vaultSecrets;
-  gitleaksBinary;
-  gitleaksArgsPrefix;
-  gitleaksTimeoutMs;
-  gitleaksEnv;
-  suppressed;
-  rejected = /* @__PURE__ */ new Set();
-  signals;
-  constructor(options) {
-    this.root = path30.resolve(options.root);
-    this.git = options.git ?? createDefaultGitRunner();
-    this.io = options.io ?? createNodeIo();
-    this.redactor = options.redactor;
-    this.vaultSecrets = options.vaultSecrets ?? [];
-    this.gitleaksBinary = options.gitleaksBinary;
-    this.gitleaksArgsPrefix = options.gitleaksArgsPrefix ?? [];
-    this.gitleaksTimeoutMs = options.gitleaksTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-    this.gitleaksEnv = options.gitleaksEnv;
-    this.suppressed = options.suppressedGitignoreLines ?? [];
-  }
-  async scanWorkingTreeForBaseline() {
-    const rootStat = await this.io.lstat(this.root);
-    if (!rootStat.isDirectory()) {
-      throw new GitSafetyError("scan root is not a directory");
-    }
-    const ignore = await this.loadIgnore();
-    const collected = await this.walk(ignore);
-    const gitleaks = await this.scanStaged(collected);
-    const blockedSecrets = dedupeFindings2(collected.blocked);
-    const largeFiles = [...collected.large].sort((left, right) => left.file.localeCompare(right.file));
-    const signals = this.toSignals(collected, blockedSecrets);
-    this.signals = signals;
-    const existingGitignore = await readRegularFile(path30.join(this.root, ".gitignore"));
-    const proposal = buildGitignoreProposal({
-      existingGitignore,
-      suppressedLines: this.suppression(),
-      ...signals
-    });
-    const warnings = [...new Set(collected.warnings)];
-    if (gitleaks.repairSignal)
-      warnings.push("gitleaks-repair");
-    return {
-      blockedSecrets,
-      largeFiles,
-      recommendedIgnores: proposal.additions,
-      proposedGitignoreDiff: proposal.proposedGitignoreDiff,
-      safeToCommit: blockedSecrets.length === 0 && largeFiles.length === 0 && signals.junkNames.length === 0 && signals.buildDirs.length === 0,
-      secretsNotCommitted: signals.secretPaths,
-      gitleaks,
-      warnings: warnings.sort()
-    };
-  }
-  async scanCommitDiffForSecrets(base, candidate) {
-    assertRevision(base);
-    assertRevision(candidate);
-    const names = await this.diffNames(base, candidate);
-    const findings = [];
-    const warnings = [];
-    const contentPaths = [];
-    for (const name of names) {
-      const relative = name.replaceAll("\\", "/");
-      if (relative.includes("..") || relative.startsWith("/") || path30.isAbsolute(name)) {
-        warnings.push("skipped-unsafe-path");
-        continue;
-      }
-      const size = await this.blobSize(candidate, relative);
-      if (size !== void 0 && size > LARGE_FILE_BYTES) {
-        findings.push(this.finding(relative, 1, "large-file", "(file exceeds 50 MB)"));
-        continue;
-      }
-      const baseName2 = basenamePosix(relative);
-      if (isEnvSecretFileName(baseName2)) {
-        findings.push(this.finding(relative, 1, "env-file", "(env file excluded)"));
-      }
-      if (isPrivateKeyFileName(baseName2)) {
-        findings.push(this.finding(relative, 1, "private-key-file", "(private key file)"));
-      }
-      contentPaths.push(relative);
-    }
-    const diffText = await this.loadDiff(base, candidate, contentPaths);
-    const files = parseUnifiedDiff(diffText);
-    for (const file of files) {
-      if (file.added.length === 0)
-        continue;
-      const joined3 = file.added.map((line) => line.text).join("\n");
-      const hits = scanTextContent({
-        text: joined3,
-        relativePath: file.path,
-        vaultSecrets: this.vaultSecrets,
-        allowPatterns: true,
-        allowEntropy: true
-      });
-      for (const hit of hits) {
-        const original = file.added[hit.line - 1]?.line ?? hit.line;
-        findings.push(this.finding(file.path, original, hit.ruleId, hit.preview));
-      }
-    }
-    const gitleaks = await this.gitleaksDiff(files, findings);
-    if (gitleaks.repairSignal)
-      warnings.push("gitleaks-repair");
-    const deduped = dedupeFindings2(findings);
-    return {
-      rejected: deduped.length > 0,
-      severity: deduped.length > 0 ? "interrupt_now" : "clear",
-      findings: deduped,
-      gitleaks,
-      warnings: [...new Set(warnings)].sort()
-    };
-  }
-  async generateGitignoreProposal(input) {
-    if (!this.signals)
-      await this.scanWorkingTreeForBaseline();
-    const signals = this.signals;
-    if (!signals)
-      throw new GitSafetyError("safety scan produced no signals");
-    const existingGitignore = await readRegularFile(path30.join(this.root, ".gitignore"));
-    return buildGitignoreProposal({
-      existingGitignore,
-      stacks: signals.stacks,
-      foundEnv: signals.foundEnv,
-      foundKeys: signals.foundKeys,
-      junkNames: signals.junkNames,
-      buildDirs: signals.buildDirs,
-      largeFiles: signals.largeFiles,
-      secretPaths: signals.secretPaths,
-      suppressedLines: [...this.suppression(), ...input?.suppressedLines ?? []]
-    });
-  }
-  async applyUserEditedProposal(editedText, proposal) {
-    const normalized = editedText.replaceAll("\r\n", "\n");
-    const writtenText = normalized.length === 0 ? "" : normalized.endsWith("\n") ? normalized : `${normalized}
-`;
-    await writeFile3(path30.join(this.root, ".gitignore"), writtenText, "utf8");
-    for (const line of omittedIgnoreLines(proposal.proposedText, writtenText)) {
-      this.rejected.add(line);
-    }
-    const split = splitRejectedAdditions(proposal.additions, writtenText);
-    return {
-      writtenText,
-      rejectedAdditions: split.rejected,
-      acceptedAdditions: split.accepted
-    };
-  }
-  suppression() {
-    return [...this.suppressed, ...this.rejected];
-  }
-  finding(file, line, ruleId, preview) {
-    const redactor2 = this.redactor;
-    return {
-      file,
-      path: file,
-      line,
-      rule: ruleId,
-      ruleId,
-      preview: maskWithRedactor(preview, redactor2 ? (text8) => redactor2.redact(text8) : void 0),
-      severity: "interrupt_now"
-    };
-  }
-  async loadIgnore() {
-    const gitignore = await readRegularFile(path30.join(this.root, ".gitignore"));
-    const excludePath = await resolveGitPath(this.git, this.root, "info/exclude");
-    const exclude = excludePath ? await readRegularFile(excludePath) : "";
-    return new IgnoreRules(`${gitignore}
-${exclude}`);
-  }
-  emptyCollected() {
-    return {
-      blocked: [],
-      large: [],
-      warnings: [],
-      stacks: /* @__PURE__ */ new Set(),
-      foundEnv: false,
-      foundKeys: false,
-      junk: /* @__PURE__ */ new Set(),
-      buildDirs: /* @__PURE__ */ new Set(),
-      stage: [],
-      entries: 0
-    };
-  }
-  async walk(ignore) {
-    const collected = this.emptyCollected();
-    const pending = [{ dir: this.root, statOnly: false }];
-    while (pending.length > 0) {
-      const frame = pending.pop();
-      if (!frame)
-        break;
-      let names;
-      try {
-        names = await this.io.readdir(frame.dir);
-      } catch (error) {
-        collected.warnings.push(`unreadable:${relativePosix(this.root, frame.dir)}:${errorName(error)}`);
-        continue;
-      }
-      for (const name of [...names].sort((left, right) => left.localeCompare(right))) {
-        if (collected.entries >= MAX_WALK_ENTRIES) {
-          collected.warnings.push("walk-limit");
-          return collected;
-        }
-        collected.entries += 1;
-        if (name === ".git")
-          continue;
-        await this.visit(path30.join(frame.dir, name), name, frame.statOnly, ignore, collected, pending);
-      }
-    }
-    return collected;
-  }
-  async visit(absolutePath, name, statOnly, ignore, collected, pending) {
-    let stat3;
-    try {
-      stat3 = await this.io.lstat(absolutePath);
-    } catch (error) {
-      collected.warnings.push(`unreadable:${relativePosix(this.root, absolutePath)}:${errorName(error)}`);
-      return;
-    }
-    const relative = relativePosix(this.root, absolutePath);
-    if (stat3.isSymbolicLink()) {
-      const escapes = await this.symlinkEscapes(absolutePath);
-      if (escapes) {
-        collected.blocked.push(this.finding(relative, 1, "symlink-escape", "(symlink escapes workspace)"));
-      }
-      if (!ignore.ignores(relative, false))
-        this.noteSensitiveName(name, relative, collected);
-      return;
-    }
-    if (stat3.isDirectory()) {
-      if (ignore.ignores(relative, true))
-        return;
-      const buildDir = canonicalBuildDirectory(name);
-      if (buildDir) {
-        collected.buildDirs.add(buildDir);
-        pending.push({ dir: absolutePath, statOnly: true });
-        return;
-      }
-      pending.push({ dir: absolutePath, statOnly });
-      return;
-    }
-    if (!stat3.isFile())
-      return;
-    if (ignore.ignores(relative, false))
-      return;
-    if (!statOnly)
-      noteStack(name, collected.stacks);
-    const junk = canonicalJunkName(name);
-    if (junk)
-      collected.junk.add(junk);
-    this.noteSensitiveName(name, relative, collected);
-    if (stat3.size > LARGE_FILE_BYTES) {
-      collected.large.push({ file: relative, sizeBytes: stat3.size });
-      return;
-    }
-    if (statOnly)
-      return;
-    await this.scanFileContents(absolutePath, relative, name, stat3.size, collected);
-    collected.stage.push(relative);
-  }
-  noteSensitiveName(name, relative, collected) {
-    if (isEnvSecretFileName(name)) {
-      collected.foundEnv = true;
-      collected.blocked.push(this.finding(relative, 1, "env-file", "(env file excluded)"));
-    }
-    if (isPrivateKeyFileName(name)) {
-      collected.foundKeys = true;
-      collected.blocked.push(this.finding(relative, 1, "private-key-file", "(private key file)"));
-    }
-  }
-  async symlinkEscapes(linkPath) {
-    let current = linkPath;
-    const seen = /* @__PURE__ */ new Set();
-    for (let hop = 0; hop < 8; hop += 1) {
-      const key = path30.resolve(current);
-      if (seen.has(key))
-        return true;
-      seen.add(key);
-      let stat3;
-      try {
-        stat3 = await this.io.lstat(current);
-      } catch {
-        return !isInsideRoot(this.root, current);
-      }
-      if (!stat3.isSymbolicLink())
-        return !isInsideRoot(this.root, current);
-      let target;
-      try {
-        target = await this.io.readlink(current);
-      } catch {
-        return true;
-      }
-      const next = path30.resolve(path30.dirname(current), target);
-      if (!isInsideRoot(this.root, next))
-        return true;
-      current = next;
-    }
-    return true;
-  }
-  async scanFileContents(absolutePath, relative, name, size, collected) {
-    let prefix;
-    try {
-      prefix = await this.io.readPrefix(absolutePath, Math.min(Math.max(size, 1), BINARY_SNIFF_BYTES));
-    } catch (error) {
-      collected.warnings.push(`unreadable:${relative}:${errorName(error)}`);
-      return;
-    }
-    if (isKeystoreMagic(prefix)) {
-      collected.foundKeys = true;
-      collected.blocked.push(this.finding(relative, 1, "keystore-magic", "(keystore file)"));
-    }
-    const binary = prefix.includes(0);
-    try {
-      const text8 = binary ? prefix.toString("latin1") : (size <= prefix.length ? prefix : await this.io.readPrefix(absolutePath, size)).toString("utf8");
-      const hits = scanTextContent({
-        text: text8,
-        relativePath: relative,
-        vaultSecrets: this.vaultSecrets,
-        allowPatterns: !binary,
-        allowEntropy: !binary && !isLockFile(name)
-      });
-      for (const hit of hits) {
-        collected.blocked.push(this.finding(relative, hit.line, hit.ruleId, hit.preview));
-      }
-    } catch (error) {
-      collected.warnings.push(`unreadable:${relative}:${errorName(error)}`);
-    }
-  }
-  toSignals(collected, blocked) {
-    const secretPaths = [...new Set(blocked.map((finding) => finding.file))].sort();
-    return {
-      stacks: STACK_ORDER.filter((stack) => collected.stacks.has(stack)),
-      foundEnv: collected.foundEnv,
-      foundKeys: collected.foundKeys,
-      junkNames: JUNK_FILE_NAMES.filter((name) => collected.junk.has(name)),
-      buildDirs: BUILD_DIRECTORY_NAMES.filter((name) => collected.buildDirs.has(name)),
-      largeFiles: collected.large.map((file) => file.file).sort(),
-      secretPaths
-    };
-  }
-  async scanStaged(collected) {
-    const binary = await resolveGitleaksBinary(this.gitleaksBinary);
-    if (!binary)
-      return absentGitleaks();
-    if (collected.stage.length === 0)
-      return cleanGitleaks(true, 0);
-    const stage = await stageFiles({ root: this.root, relativeFiles: collected.stage });
-    try {
-      const execution = await runGitleaksDetect({
-        command: binary,
-        argsPrefix: this.gitleaksArgsPrefix,
-        source: stage.directory,
-        timeoutMs: this.gitleaksTimeoutMs,
-        vaultSecrets: this.vaultSecrets,
-        pathMap: stage.pathMap,
-        ...this.gitleaksEnv ? { env: this.gitleaksEnv } : {}
-      });
-      for (const hit of execution.hits) {
-        if (hit.suppressible && await this.fixtureSuppresses(hit.file, hit.line))
-          continue;
-        collected.blocked.push(this.finding(hit.file, hit.line, hit.ruleId, hit.preview));
-      }
-      return execution.status;
-    } finally {
-      await stage.cleanup();
-    }
-  }
-  async fixtureSuppresses(relative, line) {
-    if (!isFixturePath2(relative) || relative.includes("..") || path30.isAbsolute(relative)) {
-      return false;
-    }
-    try {
-      const prefix = await this.io.readPrefix(path30.join(this.root, relative), 64 * 1024);
-      const lines2 = prefix.toString("utf8").split(/\r?\n/);
-      const current = lines2[line - 1] ?? "";
-      const previous = line > 1 ? lines2[line - 2] ?? "" : "";
-      if (current.includes(FIXTURE_MARKER2) || previous.includes(FIXTURE_MARKER2))
-        return true;
-      return lines2.slice(0, 15).join("\n").includes(FIXTURE_MARKER2);
-    } catch {
-      return false;
-    }
-  }
-  async diffNames(base, candidate) {
-    const result = await this.git.execGit(["diff", "--name-only", "-z", "--diff-filter=ACMRT", base, candidate], { cwd: this.root, timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS });
-    if (result.exitCode !== 0)
-      throw new GitSafetyError("git diff failed", result.exitCode);
-    return splitNulPaths(result.stdout);
-  }
-  async blobSize(revision, relative) {
-    const result = await this.git.execGit(["cat-file", "-s", `${revision}:${relative}`], {
-      cwd: this.root,
-      timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS
-    });
-    if (result.exitCode !== 0)
-      return void 0;
-    const size = Number(result.stdout.trim());
-    if (!Number.isFinite(size) || size < 0)
-      return void 0;
-    return size;
-  }
-  async loadDiff(base, candidate, paths) {
-    if (paths.length === 0)
-      return "";
-    const parts = [];
-    for (let index = 0; index < paths.length; index += 40) {
-      const batch = paths.slice(index, index + 40);
-      const result = await this.git.execGit(["diff", "--unified=0", base, candidate, "--", ...batch], { cwd: this.root, timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS });
-      if (result.exitCode !== 0)
-        throw new GitSafetyError("git diff failed", result.exitCode);
-      parts.push(result.stdout);
-    }
-    return parts.join("");
-  }
-  async gitleaksDiff(files, findings) {
-    const binary = await resolveGitleaksBinary(this.gitleaksBinary);
-    if (!binary)
-      return absentGitleaks();
-    const payload = files.filter((file) => file.added.length > 0).map((file) => ({
-      path: file.path,
-      text: file.added.map((line) => line.text).join("\n")
-    }));
-    if (payload.length === 0)
-      return cleanGitleaks(true, 0);
-    const stage = await writeDiffStage(payload);
-    try {
-      const execution = await runGitleaksDetect({
-        command: binary,
-        argsPrefix: this.gitleaksArgsPrefix,
-        source: stage.directory,
-        timeoutMs: this.gitleaksTimeoutMs,
-        vaultSecrets: this.vaultSecrets,
-        pathMap: stage.pathMap,
-        ...this.gitleaksEnv ? { env: this.gitleaksEnv } : {}
-      });
-      for (const hit of execution.hits) {
-        const file = files.find((item) => item.path.replaceAll("\\", "/") === hit.file);
-        const original = file?.added[hit.line - 1]?.line ?? hit.line;
-        if (hit.suppressible && await this.fixtureSuppresses(hit.file, original))
-          continue;
-        findings.push(this.finding(hit.file, original, hit.ruleId, hit.preview));
-      }
-      return execution.status;
-    } finally {
-      await stage.cleanup();
-    }
-  }
-};
-
-// ../../packages/git-engine/dist/safety-scan/exclude.js
-import { lstat as lstat3, mkdir as mkdir3, readFile as readFile3, writeFile as writeFile4 } from "node:fs/promises";
-import path31 from "node:path";
-
-// ../../packages/git-engine/dist/snapshots/manager.js
-import { createHash as createHash16 } from "node:crypto";
-import { lstat as lstat5, mkdir as mkdir4, readFile as readFile4, rm as rm4, writeFile as writeFile5 } from "node:fs/promises";
-import path35 from "node:path";
-
-// ../../packages/git-engine/dist/snapshots/paths.js
-import path32 from "node:path";
-
-// ../../packages/git-engine/dist/snapshots/safety-scan.js
-import { lstat as lstat4, open as open2, readlink as readlink2 } from "node:fs/promises";
-import path33 from "node:path";
-
-// ../../packages/git-engine/dist/snapshots/types.js
-var LARGE_FILE_BYTES2 = 50 * 1024 * 1024;
-
-// ../../packages/git-engine/dist/snapshots/safety-scan.js
-var TEXT_SCAN_LIMIT = 1024 * 1024;
-var FIXTURE_MARKER3 = ["test-fixture", "-not-secret"].join("");
-
-// ../../packages/git-engine/dist/snapshots/temp-index.js
-import { mkdtemp as mkdtemp3, readdir as readdir2, rm as rm3, stat } from "node:fs/promises";
-import os5 from "node:os";
-import path34 from "node:path";
-import { randomUUID as randomUUID3 } from "node:crypto";
-
-// ../../packages/git-engine/dist/worktrees/disk-lane.js
-var DiskLane = class {
-  tail = Promise.resolve();
-  active = 0;
-  maxActive = 0;
-  run(operation) {
-    const run2 = this.tail.then(async () => {
-      this.active += 1;
-      this.maxActive = Math.max(this.maxActive, this.active);
-      try {
-        return await operation();
-      } finally {
-        this.active -= 1;
-      }
-    });
-    this.tail = run2.then(() => void 0, () => void 0);
-    return run2;
-  }
-};
-
-// ../../packages/git-engine/dist/worktrees/errors.js
-var WorktreeSlotError = class extends Error {
-  code;
-  constructor(code, message) {
-    super(message);
-    this.name = new.target.name;
-    this.code = code;
-  }
-};
-var GitCommandFailedError = class extends WorktreeSlotError {
-  args;
-  result;
-  constructor(args, result) {
-    super("git_command_failed", `git ${args.join(" ")} failed (${result.exitCode}): ${trimGitText(result.stderr || result.stdout)}`);
-    this.args = args;
-    this.result = result;
-  }
-};
-var SlotBusyError = class extends WorktreeSlotError {
-  args;
-  result;
-  constructor(args, result) {
-    super("slot_busy", `git ${args.join(" ")} stayed busy after retries: ${trimGitText(result.stderr || result.stdout)}`);
-    this.args = args;
-    this.result = result;
-  }
-};
-var PathBusyError = class extends SlotBusyError {
-  path;
-  holderHint;
-  constructor(target, code, attempts) {
-    super(["rm", target], {
-      exitCode: 1,
-      stdout: "",
-      stderr: `${code}: ${target}`,
-      durationMs: 0
-    });
-    this.path = target;
-    this.holderHint = "Another process still holds this path (a git child of the worktree, an editor, or antivirus). Wait for it to exit or close it, then retry.";
-    this.message = `${target} stayed locked (${code}) after ${String(attempts)} attempts. ${this.holderHint}`;
-  }
-};
-var GitLfsFetchError = class extends WorktreeSlotError {
-  constructor(message) {
-    super("git_lfs_fetch_failed", message);
-  }
-};
-var BeforeSlotResetRequiredError = class extends WorktreeSlotError {
-  constructor() {
-    super("before_slot_reset_required", "beforeSlotReset(slotPath) is required before resetting or removing a worktree slot");
-  }
-};
-var SecretConfigCopyRejectedError = class extends WorktreeSlotError {
-  rejected;
-  constructor(rejected) {
-    const summary = rejected.map((item) => `${item.path} (${item.reason})`).join(", ");
-    super("secret_config_rejected", `refusing to copy secret or vault paths into a worktree: ${summary}`);
-    this.rejected = rejected;
-  }
-};
-var SlotOwnershipError = class extends WorktreeSlotError {
-  constructor(slotPath) {
-    super("ownership_marker_mismatch", `refusing to delete ${slotPath}: missing or mismatched .ef-harness-slot-owner marker`);
-  }
-};
-var IntegrationLeaseRejectedError = class extends WorktreeSlotError {
-  reason;
-  constructor(reason, message) {
-    super("integration_lease_rejected", message);
-    this.reason = reason;
-  }
-};
-var IntegrationWorktreeExclusivityError = class extends WorktreeSlotError {
-  constructor(purpose) {
-    super("integration_worktree_exclusive", `workers and merge-candidate builds cannot execute in the integration worktree (purpose: ${purpose})`);
-  }
-};
-var IntegrationRefMissingError = class extends WorktreeSlotError {
-  constructor() {
-    super("integration_ref_missing", "refs/heads/harness/integration does not exist; pass baseCommit to create it or create the ref first");
-  }
-};
-var IntegrationRefMismatchError = class extends WorktreeSlotError {
-  constructor(expected, actual) {
-    super("integration_ref_mismatch", `fast-forward sha ${expected} does not match refs/heads/harness/integration (${actual}) after CAS`);
-  }
-};
-function trimGitText(value) {
-  const trimmed = value.trim();
-  if (trimmed.length <= 500)
-    return trimmed || "no git output";
-  return `${trimmed.slice(0, 500)}\u2026`;
-}
-
-// ../../packages/git-engine/dist/worktrees/git-runner.js
-function createProcessGitRunner2(options = {}) {
-  const gitBinary = options.gitBinary;
-  const defaultTimeoutMs = options.timeoutMs ?? 18e4;
-  return {
-    async resolveGitBinary() {
-      if (gitBinary !== void 0)
-        return gitBinary;
-      const resolved = await resolveGitBinary({ timeoutMs: defaultTimeoutMs });
-      return resolved.gitPath;
-    },
-    async execGit(args, run2) {
-      const consent = run2.userExplicitConsentToken;
-      const result = await execGit({
-        args,
-        cwd: run2.cwd,
-        timeoutMs: run2.timeoutMs ?? defaultTimeoutMs,
-        developerCheckout: false,
-        ...gitBinary !== void 0 ? { gitBinary } : {},
-        ...consent !== void 0 ? { userExplicitConsentToken: consent } : {},
-        ...run2.env !== void 0 ? { env: overlayEnv(run2.env) } : {}
-      });
-      return {
-        exitCode: result.exitCode ?? 1,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        durationMs: result.durationMs
-      };
-    }
-  };
-}
-function overlayEnv(env) {
-  const merged = { ...process.env };
-  for (const [key, value] of Object.entries(env)) {
-    if (value === void 0)
-      delete merged[key];
-    else
-      merged[key] = value;
-  }
-  return merged;
-}
-
-// ../../packages/git-engine/dist/worktrees/ownership.js
-import fs21 from "node:fs/promises";
-import path36 from "node:path";
-
-// ../../packages/git-engine/dist/worktrees/types.js
-var SLOT_OWNER_MARKER_FILE = ".ef-harness-slot-owner";
-var FAILED_SLOT_RETENTION_MS = 24 * 60 * 60 * 1e3;
-var DEFAULT_SLOW_WORKTREE_MS = 1e4;
-var DEFAULT_RECOMMENDED_PARALLELISM = 4;
-var LOCKFILE_NAMES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock"];
-var WARM_DEPENDENCY_EXCLUDES = ["node_modules", ".pnpm-store"];
-
-// ../../packages/git-engine/dist/worktrees/ownership.js
-async function writeSlotOwnerMarker(slotPath, marker) {
-  await fs21.mkdir(slotPath, { recursive: true });
-  const file = path36.join(slotPath, SLOT_OWNER_MARKER_FILE);
-  await fs21.writeFile(file, `${JSON.stringify(marker)}
-`, "utf8");
-}
-async function readSlotOwnerMarker(slotPath) {
-  const file = path36.join(slotPath, SLOT_OWNER_MARKER_FILE);
-  let text8;
-  try {
-    text8 = await fs21.readFile(file, "utf8");
-  } catch (error) {
-    if (isEnoent(error))
-      return null;
-    throw error;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(text8);
-  } catch {
-    return null;
-  }
-  if (!isRecord6(parsed))
-    return null;
-  if (parsed.v !== 1)
-    return null;
-  if (typeof parsed.projectId !== "string" || parsed.projectId.length === 0)
-    return null;
-  if (parsed.slotId !== null && typeof parsed.slotId !== "string")
-    return null;
-  if (!isMarkerKind(parsed.kind))
-    return null;
-  return {
-    v: 1,
-    projectId: parsed.projectId,
-    slotId: parsed.slotId,
-    kind: parsed.kind
-  };
-}
-function markerMatchesProject(marker, projectId) {
-  return marker !== null && marker.projectId === projectId;
-}
-function isMarkerKind(value) {
-  return value === "attempt" || value === "integration" || value === "merge" || value === "project-root";
-}
-function isRecord6(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isEnoent(error) {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
-
-// ../../packages/git-engine/dist/worktrees/slot-manager.js
-import fs25 from "node:fs/promises";
-import os6 from "node:os";
-import path40 from "node:path";
-
-// ../../packages/git-engine/dist/worktrees/config-copy.js
-import fs22 from "node:fs/promises";
-import path37 from "node:path";
-function resolveEnvironmentManifest(manifest, mainRepoPath) {
-  return {
-    allowlistedConfigFiles: manifest?.allowlistedConfigFiles ?? [],
-    preserveIgnored: manifest?.preserveIgnored ?? [],
-    vaultNames: manifest?.vaultNames ?? [],
-    sourceRoot: manifest?.sourceRoot ?? mainRepoPath
-  };
-}
-function rejectedConfigPath(relativePath, vaultNames) {
-  const normalized = relativePath.replaceAll("\\", "/").replace(/^\.\//, "");
-  if (normalized.length === 0) {
-    return { path: relativePath, reason: "path_traversal" };
-  }
-  if (path37.win32.isAbsolute(normalized) || path37.posix.isAbsolute(normalized)) {
-    return { path: relativePath, reason: "absolute" };
-  }
-  const segments = normalized.split("/");
-  if (segments.some((segment) => segment === ".." || segment === "")) {
-    return { path: relativePath, reason: "path_traversal" };
-  }
-  for (const segment of segments) {
-    if (segment.startsWith(".env")) {
-      return { path: relativePath, reason: "env_file" };
-    }
-    const lower = segment.toLowerCase();
-    if (lower.endsWith(".pem"))
-      return { path: relativePath, reason: "pem" };
-    if (lower.endsWith(".key"))
-      return { path: relativePath, reason: "key" };
-  }
-  const vault3 = new Set(vaultNames.map((name) => name.toLowerCase()));
-  if (vault3.has(normalized.toLowerCase())) {
-    return { path: relativePath, reason: "vault_name" };
-  }
-  for (const segment of segments) {
-    if (vault3.has(segment.toLowerCase())) {
-      return { path: relativePath, reason: "vault_name" };
-    }
-  }
-  return null;
-}
-function assertConfigAllowlistSafe(files, vaultNames) {
-  const rejected = [];
-  for (const file of files) {
-    const reason = rejectedConfigPath(file, vaultNames);
-    if (reason)
-      rejected.push(reason);
-  }
-  if (rejected.length > 0)
-    throw new SecretConfigCopyRejectedError(rejected);
-}
-async function copyAllowlistedConfig(sourceRoot, slotPath, files) {
-  const sourceRootResolved = path37.resolve(sourceRoot);
-  const slotResolved = path37.resolve(slotPath);
-  for (const file of files) {
-    const source = path37.resolve(sourceRootResolved, file);
-    const destination = path37.resolve(slotResolved, file);
-    assertInside(sourceRootResolved, source);
-    assertInside(slotResolved, destination);
-    const stat3 = await fs22.lstat(source);
-    if (stat3.isSymbolicLink()) {
-      throw new SecretConfigCopyRejectedError([{ path: file, reason: "path_traversal" }]);
-    }
-    if (!stat3.isFile()) {
-      throw new Error(`allowlisted config is not a file: ${file}`);
-    }
-    await fs22.mkdir(path37.dirname(destination), { recursive: true });
-    await fs22.copyFile(source, destination);
-  }
-}
-function assertInside(root, candidate) {
-  const relative = path37.relative(root, candidate);
-  if (relative.startsWith("..") || path37.isAbsolute(relative)) {
-    throw new SecretConfigCopyRejectedError([{ path: candidate, reason: "path_traversal" }]);
-  }
-}
-
-// ../../packages/git-engine/dist/worktrees/git-ops.js
-import fs23 from "node:fs/promises";
-import path38 from "node:path";
-function gitOptions(cwd, consentToken) {
-  if (consentToken !== void 0) {
-    return { cwd, userExplicitConsentToken: consentToken };
-  }
-  return { cwd };
-}
-function isTransientBusy(result) {
-  if (result.exitCode === 0)
-    return false;
-  const text8 = `${result.stderr}
-${result.stdout}`;
-  return /EBUSY|EPERM|resource busy|being used by another process|Permission denied/i.test(text8);
-}
-async function gitOk2(git3, args, cwd, consentToken) {
-  const result = await git3.execGit(args, gitOptions(cwd, consentToken));
-  if (result.exitCode !== 0)
-    throw new GitCommandFailedError(args, result);
-  return result;
-}
-async function gitRetry(git3, args, cwd, consentToken, sleep2, attempts, baseDelayMs) {
-  let last = null;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const result = await git3.execGit(args, gitOptions(cwd, consentToken));
-    if (!isTransientBusy(result)) {
-      if (result.exitCode !== 0)
-        throw new GitCommandFailedError(args, result);
-      return result;
-    }
-    last = result;
-    if (attempt < attempts)
-      await sleep2(baseDelayMs * 2 ** (attempt - 1));
-  }
-  throw new SlotBusyError(args, last ?? { exitCode: 1, stdout: "", stderr: "EBUSY", durationMs: 0 });
-}
-function cleanArgs(extraExcludes) {
-  const args = ["clean", "-fd"];
-  const excludes = /* @__PURE__ */ new Set([SLOT_OWNER_MARKER_FILE, ...WARM_DEPENDENCY_EXCLUDES, ...extraExcludes]);
-  for (const exclude of excludes) {
-    if (exclude.length === 0 || exclude.startsWith("-") || exclude.includes("\0") || exclude.includes("..") || exclude.includes("/") || exclude.includes("\\")) {
-      throw new Error(`refusing git clean exclude pattern: ${exclude}`);
-    }
-    args.push("-e", exclude);
-  }
-  return args;
-}
-async function pathExists(target) {
-  try {
-    await fs23.lstat(target);
-    return true;
-  } catch (error) {
-    if (isEnoent2(error))
-      return false;
-    throw error;
-  }
-}
-function samePath(left, right) {
-  return path38.resolve(left).replaceAll("\\", "/").toLowerCase() === path38.resolve(right).replaceAll("\\", "/").toLowerCase();
-}
-function attemptBranchName(taskId, attempt) {
-  return `harness/t/${taskId}/${attempt}`;
-}
-function assertSafeBranchPiece(value, label) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)) {
-    throw new Error(`${label} must be a short safe token, received ${JSON.stringify(value)}`);
-  }
-}
-function assertSafeRelativePath(value, label) {
-  const normalized = value.replaceAll("\\", "/");
-  if (normalized.length === 0 || normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized) || normalized.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error(`${label} must be a relative path without '..': ${value}`);
-  }
-}
-var WINDOWS_LOCK_RETRY_DELAYS_MS = Object.freeze([50, 100, 200, 400, 800]);
-async function rmWithRetry(target, sleep2, attempts, baseDelayMs, options = {}) {
-  const rm9 = options.rm ?? ((path105) => fs23.rm(path105, { recursive: true, force: true }));
-  if (options.beforeCleanup)
-    await options.beforeCleanup();
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      await rm9(target);
-      return;
-    } catch (error) {
-      const code = errnoCode(error);
-      if (code === "ENOENT")
-        return;
-      if ((code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") && attempt < attempts) {
-        await sleep2(baseDelayMs * 2 ** (attempt - 1));
-        continue;
-      }
-      if (code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") {
-        if (options.onGiveUp)
-          await options.onGiveUp(target);
-        throw new PathBusyError(target, code, attempt);
-      }
-      throw error;
-    }
-  }
-}
-function parseWorktreePorcelain(stdout) {
-  const items = [];
-  let current = null;
-  for (const line of stdout.split(/\r?\n/)) {
-    if (line.startsWith("worktree ")) {
-      if (current)
-        items.push(current);
-      current = { path: line.slice("worktree ".length), branch: null, detached: false };
-      continue;
-    }
-    if (!current)
-      continue;
-    if (line.startsWith("branch "))
-      current.branch = line.slice("branch ".length);
-    if (line === "detached")
-      current.detached = true;
-  }
-  if (current)
-    items.push(current);
-  return items;
-}
-function latestCheckpointRef(stdout, taskId) {
-  const prefix = `refs/harness/checkpoints/${taskId}/`;
-  let best = null;
-  for (const line of stdout.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed)
-      continue;
-    const match = /^([0-9a-f]{40}) (refs\/harness\/checkpoints\/\S+)$/.exec(trimmed);
-    if (!match)
-      continue;
-    const sha = match[1];
-    const ref = match[2];
-    if (!sha || !ref || !ref.startsWith(prefix))
-      continue;
-    const suffix = ref.slice(prefix.length);
-    const n4 = /^\d+$/.test(suffix) ? Number(suffix) : -1;
-    if (!best || n4 > best.n)
-      best = { sha, ref, n: n4 };
-  }
-  if (!best)
-    return null;
-  return { sha: best.sha, ref: best.ref };
-}
-function isEnoent2(error) {
-  return errnoCode(error) === "ENOENT";
-}
-function errnoCode(error) {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return void 0;
-}
-
-// ../../packages/git-engine/dist/worktrees/lockfile.js
-import { createHash as createHash17 } from "node:crypto";
-async function hashLockfilesAtCommit(git3, repo, commit, consentToken) {
-  const parts = [];
-  for (const name of LOCKFILE_NAMES) {
-    const spec = `${commit}:${name}`;
-    const exists2 = await git3.execGit(["cat-file", "-e", spec], gitOptions(repo, consentToken));
-    if (exists2.exitCode !== 0) {
-      parts.push(`${name} absent`);
-      continue;
-    }
-    const blob = await git3.execGit(["cat-file", "blob", spec], gitOptions(repo, consentToken));
-    if (blob.exitCode !== 0) {
-      throw new GitCommandFailedError(["cat-file", "blob", spec], blob);
-    }
-    const digest2 = createHash17("sha256").update(blob.stdout).digest("hex");
-    parts.push(`${name} ${digest2}`);
-  }
-  return createHash17("sha256").update(parts.join("\n")).digest("hex");
-}
-
-// ../../packages/git-engine/dist/worktrees/registry.js
-import fs24 from "node:fs/promises";
-import path39 from "node:path";
-function registryPath(projectDir) {
-  return path39.join(projectDir, "registry.json");
-}
-async function readProjectState(projectDir) {
-  const file = registryPath(projectDir);
-  let text8;
-  try {
-    text8 = await fs24.readFile(file, "utf8");
-  } catch (error) {
-    if (isEnoent3(error))
-      return null;
-    throw error;
-  }
-  const parsed = JSON.parse(text8);
-  if (!isRecord7(parsed))
-    throw new Error(`invalid slot registry at ${file}`);
-  return parseProjectState(parsed);
-}
-async function writeProjectState(projectDir, state) {
-  await fs24.mkdir(projectDir, { recursive: true });
-  const file = registryPath(projectDir);
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs24.writeFile(tmp, `${JSON.stringify(state, null, 2)}
-`, "utf8");
-  await fs24.rm(file, { force: true });
-  await fs24.rename(tmp, file);
-}
-function parseProjectState(value) {
-  if (typeof value.projectId !== "string" || typeof value.projectShortId !== "string") {
-    throw new Error("slot registry is missing project identity");
-  }
-  if (typeof value.mainRepoPath !== "string")
-    throw new Error("slot registry is missing mainRepoPath");
-  if (!Array.isArray(value.slots))
-    throw new Error("slot registry slots must be an array");
-  return {
-    projectId: value.projectId,
-    projectShortId: value.projectShortId,
-    mainRepoPath: value.mainRepoPath,
-    integrationLease: parseLease(value.integrationLease),
-    slots: value.slots.map(parseSlot)
-  };
-}
-function parseLease(value) {
-  if (value === null || value === void 0)
-    return null;
-  if (!isRecord7(value) || typeof value.holderId !== "string" || typeof value.epoch !== "number") {
-    throw new Error("slot registry integration lease is invalid");
-  }
-  return { holderId: value.holderId, epoch: value.epoch };
-}
-function parseSlot(value) {
-  if (!isRecord7(value))
-    throw new Error("slot registry entry is invalid");
-  if (typeof value.slotId !== "string" || typeof value.slotPath !== "string" || typeof value.baseCommit !== "string") {
-    throw new Error("slot registry entry is missing identity");
-  }
-  if (!isSlotKind(value.kind) || !isSlotStatus(value.status)) {
-    throw new Error(`slot registry entry ${value.slotId} has an invalid kind or status`);
-  }
-  return {
-    slotId: value.slotId,
-    kind: value.kind,
-    slotPath: value.slotPath,
-    status: value.status,
-    taskId: nullableString(value.taskId),
-    attempt: nullableString(value.attempt),
-    branch: nullableString(value.branch),
-    baseCommit: value.baseCommit,
-    lockfileHash: nullableString(value.lockfileHash),
-    failedAt: typeof value.failedAt === "number" ? value.failedAt : null,
-    purpose: nullableString(value.purpose),
-    taskPaths: stringArray(value.taskPaths),
-    sparsePaths: stringArray(value.sparsePaths),
-    preserveIgnored: stringArray(value.preserveIgnored),
-    allowlistedConfigFiles: stringArray(value.allowlistedConfigFiles),
-    vaultNames: stringArray(value.vaultNames),
-    configSourceRoot: nullableString(value.configSourceRoot),
-    createdAt: typeof value.createdAt === "number" ? value.createdAt : 0,
-    updatedAt: typeof value.updatedAt === "number" ? value.updatedAt : 0
-  };
-}
-function stringArray(value) {
-  if (value === void 0 || value === null)
-    return [];
-  if (!Array.isArray(value))
-    throw new Error("slot registry list field must be an array of strings");
-  const items = [];
-  for (const item of value) {
-    if (typeof item !== "string")
-      throw new Error("slot registry list field must be an array of strings");
-    items.push(item);
-  }
-  return items;
-}
-function nullableString(value) {
-  if (value === null || value === void 0)
-    return null;
-  if (typeof value !== "string")
-    throw new Error("slot registry field must be a string or null");
-  return value;
-}
-function isSlotKind(value) {
-  return value === "attempt" || value === "integration" || value === "merge";
-}
-function isSlotStatus(value) {
-  return value === "active" || value === "free" || value === "failed" || value === "abandoned";
-}
-function isRecord7(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isEnoent3(error) {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
-
-// ../../packages/git-engine/dist/worktrees/short-id.js
-import { createHash as createHash18 } from "node:crypto";
-var ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
-function compactShortId(input, length = 6) {
-  const digest2 = createHash18("sha256").update(input).digest();
-  let out = "";
-  for (let index = 0; index < length; index += 1) {
-    const byte = digest2[index] ?? 0;
-    const symbol = ALPHABET[byte % ALPHABET.length];
-    out += symbol ?? "a";
-  }
-  return out;
-}
-
-// ../../packages/git-engine/dist/worktrees/slot-manager.js
-var noopLogger = {
-  warn() {
-    return void 0;
-  },
-  info() {
-    return void 0;
-  }
-};
-var WorktreeSlotManager = class {
-  wtRoot;
-  git;
-  lane;
-  clock;
-  sleep;
-  onEmptySlotCreated;
-  onIntegrationAdvanced;
-  onDependencySyncRequested;
-  logger;
-  slowWorktreeThresholdMs;
-  defaultRecommendedParallelism;
-  failedSlotRetentionMs;
-  busyAttempts;
-  busyBaseDelayMs;
-  consentToken;
-  constructor(options) {
-    this.wtRoot = options.wtRoot;
-    this.git = options.git ?? createProcessGitRunner2();
-    this.lane = options.diskLane ?? new DiskLane();
-    this.clock = options.clock ?? Date.now;
-    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-    this.onEmptySlotCreated = options.onEmptySlotCreated;
-    this.onIntegrationAdvanced = options.onIntegrationAdvanced;
-    this.onDependencySyncRequested = options.onDependencySyncRequested;
-    this.logger = options.logger ?? noopLogger;
-    this.slowWorktreeThresholdMs = options.slowWorktreeThresholdMs ?? DEFAULT_SLOW_WORKTREE_MS;
-    this.defaultRecommendedParallelism = options.defaultRecommendedParallelism ?? DEFAULT_RECOMMENDED_PARALLELISM;
-    this.failedSlotRetentionMs = options.failedSlotRetentionMs ?? FAILED_SLOT_RETENTION_MS;
-    this.busyAttempts = options.busyAttempts ?? 6;
-    this.busyBaseDelayMs = options.busyBaseDelayMs ?? 50;
-    this.consentToken = options.userExplicitConsentToken;
-  }
-  get diskLane() {
-    return this.lane;
-  }
-  acquireSlot(request) {
-    return this.lane.run(() => this.acquireSlotLocked(request));
-  }
-  resetSlotForAttempt(request) {
-    return this.lane.run(() => this.resetSlotLocked(request));
-  }
-  releaseSlot(request) {
-    return this.lane.run(() => this.releaseSlotLocked(request));
-  }
-  acquireMergeWorktree(request) {
-    return this.lane.run(() => this.acquireMergeLocked(request));
-  }
-  ensureIntegrationWorktree(request) {
-    return this.lane.run(() => this.ensureIntegrationLocked(request));
-  }
-  fastForwardIntegrationWorktree(request) {
-    return this.lane.run(() => this.fastForwardLocked(request));
-  }
-  repairWorktreesAfterMove(request) {
-    return this.lane.run(() => this.repairLocked(request));
-  }
-  pruneStaleWorktrees(request) {
-    return this.lane.run(() => this.pruneLocked(request));
-  }
-  reconcileMissingWorktrees(request) {
-    return this.lane.run(() => this.reconcileLocked(request));
-  }
-  setIntegrationLease(projectId, mainRepoPath, lease) {
-    return this.lane.run(() => this.setLeaseLocked(projectId, mainRepoPath, lease));
-  }
-  assertExecutionAllowed(projectId, mainRepoPath, slotPath, purpose) {
-    return this.lane.run(() => this.assertExecutionLocked(projectId, mainRepoPath, slotPath, purpose));
-  }
-  removeOwnedSlot(projectId, mainRepoPath, slotPath) {
-    return this.lane.run(async () => {
-      const loaded = await this.loadState(projectId, mainRepoPath);
-      await this.removeOwnedDirectory(loaded.state, slotPath);
-      loaded.state.slots = loaded.state.slots.filter((slot) => !samePath(slot.slotPath, slotPath));
-      await this.save(loaded.dir, loaded.state);
-    });
-  }
-  async acquireSlotLocked(request) {
-    const plan = this.planAttempt(request);
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    await this.reconcileMissing(loaded.dir, loaded.state);
-    const reusableReady = await this.firstExistingFreeAttempt(loaded.state);
-    if (reusableReady) {
-      return this.resetRecord(loaded.dir, loaded.state, reusableReady, plan);
-    }
-    return this.createSlot(loaded.dir, loaded.state, {
-      kind: "attempt",
-      slotId: this.allocateSlotId(loaded.state, `${request.projectId}:${plan.branch ?? "slot"}`),
-      purpose: null,
-      plan,
-      reused: false
-    });
-  }
-  async firstExistingFreeAttempt(state) {
-    for (const slot of state.slots) {
-      if (slot.kind === "attempt" && slot.status === "free" && await pathExists(slot.slotPath)) {
-        return slot;
-      }
-    }
-    return void 0;
-  }
-  async resetSlotLocked(request) {
-    const plan = this.planAttempt(request);
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    const slot = loaded.state.slots.find((item) => item.slotId === request.slotId);
-    if (!slot || slot.kind !== "attempt") {
-      throw new WorktreeSlotError("slot_not_found", `attempt slot ${request.slotId} was not found`);
-    }
-    if (!await pathExists(slot.slotPath)) {
-      await this.reconcileMissing(loaded.dir, loaded.state);
-    }
-    const current = loaded.state.slots.find((item) => item.slotId === request.slotId);
-    if (!current)
-      throw new WorktreeSlotError("slot_not_found", `attempt slot ${request.slotId} was not found`);
-    return this.resetRecord(loaded.dir, loaded.state, current, plan);
-  }
-  async releaseSlotLocked(request) {
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    const slot = loaded.state.slots.find((item) => item.slotId === request.slotId);
-    if (!slot)
-      throw new WorktreeSlotError("slot_not_found", `slot ${request.slotId} was not found`);
-    if (slot.kind === "integration") {
-      throw new WorktreeSlotError("integration_worktree_persistent", "the integration worktree is persistent and cannot be released");
-    }
-    if (slot.kind === "merge") {
-      await this.invokeBeforeReset(request.beforeSlotReset, slot.slotPath);
-      await this.removeOwnedDirectory(loaded.state, slot.slotPath);
-      loaded.state.slots = loaded.state.slots.filter((item) => item.slotId !== slot.slotId);
-      await this.save(loaded.dir, loaded.state);
-      await this.gitPrune(loaded.state.mainRepoPath);
-      return;
-    }
-    const now = this.clock();
-    if (request.outcome === "merged") {
-      slot.status = "free";
-      slot.failedAt = null;
-    } else {
-      slot.status = request.outcome;
-      slot.failedAt = now;
-    }
-    slot.updatedAt = now;
-    await this.save(loaded.dir, loaded.state);
-    await this.gitPrune(loaded.state.mainRepoPath);
-  }
-  async acquireMergeLocked(request) {
-    assertProjectId(request.projectId);
-    const commit = await this.resolveCommit(request.mainRepoPath, request.baseCommit);
-    const manifest = resolveEnvironmentManifest(request.environmentManifest, request.mainRepoPath);
-    assertConfigAllowlistSafe(manifest.allowlistedConfigFiles, manifest.vaultNames);
-    const sparsePaths = sparsePathList(request.sparse);
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    return this.createSlot(loaded.dir, loaded.state, {
-      kind: "merge",
-      slotId: this.allocateSlotId(loaded.state, `${request.projectId}:merge:${request.purpose}:${commit}`),
-      purpose: request.purpose,
-      reused: false,
-      plan: {
-        baseCommit: commit,
-        taskId: null,
-        attempt: null,
-        branch: null,
-        taskPaths: request.taskPaths ?? [],
-        sparsePaths,
-        manifest
-      }
-    });
-  }
-  async ensureIntegrationLocked(request) {
-    assertProjectId(request.projectId);
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    await this.reconcileMissing(loaded.dir, loaded.state);
-    const existing = loaded.state.slots.find((slot) => slot.kind === "integration");
-    if (existing && await pathExists(existing.slotPath)) {
-      const head = await gitOk2(this.git, ["rev-parse", "HEAD"], existing.slotPath, this.consentToken);
-      return this.toHandle(loaded.state, existing, {
-        reused: true,
-        nodeModulesPreserved: false,
-        lockfileChanged: false,
-        dependencySyncRequested: false,
-        recommendSparseCheckout: false,
-        recommendedParallelism: this.defaultRecommendedParallelism,
-        worktreeAddDurationMs: 0,
-        attemptBranchState: "not-applicable",
-        recreatedFromCheckpoint: null,
-        headCommit: head.stdout.trim()
-      });
-    }
-    const sha = await this.ensureIntegrationRef(request.mainRepoPath, request.baseCommit);
-    return this.createSlot(loaded.dir, loaded.state, {
-      kind: "integration",
-      slotId: "integration",
-      purpose: "app-preview",
-      reused: false,
-      plan: {
-        baseCommit: sha,
-        taskId: null,
-        attempt: null,
-        branch: null,
-        taskPaths: [],
-        sparsePaths: [],
-        manifest: resolveEnvironmentManifest(void 0, request.mainRepoPath)
-      }
-    });
-  }
-  async fastForwardLocked(request) {
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    this.assertLease(loaded.state, request.lease);
-    const slot = loaded.state.slots.find((item) => item.kind === "integration");
-    if (!slot || !await pathExists(slot.slotPath)) {
-      throw new WorktreeSlotError("integration_worktree_missing", "integration worktree does not exist");
-    }
-    const requested = (await gitOk2(this.git, ["rev-parse", "--verify", `${request.newSha}^{commit}`], loaded.state.mainRepoPath, this.consentToken)).stdout.trim();
-    const refSha = (await gitOk2(this.git, ["rev-parse", "--verify", "refs/heads/harness/integration"], loaded.state.mainRepoPath, this.consentToken)).stdout.trim();
-    if (requested !== refSha)
-      throw new IntegrationRefMismatchError(requested, refSha);
-    const status = await gitOk2(this.git, ["status", "--porcelain"], slot.slotPath, this.consentToken);
-    const dirtyBefore = status.stdout.trim().length > 0;
-    if (dirtyBefore) {
-      this.logger.warn({
-        code: "integration_worktree_dirty",
-        message: "integration worktree had unexpected dirty files before fast-forward; resetting it clean",
-        details: { slotPath: slot.slotPath, status: status.stdout.trim().slice(0, 500) }
-      });
-    }
-    const previousSha = (await gitOk2(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken)).stdout.trim();
-    const oldHash = slot.lockfileHash ?? await hashLockfilesAtCommit(this.git, loaded.state.mainRepoPath, slot.baseCommit, this.consentToken);
-    const newHash = await hashLockfilesAtCommit(this.git, loaded.state.mainRepoPath, requested, this.consentToken);
-    const lockfileChanged = oldHash !== newHash;
-    await gitRetry(this.git, ["checkout", "--force", "--detach", requested], slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    if (lockfileChanged)
-      await this.wipeWarmDependencies(slot.slotPath);
-    await gitRetry(this.git, cleanArgs(slot.preserveIgnored), slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    await this.ensureSlotMarker(loaded.state, slot);
-    slot.baseCommit = requested;
-    slot.lockfileHash = newHash;
-    slot.updatedAt = this.clock();
-    await this.save(loaded.dir, loaded.state);
-    if (lockfileChanged) {
-      await this.onDependencySyncRequested?.({
-        projectId: request.projectId,
-        slotPath: slot.slotPath,
-        reason: "lockfile_changed",
-        oldHash,
-        newHash
-      });
-    }
-    const event = {
-      type: "integration_worktree_advanced",
-      projectId: request.projectId,
-      slotPath: slot.slotPath,
-      previousSha,
-      newSha: requested,
-      restartPreview: true
-    };
-    await this.onIntegrationAdvanced?.(event);
-    return {
-      slotPath: slot.slotPath,
-      previousSha,
-      newSha: requested,
-      dirtyBefore,
-      restartedPreview: true
-    };
-  }
-  async repairLocked(request) {
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath, { acceptMovedRepo: true });
-    const mainRepoPath = path40.resolve(request.mainRepoPath);
-    const relocated = await this.relocateSlotsUnderProjectDir(loaded.dir, loaded.state);
-    for (const slot of loaded.state.slots) {
-      if (!relocated.has(slot.slotId) || !await pathExists(slot.slotPath))
-        continue;
-      await this.repairMovedSlotLink(mainRepoPath, slot.slotPath);
-    }
-    await gitOk2(this.git, ["worktree", "repair"], mainRepoPath, this.consentToken);
-    const repairedSlots = [];
-    for (const slot of loaded.state.slots) {
-      if (!await pathExists(slot.slotPath))
-        continue;
-      let head = await this.git.execGit(["rev-parse", "HEAD"], { cwd: slot.slotPath, ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {} });
-      if (head.exitCode !== 0) {
-        await gitOk2(this.git, ["worktree", "repair"], slot.slotPath, this.consentToken);
-        head = await gitOk2(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken);
-      }
-      const headCommit = head.stdout.trim();
-      repairedSlots.push({ slotId: slot.slotId, slotPath: slot.slotPath, headCommit });
-    }
-    loaded.state.mainRepoPath = mainRepoPath;
-    await this.save(loaded.dir, loaded.state);
-    return { mainRepoPath, repairedSlots };
-  }
-  async pruneLocked(request) {
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    const now = this.clock();
-    const recycledSlotIds = [];
-    for (const slot of loaded.state.slots) {
-      if ((slot.status === "failed" || slot.status === "abandoned") && slot.failedAt !== null) {
-        if (now - slot.failedAt >= this.failedSlotRetentionMs) {
-          slot.status = "free";
-          slot.failedAt = null;
-          slot.updatedAt = now;
-          recycledSlotIds.push(slot.slotId);
-        }
-      }
-    }
-    await this.save(loaded.dir, loaded.state);
-    await this.gitPrune(loaded.state.mainRepoPath);
-    const recovered = await this.reconcileMissing(loaded.dir, loaded.state);
-    return { recycledSlotIds, recovered };
-  }
-  async reconcileLocked(request) {
-    const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    const recovered = await this.reconcileMissing(loaded.dir, loaded.state);
-    return { recovered };
-  }
-  async setLeaseLocked(projectId, mainRepoPath, lease) {
-    if (!lease.holderId || !Number.isInteger(lease.epoch) || lease.epoch < 1) {
-      throw new IntegrationLeaseRejectedError("unauthorized", "integration lease holder and epoch must be present");
-    }
-    const loaded = await this.loadState(projectId, mainRepoPath);
-    loaded.state.integrationLease = { holderId: lease.holderId, epoch: lease.epoch };
-    await this.save(loaded.dir, loaded.state);
-  }
-  async assertExecutionLocked(projectId, mainRepoPath, slotPath, purpose) {
-    const loaded = await this.loadState(projectId, mainRepoPath);
-    const slot = loaded.state.slots.find((item) => samePath(item.slotPath, slotPath));
-    if (!slot)
-      throw new WorktreeSlotError("unknown_slot", `no harness slot is registered at ${slotPath}`);
-    if (slot.kind === "integration" && (purpose === "worker" || purpose === "merge-candidate")) {
-      throw new IntegrationWorktreeExclusivityError(purpose);
-    }
-  }
-  planAttempt(request) {
-    assertProjectId(request.projectId);
-    assertSafeBranchPiece(request.taskId, "taskId");
-    const attempt = String(request.attempt);
-    assertSafeBranchPiece(attempt, "attempt");
-    const manifest = resolveEnvironmentManifest(request.environmentManifest, request.mainRepoPath);
-    assertConfigAllowlistSafe(manifest.allowlistedConfigFiles, manifest.vaultNames);
-    for (const taskPath of request.taskPaths ?? [])
-      assertSafeRelativePath(taskPath, "task path");
-    const sparsePaths = sparsePathList(request.sparse);
-    const plan = {
-      baseCommit: request.baseCommit,
-      taskId: request.taskId,
-      attempt,
-      branch: attemptBranchName(request.taskId, attempt),
-      taskPaths: request.taskPaths ?? [],
-      sparsePaths,
-      manifest
-    };
-    if (request.beforeSlotReset)
-      return { ...plan, beforeSlotReset: request.beforeSlotReset };
-    return plan;
-  }
-  async createSlot(projectDir, state, input) {
-    const slotPath = path40.resolve(projectDir, input.slotId);
-    const commit = await this.resolveCommit(state.mainRepoPath, input.plan.baseCommit);
-    let added = false;
-    try {
-      await this.prepareEmptySlot(slotPath);
-      const started = performance.now();
-      await gitRetry(this.git, ["worktree", "add", "--detach", slotPath, commit], state.mainRepoPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-      const worktreeAddDurationMs = performance.now() - started;
-      added = true;
-      await writeSlotOwnerMarker(slotPath, {
-        v: 1,
-        projectId: state.projectId,
-        slotId: input.slotId,
-        kind: input.kind
-      });
-      const now = this.clock();
-      const record = {
-        slotId: input.slotId,
-        kind: input.kind,
-        slotPath,
-        status: "active",
-        taskId: input.plan.taskId,
-        attempt: input.plan.attempt,
-        branch: input.plan.branch,
-        baseCommit: commit,
-        lockfileHash: null,
-        failedAt: null,
-        purpose: input.purpose,
-        taskPaths: [...input.plan.taskPaths],
-        sparsePaths: [...input.plan.sparsePaths],
-        preserveIgnored: [...input.plan.manifest.preserveIgnored],
-        allowlistedConfigFiles: [...input.plan.manifest.allowlistedConfigFiles],
-        vaultNames: [...input.plan.manifest.vaultNames],
-        configSourceRoot: input.plan.manifest.sourceRoot,
-        createdAt: now,
-        updatedAt: now
-      };
-      state.slots.push(record);
-      const finished = await this.applyCheckoutFeatures(state, record, input.plan, false);
-      record.baseCommit = commit;
-      record.lockfileHash = finished.lockfileHash;
-      record.branch = input.plan.branch;
-      record.updatedAt = this.clock();
-      await this.save(projectDir, state);
-      const recommendSparseCheckout = worktreeAddDurationMs > this.slowWorktreeThresholdMs;
-      return this.toHandle(state, record, {
-        reused: false,
-        nodeModulesPreserved: false,
-        lockfileChanged: false,
-        dependencySyncRequested: false,
-        recommendSparseCheckout,
-        recommendedParallelism: recommendSparseCheckout ? Math.max(1, Math.floor(this.defaultRecommendedParallelism / 2)) : this.defaultRecommendedParallelism,
-        worktreeAddDurationMs,
-        attemptBranchState: finished.attemptBranchState,
-        recreatedFromCheckpoint: null,
-        headCommit: finished.headCommit
-      });
-    } catch (error) {
-      state.slots = state.slots.filter((slot) => !samePath(slot.slotPath, slotPath));
-      if (added) {
-        await this.git.execGit(["worktree", "remove", "--force", slotPath], {
-          cwd: state.mainRepoPath,
-          ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-        });
-      } else if (await pathExists(slotPath)) {
-        const entries = await fs25.readdir(slotPath);
-        if (entries.length === 0)
-          await fs25.rmdir(slotPath);
-      }
-      throw error;
-    }
-  }
-  async resetRecord(projectDir, state, slot, plan) {
-    if (!await pathExists(slot.slotPath)) {
-      throw new WorktreeSlotError("slot_missing", `slot directory ${slot.slotPath} is missing`);
-    }
-    await this.invokeBeforeReset(plan.beforeSlotReset, slot.slotPath);
-    const commit = await this.resolveCommit(state.mainRepoPath, plan.baseCommit);
-    const oldHash = slot.lockfileHash ?? await hashLockfilesAtCommit(this.git, state.mainRepoPath, slot.baseCommit, this.consentToken);
-    const newHash = await hashLockfilesAtCommit(this.git, state.mainRepoPath, commit, this.consentToken);
-    const lockfileChanged = oldHash !== newHash;
-    await gitRetry(this.git, ["checkout", "--force", "--detach", commit], slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    if (lockfileChanged)
-      await this.wipeWarmDependencies(slot.slotPath);
-    await gitRetry(this.git, cleanArgs(plan.manifest.preserveIgnored), slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    slot.taskId = plan.taskId;
-    slot.attempt = plan.attempt;
-    slot.branch = plan.branch;
-    slot.baseCommit = commit;
-    slot.status = "active";
-    slot.failedAt = null;
-    slot.taskPaths = [...plan.taskPaths];
-    slot.sparsePaths = [...plan.sparsePaths];
-    slot.preserveIgnored = [...plan.manifest.preserveIgnored];
-    slot.allowlistedConfigFiles = [...plan.manifest.allowlistedConfigFiles];
-    slot.vaultNames = [...plan.manifest.vaultNames];
-    slot.configSourceRoot = plan.manifest.sourceRoot;
-    slot.updatedAt = this.clock();
-    const finished = await this.applyCheckoutFeatures(state, slot, plan, lockfileChanged);
-    slot.lockfileHash = finished.lockfileHash;
-    await this.save(projectDir, state);
-    if (lockfileChanged) {
-      await this.onDependencySyncRequested?.({
-        projectId: state.projectId,
-        slotPath: slot.slotPath,
-        reason: "lockfile_changed",
-        oldHash,
-        newHash
-      });
-    }
-    return this.toHandle(state, slot, {
-      reused: true,
-      nodeModulesPreserved: !lockfileChanged,
-      lockfileChanged,
-      dependencySyncRequested: lockfileChanged,
-      recommendSparseCheckout: false,
-      recommendedParallelism: this.defaultRecommendedParallelism,
-      worktreeAddDurationMs: 0,
-      attemptBranchState: finished.attemptBranchState,
-      recreatedFromCheckpoint: null,
-      headCommit: finished.headCommit
-    });
-  }
-  async applyCheckoutFeatures(state, slot, plan, lockfileChanged) {
-    const attemptBranchState = slot.kind === "attempt" && plan.branch ? await this.ensureAttemptBranch(state, slot.slotPath, plan.branch, slot.slotId) : "not-applicable";
-    if (await this.commitHasPath(state.mainRepoPath, slot.baseCommit, ".gitmodules")) {
-      await gitRetry(this.git, ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--reference", state.mainRepoPath], slot.slotPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    }
-    await this.fetchMatchingLfs(state.mainRepoPath, slot.slotPath, slot.baseCommit, plan.taskPaths);
-    if (plan.sparsePaths.length > 0) {
-      await this.applySparseCheckout(slot.slotPath, plan.sparsePaths);
-    }
-    if (plan.manifest.allowlistedConfigFiles.length > 0 && plan.manifest.sourceRoot) {
-      await copyAllowlistedConfig(plan.manifest.sourceRoot, slot.slotPath, plan.manifest.allowlistedConfigFiles);
-    }
-    const headCommit = (await gitOk2(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken)).stdout.trim();
-    const lockfileHash = lockfileChanged ? await hashLockfilesAtCommit(this.git, state.mainRepoPath, slot.baseCommit, this.consentToken) : slot.lockfileHash ?? await hashLockfilesAtCommit(this.git, state.mainRepoPath, slot.baseCommit, this.consentToken);
-    await this.ensureSlotMarker(state, slot);
-    return { headCommit, lockfileHash, attemptBranchState };
-  }
-  async ensureSlotMarker(state, slot) {
-    await writeSlotOwnerMarker(slot.slotPath, {
-      v: 1,
-      projectId: state.projectId,
-      slotId: slot.slotId,
-      kind: slot.kind
-    });
-  }
-  /**
-   * A moved harness data folder keeps the same `<short-id>/<slot-id>` layout under the
-   * manager's current wtRoot. Point registry entries at that directory, then `git worktree repair`
-   * reconnects the main repo. Directories without this project's marker or a worktree `.git` file
-   * are left untouched.
-   */
-  async relocateSlotsUnderProjectDir(projectDir, state) {
-    const relocated = /* @__PURE__ */ new Set();
-    const root = path40.resolve(projectDir);
-    for (const slot of state.slots) {
-      if (await pathExists(slot.slotPath))
-        continue;
-      const candidate = path40.resolve(root, slot.slotId);
-      const relative = path40.relative(root, candidate);
-      if (relative.length === 0 || relative.startsWith("..") || path40.isAbsolute(relative))
-        continue;
-      if (!await pathExists(candidate))
-        continue;
-      const marker = await readSlotOwnerMarker(candidate);
-      if (marker) {
-        if (!markerMatchesProject(marker, state.projectId) || marker.slotId !== slot.slotId || marker.kind !== slot.kind) {
-          continue;
-        }
-      } else if (!await pathExists(path40.join(candidate, ".git"))) {
-        continue;
-      }
-      slot.slotPath = candidate;
-      await this.ensureSlotMarker(state, slot);
-      relocated.add(slot.slotId);
-    }
-    return relocated;
-  }
-  async repairMovedSlotLink(mainRepoPath, slotPath) {
-    const consent = this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {};
-    await this.git.execGit(["worktree", "repair"], { cwd: slotPath, ...consent });
-    await this.git.execGit(["worktree", "repair", slotPath], { cwd: mainRepoPath, ...consent });
-  }
-  async prepareEmptySlot(slotPath) {
-    if (await pathExists(slotPath)) {
-      const entries = await fs25.readdir(slotPath);
-      if (entries.length > 0) {
-        throw new WorktreeSlotError("slot_path_not_empty", `${slotPath} already exists and is not an empty slot`);
-      }
-    } else {
-      await fs25.mkdir(slotPath, { recursive: true });
-    }
-    await this.onEmptySlotCreated?.(slotPath);
-    const afterHook = await fs25.readdir(slotPath);
-    if (afterHook.length > 0) {
-      throw new WorktreeSlotError("empty_slot_hook_left_files", "onEmptySlotCreated must not create files; git worktree add requires an empty directory");
-    }
-  }
-  async ensureAttemptBranch(state, slotPath, branch, slotId) {
-    const checkedOutAt = await this.branchCheckoutPath(state.mainRepoPath, branch);
-    if (checkedOutAt && !samePath(checkedOutAt, slotPath))
-      return "left-existing";
-    const ownedElsewhere = state.slots.some((slot) => slot.slotId !== slotId && slot.branch === branch && (slot.status === "active" || slot.status === "failed" || slot.status === "abandoned"));
-    if (ownedElsewhere)
-      return "left-existing";
-    const exists2 = await this.refExists(state.mainRepoPath, `refs/heads/${branch}`);
-    if (!exists2) {
-      await gitOk2(this.git, ["branch", branch, "HEAD"], slotPath, this.consentToken);
-      return "created";
-    }
-    await gitOk2(this.git, ["branch", "-f", branch, "HEAD"], slotPath, this.consentToken);
-    return "updated";
-  }
-  async reconcileMissing(projectDir, state) {
-    const recovered = [];
-    const snapshot2 = [...state.slots];
-    for (const slot of snapshot2) {
-      if (await pathExists(slot.slotPath)) {
-        const marker = await readSlotOwnerMarker(slot.slotPath);
-        if (!marker) {
-          await writeSlotOwnerMarker(slot.slotPath, {
-            v: 1,
-            projectId: state.projectId,
-            slotId: slot.slotId,
-            kind: slot.kind
-          });
-        }
-        continue;
-      }
-      if (slot.status === "free") {
-        state.slots = state.slots.filter((item) => item.slotId !== slot.slotId);
-        continue;
-      }
-      await this.gitPrune(state.mainRepoPath);
-      recovered.push(await this.recreateMissingSlot(state, slot));
-    }
-    await this.save(projectDir, state);
-    return recovered;
-  }
-  async recreateMissingSlot(state, slot) {
-    let checkpointRef = null;
-    let checkpointSha = null;
-    let commit = slot.baseCommit;
-    if (slot.kind === "integration") {
-      const ref = await this.git.execGit(["rev-parse", "--verify", "refs/heads/harness/integration"], {
-        cwd: state.mainRepoPath,
-        ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-      });
-      if (ref.exitCode === 0)
-        commit = ref.stdout.trim();
-    } else if (slot.taskId) {
-      const listed = await this.git.execGit(["for-each-ref", "--format=%(objectname) %(refname)", `refs/harness/checkpoints/${slot.taskId}`], {
-        cwd: state.mainRepoPath,
-        ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-      });
-      if (listed.exitCode === 0) {
-        const latest = latestCheckpointRef(listed.stdout, slot.taskId);
-        if (latest) {
-          checkpointRef = latest.ref;
-          checkpointSha = latest.sha;
-          commit = latest.sha;
-        }
-      }
-    }
-    await this.prepareEmptySlot(slot.slotPath);
-    await gitRetry(this.git, ["worktree", "add", "--detach", slot.slotPath, commit], state.mainRepoPath, this.consentToken, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    await writeSlotOwnerMarker(slot.slotPath, {
-      v: 1,
-      projectId: state.projectId,
-      slotId: slot.slotId,
-      kind: slot.kind
-    });
-    slot.baseCommit = commit;
-    slot.updatedAt = this.clock();
-    if (slot.sparsePaths.length > 0)
-      await this.applySparseCheckout(slot.slotPath, slot.sparsePaths);
-    if (await this.commitHasPath(state.mainRepoPath, commit, ".gitmodules")) {
-      await gitOk2(this.git, ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--reference", state.mainRepoPath], slot.slotPath, this.consentToken);
-    }
-    await this.fetchMatchingLfs(state.mainRepoPath, slot.slotPath, commit, slot.taskPaths);
-    await this.ensureSlotMarker(state, slot);
-    const headCommit = (await gitOk2(this.git, ["rev-parse", "HEAD"], slot.slotPath, this.consentToken)).stdout.trim();
-    this.logger.info({
-      code: "worktree_fenced_and_recreated",
-      message: "missing worktree slot was recreated from its checkpoint ref",
-      details: { slotId: slot.slotId, checkpointRef, checkpointSha, headCommit }
-    });
-    return {
-      slotId: slot.slotId,
-      slotPath: slot.slotPath,
-      action: "fence_and_recreate",
-      checkpointRef,
-      checkpointSha,
-      headCommit
-    };
-  }
-  async applySparseCheckout(slotPath, sparsePaths) {
-    const init = await this.git.execGit(["sparse-checkout", "init", "--cone"], {
-      cwd: slotPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    if (init.exitCode !== 0 && !/already|initialized/i.test(`${init.stderr}
-${init.stdout}`)) {
-      throw new GitCommandFailedError(["sparse-checkout", "init", "--cone"], init);
-    }
-    await gitOk2(this.git, ["sparse-checkout", "set", ...sparsePaths], slotPath, this.consentToken);
-  }
-  async fetchMatchingLfs(mainRepoPath, slotPath, commit, taskPaths) {
-    if (!await this.attributesUseLfs(mainRepoPath, commit))
-      return;
-    if (taskPaths.length === 0)
-      return;
-    const include = taskPaths.join(",");
-    const fetched = await this.git.execGit(["lfs", "fetch", `--include=${include}`], {
-      cwd: slotPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    if (fetched.exitCode !== 0) {
-      throw new GitLfsFetchError(fetched.stderr.trim() || fetched.stdout.trim() || "git lfs fetch failed");
-    }
-  }
-  async attributesUseLfs(mainRepoPath, commit) {
-    const blob = await this.git.execGit(["cat-file", "blob", `${commit}:.gitattributes`], {
-      cwd: mainRepoPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    if (blob.exitCode !== 0)
-      return false;
-    return /(^|\n)[^\n]*filter=lfs/.test(blob.stdout);
-  }
-  async wipeWarmDependencies(slotPath) {
-    for (const name of WARM_DEPENDENCY_EXCLUDES) {
-      await rmWithRetry(path40.join(slotPath, name), this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-    }
-  }
-  async invokeBeforeReset(hook, slotPath) {
-    if (!hook)
-      throw new BeforeSlotResetRequiredError();
-    await hook(slotPath);
-  }
-  async removeOwnedDirectory(state, slotPath) {
-    const marker = await readSlotOwnerMarker(slotPath);
-    if (!markerMatchesProject(marker, state.projectId) || marker.kind === "project-root") {
-      throw new SlotOwnershipError(slotPath);
-    }
-    const removed = await this.git.execGit(["worktree", "remove", "--force", slotPath], {
-      cwd: state.mainRepoPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    if (removed.exitCode !== 0 && await pathExists(slotPath)) {
-      const again = await readSlotOwnerMarker(slotPath);
-      if (!markerMatchesProject(again, state.projectId) || again.kind === "project-root") {
-        throw new SlotOwnershipError(slotPath);
-      }
-      await rmWithRetry(slotPath, this.sleep, this.busyAttempts, this.busyBaseDelayMs);
-      return;
-    }
-    if (removed.exitCode !== 0)
-      throw new GitCommandFailedError(["worktree", "remove", "--force", slotPath], removed);
-  }
-  async gitPrune(mainRepoPath) {
-    await gitOk2(this.git, ["worktree", "prune"], mainRepoPath, this.consentToken);
-  }
-  async ensureIntegrationRef(mainRepoPath, baseCommit) {
-    const existing = await this.git.execGit(["rev-parse", "--verify", "refs/heads/harness/integration"], {
-      cwd: mainRepoPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    if (existing.exitCode === 0)
-      return existing.stdout.trim();
-    if (!baseCommit)
-      throw new IntegrationRefMissingError();
-    const sha = await this.resolveCommit(mainRepoPath, baseCommit);
-    await gitOk2(this.git, ["update-ref", "refs/heads/harness/integration", sha], mainRepoPath, this.consentToken);
-    return sha;
-  }
-  assertLease(state, proof) {
-    if (!state.integrationLease) {
-      throw new IntegrationLeaseRejectedError("missing_lease", "no integration lease is held for this project");
-    }
-    if (proof.role !== "project-merge-queue" || proof.holderId !== state.integrationLease.holderId) {
-      throw new IntegrationLeaseRejectedError("unauthorized", "only the project merge queue holding the integration lease may fast-forward it");
-    }
-    if (!Number.isInteger(proof.epoch) || proof.epoch !== state.integrationLease.epoch) {
-      throw new IntegrationLeaseRejectedError("stale_epoch", "integration lease epoch is stale");
-    }
-  }
-  async resolveCommit(mainRepoPath, commit) {
-    const result = await gitOk2(this.git, ["rev-parse", "--verify", `${commit}^{commit}`], mainRepoPath, this.consentToken);
-    return result.stdout.trim();
-  }
-  async commitHasPath(mainRepoPath, commit, file) {
-    const result = await this.git.execGit(["cat-file", "-e", `${commit}:${file}`], {
-      cwd: mainRepoPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    return result.exitCode === 0;
-  }
-  async refExists(mainRepoPath, ref) {
-    const result = await this.git.execGit(["show-ref", "--verify", "--quiet", ref], {
-      cwd: mainRepoPath,
-      ...this.consentToken !== void 0 ? { userExplicitConsentToken: this.consentToken } : {}
-    });
-    return result.exitCode === 0;
-  }
-  async branchCheckoutPath(mainRepoPath, branch) {
-    const listed = await gitOk2(this.git, ["worktree", "list", "--porcelain"], mainRepoPath, this.consentToken);
-    const target = `refs/heads/${branch}`;
-    for (const item of parseWorktreePorcelain(listed.stdout)) {
-      if (item.branch === target)
-        return item.path;
-    }
-    return null;
-  }
-  allocateSlotId(state, seed) {
-    const used = new Set(state.slots.map((slot) => slot.slotId));
-    for (let index = 0; index < 1e3; index += 1) {
-      const id = compactShortId(`${seed}#${index}`);
-      if (!used.has(id))
-        return id;
-    }
-    throw new WorktreeSlotError("short_id_exhausted", "could not allocate a 6-character slot id");
-  }
-  async loadState(projectId, mainRepoPath, options = {}) {
-    assertProjectId(projectId);
-    const resolvedRepo = path40.resolve(mainRepoPath);
-    await gitOk2(this.git, ["rev-parse", "--git-dir"], resolvedRepo, this.consentToken);
-    const located = await this.resolveProjectDir(projectId);
-    let state = await readProjectState(located.dir);
-    if (!state) {
-      await fs25.mkdir(located.dir, { recursive: true });
-      await writeSlotOwnerMarker(located.dir, { v: 1, projectId, slotId: null, kind: "project-root" });
-      state = {
-        projectId,
-        projectShortId: located.shortId,
-        mainRepoPath: resolvedRepo,
-        integrationLease: null,
-        slots: []
-      };
-      await this.save(located.dir, state);
-      return { dir: located.dir, state };
-    }
-    if (!samePath(state.mainRepoPath, resolvedRepo)) {
-      if (options.acceptMovedRepo) {
-        state.mainRepoPath = resolvedRepo;
-      } else if (!await pathExists(state.mainRepoPath)) {
-        throw new WorktreeSlotError("main_repo_moved", "the main repo path changed; call repairWorktreesAfterMove before using the relocated repository");
-      } else {
-        throw new WorktreeSlotError("main_repo_path_mismatch", "mainRepoPath does not match the registered repository");
-      }
-    }
-    return { dir: located.dir, state };
-  }
-  async resolveProjectDir(projectId) {
-    for (let index = 0; index < 32; index += 1) {
-      const shortId = compactShortId(index === 0 ? projectId : `${projectId}#${index}`);
-      const dir = path40.join(this.wtRoot, shortId);
-      if (!await pathExists(dir))
-        return { shortId, dir };
-      const marker = await readSlotOwnerMarker(dir);
-      if (marker?.projectId === projectId)
-        return { shortId, dir };
-      const state = await readProjectState(dir);
-      if (state?.projectId === projectId)
-        return { shortId, dir };
-    }
-    throw new WorktreeSlotError("short_id_exhausted", `could not allocate a 6-character id for ${projectId}`);
-  }
-  async save(projectDir, state) {
-    await writeProjectState(projectDir, state);
-  }
-  toHandle(state, slot, extra) {
-    return {
-      projectId: state.projectId,
-      projectShortId: state.projectShortId,
-      slotId: slot.slotId,
-      slotPath: slot.slotPath,
-      kind: slot.kind,
-      mainRepoPath: state.mainRepoPath,
-      baseCommit: slot.baseCommit,
-      headCommit: extra.headCommit,
-      branch: slot.branch,
-      headMode: "detached",
-      reused: extra.reused,
-      nodeModulesPreserved: extra.nodeModulesPreserved,
-      lockfileChanged: extra.lockfileChanged,
-      dependencySyncRequested: extra.dependencySyncRequested,
-      recommendSparseCheckout: extra.recommendSparseCheckout,
-      recommendedParallelism: extra.recommendedParallelism,
-      worktreeAddDurationMs: extra.worktreeAddDurationMs,
-      attemptBranchState: extra.attemptBranchState,
-      recreatedFromCheckpoint: extra.recreatedFromCheckpoint
-    };
-  }
-};
-function assertProjectId(projectId) {
-  if (!projectId || /[\\/\0]/.test(projectId)) {
-    throw new WorktreeSlotError("invalid_project_id", "projectId must be a non-empty path-safe token");
-  }
-}
-function sparsePathList(sparse) {
-  if (!sparse)
-    return [];
-  const combined = [...sparse.readSet, ...sparse.sharedPackages];
-  const unique3 = [];
-  for (const item of combined) {
-    assertSafeRelativePath(item, "sparse path");
-    if (!unique3.includes(item))
-      unique3.push(item);
-  }
-  return unique3;
-}
+import fs28 from "node:fs";
 
 // ../../packages/steering/dist/budget-stops/exporter.js
-import fs28 from "node:fs";
-import path42 from "node:path";
+import fs30 from "node:fs";
+import path45 from "node:path";
 
 // ../../packages/steering/dist/chain.js
 import { loadManifest } from "@ef-harness/planner";
@@ -36421,7 +36632,7 @@ function reconcileQuestion(ctx, params2) {
   const optionsVersion = integer2(params2, "optionsVersion");
   const optionId = typeof params2.optionId === "string" ? params2.optionId : void 0;
   const replyText2 = typeof params2.text === "string" ? params2.text : void 0;
-  const telemetryPath = path43.join(ctx.profileDir, "reconcile-telemetry.db");
+  const telemetryPath = path46.join(ctx.profileDir, "reconcile-telemetry.db");
   const runtime = question_arbiter_exports.openQuestionArbiter({
     stateDbPath: ctx.project.databasePath,
     telemetryDbPath: telemetryPath
@@ -36447,7 +36658,7 @@ async function storeSecret(ctx, params2) {
   const vault3 = new WindowsDpapiSecretsVault2({
     global: ctx.broker,
     state: ctx.project,
-    vaultDir: path43.join(ctx.profileDir, "vault")
+    vaultDir: path46.join(ctx.profileDir, "vault")
   });
   const metadata = await vault3.storeSecret({ projectId, envScope, name, value });
   return { ok: true, secretId: metadata.secretId };
@@ -36507,10 +36718,10 @@ function parseFields(value) {
 function readArtifact(ctx, artifactId) {
   if (!/^[A-Za-z0-9._:-]+$/.test(artifactId))
     throw new InspectorInboxError("invalid artifact id");
-  const file = path43.join(ctx.profileDir, "artifacts", artifactId);
-  if (!fs29.existsSync(file))
+  const file = path46.join(ctx.profileDir, "artifacts", artifactId);
+  if (!fs31.existsSync(file))
     throw new InspectorInboxError(`artifact ${artifactId} is not loaded`);
-  return fs29.readFileSync(file);
+  return fs31.readFileSync(file);
 }
 function text3(params2, key) {
   const value = params2[key];
@@ -36599,8 +36810,8 @@ import { AcceptAllRecommendedAction as AcceptAllRecommendedAction2, AskValueInte
 
 // dist/project/project-runtime.js
 import crypto6 from "node:crypto";
-import fs31 from "node:fs";
-import path46 from "node:path";
+import fs32 from "node:fs";
+import path47 from "node:path";
 import { dependencyStoreRootOf as dependencyStoreRootOf2, removeWarmPool } from "@ef-harness/planner";
 import { APP_SUPPORTED_SCHEMA_VERSION, DEFAULT_APP_VERSION, GlobalBrokerDb as GlobalBrokerDb2, ProjectStateDb, TelemetryDb as TelemetryDb3, canonicalProjectPath as canonicalProjectPath2, defaultHarnessDataRoot, ensureHarnessDataLayout as ensureHarnessDataLayout2, openProjectStateDb as openProjectStateDb3, resolveProjectPaths } from "@ef-harness/db";
 import { DiscoverySessionManager, FileDraftStore, assertDecisionFields, claimLegacyTurnsStatement, decisionFieldsJson, localContentHash, turnThreadScope } from "@ef-harness/discovery";
@@ -36627,81 +36838,6 @@ function scopedTo(target, projectId) {
 
 // dist/project/project-runtime.js
 init_discovery_existing_code();
-
-// dist/project/workspace-choice.js
-import fs30 from "node:fs";
-import os8 from "node:os";
-import path45 from "node:path";
-import { l0Scan } from "@ef-harness/brownfield";
-import { canonicalProjectPath } from "@ef-harness/db";
-var IGNORED_ENTRIES = /* @__PURE__ */ new Set([".ef-harness", ".git"]);
-var WORKSPACE_LISTING_MAX_ENTRIES = 500;
-var DEFAULT_SUBFOLDER_SLUG = "ef-project";
-function classifyWorkspace(dir) {
-  let handle;
-  try {
-    handle = fs30.opendirSync(dir);
-  } catch {
-    return "empty";
-  }
-  try {
-    let seen = 0;
-    for (let entry2 = handle.readSync(); entry2 !== null; entry2 = handle.readSync()) {
-      if (!IGNORED_ENTRIES.has(entry2.name))
-        return "crowded";
-      seen += 1;
-      if (seen >= WORKSPACE_LISTING_MAX_ENTRIES)
-        return "crowded";
-    }
-    return "empty";
-  } finally {
-    handle.closeSync();
-  }
-}
-function slugForTitle(title) {
-  const slug = (title ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
-  return slug.length > 0 ? slug : DEFAULT_SUBFOLDER_SLUG;
-}
-function allocateSubfolder(folder, slug, isTaken = (c8) => fs30.existsSync(c8)) {
-  for (let n4 = 1; n4 < 1e4; n4 += 1) {
-    const candidate = path45.join(folder, n4 === 1 ? slug : `${slug}-${String(n4)}`);
-    if (!isTaken(candidate))
-      return candidate;
-  }
-  throw new Error(`no free subfolder name under ${folder}`);
-}
-function refuseSubfolderIn(folder, home = os8.homedir()) {
-  if (isSystemFolder(folder)) {
-    throw new Error("Pick a project folder, not a system folder.");
-  }
-  if (!l0Scan.isTooBroadToScan(folder, home))
-    return;
-  const isRoot = path45.resolve(folder) === path45.parse(path45.resolve(folder)).root;
-  throw new Error(isRoot ? "Pick a project folder, not a drive root." : "Pick a project folder, not your home folder.");
-}
-function sameFolder(left, right) {
-  try {
-    return canonicalProjectPath(left) === canonicalProjectPath(right);
-  } catch {
-    const a19 = path45.resolve(left);
-    const b2 = path45.resolve(right);
-    return process.platform === "win32" ? a19.toLowerCase() === b2.toLowerCase() : a19 === b2;
-  }
-}
-function isSystemFolder(folder) {
-  if (process.platform !== "win32")
-    return false;
-  const resolved = path45.resolve(folder);
-  const { root } = path45.parse(resolved);
-  const names = ["windows", "program files", "program files (x86)", "programdata"];
-  const lower = resolved.toLowerCase();
-  return names.some((name) => {
-    const base = path45.join(root, name).toLowerCase();
-    return lower === base || lower.startsWith(`${base}\\`);
-  });
-}
-
-// dist/project/project-runtime.js
 var PROJECT_PIPELINE_PHASES = [
   "discovering",
   "spec_expansion",
@@ -36767,7 +36903,7 @@ var ProjectRuntimeManager = class {
   activeHandle = null;
   closed = false;
   constructor(options = {}) {
-    this.profileDir = path46.resolve(options.profileDir ?? defaultHarnessDataRoot());
+    this.profileDir = path47.resolve(options.profileDir ?? defaultHarnessDataRoot());
     this.appVersion = options.appVersion ?? DEFAULT_APP_VERSION;
     this.now = options.now ?? (() => Date.now());
     this.discoveryModel = options.discoveryModel;
@@ -36781,12 +36917,12 @@ var ProjectRuntimeManager = class {
   async createProject(input) {
     this.assertOpen();
     const title = validateTitle(input.title);
-    const placed = this.placeNewWorkspace(validateWorkspaceInput(input.workspaceDir), title);
+    const placed = this.placeNewWorkspace(validateWorkspaceInput(input.workspaceDir), title, input.separate === true, input.inPlace === true);
     if (placed.kind === "existing")
       return this.openProject({ workspaceDir: placed.workspaceDir });
     const resolvedWorkspace = placed.workspaceDir;
     ensureDirectory(resolvedWorkspace);
-    if (!fs31.existsSync(path46.join(resolvedWorkspace, ".git"))) {
+    if (!fs32.existsSync(path47.join(resolvedWorkspace, ".git"))) {
       await initializeNewRepo({
         cwd: resolvedWorkspace,
         userExplicitConsentToken: input.consentToken ?? this.consentToken,
@@ -36819,33 +36955,41 @@ var ProjectRuntimeManager = class {
     });
     this.markActive(handle, broker2);
     const created = this.snapshotOf(handle);
-    if (placed.kind === "subfolder")
+    if (placed.kind === "subfolder" && input.separate !== true)
       created.stateDb.setMeta(META_CHOSEN_FOLDER, validateWorkspaceInput(input.workspaceDir));
     return created;
+  }
+  /** Whether this exact folder already is a project: a record, or its own saved state. */
+  isProject(folder) {
+    return this.requireBroker().findProjectByPath(folder) !== null || fs32.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath);
   }
   /**
    * Where a new project's workspace goes (owner decision). A folder that already is a project (a record, or its own state)
    * is used as it is, and so is an empty folder. A folder with other entries gets its own subfolder, unless one of its
    * projects already exists, which is then returned: reopening the folder is idempotent. Existing projects never move.
+   * `separate` asks for one more project here: a folder that already is (or holds) one gets another subfolder.
    */
-  placeNewWorkspace(folder, title) {
+  placeNewWorkspace(folder, title, separate = false, inPlace = false) {
     const broker2 = this.requireBroker();
-    const ownState = fs31.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath);
-    if (ownState || broker2.findProjectByPath(folder) !== null)
+    const isProject = this.isProject(folder);
+    if (inPlace && !isProject) {
+      refuseSubfolderIn(folder);
       return { kind: "use", workspaceDir: folder };
-    if (classifyWorkspace(folder) === "empty")
+    }
+    if (isProject ? !separate : classifyWorkspace(folder) === "empty")
       return { kind: "use", workspaceDir: folder };
-    const child = [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs31.existsSync(record.path) && sameFolder(path46.dirname(record.path), folder)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
+    const child = separate ? void 0 : [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs32.existsSync(record.path) && sameFolder(path47.dirname(record.path), folder)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
     if (child)
       return { kind: "existing", workspaceDir: child.path };
     refuseSubfolderIn(folder);
-    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs31.existsSync(candidate) || broker2.findProjectByPath(candidate) !== null);
+    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs32.existsSync(candidate) || broker2.findProjectByPath(candidate) !== null || // A deleted folder's project data must not come back under a new project of the same name.
+    fs32.existsSync(resolveProjectPaths(deriveProjectId(candidate), this.profileDir).databasePath));
     return { kind: "subfolder", workspaceDir };
   }
   async openProject(input, options = {}) {
     this.assertOpen();
     const folder = validateWorkspaceInput(input.workspaceDir);
-    if (!fs31.existsSync(folder) || !fs31.statSync(folder).isDirectory()) {
+    if (!fs32.existsSync(folder) || !fs32.statSync(folder).isDirectory()) {
       throw new Error(`Project workspace directory does not exist: ${folder}`);
     }
     if (this.requireBroker().findProjectByPath(folder) === null) {
@@ -36853,7 +36997,7 @@ var ProjectRuntimeManager = class {
       if (placed.kind === "existing")
         return this.openProject({ workspaceDir: placed.workspaceDir }, options);
       if (placed.kind === "subfolder") {
-        const created = await this.createProject({ workspaceDir: placed.workspaceDir, title: path46.basename(folder) || "EF Project" });
+        const created = await this.createProject({ workspaceDir: placed.workspaceDir, title: path47.basename(folder) || "EF Project" });
         created.stateDb.setMeta(META_CHOSEN_FOLDER, folder);
         return created;
       }
@@ -36864,17 +37008,17 @@ var ProjectRuntimeManager = class {
     const existing = broker2.findProjectByPath(resolvedWorkspace) ?? broker2.getProject(deriveProjectId(resolvedWorkspace));
     const candidateId = existing ? existing.id : deriveProjectId(resolvedWorkspace);
     const candidatePaths = resolveProjectPaths(candidateId, this.profileDir);
-    if (existing?.status === "needs_repair" && !fs31.existsSync(candidatePaths.databasePath)) {
+    if (existing?.status === "needs_repair" && !fs32.existsSync(candidatePaths.databasePath)) {
       throw new Error(`Project ${existing.id} needs repair: its state database is missing and was not recreated.`);
     }
-    const isNewBrownfieldRepo = !existing && !fs31.existsSync(candidatePaths.databasePath) && fs31.readdirSync(resolvedWorkspace).some((name) => name !== ".ef-harness");
-    if (!existing && !fs31.existsSync(candidatePaths.databasePath) && !isNewBrownfieldRepo) {
+    const isNewBrownfieldRepo = !existing && !fs32.existsSync(candidatePaths.databasePath) && fs32.readdirSync(resolvedWorkspace).some((name) => name !== ".ef-harness");
+    if (!existing && !fs32.existsSync(candidatePaths.databasePath) && !isNewBrownfieldRepo) {
       throw new Error(`No persisted project state found for workspace: ${resolvedWorkspace}`);
     }
     const handle = this.openOrReuseHandle({
       projectId: candidateId,
       workspaceDir: resolvedWorkspace,
-      title: existing?.displayName ?? (isNewBrownfieldRepo ? path46.basename(resolvedWorkspace) : void 0),
+      title: existing?.displayName ?? (isNewBrownfieldRepo ? path47.basename(resolvedWorkspace) : void 0),
       allowCreateWorkItem: isNewBrownfieldRepo
     });
     if (existing) {
@@ -36903,25 +37047,25 @@ var ProjectRuntimeManager = class {
     const activeId = broker2.getSetting(SETTING_ACTIVE_PROJECT_ID);
     if (typeof activeId === "string" && activeId.length > 0) {
       const record = broker2.getProject(activeId);
-      if (record && fs31.existsSync(record.path) && fs31.statSync(record.path).isDirectory()) {
+      if (record && fs32.existsSync(record.path) && fs32.statSync(record.path).isDirectory()) {
         const dbPath = resolveProjectPaths(record.id, this.profileDir).databasePath;
-        if (fs31.existsSync(dbPath)) {
+        if (fs32.existsSync(dbPath)) {
           return this.openProject({ workspaceDir: record.path });
         }
       }
     }
-    const recent = [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs31.existsSync(record.path)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0));
+    const recent = [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs32.existsSync(record.path)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0));
     for (const candidate of recent) {
       const dbPath = resolveProjectPaths(candidate.id, this.profileDir).databasePath;
-      if (fs31.existsSync(dbPath)) {
+      if (fs32.existsSync(dbPath)) {
         return this.openProject({ workspaceDir: candidate.path });
       }
     }
     const rootDir = validateWorkspaceInput(input.defaultRootDir);
-    const defaultWorkspaceDir = path46.join(rootDir, "default");
+    const defaultWorkspaceDir = path47.join(rootDir, "default");
     const defaultId = deriveProjectId(defaultWorkspaceDir);
     const defaultDbPath = resolveProjectPaths(defaultId, this.profileDir).databasePath;
-    if (fs31.existsSync(defaultWorkspaceDir) && (broker2.findProjectByPath(defaultWorkspaceDir) !== null || fs31.existsSync(defaultDbPath))) {
+    if (fs32.existsSync(defaultWorkspaceDir) && (broker2.findProjectByPath(defaultWorkspaceDir) !== null || fs32.existsSync(defaultDbPath))) {
       return this.openProject({ workspaceDir: defaultWorkspaceDir });
     }
     throw new Error("No project is open. Open a folder to start one.");
@@ -37096,7 +37240,7 @@ var ProjectRuntimeManager = class {
     if (this.activeHandle?.projectId === projectId) {
       this.activeHandle = null;
     }
-    removeWarmPool(dependencyStoreRootOf2(path46.dirname(handle.stateDbPath)));
+    removeWarmPool(dependencyStoreRootOf2(path47.dirname(handle.stateDbPath)));
     if (handle.ownsTelemetryDb) {
       handle.telemetryDb.close();
     }
@@ -37274,16 +37418,16 @@ var ProjectRuntimeManager = class {
         `${stateDbPath}.lock`,
         `${stateDbPath}.lock-journal`
       ]) {
-        fs31.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
+        fs32.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
       for (const dirName of ["drafts", "backups", "artifacts"]) {
-        fs31.rmSync(path46.join(projectDir, dirName), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+        fs32.rmSync(path47.join(projectDir, dirName), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
       }
     }
     if (ownsTelemetryDb) {
       const telemetryPath = ensureHarnessDataLayout2({ root: this.profileDir }).projectTelemetryPath(projectId);
       for (const file of [telemetryPath, `${telemetryPath}-wal`, `${telemetryPath}-shm`]) {
-        fs31.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
+        fs32.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
     }
     const broker2 = this.requireBroker();
@@ -37424,7 +37568,7 @@ var ProjectRuntimeManager = class {
       }
     }
     try {
-      const draftsDir = path46.join(this.profileDir, "projects", input.projectId, "drafts");
+      const draftsDir = path47.join(this.profileDir, "projects", input.projectId, "drafts");
       const drafts = new FileDraftStore(draftsDir);
       const graph = new StateDbKnowledgeGraph(stateDb.writer);
       const discovery = new DiscoverySessionManager({
@@ -37491,7 +37635,7 @@ function validateWorkspaceInput(workspaceDir) {
   if (typeof workspaceDir !== "string" || workspaceDir.trim().length === 0) {
     throw new Error("Project workspace directory must not be empty.");
   }
-  return path46.resolve(workspaceDir);
+  return path47.resolve(workspaceDir);
 }
 function validateTitle(title) {
   const trimmed = typeof title === "string" ? title.trim() : "";
@@ -37501,13 +37645,13 @@ function validateTitle(title) {
   return trimmed;
 }
 function ensureDirectory(dirPath) {
-  if (fs31.existsSync(dirPath)) {
-    if (!fs31.statSync(dirPath).isDirectory()) {
+  if (fs32.existsSync(dirPath)) {
+    if (!fs32.statSync(dirPath).isDirectory()) {
       throw new Error(`Workspace path exists and is not a directory: ${dirPath}`);
     }
     return;
   }
-  fs31.mkdirSync(dirPath, { recursive: true });
+  fs32.mkdirSync(dirPath, { recursive: true });
 }
 function deriveProjectId(workspaceDir) {
   const canonical = canonicalProjectPath2(workspaceDir);
@@ -41332,8 +41476,8 @@ function settledDecisionsSnapshot(source) {
 }
 
 // dist/execution/build-coordinator.js
-import os12 from "node:os";
-import path62 from "node:path";
+import os13 from "node:os";
+import path63 from "node:path";
 init_usage_and_keys();
 import { ThreePoolCapacityScheduler as ThreePoolCapacityScheduler4 } from "@ef-harness/governor";
 import { FinalAuditStore as FinalAuditStore2, ProjectMergeQueue as ProjectMergeQueue3 } from "@ef-harness/integrator";
@@ -41544,13 +41688,13 @@ async function startProviderRelay(options) {
     if (rawUrl.includes("://")) {
       throw new RelayError(400, "the provider relay only accepts origin-form paths");
     }
-    const path105 = rawUrl.split("?")[0] ?? "/";
-    if (!path105.startsWith(basePath)) {
-      throw new RelayError(404, `path ${path105} is outside the relayed base path ${basePath}`);
+    const path106 = rawUrl.split("?")[0] ?? "/";
+    if (!path106.startsWith(basePath)) {
+      throw new RelayError(404, `path ${path106} is outside the relayed base path ${basePath}`);
     }
-    const suffix = path105.slice(basePath.length);
+    const suffix = path106.slice(basePath.length);
     if (!isAllowedEndpoint(suffix)) {
-      throw new RelayError(403, `path ${path105} is not an allowlisted provider endpoint`);
+      throw new RelayError(403, `path ${path106} is not an allowlisted provider endpoint`);
     }
     const presentedToken = credentialOf(req);
     assertAttemptToken(presentedToken, options.attemptTokens);
@@ -41565,7 +41709,7 @@ async function startProviderRelay(options) {
         hostTarget,
         rawBody: body,
         suffix,
-        path: path105,
+        path: path106,
         policy,
         timeoutMs,
         res,
@@ -41589,7 +41733,7 @@ async function startProviderRelay(options) {
         ...body.byteLength > 0 ? { body: new Uint8Array(body) } : {}
       });
       options.onUpstream?.({
-        path: path105,
+        path: path106,
         status: upstreamResponse.status,
         elapsedMs: Date.now() - started,
         ...policy?.model ? { model: policy.model } : {},
@@ -41602,7 +41746,7 @@ async function startProviderRelay(options) {
       }
       await writeStream(upstreamResponse.body, res);
     } catch (error) {
-      options.onUpstream?.({ path: path105, status: 0, elapsedMs: Date.now() - started });
+      options.onUpstream?.({ path: path106, status: 0, elapsedMs: Date.now() - started });
       throw error;
     } finally {
       clearTimeout(timer);
@@ -42156,7 +42300,7 @@ async function openEnforcingSelector() {
 
 // dist/execution/sweep-runner.js
 import { spawnSync as spawnSync6 } from "node:child_process";
-import path47 from "node:path";
+import path48 from "node:path";
 import { sweeps } from "@ef-harness/investigations";
 import { ProjectMergeQueue } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace2 } from "@ef-harness/planner";
@@ -42165,13 +42309,13 @@ async function runInvestigationSweep(input) {
   const request = input.request;
   const leasePrefixes = sweeps.normalizePrefixes(sweeps.scopeToGlobs(request.scope));
   const branch = `harness/s/${request.slug}`;
-  const git3 = new GitWorkspace2(input.workspaceDir, input.slotsRoot);
-  const integrationHead = git3.head("harness/integration");
+  const git4 = new GitWorkspace2(input.workspaceDir, input.slotsRoot);
+  const integrationHead = git4.head("harness/integration");
   let slot = "";
   const engine = new HarnessRunEngine({
     isolation: input.sandbox.selector,
-    telemetryDbPath: path47.join(input.dataDir, "telemetry.db"),
-    artifactRoot: path47.join(input.dataDir, "sweep-artifacts")
+    telemetryDbPath: path48.join(input.dataDir, "telemetry.db"),
+    artifactRoot: path48.join(input.dataDir, "sweep-artifacts")
   });
   try {
     const orchestrator = sweeps.wireSweepOrchestrator({
@@ -42191,13 +42335,13 @@ async function runInvestigationSweep(input) {
             encoding: "utf8"
           });
           if (existing.status !== 0)
-            git3.branch(name, integrationHead);
-          slot = await git3.checkout(name, `sweep-${slug}-${randomHex(3)}`);
+            git4.branch(name, integrationHead);
+          slot = await git4.checkout(name, `sweep-${slug}-${randomHex(3)}`);
           return { branch: name, worktreePath: slot };
         },
         discardSweepBranch: () => {
           if (slot.length > 0)
-            git3.removeSlot(slot);
+            git4.removeSlot(slot);
           slot = "";
         }
       },
@@ -42255,7 +42399,7 @@ async function runInvestigationSweep(input) {
       });
       return { ok: false, detail: `commit outside the lease: ${outside.join(", ")}`, integrationSha: null, branch };
     }
-    const committed = git3.commitAll(slot, `sweep(${request.kind}): ${request.label}
+    const committed = git4.commitAll(slot, `sweep(${request.kind}): ${request.label}
 
 EF-Sweep: ${request.sweepId}`);
     if (committed === null) {
@@ -42343,7 +42487,7 @@ EF-Sweep: ${request.sweepId}`);
   } finally {
     engine.close();
     if (slot.length > 0)
-      git3.removeSlot(slot);
+      git4.removeSlot(slot);
   }
 }
 function changedPaths(slot) {
@@ -42357,8 +42501,8 @@ async function landSweep(input) {
     repo: input.workspaceDir,
     stateFile: input.stateDbPath,
     now: input.now,
-    telemetryDbPath: path47.join(input.dataDir, "telemetry.db"),
-    artifactRoot: path47.join(input.dataDir, "check-artifacts"),
+    telemetryDbPath: path48.join(input.dataDir, "telemetry.db"),
+    artifactRoot: path48.join(input.dataDir, "check-artifacts"),
     isolation: input.sandbox.selector,
     onCommitted: () => input.stateDb.adoptDataVersion()
   });
@@ -42798,8 +42942,8 @@ async function dispatchForeignRuntimeAttempt(input) {
 }
 
 // dist/execution/acceptance-checks.js
-import fs32 from "node:fs";
-import path48 from "node:path";
+import fs33 from "node:fs";
+import path49 from "node:path";
 import { FeaturePlanDatabase as FeaturePlanDatabase5, HiddenCheckPoolStore } from "@ef-harness/planner";
 import { HarnessRunEngine as HarnessRunEngine2, LocalArtifactManager, NestedCommandJobManager, createHostSandboxSelector as createHostSandboxSelector2, WorktreeIsolationSelector as WorktreeIsolationSelector2 } from "@ef-harness/sandbox";
 var ORACLE_FORMAT = "ef-oracle@1";
@@ -42877,10 +43021,10 @@ function resolveApiCandidatePaths(entryPoint, checkoutPath) {
     `src/routes/${slug}.js`
   ];
   if (checkoutPath) {
-    const found = candidates.find((c8) => fs32.existsSync(path48.resolve(checkoutPath, c8)));
+    const found = candidates.find((c8) => fs33.existsSync(path49.resolve(checkoutPath, c8)));
     if (found)
       return [found];
-    if (fs32.existsSync(path48.resolve(checkoutPath, "app")) && !fs32.existsSync(path48.resolve(checkoutPath, "src/app"))) {
+    if (fs33.existsSync(path49.resolve(checkoutPath, "app")) && !fs33.existsSync(path49.resolve(checkoutPath, "src/app"))) {
       return [`app/api/${slug}/route.ts`, ...candidates];
     }
   }
@@ -43159,8 +43303,8 @@ function buildCheckCommand(spec, checkoutPath) {
     return spec.command;
   const entryKind = classifyEntryPoint(spec.entryPoint, spec.surface);
   if (checkoutPath && entryKind === "file" && spec.surface === "unit" && !spec.exportName && /\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs|jsx)$/i.test(spec.entryPoint)) {
-    const vitestBin = path48.join(checkoutPath, "node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
-    if (fs32.existsSync(vitestBin)) {
+    const vitestBin = path49.join(checkoutPath, "node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
+    if (fs33.existsSync(vitestBin)) {
       return [vitestBin, "run", spec.entryPoint, "--reporter=json"];
     }
   }
@@ -43315,10 +43459,10 @@ function createSandboxCheckRunner(input) {
   };
 }
 function createCheckSandbox(input) {
-  const artifactRoot = path48.join(input.dataDir, "check-artifacts");
-  fs32.mkdirSync(artifactRoot, { recursive: true });
+  const artifactRoot = path49.join(input.dataDir, "check-artifacts");
+  fs33.mkdirSync(artifactRoot, { recursive: true });
   const artifacts = new LocalArtifactManager(artifactRoot);
-  const telemetryDbPath = input.telemetryDbPath ?? (input.dataDir.length > 0 ? path48.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
+  const telemetryDbPath = input.telemetryDbPath ?? (input.dataDir.length > 0 ? path49.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
   const isolation = input.isolation ?? new WorktreeIsolationSelector2({
     hardening: createHostSandboxSelector2({
       settings: {
@@ -43353,13 +43497,13 @@ function materializeContractStubs(checkoutPath, checks) {
     const stubRel = deriveStubPath(spec, checkoutPath);
     if (!stubRel)
       continue;
-    const target = path48.resolve(checkoutPath, stubRel);
-    const relative = path48.relative(checkoutPath, target);
-    if (relative.startsWith("..") || path48.isAbsolute(relative))
+    const target = path49.resolve(checkoutPath, stubRel);
+    const relative = path49.relative(checkoutPath, target);
+    if (relative.startsWith("..") || path49.isAbsolute(relative))
       continue;
-    if (fs32.existsSync(target))
+    if (fs33.existsSync(target))
       continue;
-    fs32.mkdirSync(path48.dirname(target), { recursive: true });
+    fs33.mkdirSync(path49.dirname(target), { recursive: true });
     const marker = JSON.stringify(CONTRACT_STUB_MARKER);
     const httpMethod = entryKind === "http_route" ? /^(GET|POST|PUT|PATCH|DELETE)\s+/i.exec(spec.entryPoint.trim())?.[1]?.toUpperCase() ?? "GET" : null;
     const stubExport = spec.exportName ?? httpMethod;
@@ -43374,7 +43518,7 @@ function materializeContractStubs(checkoutPath, checks) {
     ].join("\n") : `// Contract stub generated by the harness for red-before-green proof.
 throw new Error(${marker});
 `;
-    fs32.writeFileSync(target, source, "utf8");
+    fs33.writeFileSync(target, source, "utf8");
     created.push(relative.replaceAll("\\", "/"));
   }
   return created;
@@ -43757,8 +43901,8 @@ function stackOverviewOf(stateDb, title, projectKind) {
 
 // dist/execution/build-coordinator-loop.js
 import { spawnSync as spawnSync8 } from "node:child_process";
-import os10 from "node:os";
-import path51 from "node:path";
+import os11 from "node:os";
+import path52 from "node:path";
 import { repoProfile as repoProfile2 } from "@ef-harness/brownfield";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import { agentSlotsFor } from "@ef-harness/sandbox";
@@ -43766,24 +43910,24 @@ import { GitWorkspace as GitWorkspace3, NodeCommandRunner, Phase0ExecutionContro
 
 // dist/brownfield/repo-baseline-runner.js
 import { execFile as execFile3 } from "node:child_process";
-import fs34, { promises as fsp } from "node:fs";
-import os9 from "node:os";
-import path50 from "node:path";
+import fs35, { promises as fsp } from "node:fs";
+import os10 from "node:os";
+import path51 from "node:path";
 import { promisify } from "node:util";
 import { repoProfile } from "@ef-harness/brownfield";
 
 // dist/brownfield/isolated-copy.js
 import { spawn as spawn9 } from "node:child_process";
-import { promises as fs33 } from "node:fs";
-import path49 from "node:path";
+import { promises as fs34 } from "node:fs";
+import path50 from "node:path";
 function cancelledError() {
   const error = new Error("isolated copy cancelled");
   error.name = "AbortError";
   return error;
 }
 function isInside(child, parent) {
-  const relative = path49.relative(parent, child);
-  return relative === "" || !relative.startsWith("..") && !path49.isAbsolute(relative);
+  const relative = path50.relative(parent, child);
+  return relative === "" || !relative.startsWith("..") && !path50.isAbsolute(relative);
 }
 function runGitNoShell(gitBinary, args, cwd, signal) {
   return new Promise((resolve, reject) => {
@@ -43821,20 +43965,20 @@ function runGitNoShell(gitBinary, args, cwd, signal) {
   });
 }
 async function createIsolatedCopy(options) {
-  const source = path49.resolve(options.sourceRepo);
-  const parent = path49.resolve(options.parentDir);
+  const source = path50.resolve(options.sourceRepo);
+  const parent = path50.resolve(options.parentDir);
   if (isInside(parent, source)) {
     throw new Error("isolated copy parentDir must be outside the source repository");
   }
   const gitBinary = options.gitBinary ?? (await resolveGitBinary()).gitPath;
   if (options.signal?.aborted)
     throw cancelledError();
-  await fs33.mkdir(parent, { recursive: true });
-  const containerDir = await fs33.mkdtemp(path49.join(parent, "ef-copy-"));
-  const copyPath = path49.join(containerDir, "repo");
+  await fs34.mkdir(parent, { recursive: true });
+  const containerDir = await fs34.mkdtemp(path50.join(parent, "ef-copy-"));
+  const copyPath = path50.join(containerDir, "repo");
   let removal = null;
   const dispose = () => {
-    removal ??= fs33.rm(containerDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removal ??= fs34.rm(containerDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     return removal;
   };
   try {
@@ -43852,7 +43996,7 @@ var execFileAsync = promisify(execFile3);
 var KINDS = ["typecheck", "build", "lint", "test"];
 function readScripts(repoPath) {
   try {
-    const text8 = fs34.readFileSync(path50.join(repoPath, "package.json"), "utf8");
+    const text8 = fs35.readFileSync(path51.join(repoPath, "package.json"), "utf8");
     const json = JSON.parse(text8);
     return {
       scripts: json.scripts ?? {},
@@ -43886,15 +44030,15 @@ async function overlayWorkingTreeEdits(sourceRepo, copyRoot) {
     if (isRenameOrCopy)
       i73 += 1;
     if (code.includes("R") && origRel && !isInternalPath(origRel)) {
-      await fsp.rm(path50.join(copyRoot, origRel), { recursive: true, force: true });
+      await fsp.rm(path51.join(copyRoot, origRel), { recursive: true, force: true });
     }
     if (!rel || isInternalPath(rel))
       continue;
-    const src = path50.join(sourceRepo, rel);
-    const dst = path50.join(copyRoot, rel);
+    const src = path51.join(sourceRepo, rel);
+    const dst = path51.join(copyRoot, rel);
     const stat3 = await fsp.lstat(src).catch(() => null);
     if (stat3?.isFile()) {
-      await fsp.mkdir(path50.dirname(dst), { recursive: true });
+      await fsp.mkdir(path51.dirname(dst), { recursive: true });
       await fsp.copyFile(src, dst);
     } else if (stat3 === null) {
       await fsp.rm(dst, { recursive: true, force: true });
@@ -43920,7 +44064,7 @@ var RepoBaselineRunner = class {
     if (planned.length === 0) {
       return { results: [], skipped: [{ id: "baseline", reason: "the repo declares no typecheck, build, lint or test script" }] };
     }
-    const checkoutHasDependencies = fs34.existsSync(path50.join(repoPath, "node_modules"));
+    const checkoutHasDependencies = fs35.existsSync(path51.join(repoPath, "node_modules"));
     if (declaresDependencies2 && !checkoutHasDependencies) {
       return {
         results: [],
@@ -43930,13 +44074,13 @@ var RepoBaselineRunner = class {
         }))
       };
     }
-    const parentDir = this.options.copyParentDir ?? os9.tmpdir();
+    const parentDir = this.options.copyParentDir ?? os10.tmpdir();
     const copy2 = await createIsolatedCopy({ sourceRepo: repoPath, commitSha: "HEAD", parentDir });
     const results = [];
     try {
       await overlayWorkingTreeEdits(repoPath, copy2.path);
       if (checkoutHasDependencies) {
-        await fsp.cp(path50.join(repoPath, "node_modules"), path50.join(copy2.path, "node_modules"), { recursive: true });
+        await fsp.cp(path51.join(repoPath, "node_modules"), path51.join(copy2.path, "node_modules"), { recursive: true });
       }
       for (const item of planned) {
         const outcome = await this.options.commands.run({ id: item.kind, display: item.display, argv: item.argv, timeoutMs: this.options.timeoutMs ?? 3e5 }, copy2.path);
@@ -43961,7 +44105,7 @@ var RepoBaselineRunner = class {
     const baseline = this.options.profile.baselineCommit;
     if (baseline === null)
       return false;
-    if (fs34.existsSync(path50.join(repoPath, "node_modules")))
+    if (fs35.existsSync(path51.join(repoPath, "node_modules")))
       return false;
     let baselineCopy = null;
     try {
@@ -44031,12 +44175,12 @@ async function executeBuildLoop(self, runtime, options) {
   self.opts.projectRuntime.setPhase("building");
   await self.ensureGitIntegrationRepo(runtime.workspaceDir);
   const projectData = projectDataDirOf(runtime);
-  const git3 = new GitWorkspace3(runtime.workspaceDir, path51.join(projectData, "slots"), {
+  const git4 = new GitWorkspace3(runtime.workspaceDir, path52.join(projectData, "slots"), {
     storeRoot: dependencyStoreRootOf3(projectData),
     capacity: currentAgentSlots
   });
-  git3.sweepAttemptBranches(self.attemptBranches.names());
-  git3.sweepLeftoverRemovals();
+  git4.sweepAttemptBranches(self.attemptBranches.names());
+  git4.sweepLeftoverRemovals();
   const planSnapshot = self.opts.pipelineOrchestrator.readPlanSnapshot(runtime.stateDb);
   if (!options.skipPhase0) {
     gate0Result = await self.runPhase0IfNeeded(runtime, planSnapshot);
@@ -44093,7 +44237,7 @@ async function executeBuildLoop(self, runtime, options) {
   const queued = /* @__PURE__ */ new Set();
   try {
     while (!self.paused && !self.stopped) {
-      await prepareProject(self, runtime, git3);
+      await prepareProject(self, runtime, git4);
       const allTasks = self.loadWaveTasks(runtime.stateDb);
       const activeHolds = self.loadActiveHolds(runtime.stateDb);
       for (const heldId of activeHolds)
@@ -44109,7 +44253,7 @@ async function executeBuildLoop(self, runtime, options) {
       const runnable = pendingTasks.filter((t4) => !activeHolds.has(t4.taskId) && !running.has(t4.taskId) && !parked.has(t4.taskId));
       if (runnable.length === 0 && running.size === 0)
         break;
-      const baseCommitSha = git3.head("harness/integration");
+      const baseCommitSha = git4.head("harness/integration");
       const graph = buildScheduleGraph(allTasks, baseCommitSha);
       const heldRecords = [.../* @__PURE__ */ new Set([...activeHolds, ...running.keys(), ...parked])].map((taskId) => ({
         taskId,
@@ -44285,7 +44429,7 @@ async function executeBuildLoop(self, runtime, options) {
       for (const { task, grantId, brokerGrantId } of admittedTasks) {
         const done2 = (async () => {
           try {
-            return await self.runSingleTask(runtime, git3, governor, probe, task, options, retryCounts);
+            return await self.runSingleTask(runtime, git4, governor, probe, task, options, retryCounts);
           } finally {
             if (multiProjectBroker && brokerGrantId) {
               try {
@@ -44318,7 +44462,7 @@ async function executeBuildLoop(self, runtime, options) {
   }
   let unlandedFeatures = {};
   if (!self.paused && !self.stopped && acceptedTaskIds.length > 0) {
-    const landing = await self.landAcceptedFeatures(runtime, git3, self.loadWaveTasks(runtime.stateDb), acceptedTaskIds);
+    const landing = await self.landAcceptedFeatures(runtime, git4, self.loadWaveTasks(runtime.stateDb), acceptedTaskIds);
     for (const [featureId, sha] of Object.entries(landing.landed)) {
       for (const task of self.loadWaveTasks(runtime.stateDb)) {
         if (task.featureId === featureId && acceptedTaskIds.includes(task.taskId)) {
@@ -44335,12 +44479,12 @@ async function executeBuildLoop(self, runtime, options) {
         }
       ]);
     }
-    git3.sweepAttemptBranches(attemptRefsToKeep(git3.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))));
+    git4.sweepAttemptBranches(attemptRefsToKeep(git4.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))));
   }
   let finalPhaseStatus = self.stopped ? "stopped" : self.paused ? "paused" : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0 ? "failed" : "completed";
   if (finalPhaseStatus === "completed")
-    await prepareProject(self, runtime, git3);
-  const finalAudit = finalPhaseStatus === "completed" ? await self.completionAudit(runtime, git3, integrationCommits, planSnapshot.projectKind, options) : {
+    await prepareProject(self, runtime, git4);
+  const finalAudit = finalPhaseStatus === "completed" ? await self.completionAudit(runtime, git4, integrationCommits, planSnapshot.projectKind, options) : {
     ran: false,
     runId: null,
     reason: `completion wave did not run: build status is ${finalPhaseStatus}`
@@ -44400,7 +44544,7 @@ async function runPhase0IfNeeded(self, runtime, planSnapshot) {
   if (existingGate === "gate0_pass")
     return null;
   const dataDir = projectDataDirOf(runtime);
-  const integrationWorktree = path51.join(dataDir, "phase0-integration");
+  const integrationWorktree = path52.join(dataDir, "phase0-integration");
   removeDirectoryWithRetry(integrationWorktree);
   const added = spawnSync8("git", [
     "-C",
@@ -44437,8 +44581,8 @@ async function runPhase0IfNeeded(self, runtime, planSnapshot) {
   const commandRunner = existingRepo ? new NodeCommandRunner() : null;
   const stack = await createPhase0Stack({
     root: phase0Root,
-    statePath: path51.join(dataDir, "phase0-state.json"),
-    slotsRoot: path51.join(dataDir, "phase0-slots"),
+    statePath: path52.join(dataDir, "phase0-state.json"),
+    slotsRoot: path52.join(dataDir, "phase0-slots"),
     initRepo: false,
     baseline: existingRepo && commandRunner ? new RepoBaselineRunner({ commands: commandRunner, profile: existingRepo }) : null,
     now: self.now,
@@ -44476,7 +44620,7 @@ async function runPhase0IfNeeded(self, runtime, planSnapshot) {
 function currentAgentSlots() {
   const reserveRamMb = agentReserveRamMb();
   return agentSlotsFor({
-    freeRamMb: Math.floor(os10.freemem() / (1024 * 1024)),
+    freeRamMb: Math.floor(os11.freemem() / (1024 * 1024)),
     ...reserveRamMb === void 0 ? {} : { reserveRamMb }
   });
 }
@@ -44501,8 +44645,8 @@ function createBuildAuditRunner() {
 }
 
 // dist/execution/merge-agent.js
-import fs37 from "node:fs";
-import path54 from "node:path";
+import fs38 from "node:fs";
+import path55 from "node:path";
 
 // dist/execution/attempt-base.js
 import { spawnSync as spawnSync9 } from "node:child_process";
@@ -44512,7 +44656,7 @@ var IDENTITY = {
   GIT_COMMITTER_NAME: "Harness",
   GIT_COMMITTER_EMAIL: "harness@local.invalid"
 };
-function git(repo, args) {
+function git2(repo, args) {
   const result = spawnSync9("git", [...args], {
     cwd: repo,
     encoding: "utf8",
@@ -44523,26 +44667,26 @@ function git(repo, args) {
 }
 function composeAttemptBase(input) {
   const featureRef = `refs/heads/harness/f/${input.featureId}`;
-  let current = git(input.repo, ["rev-parse", "--verify", `${featureRef}^{commit}`]).out;
+  let current = git2(input.repo, ["rev-parse", "--verify", `${featureRef}^{commit}`]).out;
   const others = [
     "refs/heads/harness/integration",
     ...[...new Set(input.dependencyFeatureIds)].filter((id) => id !== input.featureId).sort().map((id) => `refs/heads/harness/f/${id}`)
   ];
   for (const ref of others) {
-    const other = git(input.repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    const other = git2(input.repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (other.status !== 0)
       continue;
-    if (git(input.repo, ["merge-base", "--is-ancestor", other.out, current]).status === 0)
+    if (git2(input.repo, ["merge-base", "--is-ancestor", other.out, current]).status === 0)
       continue;
-    if (git(input.repo, ["merge-base", "--is-ancestor", current, other.out]).status === 0) {
+    if (git2(input.repo, ["merge-base", "--is-ancestor", current, other.out]).status === 0) {
       current = other.out;
       continue;
     }
-    const tree = git(input.repo, ["merge-tree", "--write-tree", current, other.out]);
+    const tree = git2(input.repo, ["merge-tree", "--write-tree", current, other.out]);
     if (tree.status !== 0)
       return { ok: false, conflictWith: ref, partialSha: current };
     const treeSha = tree.out.split(/\r?\n/)[0] ?? "";
-    const commit = git(input.repo, ["commit-tree", treeSha, "-p", current, "-p", other.out, "-m", `base: merge ${ref}`]);
+    const commit = git2(input.repo, ["commit-tree", treeSha, "-p", current, "-p", other.out, "-m", `base: merge ${ref}`]);
     if (commit.status !== 0)
       return { ok: false, conflictWith: ref, partialSha: current };
     current = commit.out;
@@ -44590,8 +44734,8 @@ function landingOrder(tasks, acceptedTaskIds) {
 // dist/execution/native-worker-driver.js
 import { execFileSync } from "node:child_process";
 import crypto11 from "node:crypto";
-import fs36 from "node:fs";
-import path53 from "node:path";
+import fs37 from "node:fs";
+import path54 from "node:path";
 
 // dist/execution/knowledge-call-observer.js
 import { randomUUID as randomUUID5 } from "node:crypto";
@@ -44877,8 +45021,8 @@ function fileWorkerNote(stateDb, note) {
 init_usage_and_keys();
 
 // dist/brownfield/baseline-debt.js
-import fs35 from "node:fs";
-import path52 from "node:path";
+import fs36 from "node:fs";
+import path53 from "node:path";
 import { l1Codemap } from "@ef-harness/brownfield";
 var SCANNED_EXTENSIONS = /\.(tsx?|jsx?|mjs|cjs|py|go|rs)$/i;
 var MAX_FILE_BYTES = 512 * 1024;
@@ -44890,16 +45034,16 @@ function scanBaselineDebt(input) {
   for (const rel of input.candidatePaths) {
     if (!SCANNED_EXTENSIONS.test(rel))
       continue;
-    const abs = path52.join(input.root, rel);
+    const abs = path53.join(input.root, rel);
     let stat3;
     try {
-      stat3 = fs35.statSync(abs);
+      stat3 = fs36.statSync(abs);
     } catch {
       continue;
     }
     if (!stat3.isFile() || stat3.size > MAX_FILE_BYTES)
       continue;
-    const content = fs35.readFileSync(abs, "utf8");
+    const content = fs36.readFileSync(abs, "utf8");
     if (filter.shouldSkip(rel, content, stat3.size).skip)
       continue;
     files.push({ path: rel, content });
@@ -45622,9 +45766,9 @@ ${input.brief}`,
     reader: {
       async readFile(requestedPath, range) {
         const result = fileReader.readFile(requestedPath, range ?? void 0);
-        const abs = path53.resolve(input.worktreePath, result.relativePath);
-        if (fs36.existsSync(abs)) {
-          readCache.note(input.attemptId, result.relativePath, fs36.readFileSync(abs, "utf8"));
+        const abs = path54.resolve(input.worktreePath, result.relativePath);
+        if (fs37.existsSync(abs)) {
+          readCache.note(input.attemptId, result.relativePath, fs37.readFileSync(abs, "utf8"));
         }
         const text8 = result.lines.map((l8) => `${String(l8.lineNumber).padStart(4, "0")}: ${l8.text}`).join("\n");
         return makeToolBody({
@@ -45851,43 +45995,43 @@ function requiredExports(base, ours, theirs) {
   const right = exportNames(theirs);
   return [.../* @__PURE__ */ new Set([...left, ...right])].filter((name) => !before.has(name) || left.has(name) && right.has(name));
 }
-async function composeWithMergeAgent(self, runtime, git3, input) {
+async function composeWithMergeAgent(self, runtime, git4, input) {
   const run2 = self.mergeChain.then(async () => {
     const rounds = input.dependencyFeatureIds.length + 2;
-    let base = composeAttemptBase({ repo: git3.repo, ...input });
+    let base = composeAttemptBase({ repo: git4.repo, ...input });
     for (let round = 0; !base.ok && round < rounds; round += 1) {
-      if (!await resolveConflict(self, runtime, git3, input.featureId, base.partialSha, base.conflictWith))
+      if (!await resolveConflict(self, runtime, git4, input.featureId, base.partialSha, base.conflictWith))
         break;
-      base = composeAttemptBase({ repo: git3.repo, ...input });
+      base = composeAttemptBase({ repo: git4.repo, ...input });
     }
     return base;
   });
   self.mergeChain = run2.catch(() => void 0);
   return run2;
 }
-async function resolveConflict(self, runtime, git3, featureId, ours, theirsRef) {
-  const theirs = git3.head(theirsRef);
+async function resolveConflict(self, runtime, git4, featureId, ours, theirsRef) {
+  const theirs = git4.head(theirsRef);
   const key = `${featureId}:${ours}:${theirs}`;
   if (self.failedMerges.has(key))
     return false;
   const featureRef = `refs/heads/harness/f/${featureId}`;
-  const featureTip = git3.head(featureRef);
+  const featureTip = git4.head(featureRef);
   const tasks = self.loadWaveTasks(runtime.stateDb);
   let problem = "";
   for (let attempt = 1; attempt <= TRIES; attempt += 1) {
     if (self.paused || self.stopped)
       return false;
     const attemptId = `att-merge-${randomHex(4)}`;
-    const slot = await git3.checkout(ours, `merge-${attemptId}`);
+    const slot = await git4.checkout(ours, `merge-${attemptId}`);
     try {
-      git(slot, ["merge", "--no-commit", "--no-ff", theirs]);
-      const files = lines(git(slot, ["diff", "--name-only", "--diff-filter=U"]).out);
+      git2(slot, ["merge", "--no-commit", "--no-ff", theirs]);
+      const files = lines(git2(slot, ["diff", "--name-only", "--diff-filter=U"]).out);
       if (files.length === 0) {
         problem = "git refused the merge without naming a conflicted file";
         break;
       }
       const stage = (n4, file) => {
-        const shown = git(slot, ["show", `:${n4}:${file}`]);
+        const shown = git2(slot, ["show", `:${n4}:${file}`]);
         return shown.status === 0 ? shown.out : null;
       };
       const required = /* @__PURE__ */ new Map();
@@ -45910,23 +46054,23 @@ async function resolveConflict(self, runtime, git3, featureId, ours, theirsRef) 
       self.emit([{ type: "build.merge_started", payload: { featureId, with: theirsRef, files, attempt } }]);
       const brief = [mergeBrief(files, related, problem), decisionSection(runtime.stateDb, featureId)].filter(Boolean).join("\n\n");
       recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, ours);
-      await runMergeWorker(self, runtime, git3, { owner, attemptId, slot, ours, brief, files });
+      await runMergeWorker(self, runtime, git4, { owner, attemptId, slot, ours, brief, files });
       const resolved = snapshot(slot);
       problem = judge(slot, handedOver, resolved, files, required);
       let merged = "";
       if (problem === "") {
         const message = `merge: ${theirsRef.replace("refs/heads/", "")} into ${featureId}`;
-        const commit = git(slot, ["commit-tree", resolved, "-p", ours, "-p", theirs, "-m", message]);
+        const commit = git2(slot, ["commit-tree", resolved, "-p", ours, "-p", theirs, "-m", message]);
         if (commit.status !== 0)
           problem = "the merge could not be committed";
         else
           merged = commit.out;
       }
       if (problem === "")
-        problem = await failingCheck(self, runtime, git3, related, featureId, merged);
+        problem = await failingCheck(self, runtime, git4, related, featureId, merged);
       finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
       if (problem === "") {
-        git(git3.repo, ["update-ref", featureRef, merged, featureTip]);
+        git2(git4.repo, ["update-ref", featureRef, merged, featureTip]);
         self.emit([{ type: "build.merge_resolved", payload: { featureId, with: theirsRef, files, sha: merged } }]);
         return true;
       }
@@ -45936,7 +46080,7 @@ async function resolveConflict(self, runtime, git3, featureId, ours, theirsRef) 
       finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
       self.emit([{ type: "build.merge_rejected", payload: { featureId, with: theirsRef, attempt, problem } }]);
     } finally {
-      git3.removeSlot(slot);
+      git4.removeSlot(slot);
     }
   }
   self.failedMerges.add(key);
@@ -45944,18 +46088,18 @@ async function resolveConflict(self, runtime, git3, featureId, ours, theirsRef) 
   return false;
 }
 function snapshot(slot) {
-  git(slot, ["add", "-A"]);
-  return git(slot, ["write-tree"]).out;
+  git2(slot, ["add", "-A"]);
+  return git2(slot, ["write-tree"]).out;
 }
 function judge(slot, handedOver, resolved, files, required) {
-  const touched = lines(git(slot, ["diff", "--name-only", handedOver, resolved]).out).filter((file) => !files.includes(file));
+  const touched = lines(git2(slot, ["diff", "--name-only", handedOver, resolved]).out).filter((file) => !files.includes(file));
   if (touched.length > 0)
     return `changed files outside the conflict: ${touched.join(", ")}`;
   for (const file of files) {
-    const absolute = path54.join(slot, ...file.split("/"));
-    if (!fs37.existsSync(absolute))
+    const absolute = path55.join(slot, ...file.split("/"));
+    if (!fs38.existsSync(absolute))
       return `${file} was removed`;
-    const text8 = fs37.readFileSync(absolute, "utf8");
+    const text8 = fs38.readFileSync(absolute, "utf8");
     if (MARKERS2.test(text8))
       return `${file} still has conflict markers`;
     const have = exportNames(text8);
@@ -45965,13 +46109,13 @@ function judge(slot, handedOver, resolved, files, required) {
   }
   return "";
 }
-async function failingCheck(self, runtime, git3, related, featureId, merged) {
+async function failingCheck(self, runtime, git4, related, featureId, merged) {
   if (related.length === 0)
     return "";
   const all = self.loadWaveTasks(runtime.stateDb);
   const complete = (id) => all.filter((task) => task.featureId === id).every((task) => DONE.has(task.state));
   const sandbox = await self.createCheckSandbox(runtime);
-  const slot = await git3.checkout(merged, `merge-check-${randomHex(4)}`);
+  const slot = await git4.checkout(merged, `merge-check-${randomHex(4)}`);
   try {
     for (const task of related) {
       const plan = collectAcceptancePlan({
@@ -45990,10 +46134,10 @@ async function failingCheck(self, runtime, git3, related, featureId, merged) {
     }
     return "";
   } finally {
-    git3.removeSlot(slot);
+    git4.removeSlot(slot);
   }
 }
-async function runMergeWorker(self, runtime, git3, input) {
+async function runMergeWorker(self, runtime, git4, input) {
   const options = self.runOptions ?? {};
   const handoff = {
     taskId: `merge:${input.owner.featureId}`,
@@ -46023,7 +46167,7 @@ async function runMergeWorker(self, runtime, git3, input) {
   await runNativeWorkerLoopAttempt({
     stateDb: runtime.stateDb,
     telemetryDb: runtime.telemetryDb,
-    git: git3,
+    git: git4,
     sandboxEngine: sandbox.engine,
     sandboxArtifacts: sandbox.artifacts,
     worktreePath: input.slot,
@@ -46089,8 +46233,8 @@ function lines(output) {
 
 // dist/execution/build-coordinator-task.js
 import crypto12 from "node:crypto";
-import fs42 from "node:fs";
-import path58 from "node:path";
+import fs43 from "node:fs";
+import path59 from "node:path";
 import { ThreePoolCapacityScheduler as ThreePoolCapacityScheduler2 } from "@ef-harness/governor";
 import { GitWorkspace as GitWorkspace4 } from "@ef-harness/planner";
 import { opencode as opencode5 } from "@ef-harness/runtime-adapters";
@@ -46101,21 +46245,21 @@ import { repoProfile as repoProfile5 } from "@ef-harness/brownfield";
 
 // dist/brownfield/brownfield-service.js
 import { createHash as createHash21 } from "node:crypto";
-import fs41 from "node:fs";
-import path57 from "node:path";
-import { l0Scan as l0Scan4, l1Codemap as l1Codemap3, l2Cards, opening, repoProfile as repoProfile4, xray as xray2 } from "@ef-harness/brownfield";
+import fs42 from "node:fs";
+import path58 from "node:path";
+import { l0Scan as l0Scan5, l1Codemap as l1Codemap3, l2Cards, opening, repoProfile as repoProfile4, xray as xray2 } from "@ef-harness/brownfield";
 import { CodeIndexDb, bindKnowledgeGraph as bindKnowledgeGraph5, bindNameRegistry } from "@ef-harness/db";
 
 // dist/brownfield/baseline-test-health.js
 import { createHash as createHash19, randomUUID as randomUUID6 } from "node:crypto";
-import fs38 from "node:fs";
-import path55 from "node:path";
-import { l0Scan as l0Scan2, repoProfile as repoProfile3, testHealth } from "@ef-harness/brownfield";
+import fs39 from "node:fs";
+import path56 from "node:path";
+import { l0Scan as l0Scan3, repoProfile as repoProfile3, testHealth } from "@ef-harness/brownfield";
 import { ATTEMPT_ROOT_SENTINEL, HarnessRunEngine as HarnessRunEngine3, attemptLayout, checkoutAttemptFolder, createHostSandboxSelector as createHostSandboxSelector3, disposeAttemptFolder } from "@ef-harness/sandbox";
 function ensureBrownfieldAttemptRoot(root) {
-  fs38.mkdirSync(root, { recursive: true });
+  fs39.mkdirSync(root, { recursive: true });
   try {
-    fs38.writeFileSync(path55.join(root, ATTEMPT_ROOT_SENTINEL), "ef-harness attempt root: created by the app\n", { flag: "wx" });
+    fs39.writeFileSync(path56.join(root, ATTEMPT_ROOT_SENTINEL), "ef-harness attempt root: created by the app\n", { flag: "wx" });
   } catch (error) {
     if (error.code !== "EEXIST")
       throw error;
@@ -46145,7 +46289,7 @@ function resolveBaselineCommand(argv, nodePath = process.execPath) {
 }
 function declaresDependencies(repoRoot) {
   try {
-    const json = JSON.parse(fs38.readFileSync(path55.join(repoRoot, "package.json"), "utf8"));
+    const json = JSON.parse(fs39.readFileSync(path56.join(repoRoot, "package.json"), "utf8"));
     return Object.keys(json.dependencies ?? {}).length + Object.keys(json.devDependencies ?? {}).length > 0;
   } catch {
     return false;
@@ -46196,7 +46340,7 @@ function createWorktreeInspector(runner) {
     },
     async hashFile(root, relativePath) {
       try {
-        return createHash19("sha256").update(fs38.readFileSync(path55.join(root, relativePath))).digest("hex");
+        return createHash19("sha256").update(fs39.readFileSync(path56.join(root, relativePath))).digest("hex");
       } catch {
         return null;
       }
@@ -46245,13 +46389,13 @@ function createBaselineTestHealthPort(wiring) {
         }
       };
       try {
-        const runner = wiring.git ?? l0Scan2.createMinGitRepoInspector().runner;
+        const runner = wiring.git ?? l0Scan3.createMinGitRepoInspector().runner;
         let baseHarness = wiring.harness;
         if (!baseHarness) {
-          const artifactRoot = path55.join(path55.dirname(wiring.worktreeRoot), "brownfield-artifacts");
-          fs38.mkdirSync(artifactRoot, { recursive: true });
+          const artifactRoot = path56.join(path56.dirname(wiring.worktreeRoot), "brownfield-artifacts");
+          fs39.mkdirSync(artifactRoot, { recursive: true });
           engine = new HarnessRunEngine3({
-            telemetryDbPath: path55.join(artifactRoot, "telemetry.db"),
+            telemetryDbPath: path56.join(artifactRoot, "telemetry.db"),
             artifactRoot,
             isolation: createHostSandboxSelector3({ settings: { pinTierDForLinuxParity: false } })
           });
@@ -46338,9 +46482,9 @@ function withBaselineGreen(profile, green) {
 
 // dist/brownfield/workspace-git.js
 import { createHash as createHash20 } from "node:crypto";
-import fs39 from "node:fs";
-import path56 from "node:path";
-import { l0Scan as l0Scan3 } from "@ef-harness/brownfield";
+import fs40 from "node:fs";
+import path57 from "node:path";
+import { l0Scan as l0Scan4 } from "@ef-harness/brownfield";
 function statusPaths(stdout) {
   const paths = /* @__PURE__ */ new Set();
   for (const line of stdout.split(/\r?\n/)) {
@@ -46362,10 +46506,10 @@ function hashDirty(root, dirtyPaths) {
     hash.update(rel);
     hash.update("\0");
     try {
-      const abs = path56.join(root, rel);
-      const stat3 = fs39.statSync(abs);
+      const abs = path57.join(root, rel);
+      const stat3 = fs40.statSync(abs);
       if (stat3.isFile())
-        hash.update(fs39.readFileSync(abs));
+        hash.update(fs40.readFileSync(abs));
     } catch {
       hash.update("<deleted>");
     }
@@ -46373,7 +46517,7 @@ function hashDirty(root, dirtyPaths) {
   }
   return hash.digest("hex");
 }
-function createWorkspaceGit(runner = l0Scan3.createMinGitRepoInspector().runner) {
+function createWorkspaceGit(runner = l0Scan4.createMinGitRepoInspector().runner) {
   const out = (root, args) => {
     const result = runner.run(args, root);
     return result.exitCode === 0 ? result.stdout : null;
@@ -46417,7 +46561,7 @@ function createWorkspaceGit(runner = l0Scan3.createMinGitRepoInspector().runner)
 }
 
 // dist/brownfield/xray-service.js
-import fs40 from "node:fs";
+import fs41 from "node:fs";
 import { l1Codemap as l1Codemap2, xray } from "@ef-harness/brownfield";
 import { bindKnowledgeGraph as bindKnowledgeGraph4 } from "@ef-harness/db";
 var BROWNFIELD_XRAY_META_KEY = "brownfield.xray";
@@ -46450,7 +46594,7 @@ function readBrownfieldXray(stateDb) {
 function buildAndPersistXray(input) {
   const { stateDb, codeIndexPath, indexKey } = input;
   const files = [];
-  if (fs40.existsSync(codeIndexPath)) {
+  if (fs41.existsSync(codeIndexPath)) {
     const codeMap = new l1Codemap2.CodeIndexCodeMap(codeIndexPath);
     for (const filePath of codeMap.listFiles(indexKey)) {
       const symbols = codeMap.symbolsForPath(indexKey, filePath);
@@ -46896,8 +47040,8 @@ var BrownfieldService = class {
         emit("brownfield.index.completed", { projectId, indexKey, mode: "full", indexedFiles: result.indexedFiles, skippedFiles: result.skippedFiles });
         return { kind: "full", indexedFiles: result.indexedFiles };
       }
-      const present = changed.filter((rel) => SOURCE_FILE.test(rel) && fs41.existsSync(path57.join(workspaceDir, rel)));
-      const deleted = changed.filter((rel) => SOURCE_FILE.test(rel) && !fs41.existsSync(path57.join(workspaceDir, rel)));
+      const present = changed.filter((rel) => SOURCE_FILE.test(rel) && fs42.existsSync(path58.join(workspaceDir, rel)));
+      const deleted = changed.filter((rel) => SOURCE_FILE.test(rel) && !fs42.existsSync(path58.join(workspaceDir, rel)));
       const db = new l1Codemap3.CodeIndexDatabase(codeIndexPath);
       try {
         db.cloneCommit(previous.indexKey, indexKey);
@@ -46944,7 +47088,7 @@ var BrownfieldService = class {
     }
   }
   indexHas(indexKey) {
-    if (!fs41.existsSync(this.options.codeIndexPath))
+    if (!fs42.existsSync(this.options.codeIndexPath))
       return false;
     const db = new l1Codemap3.CodeIndexDatabase(this.options.codeIndexPath);
     try {
@@ -47067,7 +47211,7 @@ ${String(profile.baselineCommit)}`).digest("hex");
   /** What the repo holds today, from the L0 scan (cached by HEAD and dirty state). */
   observeNames() {
     const { workspaceDir, stateDb } = this.options;
-    const scanner = new l0Scan4.BrownfieldL0RepoScanner({
+    const scanner = new l0Scan5.BrownfieldL0RepoScanner({
       graph: { upsertObservedNode: () => void 0, listObserved: () => [] },
       meta: { get: (key) => stateDb.getMeta(key), set: (key, value) => stateDb.setMeta(key, value) }
     });
@@ -47082,7 +47226,7 @@ ${String(profile.baselineCommit)}`).digest("hex");
       if (!ASSET_FILE.test(rel) || !ASSET_ROOTS.some((root) => rel.startsWith(root)))
         continue;
       try {
-        assets.push({ path: rel, bytes: fs41.statSync(path57.join(workspaceDir, rel)).size });
+        assets.push({ path: rel, bytes: fs42.statSync(path58.join(workspaceDir, rel)).size });
       } catch {
       }
       if (assets.length >= MAX_ASSETS)
@@ -47105,7 +47249,7 @@ ${String(profile.baselineCommit)}`).digest("hex");
   // ---- conventions ---------------------------------------------------------------------------
   recordConventions() {
     const { workspaceDir, stateDb, emit, projectId } = this.options;
-    const scanner = new l0Scan4.BrownfieldL0RepoScanner({
+    const scanner = new l0Scan5.BrownfieldL0RepoScanner({
       graph: { upsertObservedNode: () => void 0, listObserved: () => [] },
       meta: { get: (key) => stateDb.getMeta(key), set: (key, value) => stateDb.setMeta(key, value) }
     });
@@ -47209,7 +47353,7 @@ ${String(profile.baselineCommit)}`).digest("hex");
     const churn = this.git.churnByPath(workspaceDir);
     const scripts = /* @__PURE__ */ new Set();
     try {
-      const pkg = JSON.parse(fs41.readFileSync(path57.join(workspaceDir, "package.json"), "utf8"));
+      const pkg = JSON.parse(fs42.readFileSync(path58.join(workspaceDir, "package.json"), "utf8"));
       for (const name of Object.keys(pkg.scripts ?? {}))
         scripts.add(name);
     } catch {
@@ -47264,14 +47408,14 @@ ${String(profile.baselineCommit)}`).digest("hex");
   }
   readWorkspaceText(rel) {
     try {
-      return fs41.readFileSync(path57.join(this.options.workspaceDir, rel), "utf8");
+      return fs42.readFileSync(path58.join(this.options.workspaceDir, rel), "utf8");
     } catch {
       return null;
     }
   }
   mtime(rel) {
     try {
-      return fs41.statSync(path57.join(this.options.workspaceDir, rel)).mtimeMs;
+      return fs42.statSync(path58.join(this.options.workspaceDir, rel)).mtimeMs;
     } catch {
       return null;
     }
@@ -47353,7 +47497,7 @@ async function attemptConnection(self, runtime, attemptId, task, attemptNumber) 
   } : baseConnection;
   return { keyInfo, baseConnection, workerModel, workerEffort, connection };
 }
-async function runSingleTask(self, runtime, git3, governor, probe, task, options, retryCounts) {
+async function runSingleTask(self, runtime, git4, governor, probe, task, options, retryCounts) {
   if (self.paused || self.stopped || self.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
     self.emit([
       {
@@ -47375,8 +47519,8 @@ async function runSingleTask(self, runtime, git3, governor, probe, task, options
   const attemptNumber = (retryCounts.get(task.taskId) ?? 0) + 1;
   retryCounts.set(task.taskId, attemptNumber);
   const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
-  self.ensureFeatureBranch(git3, task.featureId, git3.head("harness/integration"));
-  const base = await composeWithMergeAgent(self, runtime, git3, {
+  self.ensureFeatureBranch(git4, task.featureId, git4.head("harness/integration"));
+  const base = await composeWithMergeAgent(self, runtime, git4, {
     featureId: task.featureId,
     dependencyFeatureIds: self.loadWaveTasks(runtime.stateDb).filter((other) => task.dependsOn.includes(other.taskId)).map((other) => other.featureId)
   });
@@ -47398,16 +47542,16 @@ async function runSingleTask(self, runtime, git3, governor, probe, task, options
     executionRole: "worker",
     needsHeavyLane: false
   }) : null;
-  const configDir = path58.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
+  const configDir = path59.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
   let worktreePath = "";
   let keepBranch = false;
   let releaseMcp = null;
   const adapterRef = { current: null };
   let sessionId = null;
   try {
-    git3.branch(branchName, baseCommitSha);
-    worktreePath = await git3.checkout(branchName, slotName);
-    const population = git3.populationFor(worktreePath);
+    git4.branch(branchName, baseCommitSha);
+    worktreePath = await git4.checkout(branchName, slotName);
+    const population = git4.populationFor(worktreePath);
     if (population !== null && population.manager !== null && population.method !== "pool-hit") {
       self.emit([
         {
@@ -47424,10 +47568,10 @@ async function runSingleTask(self, runtime, git3, governor, probe, task, options
     for (const scopeEntry of task.writeScope) {
       if (scopeEntry.includes("*"))
         continue;
-      const absoluteScope = path58.join(worktreePath, scopeEntry);
-      const scopeDirectory = path58.extname(absoluteScope) === "" ? absoluteScope : path58.dirname(absoluteScope);
+      const absoluteScope = path59.join(worktreePath, scopeEntry);
+      const scopeDirectory = path59.extname(absoluteScope) === "" ? absoluteScope : path59.dirname(absoluteScope);
       try {
-        fs42.mkdirSync(scopeDirectory, { recursive: true });
+        fs43.mkdirSync(scopeDirectory, { recursive: true });
       } catch {
       }
     }
@@ -47528,7 +47672,7 @@ async function runSingleTask(self, runtime, git3, governor, probe, task, options
     };
     if (probe.activeRuntime !== "worker-loop") {
       if (probe.activeRuntime === "opencode") {
-        fs42.mkdirSync(configDir, { recursive: true });
+        fs43.mkdirSync(configDir, { recursive: true });
       }
       const dispatched = await dispatchForeignRuntimeAttempt({
         runtime: probe.activeRuntime,
@@ -47672,7 +47816,7 @@ async function runSingleTask(self, runtime, git3, governor, probe, task, options
         await runNativeWorkerLoopAttempt({
           stateDb: runtime.stateDb,
           telemetryDb: runtime.telemetryDb,
-          git: git3,
+          git: git4,
           sandboxEngine: sandbox.engine,
           sandboxArtifacts: sandbox.artifacts,
           worktreePath,
@@ -47705,10 +47849,10 @@ async function runSingleTask(self, runtime, git3, governor, probe, task, options
           payload: { taskId: task.taskId, reason: holdReasonFor({ paused: self.paused, stopped: self.stopped }) }
         }
       ]);
-      git3.commitAll(worktreePath, `WIP checkpoint ${task.taskId} (${attemptId})`);
+      git4.commitAll(worktreePath, `WIP checkpoint ${task.taskId} (${attemptId})`);
       return { taskId: task.taskId, outcome: "held" };
     }
-    const candidateSha = git3.commitAll(worktreePath, `feat(${task.featureId}): ${task.title}
+    const candidateSha = git4.commitAll(worktreePath, `feat(${task.featureId}): ${task.title}
 
 EF-Feature: ${task.featureId}
 EF-Task: ${task.taskId}`);
@@ -47722,7 +47866,7 @@ EF-Task: ${task.taskId}`);
       self.activeSessions.delete(attemptId);
       return { taskId: task.taskId, outcome: "failed" };
     }
-    const { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(git3, baseCommitSha, candidateSha, worktreePath);
+    const { workspaceFiles, changedFiles, diffText } = readChangedWorkspaceFiles(git4, baseCommitSha, candidateSha, worktreePath);
     self.emitCodedFiles(runtime, worktreePath, task.title, changedFiles);
     self.recordCandidateAndDiff(runtime.stateDb, task.taskId, attemptId, candidateSha, diffText);
     self.updateTaskState(runtime.stateDb, task.taskId, "STATIC_AUDIT", attemptId, true);
@@ -47772,7 +47916,7 @@ EF-Task: ${task.taskId}`);
       let baseSlot = "";
       let verdict;
       try {
-        baseSlot = await git3.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
+        baseSlot = await git4.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
         verdict = await proveRedBeforeGreen({
           checks: plan.checks,
           runner: sandbox.runner,
@@ -47781,7 +47925,7 @@ EF-Task: ${task.taskId}`);
         });
       } finally {
         if (baseSlot.length > 0)
-          git3.removeSlot(baseSlot);
+          git4.removeSlot(baseSlot);
       }
       if (!verdict.ok) {
         const detail = `${verdict.reason}: ${verdict.detail}`;
@@ -47819,7 +47963,7 @@ EF-Task: ${task.taskId}`);
       ]);
     }
     self.updateTaskState(runtime.stateDb, task.taskId, "CLEAN_VERIFY", attemptId, true);
-    const verification = await self.verifyInCleanCheckout(runtime, git3, governor, task, attemptId, worktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, keyInfo ? [keyInfo.apiKey] : [], sandbox, explicitSpec.passCondition);
+    const verification = await self.verifyInCleanCheckout(runtime, git4, governor, task, attemptId, worktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, keyInfo ? [keyInfo.apiKey] : [], sandbox, explicitSpec.passCondition);
     self.emit([
       {
         type: "build.task_verified",
@@ -47891,13 +48035,13 @@ ${self.typeErrors.get(attemptId)}`] : []
     }
     if (worktreePath) {
       try {
-        git3.removeSlot(worktreePath);
+        git4.removeSlot(worktreePath);
       } catch {
       }
     }
     if (!keepBranch) {
       try {
-        git3.dropBranch(branchName);
+        git4.dropBranch(branchName);
       } catch {
       }
     }
@@ -48055,7 +48199,7 @@ function emitCodedFiles(self, runtime, worktreePath, taskTitle, changedFiles) {
   for (const file of changedFiles) {
     try {
       const relativePath = normalizePosixRel(file.path);
-      const filePath = path58.resolve(worktreePath, file.path);
+      const filePath = path59.resolve(worktreePath, file.path);
       self.opts.onActivity({
         type: "artifact.file_created",
         payload: {
@@ -48076,17 +48220,17 @@ function emitCodedFiles(self, runtime, worktreePath, taskTitle, changedFiles) {
 // dist/execution/build-coordinator-final-audit.js
 init_runtime_limits();
 init_exec_file_async();
-import fs44 from "node:fs";
-import path60 from "node:path";
+import fs45 from "node:fs";
+import path61 from "node:path";
 import { CompletionWaveController, DeterministicRepoAuditor, FinalAuditStore, InMemoryBudgetLedger, LiveRouteCrawler, ShardedFinalProjectAuditor, bindCompletenessGateStaticAudit, combineLayerA } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace6 } from "@ef-harness/planner";
 import { LocalBudgetLedger as LocalBudgetLedger2 } from "@ef-harness/providers";
 import { isUiProjectKind } from "@ef-harness/shared-contracts";
 
 // dist/execution/build-coordinator-verify.js
-import fs43 from "node:fs";
-import os11 from "node:os";
-import path59 from "node:path";
+import fs44 from "node:fs";
+import os12 from "node:os";
+import path60 from "node:path";
 import { ThreePoolCapacityScheduler as ThreePoolCapacityScheduler3 } from "@ef-harness/governor";
 import { GitWorkspace as GitWorkspace5 } from "@ef-harness/planner";
 import { CROSS_CUTTING_RULE_IDS, CleanVerifierRunner, bindCompletenessGate, canonicalJson as canonicalJson2, sealExpectationDocument, sha256Hex as sha256Hex4, verifierLeafAudit as verifierLeafAudit2 } from "@ef-harness/verifier";
@@ -48104,7 +48248,7 @@ async function createCheckSandboxImpl(self, runtime) {
     self.checkSandboxes.push(sandbox.engine);
     return sandbox;
   } catch {
-    const fallback = open5(fs43.mkdtempSync(path59.join(os11.tmpdir(), "ef-check-sandbox-")));
+    const fallback = open5(fs44.mkdtempSync(path60.join(os12.tmpdir(), "ef-check-sandbox-")));
     self.checkSandboxes.push(fallback.engine);
     return fallback;
   }
@@ -48125,7 +48269,7 @@ function commandIn(sandbox, worktreePath, attemptId) {
     return { exitCode: raw.exitCode, output };
   };
 }
-async function verifyInCleanCheckout(self, runtime, git3, governor, task, attemptId, workerWorktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, vaultSecrets, sandbox, passCondition) {
+async function verifyInCleanCheckout(self, runtime, git4, governor, task, attemptId, workerWorktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, vaultSecrets, sandbox, passCondition) {
   const blobs = /* @__PURE__ */ new Map();
   const cas = {
     async get(digest2) {
@@ -48233,7 +48377,7 @@ async function verifyInCleanCheckout(self, runtime, git3, governor, task, attemp
   };
   const slots = {
     async checkoutImmutable(req) {
-      const slotPath = await git3.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
+      const slotPath = await git4.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
       return {
         slotId: `verify-${attemptId}`,
         commitSha: req.commitSha,
@@ -48244,7 +48388,7 @@ async function verifyInCleanCheckout(self, runtime, git3, governor, task, attemp
     async attachLockedDependencies() {
     },
     async release(slot) {
-      git3.removeSlot(slot.worktreePath);
+      git4.removeSlot(slot.worktreePath);
     }
   };
   const environments = {
@@ -48404,7 +48548,7 @@ ${executed.detail ?? ""}`, "utf8")
 }
 
 // dist/execution/build-coordinator-final-audit.js
-async function completionAudit(self, runtime, git3, integrationCommits, rawProjectKind, options) {
+async function completionAudit(self, runtime, git4, integrationCommits, rawProjectKind, options) {
   const integrationSha = Object.values(integrationCommits).at(-1) ?? await self.gitRevParse(runtime.workspaceDir, "harness/integration");
   if (!integrationSha) {
     return {
@@ -48413,7 +48557,7 @@ async function completionAudit(self, runtime, git3, integrationCommits, rawProje
       reason: "completion wave did not run: no integration commit on harness/integration"
     };
   }
-  const slotPath = await git3.checkout(integrationSha, `final-audit-${randomHex(4)}`);
+  const slotPath = await git4.checkout(integrationSha, `final-audit-${randomHex(4)}`);
   self.syncKnowledgeGraphLastRev(runtime.stateDb);
   const store = FinalAuditStore.fromState(runtime.stateDb);
   const controller = new CompletionWaveController({ stateDb: runtime.stateDb, store });
@@ -48459,7 +48603,7 @@ async function completionAudit(self, runtime, git3, integrationCommits, rawProje
   } finally {
     controller.close();
     store.close();
-    git3.removeSlot(slotPath);
+    git4.removeSlot(slotPath);
   }
 }
 function syncKnowledgeGraphLastRev(self, db) {
@@ -48493,13 +48637,13 @@ async function readCheckoutSnapshot(self, slotPath) {
   }
   const files = [];
   for (const relPath of relPaths) {
-    const absPath = path60.join(slotPath, relPath);
-    if (!fs44.existsSync(absPath))
+    const absPath = path61.join(slotPath, relPath);
+    if (!fs45.existsSync(absPath))
       continue;
-    const stat3 = fs44.statSync(absPath);
+    const stat3 = fs45.statSync(absPath);
     if (!stat3.isFile() || stat3.size > 512 * 1024)
       continue;
-    files.push({ path: relPath, content: fs44.readFileSync(absPath, "utf8") });
+    files.push({ path: relPath, content: fs45.readFileSync(absPath, "utf8") });
   }
   const entryFile = files.find((file) => file.path === "src/index.ts")?.path ?? files[0]?.path ?? "src/index.ts";
   return { files, entryFile };
@@ -48622,8 +48766,8 @@ async function runLayerAAudit(self, runtime, store, runId, slotPath, snapshot2) 
     })
   });
   const sandbox = await self.createCheckSandbox(runtime);
-  const pkgJsonPath = path60.join(slotPath, "package.json");
-  const pkgScripts = fs44.existsSync(pkgJsonPath) ? self.parseJsonValue(fs44.readFileSync(pkgJsonPath, "utf8"), {}).scripts ?? {} : {};
+  const pkgJsonPath = path61.join(slotPath, "package.json");
+  const pkgScripts = fs45.existsSync(pkgJsonPath) ? self.parseJsonValue(fs45.readFileSync(pkgJsonPath, "utf8"), {}).scripts ?? {} : {};
   const scriptNameFor = (kind) => {
     if (kind === "production_build")
       return typeof pkgScripts.build === "string" ? "build" : null;
@@ -48856,8 +49000,8 @@ async function runLayerCAudit(self, runtime, store, runId, snapshot2, catalog, s
 
 // dist/execution/build-coordinator-merge.js
 import { spawnSync as spawnSync10 } from "node:child_process";
-import fs45 from "node:fs";
-import path61 from "node:path";
+import fs46 from "node:fs";
+import path62 from "node:path";
 import { FeatureIntegratorEngine, InMemoryFeatureLifecycle, ProjectMergeQueue as ProjectMergeQueue2, createGitRefCas } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace7 } from "@ef-harness/planner";
 import { verifierLeafAudit as verifierLeafAudit3 } from "@ef-harness/verifier";
@@ -48922,14 +49066,14 @@ async function integrateLeafCommit(self, repoPath, task, candidateSha, checkId, 
     }
   });
 }
-async function earlierFeaturesStillPass(self, runtime, git3, sandbox, featureId, earlierDone) {
+async function earlierFeaturesStillPass(self, runtime, git4, sandbox, featureId, earlierDone) {
   if (earlierDone.length === 0)
     return true;
-  const merged = composeAttemptBase({ repo: git3.repo, featureId, dependencyFeatureIds: [] });
+  const merged = composeAttemptBase({ repo: git4.repo, featureId, dependencyFeatureIds: [] });
   if (!merged.ok)
     return false;
   const tasks = self.loadWaveTasks(runtime.stateDb);
-  const slot = await git3.checkout(merged.sha, `regress-${featureId}-${randomHex(2)}`);
+  const slot = await git4.checkout(merged.sha, `regress-${featureId}-${randomHex(2)}`);
   try {
     for (const earlier of earlierDone) {
       const earlierTasks = tasks.filter((task) => task.featureId === earlier);
@@ -48957,10 +49101,10 @@ async function earlierFeaturesStillPass(self, runtime, git3, sandbox, featureId,
     }
     return true;
   } finally {
-    git3.removeSlot(slot);
+    git4.removeSlot(slot);
   }
 }
-async function landAcceptedFeatures(self, runtime, git3, tasks, acceptedTaskIds) {
+async function landAcceptedFeatures(self, runtime, git4, tasks, acceptedTaskIds) {
   const landed = {};
   const refused = {};
   const dataDir = projectDataDirOf(runtime);
@@ -48971,8 +49115,8 @@ async function landAcceptedFeatures(self, runtime, git3, tasks, acceptedTaskIds)
     repo: runtime.workspaceDir,
     stateFile: runtime.stateDbPath,
     now: self.now,
-    telemetryDbPath: path61.join(dataDir, "telemetry.db"),
-    artifactRoot: path61.join(dataDir, "check-artifacts"),
+    telemetryDbPath: path62.join(dataDir, "telemetry.db"),
+    artifactRoot: path62.join(dataDir, "check-artifacts"),
     isolation: choice.selector,
     onCommitted: () => runtime.stateDb.adoptDataVersion(),
     stage0: {
@@ -48997,7 +49141,7 @@ async function landAcceptedFeatures(self, runtime, git3, tasks, acceptedTaskIds)
         continue;
       if (!featureTasks.every((task) => accepted.has(task.taskId)))
         continue;
-      const request = await self.buildMergeRequest(runtime, git3, featureId, featureTasks, earlierDone);
+      const request = await self.buildMergeRequest(runtime, git4, featureId, featureTasks, earlierDone);
       if (request === null) {
         refused[featureId] = "feature branch has no landed leaf or no executable check";
         continue;
@@ -49017,7 +49161,7 @@ async function landAcceptedFeatures(self, runtime, git3, tasks, acceptedTaskIds)
       if (hit !== void 0 && hit.mergeSha.length > 0) {
         landed[featureId] = hit.mergeSha;
         for (const branch of self.attemptBranches.releaseFeature(featureId))
-          git3.dropBranch(branch);
+          git4.dropBranch(branch);
         earlierDone.push(featureId);
         self.emit([
           {
@@ -49051,10 +49195,10 @@ async function landAcceptedFeatures(self, runtime, git3, tasks, acceptedTaskIds)
   }
   return { landed, refused };
 }
-async function buildMergeRequest(self, runtime, git3, featureId, featureTasks, earlierDone) {
+async function buildMergeRequest(self, runtime, git4, featureId, featureTasks, earlierDone) {
   let tip;
   try {
-    tip = git3.head(`harness/f/${featureId}`);
+    tip = git4.head(`harness/f/${featureId}`);
   } catch {
     return null;
   }
@@ -49063,8 +49207,8 @@ async function buildMergeRequest(self, runtime, git3, featureId, featureTasks, e
   const first = featureTasks[0];
   if (first === void 0)
     return null;
-  const integrationBase = git3.head("harness/integration");
-  const composed = await composeWithMergeAgent(self, runtime, git3, { featureId, dependencyFeatureIds: [] });
+  const integrationBase = git4.head("harness/integration");
+  const composed = await composeWithMergeAgent(self, runtime, git4, { featureId, dependencyFeatureIds: [] });
   const merged = composed.ok ? composed.sha : tip;
   const requirementIds = [
     ...new Set(featureTasks.flatMap((task) => task.implementsRequirementIds))
@@ -49094,7 +49238,7 @@ async function buildMergeRequest(self, runtime, git3, featureId, featureTasks, e
   let auditedPaths = [];
   let changedFiles = [];
   try {
-    slot = await git3.checkout(merged, `land-${featureId}-${randomHex(2)}`);
+    slot = await git4.checkout(merged, `land-${featureId}-${randomHex(2)}`);
     for (const spec of checksToRun) {
       checkIds2.push(spec.checkId);
       const run2 = await sandbox.runner.run({
@@ -49105,9 +49249,9 @@ async function buildMergeRequest(self, runtime, git3, featureId, featureTasks, e
       if (run2.status !== "pass")
         checksPass = false;
     }
-    if (!await earlierFeaturesStillPass(self, runtime, git3, sandbox, featureId, earlierDone))
+    if (!await earlierFeaturesStillPass(self, runtime, git4, sandbox, featureId, earlierDone))
       checksPass = false;
-    const changed = readChangedWorkspaceFiles(git3, integrationBase, merged, slot, true);
+    const changed = readChangedWorkspaceFiles(git4, integrationBase, merged, slot, true);
     changedFiles = changed.changedFiles;
     auditedPaths = [
       .../* @__PURE__ */ new Set([
@@ -49137,7 +49281,7 @@ async function buildMergeRequest(self, runtime, git3, featureId, featureTasks, e
     }
   } finally {
     if (slot.length > 0)
-      git3.removeSlot(slot);
+      git4.removeSlot(slot);
   }
   const scopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))].filter((scope) => auditedPaths.some((audited) => audited === scope || audited.startsWith(scope) || scope.startsWith(audited)));
   const screenBearing = plan.checks.some((check) => check.surface === "browser" || check.kind === "ui");
@@ -49178,7 +49322,7 @@ async function buildMergeRequest(self, runtime, git3, featureId, featureTasks, e
       screenBearing,
       openCcrIds: [],
       // The queue can only re-run regressions stored as test files under features/<id>/. The rest were re-run above.
-      earlierDoneFeatureIds: earlierDone.filter((id) => fs45.existsSync(path61.join(runtime.workspaceDir, "features", id)))
+      earlierDoneFeatureIds: earlierDone.filter((id) => fs46.existsSync(path62.join(runtime.workspaceDir, "features", id)))
     },
     taskIds: featureTasks.map((task) => task.taskId),
     requirementIds,
@@ -49194,16 +49338,16 @@ function existingScopedPaths(self, checkoutPath, scopes) {
     const literal = scope.replaceAll("\\", "/").replace(/^\.\//, "");
     if (literal.length === 0 || /[*?{[!]/.test(literal))
       continue;
-    const absolute = path61.join(checkoutPath, ...literal.split("/"));
-    if (fs45.existsSync(absolute)) {
+    const absolute = path62.join(checkoutPath, ...literal.split("/"));
+    if (fs46.existsSync(absolute)) {
       found.push(literal);
       continue;
     }
-    if (fs45.existsSync(path61.dirname(absolute))) {
+    if (fs46.existsSync(path62.dirname(absolute))) {
       try {
-        for (const entry2 of fs45.readdirSync(path61.dirname(absolute))) {
-          const rel = path61.posix.join(path61.posix.dirname(literal), entry2);
-          if (fs45.statSync(path61.join(checkoutPath, ...rel.split("/"))).isFile())
+        for (const entry2 of fs46.readdirSync(path62.dirname(absolute))) {
+          const rel = path62.posix.join(path62.posix.dirname(literal), entry2);
+          if (fs46.statSync(path62.join(checkoutPath, ...rel.split("/"))).isFile())
             found.push(rel);
         }
       } catch {
@@ -49229,9 +49373,9 @@ async function ensureIntegrationBranch(self, repoPath) {
     windowsHide: true
   });
   if (head.status !== 0) {
-    const readme = path61.join(repoPath, "README.md");
-    if (!fs45.existsSync(readme))
-      fs45.writeFileSync(readme, "# Project\n", "utf8");
+    const readme = path62.join(repoPath, "README.md");
+    if (!fs46.existsSync(readme))
+      fs46.writeFileSync(readme, "# Project\n", "utf8");
     spawnSync10("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], {
       windowsHide: true
     });
@@ -49264,9 +49408,9 @@ async function ensureIntegrationBranch(self, repoPath) {
   }
 }
 async function ensureGitIntegrationRepo(self, repoPath) {
-  fs45.mkdirSync(repoPath, { recursive: true });
+  fs46.mkdirSync(repoPath, { recursive: true });
   const inspected = await inspectWorkspaceFolder(repoPath);
-  if (inspected.primary === "empty" || !fs45.existsSync(path61.join(repoPath, ".git"))) {
+  if (inspected.primary === "empty" || !fs46.existsSync(path62.join(repoPath, ".git"))) {
     await initializeNewRepo({
       cwd: repoPath,
       userExplicitConsentToken: "harness-init"
@@ -49278,9 +49422,9 @@ async function ensureGitIntegrationRepo(self, repoPath) {
     windowsHide: true
   });
   if (checkHead.status !== 0) {
-    const readme = path61.join(repoPath, "README.md");
-    if (!fs45.existsSync(readme)) {
-      fs45.writeFileSync(readme, "# Project\n", "utf8");
+    const readme = path62.join(repoPath, "README.md");
+    if (!fs46.existsSync(readme)) {
+      fs46.writeFileSync(readme, "# Project\n", "utf8");
     }
     spawnSync10("git", ["config", "user.email", "harness@local.invalid"], {
       cwd: repoPath,
@@ -49305,14 +49449,14 @@ async function ensureGitIntegrationRepo(self, repoPath) {
     });
   }
 }
-function ensureFeatureBranch(self, git3, featureId, baseSha) {
+function ensureFeatureBranch(self, git4, featureId, baseSha) {
   const check = spawnSync10("git", ["rev-parse", "--verify", `refs/heads/harness/f/${featureId}`], {
-    cwd: git3.repo,
+    cwd: git4.repo,
     encoding: "utf8",
     windowsHide: true
   });
   if (check.status !== 0) {
-    git3.branch(`harness/f/${featureId}`, baseSha);
+    git4.branch(`harness/f/${featureId}`, baseSha);
   }
 }
 
@@ -49546,7 +49690,7 @@ var BuildCoordinator = class {
     this.opts = opts;
     this.dailySpendCapMicroUsd = opts.globalDailySpendCapMicroUsd;
     this.now = opts.now ?? (() => Date.now());
-    this.totalRamGb = opts.totalRamGb ?? Math.max(8, Math.round(os12.totalmem() / (1024 * 1024 * 1024)));
+    this.totalRamGb = opts.totalRamGb ?? Math.max(8, Math.round(os13.totalmem() / (1024 * 1024 * 1024)));
   }
   /** The daily spend cap in micro-USD; undefined or zero means no daily cap. Set by `budget.setDailyCap`. */
   dailySpendCapMicroUsd;
@@ -49611,7 +49755,7 @@ var BuildCoordinator = class {
         stateDb: runtime.stateDb,
         stateDbPath: runtime.stateDbPath,
         workspaceDir: runtime.workspaceDir,
-        slotsRoot: path62.join(projectDataDirOf(runtime), "slots"),
+        slotsRoot: path63.join(projectDataDirOf(runtime), "slots"),
         dataDir: projectDataDirOf(runtime),
         sandbox: choice,
         request,
@@ -49713,14 +49857,14 @@ var BuildCoordinator = class {
   executeBuildLoop(runtime, options) {
     return executeBuildLoop(this, runtime, options);
   }
-  runSingleTask(runtime, git3, governor, probe, task, options, retryCounts) {
-    return runSingleTask(this, runtime, git3, governor, probe, task, options, retryCounts);
+  runSingleTask(runtime, git4, governor, probe, task, options, retryCounts) {
+    return runSingleTask(this, runtime, git4, governor, probe, task, options, retryCounts);
   }
   resolveAcceptancePlan(runtime, task, override) {
     return resolveAcceptancePlan(this, runtime, task, override);
   }
-  completionAudit(runtime, git3, integrationCommits, rawProjectKind, options) {
-    return completionAudit(this, runtime, git3, integrationCommits, rawProjectKind, options);
+  completionAudit(runtime, git4, integrationCommits, rawProjectKind, options) {
+    return completionAudit(this, runtime, git4, integrationCommits, rawProjectKind, options);
   }
   syncKnowledgeGraphLastRev(db) {
     return syncKnowledgeGraphLastRev(this, db);
@@ -49758,17 +49902,17 @@ var BuildCoordinator = class {
   createCheckSandbox(runtime) {
     return createCheckSandboxImpl(this, runtime);
   }
-  verifyInCleanCheckout(runtime, git3, governor, task, attemptId, workerWorktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, vaultSecrets, sandbox, passCondition) {
-    return verifyInCleanCheckout(this, runtime, git3, governor, task, attemptId, workerWorktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, vaultSecrets, sandbox, passCondition);
+  verifyInCleanCheckout(runtime, git4, governor, task, attemptId, workerWorktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, vaultSecrets, sandbox, passCondition) {
+    return verifyInCleanCheckout(this, runtime, git4, governor, task, attemptId, workerWorktreePath, candidateSha, plan, checkId, requirementId, pinnedCommand, workspaceFiles, changedFiles, vaultSecrets, sandbox, passCondition);
   }
   integrateLeafCommit(repoPath, task, candidateSha, checkId, requirementId, workspaceFiles, evidence) {
     return integrateLeafCommit(this, repoPath, task, candidateSha, checkId, requirementId, workspaceFiles, evidence);
   }
-  landAcceptedFeatures(runtime, git3, tasks, acceptedTaskIds) {
-    return landAcceptedFeatures(this, runtime, git3, tasks, acceptedTaskIds);
+  landAcceptedFeatures(runtime, git4, tasks, acceptedTaskIds) {
+    return landAcceptedFeatures(this, runtime, git4, tasks, acceptedTaskIds);
   }
-  buildMergeRequest(runtime, git3, featureId, featureTasks, earlierDone) {
-    return buildMergeRequest(this, runtime, git3, featureId, featureTasks, earlierDone);
+  buildMergeRequest(runtime, git4, featureId, featureTasks, earlierDone) {
+    return buildMergeRequest(this, runtime, git4, featureId, featureTasks, earlierDone);
   }
   existingScopedPaths(checkoutPath, scopes) {
     return existingScopedPaths(this, checkoutPath, scopes);
@@ -49785,7 +49929,7 @@ var BuildCoordinator = class {
   /** Writes the project file and, when allowed, the lockfile, outside a build run. */
   async prepareProjectNow(runtime) {
     await this.ensureIntegrationBranch(runtime.workspaceDir);
-    await prepareProject(this, runtime, new GitWorkspace8(runtime.workspaceDir, path62.join(projectDataDirOf(runtime), "slots")));
+    await prepareProject(this, runtime, new GitWorkspace8(runtime.workspaceDir, path63.join(projectDataDirOf(runtime), "slots")));
   }
   ensureIntegrationBranch(repoPath) {
     return ensureIntegrationBranch(this, repoPath);
@@ -49796,8 +49940,8 @@ var BuildCoordinator = class {
   ensureGitIntegrationRepo(repoPath) {
     return ensureGitIntegrationRepo(this, repoPath);
   }
-  ensureFeatureBranch(git3, featureId, baseSha) {
-    return ensureFeatureBranch(this, git3, featureId, baseSha);
+  ensureFeatureBranch(git4, featureId, baseSha) {
+    return ensureFeatureBranch(this, git4, featureId, baseSha);
   }
   loadWaveTasks(db) {
     return loadWaveTasks(this, db);
@@ -49946,7 +50090,7 @@ init_approval_gate();
 // dist/pipeline/pipeline-orchestrator.js
 init_approval_gate();
 init_planning_stage();
-import path64 from "node:path";
+import path65 from "node:path";
 import {} from "@ef-harness/planner";
 init_pipeline_planning_inputs();
 init_planning_repair();
@@ -50174,7 +50318,7 @@ var PipelineOrchestrator = class {
     if (!warningsAcceptable(gaps, stored.acceptAllowed)) {
       throw new Error("Accept with warnings is only valid when every remaining gap is G4 or G5.");
     }
-    const dir = path64.dirname(runtime.stateDbPath);
+    const dir = path65.dirname(runtime.stateDbPath);
     const hash = computeDecisionsHash(runtime.stateDb);
     const loaded = loadCheckpoint(dir, runtime.workItemId);
     if (loaded.ok && loaded.checkpoint.decisionsHash === hash) {
@@ -50414,7 +50558,7 @@ var PipelineOrchestrator = class {
     stateDb.setMeta(META_PIPELINE_PLAN, JSON.stringify(encodePlanBigInts(snapshot2)));
   }
   prepareDevResume(runtime, resume) {
-    const dir = path64.dirname(runtime.stateDbPath);
+    const dir = path65.dirname(runtime.stateDbPath);
     const hash = computeDecisionsHash(runtime.stateDb);
     const resetFrom = resume?.resetFromStage === true ? resume.fromStage : void 0;
     if (resetFrom)
@@ -50548,8 +50692,8 @@ var PipelineOrchestrator = class {
 
 // dist/steering/steering-handler.js
 import crypto16 from "node:crypto";
-import fs46 from "node:fs";
-import path65 from "node:path";
+import fs47 from "node:fs";
+import path66 from "node:path";
 
 // dist/rpc/offer-claims.js
 var OFFER_KINDS = ["starter", "welcome_back", "resume"];
@@ -50655,7 +50799,7 @@ var SteeringHandler = class {
         whereWeLeftOff: [],
         whatChanged: [],
         readyLines: [],
-        folderMissing: !fs46.existsSync(runtime.workspaceDir),
+        folderMissing: !fs47.existsSync(runtime.workspaceDir),
         interruptedTaskIds: [],
         activeBuildWork: false,
         resumedAt: null
@@ -50734,7 +50878,7 @@ var SteeringHandler = class {
       gate.grantResumeClearance();
     }
     const nextPhase = gate.click(params2.action);
-    const blocked = nextPhase !== "OPEN" && nextPhase !== "RESUMED";
+    const blocked2 = nextPhase !== "OPEN" && nextPhase !== "RESUMED";
     const current = this.welcomeBackSnapshotSection(runtime);
     const nextWelcome = {
       ...current,
@@ -50742,14 +50886,14 @@ var SteeringHandler = class {
       whatChanged: [...current.whatChanged],
       readyLines: [...current.readyLines],
       interruptedTaskIds: [...current.interruptedTaskIds],
-      showWelcome: blocked,
-      blockedUntilResume: blocked,
+      showWelcome: blocked2,
+      blockedUntilResume: blocked2,
       gatePhase: nextPhase,
-      resumedAt: blocked ? null : this.now()
+      resumedAt: blocked2 ? null : this.now()
     };
     this.welcomeByProject.set(runtime.projectId, nextWelcome);
     this.saveWelcomeBack(runtime.stateDb, nextWelcome);
-    if (!blocked) {
+    if (!blocked2) {
       this.pausedBySteering.set(runtime.projectId, false);
       sqlRun2(runtime.stateDb, "DELETE FROM task_holds WHERE reason = 'user_pause' AND source LIKE 'reentry%'");
       if (runtime.phase === "paused") {
@@ -50757,7 +50901,7 @@ var SteeringHandler = class {
       }
     }
     let resumedBuildStatus = null;
-    if (!blocked && params2.action === "Resume") {
+    if (!blocked2 && params2.action === "Resume") {
       const countRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_runtime WHERE state <> 'ACCEPTED'");
       const hasPending = Number(countRow?.n ?? 0) > 0;
       if (hasPending && !this.opts.buildCoordinator.isRunning) {
@@ -50768,7 +50912,7 @@ var SteeringHandler = class {
     return {
       welcomeBack: nextWelcome,
       gatePhase: nextPhase,
-      blockedUntilResume: blocked,
+      blockedUntilResume: blocked2,
       resumedBuildStatus
     };
   }
@@ -51048,7 +51192,7 @@ var SteeringHandler = class {
     this.welcomeByProject.clear();
   }
   async submitThroughRouter(runtime, input) {
-    const stateDbPath = path65.join(path65.dirname(runtime.stateDbPath), "steering-router.db");
+    const stateDbPath = path66.join(path66.dirname(runtime.stateDbPath), "steering-router.db");
     const graphNodes = input.shortTasks.map((t4) => ({
       id: t4.taskId,
       kind: "task",
@@ -51445,7 +51589,7 @@ var ProjectContextRegistry = class {
 };
 
 // dist/project/projects-summary.js
-import fs47 from "node:fs";
+import fs48 from "node:fs";
 import { DatabaseSync as DatabaseSync9 } from "node:sqlite";
 import { resolveProjectPaths as resolveProjectPaths2 } from "@ef-harness/db";
 var PROJECT_SUMMARY_TTL_MS = 5e3;
@@ -51534,7 +51678,7 @@ function readLive(live) {
 }
 function readFromDisk(projectId, profileDir) {
   const file = resolveProjectPaths2(projectId, profileDir).databasePath;
-  if (!fs47.existsSync(file))
+  if (!fs48.existsSync(file))
     return { phase: null, card: null, lastTurnAt: null };
   let db = null;
   try {
@@ -51827,14 +51971,14 @@ function normalizeHostError(error) {
 }
 
 // dist/server.js
-import path78 from "node:path";
+import path79 from "node:path";
 import { SecretRedactor as SecretRedactor3, StreamingRedactor as StreamingRedactor2 } from "@ef-harness/shared-contracts";
 import { TelemetryDb as TelemetryDb5 } from "@ef-harness/db";
 
 // dist/portability-rpc.js
-import fs48 from "node:fs";
-import os13 from "node:os";
-import path69 from "node:path";
+import fs49 from "node:fs";
+import os14 from "node:os";
+import path70 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb4, openProjectStateDb as openProjectStateDb4 } from "@ef-harness/db";
 import { HiddenCheckPoolStore as HiddenCheckPoolStore2 } from "@ef-harness/planner";
 import { AllowancePacingController as AllowancePacingController2 } from "@ef-harness/providers";
@@ -53248,7 +53392,7 @@ var PrePushGuard = class {
     const visibility = await this.fetchVisibility();
     const remoteSha = await this.options.minGit.lsRemote(this.options.repoPath, this.options.headRef);
     const changed = await this.options.minGit.diffNameOnly(this.options.repoPath, `${this.options.baseRef}..HEAD`);
-    const workflowTouched = changed.some((path105) => path105.startsWith(WORKFLOW_PATH_PREFIX));
+    const workflowTouched = changed.some((path106) => path106.startsWith(WORKFLOW_PATH_PREFIX));
     const publicRepoBadge = visibility.visibility === "public" ? `Public repository (${visibility.owner}/${visibility.repo})` : null;
     return {
       visibility,
@@ -53785,11 +53929,11 @@ var GraphGeneratedPrBuilder = class {
 };
 
 // ../../packages/ship-deploy/dist/ci-loop/linux-case-sensitivity-auto-repair.js
-import path66 from "node:path";
+import path67 from "node:path";
 var IMPORT_CASE_PATTERN = /(?:Cannot find module|Could not resolve) ['"]([^'"]+)['"]|TS2307: Cannot find module ['"]([^'"]+)['"]/i;
 var SHEBANG_CRLF_PATTERN = /\/bin\/bash\^M: bad interpreter/i;
-function normalizePosix2(path105) {
-  return path105.replaceAll("\\", "/");
+function normalizePosix2(path106) {
+  return path106.replaceAll("\\", "/");
 }
 var SOURCE_EXT = /\.(tsx|ts|jsx|js|mjs|cjs)$/;
 function stripSourceExt(filePath) {
@@ -53802,24 +53946,24 @@ function basenameWithoutExt(filePath) {
 function desiredImport(specifier, trackedPath, importerFile) {
   const tracked = stripSourceExt(normalizePosix2(trackedPath));
   if (importerFile) {
-    const fromDir = path66.posix.dirname(normalizePosix2(importerFile));
-    let relative = path66.posix.relative(fromDir, tracked);
+    const fromDir = path67.posix.dirname(normalizePosix2(importerFile));
+    let relative = path67.posix.relative(fromDir, tracked);
     if (relative === "")
       relative = ".";
     if (!relative.startsWith("."))
       relative = `./${relative}`;
     return relative;
   }
-  const dir = path66.posix.dirname(normalizePosix2(specifier));
-  const base = path66.posix.basename(tracked);
+  const dir = path67.posix.dirname(normalizePosix2(specifier));
+  const base = path67.posix.basename(tracked);
   if (dir === "." || dir === "")
     return `./${base}`;
   return `${dir}/${base}`;
 }
 function findTrackedCaseMatch(specifier, tracked, importerFile) {
   if (importerFile) {
-    const fromDir = path66.posix.dirname(normalizePosix2(importerFile));
-    const resolved = stripSourceExt(path66.posix.normalize(path66.posix.join(fromDir, specifier))).toLowerCase();
+    const fromDir = path67.posix.dirname(normalizePosix2(importerFile));
+    const resolved = stripSourceExt(path67.posix.normalize(path67.posix.join(fromDir, specifier))).toLowerCase();
     for (const file of tracked) {
       const candidate = stripSourceExt(normalizePosix2(file)).toLowerCase();
       if (candidate === resolved)
@@ -54641,9 +54785,9 @@ var DockerOverSshDeployAdapter = class {
     const toApply = secrets.filter((item) => touched.has(item.name));
     await this.syncEnvController.guardSecrets(targetEnv, toApply);
     const envFile = this.envFileBody(toApply);
-    const path105 = `${this.options.remoteEnvDir ?? "/run/ef"}/${projectId}.env`;
+    const path106 = `${this.options.remoteEnvDir ?? "/run/ef"}/${projectId}.env`;
     await this.options.ssh.exec({
-      command: `install -m 600 /dev/stdin ${path105}`,
+      command: `install -m 600 /dev/stdin ${path106}`,
       stdin: envFile,
       strictHostKeyChecking: "yes"
     });
@@ -54739,9 +54883,9 @@ var DockerOverSshDeployAdapter = class {
     return secrets.map((item) => `${item.name}=${item.value}`).join("\n");
   }
   async listRemoteNameHashes() {
-    const path105 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
+    const path106 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
     const result = await this.options.ssh.exec({
-      command: `cat ${path105}`,
+      command: `cat ${path106}`,
       strictHostKeyChecking: "yes"
     });
     if (result.exitCode !== 0 || !result.stdout.trim())
@@ -54757,9 +54901,9 @@ var DockerOverSshDeployAdapter = class {
       next.delete(name);
     for (const item of local)
       next.set(item.name, item);
-    const path105 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
+    const path106 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
     await this.options.ssh.exec({
-      command: `install -m 600 /dev/stdin ${path105}`,
+      command: `install -m 600 /dev/stdin ${path106}`,
       stdin: JSON.stringify([...next.values()]),
       strictHostKeyChecking: "yes"
     });
@@ -54825,8 +54969,8 @@ var VercelHttpClient = class {
   headers() {
     return { Authorization: `Bearer ${this.options.token}`, "content-type": "application/json" };
   }
-  async request(path105, init) {
-    const url = `${this.options.baseUrl.replace(/\/$/, "")}${path105}`;
+  async request(path106, init) {
+    const url = `${this.options.baseUrl.replace(/\/$/, "")}${path106}`;
     return this.fetchImpl(url, { ...init, headers: { ...this.headers(), ...init?.headers ?? {} } });
   }
   async probeAuth() {
@@ -54969,7 +55113,7 @@ function nextIntegerPk(lastProcessedPk) {
 // ../../packages/ship-deploy/dist/live-migrations/contract-guard.js
 import { createHash as createHash26 } from "node:crypto";
 import { mkdirSync, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import path67 from "node:path";
+import path68 from "node:path";
 
 // ../../packages/ship-deploy/dist/live-migrations/ports.js
 import { createHash as createHash25 } from "node:crypto";
@@ -54987,7 +55131,7 @@ var PHASE_ORDER2 = [
 
 // ../../packages/ship-deploy/dist/live-migrations/orchestrator.js
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, rmSync as rmSync2 } from "node:fs";
-import path68 from "node:path";
+import path69 from "node:path";
 
 // ../../packages/ship-deploy/dist/live-migrations/sqlite-session.js
 import { DatabaseSync as DatabaseSync11 } from "node:sqlite";
@@ -56116,9 +56260,9 @@ var HttpReadOnlyPage = class {
     this.viewport = viewport;
     this.fetchImpl = fetchImpl;
   }
-  async goto(path105, options) {
+  async goto(path106, options) {
     this.assertOpen();
-    const url = joinUrl(this.baseUrl, path105);
+    const url = joinUrl(this.baseUrl, path106);
     assertSmokeRequestAllowed("GET", url);
     const response = await fetchReadOnly(url, readOnlyRequest(options?.redirect ?? "follow", this.fetchImpl));
     this.hops.push({ method: "GET", url });
@@ -57658,8 +57802,8 @@ async function handleExportBundle(params2, profileDir) {
     }
   }
   if (bundlePath) {
-    fs48.mkdirSync(path69.dirname(bundlePath), { recursive: true });
-    fs48.writeFileSync(bundlePath, zip);
+    fs49.mkdirSync(path70.dirname(bundlePath), { recursive: true });
+    fs49.writeFileSync(bundlePath, zip);
   }
   return {
     ok: true,
@@ -57760,10 +57904,10 @@ async function handleSyncBundle(params2) {
     const searchQuery = readText4(params2.searchQuery);
     const searchHits = searchQuery ? database.search(searchQuery).map((hit) => hit.id) : [];
     const targetDbPath = readText4(params2.targetDbPath);
-    const onDisk = fs48.existsSync(database.path);
+    const onDisk = fs49.existsSync(database.path);
     if (targetDbPath) {
-      fs48.mkdirSync(path69.dirname(targetDbPath), { recursive: true });
-      fs48.copyFileSync(database.path, targetDbPath);
+      fs49.mkdirSync(path70.dirname(targetDbPath), { recursive: true });
+      fs49.copyFileSync(database.path, targetDbPath);
     }
     return {
       ok: true,
@@ -57780,12 +57924,12 @@ async function handleSyncBundle(params2) {
     };
   } finally {
     database.close();
-    fs48.rmSync(path69.dirname(database.path), { recursive: true, force: true });
+    fs49.rmSync(path70.dirname(database.path), { recursive: true, force: true });
   }
 }
 async function collectWindowsVaultCanaries(profileDir, projectId, canaries, redactor2) {
-  const vaultDir = path69.join(profileDir, "vault");
-  if (!fs48.existsSync(vaultDir))
+  const vaultDir = path70.join(profileDir, "vault");
+  if (!fs49.existsSync(vaultDir))
     return;
   const state = openProjectStateDb4({ projectId, rootDir: profileDir });
   const global = GlobalBrokerDb4.open({ root: profileDir });
@@ -57843,8 +57987,8 @@ function parseHistoryFromFileMap(files) {
 }
 function readBundleBytes(params2) {
   const bundlePath = readText4(params2.bundlePath);
-  if (bundlePath && fs48.existsSync(bundlePath)) {
-    return new Uint8Array(fs48.readFileSync(bundlePath));
+  if (bundlePath && fs49.existsSync(bundlePath)) {
+    return new Uint8Array(fs49.readFileSync(bundlePath));
   }
   const bundleBase64 = readText4(params2.bundleBase64);
   if (bundleBase64) {
@@ -57920,8 +58064,8 @@ function durableGrant(profileDir, params2) {
   const projectId = readText4(params2.projectId) ?? "proj-cafe";
   const connectionId = readText4(params2.connectionId) ?? "openrouter-key-1";
   const grantId = readText4(params2.grantId) ?? "grant-cafe";
-  const root = path69.join(profileDir, "broker");
-  fs48.mkdirSync(root, { recursive: true });
+  const root = path70.join(profileDir, "broker");
+  fs49.mkdirSync(root, { recursive: true });
   const first = GlobalBrokerDb4.open({ root });
   try {
     const store = new broker.SqliteGlobalGrantStore(first);
@@ -57991,7 +58135,7 @@ function rehydrateProbe() {
     const hash = node?.contentHash ?? "";
     return {
       path: database.path,
-      onDisk: fs48.existsSync(database.path),
+      onDisk: fs49.existsSync(database.path),
       writerEpoch: database.writerEpoch(),
       title: node?.title ?? "",
       hashOk: /^sha256:[0-9a-f]{64}$/.test(hash),
@@ -58002,7 +58146,7 @@ function rehydrateProbe() {
     };
   } finally {
     database.close();
-    fs48.rmSync(path69.dirname(database.path), { recursive: true, force: true });
+    fs49.rmSync(path70.dirname(database.path), { recursive: true, force: true });
   }
 }
 function readText4(value) {
@@ -58010,8 +58154,8 @@ function readText4(value) {
 }
 
 // dist/ship-rpc.js
-import fs49 from "node:fs";
-import path70 from "node:path";
+import fs50 from "node:fs";
+import path71 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb5, openProjectStateDb as openProjectStateDb5 } from "@ef-harness/db";
 import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault5 } from "@ef-harness/governor";
 var ASYNC_SHIP_METHODS = /* @__PURE__ */ new Set([
@@ -58416,22 +58560,22 @@ async function handleShipCiWatch(params2, ctx) {
       if (params2.autoApplyCaseRepair !== false) {
         for (const action of planned) {
           if (action.kind === "rewrite_import") {
-            const abs = path70.join(repoPath, action.file);
-            if (fs49.existsSync(abs)) {
-              const current = fs49.readFileSync(abs, "utf8");
+            const abs = path71.join(repoPath, action.file);
+            if (fs50.existsSync(abs)) {
+              const current = fs50.readFileSync(abs, "utf8");
               const next = caseRepair.applyImportRewrite(current, action.before, action.after, action.file);
               if (next !== current) {
-                fs49.writeFileSync(abs, next, "utf8");
+                fs50.writeFileSync(abs, next, "utf8");
                 appliedFiles.push(action.file);
               }
             }
           } else if (action.kind === "normalize_crlf") {
-            const abs = path70.join(repoPath, action.file);
-            if (fs49.existsSync(abs)) {
-              const current = fs49.readFileSync(abs, "utf8");
+            const abs = path71.join(repoPath, action.file);
+            if (fs50.existsSync(abs)) {
+              const current = fs50.readFileSync(abs, "utf8");
               const normalized = current.replace(/\r\n/g, "\n");
               if (normalized !== current) {
-                fs49.writeFileSync(abs, normalized, "utf8");
+                fs50.writeFileSync(abs, normalized, "utf8");
                 appliedFiles.push(action.file);
               }
             }
@@ -58633,7 +58777,7 @@ function listWindowsVaultNames(params2, profileDir) {
   const vault3 = new WindowsDpapiSecretsVault5({
     global,
     state,
-    vaultDir: path70.join(profileDir, "vault")
+    vaultDir: path71.join(profileDir, "vault")
   });
   try {
     const names = deploy_adapters_exports.vaultNameHashPort(vault3).listSecretNamesAndHashes(projectId, "prod").map((item) => item.name);
@@ -59269,10 +59413,10 @@ async function hashFile2(filePath) {
 // dist/components/zip-archive.js
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { open as open3, mkdir as mkdir5, rm as rm5, writeFile as writeFile6 } from "node:fs/promises";
-import path72 from "node:path";
+import path73 from "node:path";
 
 // dist/components/paths.js
-import path71 from "node:path";
+import path72 from "node:path";
 var COMPONENT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 function assertSafeComponentId(componentId) {
   if (!COMPONENT_ID.test(componentId) || componentId.includes("..")) {
@@ -59292,9 +59436,9 @@ function assertSafeRelativePath2(relativePath) {
 }
 function safeChildPath(root, relativePath) {
   const safe = assertSafeRelativePath2(relativePath);
-  const resolvedRoot = path71.resolve(root);
-  const resolved = path71.resolve(resolvedRoot, ...safe.split("/"));
-  if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path71.sep}`)) {
+  const resolvedRoot = path72.resolve(root);
+  const resolved = path72.resolve(resolvedRoot, ...safe.split("/"));
+  if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path72.sep}`)) {
     throw new UnsafeArchivePathError(relativePath);
   }
   return resolved;
@@ -59412,7 +59556,7 @@ async function extractZip(archivePath, destinationDir, expected) {
       if (!hashesEqual(sha256Hex7(data2), file.sha256))
         throw new ChecksumMismatchError(safeName2);
       const dest = safeChildPath(destinationDir, safeName2);
-      await mkdir5(path72.dirname(dest), { recursive: true });
+      await mkdir5(path73.dirname(dest), { recursive: true });
       await writeFile6(dest, data2);
     }
   } finally {
@@ -59705,16 +59849,16 @@ function ensureEmptyDir(dir) {
 
 // dist/components/av-quarantine-integrity-checker.js
 import { existsSync as existsSync5, readFileSync as readFileSync5, readdirSync as readdirSync3 } from "node:fs";
-import path74 from "node:path";
+import path75 from "node:path";
 
 // dist/components/catalog.js
 import { mkdirSync as mkdirSync4, readFileSync as readFileSync4, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import path73 from "node:path";
+import path74 from "node:path";
 function isRecord14(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function catalogFilePath(componentsRoot) {
-  return path73.join(componentsRoot, "_catalog", "components.json");
+  return path74.join(componentsRoot, "_catalog", "components.json");
 }
 function readComponentCatalog(componentsRoot) {
   try {
@@ -59755,7 +59899,7 @@ function readComponentCatalog(componentsRoot) {
 }
 function writeComponentCatalog(componentsRoot, components) {
   const file = catalogFilePath(componentsRoot);
-  mkdirSync4(path73.dirname(file), { recursive: true });
+  mkdirSync4(path74.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   writeFileSync3(tmp, JSON.stringify({ components }), "utf8");
   renameSync2(tmp, file);
@@ -59768,13 +59912,13 @@ function upsertCatalogComponent(componentsRoot, component) {
 
 // dist/components/component-disk-usage-manager.js
 import { existsSync as existsSync6, readdirSync as readdirSync4, readFileSync as readFileSync6, rmSync as rmSync4, statSync as statSync3 } from "node:fs";
-import path75 from "node:path";
+import path76 from "node:path";
 
 // dist/components/signed-component-downloader.js
 import { existsSync as existsSync7 } from "node:fs";
 import { copyFile as copyFile2, mkdir as mkdir6, open as open4, rm as rm6, writeFile as writeFile7 } from "node:fs/promises";
 import { homedir } from "node:os";
-import path76 from "node:path";
+import path77 from "node:path";
 var MAX_CHECKSUM_RETRIES = 2;
 function assertComponentExecutableAllowed(component) {
   if (component.verified !== true) {
@@ -59900,7 +60044,7 @@ var SignedComponentDownloader = class {
   }
   async transferBody(entry2, url, onProgress) {
     const part = this.partPath(entry2.id);
-    await mkdir6(path76.dirname(part), { recursive: true });
+    await mkdir6(path77.dirname(part), { recursive: true });
     const existing = existsSync7(part) ? (await hashFile2(part)).bytes : 0;
     const pending = this.intent.get(entry2.id);
     if (pending === "cancel")
@@ -60035,8 +60179,8 @@ var SignedComponentDownloader = class {
         sha256: entry2.sha256,
         sizeBytes: entry2.sizeBytes
       };
-      await writeFile7(path76.join(staging, "component.json"), JSON.stringify(metadata), "utf8");
-      await writeFile7(path76.join(staging, "files.json"), JSON.stringify({ id: entry2.id, label: entry2.label, files: entry2.files }), "utf8");
+      await writeFile7(path77.join(staging, "component.json"), JSON.stringify(metadata), "utf8");
+      await writeFile7(path77.join(staging, "files.json"), JSON.stringify({ id: entry2.id, label: entry2.label, files: entry2.files }), "utf8");
       atomicDirectorySwap(staging, live);
       swapped = true;
       await rm6(this.partPath(entry2.id), { force: true });
@@ -60079,7 +60223,7 @@ var SignedComponentDownloader = class {
     if (file === void 0)
       throw new ChecksumMismatchError(entry2.id);
     const dest = safeChildPath(staging, file.path);
-    await mkdir6(path76.dirname(dest), { recursive: true });
+    await mkdir6(path77.dirname(dest), { recursive: true });
     await copyFile2(this.partPath(entry2.id), dest);
     const hashed = await hashFile2(dest);
     if (hashed.bytes !== file.sizeBytes || !hashesEqual(hashed.sha256, file.sha256)) {
@@ -60087,13 +60231,13 @@ var SignedComponentDownloader = class {
     }
   }
   liveDir(componentId) {
-    return path76.join(this.componentsRoot, componentId);
+    return path77.join(this.componentsRoot, componentId);
   }
   stagingDir(componentId) {
-    return path76.join(this.componentsRoot, "_incoming", `${componentId}.staging`);
+    return path77.join(this.componentsRoot, "_incoming", `${componentId}.staging`);
   }
   partPath(componentId) {
-    return path76.join(this.componentsRoot, "_incoming", `${componentId}.part`);
+    return path77.join(this.componentsRoot, "_incoming", `${componentId}.part`);
   }
 };
 async function cancelBody(response) {
@@ -60460,20 +60604,20 @@ function rebuildTelemetryDatabase(filePath, live) {
   const reopened = TelemetryDb4.open({ filePath, now: () => 0 });
   reopened.close();
 }
-function fileByteSize(path105) {
+function fileByteSize(path106) {
   try {
-    return statSync4(path105).size;
+    return statSync4(path106).size;
   } catch {
     return 0;
   }
 }
-function inspectSqliteFile(path105, name) {
-  const bytes = fileByteSize(path105);
-  const walBytes = fileByteSize(`${path105}-wal`);
-  if (!existsSync8(path105)) {
+function inspectSqliteFile(path106, name) {
+  const bytes = fileByteSize(path106);
+  const walBytes = fileByteSize(`${path106}-wal`);
+  if (!existsSync8(path106)) {
     return {
       name,
-      path: path105,
+      path: path106,
       bytes,
       walBytes,
       schemaVersion: null,
@@ -60482,7 +60626,7 @@ function inspectSqliteFile(path105, name) {
   }
   let database = null;
   try {
-    database = new DatabaseSync13(path105, { readOnly: true });
+    database = new DatabaseSync13(path106, { readOnly: true });
     const versionRow = database.prepare("PRAGMA user_version").get();
     const schemaVersion = readNumberField(versionRow, "user_version");
     const checks = database.prepare("PRAGMA quick_check").all();
@@ -60490,7 +60634,7 @@ function inspectSqliteFile(path105, name) {
     const quickCheck = details.length === 0 ? "unknown" : details.join("; ");
     return {
       name,
-      path: path105,
+      path: path106,
       bytes,
       walBytes,
       schemaVersion,
@@ -60500,7 +60644,7 @@ function inspectSqliteFile(path105, name) {
     const message = error instanceof Error ? error.message : "unreadable";
     return {
       name,
-      path: path105,
+      path: path106,
       bytes,
       walBytes,
       schemaVersion: null,
@@ -60510,8 +60654,8 @@ function inspectSqliteFile(path105, name) {
     database?.close();
   }
 }
-function readTelemetryRows(path105, sinceMs) {
-  const database = openTelemetryDatabase(path105, true);
+function readTelemetryRows(path106, sinceMs) {
+  const database = openTelemetryDatabase(path106, true);
   try {
     const rows = database.prepare("SELECT id, ts, kind, data FROM telemetry WHERE ts >= ? ORDER BY ts ASC").all(sinceMs);
     const parsed = [];
@@ -60529,8 +60673,8 @@ function readTelemetryRows(path105, sinceMs) {
     database.close();
   }
 }
-function readLatestTelemetryKind(path105, kind) {
-  const database = openTelemetryDatabase(path105, true);
+function readLatestTelemetryKind(path106, kind) {
+  const database = openTelemetryDatabase(path106, true);
   try {
     const row = database.prepare("SELECT id, ts, kind, data FROM telemetry WHERE kind = ? ORDER BY ts DESC LIMIT 1").get(kind);
     if (!row)
@@ -60845,9 +60989,9 @@ function utilization(pool) {
 }
 
 // dist/canvas/session.js
-import fs50 from "node:fs";
-import os14 from "node:os";
-import path77 from "node:path";
+import fs51 from "node:fs";
+import os15 from "node:os";
+import path78 from "node:path";
 import { CanvasLayoutInputError, CanvasLayoutRepo, NODE_KINDS as NODE_KINDS3, bindKnowledgeGraph as bindKnowledgeGraph9, viewLevelOf } from "@ef-harness/db";
 import { GpuWhisperPriorityArbiter } from "@ef-harness/governor";
 import { WindowsJobObjectManager } from "@ef-harness/sandbox";
@@ -61882,13 +62026,13 @@ var CanvasDaemonSession = class {
   revisionCounter = 0;
   linkedTabEdges = /* @__PURE__ */ new Set();
   constructor(options) {
-    fs50.mkdirSync(options.profileDir, { recursive: true });
+    fs51.mkdirSync(options.profileDir, { recursive: true });
     this.state = options.state;
     this.layout = new CanvasLayoutRepo(options.state.writer);
     this.intents = new CanvasIntentDaemon();
-    this.focusStore = router_exports.RouterStore.open(path77.join(options.profileDir, "steering-focus.sqlite"));
+    this.focusStore = router_exports.RouterStore.open(path78.join(options.profileDir, "steering-focus.sqlite"));
     this.jobs = new WindowsJobObjectManager({
-      stateDbPath: path77.join(options.profileDir, "job-objects.sqlite")
+      stateDbPath: path78.join(options.profileDir, "job-objects.sqlite")
     });
     const pressure = options.pressure ?? (() => "GREEN");
     this.deps = {
@@ -61897,7 +62041,7 @@ var CanvasDaemonSession = class {
       components: new UnavailableWhisperDownloader(),
       calibration: {
         snapshot: () => ({
-          totalRamMb: Math.max(1, Math.round(os14.totalmem() / (1024 * 1024))),
+          totalRamMb: Math.max(1, Math.round(os15.totalmem() / (1024 * 1024))),
           gpuVramMb: 0,
           pressure: pressure()
         })
@@ -62474,7 +62618,7 @@ function downloaderFor(profileDir) {
   if (existing)
     return existing;
   const created = new SignedComponentDownloader({
-    componentsRoot: path78.join(profileDir, "components"),
+    componentsRoot: path79.join(profileDir, "components"),
     manifestUrl: "https://components.ef-harness.local/manifest.json"
   });
   downloaders.set(profileDir, created);
@@ -62572,8 +62716,8 @@ function isSuspend(params2) {
 
 // dist/rpc/combination-handlers.js
 import crypto18 from "node:crypto";
-import fs51 from "node:fs";
-import path79 from "node:path";
+import fs52 from "node:fs";
+import path80 from "node:path";
 var RADAR_DIMENSIONS = [
   { id: "contracts", label: "Shared Contracts" },
   { id: "db-schema", label: "SQLite Schema & Migrations" },
@@ -62705,26 +62849,26 @@ function scanRepoForRadarAndFindings(repoRoot, runId) {
   const findings = [];
   let pkgCount = 0;
   let rendererNodeHits = 0;
-  if (repoRoot && fs51.existsSync(repoRoot)) {
-    const packagesDir = path79.join(repoRoot, "packages");
-    if (fs51.existsSync(packagesDir)) {
-      for (const entry2 of fs51.readdirSync(packagesDir, { withFileTypes: true })) {
-        if (entry2.isDirectory() && fs51.existsSync(path79.join(packagesDir, entry2.name, "package.json"))) {
+  if (repoRoot && fs52.existsSync(repoRoot)) {
+    const packagesDir = path80.join(repoRoot, "packages");
+    if (fs52.existsSync(packagesDir)) {
+      for (const entry2 of fs52.readdirSync(packagesDir, { withFileTypes: true })) {
+        if (entry2.isDirectory() && fs52.existsSync(path80.join(packagesDir, entry2.name, "package.json"))) {
           pkgCount += 1;
         }
       }
     }
-    const rendererSrc = path79.join(repoRoot, "apps", "renderer", "src");
-    if (fs51.existsSync(rendererSrc)) {
+    const rendererSrc = path80.join(repoRoot, "apps", "renderer", "src");
+    if (fs52.existsSync(rendererSrc)) {
       const stack = [rendererSrc];
       while (stack.length > 0) {
         const current = stack.pop();
-        for (const entry2 of fs51.readdirSync(current, { withFileTypes: true })) {
-          const full = path79.join(current, entry2.name);
+        for (const entry2 of fs52.readdirSync(current, { withFileTypes: true })) {
+          const full = path80.join(current, entry2.name);
           if (entry2.isDirectory()) {
             stack.push(full);
           } else if (/\.(ts|tsx|js|mjs)$/.test(entry2.name)) {
-            const content = fs51.readFileSync(full, "utf8");
+            const content = fs52.readFileSync(full, "utf8");
             if (/from\s+["']node:/.test(content)) {
               rendererNodeHits += 1;
               findings.push({
@@ -62733,7 +62877,7 @@ function scanRepoForRadarAndFindings(repoRoot, runId) {
                 category: "renderer-purity",
                 severity: "blocker",
                 title: "Illegal node:* import in renderer source",
-                filePath: path79.relative(repoRoot, full).replace(/\\/g, "/"),
+                filePath: path80.relative(repoRoot, full).replace(/\\/g, "/"),
                 line: 1,
                 detail: "Renderer bundle must contain zero node:* built-in imports.",
                 resolved: false,
@@ -62994,8 +63138,8 @@ function handlePlanGenerate(params2, ctx) {
   ].join("\n");
   const outputPath = readString(params2.outputPath);
   if (outputPath) {
-    fs51.mkdirSync(path79.dirname(outputPath), { recursive: true });
-    fs51.writeFileSync(outputPath, planMarkdown, "utf8");
+    fs52.mkdirSync(path80.dirname(outputPath), { recursive: true });
+    fs52.writeFileSync(outputPath, planMarkdown, "utf8");
   }
   const findingsCount = ctx.stateDb.prepare("SELECT COUNT(*) AS cnt FROM combination_rpc_findings WHERE run_id = ?").get(run2.runId).cnt ?? 0;
   emitCombinationScoutReady(ctx.emitOutboxEvents, {
@@ -63130,8 +63274,8 @@ function handleHandoffExport(params2, ctx) {
   const sha2564 = crypto18.createHash("sha256").update(JSON.stringify(bundlePayload)).digest("hex");
   const exportPath = readString(params2.exportPath);
   if (exportPath) {
-    fs51.mkdirSync(path79.dirname(exportPath), { recursive: true });
-    fs51.writeFileSync(exportPath, JSON.stringify({ ...bundlePayload, sha256: sha2564 }, null, 2), "utf8");
+    fs52.mkdirSync(path80.dirname(exportPath), { recursive: true });
+    fs52.writeFileSync(exportPath, JSON.stringify({ ...bundlePayload, sha256: sha2564 }, null, 2), "utf8");
   }
   ctx.stateDb.prepare(`INSERT INTO combination_rpc_handoffs(
         handoff_id, run_id, project_id, created_at_ms, remaining_chunks_json, unresolved_blockers_json, sha256, export_path
@@ -63935,8 +64079,8 @@ import { decodeSwarmEvent, decodeSwarmEventRow, SWARM_TEXT_MAX_CHARS } from "@ef
 
 // dist/swarm/swarm-snapshot.js
 import { createHash as createHash31 } from "node:crypto";
-import fs52 from "node:fs";
-import path80 from "node:path";
+import fs53 from "node:fs";
+import path81 from "node:path";
 var SWARM_SNAPSHOT_VERSION = 1;
 var SWARM_SNAPSHOT_EVERY = 500;
 function anchorOf(payloadJson) {
@@ -64025,11 +64169,11 @@ function restoreSnapshot(target, snapshot2) {
   target.observedTokens = 0;
 }
 function swarmSnapshotFile(stateDbPath, readOnly) {
-  const file = path80.join(path80.dirname(stateDbPath), "swarm-snapshot.json");
+  const file = path81.join(path81.dirname(stateDbPath), "swarm-snapshot.json");
   return {
     load() {
       try {
-        return JSON.parse(fs52.readFileSync(file, "utf8"));
+        return JSON.parse(fs53.readFileSync(file, "utf8"));
       } catch {
         return null;
       }
@@ -64038,8 +64182,8 @@ function swarmSnapshotFile(stateDbPath, readOnly) {
       if (readOnly)
         return;
       const temporary = `${file}.${process.pid}.tmp`;
-      fs52.writeFileSync(temporary, JSON.stringify(snapshot2));
-      fs52.renameSync(temporary, file);
+      fs53.writeFileSync(temporary, JSON.stringify(snapshot2));
+      fs53.renameSync(temporary, file);
     }
   };
 }
@@ -64639,7 +64783,7 @@ function swarmEventsSince(record, ctx) {
 }
 
 // dist/swarm/swarm-project-facts.js
-import fs53 from "node:fs";
+import fs54 from "node:fs";
 var PURPOSE_CRITERION = "product.purpose";
 function discoveryPurposeOf(source) {
   const value = settledDecisionsSnapshot(source)?.decisions[PURPOSE_CRITERION];
@@ -64650,19 +64794,19 @@ function artifactBytesOf(payload) {
   if (typeof filePath !== "string" || filePath.length === 0)
     return null;
   try {
-    return fs53.statSync(filePath).size;
+    return fs54.statSync(filePath).size;
   } catch {
     return null;
   }
 }
 
 // dist/preview/create-runner.js
-import path97 from "node:path";
+import path98 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb8 } from "@ef-harness/db";
 
 // dist/preview/broker-port-lease.js
 import net from "node:net";
-import path81 from "node:path";
+import path82 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb6, PortLeaseConflictError as BrokerPortLeaseConflictError, PortLeaseNotFoundError } from "@ef-harness/db";
 
 // dist/preview/errors.js
@@ -64837,7 +64981,7 @@ var BrokerPortLeaseRepo = class {
     if (this.broker.getProject(projectId) === null) {
       this.broker.registerProject({
         id: projectId,
-        path: path81.resolve(this.projectPath, projectId),
+        path: path82.resolve(this.projectPath, projectId),
         displayName: projectId,
         schemaVersion: 1,
         lastOpenedAt: Date.now(),
@@ -64881,8 +65025,8 @@ var BrokerPortLeaseRepo = class {
 
 // dist/preview/git-integration-pool.js
 import { execFileSync as execFileSync2 } from "node:child_process";
-import fs54 from "node:fs";
-import path82 from "node:path";
+import fs55 from "node:fs";
+import path83 from "node:path";
 import { ProjectMergeQueue as ProjectMergeQueue4 } from "@ef-harness/integrator";
 var GitIntegrationWorktreePool = class {
   slots;
@@ -64900,12 +65044,12 @@ var GitIntegrationWorktreePool = class {
     this.developerCheckoutPath = options.developerCheckoutPath;
     this.workerSlotPath = options.workerSlotPath;
     this.head = options.headSha;
-    this.mainRepo = path82.resolve(options.wtRoot, "..", "preview-main", options.projectId);
-    fs54.mkdirSync(this.mainRepo, { recursive: true });
-    git2(this.mainRepo, ["init", "-b", "main"], false);
-    git2(this.mainRepo, ["config", "user.name", "EF Harness"]);
-    git2(this.mainRepo, ["config", "user.email", "foundation@ef-harness.local"]);
-    git2(this.mainRepo, ["config", "commit.gpgsign", "false"]);
+    this.mainRepo = path83.resolve(options.wtRoot, "..", "preview-main", options.projectId);
+    fs55.mkdirSync(this.mainRepo, { recursive: true });
+    git3(this.mainRepo, ["init", "-b", "main"], false);
+    git3(this.mainRepo, ["config", "user.name", "EF Harness"]);
+    git3(this.mainRepo, ["config", "user.email", "foundation@ef-harness.local"]);
+    git3(this.mainRepo, ["config", "commit.gpgsign", "false"]);
     const labels = Object.keys(options.commits);
     if (!labels.includes(options.headSha)) {
       throw new Error(`unknown integration commit ${options.headSha}`);
@@ -64916,25 +65060,25 @@ var GitIntegrationWorktreePool = class {
       if (!files)
         throw new Error(`unknown integration commit ${label}`);
       writeTree(this.mainRepo, files);
-      git2(this.mainRepo, ["add", "-A"]);
-      git2(this.mainRepo, ["commit", "--allow-empty", "-m", `preview ${label}`]);
-      this.labels.set(label, git2(this.mainRepo, ["rev-parse", "HEAD"]));
+      git3(this.mainRepo, ["add", "-A"]);
+      git3(this.mainRepo, ["commit", "--allow-empty", "-m", `preview ${label}`]);
+      this.labels.set(label, git3(this.mainRepo, ["rev-parse", "HEAD"]));
     }
     const headCommit = this.requireCommit(options.headSha);
-    git2(this.mainRepo, ["update-ref", "refs/heads/harness/integration", headCommit]);
-    this.slots = new WorktreeSlotManager({ wtRoot: path82.resolve(options.wtRoot) });
+    git3(this.mainRepo, ["update-ref", "refs/heads/harness/integration", headCommit]);
+    this.slots = new WorktreeSlotManager({ wtRoot: path83.resolve(options.wtRoot) });
     this.queue = new ProjectMergeQueue4({
       repo: this.mainRepo,
-      stateFile: path82.join(this.mainRepo, ".ef-preview-merge-queue.sqlite")
+      stateFile: path83.join(this.mainRepo, ".ef-preview-merge-queue.sqlite")
     });
     this.queue.integrationSha();
   }
   integrationPath() {
-    return path82.resolve(this.slotsDirectory(), "integration");
+    return path83.resolve(this.slotsDirectory(), "integration");
   }
   async materialize(sha) {
     const commit = this.requireCommit(sha);
-    git2(this.mainRepo, ["update-ref", "refs/heads/harness/integration", commit]);
+    git3(this.mainRepo, ["update-ref", "refs/heads/harness/integration", commit]);
     if (this.checkedOut === null) {
       const created = await this.slots.ensureIntegrationWorktree({
         projectId: this.projectId,
@@ -64984,11 +65128,11 @@ var GitIntegrationWorktreePool = class {
     return commit;
   }
   slotsDirectory() {
-    const listed = git2(this.mainRepo, ["worktree", "list", "--porcelain"]);
-    const worktree = listed.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length)).find((dir) => path82.basename(dir) === "integration");
+    const listed = git3(this.mainRepo, ["worktree", "list", "--porcelain"]);
+    const worktree = listed.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length)).find((dir) => path83.basename(dir) === "integration");
     if (worktree)
-      return path82.dirname(worktree);
-    return path82.resolve(path82.dirname(this.mainRepo), "..", "wt-unresolved");
+      return path83.dirname(worktree);
+    return path83.resolve(path83.dirname(this.mainRepo), "..", "wt-unresolved");
   }
   checkout(worktreePath) {
     return {
@@ -65002,43 +65146,43 @@ var GitIntegrationWorktreePool = class {
     };
   }
   assertDecoupled(integration) {
-    const resolved = path82.resolve(integration);
-    const developer = path82.resolve(this.developerCheckoutPath);
-    const worker = path82.resolve(this.workerSlotPath);
+    const resolved = path83.resolve(integration);
+    const developer = path83.resolve(this.developerCheckoutPath);
+    const worker = path83.resolve(this.workerSlotPath);
     if (resolved === developer || resolved === worker) {
       throw new Error("preview checkout must stay decoupled from the developer checkout and worker slots");
     }
-    if (!resolved.endsWith(`${path82.sep}integration`)) {
+    if (!resolved.endsWith(`${path83.sep}integration`)) {
       throw new Error("preview checkout must be wt/<project>/integration");
     }
-    if (resolved.includes(`${path82.sep}slot-`) || resolved.endsWith(`${path82.sep}merge`)) {
+    if (resolved.includes(`${path83.sep}slot-`) || resolved.endsWith(`${path83.sep}merge`)) {
       throw new Error("preview checkout cannot use a coding worker or merge slot");
     }
   }
 };
 function writeTree(root, files) {
-  for (const entry2 of fs54.readdirSync(root)) {
+  for (const entry2 of fs55.readdirSync(root)) {
     if (entry2 === ".git")
       continue;
-    fs54.rmSync(path82.join(root, entry2), { recursive: true, force: true });
+    fs55.rmSync(path83.join(root, entry2), { recursive: true, force: true });
   }
   for (const [relative, contents] of Object.entries(files)) {
-    const dest = path82.resolve(root, relative);
-    if (!dest.startsWith(root + path82.sep) && dest !== root) {
+    const dest = path83.resolve(root, relative);
+    if (!dest.startsWith(root + path83.sep) && dest !== root) {
       throw new Error(`fixture path escapes the integration worktree: ${relative}`);
     }
-    fs54.mkdirSync(path82.dirname(dest), { recursive: true });
-    fs54.writeFileSync(dest, contents, "utf8");
+    fs55.mkdirSync(path83.dirname(dest), { recursive: true });
+    fs55.writeFileSync(dest, contents, "utf8");
   }
 }
-function git2(cwd, args, useCwd = true) {
+function git3(cwd, args, useCwd = true) {
   const invocation = useCwd ? ["-C", cwd, ...args] : [...args, cwd];
   return execFileSync2("git", invocation, { encoding: "utf8" }).trim();
 }
 
 // dist/preview/last-good-preview-fallback-store.js
-import fs55 from "node:fs";
-import path83 from "node:path";
+import fs56 from "node:fs";
+import path84 from "node:path";
 
 // dist/preview/preview-partition.js
 var PROJECT_ID = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
@@ -65110,9 +65254,9 @@ var LastGoodPreviewFallbackStore = class {
   }
   load() {
     const file = this.file();
-    if (!fs55.existsSync(file))
+    if (!fs56.existsSync(file))
       return;
-    const parsed = JSON.parse(fs55.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs56.readFileSync(file, "utf8"));
     if (!parsed || typeof parsed !== "object")
       return;
     for (const value of Object.values(parsed)) {
@@ -65122,18 +65266,18 @@ var LastGoodPreviewFallbackStore = class {
     }
   }
   persist() {
-    fs55.mkdirSync(this.directory, { recursive: true });
+    fs56.mkdirSync(this.directory, { recursive: true });
     const payload = {};
     for (const [projectId, record] of this.records)
       payload[projectId] = record;
     const file = this.file();
     const temp = `${file}.tmp`;
-    fs55.writeFileSync(temp, `${JSON.stringify(payload)}
+    fs56.writeFileSync(temp, `${JSON.stringify(payload)}
 `, "utf8");
-    fs55.renameSync(temp, file);
+    fs56.renameSync(temp, file);
   }
   file() {
-    return path83.join(this.directory, "last-good-preview.json");
+    return path84.join(this.directory, "last-good-preview.json");
   }
 };
 function isRecord16(value) {
@@ -65144,7 +65288,7 @@ function isRecord16(value) {
 }
 
 // dist/preview/live-preview-daemon-runner.js
-import path84 from "node:path";
+import path85 from "node:path";
 var firstBootProbeFloorMsOverride;
 function firstBootProbeFloorMs() {
   return firstBootProbeFloorMsOverride ?? HEALTH_PROBE_FAIL_MS;
@@ -65593,16 +65737,16 @@ var LivePreviewDaemonRunner = class {
     };
   }
   assertIntegration(cwd) {
-    if (!cwd.endsWith(`${path84.sep}integration`)) {
+    if (!cwd.endsWith(`${path85.sep}integration`)) {
       throw new Error("preview server must run from wt/<project>/integration");
     }
   }
 };
 
 // dist/preview/persistent-demo-db-manager.js
-import fs56 from "node:fs";
+import fs57 from "node:fs";
 import net2 from "node:net";
-import path85 from "node:path";
+import path86 from "node:path";
 import { DatabaseSync as DatabaseSync15 } from "node:sqlite";
 
 // dist/preview/sql-guard.js
@@ -65659,7 +65803,7 @@ var PersistentDemoDbManager = class {
     const template = options.testEnv.ensureTemplate(options.projectId);
     const snapshot2 = options.templates.snapshotPath(options.projectId);
     const demo = this.databaseFile();
-    const resolved = /* @__PURE__ */ new Set([path85.resolve(template), path85.resolve(snapshot2), path85.resolve(demo)]);
+    const resolved = /* @__PURE__ */ new Set([path86.resolve(template), path86.resolve(snapshot2), path86.resolve(demo)]);
     if (resolved.size !== 3) {
       throw new Error("preview demo database must stay separate from automated test template databases");
     }
@@ -65668,7 +65812,7 @@ var PersistentDemoDbManager = class {
     return previewDatabaseName(this.options.projectId, this.engine);
   }
   databaseFile() {
-    return path85.join(this.options.dataDir, "preview", this.databaseName());
+    return path86.join(this.options.dataDir, "preview", this.databaseName());
   }
   connectionString(dbPort) {
     if (this.engine === "sqlite")
@@ -65677,7 +65821,7 @@ var PersistentDemoDbManager = class {
     return `postgres://preview@127.0.0.1:${port}/${this.databaseName()}`;
   }
   ensureSeeded() {
-    if (!fs56.existsSync(this.databaseFile())) {
+    if (!fs57.existsSync(this.databaseFile())) {
       this.options.templates.cloneFunctionalSeed(this.options.projectId, this.databaseFile());
     }
     this.open();
@@ -65798,7 +65942,7 @@ var PersistentDemoDbManager = class {
   open() {
     if (this.database)
       return;
-    if (!fs56.existsSync(this.databaseFile())) {
+    if (!fs57.existsSync(this.databaseFile())) {
       this.options.templates.cloneFunctionalSeed(this.options.projectId, this.databaseFile());
     }
     const database = new DatabaseSync15(this.databaseFile());
@@ -66245,8 +66389,8 @@ function assertNoSecretInArgv(command, args, secrets) {
 }
 
 // dist/preview/real-templates.js
-import fs60 from "node:fs";
-import path96 from "node:path";
+import fs61 from "node:fs";
+import path97 from "node:path";
 import { DatabaseSync as DatabaseSync19 } from "node:sqlite";
 import { WindowsJobObjectManager as WindowsJobObjectManager5 } from "@ef-harness/sandbox";
 
@@ -66675,11 +66819,11 @@ function parseReadinessProbe(ready) {
   const httpMatch = /^http\s+GET\s+(\S+)\s+==\s+(\d{3})$/.exec(ready.trim());
   if (httpMatch) {
     const status = Number(httpMatch[2]);
-    const path105 = httpMatch[1];
-    if (!path105 || !Number.isInteger(status)) {
+    const path106 = httpMatch[1];
+    if (!path106 || !Number.isInteger(status)) {
       throw new ReadinessProbeError(`unsupported readiness probe: ${ready}`);
     }
-    return { type: "http", method: "GET", path: path105, status };
+    return { type: "http", method: "GET", path: path106, status };
   }
   if (/^tcp$/.test(ready.trim())) {
     return { type: "tcp" };
@@ -66908,29 +67052,29 @@ function commandExecutable(file) {
 }
 
 // ../../packages/test-env/dist/orchestrator/directories.js
-import fs57 from "node:fs/promises";
-import path86 from "node:path";
+import fs58 from "node:fs/promises";
+import path87 from "node:path";
 var RETRYABLE = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 function environmentDirectories(worktreePath, environmentId) {
-  const root = path86.join(worktreePath, ENV_DIRECTORY_NAME, environmentId);
+  const root = path87.join(worktreePath, ENV_DIRECTORY_NAME, environmentId);
   return {
     root,
-    temp: path86.join(root, "temp"),
-    upload: path86.join(root, "upload"),
-    buildOutput: path86.join(root, "build-output")
+    temp: path87.join(root, "temp"),
+    upload: path87.join(root, "upload"),
+    buildOutput: path87.join(root, "build-output")
   };
 }
 async function createEnvironmentDirectories(directories, marker) {
-  await fs57.mkdir(directories.temp, { recursive: true });
-  await fs57.mkdir(directories.upload, { recursive: true });
-  await fs57.mkdir(directories.buildOutput, { recursive: true });
-  await fs57.writeFile(path86.join(directories.root, "owned.json"), `${JSON.stringify(marker)}
+  await fs58.mkdir(directories.temp, { recursive: true });
+  await fs58.mkdir(directories.upload, { recursive: true });
+  await fs58.mkdir(directories.buildOutput, { recursive: true });
+  await fs58.writeFile(path87.join(directories.root, "owned.json"), `${JSON.stringify(marker)}
 `, "utf8");
 }
 async function removeDirectoryWithBusyRetry(directory, options) {
   const attempts = options?.attempts ?? 8;
   const baseDelay = options?.delayMs ?? 25;
-  const remove = options?.remove ?? ((target) => fs57.rm(target, { recursive: true, force: true }));
+  const remove = options?.remove ?? ((target) => fs58.rm(target, { recursive: true, force: true }));
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
@@ -66949,10 +67093,10 @@ async function removeDirectoryWithBusyRetry(directory, options) {
 async function removeStaleEnvironmentDirectories(workspaceRoots, liveEnvironmentIds) {
   const removed = [];
   for (const root of workspaceRoots) {
-    const parent = path86.join(root, ENV_DIRECTORY_NAME);
+    const parent = path87.join(root, ENV_DIRECTORY_NAME);
     let entries;
     try {
-      entries = await fs57.readdir(parent);
+      entries = await fs58.readdir(parent);
     } catch (error) {
       const code = error instanceof Error && "code" in error ? String(error.code) : "";
       if (code === "ENOENT")
@@ -66960,7 +67104,7 @@ async function removeStaleEnvironmentDirectories(workspaceRoots, liveEnvironment
       throw error;
     }
     for (const entry2 of entries) {
-      const directory = path86.join(parent, entry2);
+      const directory = path87.join(parent, entry2);
       const environmentId = await readOwnedEnvironmentId(directory);
       if (environmentId === null || liveEnvironmentIds.has(environmentId))
         continue;
@@ -66972,7 +67116,7 @@ async function removeStaleEnvironmentDirectories(workspaceRoots, liveEnvironment
 }
 async function readOwnedEnvironmentId(directory) {
   try {
-    const text8 = await fs57.readFile(path86.join(directory, "owned.json"), "utf8");
+    const text8 = await fs58.readFile(path87.join(directory, "owned.json"), "utf8");
     const parsed = JSON.parse(text8);
     return typeof parsed.environmentId === "string" ? parsed.environmentId : null;
   } catch (error) {
@@ -67027,12 +67171,12 @@ function tcpConnectable(port, host, timeoutMs) {
     socket.once("error", () => finish(false));
   });
 }
-function httpStatus(port, path105, hostHeader, timeoutMs) {
+function httpStatus(port, path106, hostHeader, timeoutMs) {
   return new Promise((resolve) => {
     const request = http2.request({
       host: "127.0.0.1",
       port,
-      path: path105,
+      path: path106,
       method: "GET",
       headers: { host: hostHeader },
       timeout: timeoutMs
@@ -67817,7 +67961,7 @@ import { execFile as execFile5 } from "node:child_process";
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { existsSync as existsSync11 } from "node:fs";
 import { mkdir as mkdir7 } from "node:fs/promises";
-import path88 from "node:path";
+import path89 from "node:path";
 
 // ../../packages/test-env/dist/services/job.js
 import { randomUUID as randomUUID8 } from "node:crypto";
@@ -67828,31 +67972,31 @@ import net4 from "node:net";
 
 // ../../packages/test-env/dist/services/paths.js
 import { existsSync as existsSync10, readFileSync as readFileSync8 } from "node:fs";
-import os15 from "node:os";
-import path87 from "node:path";
+import os16 from "node:os";
+import path88 from "node:path";
 var COMPONENT_RELATIVE = {
-  postgres: path87.join("postgres", "bin", "postgres.exe"),
-  initdb: path87.join("postgres", "bin", "initdb.exe"),
-  psql: path87.join("postgres", "bin", "psql.exe"),
-  mailpit: path87.join("mailpit", "mailpit.exe"),
-  garnet: path87.join("garnet", "GarnetServer.exe"),
-  memurai: path87.join("memurai", "memurai.exe")
+  postgres: path88.join("postgres", "bin", "postgres.exe"),
+  initdb: path88.join("postgres", "bin", "initdb.exe"),
+  psql: path88.join("postgres", "bin", "psql.exe"),
+  mailpit: path88.join("mailpit", "mailpit.exe"),
+  garnet: path88.join("garnet", "GarnetServer.exe"),
+  memurai: path88.join("memurai", "memurai.exe")
 };
 
 // ../../packages/test-env/dist/services/http-record-replay-provider.js
 import { createHash as createHash32 } from "node:crypto";
 import { mkdir as mkdir8, readFile as readFile5, writeFile as writeFile8 } from "node:fs/promises";
 import http3, {} from "node:http";
-import path89 from "node:path";
+import path90 from "node:path";
 
 // ../../packages/test-env/dist/services/local-object-storage-provider.js
 import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { mkdir as mkdir9, readFile as readFile6, rm as rm7, writeFile as writeFile9 } from "node:fs/promises";
 import http4, {} from "node:http";
-import path91 from "node:path";
+import path92 from "node:path";
 
 // ../../packages/test-env/dist/services/upload-rules.js
-import path90 from "node:path";
+import path91 from "node:path";
 var DEFAULT_UPLOAD_POLICY = {
   maxBytes: 5 * 1024 * 1024,
   allowedContentTypes: [
@@ -67868,7 +68012,7 @@ var DEFAULT_UPLOAD_POLICY = {
 
 // ../../packages/test-env/dist/services/redis-compatible-provider.js
 import { writeFile as writeFile10, mkdir as mkdir10 } from "node:fs/promises";
-import path92 from "node:path";
+import path93 from "node:path";
 
 // ../../packages/test-env/dist/services/redis-config.js
 var DANGEROUS_SHARED_REDIS_COMMANDS = ["FLUSHALL", "SHUTDOWN", "CONFIG"];
@@ -67879,7 +68023,7 @@ import net5, {} from "node:net";
 
 // ../../packages/test-env/dist/services/sqlite-env-provider.js
 import { copyFile as copyFile3, mkdir as mkdir11, rm as rm8, stat as stat2, writeFile as writeFile11 } from "node:fs/promises";
-import path93 from "node:path";
+import path94 from "node:path";
 
 // ../../packages/test-env/dist/auth-payment-mocks/jwt-rs256.js
 import { createHash as createHash33, createPublicKey as createPublicKey2, createSign, createVerify, generateKeyPairSync } from "node:crypto";
@@ -71951,8 +72095,8 @@ function requireColumn(table, name) {
 }
 
 // ../../packages/test-env/dist/synthetic-data/postgres-port.js
-import fs58 from "node:fs";
-import path94 from "node:path";
+import fs59 from "node:fs";
+import path95 from "node:path";
 import { DatabaseSync as DatabaseSync17 } from "node:sqlite";
 
 // ../../packages/test-env/dist/synthetic-data/sqlite-engine.js
@@ -72000,8 +72144,8 @@ function runBatch(db, batch) {
 }
 
 // ../../packages/test-env/dist/synthetic-data/template-manager.js
-import fs59 from "node:fs";
-import path95 from "node:path";
+import fs60 from "node:fs";
+import path96 from "node:path";
 function hashMigrations(migrations) {
   return sha256Hex8(migrations.map((sql) => sql.normalize("NFC")).join("\n--ef-migration--\n"));
 }
@@ -72017,15 +72161,15 @@ function environmentDatabaseName(envId) {
 }
 var LocalSqliteFilePort = class {
   async copyTemplateFile(templatePath, destinationPath) {
-    await fs59.promises.mkdir(path95.dirname(destinationPath), { recursive: true });
-    await fs59.promises.copyFile(templatePath, destinationPath);
-    await fs59.promises.chmod(destinationPath, 420);
+    await fs60.promises.mkdir(path96.dirname(destinationPath), { recursive: true });
+    await fs60.promises.copyFile(templatePath, destinationPath);
+    await fs60.promises.chmod(destinationPath, 420);
   }
   async removeDatabaseFile(filePath) {
-    if (!fs59.existsSync(filePath))
+    if (!fs60.existsSync(filePath))
       return;
-    await fs59.promises.chmod(filePath, 438);
-    await fs59.promises.rm(filePath, { force: true });
+    await fs60.promises.chmod(filePath, 438);
+    await fs60.promises.rm(filePath, { force: true });
   }
 };
 var DiskLane2 = class {
@@ -72131,7 +72275,7 @@ var TemplateDatabaseManager = class {
     if (record.activeClones.has(envId)) {
       throw new Error(`Environment ${envId} already has a clone of ${template.name}`);
     }
-    const location = this.options.dialect === "sqlite" ? path95.join(this.options.rootDir, this.options.projectId, "clones", `${name}.sqlite`) : name;
+    const location = this.options.dialect === "sqlite" ? path96.join(this.options.rootDir, this.options.projectId, "clones", `${name}.sqlite`) : name;
     if (this.options.dialect === "sqlite") {
       await this.sqlitePort.copyTemplateFile(record.handle.location, location);
     } else {
@@ -72266,8 +72410,8 @@ var TemplateDatabaseManager = class {
     return handle;
   }
   async buildSqlite(name, migrations, dataset) {
-    const file = path95.join(this.options.rootDir, this.options.projectId, `${name}.sqlite`);
-    await fs59.promises.mkdir(path95.dirname(file), { recursive: true });
+    const file = path96.join(this.options.rootDir, this.options.projectId, `${name}.sqlite`);
+    await fs60.promises.mkdir(path96.dirname(file), { recursive: true });
     const db = openSqlite(file);
     try {
       for (const migration of migrations) {
@@ -72351,9 +72495,9 @@ var TemplateDatabaseManager = class {
   }
 };
 async function lockReadOnly(file) {
-  await fs59.promises.chmod(file, 292);
+  await fs60.promises.chmod(file, 292);
   try {
-    const handle = await fs59.promises.open(file, "r+");
+    const handle = await fs60.promises.open(file, "r+");
     await handle.close();
   } catch {
     return;
@@ -72395,11 +72539,11 @@ var RealPreviewTemplates = class {
       process.setMaxListeners(64);
     this.manager = new TemplateDatabaseManager({
       projectId,
-      rootDir: path96.join(root, "template-manager"),
+      rootDir: path97.join(root, "template-manager"),
       dialect: "sqlite"
     });
     const jobs = new WindowsJobObjectManager5({
-      stateDbPath: path96.join(root, "template-jobs.sqlite")
+      stateDbPath: path97.join(root, "template-jobs.sqlite")
     });
     this.orchestrator = new TestEnvOrchestrator({
       projectId,
@@ -72417,27 +72561,27 @@ var RealPreviewTemplates = class {
   }
   snapshotPath(projectId) {
     this.manager.stats();
-    return path96.join(this.root, "seed-snapshots", projectId, "functional.sqlite");
+    return path97.join(this.root, "seed-snapshots", projectId, "functional.sqlite");
   }
   cloneFunctionalSeed(projectId, destPath) {
     const snapshotPath = this.snapshotPath(projectId);
-    if (path96.resolve(snapshotPath) === path96.resolve(destPath)) {
+    if (path97.resolve(snapshotPath) === path97.resolve(destPath)) {
       throw new Error("refusing to clone a seed snapshot onto itself");
     }
-    if (!fs60.existsSync(snapshotPath))
+    if (!fs61.existsSync(snapshotPath))
       writeSeedFile(snapshotPath);
-    fs60.mkdirSync(path96.dirname(destPath), { recursive: true });
-    fs60.copyFileSync(snapshotPath, destPath);
+    fs61.mkdirSync(path97.dirname(destPath), { recursive: true });
+    fs61.copyFileSync(snapshotPath, destPath);
     return { snapshotId: `${projectId}:functional`, snapshotPath };
   }
   templateDatabasePath(projectId) {
-    return path96.join(this.root, "test-templates", projectId, "tpl_functional.sqlite");
+    return path97.join(this.root, "test-templates", projectId, "tpl_functional.sqlite");
   }
   ensureTemplate(projectId) {
     const file = this.templateDatabasePath(projectId);
-    if (!fs60.existsSync(file)) {
-      fs60.mkdirSync(path96.dirname(file), { recursive: true });
-      fs60.writeFileSync(file, "test-template-not-preview\n", "utf8");
+    if (!fs61.existsSync(file)) {
+      fs61.mkdirSync(path97.dirname(file), { recursive: true });
+      fs61.writeFileSync(file, "test-template-not-preview\n", "utf8");
     }
     return file;
   }
@@ -72503,9 +72647,9 @@ var MemoryEnvProcessStore = class {
   }
 };
 function writeSeedFile(file) {
-  fs60.mkdirSync(path96.dirname(file), { recursive: true });
-  if (fs60.existsSync(file))
-    fs60.rmSync(file, { force: true });
+  fs61.mkdirSync(path97.dirname(file), { recursive: true });
+  if (fs61.existsSync(file))
+    fs61.rmSync(file, { force: true });
   const db = new DatabaseSync19(file);
   db.exec("PRAGMA journal_mode = DELETE");
   db.exec(SEED_SQL);
@@ -72529,10 +72673,10 @@ var systemPreviewScheduler = {
 // dist/preview/create-runner.js
 function createLivePreviewDaemonRunner(options) {
   const engine = options.engine ?? "sqlite";
-  const brokerRoot = path97.join(options.dataDir, "broker");
+  const brokerRoot = path98.join(options.dataDir, "broker");
   const broker2 = options.ports ? null : GlobalBrokerDb8.open({ root: brokerRoot });
   const ports = options.ports ?? new BrokerPortLeaseRepo(brokerOrThrow(broker2), options.dataDir);
-  const jobs = options.jobs ?? new PreviewJobSupervisor(path97.join(options.dataDir, "preview-jobs.sqlite"));
+  const jobs = options.jobs ?? new PreviewJobSupervisor(path98.join(options.dataDir, "preview-jobs.sqlite"));
   const guard = new PreviewLiveKeyGuard();
   const templates = new RealPreviewTemplates(options.dataDir, options.projectId);
   const worktrees = new GitIntegrationWorktreePool({
@@ -72562,7 +72706,7 @@ function createLivePreviewDaemonRunner(options) {
     env: new PreviewRuntimeEnv(guard),
     guard,
     demo,
-    fallback: new LastGoodPreviewFallbackStore(path97.join(options.dataDir, "preview-state"), timings.healthyBootWindowMs, timings.crashDetectMs),
+    fallback: new LastGoodPreviewFallbackStore(path98.join(options.dataDir, "preview-state"), timings.healthyBootWindowMs, timings.crashDetectMs),
     scheduler: options.scheduler ?? systemPreviewScheduler,
     timings,
     engine,
@@ -72583,24 +72727,24 @@ function brokerOrThrow(broker2) {
 import net6 from "node:net";
 
 // dist/preview/local-template-seeder.js
-import fs61 from "node:fs";
-import path98 from "node:path";
+import fs62 from "node:fs";
+import path99 from "node:path";
 import { DatabaseSync as DatabaseSync20 } from "node:sqlite";
 
 // dist/preview/local-worktree-pool.js
-import fs62 from "node:fs";
-import path99 from "node:path";
+import fs63 from "node:fs";
+import path100 from "node:path";
 
 // dist/brownfield/brownfield-service-host.js
-import path100 from "node:path";
-import { l0Scan as l0Scan5 } from "@ef-harness/brownfield";
+import path101 from "node:path";
+import { l0Scan as l0Scan6 } from "@ef-harness/brownfield";
 var BrownfieldServiceHost = class {
   services = /* @__PURE__ */ new Map();
   inFlight = /* @__PURE__ */ new Set();
   active = /* @__PURE__ */ new Map();
   /** Starts a pass for the project and returns at once. A pass already running (and not cancelled) is reused. */
   start(runtime, emit) {
-    if (l0Scan5.isTooBroadToScan(runtime.workspaceDir))
+    if (l0Scan6.isTooBroadToScan(runtime.workspaceDir))
       return;
     const existing = this.active.get(runtime.projectId);
     if (existing && !existing.controller.signal.aborted)
@@ -72663,8 +72807,8 @@ var BrownfieldServiceHost = class {
     const existing = this.services.get(runtime.projectId);
     if (existing)
       return existing;
-    const projectDir = path100.dirname(runtime.stateDbPath);
-    const scanner = new l0Scan5.BrownfieldL0RepoScanner({
+    const projectDir = path101.dirname(runtime.stateDbPath);
+    const scanner = new l0Scan6.BrownfieldL0RepoScanner({
       graph: { upsertObservedNode: () => void 0, listObserved: () => [] },
       meta: { get: (key) => runtime.stateDb.getMeta(key), set: (key, value) => runtime.stateDb.setMeta(key, value) }
     });
@@ -72672,13 +72816,13 @@ var BrownfieldServiceHost = class {
       projectId: runtime.projectId,
       workspaceDir: runtime.workspaceDir,
       stateDb: runtime.stateDb,
-      codeIndexPath: path100.join(projectDir, "code-index.db"),
+      codeIndexPath: path101.join(projectDir, "code-index.db"),
       emit,
       testHealth: createBaselineTestHealthPort({
         projectId: runtime.projectId,
         stateDb: runtime.stateDb,
         workspaceDir: runtime.workspaceDir,
-        worktreeRoot: path100.join(projectDir, "brownfield-worktrees"),
+        worktreeRoot: path101.join(projectDir, "brownfield-worktrees"),
         scanner
       })
     });
@@ -72917,7 +73061,7 @@ async function runHumanFixStart(host, params2) {
   const taskId = readTaskId(params2);
   const entry2 = params2.entry === "chat" ? "chat_steering" : "card_inspector";
   const message = typeof params2.message === "string" && params2.message.trim().length > 0 ? params2.message.trim() : void 0;
-  const paths = Array.isArray(params2.paths) ? params2.paths.filter((path105) => typeof path105 === "string") : void 0;
+  const paths = Array.isArray(params2.paths) ? params2.paths.filter((path106) => typeof path106 === "string") : void 0;
   let lastVerify = null;
   const recordingVerifier = {
     run: async (id, sha) => {
@@ -73049,10 +73193,10 @@ async function shipReadiness(input, ports) {
 }
 
 // dist/bootstrap/m5-wiring.js
-import fs63 from "node:fs";
-import path101 from "node:path";
+import fs64 from "node:fs";
+import path102 from "node:path";
 import { DatabaseSync as DatabaseSync21 } from "node:sqlite";
-import { l0Scan as l0Scan6, repoProfile as repoProfile8 } from "@ef-harness/brownfield";
+import { l0Scan as l0Scan7, repoProfile as repoProfile8 } from "@ef-harness/brownfield";
 import { CasBlobStore as CasBlobStore2, bindKnowledgeGraph as bindKnowledgeGraph10 } from "@ef-harness/db";
 import { DbCasBlobStoreAdapter, createHarnessDocumentConverter } from "@ef-harness/intake";
 
@@ -73094,17 +73238,17 @@ function collectL0InWorker(root, options = {}) {
 
 // dist/bootstrap/m5-wiring.js
 function isNonEmptyRepo(workspaceDir) {
-  if (!fs63.existsSync(workspaceDir))
+  if (!fs64.existsSync(workspaceDir))
     return false;
   try {
-    const entries = fs63.readdirSync(workspaceDir);
+    const entries = fs64.readdirSync(workspaceDir);
     return entries.some((name) => name !== ".git" && name !== ".ef-harness");
   } catch {
     return false;
   }
 }
 async function maybeRunBrownfieldOnOpen(runtime, canvasSession, emit) {
-  if (l0Scan6.isTooBroadToScan(runtime.workspaceDir) || !isNonEmptyRepo(runtime.workspaceDir))
+  if (l0Scan7.isTooBroadToScan(runtime.workspaceDir) || !isNonEmptyRepo(runtime.workspaceDir))
     return null;
   if (canvasSession.architectureSnapshot().revision !== null) {
     backfillRepoProfile(runtime);
@@ -73163,7 +73307,7 @@ async function maybeRunBrownfieldOnOpen(runtime, canvasSession, emit) {
       get: (key) => runtime.stateDb.getMeta(key),
       set: (key, value) => runtime.stateDb.setMeta(key, value)
     };
-    const scanner = new l0Scan6.BrownfieldL0RepoScanner({
+    const scanner = new l0Scan7.BrownfieldL0RepoScanner({
       graph: graphPort,
       meta: metaPort
     });
@@ -73186,7 +73330,7 @@ async function maybeRunBrownfieldOnOpen(runtime, canvasSession, emit) {
         });
       });
     } else {
-      const repoLabel = path101.basename(runtime.workspaceDir) || runtime.title;
+      const repoLabel = path102.basename(runtime.workspaceDir) || runtime.title;
       nodes.push({
         id: "brownfield-root",
         kind: "component",
@@ -73237,7 +73381,7 @@ function backfillRepoProfile(runtime) {
     get: (key) => runtime.stateDb.getMeta(key),
     set: (key, value) => runtime.stateDb.setMeta(key, value)
   };
-  const scanner = new l0Scan6.BrownfieldL0RepoScanner({
+  const scanner = new l0Scan7.BrownfieldL0RepoScanner({
     graph: { upsertObservedNode: () => void 0, listObserved: () => [] },
     meta: metaPort
   });
@@ -73252,7 +73396,7 @@ async function ingestAttachmentsToCas(attachments, broker2, projectId) {
   try {
     const cas = new CasBlobStore2({
       globalDb,
-      rootDir: path101.join(broker2.layout.root, "cas"),
+      rootDir: path102.join(broker2.layout.root, "cas"),
       sleep: async () => {
       }
     });
@@ -73260,7 +73404,7 @@ async function ingestAttachmentsToCas(attachments, broker2, projectId) {
     const { converter } = createHarnessDocumentConverter({
       cas,
       holderId: projectId,
-      artifactRoot: path101.join(broker2.layout.root, "artifacts")
+      artifactRoot: path102.join(broker2.layout.root, "artifacts")
     });
     const receipts = [];
     for (const item of attachments) {
@@ -73303,10 +73447,10 @@ async function ingestAttachmentsToCas(attachments, broker2, projectId) {
 }
 
 // dist/bootstrap/workspace-scan.js
-import { l0Scan as l0Scan7 } from "@ef-harness/brownfield";
+import { l0Scan as l0Scan8 } from "@ef-harness/brownfield";
 async function runWorkspaceScan(input) {
   const { runtime, scanPath } = input;
-  if (l0Scan7.isTooBroadToScan(scanPath)) {
+  if (l0Scan8.isTooBroadToScan(scanPath)) {
     return { path: scanPath, projectId: runtime.projectId, scanned: false, reason: "too_broad" };
   }
   if (sameFolder(scanPath, runtime.workspaceDir)) {
@@ -73398,8 +73542,8 @@ function deriveApprovals(input) {
 }
 
 // dist/durable/daily-backup.js
-import fs64 from "node:fs";
-import path102 from "node:path";
+import fs65 from "node:fs";
+import path103 from "node:path";
 import { DAILY_BACKUP_RETENTION, runDailyRollingBackup } from "@ef-harness/db";
 var DailyBackupHelper = class {
   options;
@@ -73415,7 +73559,7 @@ var DailyBackupHelper = class {
     const timestamp = this.now();
     const errors = [];
     let globalResult = null;
-    if (fs64.existsSync(this.options.globalDbPath)) {
+    if (fs65.existsSync(this.options.globalDbPath)) {
       try {
         globalResult = runDailyRollingBackup({
           dbPath: this.options.globalDbPath,
@@ -73432,12 +73576,12 @@ var DailyBackupHelper = class {
     }
     const projects = {};
     for (const entry2 of this.options.listActiveStateDbs()) {
-      if (!fs64.existsSync(entry2.stateDbPath))
+      if (!fs65.existsSync(entry2.stateDbPath))
         continue;
       try {
         projects[entry2.projectId] = runDailyRollingBackup({
           dbPath: entry2.stateDbPath,
-          backupsDir: path102.join(path102.dirname(entry2.stateDbPath), "backups"),
+          backupsDir: path103.join(path103.dirname(entry2.stateDbPath), "backups"),
           targetDb: "state",
           now: timestamp,
           maxCopies: this.maxCopies
@@ -74182,6 +74326,12 @@ var PROJECT_SCOPED_METHODS = /* @__PURE__ */ new Set(["snapshot.get", "project.r
 function isProjectScoped(method) {
   return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
 }
+function requiredFolder(method, params2) {
+  const requested = typeof params2.path === "string" ? params2.path.trim() : "";
+  if (requested.length === 0)
+    throw new RpcError(RPC_INVALID_REQUEST, `${method} requires a path`);
+  return path104.resolve(requested);
+}
 var HarnessDaemon = class {
   opts;
   task;
@@ -74353,12 +74503,12 @@ var HarnessDaemon = class {
     try {
       const file = lockFilePath(this.opts.profileDir);
       if (readDaemonLock(file)?.pid === process.pid)
-        fs65.rmSync(file, { force: true });
+        fs66.rmSync(file, { force: true });
     } catch {
     }
   }
   async startUnguarded() {
-    fs65.mkdirSync(this.opts.profileDir, { recursive: true });
+    fs66.mkdirSync(this.opts.profileDir, { recursive: true });
     this.log("info", "startup.begin", { pid: process.pid, profile: this.opts.profileDir, pipe: this.opts.pipePath });
     this.startupPhase = "acquire_lock";
     this.acquireLock();
@@ -74379,7 +74529,7 @@ var HarnessDaemon = class {
       }
       opened = openHarnessDatabases(globalDatabasePath(this.opts.profileDir), m1Path, this.opts.daemonVersion);
     }
-    if (opened.project.mode !== "readwrite" && fs65.existsSync(shutdownReceiptPath(this.opts.profileDir)) && !fs65.existsSync(readyFilePath(this.opts.profileDir))) {
+    if (opened.project.mode !== "readwrite" && fs66.existsSync(shutdownReceiptPath(this.opts.profileDir)) && !fs66.existsSync(readyFilePath(this.opts.profileDir))) {
       this.log("warn", "reclaiming stale m1 state.db owner after clean shutdown receipt", {
         owner: opened.project.getOwner()
       });
@@ -74476,13 +74626,13 @@ var HarnessDaemon = class {
       onActivity: (event, opts) => this.publishActivityEvent(event, opts),
       ...this.opts.transport ? { transport: this.opts.transport } : {}
     });
-    const totalRamGb = Math.max(8, Math.round(os16.totalmem() / (1024 * 1024 * 1024)));
+    const totalRamGb = Math.max(8, Math.round(os17.totalmem() / (1024 * 1024 * 1024)));
     this.multiProjectBroker = new portabilityBroker.GlobalMultiProjectBroker(new portabilityBroker.InMemoryGlobalGrantStore(), { getCwnd: () => 4 }, {
       pool2WarmSlots: Math.max(2, Math.min(8, Math.floor(totalRamGb / 4))),
       heavyLanePermits: 1,
       sessionProcessCap: 16
     });
-    const defaultProjectsRoot = this.opts.defaultProjectsRoot ?? path103.join(this.opts.profileDir, "workspaces");
+    const defaultProjectsRoot = this.opts.defaultProjectsRoot ?? path104.join(this.opts.profileDir, "workspaces");
     this.contexts = new ProjectContextRegistry((projectId) => this.createProjectContext(projectId, defaultProjectsRoot, flightRecorder), { isActive: (context) => context.build.isRunning });
     this.opDeduper = new OpDeduper({
       read: (opId) => this.readOp(opId),
@@ -74495,7 +74645,7 @@ var HarnessDaemon = class {
     this.recovery = this.createStartupRecovery();
     this.dailyBackupHelper = new DailyBackupHelper({
       globalDbPath: globalDatabasePath(this.opts.profileDir),
-      globalBackupsDir: path103.join(this.opts.profileDir, "backups", "global"),
+      globalBackupsDir: path104.join(this.opts.profileDir, "backups", "global"),
       listActiveStateDbs: () => (this.projectRuntime?.listOpenProjects() ?? []).map((p6) => ({
         projectId: p6.projectId,
         stateDbPath: resolveProjectPaths3(p6.projectId, this.opts.profileDir).databasePath
@@ -74797,10 +74947,10 @@ var HarnessDaemon = class {
       this.bundle = null;
     }
     const receipt = { reason, wal, readersClosed, parked, closed };
-    fs65.mkdirSync(this.opts.profileDir, { recursive: true });
-    fs65.writeFileSync(shutdownReceiptPath(this.opts.profileDir), JSON.stringify(receipt, null, 2));
-    fs65.rmSync(readyFilePath(this.opts.profileDir), { force: true });
-    fs65.rmSync(lockFilePath(this.opts.profileDir), { force: true });
+    fs66.mkdirSync(this.opts.profileDir, { recursive: true });
+    fs66.writeFileSync(shutdownReceiptPath(this.opts.profileDir), JSON.stringify(receipt, null, 2));
+    fs66.rmSync(readyFilePath(this.opts.profileDir), { force: true });
+    fs66.rmSync(lockFilePath(this.opts.profileDir), { force: true });
     const server = this.server;
     this.server = null;
     if (server) {
@@ -74824,7 +74974,7 @@ var HarnessDaemon = class {
       if (daemonLockHeld(file)) {
         throw new DaemonAlreadyRunningError(readDaemonLock(file)?.pid ?? null, this.opts.profileDir, this.opts.pipePath);
       }
-      fs65.rmSync(file, { force: true });
+      fs66.rmSync(file, { force: true });
     }
     throw new DaemonAlreadyRunningError(readDaemonLock(file)?.pid ?? null, this.opts.profileDir, this.opts.pipePath);
   }
@@ -75007,7 +75157,7 @@ var HarnessDaemon = class {
       protocol: CURRENT_PROTOCOL,
       pid: process.pid,
       // The profile this daemon serves, absolute and normalized. A client compares it with its own profile before using the pipe.
-      profile: path103.resolve(this.opts.profileDir),
+      profile: path104.resolve(this.opts.profileDir),
       capabilities: ["m1", "events", "diff", "build.stop", "host"]
     });
     this.touchIdle();
@@ -75267,8 +75417,29 @@ var HarnessDaemon = class {
       return this.sweepsRunRpc(record);
     if (method === "chat.send")
       return this.sendChat(record);
+    if (method === "intake.triage") {
+      const list = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+      const history = Array.isArray(record.history) ? record.history : [];
+      return triageMessage(this.requireModelGateway(), {
+        text: typeof record.text === "string" ? record.text : "",
+        pending: list(record.pending),
+        atCard: record.atCard === true,
+        history: history.filter((item) => (item?.role === "user" || item?.role === "assistant") && typeof item.text === "string")
+      });
+    }
     if (method === "workspace.scan")
       return this.workspaceScanRpc(record);
+    if (method === "workspace.inspect") {
+      const folder = requiredFolder(method, record);
+      return inspectPlace(folder, this.requireProjectRuntime().isProject(folder));
+    }
+    if (method === "workspace.setupGit") {
+      const folder = requiredFolder(method, record);
+      const found = await inspectPlace(folder, this.requireProjectRuntime().isProject(folder));
+      if (found.kind !== "needs_git")
+        throw new RpcError(RPC_INVALID_REQUEST, `workspace.setupGit: nothing to set up in ${folder}`);
+      return setUpGit(folder);
+    }
     if (method === "chat.preview")
       return this.chatPreviewRpc(record);
     if (method === "offer.claim")
@@ -75551,7 +75722,7 @@ var HarnessDaemon = class {
   }
   /** Where the desktop updater looks for running builds. EF_BUILD_ACTIVITY_FILE overrides the default (F21). */
   buildActivityPath() {
-    return process.env.EF_BUILD_ACTIVITY_FILE || path103.join(os16.homedir(), ".local", "state", "ef-harness", "build-activity.json");
+    return process.env.EF_BUILD_ACTIVITY_FILE || path104.join(os17.homedir(), ".local", "state", "ef-harness", "build-activity.json");
   }
   startBuildActivity() {
     this.buildActivityTimer = setInterval(() => this.writeBuildActivity(), 2e3);
@@ -75571,10 +75742,10 @@ var HarnessDaemon = class {
     this.buildActivityLast = builds;
     const file = this.buildActivityPath();
     try {
-      fs65.mkdirSync(path103.dirname(file), { recursive: true });
+      fs66.mkdirSync(path104.dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
-      fs65.writeFileSync(tmp, JSON.stringify({ active: builds > 0, builds, at: Date.now() }));
-      fs65.renameSync(tmp, file);
+      fs66.writeFileSync(tmp, JSON.stringify({ active: builds > 0, builds, at: Date.now() }));
+      fs66.renameSync(tmp, file);
     } catch (error) {
       this.log("warn", "build activity write failed", { cause: error instanceof Error ? error.message : "unknown" });
     }
@@ -75629,8 +75800,8 @@ var HarnessDaemon = class {
     const runtime = await this.requireDiscoveryController().ensureProject();
     let runner = this.previewRunners.get(runtime.projectId);
     if (!runner && typeof params2.command === "string" && params2.command.trim().length > 0) {
-      const dataDir = path103.join(this.opts.profileDir, "preview", runtime.projectId);
-      const wtRoot = typeof params2.wtRoot === "string" ? params2.wtRoot : path103.join(this.opts.profileDir, "wt");
+      const dataDir = path104.join(this.opts.profileDir, "preview", runtime.projectId);
+      const wtRoot = typeof params2.wtRoot === "string" ? params2.wtRoot : path104.join(this.opts.profileDir, "wt");
       const headSha = typeof params2.headSha === "string" ? params2.headSha : "HEAD";
       runner = createLivePreviewDaemonRunner({
         projectId: runtime.projectId,
@@ -75802,14 +75973,18 @@ var HarnessDaemon = class {
     const runtime = await this.requireProjectRuntime().createProject({
       workspaceDir: parsed.workspaceDir,
       title: parsed.title,
-      ...parsed.workItemId !== void 0 ? { workItemId: parsed.workItemId } : {}
+      ...parsed.workItemId !== void 0 ? { workItemId: parsed.workItemId } : {},
+      ...parsed.separate === true ? { separate: true } : {},
+      ...parsed.inPlace === true ? { inPlace: true } : {}
     });
     return runInProject(runtime.projectId, async () => {
       this.liveActivity.reset(runtime.projectId);
+      const existingCode = parsed.inPlace === true && classifyWorkspace(runtime.workspaceDir) === "crowded" ? await this.readOwnCode(runtime) : void 0;
       const welcomeBack = this.requireSteeringHandler().reconcileOnOpen(runtime);
       const controller = this.requireDiscoveryController();
       const active = this.requireProjectRuntime().activeProjectSummary();
       return {
+        ...existingCode !== void 0 ? { existingCode } : {},
         project: active ?? {
           projectId: runtime.projectId,
           workItemId: runtime.workItemId,
@@ -75860,10 +76035,10 @@ var HarnessDaemon = class {
     let removedStateDb = false;
     if (deleteStateDb) {
       const dbPath = resolveProjectPaths3(projectId, this.opts.profileDir).databasePath;
-      if (fs65.existsSync(dbPath)) {
-        fs65.rmSync(dbPath, { force: true });
-        fs65.rmSync(`${dbPath}-wal`, { force: true });
-        fs65.rmSync(`${dbPath}-shm`, { force: true });
+      if (fs66.existsSync(dbPath)) {
+        fs66.rmSync(dbPath, { force: true });
+        fs66.rmSync(`${dbPath}-wal`, { force: true });
+        fs66.rmSync(`${dbPath}-shm`, { force: true });
         removedStateDb = true;
       }
     }
@@ -75893,6 +76068,28 @@ var HarnessDaemon = class {
     };
   }
   /**
+   * The owner put this project on a folder that has code, which answers "read my existing code": record that answer, read
+   * the folder once, and start the pass that looks for problems (its tests run only on copies, in the sandbox). A read
+   * that fails leaves the project as it is, and the answer recorded.
+   */
+  async readOwnCode(runtime) {
+    recordExistingCodeChoice(runtime, { kind: "read_existing", path: runtime.workspaceDir });
+    try {
+      const scanned = await scanExistingCodeFolder({
+        scanPath: runtime.workspaceDir,
+        run: (target) => runWorkspaceScan({ runtime, canvasSession: this.canvasSessionForProject(runtime), emit: this.brownfieldEmit(), scanPath: target })
+      });
+      if (scanned.kind !== "summary")
+        return void 0;
+      runtime.stateDb.setMeta(META_EXISTING_CODE_SUMMARY, scanned.text);
+      this.brownfieldServices.start(runtime, this.brownfieldEmit());
+      return scanned.text;
+    } catch (error) {
+      this.log("warn", "reading the chosen folder failed", { error: error instanceof Error ? error.message : String(error) });
+      return void 0;
+    }
+  }
+  /**
    * `workspace.scan {path}`: the one explicit brownfield read (the discovery question asks for it; opening never does). The
    * path must be an existing folder. See runWorkspaceScan for the bounds (skips, 20k files, 10 s, partial result).
    */
@@ -75900,8 +76097,8 @@ var HarnessDaemon = class {
     const requested = typeof params2.path === "string" ? params2.path.trim() : "";
     if (requested.length === 0)
       throw new RpcError(RPC_INVALID_REQUEST, "workspace.scan requires a path");
-    const scanPath = path103.resolve(requested);
-    if (!fs65.existsSync(scanPath) || !fs65.statSync(scanPath).isDirectory()) {
+    const scanPath = path104.resolve(requested);
+    if (!fs66.existsSync(scanPath) || !fs66.statSync(scanPath).isDirectory()) {
       throw new RpcError(RPC_INVALID_REQUEST, `workspace.scan: not a folder: ${scanPath}`);
     }
     const runtime = await this.requireDiscoveryController().ensureProject();
@@ -76278,7 +76475,7 @@ var HarnessDaemon = class {
     const runtime = await this.requireDiscoveryController().ensureProject();
     return {
       repo: runtime.workspaceDir,
-      stateFile: path103.join(path103.dirname(runtime.stateDbPath), "human-fix.db"),
+      stateFile: path104.join(path104.dirname(runtime.stateDbPath), "human-fix.db"),
       verifier: this.opts.humanFixVerifier ?? unconnectedCleanVerifier
     };
   }
@@ -76566,7 +76763,7 @@ var HarnessDaemon = class {
       if (!broker2 || !projectRuntime)
         return;
       const workspaceDir = broker2.getSetting("active_workspace_dir");
-      if (typeof workspaceDir !== "string" || workspaceDir.length === 0 || !fs65.existsSync(workspaceDir))
+      if (typeof workspaceDir !== "string" || workspaceDir.length === 0 || !fs66.existsSync(workspaceDir))
         return;
       const runtime = await projectRuntime.openProject({ workspaceDir });
       runInProject(runtime.projectId, () => this.recoverProject(runtime));
@@ -77196,11 +77393,11 @@ var HarnessDaemon = class {
       pid: process.pid,
       pipe: this.opts.pipePath,
       daemonVersion: this.opts.daemonVersion,
-      profile: path103.resolve(this.opts.profileDir),
+      profile: path104.resolve(this.opts.profileDir),
       electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE === "1",
       readers: this.bundle?.readers.size ?? 0
     };
-    fs65.writeFileSync(readyFilePath(this.opts.profileDir), JSON.stringify(body));
+    fs66.writeFileSync(readyFilePath(this.opts.profileDir), JSON.stringify(body));
   }
   requireState() {
     return this.requireBundle().stateDb;
@@ -77386,11 +77583,11 @@ var HarnessDaemon = class {
   }
   log(level, msg, fields = {}) {
     const file = logFilePath(this.opts.profileDir);
-    fs65.mkdirSync(path103.dirname(file), { recursive: true });
+    fs66.mkdirSync(path104.dirname(file), { recursive: true });
     const token = this.token;
     const raw = JSON.stringify({ ts: Date.now(), level, msg, ...fields });
     const line = token.length > 0 ? raw.replaceAll(token, "[redacted]") : raw;
-    fs65.appendFileSync(file, `${line}
+    fs66.appendFileSync(file, `${line}
 `);
   }
 };
@@ -77418,13 +77615,13 @@ function errorCode3(error) {
 }
 async function clearStalePipe(pipePath) {
   try {
-    await fs65.promises.stat(pipePath);
+    await fs66.promises.stat(pipePath);
   } catch {
     return;
   }
   if (await pipeAcceptsConnections(pipePath))
     throw new PipeInUseError(pipePath);
-  await fs65.promises.unlink(pipePath);
+  await fs66.promises.unlink(pipePath);
 }
 function pipeAcceptsConnections(pipePath) {
   return new Promise((resolve) => {
@@ -77560,7 +77757,7 @@ var LAST_FATAL_FILE = "harnessd-last-fatal.json";
 function describeHolders(profileDir) {
   const holders = {};
   try {
-    const ready = JSON.parse(fs66.readFileSync(readyFilePath(profileDir), "utf8"));
+    const ready = JSON.parse(fs67.readFileSync(readyFilePath(profileDir), "utf8"));
     if (typeof ready.pid === "number") {
       holders.readyPid = ready.pid;
       holders.readyPidAlive = isProcessAlive(ready.pid);
@@ -77605,12 +77802,12 @@ function appendFatal(profileDir, kind, err, extra) {
   })}
 `;
   try {
-    const logs = path104.join(profileDir, "logs");
-    fs66.mkdirSync(logs, { recursive: true });
-    fs66.appendFileSync(path104.join(logs, "harnessd.jsonl"), line);
-    fs66.appendFileSync(path104.join(logs, "harnessd-fatal.log"), line);
+    const logs = path105.join(profileDir, "logs");
+    fs67.mkdirSync(logs, { recursive: true });
+    fs67.appendFileSync(path105.join(logs, "harnessd.jsonl"), line);
+    fs67.appendFileSync(path105.join(logs, "harnessd-fatal.log"), line);
     if (kind !== "process_exit_nonzero") {
-      fs66.writeFileSync(path104.join(profileDir, LAST_FATAL_FILE), JSON.stringify({ ts: Date.now(), pid: process.pid, kind, code: extra?.code, message: err.message }));
+      fs67.writeFileSync(path105.join(profileDir, LAST_FATAL_FILE), JSON.stringify({ ts: Date.now(), pid: process.pid, kind, code: extra?.code, message: err.message }));
     }
   } catch {
   }
@@ -77622,7 +77819,7 @@ function loopbackModelGateway(env, profileDir) {
   if (chatUrl.length === 0)
     return void 0;
   return createModelGateway({
-    telemetry: TelemetryDb6.open({ filePath: path104.join(profileDir, "telemetry-loopback.db") }),
+    telemetry: TelemetryDb6.open({ filePath: path105.join(profileDir, "telemetry-loopback.db") }),
     projectId: "m1",
     providerOverride: { provider: "openai", apiKey: "sk-test-loopback-0001", customBaseUrl: chatUrl }
   });
@@ -77707,7 +77904,7 @@ function scheduleVaultWarmStart(profileDir, platform = process.platform) {
   if (platform !== "win32")
     return;
   setTimeout(() => {
-    vault2.sharedDpapiMaterialStore(path104.join(profileDir, "vault")).warm().catch((error) => {
+    vault2.sharedDpapiMaterialStore(path105.join(profileDir, "vault")).warm().catch((error) => {
       logWarmStartFailure(profileDir, error);
     });
   }, 0);
@@ -77717,9 +77914,9 @@ function logWarmStartFailure(profileDir, error) {
 }
 function appendWarning(profileDir, msg, message) {
   try {
-    const logs = path104.join(profileDir, "logs");
-    fs66.mkdirSync(logs, { recursive: true });
-    fs66.appendFileSync(path104.join(logs, "harnessd.jsonl"), `${JSON.stringify({ ts: Date.now(), level: "warn", msg, pid: process.pid, message })}
+    const logs = path105.join(profileDir, "logs");
+    fs67.mkdirSync(logs, { recursive: true });
+    fs67.appendFileSync(path105.join(logs, "harnessd.jsonl"), `${JSON.stringify({ ts: Date.now(), level: "warn", msg, pid: process.pid, message })}
 `);
   } catch {
   }
@@ -77741,14 +77938,14 @@ function reportMainFailure(error, env = process.env) {
   const profile = env.EF_HARNESS_PROFILE && env.EF_HARNESS_PROFILE.length > 0 ? env.EF_HARNESS_PROFILE : defaultProfileDir(env);
   recordStartupFailure(profile, error, env);
   try {
-    fs66.mkdirSync(profile, { recursive: true });
-    fs66.appendFileSync(path104.join(profile, "harnessd-fatal.log"), `${message}
+    fs67.mkdirSync(profile, { recursive: true });
+    fs67.appendFileSync(path105.join(profile, "harnessd-fatal.log"), `${message}
 `);
   } catch {
   }
   process.exitCode = 1;
 }
-var entry = process.argv[1] ? path104.resolve(process.argv[1]) : "";
+var entry = process.argv[1] ? path105.resolve(process.argv[1]) : "";
 if (entry.length > 0 && (entry === harnessdEntryPath() || /harnessd-main\.(ts|js)$/.test(entry))) {
   main().catch((error) => reportMainFailure(error));
 }

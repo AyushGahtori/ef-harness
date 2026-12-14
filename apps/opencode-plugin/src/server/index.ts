@@ -33,6 +33,7 @@ import { planningRetryFromResume } from "./stopped-retry.js";
 import { offerWelcomeBack, readWelcomeBack, shouldOfferWelcomeBack } from "./welcome-back.js";
 import { XrayFlow } from "./xray-flow.js";
 import { UndoFlow } from "./undo-flow.js";
+import { ProjectPlaceFlow } from "./project-place-flow.js";
 import { SteeringPreviewFlow } from "./steering-preview-flow.js";
 import { FixMyselfFlow } from "./fix-myself-flow.js";
 import { ShipFlow } from "./ship-flow.js";
@@ -166,8 +167,13 @@ async function setupPlugin(ctx: PluginSetupContext) {
 
     // Native forms the plugin opens for one decision each: welcome-back, the starter, the X-Ray retry, /undo. A failed
     // handler reports into the session in words the person can act on.
+    // The app draws only the forms it knows (question, web search, MCP). Ours are questions; `ef` keeps which one.
+    const createForm = (input: Record<string, unknown>): Promise<unknown> => {
+      const metadata = rec(input.metadata);
+      return ctx.session.form.create({ ...input, metadata: { ...metadata, kind: "question", ef: metadata.kind ?? true } } as never);
+    };
     const actionForms = new ActionForms(
-      { create: (input) => ctx.session.form.create(input as never) },
+      { create: createForm },
       log,
       (sessionID, message) => say(sessionID, message),
     );
@@ -177,6 +183,8 @@ async function setupPlugin(ctx: PluginSetupContext) {
       forms: actionForms,
       log,
       say,
+      // A chat whose project was just placed came with its request.
+      alreadyAsked: async (sessionID) => Boolean(await storage.get(`project-choice:${sessionID}`)),
       openPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
     });
     const undo = new UndoFlow({ client, forms: actionForms, log, say });
@@ -194,9 +202,32 @@ async function setupPlugin(ctx: PluginSetupContext) {
     });
     turns.steeringGate = (sid, text) => steeringPreview.gate(sid, text);
 
+    // Before a chat's first message in a folder that is not empty: a new folder, or a place the person types.
+    const projectPlace = new ProjectPlaceFlow({
+      client,
+      directory: ctx.location.directory,
+      forms: actionForms,
+      storage,
+      projects,
+      move: async (sessionID, directory) => {
+        await ctx.session.move({ sessionID, directory } as never);
+      },
+      prompt: async (sessionID, text) => {
+        await ctx.session.prompt({ sessionID, text } as never);
+      },
+      apply: (sid, text) => turns.userText(sid, text, `project-here-${crypto.randomUUID()}`, { skipProjectGate: true }),
+      post: speak,
+      cancel: async (sessionID, formID) => {
+        await ctx.session.form.cancel({ sessionID, formID } as never);
+      },
+      log,
+    });
+    turns.projectGate = (sid, text) => projectPlace.gate(sid, text);
+    turns.takeArrivalNote = (sid) => projectPlace.takeNote(sid);
+
     const forms = new PlanForms(
       client,
-      { create: (input) => ctx.session.form.create(input as never) },
+      { create: createForm },
       say,
       log,
       { openSettings: () => void emitEvent("openSettings", {}) },

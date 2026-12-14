@@ -1,3 +1,4 @@
+import { readFormReply } from "./action-forms.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { describePlan, readPlanSummary, retryPlanning, startBuild } from "./plan-flow.js";
@@ -46,17 +47,6 @@ const usd = (microUsd: number): string => `$${(microUsd / 1_000_000).toFixed(2)}
 const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
 
 /** Finds the first string stored under `key` anywhere inside a (small) event body. */
-function deepFind(value: unknown, key: string, depth = 0): unknown {
-  if (depth > 5 || !value || typeof value !== "object") return undefined;
-  const record = value as Record<string, unknown>;
-  if (key in record) return record[key];
-  for (const child of Object.values(record)) {
-    const found = deepFind(child, key, depth + 1);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
 /** How long a posted plan form counts as open for the Resume click (B8): a form nobody answered stops blocking after this. */
 export const PLAN_FORM_OPEN_MS = 10 * 60_000;
 
@@ -339,14 +329,14 @@ export class PlanForms {
 
   /** Feed every OpenCode event here; only `form.replied` for a form we created does anything. */
   async onOpenCodeEvent(event: unknown): Promise<void> {
-    const body = rec(event);
-    if (body.type !== "form.replied") return;
-    const formID = String(deepFind(body, "formID") ?? deepFind(body, "id") ?? "");
+    const reply = readFormReply(event);
+    if (!reply) return;
+    const { formID } = reply;
     const pending = this.open.get(formID);
     if (!pending) return;
     this.open.delete(formID);
     this.planFormPostedAt.delete(formID);
-    const answer = rec(deepFind(body, "answer") ?? deepFind(body, "values"));
+    const answer = reply.answer;
     const decision = String(answer.decision ?? "");
     this.log("form.plan_replied", { formID, decision, kind: pending.kind });
     if (pending.kind === "park") {

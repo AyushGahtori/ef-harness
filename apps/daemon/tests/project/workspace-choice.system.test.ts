@@ -99,6 +99,42 @@ describe("an empty folder is used directly", () => {
   });
 });
 
+describe("a new idea in a folder that already has a project", () => {
+  const open = (profile: string): ProjectRuntimeManager => {
+    const manager = new ProjectRuntimeManager({ profileDir: profile });
+    managers.push(manager);
+    return manager;
+  };
+
+  it("gets its own subfolder, git repo and project, and the first project stays as it was", async () => {
+    const folder = tempDir("empty");
+    const manager = open(tempDir("profile"));
+    const first = await manager.createProject({ workspaceDir: folder, title: "Shop" });
+    const second = await manager.createProject({ workspaceDir: folder, title: "Notes tool", separate: true });
+    const third = await manager.createProject({ workspaceDir: folder, title: "Notes tool", separate: true });
+
+    expect(second.workspaceDir).toBe(path.join(folder, "notes-tool"));
+    expect(third.workspaceDir).toBe(path.join(folder, "notes-tool-2"));
+    expect(new Set([first.projectId, second.projectId, third.projectId]).size).toBe(3);
+    expect(fs.existsSync(path.join(second.workspaceDir, ".git"))).toBe(true);
+    // The parent is the other project, not "your existing code": discovery must not read it.
+    expect(second.stateDb.getMeta("discovery_chosen_folder")).toBeNull();
+    expect((await manager.openProject({ workspaceDir: folder })).projectId).toBe(first.projectId);
+  });
+
+  it("still works when the folder's first project has lost its database", async () => {
+    const folder = tempDir("empty");
+    const profile = tempDir("profile");
+    const before = open(profile);
+    const first = await before.createProject({ workspaceDir: folder, title: "Shop" });
+    before.close();
+    fs.rmSync(path.join(profile, "projects", first.projectId), { recursive: true, force: true });
+
+    const second = await open(profile).createProject({ workspaceDir: folder, title: "Notes tool", separate: true });
+    expect(second.workspaceDir).toBe(path.join(folder, "notes-tool"));
+  });
+});
+
 describe("workspace helpers", () => {
   it("classifies a folder by its top level, ignoring its own .git and .ef-harness", () => {
     const folder = tempDir("classify");

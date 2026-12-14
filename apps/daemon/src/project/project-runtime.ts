@@ -147,6 +147,10 @@ export interface CreateProjectInput {
   readonly title: string;
   readonly workItemId?: string;
   readonly consentToken?: string;
+  /** A new project even when this folder already is one: it gets its own subfolder. */
+  readonly separate?: boolean;
+  /** Put the project in `workspaceDir` itself though it has files: the owner named it. */
+  readonly inPlace?: boolean;
 }
 
 export interface OpenProjectInput {
@@ -265,7 +269,7 @@ export class ProjectRuntimeManager {
   async createProject(input: CreateProjectInput): Promise<ActiveProjectRuntime> {
     this.assertOpen();
     const title = validateTitle(input.title);
-    const placed = this.placeNewWorkspace(validateWorkspaceInput(input.workspaceDir), title);
+    const placed = this.placeNewWorkspace(validateWorkspaceInput(input.workspaceDir), title, input.separate === true, input.inPlace === true);
     if (placed.kind === "existing") return this.openProject({ workspaceDir: placed.workspaceDir });
     const resolvedWorkspace = placed.workspaceDir;
     ensureDirectory(resolvedWorkspace);
@@ -304,30 +308,51 @@ export class ProjectRuntimeManager {
     });
     this.markActive(handle, broker);
     const created = this.snapshotOf(handle);
-    // E7: a subfolder means the owner chose a parent folder; record it for the existing-code question.
-    if (placed.kind === "subfolder") created.stateDb.setMeta(META_CHOSEN_FOLDER, validateWorkspaceInput(input.workspaceDir));
+    // E7: a subfolder means the owner chose a parent folder; record it for the existing-code question. A separate project's
+    // parent is another project, not the person's existing code.
+    if (placed.kind === "subfolder" && input.separate !== true) created.stateDb.setMeta(META_CHOSEN_FOLDER, validateWorkspaceInput(input.workspaceDir));
     return created;
+  }
+
+  /** Whether this exact folder already is a project: a record, or its own saved state. */
+  isProject(folder: string): boolean {
+    return (
+      this.requireBroker().findProjectByPath(folder) !== null ||
+      fs.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath)
+    );
   }
 
   /**
    * Where a new project's workspace goes (owner decision). A folder that already is a project (a record, or its own state)
    * is used as it is, and so is an empty folder. A folder with other entries gets its own subfolder, unless one of its
    * projects already exists, which is then returned: reopening the folder is idempotent. Existing projects never move.
+   * `separate` asks for one more project here: a folder that already is (or holds) one gets another subfolder.
    */
   private placeNewWorkspace(
     folder: string,
     title: string | null,
+    separate = false,
+    inPlace = false,
   ): { readonly kind: "use" | "existing" | "subfolder"; readonly workspaceDir: string } {
     const broker = this.requireBroker();
-    const ownState = fs.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath);
-    if (ownState || broker.findProjectByPath(folder) !== null) return { kind: "use", workspaceDir: folder };
-    if (classifyWorkspace(folder) === "empty") return { kind: "use", workspaceDir: folder };
-    const child = [...broker.listProjects()]
+    const isProject = this.isProject(folder);
+    // The owner named this folder, files and all: it is the project. Still never a home folder, drive root or system one.
+    if (inPlace && !isProject) {
+      refuseSubfolderIn(folder);
+      return { kind: "use", workspaceDir: folder };
+    }
+    if (isProject ? !separate : classifyWorkspace(folder) === "empty") return { kind: "use", workspaceDir: folder };
+    const child = separate ? undefined : [...broker.listProjects()]
       .filter((record) => record.status !== "removed" && fs.existsSync(record.path) && sameFolder(path.dirname(record.path), folder))
       .sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
     if (child) return { kind: "existing", workspaceDir: child.path };
     refuseSubfolderIn(folder);
-    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs.existsSync(candidate) || broker.findProjectByPath(candidate) !== null);
+    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) =>
+        fs.existsSync(candidate) ||
+        broker.findProjectByPath(candidate) !== null ||
+        // A deleted folder's project data must not come back under a new project of the same name.
+        fs.existsSync(resolveProjectPaths(deriveProjectId(candidate), this.profileDir).databasePath),
+    );
     return { kind: "subfolder", workspaceDir };
   }
 

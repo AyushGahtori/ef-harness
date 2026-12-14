@@ -130,6 +130,8 @@ export function xrayOpeningText(section: NonNullable<ReturnType<typeof readXrayS
 }
 
 export interface XrayHost {
+  /** True when this chat already said what to do with the code, so the report does not ask. */
+  readonly alreadyAsked?: (sessionID: string) => Promise<boolean>;
   readonly client: HarnessdClient;
   readonly forms: ActionForms;
   readonly log: PluginLog;
@@ -231,7 +233,7 @@ export class XrayFlow {
     if (!force && this.posted.has(section.generatedAtMs)) return;
     this.posted.add(section.generatedAtMs);
     await this.host.say(sessionID, xrayOpeningText(section));
-    await this.host.say(sessionID, XRAY_QUESTION);
+    if (!(await this.host.alreadyAsked?.(sessionID))) await this.host.say(sessionID, XRAY_QUESTION);
   }
 
   private async offerRetry(sessionID: string, message: string): Promise<void> {
