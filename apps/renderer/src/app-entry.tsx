@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { bindProductPage, type ProductPageUpdate } from "./app/bind-page.js";
-import { isOwnPortMessage, parseEmbedParams, readThemeMessage } from "./app/embed.js";
+import { hostColorsCss, isOwnPortMessage, parseEmbedParams, readThemeMessage } from "./app/embed.js";
 import { createProductShell } from "./app/surfaces.js";
 import "./app/shell.css";
 import "./canvas/canvas.css";
@@ -16,6 +16,17 @@ function updateBridge(): ProductPageUpdate | null {
 function embedHost(): { openProject?: (projectId: string) => void } | null {
   const host = window as Window & { efHost?: { openProject?: (projectId: string) => void } };
   return host.efHost ?? null;
+}
+
+/** The app's theme colours over the built-in ones (R18). */
+function applyHostColors(css: string): void {
+  let style = document.getElementById("ef-host-colors");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "ef-host-colors";
+    document.head.append(style);
+  }
+  style.textContent = css;
 }
 
 /** Embed mode (`?embed=1&tab=office&project=<id>`): one surface for an OpenCode side panel. */
@@ -38,6 +49,8 @@ function ProductHost() {
     const onMessage = (event: MessageEvent): void => {
       const theme = readThemeMessage(event.data);
       if (theme !== null) {
+        const css = hostColorsCss(event.data);
+        if (css !== null) applyHostColors(css);
         shell?.setSystemTheme(theme);
         repaint();
         return;

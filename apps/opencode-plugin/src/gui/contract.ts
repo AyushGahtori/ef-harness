@@ -22,8 +22,8 @@ export const EfEmbeds = Ipc.define({
     open: { input: EmbedRequestSchema, output: Schema.String },
     /** Drops the calling window's embed of that panel and project (its page and its harnessd session). */
     release: { input: EmbedRequestSchema },
-    /** OpenCode's light or dark mode changed: every embed of the calling window repaints. */
-    theme: { input: Schema.Literals(["light", "dark"]) },
+    /** The app's theme or light/dark mode changed: every embed of the calling window repaints in its colours. */
+    theme: { input: Schema.Struct({ mode: Schema.Literals(["light", "dark"]), colors: Schema.Record(Schema.String, Schema.String) }) },
   },
   events: {
     /** The All projects panel asked to open a project (`window.efHost.openProject`). */

@@ -289,7 +289,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     authMode: "opt_in_cli",
     requiresOptIn: true,
     policyNotice:
-      "Your Google login stays strictly inside your unmodified Gemini CLI. EF Harness never reads ~/.gemini credentials. Google prohibits third-party tools from proxying Antigravity or Gemini OAuth tokens.",
+      "Your Google login stays strictly inside your unmodified Gemini CLI. EF Harness never reads the Gemini CLI's saved sign-in. Google prohibits third-party tools from proxying Antigravity or Gemini OAuth tokens.",
     binaries: ["gemini"],
     versionArgs: ["--version"],
     loginCommand: {
@@ -723,7 +723,7 @@ export async function probeSubscriptionCli(
       authDetail = "CLI installed, but not logged in yet. Click Open Login Terminal.";
     }
   } else if (id === "gemini") {
-    // Never read ~/.gemini credential files (per Google policy); user confirms login via Test Turn.
+    // Never read the Gemini CLI's own credential files (per Google policy); user confirms login via Test Turn.
     signedIn = options.brokerHasAuth === true;
     authDetail = "Gemini CLI installed. Complete Sign in with Google in its terminal, then click Test Turn.";
   }

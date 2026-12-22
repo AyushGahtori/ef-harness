@@ -813,6 +813,7 @@ export class DaemonStore {
     this.queue = [];
     if (batch.length === 0) return;
     const workStart = performance.now();
+    const before = this.viewState;
     const superseded = supersededPatches(batch);
     for (const event of batch) {
       if (!superseded.has(event)) this.apply(event);
@@ -828,6 +829,8 @@ export class DaemonStore {
       }
     }
     this.lastFlushWorkMs = performance.now() - workStart;
+    // Only model words held to one side (A11): nothing on screen changed, so nothing is rebuilt.
+    const unchanged = this.viewState === before;
     this.commitCount += 1;
     this.appliedCount += batch.length;
     if (this.inputAt !== null) {
@@ -840,7 +843,7 @@ export class DaemonStore {
       this.inputAt = null;
     }
     if (this.lastFlushWorkMs >= 16) this.overBudgetFlushes += 1;
-    this.emit();
+    if (!unchanged) this.emit();
   }
 
   /** Set where no screen shows a model's words as they arrive (EF Center): they are kept here, not in the view. */
@@ -871,6 +874,10 @@ export class DaemonStore {
   }
 
   private apply(event: DaemonEvent): void {
+    if (this.quietStream && event.type === "model.thinking.delta") {
+      this.activity.lastEventAt = Date.now();
+      if (this.holdStream(event)) return;
+    }
     this.viewState = { ...this.viewState, asOfSeq: event.seq, streamEpoch: event.streamEpoch };
     const payload = event.payload;
     if (event.type === "state.patch") {

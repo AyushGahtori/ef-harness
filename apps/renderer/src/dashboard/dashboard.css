@@ -514,6 +514,11 @@
   }
 }
 
+.ef-plan-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+@container efd (max-width: 600px) {
+  .ef-plan-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .ef-kpi-card {
   background: var(--efd-bg-inset);
   border: 1px solid var(--efd-border);
@@ -1015,21 +1020,21 @@
 .ef-reef-kpi {
   padding: 7px 6px;
   border-radius: 8px;
-  background: #0b1120;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: var(--efd-bg-inset);
+  border: 1px solid var(--efd-border);
   text-align: center;
 }
 
 .ef-reef-kpi-val {
   font-size: 14px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--efd-text);
   font-variant-numeric: tabular-nums;
 }
 
 .ef-reef-kpi-lbl {
   font-size: 12px;
-  color: #64748b;
+  color: var(--efd-text-dim);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-top: 1px;
@@ -1039,7 +1044,7 @@
   margin-top: 6px;
   padding: 10px 11px;
   border-radius: 10px;
-  background: #0b1120;
+  background: var(--efd-bg-inset);
   border: 1px solid rgba(34, 211, 238, 0.2);
   flex-shrink: 0;
 }
@@ -1059,9 +1064,9 @@
   text-align: left;
   padding: 7px 9px;
   border-radius: 8px;
-  background: #0b1120;
-  border: 1px solid rgba(148, 163, 184, 0.12);
-  color: #e2e8f0;
+  background: var(--efd-bg-inset);
+  border: 1px solid var(--efd-border);
+  color: var(--efd-text);
   cursor: pointer;
   flex-shrink: 0;
   transition: border-color 140ms ease, background 140ms ease;
@@ -1069,7 +1074,7 @@
 
 .ef-reef-feed-item:hover {
   border-color: rgba(34, 211, 238, 0.35);
-  background: rgba(15, 27, 48, 0.9);
+  background: var(--efd-bg-card-hover);
 }
 
 .ef-reef-feed-item.active {
@@ -1398,7 +1403,7 @@
   color-scheme: light;
 }
 [data-theme="light"] [data-ef-dashboard] ::-webkit-scrollbar-track { background: var(--efd-bg); }
-[data-theme="light"] .ef-task-drawer { background: #ffffff; }
+[data-theme="light"] .ef-task-drawer { background: var(--efd-bg-elevated); }
 [data-theme="light"] .ef-input option { color: inherit; }
 
 .ef-dash-root { container: efd / inline-size; }

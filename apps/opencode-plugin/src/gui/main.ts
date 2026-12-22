@@ -83,6 +83,8 @@ export async function main(ctx: MainContext): Promise<void> {
   // The Preview embeds, by their WebContents id: a pick from a Preview guest goes to the embed that hosts the guest.
   const previewOwners = new Map<number, PreviewOwner>();
   let counter = 0;
+  // Each window's last theme colours, so an embed made later starts in them (R18).
+  const windowColors = new Map<number, Readonly<Record<string, string>>>();
 
   const createEmbed = (request: EmbedRequest, windowId: number): EmbedHandle => {
     const window = ctx.windows.get(windowId);
@@ -102,6 +104,7 @@ export async function main(ctx: MainContext): Promise<void> {
     const ownerKey = contents.id;
     let bridge: EmbedPipeBridge | null = null;
     let theme: "light" | "dark" = request.theme;
+    let colors = windowColors.get(windowId);
     const attachPort = (): void => {
       bridge?.stop();
       const channel = new electron.MessageChannelMain();
@@ -112,7 +115,7 @@ export async function main(ctx: MainContext): Promise<void> {
       });
       bridge.start();
       contents.postMessage(EMBED_CHANNELS.port, null, [channel.port2]);
-      contents.send(EMBED_CHANNELS.theme, theme);
+      contents.send(EMBED_CHANNELS.theme, theme, colors);
     };
     // A reload (or a renderer crash and reload) gets a fresh port and a fresh harnessd session.
     contents.on("did-finish-load", attachPort);
@@ -148,9 +151,10 @@ export async function main(ctx: MainContext): Promise<void> {
     log("ef-harness embed created", { panel: request.panel, count: counter });
     return {
       id: embed.id,
-      setTheme(next) {
+      setTheme(next, nextColors) {
         theme = next;
-        if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.theme, next);
+        colors = nextColors ?? colors;
+        if (!contents.isDestroyed()) contents.send(EMBED_CHANNELS.theme, next, colors);
       },
       dispose() {
         bridge?.stop();
@@ -170,8 +174,9 @@ export async function main(ctx: MainContext): Promise<void> {
     release: (input, caller) => {
       registry.release({ window: caller.window, panel: input.panel, projectId: input.projectId });
     },
-    theme: (mode, caller) => {
-      for (const handle of registry.forWindow(caller.window)) handle.setTheme(mode);
+    theme: (next, caller) => {
+      windowColors.set(caller.window, next.colors);
+      for (const handle of registry.forWindow(caller.window)) handle.setTheme(next.mode, next.colors);
     },
   });
 
@@ -183,6 +188,7 @@ export async function main(ctx: MainContext): Promise<void> {
 
   ctx.windows.on("close", (window) => {
     registry.releaseWindow(window.id);
+    windowColors.delete(window.id);
   });
   ctx.onCleanup(() => {
     electron.ipcMain.removeListener(PREVIEW_PICK_CHANNEL, onPreviewPick);

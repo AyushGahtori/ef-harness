@@ -5,7 +5,7 @@
 export interface EmbedHandle {
   readonly id: string;
   dispose(): void;
-  setTheme(theme: "light" | "dark"): void;
+  setTheme(theme: "light" | "dark", colors?: Readonly<Record<string, string>>): void;
 }
 
 export interface EmbedKey {

@@ -52,6 +52,54 @@ export function readThemeMessage(data: unknown): ResolvedThemeName | null {
   return record.theme === "dark" || record.theme === "light" ? record.theme : null;
 }
 
+/** Each app colour, and the variables the Reef panel and the Canvas know it by. */
+const COLOR_TARGETS: Readonly<Record<string, readonly [dashboard: string, reef: string | null, canvas: string | null]>> = {
+  bg: ["--efd-bg", "--bg", "--ef-bg"],
+  "bg-elevated": ["--efd-bg-elevated", "--surface", "--ef-panel"],
+  "bg-card": ["--efd-bg-card", null, "--ef-card"],
+  "bg-card-hover": ["--efd-bg-card-hover", "--surface-hover", "--ef-card-hover"],
+  "bg-inset": ["--efd-bg-inset", null, "--ef-panel-elevated"],
+  border: ["--efd-border", "--border", "--ef-border"],
+  "border-strong": ["--efd-border-strong", null, "--ef-border-strong"],
+  text: ["--efd-text", "--text-1", "--ef-text"],
+  "text-muted": ["--efd-text-muted", "--text-2", "--ef-muted"],
+  "text-dim": ["--efd-text-dim", "--text-3", null],
+  cyan: ["--efd-cyan", null, "--ef-teal"],
+  blue: ["--efd-blue", "--blue", "--ef-blue"],
+  emerald: ["--efd-emerald", "--green", "--ef-green"],
+  amber: ["--efd-amber", "--amber", "--ef-amber"],
+  rose: ["--efd-rose", "--red", "--ef-red"],
+};
+
+/** Colour functions and hex only: the value goes into a style sheet, so nothing that could close a rule gets in. */
+const CSS_COLOR = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z-]+\([0-9a-zA-Z#%.,/ +-]*\)|[a-zA-Z]+)$/;
+
+/**
+ * The style sheet that dresses EF Center in the app's theme colours (R18), from the same message as the light or dark
+ * mode. Null when the message carries none, so the built-in colours stay.
+ */
+export function hostColorsCss(data: unknown): string | null {
+  if (readThemeMessage(data) === null) return null;
+  const colors = (data as { colors?: unknown }).colors;
+  if (!colors || typeof colors !== "object") return null;
+  const dashboard: string[] = [];
+  const reef: string[] = [];
+  const canvas: string[] = [];
+  for (const [name, targets] of Object.entries(COLOR_TARGETS)) {
+    const value = (colors as Record<string, unknown>)[name];
+    if (typeof value !== "string" || value.length > 120 || !CSS_COLOR.test(value)) continue;
+    dashboard.push(`${targets[0]}: ${value} !important;`);
+    if (targets[1]) reef.push(`${targets[1]}: ${value} !important;`);
+    if (targets[2]) canvas.push(`${targets[2]}: ${value} !important;`);
+  }
+  if (dashboard.length === 0) return null;
+  return [
+    `:root, [data-ef-dashboard] { ${dashboard.join(" ")} }`,
+    `.swarm-root { ${reef.join(" ")} }`,
+    `.ef-canvas-root { ${canvas.join(" ")} }`,
+  ].join("\n");
+}
+
 /**
  * The connection to the backend is taken only from this window's own preload. A framed page (the app being previewed)
  * can post to us too, and whoever supplies the port receives everything typed here, keys included.

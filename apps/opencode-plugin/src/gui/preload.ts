@@ -108,9 +108,9 @@ contextBridge.exposeInMainWorld("__efPickSend", function (pick) {
 `;
 
 export const EMBED_PRELOAD_CJS = `${EF_PORT_PRELOAD}
-ipcRenderer.on("ef-theme", (_event, theme) => {
+ipcRenderer.on("ef-theme", (_event, theme, colors) => {
   if (theme !== "light" && theme !== "dark") return;
-  window.postMessage({ type: "ef-theme", theme }, "*");
+  window.postMessage(colors ? { type: "ef-theme", theme, colors } : { type: "ef-theme", theme }, "*");
 });
 contextBridge.exposeInMainWorld("efHost", {
   openProject(projectId) {

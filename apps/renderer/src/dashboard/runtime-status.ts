@@ -10,7 +10,7 @@ export interface CodingToolStatus {
 }
 
 export const RUNTIME_NAMES: Readonly<Record<RuntimeSnapshotSection["activeRuntime"], string>> = {
-  opencode: "OpenCode",
+  opencode: "OpenCode (coding tool)",
   codex: "Codex",
   copilot: "GitHub Copilot",
   cursor: "Cursor",
@@ -46,7 +46,7 @@ export function codingToolStatus(runtime: RuntimeSnapshotSection | null): Coding
     return {
       tone: "grey",
       badge: "Not installed",
-      headline: "OpenCode is not installed",
+      headline: "OpenCode (coding tool) is not installed",
       detail: "Install it with: npm install -g opencode-ai, then press Check coding tool.",
     };
   }

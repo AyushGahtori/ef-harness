@@ -143,7 +143,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                 {projectTitle} · {view.projectInfo?.workItemId ?? "Active Plan"}
               </h2>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, marginBottom: 14 }}>
+              <div className="ef-plan-kpis">
                 <div className="ef-kpi-card">
                   <div className="ef-kpi-val">{compiled ? taskCount : "—"}</div>
                   <div className="ef-kpi-label">Tasks</div>

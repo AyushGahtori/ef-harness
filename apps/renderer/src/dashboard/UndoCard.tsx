@@ -13,6 +13,34 @@ interface UndoCardProps {
 
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
+/** Feature id to the name the person knows it by, from the plan and the architecture. */
+function featureNames(view: DaemonView): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  const nodes = (view.architecture as { nodes?: unknown } | null | undefined)?.nodes;
+  for (const node of Array.isArray(nodes) ? (nodes as { id?: unknown; kind?: unknown; title?: unknown; label?: unknown }[]) : []) {
+    const name = node.title ?? node.label;
+    if (node.kind === "feature" && typeof node.id === "string" && typeof name === "string" && name) names.set(node.id, name);
+  }
+  for (const feature of view.plan?.features ?? []) if (feature.title && feature.title !== feature.id) names.set(feature.id, feature.title);
+  return names;
+}
+
+/** The integrator may only know a feature by its id; then the plan's name for it, or the id made readable. */
+function nameOf(feature: { featureId: string; title: string }, names: ReadonlyMap<string, string>): string {
+  const known = names.get(feature.featureId);
+  if (known) return known;
+  if (feature.title && feature.title !== feature.featureId) return feature.title;
+  const words = feature.featureId.replace(/^(F|f|feature)[-_:]/, "").replace(/[-_:]+/g, " ").trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : feature.featureId;
+}
+
+/** A sentence from the backend with its feature ids turned into names. */
+function withNames(text: string, names: ReadonlyMap<string, string>): string {
+  let out = text;
+  for (const [id, name] of [...names].sort((a, b) => b[0].length - a[0].length)) out = out.split(id).join(name);
+  return out;
+}
+
 /** Merged features, and what undoing one would remove before anything is removed. */
 export function UndoCard({ view, onCommand }: UndoCardProps) {
   const projectId = view.projectInfo?.projectId ?? "";
@@ -31,6 +59,7 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
 
   const dependents = shown ? (shown.hardDependents as unknown[]).length : 0;
   const files = shown ? list(shown.filesToRemove) : [];
+  const names = featureNames(view);
 
   return (
     <section className="ef-card">
@@ -38,7 +67,7 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
       <ul className="ef-check-list">
         {features.map((feature) => (
           <li key={feature.featureId}>
-            {feature.title}
+            {nameOf(feature, names)}
             {feature.undoable ? (
               <ActionButton
                 view={view}
@@ -55,13 +84,13 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
             )}
             {shown && chosen === feature.featureId ? (
               <div>
-                <p>{String(shown.plainEnglish ?? "")}</p>
+                <p>{withNames(String(shown.plainEnglish ?? ""), names)}</p>
                 <p className="ef-muted-line">{files.length > 0 ? `Files removed: ${files.join(", ")}` : "No file is removed."}</p>
                 <ConfirmButton
                   view={view}
                   command={control("undo.execute", { featureId: feature.featureId, confirmed: true, includeDependents: dependents > 0 })}
                   onCommand={onCommand}
-                  question={`Undo "${feature.title}"${dependents > 0 ? ` together with ${String(dependents)} feature(s) that need it` : ""}? Its code is removed in a new commit.`}
+                  question={`Undo "${nameOf(feature, names)}"${dependents > 0 ? ` together with ${String(dependents)} feature(s) that need it` : ""}? Its code is removed in a new commit.`}
                   confirmLabel="Undo it"
                 >
                   {dependents > 0 ? "Undo together" : "Undo"}

@@ -40,9 +40,16 @@ describe("streamed model words", () => {
     const view = () => shell.shell.daemon.store.view();
     deliver("model.thinking.started", { callId: "c1", stage: "planning", label: "Plan", model: "m" });
     const blocks = view().liveActivity.thinkingBlocks;
+    const before = view();
+    let rebuilds = 0;
+    const stop = shell.shell.daemon.store.subscribe(() => (rebuilds += 1));
     deliver("model.thinking.delta", { callId: "c1", textDelta: "Hello " });
     deliver("model.thinking.delta", { callId: "c1", textDelta: "world" });
     expect(view().liveActivity.thinkingBlocks).toBe(blocks);
+    // A11: a text delta rebuilds no panel at all.
+    expect(view()).toBe(before);
+    expect(rebuilds).toBe(0);
+    stop();
     expect(shell.shell.daemon.store.streamedText("c1")).toBe("Hello world");
     deliver("model.thinking.completed", { callId: "c1", status: "completed" });
     expect(view().liveActivity.thinkingBlocks[0]?.reasoningText).toBe("Hello world");

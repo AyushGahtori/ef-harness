@@ -16,6 +16,7 @@ import { permissionAnswerInput, permissionCardRow, readPermissionCards, type Per
 import { main } from "./main.js";
 import { focusOrOpenPanel, panelRequestTargetsWindow } from "./panel-open.js";
 import { STAGE_WHAT_CHANGES, stageChipLabel, stageRows } from "./stage-picker.js";
+import { watchHostTheme } from "./theme-colors.js";
 import { levelRows, readPlanningEffort, THINKING_HELP, thinkingChipLabel, type PlanningEffortView, type PlanningStageId } from "./thinking-picker.js";
 import { createPaintCache, paintCacheKey, readPaintCache, type RestoredPaint } from "./paint-cache.js";
 import {
@@ -716,7 +717,7 @@ export function setup(ctx: Context): void {
       menu: "session.panel" as const,
       id: "open-ef-center",
       title: "EF Center",
-      icon: "workspace",
+      icon: "workspace" as const,
       order: 100,
       ...(isOpen ? { opened: true } : {}),
       run: () => void openPanel("center"),
@@ -1242,16 +1243,14 @@ export function setup(ctx: Context): void {
     ),
   );
 
-  // OpenCode's light or dark mode: open embeds repaint without a reload.
-  createEffect(
-    on(
+  // The app's colours (R18): open embeds repaint without a reload, on a theme change as well as light and dark.
+  if (ctx.desktop) {
+    const stopTheme = watchHostTheme(
       () => ctx.appearance.mode(),
-      (mode) => {
-        if (ctx.desktop) void ctx.main(EfEmbeds).theme(mode).catch(() => undefined);
-      },
-      { defer: true },
-    ),
-  );
+      (theme) => void ctx.main(EfEmbeds).theme(theme).catch(() => undefined),
+    );
+    ctx.signal.addEventListener("abort", stopTheme, { once: true });
+  }
 }
 
 async function openProject(ctx: Context, projectId: string): Promise<void> {
