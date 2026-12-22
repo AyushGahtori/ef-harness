@@ -447,7 +447,8 @@ export class FeatureResearchOrchestrator {
     }
     const grounded = this.installedFacts(request, topic, installedRef);
     if (grounded.length === 0) return false;
-    this.remember(
+    // Only a cache: a failed write costs a repeat lookup, never the run.
+    void this.remember(
       request,
       topic,
       libraryName,
@@ -455,7 +456,7 @@ export class FeatureResearchOrchestrator {
       grounded,
       grounded.map((fact) => fact.exactQuote).join("\n"),
       new Date(request.now).toISOString(),
-    );
+    ).catch(() => {});
     this.publish(request, topic, grounded, false, "observed", facts);
     return true;
   }

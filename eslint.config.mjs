@@ -143,6 +143,13 @@ export default tseslint.config(
     },
   },
   {
+    // S5: background work nobody handles is found before it runs.
+    files: ["apps/daemon/src/**/*.ts", "apps/opencode-plugin/src/**/*.ts", "packages/*/src/**/*.ts"],
+    languageOptions: { parser: tseslint.parser, parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    rules: { "@typescript-eslint/no-floating-promises": "error" },
+  },
+  {
     files: ["scripts/**/*.mjs", "eslint.config.mjs"],
     plugins: {
       ef: { rules: { "layer-boundary": layerBoundary } },
