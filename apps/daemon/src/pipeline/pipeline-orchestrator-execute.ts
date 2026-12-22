@@ -842,7 +842,9 @@ export async function executePipeline(
   if (!planResult.ok && self.stopRequested) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
   if (!planResult.ok) {
     self.noteDevFailure(dev, "planning", planResult.message);
-    if (leftPayload?.acceptAllowed !== true && self.willAutoRetry("planning", planResult.message, planResult.reason)) {
+    // Asked with the same text the retry loop reads from the outcome: with another text the two can disagree, and then
+    // nobody records the failure and the stage stays "running".
+    if (leftPayload?.acceptAllowed !== true && self.willAutoRetry("planning", planResult.errors[0] ?? planResult.reason, planResult.reason)) {
       self.onLog?.("warn", "pipeline.stage.retry_deferred", {
         projectId,
         workItemId,

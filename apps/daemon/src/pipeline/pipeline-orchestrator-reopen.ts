@@ -152,7 +152,7 @@ export function failPipeline(
   const rawMessage = error instanceof Error ? error.message : String(error);
   const message = summarizeIssueMessage(rawMessage);
   const reason = error instanceof StageStalledError ? "stage_stalled" : "stage_error";
-  if (!stateDb.isClosed() && self.willAutoRetry(stage, error)) {
+  if (!stateDb.isClosed() && self.willAutoRetry(stage, message, reason)) {
     self.onLog?.("warn", "pipeline.stage.retry_deferred", {
       projectId,
       workItemId,
