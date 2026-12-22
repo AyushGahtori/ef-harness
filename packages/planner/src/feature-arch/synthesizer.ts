@@ -259,13 +259,22 @@ export class JitFeatureArchitectureSynthesizer {
     const specs: ScreenSpec[] = [];
     const wireframes: WireframePair[] = [];
     const outputs: FeatureArchitectV1[] = [];
-    const ids = new Set<string>();
+    const byId = new Map<string, GraphNode>();
     const add = (node: GraphNode): void => {
-      if (ids.has(node.id)) {
+      const first = byId.get(node.id);
+      if (first !== undefined) {
+        // P4: the same item twice is one item. Two different rules under one name are both kept, the later numbered.
+        if (JSON.stringify(first) === JSON.stringify(node)) return;
+        if (node.kind === "rule") {
+          let n = 2;
+          while (byId.has(`${node.id}-${String(n)}`)) n += 1;
+          add({ ...node, id: `${node.id}-${String(n)}` });
+          return;
+        }
         issues.push(issue("duplicate_id", `Duplicate node id ${node.id}.`, { nodeId: node.id }));
         return;
       }
-      ids.add(node.id);
+      byId.set(node.id, node);
       nodes.push(node);
     };
     const link = (src: string, type: EdgeType, dst: string): void => {
