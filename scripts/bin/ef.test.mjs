@@ -629,6 +629,8 @@ describe("launch log and early-death watch", () => {
     const res = await launchDetached({ command: "EF Harness.exe", args: [], cwd: "." }, { spawnImpl, watchMs: 2_000 });
     expect(res).toMatchObject({ pid: 777, status: "started" });
     expect(calls[0].options.stdio).toBe("ignore");
+    // Let the fake process finish its own 10 ms timer before the file ends.
+    await new Promise((resolve) => setTimeout(resolve, 30));
   });
 });
 
