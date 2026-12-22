@@ -148,11 +148,13 @@ export function existingCodeResearchFacts(
   summary: string | null | undefined,
   documents?: string | null,
   longMessages?: string | null,
+  attachedFiles?: string | null,
 ): readonly { readonly id: string; readonly title: string; readonly text: string }[] {
   const text = (summary ?? "").trim();
   const facts = text.length === 0 ? [] : [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text }];
   if (text.length > 0 && documents) facts.push({ id: "owner-documents", title: "Your documents", text: documents });
   if (longMessages) facts.push({ id: "owner-long-message", title: "Your full message", text: longMessages });
+  if (attachedFiles) facts.push({ id: "owner-attached-files", title: "Files you attached", text: attachedFiles });
   return facts;
 }
 

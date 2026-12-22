@@ -29,6 +29,8 @@ export interface IngestedAttachmentReceipt {
   readonly hash: string;
   readonly bytes: number;
   readonly summary: string;
+  /** What the model is given of the file: its text, or why there is none. */
+  readonly text: string;
 }
 
 function isNonEmptyRepo(workspaceDir: string): boolean {
@@ -246,6 +248,7 @@ export async function ingestAttachmentsToCas(
           hash: stored.hash,
           bytes: stored.bytesStored,
           summary: `image ${item.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`,
+          text: "This is a picture. It was saved, but you have not been shown it: say so if the request depends on it.",
         });
       } else if (mime.startsWith("text/") || /\.(txt|md|json|csv|log)$/i.test(item.fileName)) {
         const stored = await adapter.putBlob(bytes, { retention: "evidence", holderKind: "project" });
@@ -255,17 +258,24 @@ export async function ingestAttachmentsToCas(
           hash: stored.hash,
           bytes: stored.bytesStored,
           summary: `${item.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`,
+          text: Buffer.from(bytes).toString("utf8"),
         });
       } else {
-        const converted = await converter.convert({ fileName: item.fileName, bytes });
         const stored = await adapter.putBlob(bytes, { retention: "evidence", holderKind: "project" });
-        receipts.push({
-          fileName: item.fileName,
-          mimeType: mime,
-          hash: stored.hash,
-          bytes: bytes.byteLength,
-          summary: `${item.fileName} (${String(bytes.byteLength)} bytes, ${stored.hash}, ${String(converted.normalized.sections.length)} sections)`,
-        });
+        const receipt = { fileName: item.fileName, mimeType: mime, hash: stored.hash, bytes: bytes.byteLength };
+        const named = `${item.fileName} (${String(bytes.byteLength)} bytes, ${stored.hash}`;
+        try {
+          const converted = await converter.convert({ fileName: item.fileName, bytes });
+          receipts.push({
+            ...receipt,
+            summary: `${named}, ${String(converted.normalized.sections.length)} sections)`,
+            text: converted.normalized.sections.map((section) => section.text).join("\n"),
+          });
+        } catch (error) {
+          // One unreadable file does not lose the message or the other files.
+          const reason = error instanceof Error ? error.message.slice(0, 200) : "unknown reason";
+          receipts.push({ ...receipt, summary: `${named}, could not be read)`, text: `This file could not be read (${reason}). Tell the person that.` });
+        }
       }
     }
     return receipts;

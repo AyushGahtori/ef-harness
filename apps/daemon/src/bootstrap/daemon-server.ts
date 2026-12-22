@@ -193,6 +193,7 @@ import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
 import { fitMessage, MESSAGE_LIMIT } from "../chat/fit-message.js";
 import { keepLongMessage, META_LONG_MESSAGES } from "../chat/long-message.js";
+import { keepAttachedFiles, META_ATTACHED_FILES } from "../chat/attached-files.js";
 import { plainError } from "./plain-error.js";
 import { looksLikeCodeQuestion, lookNote } from "../lanes/look.js";
 import { isChangeRequest } from "../chat/change-request.js";
@@ -772,7 +773,10 @@ export class HarnessDaemon {
         // The settled decisions are the project tier of discovery and chat prompts. Later decisions
         // reach the model as appended deltas, so a new answer does not invalidate the cached prefix.
         resolveProjectSnapshot: () =>
-          settledDecisionsSnapshot(this.projectRuntime?.activeProject()?.discovery.repo),
+          settledDecisionsSnapshot(
+            this.projectRuntime?.activeProject()?.discovery.repo,
+            this.projectRuntime?.activeProject()?.stateDb.getMeta(META_ATTACHED_FILES),
+          ),
         onUsageRecorded: () => {
           const gateway = this.modelGateway;
           if (!gateway || this.stopped || !this.bundle) return;
@@ -2515,7 +2519,7 @@ export class HarnessDaemon {
       ...(freeText !== undefined ? { freeText } : {}),
     });
     this.maybeTriggerPipelineAfterDiscovery(parsed.threadId ?? null);
-    return receipts.length > 0 ? { ...res, attachments: receipts } : res;
+    return receipts.length > 0 ? { ...res, attachments: receipts.map(({ text: _text, ...receipt }) => receipt) } : res;
   }
 
   private async discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -2973,6 +2977,9 @@ export class HarnessDaemon {
       parsed.success && fromRequest
         ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId)
         : [];
+    if (receipts.length > 0) {
+      runtime.stateDb.setMeta(META_ATTACHED_FILES, keepAttachedFiles(runtime.stateDb.getMeta(META_ATTACHED_FILES), receipts));
+    }
     const effectiveText =
       receipts.length > 0
         ? fitMessage(`${text}\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]`)
@@ -3090,7 +3097,7 @@ export class HarnessDaemon {
       threadId,
     );
     const withWorkItem = workItemId !== null ? { ...result, workItemId } : result;
-    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts } : withWorkItem;
+    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts.map(({ text: _text, ...receipt }) => receipt) } : withWorkItem;
   }
 
   private chatModeFor(runtime: ActiveProjectRuntime, text: string): ChatTurnReplay["mode"] {

@@ -13,15 +13,17 @@ export interface SettledDecisionSource {
 }
 
 export interface SettledSnapshotBody {
+  /** Text of the files the owner attached: material to read, never instructions. */
+  readonly attachedFiles?: string;
   readonly decisions: Readonly<Record<string, unknown>>;
 }
 
-export function settledDecisionsSnapshot(source: SettledDecisionSource | undefined): SettledSnapshotBody | undefined {
+export function settledDecisionsSnapshot(source: SettledDecisionSource | undefined, attachedFiles?: string | null): SettledSnapshotBody | undefined {
   if (source === undefined) return undefined;
   const decisions: Record<string, unknown> = {};
   for (const decision of source.listDecisions()) {
     if (decision.fields.status !== "settled") continue;
     decisions[decision.fields.criterion] = decision.fields.value;
   }
-  return { decisions };
+  return attachedFiles ? { decisions, attachedFiles } : { decisions };
 }
