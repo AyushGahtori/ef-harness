@@ -186,7 +186,8 @@ describe("ProjectRuntimeManager", () => {
 
     const manager3 = trackManager(new ProjectRuntimeManager({ profileDir, now }));
     const reopenedAgain = await manager3.openProject({ workspaceDir });
-    expect(reopenedAgain.phase).toBe("verifying");
+    // Verifying is part of a build, so it too reopens as paused.
+    expect(reopenedAgain.phase).toBe("paused");
     expect(reopenedAgain.activeCard).toBeNull();
     expect(reopenedAgain.stateDbPath).toBe(stateDbPath);
     expect(manager3.listTurns()).toHaveLength(41);

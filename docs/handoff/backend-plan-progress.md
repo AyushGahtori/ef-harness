@@ -37,6 +37,12 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 - N8: check EF Center shows `build.failed` (screen check).
 - N10: two buttons for the internet question (screen part, section 20).
 
+## Bug gate (2026-12-22)
+All fast and system tests after the changes: 44 failed, 6957 passed (before any change: 75 failed, 6867 passed).
+The files with a new failing name were rerun here and on the untouched copy; only 2 failures were this branch's
+(a prompt version, and a closed build reopening as paused), both fixed. The other failures happen without it too.
+Release tier not rerun since the planning and chat changes.
+
 ## Test facts
 - Run: `EF_TEST_BUDGET=warn node node_modules/vitest/vitest.mjs run <paths> --maxWorkers=2`
 - Untouched copy, fast + system: 75 tests failed in 42 files before any change.
