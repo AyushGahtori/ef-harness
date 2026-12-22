@@ -164,8 +164,8 @@ export async function completeChat(input: {
 
 export function redactChatText(value: string): string {
   return value
-    .replace(/(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{6,}/g, "[redacted-key]")
-    .replace(/(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{6,}/g, "[redacted-key]")
+    .replace(/(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{6,}/g, "[redacted-key]")
+    .replace(/(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{6,}/g, "[redacted-key]")
     .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]");
 }
 

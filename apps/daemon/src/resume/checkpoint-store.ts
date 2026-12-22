@@ -488,19 +488,13 @@ function isCheckpoint(value: unknown): value is DevPipelineCheckpoint {
   return record.schema === "dev-checkpoint@1" && typeof record.projectId === "string" && typeof record.workItemId === "string" && record.stages !== null && typeof record.stages === "object";
 }
 
+// P7: the saved draft is what the next step works from, so it is kept word for word. Only the error text, which is
+// shown and logged, is filtered.
 function redactCheckpoint(checkpoint: DevPipelineCheckpoint): DevPipelineCheckpoint {
-  const architecture = checkpoint.stages.architecture
-    ? {
-        ...checkpoint.stages.architecture,
-        ...(checkpoint.stages.architecture.lastDraftRaw
-          ? { lastDraftRaw: redactChatText(checkpoint.stages.architecture.lastDraftRaw) }
-          : {}),
-      }
-    : checkpoint.stages.architecture;
   return {
     ...checkpoint,
     lastError: checkpoint.lastError ? redactChatText(checkpoint.lastError) : checkpoint.lastError,
-    stages: architecture ? { ...checkpoint.stages, architecture } : { ...checkpoint.stages },
+    stages: { ...checkpoint.stages },
   };
 }
 

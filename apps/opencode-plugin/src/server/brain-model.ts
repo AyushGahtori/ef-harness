@@ -141,11 +141,19 @@ export class HarnessdBrainModel {
     if (options.abortSignal?.aborted) interrupted.abort();
     else options.abortSignal?.addEventListener("abort", () => interrupted.abort(), { once: true });
 
+    // A cancelled reply (the window closed) stops listening and writes nothing more (L7).
+    let cancelled = false;
+    let detach = (): void => undefined;
     const stream = new ReadableStream({
       cancel() {
+        cancelled = true;
+        detach();
         interrupted.abort();
       },
       async start(controller) {
+        const send = (part: Parameters<typeof controller.enqueue>[0]): void => {
+          if (!cancelled) controller.enqueue(part);
+        };
         // The turn is open until its closing card is attached: a failure in it may show the retry card (B4.3).
         turns.streamOpened();
         // The count is released however the turn ends, so a throw here cannot keep native retry forms suppressed (B5.1).
@@ -155,10 +163,10 @@ export class HarnessdBrainModel {
         // The reasoning block: a one-line status header, then the model's own streamed thoughts (see thinking.ts).
         const thoughts = new ThinkingStream((delta) => {
           if (!reasoningOpen) {
-            controller.enqueue({ type: "reasoning-start", id: reasoningId });
+            send({ type: "reasoning-start", id: reasoningId });
             reasoningOpen = true;
           }
-          controller.enqueue({ type: "reasoning-delta", id: reasoningId, delta });
+          send({ type: "reasoning-delta", id: reasoningId, delta });
         });
         // Raw JSON from a structured call never streams: only reasoning and plain-text drafts (see thought-gate.ts).
         const gate = new StructuredOutputGate();
@@ -205,7 +213,8 @@ export class HarnessdBrainModel {
           }
         };
         client.on("event", onEvent);
-        controller.enqueue({ type: "stream-start", warnings: [] });
+        detach = () => client.off("event", onEvent);
+        send({ type: "stream-start", warnings: [] });
         let outcome: TurnOutcome;
         try {
           if (scripted) {
@@ -242,25 +251,25 @@ export class HarnessdBrainModel {
             : await turns.retryOffer(runFailure.text, runFailure.key).catch(() => null);
           if (offered?.question) outcome = { ...outcome, question: offered.question };
         }
-        if (reasoningOpen) controller.enqueue({ type: "reasoning-end", id: reasoningId });
+        if (reasoningOpen) send({ type: "reasoning-end", id: reasoningId });
         if (outcome.text.length > 0) {
           const textId = id();
-          controller.enqueue({ type: "text-start", id: textId });
-          controller.enqueue({ type: "text-delta", id: textId, delta: outcome.text });
-          controller.enqueue({ type: "text-end", id: textId });
+          send({ type: "text-start", id: textId });
+          send({ type: "text-delta", id: textId, delta: outcome.text });
+          send({ type: "text-end", id: textId });
         }
         if (outcome.question) {
-          controller.enqueue({
+          send({
             type: "tool-call",
             toolCallId: outcome.question.toolCallId,
             toolName: "question",
             input: JSON.stringify(outcome.question.input),
           });
-          controller.enqueue({ type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage: NO_USAGE });
+          send({ type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage: NO_USAGE });
         } else {
-          controller.enqueue({ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: NO_USAGE });
+          send({ type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: NO_USAGE });
         }
-        controller.close();
+        if (!cancelled) controller.close();
         } finally {
           turns.streamClosed();
         }

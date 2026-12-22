@@ -20,4 +20,12 @@ describe("redactChatText", () => {
     });
     expect(redactChatText(sample)).toBe(sample);
   });
+
+  // P7: a hyphen before `sk-` is part of a name, not the start of a key.
+  it("never corrupts longer hyphenated names that hold sk- inside them", () => {
+    for (const name of ["task-manager-screen", "desk-sk-listing-page", "ask_sk-overview_panel", "my-AIzaLike-component"]) {
+      expect(redactChatText(name)).toBe(name);
+    }
+    expect(redactChatText("key=sk-test-123456")).toBe("key=[redacted-key]");
+  });
 });
