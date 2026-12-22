@@ -131,7 +131,8 @@ describe("M2 Concurrent Builds (H11)", () => {
   it("enforces global daily spend cap from TelemetryDb usage receipts", () => {
     const dir = tempDir("ef-m2-spend");
     dirs.push(dir);
-    const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db") });
+    // The database drops entries older than its retention, so it gets the same fixed clock as the receipts.
+    const telemetry = TelemetryDb.open({ filePath: path.join(dir, "telemetry.db"), now: () => Date.UTC(2026, 11, 6, 12, 0, 0) });
     try {
       const nowMs = Date.UTC(2026, 11, 6, 12, 0, 0);
       const yesterdayMs = nowMs - 24 * 60 * 60 * 1000;

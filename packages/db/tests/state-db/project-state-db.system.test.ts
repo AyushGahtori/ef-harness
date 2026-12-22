@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { STATE_V9_DISCOVERY_TURN_THREAD_MIGRATION_NAME } from "../../src/migrations/discovery-turn-thread.js";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -55,8 +56,8 @@ describe("state-db bootstrap", () => {
     const clock = 1_700_000_000_000;
     const db = open({ now: () => clock });
     expect(db.mode).toBe("readwrite");
-    expect(APP_SUPPORTED_SCHEMA_VERSION).toBe(8);
-    expect(db.getUserVersion()).toBe(8);
+    expect(APP_SUPPORTED_SCHEMA_VERSION).toBe(9);
+    expect(db.getUserVersion()).toBe(9);
     expect(db.getLastQuickCheck()).toBe("ok");
     expect(db.isSafeMode()).toBe(false);
     expect(db.getMeta("project_id")).toBe(db.projectId);
@@ -126,6 +127,7 @@ describe("state-db bootstrap", () => {
         appVersion: "0.0.0",
         appliedAt: clock,
       }),
+      expect.objectContaining({ version: 9, name: STATE_V9_DISCOVERY_TURN_THREAD_MIGRATION_NAME, appliedAt: clock }),
     ]);
     expect(db.evaluateSearchText("camelCase")).toBe("camelCase camel Case");
     const owner = db.getOwner();
@@ -145,7 +147,7 @@ describe("state-db bootstrap", () => {
     const db = open({ projectId, rootDir: root });
     expect(fs.existsSync(path.join(projectDir, "state.db.init.tmp"))).toBe(false);
     expect(fs.existsSync(db.databasePath)).toBe(true);
-    expect(db.getUserVersion()).toBe(8);
+    expect(db.getUserVersion()).toBe(9);
   });
 
   it("removes the temp database when publication is interrupted", () => {
@@ -164,7 +166,7 @@ describe("state-db bootstrap", () => {
     expect(fs.existsSync(path.join(projectDir, "state.db"))).toBe(false);
     expect(fs.existsSync(path.join(projectDir, "state.db.init.tmp"))).toBe(false);
     const recovered = open({ projectId, rootDir: root });
-    expect(recovered.getUserVersion()).toBe(8);
+    expect(recovered.getUserVersion()).toBe(9);
   });
 
   it("refuses a newer user_version before running a query", () => {
@@ -173,7 +175,7 @@ describe("state-db bootstrap", () => {
     const projectDir = path.join(root, "projects", projectId);
     fs.mkdirSync(projectDir, { recursive: true });
     const raw = new DatabaseSync(path.join(projectDir, "state.db"));
-    raw.exec("PRAGMA user_version = 9");
+    raw.exec("PRAGMA user_version = 10");
     raw.close();
     expect(() => open({ projectId, rootDir: root })).toThrow(DatabaseVersionTooNewError);
     try {
@@ -181,17 +183,17 @@ describe("state-db bootstrap", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(DatabaseVersionTooNewError);
       if (error instanceof DatabaseVersionTooNewError) {
-        expect(error.dbVersion).toBe(9);
-        expect(error.supportedVersion).toBe(8);
+        expect(error.dbVersion).toBe(10);
+        expect(error.supportedVersion).toBe(9);
         expect(error.backupDirectory).toBe(path.join(projectDir, "backups"));
       }
     }
   });
 
-  it("migrates user_version 1 to 8 and accepts expands, contradicts, and informs edges", () => {
+  it("migrates user_version 1 to 9 and accepts expands, contradicts, and informs edges", () => {
     const db = open();
-    expect(db.getUserVersion()).toBe(8);
-    const backups = fs.readdirSync(db.backupDirectory).filter((name) => name.startsWith("pre-migration-v1-to-v8-"));
+    expect(db.getUserVersion()).toBe(9);
+    const backups = fs.readdirSync(db.backupDirectory).filter((name) => name.startsWith("pre-migration-v1-to-v9-"));
     expect(backups).toHaveLength(1);
     const backupPath = path.join(db.backupDirectory, backups[0] ?? "");
     const backup = new DatabaseSync(backupPath, { readOnly: true });

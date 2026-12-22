@@ -24,7 +24,7 @@ afterEach(() => {
 function createStore(nowMs: () => number) {
   const dir = tempDir("ef-result-cache");
   dirs.push(dir);
-  const globalConn = GlobalBrokerDb.open(path.join(dir, "global.db"));
+  const globalConn = GlobalBrokerDb.open({ root: dir });
   const cas = new CasBlobStore({
     globalDb: globalConn.writer as never,
     rootDir: path.join(dir, "cas"),
