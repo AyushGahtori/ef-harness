@@ -15,6 +15,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 
 /** Build output and laptop-only files that git would otherwise pick up as new. */
 export const isLocalOnly = (file) =>
+  // The upstream project's own front pages, rules and pictures: this repository is EF's. LICENSE stays.
+  /^(README(\.\w+)?\.md|CONTRIBUTING\.md|SECURITY\.md|CHANGELOG\.md|screenshot-uk\.png)$/.test(file) ||
   /^packages\/desktop\/resources\/ef-cli/.test(file) || /^packages\/desktop\/electron\.vite\.config\.\d+\.mjs$/.test(file);
 
 /** Every file under `root`, as forward-slash paths relative to it. Never enters node_modules. */

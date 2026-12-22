@@ -1,3 +1,18 @@
 {
-  "releases": []
+  "releases": [
+    {
+      "tag": "v0.1.1",
+      "highlights": [
+        {
+          "source": "desktop",
+          "items": [
+            {
+              "title": "EF Harness has a new look",
+              "description": "A new logo, new colours and our own words. Your projects and settings are the same."
+            }
+          ]
+        }
+      ]
+    }
+  ]
 }

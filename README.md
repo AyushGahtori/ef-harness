@@ -1,8 +1,17 @@
-# EF Harness
+<p align="center"><img src="docs/brand/inko-512.png" width="160" alt="Inko, the EF Harness octopus"></p>
 
-A desktop coding harness for developers. It interviews you until it understands the whole project, turns that into a plan, then builds the app with a team of AI workers and checks every piece before merging it.
+<h1 align="center">EF Harness</h1>
 
-[![Download for Windows](https://img.shields.io/badge/Download-EF%20Harness%20for%20Windows-2563eb?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/ayushgahtori/ef-harness/releases/latest/download/EF-Harness-Setup.exe)
+<p align="center">Your AI company that plans, builds and checks your app.</p>
+
+<p align="center"><a href="https://github.com/ayushgahtori/ef-harness/releases/latest/download/EF-Harness-Setup.exe"><img src="https://img.shields.io/badge/Download-EF%20Harness%20for%20Windows-3CCFC4?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows"></a></p>
+
+It interviews you until it understands the whole project, turns that into a plan, then builds the app with a team of AI workers and checks every piece before merging it.
+
+<p align="center">
+  <img src="docs/brand/screen-new-session-dark.png" width="49%" alt="A new session in the dark theme">
+  <img src="docs/brand/screen-new-session-light.png" width="49%" alt="A new session in the light theme">
+</p>
 
 ## Install
 
@@ -24,7 +33,7 @@ The app checks this page's [releases](https://github.com/ayushgahtori/ef-harness
 | Folder | What it is |
 | --- | --- |
 | `apps/`, `packages/` | EF Harness: the background service, the planner and the plugin |
-| `opencode/` | The desktop app, built on [OpenCode](https://github.com/anomalyco/opencode) ([MIT licence](opencode/LICENSE)) |
+| `opencode/` | The desktop app. Built with open source software, including OpenCode ([MIT licence](opencode/LICENSE)) |
 | `scripts/packaging/` | What turns both into one Windows installer |
 
 ## Releasing a new version

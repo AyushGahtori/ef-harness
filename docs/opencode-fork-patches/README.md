@@ -110,3 +110,17 @@ The paths in the earlier draft of this document (`packages/opencode/...`, `packa
 The app is spawned detached with an argv array (no shell). A folder is passed as `--project <absolute path>`, which keeps spaces and Unicode intact. The launcher never starts the legacy `apps/desktop` shell.
 
 Shims: `scripts/bin/ef.cmd` (Windows) and `scripts/bin/ef` (POSIX). `stageLauncherShims` in `scripts/packaging/lib/fusion-staging.mjs` copies them into `resources/bin`, and the NSIS installer puts that folder on the user PATH.
+
+## Brand changes (not part of this kit)
+
+The brand work of `EF_BRAND_PLAN.md` is committed to the `ef-harness-app` branch `ef-brand`, not written as anchor patches: it touches several hundred files and adds the package `packages/brand`. The kit above still describes `F1`–`F24` on their own.
+
+When taking over an update from OpenCode, merge it into that branch and then run:
+
+```sh
+cd packages/brand && bun test            # their name in texts, their addresses, their logo
+cd packages/core && bun test test/brand-prompts.test.ts   # the AI instructions
+```
+
+A new address of theirs is either removed or listed, with its reason, in `packages/brand/test/gate.test.ts`. Then look at the screens in section 8 of the plan again.
+

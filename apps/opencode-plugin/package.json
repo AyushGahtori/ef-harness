@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "EF Harness plugin for OpenCode v2 (server, GUI, TUI and RPC parts): EF Company agent, EF Brain virtual model, question bridge, EF panels, status line and model settings, all backed by harnessd.",
+  "description": "EF Company for EF Harness (server, GUI, TUI and RPC parts): EF Company agent, EF Brain virtual model, question bridge, EF panels, status line and model settings, all backed by harnessd.",
   "exports": {
     "./server": {
       "types": "./dist/server/index.d.ts",

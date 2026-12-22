@@ -71,9 +71,10 @@ function surroundingToken(line, startIndex, endIndex) {
 const RUNTIME_ID_LITERALS = new Set(["opencode", "opencode-acp"]);
 // Exact third-party/internal texts kept on purpose. Each is matched on its literal text and, where noted, its line.
 // Third-party runtime display names and the plugin description are kept by name.
-const KEPT_OPENCODE_PREFIX = "EF Harness plugin for OpenCode v2 ";
 const KEPT_OPENCODE_LITERAL = "Agent file edits are limited to the worktree by OpenCode permission rules and the harness write-scope check.";
 const JS_IDENT_RE = /[A-Za-z0-9_$]/;
+// OpenCode as the separate coding tool EF can run (brand plan section 6): its name and how to install it.
+const CODING_TOOL_LINE_RE = /displayName: "OpenCode CLI"|brew install opencode/;
 
 /** Returns the string literal enclosing `index` on this line, or null when the index is in code. */
 function enclosingStringLiteral(line, index) {
@@ -115,6 +116,7 @@ function enclosingStringLiteral(line, index) {
 function isAllowedScriptOccurrence(line, match, index, filePath) {
   if (ATTRIBUTION_FILE_RE.test(filePath)) return true;
   if (ATTRIBUTION_LINE_RE.test(line)) return true;
+  if (filePath.endsWith("cli-command-catalog.ts") && CODING_TOOL_LINE_RE.test(line)) return true;
   const token = surroundingToken(line, index, index + match.length);
   if (token.toLowerCase().startsWith("opencode://")) return false;
   const literal = enclosingStringLiteral(line, index);
@@ -131,7 +133,6 @@ function isAllowedScriptOccurrence(line, match, index, filePath) {
   if (/^[\w@./\-]*opencode[\w@./\-]*$/.test(text)) return true;
   if (text === "OpenCode" && line.includes("displayName:")) return true;
   if (text === "OpenCode" && /^"OpenCode",?$/.test(line.trim())) return true;
-  if (text.startsWith(KEPT_OPENCODE_PREFIX)) return true;
   // Model-id namespace prefix (opencode:<provider>/<model>) used as a selection value, not prose.
   if (/^opencode:(\$\{[^}]*\}|[\w.-]*)/.test(text)) return true;
   // A single identifier-like token (camelCase, snake_case, dotted or dashed), such as opencodeSessionId,
