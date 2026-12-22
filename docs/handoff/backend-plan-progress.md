@@ -8,11 +8,18 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 |---|---|---|
 | N1-N4 | 7c16706c | The reply fixture is synthetic, not the real draft of that night |
 | N5-N7 | 6399272d | No end-to-end test yet for rewritePlanFiles, keep_answer, the feature-loss guard |
-| N8-N10 | see `git log` | "A model answers" is checked without a paid call. Internet question is still a text refusal, not two buttons |
+| N8-N10 | 6bd7819e, 89d6b6bc | "A model answers" is checked without a paid call. Internet question is still a text refusal, not two buttons |
+| N11 | see `git log` | The "lint rule" is a test (`tests/safety/direct-deletes.test.ts`), not eslint |
+| L1, L2, L7, P7, S1 | 3ebe1d34 | L7 had a real remaining bug in `brain-model.ts`. L3-L6 had tests already (L4 not checked closely) |
+| S4 (message), S5, S6, S8 | see `git log` | S5 step 3 (eslint rule for unhandled work) not done. S4 step 1 (rename old folders) is the owner's |
 
 ## Next
-N11, then tests for L1-L7, S1, P7, then S2-S9, P1-P9, B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate,
-then M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
+1. FIRST: `apps/daemon/tests/execution/continuous-scheduling.release.test.ts` fails on this branch (one agent at a
+   time: "slow" is not admitted with "fast") and passes on the untouched copy. It passed after N10, so look at
+   N11 and later (slot pool, agent slots).
+2. S2, S3, S9, S7.
+3. P1-P9 (P7 done), B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
+4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
 
 ## Still open inside done items
 - N8: check EF Center shows `build.failed` (screen check).
@@ -23,3 +30,6 @@ then M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer 
 - Untouched copy, fast + system: 75 tests failed in 42 files before any change.
 - Release tier: `m4-worker-loop-adapters-pacing` fails without my changes too.
 - harnessd park / pipe-client tests need the daemon bundle, which this worktree does not build.
+- Fail on the untouched copy too: 7 tests in `durable.release` and 1 in `durable.mid-reply.release`;
+  9 in `git-engine/tests/worktrees/slot-pool.release` fail when only the release tier is run.
+- Never call a real delete on home, Desktop or Documents in a test; use `assertOwnedFolder`, which only checks.

@@ -56,7 +56,9 @@ export class GlobalSchemaVersionError extends AuxiliaryDbError {
   constructor(actual: number, supported = 1) {
     super(
       "GLOBAL_SCHEMA_VERSION",
-      `global.db user_version ${actual} is outside the supported range 1..${supported}`,
+      actual > supported
+        ? `This data was made by a newer EF. Update this copy. (global.db user_version ${actual} is outside the supported range 1..${supported})`
+        : `global.db user_version ${actual} is outside the supported range 1..${supported}`,
     );
   }
 }

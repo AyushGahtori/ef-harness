@@ -330,6 +330,8 @@ export function preflightPorts(self: BuildCoordinator, runtime: ActiveProjectRun
   // A run that brings its own worker needs no connected model.
   const needsModel = !options.taskExecutor && !options.fallbackWorker && !self.opts.fallbackWorker;
   return {
+    // Nor does it start agent processes, so the memory floor does not apply to it.
+    ...(needsModel ? {} : { freeMemoryBytes: () => Number.POSITIVE_INFINITY }),
     ...(self.opts.modelCheck && needsModel ? { modelCheck: () => self.opts.modelCheck!(runtime) } : {}),
     ...(self.opts.networkCheck ? { networkCheck: () => self.opts.networkCheck!(runtime) } : {}),
   };

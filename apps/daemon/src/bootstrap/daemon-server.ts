@@ -3950,20 +3950,27 @@ export class HarnessDaemon {
    * build or pipeline stage is in flight (SimulatedTask alone is not the whole story).
    */
   private hasActiveRealWork(): boolean {
-    if (this.buildCoordinator?.isRunning === true) return true;
-    const orchestrator = this.pipelineOrchestrator as { inFlight?: unknown } | null;
-    return orchestrator?.inFlight != null;
+    // S6: a chat reply being written, and work in any project, count too.
+    if (this.liveOps.size > 0) return true;
+    const working = (build: { readonly isRunning: boolean } | null | undefined, pipeline: unknown): boolean =>
+      build?.isRunning === true || (pipeline as { inFlight?: unknown } | null)?.inFlight != null;
+    if ((this.contexts?.all() ?? []).some((context) => working(context.build, context.pipeline))) return true;
+    return working(this.buildCoordinator, this.pipelineOrchestrator);
   }
 
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     if (this.stopped || this.opts.idleMs <= 0) return;
-    if (this.windowCount() === 0 && !this.task.isActive() && !this.hasActiveRealWork()) {
+    if (this.windowCount() === 0) {
       const exitProcess = this.opts.exitProcess;
       // Until the first window authenticates, the longer initial wait applies, so a pre-started daemon outlives a slow window.
       const delay = this.everAuthed ? this.opts.idleMs : Math.max(this.opts.idleMs, this.opts.initialIdleMs ?? this.opts.idleMs);
-      this.idleTimer = setTimeout(() => this.exitAfterShutdown("idle", exitProcess), delay);
+      this.idleTimer = setTimeout(() => {
+        // Checked again at the moment of stopping: work still running starts a new wait instead.
+        if (this.windowCount() > 0 || this.task.isActive() || this.hasActiveRealWork()) this.touchIdle();
+        else this.exitAfterShutdown("idle", exitProcess);
+      }, delay);
     }
   }
 

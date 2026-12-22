@@ -33,7 +33,8 @@ export interface PreflightPorts {
 }
 
 const MIN_FREE_DISK_BYTES = 1024 ** 3;
-const MIN_FREE_MEMORY_BYTES = 300 * 1024 * 1024;
+// Low on purpose: the scheduler already runs fewer agents when memory is short. This only stops a certain crash.
+const MIN_FREE_MEMORY_BYTES = 150 * 1024 * 1024;
 
 export async function preflightBuild(workspaceDir: string, ports: PreflightPorts = {}): Promise<void> {
   checkFolder(workspaceDir);
@@ -48,7 +49,7 @@ export async function preflightBuild(workspaceDir: string, ports: PreflightPorts
   }
   const memory = (ports.freeMemoryBytes ?? (() => os.freemem()))();
   if (memory < MIN_FREE_MEMORY_BYTES) {
-    throw new BuildBlockedError("free_memory", `Only ${String(Math.round(memory / (1024 * 1024)))} MB of memory is free. Close some programs, then start the build again (300 MB is needed).`);
+    throw new BuildBlockedError("free_memory", `Only ${String(Math.round(memory / (1024 * 1024)))} MB of memory is free. Close some programs, then start the build again (150 MB is needed).`);
   }
   const noModel = await ports.modelCheck?.();
   if (noModel) throw new BuildBlockedError("open_connections", noModel);

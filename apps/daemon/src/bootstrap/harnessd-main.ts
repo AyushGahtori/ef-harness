@@ -125,6 +125,21 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): HarnessdOp
   };
 }
 
+/** Errors nobody handled in one minute before the backend gives up: more than that is not one bad task. */
+export const REJECTION_LIMIT_PER_MINUTE = 10;
+
+/**
+ * Whether a background error that nobody handled must stop the backend (S5). One failed task must not stop every
+ * running build: only damaged storage or a lost lock does, or a flood of errors. `recent` holds the times of the
+ * last minute and is updated.
+ */
+export function rejectionStopsDaemon(message: string, recent: number[], nowMs: number): boolean {
+  if (/SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|file is not a database|process lock|writer lock/i.test(message)) return true;
+  while (recent.length > 0 && nowMs - recent[0]! > 60_000) recent.shift();
+  recent.push(nowMs);
+  return recent.length >= REJECTION_LIMIT_PER_MINUTE;
+}
+
 export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): void {
   const writeFatal = (kind: string, error: unknown, extra?: Record<string, unknown>): void => {
     const err = error instanceof Error ? error : new Error(typeof error === "string" ? error : "fatal");
@@ -135,11 +150,16 @@ export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): 
     writeFatal("uncaughtException", err, { origin });
     process.exit(1);
   });
+  const recent: number[] = [];
   process.on("unhandledRejection", (reason) => {
     const message = reason instanceof Error ? reason.message : String(reason);
-    const recoverable = /FrameTooLarge|EPIPE|ECONNRESET|ECONNREFUSED/.test(message);
-    writeFatal("unhandledRejection", reason instanceof Error ? reason : new Error(message));
-    if (!recoverable) process.exit(1);
+    const error = reason instanceof Error ? reason : new Error(message);
+    // A lost connection is expected and does not count.
+    if (!/FrameTooLarge|EPIPE|ECONNRESET|ECONNREFUSED/.test(message) && rejectionStopsDaemon(message, recent, Date.now())) {
+      writeFatal("unhandledRejection", error);
+      process.exit(1);
+    }
+    appendWarning(profileDir, "unhandled_rejection", `${error.name}: ${error.message}\n${error.stack ?? ""}`);
   });
   process.on("exit", (code) => {
     if (code !== 0) writeFatal("process_exit_nonzero", new Error(`exit code ${code}`), lastFatalReason ? { reason: lastFatalReason } : undefined);

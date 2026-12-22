@@ -37,7 +37,13 @@ export interface RecoveryReport {
 }
 
 export const RECOVERY_GAVE_UP_TEXT =
-  "This reply was interrupted and could not be finished after several tries. Your message is saved; send it again to retry.";
+  "This reply was interrupted more than once, so it was not tried again. Your message is saved; send it again if you still want an answer.";
+
+export const RECOVERY_SUPERSEDED_TEXT =
+  "This reply was interrupted. A later message has been answered since, so it was not repeated.";
+
+/** A reply is replayed once: the first run and one replay (S8). */
+export const MAX_TURN_ATTEMPTS = 2;
 
 /**
  * Startup recovery for one project: every claim a crash left open is handled by kind.
@@ -48,6 +54,9 @@ export const RECOVERY_GAVE_UP_TEXT =
  * Each claim gets MAX_CLAIM_ATTEMPTS tries, then the turn ends with an honest failure and an event.
  */
 export class StartupRecovery {
+  /** The replay started last. Replays run one after the other, never side by side. */
+  private queue: Promise<unknown> | null = null;
+
   constructor(private readonly ports: RecoveryPorts) {}
 
   recover(runtime: ActiveProjectRuntime): RecoveryReport {
@@ -143,7 +152,12 @@ export class StartupRecovery {
         return "completed";
       }
     }
-    if (claim.attempts >= MAX_CLAIM_ATTEMPTS) {
+    if (this.answeredSince(opId)) {
+      projectRuntime.completeAssistantTurn(opId, { text: RECOVERY_SUPERSEDED_TEXT, meta: { kind: "recovery_superseded" } });
+      claims.release(claim.id, "abandoned");
+      return "completed";
+    }
+    if (claim.attempts >= MAX_TURN_ATTEMPTS) {
       projectRuntime.completeAssistantTurn(opId, {
         text: RECOVERY_GAVE_UP_TEXT,
         meta: { kind: "recovery_gave_up", attempts: claim.attempts },
@@ -172,8 +186,8 @@ export class StartupRecovery {
       threadId: typeof payload.threadId === "string" && payload.threadId.length > 0 ? payload.threadId : null,
     };
     this.ports.log("info", "recovery.turn_resume", { projectId: runtime.projectId, opId, attempt: claim.attempts + 1 });
-    const run = this.ports
-      .replayChatTurn(runtime, replay)
+    const start = () => this.ports.replayChatTurn(runtime, replay);
+    const run = (this.queue ? this.queue.then(start) : start())
       .then(() => {
         this.ports.emit("recovery.turn_resumed", { projectId: runtime.projectId, opId });
       })
@@ -184,7 +198,17 @@ export class StartupRecovery {
           cause: error instanceof Error ? error.message : "unknown",
         });
       });
+    this.queue = run;
     this.ports.adopt(opId, run);
     return "resumed";
+  }
+
+  /** Whether a message sent after this one already has its answer. */
+  private answeredSince(opId: string): boolean {
+    const mine = this.ports.projectRuntime.turnByOp(opId, "user");
+    if (!mine) return false;
+    return this.ports.projectRuntime
+      .listTurns()
+      .some((turn) => turn.role === "assistant" && turn.status === "complete" && turn.opId !== opId && turn.seq > mine.seq);
   }
 }
