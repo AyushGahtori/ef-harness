@@ -16,7 +16,7 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 ## Next
 1. (checked) `continuous-scheduling.release` fails only when free memory is low (one agent admitted); it passes with
    about 4 GB free. Not caused by this branch's scheduler behaviour.
-2. S2, S3, S9, S7.
+2. S2, S3, S7 (S9 done; not verified against a really stopped VaultSvc).
 3. P1-P9 (P7 done), B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
 4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
 

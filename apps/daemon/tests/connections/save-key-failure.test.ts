@@ -29,3 +29,11 @@ describe("saveKeyFailure", () => {
     expect(saveKeyFailure(new Error("x".repeat(1_000))).message.length).toBeLessThanOrEqual(240);
   });
 });
+
+describe("saving a key while the Windows service is stopped", () => {
+  it("names the service and what to do", () => {
+    const failure = saveKeyFailure(new Error("CredWrite failed: A specified logon session does not exist."));
+    expect(failure.message).toContain("Windows Credential Manager is not running");
+    expect(failure.message).toContain("save again");
+  });
+});

@@ -8,11 +8,14 @@ export interface SaveKeyFailure {
 }
 
 const MAX_MESSAGE_CHARS = 240;
+const CREDENTIAL_SERVICE_DOWN = /VaultSvc|Credential Manager|CredWrite|specified logon session does not exist|ERROR_NO_SUCH_LOGON_SESSION|0x80070520/i;
 const FALLBACK = "the daemon could not save the key. Try again.";
 
 /** A readable reason for a failed save. `rawKey` is removed from the text if an error happens to echo it. */
 export function saveKeyFailure(error: unknown, rawKey = ""): SaveKeyFailure {
   let reason = readableReason(error);
+  // S9: the Windows service behind saved keys is sometimes stopped after a reboot, and its error names no cause.
+  if (CREDENTIAL_SERVICE_DOWN.test(reason)) reason = "Windows Credential Manager is not running. Start the \"Credential Manager\" service (or restart the computer), then save again.";
   const secret = rawKey.trim();
   if (secret.length > 0) reason = reason.split(secret).join("[key]");
   return { outcome: "failed", message: `Not saved: ${reason}`.slice(0, MAX_MESSAGE_CHARS) };
