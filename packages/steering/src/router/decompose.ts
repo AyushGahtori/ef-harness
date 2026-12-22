@@ -248,14 +248,20 @@ function inheritPronouns(clauses: PlannedClause[]): PlannedClause[] {
 
 type ClauseKind = "control" | "undo" | "query" | "add" | "edit" | "drop";
 
+/** An order to EF itself: it opens the clause, and nothing or the build follows. "Add a pause button" is not one. */
+const TELLS_EF_TO_HALT =
+  /^(?:(?:please|ok|okay|now|hey|just|and|then|can you|could you)\s*,?\s+)*(?:stop|abort|pause)(?:\s*[.!?]*$|\s*,|\s+(?:(?:the\s+)?(?:build|building|run|work|working|task)\b|(?:everything|all|it|this|that|now|here|please|for\s+now|for\s+a|on|until|while)\b))/i;
+
 function kindOf(clauseText: string): ClauseKind {
   const bare = withoutQuotes(clauseText);
   if (/\bnever\s+mind\b|\bundo\b|\brevert\b|\bremove\b/i.test(bare)) return "undo";
-  if (/\b(stop|abort|pause)\b/i.test(bare)) return "control";
+  if (TELLS_EF_TO_HALT.test(bare.trim())) return "control";
   if (/\b(add|introduce)\b/i.test(bare)) return "add";
   if (/\b(change|make|set|move|update|edit|switch|include|export|let|show)\b/i.test(bare)) return "edit";
   if (/\b(misheard|transcription)\b/i.test(bare)) return "edit";
   if (/\?/.test(clauseText) || /^(how|what|when|where|why|who|show|did)\b/i.test(bare.trim())) return "query";
+  // "stop the banner flashing" is work on the app, not an order to halt the build.
+  if (/\b(stop|pause)\b/i.test(bare)) return "edit";
   return "drop";
 }
 
