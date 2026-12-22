@@ -191,7 +191,8 @@ import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../du
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
-import { fitMessage } from "../chat/fit-message.js";
+import { fitMessage, MESSAGE_LIMIT } from "../chat/fit-message.js";
+import { keepLongMessage, META_LONG_MESSAGES } from "../chat/long-message.js";
 import { plainError } from "./plain-error.js";
 import { looksLikeCodeQuestion, lookNote } from "../lanes/look.js";
 import { isChangeRequest } from "../chat/change-request.js";
@@ -2965,6 +2966,9 @@ export class HarnessDaemon {
 
     const controller = this.requireDiscoveryController();
     const runtime = await controller.ensureProject();
+    if (typeof params.text === "string" && params.text.trim().length > MESSAGE_LIMIT) {
+      runtime.stateDb.setMeta(META_LONG_MESSAGES, keepLongMessage(runtime.stateDb.getMeta(META_LONG_MESSAGES), params.text));
+    }
     const receipts =
       parsed.success && fromRequest
         ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId)

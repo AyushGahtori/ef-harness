@@ -35,6 +35,7 @@ import type {
   CanvasDaemonSession,
 } from "../canvas/session.js";
 import { describeError } from "../diagnostics/describe-error.js";
+import { META_LONG_MESSAGES } from "../chat/long-message.js";
 import { EXISTING_CODE_FACT_ID, META_EXISTING_CODE_SUMMARY, META_USER_DOCUMENTS, existingCodeResearchFacts } from "../discovery/discovery-existing-code.js";
 import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
@@ -774,7 +775,7 @@ export class ArchitectureStage {
     const storedFacts = (input.researchFacts ?? this.readResearchFactsFromStateDb()).filter(
       (fact) => fact.id !== EXISTING_CODE_FACT_ID,
     );
-    const researchFacts = [...storedFacts, ...existingCodeResearchFacts(this.stateDb.getMeta(META_EXISTING_CODE_SUMMARY), this.stateDb.getMeta(META_USER_DOCUMENTS))];
+    const researchFacts = [...storedFacts, ...existingCodeResearchFacts(this.stateDb.getMeta(META_EXISTING_CODE_SUMMARY), this.stateDb.getMeta(META_USER_DOCUMENTS), this.stateDb.getMeta(META_LONG_MESSAGES))];
     const fromState = this.readCrossCuttingRulesFromStateDb();
     const fromInput = input.crossCuttingRules ?? [];
     const seenRules = new Set<string>();

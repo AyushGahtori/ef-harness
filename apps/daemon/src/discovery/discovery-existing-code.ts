@@ -147,11 +147,12 @@ export function summarizeWorkspaceScan(result: WorkspaceScanResult): ExistingCod
 export function existingCodeResearchFacts(
   summary: string | null | undefined,
   documents?: string | null,
+  longMessages?: string | null,
 ): readonly { readonly id: string; readonly title: string; readonly text: string }[] {
   const text = (summary ?? "").trim();
-  if (text.length === 0) return [];
-  const facts = [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text }];
-  if (documents) facts.push({ id: "owner-documents", title: "Your documents", text: documents });
+  const facts = text.length === 0 ? [] : [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text }];
+  if (text.length > 0 && documents) facts.push({ id: "owner-documents", title: "Your documents", text: documents });
+  if (longMessages) facts.push({ id: "owner-long-message", title: "Your full message", text: longMessages });
   return facts;
 }
 
