@@ -74,3 +74,10 @@ Release failures so far:
 
 Done by screen/brand agent: R4 R6 R10 R18 R19 R21 R25 R30 R32 R34, undo names, 400px estimate, A11 redraws.
 Owner checks: R18 with several themes in the real app; R6 R25 R32 R34 on screen; changelog tag v0.1.1 vs app 2.4.5.
+
+## ~20:35: audit done, fix wave 1 started
+Reports: launch-readiness-audit.md, launch-fix-plan.md (verdict: do not launch; waves 1-4, packages A-G).
+Running: ab481b1480287f0c3 backend bugs; ab455db6587e4d53c package A (models, prices); a920db0229308e0cf
+package C (tools, installs). Next: wave 2 = B (coding engine, after A) and E (chat and changes, after the backend
+bugs agent); wave 3 = D (verification, after B), F (screens, after E); wave 4 = G (release, legal).
+Keep 2-3 medium agents running. Verified by lead: retired Claude ids in code; coding priced as DeepSeek.
