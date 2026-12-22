@@ -212,7 +212,7 @@ const mxcTierAReady =
 const nodeVersion = process.version;
 const sqlite = probeSqlite();
 const schema = capture(process.execPath, ["schema/schema-test.js"]);
-const schemaTest67Passed = schema.status === 0 && /67\/67 passed/.test(schema.stdout ?? "");
+const schemaTest68Passed = schema.status === 0 && /68\/68 passed/.test(schema.stdout ?? "");
 const pnpm = capture("pnpm", ["--version"]);
 const pnpmVersion = (pnpm.stdout ?? "").trim();
 const gitVersionResult = capture("git", ["--version"]);
@@ -229,7 +229,7 @@ const report = {
   nodeVersion,
   sqliteVersion: sqlite.version,
   fts5TrigramOk: sqlite.ok,
-  schemaTest67Passed,
+  schemaTest68Passed,
   pnpmVersion,
   pnpmStrictDepBuildsOk: strictDepBuildsEnabled() && /^10\./.test(pnpmVersion),
   gitVersion,
@@ -245,7 +245,7 @@ const report = {
 const hardFailures = [];
 if (!nodeIsSupported(nodeVersion)) hardFailures.push(`Node >= 22.13 required, found ${nodeVersion}`);
 if (!sqlite.ok) hardFailures.push(`node:sqlite FTS5/trigram/STRICT probe failed${sqlite.detail ? `: ${sqlite.detail}` : ""}`);
-if (!schemaTest67Passed) hardFailures.push("schema/schema-test.js did not pass 67/67");
+if (!schemaTest68Passed) hardFailures.push("schema/schema-test.js did not pass 68/68");
 if (!/^10\./.test(pnpmVersion)) hardFailures.push(`pnpm 10.x required, found ${pnpmVersion || "nothing"}`);
 if (!report.pnpmStrictDepBuildsOk) hardFailures.push("pnpm strict-dep-builds is not enabled with a build allowlist");
 if (!gitVersion) hardFailures.push("git is not available");

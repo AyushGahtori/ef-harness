@@ -67,7 +67,17 @@ describe("DocsAndSchemaParitySuite", () => {
     const suite = new DocsAndSchemaParitySuite(root);
     const result = suite.runCheck("contract");
     expect(result.ok).toBe(false);
-    expect(result.issues.some((i) => i.message.includes("32 prompt contracts"))).toBe(true);
+    expect(result.issues.some((i) => i.message.includes("39 prompt contracts"))).toBe(true);
+  });
+
+  it("flags a leaked key but not the code that recognises key prefixes", () => {
+    const prefix = ["sk-ant", "-"].join("");
+    const root = makeTempFixture("secret", {
+      "packages/demo/src/detect.ts": `export const isKey = (k: string) => k.startsWith("${prefix}");\n`,
+      "packages/demo/src/leak.ts": `export const key = "${prefix}api03-${"a1B2".repeat(8)}";\n`,
+    });
+    const result = new DocsAndSchemaParitySuite(root).runCheck("policy");
+    expect(result.issues.map((i) => i.file)).toEqual(["packages/demo/src/leak.ts"]);
   });
 
   it("detects forbidden owner-decision policy regressions in packages", () => {

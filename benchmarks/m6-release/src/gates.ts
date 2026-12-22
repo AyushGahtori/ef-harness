@@ -510,7 +510,7 @@ export function milestoneVerdicts(schemaPassed: boolean): MilestoneVerdict[] {
       verdict: "WITHHELD",
       evidenceClass: "executed-foundation",
       summary: schemaPassed
-        ? "schema/schema-test.js passed 67/67. The 10000-run kernel simulation is not on this base."
+        ? "schema/schema-test.js passed 68/68. The 10000-run kernel simulation is not on this base."
         : "schema/schema-test.js did not pass. The 10000-run kernel simulation is not on this base.",
     },
     ...later.map((id) => ({

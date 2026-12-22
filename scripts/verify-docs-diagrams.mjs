@@ -285,11 +285,11 @@ export function verifySchemaParity(root = defaultRoot()) {
     windowsHide: true,
   });
   const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  if (result.status !== 0 || !/67\/67 passed/.test(combined)) {
+  if (result.status !== 0 || !/68\/68 passed/.test(combined)) {
     issues.push({
       file: "schema/schema-test.js",
       line: 1,
-      message: "schema-test.js did not report 67/67 passed",
+      message: "schema-test.js did not report 68/68 passed",
     });
   }
 
@@ -379,11 +379,11 @@ export function verifyContractParity(root = defaultRoot()) {
   const issues = /** @type {ParityIssue[]} */ ([]);
   const contractsMd = fs.readFileSync(path.join(root, "prompt-contracts.md"), "utf8");
   const docContracts = promptContractsFromDoc(contractsMd);
-  if (docContracts.length !== 32) {
+  if (docContracts.length !== 39) {
     issues.push({
       file: "prompt-contracts.md",
       line: 1,
-      message: `expected 32 prompt contracts in docs, found ${docContracts.length}`,
+      message: `expected 39 prompt contracts in docs, found ${docContracts.length}`,
     });
   }
 
@@ -561,6 +561,26 @@ export function verifyBenchmarkManifest(root = defaultRoot()) {
 const POLICY_GLOBS = ["packages", "apps"];
 
 /**
+ * A key prefix on its own is not a leaked key: the product has to name the prefixes to recognise and redact keys.
+ * A leak is a prefix followed by as much key material as a real key has. Other needles are matched as plain text.
+ * @param {string} needle
+ * @returns {(text: string) => boolean}
+ */
+function secretMatcher(needle) {
+  const bodies = new Map([
+    [["sk", "_live_"].join(""), "[A-Za-z0-9]{20}"],
+    [["sk-ant", "-"].join(""), "[A-Za-z0-9_-]{20}"],
+    [["sk-proj", "-"].join(""), "[A-Za-z0-9_-]{20}"],
+    [["ghp", "_"].join(""), "[A-Za-z0-9]{20}"],
+    [["AK", "IA"].join(""), "[0-9A-Z]{16}"],
+  ]);
+  const body = bodies.get(needle);
+  if (!body) return (text) => text.includes(needle);
+  const key = new RegExp(needle + body);
+  return (text) => key.test(text);
+}
+
+/**
  * @param {string} root
  * @returns {{ ok: boolean, issues: ParityIssue[] }}
  */
@@ -575,7 +595,7 @@ export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
   function walkCode(dir) {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "coverage") continue;
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "dist-bundle" || entry.name === "coverage") continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walkCode(full);
@@ -585,11 +605,10 @@ export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
         for (const needle of needles) {
           const providerBan = needle === bannedProvider;
           if (providerBan && !/packages|apps/.test(rel)) continue;
-          const probe = providerBan ? needle.toLowerCase() : needle;
-          const haystack = providerBan ? text.toLowerCase() : text;
-          if (haystack.includes(probe)) {
+          const found = providerBan ? (entry) => entry.toLowerCase().includes(needle) : secretMatcher(needle);
+          if (found(text)) {
             const lines = text.split(/\r?\n/);
-            const line = lines.findIndex((entry) => (providerBan ? entry.toLowerCase() : entry).includes(probe)) + 1;
+            const line = lines.findIndex((entry) => found(entry)) + 1;
             issues.push({
               file: rel,
               line: Math.max(line, 1),

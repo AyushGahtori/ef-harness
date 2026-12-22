@@ -2,7 +2,9 @@
 // Builds the Windows installer for EF Harness from the patched OpenCode clone and this repo's bundles.
 //
 //   bun scripts/packaging/build-win-installer.ts [--app <clone>] [--out <dir>] [--baseline] [--cli <ef-cli.exe>]
-//     [--tools-dir <dir>]
+//     [--tools-dir <dir>] [--release]
+//
+// --release   for a published build: fails without the shipped tools or a licence text for any shipped package
 //
 // --tools-dir unpacked MinGit, Node zip and pnpm to ship inside the app (lib/tools-staging.mjs); EF_TOOLS_DIR also
 //             works. A signed (release) build fails without it.
@@ -32,6 +34,10 @@ import { buildFusionNsisInclude } from "./lib/nsis-fusion.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { generateUpdateFeed } from "./generate-update-feed.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
+import { buildNotices } from "./third-party-notices.mjs";
+// @ts-expect-error plain ESM helper shared with the other packaging scripts
+import { writeIntegrityManifest } from "./lib/integrity-manifest.mjs";
+// @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { buildInstallHelperNsis, buildUninstallNsis, UNINSTALL_HELPER } from "./lib/nsis-uninstall.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -46,6 +52,7 @@ const APP = path.resolve(option("--app") ?? path.join(REPO, "..", "ef-harness-ap
 const VERSION: string = process.env.EF_E2E_APP_VERSION ?? JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8")).version;
 const OUT = path.resolve(option("--out") ?? path.join(REPO, "dist", "win-installer"));
 const BASELINE = args.includes("--baseline");
+const RELEASE = args.includes("--release");
 const TOOLS_DIR = option("--tools-dir") ?? process.env.EF_TOOLS_DIR;
 // Task 01's finished ef-cli. When set, the installer ships this binary instead of rebuilding packages/cli.
 const CLI_OVERRIDE = option("--cli") ?? process.env.EF_CLI_PATH;
@@ -130,6 +137,25 @@ function run(command: string, commandArgs: string[], cwd?: string, env: Record<s
   }
 }
 
+/** Adds a notice for everything shipped to the staged licence file, and signs the staged file list again. */
+function writeNotices(strict: boolean, mode: string) {
+  const folders = (root: string) => readdirSync(root).map((name) => path.join(root, name)).filter((dir) => existsSync(path.join(dir, "package.json")));
+  const file = path.join(STAGE, "THIRD_PARTY_LICENSES.md");
+  const notices = buildNotices({
+    trees: [STAGE],
+    projects: [...folders(path.join(REPO, "apps")), ...folders(path.join(REPO, "packages")), ...["desktop", "app", "cli"].map((name) => path.join(APP, "packages", name))],
+    toolsDir: TOOLS_DIR ? path.resolve(TOOLS_DIR) : undefined,
+    base: readFileSync(file, "utf8"),
+  });
+  if (notices.missing.length > 0) {
+    const message = `no licence text for ${notices.missing.length} shipped packages (scripts/packaging/license-texts/):\n  ${notices.missing.join("\n  ")}`;
+    if (strict) throw new Error(message);
+    console.warn(message);
+  }
+  writeFileSync(file, notices.text, "utf8");
+  writeIntegrityManifest(STAGE, { mode });
+}
+
 function treeBytes(root: string): number {
   let total = 0;
   for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -163,6 +189,7 @@ async function main() {
       "signing: set EF_CODE_SIGNING_CERT_THUMBPRINT. Azure Trusted Signing and WINDOWS_SIGNING_CERTIFICATE_FILE are not wired into lib/signing.mjs yet.",
     );
   }
+  if (RELEASE && !TOOLS_DIR) throw new Error("a release must ship Git, npm and pnpm: pass --tools-dir or set EF_TOOLS_DIR");
   console.log(`EF Harness Windows installer build`);
   console.log(`  clone:  ${APP}`);
   console.log(`  output: ${OUT}`);
@@ -205,6 +232,8 @@ async function main() {
     ...(TOOLS_DIR ? ["--tools-dir", path.resolve(TOOLS_DIR)] : []),
   ]);
 
+  writeNotices(RELEASE || signed, signed ? "release" : "unsigned-dev");
+
   step("4/8", "Copy the staged bundles and ef-cli into the clone's resources/");
   for (const name of STAGED_IN_RESOURCES) rmSync(path.join(RESOURCES, name), { recursive: true, force: true });
   for (const name of STAGED_BUNDLE_ENTRIES) {
@@ -214,7 +243,10 @@ async function main() {
   const cliVersion = shippedCliVersion(path.join(RESOURCES, "ef-cli.exe"));
   writeFileSync(path.join(RESOURCES, "ef-cli.version"), cliVersion);
 
+  const notice = path.join(RESOURCES, "THIRD_PARTY_LICENSES.md");
+  const originalNotice = readFileSync(notice);
   try {
+    copyFileSync(path.join(STAGE, "THIRD_PARTY_LICENSES.md"), notice);
     step("5/8", "Build the Electron bundles (electron-vite) and check them");
     run("bun", ["./script/copy-icons.ts", "prod"], DESKTOP);
     // Without this the window code is built as the "dev" channel and the installed app uses the dev app's data folder.
@@ -370,6 +402,7 @@ async function main() {
     console.log(`\n${JSON.stringify(report, null, 2)}`);
     if (!signed) console.warn(`\n${UNSIGNED_BANNER}`);
   } finally {
+    writeFileSync(notice, originalNotice);
     // A just-packed binary can stay locked for a moment on Windows. Retry, and do not fail a finished
     // installer because the clone resources cleanup lost the race.
     for (const name of STAGED_IN_RESOURCES) {

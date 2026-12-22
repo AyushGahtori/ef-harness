@@ -19,7 +19,7 @@ function need(dir, file) {
 }
 
 /** Runs one staged tool with nothing but the shipped folders and Windows itself on the PATH. */
-function runStaged(harnessdRoot, tool) {
+export function runStaged(harnessdRoot, tool) {
   const tools = path.join(harnessdRoot, "tools");
   const system = process.env.SystemRoot ?? "C:\\Windows";
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));

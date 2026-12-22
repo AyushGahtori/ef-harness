@@ -16,17 +16,17 @@ function check(
 export function runFoundationChecks(repoRoot: string, inject: readonly string[]): CheckResult[] {
   const schema = runCommand(process.execPath, ["schema/schema-test.js"], repoRoot);
   const schemaOutput = `${schema.stdout}\n${schema.stderr}`;
-  const schemaPass = schema.status === 0 && /67\/67 passed/.test(schemaOutput);
+  const schemaPass = schema.status === 0 && /68\/68 passed/.test(schemaOutput);
   const diagrams = runCommand(process.execPath, ["scripts/verify-diagrams.mjs"], repoRoot);
   const diagramPass = diagrams.status === 0 && !inject.includes("stale-diagram");
   const secretPass = scanOwnedTree(repoRoot);
   return [
     check(
-      "schema-test-67",
+      "schema-test-68",
       schemaPass,
       "executed-foundation",
-      schemaPass ? "67/67 passed" : "schema test failed",
-      "67/67 passed",
+      schemaPass ? "68/68 passed" : "schema test failed",
+      "68/68 passed",
     ),
     check(
       "diagram-integrity",

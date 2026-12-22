@@ -1,0 +1,57 @@
+# Privacy notice
+
+**DRAFT for the owner. Not legal advice, not yet published.** It describes what the code does as read on 2026-12-22. It
+was not checked by watching network traffic. Who is responsible, a contact address, and the legal basis and rights
+your users have are for the owner to add.
+
+## The short version
+
+EF Harness runs on your PC. We found no EF Harness server: the code does not send your project, your keys or usage
+statistics to the makers of EF Harness. It does send data to other companies, listed below, so that it can work.
+
+## What is sent, and to whom
+
+| When | What is sent | To whom |
+| --- | --- | --- |
+| You chat, plan or build | Your messages and answers, the plan, parts of your project's files, error output, and files or pictures you attach | The AI provider you chose: Anthropic, OpenAI, Google (Gemini), OpenRouter, DeepSeek or GitHub Copilot |
+| You use a model on your PC (Ollama, LM Studio) | The same | A program on your PC. That program's own settings decide what it does next |
+| You use one of the free OpenCode models | The same | OpenCode (opencode.ai). The desktop app turns these on when you have not given it an OpenCode key |
+| You connect or check an account | Your key or sign-in, and requests for the list of models | That provider |
+| You save a key for your app (for example Stripe, Resend, SendGrid) | The key, to test that it works | That service |
+| EF installs your app's packages | Package names and versions | The npm registry, or the registry your settings name |
+| The app looks for models | A request for the model list | models.opencode.ai |
+| The app checks for updates | A request for the latest release | GitHub |
+| A web search tool is used | The search words | A search service (Exa, Parallel or Firecrawl) |
+| You ask EF to publish your code | Your code | Your GitHub repository |
+
+Each of these also sees your IP address, as any internet service does. What they keep, for how long, and whether they
+train on it is set by their own terms and your account settings with them.
+
+EF tries to remove keys it recognises before it sends text to a model. This can miss things. Do not put secrets in
+your project files or messages.
+
+## Code that runs on your PC
+
+The AI writes code, and EF runs it (tests, builds, previews) with your user rights. That code can read your files and
+use the network. Your app may then send data wherever its code says.
+
+## What stays on your PC
+
+- Projects, plans, chat history, spending records and logs, in your project folders and in your Windows user profile.
+- Keys you give EF, protected by Windows (Credential Manager or DPAPI).
+
+To delete it, remove your projects and EF's data folders, and remove the saved entries in Windows Credential Manager.
+Data already sent to a provider must be deleted with that provider.
+
+## Not checked
+
+- How the desktop app (built on OpenCode) stores keys and sign-ins added on its own provider screen.
+- The desktop app contains error-reporting (Sentry) and tracing (OpenTelemetry) code. The release build sets no Sentry
+  address, and tracing sends only if an `OTEL_EXPORTER_OTLP_ENDPOINT` variable is set on your PC.
+- Plugins, MCP servers and other add-ons you install. They can send data anywhere they choose.
+
+## For the owner before publishing
+
+1. Add your name, a contact address and the date it takes effect.
+2. Decide whether the free OpenCode models stay on (`OPENCODE_DISABLE_FREE_MODELS=1` turns them off).
+3. Read the current terms of each provider listed, and have the notice reviewed.

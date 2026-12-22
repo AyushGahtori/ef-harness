@@ -298,7 +298,7 @@ Performance targets: 60 fps, under 5% CPU on a mid laptop when idle, rendering p
 
 # Research: prior art for the animated office
 
-Question: has anyone shown AI agents as characters in an office or town, what did they use, and what makes an ambient animated view useful rather than distracting? Design that uses this: [office view](../office-view.md).
+Question: has anyone shown AI agents as characters in an office or town, what did they use, and what makes an ambient animated view useful rather than distracting? Design that uses this: [office view](office-view.md).
 
 ## Closest prior art
 
@@ -814,7 +814,7 @@ All versions and change sets are kept for the life of the project. Large artifac
 
 # Research: keeping the knowledge database, its files and its writers consistent
 
-Question: how do established systems synchronize generated documents with edits, coordinate writers on SQLite, and decide what a change invalidates? Design: [knowledge database](../knowledge-database.md).
+Question: how do established systems synchronize generated documents with edits, coordinate writers on SQLite, and decide what a change invalidates? Design: [knowledge database](knowledge-database.md).
 
 ## SQLite's concurrency model
 
@@ -970,7 +970,7 @@ CHECKLIST  cutoff 10:45 Berlin · Print button by name · empty state · error b
 
 # Research: how much context to give an agent, and in what order
 
-Question: should workers receive large specifications or compiled slices, and how should slices be ordered and extended? Design: [knowledge slicing](../knowledge-slicing.md).
+Question: should workers receive large specifications or compiled slices, and how should slices be ordered and extended? Design: [knowledge slicing](knowledge-slicing.md).
 
 ## More context isn't free
 
@@ -987,7 +987,7 @@ Question: should workers receive large specifications or compiled slices, and ho
 
 ## Tracking what was read
 
-Recording each read with its version is how optimistic concurrency control detects stale inputs (read-set validation in databases). The coordinator already validates read sets for publication ([linked revisions](../linked-architecture-revisions.md)); extending it to pulled knowledge makes agent reads auditable too.
+Recording each read with its version is how optimistic concurrency control detects stale inputs (read-set validation in databases). The coordinator already validates read sets for publication ([linked revisions](linked-architecture-revisions.md)); extending it to pulled knowledge makes agent reads auditable too.
 
 ## To measure
 

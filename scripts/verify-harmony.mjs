@@ -98,8 +98,8 @@ function runNode(scriptArgs) {
 function checkSchema() {
   const result = runNode(["schema/schema-test.js"]);
   const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  if (result.status !== 0 || !/67\/67 passed/.test(combined)) {
-    fail("schema/schema-test.js did not pass 67/67");
+  if (result.status !== 0 || !/68\/68 passed/.test(combined)) {
+    fail("schema/schema-test.js did not pass 68/68");
   }
 }
 

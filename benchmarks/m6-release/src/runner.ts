@@ -53,7 +53,7 @@ export async function runCertification(request: CertificationRequest): Promise<V
   try {
     const matrix = applyReplayInject(baseReplayMatrix(), request.inject);
     const linux = await certifyLinuxCaseRepair(path.join(temp, "case"), request.inject);
-    const product = await executeFrozenProductSuites(request.inject);
+    const product = await executeFrozenProductSuites(request.repoRoot, request.inject);
     const ship = certifyShipPort();
     const portability = certifyPortability(path.join(temp, "port"));
     const broker = certifyBroker();
@@ -80,7 +80,7 @@ export async function runCertification(request: CertificationRequest): Promise<V
       hygiene,
     });
     const finalDecision = decide(request.profile, gates);
-    const schemaPassed = foundation.some((item) => item.id === "schema-test-67" && item.verdict === "PASS");
+    const schemaPassed = foundation.some((item) => item.id === "schema-test-68" && item.verdict === "PASS");
     const body = {
       schema: "ef-harness.v1-release-scorecard.v1" as const,
       profile: request.profile,

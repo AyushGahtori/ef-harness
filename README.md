@@ -2,50 +2,44 @@
 
 <h1 align="center">EF Harness</h1>
 
-<p align="center">Your AI company that plans, builds and checks your app.</p>
+<p align="center">A Windows app that plans an app with you, then has AI models build it on your PC.</p>
 
-<p align="center"><a href="https://github.com/ayushgahtori/ef-harness/releases/latest/download/EF-Harness-Setup.exe"><img src="https://img.shields.io/badge/Download-EF%20Harness%20for%20Windows-3CCFC4?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows"></a></p>
-
-It interviews you until it understands the whole project, turns that into a plan, then builds the app with a team of AI workers and checks every piece before merging it.
+**This is a developer preview. No release has been published yet.** It has not been shown to take an idea all the way to a working app with a real AI account.
 
 <p align="center">
   <img src="docs/brand/screen-new-session-dark.png" width="49%" alt="A new session in the dark theme">
   <img src="docs/brand/screen-new-session-light.png" width="49%" alt="A new session in the light theme">
 </p>
 
-## Install
+## What it does today
 
-Needs 64-bit Windows 10 or 11 and [Git for Windows](https://git-scm.com/download/win).
+- Asks you questions about your idea, then writes an architecture and a plan you can read before anything is built.
+- Has AI workers write the code in separate Git worktrees, and runs checks on each piece before merging it.
 
-1. Click **Download for Windows** above.
-2. Open the downloaded `EF-Harness-Setup.exe`. Windows may say **Windows protected your PC**, because the installer is not signed yet: click **More info**, then **Run anyway**.
-3. The app installs and opens. There is an **EF Harness** icon on your desktop for next time.
-4. Open **Settings**, choose **EF Harness**, and add your AI provider key.
+## Know this before you use it
 
-There is nothing else to start or stop: opening the app starts everything it needs.
+- The checks do not prove the finished app works. Try it yourself.
+- Code that the AI writes runs on your PC with your rights. It is not sandboxed.
+- Your AI provider charges you for what the app uses. Treat the amounts the app shows as estimates and watch your provider's bill.
+- Your idea, answers and code are sent to the AI provider you choose. See the [privacy notice draft](docs/privacy.md).
 
-## Updates
+## What it needs
 
-The app checks this page's [releases](https://github.com/ayushgahtori/ef-harness/releases) when it opens and every ten minutes. A new version downloads in the background. If it is ready within two minutes of opening, the app restarts into it; otherwise it installs when you close the app. It never restarts while a build is running. In **Settings** you can check by hand or turn automatic updates off.
+- 64-bit Windows 10 or 11 and an internet connection.
+- An AI connection: an API key, a supported sign-in, or a model running on your PC.
+- A published installer is built to include Git, npm and pnpm. A build from source needs them installed, with Node.js.
+
+When a release exists, it will be on the [releases page](https://github.com/ayushgahtori/ef-harness/releases). The installer is not code-signed yet, so Windows may show **Windows protected your PC**. The installed app gets its updates from that page.
 
 ## What is in this repository
 
 | Folder | What it is |
 | --- | --- |
 | `apps/`, `packages/` | EF Harness: the background service, the planner and the plugin |
-| `opencode/` | The desktop app. Built with open source software, including OpenCode ([MIT licence](opencode/LICENSE)) |
+| `opencode/` | The desktop app, built on [OpenCode](https://github.com/anomalyco/opencode) (MIT licence). Added to a release branch by `scripts/packaging/sync-app.mjs` |
 | `scripts/packaging/` | What turns both into one Windows installer |
 
-## Releasing a new version
-
-Set `version` in `package.json`, commit, then push the tag:
-
-```bash
-git tag v0.1.1
-git push origin v0.1.1
-```
-
-GitHub builds the installer and publishes the release. Installed apps pick it up on their own.
+How to publish a version: [docs/release.md](docs/release.md).
 
 ---
 

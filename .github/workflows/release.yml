@@ -1,6 +1,6 @@
-# Builds the Windows installer on GitHub and publishes it as a release. Installed apps read latest.yml from the newest
-# release and update themselves, so pushing a tag is all it takes to ship: set "version" in package.json, commit, then
-# push the tag v<version>.
+# Builds the Windows installer on GitHub and publishes it as a pre-release: set "version" in package.json, commit, then
+# push the tag v<version>. Installed apps read latest.yml from the newest full release, so nothing reaches users until
+# the pre-release is promoted by hand (docs/release.md).
 name: release
 
 on:
@@ -29,7 +29,8 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          # The same version as the Node zip in scripts/packaging/release-tools.json.
+          node-version: 24.16.0
           cache: pnpm
       - uses: oven-sh/setup-bun@v2
         with:
@@ -46,11 +47,14 @@ jobs:
       - name: Install the desktop app
         run: bun install --frozen-lockfile
         working-directory: opencode
+      - name: Fetch the shipped Git, npm and pnpm (pinned, SHA-256 checked)
+        run: node scripts/packaging/fetch-release-tools.mjs "${{ runner.temp }}/ef-tools"
       - name: Build the installer
-        run: bun scripts/packaging/build-win-installer.ts --app opencode
-      - name: The packaged EF service must work
-        run: node scripts/packaging/check-installed-service.mjs dist/win-installer/build/win-unpacked/resources/harnessd
-      - name: Publish the release
+        run: bun scripts/packaging/build-win-installer.ts --app opencode --release --tools-dir "${{ runner.temp }}/ef-tools"
+      - name: The packaged EF service and its tools must work
+        run: node scripts/packaging/check-installed-service.mjs dist/win-installer/build/win-unpacked/resources/harnessd --require-tools
+      # A pre-release is not offered to installed apps. Promote it by hand once it has been tried (docs/release.md).
+      - name: Publish the pre-release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,4 +62,4 @@ jobs:
           cd dist/win-installer
           gh release create "$GITHUB_REF_NAME" \
             EF-Harness-Setup.exe EF-Harness-Setup.exe.blockmap latest.yml \
-            --title "EF Harness $GITHUB_REF_NAME" --generate-notes
+            --prerelease --title "EF Harness $GITHUB_REF_NAME" --generate-notes

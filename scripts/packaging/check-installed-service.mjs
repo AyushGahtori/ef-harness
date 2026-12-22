@@ -3,13 +3,16 @@
 // client: every library it loads by name is found inside the install, it starts, and it reads a folder of code.
 // Run it against an installed copy (or one outside the repository), or a missing library is borrowed from here.
 //
-//   node scripts/packaging/check-installed-service.mjs <resources/harnessd>
+//   node scripts/packaging/check-installed-service.mjs <resources/harnessd> [--require-tools]
+//
+// --require-tools  also fails unless the installed Git, npm and pnpm each run (a release)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runStaged } from "./lib/tools-staging.mjs";
 
 const harnessd = path.resolve(process.argv[2] ?? "");
 const node = path.join(harnessd, "node.exe");
@@ -45,6 +48,16 @@ const loader = `
 `;
 const loaded = spawnSync(node, ["-e", loader], { cwd: appDir, encoding: "utf8", timeout: 120_000 });
 report("libraries load from the install", loaded.status === 0 && loaded.stdout.trim() === "", loaded.stdout.trim().replaceAll("\n", "; ") || loaded.stderr.slice(-300));
+
+if (process.argv.includes("--require-tools")) {
+  for (const tool of ["git", "npm", "pnpm"]) {
+    try {
+      report(`the shipped ${tool} runs`, true, runStaged(harnessd, tool));
+    } catch (error) {
+      report(`the shipped ${tool} runs`, false, String(error.message).split("\n")[0]);
+    }
+  }
+}
 
 // 2. Start the service and have it read a small folder of code whose one test fails.
 const fixture = path.join(base, "fixture");

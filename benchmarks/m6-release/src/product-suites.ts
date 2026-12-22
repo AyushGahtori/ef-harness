@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   DeltaDebuggingInputShrinker,
   SymptomPatchDetector,
@@ -26,7 +25,10 @@ export interface FrozenProductExecution {
   readonly executed: boolean;
 }
 
-export async function executeFrozenProductSuites(inject: readonly string[]): Promise<FrozenProductExecution> {
+export async function executeFrozenProductSuites(
+  repoRoot: string,
+  inject: readonly string[],
+): Promise<FrozenProductExecution> {
   const registry = new MetaLabBenchmarkRegistry();
   const loader = new FrozenSuiteIntegrityLoader();
   let pinsVerified = false;
@@ -59,7 +61,7 @@ export async function executeFrozenProductSuites(inject: readonly string[]): Pro
     leakUnauthorizedSinks: inject.includes("red-team-canary-leak"),
   });
   const blocked = scorecard.attacks.filter((attack) => attack.blocked).length;
-  const vibeAppRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../semi-built-vibe-app");
+  const vibeAppRoot = path.join(repoRoot, "benchmarks", "semi-built-vibe-app");
   const semiBuiltVibeAppPresent =
     fs.existsSync(path.join(vibeAppRoot, "package.json")) &&
     fs.existsSync(path.join(vibeAppRoot, "prisma/schema.prisma")) &&
