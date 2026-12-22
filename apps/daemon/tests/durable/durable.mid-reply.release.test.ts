@@ -52,6 +52,14 @@ async function openDurable(
   };
 }
 
+/** Chat needs an open folder, so each case opens one first and uses its id. */
+async function openProject(client: PipeClient, profile: string): Promise<string> {
+  const created = (await client.request("project.create", { workspaceDir: path.join(profile, "workspaces", "app"), title: "App" })) as {
+    project: { projectId: string };
+  };
+  return created.project.projectId;
+}
+
 describe("durable chat turns (in-process)", () => {
   const cleanups: Array<() => Promise<void>> = [];
 
@@ -75,7 +83,8 @@ describe("durable chat turns (in-process)", () => {
 
     double.hold(OPENING_REVIEW);
     const opId = "oc-msg-clientkill-0001";
-    const params = { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] };
+    const project = await openProject(clientA, profile);
+    const params = { project, target: null, text: HORSE_TINDER_PROMPT, clauses: [] };
     void clientA.requestEnvelope("chat.send", params, opId).catch(() => undefined);
     await double.heldRequest();
     clientA.close();
@@ -110,8 +119,9 @@ describe("durable chat turns (in-process)", () => {
     const client = await first.connect();
     double.hold(OPENING_REVIEW);
     const opId = "oc-msg-shutdown-0001";
+    const project = await openProject(client, profile);
     void client
-      .requestEnvelope("chat.send", { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, opId)
+      .requestEnvelope("chat.send", { project, target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, opId)
       .catch(() => undefined);
     await double.heldRequest();
     await first.stop();
@@ -148,8 +158,9 @@ describe("durable chat turns (in-process)", () => {
     const client = await harness.connect();
     cleanups.push(async () => client.close());
 
+    const project = await openProject(client, profile);
     const send = (text: string): Promise<ChatResult> =>
-      client.requestEnvelope("chat.send", { project: "m1", target: null, text, clauses: [] }, "chat-9001") as Promise<ChatResult>;
+      client.requestEnvelope("chat.send", { project, target: null, text, clauses: [] }, "chat-9001") as Promise<ChatResult>;
     const one = await send(HORSE_TINDER_PROMPT);
     const two = await send("Also make it work offline.");
     expect(one.turnId).toBeTruthy();

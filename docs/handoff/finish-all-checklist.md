@@ -1,0 +1,76 @@
+# Finish-all checklist (2026-12-22, evening)
+
+Owner asked: every task of the three plans completed, leaving only what needs the owner; at the end a table of
+what is left and what the owner must do.
+
+## Scores when this list was made
+
+| Plan | Items | Proven done | Written, not proven | Left |
+|---|---|---|---|---|
+| EF Center (`EF_CENTER_PLAN.md`) | 37 | 36 (with a stand-in AI) | 0 | A11 rest, small leftovers, a real AI run |
+| Brand (`EF_BRAND_PLAN.md`, R1-R34) | 34 | 17 | 10 | 7 |
+| Backend bugs (list A) | 51 | about 40 | 0 | about 11 |
+| Backend phase 2 abilities | 6 | 2 (M4, M8) | M6 partly | M1b, M2, M5 |
+| Backend situations (list B, "8 of 8") | 50 | 0 | many partly | 50 (each also needs a real run and the owner) |
+
+## Checklist
+
+### A. Tests (lead)
+- [ ] Release run finished, every failure sorted: fixed / needs owner / fails on the untouched copy too
+  - [x] `arch-and-plan.release`, `durable.release`: out of date with intended behaviour
+  - [ ] `execution.release` (2)
+  - [ ] `brownfield.release` (24)
+  - [ ] the rest of the 151 files
+  - needs owner: `final-audit.release`, `m4-worker-loop...release` (Windows service `VaultSvc` is stopped)
+- [ ] Fast and system tests after all changes (failing files only, then one full pass)
+
+### B. EF Center leftovers (agent 1)
+- [ ] "Undo a feature" shows names, not ids
+- [ ] Time estimate at 400 px
+- [ ] A11: streaming text in its own store
+
+### C. Brand (agent 1)
+- [ ] R18 EF Center uses the app's colours
+- [ ] R19 Reef/Canvas light mode
+- [ ] R30 EF Center wording
+- [ ] R4, R6, R10, R21, R25, R32, R34 verified
+- needs owner: R22 real message, R23 sign-in ids, R27 model list online, R31 push, R33 certificate, R1-R3 installer look
+
+### D. Backend bugs (agent 2)
+- [ ] P1, P3, P9, D2 restore, D3 "use it here", B6, P5 commands
+- [ ] S2 steps 4-5, S7 steps 1-3, E18 (lead, after the agents)
+- needs owner: P2 cap, S4 rename old folders, repair of todo2
+
+### E. Phase 2 (lead)
+- [ ] M1b front desk
+- [ ] M2 quick fix and feature routes
+- [ ] M5 changes to a finished plan
+- [ ] M6 "use them?" question
+- [ ] Bug gate: whole-path 20 times, bad-model test
+
+### F. Finish (lead)
+- [ ] Commit, rebuild, screen check in a throwaway copy
+- [ ] Final tables and owner test checklist
+
+## State at 2026-12-22 ~20:20 (read this first after a context reset)
+
+Session scratchpad: C:\Users\Ayush\AppData\Local\Temp\claude\s\826832119202\scratchpad (logs m-release.log, r*.log).
+Latest owner instructions: finish every task of all three plans; then a launch-readiness audit with a very detailed
+fix plan, done by a Sonnet agent on high; then keep 2-3 Sonnet medium agents implementing it in disjoint parts while
+the lead merges. Leave only what needs the owner, and end with a table of those and what the owner must do.
+Do not rerun passing tests; run failing files one at a time and fix.
+
+Agents: afc6cd39d0c17ac1c screen/brand = DONE. ab481b1480287f0c3 backend bugs (P1,P3,P9,D2,D3,B6,P5) = running.
+a2b35a3201c671ce4 launch audit (writes launch-readiness-audit.md, launch-fix-plan.md) = running.
+Release run: background id bkqhorr01, log m-release.log, 151 files.
+
+Release failures so far:
+- fixed: durable, durable.mid-reply, arch-and-plan (tests out of date); m4 termsGemini (notice named ~/.gemini).
+- fork patches: needs EF_FORK_CLONE="C:/Users/Ayush/Desktop/ef harness/ef-harness-app" (added); rerun.
+- to check: execution.release (2), brownfield (24), v1-release-scorecard (suite list lacks semi-built-vibe-app and
+  gate fails), continuity.release (30s timeout, maybe load), m3 exit gate (looks like load), one durable
+  five-projects chat timeout (load?), and whatever the run reports after file 58.
+- needs owner: final-audit and m4-worker-loop (VaultSvc stopped), packaging (gitleaks.exe not on PATH).
+
+Done by screen/brand agent: R4 R6 R10 R18 R19 R21 R25 R30 R32 R34, undo names, 400px estimate, A11 redraws.
+Owner checks: R18 with several themes in the real app; R6 R25 R32 R34 on screen; changelog tag v0.1.1 vs app 2.4.5.

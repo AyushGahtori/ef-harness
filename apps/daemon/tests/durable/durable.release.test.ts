@@ -101,6 +101,14 @@ function claimOps(profile: string, projectId: string): string[] {
   ).map((row) => `${row.op_id ?? "-"}:${row.kind}`);
 }
 
+/** Chat needs an open folder, so each case opens one first and uses its id. */
+async function openProject(client: PipeClient, profile: string): Promise<string> {
+  const created = (await client.request("project.create", { workspaceDir: path.join(profile, "workspaces", "app"), title: "App" })) as {
+    project: { projectId: string };
+  };
+  return created.project.projectId;
+}
+
 describe("startup recovery from open claims", () => {
   const cleanups: Array<() => Promise<void>> = [];
   afterEach(async () => {
@@ -120,13 +128,15 @@ describe("startup recovery from open claims", () => {
     return { profile, pipe: uniqueSocket(label), double };
   }
 
-  async function seedProject(profile: string, pipe: string, double: ProviderDouble): Promise<void> {
+  async function seedProject(profile: string, pipe: string, double: ProviderDouble): Promise<string> {
     const daemon = daemonFor(profile, pipe, double);
     await daemon.start();
     const client = await PipeClient.connect(pipe, readSessionToken(path.join(profile, "session.token")));
-    await client.requestEnvelope("chat.send", { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, "seed-turn-0001");
+    const project = await openProject(client, profile);
+    await client.requestEnvelope("chat.send", { project, target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, "seed-turn-0001");
     client.close();
     await daemon.shutdown("seed");
+    return project;
   }
 
   function writeState(profile: string, work: (db: DatabaseSync) => void): void {
@@ -167,7 +177,7 @@ describe("startup recovery from open claims", () => {
 
     const row = turns(profile).find((turn) => turn.id === "assistant-op-stuck");
     expect(row?.status).toBe("complete");
-    expect(row?.text).toMatch(/interrupted and could not be finished/);
+    expect(row?.text).toMatch(/interrupted more than once, so it was not tried again/);
     expect(claims(profile).find((claim) => claim.id === "claim-stuck")).toMatchObject({ outcome: "abandoned" });
     expect(double.seen.length).toBe(seenAfterSeed);
     const m1 = new DatabaseSync(path.join(profile, "projects", "m1", "state.db"), { readOnly: true });
@@ -250,9 +260,10 @@ describe("startup recovery from open claims", () => {
     cleanups.push(() => daemon.shutdown("test").then(() => undefined));
     const client = await PipeClient.connect(pipe, readSessionToken(path.join(profile, "session.token")));
     cleanups.push(async () => client.close());
+    const project = await openProject(client, profile);
     const chat = (await client.requestEnvelope(
       "chat.send",
-      { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] },
+      { project, target: null, text: HORSE_TINDER_PROMPT, clauses: [] },
       "oc-msg-answer-0001",
     )) as { questionCard?: { questions?: Array<{ questionId: string; optionsVersion?: number; options?: Array<{ id: string }> }> } };
     const question = chat.questionCard?.questions?.[0];
@@ -496,6 +507,7 @@ describe("events carry projectId and a reconnect replays without loss or duplica
     return events;
   }
 
+  // Every project's events are in the central database the backend keeps under projects/m1.
   function outboxRows(profile: string): Array<{ seq: number; project_id: string | null }> {
     const db = new DatabaseSync(path.join(profile, "projects", "m1", "state.db"), { readOnly: true });
     try {
@@ -525,9 +537,10 @@ describe("events carry projectId and a reconnect replays without loss or duplica
     const token = readSessionToken(path.join(profile, "session.token"));
 
     const first = await PipeClient.connect(pipe, token);
-    const sub = (await first.request("events.subscribe", { project: "m1", since_seq: 0 })) as { status: string };
+    const project = await openProject(first, profile);
+    const sub = (await first.request("events.subscribe", { project, since_seq: 0 })) as { status: string };
     expect(sub.status).toBe("live");
-    await first.requestEnvelope("chat.send", { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, "oc-msg-replay-1");
+    await first.requestEnvelope("chat.send", { project, target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, "oc-msg-replay-1");
     await new Promise((resolve) => setTimeout(resolve, 300));
     const seenByFirst = batches(first).filter((event) => event.ephemeral !== true);
     expect(seenByFirst.length).toBeGreaterThan(0);
@@ -535,11 +548,11 @@ describe("events carry projectId and a reconnect replays without loss or duplica
     first.close();
 
     const second = await PipeClient.connect(pipe, token);
-    await second.requestEnvelope("chat.send", { project: "m1", target: null, text: "Add a favourites tab.", clauses: [] }, "oc-msg-replay-2");
+    await second.requestEnvelope("chat.send", { project, target: null, text: "Add a favourites tab.", clauses: [] }, "oc-msg-replay-2");
 
     const third = await PipeClient.connect(pipe, token);
     cleanups.push(async () => third.close());
-    const resumed = (await third.request("events.subscribe", { project: "m1", since_seq: lastSeen })) as {
+    const resumed = (await third.request("events.subscribe", { project, since_seq: lastSeen })) as {
       status: string;
       from_seq: number;
     };

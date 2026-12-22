@@ -488,7 +488,7 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     expect(snap.layout.length).toBeGreaterThan(0);
   });
 
-  it("rejects inconsistent graphs via DeterministicArchConsistencyGate and reopens discovery on missing decisions", async () => {
+  it("rejects inconsistent graphs via DeterministicArchConsistencyGate and fails, without asking you, on a design the model got wrong", async () => {
     const { stateDb, projectId } = openMigratedStateDb();
     const canvasSession = openCanvasDaemonSession({
       state: stateDb,
@@ -515,14 +515,15 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
       ...horseTinderStageInputs(),
     });
 
-    expect(rejected.status).toBe("reopen_discovery");
+    expect(rejected.status).toBe("failed");
     expect(rejected.accepted).toBe(false);
     expect(rejected.canvasRevision).toBeNull();
-    if (rejected.status !== "reopen_discovery") return;
+    if (rejected.status !== "failed") return;
     expect(rejected.issues.length).toBeGreaterThan(0);
     const codes = rejected.issues.map((i) => i.code);
     expect(codes).toContain("feature_cycle");
-    expect(codes).toContain("orphan_requirements");
+    // EF places a requirement no feature holds by itself, so only the loop still blocks.
+    expect(codes).not.toContain("orphan_requirements");
     expect(canvasSession.latestArchitectureRevision()).toBeNull();
 
     // Direct gate verification on ArchitectureStore

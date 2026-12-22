@@ -12,7 +12,8 @@ import { FORK_PATCHES } from "./patches.mjs";
 import { verifyForkPatches } from "./verify-patches.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const CLONE = path.resolve(here, "..", "..", "..", "ef-harness-app");
+// A worktree elsewhere has no sibling clone: EF_FORK_CLONE names it. The clone is only read.
+const CLONE = process.env.EF_FORK_CLONE ?? path.resolve(here, "..", "..", "..", "ef-harness-app");
 const cloneReady = fs.existsSync(path.join(CLONE, "packages", "desktop", "package.json"));
 const scratchRoots = [];
 afterAll(() => {
