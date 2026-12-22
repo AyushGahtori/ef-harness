@@ -1711,11 +1711,7 @@ export class HarnessDaemon {
         if (!(error instanceof BuildBlockedError)) throw error;
         throw new RpcError(RPC_INVALID_REQUEST, error.message);
       }
-      try {
-        runBackupBefore({ dbPath: runtime.stateDbPath, backupsDir: path.join(path.dirname(runtime.stateDbPath), "backups"), step: "build" });
-      } catch (error) {
-        this.log("warn", "backup.before_build_failed", { projectId: runtime.projectId, error: error instanceof Error ? error.message : String(error) });
-      }
+      this.backupBefore(runtime, "build");
       // Write-ahead claim: a crash leaves it open, and the next start reports the build as waiting for Resume.
       const claims = new RunClaimStore(runtime.stateDb);
       const claim = claims.open({
@@ -2595,10 +2591,21 @@ export class HarnessDaemon {
     return orchestrator.approveStart(runtime, parsed);
   }
 
+  /** D2: a checked copy of the project's records before a step that rewrites them. A failed copy does not block the step. */
+  private backupBefore(runtime: { readonly projectId: string; readonly stateDbPath: string }, step: string): void {
+    try {
+      runBackupBefore({ dbPath: runtime.stateDbPath, backupsDir: path.join(path.dirname(runtime.stateDbPath), "backups"), step });
+    } catch (error) {
+      this.log("warn", "backup.before_step_failed", { projectId: runtime.projectId, step, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   private async planRetryRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = PlanRetryParamsSchema.parse(withoutOperation(params));
     await this.requireDiscoveryController().ensureProject();
     const orchestrator = this.requirePipelineOrchestrator();
+    const current = this.requireProjectRuntime().activeProject();
+    if (current) this.backupBefore(current, "redesign");
     const res = await orchestrator.retry({
       ...(parsed.wait !== undefined ? { wait: parsed.wait } : {}),
     });
@@ -3114,6 +3121,7 @@ export class HarnessDaemon {
       if (mode === "discovery") {
         result = await this.runDiscoveryTurn(runtime, effectiveText, target, opId, threadId);
       } else if (mode === "steering") {
+        this.backupBefore(runtime, "plan-change");
         const steeringResult = await this.requireSteeringHandler().handleChatMessage(
           runtime,
           effectiveText,
