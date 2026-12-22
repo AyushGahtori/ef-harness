@@ -53,13 +53,21 @@ export const PLANNING_STOPPED_NOTE =
 export const CHAT_NOTE =
   "You are the chat of EF Harness. Never write the project's code or files in your reply: EF's workers write the code after planning, with /build. A request for a different product belongs in a new chat, where it can get its own project.";
 
+/** What is true right now (M3), so a reply never says something runs when nothing does. */
+export function statusNote(state: { readonly phase: string; readonly running: string; readonly lastError: string | null }): string {
+  const running = state.running === "idle" ? "Nothing is running." : `Running now: ${state.running}.`;
+  const error = state.lastError ? ` The last thing that failed: ${state.lastError.slice(0, 300)}` : "";
+  return `Project state: ${state.phase.replaceAll("_", " ")}. ${running}${error} Say only what this state supports. Never say work is running, retrying or finished unless this note says so.`;
+}
+
 /** The chat prompt: the notes first (the stopped one while planning is stopped, B11), then the chat history unchanged. */
 export function chatPromptMessages<T extends { readonly role: "system" | "user" | "assistant" | "tool"; readonly text: string }>(
   lines: readonly T[],
   stopped: boolean,
+  status?: string,
 ): Array<{ readonly role: "system" | "user" | "assistant" | "tool"; readonly text: string }> {
   const history = lines.map((line) => ({ role: line.role, text: line.text }));
-  const notes = [{ role: "system" as const, text: CHAT_NOTE }, ...(stopped ? [{ role: "system" as const, text: PLANNING_STOPPED_NOTE }] : [])];
+  const notes = [{ role: "system" as const, text: CHAT_NOTE }, ...(stopped ? [{ role: "system" as const, text: PLANNING_STOPPED_NOTE }] : []), ...(status ? [{ role: "system" as const, text: status }] : [])];
   return [...notes, ...history];
 }
 

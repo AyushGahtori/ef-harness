@@ -39,7 +39,7 @@ import { classifyWorkspace } from "../project/workspace-choice.js";
 import { META_EXISTING_CODE_SUMMARY, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
-import { chatPromptMessages, parseResumeWithChange, resumeLead } from "../resume/resume-reply.js";
+import { chatPromptMessages, statusNote, parseResumeWithChange, resumeLead } from "../resume/resume-reply.js";
 import { triageMessage, type TriageInput } from "../chat/intake-triage.js";
 import { ResumeController, type ConnectivityStatus } from "../resume/resume-controller.js";
 import { readConnectionRouting } from "../connections/routing-settings.js";
@@ -3219,6 +3219,7 @@ export class HarnessDaemon {
         messages: chatPromptMessages(
           controller.listChatMessages(),
           runtime.phase === "stopped" || readPersistedPlan(runtime.stateDb).status === "rejected",
+          statusNote({ phase: runtime.phase, running: this.workRunning(), lastError: readPersistedPlan(runtime.stateDb).error ?? null }),
         ),
         feature: `phase:${runtime.phase}`,
         stage: "chat",
@@ -3968,6 +3969,12 @@ export class HarnessDaemon {
     if (this.buildCoordinator?.isRunning === true) return "a build";
     if ((this.pipelineOrchestrator as { inFlight?: unknown } | null)?.inFlight != null) return "architecture or planning";
     return this.liveOps.size > 0 ? "a chat reply" : "idle";
+  }
+
+  /** Long work only: the chat turn asking this is itself a live op. */
+  private workRunning(): string {
+    const step = this.currentStep();
+    return step === "a chat reply" ? "idle" : step;
   }
 
   /** Told once, in the chat of the first project recovered after a session that ended without a reason (S3). */
