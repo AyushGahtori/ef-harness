@@ -1,0 +1,239 @@
+// covers: B14, M2 (quick fix, feature, look), M6 "use them?" — a real git project, a fake coding provider, no network
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
+import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
+import { classifyMessage } from "../../src/chat/classify-message.js";
+import { frontDesk, takeRoute, type FrontDeskDeps } from "../../src/chat/front-desk.js";
+import { writeConnectionRouting } from "../../src/connections/routing-settings.js";
+import { answerDocumentOffer, findUserDocuments, offerUserDocuments } from "../../src/discovery/user-documents.js";
+import { BuildCoordinator } from "../../src/execution/build-coordinator.js";
+import { createModelGateway } from "../../src/models/model-gateway.js";
+import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
+import { tempProfile } from "../bootstrap/support.js";
+
+vi.setConfig({ testTimeout: 240_000, hookTimeout: 60_000 });
+
+const cleanup: string[] = [];
+const closers: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+  for (const dir of cleanup.splice(0)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Windows can hold a worktree open for a moment.
+    }
+  }
+});
+
+const PAGE = 'export const button = { label: "Save", text: "Save" };\n';
+
+type Answer = { name: string; arguments: Record<string, unknown> }[];
+
+/** A local model: each coding call gets the next tool calls. */
+async function fakeCoder(answers: Answer[]): Promise<{ url: string; calls: string[] }> {
+  const calls: string[] = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += String(chunk)));
+    req.on("end", () => {
+      if (req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "tiny-coder" }] }));
+        return;
+      }
+      calls.push(body);
+      const tools = (answers[calls.length - 1] ?? [{ name: "harness.submit_candidate", arguments: {} }]).map((call, index) => ({
+        index,
+        id: `c${String(calls.length)}-${String(index)}`,
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+      }));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: tools }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\ndata: [DONE]\n\n`,
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  closers.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/v1`, calls };
+}
+
+const editButton = (to: string): Answer => [
+  { name: "search_replace", arguments: { blocks: `src/button.js\n<<<<<<< SEARCH\n${PAGE}=======\n${PAGE.replaceAll("Save", to)}>>>>>>> REPLACE\n` } },
+];
+
+/** An existing app the person made: git, one screen file and a test that passes. */
+async function existing(answers: Answer[], sorted: Record<string, unknown>, planned?: Record<string, unknown>) {
+  const profileDir = tempProfile("ef-quick-prof-");
+  const folder = tempProfile("ef-quick-ws-");
+  cleanup.push(profileDir, folder);
+  const run = (...args: string[]) =>
+    spawnSync("git", ["-C", folder, "-c", "user.name=Me", "-c", "user.email=me@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).stdout.trim();
+  fs.mkdirSync(path.join(folder, "src"));
+  fs.writeFileSync(path.join(folder, "src", "button.js"), PAGE);
+  fs.writeFileSync(path.join(folder, "index.html"), "<!doctype html><title>App</title>\n");
+  fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name: "app", type: "module", scripts: { test: "node test.js" } }));
+  fs.writeFileSync(path.join(folder, "test.js"), 'import { button } from "./src/button.js";\nif (!button.label) process.exit(1);\n');
+  run("init", "-b", "main");
+  run("config", "core.autocrlf", "false");
+  run("add", "-A");
+  run("commit", "-m", "mine");
+
+  const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "test");
+  const manager = new ProjectRuntimeManager({ profileDir, broker: opened.broker });
+  closers.push(() => {
+    manager.close();
+    opened.broker.close();
+    opened.project.close();
+    opened.telemetry.close();
+  });
+  const runtime = await manager.createProject({ workspaceDir: folder, title: "Mine", inPlace: true });
+  runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
+  const coder = await fakeCoder(answers);
+  writeConnectionRouting(opened.broker, { activeBackend: { kind: "local", id: "ollama", model: "default", effort: "high" } });
+  const gateway = createModelGateway({ projectId: runtime.projectId });
+  const build = new BuildCoordinator({
+    projectRuntime: manager,
+    modelGateway: gateway,
+    pipelineOrchestrator: new PipelineOrchestrator({ projectRuntime: manager, modelGateway: gateway }),
+    profileDir,
+    getBroker: () => opened.broker,
+    getTelemetry: () => opened.telemetry,
+    openCodeBinaryPath: "no-such-opencode-binary",
+    localModelUrls: { ollama: coder.url, lmstudio: "http://127.0.0.1:9/v1" },
+  });
+
+  const asked: string[] = [];
+  const model = {
+    adapterForRole: (role: string) => ({
+      completeJson: async () => {
+        asked.push(role);
+        return { parsed: role === "taskAuthor" ? planned : sorted };
+      },
+    }),
+  } as never;
+  const deps: FrontDeskDeps = {
+    build,
+    gateway: model,
+    classify: (_runtime, text) => classifyMessage(model, { text, tasks: [] }),
+  };
+  /** One typed message. Null: it takes the road it always took (the interview). */
+  const say = async (text: string): Promise<string | null> => {
+    const route = await frontDesk(runtime, text, deps);
+    return route ? takeRoute(runtime, text, route, deps) : null;
+  };
+  const commits = () => Number(run("rev-list", "--count", "HEAD"));
+  const page = () => fs.readFileSync(path.join(folder, "src", "button.js"), "utf8");
+  return { say, run, commits, page, folder, runtime, modelCalls: () => asked.length + coder.calls.length };
+}
+
+describe("a small change to an existing project (B14)", () => {
+  it("changes it on a copy, checks it, shows it, and lands one commit only after yes", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+
+    const shown = await app.say("change the button text to Store");
+    expect(shown).toContain("Small fix is ready on a separate copy. Changed: src/button.js.");
+    expect(shown).toContain('+export const button = { label: "Store", text: "Store" };');
+    expect(shown).toContain("Tests: passed.");
+    expect(shown).toContain("Start check: passed.");
+    expect(shown).toContain("Say yes to keep it");
+    expect(app.page()).toBe(PAGE);
+    expect(app.commits()).toBe(1);
+    expect(app.modelCalls()).toBeLessThan(10);
+
+    const kept = await app.say("yes");
+    expect(kept).toContain("It is in your project as one commit");
+    expect(app.commits()).toBe(2);
+    expect(app.page()).toContain('label: "Store"');
+    expect(app.run("status", "--porcelain", "--untracked-files=no")).toBe("");
+    expect(app.run("branch", "--list", "harness/quick/*")).toBe("");
+  });
+
+  it("changes nothing on no", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    await app.say("change the button text to Store");
+    expect(await app.say("no")).toContain("Thrown away");
+    expect(app.commits()).toBe(1);
+    expect(app.page()).toBe(PAGE);
+    expect(app.run("branch", "--list", "harness/quick/*")).toBe("");
+  });
+
+  it("says when the change broke the tests", async () => {
+    const app = await existing([editButton("")], { kind: "change", small: true });
+    expect(await app.say("change the button text to nothing")).toContain("Tests: FAILED after this change.");
+    expect(app.page()).toBe(PAGE);
+  });
+
+  it("leaves your own uncommitted edit alone when it is in the same file", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    await app.say("change the button text to Store");
+    fs.writeFileSync(path.join(app.folder, "src", "button.js"), "mine\n");
+    expect(await app.say("yes")).toContain("Nothing was changed.");
+    expect(app.page()).toBe("mine\n");
+    expect(app.commits()).toBe(1);
+  });
+});
+
+describe("a feature in an existing project (M2)", () => {
+  it("asks, plans only that feature, and builds it after yes", async () => {
+    const plan = { title: "Cancel button", brief: "Add a cancel label beside the save button.", files: ["src/cancel.js"] };
+    const app = await existing(
+      [[{ name: "write_new_file", arguments: { path: "src/cancel.js", content: 'export const cancel = "Cancel";\n' } }]],
+      { kind: "add" },
+      plan,
+    );
+    const planned = await app.say("add a cancel button");
+    expect(planned).toContain("Feature: Cancel button");
+    expect(planned).toContain("It would change: src/cancel.js.");
+    expect(fs.existsSync(path.join(app.folder, "src", "cancel.js"))).toBe(false);
+
+    const built = await app.say("yes");
+    expect(built).toContain("The feature is ready on a separate copy. Changed: src/cancel.js.");
+    expect(app.commits()).toBe(1);
+    await app.say("yes");
+    expect(app.commits()).toBe(2);
+    expect(fs.existsSync(path.join(app.folder, "src", "cancel.js"))).toBe(true);
+  });
+
+  it("answers a question about the code by looking, and leaves a finished app's large work to steering", async () => {
+    const app = await existing([], { kind: "question" });
+    expect(await frontDesk(app.runtime, "how does the button work?", { classify: async () => ({ kind: "question", targets: [] }) } as never)).toEqual({ kind: "look" });
+    const done = { ...app.runtime, phase: "complete" } as typeof app.runtime;
+    const big = { classify: async () => ({ kind: "add", targets: [] }) } as never;
+    expect(await frontDesk(done, "add user accounts", big)).toBeNull();
+  });
+});
+
+describe("your own documents (M6)", () => {
+  it("are used only after you say yes, and the held message goes on", async () => {
+    const dir = tempProfile("ef-quick-docs-");
+    cleanup.push(dir);
+    fs.writeFileSync(path.join(dir, "ARCHITECTURE.md"), "# A\n".repeat(2_000));
+    fs.writeFileSync(path.join(dir, "TODO.md"), "- later\n");
+    for (const [answer, used] of [["yes", true], ["no", false]] as const) {
+      const meta = new Map<string, string>();
+      const db = { getMeta: (key: string) => meta.get(key) ?? null, setMeta: (key: string, value: string) => void meta.set(key, value) };
+      offerUserDocuments(db, findUserDocuments(dir));
+      expect(answerDocumentOffer(db, "add dark mode", "used")).toEqual({
+        reply: "I found ARCHITECTURE.md (3 pages) and TODO.md (1 page) in your folder. Use them? Say yes or no.",
+      });
+      expect(answerDocumentOffer(db, "what?", "used")).toHaveProperty("reply");
+      expect(answerDocumentOffer(db, answer, "used")).toEqual({ text: "add dark mode" });
+      expect((meta.get("used") ?? "").includes("ARCHITECTURE.md")).toBe(used);
+      expect(answerDocumentOffer(db, "another message", "used")).toBeNull();
+    }
+  });
+});

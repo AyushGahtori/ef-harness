@@ -40,7 +40,8 @@ import { inspectPlace, setUpGit } from "../project/workspace-inspect.js";
 import { execGit } from "@ef-harness/git-engine";
 import { createGitSectionReader } from "./git-section.js";
 import { classifyWorkspace } from "../project/workspace-choice.js";
-import { findUserDocuments, userDocumentsText } from "../discovery/user-documents.js";
+import { answerDocumentOffer, documentQuestionOpen, findUserDocuments, offerUserDocuments } from "../discovery/user-documents.js";
+import { frontDesk, isExistingUnplanned, takeRoute, type FrontDeskDeps } from "../chat/front-desk.js";
 import { META_EXISTING_CODE_SUMMARY, META_USER_DOCUMENTS, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
@@ -970,7 +971,7 @@ export class HarnessDaemon {
       // E7: "read my existing code" runs the same bounded read as `workspace.scan`, once, for the chosen folder.
       scanExistingCode: async (scanPath) => {
         const runtime = await projectRuntime.ensureActiveProject({ defaultRootDir: defaultProjectsRoot });
-        runtime.stateDb.setMeta(META_USER_DOCUMENTS, userDocumentsText(findUserDocuments(scanPath)));
+        offerUserDocuments(runtime.stateDb, findUserDocuments(scanPath));
         return scanExistingCodeFolder({
           scanPath,
           run: (target) =>
@@ -2512,7 +2513,7 @@ export class HarnessDaemon {
    */
   private async readOwnCode(runtime: ActiveProjectRuntime): Promise<string | undefined> {
     recordExistingCodeChoice(runtime, { kind: "read_existing", path: runtime.workspaceDir });
-    runtime.stateDb.setMeta(META_USER_DOCUMENTS, userDocumentsText(findUserDocuments(runtime.workspaceDir)));
+    offerUserDocuments(runtime.stateDb, findUserDocuments(runtime.workspaceDir));
     try {
       const scanned = await scanExistingCodeFolder({
         scanPath: runtime.workspaceDir,
@@ -3283,13 +3284,27 @@ export class HarnessDaemon {
         reply: revised.reply,
       };
     }
+    // M6: before the interview or a feature plan uses your documents, you are asked once.
+    const answering = documentQuestionOpen(runtime.stateDb);
+    const mode = answering ? null : await this.chatModeFor(runtime, effectiveText);
+    const documents =
+      answering || mode === "discovery" || (mode === "work" && (await frontDesk(runtime, effectiveText, this.frontDeskDeps()))?.kind === "feature")
+        ? answerDocumentOffer(runtime.stateDb, effectiveText, META_USER_DOCUMENTS)
+        : null;
+    if (documents && "reply" in documents) {
+      const projectRuntime = this.requireProjectRuntime();
+      const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+      projectRuntime.completeAssistantTurn(opId, { text: documents.reply, target });
+      return { accepted: true, messages: controller.listChatMessages(), ...this.chatEnvelope(runtime, documents.reply, null, begun.assistant.id) };
+    }
+    const turnText = documents ? documents.text : effectiveText;
     const result = await this.runChatTurn(
       runtime,
       {
         opId,
-        text: withSelectTarget(effectiveText, pointed, 4_000),
+        text: withSelectTarget(turnText, pointed, 4_000),
         target,
-        mode: await this.chatModeFor(runtime, effectiveText),
+        mode: mode !== null && !documents ? mode : await this.chatModeFor(runtime, turnText),
       },
       threadId,
     );
@@ -3302,6 +3317,9 @@ export class HarnessDaemon {
    * plan (B7). Only questions and small talk stay plain chat.
    */
   private async chatModeFor(runtime: ActiveProjectRuntime, text: string): Promise<ChatTurnReplay["mode"]> {
+    // M2/B14: a small change, a yes or no to one, or work on code EF has not planned skips the interview.
+    const route = await frontDesk(runtime, text, this.frontDeskDeps());
+    if (route) return route.kind === "look" ? "chat" : "work";
     if (runtime.phase === "discovering") return "discovery";
     if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") return "steering";
     const revisable = planIsRevisable(runtime.phase, buildApproved(runtime));
@@ -3311,6 +3329,18 @@ export class HarnessDaemon {
     const { kind } = await this.requireSteeringHandler().classify(runtime, text);
     if (kind === "question" || kind === "talk" || kind === "answer") return "chat";
     return revisable ? "revision" : "steering";
+  }
+
+  private frontDeskDeps(projectId?: string): FrontDeskDeps {
+    return {
+      classify: (runtime, text) => this.requireSteeringHandler().classify(runtime, text),
+      build: this.requireBuildCoordinator(),
+      gateway: this.requireModelGateway(),
+      openCard: () => this.requireDiscoveryController().readActiveCard() !== null,
+      ...(projectId !== undefined
+        ? { onProgress: (text: string) => this.publishDiscoveryEvents([{ type: "pipeline.activity", payload: { projectId, stage: "coding", text } }]) }
+        : {}),
+    };
   }
 
   /** Runs (or re-runs, with the same op id) one chat turn of the given mode. Never throws for a model failure. */
@@ -3346,6 +3376,13 @@ export class HarnessDaemon {
           messages: controller.listChatMessages(),
           ...this.chatEnvelope(runtime, revised.reply, null, begun.assistant.id),
         };
+      } else if (mode === "work") {
+        const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+        const deps = this.frontDeskDeps(runtime.projectId);
+        const route = await frontDesk(runtime, effectiveText, deps);
+        const reply = route ? await takeRoute(runtime, effectiveText, route, deps) : "There is nothing left to do for that message.";
+        projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+        result = { accepted: true, messages: controller.listChatMessages(), ...this.chatEnvelope(runtime, reply, null, begun.assistant.id) };
       } else if (mode === "discovery") {
         result = await this.runDiscoveryTurn(runtime, effectiveText, target, opId, threadId);
       } else if (mode === "steering") {
@@ -3468,7 +3505,7 @@ export class HarnessDaemon {
           [
             statusNote({ phase: runtime.phase, running: this.workRunning(), lastError: readPersistedPlan(runtime.stateDb).error ?? null }),
             // Look (M2): on a finished app, a question about the code is answered from its files.
-            runtime.phase === "complete" && looksLikeCodeQuestion(effectiveText) ? lookNote(runtime.workspaceDir, effectiveText) : "",
+            (runtime.phase === "complete" || isExistingUnplanned(runtime)) && looksLikeCodeQuestion(effectiveText) ? lookNote(runtime.workspaceDir, effectiveText) : "",
           ].filter(Boolean).join("\n\n"),
         ),
         feature: `phase:${runtime.phase}`,

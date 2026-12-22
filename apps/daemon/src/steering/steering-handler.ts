@@ -359,7 +359,7 @@ export class SteeringHandler {
     const previous = runtime.stateDb.getMeta(META_UNCLEAR);
     const result = await classifyMessage(this.opts.modelGateway, {
       text: key,
-      tasks: this.loadTaskCatalog(runtime.stateDb),
+      tasks: this.plannedTasks(runtime.stateDb),
       openQuestions: ownerQuestions(runtime.stateDb).map((item) => `${String(item.number)}: ${item.question}`),
       ...(previous ? { previous } : {}),
     });
@@ -568,7 +568,7 @@ export class SteeringHandler {
     });
 
     for (const item of added) {
-      const plan = await planAddedFeature({ db: runtime.stateDb, modelGateway: this.opts.modelGateway, ...item });
+      const plan = await planAddedFeature({ db: runtime.stateDb, modelGateway: this.opts.modelGateway, folder: runtime.workspaceDir, ...item });
       sqlRun(runtime.stateDb, "DELETE FROM task_holds WHERE task = ? AND source = ?", [item.taskId, msgId]);
       const checked = plan
         ? `It is planned: ${String(plan.files.length)} file${plan.files.length === 1 ? "" : "s"} and ${String(plan.checks)} check${plan.checks === 1 ? "" : "s"}.`
@@ -1046,6 +1046,16 @@ export class SteeringHandler {
     if (existing) return existing;
     this.reconcileOnOpen(runtime);
     return this.gateByProject.get(runtime.projectId) ?? new reentry.NoRunUntilResumeGate();
+  }
+
+  /** The tasks of the build, or before there is one, the tasks of the plan (M5: a change then names what it touches). */
+  private plannedTasks(db: ProjectStateDb): ReturnType<SteeringHandler["loadTaskCatalog"]> {
+    const built = this.loadTaskCatalog(db);
+    if (built.length > 0) return built;
+    return sqlAll(
+      db,
+      "SELECT id, title, json_extract(fields, '$.feature') AS feature_id FROM nodes WHERE kind = 'task' AND status = 'active' ORDER BY id",
+    ).map((r) => ({ taskId: String(r.id), featureId: typeof r.feature_id === "string" ? r.feature_id : "feature", title: String(r.title ?? r.id) }));
   }
 
   private loadTaskCatalog(

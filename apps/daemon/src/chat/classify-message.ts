@@ -13,6 +13,8 @@ export interface Classification {
   readonly targets: readonly string[];
   /** True when no model answered and the keywords sorted it. */
   readonly byWords?: boolean;
+  /** For "change" and "add": one small, clear edit, which needs no interview and no plan (B14). */
+  readonly small?: boolean;
   /** For "unclear": the one question to ask. */
   readonly question?: string;
 }
@@ -32,7 +34,7 @@ export const DEFAULT_QUESTION =
 const KINDS: ReadonlySet<string> = new Set(["change", "add", "undo", "control", "question", "answer", "talk", "unclear"]);
 
 const PROMPT = [
-  "You sort one message that a person typed to EF Harness while it plans or builds their app, or after it built it.",
+  "You sort one message that a person typed to EF Harness while it plans or builds their app, after it built it, or about an app that is already in their folder.",
   '"change": they want something that exists or is planned to be different, including a report that something is broken or missing from a screen.',
   '"add": they want a new feature or a new thing that no listed task covers.',
   '"undo": they want a feature or an earlier request taken back.',
@@ -41,8 +43,9 @@ const PROMPT = [
   '"answer": it answers one of the open questions listed below.',
   '"talk": thanks, a greeting or agreement, with nothing to do.',
   '"unclear": you cannot tell which of these it is. Put one short question to the person in "question".',
+  'For "change" and "add", "small" is true when it is one small, clear edit to an app that exists, such as a text, a colour, or one button that does not work. It is false when it needs planning.',
   'In "targets" put the ids of the listed tasks the message is about, and nothing when none fits.',
-  'Answer with JSON only: {"kind":"change"|"add"|"undo"|"control"|"question"|"answer"|"talk"|"unclear","targets":["id"],"question":""}',
+  'Answer with JSON only: {"kind":"change"|"add"|"undo"|"control"|"question"|"answer"|"talk"|"unclear","targets":["id"],"small":false,"question":""}',
 ].join("\n");
 
 export async function classifyMessage(
@@ -75,7 +78,8 @@ export async function classifyMessage(
       const known = new Set(input.tasks.map((t) => t.taskId));
       const targets = (Array.isArray(parsed.targets) ? parsed.targets : []).filter((id): id is string => typeof id === "string" && known.has(id));
       const asked = typeof parsed.question === "string" ? parsed.question.trim().slice(0, 300) : "";
-      return { kind: kind as MessageKind, targets, ...(kind === "unclear" ? { question: asked.endsWith("?") ? asked : DEFAULT_QUESTION } : {}) };
+      const small = parsed.small === true && (kind === "change" || kind === "add");
+      return { kind: kind as MessageKind, targets, ...(small ? { small } : {}), ...(kind === "unclear" ? { question: asked.endsWith("?") ? asked : DEFAULT_QUESTION } : {}) };
     }
   } catch {
     // No model answered: sorted by the words below.

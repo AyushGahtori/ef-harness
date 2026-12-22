@@ -1,3 +1,15 @@
+/** M5: "This touches 2 of 8 features, 6 of 39 tasks." from the tasks the message was read to be about. */
+export function affectedByChange(stateDb: ProjectStateDb, targets: readonly string[]): string {
+  if (targets.length === 0) return "";
+  const rows = stateDb.writer.all(
+    "SELECT id, json_extract(fields, '$.feature') AS feature FROM nodes WHERE kind = 'task' AND status = 'active'",
+  ) as readonly Record<string, unknown>[];
+  const hit = rows.filter((row) => targets.includes(String(row.id)));
+  if (hit.length === 0) return "";
+  const features = (list: readonly Record<string, unknown>[]): number => new Set(list.map((row) => String(row.feature))).size;
+  return `This touches ${String(features(hit))} of ${String(features(rows))} features, ${String(hit.length)} of ${String(rows.length)} tasks. `;
+}
+
 /**
  * B7: before a build exists, a requested change goes to the plan, not to plain chat. The request is recorded, the design
  * and plan are made again with it, and nothing is built until the person starts it.
@@ -67,6 +79,8 @@ export async function revisePlan(input: {
     edges: [],
   });
   const quoted = `“${words.slice(0, 200)}”`;
+  // Counted before planning starts again and replaces the tasks.
+  const touched = affectedByChange(runtime.stateDb, sorted.targets);
   try {
     if (pipeline.isRunning()) await pipeline.stop();
     // The spec and research are kept; the design and the plan are made again so the change is in them.
@@ -77,7 +91,7 @@ export async function revisePlan(input: {
     return { reply: `I saved your change ${quoted}, but planning could not be restarted: ${cause}`, restarted: false };
   }
   return {
-    reply: `I added ${quoted} to the plan. The design, features and tasks are being made again with it; nothing is built until you press Start build.`,
+    reply: `${touched}I added ${quoted} to the plan. The design, features and tasks are being made again with it; nothing is built until you press Start build.`,
     restarted: true,
   };
 }

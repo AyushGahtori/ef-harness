@@ -5,7 +5,7 @@ export interface ChatTurnReplay {
   readonly opId: string;
   readonly text: string;
   readonly target: string | null;
-  readonly mode: "discovery" | "steering" | "chat" | "revision";
+  readonly mode: "discovery" | "steering" | "chat" | "revision" | "work";
   /** The chat thread the turn belongs to, as recorded on its run claim. Null when the request carried none. */
   readonly threadId?: string | null;
 }
@@ -178,7 +178,7 @@ export class StartupRecovery {
       text: typeof payload.text === "string" ? payload.text : (projectRuntime.turnByOp(opId, "user")?.text ?? ""),
       target: typeof payload.target === "string" ? payload.target : null,
       mode:
-        payload.mode === "steering" || payload.mode === "chat" || payload.mode === "discovery" || payload.mode === "revision"
+        payload.mode === "steering" || payload.mode === "chat" || payload.mode === "discovery" || payload.mode === "revision" || payload.mode === "work"
           ? payload.mode
           : claim.kind === "steering_turn"
             ? "steering"

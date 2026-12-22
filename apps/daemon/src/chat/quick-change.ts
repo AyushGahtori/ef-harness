@@ -1,0 +1,355 @@
+/**
+ * B14/M2, the Quick fix route: one coding task on the files found, on a separate copy. The project's type check, tests
+ * and start are run, the difference is shown, and nothing reaches the folder before a yes.
+ */
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
+import { GitWorkspace } from "@ef-harness/planner";
+import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "../execution/app-boot-port.js";
+import type { BuildCoordinator } from "../execution/build-coordinator.js";
+import { projectDataDirOf, sqlRun, type PlannedTaskRow } from "../execution/build-coordinator-support.js";
+import { attemptConnection } from "../execution/build-coordinator-task.js";
+import { commandIn } from "../execution/build-coordinator-verify.js";
+import { runCodingWorker } from "../execution/coding-run.js";
+import { typeErrors } from "../execution/project-setup.js";
+import { rankFiles, codeFiles } from "../lanes/look.js";
+import { shellLine } from "../preview/dev-process.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+
+export const META_PENDING_CHANGE = "quick_change_pending";
+const INTEGRATION = "harness/integration";
+const MAX_FILES = 5;
+const MAX_DIFF = 6_000;
+
+export interface PendingChange {
+  readonly sha: string;
+  readonly base: string;
+  readonly branch: string;
+  readonly title: string;
+  /** The build is not in the folder yet, so the change is added to the build. */
+  readonly onBuild: boolean;
+}
+
+function git(repo: string, args: readonly string[]): { readonly ok: boolean; readonly out: string } {
+  const result = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+  return { ok: result.status === 0, out: (result.stdout ?? "").trim() };
+}
+
+const isAncestor = (repo: string, older: string, newer: string): boolean => git(repo, ["merge-base", "--is-ancestor", older, newer]).ok;
+
+export function pendingChange(runtime: ActiveProjectRuntime): PendingChange | null {
+  try {
+    const raw = runtime.stateDb.getMeta(META_PENDING_CHANGE);
+    return raw ? (JSON.parse(raw) as PendingChange) : null;
+  } catch {
+    return null;
+  }
+}
+
+function forget(runtime: ActiveProjectRuntime, pending: PendingChange): void {
+  runtime.stateDb.setMeta(META_PENDING_CHANGE, "");
+  git(runtime.workspaceDir, ["branch", "-D", pending.branch]);
+}
+
+export function discardChange(runtime: ActiveProjectRuntime): string {
+  const pending = pendingChange(runtime);
+  if (!pending) return "There is no change waiting.";
+  forget(runtime, pending);
+  return "Thrown away. Your project is as it was.";
+}
+
+/** Puts the waiting change in: a fast-forward only, so nothing of the person's is overwritten. */
+export function keepChange(runtime: ActiveProjectRuntime): string {
+  const pending = pendingChange(runtime);
+  if (!pending) return "There is no change waiting.";
+  const repo = runtime.workspaceDir;
+  if (pending.onBuild) {
+    if (!git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, pending.sha, pending.base]).ok) {
+      return "The build has changed since I made this, so nothing was changed. Ask for the change again.";
+    }
+    forget(runtime, pending);
+    return "Added to your build. It reaches your folder when you put the build in it.";
+  }
+  if (!git(repo, ["merge", "--ff-only", "-q", pending.sha]).ok) {
+    return "Git would not put it in: your folder has changed in the same place since I made this. Nothing was changed. Commit or move your edits, then say yes again.";
+  }
+  const integration = git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${INTEGRATION}`]);
+  if (integration.ok && isAncestor(repo, integration.out, pending.sha)) {
+    git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, pending.sha, integration.out]);
+  }
+  forget(runtime, pending);
+  return `Done. It is in your project as one commit (${pending.sha.slice(0, 8)}).`;
+}
+
+/** A sealed attempt folder already holds an empty `node_modules` that cannot be replaced or removed, only filled. */
+function entries(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+interface Check {
+  readonly name: string;
+  /** Null: not run. Empty: passed. */
+  readonly failure: string | null;
+  readonly why?: string;
+}
+
+async function runChecks(
+  tree: string,
+  stateDir: string,
+  run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
+): Promise<Check[]> {
+  const checks: Check[] = [];
+  let pkg: { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object; packageManager?: string } | null = null;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(tree, "package.json"), "utf8"));
+  } catch {
+    pkg = null;
+  }
+  const missing = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length > 0 && entries(path.join(tree, "node_modules")).length === 0;
+  const attempt = async (name: string, has: boolean, why: string, work: () => Promise<string | null>): Promise<void> => {
+    if (!has) return void checks.push({ name, failure: null, why });
+    if (missing) return void checks.push({ name, failure: null, why: "the packages are not installed" });
+    try {
+      const failure = await work();
+      checks.push({ name, failure, ...(failure === null ? { why } : {}) });
+    } catch (error) {
+      checks.push({ name, failure: null, why: `it could not be run: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` });
+    }
+  };
+
+  await attempt("Type check", fs.existsSync(path.join(tree, "tsconfig.json")), "this project has none", async () => {
+    if (!fs.existsSync(path.join(tree, "node_modules", "typescript", "bin", "tsc"))) return null;
+    // Without the position: an error that only moved is not a new one.
+    return (await typeErrors(tree, null, run)).replace(/\(\d+,\d+\)/g, "");
+  });
+
+  const test = pkg?.scripts?.test?.trim() ?? "";
+  await attempt("Tests", test.length > 0 && !/no test specified/.test(test), "this project has none", async () => {
+    const manager = pkg?.packageManager?.startsWith("pnpm") || fs.existsSync(path.join(tree, "pnpm-lock.yaml")) ? "pnpm" : "npm";
+    // A plain `node file` script runs without a shell.
+    const direct = /^node\s+\S+/.test(test) && !/[&|;<>"']/.test(test);
+    const line = shellLine(`${manager} run test`);
+    const result = await run(direct ? [process.execPath, ...test.split(/\s+/).slice(1)] : [line.command, ...line.args]);
+    return result.exitCode === 0 ? "" : result.output.trim().slice(-800) || `exit ${String(result.exitCode)}`;
+  });
+
+  const scripts = runScriptsOf(tree);
+  await attempt("Start check", scripts.start !== null || scripts.dev !== null || staticRootOf(tree) !== null, "there is nothing to start", async () => {
+    let app: Awaited<ReturnType<ReturnType<typeof createProjectAppBootPort>["boot"]>>;
+    try {
+      app = await createProjectAppBootPort({ worktreePath: tree, stateDir }).boot();
+    } catch (error) {
+      return (error instanceof Error ? error.message : String(error)).slice(0, 800);
+    }
+    await app.stop();
+    return "";
+  });
+  return checks;
+}
+
+/** What the person is told about the checks. A failure the project had before is not blamed on the change. */
+function reportChecks(after: readonly Check[], before: readonly Check[] | null): string {
+  return after
+    .map((check) => {
+      if (check.failure === null) return `${check.name}: not run (${check.why ?? "nothing to run"}).`;
+      if (check.failure === "") return `${check.name}: passed.`;
+      const old = before?.find((item) => item.name === check.name)?.failure;
+      const lines = new Set((old ?? "").split("\n"));
+      const fresh = check.name === "Type check" ? check.failure.split("\n").filter((line) => !lines.has(line)).join("\n") : check.failure;
+      if (old && (check.name !== "Type check" || fresh === "")) return `${check.name}: fails, and it failed before this change too.`;
+      return `${check.name}: FAILED after this change.\n${fresh.slice(0, 600)}`;
+    })
+    .join("\n");
+}
+
+/** The rows the worker's records hang from. */
+function seedAttempt(
+  db: ProjectStateDb,
+  row: { taskId: string; attemptId: string; title: string; model: string; slot: string; base: string; now: number },
+): void {
+  sqlRun(db, "INSERT INTO change_sets(id, rev, origin, author, created_at, summary) SELECT 'cs-quick', COALESCE(MAX(rev), 0) + 1, 'chat', 'quick', ?, 'quick change' FROM change_sets", [row.now]);
+  sqlRun(
+    db,
+    "INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev) VALUES (?, 'task', 1, 'quick', ?, '', '{}', 'active', 'cs-quick', 1, 1)",
+    [row.taskId, row.title],
+  );
+  sqlRun(db, "INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, 'quick', 'CODING', 'L1', 1, 0, 1)", [row.taskId]);
+  sqlRun(
+    db,
+    `INSERT INTO attempts(id, task, n, epoch, brief_version, runtime, model, connection, worktree_slot, base_commit, state, started_at)
+     VALUES (?, ?, 1, 1, 1, 'worker-loop', ?, 'vault', ?, ?, 'running', ?)`,
+    [row.attemptId, row.taskId, row.model, row.slot, row.base, row.now],
+  );
+}
+
+export interface QuickChangeInput {
+  readonly build: BuildCoordinator;
+  readonly runtime: ActiveProjectRuntime;
+  /** The person's words. */
+  readonly words: string;
+  /** For a planned feature: its files and brief. Otherwise the files are searched for. */
+  readonly plan?: { readonly title: string; readonly files: readonly string[]; readonly brief: string };
+  readonly onProgress?: (text: string) => void;
+}
+
+const working = new Set<string>();
+
+export const quickChangeRunning = (projectId: string): boolean => working.has(projectId);
+
+export async function runQuickChange(input: QuickChangeInput): Promise<string> {
+  const { build, runtime } = input;
+  if (build.isRunning) return "A build is running. Pause or finish it first, then send this again.";
+  if (working.has(runtime.projectId)) return "I am still working on your last change. Send this again when it is shown.";
+  working.add(runtime.projectId);
+  try {
+    return await change(input);
+  } finally {
+    working.delete(runtime.projectId);
+  }
+}
+
+async function change(input: QuickChangeInput): Promise<string> {
+  const { build, runtime, words, plan } = input;
+  const repo = runtime.workspaceDir;
+  const say = input.onProgress ?? (() => undefined);
+  say("Looking for the files");
+  await build.ensureGitIntegrationRepo(repo);
+
+  let files = plan ? [...plan.files] : rankFiles(repo, words, MAX_FILES).map((entry) => entry.file);
+  if (files.length === 0) {
+    const all = codeFiles(repo);
+    if (all.length <= MAX_FILES) files = all;
+  }
+  if (files.length === 0) return "I could not find which file this is about. Name the screen, the file or the words you see, and send it again.";
+
+  const previous = pendingChange(runtime);
+  if (previous) forget(runtime, previous);
+
+  const head = git(repo, ["rev-parse", "HEAD"]).out;
+  const integration = git(repo, ["rev-parse", "-q", "--verify", `refs/heads/${INTEGRATION}`]);
+  const onBuild = integration.ok && integration.out !== head && isAncestor(repo, head, integration.out);
+  const base = onBuild ? integration.out : head;
+
+  const id = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
+  const taskId = `task-quick-${id}`;
+  const attemptId = `att-quick-${id}`;
+  const branch = `harness/quick/${id}`;
+  const title = plan?.title ?? words.replace(/\s+/g, " ").slice(0, 70);
+  const dataDir = projectDataDirOf(runtime);
+  const slots = new GitWorkspace(repo, path.join(dataDir, "slots"));
+  const brief = `${words}\n\n${plan?.brief ?? "Make only this change, as small as it can be. Keep the project's style. Do not add features."}\n\nThe files found for it: ${files.join(", ")}. Write only these files.`;
+  const task: PlannedTaskRow = {
+    taskId,
+    featureId: "quick",
+    title,
+    level: "L1",
+    state: "CODING",
+    writeScope: files,
+    dependsOn: [],
+    implementsRequirementIds: [],
+    surface: null,
+  };
+
+  let slot = "";
+  let scratch: ProjectStateDb | null = null;
+  const scratchDir = path.join(dataDir, "quick-jobs", id);
+  let keep = false;
+  // An earlier build may have been stopped or paused; this is a new piece of work.
+  build.stopped = false;
+  build.paused = false;
+  try {
+    const { target, driver, workerModel, workerEffort } = await attemptConnection(build, runtime, attemptId, task, 1);
+    if (target.kind === "none") return `${target.reason} Nothing was changed.`;
+    slots.branch(branch, base);
+    slot = await slots.checkout(branch, `quick-${id}`);
+    const sandbox = await build.createCheckSandbox(runtime);
+    // The worker's own records go to a scratch database: this is no task of the plan, and must never look like one.
+    scratch = openProjectStateDb({ rootDir: scratchDir, projectId: `quick-${id}` });
+    seedAttempt(scratch, { taskId, attemptId, title, model: workerModel ?? driver.model, slot, base, now: build.now() });
+    say(`Changing ${files.join(", ")}`);
+    const run = await runCodingWorker(build, { ...runtime, stateDb: scratch }, driver, title, {
+      git: slots,
+      projectId: runtime.projectId,
+      sandboxEngine: sandbox.engine,
+      sandboxArtifacts: sandbox.artifacts,
+      worktreePath: slot,
+      taskId,
+      featureId: task.featureId,
+      attemptId,
+      attemptNumber: 1,
+      epoch: 1,
+      baseCommitSha: base,
+      title,
+      brief,
+      writeScope: files,
+      requirements: [],
+      level: task.level,
+      ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
+    });
+    if (build.stopped || build.paused) return "Stopped. Nothing was changed.";
+    if (run.stop) return `${run.stop.message} Nothing was changed.`;
+    const sha = slots.commitAll(slot, `${plan ? "feat" : "fix"}: ${title}`);
+    if (sha === null) return `I looked at ${files.join(", ")} and made no change. Say more about what is wrong or where you see it.`;
+
+    say("Running the type check, tests and start check");
+    const installed = path.join(repo, "node_modules");
+    // Copied, never linked, so nothing done to the copy can reach the person's own packages.
+    if (fs.existsSync(installed)) await fs.promises.cp(installed, path.join(slot, "node_modules"), { recursive: true });
+    const runIn = commandIn(sandbox, slot, attemptId);
+    const jobs = path.join(dataDir, "quick-jobs");
+    const after = await runChecks(slot, jobs, runIn);
+    let before: Check[] | null = null;
+    if (after.some((check) => check.failure)) {
+      git(slot, ["checkout", "-q", "-f", "--detach", base]);
+      before = await runChecks(slot, jobs, runIn);
+    }
+
+    const changed = git(repo, ["diff", "--name-only", base, sha]).out.split(/\r?\n/).filter(Boolean);
+    const diff = git(repo, ["diff", base, sha]).out;
+    const pending: PendingChange = { sha, base, branch, title, onBuild };
+    runtime.stateDb.setMeta(META_PENDING_CHANGE, JSON.stringify(pending));
+    keep = true;
+    return [
+      `${plan ? "The feature" : "Small fix"} is ready on a separate copy. Changed: ${changed.join(", ")}.`,
+      reportChecks(after, before),
+      "```diff",
+      diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n... (${String(diff.length - MAX_DIFF)} more characters)` : diff,
+      "```",
+      "Your project is not changed yet. Say yes to keep it, or no to throw it away.",
+    ].join("\n");
+  } finally {
+    const token = build.attemptTokens.get(attemptId);
+    if (token) build.attemptPolicies.delete(token);
+    build.attemptTokens.delete(attemptId);
+    if (slot) {
+      // Removed first and by Node, which never follows a link out of the folder.
+      const packages = path.join(slot, "node_modules");
+      for (const name of entries(packages)) {
+        try {
+          fs.rmSync(path.join(packages, name), { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+          // Left for the slot's own removal.
+        }
+      }
+      try {
+        slots.removeSlot(slot);
+      } catch {
+        // Windows can hold the folder for a moment; the next start sweeps it.
+      }
+    }
+    if (!keep) slots.dropBranch(branch);
+    scratch?.close();
+    try {
+      fs.rmSync(scratchDir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Left in EF's own data folder.
+    }
+  }
+}

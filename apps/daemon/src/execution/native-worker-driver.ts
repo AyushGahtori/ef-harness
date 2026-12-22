@@ -62,6 +62,8 @@ type LoopStreamEvent =
 
 export interface NativeWorkerDriverInput {
   readonly stateDb: ProjectStateDb;
+  /** Who the spend belongs to, when `stateDb` is a scratch database. */
+  readonly projectId?: string;
   readonly telemetryDb?: TelemetryDb;
   readonly git: GitWorkspace;
   readonly sandboxEngine: HarnessRunEngine;
@@ -636,7 +638,15 @@ function createProtocolModelStream(input: {
 }
 
 function runGit(worktreePath: string, args: readonly string[]): string {
-  return execFileSync("git", args, { cwd: worktreePath, encoding: "utf8" }).trim();
+  // EF's own checkpoint commits: a folder whose owner has set no Git name must not stop the worker.
+  const env = {
+    GIT_AUTHOR_NAME: "EF Harness",
+    GIT_AUTHOR_EMAIL: "foundation@ef-harness.local",
+    GIT_COMMITTER_NAME: "EF Harness",
+    GIT_COMMITTER_EMAIL: "foundation@ef-harness.local",
+    ...process.env,
+  };
+  return execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", env }).trim();
 }
 
 /**
@@ -775,7 +785,7 @@ export async function runNativeWorkerLoopAttempt(
       ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
       ...(input.telemetryDb ? { telemetryDb: input.telemetryDb } : {}),
-      projectId: input.stateDb.projectId,
+      projectId: input.projectId ?? input.stateDb.projectId,
       featureId: input.featureId,
       taskId: input.taskId,
       now,

@@ -4,6 +4,7 @@
  */
 import crypto from "node:crypto";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
+import { codeFiles } from "../lanes/look.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 
 const MAX_FILES = 8;
@@ -22,7 +23,7 @@ export interface AddedFeaturePlan {
   readonly files: readonly string[];
 }
 
-function relativeFile(value: unknown): string | null {
+export function relativeFile(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const file = value.trim().replaceAll("\\", "/").replace(/^\.\//, "");
   if (!file || file.length > 200 || /^(\/|[A-Za-z]:)/.test(file) || file.split("/").some((part) => part === ".." || part === ".git")) return null;
@@ -61,13 +62,15 @@ export async function planAddedFeature(input: {
   readonly featureId: string;
   readonly taskId: string;
   readonly words: string;
+  /** The app's folder, so the plan is made against the code that is there now. */
+  readonly folder?: string;
 }): Promise<AddedFeaturePlan | null> {
   const { db, featureId, taskId, words } = input;
   let answer: Record<string, unknown>;
   try {
     const result = await input.modelGateway.adapterForRole("taskAuthor").completeJson({
       systemPrompt: SYSTEM_PROMPT,
-      messages: [{ role: "user", text: `Feature asked for: ${words}\n\nExisting files:\n${existingFiles(db).join("\n") || "(none yet)"}` }],
+      messages: [{ role: "user", text: `Feature asked for: ${words}\n\nExisting files:\n${[...new Set([...existingFiles(db), ...(input.folder ? codeFiles(input.folder) : [])])].slice(0, 200).join("\n") || "(none yet)"}` }],
       maxOutputTokens: 8_000,
     });
     answer = result.parsed;
