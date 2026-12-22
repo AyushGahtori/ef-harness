@@ -184,7 +184,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
   const recordStop = startAliveRecord(profileDir, () => daemon.currentStep());
   process.on("exit", (code) => recordStop(code === 0 ? "planned stop" : `exit code ${String(code)}: ${lastFatalReason ?? "unknown"}`));
   scheduleVaultWarmStart(profileDir);
-  startEventLoopMonitor(profileDir);
+  startEventLoopMonitor(profileDir, { step: () => daemon.currentStep() });
 }
 
 /** A stall longer than this (max event-loop delay within one check window) is logged as `loop.stall`. */
@@ -206,6 +206,8 @@ export interface EventLoopMonitorDeps {
   readonly clearIntervalFn?: ((timer: { unref(): unknown }) => void) | undefined;
   /** Receives the `loop.stall` message. Defaults to a warning line in harnessd.jsonl. */
   readonly log?: ((message: string) => void) | undefined;
+  /** What the backend was doing, so a freeze can be traced to it (S7). */
+  readonly step?: (() => string) | undefined;
 }
 
 /**
@@ -221,7 +223,7 @@ export function startEventLoopMonitor(profileDir: string, deps: EventLoopMonitor
     const maxMs = histogram.max / 1e6;
     if (maxMs > LOOP_STALL_MS) {
       const p99Ms = histogram.percentile(99) / 1e6;
-      log(`max_ms=${maxMs.toFixed(0)} p99_ms=${p99Ms.toFixed(0)}`);
+      log(`max_ms=${maxMs.toFixed(0)} p99_ms=${p99Ms.toFixed(0)}${deps.step ? ` step=${deps.step()}` : ""}`);
     }
     histogram.reset();
   }, LOOP_CHECK_MS);
