@@ -20,6 +20,8 @@ const clients: HarnessdClient[] = [];
 const gateway = createModelGateway({
   providerOverride: { provider: "openai", apiKey: ["sk-", "test", "-separate"].join("") },
   overrideAdapters: {
+    // Sorts each message as a request to build.
+    planner: { complete: async () => ({ text: '{"kind":"build"}' }) },
     discoveryPrimary: { complete: async () => ({ text: "{}" }) },
     discoveryStrongerReviewer: { complete: async () => ({ text: "{}" }) },
   },

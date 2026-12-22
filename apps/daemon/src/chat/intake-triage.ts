@@ -17,8 +17,8 @@ export interface TriageInput {
 export type Triage =
   | { readonly kind: "talk"; readonly reply: string }
   | { readonly kind: "build" | "add" | "go" }
-  /** No model could say. The caller treats the message as a request. */
-  | { readonly kind: "unknown" };
+  /** No model could say. `failed`: one was asked and gave no usable answer, so the caller asks the person (M1a). */
+  | { readonly kind: "unknown"; readonly failed?: true };
 
 const PROMPT = [
   "You are the chat of EF Harness, opened in a folder. You have not read any files in it, and nothing has been planned or built for the latest message.",
@@ -57,10 +57,10 @@ export async function triageMessage(gateway: ModelGateway, input: TriageInput): 
       reasoningEffort: "off",
     });
     const reply = typeof parsed.reply === "string" ? parsed.reply.trim().slice(0, MAX_REPLY) : "";
-    if (parsed.kind === "talk") return reply.length > 0 ? { kind: "talk", reply } : { kind: "unknown" };
+    if (parsed.kind === "talk") return reply.length > 0 ? { kind: "talk", reply } : { kind: "unknown", failed: true };
     if (parsed.kind === "build" || parsed.kind === "add" || parsed.kind === "go") return { kind: parsed.kind };
-    return { kind: "unknown" };
+    return { kind: "unknown", failed: true };
   } catch {
-    return { kind: "unknown" };
+    return { kind: "unknown", failed: true };
   }
 }

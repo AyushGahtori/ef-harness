@@ -116,7 +116,12 @@ type Existing =
   | { readonly kind: "history"; readonly title: string }
   | { readonly kind: "lost" };
 
-type Sorted = { readonly kind: "talk"; readonly reply: string } | { readonly kind: "build" | "add" | "go" };
+type Sorted =
+  | { readonly kind: "talk"; readonly reply: string }
+  | { readonly kind: "build" | "add" | "go"; readonly unsure?: true };
+
+const UNSURE_REPLY =
+  "I couldn't tell whether that asks me to build something, so I haven't started anything. Send the same message again to build it, or ask your question another way.";
 
 interface Talk {
   readonly role: "user" | "assistant";
@@ -136,6 +141,7 @@ interface Waiting {
 export class ProjectPlaceFlow {
   private readonly waiting = new Map<string, Waiting>();
   private readonly talked = new Map<string, Talk[]>();
+  private readonly askedAbout = new Map<string, string>();
 
   constructor(private readonly host: ProjectPlaceHost) {}
 
@@ -169,6 +175,12 @@ export class ProjectPlaceFlow {
     const sorted = await this.triage(sessionID, text, open?.texts ?? []);
     if (sorted.kind === "talk") return this.talk(sessionID, text, sorted.reply, open);
     if (existing.kind === "empty") {
+      // M1a: an empty folder has no card to ask with, so a message nobody could sort is asked about once.
+      if (sorted.unsure && this.askedAbout.get(sessionID) !== text.trim()) {
+        this.askedAbout.set(sessionID, text.trim());
+        return this.talk(sessionID, text, UNSURE_REPLY, open);
+      }
+      this.askedAbout.delete(sessionID);
       this.host.log("project.gate", { sessionID, asked: false, reason: "empty_folder" });
       return null;
     }
@@ -215,10 +227,12 @@ export class ProjectPlaceFlow {
       );
       if (found.kind === "talk" && typeof found.reply === "string" && found.reply.length > 0) return { kind: "talk", reply: found.reply };
       if (found.kind === "build" || found.kind === "add" || found.kind === "go") return { kind: found.kind };
+      const kind = pending.length > 0 ? "add" : "build";
+      return found.failed === true ? { kind, unsure: true } : { kind };
     } catch (error) {
       this.host.log("project.triage_failed", { sessionID, error: String(error) });
+      return { kind: pending.length > 0 ? "add" : "build", unsure: true };
     }
-    return { kind: pending.length > 0 ? "add" : "build" };
   }
 
   /** What to ask about, or null when the message can go straight to this folder. */

@@ -116,6 +116,13 @@ describe("when it asks", () => {
     expect(await setup({ empty: true }).flow.gate("ses-1", IDEA)).toBeNull();
   });
 
+  it("asks, in an empty folder, when a message could not be sorted, and builds when it is sent again", async () => {
+    const t = setup({ empty: true, triage: () => ({ kind: "unknown", failed: true }) });
+    expect((await t.flow.gate("ses-1", IDEA))?.text).toContain("Send the same message again");
+    expect(t.steps).toEqual([]);
+    expect(await t.flow.gate("ses-1", IDEA)).toBeNull();
+  });
+
   it("answers a greeting in an empty folder without creating a project or starting discovery, then lets a build request through", async () => {
     const t = setup({
       empty: true,
