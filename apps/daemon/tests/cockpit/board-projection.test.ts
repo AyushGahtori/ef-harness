@@ -63,8 +63,9 @@ describe("cockpit board projection", () => {
     expect(task?.open_inbox_item).toBe("Q1");
     expect(task?.inbox_need).toBe("question");
     expect(projection.capacity.thinkingUsed).toBe(1);
-    expect(projection.capacity.thinkingCapacity).toBe(12);
-    expect(projection.capacity.runSlotsCapacity).toBe(2);
+    // No build is running, so no governor limit is known.
+    expect(projection.capacity.thinkingCapacity).toBeNull();
+    expect(projection.capacity.runSlotsCapacity).toBeNull();
     expect(projection.capacity.workerRunSlots).toBe(1);
     expect(projection.capacity.mergeQueueIdle).toBe(true);
   });

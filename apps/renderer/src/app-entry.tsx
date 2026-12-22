@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { bindProductPage, type ProductPageUpdate } from "./app/bind-page.js";
-import { parseEmbedParams, readThemeMessage } from "./app/embed.js";
+import { isOwnPortMessage, parseEmbedParams, readThemeMessage } from "./app/embed.js";
 import { createProductShell } from "./app/surfaces.js";
 import "./app/shell.css";
 import "./canvas/canvas.css";
@@ -42,7 +42,7 @@ function ProductHost() {
         repaint();
         return;
       }
-      if (event.data !== "ef-port") return;
+      if (!isOwnPortMessage(event, window)) return;
       const port = event.ports[0];
       if (!port) return;
       const paintHolder: { run: () => void } = { run() {} };
@@ -72,7 +72,7 @@ function ProductHost() {
 
   return (
     <div id="ef-product-host" ref={hostRef} data-shell-status="waiting">
-      <p data-shell-status="waiting">EF Harness is connecting to harnessd.</p>
+      <p data-shell-status="waiting">EF Harness is connecting to the EF backend.</p>
     </div>
   );
 }

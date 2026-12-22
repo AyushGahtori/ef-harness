@@ -110,6 +110,8 @@ export function bytesFromPage(data: unknown): Uint8Array | null {
 export class EmbedPipeBridge {
   private socket: BridgeSocket | null = null;
   private authed = false;
+  /** True once a session was up. Bytes posted during a later outage are dropped, never replayed. */
+  private hadSession = false;
   private stopped = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly splitter = new FrameSplitter();
@@ -126,7 +128,7 @@ export class EmbedPipeBridge {
       const bytes = bytesFromPage(data);
       if (!bytes || bytes.byteLength === 0) return;
       if (this.socket && this.authed) this.socket.write(bytes);
-      else this.outgoing.push(bytes);
+      else if (!this.hadSession) this.outgoing.push(bytes);
     });
     this.port.onClose(() => this.stop());
     this.port.start();
@@ -202,6 +204,7 @@ export class EmbedPipeBridge {
           return;
         }
         this.authed = true;
+        this.hadSession = true;
         for (const pending of this.outgoing.splice(0)) socket.write(pending);
         this.post({ type: "status", status: "connected" });
         continue;

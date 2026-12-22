@@ -113,7 +113,7 @@ export function mapBusItem(item: BusItem, ctx: MapContext): SwarmSignal[] {
     case "build.task_failed":
       return mapTaskFailed(payload, ctx, at);
     case "build.completed":
-      return mapBuildCompleted(ctx, at);
+      return mapBuildCompleted(payload, ctx, at);
     case "build.paused":
     case "build.stopped":
       return removalSignals(ctx, at, "build:");
@@ -351,9 +351,13 @@ function mapTaskFailed(payload: Record<string, unknown>, ctx: MapContext, at: nu
 }
 
 /** The wave is done: the build thread closes and every live worker of the run is removed. */
-function mapBuildCompleted(ctx: MapContext, at: number): SwarmSignal[] {
+function mapBuildCompleted(payload: unknown, ctx: MapContext, at: number): SwarmSignal[] {
   const out: SwarmSignal[] = [];
-  if (!ctx.state.phasesCompleted.has("build")) {
+  const status = (payload as { status?: unknown } | null)?.status;
+  // A build that broke off, was paused or left tasks waiting has not finished its step.
+  if (status === "failed" || status === "paused" || status === "stopped") {
+    out.push(eventSignal({ t: "thread.upserted", at, thread: buildThread(ctx.state, status === "failed" ? "failed" : "waiting") }));
+  } else if (!ctx.state.phasesCompleted.has("build")) {
     out.push(eventSignal({ t: "thread.upserted", at, thread: buildThread(ctx.state, "done") }));
     out.push(eventSignal({ t: "phase.completed", at, phase: "build" }));
   }
@@ -597,8 +601,9 @@ function threadInfo(state: SwarmRunState, phase: PipelinePhase, status: ThreadSt
     phase,
     status,
     description: "",
-    done: status === "done" ? 1 : 0,
-    total: 1,
+    // A planning step holds no build tasks, so it adds nothing to "X of Y tasks done".
+    done: 0,
+    total: 0,
   };
 }
 
@@ -616,7 +621,7 @@ function buildThread(
     status,
     description: "",
     done: completed,
-    total: Math.max(1, assigned),
+    total: assigned,
   };
 }
 

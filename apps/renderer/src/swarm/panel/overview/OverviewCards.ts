@@ -127,7 +127,7 @@ export function TasksDoneCard(props: { readonly totals: TaskTotals; readonly row
     "summary",
     { className: "swarm-card-head swarm-disclosure" },
     h(RingIcon, { done, total }),
-    h("span", { className: "swarm-card-title" }, total === 0 ? "No tasks yet" : `${String(done)} of ${String(total)} tasks done`),
+    h("span", { className: "swarm-card-title" }, total === 0 ? "No tasks yet" : `${String(done)} of ${String(total)} started tasks done`),
     h("span", { className: "swarm-muted swarm-threads-open" }, `${String(openThreads)} ${openThreads === 1 ? "thread" : "threads"} open`),
   );
   const list =
@@ -179,7 +179,7 @@ function ThreadItem(props: { readonly row: ThreadRow; readonly titleOf: (worker:
       h("span", { className: "swarm-thread-dot", "aria-hidden": "true", style: { background: TONE_COLOR[tone] } }),
       h(Clamp, { text: thread.title, lines: 1, className: "swarm-thread-title" }),
       h(StatusDot, { tone, word: statusWord }),
-      h(MiniProgress, { done: thread.done, total: thread.total, tone, label: `${String(thread.done)} of ${String(thread.total)} tasks` }),
+      thread.total === 0 ? null : h(MiniProgress, { done: thread.done, total: thread.total, tone, label: `${String(thread.done)} of ${String(thread.total)} tasks` }),
       h("span", { className: "swarm-chevron", "aria-hidden": "true" }, open ? "▾" : "▸"),
     ),
     h(

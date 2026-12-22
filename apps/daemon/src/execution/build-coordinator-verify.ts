@@ -1,6 +1,7 @@
 /** BuildCoordinator: clean-checkout verification of a task candidate. */
 
 import { createBuildAuditRunner } from "./audit-blocking.js";
+import { redactChatText } from "../chat/send-chat.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -394,6 +395,8 @@ export async function verifyInCleanCheckout(
               visibility: spec.visibility,
               status: executed.status,
               failure: executed.failure,
+              // The end of the check's own output, so a failure can be read without opening files.
+              ...(executed.status === "pass" ? {} : { detail: redactChatText(String(executed.detail ?? executed.stderr ?? "").slice(-2_000)) }),
               tier: executed.tier,
               provider: executed.provider,
               unsandboxedOptIn: executed.unsandboxedOptIn,

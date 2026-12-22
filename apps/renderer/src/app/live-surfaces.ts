@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { replyTimeoutMs } from "../shell/reply-gate.js";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import floorPlanText from "../../assets/office/floorplan-v1.tmj";
@@ -16,16 +17,22 @@ import { isEfPickResultMessage } from "../preview/point-to-fix/pick-message.js";
 import type { EfPickResultMessage } from "../preview/point-to-fix/types.js";
 import type { CenterTabId, DaemonEvent, DaemonView } from "../shell/types.js";
 import { isCenterTabId } from "../shell/types.js";
+import type { ActivityStore } from "../shell/activity-store.js";
 import { createArchitectureRefresh, type ArchitectureRefresh } from "./architecture-refresh.js";
+
+interface ConnectionWaiter {
+  requestId?: number;
+  readonly done: (body: unknown) => void;
+}
 
 export interface LiveSurfaceShell {
   daemon: {
     subscribe(listener: () => void): () => void;
     subscribeEvents?(listener: (event: DaemonEvent) => void): () => void;
-    store?: { view(): DaemonView };
+    store?: { view(): DaemonView; readonly activity: ActivityStore };
   };
   activate?(command: string): void;
-  dispatchCanvasRpc?(method: string, params: Record<string, unknown>): void;
+  dispatchCanvasRpc?(method: string, params: Record<string, unknown>): number | void;
   sendPointToFix?(input: {
     readonly instruction: string;
     readonly target: string;
@@ -42,6 +49,7 @@ interface MountedDashboardState {
   latestCanvasReply: CanvasRpcReply | null;
   canvasStatus: CanvasConnectionStatus;
   projects: readonly DashboardProjectRow[];
+  projectsLoad: "loading" | "ok" | "failed";
   pendingTimer: ReturnType<typeof setTimeout> | null;
   lastRenderMs: number;
 }
@@ -74,7 +82,7 @@ export class LiveSurfaceMounter {
   private unsubscribeDaemon: (() => void) | null = null;
   private unsubscribeEvents: (() => void) | null = null;
   private architectureRefresh: ArchitectureRefresh | null = null;
-  private readonly pendingConnectionRpcs = new Map<string, Array<(body: unknown) => void>>();
+  private readonly pendingConnectionRpcs = new Map<string, ConnectionWaiter[]>();
   private readonly liveCliRuns = new Map<string, CliRunLogEntry>();
   private liveCliLogsSnapshot: readonly CliRunLogEntry[] = [];
   private lastProjectsFingerprint = "";
@@ -95,11 +103,11 @@ export class LiveSurfaceMounter {
     this.shell.activate?.(command);
   };
 
-  private readonly boundOnDispatchCanvasRpc = (method: string, params: Record<string, unknown>): void => {
+  private readonly boundOnDispatchCanvasRpc = (method: string, params: Record<string, unknown>): number | void => {
     if (this.dashboardState && method === "canvas.architecture.snapshot") {
       this.dashboardState.canvasStatus = "updating";
     }
-    this.shell.dispatchCanvasRpc?.(method, params);
+    return this.shell.dispatchCanvasRpc?.(method, params);
   };
 
   private readonly boundOnSendPointToFix = (input: {
@@ -151,17 +159,31 @@ export class LiveSurfaceMounter {
     }
   }
 
+  private setProjectsLoad(load: "ok" | "failed"): void {
+    if (!this.dashboardState || this.dashboardState.projectsLoad === load) return;
+    this.dashboardState.projectsLoad = load;
+    if (this.dashboardState.activeTab === "projects") this.scheduleDashboardRender(true);
+  }
+
   handleProjectsSummary(body: unknown): void {
-    if (!body || typeof body !== "object") return;
-    const raw = (body as { projects?: unknown }).projects;
-    if (!Array.isArray(raw)) return;
+    const raw = body && typeof body === "object" ? (body as { projects?: unknown }).projects : undefined;
+    // A failed read keeps the list already shown and says so.
+    if (!Array.isArray(raw)) {
+      this.setProjectsLoad("failed");
+      return;
+    }
+    this.setProjectsLoad("ok");
     const rows: DashboardProjectRow[] = raw
       .filter((item): item is Record<string, unknown> => item !== null && typeof item === "object")
       .map((item) => ({
         projectId: String(item.projectId ?? item.id ?? ""),
         title: String(item.title ?? item.name ?? item.projectId ?? "Project"),
         workspaceDir: String(item.workspaceDir ?? ""),
-        phase: typeof item.phase === "string" && item.phase.length > 0 ? item.phase : "Discovery",
+        phase: typeof item.phase === "string" && item.phase.length > 0 ? item.phase : null,
+        known: item.known !== false,
+        planning: item.planning === true,
+        lastBuild: typeof item.lastBuild === "string" ? item.lastBuild : null,
+        done: Array.isArray(item.done) ? item.done.map(String) : [],
         activeWorkers:
           typeof item.workers === "number"
             ? item.workers
@@ -172,7 +194,7 @@ export class LiveSurfaceMounter {
         foreground: item.foreground === true,
         needsYou: typeof item.needsYou === "number" ? item.needsYou : 0,
         needsYouReasons: Array.isArray(item.needsYouReasons) ? item.needsYouReasons.map(String) : [],
-        spentMicroUsd: typeof item.spentMicroUsd === "number" ? item.spentMicroUsd : 0,
+        spentMicroUsd: typeof item.spentMicroUsd === "number" ? item.spentMicroUsd : null,
         lastActivityMs:
           typeof item.lastActivityAt === "number"
             ? item.lastActivityAt
@@ -180,6 +202,7 @@ export class LiveSurfaceMounter {
               ? item.lastActivityMs
               : 0,
         paused: item.paused === true,
+        archived: item.archived === true,
       }));
     const fingerprint = JSON.stringify(rows);
     if (fingerprint === this.lastProjectsFingerprint) return;
@@ -205,20 +228,24 @@ export class LiveSurfaceMounter {
     return this.previewState.pickerActive;
   }
 
-  handleConnectionsRpcResult(method: string, body: unknown): void {
+  handleConnectionsRpcResult(method: string, body: unknown, requestId?: number): void {
     const queue = this.pendingConnectionRpcs.get(method);
-    const resolver = queue?.shift();
-    if (resolver) resolver(body);
+    if (!queue) return;
+    // Match by id; a reply to a request that already timed out has no waiter and is dropped.
+    const index = requestId === undefined ? 0 : queue.findIndex((waiter) => waiter.requestId === requestId || waiter.requestId === undefined);
+    if (index < 0) return;
+    queue.splice(index, 1)[0]?.done(body);
   }
 
   private callConnectionsRpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const queue = this.pendingConnectionRpcs.get(method) ?? [];
+      const waitMs = replyTimeoutMs(method);
       const timer = setTimeout(() => {
-        const idx = queue.indexOf(done);
+        const idx = queue.indexOf(waiter);
         if (idx >= 0) queue.splice(idx, 1);
-        reject(new Error(`RPC ${method} timed out after 60s`));
-      }, 60_000);
+        reject(new Error(`No reply from EF after ${String(waitMs / 1000)} seconds (${method}).`));
+      }, waitMs);
       const done = (body: unknown): void => {
         clearTimeout(timer);
         if (
@@ -232,9 +259,11 @@ export class LiveSurfaceMounter {
         }
         resolve(body);
       };
-      queue.push(done);
+      const waiter: ConnectionWaiter = { done };
+      queue.push(waiter);
       this.pendingConnectionRpcs.set(method, queue);
-      this.shell.dispatchCanvasRpc?.(method, params);
+      const id = this.shell.dispatchCanvasRpc?.(method, params);
+      if (typeof id === "number") waiter.requestId = id;
     });
   }
 
@@ -295,9 +324,9 @@ export class LiveSurfaceMounter {
     }
   }
 
-  handleCanvasRpcResult(method: string, body: unknown): void {
+  handleCanvasRpcResult(method: string, body: unknown, requestId?: number): void {
     if (!method.startsWith("canvas.")) return;
-    const reply: CanvasRpcReply = { method, body, receivedAt: Date.now() };
+    const reply: CanvasRpcReply = { method, body, receivedAt: Date.now(), ...(requestId === undefined ? {} : { requestId }) };
     if (this.dashboardState) {
       if (method === "canvas.architecture.snapshot") this.dashboardState.canvasStatus = "up_to_date";
       this.dashboardState.latestCanvasReply = reply;
@@ -331,8 +360,8 @@ export class LiveSurfaceMounter {
   private mountDashboard(root: HTMLElement): void {
     const slot = root.querySelector<HTMLElement>('[data-preserve-slot="ef-unified-dashboard"]');
     if (!slot) return;
-    const requestedTab = slot.dataset.dashboardTab ?? "canvas";
-    const initialTab: CenterTabId = isCenterTabId(requestedTab) ? requestedTab : "canvas";
+    const requestedTab = slot.dataset.dashboardTab ?? "now";
+    const initialTab: CenterTabId = isCenterTabId(requestedTab) ? requestedTab : "now";
     if (this.dashboardState && slot !== this.dashboardState.container) {
       slot.replaceWith(this.dashboardState.container);
       this.scheduleDashboardRender(false);
@@ -357,6 +386,7 @@ export class LiveSurfaceMounter {
       latestCanvasReply: null,
       canvasStatus: "loading",
       projects: [],
+      projectsLoad: "loading",
       pendingTimer: null,
       lastRenderMs: 0,
     };
@@ -403,14 +433,17 @@ export class LiveSurfaceMounter {
         activeTab: state.activeTab,
         view,
         projects: state.projects,
+        projectsLoad: state.projectsLoad,
         canvasStatus: state.canvasStatus,
         latestCanvasReply: state.latestCanvasReply,
         onSelectTab: this.boundOnSelectTab,
+        theme: document.querySelector("#single-app-shell")?.getAttribute("data-theme") === "light" ? "light" : "dark",
         onCommand: this.boundOnCommand,
         onDispatchCanvasRpc: this.boundOnDispatchCanvasRpc,
         onSendPointToFix: this.boundOnSendPointToFix,
         onCallConnectionsRpc: this.boundCallConnectionsRpc,
         cliLogsLive: this.liveCliLogsSnapshot,
+        activity: this.shell.daemon.store!.activity,
       }),
     );
   }
@@ -471,7 +504,7 @@ export class LiveSurfaceMounter {
           if (method === "canvas.architecture.snapshot" && this.canvasState) {
             this.canvasState.status = "updating";
           }
-          this.shell.dispatchCanvasRpc?.(method, params);
+          return this.shell.dispatchCanvasRpc?.(method, params);
         },
         onRetryLoad: () => {
           if (this.canvasState) this.canvasState.status = "loading";

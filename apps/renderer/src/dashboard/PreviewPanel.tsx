@@ -1,4 +1,7 @@
 import { memo, useState } from "react";
+import { ActionButton } from "./ActionButton.js";
+import { control, replyOf } from "../shell/controls.js";
+import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 
 interface PreviewPanelProps {
@@ -10,7 +13,7 @@ interface PreviewPanelProps {
     readonly efSource?: string | null;
     readonly route?: string;
   }) => boolean;
-  readonly onCommand: (command: string) => void;
+  readonly onCommand: (command: DashboardCommand) => void;
 }
 
 export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix, onCommand }: PreviewPanelProps) {
@@ -23,6 +26,9 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
   const [reloadKey, setReloadKey] = useState(0);
 
   const previewUrl = view.previewUrl ?? null;
+  const started = replyOf(view, "preview.start");
+  const serverState = typeof started?.state === "string" ? started.state : null;
+  const startError = !previewUrl && typeof started?.reason === "string" ? started.reason : null;
   const projectId = view.projectInfo?.projectId ?? view.project.id;
   const partition = `persist:ef-preview-${projectId}`;
   const frameWidth = viewport === "mobile" ? "390px" : viewport === "tablet" ? "768px" : "100%";
@@ -48,9 +54,6 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
             <span className={`ef-dot-live ${previewUrl ? "" : "cyan"}`} />
             {previewUrl ? `Previewing · ${previewUrl}` : "Preview Idle · Waiting for build"}
           </span>
-          <span className="ef-pill-badge" style={{ fontFamily: "var(--efd-mono)", fontSize: 11 }}>
-            {partition}
-          </span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -73,6 +76,14 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               State &amp; Console
             </button>
           </div>
+          <ActionButton view={view} command={control("preview.start")} onCommand={onCommand}>
+            Start preview
+          </ActionButton>
+          {previewUrl ? (
+            <a className="ef-btn" href={previewUrl} target="_blank" rel="noreferrer">
+              Open in browser
+            </a>
+          ) : null}
           <button type="button" className="ef-btn" onClick={() => setReloadKey((k) => k + 1)}>
             ↻ Reload
           </button>
@@ -81,9 +92,9 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
             value={viewport}
             onChange={(e) => setViewport(e.target.value as "desktop" | "tablet" | "mobile")}
             style={{
-              background: "#111622",
-              color: "#e2e8f0",
-              border: "1px solid rgba(148,163,184,0.22)",
+              background: "var(--efd-bg-elevated)",
+              color: "var(--efd-text)",
+              border: "1px solid var(--efd-border-strong)",
               borderRadius: 8,
               padding: "5px 10px",
               fontSize: 12,
@@ -100,23 +111,23 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
         <div className={pointToFix ? "ef-split-with-drawer" : ""}>
           <div
             className={`ef-card ${pointToFix ? "glow-amber" : ""}`}
-            style={{ padding: 0, overflow: "hidden", minHeight: 480, display: "flex", flexDirection: "column", alignItems: "center", background: "#090c12" }}
+            style={{ padding: 0, overflow: "hidden", minHeight: 480, display: "flex", flexDirection: "column", alignItems: "center", background: "var(--efd-bg-inset)" }}
           >
             <div
               style={{
                 width: "100%",
                 padding: "8px 14px",
-                borderBottom: "1px solid rgba(148,163,184,0.12)",
+                borderBottom: "1px solid var(--efd-border)",
                 display: "flex",
                 alignItems: "center",
                 gap: 7,
-                background: "#111622",
+                background: "var(--efd-bg-elevated)",
               }}
             >
-              <span style={{ width: 9, height: 9, borderRadius: 99, background: "#f43f5e" }} />
-              <span style={{ width: 9, height: 9, borderRadius: 99, background: "#fbbf24" }} />
-              <span style={{ width: 9, height: 9, borderRadius: 99, background: "#34d399" }} />
-              <span style={{ fontSize: 11.5, color: "#94a3b8", marginLeft: 8, fontFamily: "var(--efd-mono)" }}>
+              <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-rose)" }} />
+              <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-amber)" }} />
+              <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-emerald)" }} />
+              <span style={{ fontSize: 12, color: "var(--efd-text-muted)", marginLeft: 8, fontFamily: "var(--efd-mono)" }}>
                 {previewUrl ?? "No preview URL published yet"}
               </span>
             </div>
@@ -130,18 +141,25 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               />
             ) : (
               <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center", gap: 10 }}>
-                <div style={{ fontSize: 28, color: "#22d3ee" }}>▣</div>
-                <div style={{ fontSize: 15.5, fontWeight: 600, color: "#eef2ff" }}>
+                <div style={{ fontSize: 28, color: "var(--efd-cyan)" }}>▣</div>
+                <div style={{ fontSize: 15.5, fontWeight: 600, color: "var(--efd-text)" }}>
                   No running preview server yet for {view.projectInfo?.title ?? view.project.name}
                 </div>
-                <p style={{ maxWidth: 440, fontSize: 12.5, color: "#94a3b8", margin: 0, lineHeight: 1.5 }}>
-                  Once Phase 0 starter and your first feature land, EF Harness boots the dev server in the isolated
-                  partition and displays it live here.
+                <p style={{ maxWidth: 440, fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0, lineHeight: 1.5 }}>
+                  Press Start preview once there is an app to run.
                 </p>
+                <p className="ef-muted-line" role="status">Preview server: {serverState ?? "not started from here"}</p>
+                {startError ? <div className="ef-fix-line" role="alert">{startError}</div> : null}
                 <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                  <button type="button" className="ef-btn primary-emerald" onClick={() => onCommand("plan-approve-start")}>
+                  <ActionButton
+                    view={view}
+                    command="plan-approve-start"
+                    onCommand={onCommand}
+                    className="ef-btn primary-emerald"
+                    disabled={!view.planPreview?.available}
+                  >
                     ▶ Start Build
-                  </button>
+                  </ActionButton>
                   <button type="button" className="ef-btn" onClick={() => setMode("devtools")}>
                     Inspect State
                   </button>
@@ -153,7 +171,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
           {pointToFix ? (
             <aside className="ef-drawer" aria-label="Point to Fix Inspector">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <span style={{ color: "#22d3ee", fontWeight: 700, fontSize: 12 }}>⌖ POINT TO FIX ACTIVE</span>
+                <span style={{ color: "var(--efd-cyan)", fontWeight: 700, fontSize: 12 }}>⌖ POINT TO FIX ACTIVE</span>
                 <button type="button" className="ef-btn" style={{ padding: "2px 8px" }} onClick={() => setPointToFix(false)}>
                   ✕
                 </button>
@@ -163,7 +181,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
                 type="text"
                 value={selector}
                 onChange={(e) => setSelector(e.target.value)}
-                style={{ width: "100%", background: "#090c12", color: "#e2e8f0", border: "1px solid rgba(148,163,184,0.22)", borderRadius: 8, padding: "7px 10px", fontSize: 12, fontFamily: "var(--efd-mono)", marginBottom: 10 }}
+                style={{ width: "100%", background: "var(--efd-bg-inset)", color: "var(--efd-text)", border: "1px solid var(--efd-border-strong)", borderRadius: 8, padding: "7px 10px", fontSize: 12, fontFamily: "var(--efd-mono)", marginBottom: 10 }}
               />
               <div className="ef-section-kicker">Fix Instruction</div>
               <textarea
@@ -171,12 +189,12 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
                 placeholder="Describe what to change on this element…"
                 value={bugNote}
                 onChange={(e) => setBugNote(e.target.value)}
-                style={{ width: "100%", background: "#090c12", color: "#eef2ff", border: "1px solid rgba(148,163,184,0.22)", borderRadius: 8, padding: "8px 10px", fontSize: 12.5, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }}
+                style={{ width: "100%", background: "var(--efd-bg-inset)", color: "var(--efd-text)", border: "1px solid var(--efd-border-strong)", borderRadius: 8, padding: "8px 10px", fontSize: 12.5, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }}
               />
               <button type="button" className="ef-btn primary-indigo" style={{ width: "100%" }} onClick={submitFix}>
                 Send Fix Request to EF Harness
               </button>
-              {sentNotice ? <div style={{ marginTop: 8, fontSize: 12, color: "#6ee7b7" }}>{sentNotice}</div> : null}
+              {sentNotice ? <div style={{ marginTop: 8, fontSize: 12, color: "var(--efd-emerald)" }}>{sentNotice}</div> : null}
             </aside>
           ) : null}
         </div>

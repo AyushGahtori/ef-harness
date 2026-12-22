@@ -44,6 +44,8 @@ export interface SwarmHubOptions {
   readonly now?: () => number;
   readonly actionIntervalMs?: number;
   readonly timers?: ActionThrottleTimers;
+  /** The state database of any other open project, so its history can be read while it is not in front. */
+  readonly openStateDb?: (projectId: string) => ProjectStateDb | null;
 }
 
 interface ProjectRuntime {
@@ -100,12 +102,13 @@ export class SwarmHub {
     });
   }
 
-  /** Project lookup for `swarm.events.since`. Only the open (active) project is readable. */
+  /** Project lookup for `swarm.events.since`: the project in front, else any other open one. */
   rpcContext(): { readonly resolveStateDb: (projectId: string) => ProjectStateDb | null } {
     return {
       resolveStateDb: (projectId) => {
         const ref = this.options.resolveProject();
-        return ref !== null && ref.projectId === projectId ? ref.stateDb : null;
+        if (ref !== null && ref.projectId === projectId) return ref.stateDb;
+        return this.options.openStateDb?.(projectId) ?? null;
       },
     };
   }

@@ -498,6 +498,13 @@ export class ProjectRuntimeManager {
     return [...this.openHandles.values()].filter((h) => !h.stateDb.isClosed()).map((h) => h.projectId);
   }
 
+  /** The state database of an open project, foreground or not; null when it is not open. */
+  openStateDb(projectId: string): ProjectStateDb | null {
+    this.assertOpen();
+    const handle = this.openHandles.get(projectId);
+    return handle && !handle.stateDb.isClosed() ? handle.stateDb : null;
+  }
+
   isProjectOpen(projectId: string): boolean {
     this.assertOpen();
     const handle = this.openHandles.get(projectId);

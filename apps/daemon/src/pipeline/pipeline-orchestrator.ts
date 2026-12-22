@@ -539,6 +539,9 @@ export class PipelineOrchestrator {
       error: stored.error,
       updatedAt: stored.updatedAt,
       ...(stored.failurePacketPath ? { failurePacketPath: stored.failurePacketPath } : {}),
+      ...(runtime.phase === "stopped" && stored.status === "rejected" && stored.stage === "planning" && warningsAcceptable(stored.repairGaps ?? [], stored.acceptAllowed)
+        ? { acceptWarnings: (stored.repairGaps ?? []).map((gap) => `${gap.rule} · ${gap.featureId}: ${gap.label}`.slice(0, 400)) }
+        : {}),
     };
   }
 
@@ -690,7 +693,8 @@ export class PipelineOrchestrator {
             return outcome;
           }
           const retryNumber = attempt + 1;
-          const shortReason = failureText.replace(/\s+/g, " ").trim().slice(0, 160);
+          // The advice to retry by hand does not apply while it retries by itself.
+          const shortReason = failureText.replace(/Click Retry[^.]*\.?/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
           const stageLabel = outcome.stage.replaceAll("_", " ");
           this.onLog?.("warn", "pipeline.stage.auto_retry", {
             projectId: runtime.projectId,
@@ -710,7 +714,7 @@ export class PipelineOrchestrator {
                 status: "retrying",
                 attempt: retryNumber,
                 maxAttempts: maxRetries,
-                message: `${stageLabel} failed (${shortReason}). Retrying automatically (${String(retryNumber)}/${String(maxRetries)}) from where it left off; finished work is kept.`,
+                message: `The ${stageLabel} step failed. Retrying automatically (${String(retryNumber)}/${String(maxRetries)}) from where it left off; finished work is kept. Reason: ${shortReason}`,
               },
             },
           ]);

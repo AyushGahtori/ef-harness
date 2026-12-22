@@ -14,6 +14,7 @@ export interface ProductPageShell extends LiveSurfaceShell {
   saveProviderKey(provider: string, rawKey: string): void;
   sendComposer(text: string, attachments?: readonly ComposerAttachmentDraft[]): boolean;
   noteProviderKeySave(body: unknown): void;
+  noteActionReply?(requestId: number, body: unknown): void;
   noteChatSend(body: unknown): void;
   noteUpdateStatus(status: { phase?: unknown; behind?: unknown; message?: unknown }): void;
   notePlanRpcResult?(method: string, body: unknown): void;
@@ -34,7 +35,7 @@ export interface ProductPageLive {
   sentMethods: readonly string[];
   snapshotApplied: boolean;
   subscribeStatus: string;
-  onRpcResult: ((method: string, body: unknown) => void) | null;
+  onRpcResult: ((method: string, body: unknown, id?: number) => void) | null;
 }
 
 export interface ProductPageUpdate {
@@ -227,21 +228,22 @@ export function bindProductPage(
     });
   };
   shell.daemon.subscribe(schedulePaint);
-  live.onRpcResult = (method, body) => {
+  live.onRpcResult = (method, body, id) => {
+    if (id !== undefined) shell.noteActionReply?.(id, body);
     if (method === "projects.summary") {
       liveSurfaces.handleProjectsSummary(body);
       return;
     }
     if (method === "connections.saveKey") {
       shell.noteProviderKeySave(body);
-      liveSurfaces.handleConnectionsRpcResult(method, body);
+      liveSurfaces.handleConnectionsRpcResult(method, body, id);
       const record = body && typeof body === "object" ? (body as { outcome?: unknown }) : {};
       if (record.outcome === "saved") draftKey = "";
       paint();
       return;
     }
     if (method.startsWith("connections.") && method !== "connections.runtimeProbe") {
-      liveSurfaces.handleConnectionsRpcResult(method, body);
+      liveSurfaces.handleConnectionsRpcResult(method, body, id);
       return;
     }
     if (method === "chat.send") {
@@ -249,13 +251,13 @@ export function bindProductPage(
       paint();
       return;
     }
-    if (method.startsWith("plan.") || method.startsWith("build.") || method === "connections.runtimeProbe") {
+    if (method.startsWith("plan.") || method.startsWith("build.") || method === "activity.since" || method === "budget.status" || method === "connections.runtimeProbe") {
       shell.notePlanRpcResult?.(method, body);
       paint();
       return;
     }
     if (method.startsWith("canvas.")) {
-      liveSurfaces.handleCanvasRpcResult(method, body);
+      liveSurfaces.handleCanvasRpcResult(method, body, id);
       return;
     }
     if (

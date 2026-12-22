@@ -93,6 +93,16 @@ describe("architecture refresh after a diagram is published (BUG-020 step 4, BUG
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("re-reads once when tasks change state, so the colours follow the build", () => {
+    const r = make();
+    for (const type of ["task.state", "build.task_started", "build.task_verified", "build.task_accepted", "build.task_failed", "build.task_held", "build.task_blocked"]) {
+      expect(r.handle(event(type, { taskId: "t1" }))).toBe(true);
+    }
+    expect(r.handle(event("build.task_started", { projectId: "proj-b", taskId: "t1" }))).toBe(false);
+    vi.advanceTimersByTime(500);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("does not re-read for unrelated events", () => {
     const r = make();
     expect(r.handle(event("worker.status", { id: "w1", status: "working" }))).toBe(false);

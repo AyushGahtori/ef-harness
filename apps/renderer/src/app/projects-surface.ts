@@ -59,7 +59,7 @@ export class ProjectsSurface {
   accept(body: unknown): void {
     const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
     if (!Array.isArray(record.projects)) {
-      this.error = typeof record.message === "string" ? record.message : "harnessd did not return a project list.";
+      this.error = typeof record.message === "string" ? record.message : "The EF backend did not return a project list.";
       this.onChange();
       return;
     }
@@ -84,7 +84,7 @@ export class ProjectsSurface {
       this.call("projects.setForeground", { projectId });
       this.host?.openProject?.(projectId);
     } else if (action === "pause") {
-      this.call("build.pauseAll", { projectId }, `projects-pause-${projectId}-${String(Date.now())}`);
+      this.call("build.pauseProject", { projectId }, `projects-pause-${projectId}-${String(Date.now())}`);
     } else {
       this.call("build.resume", { projectId });
     }
@@ -97,7 +97,7 @@ export class ProjectsSurface {
       `<header data-surface="projects-header"><h2>All projects</h2>` +
       `<button type="button" data-command="projects:refresh">Refresh</button></header>`;
     if (this.error !== null) return `${head}<p role="alert" data-projects-error="true">${escapeHtml(this.error)}</p>`;
-    if (!this.loaded) return `${head}<p role="status">Reading projects from harnessd…</p>`;
+    if (!this.loaded) return `${head}<p role="status">Reading projects from the EF backend…</p>`;
     if (this.rows.length === 0) return `${head}<p role="status">No EF projects yet. Describe an idea in a folder to start one.</p>`;
     const body = this.rows.map((row) => renderRow(row)).join("");
     return (

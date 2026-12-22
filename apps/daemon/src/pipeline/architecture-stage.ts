@@ -286,6 +286,11 @@ export class ArchitectureStage {
       const synthesis = await synthesizer.synthesize(synthesisInput);
       const gateReport = await this.gate.run(store);
       const allViolations = dedupeViolations([...synthesis.violations, ...gateReport.blocking]);
+      if (synthesis.started) {
+        const problems = allViolations.map((v) => v.message);
+        if (problems.length === 0 && !synthesis.accepted) problems.push("The design was not accepted.");
+        this.modelGateway?.noteAnswerChecked?.({ projectId, stage: "architecture", label: "Architecture", problems });
+      }
 
       if (!synthesis.started || !synthesis.accepted || allViolations.length > 0) {
         const isUserConflict =
@@ -532,8 +537,12 @@ export class ArchitectureStage {
           }
           const root = parent;
           const wrap = (session: ModelSession): NarrativeNode => {
-            const common = (slug: string) =>
-              ({ feature: "system-architecture", stage: "architecture", activityLabel: `Narrative · ${slug}` }) as const;
+            const common = (meta: { readonly sectionSlug: string; readonly index?: number; readonly total?: number }) => ({
+              feature: "system-architecture",
+              stage: "architecture" as const,
+              activityLabel: `Narrative · ${meta.sectionSlug}`,
+              ...(meta.index !== undefined && meta.total !== undefined ? { part: { index: meta.index, total: meta.total } } : {}),
+            });
             return {
               fork: (key) => {
                 let child = session.fork(key);
@@ -549,12 +558,12 @@ export class ArchitectureStage {
                   instruction,
                   taskProfile: { kind: "architecture", criticality: "normal", retryAttempt: 0 },
                   expectJson: true,
-                  ...common(meta.sectionSlug),
+                  ...common(meta),
                 });
                 return result.parsed !== undefined && typeof result.parsed === "object" ? result.parsed : null;
               },
               repair: async (violations, meta) => {
-                const result = await session.repair({ violations: [...violations], schemaId: "narrative-writer@1", ...common(meta.sectionSlug) });
+                const result = await session.repair({ violations: [...violations], schemaId: "narrative-writer@1", ...common(meta) });
                 return result.parsed !== undefined && typeof result.parsed === "object" ? result.parsed : null;
               },
             };
@@ -632,6 +641,12 @@ export class ArchitectureStage {
             activityLabel: "Architecture",
           } as const;
           const instruction = instructionFor(request);
+          // A repair or a regeneration means the draft before it was turned down.
+          const found = request.violations.length;
+          if (request.kind !== "synthesis" && found > 0) {
+            gateway.noteAnswerChecked?.({ projectId, stage: "architecture", label: "Architecture", problems: request.violations.map((v) => v.message) });
+          }
+          const activityLabel = request.kind === "synthesis" || found === 0 ? "Architecture" : `Architecture · fix ${String(found)} ${found === 1 ? "problem" : "problems"}`;
           let parsed: Record<string, unknown> | undefined;
           let text: string;
           if (sessions !== undefined) {
@@ -653,7 +668,7 @@ export class ArchitectureStage {
                 session = sessions.open(spec);
               }
             }
-            const result = await session.ask({ instruction, taskProfile: profileFor(request), ...common });
+            const result = await session.ask({ instruction, taskProfile: profileFor(request), ...common, activityLabel, attempt: (request.repairPass ?? 0) + 1 });
             parsed = result.parsed;
             text = result.text;
           } else {
@@ -663,6 +678,8 @@ export class ArchitectureStage {
               messages: [...(request.kind === "synthesis" ? [] : memory), { role: "user", text: instruction }],
               taskProfile: profileFor(request),
               ...common,
+              activityLabel,
+              attempt: (request.repairPass ?? 0) + 1,
             });
             if (request.kind === "synthesis") memory.length = 0;
             memory.push({ role: "user", text: instruction }, { role: "assistant", text: result.text });

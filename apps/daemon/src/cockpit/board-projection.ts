@@ -65,13 +65,25 @@ export interface StateDbBoardRow {
     readonly bytes: number;
     readonly preview: string | null;
   }[];
+  readonly attempt: number | null;
+  readonly model: string | null;
+  readonly spend_micro_usd: number | null;
+}
+
+/** What only the running daemon knows. Anything left out is reported as unknown (null). */
+export interface BoardLive {
+  readonly nowMs?: number;
+  /** Limits of the running build's governor. */
+  readonly capacity?: { readonly thinkingCap: number; readonly executionCap: number } | null;
+  readonly maxRetries?: number | null;
+  readonly spendByTask?: ReadonlyMap<string, number>;
 }
 
 export interface ThreePoolCapacitySnapshot {
   readonly thinkingUsed: number;
-  readonly thinkingCapacity: number;
+  readonly thinkingCapacity: number | null;
   readonly runSlotsUsed: number;
-  readonly runSlotsCapacity: number;
+  readonly runSlotsCapacity: number | null;
   readonly verifierRunSlots: number;
   readonly workerRunSlots: number;
   readonly runSlotQueueDepth: number;
@@ -85,10 +97,8 @@ export interface BoardProjection {
   readonly capacity: ThreePoolCapacitySnapshot;
 }
 
-const THINKING_CAPACITY = 12;
-const RUN_SLOT_CAPACITY = 2;
-
-export function readBoardProjection(db: SqlDb): BoardProjection {
+export function readBoardProjection(db: SqlDb, live: BoardLive = {}): BoardProjection {
+  const nowMs = live.nowMs ?? Date.now();
   const tasks = db
     .prepare(
       `SELECT t.task AS task, t.feature AS feature, t.state AS state, t.level AS level,
@@ -137,8 +147,11 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
     requirements.set(text(row, "task"), number(row, "n"));
   }
   const attempts = new Map<string, Record<string, unknown>>();
-  for (const row of db.prepare("SELECT id, connection, model, runtime, started_at, ended_at, outcome FROM attempts").all()) {
-    if (isRecord(row) && typeof row.id === "string") attempts.set(row.id, row);
+  const latest = new Map<string, Record<string, unknown>>();
+  for (const row of db.prepare("SELECT id, task, n, connection, model, runtime, started_at, ended_at, outcome FROM attempts ORDER BY n").all()) {
+    if (!isRecord(row) || typeof row.id !== "string") continue;
+    attempts.set(row.id, row);
+    if (typeof row.task === "string") latest.set(row.task, row);
   }
   const openCodeSessions = new Map<string, string>();
   for (const row of db
@@ -190,6 +203,11 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
     const effectiveState = taskHolds.length > 0 && state !== "ACCEPTED" ? "HELD" : state;
     const openInbox = inbox.get(task)?.[0];
     const itemId = openInbox ? text(openInbox, "id") : null;
+    // The newest attempt, running or finished. "default" is the placeholder written before a model is picked.
+    const newest = latest.get(task);
+    const newestModel = newest ? nullableText(newest, "model") : null;
+    const attemptNumber = newest ? number(newest, "n") : null;
+    const running = newest !== undefined && newest.ended_at === null;
     const blockedTasks =
       itemId === null
         ? []
@@ -232,10 +250,10 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
       queue_position: null,
       queue_blocker: null,
       running_command: null,
-      elapsed_seconds: null,
+      elapsed_seconds: running ? Math.max(0, Math.round((nowMs - number(newest, "started_at")) / 1000)) : null,
       verify_flow: null,
-      retry: null,
-      retry_max: null,
+      retry: attemptNumber === null ? null : attemptNumber - 1,
+      retry_max: live.maxRetries ?? null,
       hint: null,
       status_event: null,
       requirement_count: requirements.get(task) ?? 0,
@@ -248,12 +266,15 @@ export function readBoardProjection(db: SqlDb): BoardProjection {
       candidate_commit: candidatesByTask.get(task) ?? null,
       inbox_subject: openInbox ? nullableText(openInbox, "subject") : null,
       artifact_diffs: diffs,
+      attempt: attemptNumber,
+      model: newestModel !== null && newestModel !== "default" ? newestModel : null,
+      spend_micro_usd: live.spendByTask?.get(task) ?? null,
     });
   }
-  return { revision, tasks: projected, capacity: capacityFor(db, projected) };
+  return { revision, tasks: projected, capacity: capacityFor(db, projected, live) };
 }
 
-function capacityFor(db: SqlDb, tasks: readonly StateDbBoardRow[]): ThreePoolCapacitySnapshot {
+function capacityFor(db: SqlDb, tasks: readonly StateDbBoardRow[], live: BoardLive): ThreePoolCapacitySnapshot {
   let thinkingUsed = 0;
   let runSlotsUsed = 0;
   let verifierRunSlots = 0;
@@ -269,9 +290,9 @@ function capacityFor(db: SqlDb, tasks: readonly StateDbBoardRow[]): ThreePoolCap
   const queued = mergeQueueCount(db);
   return {
     thinkingUsed,
-    thinkingCapacity: THINKING_CAPACITY,
+    thinkingCapacity: live.capacity?.thinkingCap ?? null,
     runSlotsUsed,
-    runSlotsCapacity: RUN_SLOT_CAPACITY,
+    runSlotsCapacity: live.capacity?.executionCap ?? null,
     verifierRunSlots,
     workerRunSlots,
     runSlotQueueDepth,

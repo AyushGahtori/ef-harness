@@ -189,8 +189,8 @@ export function validateNarrative(raw: unknown, known: ReadonlySet<string>): { p
 /** The conversation node a section is written in. The daemon backs it with a persisted model session. */
 export interface NarrativeNode {
   fork(key: string): NarrativeNode;
-  ask(instruction: string, meta: { readonly sectionSlug: string }): Promise<Record<string, unknown> | null>;
-  repair(violations: readonly string[], meta: { readonly sectionSlug: string }): Promise<Record<string, unknown> | null>;
+  ask(instruction: string, meta: { readonly sectionSlug: string; readonly index?: number; readonly total?: number }): Promise<Record<string, unknown> | null>;
+  repair(violations: readonly string[], meta: { readonly sectionSlug: string; readonly index?: number; readonly total?: number }): Promise<Record<string, unknown> | null>;
 }
 
 export interface NarrativePort {
@@ -233,7 +233,7 @@ export async function writeNarrative(input: WriteNarrativeInput): Promise<Narrat
         const section = sections[next];
         next += 1;
         if (section === undefined) return;
-        const paragraphs = await askSection(parent.fork(`section:${section.slug}`), section, known, (reason) => input.onFallback?.(section.slug, reason));
+        const paragraphs = await askSection(parent.fork(`section:${section.slug}`), section, known, (reason) => input.onFallback?.(section.slug, reason), sections.length);
         results.set(section.slug, paragraphs === null ? derive(section) : { slug: section.slug, title: section.title, kind: section.kind, order: section.order, basis: "model", paragraphs });
       }
     };
@@ -250,8 +250,9 @@ async function askSection(
   section: NarrativeSectionPlan,
   known: ReadonlySet<string>,
   fail: (reason: string) => void,
+  total: number,
 ): Promise<NarrativeParagraph[] | null> {
-  const meta = { sectionSlug: section.slug };
+  const meta = { sectionSlug: section.slug, index: section.order, total };
   try {
     let base = await node.ask(narrativeInstruction(section), meta);
     if (base === null) {

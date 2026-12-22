@@ -1,3 +1,5 @@
+import { UpdatedAgo } from "./updated-ago.js";
+import { ReplyGate, replyTimeoutMs } from "../shell/reply-gate.js";
 import {
   useCallback,
   useEffect,
@@ -70,6 +72,7 @@ import {
 export type CanvasConnectionStatus = "loading" | "up_to_date" | "updating" | "offline";
 
 export interface CanvasRpcReply {
+  readonly requestId?: number;
   readonly method: string;
   readonly body: unknown;
   readonly receivedAt: number;
@@ -98,7 +101,7 @@ export interface CanvasAppProps {
   readonly liveProgress?: CanvasLiveProgress | null;
   readonly onRetryPlan?: () => void;
   readonly latestRpcReply?: CanvasRpcReply | null;
-  readonly onDispatchRpc?: (method: string, params: Record<string, unknown>) => void;
+  readonly onDispatchRpc?: (method: string, params: Record<string, unknown>) => number | void;
   readonly onOpenFile?: (filePath: string, line?: number) => void;
   readonly onRetryLoad?: () => void;
 }
@@ -199,6 +202,8 @@ function CanvasAppInner(props: CanvasAppProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const programmaticMoveRef = useRef(false);
   const lastHandledReplyRef = useRef<CanvasRpcReply | null>(null);
+  const replyGate = useRef(new ReplyGate());
+  const answeredRef = useRef(new Set<number>());
 
   // Responsive layout width via ResizeObserver on container (never window.innerWidth)
   const [layoutMode, setLayoutMode] = useState<"wide" | "medium" | "narrow">("wide");
@@ -277,7 +282,10 @@ function CanvasAppInner(props: CanvasAppProps) {
   useEffect(() => {
     if (!latestRpcReply || lastHandledReplyRef.current === latestRpcReply) return;
     lastHandledReplyRef.current = latestRpcReply;
-    const { method, body } = latestRpcReply;
+    const { method, body, requestId } = latestRpcReply;
+    // An older selection's answer, or one that came after we gave up, must not replace what is on screen.
+    if (!replyGate.current.accepts(method, requestId)) return;
+    if (requestId !== undefined) answeredRef.current.add(requestId);
     if (method === "canvas.intent.ask") {
       setBusy(false);
       setAskReply(extractReplyText(body));
@@ -617,12 +625,29 @@ function CanvasAppInner(props: CanvasAppProps) {
     }
   }, []);
 
+  /** Sends one intent call, remembers its id, and stops waiting for it after its time limit. */
+  const sendIntent = useCallback(
+    (method: string, params: Record<string, unknown>) => {
+      const id = onDispatchRpc?.(method, params);
+      const requestId = typeof id === "number" ? id : undefined;
+      replyGate.current.expect(method, requestId);
+      if (requestId === undefined) return;
+      window.setTimeout(() => {
+        const answered = answeredRef.current.has(requestId);
+        if (answered || !replyGate.current.expire(method, requestId)) return;
+        setBusy(false);
+        setAskReply(`No reply from EF after ${String(replyTimeoutMs(method) / 1000)} seconds. Try again.`);
+      }, replyTimeoutMs(method));
+    },
+    [onDispatchRpc],
+  );
+
   // Intent actions
   const handleAsk = useCallback(
     (prompt: string, targetIds: readonly string[]) => {
       setBusy(true);
       setAskReply("Asking EF Harness…");
-      onDispatchRpc?.("canvas.intent.ask", {
+      sendIntent("canvas.intent.ask", {
         nodeIds: [...targetIds],
         prompt,
       });
@@ -647,7 +672,7 @@ function CanvasAppInner(props: CanvasAppProps) {
         impactedIds: localAffected,
       });
       setBusy(true);
-      onDispatchRpc?.("canvas.intent.impact", {
+      sendIntent("canvas.intent.impact", {
         nodeIds: [...targetIds],
       });
       if (!onDispatchRpc) setBusy(false);
@@ -669,12 +694,12 @@ function CanvasAppInner(props: CanvasAppProps) {
     const summaryText = draft.trim() || `${kind} requested for ${nodeIds.join(", ")}`;
     setBusy(true);
     if (kind === "add_child") {
-      onDispatchRpc?.("canvas.tabs.insertNodes", {
+      sendIntent("canvas.tabs.insertNodes", {
         parentNodeId: nodeIds[0],
         nodes: [{ kind: "requirement", title: summaryText, text: summaryText }],
       });
     } else {
-      onDispatchRpc?.("canvas.intent.reopen", {
+      sendIntent("canvas.intent.reopen", {
         intent: kind,
         nodeIds: [...nodeIds],
         draft: summaryText,
@@ -1129,6 +1154,8 @@ function CanvasAppInner(props: CanvasAppProps) {
               ))}
             </div>
 
+            {props.nodes.length > 0 ? <UpdatedAgo changed={props.nodes} /> : null}
+
             <div className="ef-canvas-toolbar-group" role="group" aria-label="Zoom controls">
               <button
                 type="button"
@@ -1305,11 +1332,11 @@ function CanvasAppInner(props: CanvasAppProps) {
                   }}
                 />
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontWeight: 600, color: props.liveProgress.error ? "#fda4af" : "#e0f2fe", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  <div style={{ fontWeight: 600, color: props.liveProgress.error ? "#fda4af" : "#e0f2fe", overflowWrap: "anywhere" }}>
                     {props.liveProgress.stage.toUpperCase()} · {props.liveProgress.headline}
                   </div>
                   {props.liveProgress.detail || props.liveProgress.model ? (
-                    <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2, overflowWrap: "anywhere", maxHeight: "6em", overflowY: "auto" }}>
                       {[
                         props.liveProgress.detail,
                         props.liveProgress.model ? `Model: ${props.liveProgress.model}` : "",

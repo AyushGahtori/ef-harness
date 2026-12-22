@@ -1,3 +1,5 @@
+import { WorkSnapshotSectionSchema, type WorkSnapshotSection } from "@ef-harness/shared-contracts/packets/work.js";
+import type { LinkState } from "./link-state.js";
 import {
   ChosenForYouEntrySchema,
   DiscoveryQuestionCardSchema,
@@ -22,12 +24,24 @@ import {
 } from "../office/cast/combination-visuals.js";
 import type { DaemonStorePort, DaemonStoreSnapshot } from "../cockpit/board/types.js";
 import { boardSnapshotFromPayload } from "../cockpit/board/apply-projection.js";
+import type { ActionStates } from "./action-tracker.js";
+import { GitSnapshotSectionSchema, type GitSnapshotSection } from "@ef-harness/shared-contracts/packets/git.js";
 import type { AnimationFrameClock } from "./clock.js";
 import type { UiLatencyHeartbeatMonitor } from "./heartbeat.js";
-import { cloneLiveActivity, emptyLiveActivity, parseLiveActivity, reduceLiveActivity } from "./live-activity-state.js";
+import { freezeView } from "./view-state.js";
+import { ActivityStore } from "./activity-store.js";
+import { activityLine } from "@ef-harness/shared-contracts/activity-text.js";
+import { StatePatchSchema } from "@ef-harness/shared-contracts/packets/state-patch.js";
+import { governorView, NO_LOAD_READING, needsItems, parseNeeds, parseRevisions, workersFrom } from "./live-sections.js";
+import { cloneLiveActivity, emptyLiveActivity, parseLiveActivity, reduceLiveActivity, THINKING_TEXT_CAP } from "./live-activity-state.js";
 import type {
   ApiSpend,
+  BudgetReading,
+  DiagnosticsReading,
+  TaskDetailReading,
+  TaskLogReading,
   BuildActivity,
+  CurrentStep,
   ChosenForYouEntry,
   DaemonEvent,
   DaemonSnapshot,
@@ -270,17 +284,17 @@ export function createDaemonSnapshot(
   const project =
     patch.project ??
     (projectInfo
-      ? { id: projectInfo.projectId, name: projectInfo.title, branch: projectInfo.phase }
+      ? { id: projectInfo.projectId, name: projectInfo.title, branch: patch.git?.branch ?? "" }
       : defaultProject());
   return {
     asOfSeq: patch.asOfSeq ?? 0,
     streamEpoch: patch.streamEpoch ?? "epoch-1",
     project,
     run: patch.run ?? "idle",
-    workers: patch.workers ?? [],
+    workers: patch.workers ?? workersFrom(patch.runtime ?? null, patch.asOfSeq ?? 0),
     inbox: patch.inbox ?? [],
     spend,
-    governor: patch.governor ?? { level: "GREEN", driver: "Normal" },
+    governor: patch.governor ?? NO_LOAD_READING,
     projectInfo,
     discovery: patch.discovery ?? null,
     models,
@@ -298,6 +312,18 @@ export function createDaemonSnapshot(
     combination: patch.combination ?? null,
     officeCombination: createInitialOfficeCombinationVisualState(),
     devResume: patch.devResume ?? null,
+    ...(patch.git !== undefined ? { git: patch.git } : {}),
+    ...(patch.work !== undefined ? { work: patch.work } : {}),
+    ...(patch.link !== undefined ? { link: patch.link } : {}),
+    ...(patch.needs !== undefined ? { needs: patch.needs } : {}),
+    ...(patch.revs !== undefined ? { revs: patch.revs } : {}),
+    ...(patch.currentStep !== undefined ? { currentStep: patch.currentStep } : {}),
+    ...(patch.budget !== undefined ? { budget: patch.budget } : {}),
+    ...(patch.diagnostics !== undefined ? { diagnostics: patch.diagnostics } : {}),
+    ...(patch.taskDetails !== undefined ? { taskDetails: patch.taskDetails } : {}),
+    ...(patch.taskLogs !== undefined ? { taskLogs: patch.taskLogs } : {}),
+    ...(patch.replies !== undefined ? { replies: patch.replies } : {}),
+    ...(patch.connectionsRev !== undefined ? { connectionsRev: patch.connectionsRev } : {}),
   };
 }
 
@@ -320,6 +346,8 @@ export function emptyBoardSnapshot(): DaemonStoreSnapshot {
 }
 
 export class DaemonStore {
+  /** The feed lives beside the screen state, so a new line redraws only the feed. */
+  readonly activity = new ActivityStore();
   commitCount = 0;
   appliedCount = 0;
   lastFlushWorkMs = 0;
@@ -341,8 +369,9 @@ export class DaemonStore {
     return { seq: this.viewState.asOfSeq, epoch: this.viewState.streamEpoch };
   }
 
+  /** The same object until something changes, so a tab can tell what did not. Never change what it returns. */
   view(): DaemonView {
-    return cloneSnapshot(this.viewState);
+    return freezeView(this.viewState);
   }
 
   /** Board slice projected from harnessd `StateDbBoardRow` rows and pool capacity. */
@@ -376,9 +405,14 @@ export class DaemonStore {
 
   hydrate(snapshot: DaemonSnapshot): void {
     const previous = this.viewState?.liveActivity;
+    // Button states belong to this window, so a fresh snapshot must not clear a press still in progress.
+    const actions = this.viewState?.actions ?? {};
+    const link = this.viewState?.link;
     this.viewState = cloneSnapshot(snapshot);
     this.viewState = {
       ...this.viewState,
+      actions,
+      ...(link ? { link } : {}),
       liveActivity: snapshot.liveActivity
         ? parseLiveActivity(snapshot.liveActivity, previous)
         : previous ?? this.viewState.liveActivity,
@@ -424,7 +458,7 @@ export class DaemonStore {
             project: {
               id: projectInfo.projectId,
               name: projectInfo.title,
-              branch: projectInfo.phase,
+              branch: this.viewState.git?.branch ?? "",
             },
           }
         : {}),
@@ -448,6 +482,36 @@ export class DaemonStore {
 
   setPlanPreview(planPreview: PlanPreviewSnapshotSection | null): void {
     this.viewState = { ...this.viewState, planPreview: planPreview ? { ...planPreview } : null };
+    this.emit();
+  }
+
+  /** Adds what one Diagnostics read brought back to what is already held. */
+  setDiagnostics(reading: DiagnosticsReading): void {
+    this.viewState = { ...this.viewState, diagnostics: { ...this.viewState.diagnostics, ...reading } };
+    this.emit();
+  }
+
+  setReply(name: string, projectId: string, body: Record<string, unknown>): void {
+    this.viewState = { ...this.viewState, replies: { ...this.viewState.replies, [name]: { projectId, body } } };
+    this.emit();
+  }
+
+  setTaskDetail(detail: TaskDetailReading): void {
+    this.viewState = { ...this.viewState, taskDetails: { ...this.viewState.taskDetails, [detail.taskId]: detail } };
+    this.emit();
+  }
+
+  /** Adds one part of a check's output. A part that does not follow what is already there is dropped. */
+  addTaskLog(artifactId: string, offset: number, part: TaskLogReading): void {
+    const before = this.viewState.taskLogs?.[artifactId];
+    if (offset > 0 && before?.nextOffset !== offset) return;
+    const text = offset > 0 && before ? before.text + part.text : part.text;
+    this.viewState = { ...this.viewState, taskLogs: { ...this.viewState.taskLogs, [artifactId]: { ...part, text } } };
+    this.emit();
+  }
+
+  setBudget(budget: BudgetReading): void {
+    this.viewState = { ...this.viewState, budget };
     this.emit();
   }
 
@@ -491,6 +555,16 @@ export class DaemonStore {
       ...this.viewState,
       liveActivity: { ...activity, activityNowMs: nowMs, totalElapsedMs },
     };
+    this.emit();
+  }
+
+  setLink(link: LinkState): void {
+    this.viewState = { ...this.viewState, link };
+    this.emit();
+  }
+
+  setActions(actions: ActionStates): void {
+    this.viewState = { ...this.viewState, actions };
     this.emit();
   }
 
@@ -539,9 +613,39 @@ export class DaemonStore {
   }
 
   applySections(sections: unknown): void {
-    if (!isRecord(sections)) return;
+    if (this.mergeSections(sections)) this.emit();
+  }
+
+  private mergeSections(sections: unknown): boolean {
+    if (!isRecord(sections)) return false;
     let changed = false;
     let next = this.viewState;
+
+    if ("revs" in sections) {
+      next = { ...next, revs: parseRevisions(sections.revs) };
+      changed = true;
+    }
+    if ("work" in sections) {
+      const work = applySection(sections.work, parseWorkSection);
+      if (work !== undefined) {
+        next = { ...next, work };
+        changed = true;
+      }
+    }
+    if ("governor" in sections) {
+      const governor = governorView(sections.governor);
+      if (governor) {
+        next = { ...next, governor };
+        changed = true;
+      }
+    }
+    if ("inbox" in sections) {
+      const needs = parseNeeds(sections.inbox);
+      if (needs !== undefined) {
+        next = { ...next, needs, inbox: [...needsItems(needs), ...next.inbox.filter((item) => item.bucket !== "needs-you")] };
+        changed = true;
+      }
+    }
 
     if ("project" in sections) {
       if (sections.project === null) {
@@ -553,7 +657,7 @@ export class DaemonStore {
           next = {
             ...next,
             projectInfo: { ...info },
-            project: { id: info.projectId, name: info.title, branch: info.phase },
+            project: { id: info.projectId, name: info.title, branch: next.git?.branch ?? "" },
           };
           changed = true;
         }
@@ -600,7 +704,7 @@ export class DaemonStore {
     if ("runtime" in sections) {
       const applied = applySection(sections.runtime, parseRuntimeSection);
       if (applied !== undefined) {
-        next = { ...next, runtime: applied };
+        next = { ...next, runtime: applied, workers: workersFrom(applied, next.asOfSeq) };
         changed = true;
       }
     }
@@ -617,6 +721,15 @@ export class DaemonStore {
         next = { ...next, welcomeBack: applied };
         changed = true;
       }
+    }
+    if ("git" in sections) {
+      const git = parseGitSection(sections.git);
+      next = { ...next, git, project: { ...next.project, branch: git?.branch ?? "" } };
+      changed = true;
+    }
+    if ("board" in sections) {
+      next = { ...next, board: sections.board ?? null };
+      changed = true;
     }
     if ("architecture" in sections) {
       next = { ...next, architecture: sections.architecture ?? null };
@@ -662,9 +775,20 @@ export class DaemonStore {
         changed = true;
       }
     }
-    if (changed) {
-      this.viewState = next;
-      this.emit();
+    if (changed) this.viewState = next;
+    return changed;
+  }
+
+  /** A patch replaces one section, and only for the project on screen and only when it is newer than what we have. */
+  private applyStatePatch(payload: unknown): void {
+    const parsed = StatePatchSchema.safeParse(payload);
+    if (!parsed.success) return;
+    const { projectId, section, rev, value } = parsed.data;
+    const shown = this.viewState.projectInfo?.projectId;
+    if (shown === undefined ? section !== "project" : shown !== projectId) return;
+    if (rev <= (this.viewState.revs?.[section] ?? 0)) return;
+    if (this.mergeSections({ [section]: value })) {
+      this.viewState = { ...this.viewState, revs: { ...this.viewState.revs, [section]: rev } };
     }
   }
 
@@ -689,8 +813,9 @@ export class DaemonStore {
     this.queue = [];
     if (batch.length === 0) return;
     const workStart = performance.now();
+    const superseded = supersededPatches(batch);
     for (const event of batch) {
-      this.apply(event);
+      if (!superseded.has(event)) this.apply(event);
       for (const listener of this.eventListeners) listener(event);
       if (event.type.startsWith("combination.")) {
         this.viewState = {
@@ -718,23 +843,60 @@ export class DaemonStore {
     this.emit();
   }
 
+  /** Set where no screen shows a model's words as they arrive (EF Center): they are kept here, not in the view. */
+  quietStream = false;
+  private readonly streamed = new Map<string, string>();
+
+  /** The words received so far for a call that is still running. */
+  streamedText(callId: string): string {
+    return this.streamed.get(callId) ?? "";
+  }
+
+  /** Keeps a chunk of model text to one side; true when the view has nothing to do with it. */
+  private holdStream(event: DaemonEvent): boolean {
+    const payload = event.payload as { callId?: unknown; textDelta?: unknown };
+    if (!this.quietStream || typeof payload.callId !== "string") return false;
+    if (event.type === "model.thinking.delta") {
+      const words = typeof payload.textDelta === "string" ? payload.textDelta : "";
+      this.streamed.set(payload.callId, (this.streamed.get(payload.callId) ?? "").slice(-THINKING_TEXT_CAP) + words);
+      return true;
+    }
+    if (event.type === "model.thinking.completed") {
+      const words = this.streamed.get(payload.callId);
+      this.streamed.delete(payload.callId);
+      // The finished block gets its text in one go.
+      if (words) this.viewState = { ...this.viewState, liveActivity: reduceLiveActivity(this.viewState.liveActivity, "model.thinking.delta", { callId: payload.callId, textDelta: words }) };
+    }
+    return false;
+  }
+
   private apply(event: DaemonEvent): void {
     this.viewState = { ...this.viewState, asOfSeq: event.seq, streamEpoch: event.streamEpoch };
     const payload = event.payload;
-    if (event.type === "worker.status" && isRecord(payload) && typeof payload.id === "string") {
-      const next: WorkerView = {
-        id: payload.id,
-        status: typeof payload.status === "string" ? payload.status : "working",
-        detail: typeof payload.detail === "string" ? payload.detail : "",
-        updatedSeq: event.seq,
-      };
-      const workers = this.viewState.workers.filter((worker) => worker.id !== next.id);
-      workers.push(next);
-      this.viewState = { ...this.viewState, workers };
+    if (event.type === "state.patch") {
+      this.applyStatePatch(payload);
       return;
     }
-    if (event.type === "run.state" && isRecord(payload) && typeof payload.mode === "string") {
-      if (isRunMode(payload.mode)) this.viewState = { ...this.viewState, run: payload.mode };
+    // Several projects can work at once. What another one is doing does not belong on this page.
+    const shown = this.viewState.projectInfo?.projectId;
+    if (shown !== undefined && event.projectId !== undefined && event.projectId !== shown && event.projectId !== "m1" && PROJECT_LIVE_EVENT.test(event.type)) return;
+    if (/^(pipeline\.|build\.|activity\.item|model\.thinking\.)/.test(event.type)) this.activity.lastEventAt = Date.now();
+    if (this.holdStream(event)) return;
+    if (event.type === "connections.updated") {
+      this.viewState = { ...this.viewState, connectionsRev: (this.viewState.connectionsRev ?? 0) + 1 };
+      return;
+    }
+    if (event.type === "activity.item") {
+      if (isRecord(payload) && typeof payload.projectId === "string") {
+        this.activity.show(this.viewState.projectInfo?.projectId ?? "");
+        this.activity.add(payload.projectId, [payload.item]);
+      }
+      return;
+    }
+    // What the run is doing right now. Its words are in `text`; the general pipeline handling below reads `message`.
+    if (event.type === "pipeline.activity") {
+      const step = currentStepFrom(payload);
+      if (step) this.viewState = { ...this.viewState, currentStep: step };
       return;
     }
     if (event.type === "spend.updated" && isSpendState(payload)) {
@@ -754,19 +916,13 @@ export class DaemonStore {
       };
       return;
     }
-    if (event.type === "inbox.updated" && isRecord(payload) && Array.isArray(payload.items)) {
-      const items = payload.items.filter(isInboxItem);
-      this.viewState = { ...this.viewState, inbox: items };
-      return;
-    }
-    if (event.type === "governor.updated") {
-      const governor = readPressure(payload);
-      if (governor) this.viewState = { ...this.viewState, governor };
-      return;
-    }
     if (event.type === "board.snapshot") {
       const board = boardSnapshotFromPayload(payload);
-      if (board) this.boardState = board;
+      if (board) {
+        this.boardState = board;
+        // harnessd repeats the board with every pipeline event; an identical one must not redraw the tab.
+        if (JSON.stringify(payload) !== JSON.stringify(this.viewState.board)) this.viewState = { ...this.viewState, board: payload };
+      }
       return;
     }
     // Pipeline and build events are the only live signal for a real run: without them the top bar
@@ -784,6 +940,7 @@ export class DaemonStore {
       return;
     }
     if (event.type.startsWith("pipeline.") || event.type.startsWith("build.")) {
+      if (endsStep(event.type, payload) && this.viewState.currentStep) this.viewState = { ...this.viewState, currentStep: null };
       const activity = readBuildActivity(event.type, payload, event.seq);
       const patch = readPipelineStatePatch(event.type, payload, this.viewState);
       const liveActivity =
@@ -792,13 +949,20 @@ export class DaemonStore {
           : this.viewState.liveActivity;
       this.viewState = {
         ...this.viewState,
-        run: activity.running
-          ? "running"
-          : this.viewState.run === "running"
-            ? "idle"
-            : this.viewState.run,
+        // "paused" and "stopped" come only from the backend saying so, never from the button press.
+        run:
+          event.type === "build.paused"
+            ? "paused"
+            : event.type === "build.stopped"
+              ? "stopped"
+              : activity.running
+                ? "running"
+                : this.viewState.run === "running"
+                  ? "idle"
+                  : this.viewState.run,
         buildActivity: activity,
         liveActivity,
+        work: workAfterEvent(this.viewState.work, event.type, payload),
         ...patch,
       };
       return;
@@ -806,11 +970,6 @@ export class DaemonStore {
     if (event.type === "runtime.probed") {
       const runtime = parseRuntimeSection(payload);
       if (runtime) this.viewState = { ...this.viewState, runtime };
-      return;
-    }
-    if (event.type === "steering.applied" || event.type === "steering.hold") {
-      const steering = parseSteeringSection(payload);
-      if (steering) this.viewState = { ...this.viewState, steering };
       return;
     }
     if (event.type === "preview.updated" && isRecord(payload)) {
@@ -949,8 +1108,33 @@ function cloneModels(models: ModelRoutingSnapshotSection | null | undefined): Mo
   };
 }
 
+/** A patch replaces its whole section, so within one frame only the last one per section has to be read. */
+function supersededPatches(batch: readonly DaemonEvent[]): ReadonlySet<DaemonEvent> {
+  const last = new Map<string, DaemonEvent>();
+  const older = new Set<DaemonEvent>();
+  for (const event of batch) {
+    if (event.type !== "state.patch" || !isRecord(event.payload)) continue;
+    const key = `${String(event.payload.projectId)}/${String(event.payload.section)}`;
+    const previous = last.get(key);
+    if (previous) older.add(previous);
+    last.set(key, event);
+  }
+  return older;
+}
+
 function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
   return {
+    ...(snapshot.link ? { link: snapshot.link } : {}),
+    ...(snapshot.work ? { work: { ...snapshot.work } } : {}),
+    ...(snapshot.needs !== undefined ? { needs: snapshot.needs } : {}),
+    ...(snapshot.currentStep !== undefined ? { currentStep: snapshot.currentStep } : {}),
+    ...(snapshot.budget !== undefined ? { budget: snapshot.budget } : {}),
+    ...(snapshot.diagnostics !== undefined ? { diagnostics: snapshot.diagnostics } : {}),
+    ...(snapshot.taskDetails !== undefined ? { taskDetails: snapshot.taskDetails } : {}),
+    ...(snapshot.taskLogs !== undefined ? { taskLogs: snapshot.taskLogs } : {}),
+    ...(snapshot.replies !== undefined ? { replies: snapshot.replies } : {}),
+    ...(snapshot.connectionsRev !== undefined ? { connectionsRev: snapshot.connectionsRev } : {}),
+    ...(snapshot.revs !== undefined ? { revs: { ...snapshot.revs } } : {}),
     asOfSeq: snapshot.asOfSeq,
     streamEpoch: snapshot.streamEpoch,
     project: { ...snapshot.project },
@@ -979,6 +1163,8 @@ function cloneSnapshot(snapshot: DaemonSnapshot): DaemonView {
     liveActivity: cloneLiveActivity(snapshot.liveActivity),
     xray: snapshot.xray ?? null,
     combination: snapshot.combination ?? null,
+    actions: snapshot.actions ?? {},
+    git: snapshot.git ?? null,
     officeCombination: snapshot.officeCombination ?? createInitialOfficeCombinationVisualState(),
     devResume: snapshot.devResume ?? null,
   };
@@ -1065,6 +1251,67 @@ export class BoardDaemonStore implements DaemonStorePort {
   }
 }
 
+/** Keeps `work` current between snapshots, from the events that start and end planning and building. */
+/** The same object when the event changes nothing, so tabs that show it are not redrawn. */
+/** Live events that change what one project's screen says it is doing. */
+const PROJECT_LIVE_EVENT = /^(board\.snapshot$|pipeline\.|build\.|model\.thinking\.|artifact\.file_created$|preview\.|discovery\.)/;
+
+function currentStepFrom(payload: unknown): CurrentStep | null {
+  if (!isRecord(payload)) return null;
+  const text = activityLine(payload);
+  if (text === null) return null;
+  return {
+    text,
+    stage: typeof payload.stage === "string" ? payload.stage : "",
+    ...(typeof payload.index === "number" && typeof payload.total === "number" ? { step: { index: payload.index, total: payload.total } } : {}),
+  };
+}
+
+/** Events after which "doing now" no longer holds. */
+function endsStep(type: string, payload: unknown): boolean {
+  if (type === "pipeline.failed" || type === "pipeline.plan_preview" || type === "pipeline.reopen_discovery") return true;
+  const status = isRecord(payload) ? payload.status : undefined;
+  return type === "pipeline.stage" && (status === "failed" || status === "stopped" || status === "complete" || status === "started");
+}
+
+function workAfterEvent(
+  current: WorkSnapshotSection | null | undefined,
+  type: string,
+  payload: unknown,
+): WorkSnapshotSection | null {
+  const work = current ?? { planning: false, building: false, lastBuild: null };
+  const next = nextWork(work, type, payload);
+  const same = next.planning === work.planning && next.building === work.building && next.lastBuild === work.lastBuild;
+  return same ? (current ?? null) : next;
+}
+
+function nextWork(work: WorkSnapshotSection, type: string, payload: unknown): WorkSnapshotSection {
+  const record = isRecord(payload) ? payload : {};
+  if (type === "pipeline.stage") {
+    // "coding" is the build loop reporting itself, and discovery is the chat: neither is planning.
+    if (record.stage === "coding" || record.stage === "discovery") return work;
+    const done = record.stage === "stopped" || (record.stage === "plan_preview" && record.status === "complete");
+    return { ...work, planning: !done && record.status !== "failed" && record.status !== "stopped" };
+  }
+  if (type === "pipeline.failed" || type === "pipeline.plan_preview" || type === "pipeline.reopen_discovery") {
+    return { ...work, planning: false };
+  }
+  if (type === "build.task_started" || type === "build.wave_scheduled") return { ...work, building: true, lastBuild: null };
+  if (type === "build.completed") {
+    const ended = WorkSnapshotSectionSchema.shape.lastBuild.safeParse(record.status);
+    return { ...work, building: false, lastBuild: ended.success ? ended.data : work.lastBuild };
+  }
+  if (type === "build.paused") return { ...work, building: false, lastBuild: "paused" };
+  if (type === "build.stopped") return { ...work, building: false, lastBuild: "stopped" };
+  if (type === "build.failed") return { ...work, building: false, lastBuild: "failed" };
+  return work;
+}
+
+export function parseWorkSection(value: unknown): WorkSnapshotSection | null {
+  const parsed = WorkSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /**
  * Pipeline and build events are the only live signal for a real run, so flatten the latest one into
  * a small view model instead of dropping it (an ignored event left the top bar idle mid-build).
@@ -1133,7 +1380,14 @@ function readPipelineStatePatch(
   if (type === "pipeline.stage") {
     const status = typeof payload.status === "string" ? payload.status : "started";
     const nextPhase = status === "complete" && stage === "plan_preview" ? "plan_preview" : stage;
-    const nextPlanStatus: PlanSnapshotSection["status"] = stage === "plan_preview" && status === "complete" ? "ready" : "running";
+    const nextPlanStatus: PlanSnapshotSection["status"] =
+      stage === "stopped"
+        ? basePlan?.status === "rejected"
+          ? "rejected"
+          : "idle"
+        : stage === "plan_preview" && status === "complete"
+          ? "ready"
+          : "running";
     return {
       plan: basePlan
         ? { ...basePlan, status: nextPlanStatus, stage, error: null }
@@ -1141,7 +1395,6 @@ function readPipelineStatePatch(
       ...(current.projectInfo
         ? {
             projectInfo: { ...current.projectInfo, phase: nextPhase },
-            project: { ...current.project, branch: nextPhase },
           }
         : {}),
       ...(current.discovery ? { discovery: { ...current.discovery, phase: nextPhase } } : {}),
@@ -1163,13 +1416,7 @@ function readPipelineStatePatch(
             ...(failurePacketPath ? { failurePacketPath } : {}),
           }
         : emptyPlanSection("rejected", stage, message, failurePacketPath),
-      ...(current.projectInfo
-        ? {
-            projectInfo: { ...current.projectInfo, phase: "discovering" },
-            project: { ...current.project, branch: "discovering" },
-          }
-        : {}),
-      ...(current.discovery ? { discovery: { ...current.discovery, phase: "discovering" } } : {}),
+      // The phase keeps the stage that failed; the failure itself is in `plan`.
     };
   }
 
@@ -1184,7 +1431,6 @@ function readPipelineStatePatch(
       ...(current.projectInfo
         ? {
             projectInfo: { ...current.projectInfo, phase: "discovering" },
-            project: { ...current.project, branch: "discovering" },
           }
         : {}),
       ...(current.discovery ? { discovery: { ...current.discovery, phase: "discovering" } } : {}),
@@ -1199,7 +1445,6 @@ function readPipelineStatePatch(
       ...(current.projectInfo
         ? {
             projectInfo: { ...current.projectInfo, phase: "plan_preview" },
-            project: { ...current.project, branch: "plan_preview" },
           }
         : {}),
       ...(current.discovery ? { discovery: { ...current.discovery, phase: "plan_preview" } } : {}),
@@ -1207,4 +1452,9 @@ function readPipelineStatePatch(
   }
 
   return {};
+}
+
+export function parseGitSection(value: unknown): GitSnapshotSection | null {
+  const parsed = GitSnapshotSectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }

@@ -1431,3 +1431,11 @@
   max-width: 100%;
   height: auto;
 }
+
+.ef-canvas-updated {
+  margin-left: auto;
+  align-self: center;
+  font-size: 12px;
+  opacity: 0.7;
+  white-space: nowrap;
+}

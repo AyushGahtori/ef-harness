@@ -1,0 +1,101 @@
+import type { PatchSection } from "@ef-harness/shared-contracts";
+import type { GovernorSection, NeedsSection } from "@ef-harness/shared-contracts";
+import type { SqlDb } from "./databases.js";
+import { readBrownfieldXray } from "../brownfield/xray-service.js";
+import { readBoardProjection } from "../cockpit/board-projection.js";
+import type { BuildCoordinator } from "../execution/build-coordinator.js";
+import { ownerQuestions } from "../pipeline/owner-answers.js";
+import type { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
+import type { ActiveProjectRuntime, ActiveProjectSummary } from "../project/project-runtime.js";
+import { readCombinationSnapshot } from "../rpc/combination-snapshot.js";
+import type { SteeringHandler } from "../steering/steering-handler.js";
+
+/** What the section builders read for one project. */
+export interface SectionSources {
+  readonly runtime: ActiveProjectRuntime;
+  readonly summary: ActiveProjectSummary | null;
+  readonly boardDb: SqlDb;
+  readonly sectionDb: SqlDb;
+  readonly coordinator: BuildCoordinator;
+  readonly orchestrator: PipelineOrchestrator;
+  readonly steering: SteeringHandler;
+  readonly models: () => unknown;
+  readonly git: (workspaceDir: string) => Promise<unknown>;
+}
+
+export function projectSection(summary: ActiveProjectSummary | null): unknown {
+  if (!summary) return null;
+  return {
+    projectId: summary.projectId,
+    workItemId: summary.workItemId,
+    workspaceDir: summary.workspaceDir,
+    title: summary.title,
+    phase: summary.phase,
+    stateDbPath: summary.stateDbPath,
+    turnCount: summary.turnCount,
+    hasActiveCard: summary.hasActiveCard,
+  };
+}
+
+export function workSection(orchestrator: PipelineOrchestrator, coordinator: BuildCoordinator): unknown {
+  return {
+    planning: orchestrator.isRunning(),
+    building: coordinator.isRunning,
+    lastBuild: coordinator.lastRunResult?.status ?? null,
+  };
+}
+
+/** The governor only measures the computer while a build runs; outside one there is nothing to report. */
+export function governorSection(coordinator: BuildCoordinator): GovernorSection {
+  const live = coordinator.isRunning ? coordinator.liveCapacity : null;
+  return {
+    level: live?.pressure ?? null,
+    thinkingCap: live?.thinkingCap ?? null,
+    executionCap: live?.executionCap ?? null,
+  };
+}
+
+/** Open questions plus permission requests of coding tools that are running now. */
+export function needsSection(runtime: ActiveProjectRuntime, coordinator: BuildCoordinator): NeedsSection {
+  return {
+    questions: ownerQuestions(runtime.stateDb).map((item) => ({
+      id: item.id,
+      number: item.number,
+      kind: item.kind,
+      question: item.question,
+    })),
+    permissions: [...coordinator.permissionRelays.values()].flatMap((relay) => relay.pendingCards()),
+  };
+}
+
+export async function buildPatchSection(sources: SectionSources, section: PatchSection): Promise<unknown> {
+  const { runtime, coordinator, orchestrator } = sources;
+  switch (section) {
+    case "project":
+      return projectSection(sources.summary);
+    case "plan":
+      return orchestrator.planSnapshotSection(runtime);
+    case "planPreview":
+      return orchestrator.planPreviewSnapshotSection(runtime);
+    case "board":
+      return readBoardProjection(sources.boardDb, coordinator.boardLive(runtime.projectId));
+    case "work":
+      return workSection(orchestrator, coordinator);
+    case "runtime":
+      return coordinator.runtimeSnapshotSection(runtime);
+    case "governor":
+      return governorSection(coordinator);
+    case "inbox":
+      return needsSection(runtime, coordinator);
+    case "models":
+      return sources.models();
+    case "steering":
+      return sources.steering.steeringSnapshotSection(runtime);
+    case "combination":
+      return readCombinationSnapshot(sources.sectionDb, runtime.projectId);
+    case "git":
+      return runtime.workspaceDir ? await sources.git(runtime.workspaceDir) : null;
+    case "xray":
+      return readBrownfieldXray(runtime.stateDb);
+  }
+}

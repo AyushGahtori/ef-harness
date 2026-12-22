@@ -95,6 +95,18 @@ describe("swarm.events.since (RPC over the real swarm_events table)", () => {
     expect(wrapped).toEqual(direct);
   });
 
+  it("the daemon hub also reads an open project that is not in front", () => {
+    stateDb = openProjectStateDb({ projectId: PROJECT, rootDir: root.rootDir });
+    const hub = new SwarmHub({
+      resolveProject: () => null,
+      openStateDb: (projectId) => (projectId === PROJECT ? (stateDb as ProjectStateDb) : null),
+      publish: () => undefined,
+    });
+    expect(hub.rpcContext().resolveStateDb(PROJECT)).toBe(stateDb);
+    expect(hub.rpcContext().resolveStateDb("SomeOtherProject")).toBeNull();
+    hub.dispose();
+  });
+
   it("the daemon hub resolves only the active (open) project", () => {
     stateDb = openProjectStateDb({ projectId: PROJECT, rootDir: root.rootDir });
     const hub = new SwarmHub({ resolveProject: () => ({ projectId: PROJECT, stateDb: stateDb as ProjectStateDb }), publish: () => undefined });

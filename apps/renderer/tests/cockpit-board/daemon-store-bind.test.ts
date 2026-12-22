@@ -79,4 +79,23 @@ describe("daemon store board binding", () => {
     const { view } = createView([makeTask({ taskId: "local-only" })]);
     expect(view.healthSlots().every((slot) => slot.layoutShift === 0)).toBe(true);
   });
+
+  it("shows a live board change on the view the screens read (not only the old cockpit copy)", () => {
+    const clock = new ManualClock();
+    const store = new DaemonStore({ clock, initial: createDaemonSnapshot() });
+    const document = (state: string) => ({ revision: 1, tasks: [{ task: "T01", title: "Scaffold", state }], capacity: SAMPLE_CAPACITY });
+    store.applySections({ board: document("QUEUED") });
+    expect(store.view().board).toEqual(document("QUEUED"));
+    store.applySections({ board: document("ACCEPTED") });
+    expect(store.view().board).toEqual(document("ACCEPTED"));
+  });
+
+  it("puts a live board.snapshot event on the view", () => {
+    const clock = new ManualClock();
+    const store = new DaemonStore({ clock, initial: createDaemonSnapshot() });
+    const payload = { revision: 7, tasks: [], capacity: SAMPLE_CAPACITY };
+    store.ingest({ seq: 1, streamEpoch: "epoch-1", topic: "board", type: "board.snapshot", payload });
+    clock.flush();
+    expect(store.view().board).toEqual(payload);
+  });
 });

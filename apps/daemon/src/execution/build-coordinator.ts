@@ -126,6 +126,7 @@ import type { PermissionRelay } from "./permission-relay.js";
 export interface BuildCoordinatorEvent {
   readonly type:
     | "runtime.probed"
+    | "build.failed"
     | "build.runtime_relay"
     | "build.runtime_degraded"
     | "build.task_debug"
@@ -375,7 +376,12 @@ export class BuildCoordinator {
   paused = false;
   stopped = false;
   private runningPromise: Promise<BuildRunResult> | null = null;
+  /** The running build's governor limits, set at each scheduled wave; null outside a build. */
+  liveCapacity: { readonly thinkingCap: number; readonly executionCap: number; readonly pressure: "GREEN" | "YELLOW" | "ORANGE" | "RED" } | null = null;
+  private taskSpend: { readonly tail: UsageReceiptTail; readonly byTask: Map<string, number> } | null = null;
   lastRunResult: BuildRunResult | null = null;
+  /** Why the last build broke off before it could report a result; null when it did not. */
+  lastCrash: string | null = null;
   codingStartedAt: number | null = null;
 
   constructor(readonly opts: BuildCoordinatorOptions) {
@@ -434,6 +440,35 @@ export class BuildCoordinator {
 
   get isRunning(): boolean {
     return this.runningPromise !== null;
+  }
+
+  /** What the board cannot read from the project database. */
+  boardLive(projectId: string): { capacity: BuildCoordinator["liveCapacity"]; maxRetries: number; spendByTask: ReadonlyMap<string, number> } {
+    return {
+      capacity: this.isRunning ? this.liveCapacity : null,
+      maxRetries: Math.max(0, this.runOptions?.maxRetriesPerTask ?? 2),
+      spendByTask: this.spendByTask(projectId),
+    };
+  }
+
+  /** Recorded model cost per task of one project, from the usage receipts. */
+  private spendByTask(projectId: string): ReadonlyMap<string, number> {
+    const telemetry = this.opts.getTelemetry?.();
+    if (!telemetry) return new Map();
+    if (this.taskSpend?.tail.telemetry !== telemetry) this.taskSpend = { tail: new UsageReceiptTail(telemetry), byTask: new Map() };
+    const { tail, byTask } = this.taskSpend;
+    try {
+      for (const row of tail.readNew()) {
+        const key = `${row.project}\n${row.taskId}`;
+        byTask.set(key, (byTask.get(key) ?? 0) + row.costMicroUsd);
+      }
+    } catch {
+      return new Map();
+    }
+    const mine = new Map<string, number>();
+    const prefix = `${projectId}\n`;
+    for (const [key, spent] of byTask) if (key.startsWith(prefix)) mine.set(key.slice(prefix.length), spent);
+    return mine;
   }
 
   get isPaused(): boolean {
@@ -551,11 +586,17 @@ export class BuildCoordinator {
     this.stopped = false;
     this.persistControlMeta(runtime.stateDb, { paused: false, stopped: false });
 
-    const runPromise = this.executeBuildLoop(runtime, options).finally(() => {
-      if (this.runningPromise === runPromise) {
-        this.runningPromise = null;
-      }
-    });
+    this.lastCrash = null;
+    const runPromise: Promise<BuildRunResult> = this.executeBuildLoop(runtime, options)
+      .catch((error: unknown) => {
+        this.lastCrash = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+        if (this.runningPromise === runPromise) this.runningPromise = null;
+        this.emit([{ type: "build.failed", payload: { reason: this.lastCrash, timestamp: this.now() } }]);
+        throw error;
+      })
+      .finally(() => {
+        if (this.runningPromise === runPromise) this.runningPromise = null;
+      });
     this.runningPromise = runPromise;
     return runPromise;
   }

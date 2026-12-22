@@ -1,4 +1,5 @@
 import { GEMINI_INVOCATION, GEMINI_POLICY_NOTICE, siwcPreviewConstraints } from "./compliance-policy-locks.js";
+import { OPENCODE_CHAT_MIN_VERSION } from "@ef-harness/shared-contracts";
 import type { CliFloor, PolicyModel, PolicyRoute, UnsignedProviderPolicy } from "./types.js";
 
 const PUBLISHED_AT = "2026-11-17T00:00:00.000Z";
@@ -133,7 +134,7 @@ export function bundledPolicyUnsigned(): UnsignedProviderPolicy {
         },
       ]),
       floor("cursor-agent", "1.0.0", []),
-      floor("opencode", "0.5.0", []),
+      floor("opencode", OPENCODE_CHAT_MIN_VERSION, []),
       floor("gemini", "0.20.0", []),
     ],
     models: [

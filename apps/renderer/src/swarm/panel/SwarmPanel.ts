@@ -107,7 +107,7 @@ export function SwarmPanel(props: SwarmPanelProps) {
               "◧",
             ),
       ),
-      h("p", { className: "swarm-muted swarm-summary" }, `${String(totals.done)} of ${String(totals.total)} tasks done`),
+      h("p", { className: "swarm-muted swarm-summary" }, `${String(totals.done)} of ${String(totals.total)} started tasks done`),
     ),
     h(Timeline, { ui, actions }),
     h(Tabs, { model, active: ui.activeTab, onSelect: actions.setTab }),

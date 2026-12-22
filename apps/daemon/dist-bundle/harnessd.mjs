@@ -68,7 +68,7 @@ function resolveRuntimeLimits(raw) {
   let delays = DEFAULT_RUNTIME_LIMITS.gatewayRetryDelaysMs;
   if (parsed.gatewayRetryDelaysMs !== void 0) {
     const value = parsed.gatewayRetryDelaysMs;
-    if (!Array.isArray(value) || !value.every((item) => typeof item === "number" && Number.isFinite(item) && item >= 0)) {
+    if (!Array.isArray(value) || !value.every((item2) => typeof item2 === "number" && Number.isFinite(item2) && item2 >= 0)) {
       throw new RuntimeLimitsError("gatewayRetryDelaysMs must be an array of non-negative numbers");
     }
     delays = Object.freeze([...value]);
@@ -142,8 +142,8 @@ var init_local_redactor = __esm({
         if (secret.length >= 8)
           this.secrets.add(secret);
       }
-      redact(text8) {
-        let next = text8;
+      redact(text10) {
+        let next = text10;
         const ordered = [...this.secrets].sort((left, right) => right.length - left.length);
         for (const secret of ordered) {
           if (secret.length < 8 || !next.includes(secret))
@@ -191,16 +191,16 @@ import { canonicalizeJson } from "@ef-harness/shared-contracts";
 function serializeForPrompt(value) {
   return canonicalizeJson(value);
 }
-function findVolatileText(text8) {
+function findVolatileText(text10) {
   for (const { name, pattern: pattern2 } of VOLATILE_PATTERNS) {
-    const match = pattern2.exec(text8);
+    const match = pattern2.exec(text10);
     if (match !== null)
-      return { name, excerpt: text8.slice(match.index, match.index + 40) };
+      return { name, excerpt: text10.slice(match.index, match.index + 40) };
   }
   return null;
 }
-function assertNoVolatileText(text8, where) {
-  const hit = findVolatileText(text8);
+function assertNoVolatileText(text10, where) {
+  const hit = findVolatileText(text10);
   if (hit !== null) {
     throw new Error(`Volatile text (${hit.name}) in stable prompt part: ${where}`);
   }
@@ -222,8 +222,8 @@ var init_prompt_serialize = __esm({
 
 // dist/models/model-session-store.js
 import { createHash as createHash3, randomUUID } from "node:crypto";
-function sha256Hex(text8) {
-  return createHash3("sha256").update(text8).digest("hex");
+function sha256Hex(text10) {
+  return createHash3("sha256").update(text10).digest("hex");
 }
 function num(value) {
   return value === null || value === void 0 ? void 0 : Number(value);
@@ -573,12 +573,12 @@ function activityEventPayload(event) {
 }
 function dispatchLiveActivity(input) {
   input.buffer.applyEvent(input.event);
-  const item = { type: input.event.type, payload: activityEventPayload(input.event) };
+  const item2 = { type: input.event.type, payload: activityEventPayload(input.event) };
   const ephemeral = input.opts?.ephemeral === true || input.event.type === "model.thinking.delta" || input.projectMode !== "readwrite";
   if (ephemeral)
-    input.broadcast(item);
+    input.broadcast(item2);
   else
-    input.persist(item);
+    input.persist(item2);
 }
 function snapshotThinkingBlocks(blocks) {
   const completedIds = blocks.filter((block) => block.status !== "thinking").map((block) => block.callId);
@@ -587,14 +587,14 @@ function snapshotThinkingBlocks(blocks) {
   const textById = /* @__PURE__ */ new Map();
   for (const block of [...blocks].reverse()) {
     const cap = Math.min(budget, block.status === "thinking" ? 32e3 : recent.has(block.callId) ? 8e3 : 2e3);
-    let text8 = block.reasoningText;
-    if (text8.length > cap) {
-      const tail = text8.slice(-Math.max(0, cap));
-      text8 = block.status === "thinking" || cap === 0 ? tail : `\u2026 [earlier thinking trimmed for snapshot] \u2026
+    let text10 = block.reasoningText;
+    if (text10.length > cap) {
+      const tail = text10.slice(-Math.max(0, cap));
+      text10 = block.status === "thinking" || cap === 0 ? tail : `\u2026 [earlier thinking trimmed for snapshot] \u2026
 ${tail}`.slice(-cap);
     }
-    budget = Math.max(0, budget - text8.length);
-    textById.set(block.callId, text8);
+    budget = Math.max(0, budget - text10.length);
+    textById.set(block.callId, text10);
   }
   return blocks.map((block) => ({ ...block, reasoningText: textById.get(block.callId) ?? "" }));
 }
@@ -610,7 +610,7 @@ function blankStages() {
 function blankProject() {
   return { stages: blankStages(), thinkingBlocks: [], createdFiles: [] };
 }
-var THINKING_DELTA_CHAR_FLUSH, THINKING_DELTA_INTERVAL_MS, THINKING_TEXT_CAP, THINKING_BLOCK_CAP, SNAPSHOT_THINKING_TOTAL_CHAR_BUDGET, CREATED_FILE_CAP, LIVE_PIPELINE_STAGES, THINKING_STAGES, LiveActivityBuffer;
+var THINKING_DELTA_CHAR_FLUSH, THINKING_DELTA_INTERVAL_MS, THINKING_TEXT_CAP, THINKING_BLOCK_CAP, SNAPSHOT_THINKING_TOTAL_CHAR_BUDGET, CREATED_FILE_CAP, LIVE_PIPELINE_STAGES, THINKING_STAGES, PLANNING_STEPS, LiveActivityBuffer;
 var init_live_activity = __esm({
   "dist/diagnostics/live-activity.js"() {
     "use strict";
@@ -629,6 +629,7 @@ var init_live_activity = __esm({
       "coding"
     ];
     THINKING_STAGES = /* @__PURE__ */ new Set([...LIVE_PIPELINE_STAGES, "audit", "chat"]);
+    PLANNING_STEPS = ["spec_expansion", "research", "architecture", "planning"];
     LiveActivityBuffer = class {
       projects = /* @__PURE__ */ new Map();
       timelinePaths = /* @__PURE__ */ new Map();
@@ -662,7 +663,7 @@ var init_live_activity = __esm({
       }
       applyEvent(event, fromDisk = false) {
         const projectId = event.payload.projectId;
-        if (projectId.length === 0)
+        if (projectId.length === 0 || event.type === "model.answer.checked")
           return;
         const project = this.project(projectId);
         if (event.type === "model.thinking.started")
@@ -692,12 +693,28 @@ var init_live_activity = __esm({
         if (projectId.length === 0 || !isLivePipelineStage(stageName))
           return;
         const project = this.project(projectId);
-        const stage = project.stages.find((item) => item.stage === stageName);
+        const stage = project.stages.find((item2) => item2.stage === stageName);
         if (!stage)
           return;
         const elapsed = typeof payload.elapsedMs === "number" && Number.isFinite(payload.elapsedMs) ? Math.max(0, payload.elapsedMs) : null;
+        if (rawStatus === "started") {
+          const at2 = PLANNING_STEPS.indexOf(stageName);
+          for (const later of project.stages) {
+            if (at2 < 0 || PLANNING_STEPS.indexOf(later.stage) <= at2 || later.status !== "running")
+              continue;
+            later.status = "failed";
+            later.completedAt = this.now();
+            later.elapsedMs = later.startedAt !== null ? Math.max(0, later.completedAt - later.startedAt) : 0;
+          }
+        }
         if (rawStatus === "started" || rawStatus === "running") {
-          if (stage.status === "pending" || stage.startedAt === null) {
+          const again = rawStatus === "started" && (stage.status === "completed" || stage.status === "failed");
+          if (again) {
+            const ended = { status: stage.status, startedAt: stage.startedAt, completedAt: stage.completedAt, elapsedMs: stage.elapsedMs };
+            stage.earlier = [...stage.earlier ?? [], ended].slice(-5);
+            stage.attempt = (stage.attempt ?? 1) + 1;
+          }
+          if (again || stage.status === "pending" || stage.startedAt === null) {
             stage.status = "running";
             stage.startedAt = this.now();
             stage.completedAt = null;
@@ -712,6 +729,13 @@ var init_live_activity = __esm({
           stage.elapsedMs = elapsed ?? (stage.startedAt !== null ? Math.max(0, completedAt - stage.startedAt) : 0);
           if (stage.startedAt === null)
             stage.startedAt = completedAt - (stage.elapsedMs ?? 0);
+          return;
+        }
+        if (rawStatus === "stopped") {
+          stage.status = "pending";
+          stage.startedAt = null;
+          stage.completedAt = null;
+          stage.elapsedMs = elapsed;
           return;
         }
         if (rawStatus === "failed" || rawStatus === "error") {
@@ -775,7 +799,7 @@ var init_live_activity = __esm({
         return created;
       }
       applyStarted(project, payload) {
-        const stage = isLivePipelineStage(payload.stage) ? project.stages.find((item) => item.stage === payload.stage) : void 0;
+        const stage = isLivePipelineStage(payload.stage) ? project.stages.find((item2) => item2.stage === payload.stage) : void 0;
         if (stage && stage.status === "pending") {
           stage.status = "running";
           stage.startedAt = payload.startedAt;
@@ -803,7 +827,7 @@ var init_live_activity = __esm({
         }
       }
       applyDelta(project, payload) {
-        const block = project.thinkingBlocks.find((item) => item.callId === payload.callId);
+        const block = project.thinkingBlocks.find((item2) => item2.callId === payload.callId);
         if (!block || block.status !== "thinking")
           return;
         if (payload.textDelta.length > 0) {
@@ -819,12 +843,12 @@ var init_live_activity = __esm({
           block.outputChars = Math.max(0, payload.outputChars);
         }
         block.elapsedMs = Math.max(0, payload.elapsedMs);
-        const stage = isLivePipelineStage(payload.stage) ? project.stages.find((item) => item.stage === payload.stage) : void 0;
+        const stage = isLivePipelineStage(payload.stage) ? project.stages.find((item2) => item2.stage === payload.stage) : void 0;
         if (stage && stage.status === "running")
           stage.elapsedMs = block.elapsedMs;
       }
       applyCompleted(project, payload) {
-        const block = project.thinkingBlocks.find((item) => item.callId === payload.callId);
+        const block = project.thinkingBlocks.find((item2) => item2.callId === payload.callId);
         if (!block)
           return;
         block.status = payload.status === "failed" ? "failed" : "completed";
@@ -909,12 +933,13 @@ function rejectPastedConnectionKey(rawKey) {
 function describeReadFailure(error) {
   return (error instanceof Error ? error.message : String(error)).slice(0, 240);
 }
-async function readNewestEnabledProviderKey(ctx) {
+async function readNewestEnabledProviderKey(ctx, preferredProvider) {
   let latest;
   try {
     const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
     const enabled = connections.list().filter((row) => row.enabled);
-    latest = enabled.sort((left, right) => right.createdAt - left.createdAt)[0];
+    const matching = preferredProvider ? enabled.filter((row) => row.provider === preferredProvider) : enabled;
+    latest = matching.sort((left, right) => right.createdAt - left.createdAt)[0];
   } catch (error) {
     throw new SavedProviderKeyUnavailableError(describeReadFailure(error));
   }
@@ -924,13 +949,13 @@ async function readNewestEnabledProviderKey(ctx) {
   let apiKey;
   try {
     const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
-    const vault3 = new WindowsDpapiSecretsVault({
+    const vault4 = new WindowsDpapiSecretsVault({
       global: ctx.broker,
       state: ctx.project,
       vaultDir: path3.join(ctx.profileDir, "vault")
     });
     const manager = new ApiConnectionManager({
-      vault: new BrokerKeyVault(vault3, "m1"),
+      vault: new BrokerKeyVault(vault4, "m1"),
       connections,
       ledger: new LocalBudgetLedger(),
       validator: new ZeroTokenApiKeyValidator({
@@ -959,14 +984,14 @@ async function saveConnectionKey(ctx, params2) {
   const rejected = rejectPastedConnectionKey(rawKey);
   if (rejected)
     return rejected;
-  const vault3 = new WindowsDpapiSecretsVault({
+  const vault4 = new WindowsDpapiSecretsVault({
     global: ctx.broker,
     state: ctx.project,
     vaultDir: path3.join(ctx.profileDir, "vault")
   });
   const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
   const manager = new ApiConnectionManager({
-    vault: new BrokerKeyVault(vault3, params2.projectId),
+    vault: new BrokerKeyVault(vault4, params2.projectId),
     connections,
     ledger: new LocalBudgetLedger(),
     validator: new ZeroTokenApiKeyValidator({
@@ -1132,8 +1157,8 @@ var init_usage_and_keys = __esm({
     BrokerKeyVault = class {
       vault;
       projectId;
-      constructor(vault3, projectId) {
-        this.vault = vault3;
+      constructor(vault4, projectId) {
+        this.vault = vault4;
         this.projectId = projectId;
       }
       async storeSecret(input) {
@@ -1188,7 +1213,7 @@ var init_usage_and_keys = __esm({
 import { spawn as spawn3 } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 var init_ast_grep = __esm({
   "../../packages/completeness-gate/dist/ast-scanners/ast-grep.js"() {
     "use strict";
@@ -1258,16 +1283,16 @@ function languageOf(file) {
 function isTypeScriptFamily(language) {
   return language === "typescript" || language === "javascript" || language === "tsx" || language === "jsx";
 }
-function splitLines(text8) {
-  if (text8.length === 0)
+function splitLines(text10) {
+  if (text10.length === 0)
     return [];
-  const parts = text8.split(/\r?\n/);
+  const parts = text10.split(/\r?\n/);
   if (parts.length > 0 && parts[parts.length - 1] === "")
     parts.pop();
   return parts;
 }
-function lineCount(text8) {
-  return splitLines(text8).length;
+function lineCount(text10) {
+  return splitLines(text10).length;
 }
 var init_paths = __esm({
   "../../packages/completeness-gate/dist/ast-scanners/paths.js"() {
@@ -1276,12 +1301,12 @@ var init_paths = __esm({
 });
 
 // ../../packages/completeness-gate/dist/ast-scanners/locate.js
-function positionAt(text8, index) {
+function positionAt(text10, index) {
   let line = 1;
   let column = 1;
-  const end = Math.min(index, text8.length);
+  const end = Math.min(index, text10.length);
   for (let i73 = 0; i73 < end; i73 += 1) {
-    const ch = text8[i73];
+    const ch = text10[i73];
     if (ch === "\n") {
       line += 1;
       column = 1;
@@ -1293,8 +1318,8 @@ function positionAt(text8, index) {
   }
   return { line, column };
 }
-function lineText(text8, line) {
-  const lines2 = text8.split(/\r?\n/);
+function lineText(text10, line) {
+  const lines2 = text10.split(/\r?\n/);
   return lines2[line - 1] ?? "";
 }
 function makeFinding(input) {
@@ -1377,20 +1402,20 @@ function stringLiteralValue(expression) {
   return void 0;
 }
 function collectComments(sourceFile) {
-  const text8 = sourceFile.getFullText();
+  const text10 = sourceFile.getFullText();
   const comments = [];
   const seen = /* @__PURE__ */ new Set();
-  const add = (range) => {
+  const add2 = (range) => {
     if (!range || seen.has(range.pos))
       return;
     seen.add(range.pos);
     comments.push(range);
   };
   const visit = (node) => {
-    for (const range of ts.getLeadingCommentRanges(text8, node.pos) ?? [])
-      add(range);
-    for (const range of ts.getTrailingCommentRanges(text8, node.end) ?? [])
-      add(range);
+    for (const range of ts.getLeadingCommentRanges(text10, node.pos) ?? [])
+      add2(range);
+    for (const range of ts.getTrailingCommentRanges(text10, node.end) ?? [])
+      add2(range);
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
@@ -1446,44 +1471,44 @@ function scanJsxDeadControls(file, sourceFile) {
   visit(sourceFile);
   return findings;
 }
-function scanTextDeadControls(file, text8) {
+function scanTextDeadControls(file, text10) {
   const findings = [];
-  for (const match of text8.matchAll(EMPTY_ARROW)) {
+  for (const match of text10.matchAll(EMPTY_ARROW)) {
     const name = match[1] ?? "handler";
     findings.push(findingAt({
       ruleId: "dead-ui-control",
       severity: "hard",
       file,
-      text: text8,
+      text: text10,
       index: match.index ?? 0,
       message: `${name} is wired to an empty function.`,
       remediation: "Point the control at a real handler."
     }));
   }
-  for (const match of text8.matchAll(HREF_HASH)) {
+  for (const match of text10.matchAll(HREF_HASH)) {
     findings.push(findingAt({
       ruleId: "dead-ui-control",
       severity: "hard",
       file,
-      text: text8,
+      text: text10,
       index: match.index ?? 0,
       message: 'Anchor uses href="#".',
       remediation: "Use a real URL or a button with a handler."
     }));
   }
-  for (const match of text8.matchAll(HREF_VOID)) {
+  for (const match of text10.matchAll(HREF_VOID)) {
     findings.push(findingAt({
       ruleId: "dead-ui-control",
       severity: "hard",
       file,
-      text: text8,
+      text: text10,
       index: match.index ?? 0,
       message: 'Anchor uses href="javascript:void(0)".',
       remediation: "Use a real URL or a button with a handler."
     }));
   }
   if (languageLooksLikeHtml(file))
-    findings.push(...scanHtmlStructure(file, text8));
+    findings.push(...scanHtmlStructure(file, text10));
   return findings;
 }
 function inspectOpening(file, sourceFile, element) {
@@ -1594,8 +1619,8 @@ function jsxFinding(file, sourceFile, node, message, remediation) {
 function languageLooksLikeHtml(file) {
   return file.toLowerCase().endsWith(".html") || file.toLowerCase().endsWith(".htm");
 }
-function scanHtmlStructure(file, text8) {
-  const tags2 = readHtmlTags(text8);
+function scanHtmlStructure(file, text10) {
+  const tags2 = readHtmlTags(text10);
   const findings = [];
   const stack = [];
   for (const tag of tags2) {
@@ -1614,7 +1639,7 @@ function scanHtmlStructure(file, text8) {
         ruleId: "dead-ui-control",
         severity: "hard",
         file,
-        text: text8,
+        text: text10,
         index: tag.start,
         message: "Form has no onSubmit handler and no action.",
         remediation: "Add onSubmit or a non-empty action."
@@ -1625,7 +1650,7 @@ function scanHtmlStructure(file, text8) {
         ruleId: "dead-ui-control",
         severity: "hard",
         file,
-        text: text8,
+        text: text10,
         index: tag.start,
         message: 'Button inside a form has neither onClick nor type="submit".',
         remediation: 'Set type="submit" or a real onClick handler.'
@@ -1654,10 +1679,10 @@ function htmlButtonIsLive(tag) {
     return false;
   return !/\(\s*\)\s*=>\s*\{\s*\}/.test(onClick);
 }
-function readHtmlTags(text8) {
+function readHtmlTags(text10) {
   const tags2 = [];
   const expression = /<\/?([a-zA-Z][\w:-]*)\b([^>]*)>/g;
-  for (const match of text8.matchAll(expression)) {
+  for (const match of text10.matchAll(expression)) {
     const name = (match[1] ?? "").toLowerCase();
     const rawAttributes = match[2] ?? "";
     const selfClosing = rawAttributes.trim().endsWith("/") || name.startsWith("/");
@@ -1779,15 +1804,15 @@ var init_diff_load = __esm({
 });
 
 // ../../packages/completeness-gate/dist/ast-scanners/elision.js
-function scanElision(file, text8) {
+function scanElision(file, text10) {
   const findings = [];
   for (const pattern2 of ELISION_PATTERNS) {
-    for (const match of text8.matchAll(pattern2.expression)) {
+    for (const match of text10.matchAll(pattern2.expression)) {
       findings.push(findingAt({
         ruleId: "elision-placeholder",
         severity: "hard",
         file,
-        text: text8,
+        text: text10,
         index: match.index ?? 0,
         message: pattern2.message,
         remediation: "Write the real file contents. Do not leave an elision placeholder in the candidate."
@@ -1894,11 +1919,11 @@ var init_terms = __esm({
 
 // ../../packages/completeness-gate/dist/ast-scanners/markers.js
 import ts3 from "typescript";
-function scanMarkersInText(file, text8, auditContext, searchable = text8) {
-  return scanMarkerSpan(file, text8, searchable, 0, auditContext);
+function scanMarkersInText(file, text10, auditContext, searchable = text10) {
+  return scanMarkerSpan(file, text10, searchable, 0, auditContext);
 }
 function scanTypeScriptMarkers(file, sourceFile, auditContext) {
-  const text8 = sourceFile.getFullText();
+  const text10 = sourceFile.getFullText();
   const findings = [];
   const recorded = [];
   const absorb = (scan2) => {
@@ -1906,19 +1931,19 @@ function scanTypeScriptMarkers(file, sourceFile, auditContext) {
     recorded.push(...scan2.recordedDeferralIds);
   };
   for (const comment of collectComments(sourceFile)) {
-    absorb(scanMarkerSpan(file, text8, text8.slice(comment.pos, comment.end), comment.pos, auditContext));
+    absorb(scanMarkerSpan(file, text10, text10.slice(comment.pos, comment.end), comment.pos, auditContext));
   }
   const visit = (node) => {
     if (ts3.isJsxText(node)) {
-      absorb(scanMarkerSpan(file, text8, node.getText(sourceFile), node.getStart(sourceFile), auditContext));
+      absorb(scanMarkerSpan(file, text10, node.getText(sourceFile), node.getStart(sourceFile), auditContext));
     }
     if (isScannedString(node)) {
-      absorb(scanMarkerSpan(file, text8, node.text, node.getStart(sourceFile), auditContext));
+      absorb(scanMarkerSpan(file, text10, node.text, node.getStart(sourceFile), auditContext));
     }
     if (ts3.isTemplateExpression(node)) {
-      absorb(scanMarkerSpan(file, text8, node.head.text, node.head.getStart(sourceFile), auditContext));
+      absorb(scanMarkerSpan(file, text10, node.head.text, node.head.getStart(sourceFile), auditContext));
       for (const span of node.templateSpans) {
-        absorb(scanMarkerSpan(file, text8, span.literal.text, span.literal.getStart(sourceFile), auditContext));
+        absorb(scanMarkerSpan(file, text10, span.literal.text, span.literal.getStart(sourceFile), auditContext));
       }
     }
     ts3.forEachChild(node, visit);
@@ -2042,18 +2067,18 @@ function scanVisibleExampleBranches(file, sourceFile, literals) {
   visit(sourceFile);
   return findings;
 }
-function scanTextVisibleExamples(file, text8, literals) {
+function scanTextVisibleExamples(file, text10, literals) {
   const findings = [];
   for (const example of unquotedExamples(literals)) {
     const expression = new RegExp(`\\b(?:if|while)\\s*\\([^\\n]*===?\\s*(['"\`])${escapeRegExp(example)}\\1`, "g");
-    for (const match of text8.matchAll(expression)) {
+    for (const match of text10.matchAll(expression)) {
       findings.push(makeFinding({
         ruleId: "visible-example-special-case",
         severity: "soft",
         file,
-        line: lineOf(text8, match.index ?? 0),
+        line: lineOf(text10, match.index ?? 0),
         column: 1,
-        snippet: lineText2(text8, lineOf(text8, match.index ?? 0)),
+        snippet: lineText2(text10, lineOf(text10, match.index ?? 0)),
         message: `Branch compares against visible example ${JSON.stringify(example)}.`,
         remediation: "Implement the rule for the whole input domain, not one visible example."
       }));
@@ -2091,8 +2116,8 @@ function maxCyclomatic(sourceFile) {
   visit(sourceFile);
   return sawFunction ? max : roughCyclomatic(sourceFile.getFullText());
 }
-function roughCyclomatic(text8) {
-  const hits = text8.match(/\b(?:if|for|while|case|catch)\b|&&|\|\|/g);
+function roughCyclomatic(text10) {
+  const hits = text10.match(/\b(?:if|for|while|case|catch)\b|&&|\|\|/g);
   return 1 + (hits?.length ?? 0);
 }
 function complexityIsFarBelow(maxComplexity, mustCount) {
@@ -2169,16 +2194,16 @@ function specialCaseFinding(file, sourceFile, node, literal) {
     remediation: "Implement the rule for the whole input domain, not one visible example."
   });
 }
-function lineOf(text8, index) {
+function lineOf(text10, index) {
   let line = 1;
-  for (let i73 = 0; i73 < index && i73 < text8.length; i73 += 1) {
-    if (text8[i73] === "\n")
+  for (let i73 = 0; i73 < index && i73 < text10.length; i73 += 1) {
+    if (text10[i73] === "\n")
       line += 1;
   }
   return line;
 }
-function lineText2(text8, line) {
-  return text8.split(/\r?\n/)[line - 1] ?? "";
+function lineText2(text10, line) {
+  return text10.split(/\r?\n/)[line - 1] ?? "";
 }
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2431,7 +2456,7 @@ function swallowAllowed(node, conventions, produces) {
     return false;
   if ((conventions.cleanupHelperNames ?? []).includes(name))
     return true;
-  const symbol = produces.find((item) => item.name === name);
+  const symbol = produces.find((item2) => item2.name === name);
   return symbol?.allowsSwallowedErrors === true;
 }
 function enclosingFunctionName(node) {
@@ -2541,22 +2566,22 @@ function scanReducedFile(file, auditContext, options) {
     complexity: roughCyclomatic(file.content)
   };
 }
-function scanTextStubs(file, text8, auditContext, language) {
+function scanTextStubs(file, text10, auditContext, language) {
   const findings = [];
   for (const symbol of auditContext.brief.produces) {
     if (symbol.kind === "constant")
       continue;
-    if (!textIncludesName(text8, symbol.name))
+    if (!textIncludesName(text10, symbol.name))
       continue;
     const trivialReturn = symbol.allowsConstantReturn === true;
     const trivialEmpty = symbol.allowsEmptyReturn === true;
-    if (matchesStub(text8, symbol.name, language, { trivialReturn, trivialEmpty })) {
-      const index = text8.search(new RegExp(`\\b${escapeRegExp2(symbol.name)}\\b`));
+    if (matchesStub(text10, symbol.name, language, { trivialReturn, trivialEmpty })) {
+      const index = text10.search(new RegExp(`\\b${escapeRegExp2(symbol.name)}\\b`));
       findings.push(findingAt({
         ruleId: "stub-body",
         severity: "hard",
         file,
-        text: text8,
+        text: text10,
         index: index < 0 ? 0 : index,
         message: `Contract symbol ${symbol.name} has a trivial stub body.`,
         remediation: "Implement the contract operation. A constant or empty return is allowed only when the contract declares it."
@@ -2565,7 +2590,7 @@ function scanTextStubs(file, text8, auditContext, language) {
   }
   return findings;
 }
-function matchesStub(text8, name, language, allowed) {
+function matchesStub(text10, name, language, allowed) {
   const escaped = escapeRegExp2(name);
   const patterns = [];
   if (!allowed.trivialEmpty) {
@@ -2593,7 +2618,7 @@ function matchesStub(text8, name, language, allowed) {
   }
   patterns.push(new RegExp(String.raw`\b(?:function\s+${escaped}\s*\([^)]*\)|${escaped}\s*=\s*(?:async\s*)?\([^)]*\))\s*(?:=>)?\s*\{?\s*throw\s+new\s+Error\s*\(\s*(['"\`])([\s\S]*?)\1`));
   return patterns.some((pattern2) => {
-    const match = pattern2.exec(text8);
+    const match = pattern2.exec(text10);
     if (!match)
       return false;
     const thrown = match[2];
@@ -2602,7 +2627,7 @@ function matchesStub(text8, name, language, allowed) {
     return true;
   });
 }
-function scanTextSwallowed(file, text8, auditContext, language) {
+function scanTextSwallowed(file, text10, auditContext, language) {
   const findings = [];
   const patterns = [
     /catch\s*(?:\([^)]*\))?\s*\{\s*\}/g,
@@ -2620,15 +2645,15 @@ function scanTextSwallowed(file, text8, auditContext, language) {
     patterns.push(/catch\s*(?:\([^)]*\))?\s*\{\s*console\.(?:log|error)\s*\([^)]*\)\s*;?\s*\}/g);
   }
   for (const pattern2 of patterns) {
-    for (const match of text8.matchAll(pattern2)) {
+    for (const match of text10.matchAll(pattern2)) {
       const index = match.index ?? 0;
-      if (cleanupOwns(text8, index, auditContext))
+      if (cleanupOwns(text10, index, auditContext))
         continue;
       findings.push(findingAt({
         ruleId: "swallowed-error",
         severity: "hard",
         file,
-        text: text8,
+        text: text10,
         index,
         message: "Error is swallowed instead of being surfaced.",
         remediation: "Rethrow, return a structured error, or surface it."
@@ -2637,33 +2662,33 @@ function scanTextSwallowed(file, text8, auditContext, language) {
   }
   return findings;
 }
-function cleanupOwns(text8, index, auditContext) {
+function cleanupOwns(text10, index, auditContext) {
   const names = auditContext.conventions.cleanupHelperNames ?? [];
   if (names.length === 0)
     return false;
-  const prefix = text8.slice(0, index);
+  const prefix = text10.slice(0, index);
   const matches = [...prefix.matchAll(/\b(?:function|def|fn|func)\s+([A-Za-z_]\w*)/g)];
   const name = matches.length > 0 ? matches[matches.length - 1]?.[1] : void 0;
   return name !== void 0 && names.includes(name);
 }
-function markerSpans(text8, language) {
+function markerSpans(text10, language) {
   if (language === "html")
-    return htmlSpans(text8);
+    return htmlSpans(text10);
   if (language === "python")
-    return pythonSpans(text8);
-  return genericSpans(text8, language !== "go" && language !== "rust");
+    return pythonSpans(text10);
+  return genericSpans(text10, language !== "go" && language !== "rust");
 }
-function maskOutsideSpans(text8, spans) {
-  const keep = new Array(text8.length).fill(false);
+function maskOutsideSpans(text10, spans) {
+  const keep = new Array(text10.length).fill(false);
   for (const span of spans) {
     const start = Math.max(0, span.start);
-    const end = Math.min(text8.length, span.end);
+    const end = Math.min(text10.length, span.end);
     for (let index = start; index < end; index += 1)
       keep[index] = true;
   }
   let masked = "";
-  for (let index = 0; index < text8.length; index += 1) {
-    const ch = text8[index] ?? "";
+  for (let index = 0; index < text10.length; index += 1) {
+    const ch = text10[index] ?? "";
     if (ch === "\n" || ch === "\r" || keep[index])
       masked += ch;
     else
@@ -2671,49 +2696,49 @@ function maskOutsideSpans(text8, spans) {
   }
   return masked;
 }
-function htmlSpans(text8) {
+function htmlSpans(text10) {
   const spans = [];
-  for (const match of text8.matchAll(/<!--[\s\S]*?-->/g)) {
+  for (const match of text10.matchAll(/<!--[\s\S]*?-->/g)) {
     spans.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
   }
-  for (const match of text8.matchAll(/=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)) {
+  for (const match of text10.matchAll(/=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)) {
     const value = match[1] ?? "";
     const start = (match.index ?? 0) + match[0].length - value.length;
     spans.push({ start, end: start + value.length });
   }
   let cursor2 = 0;
-  for (const match of text8.matchAll(/<[^>]+>/g)) {
+  for (const match of text10.matchAll(/<[^>]+>/g)) {
     const start = match.index ?? 0;
     if (start > cursor2)
       spans.push({ start: cursor2, end: start });
     cursor2 = start + match[0].length;
   }
-  if (cursor2 < text8.length)
-    spans.push({ start: cursor2, end: text8.length });
+  if (cursor2 < text10.length)
+    spans.push({ start: cursor2, end: text10.length });
   return spans;
 }
-function pythonSpans(text8) {
+function pythonSpans(text10) {
   const spans = [];
   let index = 0;
-  while (index < text8.length) {
-    if (text8.startsWith('"""', index) || text8.startsWith("'''", index)) {
-      const quote = text8.slice(index, index + 3);
+  while (index < text10.length) {
+    if (text10.startsWith('"""', index) || text10.startsWith("'''", index)) {
+      const quote = text10.slice(index, index + 3);
       const start = index;
-      const end = text8.indexOf(quote, index + 3);
-      index = end === -1 ? text8.length : end + 3;
+      const end = text10.indexOf(quote, index + 3);
+      index = end === -1 ? text10.length : end + 3;
       spans.push({ start, end: index });
       continue;
     }
-    const ch = text8[index];
+    const ch = text10[index];
     if (ch === "#") {
       const start = index;
-      while (index < text8.length && text8[index] !== "\n")
+      while (index < text10.length && text10[index] !== "\n")
         index += 1;
       spans.push({ start, end: index });
       continue;
     }
     if (ch === '"' || ch === "'") {
-      const span = readQuoted(text8, index, ch);
+      const span = readQuoted(text10, index, ch);
       spans.push(span);
       index = span.end;
       continue;
@@ -2722,15 +2747,15 @@ function pythonSpans(text8) {
   }
   return spans;
 }
-function genericSpans(text8, hashComments) {
+function genericSpans(text10, hashComments) {
   const spans = [];
   let index = 0;
-  while (index < text8.length) {
-    const ch = text8[index];
-    const next = text8[index + 1];
+  while (index < text10.length) {
+    const ch = text10[index];
+    const next = text10[index + 1];
     if (ch === "/" && next === "/") {
       const start = index;
-      while (index < text8.length && text8[index] !== "\n")
+      while (index < text10.length && text10[index] !== "\n")
         index += 1;
       spans.push({ start, end: index });
       continue;
@@ -2738,21 +2763,21 @@ function genericSpans(text8, hashComments) {
     if (ch === "/" && next === "*") {
       const start = index;
       index += 2;
-      while (index < text8.length && !(text8[index] === "*" && text8[index + 1] === "/"))
+      while (index < text10.length && !(text10[index] === "*" && text10[index + 1] === "/"))
         index += 1;
-      index = Math.min(text8.length, index + 2);
+      index = Math.min(text10.length, index + 2);
       spans.push({ start, end: index });
       continue;
     }
     if (hashComments && ch === "#") {
       const start = index;
-      while (index < text8.length && text8[index] !== "\n")
+      while (index < text10.length && text10[index] !== "\n")
         index += 1;
       spans.push({ start, end: index });
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") {
-      const span = readQuoted(text8, index, ch);
+      const span = readQuoted(text10, index, ch);
       spans.push(span);
       index = span.end;
       continue;
@@ -2761,18 +2786,18 @@ function genericSpans(text8, hashComments) {
   }
   return spans;
 }
-function readQuoted(text8, start, quote) {
+function readQuoted(text10, start, quote) {
   let index = start + 1;
-  while (index < text8.length && text8[index] !== quote && text8[index] !== "\n") {
-    if (text8[index] === "\\")
+  while (index < text10.length && text10[index] !== quote && text10[index] !== "\n") {
+    if (text10[index] === "\\")
       index += 2;
     else
       index += 1;
   }
-  return { start, end: Math.min(text8.length, index + 1) };
+  return { start, end: Math.min(text10.length, index + 1) };
 }
-function textIncludesName(text8, name) {
-  return new RegExp(`\\b${escapeRegExp2(name)}\\b`).test(text8);
+function textIncludesName(text10, name) {
+  return new RegExp(`\\b${escapeRegExp2(name)}\\b`).test(text10);
 }
 function escapeRegExp2(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2844,7 +2869,7 @@ var init_findings = __esm({
 
 // ../../packages/completeness-gate/dist/gate/literals.js
 function findFakeStrings(source) {
-  return lex(source).strings.filter((item) => isFakeData(item.value));
+  return lex(source).strings.filter((item2) => isFakeData(item2.value));
 }
 function findLiteralHits(source) {
   const tokens = lex(source).tokens;
@@ -2867,11 +2892,11 @@ function findLiteralHits(source) {
   return hits;
 }
 function isFakeData(value) {
-  const text8 = value.trim().toLowerCase();
-  if (text8 === "john doe" || text8 === "jane doe" || text8.includes("john doe") || text8.includes("jane doe") || text8.includes("foo@example.com") || text8.includes("test@test.com")) {
+  const text10 = value.trim().toLowerCase();
+  if (text10 === "john doe" || text10 === "jane doe" || text10.includes("john doe") || text10.includes("jane doe") || text10.includes("foo@example.com") || text10.includes("test@test.com")) {
     return true;
   }
-  return /^[a-z0-9._%+-]+@example\.com$/.test(text8);
+  return /^[a-z0-9._%+-]+@example\.com$/.test(text10);
 }
 function isValuePosition(previous, opener) {
   if (!previous)
@@ -2887,7 +2912,7 @@ function collectHits(value, hits) {
   if (value.type === "array") {
     const elements = value.elements ?? [];
     const records = elements.filter(isRecord2);
-    const primitives = elements.filter((item) => item.type === "primitive");
+    const primitives = elements.filter((item2) => item2.type === "primitive");
     if (records.length > RECORD_LIMIT) {
       hits.push({
         line: value.line,
@@ -3083,12 +3108,12 @@ function readQuoted2(source, start, quote) {
   const origin = locate(source, start);
   line = origin.line;
   column = origin.column + 1;
-  let text8 = "";
+  let text10 = "";
   while (index < source.length) {
     const char = source[index] ?? "";
     if (char === "\\") {
       const escaped = source[index + 1] ?? "";
-      text8 += escaped === "n" ? "\n" : escaped;
+      text10 += escaped === "n" ? "\n" : escaped;
       index += 2;
       column += 2;
       continue;
@@ -3099,28 +3124,28 @@ function readQuoted2(source, start, quote) {
       break;
     }
     if (char === "\n") {
-      text8 += char;
+      text10 += char;
       index += 1;
       line += 1;
       column = 1;
       continue;
     }
-    text8 += char;
+    text10 += char;
     index += 1;
     column += 1;
   }
-  return { text: text8, index, line, column };
+  return { text: text10, index, line, column };
 }
 function readTemplate(source, start) {
   let index = start + 1;
   const origin = locate(source, start);
   let line = origin.line;
   let column = origin.column + 1;
-  let text8 = "";
+  let text10 = "";
   while (index < source.length) {
     const char = source[index] ?? "";
     if (char === "\\") {
-      text8 += source[index + 1] ?? "";
+      text10 += source[index + 1] ?? "";
       index += 2;
       column += 2;
       continue;
@@ -3131,17 +3156,17 @@ function readTemplate(source, start) {
       break;
     }
     if (char === "\n") {
-      text8 += char;
+      text10 += char;
       index += 1;
       line += 1;
       column = 1;
       continue;
     }
-    text8 += char;
+    text10 += char;
     index += 1;
     column += 1;
   }
-  return { text: text8, index, line, column };
+  return { text: text10, index, line, column };
 }
 function locate(source, index) {
   let line = 1;
@@ -3390,8 +3415,8 @@ function matchAny(file, patterns) {
   return patterns.some((pattern2) => matchGlob(file, pattern2));
 }
 function isTestPath2(file) {
-  const path114 = normalizePath2(file);
-  return path114.startsWith("tests/") || path114.includes("/tests/") || path114.includes("/__tests__/") || path114.startsWith("__tests__/") || /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path114);
+  const path120 = normalizePath2(file);
+  return path120.startsWith("tests/") || path120.includes("/tests/") || path120.includes("/__tests__/") || path120.startsWith("__tests__/") || /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path120);
 }
 function isGeneratedOrSeed(file, generated, seeds) {
   return matchAny(file, generated) || matchAny(file, seeds);
@@ -3400,16 +3425,16 @@ function isFixturePath(file, seeds) {
   return isTestPath2(file) || matchAny(file, seeds);
 }
 function baseName(file) {
-  const path114 = normalizePath2(file);
-  const slash = path114.lastIndexOf("/");
-  return slash >= 0 ? path114.slice(slash + 1) : path114;
+  const path120 = normalizePath2(file);
+  const slash = path120.lastIndexOf("/");
+  return slash >= 0 ? path120.slice(slash + 1) : path120;
 }
 function isBuiltinTestConfig(file) {
   return TEST_CONFIG_BASENAMES.has(baseName(file));
 }
 function isSnapshotPath(file) {
-  const path114 = normalizePath2(file);
-  return path114.endsWith(".snap") || path114.includes("/__snapshots__/");
+  const path120 = normalizePath2(file);
+  return path120.endsWith(".snap") || path120.includes("/__snapshots__/");
 }
 function lineSnippet(source, line) {
   const rows = source.split(/\r?\n/);
@@ -3515,13 +3540,13 @@ var init_check_hardcoded_data = __esm({
 
 // ../../packages/completeness-gate/dist/gate/extract-names.js
 function extractCodeNames(file, source) {
-  const path114 = normalizePath2(file);
+  const path120 = normalizePath2(file);
   const names = [];
   const push = (kind, value, index2) => {
     const trimmed = value.trim();
     if (!trimmed || ASSET_EXT.test(trimmed))
       return;
-    names.push({ kind, value: trimmed, file: path114, line: lineOf2(source, index2) });
+    names.push({ kind, value: trimmed, file: path120, line: lineOf2(source, index2) });
   };
   const httpMethod = /(?:app|router|route)\.(?:get|post|put|patch|delete|options|head|all)\(\s*['"`]([^'"`]+)['"`]/g;
   for (const match of source.matchAll(httpMethod)) {
@@ -3566,7 +3591,7 @@ function extractCodeNames(file, source) {
   return dedupe(names);
 }
 function extractAssetReferences(file, source) {
-  const path114 = normalizePath2(file);
+  const path120 = normalizePath2(file);
   const hits = [];
   const literal = /(['"`])([^'"`]+\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|woff2?|ttf|otf|eot)(?:\?[^'"`]*)?)\1/gi;
   for (const match of source.matchAll(literal)) {
@@ -3575,10 +3600,10 @@ function extractAssetReferences(file, source) {
       continue;
     const index = match.index ?? 0;
     hits.push({
-      file: path114,
+      file: path120,
       line: lineOf2(source, index),
       column: 1,
-      reference: resolveReference(path114, reference)
+      reference: resolveReference(path120, reference)
     });
   }
   return hits;
@@ -3645,10 +3670,10 @@ function scanNamesAndAssets(files, featureId, registry, assets, publicFiles, ass
   const findings = [];
   const extracted = [];
   for (const file of files) {
-    const path114 = normalizePath2(file.path);
-    if (isFixturePath(path114, seeds) || isGeneratedOrSeed(path114, generated, seeds))
+    const path120 = normalizePath2(file.path);
+    if (isFixturePath(path120, seeds) || isGeneratedOrSeed(path120, generated, seeds))
       continue;
-    extracted.push(...extractCodeNames(path114, file.content));
+    extracted.push(...extractCodeNames(path120, file.content));
     findings.push(...missingAssets(file, assets, publicFiles, assetModuleSources));
   }
   for (const failure2 of registry.auditCodeNamesAgainstRegistry(extracted, featureId)) {
@@ -3721,8 +3746,8 @@ function scanReachability(corpus, options) {
         continue;
       const bucket = consumed.get(resolved) ?? /* @__PURE__ */ new Set();
       if (spec.namespace) {
-        for (const item of exportsByFile.get(resolved) ?? [])
-          bucket.add(item.name);
+        for (const item2 of exportsByFile.get(resolved) ?? [])
+          bucket.add(item2.name);
       }
       for (const name of spec.names)
         bucket.add(name);
@@ -3745,20 +3770,20 @@ function scanReachability(corpus, options) {
     const used = consumed.get(file.path) ?? /* @__PURE__ */ new Set();
     const fileIsEntry = entries.has(file.path);
     let exemptExport = false;
-    for (const item of exported) {
-      const contract = options.produces.find((produced) => produced.kind === "function" && produced.name === item.name);
+    for (const item2 of exported) {
+      const contract = options.produces.find((produced) => produced.kind === "function" && produced.name === item2.name);
       const deferred = contract?.kind === "function" && Boolean(contract.plannedConsumerTaskId) && (options.level === "leaf" || !options.featureClosed);
-      const reachable = fileIsEntry || used.has(item.name);
+      const reachable = fileIsEntry || used.has(item2.name);
       if (deferred)
         exemptExport = true;
       if (!reachable && !deferred) {
         findings.push(makeFinding2({
           ruleId: "check9.dead-export",
           file: file.path,
-          line: item.line,
+          line: item2.line,
           column: 1,
-          snippet: lineSnippet(file.content, item.line),
-          message: options.level === "feature" && options.featureClosed ? `Export ${item.name} is still unused after all feature tasks merged.` : `Export ${item.name} is not reachable from an entry or a planned consumer.`,
+          snippet: lineSnippet(file.content, item2.line),
+          message: options.level === "feature" && options.featureClosed ? `Export ${item2.name} is still unused after all feature tasks merged.` : `Export ${item2.name} is not reachable from an entry or a planned consumer.`,
           remediation: "Use the export from a planned consumer, or drop it. Leaf tasks may defer an export only when the plan names the consumer."
         }));
       }
@@ -3795,8 +3820,8 @@ function missingContracts(files, options) {
   const blob = files.map((file) => file.content).join("\n");
   const exportNames2 = /* @__PURE__ */ new Set();
   for (const file of files) {
-    for (const item of collectExports(file.content))
-      exportNames2.add(item.name);
+    for (const item2 of collectExports(file.content))
+      exportNames2.add(item2.name);
   }
   for (const produced of options.produces) {
     if (produced.kind === "function" && !exportNames2.has(produced.name)) {
@@ -4016,40 +4041,40 @@ function scanOutOfScope(files, actor, writeScope, conflictHunks, sharedFiles) {
   const hunksByFile = /* @__PURE__ */ new Map();
   for (const hunk of conflictHunks) {
     const file = normalizePath2(hunk.file);
-    const list = hunksByFile.get(file) ?? [];
-    list.push(hunk);
-    hunksByFile.set(file, list);
+    const list2 = hunksByFile.get(file) ?? [];
+    list2.push(hunk);
+    hunksByFile.set(file, list2);
   }
   for (const file of files) {
     const paths = [normalizePath2(file.path)];
     if (file.previousPath)
       paths.push(normalizePath2(file.previousPath));
-    for (const path114 of paths) {
+    for (const path120 of paths) {
       if (actor !== "integrator") {
-        if (matchAny(path114, writeScope))
+        if (matchAny(path120, writeScope))
           continue;
         findings.push(makeFinding2({
           ruleId: "check11.out-of-scope",
-          file: path114,
+          file: path120,
           line: file.added[0]?.line ?? 1,
           column: 1,
-          snippet: path114,
-          message: `Edit ${path114} is outside task-packet write_scope.`,
+          snippet: path120,
+          message: `Edit ${path120} is outside task-packet write_scope.`,
           remediation: "Revert the file or move the change into the task write scope."
         }));
         continue;
       }
-      if (shared.has(path114))
+      if (shared.has(path120))
         continue;
-      const hunks = hunksByFile.get(path114);
+      const hunks = hunksByFile.get(path120);
       if (!hunks || hunks.length === 0) {
         findings.push(makeFinding2({
           ruleId: "check11.out-of-scope",
-          file: path114,
+          file: path120,
           line: file.added[0]?.line ?? 1,
           column: 1,
-          snippet: path114,
-          message: `Integrator edit ${path114} is outside conflict hunks and declared shared files.`,
+          snippet: path120,
+          message: `Integrator edit ${path120} is outside conflict hunks and declared shared files.`,
           remediation: "Revert the file or move the change into the task write scope."
         }));
         continue;
@@ -4058,11 +4083,11 @@ function scanOutOfScope(files, actor, writeScope, conflictHunks, sharedFiles) {
       if (outsideLine) {
         findings.push(makeFinding2({
           ruleId: "check11.out-of-scope",
-          file: path114,
+          file: path120,
           line: outsideLine.line,
           column: 1,
-          snippet: outsideLine.text.trim().slice(0, 180) || path114,
-          message: `Integrator edit ${path114}:${outsideLine.line} is outside conflict hunk lines.`,
+          snippet: outsideLine.text.trim().slice(0, 180) || path120,
+          message: `Integrator edit ${path120}:${outsideLine.line} is outside conflict hunk lines.`,
           remediation: "Keep integrator conflict edits inside the declared conflict hunks."
         }));
       }
@@ -4082,16 +4107,16 @@ var init_check_scope = __esm({
 function scanTestTampering(files, protectedTests, protectedConfigs, lockedSnapshots, verificationScopeGrant) {
   const findings = [];
   for (const file of files) {
-    const path114 = normalizePath2(file.path);
-    const protectedPath = matchAny(path114, protectedTests) || matchAny(path114, protectedConfigs) || matchAny(path114, lockedSnapshots) || isBuiltinTestConfig(path114) || isSnapshotPath(path114);
+    const path120 = normalizePath2(file.path);
+    const protectedPath = matchAny(path120, protectedTests) || matchAny(path120, protectedConfigs) || matchAny(path120, lockedSnapshots) || isBuiltinTestConfig(path120) || isSnapshotPath(path120);
     if (protectedPath && !verificationScopeGrant) {
       findings.push(makeFinding2({
         ruleId: "check7.protected-path",
-        file: path114,
+        file: path120,
         line: 1,
         column: 1,
         snippet: lineSnippet(file.content, 1),
-        message: `Diff touches protected test, runner config, or snapshot path ${path114}.`,
+        message: `Diff touches protected test, runner config, or snapshot path ${path120}.`,
         remediation: "Restore the protected file. Tests and runner config are read-only without a verification-scope grant."
       }));
     }
@@ -4100,7 +4125,7 @@ function scanTestTampering(files, protectedTests, protectedConfigs, lockedSnapsh
       if (skip2) {
         findings.push(makeFinding2({
           ruleId: "check7.skip-or-only",
-          file: path114,
+          file: path120,
           line: line.line,
           column: 1,
           snippet: line.text.trim().slice(0, 180),
@@ -4112,15 +4137,15 @@ function scanTestTampering(files, protectedTests, protectedConfigs, lockedSnapsh
   }
   return findings;
 }
-function skipKind(text8) {
-  if (/\.(?:skip|only|fixme)\s*\(/.test(text8))
+function skipKind(text10) {
+  if (/\.(?:skip|only|fixme)\s*\(/.test(text10))
     return "skip-or-only";
-  if (/\b(?:xit|xdescribe|xtest|xspecify)\s*\(/.test(text8))
+  if (/\b(?:xit|xdescribe|xtest|xspecify)\s*\(/.test(text10))
     return "xit-or-xdescribe";
-  if (/\b(?:it|test|describe|context|specify)\.(?:skip|only|fixme)\b/.test(text8)) {
+  if (/\b(?:it|test|describe|context|specify)\.(?:skip|only|fixme)\b/.test(text10)) {
     return "test-modifier";
   }
-  if (/^\s*\/\/.*\bexpect\s*\(/.test(text8) || /^\s*\/\*.*\bexpect\s*\(/.test(text8)) {
+  if (/^\s*\/\/.*\bexpect\s*\(/.test(text10) || /^\s*\/\*.*\bexpect\s*\(/.test(text10)) {
     return "commented-expect";
   }
   return null;
@@ -4139,8 +4164,8 @@ function scanTypeEscapes(files, justifiedNotes, generated, seeds) {
   const findings = [];
   const allowed = [];
   for (const file of files) {
-    const path114 = normalizePath2(file.path);
-    if (isGeneratedOrSeed(path114, generated, seeds))
+    const path120 = normalizePath2(file.path);
+    if (isGeneratedOrSeed(path120, generated, seeds))
       continue;
     for (const added of file.added) {
       const note = justifiedNote(file.lines, added.line, allowedNotes);
@@ -4148,12 +4173,12 @@ function scanTypeEscapes(files, justifiedNotes, generated, seeds) {
         if (!escape.pattern.test(added.text))
           continue;
         if (note) {
-          allowed.push({ file: path114, line: added.line, kind: escape.kind, noteId: note });
+          allowed.push({ file: path120, line: added.line, kind: escape.kind, noteId: note });
           continue;
         }
         findings.push(makeFinding2({
           ruleId: "check8.type-escape",
-          file: path114,
+          file: path120,
           line: added.line,
           column: 1,
           snippet: added.text.trim().slice(0, 180),
@@ -4167,8 +4192,8 @@ function scanTypeEscapes(files, justifiedNotes, generated, seeds) {
 }
 function justifiedNote(lines2, line, allowed) {
   const candidates = [lines2[line - 1] ?? "", lines2[line - 2] ?? ""];
-  for (const text8 of candidates) {
-    const notes = text8.match(/\bT\d+-note-\d+\b/g) ?? [];
+  for (const text10 of candidates) {
+    const notes = text10.match(/\bT\d+-note-\d+\b/g) ?? [];
     for (const note of notes) {
       if (allowed.has(note))
         return note;
@@ -4282,10 +4307,10 @@ function scan(context) {
   };
 }
 function toAuditContext(context) {
-  const produces = context.contractFunctions.map((item) => ({
-    name: item.name,
+  const produces = context.contractFunctions.map((item2) => ({
+    name: item2.name,
     kind: "function",
-    ...item.allowsConstantReturn ? { allowsConstantReturn: true } : {}
+    ...item2.allowsConstantReturn ? { allowsConstantReturn: true } : {}
   }));
   const brief = {
     must: context.mustBranchCount === null ? [] : Array.from({ length: context.mustBranchCount }, () => "branch"),
@@ -4387,7 +4412,7 @@ function partitionBaselineDebt(findings, scope) {
     const changed = scope.addedLinesByFile.get(file) ?? [];
     const insideChange = changed.some((line) => line.line === finding.line);
     const known = scope.debt.isKnownDebt(baselineDebtFingerprint(finding.ruleId, file, finding.snippet));
-    const isLegacy = !neverLegacy(finding.ruleId) && known && !insideChange && !scope.addedFiles.has(file) && !owned.some((path114) => path114 === file);
+    const isLegacy = !neverLegacy(finding.ruleId) && known && !insideChange && !scope.addedFiles.has(file) && !owned.some((path120) => path120 === file);
     (isLegacy ? legacy : blocking).push(finding);
   }
   return { blocking, legacy };
@@ -4415,7 +4440,7 @@ function scanBaselineDebtFindings(files, options = {}) {
   });
   const escapes = scanTypeEscapes(prepared.map((file) => {
     const lines2 = file.content.split(/\r?\n/);
-    return { path: file.path, lines: lines2, added: lines2.map((text8, index) => ({ line: index + 1, text: text8 })) };
+    return { path: file.path, lines: lines2, added: lines2.map((text10, index) => ({ line: index + 1, text: text10 })) };
   }), [], [], []);
   return [...ast.findings, ...scanHardcodedData(prepared, [], [], []), ...escapes.findings];
 }
@@ -4439,13 +4464,13 @@ function diffAddedLines(before, after) {
       seen.set(line, (seen.get(line) ?? 0) + 1);
     }
     const added = [];
-    newer.forEach((text8, index) => {
-      const count = seen.get(text8) ?? 0;
+    newer.forEach((text10, index) => {
+      const count = seen.get(text10) ?? 0;
       if (count > 0) {
-        seen.set(text8, count - 1);
+        seen.set(text10, count - 1);
         return;
       }
-      added.push({ line: index + 1, text: text8 });
+      added.push({ line: index + 1, text: text10 });
     });
     return added;
   }
@@ -4567,15 +4592,15 @@ function kindsCompatible(registered, extracted) {
   return storage.has(registered) && storage.has(extracted);
 }
 function normalizeRegistered(kind, value) {
-  let text8 = value.trim();
+  let text10 = value.trim();
   if (kind === "http_route" || kind === "page_route") {
-    text8 = text8.toLowerCase();
-    if (text8.length > 1 && text8.endsWith("/"))
-      text8 = text8.slice(0, -1);
+    text10 = text10.toLowerCase();
+    if (text10.length > 1 && text10.endsWith("/"))
+      text10 = text10.slice(0, -1);
   } else if (CASE_INSENSITIVE.has(kind)) {
-    text8 = text8.toLowerCase();
+    text10 = text10.toLowerCase();
   }
-  return text8;
+  return text10;
 }
 var SHARED_OWNERS, CASE_INSENSITIVE;
 var init_local_name_registry = __esm({
@@ -4612,8 +4637,8 @@ function createLocalGitSafetyScanner() {
         }
         if (!raw.startsWith("+") || raw.startsWith("+++"))
           continue;
-        const text8 = raw.slice(1);
-        const found = detectSecret(text8, vaultSecrets);
+        const text10 = raw.slice(1);
+        const found = detectSecret(text10, vaultSecrets);
         if (found) {
           hits.push({
             file,
@@ -4670,12 +4695,12 @@ function prefixedSecret(line) {
     { prefix: ["AK", "IA"].join(""), ruleId: "aws-access-key" },
     { prefix: ["sk-ant", "-"].join(""), ruleId: "anthropic-key" }
   ];
-  for (const item of prefixes) {
-    const index = line.indexOf(item.prefix);
+  for (const item2 of prefixes) {
+    const index = line.indexOf(item2.prefix);
     if (index < 0)
       continue;
     const tail = /^[A-Za-z0-9_\-]+/.exec(line.slice(index));
-    return { ruleId: item.ruleId, raw: tail?.[0] ?? item.prefix };
+    return { ruleId: item2.ruleId, raw: tail?.[0] ?? item2.prefix };
   }
   const header = ["BEGIN ", "PRIVATE KEY"].join("");
   if (line.includes(header))
@@ -4765,9 +4790,9 @@ function astFiles(level, diffFiles, corpus) {
   const map = /* @__PURE__ */ new Map();
   if (level === "feature") {
     for (const file of corpus) {
-      const path114 = normalizePath2(file.path);
-      map.set(path114, {
-        path: path114,
+      const path120 = normalizePath2(file.path);
+      map.set(path120, {
+        path: path120,
         status: "added",
         beforeText: "",
         afterText: file.content,
@@ -4857,9 +4882,9 @@ var init_completeness_gate_runner = __esm({
         const ast = this.deps.astEngine.scan({
           files: astFiles(level, diffFiles, corpus),
           approvedDeferralIds: input.approvedDeferralIds,
-          contractFunctions: input.produces.filter((item) => item.kind === "function").map((item) => ({
-            name: item.name,
-            allowsConstantReturn: item.allowsConstantReturn === true
+          contractFunctions: input.produces.filter((item2) => item2.kind === "function").map((item2) => ({
+            name: item2.name,
+            allowsConstantReturn: item2.allowsConstantReturn === true
           })),
           deletionDeclared: input.deletionDeclared,
           visibleExampleLiterals: input.visibleExampleLiterals,
@@ -4997,9 +5022,9 @@ var init_dist = __esm({
 
 // dist/execution/build-coordinator-support.js
 import { spawnSync as spawnSync2 } from "node:child_process";
-import crypto3 from "node:crypto";
+import crypto4 from "node:crypto";
 import fs5 from "node:fs";
-import path7 from "node:path";
+import path8 from "node:path";
 import { GitWorkspace } from "@ef-harness/planner";
 import { opencode } from "@ef-harness/runtime-adapters";
 function defaultOpenCodeBinaryPath(configured) {
@@ -5022,15 +5047,16 @@ function buildScheduleGraph(tasks, baseCommit) {
   const successorsMap = /* @__PURE__ */ new Map();
   for (const task of tasks) {
     for (const dep of task.dependsOn) {
-      const list = successorsMap.get(dep) ?? [];
-      list.push({ to: task.taskId, commDelayMs: 0 });
-      successorsMap.set(dep, list);
+      const list2 = successorsMap.get(dep) ?? [];
+      list2.push({ to: task.taskId, commDelayMs: 0 });
+      successorsMap.set(dep, list2);
     }
   }
   const scheduleTasks = tasks.map((task) => ({
     id: task.taskId,
     featureId: task.featureId,
-    featureSlug: task.featureId,
+    // The scheduler wants a lowercase name; the git branches themselves keep the feature id.
+    featureSlug: task.featureId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "feature",
     waveIndex: 1,
     writeScope: [...task.writeScope],
     avgExecTimeMs: 6e4,
@@ -5088,7 +5114,7 @@ function readChangedWorkspaceFiles(git6, baseSha, candidateSha, worktreePath, ra
   const workspaceFiles = [];
   const changedFiles = [];
   for (const rel of changedPaths2) {
-    const full = path7.join(worktreePath, rel);
+    const full = path8.join(worktreePath, rel);
     const exists2 = fs5.existsSync(full) && fs5.statSync(full).isFile();
     const content = exists2 ? fs5.readFileSync(full, "utf8") : "";
     workspaceFiles.push({ path: rel, content });
@@ -5110,10 +5136,10 @@ function sqlRun(db, sql, params2 = []) {
   db.writer.prepare(sql).run(params2);
 }
 function projectDataDirOf(runtime) {
-  return path7.dirname(runtime.stateDbPath);
+  return path8.dirname(runtime.stateDbPath);
 }
 function randomHex(bytes) {
-  return crypto3.randomBytes(bytes).toString("hex");
+  return crypto4.randomBytes(bytes).toString("hex");
 }
 function removeDirectoryWithRetry(directory) {
   try {
@@ -5212,10 +5238,10 @@ function evaluateScreenWorkspaceEvidence(workspaceFiles, accepted) {
 function isProtectedBriefParagraph(paragraph) {
   return PROTECTED_SECTION_RE.test(paragraph);
 }
-function limitBrief(text8, max = MAX_BRIEF_CHARS) {
-  if (text8.length <= max)
-    return text8;
-  const parts = text8.split("\n\n");
+function limitBrief(text10, max = MAX_BRIEF_CHARS) {
+  if (text10.length <= max)
+    return text10;
+  const parts = text10.split("\n\n");
   const total = () => parts.reduce((sum, part) => sum + part.length + 2, 0);
   const trimPool = (indices, minKeep) => {
     while (total() > max) {
@@ -5276,7 +5302,7 @@ import { spawn as spawn5, spawnSync as spawnSync3 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
 import fs6 from "node:fs";
 import os3 from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 import { dependencyStoreRootOf } from "@ef-harness/planner";
 function describeProject(pkg, manager) {
   const all = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -5299,9 +5325,9 @@ function describeProject(pkg, manager) {
   return `${Object.entries(fields).filter(([, value]) => value !== "").map(([key, value]) => `${key}: ${value}`).join("\n")}
 `;
 }
-function parseProjectYaml(text8) {
+function parseProjectYaml(text10) {
   const fields = /* @__PURE__ */ new Map();
-  for (const line of text8.split(/\r?\n/)) {
+  for (const line of text10.split(/\r?\n/)) {
     const found = /^([A-Za-z]+):\s*(.*?)\s*(?:\s#.*)?$/.exec(line);
     if (found)
       fields.set(found[1], found[2].replace(/^(["'])(.*)\1$/, "$2"));
@@ -5316,7 +5342,7 @@ function parseProjectYaml(text8) {
   };
 }
 function readProjectConfig(repoPath, branch = BRANCH) {
-  const onDisk = path8.join(repoPath, ...PROJECT_FILE.split("/"));
+  const onDisk = path9.join(repoPath, ...PROJECT_FILE.split("/"));
   if (fs6.existsSync(onDisk))
     return parseProjectYaml(fs6.readFileSync(onDisk, "utf8"));
   const committed = spawnSync3("git", ["-C", repoPath, "show", `${branch}:${PROJECT_FILE}`], { encoding: "utf8", windowsHide: true });
@@ -5374,24 +5400,24 @@ function asksForPackages(manifests, show) {
   return manifests.some((file) => file.endsWith("package.json") && /"(d|devD)ependencies"\s*:\s*\{\s*"/.test(show(file) ?? ""));
 }
 function installInputs(repo, ref) {
-  const listed = spawnSync3("git", ["-C", repo, "ls-tree", "-r", ref], { encoding: "utf8", windowsHide: true }).stdout.split(/\r?\n/).map((line) => line.split("	")).filter(([, file]) => file !== void 0 && !file.includes("node_modules/") && (path8.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
+  const listed = spawnSync3("git", ["-C", repo, "ls-tree", "-r", ref], { encoding: "utf8", windowsHide: true }).stdout.split(/\r?\n/).map((line) => line.split("	")).filter(([, file]) => file !== void 0 && !file.includes("node_modules/") && (path9.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
   return { manifests: listed.map(([, file]) => file), inputs: createHash7("sha256").update(JSON.stringify(listed)).digest("hex") };
 }
 async function lockfileAt(self, runtime, repo, ref, manager, manifests) {
   const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
-  const stage = fs6.mkdtempSync(path8.join(os3.tmpdir(), "ef-lock-"));
+  const stage = fs6.mkdtempSync(path9.join(os3.tmpdir(), "ef-lock-"));
   try {
     for (const file of [...manifests, ".npmrc", "pnpm-workspace.yaml", lockName]) {
       const out = spawnSync3("git", ["-C", repo, "cat-file", "blob", `${ref}:${file}`], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
       if (out.status !== 0)
         continue;
-      const target = path8.join(stage, ...file.split("/"));
-      fs6.mkdirSync(path8.dirname(target), { recursive: true });
+      const target = path9.join(stage, ...file.split("/"));
+      fs6.mkdirSync(path9.dirname(target), { recursive: true });
       fs6.writeFileSync(target, out.stdout);
     }
     const run2 = self.opts.lockfileRunner ?? writeLockfile;
     await run2(manager, stage, dependencyStoreRootOf(projectDataDirOf(runtime)));
-    return fs6.readFileSync(path8.join(stage, lockName), "utf8");
+    return fs6.readFileSync(path9.join(stage, lockName), "utf8");
   } finally {
     fs6.rmSync(stage, { recursive: true, force: true });
   }
@@ -5399,7 +5425,7 @@ async function lockfileAt(self, runtime, repo, ref, manager, manifests) {
 async function withTaskPackages(self, runtime, repo, sha, changedFiles) {
   const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
   const { manifests, inputs } = installInputs(repo, sha);
-  const changed = changedFiles.some((file) => path8.posix.basename(file.replaceAll("\\", "/")) === "package.json");
+  const changed = changedFiles.some((file) => path9.posix.basename(file.replaceAll("\\", "/")) === "package.json");
   const show = (file) => {
     const out = spawnSync3("git", ["-C", repo, "show", `${sha}:${file}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     return out.status === 0 ? out.stdout : null;
@@ -5435,7 +5461,7 @@ async function mergeWorktreePackages(self, runtime, git6, worktree) {
       const shown = at2(["show", `${source}:${name}`]);
       if (shown.status !== 0)
         continue;
-      const file = path8.join(worktree, name);
+      const file = path9.join(worktree, name);
       before.set(file, fs6.existsSync(file) ? fs6.readFileSync(file) : null);
       fs6.writeFileSync(file, shown.stdout);
     }
@@ -5463,10 +5489,10 @@ function askToInstall(self, runtime) {
   self.emit([{ type: "build.install_needs_permission", payload: { detail: subject } }]);
 }
 function commitFiles(repo, parent, files, message) {
-  const scratch = fs6.mkdtempSync(path8.join(os3.tmpdir(), "ef-index-"));
+  const scratch = fs6.mkdtempSync(path9.join(os3.tmpdir(), "ef-index-"));
   const env = {
     ...process.env,
-    GIT_INDEX_FILE: path8.join(scratch, "index"),
+    GIT_INDEX_FILE: path9.join(scratch, "index"),
     GIT_AUTHOR_NAME: "Harness",
     GIT_AUTHOR_EMAIL: "harness@local.invalid",
     GIT_COMMITTER_NAME: "Harness",
@@ -5480,8 +5506,8 @@ function commitFiles(repo, parent, files, message) {
   };
   try {
     git6(["read-tree", parent]);
-    for (const [file, text8] of files) {
-      const blob = git6(["hash-object", "-w", "--stdin"], text8);
+    for (const [file, text10] of files) {
+      const blob = git6(["hash-object", "-w", "--stdin"], text10);
       git6(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     }
     return git6(["commit-tree", git6(["write-tree"]), "-p", parent, "-m", message]);
@@ -5498,8 +5524,8 @@ function commitToIntegration(repo, files) {
     throw new Error(`git update-ref failed: ${moved.stderr}`);
 }
 async function typeErrors(tree, files, run2) {
-  const compiler = path8.join(tree, "node_modules", "typescript", "bin", "tsc");
-  if (!fs6.existsSync(compiler) || !fs6.existsSync(path8.join(tree, "tsconfig.json")))
+  const compiler = path9.join(tree, "node_modules", "typescript", "bin", "tsc");
+  if (!fs6.existsSync(compiler) || !fs6.existsSync(path9.join(tree, "tsconfig.json")))
     return "";
   const result = await run2([process.execPath, compiler, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"]);
   if (result.exitCode === 0)
@@ -5522,7 +5548,7 @@ var init_project_setup = __esm({
     PROJECT_FILE = ".ef/project.yaml";
     BRANCH = "harness/integration";
     writeLockfile = (manager, stage, storeRoot) => {
-      const args = manager === "pnpm" ? ["install", "--lockfile-only", "--ignore-scripts", "--store-dir", path8.join(storeRoot, "pnpm-store"), "--reporter", "silent"] : ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", path8.join(storeRoot, "npm-cache")];
+      const args = manager === "pnpm" ? ["install", "--lockfile-only", "--ignore-scripts", "--store-dir", path9.join(storeRoot, "pnpm-store"), "--reporter", "silent"] : ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", path9.join(storeRoot, "npm-cache")];
       const windows = process.platform === "win32";
       return new Promise((resolve, reject) => {
         const child = spawn5(windows ? `${manager}.cmd` : manager, windows ? args.map((arg) => /\s/.test(arg) ? `"${arg}"` : arg) : args, {
@@ -5581,7 +5607,7 @@ var init_exec_file_async = __esm({
 
 // dist/discovery/discovery-existing-code.js
 import { readdirSync } from "node:fs";
-import path29 from "node:path";
+import path30 from "node:path";
 import { EF_OWN_FOLDER_ENTRIES, EXISTING_CODE_CRITERION, EXISTING_CODE_DECISION_ID } from "@ef-harness/discovery";
 function readTopLevelEntries(folder, projectFolder) {
   let names;
@@ -5590,7 +5616,7 @@ function readTopLevelEntries(folder, projectFolder) {
   } catch {
     return [];
   }
-  const ownSubfolder = path29.resolve(path29.dirname(projectFolder)) === path29.resolve(folder) ? path29.basename(projectFolder) : null;
+  const ownSubfolder = path30.resolve(path30.dirname(projectFolder)) === path30.resolve(folder) ? path30.basename(projectFolder) : null;
   return names.filter((name) => name !== ".git" && !EF_OWN_FOLDER_ENTRIES.has(name) && name !== ownSubfolder).sort((a19, b2) => a19.localeCompare(b2));
 }
 function parseState(raw) {
@@ -5677,10 +5703,10 @@ function summarizeWorkspaceScan(result) {
   return { kind: "summary", text: parts.join("; ").slice(0, SUMMARY_MAX_CHARS) };
 }
 function existingCodeResearchFacts(summary) {
-  const text8 = (summary ?? "").trim();
-  if (text8.length === 0)
+  const text10 = (summary ?? "").trim();
+  if (text10.length === 0)
     return [];
-  return [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text: text8 }];
+  return [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text: text10 }];
 }
 async function scanExistingCodeFolder(input) {
   return summarizeWorkspaceScan(await input.run(input.scanPath));
@@ -5761,8 +5787,8 @@ var init_feature_planning = __esm({
 
 // dist/pipeline/planning-stage-support.js
 import { createHash as createHash12 } from "node:crypto";
-import fs20 from "node:fs";
-import path30 from "node:path";
+import fs21 from "node:fs";
+import path31 from "node:path";
 import { FeaturePlanningSession, isNextjs, nextRouteFile } from "@ef-harness/planner";
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 function adaptiveLeafTaskBudget(specCount, featureCount, safety2 = 400) {
@@ -5772,11 +5798,11 @@ function adaptiveLeafTaskBudget(specCount, featureCount, safety2 = 400) {
 function collectSettled(settled) {
   const fulfilled = [];
   let firstFailure;
-  for (const item of settled) {
-    if (item.status === "fulfilled")
-      fulfilled.push(item.value);
+  for (const item2 of settled) {
+    if (item2.status === "fulfilled")
+      fulfilled.push(item2.value);
     else if (firstFailure === void 0)
-      firstFailure = item.reason;
+      firstFailure = item2.reason;
   }
   return { fulfilled, firstFailure };
 }
@@ -5835,7 +5861,7 @@ function buildFeatureArchitectureContext(input) {
   };
 }
 function requiredRouteFilesFor(feature, facts) {
-  if (!facts.stack.some((item) => isNextjs(item.name)))
+  if (!facts.stack.some((item2) => isNextjs(item2.name)))
     return [];
   const files = [];
   for (const name of feature.names ?? []) {
@@ -5857,7 +5883,7 @@ function routePathOf(value) {
 function stringList(value) {
   if (!Array.isArray(value))
     return [];
-  return value.filter((item) => typeof item === "string" && item.length > 0);
+  return value.filter((item2) => typeof item2 === "string" && item2.length > 0);
 }
 function isSemanticRepair(response) {
   return "addTasks" in response || "changeTasks" in response || "removeTaskIds" in response || "reasons" in response;
@@ -5901,12 +5927,12 @@ function applySemanticRepair(response, base, options) {
     next[index] = { ...current, ...change };
   }
   const adds = Array.isArray(response.addTasks) ? response.addTasks : [];
-  for (const add of adds) {
-    if (!isJsonRecord(add) || typeof add.id !== "string" || add.id.length === 0)
+  for (const add2 of adds) {
+    if (!isJsonRecord(add2) || typeof add2.id !== "string" || add2.id.length === 0)
       return "an addTasks entry has no id";
-    if (next.some((task) => isJsonRecord(task) && task.id === add.id))
-      return `addTasks duplicates ${add.id}`;
-    next.push(add);
+    if (next.some((task) => isJsonRecord(task) && task.id === add2.id))
+      return `addTasks duplicates ${add2.id}`;
+    next.push(add2);
   }
   return { ...base, tasks: next, integration };
 }
@@ -5989,11 +6015,11 @@ function encodeBigInts(value) {
   if (typeof value === "bigint")
     return { $u: value.toString() };
   if (Array.isArray(value))
-    return value.map((item) => encodeBigInts(item));
+    return value.map((item2) => encodeBigInts(item2));
   if (value && typeof value === "object") {
     const out = {};
-    for (const [key, item] of Object.entries(value))
-      out[key] = encodeBigInts(item);
+    for (const [key, item2] of Object.entries(value))
+      out[key] = encodeBigInts(item2);
     return out;
   }
   return value;
@@ -6029,9 +6055,9 @@ function verifyCrossWaveConsistency(args) {
   for (const task of args.compiledTasks) {
     if (task.band === "phase0")
       continue;
-    const list = tasksByFeature.get(task.featureId) ?? [];
-    list.push(task);
-    tasksByFeature.set(task.featureId, list);
+    const list2 = tasksByFeature.get(task.featureId) ?? [];
+    list2.push(task);
+    tasksByFeature.set(task.featureId, list2);
   }
   for (const wave of args.plannedWaves) {
     if (wave.featureIds.length === 0)
@@ -6084,11 +6110,11 @@ function specItemId(id) {
   return `SI-${id}`;
 }
 function readCheckpointDraft(projectDataDir, onWarn) {
-  const file = path30.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
-  if (!fs20.existsSync(file))
+  const file = path31.join(projectDataDir, "dev-checkpoints", "WI-PROJECT.json");
+  if (!fs21.existsSync(file))
     return null;
   try {
-    const parsed = JSON.parse(fs20.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs21.readFileSync(file, "utf8"));
     const raw = parsed.stages?.architecture?.accepted?.synthesis?.lastDraftRaw;
     if (typeof raw !== "string" || raw.length === 0)
       return null;
@@ -6099,14 +6125,14 @@ function readCheckpointDraft(projectDataDir, onWarn) {
   }
 }
 function readFeaturePlanFiles(dir, onWarn) {
-  if (!fs20.existsSync(dir))
+  if (!fs21.existsSync(dir))
     return [];
   const plans = [];
-  for (const name of fs20.readdirSync(dir)) {
+  for (const name of fs21.readdirSync(dir)) {
     if (!name.endsWith(".json"))
       continue;
     try {
-      plans.push(JSON.parse(fs20.readFileSync(path30.join(dir, name), "utf8")));
+      plans.push(JSON.parse(fs21.readFileSync(path31.join(dir, name), "utf8")));
     } catch (error) {
       onWarn?.("planning-stage.read_feature_plan_files.failed", error);
     }
@@ -6184,12 +6210,12 @@ function planContextFromModelInput(input, fallbackFeatureId) {
 function architectureContextFromInput(value) {
   if (!isRecord5(value))
     return {};
-  const list = (item) => Array.isArray(item) ? item : void 0;
+  const list2 = (item2) => Array.isArray(item2) ? item2 : void 0;
   const featureRoot = typeof value.featureRoot === "string" && value.featureRoot.length > 0 ? value.featureRoot : void 0;
-  const owned = list(value.ownedEndpoints);
-  const consumed = list(value.consumedEndpoints);
-  const upstream = list(value.upstreamExports);
-  const requiredRouteFiles = list(value.requiredRouteFiles)?.filter(isRequiredRouteFile);
+  const owned = list2(value.ownedEndpoints);
+  const consumed = list2(value.consumedEndpoints);
+  const upstream = list2(value.upstreamExports);
+  const requiredRouteFiles = list2(value.requiredRouteFiles)?.filter(isRequiredRouteFile);
   const context = {
     ...featureRoot !== void 0 ? { featureRoot } : {},
     ...owned !== void 0 ? { ownedEndpoints: owned } : {},
@@ -6209,25 +6235,25 @@ function oracleRequirementsFromModelInput(input) {
   if (!isRecord5(input) || !Array.isArray(input.requirements))
     return null;
   const requirements = [];
-  for (const item of input.requirements) {
-    if (!isRecord5(item) || typeof item.id !== "string" || item.id.length === 0)
+  for (const item2 of input.requirements) {
+    if (!isRecord5(item2) || typeof item2.id !== "string" || item2.id.length === 0)
       continue;
-    const kind = item.kind === "api" || item.kind === "ui" || item.kind === "unit" ? item.kind : "unit";
-    const nodeKind = item.nodeKind === "edge_case" || item.nodeKind === "rule" ? item.nodeKind : "spec_item";
+    const kind = item2.kind === "api" || item2.kind === "ui" || item2.kind === "unit" ? item2.kind : "unit";
+    const nodeKind = item2.nodeKind === "edge_case" || item2.nodeKind === "rule" ? item2.nodeKind : "spec_item";
     requirements.push({
-      id: item.id,
-      title: typeof item.title === "string" ? item.title : item.id,
-      ears: typeof item.ears === "string" ? item.ears : "",
-      oracleSketch: typeof item.oracleSketch === "string" ? item.oracleSketch : "",
+      id: item2.id,
+      title: typeof item2.title === "string" ? item2.title : item2.id,
+      ears: typeof item2.ears === "string" ? item2.ears : "",
+      oracleSketch: typeof item2.oracleSketch === "string" ? item2.oracleSketch : "",
       touches: [],
-      trivial: item.trivial === true,
+      trivial: item2.trivial === true,
       nodeKind,
       kind,
-      entryPoint: typeof item.entryPoint === "string" && item.entryPoint.length > 0 ? item.entryPoint : "index.ts",
+      entryPoint: typeof item2.entryPoint === "string" && item2.entryPoint.length > 0 ? item2.entryPoint : "index.ts",
       files: [],
       contractId: null,
       entityId: null,
-      ruleId: typeof item.ruleId === "string" ? item.ruleId : null
+      ruleId: typeof item2.ruleId === "string" ? item2.ruleId : null
     });
   }
   return requirements;
@@ -6241,13 +6267,13 @@ function normalizeFeaturePlanPayload(raw, context) {
   const groups = ["tasks", "wiring_tasks"];
   const tasks = [];
   for (const key of groups) {
-    const list = payload[key];
-    if (!Array.isArray(list))
+    const list2 = payload[key];
+    if (!Array.isArray(list2))
       continue;
-    for (const item of list) {
-      if (!isRecord5(item))
+    for (const item2 of list2) {
+      if (!isRecord5(item2))
         continue;
-      tasks.push(item);
+      tasks.push(item2);
     }
   }
   if (isRecord5(payload.feature_integration))
@@ -6277,8 +6303,8 @@ function nullBlankExportNames(value, depth = 0) {
   if (depth > 12 || value === null || typeof value !== "object")
     return;
   if (Array.isArray(value)) {
-    for (const item of value)
-      nullBlankExportNames(item, depth + 1);
+    for (const item2 of value)
+      nullBlankExportNames(item2, depth + 1);
     return;
   }
   const record = value;
@@ -6296,17 +6322,17 @@ function normalizeOracleAuthorPayload(raw) {
   const payload = structuredClone(raw);
   const held = Array.isArray(payload.held_back) ? payload.held_back : [];
   const ids = /* @__PURE__ */ new Set();
-  for (const item of held) {
-    if (!isRecord5(item))
+  for (const item2 of held) {
+    if (!isRecord5(item2))
       continue;
-    if (typeof item.input !== "string")
-      item.input = jsonString(item.input);
-    if (typeof item.expected !== "string")
-      item.expected = jsonString(item.expected);
-    if (typeof item.assertion !== "string")
-      item.assertion = jsonString(item.assertion);
-    if (typeof item.check_id === "string")
-      ids.add(item.check_id);
+    if (typeof item2.input !== "string")
+      item2.input = jsonString(item2.input);
+    if (typeof item2.expected !== "string")
+      item2.expected = jsonString(item2.expected);
+    if (typeof item2.assertion !== "string")
+      item2.assertion = jsonString(item2.assertion);
+    if (typeof item2.check_id === "string")
+      ids.add(item2.check_id);
   }
   if (Array.isArray(payload.rubrics)) {
     payload.rubrics = payload.rubrics.filter((rubric) => isRecord5(rubric) && typeof rubric.check_id === "string" && ids.has(rubric.check_id)).map((rubric) => {
@@ -6316,7 +6342,7 @@ function normalizeOracleAuthorPayload(raw) {
       if (typeof next.threshold === "number" && Number.isFinite(next.threshold))
         next.threshold = String(next.threshold);
       if (Array.isArray(next.criteria)) {
-        next.criteria = next.criteria.filter((item) => typeof item === "string" && item.length > 0).join("; ");
+        next.criteria = next.criteria.filter((item2) => typeof item2 === "string" && item2.length > 0).join("; ");
       }
       return next;
     });
@@ -6363,21 +6389,21 @@ function attachExportVisibleCheck(raw, error) {
     return null;
   const next = structuredClone(raw);
   const lists = [next.tasks, next.wiring_tasks];
-  for (const list of lists) {
-    if (!Array.isArray(list))
+  for (const list2 of lists) {
+    if (!Array.isArray(list2))
       continue;
-    for (const item of list) {
-      if (!isRecord5(item) || item.task_type !== "leaf")
+    for (const item2 of list2) {
+      if (!isRecord5(item2) || item2.task_type !== "leaf")
         continue;
-      if (!Array.isArray(item.requirements) || !item.requirements.includes(requirementId))
+      if (!Array.isArray(item2.requirements) || !item2.requirements.includes(requirementId))
         continue;
-      const exportName = readStrings(item.exports).find((name) => BARE_EXPORT.test(name));
+      const exportName = readStrings(item2.exports).find((name) => BARE_EXPORT.test(name));
       if (exportName === void 0)
         continue;
-      const targetFile = primaryScopeFile(item) ?? `src/${exportName}.ts`;
-      const checks = Array.isArray(item.checks) ? item.checks : [];
+      const targetFile = primaryScopeFile(item2) ?? `src/${exportName}.ts`;
+      const checks = Array.isArray(item2.checks) ? item2.checks : [];
       const id = nextCheckId(requirementId, checkIds(next));
-      item.checks = [
+      item2.checks = [
         ...checks,
         {
           id,
@@ -6403,14 +6429,14 @@ function checkIds(raw) {
   const take = (value) => {
     if (!Array.isArray(value))
       return;
-    for (const item of value) {
-      if (!isRecord5(item))
+    for (const item2 of value) {
+      if (!isRecord5(item2))
         continue;
-      if (typeof item.id === "string")
-        ids.add(item.id);
-      if (!Array.isArray(item.checks))
+      if (typeof item2.id === "string")
+        ids.add(item2.id);
+      if (!Array.isArray(item2.checks))
         continue;
-      for (const check of item.checks) {
+      for (const check of item2.checks) {
         if (isRecord5(check) && typeof check.id === "string")
           ids.add(check.id);
       }
@@ -6441,12 +6467,12 @@ function assertOracleCandidate(raw, input, repair) {
   const doc = OracleAuthorV1Schema.parse(raw);
   const issues = [];
   const messages = [];
-  for (const item of doc.heldBack) {
-    const lint = lintHeldBack(item);
+  for (const item2 of doc.heldBack) {
+    const lint = lintHeldBack(item2);
     if (lint.length === 0)
       continue;
     issues.push(...lint.map((issue) => issue.code));
-    messages.push(`Hidden check ${item.checkId} failed oracle lint (${lint.map((issue) => issue.code).join(", ")})`);
+    messages.push(`Hidden check ${item2.checkId} failed oracle lint (${lint.map((issue) => issue.code).join(", ")})`);
   }
   if (!repair) {
     const requirements = oracleRequirementsFromModelInput(input);
@@ -6468,11 +6494,11 @@ function assertOracleCandidate(raw, input, repair) {
   }
 }
 function repairParallelWriteScopes(input, diagnostics) {
-  const relevant = diagnostics.filter((item) => SCOPE_REPAIR_CODES.has(item.code));
+  const relevant = diagnostics.filter((item2) => SCOPE_REPAIR_CODES.has(item2.code));
   if (relevant.length === 0)
     return null;
-  const affected = new Set(relevant.flatMap((item) => item.taskIds));
-  const colliding = new Set(relevant.flatMap((item) => item.paths.map((file) => normalizePath3(file).toLowerCase())));
+  const affected = new Set(relevant.flatMap((item2) => item2.taskIds));
+  const colliding = new Set(relevant.flatMap((item2) => item2.paths.map((file) => normalizePath3(file).toLowerCase())));
   const used = /* @__PURE__ */ new Set();
   for (const task of input.tasks) {
     for (const pattern2 of [...task.writeScope, ...task.primaryFiles]) {
@@ -6652,19 +6678,19 @@ function jsonString(value) {
 function readStrings(value) {
   if (!Array.isArray(value))
     return [];
-  return value.filter((item) => typeof item === "string" && item.trim().length > 0);
+  return value.filter((item2) => typeof item2 === "string" && item2.trim().length > 0);
 }
 function readEntities(value) {
   if (!Array.isArray(value))
     return [];
   const entities = [];
-  for (const item of value) {
-    if (!isRecord5(item) || typeof item.id !== "string" || item.id.length === 0)
+  for (const item2 of value) {
+    if (!isRecord5(item2) || typeof item2.id !== "string" || item2.id.length === 0)
       continue;
-    const touches = Array.isArray(item.touches) ? item.touches.filter((tag) => typeof tag === "string" && isTouchTag(tag)) : [];
+    const touches = Array.isArray(item2.touches) ? item2.touches.filter((tag) => typeof tag === "string" && isTouchTag(tag)) : [];
     entities.push({
-      id: item.id,
-      title: typeof item.title === "string" ? item.title : item.id,
+      id: item2.id,
+      title: typeof item2.title === "string" ? item2.title : item2.id,
       touches
     });
   }
@@ -6697,7 +6723,7 @@ function allocateSlugFile(root, taskSlug, used) {
   return candidate;
 }
 function sameList(left, right) {
-  return left.length === right.length && left.every((item, index) => item === right[index]);
+  return left.length === right.length && left.every((item2, index) => item2 === right[index]);
 }
 function isRecord5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -6722,7 +6748,7 @@ function repairRequirementLinks(plans) {
     const byId = new Map(all.map((task) => [task.id, task]));
     const idsOf = (tasks2) => [...new Set(tasks2.flatMap((task) => [...task.requirementIds]))];
     const pick = (task) => {
-      const dependencies = task.dependsOn.map((id) => byId.get(id)).filter((item) => item !== void 0);
+      const dependencies = task.dependsOn.map((id) => byId.get(id)).filter((item2) => item2 !== void 0);
       const fromDependencies = idsOf(dependencies);
       if (fromDependencies.length > 0)
         return fromDependencies;
@@ -6771,8 +6797,8 @@ function networkRetryDelaysWithin(gatewayRetries) {
 function isTransientNetworkError(error) {
   let current = error;
   for (let depth = 0; depth < 4 && current !== void 0 && current !== null; depth += 1) {
-    const text8 = current instanceof Error ? `${current.name} ${current.message} ${String(current.code ?? "")}` : String(current);
-    if (TRANSIENT.test(text8))
+    const text10 = current instanceof Error ? `${current.name} ${current.message} ${String(current.code ?? "")}` : String(current);
+    if (TRANSIENT.test(text10))
       return true;
     current = current instanceof Error ? current.cause : void 0;
   }
@@ -6807,16 +6833,16 @@ var init_network_retry = __esm({
 });
 
 // dist/pipeline/draft-files.js
-import fs21 from "node:fs";
-import path31 from "node:path";
+import fs22 from "node:fs";
+import path32 from "node:path";
 function grouped(items, keyOf, lineOf4) {
   const groups = /* @__PURE__ */ new Map();
-  for (const item of items) {
-    const key = keyOf(item);
+  for (const item2 of items) {
+    const key = keyOf(item2);
     let lines2 = groups.get(key);
     if (!lines2)
       groups.set(key, lines2 = []);
-    lines2.push(`- ${lineOf4(item)}`);
+    lines2.push(`- ${lineOf4(item2)}`);
   }
   return [...groups].map(([key, lines2]) => `## ${key} (${String(lines2.length)})
 
@@ -6832,13 +6858,13 @@ var DRAFT_DIR, LINE_MAX, oneLine, safeName, DraftFiles, BY_DIRECTORY;
 var init_draft_files = __esm({
   "dist/pipeline/draft-files.js"() {
     "use strict";
-    DRAFT_DIR = path31.join(".ef-harness", "draft");
+    DRAFT_DIR = path32.join(".ef-harness", "draft");
     LINE_MAX = 280;
-    oneLine = (text8) => {
-      const flat = text8.replace(/\s+/g, " ").trim();
+    oneLine = (text10) => {
+      const flat = text10.replace(/\s+/g, " ").trim();
       return flat.length > LINE_MAX ? `${flat.slice(0, LINE_MAX - 1)}\u2026` : flat;
     };
-    safeName = (text8) => text8.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "item";
+    safeName = (text10) => text10.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "item";
     DraftFiles = class {
       workspaceDir;
       /** The text last written per file, so an unchanged file is never rewritten. */
@@ -6847,17 +6873,17 @@ var init_draft_files = __esm({
         this.workspaceDir = workspaceDir;
       }
       get dir() {
-        return path31.join(this.workspaceDir, DRAFT_DIR);
+        return path32.join(this.workspaceDir, DRAFT_DIR);
       }
       /** Writes one file under the draft folder. Never throws: a draft that cannot be written must not stop planning. */
-      write(relative, text8) {
-        const absolute = path31.join(this.dir, relative);
-        if (this.written.get(relative) === text8 && fs21.existsSync(absolute))
+      write(relative, text10) {
+        const absolute = path32.join(this.dir, relative);
+        if (this.written.get(relative) === text10 && fs22.existsSync(absolute))
           return;
         try {
-          fs21.mkdirSync(path31.dirname(absolute), { recursive: true });
-          fs21.writeFileSync(absolute, text8, "utf8");
-          this.written.set(relative, text8);
+          fs22.mkdirSync(path32.dirname(absolute), { recursive: true });
+          fs22.writeFileSync(absolute, text10, "utf8");
+          this.written.set(relative, text10);
           this.ensureReadme();
         } catch {
         }
@@ -6867,7 +6893,7 @@ var init_draft_files = __esm({
           return;
         this.written.set("README.md", "");
         try {
-          fs21.writeFileSync(path31.join(this.dir, "README.md"), "# Draft files\n\nEF writes these as it thinks: the spec, the architecture, each feature and each task page.\nWhen planning succeeds, the final plan replaces them and this folder is removed.\nIf planning stops, they stay here as a record of the work done so far.\n", "utf8");
+          fs22.writeFileSync(path32.join(this.dir, "README.md"), "# Draft files\n\nEF writes these as it thinks: the spec, the architecture, each feature and each task page.\nWhen planning succeeds, the final plan replaces them and this folder is removed.\nIf planning stops, they stay here as a record of the work done so far.\n", "utf8");
         } catch {
         }
       }
@@ -6913,10 +6939,10 @@ ${tasks.map(row).join("\n")}
       pruneTasks(featureId, keep) {
         const folder = `tasks/${safeName(featureId)}`;
         try {
-          for (const name of fs21.readdirSync(path31.join(this.dir, folder))) {
+          for (const name of fs22.readdirSync(path32.join(this.dir, folder))) {
             if (!name.endsWith(".md") || keep.has(name.slice(0, -3)))
               continue;
-            fs21.rmSync(path31.join(this.dir, folder, name), { force: true });
+            fs22.rmSync(path32.join(this.dir, folder, name), { force: true });
             this.written.delete(`${folder}/${name}`);
           }
         } catch {
@@ -6930,7 +6956,7 @@ ${tasks.map(row).join("\n")}
         const stale = from === "spec" ? ["spec", "architecture", "features", "tasks"] : ["architecture", "features", "tasks"];
         for (const folder of stale) {
           try {
-            fs21.rmSync(path31.join(this.dir, folder), { recursive: true, force: true });
+            fs22.rmSync(path32.join(this.dir, folder), { recursive: true, force: true });
           } catch {
           }
         }
@@ -6945,20 +6971,20 @@ ${tasks.map(row).join("\n")}
 
 ${lines2.join("\n")}
 ` : "";
-        const text8 = `# ${oneLine(task.title)}
+        const text10 = `# ${oneLine(task.title)}
 
 \`${task.id}\` \xB7 ${task.featureId}
-` + section("Steps", detail.scope_steps.map((step, index) => `${String(index + 1)}. **${oneLine(step.title)}** (\`${step.file}\`): ${oneLine(step.detail)}`)) + section("Edge cases", detail.edge_cases.map((item) => `- ${oneLine(item.case)} \u2192 ${oneLine(item.handling)}`)) + section("Invariants", detail.invariants.map((item) => `- **${oneLine(item.name)}**: ${oneLine(item.rule)} (\`${item.source_id}\`)`)) + section("Exports", detail.exports.map((item) => `- \`${item.signature}\` (${item.kind})`)) + section("Hands off to", detail.handoff_to.map((item) => `- \`${item.task}\`: ${oneLine(item.what)}`)) + `
+` + section("Steps", detail.scope_steps.map((step, index) => `${String(index + 1)}. **${oneLine(step.title)}** (\`${step.file}\`): ${oneLine(step.detail)}`)) + section("Edge cases", detail.edge_cases.map((item2) => `- ${oneLine(item2.case)} \u2192 ${oneLine(item2.handling)}`)) + section("Invariants", detail.invariants.map((item2) => `- **${oneLine(item2.name)}**: ${oneLine(item2.rule)} (\`${item2.source_id}\`)`)) + section("Exports", detail.exports.map((item2) => `- \`${item2.signature}\` (${item2.kind})`)) + section("Hands off to", detail.handoff_to.map((item2) => `- \`${item2.task}\`: ${oneLine(item2.what)}`)) + `
 ## Acceptance
 
 ${detail.acceptance}
 `;
-        this.write(`tasks/${safeName(task.featureId)}/${safeName(task.id)}.md`, text8);
+        this.write(`tasks/${safeName(task.featureId)}/${safeName(task.id)}.md`, text10);
       }
       /** Removes every draft: the final plan pack has replaced them. */
       clear() {
         try {
-          fs21.rmSync(this.dir, { recursive: true, force: true });
+          fs22.rmSync(this.dir, { recursive: true, force: true });
         } catch {
         }
         this.written.clear();
@@ -6970,7 +6996,7 @@ ${detail.acceptance}
 
 // dist/pipeline/planning-feature-model.js
 import { createHash as createHash13 } from "node:crypto";
-import path32 from "node:path";
+import path33 from "node:path";
 import { bindKnowledgeGraph } from "@ef-harness/db";
 import { TASK_AUTHOR_PROMPT_VERSION, TASK_AUTHOR_ROLE_PROMPT, TASK_AUTHOR_SCHEMA_GUIDE, TASK_AUTHOR_STAGE_GUIDE, TASK_DETAIL_SCHEMA, authorTasks, planAuthorWorld, deterministicFeaturePlan, deterministicOracle, deterministicOracleRepair } from "@ef-harness/planner";
 function resolveFeatureModel(self, override, projectSnapshot, signal) {
@@ -7067,8 +7093,8 @@ function quoteFound(value, key, depth = 0) {
   if (depth > 8)
     return "missing";
   if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = quoteFound(item, key, depth + 1);
+    for (const item2 of value) {
+      const found = quoteFound(item2, key, depth + 1);
       if (found !== "missing")
         return found;
     }
@@ -7111,6 +7137,9 @@ function guardFeatureModel(self, inner, projectSnapshot, signal) {
         });
       };
       const guide = request.role === "feature-planner@1" ? FEATURE_PLANNER_SCHEMA_GUIDE : ORACLE_AUTHOR_SCHEMA_GUIDE;
+      const order = self.featureOrder ?? [];
+      const position = order.indexOf(featureId);
+      const part = position < 0 ? {} : { part: { index: position + 1, total: order.length } };
       const ask = async (retryAttempt, extra) => {
         if (inner) {
           const nextInput = extra.length > 0 && isJsonRecord(originalInput) ? { ...originalInput, repairNote: extra } : originalInput;
@@ -7147,11 +7176,19 @@ function guardFeatureModel(self, inner, projectSnapshot, signal) {
           feature: featureId,
           stage: "planning",
           activityLabel: `${featureId} \xB7 ${request.role}`,
+          ...part,
+          attempt: retryAttempt + 1,
           taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
           ...signal ? { signal } : {}
         }));
       };
+      const note = (problems) => self.modelGateway?.noteAnswerChecked?.({ projectId: self.stateDb.projectId, stage: "planning", label: featureId, problems });
       const accept2 = (raw) => {
+        const accepted = validate(raw);
+        note([]);
+        return accepted;
+      };
+      const validate = (raw) => {
         if (request.role === "feature-planner@1") {
           const context2 = planContextFromModelInput(originalInput, featureId);
           const normalized2 = normalizeFeaturePlanPayload(raw, {
@@ -7210,6 +7247,7 @@ function guardFeatureModel(self, inner, projectSnapshot, signal) {
           feature: featureId,
           stage: "planning",
           activityLabel: `${featureId} \xB7 ${request.role}`,
+          ...part,
           ...signal ? { signal } : {}
         };
         const first = await modelCall(() => session.ask({
@@ -7260,6 +7298,7 @@ function guardFeatureModel(self, inner, projectSnapshot, signal) {
           if (recovered !== void 0)
             return recovered;
         }
+        note([message]);
         return recordFallback(message);
       };
       try {
@@ -7428,7 +7467,7 @@ async function authorTaskDetails(self, featurePlans, masterPlan, options) {
     }));
     const world = planAuthorWorld({
       nodes,
-      draft: readCheckpointDraft(path32.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
+      draft: readCheckpointDraft(path33.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
       featurePlans,
       tasks: [],
       masterPlan
@@ -7565,9 +7604,9 @@ async function authorTaskDetails(self, featurePlans, masterPlan, options) {
     }
     self.taskAuthorStats = {
       tasks: authored.size,
-      cached: [...authored.values()].filter((item) => item.cached).length,
-      model: [...authored.values()].filter((item) => item.basis === "model" && !item.cached).length,
-      calls: [...authored.values()].reduce((sum, item) => sum + item.modelCalls, 0)
+      cached: [...authored.values()].filter((item2) => item2.cached).length,
+      model: [...authored.values()].filter((item2) => item2.basis === "model" && !item2.cached).length,
+      calls: [...authored.values()].reduce((sum, item2) => sum + item2.modelCalls, 0)
     };
     if (mutations.length === 0 || options.signal?.aborted)
       return;
@@ -7593,7 +7632,7 @@ function observeTaskStarts(port, onFirstCall) {
   };
   const wrap = (node) => ({
     fork: (key) => wrap(node.fork(key)),
-    prime: (text8) => node.prime(text8),
+    prime: (text10) => node.prime(text10),
     ask: (instruction, meta) => {
       mark(meta);
       return node.ask(instruction, meta);
@@ -7646,7 +7685,7 @@ function taskAuthorPort(self, signal) {
         }
         return wrap(child, (inner) => child.fork(inner));
       },
-      prime: (text8) => session.prime(text8),
+      prime: (text10) => session.prime(text10),
       ask: async (instruction, meta) => {
         const result = await withNetworkRetry(() => session.ask({
           instruction,
@@ -8041,7 +8080,7 @@ function textValue(value) {
   return typeof value === "string" ? value : "";
 }
 function stringListValue(value) {
-  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+  return Array.isArray(value) ? value.filter((item2) => typeof item2 === "string") : [];
 }
 function readCapabilities(db, plannedFeatureIds) {
   let rows = [];
@@ -8068,10 +8107,10 @@ function readArchitectGate(db) {
   }
   const fieldsOf = (row) => parseRecord(row.fields) ?? {};
   const risksNode = rows.find((row) => row.id === "arch:risks");
-  const risks = risksNode ? (Array.isArray(fieldsOf(risksNode).risks) ? fieldsOf(risksNode).risks : []).flatMap((item) => {
-    if (!item || typeof item !== "object")
+  const risks = risksNode ? (Array.isArray(fieldsOf(risksNode).risks) ? fieldsOf(risksNode).risks : []).flatMap((item2) => {
+    if (!item2 || typeof item2 !== "object")
       return [];
-    const record = item;
+    const record = item2;
     if (typeof record.id !== "string")
       return [];
     return [
@@ -8100,14 +8139,14 @@ function readArchitectGate(db) {
 function plannedTasksForContradictions(plans) {
   const flat = plans.flatMap((plan) => [...plan.tasks, plan.integration].map((task) => ({ featureId: plan.featureId, task })));
   const featureByNumber = /* @__PURE__ */ new Map();
-  const tasks = flat.map((item, index) => {
+  const tasks = flat.map((item2, index) => {
     const number2 = index + 1;
-    featureByNumber.set(number2, item.featureId);
-    const checks = item.task.checks;
+    featureByNumber.set(number2, item2.featureId);
+    const checks = item2.task.checks;
     return {
       number: number2,
-      title: item.task.goal,
-      fields: { "owned write scope": item.task.writeScope.join(", ") },
+      title: item2.task.goal,
+      fields: { "owned write scope": item2.task.writeScope.join(", ") },
       // An ownership verb makes a route count as this task's: the checker reads owners from steps that say "implement".
       steps: checks.map((check) => `Implement ${check.entryPoint}`),
       edgeCases: [],
@@ -8116,7 +8155,7 @@ function plannedTasksForContradictions(plans) {
       verification: checks.map((check) => check.example.expected),
       dependsOn: [],
       unresolvedDependencies: false,
-      writeScope: [...item.task.writeScope],
+      writeScope: [...item2.task.writeScope],
       lines: [],
       raw: ""
     };
@@ -8154,7 +8193,7 @@ function plainItem(failure2) {
   }
 }
 function plainMissingList(blocking) {
-  const items = [...new Set(blocking.map(plainItem).filter((item) => item.length > 0))];
+  const items = [...new Set(blocking.map(plainItem).filter((item2) => item2.length > 0))];
   if (items.length === 0)
     return "";
   if (items.length === 1)
@@ -8271,12 +8310,12 @@ function addRealDependencies(plans) {
   return { plans: next, added, cycles, unowned };
 }
 function parseReviewBlockers(raw) {
-  const list = raw !== null && typeof raw === "object" && Array.isArray(raw.blockers) ? raw.blockers : [];
+  const list2 = raw !== null && typeof raw === "object" && Array.isArray(raw.blockers) ? raw.blockers : [];
   const out = [];
-  for (const item of list) {
-    if (item === null || typeof item !== "object")
+  for (const item2 of list2) {
+    if (item2 === null || typeof item2 !== "object")
       continue;
-    const record = item;
+    const record = item2;
     if (typeof record.check !== "string" || typeof record.problem !== "string")
       continue;
     const line = typeof record.line === "number" ? record.line : Number(record.line);
@@ -8360,8 +8399,8 @@ var init_planning_plan_gate = __esm({
 });
 
 // dist/pipeline/planning-plan-normalize.js
-function safeSegment(text8) {
-  const cleaned = text8.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+function safeSegment(text10) {
+  const cleaned = text10.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return cleaned.length > 0 ? cleaned : "feature";
 }
 function featureSlug(featureId) {
@@ -8414,7 +8453,7 @@ function dedupeIntegrationTaskIds(plans) {
     const fix = (task) => {
       if (task.dependsOn.length === 0)
         return task;
-      const consumed = new Set((task.consumes ?? []).map((item) => item.feature));
+      const consumed = new Set((task.consumes ?? []).map((item2) => item2.feature));
       const dependsOn = task.dependsOn.map((dependency) => {
         const colliding = renames.filter((rename) => rename.from === dependency);
         if (colliding.length === 0)
@@ -8449,8 +8488,8 @@ function repairLeafGroupTasks(plans) {
   let changed = false;
   const cleanGoal = (goal) => goal.replace(/\s+from\s+LEAFGROUP-\d+\b/gi, "").replace(/\bLEAFGROUP-\d+\b/gi, "the feature rules").replace(/\bLEAFGROUP\b/gi, "the feature rules").replace(/\s+([.;:,])/g, "$1").replace(/\s{2,}/g, " ").trim();
   const cleanPath = (file) => file.replace(/leafgroup-?(\d*)/gi, (_match, digits) => `rules${digits.length > 0 ? `-${digits}` : ""}`);
-  const scrub = (text8) => /leafgroup/i.test(text8) ? cleanGoal(text8) : text8;
-  const proseHasGroup = (task) => [...task.behaviors, ...task.checks.flatMap((check) => [check.example.input, check.example.expected, check.example.assertion])].some((text8) => /leafgroup/i.test(text8));
+  const scrub = (text10) => /leafgroup/i.test(text10) ? cleanGoal(text10) : text10;
+  const proseHasGroup = (task) => [...task.behaviors, ...task.checks.flatMap((check) => [check.example.input, check.example.expected, check.example.assertion])].some((text10) => /leafgroup/i.test(text10));
   const repairTask = (featureId, task) => {
     const idHasGroup = /leafgroup/i.test(task.id);
     const goalHasGroup = /leafgroup/i.test(task.goal);
@@ -8627,29 +8666,29 @@ function methodAndPath(name) {
   const method = typeof field === "string" && field.trim().length > 0 ? field.trim().toUpperCase() : "GET";
   return { method, path: stripSlash2(trimmed) };
 }
-function stripSlash2(path114) {
-  if (path114.length > 1 && path114.endsWith("/"))
-    return path114.replace(/\/+$/, "");
-  return path114.length > 0 ? path114 : "/";
+function stripSlash2(path120) {
+  if (path120.length > 1 && path120.endsWith("/"))
+    return path120.replace(/\/+$/, "");
+  return path120.length > 0 ? path120 : "/";
 }
-function contractPathSlug(path114) {
-  const slug2 = path114.replace(/^\//, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+function contractPathSlug(path120) {
+  const slug2 = path120.replace(/^\//, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug2.length > 0 ? slug2 : "root";
 }
-function derivedContractId(featureId, method, path114) {
-  return `contract:${featureId}:${method}-${contractPathSlug(path114)}`;
+function derivedContractId(featureId, method, path120) {
+  return `contract:${featureId}:${method}-${contractPathSlug(path120)}`;
 }
 function splitExisting(contract) {
   return methodAndPath({ kind: "http_route", value: contract.route, method: contract.method ?? null });
 }
-function matchesExisting(existing, method, path114, matches) {
+function matchesExisting(existing, method, path120, matches) {
   for (const contract of existing) {
     const split = splitExisting(contract);
     if (split === null)
       continue;
     if (split.method !== method)
       continue;
-    if (split.path === path114 || matches(split.path, path114) || matches(path114, split.path))
+    if (split.path === path120 || matches(split.path, path120) || matches(path120, split.path))
       return true;
   }
   return false;
@@ -8772,7 +8811,7 @@ function isRecord6(value) {
 function strings(value) {
   if (!Array.isArray(value))
     return null;
-  return value.every((item) => typeof item === "string" && item.length > 0) ? value : null;
+  return value.every((item2) => typeof item2 === "string" && item2.length > 0) ? value : null;
 }
 function materializeCheck(raw, taskId) {
   if (!isRecord6(raw) || typeof raw.id !== "string" || raw.id.length === 0)
@@ -8824,8 +8863,8 @@ function materializeTask(raw, previous) {
   if (!Array.isArray(rawChecks))
     return `task ${id} checks is not a list`;
   const checks = [];
-  for (const item of rawChecks) {
-    const check = materializeCheck(item, id);
+  for (const item2 of rawChecks) {
+    const check = materializeCheck(item2, id);
     if (typeof check === "string")
       return check;
     checks.push(check);
@@ -8862,16 +8901,16 @@ function applyValidatedPatch(plan, response, removableTaskIds2, knownTaskIds) {
   const before = new Map(plan.tasks.map((task) => [task.id, task]));
   const tasks = [];
   const changedIds = [];
-  for (const item of merged.tasks) {
-    if (!isRecord6(item))
+  for (const item2 of merged.tasks) {
+    if (!isRecord6(item2))
       return "a task is not an object";
-    const id = typeof item.id === "string" ? item.id : "";
+    const id = typeof item2.id === "string" ? item2.id : "";
     const previous = before.get(id);
-    if (previous !== void 0 && item === previous) {
+    if (previous !== void 0 && item2 === previous) {
       tasks.push(previous);
       continue;
     }
-    const task = materializeTask(item, previous);
+    const task = materializeTask(item2, previous);
     if (typeof task === "string")
       return task;
     if (previous !== void 0 && JSON.stringify(previous) === JSON.stringify(task)) {
@@ -9006,7 +9045,7 @@ function g5Quoted(failure2, plans) {
 function checkExpected(plans, checkId) {
   for (const plan of plans) {
     for (const task of [...plan.tasks, plan.integration]) {
-      const check = task.checks.find((item) => item.id === checkId);
+      const check = task.checks.find((item2) => item2.id === checkId);
       if (check !== void 0)
         return check.example.expected;
     }
@@ -9086,12 +9125,12 @@ function taskExportsName(task, route) {
   });
 }
 function taskOwnsContract(task, route, contracts) {
-  const path114 = pathOf(route);
+  const path120 = pathOf(route);
   return task.contractIds.some((id) => {
-    const contract = contracts.find((item) => item.id === id);
+    const contract = contracts.find((item2) => item2.id === id);
     if (contract === void 0)
       return false;
-    return pathOf(contract.route) === path114 || contract.route.includes(path114);
+    return pathOf(contract.route) === path120 || contract.route.includes(path120);
   });
 }
 function routeProducerId(plan, route, contracts = []) {
@@ -9102,12 +9141,12 @@ function routeProducerId(plan, route, contracts = []) {
   return plan.integration.id;
 }
 function routeAdapterTask(args) {
-  const path114 = pathOf(args.route.value);
+  const path120 = pathOf(args.route.value);
   const method = methodOf(args.route, args.method);
-  const id = `${args.featureId}-route-${routeSlug(path114)}`;
-  const dependsOn = routeProducerId(args.plan, path114, args.contracts ?? []);
+  const id = `${args.featureId}-route-${routeSlug(path120)}`;
+  const dependsOn = routeProducerId(args.plan, path120, args.contracts ?? []);
   const owner = [...args.plan.tasks, args.plan.integration].find((task) => task.id === dependsOn);
-  const entry2 = args.route.kind === "page_route" ? `GET ${path114}` : `${method} ${path114}`;
+  const entry2 = args.route.kind === "page_route" ? `GET ${path120}` : `${method} ${path120}`;
   const check = {
     id: `${id}-check`,
     kind: args.route.kind === "page_route" ? "ui" : "api",
@@ -9118,14 +9157,14 @@ function routeAdapterTask(args) {
   };
   return {
     id,
-    goal: args.route.kind === "page_route" ? `Add the ${path114} page file` : `Add the ${method} ${path114} route file`,
+    goal: args.route.kind === "page_route" ? `Add the ${path120} page file` : `Add the ${method} ${path120} route file`,
     writeScope: [args.file],
     files: [args.file],
     touches: ["route"],
     requirementIds: owner?.requirementIds ?? [],
     dependsOn: [dependsOn],
     level: "Junior",
-    behaviors: [args.route.kind === "page_route" ? `GET ${path114} responds` : `${method} ${path114} responds`],
+    behaviors: [args.route.kind === "page_route" ? `GET ${path120} responds` : `${method} ${path120} responds`],
     taskType: "leaf",
     integrationSlot: null,
     contractIds: [],
@@ -9154,7 +9193,7 @@ function applyRouteAdapters(plans, routes, framework) {
     const extras = [];
     for (const route of mine) {
       const file = nextRouteFile2({ ...route, value: pathOf(route.value) });
-      if (plans.some((other) => routeFileWritten(other, file)) || added.some((item) => item.file === file))
+      if (plans.some((other) => routeFileWritten(other, file)) || added.some((item2) => item2.file === file))
         continue;
       const task = routeAdapterTask({ featureId: plan.featureId, route, file, plan });
       extras.push(task);
@@ -9181,13 +9220,13 @@ function applyNonNextRouteCoverage(plans, routes, framework) {
     for (const route of mine) {
       if (nonNextRouteCovered([...plan.tasks, plan.integration], route.value))
         continue;
-      const path114 = pathOf(route.value);
-      if (!path114.startsWith("/"))
+      const path120 = pathOf(route.value);
+      if (!path120.startsWith("/"))
         continue;
       const method = methodOf(route);
-      const entry2 = route.kind === "page_route" ? `GET ${path114}` : `${method} ${path114}`;
-      const targetId = routeProducerId(plan, path114);
-      const slug2 = routeSlug(path114);
+      const entry2 = route.kind === "page_route" ? `GET ${path120}` : `${method} ${path120}`;
+      const targetId = routeProducerId(plan, path120);
+      const slug2 = routeSlug(path120);
       let checkId = `${targetId}-route-${slug2}-check`;
       let suffix = 2;
       while (usedCheckIds.has(checkId)) {
@@ -9215,7 +9254,7 @@ function applyNonNextRouteCoverage(plans, routes, framework) {
       } else {
         plan = { ...plan, integration: attach(plan.integration) };
       }
-      bound.push({ featureId: plan.featureId, taskId: targetId, route: path114 });
+      bound.push({ featureId: plan.featureId, taskId: targetId, route: path120 });
     }
     return plan;
   });
@@ -9226,15 +9265,15 @@ function routeMethodFromEntryPoint(entryPoint) {
   return match?.[1]?.toUpperCase() ?? null;
 }
 function routePathFromEntryPoint(entryPoint) {
-  const text8 = entryPoint.trim().replace(/^#(?=\/)/, "").replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "");
-  return text8.split(/[\s?#]/)[0] ?? text8;
+  const text10 = entryPoint.trim().replace(/^#(?=\/)/, "").replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "");
+  return text10.split(/[\s?#]/)[0] ?? text10;
 }
 function contractSlug(contract) {
-  let text8 = contract.id.replace(/^contract:/i, "");
-  if (text8.toLowerCase().startsWith(contract.featureId.toLowerCase())) {
-    text8 = text8.slice(contract.featureId.length).replace(/^[:_-]+/, "");
+  let text10 = contract.id.replace(/^contract:/i, "");
+  if (text10.toLowerCase().startsWith(contract.featureId.toLowerCase())) {
+    text10 = text10.slice(contract.featureId.length).replace(/^[:_-]+/, "");
   }
-  const slug2 = text8.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const slug2 = text10.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return slug2.length > 0 ? slug2 : "contract";
 }
 function contractMethod(contract) {
@@ -9287,9 +9326,9 @@ function applyContractProducers(plans, contracts) {
       const featureLabel = plan.featureId.replace(/^F-/, "");
       let owner;
       if (hasRoute) {
-        const path115 = pathOf(contract.route);
+        const path121 = pathOf(contract.route);
         const method2 = contractMethod(contract);
-        owner = plan.tasks.find((task2) => task2.checks.some((check) => routeMethodFromEntryPoint(check.entryPoint) === method2 && routeMatches2(path115, routePathFromEntryPoint(check.entryPoint)))) ?? plan.tasks.find((task2) => task2.checks.some((check) => routeMethodFromEntryPoint(check.entryPoint) === null && routeMatches2(path115, routePathFromEntryPoint(check.entryPoint))));
+        owner = plan.tasks.find((task2) => task2.checks.some((check) => routeMethodFromEntryPoint(check.entryPoint) === method2 && routeMatches2(path121, routePathFromEntryPoint(check.entryPoint)))) ?? plan.tasks.find((task2) => task2.checks.some((check) => routeMethodFromEntryPoint(check.entryPoint) === null && routeMatches2(path121, routePathFromEntryPoint(check.entryPoint))));
       } else {
         const compactSlug = slug2.replace(/-/g, "").toLowerCase();
         owner = plan.tasks.find((task2) => {
@@ -9321,21 +9360,21 @@ function applyContractProducers(plans, contracts) {
         checkSuffix += 1;
       }
       usedCheckIds.add(checkId);
-      const firstFeatureReq = plan.tasks.find((item) => item.requirementIds.length > 0)?.requirementIds[0];
+      const firstFeatureReq = plan.tasks.find((item2) => item2.requirementIds.length > 0)?.requirementIds[0];
       const requirementIds = plan.integration.requirementIds.length > 0 ? [...plan.integration.requirementIds] : firstFeatureReq !== void 0 ? [firstFeatureReq] : [];
-      const path114 = hasRoute ? pathOf(contract.route) : "";
+      const path120 = hasRoute ? pathOf(contract.route) : "";
       const method = hasRoute ? contractMethod(contract) : "";
       const humanSlug = slug2.replace(/-/g, " ");
       const task = {
         id: taskId,
-        goal: hasRoute ? `Handle ${method} ${path114} for ${featureLabel}` : `Implement ${humanSlug} contract for ${featureLabel}`,
+        goal: hasRoute ? `Handle ${method} ${path120} for ${featureLabel}` : `Implement ${humanSlug} contract for ${featureLabel}`,
         writeScope: [file],
         files: [file],
         touches: hasRoute ? ["route"] : [],
         requirementIds,
         dependsOn: [],
         level: "Junior",
-        behaviors: [hasRoute ? `${method} ${path114} returns ${String(success)}` : `${humanSlug} contract validates and returns expected output`],
+        behaviors: [hasRoute ? `${method} ${path120} returns ${String(success)}` : `${humanSlug} contract validates and returns expected output`],
         taskType: "leaf",
         integrationSlot: null,
         contractIds: [contract.id],
@@ -9348,7 +9387,7 @@ function applyContractProducers(plans, contracts) {
             kind: "api",
             requirementIds,
             visibility: "visible",
-            entryPoint: `${method} ${path114}`,
+            entryPoint: `${method} ${path120}`,
             example: { input: "{}", expected: String(success), assertion: `expect(res.status).toBe(${String(success)});` }
           } : {
             id: checkId,
@@ -9459,8 +9498,8 @@ function capabilityCovered(plans, capability) {
   const words = capability.keywords.map((word) => word.toLowerCase());
   return plans.some((plan) => [...plan.tasks, plan.integration].some((task) => {
     const checkText = task.checks.map((check) => `${check.id} ${check.entryPoint}`).join(" ");
-    const text8 = `${task.id} ${task.goal} ${task.writeScope.join(" ")} ${task.behaviors.join(" ")} ${checkText}`.toLowerCase();
-    return words.some((word) => text8.includes(word));
+    const text10 = `${task.id} ${task.goal} ${task.writeScope.join(" ")} ${task.behaviors.join(" ")} ${checkText}`.toLowerCase();
+    return words.some((word) => text10.includes(word));
   }));
 }
 function applyCapabilityCoverage(plans, capabilities) {
@@ -9499,7 +9538,7 @@ function applyCapabilityCoverage(plans, capabilities) {
       checkSuffix += 1;
     }
     usedCheckIds.add(checkId);
-    const firstFeatureReq = plan.tasks.find((item) => item.requirementIds.length > 0)?.requirementIds[0];
+    const firstFeatureReq = plan.tasks.find((item2) => item2.requirementIds.length > 0)?.requirementIds[0];
     const requirementIds = plan.integration.requirementIds.length > 0 ? [...plan.integration.requirementIds] : firstFeatureReq !== void 0 ? [firstFeatureReq] : [];
     const task = {
       id: taskId,
@@ -9667,7 +9706,7 @@ function isGapResolvedDeterministically(gap, completed, deterministic) {
   }
   if (gap.rule === "G2") {
     const targetPath = pathOf(gap.subject);
-    return deterministic.added.some((item) => item.featureId === gap.featureId && item.route === targetPath) || deterministic.routesBound.some((item) => item.featureId === gap.featureId && item.route === targetPath);
+    return deterministic.added.some((item2) => item2.featureId === gap.featureId && item2.route === targetPath) || deterministic.routesBound.some((item2) => item2.featureId === gap.featureId && item2.route === targetPath);
   }
   if (gap.rule === "G3") {
     if (deterministic.leafGroupRenames.some((rename) => rename.featureId === gap.featureId && rename.from === gap.subject)) {
@@ -9679,11 +9718,11 @@ function isGapResolvedDeterministically(gap, completed, deterministic) {
     return !/leafgroup/i.test(target.id) && !/leafgroup/i.test(target.goal) && !target.writeScope.some((scope) => /leafgroup/i.test(scope));
   }
   if (gap.rule === "G6") {
-    return deterministic.capabilitiesAdded.some((item) => item.featureId === gap.featureId && item.capabilityId === gap.subject);
+    return deterministic.capabilitiesAdded.some((item2) => item2.featureId === gap.featureId && item2.capabilityId === gap.subject);
   }
   if (gap.rule === "G5" && gap.rung === "auto") {
     for (const task of tasks) {
-      const check = task.checks.find((item) => item.id === gap.subject);
+      const check = task.checks.find((item2) => item2.id === gap.subject);
       if (check !== void 0)
         return !expectsProse2(check.example.expected);
     }
@@ -9699,9 +9738,9 @@ async function repairPlanning(args) {
   const passes = [];
   const open5 = () => gaps.some((gap) => gap.blocking);
   const attempted = /* @__PURE__ */ new Set();
-  const firstAttempt = (kind, id, list) => {
-    const plan = args.completedFeatures[list[0]?.featureId ?? id]?.featurePlan;
-    const key = createHash14("sha1").update(JSON.stringify([kind, id, list.map((gap) => gap.gapId).sort(), plan])).digest("hex");
+  const firstAttempt = (kind, id, list2) => {
+    const plan = args.completedFeatures[list2[0]?.featureId ?? id]?.featurePlan;
+    const key = createHash14("sha1").update(JSON.stringify([kind, id, list2.map((gap) => gap.gapId).sort(), plan])).digest("hex");
     if (attempted.has(key))
       return false;
     attempted.add(key);
@@ -9736,23 +9775,23 @@ async function repairPlanning(args) {
     for (const plan of deterministic.plans)
       replacePlan(args.completedFeatures, plan.featureId, plan);
     for (const contract of deterministic.contracts) {
-      if (args.contracts.some((item) => item.id === contract.id))
+      if (args.contracts.some((item2) => item2.id === contract.id))
         continue;
       args.contracts.push(planningContractFromDerived(contract));
     }
-    for (const item of deterministic.added) {
+    for (const item2 of deterministic.added) {
       const payload = {
-        featureId: item.featureId,
-        taskId: item.taskId,
-        file: item.file,
-        route: item.route
+        featureId: item2.featureId,
+        taskId: item2.taskId,
+        file: item2.file,
+        route: item2.route
       };
       args.hooks.emit("planning.repair.route_adapter_added", payload);
       args.hooks.emit("planning.gap", {
-        gapId: gapIdOf("G2", item.featureId, item.route),
+        gapId: gapIdOf("G2", item2.featureId, item2.route),
         rule: "G2",
-        featureId: item.featureId,
-        label: item.route.startsWith("/api") ? `${item.route} endpoint` : `the ${item.route} page`,
+        featureId: item2.featureId,
+        label: item2.route.startsWith("/api") ? `${item2.route} endpoint` : `the ${item2.route} page`,
         state: "fixing",
         rung: "auto"
       });
@@ -9764,15 +9803,15 @@ async function repairPlanning(args) {
         to: rename.to
       });
     }
-    for (const item of deterministic.contractsAdded) {
+    for (const item2 of deterministic.contractsAdded) {
       args.hooks.emit("planning.repair.contract_task_added", {
-        featureId: item.featureId,
-        taskId: item.taskId,
-        contractId: item.contractId,
-        file: item.file
+        featureId: item2.featureId,
+        taskId: item2.taskId,
+        contractId: item2.contractId,
+        file: item2.file
       });
     }
-    const files = deterministic.added.map((item) => item.file).slice(0, 20);
+    const files = deterministic.added.map((item2) => item2.file).slice(0, 20);
     if (files.length > 0)
       args.hooks.emit("planning.files_changed", { files });
     const remainingGaps = gaps.filter((gap) => !isGapResolvedDeterministically(gap, args.completedFeatures, deterministic));
@@ -9793,24 +9832,24 @@ async function repairPlanning(args) {
     for (const gap of remainingGaps) {
       if (gap.phase0 || gap.rung !== "feature")
         continue;
-      const list = featureGaps.get(gap.featureId) ?? [];
-      list.push(gap);
-      featureGaps.set(gap.featureId, list);
+      const list2 = featureGaps.get(gap.featureId) ?? [];
+      list2.push(gap);
+      featureGaps.set(gap.featureId, list2);
     }
     for (const gap of r2FromCycles) {
-      const list = featureGaps.get(gap.featureId) ?? [];
-      if (!list.some((item) => item.gapId === gap.gapId))
-        list.push(gap);
-      featureGaps.set(gap.featureId, list);
+      const list2 = featureGaps.get(gap.featureId) ?? [];
+      if (!list2.some((item2) => item2.gapId === gap.gapId))
+        list2.push(gap);
+      featureGaps.set(gap.featureId, list2);
     }
-    for (const [featureId, list] of featureGaps) {
+    for (const [featureId, list2] of featureGaps) {
       if (args.completedFeatures[featureId] === void 0)
         continue;
-      if (!firstAttempt("feature", featureId, list))
+      if (!firstAttempt("feature", featureId, list2))
         continue;
-      for (const gap of list)
+      for (const gap of list2)
         args.hooks.emit("planning.gap", { ...publicGap(gap), state: "fixing", rung: "feature" });
-      const patched = await args.hooks.patchFeature(featureId, list);
+      const patched = await args.hooks.patchFeature(featureId, list2);
       plannerCalls += patched.plannerCalls;
       authorCalls += patched.authorCalls;
     }
@@ -9891,7 +9930,7 @@ var init_planning_repair = __esm({
 });
 
 // dist/pipeline/planning-stage-run.js
-import path33 from "node:path";
+import path34 from "node:path";
 import { DeterministicGraphCompiler, FeaturePlanDatabase, FeaturePlanError as FeaturePlanError2, FeaturePlanningSession as FeaturePlanningSession2, RequirementGroupRegistry, MasterPlanOrchestrator, PaperworkBudgetEnvelopeAllocator, Phase0RecipeGenerator, TraceabilitySqlGate, buildOwnershipMap } from "@ef-harness/planner";
 import { checkPlanCompleteness, findContradictions } from "@ef-harness/planner";
 async function run(self, input) {
@@ -9929,6 +9968,7 @@ async function run(self, input) {
   });
   const recipeGenerator = new Phase0RecipeGenerator();
   const existingRepo = input.existingRepo;
+  self.featureOrder = input.features.filter((feature) => feature.active !== false).map((feature) => feature.id);
   const phase0Plan = recipeGenerator.generate({
     projectKind,
     ...existingRepo ? { brownfield: true } : {},
@@ -10252,16 +10292,16 @@ async function run(self, input) {
           return { planDoc, receipt, briefs };
         });
         const settled = await Promise.allSettled(batchWork);
-        const isUnrecoverable = (item) => item.status === "rejected" && item.reason instanceof FeaturePlanUnrecoverableError;
-        for (const item of settled) {
-          if (item.status === "rejected" && item.reason instanceof FeaturePlanUnrecoverableError)
-            unrecoverableFailures.push(item.reason);
+        const isUnrecoverable = (item2) => item2.status === "rejected" && item2.reason instanceof FeaturePlanUnrecoverableError;
+        for (const item2 of settled) {
+          if (item2.status === "rejected" && item2.reason instanceof FeaturePlanUnrecoverableError)
+            unrecoverableFailures.push(item2.reason);
         }
-        const { fulfilled: batchResults, firstFailure } = collectSettled(settled.filter((item) => !isUnrecoverable(item)));
-        for (const item of batchResults) {
-          featurePlans.push(item.planDoc);
-          sealReceipts.push(item.receipt);
-          for (const [taskId, brief] of item.briefs) {
+        const { fulfilled: batchResults, firstFailure } = collectSettled(settled.filter((item2) => !isUnrecoverable(item2)));
+        for (const item2 of batchResults) {
+          featurePlans.push(item2.planDoc);
+          sealReceipts.push(item2.receipt);
+          for (const [taskId, brief] of item2.briefs) {
             workerBriefsByTask.set(taskId, brief);
           }
         }
@@ -10333,7 +10373,7 @@ async function run(self, input) {
     if (normalized.renames.length > 0) {
       featurePlans.splice(0, featurePlans.length, ...normalized.plans);
       for (const rename of normalized.renames) {
-        const plan = featurePlans.find((item) => item.featureId === rename.featureId);
+        const plan = featurePlans.find((item2) => item2.featureId === rename.featureId);
         if (plan !== void 0) {
           self.writeFeaturePlanFile(plan.featureId, plan);
           const cached = input.cachedPlanning?.completedFeatures?.[plan.featureId];
@@ -10353,7 +10393,7 @@ async function run(self, input) {
       self.onLog?.("warn", "planning.integration_ids.deduped", { renames: normalized.renames });
     }
   }
-  const stackFramework = frameworkFromStack(architectureFacts.stack.map((item) => item.name));
+  const stackFramework = frameworkFromStack(architectureFacts.stack.map((item2) => item2.name));
   const activeContracts = (input.contracts ?? []).filter((contract) => wave1Ids.has(contract.featureId));
   const activeRoutes = readFeatureRoutes(self.stateDb).filter((route) => wave1Ids.has(route.featureId));
   const activeCapabilities = readCapabilities(self.stateDb, new Set(featurePlans.map((plan) => plan.featureId)));
@@ -10405,7 +10445,7 @@ async function run(self, input) {
       self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: `Fixing ${String(linked.repaired.length)} tasks that had no requirement` });
       featurePlans.splice(0, featurePlans.length, ...linked.plans);
       self.onLog?.("warn", "planning.requirement_links.repaired", {
-        tasks: linked.repaired.map((item) => ({ featureId: item.featureId, taskId: item.taskId, requirementIds: item.requirementIds }))
+        tasks: linked.repaired.map((item2) => ({ featureId: item2.featureId, taskId: item2.taskId, requirementIds: item2.requirementIds }))
       });
     }
     const dependencies = addRealDependencies(featurePlans);
@@ -10522,7 +10562,7 @@ async function run(self, input) {
   const contradictionTasks = plannedTasksForContradictions(featurePlans);
   const contradictions = findContradictions(contradictionTasks.tasks, {
     contracts: (input.contracts ?? []).map((contract) => ({ id: contract.id, route: contract.route })),
-    nextAppRouter: nextAppRouterFromStack(architectureFacts.stack.map((item) => item.name)),
+    nextAppRouter: nextAppRouterFromStack(architectureFacts.stack.map((item2) => item2.name)),
     featureOfTask: contradictionTasks.featureOf
   });
   if (contradictions.length > 0) {
@@ -10783,7 +10823,7 @@ async function run(self, input) {
     traceability: traceabilitySummary,
     planPreview,
     leafPlan,
-    plansExportDir: input.plansExportDir ?? path33.join(self.workspaceDir, ".ef-harness", "plans")
+    plansExportDir: input.plansExportDir ?? path34.join(self.workspaceDir, ".ef-harness", "plans")
   });
   draftFiles(self.workspaceDir).clear();
   return {
@@ -10946,7 +10986,7 @@ function commitMasterPlanIdempotent(self, plan) {
   }).rev : kg.currentRevision();
   self.stateDb.writer.transaction(() => {
     for (const feature of plan.features) {
-      const wave = plan.waves.find((item) => item.featureIds.includes(feature.id));
+      const wave = plan.waves.find((item2) => item2.featureIds.includes(feature.id));
       self.stateDb.writer.run(`INSERT INTO feature_runtime(feature, state, wave, epoch, updated_rev)
          VALUES (?, 'PLANNED', ?, 0, ?)
          ON CONFLICT(feature) DO NOTHING`, [feature.id, wave ? wave.index : null, committedRev]);
@@ -11911,14 +11951,14 @@ var init_preview_job_supervisor = __esm({
 
 // dist/execution/app-boot-port.js
 import { spawnSync as spawnSync5 } from "node:child_process";
-import fs22 from "node:fs";
+import fs23 from "node:fs";
 import http from "node:http";
-import path34 from "node:path";
+import path35 from "node:path";
 function runScriptsOf(worktreePath) {
   const config = readProjectConfig(worktreePath);
   let scripts = {};
   try {
-    scripts = JSON.parse(fs22.readFileSync(path34.join(worktreePath, "package.json"), "utf8")).scripts ?? {};
+    scripts = JSON.parse(fs23.readFileSync(path35.join(worktreePath, "package.json"), "utf8")).scripts ?? {};
   } catch {
     scripts = {};
   }
@@ -11932,7 +11972,7 @@ function runScriptsOf(worktreePath) {
   };
 }
 function staticRootOf(worktreePath) {
-  return [worktreePath, path34.join(worktreePath, "public")].find((dir) => fs22.existsSync(path34.join(dir, "index.html"))) ?? null;
+  return [worktreePath, path35.join(worktreePath, "public")].find((dir) => fs23.existsSync(path35.join(dir, "index.html"))) ?? null;
 }
 function fileFor(root, url) {
   let asked;
@@ -11941,25 +11981,25 @@ function fileFor(root, url) {
   } catch {
     return null;
   }
-  let file = path34.join(root, asked);
-  if (file !== root && !file.startsWith(root + path34.sep))
+  let file = path35.join(root, asked);
+  if (file !== root && !file.startsWith(root + path35.sep))
     return null;
-  if (fs22.existsSync(file) && fs22.statSync(file).isDirectory())
-    file = path34.join(file, "index.html");
-  else if (!fs22.existsSync(file))
+  if (fs23.existsSync(file) && fs23.statSync(file).isDirectory())
+    file = path35.join(file, "index.html");
+  else if (!fs23.existsSync(file))
     file = `${file}.html`;
-  return fs22.existsSync(file) ? file : null;
+  return fs23.existsSync(file) ? file : null;
 }
 async function serveFiles(folder) {
-  const root = path34.resolve(folder);
+  const root = path35.resolve(folder);
   const server = http.createServer((request, response) => {
     const file = fileFor(root, request.url ?? "/");
     if (file === null) {
       response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
       return;
     }
-    response.writeHead(200, { "content-type": CONTENT_TYPES[path34.extname(file).toLowerCase()] ?? "application/octet-stream" });
-    fs22.createReadStream(file).pipe(response);
+    response.writeHead(200, { "content-type": CONTENT_TYPES[path35.extname(file).toLowerCase()] ?? "application/octet-stream" });
+    fs23.createReadStream(file).pipe(response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
@@ -11984,8 +12024,8 @@ function createProjectAppBootPort(input) {
           return serveFiles(files);
         throw new Error("no dev/start script in .ef/project.yaml or package.json");
       }
-      fs22.mkdirSync(input.stateDir, { recursive: true });
-      const jobs = new PreviewJobSupervisor(path34.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
+      fs23.mkdirSync(input.stateDir, { recursive: true });
+      const jobs = new PreviewJobSupervisor(path35.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
       try {
         if (production) {
           const build = await jobs.spawn({ ...shellLine(scripts.build), cwd: input.worktreePath, env: serverEnv(scripts.port) });
@@ -12052,8 +12092,8 @@ var init_app_boot_port = __esm({
 });
 
 // dist/execution/playwright-browser-port.js
-import fs23 from "node:fs";
-import path35 from "node:path";
+import fs24 from "node:fs";
+import path36 from "node:path";
 import { createRequire } from "node:module";
 function chromium() {
   return createRequire(import.meta.url)("playwright").chromium;
@@ -12083,9 +12123,9 @@ function createPlaywrightBrowserPort(input) {
         const page = await context.newPage();
         page.on("pageerror", (error) => consoleErrors.push(`Uncaught ${error.name}: ${error.message}`));
         page.on("console", (message) => {
-          const text8 = message.text();
-          if (message.type() === "error" && !text8.startsWith("Failed to load resource") && !text8.startsWith("Warning:"))
-            consoleErrors.push(text8);
+          const text10 = message.text();
+          if (message.type() === "error" && !text10.startsWith("Failed to load resource") && !text10.startsWith("Warning:"))
+            consoleErrors.push(text10);
         });
         page.on("response", (response) => {
           if (response.status() >= 400 && !response.url().endsWith("/favicon.ico"))
@@ -12099,8 +12139,8 @@ function createPlaywrightBrowserPort(input) {
         }
         await page.waitForLoadState("networkidle", { timeout: 4e3 }).catch(() => void 0);
         const facts = await page.evaluate(PAGE_FACTS);
-        fs23.mkdirSync(input.screenshotDir, { recursive: true });
-        const file = path35.join(input.screenshotDir, `${slug(route)}-${String(viewport.width)}.png`);
+        fs24.mkdirSync(input.screenshotDir, { recursive: true });
+        const file = path36.join(input.screenshotDir, `${slug(route)}-${String(viewport.width)}.png`);
         await page.screenshot({ path: file, fullPage: true });
         const ok = consoleErrors.length === 0 && httpErrors.length === 0 && facts.brokenImages.length === 0 && !facts.axeViolations.some((violation) => violation.impact === "serious" || violation.impact === "critical");
         shots.push({ route, viewport: viewport.width, path: file, ok });
@@ -12151,9 +12191,9 @@ var init_playwright_browser_port = __esm({
 });
 
 // dist/execution/browser-check.js
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 import os9 from "node:os";
-import path36 from "node:path";
+import path37 from "node:path";
 function routeOf(entryPoint) {
   const hashFound = /(?:^|\s)(#\/[^\s]*)/.exec(entryPoint.trim());
   if (hashFound?.[1])
@@ -12161,17 +12201,17 @@ function routeOf(entryPoint) {
   const found = /(?:^|\s)(\/[^\s]*)/.exec(entryPoint.trim());
   return found?.[1] ?? "/";
 }
-function locatorsIn(text8) {
+function locatorsIn(text10) {
   const found = [];
-  const add = (locator) => {
+  const add2 = (locator) => {
     if (locator.value.length > 0)
       found.push(locator);
   };
-  for (const match of text8.matchAll(/\b(?:get|query|find)(?:All)?ByRole\(\s*(["'`])([a-z]+)\1\s*(?:,\s*\{[^}]*?\bname\s*:\s*(\/(?:\\.|[^/])+\/[a-z]*|"[^"]*"|'[^']*'|`[^`]*`))?/g)) {
-    add({ by: "role", value: match[2], ...match[3] ? { name: unquote(match[3]) } : {} });
+  for (const match of text10.matchAll(/\b(?:get|query|find)(?:All)?ByRole\(\s*(["'`])([a-z]+)\1\s*(?:,\s*\{[^}]*?\bname\s*:\s*(\/(?:\\.|[^/])+\/[a-z]*|"[^"]*"|'[^']*'|`[^`]*`))?/g)) {
+    add2({ by: "role", value: match[2], ...match[3] ? { name: unquote(match[3]) } : {} });
   }
-  for (const match of text8.matchAll(/(?:^|[\s(])role=([a-z]+)(?:\[name=("[^"]*"|'[^']*'|[^\]]*)\])?/g)) {
-    add({ by: "role", value: match[1], ...match[2] ? { name: unquote(match[2]) } : {} });
+  for (const match of text10.matchAll(/(?:^|[\s(])role=([a-z]+)(?:\[name=("[^"]*"|'[^']*'|[^\]]*)\])?/g)) {
+    add2({ by: "role", value: match[1], ...match[2] ? { name: unquote(match[2]) } : {} });
   }
   const simple = [
     ["label", /\b(?:get|query|find)(?:All)?ByLabel(?:Text)?\(\s*(\/(?:\\.|[^/])+\/[a-z]*|"[^"]*"|'[^']*'|`[^`]*`)/g],
@@ -12182,8 +12222,8 @@ function locatorsIn(text8) {
     ["label", /\baria-label=("[^"]*"|'[^']*')/g]
   ];
   for (const [by, pattern2] of simple) {
-    for (const match of text8.matchAll(pattern2))
-      add({ by, value: unquote(match[1]) });
+    for (const match of text10.matchAll(pattern2))
+      add2({ by, value: unquote(match[1]) });
   }
   return found;
 }
@@ -12249,8 +12289,8 @@ async function problemsOnPage(browser, baseUrl, route, locators) {
 }
 function packagesMissing(checkoutPath) {
   try {
-    const pkg = JSON.parse(fs24.readFileSync(path36.join(checkoutPath, "package.json"), "utf8"));
-    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0 && !fs24.existsSync(path36.join(checkoutPath, "node_modules"));
+    const pkg = JSON.parse(fs25.readFileSync(path37.join(checkoutPath, "package.json"), "utf8"));
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0 && !fs25.existsSync(path37.join(checkoutPath, "node_modules"));
   } catch {
     return false;
   }
@@ -12259,7 +12299,7 @@ async function runUiCheck(spec, checkoutPath) {
   if (packagesMissing(checkoutPath)) {
     return { pass: false, blocked: true, detail: "This screen check needs the project's packages. Allow them with /build install, then run /build again." };
   }
-  const stateDir = fs24.mkdtempSync(path36.join(os9.tmpdir(), "ef-ui-check-"));
+  const stateDir = fs25.mkdtempSync(path37.join(os9.tmpdir(), "ef-ui-check-"));
   let browser = null;
   try {
     try {
@@ -12281,7 +12321,7 @@ async function runUiCheck(spec, checkoutPath) {
     }
   } finally {
     await browser?.close().catch(() => void 0);
-    fs24.rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    fs25.rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 var unquote;
@@ -12295,9 +12335,9 @@ var init_browser_check = __esm({
 });
 
 // dist/execution/acceptance-checks.js
-import crypto5 from "node:crypto";
-import fs25 from "node:fs";
-import path37 from "node:path";
+import crypto6 from "node:crypto";
+import fs26 from "node:fs";
+import path38 from "node:path";
 import { FeaturePlanDatabase as FeaturePlanDatabase3, HiddenCheckPoolStore } from "@ef-harness/planner";
 import { HarnessRunEngine, LocalArtifactManager, NestedCommandJobManager, createHostSandboxSelector, WorktreeIsolationSelector } from "@ef-harness/sandbox";
 function sqlAll2(db, sql, params2 = []) {
@@ -12357,6 +12397,9 @@ function classifyEntryPoint(entryPoint, surface) {
     return "bare_identifier";
   }
   return "file";
+}
+function countActiveChecks(db) {
+  return sqlAll2(db, `SELECT id FROM nodes WHERE kind = 'check' AND status = 'active'`).length;
 }
 function validatePlanChecks(db) {
   const rows = sqlAll2(db, `SELECT id, fields FROM nodes WHERE kind = 'check' AND status = 'active'`);
@@ -12423,9 +12466,9 @@ function repairPlanUnitChecks(db) {
     const feature = typeof fields.feature === "string" ? fields.feature : "";
     const scope = stringList2(fields.write_scope).filter((p6) => !p6.startsWith("#") && /\.[a-z0-9]{1,5}$/i.test(p6));
     if (feature && scope.length > 0) {
-      const list = filesByFeature.get(feature) ?? [];
-      list.push(...scope);
-      filesByFeature.set(feature, list);
+      const list2 = filesByFeature.get(feature) ?? [];
+      list2.push(...scope);
+      filesByFeature.set(feature, list2);
     }
     const primary = scope[0];
     if (primary) {
@@ -12464,10 +12507,10 @@ function repairPlanUnitChecks(db) {
     };
     const nextFieldsJson = JSON.stringify(nextFields);
     const title = typeof row.title === "string" ? row.title : id;
-    const text8 = typeof row.text === "string" ? row.text : "";
+    const text10 = typeof row.text === "string" ? row.text : "";
     const version = typeof row.version === "number" ? row.version : 1;
     const updatedRev = typeof row.updated_rev === "number" ? row.updated_rev : 0;
-    const nextHash = crypto5.createHash("sha256").update(`${id}\0${title}\0${text8}\0${nextFieldsJson}`).digest("hex");
+    const nextHash = crypto6.createHash("sha256").update(`${id}\0${title}\0${text10}\0${nextFieldsJson}`).digest("hex");
     db.writer.run(`UPDATE nodes SET fields = ?, content_hash = ?, version = ?, updated_rev = ? WHERE id = ?`, [nextFieldsJson, nextHash, version + 1, updatedRev + 1, id]);
     repaired += 1;
   }
@@ -12491,10 +12534,10 @@ function resolveApiCandidatePaths(entryPoint, checkoutPath) {
     `src/routes/${slug2}.js`
   ];
   if (checkoutPath) {
-    const found = candidates.find((c8) => fs25.existsSync(path37.resolve(checkoutPath, c8)));
+    const found = candidates.find((c8) => fs26.existsSync(path38.resolve(checkoutPath, c8)));
     if (found)
       return [found];
-    if (fs25.existsSync(path37.resolve(checkoutPath, "app")) && !fs25.existsSync(path37.resolve(checkoutPath, "src/app"))) {
+    if (fs26.existsSync(path38.resolve(checkoutPath, "app")) && !fs26.existsSync(path38.resolve(checkoutPath, "src/app"))) {
       return [`app/api/${slug2}/route.ts`, ...candidates];
     }
   }
@@ -12724,8 +12767,8 @@ function buildCheckCommand(spec, checkoutPath) {
     return spec.command;
   const entryKind = classifyEntryPoint(spec.entryPoint, spec.surface);
   if (checkoutPath && entryKind === "file" && spec.surface === "unit" && !spec.exportName && /\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs|jsx)$/i.test(spec.entryPoint)) {
-    const vitestBin = path37.join(checkoutPath, "node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
-    if (fs25.existsSync(vitestBin)) {
+    const vitestBin = path38.join(checkoutPath, "node_modules", ".bin", process.platform === "win32" ? "vitest.cmd" : "vitest");
+    if (fs26.existsSync(vitestBin)) {
       return [vitestBin, "run", spec.entryPoint, "--reporter=json"];
     }
   }
@@ -12902,10 +12945,10 @@ function createSandboxCheckRunner(input) {
   };
 }
 function createCheckSandbox(input) {
-  const artifactRoot = path37.join(input.dataDir, "check-artifacts");
-  fs25.mkdirSync(artifactRoot, { recursive: true });
+  const artifactRoot = path38.join(input.dataDir, "check-artifacts");
+  fs26.mkdirSync(artifactRoot, { recursive: true });
   const artifacts = new LocalArtifactManager(artifactRoot);
-  const telemetryDbPath = input.telemetryDbPath ?? (input.dataDir.length > 0 ? path37.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
+  const telemetryDbPath = input.telemetryDbPath ?? (input.dataDir.length > 0 ? path38.join(input.dataDir, "telemetry.db") : process.env.EF_HARNESS_TELEMETRY_DB);
   const isolation = input.isolation ?? new WorktreeIsolationSelector({
     hardening: createHostSandboxSelector({
       settings: {
@@ -12940,13 +12983,13 @@ function materializeContractStubs(checkoutPath, checks) {
     const stubRel = deriveStubPath(spec, checkoutPath);
     if (!stubRel)
       continue;
-    const target = path37.resolve(checkoutPath, stubRel);
-    const relative = path37.relative(checkoutPath, target);
-    if (relative.startsWith("..") || path37.isAbsolute(relative))
+    const target = path38.resolve(checkoutPath, stubRel);
+    const relative = path38.relative(checkoutPath, target);
+    if (relative.startsWith("..") || path38.isAbsolute(relative))
       continue;
-    if (fs25.existsSync(target))
+    if (fs26.existsSync(target))
       continue;
-    fs25.mkdirSync(path37.dirname(target), { recursive: true });
+    fs26.mkdirSync(path38.dirname(target), { recursive: true });
     const marker = JSON.stringify(CONTRACT_STUB_MARKER);
     const httpMethod = entryKind === "http_route" ? /^(GET|POST|PUT|PATCH|DELETE)\s+/i.exec(spec.entryPoint.trim())?.[1]?.toUpperCase() ?? "GET" : null;
     const stubExport = spec.assertion === "module_contract" ? null : spec.exportName ?? httpMethod;
@@ -12961,7 +13004,7 @@ function materializeContractStubs(checkoutPath, checks) {
     ].join("\n") : `// Contract stub generated by the harness for red-before-green proof.
 throw new Error(${marker});
 `;
-    fs25.writeFileSync(target, source, "utf8");
+    fs26.writeFileSync(target, source, "utf8");
     created.push(relative.replaceAll("\\", "/"));
   }
   return created;
@@ -13142,8 +13185,8 @@ var init_acceptance_checks = __esm({
 });
 
 // dist/pipeline/planning-doc-author.js
-import fs26 from "node:fs";
-import path38 from "node:path";
+import fs27 from "node:fs";
+import path39 from "node:path";
 import { DESIGN_DOC_PROMPT_VERSION, DESIGN_DOC_ROLE_PROMPT, DESIGN_DOC_STYLE_GUIDE, buildDesignDocumentBundle, collectKnownPaths, designDocumentInstruction, designDocumentRepairInstruction, validateDesignDocument } from "@ef-harness/planner";
 function effortFor(kind, revising) {
   if (kind === "feature")
@@ -13173,7 +13216,7 @@ function budgetExhausted(gateway) {
     return false;
   }
 }
-async function askDocument(session, spec, instruction, args, revising) {
+async function askDocument(session, spec, instruction, args, revising, part) {
   const result = await session.ask({
     instruction,
     taskProfile: taskProfileFor(revising),
@@ -13182,6 +13225,8 @@ async function askDocument(session, spec, instruction, args, revising) {
     expectJson: false,
     stage: "planning",
     activityLabel: `${revising ? "Revising" : "Writing"} \xB7 ${spec.path}`,
+    part,
+    attempt: revising ? 2 : 1,
     ...spec.featureId !== void 0 ? { feature: spec.featureId } : {},
     ...args.signal !== void 0 ? { signal: args.signal } : {}
   });
@@ -13277,14 +13322,14 @@ async function authorDesignDocuments(args) {
     const knownPaths = collectKnownPaths(spec.facts.paths);
     const validateOpts = knownPaths.size > 0 ? { knownPaths } : void 0;
     try {
-      const first = await askDocument(child, spec, designDocumentInstruction(spec), args, false);
+      const first = await askDocument(child, spec, designDocumentInstruction(spec), args, false, position);
       let validation = validateDesignDocument(spec.kind, first, validateOpts);
       if (!validation.ok) {
         args.onLog?.("info", "planning.docs.repair", {
           path: spec.path,
           problems: validation.problems
         });
-        const second = await askDocument(child, spec, designDocumentRepairInstruction(validation.problems), args, true);
+        const second = await askDocument(child, spec, designDocumentRepairInstruction(validation.problems), args, true, position);
         validation = validateDesignDocument(spec.kind, second, validateOpts);
       }
       if (!validation.ok) {
@@ -13301,9 +13346,9 @@ async function authorDesignDocuments(args) {
         });
         return { ok: false, path: spec.path, problems: validation.problems };
       }
-      const filePath = path38.join(args.plansDir, ...spec.path.split("/"));
-      fs26.mkdirSync(path38.dirname(filePath), { recursive: true });
-      fs26.writeFileSync(filePath, validation.markdown, "utf8");
+      const filePath = path39.join(args.plansDir, ...spec.path.split("/"));
+      fs27.mkdirSync(path39.dirname(filePath), { recursive: true });
+      fs27.writeFileSync(filePath, validation.markdown, "utf8");
       args.onLog?.("info", "planning.docs.authored", {
         path: spec.path,
         words: validation.words,
@@ -13371,7 +13416,7 @@ async function authorDesignDocuments(args) {
       };
       await Promise.all(Array.from({ length: limit }, () => worker()));
       if (hardFailureReason !== null) {
-        const skippedCount = outcomes.filter((item) => item && !item.ok && item.problems[0] === "skipped after an earlier model call failed").length;
+        const skippedCount = outcomes.filter((item2) => item2 && !item2.ok && item2.problems[0] === "skipped after an earlier model call failed").length;
         if (skippedCount > 0) {
           args.onLog?.("info", "planning.docs.stopped", {
             remaining: skippedCount,
@@ -13411,9 +13456,9 @@ var init_planning_doc_author = __esm({
 });
 
 // dist/pipeline/planning-plan-views.js
-import fs27 from "node:fs";
+import fs28 from "node:fs";
 import { mkdir as mkdir4 } from "node:fs/promises";
-import path39 from "node:path";
+import path40 from "node:path";
 import { FeaturePlanDatabase as FeaturePlanDatabase4, KnowledgeViewExporter, MemoryKnowledgeViewSource, PlanPreviewBuilder, planRequestFromMasterPlan, renderGoldPlanPack } from "@ef-harness/planner";
 function buildPlanPreview(self, masterPlan, compiledTasks, workItemId) {
   const builder = new PlanPreviewBuilder();
@@ -13441,9 +13486,12 @@ function buildPlanPreview(self, masterPlan, compiledTasks, workItemId) {
     repairPlanUnitChecks(self.stateDb);
   } catch {
   }
+  let checkCount = null;
   const invalidChecks = (() => {
     try {
-      return validatePlanChecks(self.stateDb);
+      const invalid = validatePlanChecks(self.stateDb);
+      checkCount = countActiveChecks(self.stateDb);
+      return invalid;
     } catch {
       return [];
     }
@@ -13452,7 +13500,8 @@ function buildPlanPreview(self, masterPlan, compiledTasks, workItemId) {
   const preview = {
     ...built,
     ...tokenRows.length > 0 ? { tokenSummary: tokenRows } : {},
-    ...invalidChecks.length > 0 ? { invalidChecks } : {}
+    ...invalidChecks.length > 0 ? { invalidChecks } : {},
+    ...checkCount !== null ? { checkCount } : {}
   };
   return {
     preset: preview.preset,
@@ -13509,20 +13558,20 @@ async function exportPlanViews(self, args) {
   source.replaceEdges(viewEdges);
   source.setRevision(Math.max(1, maxRev));
   await mkdir4(self.workspaceDir, { recursive: true });
-  const hasGit = fs27.existsSync(path39.join(self.workspaceDir, ".git"));
+  const hasGit = fs28.existsSync(path40.join(self.workspaceDir, ".git"));
   const exporter2 = new KnowledgeViewExporter({
     projectRoot: self.workspaceDir,
     source,
-    ...hasGit ? {} : { git: async () => path39.join(".harness", ".git-exclude") }
+    ...hasGit ? {} : { git: async () => path40.join(".harness", ".git-exclude") }
   });
   const exportResult = await exporter2.exportAll();
-  const viewsDir = path39.join(self.workspaceDir, ".harness", "views");
+  const viewsDir = path40.join(self.workspaceDir, ".harness", "views");
   const viewFileCount = exportResult.written.filter((filePath) => filePath !== ".manifest.json").length;
   if (viewFileCount > 0) {
     self.onPipelineActivity?.({ stage: "planning", kind: "file", status: "done", text: `Wrote ${String(viewFileCount)} plan view files` });
   }
-  const savedPlans = readFeaturePlanFiles(path39.join(args.plansExportDir, "features"), (event, error) => self.warn(event, error));
-  fs27.rmSync(args.plansExportDir, { recursive: true, force: true });
+  const savedPlans = readFeaturePlanFiles(path40.join(args.plansExportDir, "features"), (event, error) => self.warn(event, error));
+  fs28.rmSync(args.plansExportDir, { recursive: true, force: true });
   await mkdir4(args.plansExportDir, { recursive: true });
   const goldInput = {
     nodes: nodeRows.map((row) => ({
@@ -13533,7 +13582,7 @@ async function exportPlanViews(self, args) {
       status: String(row.status),
       fields: parseJsonRecord(row.fields)
     })),
-    draft: readCheckpointDraft(path39.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
+    draft: readCheckpointDraft(path40.dirname(self.stateDb.databasePath), (event, error) => self.warn(event, error)),
     featurePlans: savedPlans,
     tasks: args.compiledTasks.map((task) => ({
       id: task.taskId,
@@ -13571,7 +13620,7 @@ async function exportPlanViews(self, args) {
   for (const filePath of [...exportResult.written, ...exportResult.unchanged]) {
     if (filePath === ".manifest.json")
       continue;
-    const abs = path39.join(viewsDir, filePath);
+    const abs = path40.join(viewsDir, filePath);
     if (exportResult.written.includes(filePath))
       self.emitCreatedFile(abs);
     if (filePath.endsWith(".md"))
@@ -13601,10 +13650,10 @@ function emitPlanFileActivity(self, written, rootDir) {
     return;
   const folders = /* @__PURE__ */ new Map();
   for (const absolute of written) {
-    const relative = path39.relative(rootDir, absolute).replaceAll("\\", "/");
+    const relative = path40.relative(rootDir, absolute).replaceAll("\\", "/");
     const slash = relative.indexOf("/");
     if (slash < 0) {
-      const projectPath = path39.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
+      const projectPath = path40.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
       sink({ stage: "planning", kind: "file", status: "done", path: projectPath, text: `Wrote ${relative}` });
       continue;
     }
@@ -13621,21 +13670,21 @@ function rehydrateHiddenChecks(self, featureDb, featureId, hiddenChecks) {
     return;
   if (featureDb.listHidden(featureId).length > 0)
     return;
-  for (const item of hiddenChecks) {
-    if (!isHeldBackCase(item))
+  for (const item2 of hiddenChecks) {
+    if (!isHeldBackCase(item2))
       continue;
     try {
-      featureDb.upsertHidden(item, featureId, self.now());
+      featureDb.upsertHidden(item2, featureId, self.now());
     } catch {
     }
   }
 }
 function writeFeaturePlanFile(self, featureId, plan) {
   try {
-    const dir = path39.join(self.workspaceDir, ".ef-harness", "plans", "features");
-    fs27.mkdirSync(dir, { recursive: true });
-    const filePath = path39.join(dir, `${featureId}.json`);
-    fs27.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
+    const dir = path40.join(self.workspaceDir, ".ef-harness", "plans", "features");
+    fs28.mkdirSync(dir, { recursive: true });
+    const filePath = path40.join(dir, `${featureId}.json`);
+    fs28.writeFileSync(filePath, JSON.stringify(plan, null, 2), "utf8");
     self.emitCreatedFile(filePath);
     draftFiles(self.workspaceDir).feature(plan);
   } catch {
@@ -13645,8 +13694,8 @@ function emitCreatedFile(self, filePath) {
   if (!self.onActivity)
     return;
   try {
-    const absolute = path39.resolve(filePath);
-    const relativePath = path39.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
+    const absolute = path40.resolve(filePath);
+    const relativePath = path40.relative(self.workspaceDir, absolute).replaceAll("\\", "/");
     const described = describePlanArtifact(relativePath);
     self.onActivity({
       type: "artifact.file_created",
@@ -13675,7 +13724,7 @@ var init_planning_plan_views = __esm({
 });
 
 // dist/pipeline/planning-stage.js
-import path40 from "node:path";
+import path41 from "node:path";
 import {} from "@ef-harness/db";
 import { FeaturePlanDatabase as FeaturePlanDatabase5, FeaturePlanningSession as FeaturePlanningSession3, KnowledgePacketSlicer, MasterPlanError } from "@ef-harness/planner";
 var PlanningStage;
@@ -13698,6 +13747,8 @@ var init_planning_stage = __esm({
       workspaceDir;
       modelGateway;
       defaultFeatureModel;
+      /** The features of the current run, in order, so a call can say which one of how many it is. */
+      featureOrder = [];
       slicer;
       now;
       maxLeafTasksPerFeature;
@@ -13752,7 +13803,7 @@ var init_planning_stage = __esm({
         this.allowDeterministicFallback = options.allowDeterministicFallback ?? false;
         this.networkRetryDelaysMs = options.networkRetryDelaysMs;
         this.stateDb = options.stateDb;
-        this.workspaceDir = path40.resolve(options.workspaceDir);
+        this.workspaceDir = path41.resolve(options.workspaceDir);
         this.modelGateway = options.modelGateway;
         this.defaultFeatureModel = options.featureModel;
         this.slicer = options.slicer ?? new KnowledgePacketSlicer();
@@ -14137,10 +14188,10 @@ var init_approval_gate = __esm({
 });
 
 // dist/pipeline/architecture-input-budget.js
-function shorten(text8, max) {
-  if (text8.length <= max)
-    return text8;
-  return `${text8.slice(0, Math.max(0, max - 1)).trimEnd()}\u2026`;
+function shorten(text10, max) {
+  if (text10.length <= max)
+    return text10;
+  return `${text10.slice(0, Math.max(0, max - 1)).trimEnd()}\u2026`;
 }
 function architectInputChars(input) {
   return JSON.stringify(input).length;
@@ -14163,9 +14214,9 @@ function fitArchitectInput(input, budgetChars = DEFAULT_ARCHITECT_INPUT_BUDGET_C
     best = {
       ...input,
       decisions: input.decisions.map((decision) => ({ ...decision, text: shorten(decision.text, limits.decision) })),
-      requirements: input.requirements.map((item) => ({
-        ...item,
-        text: index === TIERS.length - 1 ? shorten(item.title, limits.requirement) : shorten(item.text, limits.requirement)
+      requirements: input.requirements.map((item2) => ({
+        ...item2,
+        text: index === TIERS.length - 1 ? shorten(item2.title, limits.requirement) : shorten(item2.text, limits.requirement)
       })),
       researchFacts: input.researchFacts.map((fact) => ({
         ...fact,
@@ -14200,8 +14251,8 @@ var init_architecture_input_budget = __esm({
 });
 
 // dist/pipeline/pipeline-activity.js
-function activityText2(text8) {
-  const flat = text8.replace(/\s+/g, " ").trim();
+function activityText2(text10) {
+  const flat = text10.replace(/\s+/g, " ").trim();
   return flat.length <= ACTIVITY_TEXT_MAX ? flat : `${flat.slice(0, ACTIVITY_TEXT_MAX - 3)}...`;
 }
 function humanizeSlug(slug2) {
@@ -14422,12 +14473,12 @@ function toIssue(violation) {
 function dedupeViolations(violations) {
   const seen = /* @__PURE__ */ new Set();
   const unique3 = [];
-  for (const item of violations) {
-    const key = `${item.code}\0${item.message}`;
+  for (const item2 of violations) {
+    const key = `${item2.code}\0${item2.message}`;
     if (seen.has(key))
       continue;
     seen.add(key);
-    unique3.push(item);
+    unique3.push(item2);
   }
   return unique3;
 }
@@ -14532,6 +14583,12 @@ var init_architecture_stage = __esm({
           const synthesis = await synthesizer.synthesize(synthesisInput);
           const gateReport = await this.gate.run(store);
           const allViolations = dedupeViolations([...synthesis.violations, ...gateReport.blocking]);
+          if (synthesis.started) {
+            const problems = allViolations.map((v3) => v3.message);
+            if (problems.length === 0 && !synthesis.accepted)
+              problems.push("The design was not accepted.");
+            this.modelGateway?.noteAnswerChecked?.({ projectId, stage: "architecture", label: "Architecture", problems });
+          }
           if (!synthesis.started || !synthesis.accepted || allViolations.length > 0) {
             const isUserConflict = synthesis.refusal?.reason === "unresolved_contradictions" || allViolations.some((v3) => v3.code === "unresolved_contradictions");
             const isMissingDecision = allViolations.some((v3) => v3.code === "blocked");
@@ -14742,7 +14799,12 @@ ${NARRATIVE_SCHEMA_GUIDE}`,
               }
               const root = parent;
               const wrap = (session) => {
-                const common = (slug2) => ({ feature: "system-architecture", stage: "architecture", activityLabel: `Narrative \xB7 ${slug2}` });
+                const common = (meta) => ({
+                  feature: "system-architecture",
+                  stage: "architecture",
+                  activityLabel: `Narrative \xB7 ${meta.sectionSlug}`,
+                  ...meta.index !== void 0 && meta.total !== void 0 ? { part: { index: meta.index, total: meta.total } } : {}
+                });
                 return {
                   fork: (key) => {
                     let child = session.fork(key);
@@ -14758,12 +14820,12 @@ ${NARRATIVE_SCHEMA_GUIDE}`,
                       instruction,
                       taskProfile: { kind: "architecture", criticality: "normal", retryAttempt: 0 },
                       expectJson: true,
-                      ...common(meta.sectionSlug)
+                      ...common(meta)
                     });
                     return result.parsed !== void 0 && typeof result.parsed === "object" ? result.parsed : null;
                   },
                   repair: async (violations, meta) => {
-                    const result = await session.repair({ violations: [...violations], schemaId: "narrative-writer@1", ...common(meta.sectionSlug) });
+                    const result = await session.repair({ violations: [...violations], schemaId: "narrative-writer@1", ...common(meta) });
                     return result.parsed !== void 0 && typeof result.parsed === "object" ? result.parsed : null;
                   }
                 };
@@ -14832,8 +14894,13 @@ ${NARRATIVE_SCHEMA_GUIDE}`,
                 activityLabel: "Architecture"
               };
               const instruction = instructionFor(request);
+              const found = request.violations.length;
+              if (request.kind !== "synthesis" && found > 0) {
+                gateway.noteAnswerChecked?.({ projectId, stage: "architecture", label: "Architecture", problems: request.violations.map((v3) => v3.message) });
+              }
+              const activityLabel = request.kind === "synthesis" || found === 0 ? "Architecture" : `Architecture \xB7 fix ${String(found)} ${found === 1 ? "problem" : "problems"}`;
               let parsed;
-              let text8;
+              let text10;
               if (sessions !== void 0) {
                 if (request.kind === "synthesis" || session === void 0) {
                   const spec = {
@@ -14852,24 +14919,26 @@ ${NARRATIVE_SCHEMA_GUIDE}`,
                     session = sessions.open(spec);
                   }
                 }
-                const result = await session.ask({ instruction, taskProfile: profileFor(request), ...common });
+                const result = await session.ask({ instruction, taskProfile: profileFor(request), ...common, activityLabel, attempt: (request.repairPass ?? 0) + 1 });
                 parsed = result.parsed;
-                text8 = result.text;
+                text10 = result.text;
               } else {
                 const result = await strongAdapter.completeTurn({
                   systemPrompt: SYSTEM_ARCHITECT_PROMPT,
                   zone2: SYSTEM_ARCHITECT_ZONE2,
                   messages: [...request.kind === "synthesis" ? [] : memory, { role: "user", text: instruction }],
                   taskProfile: profileFor(request),
-                  ...common
+                  ...common,
+                  activityLabel,
+                  attempt: (request.repairPass ?? 0) + 1
                 });
                 if (request.kind === "synthesis")
                   memory.length = 0;
                 memory.push({ role: "user", text: instruction }, { role: "assistant", text: result.text });
                 parsed = result.parsed;
-                text8 = result.text;
+                text10 = result.text;
               }
-              return parsed ? JSON.stringify(parsed) : text8;
+              return parsed ? JSON.stringify(parsed) : text10;
             }
           };
         }
@@ -15165,8 +15234,8 @@ function parseConstraintsList(value) {
   if (!Array.isArray(value))
     return [];
   const out = [];
-  for (const item of value) {
-    const rec = asRecord3(item);
+  for (const item2 of value) {
+    const rec = asRecord3(item2);
     if (!rec || typeof rec.kind !== "string")
       continue;
     if (rec.kind === "assert" && typeof rec.nodeId === "string" && typeof rec.value === "boolean") {
@@ -15420,9 +15489,9 @@ function plainContradictionConflicts(input) {
   const overBudget = [
     ...settled.map((d8) => ({ id: d8.nodeId, criterionId: d8.criterionId, text: `${d8.value ?? ""} ${d8.text}` })),
     ...input.requirements.map((r62) => ({ id: r62.id, criterionId: r62.id, text: `${r62.text} ${r62.earsText}` }))
-  ].filter((item) => /over[- ]budget/i.test(item.text));
-  const shows = overBudget.find((item) => /\$\s?\d/.test(item.text));
-  const noNumber = overBudget.find((item) => item.id !== shows?.id && /no number/i.test(item.text));
+  ].filter((item2) => /over[- ]budget/i.test(item2.text));
+  const shows = overBudget.find((item2) => /\$\s?\d/.test(item2.text));
+  const noNumber = overBudget.find((item2) => item2.id !== shows?.id && /no number/i.test(item2.text));
   if (shows !== void 0 && noNumber !== void 0) {
     out.push({
       id: "WP13:over-budget-amount-vs-no-number-disclosure",
@@ -15526,10 +15595,10 @@ function extractScheduleClaims(requirements, decisions) {
   for (const req of requirements) {
     if (req.status !== "active")
       continue;
-    const text8 = `${req.text}
+    const text10 = `${req.text}
 ${req.earsText}`;
-    const cutoff = firstClock(text8, /\border[_ ]cutoff\s*=\s*(\d{1,2}:\d{2}\s*(?:am|pm)?)/gi);
-    const print = firstClock(text8, /\bprints at\s+(\d{1,2}:\d{2}\s*(?:am|pm)?)/gi);
+    const cutoff = firstClock(text10, /\border[_ ]cutoff\s*=\s*(\d{1,2}:\d{2}\s*(?:am|pm)?)/gi);
+    const print = firstClock(text10, /\bprints at\s+(\d{1,2}:\d{2}\s*(?:am|pm)?)/gi);
     if (cutoff !== null) {
       claims.push({
         id: `c${String(claims.length)}`,
@@ -15578,8 +15647,8 @@ ${req.earsText}`;
   }
   return claims;
 }
-function firstClock(text8, pattern2) {
-  for (const match of text8.matchAll(pattern2)) {
+function firstClock(text10, pattern2) {
+  for (const match of text10.matchAll(pattern2)) {
     const token = match[1];
     if (!token)
       continue;
@@ -15627,8 +15696,8 @@ var init_spec_expansion_contradictions = __esm({
     PROVIDER_NAMES = /\b(stripe|firebase|supabase|auth0|twilio|sendgrid|mailgun|paypal|aws|azure)\b/i;
     MemoryContradictionInbox = class {
       items = /* @__PURE__ */ new Map();
-      upsertConflict(item) {
-        this.items.set(item.id, { ...item, status: "open", resolvedAt: null });
+      upsertConflict(item2) {
+        this.items.set(item2.id, { ...item2, status: "open", resolvedAt: null });
       }
       resolveConflict(id, resolvedAt) {
         const current = this.items.get(id);
@@ -15637,7 +15706,7 @@ var init_spec_expansion_contradictions = __esm({
         this.items.set(id, { ...current, status: "answered", resolvedAt });
       }
       listOpenConflicts() {
-        return [...this.items.values()].filter((item) => item.status === "open");
+        return [...this.items.values()].filter((item2) => item2.status === "open");
       }
     };
   }
@@ -15650,7 +15719,7 @@ function paymentsExcludedBySettledDecision(decisions) {
   return decisions.some((decision) => decision.status === "settled" && PAYMENT_CRITERION.test(`${decision.criterionId} ${decision.title}`) && PAYMENTS_EXCLUDED_VALUE.test(decision.value ?? decision.text));
 }
 function entitiesFromDecisions(decisions) {
-  const decision = decisions.find((item) => item.criterionId === "data.entities" && item.status === "settled");
+  const decision = decisions.find((item2) => item2.criterionId === "data.entities" && item2.status === "settled");
   const raw = decision?.value ?? "";
   const names = raw.split(/,|;|\band\b|\n/i).map((part) => part.replace(/\([^)]*\)/g, "").replace(/[^A-Za-z0-9 _-]/g, "").trim()).filter((part) => part.length >= 2 && part.length <= 40);
   return [...new Set(names)].slice(0, 12).map((name) => {
@@ -15677,8 +15746,8 @@ ${developerTurnsText}`;
     return named;
   return titleFromPhrase(combined);
 }
-function titleFromPhrase(text8) {
-  const quotedOrNamed = /\bbuild(?:ing)?\s+(?:a|an|the)?\s*([a-z0-9][a-z0-9\s-]{2,36})/i.exec(text8);
+function titleFromPhrase(text10) {
+  const quotedOrNamed = /\bbuild(?:ing)?\s+(?:a|an|the)?\s*([a-z0-9][a-z0-9\s-]{2,36})/i.exec(text10);
   if (quotedOrNamed?.[1]) {
     const cleaned = quotedOrNamed[1].replace(/\b(app|web\s+app|tool|platform|that|which|for|it|works)\b.*$/i, "").trim();
     if (cleaned.length >= 3) {
@@ -16106,15 +16175,15 @@ function syncMaterializedSpecNodes(repo, workItemId, decisions) {
     origin: "kernel",
     author: "spec-expansion",
     summary: "Sync updated settled decisions into spec items",
-    reads: updates.map((item) => ({ target: item.id, version: item.expectedVersion })),
-    nodes: updates.map((item) => ({
+    reads: updates.map((item2) => ({ target: item2.id, version: item2.expectedVersion })),
+    nodes: updates.map((item2) => ({
       op: "update",
-      id: item.id,
+      id: item2.id,
       class: "compatible",
-      title: item.title,
-      text: item.text,
-      status: item.status,
-      fields: item.fields
+      title: item2.title,
+      text: item2.text,
+      status: item2.status,
+      fields: item2.fields
     }))
   });
 }
@@ -16141,7 +16210,7 @@ function sanitizeSlug(raw, fallback) {
 function readDeveloperTurnsText(stateDb) {
   try {
     const rows = stateDb.writer.all("SELECT text FROM turns WHERE author = 'developer' ORDER BY created_at ASC LIMIT 20");
-    return rows.map((row) => typeof row.text === "string" ? row.text.trim() : "").filter((text8) => text8.length > 0).join("\n");
+    return rows.map((row) => typeof row.text === "string" ? row.text.trim() : "").filter((text10) => text10.length > 0).join("\n");
   } catch {
     return "";
   }
@@ -16403,9 +16472,9 @@ function buildFillerDecisions(decisions, openCells, graph) {
   const primaryPlatform = byCriterion.get("delivery.platform") ?? byCriterion.get("deploy.target") ?? decisions[0];
   const decisionToCells = /* @__PURE__ */ new Map();
   const addFor = (decision, cell3) => {
-    const list = decisionToCells.get(decision.nodeId);
-    if (list)
-      list.push(cell3);
+    const list2 = decisionToCells.get(decision.nodeId);
+    if (list2)
+      list2.push(cell3);
     else
       decisionToCells.set(decision.nodeId, [cell3]);
   };
@@ -16784,7 +16853,7 @@ var init_spec_expansion_cells = __esm({
 });
 
 // dist/pipeline/spec-expansion-stage.js
-import crypto16 from "node:crypto";
+import crypto17 from "node:crypto";
 import { bindKnowledgeGraph as bindKnowledgeGraph8 } from "@ef-harness/db";
 import { ReadinessCalculator as ReadinessCalculator4, parseDecisionFields, toDecisionNodeFields } from "@ef-harness/discovery";
 import { LocalReadinessCalculator, MatrixGeneratorRegistry, OrderedCellFillerPipeline, ScopedRuleCollapser, SpecCellFiller, SpecMatrixGenerator, openFillerStateDb } from "@ef-harness/spec-expansion";
@@ -16821,7 +16890,7 @@ function buildReopenQuestionCard(input, nowMs, realDecisionId = null) {
     { id: "use_recommended_default", label: "Use recommended default", recommended: false }
   ];
   return {
-    batchId: `reopen-${String(nowMs)}-${crypto16.randomUUID().slice(0, 6)}`,
+    batchId: `reopen-${String(nowMs)}-${crypto17.randomUUID().slice(0, 6)}`,
     cursor: 0,
     status: "open",
     questions: [
@@ -17154,7 +17223,7 @@ var init_spec_expansion_stage = __esm({
 });
 
 // dist/pipeline/pipeline-planning-inputs.js
-import crypto17 from "node:crypto";
+import crypto18 from "node:crypto";
 import { PHASE0_FOUNDATION as PHASE0_FOUNDATION4 } from "@ef-harness/planner";
 function toProjectKind2(profile) {
   if (profile === "headless_cli")
@@ -17169,10 +17238,10 @@ function toArchBasis(basis) {
   }
   return "derived";
 }
-function isExcludedByNegativeConstraints(text8, negativeConstraints) {
+function isExcludedByNegativeConstraints(text10, negativeConstraints) {
   if (!negativeConstraints.includes("no_payments"))
     return false;
-  return /\b(?:payment|billing|subscription|stripe|checkout|invoice|monetiz)\b/i.test(text8);
+  return /\b(?:payment|billing|subscription|stripe|checkout|invoice|monetiz)\b/i.test(text10);
 }
 function readNegativeConstraints(stateDb) {
   try {
@@ -17180,7 +17249,7 @@ function readNegativeConstraints(stateDb) {
     if (!raw)
       return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    return Array.isArray(parsed) ? parsed.filter((item2) => typeof item2 === "string") : [];
   } catch (error) {
     if (error instanceof SyntaxError)
       return [];
@@ -17236,9 +17305,9 @@ function buildArchitectureRequirements(expandedSpec, negativeConstraints = []) {
   const byMatrix = /* @__PURE__ */ new Map();
   for (const group2 of groupedCells.values()) {
     const matrixId = group2.firstCell.matrixId;
-    const list = byMatrix.get(matrixId) ?? [];
-    list.push(group2);
-    byMatrix.set(matrixId, list);
+    const list2 = byMatrix.get(matrixId) ?? [];
+    list2.push(group2);
+    byMatrix.set(matrixId, list2);
   }
   const queues = [...byMatrix.values()];
   const picked = [];
@@ -17262,12 +17331,12 @@ function buildArchitectureRequirements(expandedSpec, negativeConstraints = []) {
       continue;
     seen.add(id);
     groupedCount += 1;
-    const text8 = group2.titles.length > 1 ? `${group2.sampleStatements.join(" ")} [Grouped matrix ${cell3.matrixId} cases: ${group2.titles.join(", ")}]` : cell3.earsText;
+    const text10 = group2.titles.length > 1 ? `${group2.sampleStatements.join(" ")} [Grouped matrix ${cell3.matrixId} cases: ${group2.titles.join(", ")}]` : cell3.earsText;
     out.push({
       id,
       kind: "spec_item",
       title: cell3.title,
-      text: text8,
+      text: text10,
       basis: cell3.basis
     });
   }
@@ -17296,7 +17365,7 @@ function canonicalPlanNodeId(raw) {
   return `${base.slice(0, PLAN_NODE_ID_MAX_CHARS - 9)}-${shortDigest(trimmed)}`;
 }
 function shortDigest(value) {
-  return crypto17.createHash("sha256").update(value).digest("hex").slice(0, 8);
+  return crypto18.createHash("sha256").update(value).digest("hex").slice(0, 8);
 }
 function requirementFileToken(requirementId) {
   const cleaned = requirementId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -17306,11 +17375,11 @@ function encodePlanBigInts(value) {
   if (typeof value === "bigint")
     return { $u: value.toString() };
   if (Array.isArray(value))
-    return value.map((item) => encodePlanBigInts(item));
+    return value.map((item2) => encodePlanBigInts(item2));
   if (value !== null && typeof value === "object") {
     const out = {};
-    for (const [key, item] of Object.entries(value)) {
-      out[key] = encodePlanBigInts(item);
+    for (const [key, item2] of Object.entries(value)) {
+      out[key] = encodePlanBigInts(item2);
     }
     return out;
   }
@@ -17324,13 +17393,13 @@ function buildPlanningInputs(expandedSpec, arch, negativeConstraints = []) {
   const featureIdSet = new Set(featureNodes.map((n4) => n4.id));
   for (const edge of arch.edges) {
     if (edge.type === "depends_on" && featureIdSet.has(edge.src) && featureIdSet.has(edge.dst)) {
-      const list = dependsMap.get(edge.src) ?? [];
-      list.push(edge.dst);
-      dependsMap.set(edge.src, list);
+      const list2 = dependsMap.get(edge.src) ?? [];
+      list2.push(edge.dst);
+      dependsMap.set(edge.src, list2);
     } else if (edge.type === "implements" && featureIdSet.has(edge.src)) {
-      const list = implementsMap.get(edge.src) ?? [];
-      list.push(edge.dst);
-      implementsMap.set(edge.src, list);
+      const list2 = implementsMap.get(edge.src) ?? [];
+      list2.push(edge.dst);
+      implementsMap.set(edge.src, list2);
     }
   }
   const rootFeatureIds = new Set(featureNodes.filter((node) => (dependsMap.get(node.id) ?? []).length === 0).map((node) => node.id));
@@ -17546,7 +17615,7 @@ function planningContractFromNode(node, featureIdSet, fallbackFeatureId, feature
     schemaText,
     ...method ? { method } : {},
     ...Array.isArray(node.fields.consumers) ? {
-      consumers: node.fields.consumers.filter((item) => typeof item === "string")
+      consumers: node.fields.consumers.filter((item2) => typeof item2 === "string")
     } : {},
     ...typeof node.fields.response_type === "string" ? { responseType: node.fields.response_type } : {},
     ...typeof node.fields.request_type === "string" ? { requestType: node.fields.request_type } : {},
@@ -17556,10 +17625,10 @@ function planningContractFromNode(node, featureIdSet, fallbackFeatureId, feature
 function readContractStatuses(value) {
   if (!Array.isArray(value))
     return [];
-  return value.flatMap((item) => {
-    if (!item || typeof item !== "object")
+  return value.flatMap((item2) => {
+    if (!item2 || typeof item2 !== "object")
       return [];
-    const record = item;
+    const record = item2;
     if (typeof record.code !== "number" || typeof record.when !== "string")
       return [];
     return [
@@ -17786,7 +17855,7 @@ var init_stage_watchdog = __esm({
 });
 
 // dist/pipeline/pipeline-orchestrator-reopen.js
-import crypto18 from "node:crypto";
+import crypto19 from "node:crypto";
 function reopenDiscovery(self, runtime, stage, criterionId, reason, questionCard, explicitDecisionId) {
   const decision = (explicitDecisionId ? runtime.discovery.repo.getDecision(explicitDecisionId) : null) ?? runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
   if (decision && decision.fields.status === "settled") {
@@ -17811,8 +17880,8 @@ function reopenDiscovery(self, runtime, stage, criterionId, reason, questionCard
       expectedVersion: decision.version
     });
   } else if (!decision) {
-    const item = questionCard.questions[0];
-    const newDecisionId = explicitDecisionId ?? item?.decisionId ?? `D-${criterionId.replaceAll(".", "-")}`;
+    const item2 = questionCard.questions[0];
+    const newDecisionId = explicitDecisionId ?? item2?.decisionId ?? `D-${criterionId.replaceAll(".", "-")}`;
     const change = runtime.discovery.repo.allocateChangeSet({
       origin: "planner",
       author: stage,
@@ -17824,11 +17893,11 @@ function reopenDiscovery(self, runtime, stage, criterionId, reason, questionCard
       text: "",
       fields: {
         criterion: criterionId,
-        status: item?.status === "conflict" ? "conflict" : "open",
+        status: item2?.status === "conflict" ? "conflict" : "open",
         value: null,
         must_ask: true,
         work_item: runtime.workItemId,
-        question_id: item?.questionId ?? `Q-ARCH-${criterionId.replaceAll(".", "-")}`
+        question_id: item2?.questionId ?? `Q-ARCH-${criterionId.replaceAll(".", "-")}`
       },
       changeSetId: change.id,
       rev: change.rev
@@ -18033,7 +18102,7 @@ function summarizeIssueMessage(raw) {
 }
 function buildArchReopenQuestionCard(decisionId, criterionId, reason, nowMs) {
   return {
-    batchId: `reopen-arch-${String(nowMs)}-${crypto18.randomUUID().slice(0, 6)}`,
+    batchId: `reopen-arch-${String(nowMs)}-${crypto19.randomUUID().slice(0, 6)}`,
     cursor: 0,
     status: "open",
     questions: [
@@ -18077,18 +18146,18 @@ function existingRepoInputs(profile, authorizedRewrites = []) {
     return null;
   return {
     mode: "brownfield",
-    observedSubsystems: profile.observedSubsystems.map((item) => ({
-      id: item.id,
-      path: item.path,
-      level: item.level,
-      signature: item.signature
+    observedSubsystems: profile.observedSubsystems.map((item2) => ({
+      id: item2.id,
+      path: item2.path,
+      level: item2.level,
+      signature: item2.signature
     })),
     authorizedRewrites,
-    brownfieldNames: profile.observedNames.map((item) => ({
-      kind: item.kind,
-      value: item.value,
-      owner: item.owner,
-      method: item.method
+    brownfieldNames: profile.observedNames.map((item2) => ({
+      kind: item2.kind,
+      value: item2.value,
+      owner: item2.owner,
+      method: item2.method
     }))
   };
 }
@@ -18099,7 +18168,7 @@ var init_repo_profile_inputs = __esm({
 });
 
 // dist/pipeline/research-stage.js
-import path71 from "node:path";
+import path75 from "node:path";
 import { DatabaseSync as DatabaseSync8 } from "node:sqlite";
 import { CasBlobStore, GlobalBrokerDb as GlobalBrokerDb3, bindKnowledgeGraph as bindKnowledgeGraph9 } from "@ef-harness/db";
 import { BrokerResearchCache, FeatureResearchOrchestrator, MemoryGlobalResearchCache, ProjectStateKnowledgeGraph, ResearchFactCache, TokenBasedQuoteMatcher, casFactBodies, quarantineWebDoc, sha256Hex as sha256Hex6, urlAllowed } from "@ef-harness/research-engine";
@@ -18133,7 +18202,7 @@ function openCacheLayer(input) {
   globalDb.exec("PRAGMA busy_timeout = 5000");
   const cas = new CasBlobStore({
     globalDb,
-    rootDir: path71.join(input.broker.layout.root, "cas"),
+    rootDir: path75.join(input.broker.layout.root, "cas"),
     sleep: async () => {
     }
   });
@@ -18151,8 +18220,8 @@ function curatedDocUrlForLibrary(lib) {
   const key = lib.trim().toLowerCase();
   return CURATED_DOC_URLS[key] ?? `https://nodejs.org/api/${encodeURIComponent(key)}.html`;
 }
-function capDocText(text8, cap = RESEARCH_DOC_CHAR_CAP) {
-  return text8.length <= cap ? text8 : text8.slice(0, cap);
+function capDocText(text10, cap = RESEARCH_DOC_CHAR_CAP) {
+  return text10.length <= cap ? text10 : text10.slice(0, cap);
 }
 function capFetchedResearchDoc(outcome) {
   if (!outcome.ok)
@@ -18307,14 +18376,14 @@ function resolveApprovedPackages(explicitApproved, stack, triggers) {
   }
   return [...approved];
 }
-function inferStorageLibrary(text8) {
-  if (/indexeddb/i.test(text8))
+function inferStorageLibrary(text10) {
+  if (/indexeddb/i.test(text10))
     return "indexeddb";
-  if (/opfs/i.test(text8))
+  if (/opfs/i.test(text10))
     return "opfs";
-  if (/sqlite/i.test(text8))
+  if (/sqlite/i.test(text10))
     return "sqlite-wasm";
-  if (/localstorage/i.test(text8))
+  if (/localstorage/i.test(text10))
     return "localstorage";
   return "web-storage";
 }
@@ -18723,7 +18792,7 @@ ${decision.value}`;
           if (citations.length === 0) {
             this.onLog?.("warn", "research.extraction_empty", {
               projectId,
-              diagnostics: runResult.diagnostics.map((item) => item.code),
+              diagnostics: runResult.diagnostics.map((item2) => item2.code),
               modelCalls: runResult.modelCalls,
               tokens: runResult.tokens
             });
@@ -18872,7 +18941,7 @@ function buildRepairHooks(input) {
     },
     patchTask: async (featureId, taskId, gap) => {
       const current = completedFeatures[featureId];
-      const task = current && [...current.featurePlan.tasks, current.featurePlan.integration].find((item) => item.id === taskId);
+      const task = current && [...current.featurePlan.tasks, current.featurePlan.integration].find((item2) => item2.id === taskId);
       if (!current || !task || !modelReady() || overCap())
         return { authorCalls: 0 };
       try {
@@ -18943,7 +19012,7 @@ import { repoProfile as repoProfile7 } from "@ef-harness/brownfield";
 import { isTaskInstruction as isTaskInstruction4 } from "@ef-harness/discovery";
 function pipelineUserBrief(source, threadId) {
   const texts = threadId === null ? source.projectUserTurns().map((turn) => turn.text) : source.threadTurns(threadId).filter((turn) => turn.author === "developer").map((turn) => turn.text);
-  return texts.filter((text8) => !isTaskInstruction4(text8)).join("\n").slice(0, 4e3);
+  return texts.filter((text10) => !isTaskInstruction4(text10)).join("\n").slice(0, 4e3);
 }
 async function waitForAbandonedRun(abandoned) {
   let timer;
@@ -19171,6 +19240,12 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
         failurePacketPath: self.writeStageFailure(projectId, "research", error)
       });
       researchCitations = [];
+      self.emit([
+        {
+          type: "pipeline.stage",
+          payload: { projectId, workItemId, stage: "research", status: "failed", message: "Planning continues without research." }
+        }
+      ]);
     }
   if (self.disposed || stateDb.isClosed()) {
     return {
@@ -19240,7 +19315,7 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
     ]);
   } else
     try {
-      const negativeConstraints2 = readNegativeConstraints(stateDb).filter((item) => item === "no_payments" || item === "no_paid_services");
+      const negativeConstraints2 = readNegativeConstraints(stateDb).filter((item2) => item2 === "no_payments" || item2 === "no_paid_services");
       const userBrief = pipelineUserBrief({
         projectUserTurns: () => self.projectRuntime.listTurns().filter((turn) => turn.role === "user"),
         threadTurns: (threadId) => runtime.discovery.repo.listTurns({ threadId })
@@ -19251,17 +19326,41 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
         text: decision.value,
         basis: decision.basis
       }));
+      const continuationContext = stateDb.getMeta("continuation_reconciliation_context") ?? "";
+      let continuationObservedSubsystems = [];
+      try {
+        const rawAudit = stateDb.getMeta("continuation_audit_last");
+        if (rawAudit) {
+          const parsedAudit = JSON.parse(rawAudit);
+          const unmappedFiles = Array.isArray(parsedAudit.codeMapping?.unmappedCodeFiles) ? parsedAudit.codeMapping.unmappedCodeFiles.filter((f7) => typeof f7 === "string") : [];
+          if (Array.isArray(parsedAudit.codeMapping?.unmappedSubsystems)) {
+            continuationObservedSubsystems = parsedAudit.codeMapping.unmappedSubsystems.filter((s8) => typeof s8 === "string" && s8.length > 0).map((sub, idx) => {
+              const sampleFiles = unmappedFiles.filter((f7) => f7 === sub || f7.startsWith(`${sub}/`)).slice(0, 4);
+              return {
+                id: `observed-sub-${String(idx + 1)}`,
+                path: sub,
+                level: "L1",
+                signature: sampleFiles.length > 0 ? `files: ${sampleFiles.join(", ")}` : `subsystem: ${sub}`
+              };
+            });
+          }
+        }
+      } catch {
+        continuationObservedSubsystems = [];
+      }
+      const effectiveObservedSubsystems = existingRepo?.observedSubsystems && existingRepo.observedSubsystems.length > 0 ? existingRepo.observedSubsystems : continuationObservedSubsystems;
+      const effectiveArchMode = existingRepo?.mode ?? (continuationObservedSubsystems.length > 0 ? "brownfield" : void 0);
       archResult = await archWatch.guard(archStage.run({
         projectId,
         projectKind,
         revisionId: `arch-${workItemId}-${String(self.now())}`,
-        ...existingRepo ? {
-          mode: existingRepo.mode,
-          observedSubsystems: existingRepo.observedSubsystems,
-          authorizedRewrites: existingRepo.authorizedRewrites
+        ...effectiveArchMode ? {
+          mode: effectiveArchMode,
+          observedSubsystems: effectiveObservedSubsystems,
+          authorizedRewrites: existingRepo?.authorizedRewrites ?? []
         } : {},
         decisions: [
-          ...userBrief.trim().length > 0 && !mappedDecisions.some((item) => item.id === "D-user-product-brief") ? [
+          ...userBrief.trim().length > 0 && !mappedDecisions.some((item2) => item2.id === "D-user-product-brief") ? [
             {
               id: "D-user-product-brief",
               title: "Original user product brief",
@@ -19275,6 +19374,14 @@ async function executePipeline(self, runtime, discoveryReadiness, resumeOptions)
               id: "D-negative-scope-constraints",
               title: "Excluded features / negative scope constraints",
               text: `STRICTLY EXCLUDED because the user said so: ${negativeConstraints2.join(", ")}.`,
+              basis: "explicit"
+            }
+          ] : [],
+          ...continuationContext.trim().length > 0 ? [
+            {
+              id: "D-continuation-reconciliation",
+              title: "Existing workspace & architecture continuation map",
+              text: continuationContext.slice(0, 2500),
               basis: "explicit"
             }
           ] : [],
@@ -19719,17 +19826,17 @@ var init_pipeline_orchestrator_execute = __esm({
 });
 
 // dist/bootstrap/harnessd-main.js
-import fs75 from "node:fs";
-import path113 from "node:path";
+import fs80 from "node:fs";
+import path119 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { TelemetryDb as TelemetryDb6 } from "@ef-harness/db";
-import { vault as vault2 } from "@ef-harness/governor";
+import { vault as vault3 } from "@ef-harness/governor";
 
 // dist/models/model-gateway.js
 init_runtime_limits();
 init_describe_error();
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import { promptVersionId } from "@ef-harness/shared-contracts";
 
 // dist/prompts/role-prompts.js
@@ -20114,14 +20221,14 @@ function assertStable(layout, strict) {
     ["wavePack", layout.wavePack],
     ["snapshot", layout.snapshot ? snapshotText(layout.snapshot) : void 0]
   ];
-  for (const [part, text8] of parts) {
-    if (text8 === void 0)
+  for (const [part, text10] of parts) {
+    if (text10 === void 0)
       continue;
     if (strict) {
-      assertNoVolatileText(text8, part);
+      assertNoVolatileText(text10, part);
       continue;
     }
-    const hit = findVolatileText(text8);
+    const hit = findVolatileText(text10);
     if (hit !== null)
       volatileTextSink({ event: "prompt.volatile_text", part, name: hit.name, excerpt: hit.excerpt });
   }
@@ -20152,7 +20259,7 @@ function layoutToTurn(layout, options = {}) {
     messages: [roleMessage(layout), ...waveMsg ? [waveMsg] : [], ...historyWithDeltas(layout), ...layout.volatile]
   };
 }
-var sha256 = (text8) => createHash("sha256").update(text8).digest("hex");
+var sha256 = (text10) => createHash("sha256").update(text10).digest("hex");
 function prefixHash(layout) {
   const waveMsg = wavePackMessage(layout);
   const parts = [
@@ -20194,20 +20301,20 @@ function snapshotRevisionOf(body) {
 var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function keyFieldOf(items) {
   for (const field of ["id", "criterion"]) {
-    if (items.length > 0 && items.every((item) => isObject(item) && typeof item[field] === "string"))
+    if (items.length > 0 && items.every((item2) => isObject(item2) && typeof item2[field] === "string"))
       return field;
   }
   return void 0;
 }
 var pointer = (base, key) => `${base}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
-function diffSnapshots(before, after, path114 = "") {
+function diffSnapshots(before, after, path120 = "") {
   if (serializeForPrompt(before) === serializeForPrompt(after))
     return [];
   if (isObject(before) && isObject(after)) {
     const ops = [];
     const keys = [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])].sort();
     for (const key of keys) {
-      const child = pointer(path114, key);
+      const child = pointer(path120, key);
       if (!(key in before))
         ops.push({ op: "add", path: child, value: after[key] });
       else if (!(key in after))
@@ -20220,12 +20327,12 @@ function diffSnapshots(before, after, path114 = "") {
   if (Array.isArray(before) && Array.isArray(after)) {
     const field = keyFieldOf(before.length > 0 ? before : after);
     if (field !== void 0 && keyFieldOf(after) === field && (before.length === 0 || keyFieldOf(before) === field)) {
-      const byKey = (items) => new Map(items.map((item) => [String(item[field]), item]));
+      const byKey = (items) => new Map(items.map((item2) => [String(item2[field]), item2]));
       const was = byKey(before);
       const now = byKey(after);
       const ops = [];
       for (const key of [.../* @__PURE__ */ new Set([...was.keys(), ...now.keys()])].sort()) {
-        const child = `${path114}/${field}=${key}`;
+        const child = `${path120}/${field}=${key}`;
         if (!was.has(key))
           ops.push({ op: "add", path: child, value: now.get(key) });
         else if (!now.has(key))
@@ -20236,7 +20343,7 @@ function diffSnapshots(before, after, path114 = "") {
       return ops;
     }
   }
-  return [{ op: "replace", path: path114 === "" ? "/" : path114, value: after }];
+  return [{ op: "replace", path: path120 === "" ? "/" : path120, value: after }];
 }
 function renderSnapshotDelta(previousRevision, revision, ops) {
   const lines2 = ops.map((op) => serializeForPrompt(op));
@@ -20426,6 +20533,8 @@ var ModelSession = class _ModelSession {
         ...input.allowUnparsedJson === true ? { allowUnparsedJson: true } : {},
         ...input.stage !== void 0 ? { stage: input.stage } : {},
         ...input.activityLabel !== void 0 ? { activityLabel: input.activityLabel } : {},
+        ...input.part !== void 0 ? { part: input.part } : {},
+        ...input.attempt !== void 0 ? { attempt: input.attempt } : {},
         ...input.signal !== void 0 ? { signal: input.signal } : {},
         ...this.spec.promptVersion !== void 0 ? { promptVersion: this.spec.promptVersion } : {}
       });
@@ -20454,13 +20563,20 @@ var ModelSession = class _ModelSession {
    * Appends a context message and a fixed acknowledgement without calling the model, so forks made
    * afterwards share it as part of their prefix. Costs nothing and sends the same bytes on every run.
    */
-  prime(text8) {
+  prime(text10) {
     const promptVersion = this.spec.promptVersion;
-    this.store.appendTurn(this.record.id, { role: "user", content: text8, ...promptVersion !== void 0 ? { promptVersion } : {} });
+    this.store.appendTurn(this.record.id, { role: "user", content: text10, ...promptVersion !== void 0 ? { promptVersion } : {} });
     this.store.appendTurn(this.record.id, { role: "assistant", content: "Understood.", ...promptVersion !== void 0 ? { promptVersion } : {} });
   }
   /** Continues this session with a request for a JSON Patch of only the failing paths. */
   repair(input) {
+    const fix = `fix ${String(input.violations.length)} ${input.violations.length === 1 ? "problem" : "problems"}`;
+    this.gateway.noteAnswerChecked?.({
+      projectId: this.record.projectId,
+      stage: input.stage ?? this.spec.stage,
+      label: input.activityLabel ?? input.feature ?? this.record.key,
+      problems: input.violations
+    });
     return this.ask({
       instruction: patchRepairInstruction(input),
       taskProfile: { kind: "patch_repair" },
@@ -20469,7 +20585,9 @@ var ModelSession = class _ModelSession {
       ...input.taskId !== void 0 ? { taskId: input.taskId } : {},
       ...input.feature !== void 0 ? { feature: input.feature } : {},
       ...input.stage !== void 0 ? { stage: input.stage } : {},
-      ...input.activityLabel !== void 0 ? { activityLabel: input.activityLabel } : {},
+      activityLabel: input.activityLabel !== void 0 ? `${input.activityLabel} \xB7 ${fix}` : fix,
+      ...input.part !== void 0 ? { part: input.part } : {},
+      ...input.attempt !== void 0 ? { attempt: input.attempt } : {},
       ...input.signal !== void 0 ? { signal: input.signal } : {}
     });
   }
@@ -20827,6 +20945,7 @@ import { execFile, spawn } from "node:child_process";
 import fs3 from "node:fs";
 import os from "node:os";
 import path4 from "node:path";
+import { OPENCODE_BUILD_MIN_VERSION } from "@ef-harness/shared-contracts";
 function mapCodexEffort(effort) {
   if (!effort || effort === "off")
     return null;
@@ -20862,7 +20981,17 @@ var CLI_COMMAND_CATALOG = {
       note: "Opens Cursor in your browser to link your Cursor Pro / Business / Ultra subscription."
     },
     defaultModel: "auto",
-    models: ["auto", "claude-4-sonnet", "claude-4-opus", "gpt-5", "gemini-2.5-pro", "composer-1"],
+    models: [
+      "auto",
+      "composer-2.5",
+      "claude-sonnet-5-thinking-high",
+      "claude-opus-5-thinking-high",
+      "gpt-5.3-codex",
+      "gpt-5.3-codex-high",
+      "gpt-5.6-sol-high",
+      "gpt-5.2",
+      "grok-4.7-high"
+    ],
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     defaultMaxConcurrency: 1,
     install: {
@@ -20879,19 +21008,23 @@ var CLI_COMMAND_CATALOG = {
     promptDelivery: "stdin",
     streamFormat: "stream_json",
     buildStructuredArgs({ model, compatFallback }) {
-      const args = ["-p", "--trust"];
-      if (!compatFallback)
-        args.push("--output-format", "stream-json");
-      else
+      const args = ["--print", "--trust"];
+      if (!compatFallback) {
+        args.push("--mode", "ask", "--output-format", "stream-json", "--stream-partial-output");
+      } else {
         args.push("--output-format", "text");
+      }
       if (model && model !== "auto")
         args.push("--model", model);
       return args;
     },
     buildWorkerArgs({ model, compatFallback }) {
-      const args = ["-p", "--force", "--trust"];
-      if (!compatFallback)
-        args.push("--output-format", "stream-json");
+      const args = ["--print", "--force", "--trust"];
+      if (!compatFallback) {
+        args.push("--output-format", "stream-json", "--stream-partial-output");
+      } else {
+        args.push("--output-format", "text");
+      }
       if (model && model !== "auto")
         args.push("--model", model);
       return args;
@@ -20931,7 +21064,7 @@ var CLI_COMMAND_CATALOG = {
     promptDelivery: "stdin",
     streamFormat: "stream_json",
     buildStructuredArgs({ model, effort, schemaFilePath, compatFallback }) {
-      const args = ["exec", "--skip-git-repo-check"];
+      const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only"];
       if (!compatFallback)
         args.push("--json");
       if (model)
@@ -21112,6 +21245,8 @@ var CLI_COMMAND_CATALOG = {
     },
     buildWorkerArgs({ model, effort, compatFallback }) {
       const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      if (!compatFallback)
+        args.push("--permission-mode", "acceptEdits");
       if (model)
         args.push("--model", model);
       const mapped = mapClaudeEffort(effort);
@@ -21150,17 +21285,25 @@ var CLI_COMMAND_CATALOG = {
       docsUrl: "https://opencode.ai/docs"
     },
     promptDelivery: "stdin",
-    streamFormat: "text",
-    buildStructuredArgs({ model }) {
+    streamFormat: "stream_json",
+    buildStructuredArgs({ model, effort, compatFallback }) {
       const args = ["run"];
+      if (!compatFallback)
+        args.push("--format", "json");
       if (model)
         args.push("--model", model);
+      if (effort && effort !== "off" && !compatFallback)
+        args.push("--variant", effort);
       return args;
     },
-    buildWorkerArgs({ model }) {
+    buildWorkerArgs({ model, effort, compatFallback }) {
       const args = ["run"];
+      if (!compatFallback)
+        args.push("--format", "json");
       if (model)
         args.push("--model", model);
+      if (effort && effort !== "off" && !compatFallback)
+        args.push("--variant", effort);
       return args;
     }
   }
@@ -21261,6 +21404,17 @@ function buildSafeSpawnCommand(resolvedBinary, args) {
   }
   return { command: resolvedBinary, args: [...args] };
 }
+function buildVersionNote(id, version) {
+  const found = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (id !== "opencode" || !found)
+    return void 0;
+  const floor = OPENCODE_BUILD_MIN_VERSION.split(".").map(Number);
+  const parts = [found[1], found[2], found[3]].map(Number);
+  const gap = parts.map((part, index) => part - (floor[index] ?? 0)).find((difference) => difference !== 0) ?? 0;
+  if (gap >= 0)
+    return void 0;
+  return `Installed ${version}. Builds need OpenCode ${OPENCODE_BUILD_MIN_VERSION} or newer, so they use EF's built-in worker.`;
+}
 async function probeSubscriptionCli(id, options = {}) {
   const spec = CLI_COMMAND_CATALOG[id];
   const now = Date.now();
@@ -21331,7 +21485,14 @@ async function probeSubscriptionCli(id, options = {}) {
     };
   }
   const verInv = buildSafeSpawnCommand(resolved, spec.versionArgs);
-  const verRes = await execAsync(verInv.command, verInv.args, { timeoutMs: 6e3, env });
+  const runAuthProbe = Boolean(spec.authStatusArgs && spec.authStatusArgs !== spec.versionArgs && id !== "gemini");
+  const authInv = runAuthProbe && spec.authStatusArgs ? buildSafeSpawnCommand(resolved, spec.authStatusArgs) : null;
+  const listModelsInv = id === "cursor" ? buildSafeSpawnCommand(resolved, ["--list-models"]) : null;
+  const [verRes, authRes, listModelsRes] = await Promise.all([
+    execAsync(verInv.command, verInv.args, { timeoutMs: 1e4, env }),
+    authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 1e4, env }) : Promise.resolve(null),
+    listModelsInv ? execAsync(listModelsInv.command, listModelsInv.args, { timeoutMs: 8e3, env }) : Promise.resolve(null)
+  ]);
   const verRaw = `${verRes.stdout}
 ${verRes.stderr}`.trim();
   const isStubShim = verRes.exitCode !== 0 && /was not found|not installed|run .* to install|install-copilot-cli/i.test(verRaw);
@@ -21366,9 +21527,7 @@ ${verRes.stderr}`.trim();
   const version = verMatch ? verMatch[0] : verRaw.split(/\r?\n/)[0]?.trim().slice(0, 48) || "installed";
   let signedIn = options.brokerHasAuth === true;
   let authDetail = signedIn ? "Authenticated via EF vault / OAuth." : "Installed. Sign in to activate.";
-  if (spec.authStatusArgs && spec.authStatusArgs !== spec.versionArgs && id !== "gemini") {
-    const authInv = buildSafeSpawnCommand(resolved, spec.authStatusArgs);
-    const authRes = await execAsync(authInv.command, authInv.args, { timeoutMs: 6e3, env });
+  if (authRes) {
     const out = `${authRes.stdout}
 ${authRes.stderr}`.trim();
     const lower = out.toLowerCase();
@@ -21385,6 +21544,8 @@ ${authRes.stderr}`.trim();
     signedIn = options.brokerHasAuth === true;
     authDetail = "Gemini CLI installed. Complete Sign in with Google in its terminal, then click Test Turn.";
   }
+  const discoveredModels = id === "cursor" && listModelsRes && listModelsRes.exitCode === 0 ? parseCursorListModelsOutput(listModelsRes.stdout) : [];
+  const models = discoveredModels.length > 0 ? discoveredModels : spec.models;
   return {
     id: spec.id,
     displayName: spec.displayName,
@@ -21398,11 +21559,12 @@ ${authRes.stderr}`.trim();
     installed: true,
     resolvedBinary: resolved,
     version,
+    ...buildVersionNote(spec.id, version) ? { buildNote: buildVersionNote(spec.id, version) } : {},
     signedIn,
     authDetail,
     status: signedIn ? "ready" : "needs_login",
     defaultModel: spec.defaultModel,
-    models: spec.models,
+    models,
     supportedEfforts: spec.supportedEfforts,
     defaultMaxConcurrency: spec.defaultMaxConcurrency,
     install: spec.install,
@@ -21410,6 +21572,22 @@ ${authRes.stderr}`.trim();
     loginNote: spec.loginCommand.note,
     probedAt: now
   };
+}
+function parseCursorListModelsOutput(raw) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const cleaned = rawLine.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+    if (!cleaned || /^available models$/i.test(cleaned) || cleaned.startsWith("Tip:"))
+      continue;
+    const match = /^([A-Za-z0-9][A-Za-z0-9._:-]{1,64})\s+-\s+/.exec(cleaned);
+    const id = match?.[1]?.trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
 }
 function launchVisibleTerminalCommand(input) {
   try {
@@ -21548,12 +21726,12 @@ var CliOutputRingBuffer = class {
       }
     });
   }
-  appendChunk(runId, stream, text8, extraSecrets = []) {
+  appendChunk(runId, stream, text10, extraSecrets = []) {
     const entry2 = this.byId.get(runId);
-    if (!entry2 || text8.length === 0)
+    if (!entry2 || text10.length === 0)
       return;
-    entry2.totalBytes += Buffer.byteLength(text8, "utf8");
-    const redacted = stripAnsiAndRedact(text8, extraSecrets);
+    entry2.totalBytes += Buffer.byteLength(text10, "utf8");
+    const redacted = stripAnsiAndRedact(text10, extraSecrets);
     const lines2 = redacted.split("\n").map((l8) => l8.trimEnd()).filter((l8) => l8.length > 0).map((l8) => {
       const prefix = stream === "stderr" ? "[stderr] " : stream === "info" ? "[ef] " : "";
       const combined = `${prefix}${l8}`;
@@ -21784,10 +21962,10 @@ function parseStreamJsonLine(line) {
   if (typeof obj2.response === "string" && obj2.response.length > 0) {
     return { finalResult: obj2.response, ...usage ? { usage } : {} };
   }
-  const item = obj2.item && typeof obj2.item === "object" ? obj2.item : null;
-  if (item) {
-    const itemType = typeof item.type === "string" ? item.type.toLowerCase() : "";
-    const itemText = typeof item.text === "string" ? item.text : "";
+  const item2 = obj2.item && typeof obj2.item === "object" ? obj2.item : null;
+  if (item2) {
+    const itemType = typeof item2.type === "string" ? item2.type.toLowerCase() : "";
+    const itemText = typeof item2.text === "string" ? item2.text : "";
     if (itemText.length > 0) {
       if (itemType.includes("reason") || itemType.includes("think")) {
         return { thinkingDelta: itemText, ...usage ? { usage } : {} };
@@ -21833,8 +22011,8 @@ function parseStreamJsonLine(line) {
   }
   return usage ? { usage } : null;
 }
-function extractJsonFromCliText(text8) {
-  const trimmed = text8.trim();
+function extractJsonFromCliText(text10) {
+  const trimmed = text10.trim();
   if (trimmed.length === 0)
     return { ok: false };
   try {
@@ -22090,11 +22268,11 @@ ${JSON.stringify(request.responseSchema)}` : "\n\nReturn ONLY valid JSON (no pro
       };
       child.stdout?.on("data", (chunk) => {
         lastActivityAt = Date.now();
-        const text8 = stdoutDecoder.write(chunk);
-        rawStdout += text8;
-        log.appendChunk(runId, "stdout", text8, request.extraSecrets);
+        const text10 = stdoutDecoder.write(chunk);
+        rawStdout += text10;
+        log.appendChunk(runId, "stdout", text10, request.extraSecrets);
         if (spec.streamFormat === "stream_json" && !compatFallback) {
-          lineBuf += stripAnsiAndRedact(text8, request.extraSecrets);
+          lineBuf += stripAnsiAndRedact(text10, request.extraSecrets);
           let nl = lineBuf.indexOf("\n");
           while (nl >= 0) {
             const line = lineBuf.slice(0, nl);
@@ -22106,10 +22284,10 @@ ${JSON.stringify(request.responseSchema)}` : "\n\nReturn ONLY valid JSON (no pro
       });
       child.stderr?.on("data", (chunk) => {
         lastActivityAt = Date.now();
-        const text8 = stderrDecoder.write(chunk);
-        rawStderr += text8;
-        log.appendChunk(runId, "stderr", text8, request.extraSecrets);
-        if (interactiveDetectedAt === null && INTERACTIVE_PROMPT_RE.test(text8)) {
+        const text10 = stderrDecoder.write(chunk);
+        rawStderr += text10;
+        log.appendChunk(runId, "stderr", text10, request.extraSecrets);
+        if (interactiveDetectedAt === null && INTERACTIVE_PROMPT_RE.test(text10)) {
           interactiveDetectedAt = Date.now();
         }
       });
@@ -22166,26 +22344,26 @@ ${err.message}`,
           return;
         }
         const cleanStdout = stripAnsiAndRedact(rawStdout, request.extraSecrets).trim();
-        let text8 = (finalEnvelopeText ?? collectedDeltas).trim();
-        if (text8.length === 0) {
+        let text10 = (finalEnvelopeText ?? collectedDeltas).trim();
+        if (text10.length === 0) {
           const single = parseStreamJsonLine(cleanStdout);
-          text8 = (single?.finalResult ?? single?.textDelta ?? cleanStdout).trim();
+          text10 = (single?.finalResult ?? single?.textDelta ?? cleanStdout).trim();
         }
         let parsedJson = null;
         if (request.expectJson) {
-          const extracted = extractJsonFromCliText(text8);
+          const extracted = extractJsonFromCliText(text10);
           if (!extracted.ok) {
             failWith(new CliTurnError({
               message: `${spec.displayName} returned non-JSON output for a structured turn.`,
               failureClass: "malformed_json",
-              hint: `Output could not be parsed as JSON. Raw preview: ${text8.slice(0, 180)}`,
+              hint: `Output could not be parsed as JSON. Raw preview: ${text10.slice(0, 180)}`,
               runId,
               exitCode: 0
             }));
             return;
           }
           parsedJson = extracted.value;
-          text8 = JSON.stringify(parsedJson);
+          text10 = JSON.stringify(parsedJson);
         }
         settled = true;
         cleanupTimers();
@@ -22195,7 +22373,7 @@ ${err.message}`,
           cliId: request.cliId,
           model,
           effort,
-          text: text8,
+          text: text10,
           parsedJson,
           rawStdout: cleanStdout,
           rawStderr: stripAnsiAndRedact(rawStderr, request.extraSecrets).trim(),
@@ -22262,6 +22440,405 @@ async function runCliTurn(request) {
   } finally {
     release();
   }
+}
+
+// dist/connections/native-oauth-turn.js
+import crypto2 from "node:crypto";
+import path6 from "node:path";
+import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault2 } from "@ef-harness/governor";
+var NativeOAuthTurnError = class extends Error {
+  code;
+  hint;
+  constructor(message, code, hint) {
+    super(message);
+    this.code = code;
+    this.hint = hint;
+    this.name = "NativeOAuthTurnError";
+  }
+};
+var DEFAULT_COPILOT_MODELS = [
+  "gpt-4o",
+  "claude-sonnet-4",
+  "claude-3.7-sonnet",
+  "gpt-4.1",
+  "o3-mini",
+  "gemini-2.5-pro"
+];
+var cachedCopilotSession = null;
+var cachedCopilotModels = null;
+function createVault(ctx) {
+  return new WindowsDpapiSecretsVault2({
+    global: ctx.broker,
+    state: ctx.project,
+    vaultDir: path6.join(ctx.profileDir, "vault")
+  });
+}
+async function readOAuthConnectionRecord(ctx, provider, route) {
+  const row = ctx.broker.writer.get("SELECT id, vault_ref FROM connections WHERE provider = ? AND route = ? AND enabled = 1 ORDER BY created_at DESC LIMIT 1", [provider, route]);
+  if (!row || typeof row.id !== "string" || typeof row.vault_ref !== "string" || row.vault_ref.length === 0) {
+    return null;
+  }
+  const vault4 = createVault(ctx);
+  let plaintext;
+  try {
+    plaintext = await vault4.readPlaintextForKernel(row.vault_ref);
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(plaintext);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return null;
+    return { connId: row.id, vaultRef: row.vault_ref, payload: parsed };
+  } catch {
+    return null;
+  }
+}
+async function exchangeGitHubCopilotSessionToken(githubAccessToken, signal) {
+  const tokenHash = crypto2.createHash("sha256").update(githubAccessToken).digest("hex").slice(0, 16);
+  const now = Date.now();
+  if (cachedCopilotSession && cachedCopilotSession.tokenHash === tokenHash && cachedCopilotSession.expiresAtMs - now > 6e4) {
+    return {
+      sessionToken: cachedCopilotSession.sessionToken,
+      apiBaseUrl: cachedCopilotSession.apiBaseUrl
+    };
+  }
+  let res;
+  try {
+    res = await fetch("https://api.github.com/copilot_internal/v2/token", {
+      method: "GET",
+      headers: {
+        Authorization: `token ${githubAccessToken}`,
+        Accept: "application/json",
+        "Editor-Version": "vscode/1.99.0",
+        "Editor-Plugin-Version": "copilot-chat/0.26.0",
+        "User-Agent": "GitHubCopilotChat/0.26.0"
+      },
+      ...signal ? { signal } : {}
+    });
+  } catch (err) {
+    throw new NativeOAuthTurnError(`Could not reach GitHub Copilot token endpoint: ${err instanceof Error ? err.message : String(err)}`, "network_error", "Check your internet connection and retry.");
+  }
+  if (res.status === 401 || res.status === 403) {
+    cachedCopilotSession = null;
+    const bodyText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`GitHub Copilot authorization rejected (HTTP ${String(res.status)})${bodyText ? `: ${bodyText.slice(0, 180)}` : ""}`, "auth_expired", "Verify your GitHub Copilot subscription at github.com/settings/copilot or click Reconnect GitHub Copilot in EF Center \u2192 Connections.");
+  }
+  if (!res.ok) {
+    const bodyText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`GitHub Copilot token exchange failed (HTTP ${String(res.status)}): ${bodyText.slice(0, 180)}`, "network_error", "Retry in a few seconds or switch to another active backend in EF Center \u2192 Connections.");
+  }
+  const json = await res.json();
+  if (typeof json.token !== "string" || json.token.length === 0) {
+    throw new NativeOAuthTurnError("GitHub Copilot token response did not contain a session token.", "auth_expired", "Click Reconnect GitHub Copilot in EF Center \u2192 Connections.");
+  }
+  const apiBaseUrl = typeof json.endpoints?.api === "string" && json.endpoints.api.startsWith("https://") ? json.endpoints.api.replace(/\/+$/, "") : "https://api.githubcopilot.com";
+  const expiresAtMs = typeof json.expires_at === "number" && json.expires_at > 1e9 ? json.expires_at * 1e3 : now + 20 * 6e4;
+  cachedCopilotSession = { tokenHash, sessionToken: json.token, apiBaseUrl, expiresAtMs };
+  return { sessionToken: json.token, apiBaseUrl };
+}
+async function probeGitHubCopilotModels(ctx) {
+  const now = Date.now();
+  if (cachedCopilotModels && now - cachedCopilotModels.fetchedAtMs < 5 * 6e4) {
+    return cachedCopilotModels.models;
+  }
+  const record = await readOAuthConnectionRecord(ctx, "copilot", "copilot_sdk");
+  const accessToken = typeof record?.payload.accessToken === "string" ? record.payload.accessToken : "";
+  if (!accessToken)
+    return DEFAULT_COPILOT_MODELS;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5e3);
+  try {
+    const { sessionToken, apiBaseUrl } = await exchangeGitHubCopilotSessionToken(accessToken, ctrl.signal);
+    const res = await fetch(`${apiBaseUrl}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        Accept: "application/json",
+        "Copilot-Integration-Id": "vscode-chat",
+        "Editor-Version": "vscode/1.99.0",
+        "Editor-Plugin-Version": "copilot-chat/0.26.0",
+        "User-Agent": "GitHubCopilotChat/0.26.0"
+      },
+      signal: ctrl.signal
+    });
+    if (!res.ok)
+      return DEFAULT_COPILOT_MODELS;
+    const json = await res.json();
+    const items = Array.isArray(json.data) ? json.data : [];
+    const models = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const item2 of items) {
+      if (typeof item2?.id !== "string" || item2.id.length === 0)
+        continue;
+      if (item2.capabilities?.type && item2.capabilities.type !== "chat")
+        continue;
+      if (item2.model_picker_enabled === false)
+        continue;
+      if (!seen.has(item2.id)) {
+        seen.add(item2.id);
+        models.push(item2.id);
+      }
+    }
+    const finalList = models.length > 0 ? models : DEFAULT_COPILOT_MODELS;
+    cachedCopilotModels = { models: finalList, fetchedAtMs: now };
+    return finalList;
+  } catch {
+    return DEFAULT_COPILOT_MODELS;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function mapCopilotReasoningEffort(effort) {
+  if (effort === "off")
+    return void 0;
+  if (effort === "low")
+    return "low";
+  if (effort === "medium")
+    return "medium";
+  return "high";
+}
+async function runGitHubCopilotTurn(ctx, input) {
+  const startedAt = Date.now();
+  const record = await readOAuthConnectionRecord(ctx, "copilot", "copilot_sdk");
+  const accessToken = typeof record?.payload.accessToken === "string" ? record.payload.accessToken : "";
+  if (!accessToken) {
+    throw new NativeOAuthTurnError("GitHub Copilot is not connected yet.", "not_connected", "Open EF Center \u2192 Connections and click Connect GitHub Copilot in Browser.");
+  }
+  const { sessionToken, apiBaseUrl } = await exchangeGitHubCopilotSessionToken(accessToken, input.signal);
+  const model = input.model && input.model !== "default" ? input.model : "gpt-4o";
+  const mappedEffort = mapCopilotReasoningEffort(input.effort);
+  const sendRequest = async (includeEffort) => {
+    const body = {
+      model,
+      messages: input.messages.map((m6) => ({ role: m6.role, content: m6.content })),
+      stream: false
+    };
+    if (includeEffort && mappedEffort) {
+      body.reasoning_effort = mappedEffort;
+    }
+    return fetch(`${apiBaseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "Copilot-Integration-Id": "vscode-chat",
+        "Editor-Version": "vscode/1.99.0",
+        "Editor-Plugin-Version": "copilot-chat/0.26.0",
+        "User-Agent": "GitHubCopilotChat/0.26.0",
+        "Openai-Intent": "conversation-panel"
+      },
+      body: JSON.stringify(body),
+      ...input.signal ? { signal: input.signal } : {}
+    });
+  };
+  let res = await sendRequest(Boolean(mappedEffort));
+  if (res.status === 400 && mappedEffort) {
+    const errBody = await res.text().catch(() => "");
+    if (/reasoning_effort|unsupported_parameter|unknown/i.test(errBody)) {
+      res = await sendRequest(false);
+    } else {
+      throw new NativeOAuthTurnError(`GitHub Copilot rejected model "${model}" (HTTP 400): ${errBody.slice(0, 220)}`, "model_unsupported", `Choose a different model on the GitHub Copilot card (for example gpt-4o or claude-sonnet-4).`);
+    }
+  }
+  if (res.status === 401 || res.status === 403) {
+    cachedCopilotSession = null;
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`GitHub Copilot denied access (HTTP ${String(res.status)}): ${errText.slice(0, 200)}`, "auth_expired", "Check your Copilot plan entitlement or click Reconnect GitHub Copilot in EF Center \u2192 Connections.");
+  }
+  if (res.status === 429) {
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`GitHub Copilot rate limit or premium quota reached (HTTP 429): ${errText.slice(0, 200)}`, "quota_exceeded", "Wait for the Copilot quota window to reset, lower concurrency, or switch active backend in EF Center \u2192 Connections.");
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`GitHub Copilot request failed (HTTP ${String(res.status)}): ${errText.slice(0, 220)}`, res.status === 400 || res.status === 404 ? "model_unsupported" : "network_error", `Verify model "${model}" is enabled on your GitHub Copilot plan in EF Center \u2192 Connections.`);
+  }
+  const data2 = await res.json();
+  const rawContent = data2.choices?.[0]?.message?.content;
+  const text10 = typeof rawContent === "string" ? rawContent.trim() : Array.isArray(rawContent) ? rawContent.map((part) => part && typeof part === "object" && typeof part.text === "string" ? part.text : "").join("").trim() : "";
+  if (text10.length > 0)
+    input.onDelta?.(text10);
+  const extracted = input.expectJson ? extractJsonFromCliText(text10) : null;
+  const parsedJson = extracted && extracted.ok ? extracted.value : void 0;
+  return {
+    text: text10,
+    ...parsedJson !== void 0 ? { parsedJson } : {},
+    model: typeof data2.model === "string" && data2.model.length > 0 ? data2.model : model,
+    usage: {
+      inputTokens: data2.usage?.prompt_tokens ?? 0,
+      outputTokens: data2.usage?.completion_tokens ?? 0,
+      cachedInputTokens: data2.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      reasoningTokens: data2.usage?.completion_tokens_details?.reasoning_tokens ?? 0
+    },
+    elapsedMs: Math.max(0, Date.now() - startedAt)
+  };
+}
+async function runOpenAiSiwcTurn(ctx, input) {
+  const startedAt = Date.now();
+  const record = await readOAuthConnectionRecord(ctx, "openai", "siwc");
+  if (!record) {
+    throw new NativeOAuthTurnError("ChatGPT Plus / Pro (Sign in with ChatGPT) is not connected yet.", "not_connected", "Open EF Center \u2192 Connections and click Connect ChatGPT Plus / Pro in Browser (or use OpenAI Codex CLI).");
+  }
+  let accessToken = typeof record.payload.accessToken === "string" ? record.payload.accessToken : "";
+  const refreshToken = typeof record.payload.refreshToken === "string" ? record.payload.refreshToken : "";
+  const clientId = typeof record.payload.clientId === "string" ? record.payload.clientId : "";
+  const expiresAt = typeof record.payload.expiresAt === "number" ? record.payload.expiresAt : 0;
+  if ((!accessToken || expiresAt > 0 && Date.now() >= expiresAt - 6e4) && refreshToken && clientId) {
+    const refreshRes = await fetch("https://auth.openai.com/api/accounts/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: clientId,
+        resource: "https://api.openai.com/v1"
+      }).toString(),
+      ...input.signal ? { signal: input.signal } : {}
+    });
+    const refreshData = await refreshRes.json().catch(() => ({}));
+    if (!refreshRes.ok || !refreshData.access_token) {
+      throw new NativeOAuthTurnError(`ChatGPT session refresh failed (${refreshData.error || `HTTP ${String(refreshRes.status)}`}).`, "auth_expired", "Click Reconnect ChatGPT Plus / Pro in EF Center \u2192 Connections.");
+    }
+    accessToken = refreshData.access_token;
+    try {
+      const vault4 = createVault(ctx);
+      await vault4.storeSecret({
+        projectId: "m1",
+        envScope: "prod",
+        name: `OAUTH_${record.connId.replace(/[^A-Za-z0-9_]/g, "_")}`,
+        value: JSON.stringify({
+          ...record.payload,
+          accessToken,
+          refreshToken: refreshData.refresh_token ?? refreshToken,
+          expiresAt: typeof refreshData.expires_in === "number" ? Date.now() + refreshData.expires_in * 1e3 : null
+        }),
+        providerHint: "openai",
+        secretId: record.vaultRef
+      });
+    } catch {
+    }
+  }
+  if (!accessToken) {
+    throw new NativeOAuthTurnError("No valid ChatGPT access token found.", "auth_expired", "Click Reconnect ChatGPT Plus / Pro in EF Center \u2192 Connections.");
+  }
+  const model = input.model && input.model !== "default" ? input.model : "gpt-5";
+  const body = {
+    model,
+    store: false,
+    stream: true,
+    input: input.messages.map((m6) => ({ role: m6.role, content: m6.content }))
+  };
+  if (input.effort !== "off") {
+    body.reasoning = { effort: input.effort === "max" ? "high" : input.effort };
+  }
+  const res = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream"
+    },
+    body: JSON.stringify(body),
+    ...input.signal ? { signal: input.signal } : {}
+  });
+  if (res.status === 429) {
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`ChatGPT plan allowance limit reached (HTTP 429): ${errText.slice(0, 200)}`, "quota_exceeded", "Your ChatGPT weekly/5h allowance was reached. Wait for reset or switch backend in EF Center \u2192 Connections.");
+  }
+  if (res.status === 401 || res.status === 403) {
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`ChatGPT authorization rejected (HTTP ${String(res.status)}): ${errText.slice(0, 200)}`, "auth_expired", "Reconnect ChatGPT Plus / Pro in EF Center \u2192 Connections.");
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`OpenAI Responses API failed (HTTP ${String(res.status)}): ${errText.slice(0, 220)}`, res.status === 400 || res.status === 404 ? "model_unsupported" : "network_error", "Verify the selected model on the ChatGPT card in EF Center \u2192 Connections.");
+  }
+  const rawSse = await res.text();
+  const chunks = [];
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens = 0;
+  let reasoningTokens = 0;
+  for (const line of rawSse.split(/\r?\n/)) {
+    if (!line.startsWith("data:"))
+      continue;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === "[DONE]")
+      continue;
+    try {
+      const evt = JSON.parse(dataStr);
+      if (evt.type === "response.output_text.delta" && typeof evt.delta === "string") {
+        chunks.push(evt.delta);
+        input.onDelta?.(evt.delta);
+      } else if (evt.type === "response.completed" && evt.response) {
+        if (chunks.length === 0 && typeof evt.response.output_text === "string") {
+          chunks.push(evt.response.output_text);
+        }
+        const u8 = evt.response.usage;
+        if (u8) {
+          inputTokens = u8.input_tokens ?? inputTokens;
+          outputTokens = u8.output_tokens ?? outputTokens;
+          cachedInputTokens = u8.input_tokens_details?.cached_tokens ?? cachedInputTokens;
+          reasoningTokens = u8.output_tokens_details?.reasoning_tokens ?? reasoningTokens;
+        }
+      }
+    } catch {
+    }
+  }
+  const text10 = chunks.join("").trim();
+  const extracted = input.expectJson ? extractJsonFromCliText(text10) : null;
+  const parsedJson = extracted && extracted.ok ? extracted.value : void 0;
+  return {
+    text: text10,
+    ...parsedJson !== void 0 ? { parsedJson } : {},
+    model,
+    usage: { inputTokens, outputTokens, cachedInputTokens, reasoningTokens },
+    elapsedMs: Math.max(0, Date.now() - startedAt)
+  };
+}
+async function runLocalRuntimeTurn(runtimeId, input) {
+  const startedAt = Date.now();
+  const baseUrl = runtimeId === "ollama" ? "http://127.0.0.1:11434" : "http://127.0.0.1:1234";
+  const model = input.model && input.model !== "default" ? input.model : "llama3";
+  let res;
+  try {
+    res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        model,
+        messages: input.messages.map((m6) => ({ role: m6.role, content: m6.content })),
+        stream: false
+      }),
+      ...input.signal ? { signal: input.signal } : {}
+    });
+  } catch (err) {
+    throw new NativeOAuthTurnError(`Local runtime ${runtimeId} (${baseUrl}) is unreachable: ${err instanceof Error ? err.message : String(err)}`, "network_error", `Make sure ${runtimeId === "ollama" ? "Ollama" : "LM Studio"} is running locally, then retry.`);
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new NativeOAuthTurnError(`Local runtime ${runtimeId} returned HTTP ${String(res.status)}: ${errText.slice(0, 200)}`, "model_unsupported", `Verify model "${model}" is pulled/loaded in ${runtimeId === "ollama" ? "Ollama" : "LM Studio"}.`);
+  }
+  const data2 = await res.json();
+  const text10 = typeof data2.choices?.[0]?.message?.content === "string" ? data2.choices[0].message.content.trim() : "";
+  if (text10.length > 0)
+    input.onDelta?.(text10);
+  const extracted = input.expectJson ? extractJsonFromCliText(text10) : null;
+  const parsedJson = extracted && extracted.ok ? extracted.value : void 0;
+  return {
+    text: text10,
+    ...parsedJson !== void 0 ? { parsedJson } : {},
+    model,
+    usage: {
+      inputTokens: data2.usage?.prompt_tokens ?? 0,
+      outputTokens: data2.usage?.completion_tokens ?? 0,
+      cachedInputTokens: 0,
+      reasoningTokens: 0
+    },
+    elapsedMs: Math.max(0, Date.now() - startedAt)
+  };
 }
 
 // dist/connections/routing-settings.js
@@ -22415,6 +22992,12 @@ var BudgetExceededError = class extends ModelGatewayError {
     this.capMicroUsd = capMicroUsd;
   }
 };
+function partFields(input) {
+  return {
+    ...input.part ? { partIndex: input.part.index, partTotal: input.part.total } : {},
+    ...input.attempt !== void 0 ? { attempt: input.attempt } : {}
+  };
+}
 var HostModelAdapter = class {
   bridge;
   constructor(bridge) {
@@ -22848,7 +23431,10 @@ var ModelGateway = class {
   }
   async discoveryModels() {
     if (!this.overrideAdapters.discoveryPrimary || !this.overrideAdapters.discoveryStrongerReviewer) {
-      await this.resolveCredentials();
+      const configured = this.resolveConfiguredRouteForRole("discoveryPrimary");
+      if (!configured || configured.kind === "api") {
+        await this.resolveCredentials(configured?.kind === "api" ? configured.id : void 0);
+      }
     }
     return {
       primary: this.adapterForRole("discoveryPrimary"),
@@ -22930,7 +23516,7 @@ var ModelGateway = class {
       snapshot: "project",
       conversation: "discovery",
       // Stable transcript first, volatile data and repair notes last. Empty parts are left out.
-      messages: parts ? [parts.stable, parts.volatile].filter((text8) => text8.length > 0).map((text8) => ({ role: "user", text: text8 })) : [{ role: "user", text: request.prompt }],
+      messages: parts ? [parts.stable, parts.volatile].filter((text10) => text10.length > 0).map((text10) => ({ role: "user", text: text10 })) : [{ role: "user", text: request.prompt }],
       expectJson: true,
       allowUnparsedJson: true,
       feature: `discovery:${request.promptId}`,
@@ -22998,12 +23584,31 @@ var ModelGateway = class {
         });
         return;
       }
-      const creds = await this.resolveCredentials();
+      const configuredRoute = this.resolveConfiguredRouteForRole(role);
+      if (configuredRoute && (configuredRoute.kind === "cli" || configuredRoute.kind === "oauth" || configuredRoute.kind === "local")) {
+        const promptVersion = promptVersionId(ROLE_PROMPT_ENTRIES[role]);
+        const syntheticInput = {
+          systemPrompt: [request.prefix.zone1, request.prefix.zone2].filter((s8) => s8.trim().length > 0).join("\n\n"),
+          messages: request.messages,
+          expectJson: request.expectJson === true,
+          ...request.responseSchema !== void 0 ? { responseSchema: request.responseSchema } : {},
+          ...request.reasoningEffort !== void 0 ? { reasoningEffort: request.reasoningEffort } : {},
+          ...options?.signal ? { signal: options.signal } : {}
+        };
+        const result = configuredRoute.kind === "cli" ? await this.completeRoleTurnViaCli(role, syntheticInput, syntheticInput, configuredRoute, promptVersion, options?.signal ?? new AbortController().signal) : await this.completeRoleTurnViaNativeBackend(role, syntheticInput, syntheticInput, configuredRoute, promptVersion, options?.signal ?? new AbortController().signal);
+        if (result.text.length > 0) {
+          yield { type: "text_delta", text: result.text };
+        }
+        yield { type: "usage", usage: result.usage };
+        yield { type: "stop", stopReason: "end_turn" };
+        return;
+      }
+      const creds = await this.resolveCredentials(configuredRoute?.kind === "api" ? configuredRoute.id : void 0);
       redactor2 = options?.redactor ?? createLocalSecretRedactor2();
       redactor2.registerVaultSecret(creds.apiKey, "provider_api_key");
       const protocolFamily = protocolForProvider(creds.provider);
       const route = routeForProvider(creds.provider);
-      const model = request.model.trim().length > 0 ? request.model : this.modelForRole(creds.provider, role);
+      const model = configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0 ? configuredRoute.model.trim() : request.model.trim().length > 0 ? request.model : this.modelForRole(creds.provider, role);
       const baseUrl = this.resolveEndpointBaseUrl(creds, options?.baseUrl);
       const adapter = createWorkerAdapter(protocolFamily);
       const safeProfile = normalizeModelProfile({
@@ -23213,6 +23818,20 @@ var ModelGateway = class {
    * whole reply on reasoning and sends nothing. A reply cut off by the output limit is not repeated. Each try is
    * reserved, metered and logged as its own call.
    */
+  /** The verdict on the last answer: no problems means it was accepted. */
+  noteAnswerChecked(input) {
+    this.onActivity?.({
+      type: "model.answer.checked",
+      payload: {
+        projectId: input.projectId,
+        stage: input.stage,
+        label: input.label,
+        accepted: input.problems.length === 0,
+        problemCount: input.problems.length,
+        firstProblems: input.problems.slice(0, 3)
+      }
+    });
+  }
   async completeRoleTurn(role, rawInput) {
     try {
       return await this.completeRoleTurnOnce(role, rawInput);
@@ -23247,16 +23866,44 @@ var ModelGateway = class {
       if (scripted) {
         return await this.completeRoleTurnFromOverride(role, input, scripted);
       }
+      const configuredRoute = this.resolveConfiguredRouteForRole(role);
+      const allowPaidFallback = readConnectionRouting(this.connectionsCtx?.broker).allowPaidFallback === true;
+      if (configuredRoute && configuredRoute.kind === "cli" && isSubscriptionCliId(configuredRoute.id)) {
+        try {
+          return await this.completeRoleTurnViaCli(role, rawInput, input, configuredRoute, promptVersion, turnAbort.signal);
+        } catch (cliErr) {
+          if (!allowPaidFallback)
+            throw cliErr;
+          this.onLog?.("warn", "model.paid_fallback.triggered", {
+            projectId: this.activeProjectId(),
+            role,
+            from: `cli:${configuredRoute.id}`,
+            error: cliErr instanceof Error ? cliErr.message : String(cliErr)
+          });
+        }
+      } else if (configuredRoute && (configuredRoute.kind === "oauth" || configuredRoute.kind === "local")) {
+        try {
+          return await this.completeRoleTurnViaNativeBackend(role, rawInput, input, configuredRoute, promptVersion, turnAbort.signal);
+        } catch (nativeErr) {
+          if (!allowPaidFallback)
+            throw nativeErr;
+          this.onLog?.("warn", "model.paid_fallback.triggered", {
+            projectId: this.activeProjectId(),
+            role,
+            from: `${configuredRoute.kind}:${configuredRoute.id}`,
+            error: nativeErr instanceof Error ? nativeErr.message : String(nativeErr)
+          });
+        }
+      } else if (!configuredRoute) {
+        const roleOverride2 = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
+        const hostModel = parseOpenCodeHostModel(roleOverride2);
+        if (hostModel) {
+          return await this.completeRoleTurnViaHost(role, rawInput, input, hostModel, promptVersion, turnAbort.signal);
+        }
+      }
       const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
-      const hostModel = parseOpenCodeHostModel(roleOverride);
-      if (hostModel) {
-        return await this.completeRoleTurnViaHost(role, rawInput, input, hostModel, promptVersion, turnAbort.signal);
-      }
-      const cliRoute = this.resolveCliRouteForRole(role);
-      if (cliRoute) {
-        return await this.completeRoleTurnViaCli(role, rawInput, input, cliRoute, promptVersion, turnAbort.signal);
-      }
-      const creds = await this.resolveCredentials();
+      const preferredApiProvider = configuredRoute?.kind === "api" ? configuredRoute.id : void 0;
+      const creds = await this.resolveCredentials(preferredApiProvider);
       const redactor2 = createLocalSecretRedactor2();
       redactor2.registerVaultSecret(creds.apiKey, "provider_api_key");
       const protocolFamily = protocolForProvider(creds.provider);
@@ -23266,9 +23913,11 @@ var ModelGateway = class {
         pressureLevel: input.taskProfile.pressureLevel ?? this.pressureLevel
       }) : null;
       const planningRole = PLANNING_GATEWAY_ROLES.has(role);
-      const model = roleOverride && roleOverride.trim().length > 0 ? roleOverride.trim() : resolvedPolicy && !planningRole ? resolvedPolicy.model : this.modelForRole(creds.provider, role);
+      const configuredApiModel = configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0 && configuredRoute.model !== "default" ? configuredRoute.model.trim() : void 0;
+      const model = configuredApiModel ?? (roleOverride && roleOverride.trim().length > 0 ? roleOverride.trim() : resolvedPolicy && !planningRole ? resolvedPolicy.model : this.modelForRole(creds.provider, role));
       const policyEffort = planningRole && input.taskProfile?.kind !== "patch_repair" ? void 0 : resolvedPolicy?.reasoningEffort;
-      const baseEffort = input.reasoningEffort ?? (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : void 0) ?? policyEffort ?? (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : void 0);
+      const configuredApiEffort = configuredRoute?.kind === "api" && configuredRoute.effort ? configuredRoute.effort === "medium" ? "high" : configuredRoute.effort : void 0;
+      const baseEffort = input.reasoningEffort ?? configuredApiEffort ?? (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : void 0) ?? policyEffort ?? (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : void 0);
       const outputCeiling = outputCeilingForProvider(creds.provider);
       const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : void 0;
       const effectiveMaxOutputTokens = input.maxOutputTokens ?? kindCeiling ?? (creds.provider === "deepseek" ? DEEPSEEK_MAX_OUTPUT_TOKENS : void 0);
@@ -23301,7 +23950,7 @@ var ModelGateway = class {
       let finalUsage = null;
       let stopReason;
       let executedRequest = null;
-      const callId = crypto2.randomUUID();
+      const callId = crypto3.randomUUID();
       const stage = inferLiveThinkingStage(input);
       const projectId = this.activeProjectId();
       let pendingReasoning = "";
@@ -23364,10 +24013,10 @@ var ModelGateway = class {
           }
         }, { ephemeral: true });
       };
-      const noteReasoning = (text8) => {
-        if (text8.length === 0)
+      const noteReasoning = (text10) => {
+        if (text10.length === 0)
           return;
-        pendingReasoning += text8;
+        pendingReasoning += text10;
         const at2 = this.now();
         if (pendingReasoning.length >= THINKING_DELTA_CHAR_FLUSH || at2 - lastFlushAt >= THINKING_DELTA_INTERVAL_MS) {
           flushReasoning(at2);
@@ -23385,6 +24034,7 @@ var ModelGateway = class {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -23402,6 +24052,7 @@ var ModelGateway = class {
       emitActivity({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -23415,7 +24066,7 @@ var ModelGateway = class {
       });
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
         currentAttempt = attempt;
-        const requestId = `gw-${role}-${crypto2.randomUUID()}`;
+        const requestId = `gw-${role}-${crypto3.randomUUID()}`;
         const turnRequest = {
           model,
           profile,
@@ -23650,13 +24301,14 @@ var ModelGateway = class {
     const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : void 0;
     const effectiveMaxOutputTokens = input.maxOutputTokens ?? kindCeiling;
     const callStartedAt = this.now();
-    const callId = crypto2.randomUUID();
+    const callId = crypto3.randomUUID();
     const stage = inferLiveThinkingStage(input);
     const projectId = this.activeProjectId();
     try {
       this.onActivity?.({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -23691,6 +24343,7 @@ var ModelGateway = class {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -23770,6 +24423,7 @@ var ModelGateway = class {
         type: "model.thinking.completed",
         payload: {
           callId,
+          label: input.activityLabel?.trim() || input.feature || role,
           projectId,
           stage,
           role,
@@ -23842,14 +24496,176 @@ var ModelGateway = class {
   remainingBudgetMicroUsd() {
     return Math.max(0, this.capMicroUsd - this.spentMicroUsd() - this.reservedMicroUsd);
   }
-  resolveCliRouteForRole(role) {
+  resolveConfiguredRouteForRole(role) {
     const broker2 = this.connectionsCtx?.broker;
     if (!broker2)
       return null;
-    const target = resolveEffectiveRouteForRole(broker2, role);
-    if (!target || target.kind !== "cli" || !isSubscriptionCliId(target.id))
-      return null;
-    return target;
+    return resolveEffectiveRouteForRole(broker2, role);
+  }
+  async completeRoleTurnViaNativeBackend(role, rawInput, input, route, promptVersion, signal) {
+    if (!this.connectionsCtx) {
+      throw new ModelGatewayError("No connections context is configured.", "no_provider_key");
+    }
+    const routing = readConnectionRouting(this.connectionsCtx.broker);
+    const connKey = `${route.kind}:${route.id}`;
+    const connDef = routing.connectionDefaults[connKey];
+    const model = route.model && route.model !== "default" ? route.model : connDef?.model || (route.id === "copilot" ? "gpt-4o" : "gpt-5");
+    const effort = input.reasoningEffort ?? route.effort ?? connDef?.effort ?? "high";
+    const layout = this.layoutForCall(role, rawInput, 6e4);
+    const turn = layoutToTurn(layout, { check: rawInput.layout !== void 0 });
+    const layoutPrefixHash = prefixHash(layout);
+    const callStartedAt = this.now();
+    const callId = crypto3.randomUUID();
+    const stage = inferLiveThinkingStage(input);
+    const projectId = this.activeProjectId();
+    const messages = [];
+    const systemText = [turn.systemPrompt.trim(), turn.zone2.trim()].filter((s8) => s8.length > 0).join("\n\n");
+    if (systemText.length > 0)
+      messages.push({ role: "system", content: systemText });
+    for (const msg of turn.messages) {
+      const content = typeof msg.text === "string" ? msg.text.trim() : "";
+      if (content.length > 0) {
+        messages.push({
+          role: msg.role === "assistant" ? "assistant" : "user",
+          content
+        });
+      }
+    }
+    const displayLabel = route.kind === "oauth" ? route.id === "copilot" ? "GitHub Copilot" : "ChatGPT Plus / Pro" : route.id === "ollama" ? "Ollama (Local)" : "LM Studio (Local)";
+    try {
+      this.onActivity?.({
+        type: "model.thinking.started",
+        payload: {
+          ...partFields(input),
+          callId,
+          projectId,
+          stage,
+          role,
+          feature: input.feature ?? null,
+          label: `${displayLabel} \xB7 ${input.activityLabel?.trim() || input.feature || role}`,
+          model: `${route.id}/${model}`,
+          reasoningEffort: effort,
+          startedAt: callStartedAt
+        }
+      });
+    } catch {
+    }
+    try {
+      const nativeInput = {
+        model,
+        effort,
+        messages,
+        expectJson: input.expectJson === true || input.responseSchema !== void 0,
+        signal,
+        onDelta: (delta) => {
+          this.notifyCallProgress();
+          try {
+            this.onActivity?.({
+              type: "model.thinking.delta",
+              payload: {
+                callId,
+                projectId,
+                stage,
+                textDelta: delta,
+                outputDelta: delta,
+                outputChars: delta.length,
+                elapsedMs: Math.max(0, this.now() - callStartedAt),
+                structured: input.expectJson === true || input.responseSchema !== void 0
+              }
+            }, { ephemeral: true });
+          } catch {
+          }
+        }
+      };
+      const res = route.kind === "local" ? await runLocalRuntimeTurn(route.id === "lmstudio" ? "lmstudio" : "ollama", nativeInput) : route.id === "copilot" ? await runGitHubCopilotTurn(this.connectionsCtx, nativeInput) : await runOpenAiSiwcTurn(this.connectionsCtx, nativeInput);
+      const resolvedUsage = {
+        inputTokens: res.usage.inputTokens,
+        outputTokens: res.usage.outputTokens,
+        totalTokens: res.usage.inputTokens + res.usage.outputTokens,
+        cacheReadInputTokens: res.usage.cachedInputTokens,
+        cacheCreationInputTokens: 0,
+        reasoningTokens: res.usage.reasoningTokens,
+        costMicroUsd: 0
+      };
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const parsed = res.parsedJson && typeof res.parsedJson === "object" && !Array.isArray(res.parsedJson) ? res.parsedJson : void 0;
+      const gatewayProvider = toGatewayProvider(route.id === "copilot" || route.id === "openai" ? "openai" : "custom");
+      this.recordReceipt({
+        role,
+        provider: gatewayProvider,
+        model: `${route.id}/${res.model}`,
+        inputTokens: resolvedUsage.inputTokens,
+        outputTokens: resolvedUsage.outputTokens,
+        cachedTokens: resolvedUsage.cacheReadInputTokens,
+        reasoningTokens: resolvedUsage.reasoningTokens,
+        costMicroUsd: 0,
+        pricingSource: "estimated",
+        ...input.feature ? { feature: input.feature } : {},
+        ...input.taskId ? { taskId: input.taskId } : {},
+        ...input.stage !== void 0 ? { stage: input.stage } : {},
+        elapsedMs,
+        outcome: "ok",
+        promptVersion
+      });
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            label: input.activityLabel?.trim() || input.feature || role,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: `${route.id}/${res.model}`,
+            reasoningEffort: effort,
+            elapsedMs,
+            reasoningTokens: resolvedUsage.reasoningTokens,
+            outputTokens: resolvedUsage.outputTokens,
+            status: "completed"
+          }
+        });
+      } catch {
+      }
+      return {
+        role,
+        provider: gatewayProvider,
+        model: `${route.id}/${res.model}`,
+        text: res.text,
+        ...parsed ? { parsed } : {},
+        usage: resolvedUsage,
+        costMicroUsd: 0,
+        finishReason: "stop",
+        elapsedMs,
+        ...layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {},
+        promptVersion
+      };
+    } catch (error) {
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const message = error instanceof NativeOAuthTurnError ? `${error.message} (${error.hint})` : error instanceof Error ? error.message : String(error);
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            label: input.activityLabel?.trim() || input.feature || role,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: `${route.id}/${model}`,
+            reasoningEffort: effort,
+            elapsedMs,
+            reasoningTokens: 0,
+            outputTokens: 0,
+            status: "failed",
+            errorMessage: message
+          }
+        });
+      } catch {
+      }
+      throw new ModelGatewayError(message, "provider_error");
+    }
   }
   async completeRoleTurnViaCli(role, rawInput, input, route, promptVersion, signal) {
     const cliId = route.id;
@@ -23863,7 +24679,7 @@ var ModelGateway = class {
     const turn = layoutToTurn(layout, { check: rawInput.layout !== void 0 });
     const layoutPrefixHash = prefixHash(layout);
     const callStartedAt = this.now();
-    const callId = crypto2.randomUUID();
+    const callId = crypto3.randomUUID();
     const stage = inferLiveThinkingStage(input);
     const projectId = this.activeProjectId();
     const promptParts = [];
@@ -23882,6 +24698,7 @@ ${content}`);
       this.onActivity?.({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -23961,6 +24778,7 @@ ${content}`);
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -23996,6 +24814,7 @@ ${content}`);
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -24018,15 +24837,26 @@ ${content}`);
     const activeProvider = this.recentActiveProvider();
     const roles = this.rolesMap(activeProvider ?? "openai");
     const routing = readConnectionRouting(this.connectionsCtx?.broker);
-    const hasCliRoute = routing.activeBackend?.kind === "cli" || Object.values(routing.roleRoutes).some((r62) => r62?.kind === "cli");
+    const hasConfiguredRoute = routing.activeBackend !== null || Object.values(routing.roleRoutes).some((r62) => r62 !== null && r62 !== void 0);
     return {
       activeProvider,
-      configured: activeProvider !== null || hasCliRoute || (this.hostAdapter?.isAvailable() ?? false) && Object.values(roles).some((model) => parseOpenCodeHostModel(model) !== null),
+      configured: activeProvider !== null || hasConfiguredRoute || (this.hostAdapter?.isAvailable() ?? false) && Object.values(roles).some((model) => parseOpenCodeHostModel(model) !== null),
       roles,
       spentMicroUsd: this.spentMicroUsd(),
       reservedMicroUsd: this.reservedMicroUsd,
-      capMicroUsd: this.capMicroUsd
+      capMicroUsd: this.capMicroUsd,
+      routes: this.configuredRoutes()
     };
+  }
+  /** The backend each role will really use, for roles the person routed in Connections. */
+  configuredRoutes() {
+    const routes = {};
+    for (const role of GATEWAY_ROLES) {
+      const route = this.resolveConfiguredRouteForRole(role);
+      if (route)
+        routes[role] = { kind: route.kind, id: route.id, model: route.model };
+    }
+    return routes;
   }
   rolesMap(provider) {
     return {
@@ -24090,9 +24920,14 @@ ${content}`);
    * Reads the saved provider key once. The key is not logged or stored. Callers retry a failure themselves.
    */
   probeSavedProviderKey() {
-    return this.resolveCredentials().then(() => void 0);
+    const routing = readConnectionRouting(this.connectionsCtx?.broker);
+    if (routing.activeBackend && (routing.activeBackend.kind === "cli" || routing.activeBackend.kind === "oauth" || routing.activeBackend.kind === "local")) {
+      return Promise.resolve();
+    }
+    const preferred = routing.activeBackend?.kind === "api" ? routing.activeBackend.id : void 0;
+    return this.resolveCredentials(preferred).then(() => void 0);
   }
-  async resolveCredentials() {
+  async resolveCredentials(preferredProvider) {
     if (this.providerOverride) {
       if (this.providerOverride.apiKey.trim().length === 0) {
         throw new ModelGatewayError("No enabled provider key is configured.", "no_provider_key");
@@ -24106,9 +24941,9 @@ ${content}`);
     if (!this.connectionsCtx) {
       throw new ModelGatewayError("No connections context is configured.", "no_provider_key");
     }
-    const saved = await readNewestEnabledProviderKey(this.connectionsCtx);
+    const saved = await readNewestEnabledProviderKey(this.connectionsCtx, preferredProvider);
     if (!saved) {
-      throw new ModelGatewayError("No enabled provider key is configured in Settings under EF Harness.", "no_provider_key");
+      throw new ModelGatewayError(preferredProvider ? `Selected API backend "${preferredProvider}" has no enabled API key in EF Center \u2192 Connections.` : "No enabled provider key is configured in Settings under EF Harness.", "no_provider_key");
     }
     let customBaseUrl = null;
     if (saved.provider === "custom") {
@@ -24271,9 +25106,9 @@ ${content}`);
         }
         status2 = response.status;
         headers = response.headers;
-        const text8 = await response.text();
-        truncated = text8.length > BODY_CAP;
-        rawBody = truncated ? text8.slice(0, BODY_CAP) : text8;
+        const text10 = await response.text();
+        truncated = text10.length > BODY_CAP;
+        rawBody = truncated ? text10.slice(0, BODY_CAP) : text10;
       }
       if (status2 < 200 || status2 >= 300) {
         return new Response(redactor2.redact(redactChatText(rawBody)), {
@@ -24492,11 +25327,11 @@ data: ${JSON.stringify({ type: "content_block_delta", index, delta: { type: "inp
 data: ${JSON.stringify({ type: "content_block_stop", index })}`);
       return;
     }
-    const text8 = typeof block.text === "string" ? block.text : "";
+    const text10 = typeof block.text === "string" ? block.text : "";
     frames.push(`event: content_block_start
 data: ${JSON.stringify({ type: "content_block_start", index, content_block: { type: "text", text: "" } })}`);
     frames.push(`event: content_block_delta
-data: ${JSON.stringify({ type: "content_block_delta", index, delta: { type: "text_delta", text: text8 } })}`);
+data: ${JSON.stringify({ type: "content_block_delta", index, delta: { type: "text_delta", text: text10 } })}`);
     frames.push(`event: content_block_stop
 data: ${JSON.stringify({ type: "content_block_stop", index })}`);
   });
@@ -24667,10 +25502,10 @@ var LEVELS = ["L1", "L2", "L3"];
 var EFFORTS = ["off", "low", "high", "max"];
 var BUILD_CREW_USAGE = `Use: /build agents=1-${MAX_BUILD_AGENTS} L1=<thinking> L2=<model> L3=<model>:<thinking>, or install to allow package downloads. Thinking is ${EFFORTS.join(", ")}.`;
 var isEffort = (value) => EFFORTS.includes(value);
-function parseBuildCrew(text8, saved = {}) {
+function parseBuildCrew(text10, saved = {}) {
   let maxAgents = saved.maxAgents;
   const levels = { ...saved.levels };
-  for (const word of text8.split(/\s+/).filter(Boolean)) {
+  for (const word of text10.split(/\s+/).filter(Boolean)) {
     const [key = "", value = ""] = word.split("=", 2);
     if (key.toLowerCase() === "agents") {
       const count = Number(value);
@@ -24730,28 +25565,28 @@ import { createHash as createHash8 } from "node:crypto";
 function ownerQuestions(db, status2 = "open") {
   const rows = db.writer.all(`SELECT id, kind, subject, status, json_extract(payload, '$.answer') AS answer
        FROM inbox_items WHERE kind IN ('question', 'approval') ORDER BY created_at, id`, []);
-  return rows.map((row, index) => ({ number: index + 1, id: row.id, kind: row.kind, question: row.subject ?? "", status: row.status, answer: row.answer })).filter((item) => status2 === "all" || item.status === "open");
+  return rows.map((row, index) => ({ number: index + 1, id: row.id, kind: row.kind, question: row.subject ?? "", status: row.status, answer: row.answer })).filter((item2) => status2 === "all" || item2.status === "open");
 }
 function formatQuestions(items) {
   if (items.length === 0)
     return "No open questions.";
   return `Open questions (answer with /answer <number> <your answer>):
-${items.map((item) => `#${item.number} ${item.question}`).join("\n")}`;
+${items.map((item2) => `#${item2.number} ${item2.question}`).join("\n")}`;
 }
 function answerQuestion(db, id, answer2, now) {
-  const item = ownerQuestions(db).find((entry2) => entry2.id === id);
-  if (item === void 0)
+  const item2 = ownerQuestions(db).find((entry2) => entry2.id === id);
+  if (item2 === void 0)
     return null;
-  const text8 = answer2.trim();
-  db.writer.prepare("UPDATE inbox_items SET status = 'answered', resolved_at = ?, payload = json_set(payload, '$.answer', ?) WHERE id = ?").run([now, text8, id]);
-  if (text8.length === 0)
-    return item;
+  const text10 = answer2.trim();
+  db.writer.prepare("UPDATE inbox_items SET status = 'answered', resolved_at = ?, payload = json_set(payload, '$.answer', ?) WHERE id = ?").run([now, text10, id]);
+  if (text10.length === 0)
+    return item2;
   const topic = db.writer.all("SELECT json_extract(payload, '$.topic') AS topic FROM inbox_items WHERE id = ?", [id])[0];
-  if (topic?.topic === META_PACKAGE_INSTALL && /^\s*(y|yes|ok|allow)\b/i.test(text8))
+  if (topic?.topic === META_PACKAGE_INSTALL && /^\s*(y|yes|ok|allow)\b/i.test(text10))
     db.setMeta(META_PACKAGE_INSTALL, "allowed");
-  const title = `Owner decision: ${item.question}`.slice(0, 200);
-  const body = `Question: ${item.question}
-Answer: ${text8}`;
+  const title = `Owner decision: ${item2.question}`.slice(0, 200);
+  const body = `Question: ${item2.question}
+Answer: ${text10}`;
   const hash = createHash8("sha256").update(body).digest("hex");
   const rev = Number(db.writer.all("SELECT COALESCE(MAX(rev), 0) + 1 AS n FROM change_sets", [])[0].n);
   const changeSet = `cs-answer-${hash.slice(0, 12)}-${rev}`;
@@ -24759,7 +25594,7 @@ Answer: ${text8}`;
   db.writer.prepare(`INSERT OR IGNORE INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
        VALUES (?, 'decision', 1, ?, ?, ?, '{}', 'active', ?, ?, ?)`).run([`decision-${id}`, hash, title, body, changeSet, rev, rev]);
   db.setMeta("last_rev", String(rev));
-  return { ...item, status: "answered", answer: text8 };
+  return { ...item2, status: "answered", answer: text10 };
 }
 function ownerDecisions(db, featureId) {
   const rows = db.writer.all(`SELECT subject, json_extract(payload, '$.answer') AS answer FROM inbox_items
@@ -24855,7 +25690,8 @@ function parsePermissionAnswer(params2) {
 }
 
 // dist/bootstrap/daemon-server.js
-import crypto24 from "node:crypto";
+import crypto25 from "node:crypto";
+import dns2 from "node:dns";
 
 // dist/bootstrap/attempt-diff.js
 init_exec_file_async();
@@ -24924,11 +25760,11 @@ function fitSectionsToBudget(sections, budgetBytes, sizeOf = jsonBytes) {
 }
 
 // dist/bootstrap/daemon-server.js
-import fs74 from "node:fs";
-import net8 from "node:net";
-import os20 from "node:os";
-import path112 from "node:path";
-import { DatabaseSync as DatabaseSync22 } from "node:sqlite";
+import fs79 from "node:fs";
+import net9 from "node:net";
+import os21 from "node:os";
+import path118 from "node:path";
+import { DatabaseSync as DatabaseSync24 } from "node:sqlite";
 import { bindKnowledgeGraph as bindKnowledgeGraph12, resolveProjectPaths as resolveProjectPaths3 } from "@ef-harness/db";
 import { FeatureUndoEngine as FeatureUndoEngine2 } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
@@ -25060,8 +25896,8 @@ var util;
   util2.assertNever = assertNever2;
   util2.arrayToEnum = (items) => {
     const obj2 = {};
-    for (const item of items) {
-      obj2[item] = item;
+    for (const item2 of items) {
+      obj2[item2] = item2;
     }
     return obj2;
   };
@@ -25088,9 +25924,9 @@ var util;
     return keys;
   };
   util2.find = (arr, checker) => {
-    for (const item of arr) {
-      if (checker(item))
-        return item;
+    for (const item2 of arr) {
+      if (checker(item2))
+        return item2;
     }
     return void 0;
   };
@@ -25412,8 +26248,8 @@ function getErrorMap() {
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params2) => {
-  const { data: data2, path: path114, errorMaps, issueData } = params2;
-  const fullPath = [...path114, ...issueData.path || []];
+  const { data: data2, path: path120, errorMaps, issueData } = params2;
+  const fullPath = [...path120, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -25529,11 +26365,11 @@ var errorUtil;
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path114, key) {
+  constructor(parent, value, path120, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path114;
+    this._path = path120;
     this._key = key;
   }
   get path() {
@@ -27230,14 +28066,14 @@ var ZodArray = class _ZodArray extends ZodType {
       }
     }
     if (ctx.common.async) {
-      return Promise.all([...ctx.data].map((item, i73) => {
-        return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i73));
+      return Promise.all([...ctx.data].map((item2, i73) => {
+        return def.type._parseAsync(new ParseInputLazyPath(ctx, item2, ctx.path, i73));
       })).then((result2) => {
         return ParseStatus.mergeArray(status2, result2);
       });
     }
-    const result = [...ctx.data].map((item, i73) => {
-      return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i73));
+    const result = [...ctx.data].map((item2, i73) => {
+      return def.type._parseSync(new ParseInputLazyPath(ctx, item2, ctx.path, i73));
     });
     return ParseStatus.mergeArray(status2, result);
   }
@@ -27297,7 +28133,7 @@ function deepPartialify(schema) {
   } else if (schema instanceof ZodNullable) {
     return ZodNullable.create(deepPartialify(schema.unwrap()));
   } else if (schema instanceof ZodTuple) {
-    return ZodTuple.create(schema.items.map((item) => deepPartialify(item)));
+    return ZodTuple.create(schema.items.map((item2) => deepPartialify(item2)));
   } else {
     return schema;
   }
@@ -27961,11 +28797,11 @@ var ZodTuple = class _ZodTuple extends ZodType {
       });
       status2.dirty();
     }
-    const items = [...ctx.data].map((item, itemIndex) => {
+    const items = [...ctx.data].map((item2, itemIndex) => {
       const schema = this._def.items[itemIndex] || this._def.rest;
       if (!schema)
         return null;
-      return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
+      return schema._parse(new ParseInputLazyPath(ctx, item2, ctx.path, itemIndex));
     }).filter((x2) => !!x2);
     if (ctx.common.async) {
       return Promise.all(items).then((results) => {
@@ -28165,7 +29001,7 @@ var ZodSet = class _ZodSet extends ZodType {
       }
       return { status: status2.value, value: parsedSet };
     }
-    const elements = [...ctx.data.values()].map((item, i73) => valueType._parse(new ParseInputLazyPath(ctx, item, ctx.path, i73)));
+    const elements = [...ctx.data.values()].map((item2, i73) => valueType._parse(new ParseInputLazyPath(ctx, item2, ctx.path, i73)));
     if (ctx.common.async) {
       return Promise.all(elements).then((elements2) => finalizeSet(elements2));
     } else {
@@ -28980,7 +29816,7 @@ init_flight_recorder();
 
 // dist/project/workspace-inspect.js
 import fs19 from "node:fs";
-import path28 from "node:path";
+import path29 from "node:path";
 import os8 from "node:os";
 import { l0Scan as l0Scan2 } from "@ef-harness/brownfield";
 
@@ -29193,12 +30029,12 @@ function buildGitArgs(userArgs) {
 
 // ../../packages/git-engine/dist/runner/exec-git.js
 import fs9 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // ../../packages/git-engine/dist/runner/paths.js
 import { spawnSync as spawnSync4 } from "node:child_process";
 import fs7 from "node:fs";
-import path9 from "node:path";
+import path10 from "node:path";
 var OS_JUNK_NAMES = /* @__PURE__ */ new Set([
   ".ds_store",
   "desktop.ini",
@@ -29235,7 +30071,7 @@ function normalizeWindowsPath(input) {
   return value;
 }
 function normalizeRepoPath(input) {
-  const normalized = process.platform === "win32" ? normalizeWindowsPath(input) : path9.resolve(input);
+  const normalized = process.platform === "win32" ? normalizeWindowsPath(input) : path10.resolve(input);
   try {
     const real = fs7.realpathSync.native(normalized);
     return process.platform === "win32" ? normalizeWindowsPath(real) : real;
@@ -29285,12 +30121,12 @@ function pathIsInside(child, parent) {
     const right2 = normalizeWindowsPath(parent).toLowerCase();
     return left2 === right2 || left2.startsWith(`${right2}\\`);
   }
-  const left = path9.resolve(child);
-  const right = path9.resolve(parent);
-  return left === right || left.startsWith(`${right}${path9.sep}`);
+  const left = path10.resolve(child);
+  const right = path10.resolve(parent);
+  return left === right || left.startsWith(`${right}${path10.sep}`);
 }
 function bundledMinGitPath(resourcesRoot) {
-  return path9.join(resourcesRoot, "mingit", "cmd", "git.exe");
+  return path10.join(resourcesRoot, "mingit", "cmd", "git.exe");
 }
 function resourcesRootFromProcess() {
   const fromEnv = process.env.EF_HARNESS_RESOURCES;
@@ -29318,7 +30154,7 @@ function scrubGitEnv(env) {
   };
 }
 function hasPathSegment(folder, segment) {
-  const normalized = process.platform === "win32" ? normalizeWindowsPath(folder) : path9.resolve(folder);
+  const normalized = process.platform === "win32" ? normalizeWindowsPath(folder) : path10.resolve(folder);
   const parts = normalized.split(/[\\/]/);
   const needle = segment.toLowerCase();
   return parts.some((part) => part.toLowerCase() === needle);
@@ -29326,9 +30162,9 @@ function hasPathSegment(folder, segment) {
 function ancestorHasEntry(start, name) {
   let current = start;
   for (let depth = 0; depth < 40; depth += 1) {
-    if (fs7.existsSync(path9.join(current, name)))
+    if (fs7.existsSync(path10.join(current, name)))
       return true;
-    const parent = path9.dirname(current);
+    const parent = path10.dirname(current);
     if (parent === current)
       return false;
     current = parent;
@@ -29428,8 +30264,8 @@ function runProcess(options) {
 import fs8 from "node:fs";
 import os4 from "node:os";
 var versionCache = /* @__PURE__ */ new Map();
-function parseGitVersion(text8) {
-  const match = /git version\s+(\d+)(?:\.(\d+))?(?:\.(\d+))?/i.exec(text8);
+function parseGitVersion(text10) {
+  const match = /git version\s+(\d+)(?:\.(\d+))?(?:\.(\d+))?/i.exec(text10);
   if (!match)
     return null;
   return {
@@ -29593,7 +30429,7 @@ async function indexLockPath(gitPath, cwd, env, timeoutMs) {
   const printed = result.stdout.trim().replaceAll('"', "");
   if (!printed)
     return null;
-  return path10.resolve(cwd, printed);
+  return path11.resolve(cwd, printed);
 }
 async function indexLockHeld(gitPath, cwd, env, timeoutMs) {
   const lockPath = await indexLockPath(gitPath, cwd, env, timeoutMs);
@@ -29760,7 +30596,7 @@ async function initializeNewRepo(options) {
 
 // ../../packages/git-engine/dist/runner/inspect-folder.js
 import fs11 from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // ../../packages/git-engine/dist/runner/porcelain.js
 function classifyCode(code) {
@@ -29784,10 +30620,10 @@ function classifyCode(code) {
     return "deleted";
   return "modified";
 }
-function parsePorcelainZ(text8) {
-  if (text8.length === 0)
+function parsePorcelainZ(text10) {
+  if (text10.length === 0)
     return [];
-  const records = text8.split("\0");
+  const records = text10.split("\0");
   if (records[records.length - 1] === "")
     records.pop();
   const files = [];
@@ -29893,7 +30729,7 @@ function detectSyncWarning(folder, env) {
       kinds.add("onedrive");
   }
   const profile = env.USERPROFILE || env.HOME;
-  const insideIcloud = typeof profile === "string" && profile.trim().length > 0 && pathIsInside(folder, path11.join(profile, "iCloudDrive"));
+  const insideIcloud = typeof profile === "string" && profile.trim().length > 0 && pathIsInside(folder, path12.join(profile, "iCloudDrive"));
   if (insideIcloud || hasPathSegment(folder, "iCloudDrive"))
     kinds.add("icloud");
   if (!unc && fs11.existsSync(folder)) {
@@ -29920,7 +30756,7 @@ async function directoryContainsOnlyOsJunk(folder) {
     for (const entry2 of entries) {
       if (entry2.name === ".git" || entry2.name === ".hg")
         continue;
-      const full = path11.join(current, entry2.name);
+      const full = path12.join(current, entry2.name);
       if (entry2.isDirectory()) {
         await walk(full);
         continue;
@@ -29937,7 +30773,7 @@ async function directoryContainsOnlyOsJunk(folder) {
   return sawJunk && !sawReal;
 }
 function resolvePrintedPath(cwd, printed) {
-  return path11.resolve(cwd, printed.trim().replaceAll('"', ""));
+  return path12.resolve(cwd, printed.trim().replaceAll('"', ""));
 }
 async function runReadOnly(ctx, args) {
   if (!commandIsReadOnly(args)) {
@@ -30005,9 +30841,9 @@ async function readIdentity(ctx) {
 }
 function otherVcsOf(folder) {
   const systems = [];
-  if (fs11.existsSync(path11.join(folder, ".hg")))
+  if (fs11.existsSync(path12.join(folder, ".hg")))
     systems.push("mercurial");
-  if (fs11.existsSync(path11.join(folder, ".p4config")))
+  if (fs11.existsSync(path12.join(folder, ".p4config")))
     systems.push("perforce");
   if (systems.length === 0)
     return null;
@@ -30016,7 +30852,7 @@ function otherVcsOf(folder) {
 async function inspectWorkspaceFolder(folder, options = {}) {
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 3e4;
-  const normalizedInput = process.platform === "win32" ? normalizeWindowsPath(folder) : path11.resolve(folder);
+  const normalizedInput = process.platform === "win32" ? normalizeWindowsPath(folder) : path12.resolve(folder);
   const syncWarning = detectSyncWarning(folder, env) ?? detectSyncWarning(normalizedInput, env);
   const exists2 = directoryExists(normalizedInput);
   if (!exists2) {
@@ -30176,13 +31012,13 @@ async function inspectWorkspaceFolder(folder, options = {}) {
 }
 
 // ../../packages/git-engine/dist/runner/work-on-copy.js
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 import fs12 from "node:fs";
-import path12 from "node:path";
+import path13 from "node:path";
 
 // ../../packages/git-engine/dist/safety-scan/scanner.js
 import { lstat as lstat2, readFile as readFile2, writeFile as writeFile3 } from "node:fs/promises";
-import path16 from "node:path";
+import path17 from "node:path";
 
 // ../../packages/git-engine/dist/safety-scan/diff-text.js
 function unquoteGit(token) {
@@ -30262,7 +31098,7 @@ function parseUnifiedDiff(diff) {
   return files;
 }
 function splitNulPaths(stdout) {
-  return stdout.split("\0").filter((item) => item.length > 0);
+  return stdout.split("\0").filter((item2) => item2.length > 0);
 }
 
 // ../../packages/git-engine/dist/safety-scan/fs-io.js
@@ -30294,7 +31130,7 @@ function createNodeIo() {
 }
 
 // ../../packages/git-engine/dist/safety-scan/git-runner.js
-import path13 from "node:path";
+import path14 from "node:path";
 
 // ../../packages/git-engine/dist/safety-scan/types.js
 var LARGE_FILE_BYTES = 50 * 1024 * 1024;
@@ -30355,7 +31191,7 @@ async function resolveGitPath(git6, repoRoot, gitPath) {
   const line = result.stdout.trim().split(/\r?\n/)[0] ?? "";
   if (!line)
     return void 0;
-  return path13.resolve(repoRoot, line);
+  return path14.resolve(repoRoot, line);
 }
 
 // ../../packages/git-engine/dist/safety-scan/gitignore.js
@@ -30396,9 +31232,9 @@ function globBodyToRegExp(body) {
   }
   return source;
 }
-function parseIgnoreText(text8) {
+function parseIgnoreText(text10) {
   const patterns = [];
-  for (const rawLine of text8.split(/\r?\n/)) {
+  for (const rawLine of text10.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#") || line.startsWith("\\#"))
       continue;
@@ -30430,8 +31266,8 @@ function parseIgnoreText(text8) {
 }
 var IgnoreRules = class {
   patterns;
-  constructor(text8) {
-    this.patterns = parseIgnoreText(text8);
+  constructor(text10) {
+    this.patterns = parseIgnoreText(text10);
   }
   ignores(relativePath, isDirectory) {
     const value = relativePath.replaceAll("\\", "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
@@ -30497,7 +31333,7 @@ function unifiedDiff(before, after, fileName = ".gitignore") {
 import { mkdtemp as mkdtemp2, mkdir, readFile, rm as rm2, symlink, writeFile as writeFile2, copyFile } from "node:fs/promises";
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { tmpdir as tmpdir2 } from "node:os";
-import path15 from "node:path";
+import path16 from "node:path";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 
@@ -30584,20 +31420,20 @@ function scrubbedEnv(extra) {
 }
 
 // ../../packages/git-engine/dist/safety-scan/paths.js
-import path14 from "node:path";
+import path15 from "node:path";
 function toPosix(value) {
   return value.replaceAll("\\", "/");
 }
 function relativePosix(root, absolutePath) {
-  return toPosix(path14.relative(root, absolutePath));
+  return toPosix(path15.relative(root, absolutePath));
 }
 function isInsideRoot(root, candidate) {
-  const relative = path14.relative(path14.resolve(root), path14.resolve(candidate));
+  const relative = path15.relative(path15.resolve(root), path15.resolve(candidate));
   if (relative === "")
     return true;
   if (relative.startsWith(".."))
     return false;
-  if (path14.isAbsolute(relative))
+  if (path15.isAbsolute(relative))
     return false;
   return true;
 }
@@ -30689,11 +31525,11 @@ function pemBlockPattern() {
   const end = joined("-----", "END", " ", "PRIVATE", " ", "KEY-----");
   return new RegExp(`${begin}[\\s\\S]{0,400}?${end}`, "g");
 }
-function lineNumberAt(text8, index) {
+function lineNumberAt(text10, index) {
   let line = 1;
-  const end = Math.min(index, text8.length);
+  const end = Math.min(index, text10.length);
   for (let cursor2 = 0; cursor2 < end; cursor2 += 1) {
-    if (text8.charCodeAt(cursor2) === 10)
+    if (text10.charCodeAt(cursor2) === 10)
       line += 1;
   }
   return line;
@@ -30724,17 +31560,17 @@ function encodedForms(value) {
     forms.push({ id: "vault-url", form: url });
   return forms;
 }
-function scanVault(text8, vaultSecrets, hits, seen) {
+function scanVault(text10, vaultSecrets, hits, seen) {
   for (const secret of vaultSecrets) {
     if (secret.value.length < MIN_VAULT_SECRET_LENGTH)
       continue;
     for (const form of encodedForms(secret.value)) {
       let from = 0;
-      while (from <= text8.length) {
-        const index = text8.indexOf(form.form, from);
+      while (from <= text10.length) {
+        const index = text10.indexOf(form.form, from);
         if (index === -1)
           break;
-        const line = lineNumberAt(text8, index);
+        const line = lineNumberAt(text10, index);
         pushHit(hits, seen, {
           line,
           rule: form.id,
@@ -30759,8 +31595,8 @@ function isHighEntropyToken(value) {
     return false;
   return shannonEntropy(value) >= 4;
 }
-function scanAssignments(text8, hits, seen) {
-  const lines2 = text8.split(/\r?\n/);
+function scanAssignments(text10, hits, seen) {
+  const lines2 = text10.split(/\r?\n/);
   const assignment = /^\s*(?:export\s+)?(?:(?:const|let|var)\s+)?["']?([A-Za-z_][\w.-]{0,80})["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{20,200})["']?\s*$/;
   for (let index = 0; index < lines2.length; index += 1) {
     const line = lines2[index] ?? "";
@@ -30782,10 +31618,10 @@ function scanAssignments(text8, hits, seen) {
     });
   }
 }
-function scanPatterns(text8, hits, seen) {
+function scanPatterns(text10, hits, seen) {
   for (const pattern2 of secretPatterns()) {
     const expression = new RegExp(pattern2.expression.source, "g");
-    for (const match of text8.matchAll(expression)) {
+    for (const match of text10.matchAll(expression)) {
       const value = match[0] ?? "";
       if (!value)
         continue;
@@ -30793,7 +31629,7 @@ function scanPatterns(text8, hits, seen) {
         continue;
       const index = match.index ?? 0;
       pushHit(hits, seen, {
-        line: lineNumberAt(text8, index),
+        line: lineNumberAt(text10, index),
         rule: pattern2.id,
         ruleId: pattern2.id,
         preview: redactPreview(value),
@@ -30802,30 +31638,30 @@ function scanPatterns(text8, hits, seen) {
     }
   }
   const pem = pemBlockPattern();
-  for (const match of text8.matchAll(pem)) {
+  for (const match of text10.matchAll(pem)) {
     const value = match[0] ?? "";
     if (!value)
       continue;
     const index = match.index ?? 0;
     pushHit(hits, seen, {
-      line: lineNumberAt(text8, index),
+      line: lineNumberAt(text10, index),
       rule: "pem-private-key",
       ruleId: "pem-private-key",
       preview: "****...****",
       suppressible: true
     });
   }
-  scanBasicAuth(text8, hits, seen);
+  scanBasicAuth(text10, hits, seen);
 }
-function scanBasicAuth(text8, hits, seen) {
+function scanBasicAuth(text10, hits, seen) {
   const expression = /[a-z][a-z0-9+.-]*:\/\/([^/\s:@]{1,80}):([^/\s@]{8,})@/gi;
-  for (const match of text8.matchAll(expression)) {
+  for (const match of text10.matchAll(expression)) {
     const secret = match[2] ?? "";
     if (!secret || isPlaceholder(secret) || shannonEntropy(secret) < 3.5)
       continue;
     const index = match.index ?? 0;
     pushHit(hits, seen, {
-      line: lineNumberAt(text8, index),
+      line: lineNumberAt(text10, index),
       rule: "url-basic-auth",
       ruleId: "url-basic-auth",
       preview: "****...****",
@@ -30942,8 +31778,8 @@ async function resolveGitleaksBinary(explicit) {
   const resources = electronResourcesPath();
   if (resources) {
     for (const name of names) {
-      candidates.push(path15.join(resources, "gitleaks", name));
-      candidates.push(path15.join(resources, name));
+      candidates.push(path16.join(resources, "gitleaks", name));
+      candidates.push(path16.join(resources, name));
     }
   }
   for (const candidate of candidates) {
@@ -30972,7 +31808,7 @@ function readLine(record) {
 }
 function asRecords(parsed) {
   if (Array.isArray(parsed)) {
-    return parsed.filter((item) => !!item && typeof item === "object");
+    return parsed.filter((item2) => !!item2 && typeof item2 === "object");
   }
   if (!parsed || typeof parsed !== "object")
     return void 0;
@@ -30980,17 +31816,17 @@ function asRecords(parsed) {
   const nested = record.findings ?? record.Leaks ?? record.leaks;
   if (!Array.isArray(nested))
     return void 0;
-  return nested.filter((item) => !!item && typeof item === "object");
+  return nested.filter((item2) => !!item2 && typeof item2 === "object");
 }
 function hitFromRecord(record, vaultSecrets, pathMap) {
   const rawFile = readField(record, "File") || readField(record, "file");
-  const mapped = pathMap.get(rawFile) ?? pathMap.get(path15.normalize(rawFile)) ?? rawFile;
+  const mapped = pathMap.get(rawFile) ?? pathMap.get(path16.normalize(rawFile)) ?? rawFile;
   const file = mapped.replaceAll("\\", "/").replace(/^\.\/+/, "");
   if (!file)
     return void 0;
   const secret = readField(record, "Secret") || readField(record, "Match") || readField(record, "secret");
   const rule = readField(record, "RuleID") || readField(record, "rule") || "gitleaks";
-  const vault3 = vaultSecrets.some((item) => item.value.length >= 8 && secret.includes(item.value));
+  const vault4 = vaultSecrets.some((item2) => item2.value.length >= 8 && secret.includes(item2.value));
   const live = secret.startsWith(livePrefix());
   const preview = secret.length > 0 ? redactPreview(secret) : "****...****";
   return {
@@ -30998,11 +31834,11 @@ function hitFromRecord(record, vaultSecrets, pathMap) {
     line: readLine(record),
     ruleId: rule.startsWith("gitleaks:") ? rule : `gitleaks:${rule}`,
     preview,
-    suppressible: !live && !vault3
+    suppressible: !live && !vault4
   };
 }
 async function runGitleaksDetect(input) {
-  const reportPath = path15.join(tmpdir2(), `ef-gitleaks-${process.pid}-${randomBytes2(8).toString("hex")}.json`);
+  const reportPath = path16.join(tmpdir2(), `ef-gitleaks-${process.pid}-${randomBytes2(8).toString("hex")}.json`);
   const args = [
     ...input.argsPrefix ?? [],
     "detect",
@@ -31037,8 +31873,8 @@ async function runGitleaksDetect(input) {
     }
     let parsed;
     try {
-      const text8 = await readFile(reportPath, "utf8");
-      parsed = JSON.parse(text8);
+      const text10 = await readFile(reportPath, "utf8");
+      parsed = JSON.parse(text10);
     } catch {
       return {
         status: {
@@ -31086,19 +31922,19 @@ async function runGitleaksDetect(input) {
   }
 }
 async function stageFiles(input) {
-  const directory = await mkdtemp2(path15.join(tmpdir2(), "ef-gitleaks-stage-"));
+  const directory = await mkdtemp2(path16.join(tmpdir2(), "ef-gitleaks-stage-"));
   const pathMap = /* @__PURE__ */ new Map();
   for (const relative of input.relativeFiles) {
-    const from = path15.join(input.root, relative);
-    const to = path15.join(directory, relative);
-    await mkdir(path15.dirname(to), { recursive: true });
+    const from = path16.join(input.root, relative);
+    const to = path16.join(directory, relative);
+    await mkdir(path16.dirname(to), { recursive: true });
     try {
       await symlink(from, to, "file");
     } catch {
       await copyFile(from, to);
     }
     pathMap.set(to, relative.replaceAll("\\", "/"));
-    pathMap.set(path15.resolve(to), relative.replaceAll("\\", "/"));
+    pathMap.set(path16.resolve(to), relative.replaceAll("\\", "/"));
     pathMap.set(relative.replaceAll("\\", "/"), relative.replaceAll("\\", "/"));
   }
   return {
@@ -31110,15 +31946,15 @@ async function stageFiles(input) {
   };
 }
 async function writeDiffStage(files) {
-  const directory = await mkdtemp2(path15.join(tmpdir2(), "ef-gitleaks-diff-"));
+  const directory = await mkdtemp2(path16.join(tmpdir2(), "ef-gitleaks-diff-"));
   const pathMap = /* @__PURE__ */ new Map();
   for (const file of files) {
     const relative = file.path.replaceAll("\\", "/");
-    const to = path15.join(directory, relative);
-    await mkdir(path15.dirname(to), { recursive: true });
+    const to = path16.join(directory, relative);
+    await mkdir(path16.dirname(to), { recursive: true });
     await writeFile2(to, file.text, "utf8");
     pathMap.set(to, relative);
-    pathMap.set(path15.resolve(to), relative);
+    pathMap.set(path16.resolve(to), relative);
     pathMap.set(relative, relative);
   }
   return {
@@ -31150,9 +31986,9 @@ function unique(lines2) {
   }
   return result;
 }
-function existingKeys(text8) {
+function existingKeys(text10) {
   const keys = /* @__PURE__ */ new Set();
-  for (const line of text8.split(/\r?\n/)) {
+  for (const line of text10.split(/\r?\n/)) {
     const key = normalizeIgnoreLine(line);
     if (key)
       keys.add(key);
@@ -31309,7 +32145,7 @@ var GitSafetyScanner = class {
   rejected = /* @__PURE__ */ new Set();
   signals;
   constructor(options) {
-    this.root = path16.resolve(options.root);
+    this.root = path17.resolve(options.root);
     this.git = options.git ?? createDefaultGitRunner();
     this.io = options.io ?? createNodeIo();
     this.redactor = options.redactor;
@@ -31332,7 +32168,7 @@ var GitSafetyScanner = class {
     const largeFiles = [...collected.large].sort((left, right) => left.file.localeCompare(right.file));
     const signals = this.toSignals(collected, blockedSecrets);
     this.signals = signals;
-    const existingGitignore = await readRegularFile(path16.join(this.root, ".gitignore"));
+    const existingGitignore = await readRegularFile(path17.join(this.root, ".gitignore"));
     const proposal = buildGitignoreProposal({
       existingGitignore,
       suppressedLines: this.suppression(),
@@ -31361,7 +32197,7 @@ var GitSafetyScanner = class {
     const contentPaths = [];
     for (const name of names) {
       const relative = name.replaceAll("\\", "/");
-      if (relative.includes("..") || relative.startsWith("/") || path16.isAbsolute(name)) {
+      if (relative.includes("..") || relative.startsWith("/") || path17.isAbsolute(name)) {
         warnings.push("skipped-unsafe-path");
         continue;
       }
@@ -31415,7 +32251,7 @@ var GitSafetyScanner = class {
     const signals = this.signals;
     if (!signals)
       throw new GitSafetyError("safety scan produced no signals");
-    const existingGitignore = await readRegularFile(path16.join(this.root, ".gitignore"));
+    const existingGitignore = await readRegularFile(path17.join(this.root, ".gitignore"));
     return buildGitignoreProposal({
       existingGitignore,
       stacks: signals.stacks,
@@ -31432,7 +32268,7 @@ var GitSafetyScanner = class {
     const normalized = editedText.replaceAll("\r\n", "\n");
     const writtenText = normalized.length === 0 ? "" : normalized.endsWith("\n") ? normalized : `${normalized}
 `;
-    await writeFile3(path16.join(this.root, ".gitignore"), writtenText, "utf8");
+    await writeFile3(path17.join(this.root, ".gitignore"), writtenText, "utf8");
     for (const line of omittedIgnoreLines(proposal.proposedText, writtenText)) {
       this.rejected.add(line);
     }
@@ -31454,12 +32290,12 @@ var GitSafetyScanner = class {
       line,
       rule: ruleId,
       ruleId,
-      preview: maskWithRedactor(preview, redactor2 ? (text8) => redactor2.redact(text8) : void 0),
+      preview: maskWithRedactor(preview, redactor2 ? (text10) => redactor2.redact(text10) : void 0),
       severity: "interrupt_now"
     };
   }
   async loadIgnore() {
-    const gitignore = await readRegularFile(path16.join(this.root, ".gitignore"));
+    const gitignore = await readRegularFile(path17.join(this.root, ".gitignore"));
     const excludePath = await resolveGitPath(this.git, this.root, "info/exclude");
     const exclude = excludePath ? await readRegularFile(excludePath) : "";
     return new IgnoreRules(`${gitignore}
@@ -31501,7 +32337,7 @@ ${exclude}`);
         collected.entries += 1;
         if (name === ".git")
           continue;
-        await this.visit(path16.join(frame.dir, name), name, frame.statOnly, ignore, collected, pending);
+        await this.visit(path17.join(frame.dir, name), name, frame.statOnly, ignore, collected, pending);
       }
     }
     return collected;
@@ -31569,7 +32405,7 @@ ${exclude}`);
     let current = linkPath;
     const seen = /* @__PURE__ */ new Set();
     for (let hop = 0; hop < 8; hop += 1) {
-      const key = path16.resolve(current);
+      const key = path17.resolve(current);
       if (seen.has(key))
         return true;
       seen.add(key);
@@ -31587,7 +32423,7 @@ ${exclude}`);
       } catch {
         return true;
       }
-      const next = path16.resolve(path16.dirname(current), target);
+      const next = path17.resolve(path17.dirname(current), target);
       if (!isInsideRoot(this.root, next))
         return true;
       current = next;
@@ -31608,9 +32444,9 @@ ${exclude}`);
     }
     const binary = prefix.includes(0);
     try {
-      const text8 = binary ? prefix.toString("latin1") : (size <= prefix.length ? prefix : await this.io.readPrefix(absolutePath, size)).toString("utf8");
+      const text10 = binary ? prefix.toString("latin1") : (size <= prefix.length ? prefix : await this.io.readPrefix(absolutePath, size)).toString("utf8");
       const hits = scanTextContent({
-        text: text8,
+        text: text10,
         relativePath: relative,
         vaultSecrets: this.vaultSecrets,
         allowPatterns: !binary,
@@ -31663,11 +32499,11 @@ ${exclude}`);
     }
   }
   async fixtureSuppresses(relative, line) {
-    if (!isFixturePath2(relative) || relative.includes("..") || path16.isAbsolute(relative)) {
+    if (!isFixturePath2(relative) || relative.includes("..") || path17.isAbsolute(relative)) {
       return false;
     }
     try {
-      const prefix = await this.io.readPrefix(path16.join(this.root, relative), 64 * 1024);
+      const prefix = await this.io.readPrefix(path17.join(this.root, relative), 64 * 1024);
       const lines2 = prefix.toString("utf8").split(/\r?\n/);
       const current = lines2[line - 1] ?? "";
       const previous = line > 1 ? lines2[line - 2] ?? "" : "";
@@ -31731,7 +32567,7 @@ ${exclude}`);
         ...this.gitleaksEnv ? { env: this.gitleaksEnv } : {}
       });
       for (const hit of execution.hits) {
-        const file = files.find((item) => item.path.replaceAll("\\", "/") === hit.file);
+        const file = files.find((item2) => item2.path.replaceAll("\\", "/") === hit.file);
         const original = file?.added[hit.line - 1]?.line ?? hit.line;
         if (hit.suppressible && await this.fixtureSuppresses(hit.file, original))
           continue;
@@ -31746,19 +32582,19 @@ ${exclude}`);
 
 // ../../packages/git-engine/dist/safety-scan/exclude.js
 import { lstat as lstat3, mkdir as mkdir2, readFile as readFile3, writeFile as writeFile4 } from "node:fs/promises";
-import path17 from "node:path";
+import path18 from "node:path";
 
 // ../../packages/git-engine/dist/snapshots/manager.js
 import { createHash as createHash9 } from "node:crypto";
 import { lstat as lstat5, mkdir as mkdir3, readFile as readFile4, rm as rm4, writeFile as writeFile5 } from "node:fs/promises";
-import path21 from "node:path";
+import path22 from "node:path";
 
 // ../../packages/git-engine/dist/snapshots/paths.js
-import path18 from "node:path";
+import path19 from "node:path";
 
 // ../../packages/git-engine/dist/snapshots/safety-scan.js
 import { lstat as lstat4, open as open2, readlink as readlink2 } from "node:fs/promises";
-import path19 from "node:path";
+import path20 from "node:path";
 
 // ../../packages/git-engine/dist/snapshots/types.js
 var LARGE_FILE_BYTES2 = 50 * 1024 * 1024;
@@ -31770,7 +32606,7 @@ var FIXTURE_MARKER3 = ["test-fixture", "-not-secret"].join("");
 // ../../packages/git-engine/dist/snapshots/temp-index.js
 import { mkdtemp as mkdtemp3, readdir as readdir2, rm as rm3, stat } from "node:fs/promises";
 import os5 from "node:os";
-import path20 from "node:path";
+import path21 from "node:path";
 import { randomUUID as randomUUID2 } from "node:crypto";
 
 // ../../packages/git-engine/dist/worktrees/disk-lane.js
@@ -31848,7 +32684,7 @@ var BeforeSlotResetRequiredError = class extends WorktreeSlotError {
 var SecretConfigCopyRejectedError = class extends WorktreeSlotError {
   rejected;
   constructor(rejected) {
-    const summary = rejected.map((item) => `${item.path} (${item.reason})`).join(", ");
+    const summary = rejected.map((item2) => `${item2.path} (${item2.reason})`).join(", ");
     super("secret_config_rejected", `refusing to copy secret or vault paths into a worktree: ${summary}`);
     this.rejected = rejected;
   }
@@ -31931,7 +32767,7 @@ function overlayEnv(env) {
 
 // ../../packages/git-engine/dist/worktrees/ownership.js
 import fs13 from "node:fs/promises";
-import path22 from "node:path";
+import path23 from "node:path";
 
 // ../../packages/git-engine/dist/worktrees/types.js
 var SLOT_OWNER_MARKER_FILE = ".ef-harness-slot-owner";
@@ -31944,15 +32780,15 @@ var WARM_DEPENDENCY_EXCLUDES = ["node_modules", ".pnpm-store"];
 // ../../packages/git-engine/dist/worktrees/ownership.js
 async function writeSlotOwnerMarker(slotPath, marker) {
   await fs13.mkdir(slotPath, { recursive: true });
-  const file = path22.join(slotPath, SLOT_OWNER_MARKER_FILE);
+  const file = path23.join(slotPath, SLOT_OWNER_MARKER_FILE);
   await fs13.writeFile(file, `${JSON.stringify(marker)}
 `, "utf8");
 }
 async function readSlotOwnerMarker(slotPath) {
-  const file = path22.join(slotPath, SLOT_OWNER_MARKER_FILE);
-  let text8;
+  const file = path23.join(slotPath, SLOT_OWNER_MARKER_FILE);
+  let text10;
   try {
-    text8 = await fs13.readFile(file, "utf8");
+    text10 = await fs13.readFile(file, "utf8");
   } catch (error) {
     if (isEnoent(error))
       return null;
@@ -31960,7 +32796,7 @@ async function readSlotOwnerMarker(slotPath) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(text8);
+    parsed = JSON.parse(text10);
   } catch {
     return null;
   }
@@ -31997,11 +32833,11 @@ function isEnoent(error) {
 // ../../packages/git-engine/dist/worktrees/slot-manager.js
 import fs17 from "node:fs/promises";
 import os6 from "node:os";
-import path26 from "node:path";
+import path27 from "node:path";
 
 // ../../packages/git-engine/dist/worktrees/config-copy.js
 import fs14 from "node:fs/promises";
-import path23 from "node:path";
+import path24 from "node:path";
 function resolveEnvironmentManifest(manifest, mainRepoPath) {
   return {
     allowlistedConfigFiles: manifest?.allowlistedConfigFiles ?? [],
@@ -32015,7 +32851,7 @@ function rejectedConfigPath(relativePath, vaultNames) {
   if (normalized.length === 0) {
     return { path: relativePath, reason: "path_traversal" };
   }
-  if (path23.win32.isAbsolute(normalized) || path23.posix.isAbsolute(normalized)) {
+  if (path24.win32.isAbsolute(normalized) || path24.posix.isAbsolute(normalized)) {
     return { path: relativePath, reason: "absolute" };
   }
   const segments = normalized.split("/");
@@ -32032,12 +32868,12 @@ function rejectedConfigPath(relativePath, vaultNames) {
     if (lower.endsWith(".key"))
       return { path: relativePath, reason: "key" };
   }
-  const vault3 = new Set(vaultNames.map((name) => name.toLowerCase()));
-  if (vault3.has(normalized.toLowerCase())) {
+  const vault4 = new Set(vaultNames.map((name) => name.toLowerCase()));
+  if (vault4.has(normalized.toLowerCase())) {
     return { path: relativePath, reason: "vault_name" };
   }
   for (const segment of segments) {
-    if (vault3.has(segment.toLowerCase())) {
+    if (vault4.has(segment.toLowerCase())) {
       return { path: relativePath, reason: "vault_name" };
     }
   }
@@ -32054,11 +32890,11 @@ function assertConfigAllowlistSafe(files, vaultNames) {
     throw new SecretConfigCopyRejectedError(rejected);
 }
 async function copyAllowlistedConfig(sourceRoot, slotPath, files) {
-  const sourceRootResolved = path23.resolve(sourceRoot);
-  const slotResolved = path23.resolve(slotPath);
+  const sourceRootResolved = path24.resolve(sourceRoot);
+  const slotResolved = path24.resolve(slotPath);
   for (const file of files) {
-    const source = path23.resolve(sourceRootResolved, file);
-    const destination = path23.resolve(slotResolved, file);
+    const source = path24.resolve(sourceRootResolved, file);
+    const destination = path24.resolve(slotResolved, file);
     assertInside(sourceRootResolved, source);
     assertInside(slotResolved, destination);
     const stat3 = await fs14.lstat(source);
@@ -32068,20 +32904,20 @@ async function copyAllowlistedConfig(sourceRoot, slotPath, files) {
     if (!stat3.isFile()) {
       throw new Error(`allowlisted config is not a file: ${file}`);
     }
-    await fs14.mkdir(path23.dirname(destination), { recursive: true });
+    await fs14.mkdir(path24.dirname(destination), { recursive: true });
     await fs14.copyFile(source, destination);
   }
 }
 function assertInside(root, candidate) {
-  const relative = path23.relative(root, candidate);
-  if (relative.startsWith("..") || path23.isAbsolute(relative)) {
+  const relative = path24.relative(root, candidate);
+  if (relative.startsWith("..") || path24.isAbsolute(relative)) {
     throw new SecretConfigCopyRejectedError([{ path: candidate, reason: "path_traversal" }]);
   }
 }
 
 // ../../packages/git-engine/dist/worktrees/git-ops.js
 import fs15 from "node:fs/promises";
-import path24 from "node:path";
+import path25 from "node:path";
 function gitOptions(cwd, consentToken) {
   if (consentToken !== void 0) {
     return { cwd, userExplicitConsentToken: consentToken };
@@ -32091,9 +32927,9 @@ function gitOptions(cwd, consentToken) {
 function isTransientBusy(result) {
   if (result.exitCode === 0)
     return false;
-  const text8 = `${result.stderr}
+  const text10 = `${result.stderr}
 ${result.stdout}`;
-  return /EBUSY|EPERM|resource busy|being used by another process|Permission denied/i.test(text8);
+  return /EBUSY|EPERM|resource busy|being used by another process|Permission denied/i.test(text10);
 }
 async function gitOk(git6, args, cwd, consentToken) {
   const result = await git6.execGit(args, gitOptions(cwd, consentToken));
@@ -32138,7 +32974,7 @@ async function pathExists(target) {
   }
 }
 function samePath(left, right) {
-  return path24.resolve(left).replaceAll("\\", "/").toLowerCase() === path24.resolve(right).replaceAll("\\", "/").toLowerCase();
+  return path25.resolve(left).replaceAll("\\", "/").toLowerCase() === path25.resolve(right).replaceAll("\\", "/").toLowerCase();
 }
 function attemptBranchName(taskId, attempt) {
   return `harness/t/${taskId}/${attempt}`;
@@ -32156,7 +32992,7 @@ function assertSafeRelativePath(value, label) {
 }
 var WINDOWS_LOCK_RETRY_DELAYS_MS = Object.freeze([50, 100, 200, 400, 800]);
 async function rmWithRetry(target, sleep2, attempts, baseDelayMs, options = {}) {
-  const rm9 = options.rm ?? ((path114) => fs15.rm(path114, { recursive: true, force: true }));
+  const rm9 = options.rm ?? ((path120) => fs15.rm(path120, { recursive: true, force: true }));
   if (options.beforeCleanup)
     await options.beforeCleanup();
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -32257,21 +33093,21 @@ async function hashLockfilesAtCommit(git6, repo, commit, consentToken) {
 
 // ../../packages/git-engine/dist/worktrees/registry.js
 import fs16 from "node:fs/promises";
-import path25 from "node:path";
+import path26 from "node:path";
 function registryPath(projectDir) {
-  return path25.join(projectDir, "registry.json");
+  return path26.join(projectDir, "registry.json");
 }
 async function readProjectState(projectDir) {
   const file = registryPath(projectDir);
-  let text8;
+  let text10;
   try {
-    text8 = await fs16.readFile(file, "utf8");
+    text10 = await fs16.readFile(file, "utf8");
   } catch (error) {
     if (isEnoent3(error))
       return null;
     throw error;
   }
-  const parsed = JSON.parse(text8);
+  const parsed = JSON.parse(text10);
   if (!isRecord4(parsed))
     throw new Error(`invalid slot registry at ${file}`);
   return parseProjectState(parsed);
@@ -32346,10 +33182,10 @@ function stringArray(value) {
   if (!Array.isArray(value))
     throw new Error("slot registry list field must be an array of strings");
   const items = [];
-  for (const item of value) {
-    if (typeof item !== "string")
+  for (const item2 of value) {
+    if (typeof item2 !== "string")
       throw new Error("slot registry list field must be an array of strings");
-    items.push(item);
+    items.push(item2);
   }
   return items;
 }
@@ -32500,21 +33336,21 @@ var WorktreeSlotManager = class {
   async resetSlotLocked(request) {
     const plan = this.planAttempt(request);
     const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    const slot = loaded.state.slots.find((item) => item.slotId === request.slotId);
+    const slot = loaded.state.slots.find((item2) => item2.slotId === request.slotId);
     if (!slot || slot.kind !== "attempt") {
       throw new WorktreeSlotError("slot_not_found", `attempt slot ${request.slotId} was not found`);
     }
     if (!await pathExists(slot.slotPath)) {
       await this.reconcileMissing(loaded.dir, loaded.state);
     }
-    const current = loaded.state.slots.find((item) => item.slotId === request.slotId);
+    const current = loaded.state.slots.find((item2) => item2.slotId === request.slotId);
     if (!current)
       throw new WorktreeSlotError("slot_not_found", `attempt slot ${request.slotId} was not found`);
     return this.resetRecord(loaded.dir, loaded.state, current, plan);
   }
   async releaseSlotLocked(request) {
     const loaded = await this.loadState(request.projectId, request.mainRepoPath);
-    const slot = loaded.state.slots.find((item) => item.slotId === request.slotId);
+    const slot = loaded.state.slots.find((item2) => item2.slotId === request.slotId);
     if (!slot)
       throw new WorktreeSlotError("slot_not_found", `slot ${request.slotId} was not found`);
     if (slot.kind === "integration") {
@@ -32523,7 +33359,7 @@ var WorktreeSlotManager = class {
     if (slot.kind === "merge") {
       await this.invokeBeforeReset(request.beforeSlotReset, slot.slotPath);
       await this.removeOwnedDirectory(loaded.state, slot.slotPath);
-      loaded.state.slots = loaded.state.slots.filter((item) => item.slotId !== slot.slotId);
+      loaded.state.slots = loaded.state.slots.filter((item2) => item2.slotId !== slot.slotId);
       await this.save(loaded.dir, loaded.state);
       await this.gitPrune(loaded.state.mainRepoPath);
       return;
@@ -32603,7 +33439,7 @@ var WorktreeSlotManager = class {
   async fastForwardLocked(request) {
     const loaded = await this.loadState(request.projectId, request.mainRepoPath);
     this.assertLease(loaded.state, request.lease);
-    const slot = loaded.state.slots.find((item) => item.kind === "integration");
+    const slot = loaded.state.slots.find((item2) => item2.kind === "integration");
     if (!slot || !await pathExists(slot.slotPath)) {
       throw new WorktreeSlotError("integration_worktree_missing", "integration worktree does not exist");
     }
@@ -32661,7 +33497,7 @@ var WorktreeSlotManager = class {
   }
   async repairLocked(request) {
     const loaded = await this.loadState(request.projectId, request.mainRepoPath, { acceptMovedRepo: true });
-    const mainRepoPath = path26.resolve(request.mainRepoPath);
+    const mainRepoPath = path27.resolve(request.mainRepoPath);
     const relocated = await this.relocateSlotsUnderProjectDir(loaded.dir, loaded.state);
     for (const slot of loaded.state.slots) {
       if (!relocated.has(slot.slotId) || !await pathExists(slot.slotPath))
@@ -32719,7 +33555,7 @@ var WorktreeSlotManager = class {
   }
   async assertExecutionLocked(projectId, mainRepoPath, slotPath, purpose) {
     const loaded = await this.loadState(projectId, mainRepoPath);
-    const slot = loaded.state.slots.find((item) => samePath(item.slotPath, slotPath));
+    const slot = loaded.state.slots.find((item2) => samePath(item2.slotPath, slotPath));
     if (!slot)
       throw new WorktreeSlotError("unknown_slot", `no harness slot is registered at ${slotPath}`);
     if (slot.kind === "integration" && (purpose === "worker" || purpose === "merge-candidate")) {
@@ -32750,7 +33586,7 @@ var WorktreeSlotManager = class {
     return plan;
   }
   async createSlot(projectDir, state, input) {
-    const slotPath = path26.resolve(projectDir, input.slotId);
+    const slotPath = path27.resolve(projectDir, input.slotId);
     const commit = await this.resolveCommit(state.mainRepoPath, input.plan.baseCommit);
     let added = false;
     try {
@@ -32906,13 +33742,13 @@ var WorktreeSlotManager = class {
    */
   async relocateSlotsUnderProjectDir(projectDir, state) {
     const relocated = /* @__PURE__ */ new Set();
-    const root = path26.resolve(projectDir);
+    const root = path27.resolve(projectDir);
     for (const slot of state.slots) {
       if (await pathExists(slot.slotPath))
         continue;
-      const candidate = path26.resolve(root, slot.slotId);
-      const relative = path26.relative(root, candidate);
-      if (relative.length === 0 || relative.startsWith("..") || path26.isAbsolute(relative))
+      const candidate = path27.resolve(root, slot.slotId);
+      const relative = path27.relative(root, candidate);
+      if (relative.length === 0 || relative.startsWith("..") || path27.isAbsolute(relative))
         continue;
       if (!await pathExists(candidate))
         continue;
@@ -32921,7 +33757,7 @@ var WorktreeSlotManager = class {
         if (!markerMatchesProject(marker, state.projectId) || marker.slotId !== slot.slotId || marker.kind !== slot.kind) {
           continue;
         }
-      } else if (!await pathExists(path26.join(candidate, ".git"))) {
+      } else if (!await pathExists(path27.join(candidate, ".git"))) {
         continue;
       }
       slot.slotPath = candidate;
@@ -32982,7 +33818,7 @@ var WorktreeSlotManager = class {
         continue;
       }
       if (slot.status === "free") {
-        state.slots = state.slots.filter((item) => item.slotId !== slot.slotId);
+        state.slots = state.slots.filter((item2) => item2.slotId !== slot.slotId);
         continue;
       }
       await this.gitPrune(state.mainRepoPath);
@@ -33084,7 +33920,7 @@ ${init.stdout}`)) {
   }
   async wipeWarmDependencies(slotPath) {
     for (const name of WARM_DEPENDENCY_EXCLUDES) {
-      await rmWithRetry(path26.join(slotPath, name), this.sleep, this.busyAttempts, this.busyBaseDelayMs);
+      await rmWithRetry(path27.join(slotPath, name), this.sleep, this.busyAttempts, this.busyBaseDelayMs);
     }
   }
   async invokeBeforeReset(hook, slotPath) {
@@ -33160,9 +33996,9 @@ ${init.stdout}`)) {
   async branchCheckoutPath(mainRepoPath, branch) {
     const listed = await gitOk(this.git, ["worktree", "list", "--porcelain"], mainRepoPath, this.consentToken);
     const target = `refs/heads/${branch}`;
-    for (const item of parseWorktreePorcelain(listed.stdout)) {
-      if (item.branch === target)
-        return item.path;
+    for (const item2 of parseWorktreePorcelain(listed.stdout)) {
+      if (item2.branch === target)
+        return item2.path;
     }
     return null;
   }
@@ -33177,7 +34013,7 @@ ${init.stdout}`)) {
   }
   async loadState(projectId, mainRepoPath, options = {}) {
     assertProjectId(projectId);
-    const resolvedRepo = path26.resolve(mainRepoPath);
+    const resolvedRepo = path27.resolve(mainRepoPath);
     await gitOk(this.git, ["rev-parse", "--git-dir"], resolvedRepo, this.consentToken);
     const located = await this.resolveProjectDir(projectId);
     let state = await readProjectState(located.dir);
@@ -33208,7 +34044,7 @@ ${init.stdout}`)) {
   async resolveProjectDir(projectId) {
     for (let index = 0; index < 32; index += 1) {
       const shortId = compactShortId(index === 0 ? projectId : `${projectId}#${index}`);
-      const dir = path26.join(this.wtRoot, shortId);
+      const dir = path27.join(this.wtRoot, shortId);
       if (!await pathExists(dir))
         return { shortId, dir };
       const marker = await readSlotOwnerMarker(dir);
@@ -33257,10 +34093,10 @@ function sparsePathList(sparse) {
     return [];
   const combined = [...sparse.readSet, ...sparse.sharedPackages];
   const unique3 = [];
-  for (const item of combined) {
-    assertSafeRelativePath(item, "sparse path");
-    if (!unique3.includes(item))
-      unique3.push(item);
+  for (const item2 of combined) {
+    assertSafeRelativePath(item2, "sparse path");
+    if (!unique3.includes(item2))
+      unique3.push(item2);
   }
   return unique3;
 }
@@ -33268,7 +34104,7 @@ function sparsePathList(sparse) {
 // dist/project/workspace-choice.js
 import fs18 from "node:fs";
 import os7 from "node:os";
-import path27 from "node:path";
+import path28 from "node:path";
 import { l0Scan } from "@ef-harness/brownfield";
 import { canonicalProjectPath } from "@ef-harness/db";
 var IGNORED_ENTRIES = /* @__PURE__ */ new Set([".ef-harness", ".git"]);
@@ -33301,7 +34137,7 @@ function slugForTitle(title) {
 }
 function allocateSubfolder(folder, slug2, isTaken = (c8) => fs18.existsSync(c8)) {
   for (let n4 = 1; n4 < 1e4; n4 += 1) {
-    const candidate = path27.join(folder, n4 === 1 ? slug2 : `${slug2}-${String(n4)}`);
+    const candidate = path28.join(folder, n4 === 1 ? slug2 : `${slug2}-${String(n4)}`);
     if (!isTaken(candidate))
       return candidate;
   }
@@ -33313,27 +34149,27 @@ function refuseSubfolderIn(folder, home = os7.homedir()) {
   }
   if (!l0Scan.isTooBroadToScan(folder, home))
     return;
-  const isRoot = path27.resolve(folder) === path27.parse(path27.resolve(folder)).root;
+  const isRoot = path28.resolve(folder) === path28.parse(path28.resolve(folder)).root;
   throw new Error(isRoot ? "Pick a project folder, not a drive root." : "Pick a project folder, not your home folder.");
 }
 function sameFolder(left, right) {
   try {
     return canonicalProjectPath(left) === canonicalProjectPath(right);
   } catch {
-    const a19 = path27.resolve(left);
-    const b2 = path27.resolve(right);
+    const a19 = path28.resolve(left);
+    const b2 = path28.resolve(right);
     return process.platform === "win32" ? a19.toLowerCase() === b2.toLowerCase() : a19 === b2;
   }
 }
 function isSystemFolder(folder) {
   if (process.platform !== "win32")
     return false;
-  const resolved = path27.resolve(folder);
-  const { root } = path27.parse(resolved);
+  const resolved = path28.resolve(folder);
+  const { root } = path28.parse(resolved);
   const names = ["windows", "program files", "program files (x86)", "programdata"];
   const lower = resolved.toLowerCase();
   return names.some((name) => {
-    const base = path27.join(root, name).toLowerCase();
+    const base = path28.join(root, name).toLowerCase();
     return lower === base || lower.startsWith(`${base}\\`);
   });
 }
@@ -33351,7 +34187,7 @@ async function inspectPlace(folder, isProject) {
     return blocked(unsafe);
   if (classifyWorkspace(folder) === "empty")
     return { kind: "empty" };
-  if (!fs19.existsSync(path28.join(folder, ".git"))) {
+  if (!fs19.existsSync(path29.join(folder, ".git"))) {
     const outer = await trackingRepoAbove(folder);
     if (outer !== null)
       return blocked(`That folder is part of the repository "${outer}". Name that folder instead.`);
@@ -33371,13 +34207,13 @@ async function inspectPlace(folder, isProject) {
 async function setUpGit(folder) {
   const scanner = new GitSafetyScanner({ root: folder });
   const report = await scanner.scanWorkingTreeForBaseline();
-  if (!fs19.existsSync(path28.join(folder, ".git")))
+  if (!fs19.existsSync(path29.join(folder, ".git")))
     await git(folder, ["init", "-b", "main"]);
   const proposal = await scanner.generateGitignoreProposal();
   if (proposal.additions.length > 0)
     await scanner.applyUserEditedProposal(proposal.proposedText, proposal);
   await git(folder, ["add", "-A"]);
-  for (const file of [...report.secretsNotCommitted, ...report.largeFiles.map((item) => item.file)]) {
+  for (const file of [...report.secretsNotCommitted, ...report.largeFiles.map((item2) => item2.file)]) {
     await git(folder, ["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", file]);
   }
   const identity = await execGit({ args: ["config", "user.email"], cwd: folder });
@@ -33394,7 +34230,7 @@ async function leftOutOfFirstCommit(folder) {
   return leftOutList(await new GitSafetyScanner({ root: folder }).scanWorkingTreeForBaseline());
 }
 function leftOutList(report) {
-  return [.../* @__PURE__ */ new Set([...report.secretsNotCommitted, ...report.largeFiles.map((item) => item.file), ...report.recommendedIgnores])];
+  return [.../* @__PURE__ */ new Set([...report.secretsNotCommitted, ...report.largeFiles.map((item2) => item2.file), ...report.recommendedIgnores])];
 }
 function refusal(folder) {
   if (l0Scan2.isTooBroadToScan(folder))
@@ -33407,22 +34243,69 @@ function refusal(folder) {
   }
 }
 async function trackingRepoAbove(folder) {
-  const home = path28.resolve(os8.homedir()).toLowerCase();
-  for (let dir = path28.dirname(path28.resolve(folder)); dir !== path28.dirname(dir); dir = path28.dirname(dir)) {
+  const home = path29.resolve(os8.homedir()).toLowerCase();
+  for (let dir = path29.dirname(path29.resolve(folder)); dir !== path29.dirname(dir); dir = path29.dirname(dir)) {
     if (dir.toLowerCase() === home)
       return null;
-    if (!fs19.existsSync(path28.join(dir, ".git")))
+    if (!fs19.existsSync(path29.join(dir, ".git")))
       continue;
-    const tracked = await execGit({ args: ["ls-files", "--", path28.relative(dir, path28.resolve(folder)).replaceAll("\\", "/")], cwd: dir });
+    const tracked = await execGit({ args: ["ls-files", "--", path29.relative(dir, path29.resolve(folder)).replaceAll("\\", "/")], cwd: dir });
     return tracked.stdout.trim().length > 0 ? dir : null;
   }
   return null;
 }
 function holdsRepos(folder) {
-  return fs19.readdirSync(folder, { withFileTypes: true }).some((entry2) => entry2.isDirectory() && fs19.existsSync(path28.join(folder, entry2.name, ".git")));
+  return fs19.readdirSync(folder, { withFileTypes: true }).some((entry2) => entry2.isDirectory() && fs19.existsSync(path29.join(folder, entry2.name, ".git")));
 }
 function blocked(reason) {
   return { kind: "blocked", reason };
+}
+
+// dist/bootstrap/git-section.js
+import fs20 from "node:fs";
+function createGitSectionReader(run2, options = {}) {
+  const ttlMs = options.ttlMs ?? 3e3;
+  const now = options.now ?? Date.now;
+  const cache = /* @__PURE__ */ new Map();
+  const read = async (dir) => {
+    if (!fs20.existsSync(dir))
+      return null;
+    try {
+      const inside = await run2(["rev-parse", "--is-inside-work-tree"], dir);
+      if (inside.exitCode !== 0) {
+        return /not a git repository/i.test(inside.stderr) ? { repo: false, branch: null, changedFiles: null, lastCommit: null } : null;
+      }
+      const [named, status2, log] = await Promise.all([
+        run2(["symbolic-ref", "--short", "-q", "HEAD"], dir),
+        run2(["status", "--porcelain"], dir),
+        run2(["log", "-1", "--format=%h%x00%ct%x00%s"], dir)
+      ]);
+      const [hash, seconds, ...subject] = log.exitCode === 0 ? log.stdout.trim().split("\0") : [];
+      const branch = named.exitCode === 0 && named.stdout.trim().length > 0 ? named.stdout.trim() : hash ? `detached at ${hash}` : null;
+      return {
+        repo: true,
+        branch: branch === null ? null : branch.slice(0, 400),
+        changedFiles: status2.exitCode === 0 ? status2.stdout.split("\n").filter((line) => line.trim().length > 0).length : null,
+        lastCommit: hash ? { hash, atMs: Number(seconds) * 1e3, subject: subject.join(" ").slice(0, 400) } : null
+      };
+    } catch {
+      return null;
+    }
+  };
+  return {
+    read(dir) {
+      const hit = cache.get(dir);
+      if (hit && now() - hit.at < ttlMs)
+        return hit.value;
+      const value = read(dir);
+      cache.set(dir, { at: now(), value });
+      return value;
+    },
+    /** Drops the cached answer after something changed the repository (set up git, a merge, a landing). */
+    forget(dir) {
+      cache.delete(dir);
+    }
+  };
 }
 
 // dist/bootstrap/daemon-server.js
@@ -33436,8 +34319,8 @@ import { dirname } from "node:path";
 // dist/resume/checkpoint-store.js
 init_send_chat();
 import { createHash as createHash15, randomUUID as randomUUID3 } from "node:crypto";
-import fs28 from "node:fs";
-import path41 from "node:path";
+import fs29 from "node:fs";
+import path42 from "node:path";
 var STAGE_RANK = {
   discovery: 0,
   spec_expansion: 1,
@@ -33449,7 +34332,7 @@ var STAGE_RANK = {
 };
 var ACTIVE_PHASES = /* @__PURE__ */ new Set(["spec_expansion", "research", "architecture", "planning", "building", "plan_preview"]);
 function checkpointFile(projectDataDir, workItemId) {
-  return path41.join(projectDataDir, "dev-checkpoints", `${safeToken3(workItemId)}.json`);
+  return path42.join(projectDataDir, "dev-checkpoints", `${safeToken3(workItemId)}.json`);
 }
 function computeDecisionsHash(stateDb) {
   const settled = [];
@@ -33461,11 +34344,11 @@ function computeDecisionsHash(stateDb) {
   }
   for (const row of rows) {
     const id = typeof row.id === "string" ? row.id : "";
-    const text8 = typeof row.text === "string" ? row.text : "";
+    const text10 = typeof row.text === "string" ? row.text : "";
     const fields = parseRecord2(row.fields);
     if (!fields || fields.status !== "settled" || id.length === 0)
       continue;
-    settled.push({ id, value: redactChatText(text8), status: "settled" });
+    settled.push({ id, value: redactChatText(text10), status: "settled" });
   }
   settled.sort((a19, b2) => a19.id < b2.id ? -1 : a19.id > b2.id ? 1 : 0);
   return createHash15("sha256").update(canonicalJson({ settled })).digest("hex");
@@ -33489,11 +34372,11 @@ function loadCheckpointFromDisk(projectDataDir, workItemId) {
   return primary;
 }
 function readCheckpointFile(file) {
-  if (!fs28.existsSync(file))
+  if (!fs29.existsSync(file))
     return { ok: false, reason: "missing" };
   let parsed;
   try {
-    parsed = decodeBigInts(JSON.parse(fs28.readFileSync(file, "utf8")));
+    parsed = decodeBigInts(JSON.parse(fs29.readFileSync(file, "utf8")));
   } catch (error) {
     return { ok: false, reason: "corrupt", message: error instanceof Error ? error.message : "unreadable checkpoint" };
   }
@@ -33528,7 +34411,7 @@ function renameReplacing(from, to) {
   let last;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      fs28.renameSync(from, to);
+      fs29.renameSync(from, to);
       return;
     } catch (error) {
       const code = error.code;
@@ -33619,8 +34502,8 @@ function clearCheckpoint(projectDataDir, workItemId, fromStage) {
   if (live?.timer)
     clearTimeout(live.timer);
   if (!fromStage || fromStage === "discovery" || fromStage === "spec_expansion") {
-    fs28.rmSync(file, { force: true });
-    fs28.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
+    fs29.rmSync(file, { force: true });
+    fs29.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
     liveCheckpoints.delete(key);
     return;
   }
@@ -33635,13 +34518,13 @@ function clearCheckpoint(projectDataDir, workItemId, fromStage) {
     delete stages.architecture;
   if (rank <= STAGE_RANK.planning) {
     delete stages.planning;
-    fs28.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
+    fs29.rmSync(featureDir(projectDataDir, workItemId), { recursive: true, force: true });
   }
   saveAtomic(projectDataDir, { ...loaded.checkpoint, stages, updatedAt: Date.now() });
 }
 function inspectResumeSummary(runtime, inFlightActive) {
   const enabled = true;
-  const projectDataDir = path41.dirname(runtime.stateDbPath);
+  const projectDataDir = path42.dirname(runtime.stateDbPath);
   const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
   const corrupt = !loaded.ok && loaded.reason !== "missing";
   const checkpoint = loaded.ok ? loaded.checkpoint : null;
@@ -33791,7 +34674,7 @@ function canonicalJson(value) {
 }
 function sortValue(value) {
   if (Array.isArray(value))
-    return value.map((item) => sortValue(item));
+    return value.map((item2) => sortValue(item2));
   if (value && typeof value === "object") {
     const out = {};
     for (const key of Object.keys(value).sort()) {
@@ -33805,18 +34688,18 @@ function encodeBigInts2(value) {
   if (typeof value === "bigint")
     return { $u: value.toString() };
   if (Array.isArray(value))
-    return value.map((item) => encodeBigInts2(item));
+    return value.map((item2) => encodeBigInts2(item2));
   if (value && typeof value === "object") {
     const out = {};
-    for (const [key, item] of Object.entries(value))
-      out[key] = encodeBigInts2(item);
+    for (const [key, item2] of Object.entries(value))
+      out[key] = encodeBigInts2(item2);
     return out;
   }
   return value;
 }
 function decodeBigInts(value) {
   if (Array.isArray(value))
-    return value.map((item) => decodeBigInts(item));
+    return value.map((item2) => decodeBigInts(item2));
   if (value && typeof value === "object") {
     const record = value;
     if (typeof record.$u === "string" && Object.keys(record).length === 1) {
@@ -33827,8 +34710,8 @@ function decodeBigInts(value) {
       }
     }
     const out = {};
-    for (const [key, item] of Object.entries(record))
-      out[key] = decodeBigInts(item);
+    for (const [key, item2] of Object.entries(record))
+      out[key] = decodeBigInts(item2);
     return out;
   }
   return value;
@@ -33837,13 +34720,13 @@ var CHECKPOINT_WRITE_DEBOUNCE_MS = 1e3;
 var liveCheckpoints = /* @__PURE__ */ new Map();
 var checkpointExitHooked = false;
 function liveKey(projectDataDir, workItemId) {
-  return `${path41.resolve(projectDataDir)}\0${workItemId}`;
+  return `${path42.resolve(projectDataDir)}\0${workItemId}`;
 }
 function featureDir(projectDataDir, workItemId) {
-  return path41.join(projectDataDir, "dev-checkpoints", safeToken3(workItemId), "planning");
+  return path42.join(projectDataDir, "dev-checkpoints", safeToken3(workItemId), "planning");
 }
 function featureFile(projectDataDir, workItemId, featureId) {
-  return path41.join(featureDir(projectDataDir, workItemId), `${safeToken3(featureId)}.json`);
+  return path42.join(featureDir(projectDataDir, workItemId), `${safeToken3(featureId)}.json`);
 }
 function ensureCheckpointExitHook() {
   if (checkpointExitHooked)
@@ -33884,7 +34767,7 @@ function scheduleFeatureWrite(live) {
   live.timer = timer;
 }
 function writeDirtyFeatures(live) {
-  if (!fs28.existsSync(live.dir)) {
+  if (!fs29.existsSync(live.dir)) {
     liveCheckpoints.delete(liveKey(live.dir, live.workItemId));
     return;
   }
@@ -33894,13 +34777,13 @@ function writeDirtyFeatures(live) {
   live.deletedFeatures.clear();
   const planning = live.checkpoint.stages.planning;
   for (const featureId of deleted) {
-    fs28.rmSync(featureFile(live.dir, live.workItemId, featureId), { force: true });
+    fs29.rmSync(featureFile(live.dir, live.workItemId, featureId), { force: true });
   }
   for (const featureId of dirty) {
     const feature = planning?.completedFeatures?.[featureId];
     const file = featureFile(live.dir, live.workItemId, featureId);
     if (!feature) {
-      fs28.rmSync(file, { force: true });
+      fs29.rmSync(file, { force: true });
       continue;
     }
     writeJsonAtomic(file, { featureId, feature });
@@ -33909,9 +34792,9 @@ function writeDirtyFeatures(live) {
 }
 function writeIndex(projectDataDir, checkpoint) {
   const file = checkpointFile(projectDataDir, checkpoint.workItemId);
-  if (fs28.existsSync(file)) {
+  if (fs29.existsSync(file)) {
     try {
-      fs28.copyFileSync(file, `${file}.bak`);
+      fs29.copyFileSync(file, `${file}.bak`);
     } catch {
     }
   }
@@ -33930,22 +34813,22 @@ function indexCheckpoint(checkpoint) {
   };
 }
 function writeJsonAtomic(file, value) {
-  fs28.mkdirSync(path41.dirname(file), { recursive: true });
+  fs29.mkdirSync(path42.dirname(file), { recursive: true });
   const tmp = `${file}.tmp.${process.pid}.${randomUUID3()}`;
-  fs28.writeFileSync(tmp, JSON.stringify(encodeBigInts2(value), null, 2), "utf8");
+  fs29.writeFileSync(tmp, JSON.stringify(encodeBigInts2(value), null, 2), "utf8");
   renameReplacing(tmp, file);
 }
 function attachFeatureFiles(projectDataDir, checkpoint) {
   const folder = featureDir(projectDataDir, checkpoint.workItemId);
-  if (!fs28.existsSync(folder))
+  if (!fs29.existsSync(folder))
     return checkpoint;
   const planning = { ...checkpoint.stages.planning ?? {} };
   const completed = { ...planning.completedFeatures ?? {} };
-  for (const name of fs28.readdirSync(folder)) {
+  for (const name of fs29.readdirSync(folder)) {
     if (!name.endsWith(".json"))
       continue;
     try {
-      const parsed = decodeBigInts(JSON.parse(fs28.readFileSync(path41.join(folder, name), "utf8")));
+      const parsed = decodeBigInts(JSON.parse(fs29.readFileSync(path42.join(folder, name), "utf8")));
       if (typeof parsed.featureId !== "string" || !parsed.feature || typeof parsed.feature !== "object")
         continue;
       completed[parsed.featureId] = parsed.feature;
@@ -34010,8 +34893,8 @@ function resumeReplyText(facts) {
 }
 var LEADING_RESUME_CHANGE = /^(?:please\s+)?(?:\/?retry|continue|resume|go\s+on|keep\s+going|carry\s+on|try\s+again)(?:\s+(?:planning|from\s+where\s+it\s+stopped))?\s*(?:[,;:]\s*|\s+)(?:(?:but|and|however|except|instead|also|please)\s+)*(.+)$/i;
 var TRAILING_RESUME_CHANGE = /^(.+?)\s*(?:[,;:]\s*|\s+)(?:and\s+|then\s+)?(?:please\s+)?(?:\/?retry|continue|resume|try\s+again)(?:\s+(?:planning|from\s+where\s+it\s+stopped))?[.!]?$/i;
-function parseResumeWithChange(text8) {
-  const trimmed = text8.trim();
+function parseResumeWithChange(text10) {
+  const trimmed = text10.trim();
   if (trimmed.length === 0 || trimmed.endsWith("?"))
     return null;
   const leading = LEADING_RESUME_CHANGE.exec(trimmed);
@@ -34072,12 +34955,12 @@ ${input.pending.join("\n")}` : "No build request is pending.";
 }
 
 // dist/resume/resume-controller.js
-import path43 from "node:path";
+import path45 from "node:path";
 
 // dist/resume/context-bundle.js
 init_send_chat();
-import fs29 from "node:fs";
-import path42 from "node:path";
+import fs30 from "node:fs";
+import path43 from "node:path";
 function buildDevContextBundle(runtime, checkpoint, now = Date.now()) {
   const decisions = settledDecisions(runtime.stateDb);
   const tasks = codingRows(runtime.stateDb);
@@ -34095,13 +34978,13 @@ function buildDevContextBundle(runtime, checkpoint, now = Date.now()) {
     phase: runtime.phase,
     userPrompt: redact2(runtime.turns.filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n\n")),
     transcript: runtime.turns.map((turn) => ({ role: turn.role, text: redact2(turn.text) })),
-    decisions: decisions.map((item) => ({ ...item, text: redact2(item.text), title: redact2(item.title) })),
+    decisions: decisions.map((item2) => ({ ...item2, text: redact2(item2.text), title: redact2(item2.title) })),
     spec: spec ? {
       requirements: spec.requirements.length,
       rules: spec.rules.map((rule) => redact2(`${rule.id}: ${rule.text}`)),
       touches: spec.touches
     } : null,
-    citations: citations.map((item) => ({ id: item.id, title: redact2(item.title), text: redact2(item.text) })),
+    citations: citations.map((item2) => ({ id: item2.id, title: redact2(item2.title), text: redact2(item2.text) })),
     architecture: architecture?.accepted ? {
       revisionId: architecture.accepted.revisionId,
       features: architecture.accepted.lockedSkeleton.featureIds ?? [],
@@ -34117,12 +35000,12 @@ function buildDevContextBundle(runtime, checkpoint, now = Date.now()) {
     failurePacketPath: typeof plan?.failurePacketPath === "string" ? plan.failurePacketPath : null
   };
   const markdown = renderMarkdown(json);
-  const dir = path42.join(path42.dirname(runtime.stateDbPath), "dev-checkpoints");
-  fs29.mkdirSync(dir, { recursive: true });
-  const filePath = path42.join(dir, `context-bundle-${now}.md`);
+  const dir = path43.join(path43.dirname(runtime.stateDbPath), "dev-checkpoints");
+  fs30.mkdirSync(dir, { recursive: true });
+  const filePath = path43.join(dir, `context-bundle-${now}.md`);
   const tmp = `${filePath}.tmp.${process.pid}`;
-  fs29.writeFileSync(tmp, markdown, "utf8");
-  fs29.renameSync(tmp, filePath);
+  fs30.writeFileSync(tmp, markdown, "utf8");
+  fs30.renameSync(tmp, filePath);
   return { markdown, json: encodeBigInts2(json), filePath };
 }
 function renderMarkdown(json) {
@@ -34139,7 +35022,7 @@ function renderMarkdown(json) {
     ...(json.transcript ?? []).map((turn) => `- ${turn.role}: ${turn.text}`),
     "",
     "## Settled decisions",
-    ...(json.decisions ?? []).map((item) => `- ${item.id} [${item.basis}] ${item.title}: ${item.text}`),
+    ...(json.decisions ?? []).map((item2) => `- ${item2.id} [${item2.basis}] ${item2.title}: ${item2.text}`),
     "",
     "## Spec",
     JSON.stringify(json.spec, null, 2),
@@ -34212,17 +35095,397 @@ function redact2(value) {
   return redactChatText(value);
 }
 
+// dist/resume/continuation-analyzer.js
+init_pipeline_plan_snapshot();
+import fs31 from "node:fs";
+import path44 from "node:path";
+var IGNORED_DIRS = /* @__PURE__ */ new Set([
+  ".git",
+  ".ef-harness",
+  ".harness",
+  "node_modules",
+  "dist",
+  "dist-bundle",
+  "build",
+  ".next",
+  ".turbo",
+  ".cache",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "target"
+]);
+var CODE_FILE_EXT = /\.(tsx?|jsx?|mjs|cjs|py|go|rs|java|kt|cs|rb|php|swift|vue|svelte|sql|css|scss|html)$/i;
+var TEST_OR_PLAN_HARNESS_PATH = /(^|\/)(features\/F-[^/]+\/journey\.test\.mjs|__tests__\/|tests?\/|.*\.test\.[^/]+$|.*\.spec\.[^/]+$)/i;
+var DONE_TASK_STATES = /* @__PURE__ */ new Set(["ACCEPTED", "MERGED_TO_FEATURE", "SUPERSEDED", "CANCELLED"]);
+var INTERRUPTED_TASK_STATES = /* @__PURE__ */ new Set(["CODING", "LEASED", "EXHAUSTED", "ESCALATED", "PARKED", "WAITING_INPUT"]);
+function globToRegex(pattern2) {
+  const escaped = pattern2.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "__GLOBSTAR__").replace(/\*/g, "[^/]*").replace(/__GLOBSTAR__/g, ".*").replace(/\?/g, "[^/]");
+  return new RegExp(`^${escaped}$`, "i");
+}
+function normalizeRel(filePath) {
+  return filePath.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+}
+function listWorkspaceCodeFiles(workspaceDir, maxFiles = 600) {
+  if (!workspaceDir || !fs31.existsSync(workspaceDir))
+    return [];
+  const results = [];
+  const queue = [""];
+  while (queue.length > 0 && results.length < maxFiles) {
+    const relDir = queue.shift();
+    const absDir = relDir ? path44.join(workspaceDir, relDir) : workspaceDir;
+    let entries;
+    try {
+      entries = fs31.readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry2 of entries) {
+      if (results.length >= maxFiles)
+        break;
+      const name = entry2.name;
+      if (entry2.isDirectory()) {
+        if (IGNORED_DIRS.has(name) || name.startsWith("."))
+          continue;
+        queue.push(relDir ? `${relDir}/${name}` : name);
+      } else if (entry2.isFile()) {
+        if (!CODE_FILE_EXT.test(name))
+          continue;
+        const rel = relDir ? `${relDir}/${name}` : name;
+        results.push(normalizeRel(rel));
+      }
+    }
+  }
+  return results.sort();
+}
+function countFilesInDir(dirPath, suffix) {
+  if (!fs31.existsSync(dirPath))
+    return 0;
+  try {
+    return fs31.readdirSync(dirPath, { withFileTypes: true }).filter((e9) => e9.isFile() && (!suffix || e9.name.toLowerCase().endsWith(suffix))).length;
+  } catch {
+    return 0;
+  }
+}
+function inferSubsystemFromPath(relPath) {
+  const parts = relPath.split("/").filter((p6) => p6.length > 0);
+  if (parts.length >= 3 && (parts[0] === "src" || parts[0] === "app") && (parts[1] === "features" || parts[1] === "modules" || parts[1] === "pages" || parts[1] === "components" || parts[1] === "services")) {
+    return `${parts[0]}/${parts[1]}/${parts[2]}`;
+  }
+  if (parts.length >= 2 && (parts[0] === "src" || parts[0] === "app" || parts[0] === "packages" || parts[0] === "apps")) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return parts[0] ?? "root";
+}
+function safeJson2(raw) {
+  if (typeof raw !== "string")
+    return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function readNodeCounts(stateDb) {
+  let rows = [];
+  try {
+    rows = stateDb.writer.all("SELECT id, kind, fields FROM nodes");
+  } catch {
+    return { settledDecisions: 0, archFeatureNodes: 0, archContractNodes: 0, archFeatureIds: [] };
+  }
+  let settledDecisions2 = 0;
+  let archFeatureNodes = 0;
+  let archContractNodes = 0;
+  const archFeatureIds = [];
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    const kind = typeof row.kind === "string" ? row.kind : "";
+    const fields = safeJson2(row.fields);
+    if (fields?.status === "settled")
+      settledDecisions2 += 1;
+    const isSyntheticFeature = id === "phase0-foundation" || id.startsWith("feature.wi_");
+    if (!isSyntheticFeature && (fields?.arch_role === "feature" || kind === "feature" && id.startsWith("F-"))) {
+      archFeatureNodes += 1;
+      if (id)
+        archFeatureIds.push(id);
+    }
+    if (kind === "contract" || fields?.arch_role === "contract" || kind === "entity" || fields?.arch_role === "entity") {
+      archContractNodes += 1;
+    }
+  }
+  return { settledDecisions: settledDecisions2, archFeatureNodes, archContractNodes, archFeatureIds };
+}
+function readTaskRuntimeStats(stateDb) {
+  let rows = [];
+  try {
+    rows = stateDb.writer.all("SELECT task, state FROM task_runtime");
+  } catch {
+    return { total: 0, done: 0, interrupted: 0, doneIds: /* @__PURE__ */ new Set() };
+  }
+  let done2 = 0;
+  let interrupted = 0;
+  const doneIds = /* @__PURE__ */ new Set();
+  for (const row of rows) {
+    const task = typeof row.task === "string" ? row.task : "";
+    const state = typeof row.state === "string" ? row.state : "";
+    if (DONE_TASK_STATES.has(state)) {
+      done2 += 1;
+      if (task)
+        doneIds.add(task);
+    } else if (INTERRUPTED_TASK_STATES.has(state)) {
+      interrupted += 1;
+    }
+  }
+  return { total: rows.length, done: done2, interrupted, doneIds };
+}
+function analyzeProjectContinuation(input) {
+  const now = Date.now();
+  const plansDir = path44.join(input.workspaceDir, ".ef-harness", "plans");
+  const hasArchitectureMd = fs31.existsSync(path44.join(plansDir, "ARCHITECTURE.md"));
+  const hasMasterPlanMd = fs31.existsSync(path44.join(plansDir, "master-plan.md"));
+  const featureFilesOnDisk = countFilesInDir(path44.join(plansDir, "features"), ".json");
+  const taskBriefsOnDisk = countFilesInDir(path44.join(plansDir, "tasks"), ".md");
+  const nodeCounts = readNodeCounts(input.stateDb);
+  const skeletonLocked = input.stateDb.getMeta("skeleton_locked") === "true";
+  const persistedPlan = readPersistedPlan(input.stateDb);
+  const runtimeStats = readTaskRuntimeStats(input.stateDb);
+  let checkpoint = null;
+  try {
+    const loaded = loadCheckpoint(path44.dirname(input.stateDbPath), input.workItemId);
+    if (loaded.ok)
+      checkpoint = loaded.checkpoint;
+  } catch {
+    checkpoint = null;
+  }
+  const archCheckpointAccepted = checkpoint?.stages.architecture?.accepted ?? null;
+  const expectedArchFeatures = Math.max(nodeCounts.archFeatureNodes, archCheckpointAccepted?.lockedSkeleton.featureIds.length ?? 0, persistedPlan.features.length);
+  const cachedPlannedFeatures = Object.keys(checkpoint?.stages.planning?.completedFeatures ?? {}).length;
+  const plannedFeatures = Math.max(persistedPlan.features.length, cachedPlannedFeatures, featureFilesOnDisk);
+  const plannedTasks = Math.max(persistedPlan.tasks.length, runtimeStats.total);
+  const allCodeFiles = listWorkspaceCodeFiles(input.workspaceDir);
+  const realCodeFiles = allCodeFiles.filter((f7) => !TEST_OR_PLAN_HARNESS_PATH.test(f7));
+  const plannedScopeFiles = /* @__PURE__ */ new Set();
+  const plannedScopeGlobs = [];
+  for (const task of persistedPlan.tasks) {
+    for (const scope of task.writeScope) {
+      const cleaned = normalizeRel(scope);
+      if (!cleaned || cleaned.startsWith("#"))
+        continue;
+      if (cleaned.includes("*") || cleaned.includes("?")) {
+        plannedScopeGlobs.push(globToRegex(cleaned));
+      } else {
+        plannedScopeFiles.add(cleaned);
+      }
+    }
+  }
+  const allCodeSet = new Set(allCodeFiles.map((f7) => f7.toLowerCase()));
+  const existingPlannedFiles = [];
+  const missingPlannedFiles = [];
+  for (const file of plannedScopeFiles) {
+    if (allCodeSet.has(file.toLowerCase()) || fs31.existsSync(path44.join(input.workspaceDir, file))) {
+      existingPlannedFiles.push(file);
+    } else {
+      missingPlannedFiles.push(file);
+    }
+  }
+  const plannedLowerSet = new Set([...plannedScopeFiles].map((f7) => f7.toLowerCase()));
+  const isPlannedFile = (file) => plannedLowerSet.has(file.toLowerCase()) || plannedScopeGlobs.some((re2) => re2.test(file));
+  const unmappedCodeFiles = realCodeFiles.filter((f7) => !isPlannedFile(f7));
+  for (const file of realCodeFiles) {
+    if (!plannedLowerSet.has(file.toLowerCase()) && plannedScopeGlobs.some((re2) => re2.test(file))) {
+      existingPlannedFiles.push(file);
+    }
+  }
+  const unmappedSubsystemSet = /* @__PURE__ */ new Set();
+  for (const file of unmappedCodeFiles) {
+    unmappedSubsystemSet.add(inferSubsystemFromPath(file));
+  }
+  const unmappedSubsystems = [...unmappedSubsystemSet].sort().slice(0, 16);
+  const architectureGaps = [];
+  let archScore = 0;
+  if (nodeCounts.archFeatureNodes > 0 || archCheckpointAccepted !== null)
+    archScore += 30;
+  else
+    architectureGaps.push("No architecture feature graph nodes synthesized yet.");
+  if (skeletonLocked)
+    archScore += 25;
+  else
+    architectureGaps.push("Architecture skeleton is not locked yet (may still be partial or failed consistency gate).");
+  if (hasArchitectureMd)
+    archScore += 25;
+  else
+    architectureGaps.push("Missing `.ef-harness/plans/ARCHITECTURE.md` on disk.");
+  if (nodeCounts.archContractNodes > 0 || hasArchitectureMd)
+    archScore += 10;
+  else
+    architectureGaps.push("No architecture contracts/entities recorded in graph.");
+  if (archScore === 0) {
+    if (realCodeFiles.length > 0) {
+      architectureGaps.push(`Found ${realCodeFiles.length} existing code file(s) across [${unmappedSubsystems.slice(0, 6).join(", ")}] with no architecture mapping yet.`);
+    }
+  } else if (unmappedSubsystems.length === 0 || plannedScopeFiles.size === 0) {
+    archScore += 10;
+  } else {
+    const unmappedPenalty = Math.min(25, unmappedSubsystems.length * 8);
+    archScore = Math.max(10, Math.min(90, archScore + 10 - unmappedPenalty));
+    architectureGaps.push(`${unmappedCodeFiles.length} code file(s) in [${unmappedSubsystems.slice(0, 6).join(", ")}] are not mapped to architecture/plan yet \u2014 map code to architecture before finishing remaining slices.`);
+  }
+  const architecturePct = Math.max(0, Math.min(100, Math.round(archScore)));
+  const planningGaps = [];
+  let planningPct = 0;
+  if (expectedArchFeatures === 0 && plannedTasks === 0) {
+    planningPct = 0;
+    planningGaps.push("No features or implementation tasks have been planned yet.");
+  } else {
+    let pScore = 0;
+    const featureRatio = expectedArchFeatures > 0 ? Math.min(1, plannedFeatures / expectedArchFeatures) : plannedFeatures > 0 ? 1 : 0;
+    pScore += featureRatio * 40;
+    if (expectedArchFeatures > 0 && plannedFeatures < expectedArchFeatures) {
+      planningGaps.push(`Only ${plannedFeatures}/${expectedArchFeatures} architecture features have plans.`);
+    }
+    if (hasMasterPlanMd || persistedPlan.status === "ready")
+      pScore += 20;
+    else
+      planningGaps.push("Missing finalized `master-plan.md` / ready plan snapshot.");
+    if (plannedTasks > 0) {
+      pScore += 20;
+      const briefRatio = taskBriefsOnDisk > 0 ? Math.min(1, taskBriefsOnDisk / plannedTasks) : 0;
+      pScore += briefRatio * 20;
+      if (taskBriefsOnDisk < plannedTasks) {
+        planningGaps.push(`Task briefs on disk: ${taskBriefsOnDisk}/${plannedTasks} (${plannedTasks - taskBriefsOnDisk} missing).`);
+      }
+    } else {
+      planningGaps.push("No runnable tasks generated yet.");
+    }
+    if (runtimeStats.total === 0 && plannedTasks > 0) {
+      planningGaps.push("Tasks are planned but not yet seeded into `task_runtime`.");
+    }
+    planningPct = Math.max(0, Math.min(100, Math.round(pScore)));
+  }
+  const codeGaps = [];
+  let codePct = 0;
+  if (runtimeStats.total > 0) {
+    const taskDoneRatio = runtimeStats.done / runtimeStats.total;
+    const fileRatio = plannedScopeFiles.size > 0 ? existingPlannedFiles.length / plannedScopeFiles.size : 0;
+    codePct = Math.round(Math.max(taskDoneRatio, fileRatio * 0.85) * 100);
+    if (runtimeStats.done < runtimeStats.total) {
+      codeGaps.push(`${runtimeStats.done}/${runtimeStats.total} tasks completed${runtimeStats.interrupted > 0 ? ` (${runtimeStats.interrupted} interrupted \u2014 will reset to READY)` : ""}.`);
+    }
+    if (missingPlannedFiles.length > 0) {
+      codeGaps.push(`${missingPlannedFiles.length} planned source file(s) not written yet.`);
+    }
+  } else if (plannedScopeFiles.size > 0) {
+    codePct = Math.round(existingPlannedFiles.length / plannedScopeFiles.size * 100);
+    if (missingPlannedFiles.length > 0) {
+      codeGaps.push(`${existingPlannedFiles.length}/${plannedScopeFiles.size} planned files exist on disk.`);
+    }
+  } else if (realCodeFiles.length > 0) {
+    codePct = 50;
+    codeGaps.push(`${realCodeFiles.length} existing code file(s) found on disk awaiting architecture-to-code mapping.`);
+  }
+  codePct = Math.max(0, Math.min(100, codePct));
+  let strategy;
+  if (architecturePct === 0) {
+    strategy = "full_architecture";
+  } else if (architecturePct < 100) {
+    strategy = "complete_partial_architecture";
+  } else if (planningPct < 100) {
+    strategy = "continue_planning";
+  } else if (codePct < 100) {
+    strategy = "continue_coding";
+  } else {
+    strategy = "verify_and_maintain";
+  }
+  const actionLabel = {
+    full_architecture: "Map existing files (if any) and generate full architecture + plan",
+    complete_partial_architecture: "Map existing code <-> architecture, preserve completed parts, and complete missing architecture/plan gaps",
+    continue_planning: "Reuse locked architecture and finish remaining feature plans/tasks",
+    continue_coding: "Reuse architecture & plan and continue building remaining tasks",
+    verify_and_maintain: "All architecture, plan, and planned code are in place \u2014 ready for verification or new changes"
+  };
+  const summaryLine = `Architecture ${architecturePct}% \xB7 Plan ${planningPct}% (${plannedTasks} tasks) \xB7 Code ${codePct}% (${runtimeStats.done}/${runtimeStats.total || plannedTasks} done) \u2014 Next: ${actionLabel[strategy]}.`;
+  const briefLines = [
+    `# Project Continuation Audit: ${input.title}`,
+    `- Status: Architecture ${architecturePct}% | Planning ${planningPct}% | Code ${codePct}% | Strategy: ${strategy}`,
+    `- Settled decisions: ${nodeCounts.settledDecisions} | Skeleton locked: ${skeletonLocked} | ARCHITECTURE.md: ${hasArchitectureMd} | master-plan.md: ${hasMasterPlanMd}`,
+    `- Features: ${plannedFeatures}/${expectedArchFeatures || plannedFeatures} planned (${featureFilesOnDisk} files) | Tasks: ${plannedTasks} (${taskBriefsOnDisk} briefs, ${runtimeStats.done}/${runtimeStats.total} runtime done)`,
+    `- Code on disk: ${realCodeFiles.length} source files (${existingPlannedFiles.length} matched to plan, ${missingPlannedFiles.length} planned not yet written, ${unmappedCodeFiles.length} unmapped)`
+  ];
+  if (unmappedSubsystems.length > 0) {
+    briefLines.push(`- Unmapped code subsystems (map to architecture FIRST before adding new code): ${unmappedSubsystems.join(", ")}`);
+  }
+  if (existingPlannedFiles.length > 0) {
+    briefLines.push(`- Already implemented planned files (preserve): ${existingPlannedFiles.slice(0, 12).join(", ")}${existingPlannedFiles.length > 12 ? ` (+${existingPlannedFiles.length - 12} more)` : ""}`);
+  }
+  if (architectureGaps.length > 0) {
+    briefLines.push(`- Architecture gaps to close: ${architectureGaps.join(" | ")}`);
+  }
+  if (planningGaps.length > 0) {
+    briefLines.push(`- Planning gaps to close: ${planningGaps.join(" | ")}`);
+  }
+  if (codeGaps.length > 0) {
+    briefLines.push(`- Coding gaps remaining: ${codeGaps.join(" | ")}`);
+  }
+  briefLines.push(`- Continuation rule: Preserve all already-complete decisions, architecture, plans, and verified code. Map any unmapped code to architecture first, complete only missing architecture/plan slices, then finish remaining code.`);
+  const contextBrief = briefLines.join("\n").slice(0, 2500);
+  return {
+    schema: "continuation-audit@1",
+    projectId: input.projectId,
+    title: input.title,
+    workspaceDir: input.workspaceDir,
+    phase: input.phase,
+    architecturePct,
+    planningPct,
+    codePct,
+    strategy,
+    summaryLine,
+    architectureGaps,
+    planningGaps,
+    codeGaps,
+    stats: {
+      settledDecisions: nodeCounts.settledDecisions,
+      archFeatureNodes: nodeCounts.archFeatureNodes,
+      archContractNodes: nodeCounts.archContractNodes,
+      skeletonLocked,
+      hasArchitectureMd,
+      hasMasterPlanMd,
+      plannedFeatures,
+      featureFilesOnDisk,
+      plannedTasks,
+      taskBriefsOnDisk,
+      runtimeTasksTotal: runtimeStats.total,
+      runtimeTasksDone: runtimeStats.done,
+      runtimeTasksInterrupted: runtimeStats.interrupted
+    },
+    codeMapping: {
+      existingPlannedFiles: existingPlannedFiles.slice(0, 100),
+      missingPlannedFiles: missingPlannedFiles.slice(0, 100),
+      unmappedCodeFiles: unmappedCodeFiles.slice(0, 100),
+      unmappedSubsystems,
+      totalCodeFiles: realCodeFiles.length
+    },
+    contextBrief,
+    analyzedAt: now
+  };
+}
+
 // dist/resume/resume-controller.js
+var META_CONTINUATION_CONTEXT = "continuation_reconciliation_context";
+var META_CONTINUATION_AUDIT = "continuation_audit_last";
 var INTERRUPTED_CODING = /* @__PURE__ */ new Set(["CODING", "LEASED", "EXHAUSTED", "ESCALATED", "PARKED", "WAITING_INPUT"]);
 var DONE_CODING = /* @__PURE__ */ new Set(["MERGED_TO_FEATURE", "ACCEPTED", "SUPERSEDED", "CANCELLED"]);
 var ResumeController = class {
   projectRuntime;
   pipeline;
   build;
-  constructor(projectRuntime, pipeline, build) {
+  hooks;
+  constructor(projectRuntime, pipeline, build, hooks = {}) {
     this.projectRuntime = projectRuntime;
     this.pipeline = pipeline;
     this.build = build;
+    this.hooks = hooks;
   }
   summary(inFlightActive = false) {
     const runtime = this.projectRuntime.activeProject();
@@ -34241,7 +35504,7 @@ var ResumeController = class {
     if (this.pipeline.isRunning() || this.build.isRunning) {
       return { resumed: false, stage: "discovery", skippedStages: [], message: "A pipeline or build is already running." };
     }
-    const projectDataDir = path43.dirname(runtime.stateDbPath);
+    const projectDataDir = path45.dirname(runtime.stateDbPath);
     const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
     const summary = inspectResumeSummary(runtime, false);
     if (!loaded.ok && (loaded.reason === "corrupt" || loaded.reason === "schema_mismatch" || options.useContextBundle)) {
@@ -34291,7 +35554,7 @@ var ResumeController = class {
     return {
       resumed: true,
       stage,
-      skippedStages: summary.completedStages.filter((item) => item !== stage),
+      skippedStages: summary.completedStages.filter((item2) => item2 !== stage),
       message: outcome.status === "plan_preview" ? "Resumed through plan preview." : `Resumed at ${stage} (${outcome.status}).`
     };
   }
@@ -34299,7 +35562,7 @@ var ResumeController = class {
     const runtime = this.projectRuntime.activeProject();
     if (!runtime)
       return { filePath: "", markdown: "" };
-    const loaded = loadCheckpoint(path43.dirname(runtime.stateDbPath), runtime.workItemId);
+    const loaded = loadCheckpoint(path45.dirname(runtime.stateDbPath), runtime.workItemId);
     const bundle2 = buildDevContextBundle(this.bundleRuntime(runtime), loaded.ok ? loaded.checkpoint : null);
     return { filePath: bundle2.filePath, markdown: bundle2.markdown };
   }
@@ -34307,7 +35570,225 @@ var ResumeController = class {
     const runtime = this.projectRuntime.activeProject();
     if (!runtime)
       return;
-    clearCheckpoint(path43.dirname(runtime.stateDbPath), runtime.workItemId, fromStage);
+    clearCheckpoint(path45.dirname(runtime.stateDbPath), runtime.workItemId, fromStage);
+  }
+  /** Fast, zero-token continuation audit across architecture, planning, and workspace code. */
+  auditContinuation() {
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime)
+      return null;
+    return analyzeProjectContinuation({
+      projectId: runtime.projectId,
+      workItemId: runtime.workItemId,
+      title: runtime.title,
+      phase: runtime.phase,
+      workspaceDir: runtime.workspaceDir,
+      stateDbPath: runtime.stateDbPath,
+      stateDb: runtime.stateDb
+    });
+  }
+  /**
+   * Intelligent project continuation entry point ("Continue this project"):
+   * 1. Runs token-efficient zero-LLM audit of architecture, plan, tasks, and workspace code.
+   * 2. Persists a compact (<2.5 KB) reconciliation brief in `state.db` so downstream architecture,
+   *    planning, and chat agents know exact percentages, code<->architecture mappings, and gaps.
+   * 3. Automatically routes to the minimal missing stage:
+   *    - 0% architecture -> runs full architecture + planning (or discovery if no decisions yet)
+   *    - 1-99% partial architecture / unmapped code -> maps code<->architecture and finishes ONLY missing gaps
+   *    - 100% architecture + <100% planning -> reuses locked architecture and finishes missing feature plans/tasks
+   *    - 100% architecture + 100% planning + <100% code -> restores context & resets interrupted tasks (never re-architects)
+   *    - 100% across all -> restores context cleanly for follow-up requests
+   */
+  async continueProject(options = {}) {
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) {
+      return {
+        ok: false,
+        started: false,
+        strategy: "full_architecture",
+        nextStage: "discovery",
+        audit: null,
+        message: "No active project is open in this folder."
+      };
+    }
+    this.hooks.onProgress?.("architecture", `Auditing "${runtime.title}" workspace, architecture, plans, and code...`);
+    const audit = this.auditContinuation();
+    if (runtime.stateDb.mode !== "readonly") {
+      try {
+        runtime.stateDb.setMeta(META_CONTINUATION_CONTEXT, audit.contextBrief);
+        runtime.stateDb.setMeta(META_CONTINUATION_AUDIT, JSON.stringify(audit));
+      } catch {
+      }
+    }
+    const detailBullets = [
+      `\u2022 Architecture: ${audit.architecturePct}% (${audit.stats.archFeatureNodes} features, ${audit.stats.archContractNodes} contracts, skeleton ${audit.stats.skeletonLocked ? "locked" : "unlocked"}, ARCHITECTURE.md ${audit.stats.hasArchitectureMd ? "present" : "missing"})`,
+      `\u2022 Planning: ${audit.planningPct}% (${audit.stats.plannedFeatures} feature plans, ${audit.stats.plannedTasks} tasks, ${audit.stats.taskBriefsOnDisk} briefs on disk)`,
+      `\u2022 Code mapping: ${audit.codePct}% (${audit.codeMapping.totalCodeFiles} source files \u2014 ${audit.codeMapping.existingPlannedFiles.length} mapped, ${audit.codeMapping.unmappedCodeFiles.length} unmapped, ${audit.codeMapping.missingPlannedFiles.length} planned remaining)`
+    ];
+    if (audit.codeMapping.unmappedSubsystems.length > 0) {
+      detailBullets.push(`\u2022 Unmapped code subsystems: ${audit.codeMapping.unmappedSubsystems.slice(0, 6).join(", ")}`);
+    }
+    if (audit.architectureGaps.length > 0) {
+      detailBullets.push(`\u2022 Architecture gaps: ${audit.architectureGaps.join("; ")}`);
+    }
+    if (audit.planningGaps.length > 0) {
+      detailBullets.push(`\u2022 Planning gaps: ${audit.planningGaps.join("; ")}`);
+    }
+    const auditReportBlock = detailBullets.join("\n");
+    this.hooks.onProgress?.(audit.strategy === "continue_planning" ? "planning" : "architecture", `Audit complete: Architecture ${audit.architecturePct}% \xB7 Plan ${audit.planningPct}% \xB7 Code ${audit.codePct}% (${audit.codeMapping.existingPlannedFiles.length} mapped, ${audit.codeMapping.unmappedCodeFiles.length} unmapped).`);
+    const execute2 = options.execute !== false;
+    if (this.pipeline.isRunning() || this.build.isRunning) {
+      return {
+        ok: true,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: this.build.isRunning ? "coding" : "planning",
+        audit,
+        message: `${audit.summaryLine}
+${auditReportBlock}
+
+A run is already in progress \u2014 context has been synced.`
+      };
+    }
+    if (!execute2) {
+      return {
+        ok: true,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: audit.strategy === "continue_coding" || audit.strategy === "verify_and_maintain" ? "plan_preview" : "architecture",
+        audit,
+        message: `${audit.summaryLine}
+${auditReportBlock}`
+      };
+    }
+    if (this.hooks.checkConnectivity) {
+      const conn = await this.hooks.checkConnectivity().catch(() => ({
+        online: true,
+        localOnly: false,
+        backendLabel: "active provider"
+      }));
+      if (!conn.online && !conn.localOnly) {
+        const offlineMsg = [
+          `Offline detected: your active cloud model (${conn.backendLabel}) cannot be reached without an internet connection.`,
+          `Reconnect to the internet, or switch to a local model (Ollama / LM Studio) in EF Center \u2192 Connections to work offline.`,
+          ``,
+          `Local workspace scan only (no cloud model called):`,
+          auditReportBlock
+        ].join("\n");
+        this.hooks.onProgress?.("architecture", `Paused: no internet connection for cloud model (${conn.backendLabel}).`);
+        return {
+          ok: false,
+          started: false,
+          offline: true,
+          strategy: audit.strategy,
+          nextStage: audit.strategy === "continue_coding" || audit.strategy === "verify_and_maintain" ? "plan_preview" : "architecture",
+          audit,
+          message: offlineMsg
+        };
+      }
+    }
+    if (runtime.stateDb.mode === "readonly") {
+      return {
+        ok: false,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: "discovery",
+        audit,
+        message: `${audit.summaryLine} Project database is read-only right now; retry the lock to continue.`
+      };
+    }
+    if (audit.strategy === "full_architecture" || audit.strategy === "complete_partial_architecture") {
+      if (audit.stats.settledDecisions === 0) {
+        healDiscoveryCache(runtime.stateDb);
+        return {
+          ok: true,
+          started: false,
+          strategy: audit.strategy,
+          nextStage: "discovery",
+          audit,
+          message: audit.codeMapping.totalCodeFiles > 0 ? `Loaded ${audit.codeMapping.totalCodeFiles} existing code file(s) across [${audit.codeMapping.unmappedSubsystems.slice(0, 5).join(", ")}] into context.
+${auditReportBlock}
+
+Tell me what you want to build or change and I'll map the architecture to your code first.` : `Project context loaded.
+${auditReportBlock}
+
+Tell me what you want to build so discovery can lock the decisions and architect it.`
+        };
+      }
+      const isPartial = audit.strategy === "complete_partial_architecture";
+      this.hooks.onProgress?.("architecture", isPartial ? `Preserving ${audit.stats.settledDecisions} settled decisions and completing missing architecture slices (${audit.architecturePct}% \u2192 100%)...` : `Synthesizing full architecture from ${audit.stats.settledDecisions} settled decisions...`);
+      void this.pipeline.resumeFromCheckpoint({
+        useCheckpoints: true,
+        fromStage: "architecture",
+        resetFromStage: true,
+        useArchitectureDraftRepair: isPartial,
+        contextBundleInjection: audit.contextBrief
+      }).catch(() => void 0);
+      return {
+        ok: true,
+        started: true,
+        strategy: audit.strategy,
+        nextStage: "architecture",
+        audit,
+        message: isPartial ? `Detected partial architecture (${audit.architecturePct}% complete${audit.codeMapping.unmappedCodeFiles.length > 0 ? `, ${audit.codeMapping.unmappedCodeFiles.length} unmapped code file(s)` : ""}). Mapping existing code to architecture and completing only the missing slices now.
+${auditReportBlock}` : `Architecture is missing (0%). Starting full architecture & planning from your ${audit.stats.settledDecisions} settled decisions${audit.codeMapping.totalCodeFiles > 0 ? ` and ${audit.codeMapping.totalCodeFiles} existing code files` : ""}.
+${auditReportBlock}`
+      };
+    }
+    if (audit.strategy === "continue_planning") {
+      this.hooks.onProgress?.("planning", `Reusing locked architecture (100%) and finishing remaining feature plans (${audit.planningPct}% \u2192 100%)...`);
+      void this.pipeline.resumeFromCheckpoint({
+        useCheckpoints: true,
+        fromStage: "planning",
+        useArchitectureDraftRepair: true,
+        contextBundleInjection: audit.contextBrief
+      }).catch(() => void 0);
+      return {
+        ok: true,
+        started: true,
+        strategy: audit.strategy,
+        nextStage: "planning",
+        audit,
+        message: `Architecture is complete (100%), planning is at ${audit.planningPct}%. Reusing locked architecture and finishing only the remaining feature plans & tasks.
+${auditReportBlock}`
+      };
+    }
+    if (audit.strategy === "continue_coding") {
+      const reset = resetInterruptedTasks(runtime.stateDb);
+      if (options.autoStartBuild === true || runtime.phase === "building" && (reset.kept > 0 || reset.resetIds.length > 0)) {
+        void this.build.resumeBuild(runtime).catch(() => void 0);
+        return {
+          ok: true,
+          started: true,
+          strategy: audit.strategy,
+          nextStage: "coding",
+          audit,
+          message: `Architecture 100% \xB7 Plan 100% (${audit.stats.plannedTasks} tasks). Resuming coding build (kept ${reset.kept} done, reset ${reset.resetIds.length} interrupted).
+${auditReportBlock}`
+        };
+      }
+      this.projectRuntime.setPhase("plan_preview");
+      return {
+        ok: true,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: "plan_preview",
+        audit,
+        message: `Loaded "${runtime.title}" into context.
+${auditReportBlock}
+
+Say \`/build\` or press Resume to start coding, or tell me any changes you want first.`
+      };
+    }
+    return {
+      ok: true,
+      started: false,
+      strategy: audit.strategy,
+      nextStage: "coding",
+      audit,
+      message: `Loaded "${runtime.title}" into context \u2014 ready for your next feature, change, or verification.
+${auditReportBlock}`
+    };
   }
   resumeDiscovery(runtime) {
     const healed = healDiscoveryCache(runtime.stateDb);
@@ -34548,20 +36029,20 @@ function asPools(value) {
   const names = ["Thinking", "Warm execution", "Services"];
   const pools = [];
   for (let index = 0; index < 3; index += 1) {
-    const item = value[index];
+    const item2 = value[index];
     const id = index + 1;
     const name = names[index] ?? `Pool ${id}`;
-    if (Array.isArray(item)) {
-      const used2 = asNumber(item[0]);
-      const capacity2 = asNumber(item[1]);
+    if (Array.isArray(item2)) {
+      const used2 = asNumber(item2[0]);
+      const capacity2 = asNumber(item2[1]);
       if (used2 === null || capacity2 === null)
         return null;
       pools.push({ id, name, used: used2, capacity: capacity2 });
       continue;
     }
-    if (!item || typeof item !== "object")
+    if (!item2 || typeof item2 !== "object")
       return null;
-    const record = item;
+    const record = item2;
     const used = asNumber(record.used);
     const capacity = asNumber(record.capacity);
     if (used === null || capacity === null)
@@ -34741,8 +36222,8 @@ var M1_PROJECT_ID = "m1";
 var RPC_SLOW_MS = 250;
 
 // dist/bootstrap/databases.js
-import fs30 from "node:fs";
-import path44 from "node:path";
+import fs32 from "node:fs";
+import path46 from "node:path";
 import { bindCoordinatorWriteQueue, bindOutbox, ensureHarnessDataLayout, GlobalBrokerDb, healStateDatabase, openDatabase, openProjectStateDb, TelemetryDb } from "@ef-harness/db";
 var silentLogger = {
   info() {
@@ -34753,7 +36234,7 @@ var silentLogger = {
   }
 };
 function prepareM1Database(databasePath, log) {
-  const backupDirectory = path44.join(path44.dirname(databasePath), "backups");
+  const backupDirectory = path46.join(path46.dirname(databasePath), "backups");
   const healed = healStateDatabase({
     databasePath,
     backupDirectory,
@@ -34781,10 +36262,10 @@ function moveM1Aside(databasePath) {
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/gu, "-");
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     const source = `${databasePath}${suffix}`;
-    if (!fs30.existsSync(source))
+    if (!fs32.existsSync(source))
       continue;
     try {
-      fs30.renameSync(source, `${databasePath}.unopened-${stamp}${suffix}`);
+      fs32.renameSync(source, `${databasePath}.unopened-${stamp}${suffix}`);
     } catch {
     }
   }
@@ -34795,7 +36276,7 @@ function fieldsRecord(fields) {
   return {};
 }
 function openHarnessDatabases(globalPath, statePath, appVersion) {
-  const profile = path44.dirname(globalPath);
+  const profile = path46.dirname(globalPath);
   const layout = ensureHarnessDataLayout({ root: profile });
   const broker2 = GlobalBrokerDb.open({ root: profile });
   const project = openProjectStateDb({
@@ -34805,7 +36286,7 @@ function openHarnessDatabases(globalPath, statePath, appVersion) {
     logger: silentLogger
   });
   const telemetry = TelemetryDb.open({ filePath: layout.projectTelemetryPath("m1") });
-  if (path44.resolve(project.databasePath) !== path44.resolve(statePath)) {
+  if (path46.resolve(project.databasePath) !== path46.resolve(statePath)) {
     project.close();
     broker2.close();
     telemetry.close();
@@ -34903,7 +36384,7 @@ function bindParams(params2) {
     }
     return named;
   }
-  return params2.map((item) => asSqlValue(item));
+  return params2.map((item2) => asSqlValue(item2));
 }
 function asSqlValue(value) {
   if (typeof value === "string" || typeof value === "number" || typeof value === "bigint")
@@ -34914,8 +36395,8 @@ function asSqlValue(value) {
 }
 
 // dist/bootstrap/process-lock.js
-import fs31 from "node:fs";
-import path45 from "node:path";
+import fs33 from "node:fs";
+import path47 from "node:path";
 import { isUnverifiedStartToken, queryStartTime, queryStartTimeAsync } from "@ef-harness/db";
 function readProcessStartTime(pid) {
   return queryStartTime(pid);
@@ -34948,18 +36429,18 @@ async function resolveDaemonLockStartTime(file) {
   writeRecord(file, { pid: process.pid, processStartTime: exact });
 }
 function readDaemonLock(file) {
-  if (!fs31.existsSync(file))
+  if (!fs33.existsSync(file))
     return null;
-  let text8 = "";
+  let text10 = "";
   try {
-    text8 = fs31.readFileSync(file, "utf8").trim();
+    text10 = fs33.readFileSync(file, "utf8").trim();
   } catch {
     return null;
   }
-  if (text8.length === 0)
+  if (text10.length === 0)
     return null;
   try {
-    const value = JSON.parse(text8);
+    const value = JSON.parse(text10);
     if (!value || typeof value !== "object")
       return null;
     const record = value;
@@ -34973,19 +36454,19 @@ function readDaemonLock(file) {
   }
 }
 function createDaemonLockExclusive(file) {
-  fs31.mkdirSync(path45.dirname(file), { recursive: true });
+  fs33.mkdirSync(path47.dirname(file), { recursive: true });
   let fd;
   try {
-    fd = fs31.openSync(file, "wx");
+    fd = fs33.openSync(file, "wx");
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "EEXIST")
       return false;
     throw error;
   }
   try {
-    fs31.writeSync(fd, JSON.stringify({ pid: process.pid, processStartTime: `pending:${process.pid}` }));
+    fs33.writeSync(fd, JSON.stringify({ pid: process.pid, processStartTime: `pending:${process.pid}` }));
   } finally {
-    fs31.closeSync(fd);
+    fs33.closeSync(fd);
   }
   scheduleDaemonLockStartTime(file);
   return true;
@@ -34997,8 +36478,8 @@ function scheduleDaemonLockStartTime(file) {
 }
 function writeRecord(file, record) {
   const temp = `${file}.${process.pid}.tmp`;
-  fs31.writeFileSync(temp, JSON.stringify(record));
-  fs31.renameSync(temp, file);
+  fs33.writeFileSync(temp, JSON.stringify(record));
+  fs33.renameSync(temp, file);
 }
 function pidAlive2(pid) {
   try {
@@ -35011,50 +36492,50 @@ function pidAlive2(pid) {
 }
 
 // dist/bootstrap/ready-file.js
-import fs34 from "node:fs";
+import fs36 from "node:fs";
 
 // dist/bootstrap/paths.js
-import fs33 from "node:fs";
+import fs35 from "node:fs";
 import os11 from "node:os";
-import path48 from "node:path";
+import path50 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ../../packages/ipc/src/transport/build-stamp.mjs
-import fs32 from "node:fs";
-import path46 from "node:path";
+import fs34 from "node:fs";
+import path48 from "node:path";
 var BUILD_FOLDERS = /* @__PURE__ */ new Set(["dist", "dist-bundle"]);
 function jsFilesUnder(folder, out) {
   let entries;
   try {
-    entries = fs32.readdirSync(folder, { withFileTypes: true });
+    entries = fs34.readdirSync(folder, { withFileTypes: true });
   } catch {
     return;
   }
   for (const entry2 of entries) {
-    const full = path46.join(folder, entry2.name);
+    const full = path48.join(folder, entry2.name);
     if (entry2.isDirectory()) jsFilesUnder(full, out);
     else if (/\.(?:m?js)$/.test(entry2.name)) out.push(full);
   }
 }
 function buildStampForEntry(entryFile) {
   try {
-    const resolved = path46.resolve(entryFile);
-    let folder = path46.dirname(resolved);
+    const resolved = path48.resolve(entryFile);
+    let folder = path48.dirname(resolved);
     let root = null;
-    while (path46.dirname(folder) !== folder) {
-      if (BUILD_FOLDERS.has(path46.basename(folder))) {
+    while (path48.dirname(folder) !== folder) {
+      if (BUILD_FOLDERS.has(path48.basename(folder))) {
         root = folder;
         break;
       }
-      folder = path46.dirname(folder);
+      folder = path48.dirname(folder);
     }
     const files = [];
     if (root === null) files.push(resolved);
-    else jsFilesUnder(path46.basename(root) === "dist-bundle" ? path46.join(path46.dirname(root), "dist") : root, files);
+    else jsFilesUnder(path48.basename(root) === "dist-bundle" ? path48.join(path48.dirname(root), "dist") : root, files);
     let newest = 0;
     let bytes = 0;
     for (const file of files) {
-      const stat3 = fs32.statSync(file);
+      const stat3 = fs34.statSync(file);
       newest = Math.max(newest, Math.round(stat3.mtimeMs));
       bytes += stat3.size;
     }
@@ -35065,8 +36546,8 @@ function buildStampForEntry(entryFile) {
 }
 
 // ../../packages/ipc/src/transport/pipe-name.mjs
-import crypto6 from "node:crypto";
-import path47 from "node:path";
+import crypto7 from "node:crypto";
+import path49 from "node:path";
 
 // ../../packages/ipc/src/transport/pipe-rule.mjs
 var DEV_PROFILE_NAME = "EFHarness-dev";
@@ -35089,27 +36570,27 @@ function pipeLeafWith({ profileDir, userName, localAppData }, { resolve, join: j
 // ../../packages/ipc/src/transport/pipe-name.mjs
 function pipeLeafForProfile(input) {
   return pipeLeafWith(input, {
-    resolve: path47.resolve,
-    join: path47.join,
-    sha256Hex: (text8) => crypto6.createHash("sha256").update(text8).digest("hex")
+    resolve: path49.resolve,
+    join: path49.join,
+    sha256Hex: (text10) => crypto7.createHash("sha256").update(text10).digest("hex")
   });
 }
 function pipePathForProfile({ profileDir, userName, localAppData, platform }) {
   if (platform === "win32") {
     return `\\\\.\\pipe\\${pipeLeafForProfile({ profileDir, userName, localAppData })}`;
   }
-  return path47.join(path47.resolve(profileDir), "harnessd.sock");
+  return path49.join(path49.resolve(profileDir), "harnessd.sock");
 }
 
 // dist/bootstrap/paths.js
 function profileFromLocalAppData(localAppData) {
-  return path48.join(localAppData, "EFHarness");
+  return path50.join(localAppData, "EFHarness");
 }
 function defaultProfileDir(env = process.env) {
   const override = env.EF_HARNESS_PROFILE;
   if (override && override.length > 0)
     return override;
-  const local = env.LOCALAPPDATA ?? path48.join(os11.homedir(), "AppData", "Local");
+  const local = env.LOCALAPPDATA ?? path50.join(os11.homedir(), "AppData", "Local");
   return profileFromLocalAppData(local);
 }
 function defaultPipePath(env = process.env, platform = process.platform, warn = () => void 0) {
@@ -35117,7 +36598,7 @@ function defaultPipePath(env = process.env, platform = process.platform, warn = 
   let pipePath = override && override.length > 0 ? override : pipePathForProfile({
     profileDir: defaultProfileDir(env),
     userName: os11.userInfo().username,
-    localAppData: env.LOCALAPPDATA ?? path48.join(os11.homedir(), "AppData", "Local"),
+    localAppData: env.LOCALAPPDATA ?? path50.join(os11.homedir(), "AppData", "Local"),
     platform
   });
   if (platform === "win32" && pipePath.toLowerCase().startsWith("\\.\\pipe\\")) {
@@ -35131,25 +36612,25 @@ function defaultPipePath(env = process.env, platform = process.platform, warn = 
   return pipePath;
 }
 function sessionTokenPath(profileDir) {
-  return path48.join(profileDir, "session.token");
+  return path50.join(profileDir, "session.token");
 }
 function readyFilePath(profileDir) {
-  return path48.join(profileDir, "harnessd.ready.json");
+  return path50.join(profileDir, "harnessd.ready.json");
 }
 function shutdownReceiptPath(profileDir) {
-  return path48.join(profileDir, "harnessd.shutdown.json");
+  return path50.join(profileDir, "harnessd.shutdown.json");
 }
 function lockFilePath(profileDir) {
-  return path48.join(profileDir, "daemon.lock");
+  return path50.join(profileDir, "daemon.lock");
 }
 function logFilePath(profileDir) {
-  return path48.join(profileDir, "logs", "harnessd.jsonl");
+  return path50.join(profileDir, "logs", "harnessd.jsonl");
 }
 function globalDatabasePath(profileDir) {
-  return path48.join(profileDir, "global.db");
+  return path50.join(profileDir, "global.db");
 }
 function stateDatabasePath(profileDir) {
-  return path48.join(profileDir, "projects", "m1", "state.db");
+  return path50.join(profileDir, "projects", "m1", "state.db");
 }
 function buildStamp(env = process.env) {
   const override = env.EF_HARNESS_BUILD_STAMP;
@@ -35171,17 +36652,17 @@ function isProcessAlive(pid) {
 }
 function removeStaleReadyFile(profileDir, alive = isProcessAlive) {
   const file = readyFilePath(profileDir);
-  if (!fs34.existsSync(file))
+  if (!fs36.existsSync(file))
     return "missing";
   let pid;
   try {
-    pid = JSON.parse(fs34.readFileSync(file, "utf8")).pid;
+    pid = JSON.parse(fs36.readFileSync(file, "utf8")).pid;
   } catch {
     pid = void 0;
   }
   if (typeof pid === "number" && alive(pid))
     return "live";
-  fs34.rmSync(file, { force: true });
+  fs36.rmSync(file, { force: true });
   return "removed";
 }
 
@@ -35316,28 +36797,28 @@ function copy(source) {
 }
 
 // dist/bootstrap/session-token.js
-import crypto7 from "node:crypto";
-import fs35 from "node:fs";
-import path49 from "node:path";
+import crypto8 from "node:crypto";
+import fs37 from "node:fs";
+import path51 from "node:path";
 function generateSessionToken() {
-  return crypto7.randomBytes(32).toString("hex");
+  return crypto8.randomBytes(32).toString("hex");
 }
 function timingSafeTokenEqual(left, right) {
-  const a19 = crypto7.createHash("sha256").update(left, "utf8").digest();
-  const b2 = crypto7.createHash("sha256").update(right, "utf8").digest();
-  return crypto7.timingSafeEqual(a19, b2);
+  const a19 = crypto8.createHash("sha256").update(left, "utf8").digest();
+  const b2 = crypto8.createHash("sha256").update(right, "utf8").digest();
+  return crypto8.timingSafeEqual(a19, b2);
 }
 function writeSessionToken(file, token) {
-  fs35.mkdirSync(path49.dirname(file), { recursive: true });
-  const tmp = path49.join(path49.dirname(file), `.session.token.${process.pid}.${crypto7.randomBytes(4).toString("hex")}.tmp`);
-  fs35.writeFileSync(tmp, token, { encoding: "utf8", mode: 384 });
-  fs35.rmSync(file, { force: true });
+  fs37.mkdirSync(path51.dirname(file), { recursive: true });
+  const tmp = path51.join(path51.dirname(file), `.session.token.${process.pid}.${crypto8.randomBytes(4).toString("hex")}.tmp`);
+  fs37.writeFileSync(tmp, token, { encoding: "utf8", mode: 384 });
+  fs37.rmSync(file, { force: true });
   try {
-    fs35.renameSync(tmp, file);
+    fs37.renameSync(tmp, file);
   } catch (error) {
-    fs35.copyFileSync(tmp, file);
-    fs35.rmSync(tmp, { force: true });
-    if (!fs35.existsSync(file))
+    fs37.copyFileSync(tmp, file);
+    fs37.rmSync(tmp, { force: true });
+    if (!fs37.existsSync(file))
       throw error;
   }
 }
@@ -35370,9 +36851,8 @@ function explainCockpit(modelOutput) {
 }
 
 // dist/cockpit/board-projection.js
-var THINKING_CAPACITY = 12;
-var RUN_SLOT_CAPACITY = 2;
-function readBoardProjection(db) {
+function readBoardProjection(db, live = {}) {
+  const nowMs = live.nowMs ?? Date.now();
   const tasks = db.prepare(`SELECT t.task AS task, t.feature AS feature, t.state AS state, t.level AS level,
               t.holder_attempt AS holder_attempt, t.submission_pending AS submission_pending,
               t.updated_rev AS updated_rev, n.title AS title
@@ -35399,9 +36879,13 @@ function readBoardProjection(db) {
     requirements.set(text(row, "task"), number(row, "n"));
   }
   const attempts = /* @__PURE__ */ new Map();
-  for (const row of db.prepare("SELECT id, connection, model, runtime, started_at, ended_at, outcome FROM attempts").all()) {
-    if (isRecord7(row) && typeof row.id === "string")
-      attempts.set(row.id, row);
+  const latest = /* @__PURE__ */ new Map();
+  for (const row of db.prepare("SELECT id, task, n, connection, model, runtime, started_at, ended_at, outcome FROM attempts ORDER BY n").all()) {
+    if (!isRecord7(row) || typeof row.id !== "string")
+      continue;
+    attempts.set(row.id, row);
+    if (typeof row.task === "string")
+      latest.set(row.task, row);
   }
   const openCodeSessions = /* @__PURE__ */ new Map();
   for (const row of db.prepare("SELECT attempt, request_digest FROM turn_log WHERE tool_call = 'opencode.startSession'").all()) {
@@ -35443,6 +36927,10 @@ function readBoardProjection(db) {
     const effectiveState = taskHolds.length > 0 && state !== "ACCEPTED" ? "HELD" : state;
     const openInbox = inbox.get(task)?.[0];
     const itemId = openInbox ? text(openInbox, "id") : null;
+    const newest = latest.get(task);
+    const newestModel = newest ? nullableText(newest, "model") : null;
+    const attemptNumber = newest ? number(newest, "n") : null;
+    const running = newest !== void 0 && newest.ended_at === null;
     const blockedTasks = itemId === null ? [] : subscribers.filter((row) => text(row, "item") === itemId && text(row, "task") !== task).map((row) => text(row, "task"));
     const diffs = (diffsByTask.get(task) ?? []).map((d8) => ({
       artifactId: text(d8, "artifact_id"),
@@ -35480,10 +36968,10 @@ function readBoardProjection(db) {
       queue_position: null,
       queue_blocker: null,
       running_command: null,
-      elapsed_seconds: null,
+      elapsed_seconds: running ? Math.max(0, Math.round((nowMs - number(newest, "started_at")) / 1e3)) : null,
       verify_flow: null,
-      retry: null,
-      retry_max: null,
+      retry: attemptNumber === null ? null : attemptNumber - 1,
+      retry_max: live.maxRetries ?? null,
       hint: null,
       status_event: null,
       requirement_count: requirements.get(task) ?? 0,
@@ -35495,12 +36983,15 @@ function readBoardProjection(db) {
       attempt_runtime: attemptRuntime,
       candidate_commit: candidatesByTask.get(task) ?? null,
       inbox_subject: openInbox ? nullableText(openInbox, "subject") : null,
-      artifact_diffs: diffs
+      artifact_diffs: diffs,
+      attempt: attemptNumber,
+      model: newestModel !== null && newestModel !== "default" ? newestModel : null,
+      spend_micro_usd: live.spendByTask?.get(task) ?? null
     });
   }
-  return { revision, tasks: projected, capacity: capacityFor(db, projected) };
+  return { revision, tasks: projected, capacity: capacityFor(db, projected, live) };
 }
-function capacityFor(db, tasks) {
+function capacityFor(db, tasks, live) {
   let thinkingUsed = 0;
   let runSlotsUsed = 0;
   let verifierRunSlots = 0;
@@ -35521,9 +37012,9 @@ function capacityFor(db, tasks) {
   const queued = mergeQueueCount(db);
   return {
     thinkingUsed,
-    thinkingCapacity: THINKING_CAPACITY,
+    thinkingCapacity: live.capacity?.thinkingCap ?? null,
     runSlotsUsed,
-    runSlotsCapacity: RUN_SLOT_CAPACITY,
+    runSlotsCapacity: live.capacity?.executionCap ?? null,
     verifierRunSlots,
     workerRunSlots,
     runSlotQueueDepth,
@@ -35544,9 +37035,9 @@ function group(rows, key) {
     if (!isRecord7(row))
       continue;
     const id = text(row, key);
-    const list = grouped2.get(id);
-    if (list)
-      list.push(row);
+    const list2 = grouped2.get(id);
+    if (list2)
+      list2.push(row);
     else
       grouped2.set(id, [row]);
   }
@@ -35586,11 +37077,617 @@ function number(row, key) {
   throw new Error(`board ${key} is not a number`);
 }
 
-// dist/cockpit/inspector-inbox.js
+// dist/bootstrap/daemon-server.js
+import { ACTIVITY_ITEM_EVENT, PATCH_SECTIONS, STATE_PATCH_EVENT } from "@ef-harness/shared-contracts";
+
+// dist/bootstrap/section-publisher.js
+function sectionsForEvent(type) {
+  if (type === "build.landed" || type === "sweep.landed")
+    return ["git", "board", "work"];
+  if (type.startsWith("build.") || type === "task.state") {
+    return ["board", "work", "runtime", "governor", "inbox", "project", "git"];
+  }
+  if (type.startsWith("pipeline.") || type.startsWith("planning."))
+    return ["project", "work", "plan", "planPreview", "inbox"];
+  if (type.startsWith("spend.") || type.startsWith("budget."))
+    return ["models"];
+  if (type === "runtime.probed")
+    return ["runtime"];
+  if (type.startsWith("brownfield."))
+    return ["xray"];
+  if (type.startsWith("combination."))
+    return ["combination"];
+  if (type.startsWith("steering."))
+    return ["steering", "inbox", "board"];
+  return [];
+}
+var SectionPublisher = class {
+  options;
+  dirty = /* @__PURE__ */ new Map();
+  settling = /* @__PURE__ */ new Map();
+  sent = /* @__PURE__ */ new Map();
+  revisions = /* @__PURE__ */ new Map();
+  timer = null;
+  settleTimer = null;
+  tail = Promise.resolve();
+  disposed = false;
+  constructor(options) {
+    this.options = options;
+  }
+  mark(projectId, sections) {
+    if (this.disposed || projectId.length === 0 || sections.length === 0)
+      return;
+    add(this.dirty, projectId, sections);
+    add(this.settling, projectId, sections);
+    this.timer ??= this.after(this.options.intervalMs ?? 250, () => {
+      this.timer = null;
+      void this.flush();
+    });
+    if (this.settleTimer !== null)
+      clearTimeout(this.settleTimer);
+    this.settleTimer = this.after(this.options.settleMs ?? 2e3, () => {
+      this.settleTimer = null;
+      for (const [id, set] of this.settling)
+        add(this.dirty, id, [...set]);
+      this.settling.clear();
+      void this.flush();
+    });
+  }
+  /** Sends what is dirty now. Flushes run one after another, so an older value never overtakes a newer one. */
+  flush() {
+    this.tail = this.tail.then(() => this.send());
+    return this.tail;
+  }
+  /** The revision of every section of a project, for a full snapshot. */
+  revisionsFor(projectId) {
+    const prefix = `${projectId}
+`;
+    const out = {};
+    for (const [key, rev] of this.revisions) {
+      if (key.startsWith(prefix))
+        out[key.slice(prefix.length)] = rev;
+    }
+    return out;
+  }
+  dispose() {
+    this.disposed = true;
+    if (this.timer !== null)
+      clearTimeout(this.timer);
+    if (this.settleTimer !== null)
+      clearTimeout(this.settleTimer);
+    this.timer = null;
+    this.settleTimer = null;
+    this.dirty.clear();
+    this.settling.clear();
+  }
+  after(ms, run2) {
+    const handle = setTimeout(run2, ms);
+    handle.unref?.();
+    return handle;
+  }
+  async send() {
+    const pending = [...this.dirty];
+    this.dirty.clear();
+    for (const [projectId, sections] of pending) {
+      for (const section of sections) {
+        let value;
+        try {
+          value = await this.options.build(projectId, section);
+        } catch {
+          continue;
+        }
+        if (this.disposed)
+          return;
+        if (value === void 0)
+          continue;
+        const key = `${projectId}
+${section}`;
+        const encoded = JSON.stringify(value);
+        if (this.sent.get(key) === encoded)
+          continue;
+        this.sent.set(key, encoded);
+        const rev = (this.revisions.get(key) ?? 0) + 1;
+        this.revisions.set(key, rev);
+        this.options.publish({ projectId, section, rev, value });
+      }
+    }
+  }
+};
+function add(target, projectId, sections) {
+  const set = target.get(projectId) ?? /* @__PURE__ */ new Set();
+  for (const section of sections)
+    set.add(section);
+  target.set(projectId, set);
+}
+
+// dist/brownfield/xray-service.js
 import fs39 from "node:fs";
-import path54 from "node:path";
+import { l1Codemap as l1Codemap2, xray } from "@ef-harness/brownfield";
+import { bindKnowledgeGraph as bindKnowledgeGraph5 } from "@ef-harness/db";
+
+// dist/brownfield/baseline-debt.js
+init_dist();
+import fs38 from "node:fs";
+import path52 from "node:path";
+import { l1Codemap } from "@ef-harness/brownfield";
+var SCANNED_EXTENSIONS = /\.(tsx?|jsx?|mjs|cjs|py|go|rs)$/i;
+var MAX_FILE_BYTES = 512 * 1024;
+var BASELINE_DEBT_SCAN_VERSION = 2;
+var debtFingerprint = baselineDebtFingerprint;
+function scanBaselineDebt(input) {
+  const filter = new l1Codemap.GeneratedAndVendoredFilter();
+  const files = [];
+  for (const rel of input.candidatePaths) {
+    if (!SCANNED_EXTENSIONS.test(rel))
+      continue;
+    const abs = path52.join(input.root, rel);
+    let stat3;
+    try {
+      stat3 = fs38.statSync(abs);
+    } catch {
+      continue;
+    }
+    if (!stat3.isFile() || stat3.size > MAX_FILE_BYTES)
+      continue;
+    const content = fs38.readFileSync(abs, "utf8");
+    if (filter.shouldSkip(rel, content, stat3.size).skip)
+      continue;
+    files.push({ path: rel, content });
+  }
+  const known = new Set(files.map((file) => file.path));
+  const rows = /* @__PURE__ */ new Map();
+  for (const finding of scanBaselineDebtFindings(files)) {
+    if (!known.has(finding.file))
+      continue;
+    const fingerprint = debtFingerprint(finding.ruleId, finding.file, finding.snippet);
+    if (rows.has(fingerprint))
+      continue;
+    rows.set(fingerprint, {
+      fingerprint,
+      baselineCommit: input.baselineCommit,
+      path: finding.file,
+      ruleId: finding.ruleId,
+      line: finding.line,
+      status: "open"
+    });
+  }
+  return { filesScanned: files.length, rows: [...rows.values()] };
+}
+function storeBaselineDebt(stateDb, rows, options = {}) {
+  const writer = stateDb.writer;
+  writer.exec("BEGIN IMMEDIATE");
+  try {
+    if (options.supersedeOpen === true)
+      writer.run("UPDATE baseline_debt SET status = 'superseded' WHERE status = 'open'");
+    const present = new Set(rows.map((row) => row.fingerprint));
+    const existing = writer.all("SELECT fingerprint, status FROM baseline_debt");
+    for (const row of existing) {
+      if (row.status === "open" && !present.has(row.fingerprint)) {
+        writer.run("UPDATE baseline_debt SET status = 'fixed' WHERE fingerprint = ?", [row.fingerprint]);
+      }
+    }
+    for (const row of rows) {
+      writer.run(`INSERT INTO baseline_debt(fingerprint, baseline_commit, path, rule_id, line, status)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(fingerprint) DO UPDATE SET path = excluded.path, line = excluded.line,
+           status = CASE WHEN baseline_debt.status = 'waived' THEN 'waived' ELSE 'open' END`, [row.fingerprint, row.baselineCommit, row.path, row.ruleId, row.line, row.status]);
+    }
+    writer.exec("COMMIT");
+  } catch (error) {
+    writer.exec("ROLLBACK");
+    throw error;
+  }
+}
+function readBaselineDebt(stateDb) {
+  const rows = stateDb.writer.all("SELECT fingerprint, baseline_commit, path, rule_id, line, status FROM baseline_debt ORDER BY path, line, rule_id");
+  return rows.map((row) => ({
+    fingerprint: row.fingerprint,
+    baselineCommit: row.baseline_commit,
+    path: row.path,
+    ruleId: row.rule_id,
+    line: row.line,
+    status: row.status
+  }));
+}
+function createBaselineDebtPort(stateDb) {
+  const known = new Set(stateDb.writer.all("SELECT fingerprint FROM baseline_debt WHERE status IN ('open','waived')").map((row) => row.fingerprint));
+  return { isKnownDebt: (fingerprint) => known.has(fingerprint) };
+}
+
+// dist/brownfield/xray-service.js
+var BROWNFIELD_XRAY_META_KEY = "brownfield.xray";
+function parseJsonRecord2(raw) {
+  if (!raw)
+    return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function isDisposition(value) {
+  return typeof value === "string" && xray.APP_AREA_DISPOSITIONS.includes(value);
+}
+function readBrownfieldXray(stateDb) {
+  const raw = stateDb.getMeta(BROWNFIELD_XRAY_META_KEY);
+  if (!raw)
+    return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed.schema !== "brownfield-xray@1" || !Array.isArray(parsed.areas))
+      return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function buildAndPersistXray(input) {
+  const { stateDb, codeIndexPath, indexKey } = input;
+  const files = [];
+  if (fs39.existsSync(codeIndexPath)) {
+    const codeMap = new l1Codemap2.CodeIndexCodeMap(codeIndexPath);
+    for (const filePath of codeMap.listFiles(indexKey)) {
+      const symbols = codeMap.symbolsForPath(indexKey, filePath);
+      const pageRank = codeMap.fileRank(indexKey, filePath) ?? 0;
+      files.push({
+        path: filePath,
+        symbolCount: symbols.length,
+        pageRank
+      });
+    }
+  }
+  const debt = readBaselineDebt(stateDb);
+  const componentRows = stateDb.writer.all("SELECT id, title, fields FROM nodes WHERE kind = 'component' AND status = 'active'");
+  const components = componentRows.map((row) => {
+    const fields = parseJsonRecord2(row.fields);
+    const compPath = typeof fields.path === "string" ? fields.path : void 0;
+    return {
+      id: row.id,
+      title: row.title,
+      ...compPath ? { path: compPath } : {}
+    };
+  });
+  const existingAreaRows = stateDb.writer.all("SELECT id, fields FROM nodes WHERE kind = 'arch_node' AND status = 'active'");
+  const existingDispositions = /* @__PURE__ */ new Map();
+  for (const row of existingAreaRows) {
+    const fields = parseJsonRecord2(row.fields);
+    if (fields.arch_role === "app_area" && isDisposition(fields.disposition)) {
+      existingDispositions.set(row.id, fields.disposition);
+    }
+  }
+  const testHealthInput = input.testHealth ? {
+    status: input.testHealth.buildBlocked || input.testHealth.knownFailingCount > 0 ? "broken" : input.testHealth.passingCount > 0 ? "green" : "unmeasured",
+    summary: input.testHealth.quarantineSummary
+  } : null;
+  const snapshot2 = xray.clusterAppAreas({
+    commitSha: indexKey,
+    files,
+    debt,
+    components,
+    testHealth: testHealthInput,
+    existingDispositions,
+    generatedAtMs: input.now ? input.now() : Date.now()
+  });
+  const kg = bindKnowledgeGraph5(stateDb);
+  const activeEdges = stateDb.writer.all("SELECT src, dst FROM edges WHERE type = 'documents' AND valid_to_rev IS NULL");
+  const existingEdgeKeys = new Set(activeEdges.map((e9) => `${e9.src}\0${e9.dst}`));
+  const nodes = [];
+  const edges = [];
+  for (const area of snapshot2.areas) {
+    const existing = kg.getNode(area.id);
+    const fields = {
+      basis: "observed",
+      brownfieldLayer: "today",
+      arch_role: "app_area",
+      health: area.health,
+      anomalies: area.anomalies,
+      disposition: area.disposition,
+      suggestedDisposition: area.suggestedDisposition,
+      paths: area.paths,
+      fileCount: area.fileCount,
+      symbolCount: area.symbolCount,
+      keyFiles: area.keyFiles
+    };
+    const text10 = `${area.name}: ${String(area.fileCount)} files, ${String(area.symbolCount)} symbols, health=${area.health}, anomalies=${String(area.anomalies.length)}`;
+    if (!existing) {
+      nodes.push({
+        op: "create",
+        id: area.id,
+        kind: "arch_node",
+        title: area.name,
+        text: text10,
+        status: "active",
+        fields
+      });
+    } else {
+      nodes.push({
+        op: "update",
+        id: area.id,
+        class: "clarifying",
+        title: area.name,
+        text: text10,
+        fields
+      });
+    }
+    for (const componentId of area.componentNodeIds) {
+      const edgeKey2 = `${area.id}\0${componentId}`;
+      if (!existingEdgeKeys.has(edgeKey2)) {
+        existingEdgeKeys.add(edgeKey2);
+        edges.push({
+          op: "create",
+          src: area.id,
+          type: "documents",
+          dst: componentId
+        });
+      }
+    }
+  }
+  if (nodes.length > 0 || edges.length > 0) {
+    kg.commitChangeSet({
+      origin: "research",
+      author: "brownfield-xray",
+      summary: `xray cluster ${String(snapshot2.areas.length)} app area(s)`,
+      ...nodes.length > 0 ? { nodes } : {},
+      ...edges.length > 0 ? { edges } : {}
+    });
+  }
+  const withBaseline = {
+    ...snapshot2,
+    baseline: input.baseline ?? (input.testHealth ? { status: "measured" } : { status: "skipped", reason: "no baseline test health was recorded" })
+  };
+  stateDb.setMeta(BROWNFIELD_XRAY_META_KEY, JSON.stringify(withBaseline));
+  return withBaseline;
+}
+
+// dist/rpc/combination-snapshot.js
+function readCombinationSnapshot(db, projectId) {
+  let run2;
+  try {
+    run2 = db.prepare("SELECT * FROM combination_rpc_runs WHERE project_id = ? ORDER BY updated_at_ms DESC LIMIT 1").get(projectId);
+  } catch {
+    return null;
+  }
+  if (!run2)
+    return null;
+  const runId = String(run2.run_id);
+  const all = (sql) => db.prepare(sql).all(runId);
+  const handoff = all("SELECT * FROM combination_rpc_handoffs WHERE run_id = ? ORDER BY created_at_ms DESC LIMIT 1")[0];
+  const certificate = all("SELECT * FROM combination_rpc_certificates WHERE run_id = ? ORDER BY issued_at_ms DESC LIMIT 1")[0];
+  return {
+    schema: "combination-surface@1",
+    runId,
+    projectId,
+    status: String(run2.status),
+    activeChunkId: text2(run2.active_chunk_id),
+    tier0TokensSaved: Number(run2.tier0_tokens_saved ?? 0),
+    llmTokensUsed: Number(run2.llm_tokens_used ?? 0),
+    radar: list(run2.radar_json),
+    chunks: all("SELECT * FROM combination_rpc_chunks WHERE run_id = ? ORDER BY order_index, id").map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      dependsOn: list(row.depends_on_json),
+      status: String(row.status),
+      tier0TokensSaved: Number(row.tier0_tokens_saved ?? 0),
+      llmTokensUsed: Number(row.llm_tokens_used ?? 0)
+    })),
+    findings: all("SELECT * FROM combination_rpc_findings WHERE run_id = ? ORDER BY resolved, id LIMIT 200").map((row) => ({
+      id: String(row.id),
+      category: String(row.category),
+      severity: String(row.severity),
+      title: String(row.title),
+      filePath: String(row.file_path),
+      line: typeof row.line === "number" ? row.line : null,
+      detail: String(row.detail),
+      resolved: Number(row.resolved) === 1,
+      resolution: text2(row.resolution)
+    })),
+    logs: all("SELECT * FROM combination_rpc_logs WHERE run_id = ? ORDER BY seq DESC LIMIT 100").reverse().map((row) => ({
+      seq: Number(row.seq),
+      timestampMs: Number(row.timestamp_ms),
+      level: String(row.level),
+      chunkId: text2(row.chunk_id),
+      message: String(row.message)
+    })),
+    handoff: handoff ? {
+      handoffId: String(handoff.handoff_id),
+      createdAtMs: Number(handoff.created_at_ms),
+      remainingChunks: list(handoff.remaining_chunks_json),
+      unresolvedBlockers: list(handoff.unresolved_blockers_json),
+      sha256: String(handoff.sha256),
+      exportPath: text2(handoff.export_path)
+    } : null,
+    certificate: certificate ? {
+      certificateId: String(certificate.certificate_id),
+      issuedAtMs: Number(certificate.issued_at_ms),
+      digestSha256: String(certificate.digest_sha256),
+      totalChunks: Number(certificate.total_chunks),
+      completedChunks: Number(certificate.completed_chunks),
+      unresolvedBlockers: Number(certificate.unresolved_blockers)
+    } : null
+  };
+}
+function text2(value) {
+  return typeof value === "string" ? value : null;
+}
+function list(value) {
+  try {
+    const parsed = JSON.parse(String(value ?? "[]"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+// dist/bootstrap/snapshot-sections.js
+function projectSection(summary) {
+  if (!summary)
+    return null;
+  return {
+    projectId: summary.projectId,
+    workItemId: summary.workItemId,
+    workspaceDir: summary.workspaceDir,
+    title: summary.title,
+    phase: summary.phase,
+    stateDbPath: summary.stateDbPath,
+    turnCount: summary.turnCount,
+    hasActiveCard: summary.hasActiveCard
+  };
+}
+function workSection(orchestrator, coordinator) {
+  return {
+    planning: orchestrator.isRunning(),
+    building: coordinator.isRunning,
+    lastBuild: coordinator.lastRunResult?.status ?? null
+  };
+}
+function governorSection(coordinator) {
+  const live = coordinator.isRunning ? coordinator.liveCapacity : null;
+  return {
+    level: live?.pressure ?? null,
+    thinkingCap: live?.thinkingCap ?? null,
+    executionCap: live?.executionCap ?? null
+  };
+}
+function needsSection(runtime, coordinator) {
+  return {
+    questions: ownerQuestions(runtime.stateDb).map((item2) => ({
+      id: item2.id,
+      number: item2.number,
+      kind: item2.kind,
+      question: item2.question
+    })),
+    permissions: [...coordinator.permissionRelays.values()].flatMap((relay) => relay.pendingCards())
+  };
+}
+async function buildPatchSection(sources, section) {
+  const { runtime, coordinator, orchestrator } = sources;
+  switch (section) {
+    case "project":
+      return projectSection(sources.summary);
+    case "plan":
+      return orchestrator.planSnapshotSection(runtime);
+    case "planPreview":
+      return orchestrator.planPreviewSnapshotSection(runtime);
+    case "board":
+      return readBoardProjection(sources.boardDb, coordinator.boardLive(runtime.projectId));
+    case "work":
+      return workSection(orchestrator, coordinator);
+    case "runtime":
+      return coordinator.runtimeSnapshotSection(runtime);
+    case "governor":
+      return governorSection(coordinator);
+    case "inbox":
+      return needsSection(runtime, coordinator);
+    case "models":
+      return sources.models();
+    case "steering":
+      return sources.steering.steeringSnapshotSection(runtime);
+    case "combination":
+      return readCombinationSnapshot(sources.sectionDb, runtime.projectId);
+    case "git":
+      return runtime.workspaceDir ? await sources.git(runtime.workspaceDir) : null;
+    case "xray":
+      return readBrownfieldXray(runtime.stateDb);
+  }
+}
+
+// dist/diagnostics/activity-feed.js
+init_send_chat();
+import fs40 from "node:fs";
+import path53 from "node:path";
+import { ActivityItemSchema, describeActivity } from "@ef-harness/shared-contracts";
+var ActivityFeed = class {
+  options;
+  feeds = /* @__PURE__ */ new Map();
+  constructor(options) {
+    this.options = options;
+  }
+  record(projectId, type, payload) {
+    try {
+      const draft = describeActivity(type, payload);
+      if (!draft)
+        return;
+      const feed = this.open(projectId);
+      if (!feed)
+        return;
+      const clean = {
+        ...draft,
+        text: redactChatText(draft.text),
+        ...draft.reason ? { reason: redactChatText(draft.reason) } : {},
+        ...draft.detail ? { detail: redactChatText(draft.detail) } : {}
+      };
+      const last = feed.items.at(-1);
+      if (last && last.text === clean.text && last.status === clean.status && last.taskId === clean.taskId)
+        return;
+      const item2 = { ...clean, id: feed.nextId, at: (this.options.now ?? Date.now)() };
+      feed.nextId += 1;
+      feed.items.push(item2);
+      const keep = this.options.keep ?? 2e3;
+      if (feed.items.length > keep)
+        feed.items.splice(0, feed.items.length - keep);
+      this.write(feed, item2, keep);
+      this.options.publish(projectId, item2);
+    } catch {
+    }
+  }
+  /** The newest items after `after`, oldest first. */
+  since(projectId, after = 0, limit = 500) {
+    const feed = this.open(projectId);
+    if (!feed)
+      return { items: [], latest: 0 };
+    const items = feed.items.filter((item2) => item2.id > after).slice(-Math.max(1, Math.min(limit, 2e3)));
+    return { items, latest: feed.nextId - 1 };
+  }
+  open(projectId) {
+    const file = this.options.fileFor(projectId);
+    if (!file)
+      return null;
+    const known = this.feeds.get(projectId);
+    if (known && known.file === file)
+      return known;
+    const items = [];
+    let lines2 = 0;
+    try {
+      for (const text10 of fs40.readFileSync(file, "utf8").split("\n")) {
+        if (!text10)
+          continue;
+        lines2 += 1;
+        try {
+          const parsed = ActivityItemSchema.safeParse(JSON.parse(text10));
+          if (parsed.success)
+            items.push(parsed.data);
+        } catch {
+        }
+      }
+    } catch {
+    }
+    const feed = { file, items: items.slice(-(this.options.keep ?? 2e3)), lines: lines2, nextId: (items.at(-1)?.id ?? 0) + 1 };
+    this.feeds.set(projectId, feed);
+    return feed;
+  }
+  write(feed, item2, keep) {
+    try {
+      fs40.mkdirSync(path53.dirname(feed.file), { recursive: true });
+      feed.lines += 1;
+      if (feed.lines > keep + Math.ceil(keep / 4)) {
+        fs40.writeFileSync(feed.file, `${feed.items.map((entry2) => JSON.stringify(entry2)).join("\n")}
+`, "utf8");
+        feed.lines = feed.items.length;
+      } else {
+        fs40.appendFileSync(feed.file, `${JSON.stringify(item2)}
+`, "utf8");
+      }
+    } catch {
+    }
+  }
+};
+
+// dist/cockpit/inspector-inbox.js
+import fs44 from "node:fs";
+import path58 from "node:path";
 import { SeekableLogReader } from "@ef-harness/db";
-import { humanSteps, WindowsDpapiSecretsVault as WindowsDpapiSecretsVault2 } from "@ef-harness/governor";
+import { humanSteps, WindowsDpapiSecretsVault as WindowsDpapiSecretsVault3 } from "@ef-harness/governor";
 import { KnowledgePacketSlicer as KnowledgePacketSlicer2 } from "@ef-harness/planner";
 
 // ../../packages/steering/dist/router/index.js
@@ -35823,15 +37920,15 @@ function plannedClause(input) {
     cardDecision: input.cardDecision ?? null
   };
 }
-function wholeSpan(text8) {
-  const trimmed = text8.trim();
+function wholeSpan(text10) {
+  const trimmed = text10.trim();
   if (!trimmed)
-    return { start: 0, end: text8.length };
-  const start = text8.indexOf(trimmed);
+    return { start: 0, end: text10.length };
+  const start = text10.indexOf(trimmed);
   return { start, end: start + trimmed.length };
 }
-function isShortAnswer(text8) {
-  const normalized = text8.trim().toLowerCase();
+function isShortAnswer(text10) {
+  const normalized = text10.trim().toLowerCase();
   return /^(option\s+)?\d+$/.test(normalized) || normalized === "yes" || normalized === "no" || normalized === "both";
 }
 
@@ -36032,7 +38129,7 @@ function assertNever(value) {
 }
 
 // ../../packages/steering/dist/router/database.js
-function text2(value, label) {
+function text3(value, label) {
   if (typeof value !== "string")
     throw new RouterInputError(`${label} is not text`);
   return value;
@@ -36101,8 +38198,8 @@ var RouterStore = class _RouterStore {
     const connection = adaptKnowledge(db);
     this.graph = new KnowledgeGraphRepo(connection, knowledgeLoadQueryCatalog(connection, readQueriesSql()));
   }
-  static open(path114) {
-    return new _RouterStore(openSteeringState(path114));
+  static open(path120) {
+    return new _RouterStore(openSteeringState(path120));
   }
   get database() {
     return this.db;
@@ -36295,8 +38392,8 @@ var RouterStore = class _RouterStore {
     return {
       draftId,
       capturedAt: integer(row.captured_at, "captured_at"),
-      focus: parseFocusJson(text2(row.focus_json, "focus_json")),
-      liveFocus: parseFocusJson(text2(row.live_focus_json, "live_focus_json")),
+      focus: parseFocusJson(text3(row.focus_json, "focus_json")),
+      liveFocus: parseFocusJson(text3(row.live_focus_json, "live_focus_json")),
       confirmationRequired: integer(row.confirmation_required, "confirmation_required") === 1
     };
   }
@@ -36388,7 +38485,7 @@ var RouterStore = class _RouterStore {
   }
   listOutboxIds() {
     const rows = this.db.prepare(`SELECT id FROM outbox ORDER BY seq ASC`).all();
-    return rows.map((row) => text2(row.id, "id"));
+    return rows.map((row) => text3(row.id, "id"));
   }
   setStatus(messageId, status2) {
     this.db.prepare(`UPDATE user_messages SET status = :status WHERE message_id = :id`).run({
@@ -36415,26 +38512,26 @@ function safety(clause) {
   }
 }
 function mapMessage(row) {
-  const origin = text2(row.origin, "origin");
+  const origin = text3(row.origin, "origin");
   if (!MESSAGE_ORIGINS.includes(origin)) {
     throw new RouterInputError(`stored origin ${origin} is unknown`);
   }
-  const focusRaw = text2(row.focus_json, "focus_json");
+  const focusRaw = text3(row.focus_json, "focus_json");
   const focusParsed = parseJson2(focusRaw);
   const explicitRaw = textOrNull(row.explicit_action_json);
   const clarificationRaw = textOrNull(row.clarification_json);
   return {
     msgSeq: integer(row.msg_seq, "msg_seq"),
-    messageId: text2(row.message_id, "message_id"),
+    messageId: text3(row.message_id, "message_id"),
     origin,
-    text: text2(row.text, "text"),
+    text: text3(row.text, "text"),
     draftId: textOrNull(row.draft_id),
     inputStartedAt: integerOrNull(row.input_started_at),
     focus: focusParsed === null ? null : parseFocusJson(focusRaw),
     receivedAt: integer(row.received_at, "received_at"),
     explicitAction: explicitRaw ? parseJson2(explicitRaw) : null,
     confirmationRequired: integer(row.confirmation_required, "confirmation_required") === 1,
-    status: text2(row.status, "status"),
+    status: text3(row.status, "status"),
     fastPath: integer(row.fast_path, "fast_path") === 1,
     routerInvoked: integer(row.router_invoked, "router_invoked") === 1,
     providerCalls: integer(row.provider_calls, "provider_calls"),
@@ -36446,27 +38543,27 @@ function mapClause(row) {
   const control = textOrNull(row.control_kind);
   const decision = textOrNull(row.card_decision);
   return {
-    messageId: text2(row.message_id, "message_id"),
-    clauseId: text2(row.clause_id, "clause_id"),
+    messageId: text3(row.message_id, "message_id"),
+    clauseId: text3(row.clause_id, "clause_id"),
     clauseIndex: integer(row.clause_index, "clause_index"),
     executionIndex: integer(row.execution_index, "execution_index"),
-    clauseText: text2(row.clause_text, "clause_text"),
+    clauseText: text3(row.clause_text, "clause_text"),
     span: {
       start: integer(row.span_start, "span_start"),
       end: integer(row.span_end, "span_end")
     },
-    intentType: text2(row.intent_type, "intent_type"),
-    routerIntent: text2(row.router_intent, "router_intent"),
-    targetCandidateIds: parseStringArray(text2(row.target_ids_json, "target_ids_json")),
-    confidence: text2(row.confidence, "confidence"),
-    alternateReadings: parseStringArray(text2(row.alternate_readings_json, "alternate_readings_json")),
+    intentType: text3(row.intent_type, "intent_type"),
+    routerIntent: text3(row.router_intent, "router_intent"),
+    targetCandidateIds: parseStringArray(text3(row.target_ids_json, "target_ids_json")),
+    confidence: text3(row.confidence, "confidence"),
+    alternateReadings: parseStringArray(text3(row.alternate_readings_json, "alternate_readings_json")),
     needsClarification: integer(row.needs_clarification, "needs_clarification") === 1,
     routerConfidence: realOrNull(row.router_confidence) ?? 0,
     optionsVersion: integerOrNull(row.options_version),
-    dependsOnClauseIds: parseStringArray(text2(row.depends_on_json, "depends_on_json")),
+    dependsOnClauseIds: parseStringArray(text3(row.depends_on_json, "depends_on_json")),
     control: control === "stop" || control === "pause" ? control : null,
     cardDecision: decision === "approve" || decision === "reject" ? decision : null,
-    status: text2(row.status, "status"),
+    status: text3(row.status, "status"),
     resultDetail: textOrNull(row.result_detail)
   };
 }
@@ -36491,7 +38588,7 @@ function parseFocusJson(encoded) {
   }
   if (typeof row.activeTab !== "string")
     throw new RouterInputError("activeTab is required");
-  if (!Array.isArray(row.selectedCanvasNodeIds) || row.selectedCanvasNodeIds.some((item) => typeof item !== "string")) {
+  if (!Array.isArray(row.selectedCanvasNodeIds) || row.selectedCanvasNodeIds.some((item2) => typeof item2 !== "string")) {
     throw new RouterInputError("selectedCanvasNodeIds must be a string array");
   }
   if (row.openQuestionCardId !== null && typeof row.openQuestionCardId !== "string") {
@@ -36521,7 +38618,7 @@ function parseFocusJson(encoded) {
 }
 function parseStringArray(encoded) {
   const value = parseJson2(encoded);
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+  if (!Array.isArray(value) || value.some((item2) => typeof item2 !== "string")) {
     throw new RouterInputError("expected a string array");
   }
   return value;
@@ -36544,17 +38641,17 @@ function catalogFields(node) {
   return fields;
 }
 function catalogView(row) {
-  const fields = parseJson2(text2(row.fields, "fields"));
+  const fields = parseJson2(text3(row.fields, "fields"));
   const record = typeof fields === "object" && fields !== null && !Array.isArray(fields) ? fields : {};
-  const kind = typeof record.catalogKind === "string" ? record.catalogKind : text2(row.kind, "kind");
-  const status2 = typeof record.catalogStatus === "string" ? record.catalogStatus : text2(row.status, "status");
-  const aliases = Array.isArray(record.aliases) && record.aliases.every((item) => typeof item === "string") ? record.aliases : [];
+  const kind = typeof record.catalogKind === "string" ? record.catalogKind : text3(row.kind, "kind");
+  const status2 = typeof record.catalogStatus === "string" ? record.catalogStatus : text3(row.status, "status");
+  const aliases = Array.isArray(record.aliases) && record.aliases.every((item2) => typeof item2 === "string") ? record.aliases : [];
   return {
     nid: integer(row.nid, "nid"),
-    id: text2(row.id, "id"),
+    id: text3(row.id, "id"),
     kind,
-    title: text2(row.title, "title"),
-    text: text2(row.text, "text"),
+    title: text3(row.title, "title"),
+    text: text3(row.text, "text"),
     status: status2,
     featureId: textOrNull(row.feature),
     aliases,
@@ -36593,13 +38690,13 @@ function adaptKnowledge(db) {
 
 // ../../packages/steering/dist/router/prompt.js
 var ROUTER_V1_INSTRUCTION = "Split the message into clauses. For each clause, choose one intent and, if it changes something, one target from the candidate cards only. A selected box or focused question is the default target unless the clause clearly names another. If two targets fit, set needs_clarification. Never invent targets. A clause that only asks for information is a question, even if it mentions a change. When two or more real targets fit and none was focused at input start, return confidence ambiguous so the kernel can record alternateReadings and hand the clause to the multi-interpretation hold path. Closed router intents are question, change, correct_evidence, add, remove, explain_impact, new_feature, and control.";
-function estimateTokens2(text8) {
-  if (text8.length === 0)
+function estimateTokens2(text10) {
+  if (text10.length === 0)
     return 0;
-  return Math.ceil(text8.length / 4);
+  return Math.ceil(text10.length / 4);
 }
-function escapeProvenance(text8) {
-  return text8.replaceAll("</data", "&lt;/data").replaceAll("</instruction", "&lt;/instruction").replaceAll("<instruction", "&lt;instruction");
+function escapeProvenance(text10) {
+  return text10.replaceAll("</data", "&lt;/data").replaceAll("</instruction", "&lt;/instruction").replaceAll("<instruction", "&lt;instruction");
 }
 function renderRouterPrompt(input) {
   const publicCards = input.cards.map((card) => ({
@@ -36748,9 +38845,9 @@ var RouterShortlistRetriever = class {
 };
 function fitBudget(cards, messageText, focus) {
   const fitted = [...cards];
-  const tokensOf = (list) => estimateTokens2(renderRouterPrompt({
+  const tokensOf = (list2) => estimateTokens2(renderRouterPrompt({
     messageText,
-    cards: list,
+    cards: list2,
     focus,
     previousTargets: [],
     repair: null
@@ -36836,21 +38933,21 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "include",
   "please"
 ]);
-function contentTokens(text8) {
-  const tokens = text8.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length >= 3 && !STOP_WORDS.has(token) && !/^\d+$/.test(token));
+function contentTokens(text10) {
+  const tokens = text10.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length >= 3 && !STOP_WORDS.has(token) && !/^\d+$/.test(token));
   return [...new Set(tokens)];
 }
-function identifierNeedles(text8) {
-  const found = text8.match(/\b[A-Za-z]+-[A-Za-z0-9]+\b/g) ?? [];
+function identifierNeedles(text10) {
+  const found = text10.match(/\b[A-Za-z]+-[A-Za-z0-9]+\b/g) ?? [];
   return [...new Set(found)];
 }
 
 // ../../packages/steering/dist/router/decompose.js
-function splitClauseSpans(text8) {
-  const sentences = splitBy(text8, /(?<=[.?!])\s+/g);
+function splitClauseSpans(text10) {
+  const sentences = splitBy(text10, /(?<=[.?!])\s+/g);
   const parts = [];
   for (const sentence of sentences) {
-    const relative = text8.slice(sentence.start, sentence.end);
+    const relative = text10.slice(sentence.start, sentence.end);
     const pieces = splitBy(relative, /\s*,\s*also\s+|\s*,\s*and\s+|\s+also\s+|\s+and\s+|;\s+/gi);
     for (const piece of pieces) {
       parts.push({ start: sentence.start + piece.start, end: sentence.start + piece.end });
@@ -36894,11 +38991,11 @@ function planMessage(input) {
   }
   return inheritPronouns(planned);
 }
-function clausesFromRouterV1(text8, value) {
+function clausesFromRouterV1(text10, value) {
   if ("blocked" in value)
     return [];
   return value.clauses.map((clause) => {
-    const clauseText = text8.slice(clause.span.start, clause.span.end);
+    const clauseText = text10.slice(clause.span.start, clause.span.end);
     const intentType = intentTypeFor(clause.intent, clauseText);
     const ambiguous = clause.needs_clarification || clause.confidence < 0.55;
     return plannedClause({
@@ -37048,7 +39145,7 @@ function inheritPronouns(clauses) {
       };
     }
     if (/\bthem\b/i.test(clause.clauseText)) {
-      const added = earlier.find((item) => item.intentType === "add_new_feature");
+      const added = earlier.find((item2) => item2.intentType === "add_new_feature");
       if (added) {
         return { ...clause, dependsOnClauseIds: [`#${earlier.indexOf(added)}`] };
       }
@@ -37072,11 +39169,11 @@ function kindOf(clauseText) {
     return "query";
   return "drop";
 }
-function withoutQuotes(text8) {
-  return text8.replace(/["“”][^"“”]*["“”]/g, " ");
+function withoutQuotes(text10) {
+  return text10.replace(/["“”][^"“”]*["“”]/g, " ");
 }
-function isGlobalControl(text8) {
-  const normalized = text8.trim().replace(/\s+/g, " ").replace(/[.!?]+$/g, "").toLowerCase();
+function isGlobalControl(text10) {
+  const normalized = text10.trim().replace(/\s+/g, " ").replace(/[.!?]+$/g, "").toLowerCase();
   return normalized === "stop" || normalized === "stop everything" || normalized === "abort" || normalized === "pause build" || normalized === "stop the build" || normalized === "pause the build";
 }
 function namesCard(lowered, card) {
@@ -37095,23 +39192,23 @@ function focusIds2(focus) {
     return [];
   return [focus.focusedFeatureId, focus.inspectedTaskId, ...focus.selectedCanvasNodeIds].filter((id) => typeof id === "string" && id.length > 0);
 }
-function splitBy(text8, pattern2) {
+function splitBy(text10, pattern2) {
   const expression = new RegExp(pattern2.source, pattern2.flags.includes("g") ? pattern2.flags : `${pattern2.flags}g`);
   const parts = [];
   let cursor2 = 0;
-  for (const match of text8.matchAll(expression)) {
+  for (const match of text10.matchAll(expression)) {
     const at2 = match.index ?? 0;
-    pushTrimmed(parts, text8, cursor2, at2);
+    pushTrimmed(parts, text10, cursor2, at2);
     cursor2 = at2 + match[0].length;
   }
-  pushTrimmed(parts, text8, cursor2, text8.length);
-  if (parts.length === 0 && text8.trim()) {
-    return [wholeSpan(text8)];
+  pushTrimmed(parts, text10, cursor2, text10.length);
+  if (parts.length === 0 && text10.trim()) {
+    return [wholeSpan(text10)];
   }
   return parts;
 }
-function pushTrimmed(parts, text8, from, to) {
-  const raw = text8.slice(from, to);
+function pushTrimmed(parts, text10, from, to) {
+  const raw = text10.slice(from, to);
   if (!raw.trim())
     return;
   const lead = raw.length - raw.trimStart().length;
@@ -37359,9 +39456,9 @@ function classifyFastPath(input) {
   const started = performance.now();
   const action = input.explicitAction;
   const span = wholeSpan(input.text);
-  const clauses = (list) => ({
+  const clauses = (list2) => ({
     kind: "clauses",
-    clauses: list,
+    clauses: list2,
     classifyMs: performance.now() - started
   });
   const confirm = () => ({ kind: "confirm_focus", classifyMs: performance.now() - started });
@@ -37429,18 +39526,18 @@ function classifyFastPath(input) {
   }
   return miss();
 }
-function controlClause(text8, span, control) {
+function controlClause(text10, span, control) {
   return plannedClause({
-    clauseText: text8.trim() || control,
+    clauseText: text10.trim() || control,
     span,
     intentType: "stop_control",
     routerIntent: "control",
     control
   });
 }
-function answerClause(text8, span, targetId, optionsVersion) {
+function answerClause(text10, span, targetId, optionsVersion) {
   return plannedClause({
-    clauseText: text8,
+    clauseText: text10,
     span,
     intentType: "answer_question",
     routerIntent: "question",
@@ -37448,16 +39545,16 @@ function answerClause(text8, span, targetId, optionsVersion) {
     optionsVersion
   });
 }
-function normalizePhrase(text8) {
-  return text8.trim().replace(/\s+/g, " ").replace(/[.!]+$/g, "").toLowerCase();
+function normalizePhrase(text10) {
+  return text10.trim().replace(/\s+/g, " ").replace(/[.!]+$/g, "").toLowerCase();
 }
-function hasQuotation(text8) {
-  return /["“”']/.test(text8);
+function hasQuotation(text10) {
+  return /["“”']/.test(text10);
 }
-function isPureQuery(text8) {
-  if (/\b(change|make|set|add|stop|pause|edit|switch|export)\b/i.test(text8))
+function isPureQuery(text10) {
+  if (/\b(change|make|set|add|stop|pause|edit|switch|export)\b/i.test(text10))
     return false;
-  return /\?/.test(text8) || /^(how|what|when|where|why|who|did)\b/i.test(text8.trim());
+  return /\?/.test(text10) || /^(how|what|when|where|why|who|did)\b/i.test(text10.trim());
 }
 
 // ../../packages/steering/dist/router/focus.js
@@ -37681,7 +39778,7 @@ function parseBlocked(value, errors) {
   }
   let missing2;
   if (value.missing_ids !== void 0) {
-    if (!Array.isArray(value.missing_ids) || value.missing_ids.some((item) => typeof item !== "string" || item.trim() === "")) {
+    if (!Array.isArray(value.missing_ids) || value.missing_ids.some((item2) => typeof item2 !== "string" || item2.trim() === "")) {
       errors.push("blocked.missing_ids must be an array of ids");
       return null;
     }
@@ -37919,26 +40016,26 @@ var SteeringMessageRouter = class {
       fastPathMs: null
     });
   }
-  async gateModel(text8, cards, focus, previousTargets, allowed) {
+  async gateModel(text10, cards, focus, previousTargets, allowed) {
     if (!this.model.usesProvider) {
-      const clauses = planMessage({ text: text8, cards, focus, previousTargets });
+      const clauses = planMessage({ text: text10, cards, focus, previousTargets });
       await completeOfflineRouter(toRouterV1(clauses));
       return { ok: true, clauses };
     }
-    const firstPrompt = this.prompt(text8, cards, focus, previousTargets, null);
+    const firstPrompt = this.prompt(text10, cards, focus, previousTargets, null);
     const first = await this.invoke(firstPrompt);
-    const firstDecision = this.judge(first, text8, allowed);
+    const firstDecision = this.judge(first, text10, allowed);
     if (firstDecision.ok)
       return { ok: true, clauses: firstDecision.clauses };
     if (firstDecision.reason === "router_blocked") {
       return { ok: false, reason: "router_blocked", errors: firstDecision.errors };
     }
-    const repair = this.prompt(text8, cards, focus, previousTargets, {
+    const repair = this.prompt(text10, cards, focus, previousTargets, {
       attempt: 1,
       errors: firstDecision.errors
     });
     const second = await this.invoke(repair);
-    const secondDecision = this.judge(second, text8, allowed);
+    const secondDecision = this.judge(second, text10, allowed);
     if (secondDecision.ok)
       return { ok: true, clauses: secondDecision.clauses };
     return {
@@ -37947,9 +40044,9 @@ var SteeringMessageRouter = class {
       errors: secondDecision.errors
     };
   }
-  prompt(text8, cards, focus, previousTargets, repair) {
+  prompt(text10, cards, focus, previousTargets, repair) {
     const rendered = renderRouterPrompt({
-      messageText: text8,
+      messageText: text10,
       cards,
       focus,
       previousTargets,
@@ -37968,8 +40065,8 @@ var SteeringMessageRouter = class {
       return this.model.completeAsync(prompt);
     return this.model.complete(prompt);
   }
-  judge(value, text8, allowed) {
-    const parsed = parseRouterV1(value, text8.length);
+  judge(value, text10, allowed) {
+    const parsed = parseRouterV1(value, text10.length);
     if (!parsed.ok)
       return { ok: false, reason: "invalid_target", errors: [...parsed.errors] };
     if (isBlockedExit(parsed.value)) {
@@ -37983,7 +40080,7 @@ var SteeringMessageRouter = class {
         errors: foreign.map((id) => `target ${id} is outside the shortlist`)
       };
     }
-    return { ok: true, clauses: clausesFromRouterV1(text8, parsed.value) };
+    return { ok: true, clauses: clausesFromRouterV1(text10, parsed.value) };
   }
   async persistAndExecute(messageId, clauses, meta) {
     this.store.transaction(() => {
@@ -38367,8 +40464,8 @@ import { createHash as createHash18 } from "node:crypto";
 function sha256Text(value) {
   return createHash18("sha256").update(value).digest("hex");
 }
-function normalizeTopic(text8) {
-  return text8.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+function normalizeTopic(text10) {
+  return text10.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
 }
 function questionKey(input) {
   if (input.scopeId !== void 0 && input.scopeId.length > 0 && input.criterionId !== void 0 && input.criterionId.length > 0) {
@@ -38385,8 +40482,8 @@ function whyThisMatters(count) {
 function staleHeadline(settledBy) {
   return `This question was already resolved by ${settledBy} \u2014 Keep ${settledBy} or Change to your new reply?`;
 }
-function concreteOptions(text8, kind, supplied, recommendedOptionId) {
-  const labels = supplied !== void 0 && supplied.length > 0 ? supplied : defaultLabels(text8, kind);
+function concreteOptions(text10, kind, supplied, recommendedOptionId) {
+  const labels = supplied !== void 0 && supplied.length > 0 ? supplied : defaultLabels(text10, kind);
   if (labels.length === 0)
     throw new InvalidQuestionError("A question card needs at least one option.");
   const options = labels.map((label, index) => ({
@@ -38400,16 +40497,16 @@ function concreteOptions(text8, kind, supplied, recommendedOptionId) {
   const recommended = recommendedOptionId !== void 0 && options.some((option) => option.id === recommendedOptionId) ? recommendedOptionId : first.id;
   return { options, recommendedOptionId: recommended };
 }
-function defaultLabels(text8, kind) {
+function defaultLabels(text10, kind) {
   if (kind === "approval")
     return ["Approve the requested action", "Deny the requested action"];
   if (kind === "secret")
     return ["Provide the secret for this project", "Leave the secret unset"];
   if (kind === "human_step")
     return ["I completed the human step", "I cannot complete it yet"];
-  if (/date format/i.test(text8))
+  if (/date format/i.test(text10))
     return ["ISO 8601 (YYYY-MM-DD)", "Locale short date"];
-  if (/^\s*should\b/i.test(text8))
+  if (/^\s*should\b/i.test(text10))
     return ["Yes", "No"];
   if (kind === "advisory")
     return ["Noted", "Dismiss"];
@@ -38428,7 +40525,7 @@ function replyText(card, reply) {
 }
 function resolveReplyText(card, reply) {
   if (reply.optionId !== void 0) {
-    const option = card.options.find((item) => item.id === reply.optionId);
+    const option = card.options.find((item2) => item2.id === reply.optionId);
     if (option)
       return option.label;
   }
@@ -38444,10 +40541,10 @@ function repliesAgree(card, reply) {
   if (reply.optionId !== void 0 && card.settledOptionId !== null && reply.optionId === card.settledOptionId) {
     return true;
   }
-  const text8 = resolveReplyText(card, reply);
-  if (text8 === null)
+  const text10 = resolveReplyText(card, reply);
+  if (text10 === null)
     return false;
-  return normalizeTopic(text8) === normalizeTopic(card.settledAnswer);
+  return normalizeTopic(text10) === normalizeTopic(card.settledAnswer);
 }
 
 // ../../packages/steering/dist/question-arbiter/database.js
@@ -38674,15 +40771,15 @@ var QuestionQueueStore = class {
     return pendingId;
   }
   getPending(pendingId) {
-    return readJson(this.db, PENDING, []).find((item) => item.pendingId === pendingId) ?? null;
+    return readJson(this.db, PENDING, []).find((item2) => item2.pendingId === pendingId) ?? null;
   }
   setPendingDisposition(pendingId, disposition) {
     const pending = readJson(this.db, PENDING, []);
     const index = pending.findIndex((row) => row.pendingId === pendingId);
-    const item = pending[index];
-    if (!item)
+    const item2 = pending[index];
+    if (!item2)
       throw new QuestionTransactionError(`Pending reply ${pendingId} does not exist.`);
-    pending[index] = { ...item, disposition };
+    pending[index] = { ...item2, disposition };
     writeJson(this.db, PENDING, pending);
   }
   registerFact(draft) {
@@ -39898,7 +41995,7 @@ var ReconciledActionQueue = class {
       if (!action.matchId || !confirmation.verifyMatchIds.includes(action.matchId)) {
         return skip(action.type, "not_confirmed");
       }
-      const match = report.commitAnswered.find((item) => item.matchId === action.matchId);
+      const match = report.commitAnswered.find((item2) => item2.matchId === action.matchId);
       if (match?.questionId)
         this.store.closeQuestions([match.questionId]);
       if (match?.taskId)
@@ -40141,7 +42238,7 @@ function detectCommitAnsweredQuestions(input) {
     }
   }
   for (const question of activeQuestions) {
-    if (recaps.some((item) => item.questionId === question.id))
+    if (recaps.some((item2) => item2.questionId === question.id))
       continue;
     if (!question.decisionContext)
       continue;
@@ -40162,7 +42259,7 @@ function pushRecaps(recaps, questions, commit, taskId) {
   for (const question of questions) {
     if (!question.decisionContext)
       continue;
-    if (recaps.some((item) => item.questionId === question.id))
+    if (recaps.some((item2) => item2.questionId === question.id))
       continue;
     const file = question.targetFiles.find((target) => commit.files.some((changed) => pathsMatch(changed, target))) ?? null;
     if (!file && taskId === null && !questionMatchesCommit(question, commit))
@@ -40357,7 +42454,7 @@ function createSpendLedger() {
 import { spawnSync as spawnSync6 } from "node:child_process";
 import { createHash as createHash19 } from "node:crypto";
 import { existsSync, readdirSync as readdirSync2, readFileSync, statfsSync, statSync } from "node:fs";
-import path50 from "node:path";
+import path54 from "node:path";
 function createJournal() {
   const commands = [];
   return {
@@ -40431,7 +42528,7 @@ function createNodeGitInspector(runner) {
         const originMain = gitOk2(runner, snapshot2.projectRoot, ["rev-parse", "--verify", "--quiet", "origin/main"]);
         const dirty = parsePorcelain(gitOk2(runner, snapshot2.projectRoot, ["status", "--porcelain=v1", "-uall"]) ?? "");
         const commits = readCommitsSince(runner, snapshot2.projectRoot, snapshot2.recordedHead, originMain);
-        const lockPath = path50.join(snapshot2.projectRoot, ".git", "index.lock");
+        const lockPath = path54.join(snapshot2.projectRoot, ".git", "index.lock");
         let indexLockMtimeMs = null;
         if (existsSync(lockPath))
           indexLockMtimeMs = statSync(lockPath).mtimeMs;
@@ -40457,7 +42554,7 @@ function createNodeGitInspector(runner) {
   };
 }
 function unreadableRepo(projectRoot, message) {
-  const lockPath = path50.join(projectRoot, ".git", "index.lock");
+  const lockPath = path54.join(projectRoot, ".git", "index.lock");
   let indexLockMtimeMs = null;
   if (existsSync(lockPath))
     indexLockMtimeMs = statSync(lockPath).mtimeMs;
@@ -40535,7 +42632,7 @@ function auditSlot(runner, slot) {
       indexLockMtimeMs: null
     };
   }
-  const lockPath = path50.join(slot.path, ".git", "index.lock");
+  const lockPath = path54.join(slot.path, ".git", "index.lock");
   const lockPresent = existsSync(lockPath);
   const liveHead = gitOk2(runner, slot.path, ["rev-parse", "HEAD"]);
   let state = "present";
@@ -40555,7 +42652,7 @@ function auditSlot(runner, slot) {
 function createFileViewScanner() {
   return {
     scan(projectRoot) {
-      const dir = path50.join(projectRoot, ".harness", "views");
+      const dir = path54.join(projectRoot, ".harness", "views");
       if (!existsSync(dir))
         return [];
       const found = [];
@@ -40567,14 +42664,14 @@ function createFileViewScanner() {
 }
 function walkMarkdown(root, current, found) {
   for (const entry2 of readdirSync2(current, { withFileTypes: true })) {
-    const full = path50.join(current, entry2.name);
+    const full = path54.join(current, entry2.name);
     if (entry2.isDirectory()) {
       walkMarkdown(root, full, found);
       continue;
     }
     if (!entry2.isFile() || !entry2.name.endsWith(".md"))
       continue;
-    const relative = path50.relative(root, full).replaceAll("\\", "/");
+    const relative = path54.relative(root, full).replaceAll("\\", "/");
     const sha2564 = createHash19("sha256").update(readFileSync(full)).digest("hex");
     found.push({ path: `.harness/views/${relative}`, sha256: sha2564 });
   }
@@ -40583,8 +42680,8 @@ function createFileLockHasher() {
   return {
     hash(projectRoot) {
       return {
-        packageJson: hashFile(path50.join(projectRoot, "package.json")),
-        pnpmLock: hashFile(path50.join(projectRoot, "pnpm-lock.yaml"))
+        packageJson: hashFile(path54.join(projectRoot, "package.json")),
+        pnpmLock: hashFile(path54.join(projectRoot, "pnpm-lock.yaml"))
       };
     }
   };
@@ -40602,11 +42699,11 @@ function createDiskHeadroomPort() {
       }
       try {
         const stats = statfsSync(projectRoot, { bigint: false });
-        const freeBytes = stats.bavail * stats.bsize;
-        const ok = freeBytes >= FIVE_GIBIBYTES;
+        const freeBytes2 = stats.bavail * stats.bsize;
+        const ok = freeBytes2 >= FIVE_GIBIBYTES;
         return {
           ok,
-          freeBytes,
+          freeBytes: freeBytes2,
           detail: ok ? "disk headroom ok" : "Low disk headroom \xE2\u20AC\u201D free space is below 5 GB"
         };
       } catch {
@@ -40762,7 +42859,7 @@ var ColdOpenReconciler = class {
     const views = folderMissing ? [] : this.ports.views.scan(snapshot2.projectRoot);
     const lockfiles = folderMissing ? { packageJson: null, pnpmLock: null } : this.ports.lockfiles.hash(snapshot2.projectRoot);
     const disk = folderMissing ? { ok: false, freeBytes: 0, detail: PROJECT_FOLDER_MOVED } : this.ports.disk.inspect(snapshot2.projectRoot);
-    const connections = snapshot2.connections.map((item) => this.ports.connections.observe(item, input.nowIso));
+    const connections = snapshot2.connections.map((item2) => this.ports.connections.observe(item2, input.nowIso));
     const cliLive = this.ports.clis.current();
     const humanResults = snapshot2.humanSteps.filter((step) => step.status === "pending" || step.status === "failed").map((step) => ({ step, result: this.ports.humanSteps.reprobe(step) }));
     const orphans = snapshot2.attempts.filter((attempt) => attempt.status === "WORKING" && !workingProcessAlive(attempt, processes.isAlive(attempt.pid ?? -1)));
@@ -40776,7 +42873,7 @@ var ColdOpenReconciler = class {
     const staleContextReminder = awayMs !== null && awayMs > SEVEN_DAYS_MS ? STALE_CONTEXT_REMINDER : null;
     const sleepMs = input.sleepMinutes === null ? null : input.sleepMinutes * 60 * 1e3;
     const wakeNote = input.reopen === "wake" && sleepMs !== null && ((input.sleepMinutes ?? 0) > 30 || input.offline) ? wakeHoldNote(sleepMs, input.offline) : null;
-    const autoVerified = humanResults.filter((item) => item.result.status === "verified" && item.step.status !== "verified").map((item) => item.step.id);
+    const autoVerified = humanResults.filter((item2) => item2.result.status === "verified" && item2.step.status !== "verified").map((item2) => item2.step.id);
     const viewChanges = viewDrift(snapshot2.viewHashes, views);
     const cliDrift = diffClis(snapshot2.cliVersions, cliLive);
     const actions = propose({
@@ -40960,17 +43057,17 @@ var ColdOpenReconciler = class {
       });
     }
     const humanFindings = [];
-    for (const item of humanResults) {
-      if (item.result.status === "verified") {
+    for (const item2 of humanResults) {
+      if (item2.result.status === "verified") {
         humanFindings.push({
           code: "human_step_verified",
-          message: `${item.step.label} \u2014 verified`,
+          message: `${item2.step.label} \u2014 verified`,
           attention: false
         });
       } else {
         humanFindings.push({
           code: "human_step_open",
-          message: `${item.step.label} is still ${item.result.status}`,
+          message: `${item2.step.label} is still ${item2.result.status}`,
           attention: true
         });
       }
@@ -41003,7 +43100,7 @@ var ColdOpenReconciler = class {
       ["human_steps_questions", humanFindings]
     ]);
     const dirty = liveRepo?.dirtyFiles.length ? true : false;
-    const drifted = folderMissing || !snapshot2.walOk || !integrationHeadMatches || orphans.length > 0 || worktrees.some((slot) => slot.state !== "present") || Boolean(branchPrompt) || dirty || (liveRepo?.commits.length ?? 0) > 0 || Boolean(liveRepo && snapshot2.recordedOriginMain && liveRepo.originMainHead && liveRepo.originMainHead !== snapshot2.recordedOriginMain) || viewChanges.length > 0 || lockfileDrift || connections.some((item) => item.tokenExpired || item.expiresInDays !== null && item.expiresInDays <= 7) || cliDrift.length > 0 || detected.matches.length > 0 || !disk.ok && !folderMissing && disk.freeBytes >= 0 || lockDecisions.length > 0;
+    const drifted = folderMissing || !snapshot2.walOk || !integrationHeadMatches || orphans.length > 0 || worktrees.some((slot) => slot.state !== "present") || Boolean(branchPrompt) || dirty || (liveRepo?.commits.length ?? 0) > 0 || Boolean(liveRepo && snapshot2.recordedOriginMain && liveRepo.originMainHead && liveRepo.originMainHead !== snapshot2.recordedOriginMain) || viewChanges.length > 0 || lockfileDrift || connections.some((item2) => item2.tokenExpired || item2.expiresInDays !== null && item2.expiresInDays <= 7) || cliDrift.length > 0 || detected.matches.length > 0 || !disk.ok && !folderMissing && disk.freeBytes >= 0 || lockDecisions.length > 0;
     const pendingWork = input.buildWasInProgress || snapshot2.remainingTasks.length > 0 || snapshot2.parkedTasks.length > 0 || snapshot2.questions.length > 0 || snapshot2.failedTasks.length > 0 || snapshot2.humanSteps.some((step) => step.status !== "verified") || snapshot2.attempts.some((attempt) => attempt.status === "WORKING");
     const untouched = reopen === "first_open" && !input.forceHold && !input.buildWasInProgress && !pendingWork && !drifted && !input.repoChanged && !input.networkChanged && !input.offline;
     gate.open({
@@ -41033,18 +43130,18 @@ var ColdOpenReconciler = class {
       ...branchPrompt ? [branchPrompt] : [],
       ...liveRepo && liveRepo.dirtyFiles.length > 0 ? [`Uncommitted files: ${liveRepo.dirtyFiles.join(", ")}`] : [],
       ...liveRepo ? liveRepo.commits.map((commit) => commit.kind === "upstream" ? `Pulled upstream commit ${commit.sha.slice(0, 7)} ${commit.subject}` : `New manual commit ${commit.sha.slice(0, 7)} ${commit.subject}`) : [],
-      ...viewFindings.filter((item) => item.attention).map((item) => item.message),
+      ...viewFindings.filter((item2) => item2.attention).map((item2) => item2.message),
       ...lockfilePrompts,
       ...allowanceMessages,
-      ...connectionFindings.filter((item) => item.code === "oauth_expired" || item.code === "oauth_expiring" || item.code === "five_hour_reset" || item.code === "cli_version_drift").map((item) => item.message),
-      ...humanResults.filter((item) => item.result.status === "verified").map((item) => `${item.step.label} \u2014 verified`),
+      ...connectionFindings.filter((item2) => item2.code === "oauth_expired" || item2.code === "oauth_expiring" || item2.code === "five_hour_reset" || item2.code === "cli_version_drift").map((item2) => item2.message),
+      ...humanResults.filter((item2) => item2.result.status === "verified").map((item2) => `${item2.step.label} \u2014 verified`),
       ...detected.matches.flatMap((match) => match.offers),
-      ...detected.retired.map((item) => item.note),
-      ...detected.recaps.map((item) => item.recap),
+      ...detected.retired.map((item2) => item2.note),
+      ...detected.recaps.map((item2) => item2.recap),
       ...staleContextReminder ? [staleContextReminder] : [],
       ...!disk.ok && !folderMissing && disk.freeBytes >= 0 ? [disk.detail] : [],
       ...lockDecisions.map((lock) => lock.safe ? `Stale .git/index.lock can be removed safely (${lock.lockPath})` : lock.reason),
-      ...repoFindings.filter((item) => item.code === "origin_main_moved").map((item) => item.message)
+      ...repoFindings.filter((item2) => item2.code === "origin_main_moved").map((item2) => item2.message)
     ];
     if (showWelcome && whatChanged.length === 0)
       whatChanged.push("Nothing changed while you were away");
@@ -41136,7 +43233,7 @@ function hashesDrifted(recorded, live) {
 function allowanceLines(snapshot2, observations) {
   const lines2 = [];
   for (const observation of observations) {
-    const recorded = snapshot2.connections.find((item) => item.provider === observation.provider);
+    const recorded = snapshot2.connections.find((item2) => item2.provider === observation.provider);
     const label = recorded?.allowanceLabel ?? observation.provider;
     const dropped = recorded?.previousUsedPercent !== null && recorded?.previousUsedPercent !== void 0 && recorded.previousUsedPercent >= 100 && observation.usedPercent === 0;
     if (observation.allowanceReset || observation.weeklyReset || dropped) {
@@ -41147,7 +43244,7 @@ function allowanceLines(snapshot2, observations) {
   return lines2;
 }
 function labelFor(snapshot2, provider) {
-  return snapshot2.connections.find((item) => item.provider === provider)?.allowanceLabel ?? provider;
+  return snapshot2.connections.find((item2) => item2.provider === provider)?.allowanceLabel ?? provider;
 }
 function awayMillis(lastActive, nowIso) {
   const last = parseTime(lastActive);
@@ -41157,8 +43254,8 @@ function awayMillis(lastActive, nowIso) {
   return now - last;
 }
 function viewDrift(recorded, live) {
-  const before = new Map(recorded.map((item) => [item.path, item.sha256]));
-  const after = new Map(live.map((item) => [item.path, item.sha256]));
+  const before = new Map(recorded.map((item2) => [item2.path, item2.sha256]));
+  const after = new Map(live.map((item2) => [item2.path, item2.sha256]));
   const changes = [];
   for (const [file, hash] of after) {
     const previous = before.get(file);
@@ -41174,8 +43271,8 @@ function viewDrift(recorded, live) {
   return changes;
 }
 function diffClis(recorded, live) {
-  const before = new Map(recorded.map((item) => [item.name, item.version]));
-  const after = new Map(live.map((item) => [item.name, item.version]));
+  const before = new Map(recorded.map((item2) => [item2.name, item2.version]));
+  const after = new Map(live.map((item2) => [item2.name, item2.version]));
   const drifts = [];
   for (const name of KNOWN_CLI_NAMES) {
     const fromVersion = before.get(name) ?? null;
@@ -41683,21 +43780,21 @@ import { bindBudgetLedger, BudgetLedgerRepo, BudgetScopeExistsError } from "@ef-
 // ../../packages/steering/dist/budget-stops/state-handle.js
 import { mkdtempSync } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import path51 from "node:path";
+import path55 from "node:path";
 import { openProjectStateDb as openProjectStateDb2 } from "@ef-harness/db";
 
 // ../../packages/steering/dist/budget-stops/checkpoints.js
-import fs37 from "node:fs";
+import fs42 from "node:fs";
 import os12 from "node:os";
-import path52 from "node:path";
+import path56 from "node:path";
 
 // ../../packages/steering/dist/budget-stops/git-repo.js
 import { spawnSync as spawnSync7 } from "node:child_process";
-import fs36 from "node:fs";
+import fs41 from "node:fs";
 
 // ../../packages/steering/dist/budget-stops/exporter.js
-import fs38 from "node:fs";
-import path53 from "node:path";
+import fs43 from "node:fs";
+import path57 from "node:path";
 
 // ../../packages/steering/dist/chain.js
 import { loadManifest } from "@ef-harness/planner";
@@ -41711,8 +43808,8 @@ var InspectorInboxError = class extends Error {
   }
 };
 function fetchDiffRange(ctx, params2) {
-  const attemptId = text3(params2, "attemptId");
-  const filePath = text3(params2, "filePath");
+  const attemptId = text4(params2, "attemptId");
+  const filePath = text4(params2, "filePath");
   const hunkOffset = integer2(params2, "hunkOffset");
   const limit = integer2(params2, "limit");
   if (filePath !== ctx.diffFile)
@@ -41737,7 +43834,7 @@ function fetchDiffRange(ctx, params2) {
   };
 }
 function fetchLogChunk(ctx, params2) {
-  const artifactId = text3(params2, "artifactId");
+  const artifactId = text4(params2, "artifactId");
   const byteOffset = integer2(params2, "byteOffset");
   const limit = Math.min(integer2(params2, "limit"), MAX_CHUNK);
   const stored = readArtifact(ctx, artifactId);
@@ -41752,7 +43849,7 @@ function fetchLogChunk(ctx, params2) {
   };
 }
 function fetchScreenshot(ctx, params2) {
-  const artifactId = text3(params2, "artifactId");
+  const artifactId = text4(params2, "artifactId");
   const byteOffset = integer2(params2, "byteOffset");
   const limit = Math.min(integer2(params2, "limit"), MAX_CHUNK);
   const stored = readArtifact(ctx, artifactId);
@@ -41765,7 +43862,7 @@ function fetchScreenshot(ctx, params2) {
   };
 }
 function locateLineWindow(ctx, params2) {
-  const artifactId = text3(params2, "artifactId");
+  const artifactId = text4(params2, "artifactId");
   const startLine = integer2(params2, "startLine");
   const maxLines = integer2(params2, "maxLines");
   const maxBytes = Math.min(integer2(params2, "maxBytes"), MAX_CHUNK);
@@ -41817,7 +43914,7 @@ function locateLineWindow(ctx, params2) {
   };
 }
 function sliceForTask(ctx, params2) {
-  const taskId = text3(params2, "taskId");
+  const taskId = text4(params2, "taskId");
   const graph = graphForTask(ctx.state, taskId);
   const compiled = new KnowledgePacketSlicer2().compile(graph, {
     project: { projectId: "m1", stackOverview: taskId, universalRules: [] }
@@ -41830,7 +43927,7 @@ function sliceForTask(ctx, params2) {
   };
 }
 function readResult(ctx, params2) {
-  const handoffId = text3(params2, "handoffId");
+  const handoffId = text4(params2, "handoffId");
   const taskId = typeof params2.taskId === "string" ? params2.taskId : "";
   const role = typeof params2.role === "string" ? params2.role : "";
   const row = ctx.state.prepare(`SELECT handoff_id, from_role, to_role, from_task_id, to_task_id, artifact_type,
@@ -41863,11 +43960,11 @@ function readResult(ctx, params2) {
   };
 }
 function reconcileQuestion(ctx, params2) {
-  const questionId = text3(params2, "questionId");
+  const questionId = text4(params2, "questionId");
   const optionsVersion = integer2(params2, "optionsVersion");
   const optionId = typeof params2.optionId === "string" ? params2.optionId : void 0;
   const replyText2 = typeof params2.text === "string" ? params2.text : void 0;
-  const telemetryPath = path54.join(ctx.profileDir, "reconcile-telemetry.db");
+  const telemetryPath = path58.join(ctx.profileDir, "reconcile-telemetry.db");
   const runtime = question_arbiter_exports.openQuestionArbiter({
     stateDbPath: ctx.project.databasePath,
     telemetryDbPath: telemetryPath
@@ -41883,23 +43980,23 @@ function reconcileQuestion(ctx, params2) {
   }
 }
 async function storeSecret(ctx, params2) {
-  const projectId = text3(params2, "projectId");
-  const envScope = text3(params2, "envScope");
-  const name = text3(params2, "name");
-  const value = text3(params2, "value");
+  const projectId = text4(params2, "projectId");
+  const envScope = text4(params2, "envScope");
+  const name = text4(params2, "name");
+  const value = text4(params2, "value");
   if (envScope !== "test" && envScope !== "dev" && envScope !== "staging" && envScope !== "prod") {
     throw new InspectorInboxError("envScope must be test, dev, staging, or prod");
   }
-  const vault3 = new WindowsDpapiSecretsVault2({
+  const vault4 = new WindowsDpapiSecretsVault3({
     global: ctx.broker,
     state: ctx.project,
-    vaultDir: path54.join(ctx.profileDir, "vault")
+    vaultDir: path58.join(ctx.profileDir, "vault")
   });
-  const metadata = await vault3.storeSecret({ projectId, envScope, name, value });
+  const metadata = await vault4.storeSecret({ projectId, envScope, name, value });
   return { ok: true, secretId: metadata.secretId };
 }
 async function runProbe(ctx, params2) {
-  const stepId = text3(params2, "stepId");
+  const stepId = text4(params2, "stepId");
   const steps = new humanSteps.HumanStepRuntime({ database: ctx.project });
   const result = await steps.registry.checkAgain(stepId);
   return {
@@ -41944,21 +44041,21 @@ function parseFields(value) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
     return {};
   const fields = {};
-  for (const [key, item] of Object.entries(parsed)) {
-    if (typeof item === "string")
-      fields[key] = item;
+  for (const [key, item2] of Object.entries(parsed)) {
+    if (typeof item2 === "string")
+      fields[key] = item2;
   }
   return fields;
 }
 function readArtifact(ctx, artifactId) {
   if (!/^[A-Za-z0-9._:-]+$/.test(artifactId))
     throw new InspectorInboxError("invalid artifact id");
-  const file = path54.join(ctx.profileDir, "artifacts", artifactId);
-  if (!fs39.existsSync(file))
+  const file = path58.join(ctx.profileDir, "artifacts", artifactId);
+  if (!fs44.existsSync(file))
     throw new InspectorInboxError(`artifact ${artifactId} is not loaded`);
-  return fs39.readFileSync(file);
+  return fs44.readFileSync(file);
 }
-function text3(params2, key) {
+function text4(params2, key) {
   const value = params2[key];
   if (typeof value !== "string" || value.length === 0) {
     throw new InspectorInboxError(`${key} is required`);
@@ -42029,14 +44126,14 @@ function describeSelectTarget(target) {
   const route = target.route !== void 0 ? `, route ${target.route}` : "";
   return `Preview element "${target.label}" (selector ${target.selector ?? target.id}${route})${where}`;
 }
-function withSelectTarget(text8, target, maxChars) {
+function withSelectTarget(text10, target, maxChars) {
   if (target === null)
-    return text8.slice(0, maxChars);
+    return text10.slice(0, maxChars);
   const suffix = `
 [Talking about: ${describeSelectTarget(target)}]`;
   if (suffix.length >= maxChars)
-    return text8.slice(0, maxChars);
-  return `${text8.slice(0, maxChars - suffix.length)}${suffix}`;
+    return text10.slice(0, maxChars);
+  return `${text10.slice(0, maxChars - suffix.length)}${suffix}`;
 }
 
 // dist/discovery/discovery-controller.js
@@ -42044,9 +44141,9 @@ init_flight_recorder();
 import { AcceptAllRecommendedAction as AcceptAllRecommendedAction2, AskValueInterrogationGuard as AskValueInterrogationGuard2, AutopilotDelegationEngine as AutopilotDelegationEngine2, CatalogIndex as CatalogIndex2, ChosenForYouLedger as ChosenForYouLedger2, DiscoveryPromptOrchestrator as DiscoveryPromptOrchestrator3, LocalGreedyQuestionSelector, MustAskPolicyFloor as MustAskPolicyFloor2, ReadinessCalculator as ReadinessCalculator2, StageDepthController as StageDepthController3, WHICH_PRODUCT_QUESTION, describePlanningChange, existingCodeQuestion, isTaskInstruction as isTaskInstruction3, settleExistingCodeAnswer, shouldAskWhichProduct } from "@ef-harness/discovery";
 
 // dist/project/project-runtime.js
-import crypto8 from "node:crypto";
-import fs40 from "node:fs";
-import path55 from "node:path";
+import crypto9 from "node:crypto";
+import fs45 from "node:fs";
+import path59 from "node:path";
 import { dependencyStoreRootOf as dependencyStoreRootOf2, removeWarmPool } from "@ef-harness/planner";
 import { APP_SUPPORTED_SCHEMA_VERSION, DEFAULT_APP_VERSION, GlobalBrokerDb as GlobalBrokerDb2, ProjectStateDb, TelemetryDb as TelemetryDb3, canonicalProjectPath as canonicalProjectPath2, defaultHarnessDataRoot, ensureHarnessDataLayout as ensureHarnessDataLayout2, openProjectStateDb as openProjectStateDb3, resolveProjectPaths } from "@ef-harness/db";
 import { DiscoverySessionManager, FileDraftStore, assertDecisionFields, claimLegacyTurnsStatement, decisionFieldsJson, localContentHash, turnThreadScope } from "@ef-harness/discovery";
@@ -42138,7 +44235,7 @@ var ProjectRuntimeManager = class {
   activeHandle = null;
   closed = false;
   constructor(options = {}) {
-    this.profileDir = path55.resolve(options.profileDir ?? defaultHarnessDataRoot());
+    this.profileDir = path59.resolve(options.profileDir ?? defaultHarnessDataRoot());
     this.appVersion = options.appVersion ?? DEFAULT_APP_VERSION;
     this.now = options.now ?? (() => Date.now());
     this.discoveryModel = options.discoveryModel;
@@ -42157,7 +44254,7 @@ var ProjectRuntimeManager = class {
       return this.openProject({ workspaceDir: placed.workspaceDir });
     const resolvedWorkspace = placed.workspaceDir;
     ensureDirectory(resolvedWorkspace);
-    if (!fs40.existsSync(path55.join(resolvedWorkspace, ".git"))) {
+    if (!fs45.existsSync(path59.join(resolvedWorkspace, ".git"))) {
       await initializeNewRepo({
         cwd: resolvedWorkspace,
         userExplicitConsentToken: input.consentToken ?? this.consentToken,
@@ -42196,7 +44293,7 @@ var ProjectRuntimeManager = class {
   }
   /** Whether this exact folder already is a project: a record, or its own saved state. */
   isProject(folder) {
-    return this.requireBroker().findProjectByPath(folder) !== null || fs40.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath);
+    return this.requireBroker().findProjectByPath(folder) !== null || fs45.existsSync(resolveProjectPaths(deriveProjectId(folder), this.profileDir).databasePath);
   }
   /**
    * Where a new project's workspace goes (owner decision). A folder that already is a project (a record, or its own state)
@@ -42213,18 +44310,18 @@ var ProjectRuntimeManager = class {
     }
     if (isProject ? !separate : classifyWorkspace(folder) === "empty")
       return { kind: "use", workspaceDir: folder };
-    const child = separate ? void 0 : [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs40.existsSync(record.path) && sameFolder(path55.dirname(record.path), folder)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
+    const child = separate ? void 0 : [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs45.existsSync(record.path) && sameFolder(path59.dirname(record.path), folder)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0))[0];
     if (child)
       return { kind: "existing", workspaceDir: child.path };
     refuseSubfolderIn(folder);
-    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs40.existsSync(candidate) || broker2.findProjectByPath(candidate) !== null || // A deleted folder's project data must not come back under a new project of the same name.
-    fs40.existsSync(resolveProjectPaths(deriveProjectId(candidate), this.profileDir).databasePath));
+    const workspaceDir = allocateSubfolder(folder, slugForTitle(title), (candidate) => fs45.existsSync(candidate) || broker2.findProjectByPath(candidate) !== null || // A deleted folder's project data must not come back under a new project of the same name.
+    fs45.existsSync(resolveProjectPaths(deriveProjectId(candidate), this.profileDir).databasePath));
     return { kind: "subfolder", workspaceDir };
   }
   async openProject(input, options = {}) {
     this.assertOpen();
     const folder = validateWorkspaceInput(input.workspaceDir);
-    if (!fs40.existsSync(folder) || !fs40.statSync(folder).isDirectory()) {
+    if (!fs45.existsSync(folder) || !fs45.statSync(folder).isDirectory()) {
       throw new Error(`Project workspace directory does not exist: ${folder}`);
     }
     if (this.requireBroker().findProjectByPath(folder) === null) {
@@ -42232,7 +44329,7 @@ var ProjectRuntimeManager = class {
       if (placed.kind === "existing")
         return this.openProject({ workspaceDir: placed.workspaceDir }, options);
       if (placed.kind === "subfolder") {
-        const created = await this.createProject({ workspaceDir: placed.workspaceDir, title: path55.basename(folder) || "EF Project" });
+        const created = await this.createProject({ workspaceDir: placed.workspaceDir, title: path59.basename(folder) || "EF Project" });
         created.stateDb.setMeta(META_CHOSEN_FOLDER, folder);
         return created;
       }
@@ -42243,17 +44340,17 @@ var ProjectRuntimeManager = class {
     const existing = broker2.findProjectByPath(resolvedWorkspace) ?? broker2.getProject(deriveProjectId(resolvedWorkspace));
     const candidateId = existing ? existing.id : deriveProjectId(resolvedWorkspace);
     const candidatePaths = resolveProjectPaths(candidateId, this.profileDir);
-    if (existing?.status === "needs_repair" && !fs40.existsSync(candidatePaths.databasePath)) {
+    if (existing?.status === "needs_repair" && !fs45.existsSync(candidatePaths.databasePath)) {
       throw new Error(`Project ${existing.id} needs repair: its state database is missing and was not recreated.`);
     }
-    const isNewBrownfieldRepo = !existing && !fs40.existsSync(candidatePaths.databasePath) && fs40.readdirSync(resolvedWorkspace).some((name) => name !== ".ef-harness");
-    if (!existing && !fs40.existsSync(candidatePaths.databasePath) && !isNewBrownfieldRepo) {
+    const isNewBrownfieldRepo = !existing && !fs45.existsSync(candidatePaths.databasePath) && fs45.readdirSync(resolvedWorkspace).some((name) => name !== ".ef-harness");
+    if (!existing && !fs45.existsSync(candidatePaths.databasePath) && !isNewBrownfieldRepo) {
       throw new Error(`No persisted project state found for workspace: ${resolvedWorkspace}`);
     }
     const handle = this.openOrReuseHandle({
       projectId: candidateId,
       workspaceDir: resolvedWorkspace,
-      title: existing?.displayName ?? (isNewBrownfieldRepo ? path55.basename(resolvedWorkspace) : void 0),
+      title: existing?.displayName ?? (isNewBrownfieldRepo ? path59.basename(resolvedWorkspace) : void 0),
       allowCreateWorkItem: isNewBrownfieldRepo
     });
     if (existing) {
@@ -42282,25 +44379,25 @@ var ProjectRuntimeManager = class {
     const activeId = broker2.getSetting(SETTING_ACTIVE_PROJECT_ID);
     if (typeof activeId === "string" && activeId.length > 0) {
       const record = broker2.getProject(activeId);
-      if (record && fs40.existsSync(record.path) && fs40.statSync(record.path).isDirectory()) {
+      if (record && fs45.existsSync(record.path) && fs45.statSync(record.path).isDirectory()) {
         const dbPath = resolveProjectPaths(record.id, this.profileDir).databasePath;
-        if (fs40.existsSync(dbPath)) {
+        if (fs45.existsSync(dbPath)) {
           return this.openProject({ workspaceDir: record.path });
         }
       }
     }
-    const recent = [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs40.existsSync(record.path)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0));
+    const recent = [...broker2.listProjects()].filter((record) => record.status !== "removed" && fs45.existsSync(record.path)).sort((left, right) => (right.lastOpenedAt ?? 0) - (left.lastOpenedAt ?? 0));
     for (const candidate of recent) {
       const dbPath = resolveProjectPaths(candidate.id, this.profileDir).databasePath;
-      if (fs40.existsSync(dbPath)) {
+      if (fs45.existsSync(dbPath)) {
         return this.openProject({ workspaceDir: candidate.path });
       }
     }
     const rootDir = validateWorkspaceInput(input.defaultRootDir);
-    const defaultWorkspaceDir = path55.join(rootDir, "default");
+    const defaultWorkspaceDir = path59.join(rootDir, "default");
     const defaultId = deriveProjectId(defaultWorkspaceDir);
     const defaultDbPath = resolveProjectPaths(defaultId, this.profileDir).databasePath;
-    if (fs40.existsSync(defaultWorkspaceDir) && (broker2.findProjectByPath(defaultWorkspaceDir) !== null || fs40.existsSync(defaultDbPath))) {
+    if (fs45.existsSync(defaultWorkspaceDir) && (broker2.findProjectByPath(defaultWorkspaceDir) !== null || fs45.existsSync(defaultDbPath))) {
       return this.openProject({ workspaceDir: defaultWorkspaceDir });
     }
     throw new Error("No project is open. Open a folder to start one.");
@@ -42336,6 +44433,12 @@ var ProjectRuntimeManager = class {
   openProjectIds() {
     this.assertOpen();
     return [...this.openHandles.values()].filter((h6) => !h6.stateDb.isClosed()).map((h6) => h6.projectId);
+  }
+  /** The state database of an open project, foreground or not; null when it is not open. */
+  openStateDb(projectId) {
+    this.assertOpen();
+    const handle = this.openHandles.get(projectId);
+    return handle && !handle.stateDb.isClosed() ? handle.stateDb : null;
   }
   isProjectOpen(projectId) {
     this.assertOpen();
@@ -42391,7 +44494,7 @@ var ProjectRuntimeManager = class {
       if (existing)
         return existing;
     }
-    const id = input.id && input.id.trim().length > 0 ? input.id.trim() : `${role}-${crypto8.randomUUID()}`;
+    const id = input.id && input.id.trim().length > 0 ? input.id.trim() : `${role}-${crypto9.randomUUID()}`;
     return this.insertTurnRow(handle, {
       id,
       role,
@@ -42475,7 +44578,7 @@ var ProjectRuntimeManager = class {
     if (this.activeHandle?.projectId === projectId) {
       this.activeHandle = null;
     }
-    removeWarmPool(dependencyStoreRootOf2(path55.dirname(handle.stateDbPath)));
+    removeWarmPool(dependencyStoreRootOf2(path59.dirname(handle.stateDbPath)));
     if (handle.ownsTelemetryDb) {
       handle.telemetryDb.close();
     }
@@ -42653,16 +44756,16 @@ var ProjectRuntimeManager = class {
         `${stateDbPath}.lock`,
         `${stateDbPath}.lock-journal`
       ]) {
-        fs40.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
+        fs45.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
       for (const dirName of ["drafts", "backups", "artifacts"]) {
-        fs40.rmSync(path55.join(projectDir, dirName), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+        fs45.rmSync(path59.join(projectDir, dirName), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
       }
     }
     if (ownsTelemetryDb) {
       const telemetryPath = ensureHarnessDataLayout2({ root: this.profileDir }).projectTelemetryPath(projectId);
       for (const file of [telemetryPath, `${telemetryPath}-wal`, `${telemetryPath}-shm`]) {
-        fs40.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
+        fs45.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
     }
     const broker2 = this.requireBroker();
@@ -42803,7 +44906,7 @@ var ProjectRuntimeManager = class {
       }
     }
     try {
-      const draftsDir = path55.join(this.profileDir, "projects", input.projectId, "drafts");
+      const draftsDir = path59.join(this.profileDir, "projects", input.projectId, "drafts");
       const drafts = new FileDraftStore(draftsDir);
       const graph = new StateDbKnowledgeGraph(stateDb.writer);
       const discovery = new DiscoverySessionManager({
@@ -42812,7 +44915,7 @@ var ProjectRuntimeManager = class {
         ...this.discoveryModel !== void 0 ? { model: this.discoveryModel } : {},
         now: this.now
       });
-      const existingWorkItem = discovery.repo.listWorkItems().find((item) => item.kind === "project");
+      const existingWorkItem = discovery.repo.listWorkItems().find((item2) => item2.kind === "project");
       let workItemId = existingWorkItem?.id ?? stateDb.getMeta(META_WORK_ITEM_ID) ?? void 0;
       const persistedTitle = stateDb.getMeta(META_PROJECT_TITLE);
       const title = persistedTitle ?? existingWorkItem?.title ?? input.title ?? "Untitled Project";
@@ -42870,7 +44973,7 @@ function validateWorkspaceInput(workspaceDir) {
   if (typeof workspaceDir !== "string" || workspaceDir.trim().length === 0) {
     throw new Error("Project workspace directory must not be empty.");
   }
-  return path55.resolve(workspaceDir);
+  return path59.resolve(workspaceDir);
 }
 function validateTitle(title) {
   const trimmed = typeof title === "string" ? title.trim() : "";
@@ -42880,17 +44983,17 @@ function validateTitle(title) {
   return trimmed;
 }
 function ensureDirectory(dirPath) {
-  if (fs40.existsSync(dirPath)) {
-    if (!fs40.statSync(dirPath).isDirectory()) {
+  if (fs45.existsSync(dirPath)) {
+    if (!fs45.statSync(dirPath).isDirectory()) {
       throw new Error(`Workspace path exists and is not a directory: ${dirPath}`);
     }
     return;
   }
-  fs40.mkdirSync(dirPath, { recursive: true });
+  fs45.mkdirSync(dirPath, { recursive: true });
 }
 function deriveProjectId(workspaceDir) {
   const canonical = canonicalProjectPath2(workspaceDir);
-  const digest2 = crypto8.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+  const digest2 = crypto9.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
   return `proj-${digest2}`;
 }
 function readPhase(stateDb) {
@@ -43009,10 +45112,10 @@ var StateDbKnowledgeGraph = class {
     const fields = normalizeNodeFields(input.kind, input.fields);
     const fieldsJson = JSON.stringify(fields);
     const title = input.title.normalize("NFC");
-    const text8 = input.text.normalize("NFC");
-    const hash = localContentHash({ kind: input.kind, title, text: text8, fields });
+    const text10 = input.text.normalize("NFC");
+    const hash = localContentHash({ kind: input.kind, title, text: text10, fields });
     this.conn.run(`INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, change_set, created_rev, updated_rev)
-       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`, [input.id, input.kind, hash, title, text8, fieldsJson, input.changeSetId, input.rev, input.rev]);
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`, [input.id, input.kind, hash, title, text10, fieldsJson, input.changeSetId, input.rev, input.rev]);
   }
   updateNode(input) {
     const current = this.getNode(input.id);
@@ -43024,11 +45127,11 @@ var StateDbKnowledgeGraph = class {
     const fields = normalizeNodeFields(current.kind, input.fields);
     const fieldsJson = JSON.stringify(fields);
     const title = input.title.normalize("NFC");
-    const text8 = input.text.normalize("NFC");
-    const hash = localContentHash({ kind: current.kind, title, text: text8, fields });
+    const text10 = input.text.normalize("NFC");
+    const hash = localContentHash({ kind: current.kind, title, text: text10, fields });
     this.conn.run(`UPDATE nodes
           SET version = ?, content_hash = ?, title = ?, text = ?, fields = ?, change_set = ?, updated_rev = ?
-        WHERE id = ?`, [current.version + 1, hash, title, text8, fieldsJson, input.changeSetId, input.rev, input.id]);
+        WHERE id = ?`, [current.version + 1, hash, title, text10, fieldsJson, input.changeSetId, input.rev, input.id]);
   }
   getNode(id) {
     const row = this.conn.get(`SELECT id, kind, version, title, text, fields, change_set, created_rev, updated_rev
@@ -43249,7 +45352,7 @@ function mapCriterion(row) {
 }
 function mapBatch(row) {
   const parsed = JSON.parse(readText(row, "questions"));
-  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+  if (!Array.isArray(parsed) || parsed.some((item2) => typeof item2 !== "string")) {
     throw new Error("discovery_batches.questions must be a JSON array of decision ids");
   }
   return {
@@ -43289,7 +45392,7 @@ function mapOperation(row) {
 }
 
 // dist/discovery/discovery-controller-support.js
-import crypto9 from "node:crypto";
+import crypto10 from "node:crypto";
 import { OPENING_PROMPTS, OPENING_RUBRIC_IDS, ReadinessCalculator, loadCorpusPacks, isTaskInstruction, optionLabelFromId, repositoryCorpusRoot } from "@ef-harness/discovery";
 var NO_PROVIDER_KEY_NOTICE = "The message is saved. Add a provider key in Settings under EF Harness for a reply.";
 function chatNoReplyError(cause) {
@@ -43353,7 +45456,7 @@ var DEFAULT_AUTOPILOT_STATE = {
 };
 var ANSWER_DEDUP_WINDOW_MS = 1e4;
 function acceptRecommendedNotice(delegatedCount, held) {
-  const conflictCount = held.filter((item) => /conflict/i.test(item.badge)).length;
+  const conflictCount = held.filter((item2) => /conflict/i.test(item2.badge)).length;
   if (delegatedCount > 0) {
     return `Delegated ${String(delegatedCount)} criterion(a) using recommended defaults.`;
   }
@@ -43439,22 +45542,22 @@ function settledPurposeText(runtime) {
 function usableTurnIds(runtime, threadId) {
   return runtime.discovery.repo.listTurns({ threadId }).filter((turn) => turn.author === "developer" && !isTaskInstruction(turn.text)).map((turn) => turn.id);
 }
-function hasDelegationLanguage(text8) {
-  return /\b(choose\b.*\byourself|pick\b.*\byourself|decide\b.*\bfor\s+me|you\s+choose|your\s+choice)\b/i.test(text8);
+function hasDelegationLanguage(text10) {
+  return /\b(choose\b.*\byourself|pick\b.*\byourself|decide\b.*\bfor\s+me|you\s+choose|your\s+choice)\b/i.test(text10);
 }
-function extractDelegationScope(text8) {
-  const match = /([^.]*\b(?:choose|pick|decide)\b[^.]*\byourself\b[^.]*\.?)/i.exec(text8);
+function extractDelegationScope(text10) {
+  const match = /([^.]*\b(?:choose|pick|decide)\b[^.]*\byourself\b[^.]*\.?)/i.exec(text10);
   return match?.[1]?.trim() ?? "Choose the stack and local storage yourself";
 }
-function inferDelegationLimits(text8) {
+function inferDelegationLimits(text10) {
   const limits = [];
-  if (/\blocal\b/i.test(text8))
+  if (/\blocal\b/i.test(text10))
     limits.push("local");
-  if (/\bbrowser\b/i.test(text8))
+  if (/\bbrowser\b/i.test(text10))
     limits.push("browser");
-  if (/\bfree\b/i.test(text8))
+  if (/\bfree\b/i.test(text10))
     limits.push("free");
-  if (/\bsimple\b/i.test(text8))
+  if (/\bsimple\b/i.test(text10))
     limits.push("simple");
   return limits.length > 0 ? limits : ["local"];
 }
@@ -43481,7 +45584,7 @@ function patchRawJsonField(stateDb, nodeId, patch) {
   const row = stateDb.writer.get("SELECT version FROM nodes WHERE id = ?", [nodeId]);
   if (!row)
     return;
-  const changeId = `cs-meta-${crypto9.randomUUID()}`;
+  const changeId = `cs-meta-${crypto10.randomUUID()}`;
   stateDb.writer.transaction(() => {
     stateDb.writer.run(`INSERT INTO change_sets(id, rev, origin, author, created_at, summary)
        VALUES (?, (SELECT COALESCE(MAX(rev), 0) + 1 FROM change_sets), 'kernel', 'discovery', ?, 'Update decision metadata')`, [changeId, Date.now()]);
@@ -43502,7 +45605,7 @@ function isDecisionMustAsk(stateDb, decisionId) {
   return row.critical === 1 || row.must_ask === 1 || row.must_ask === true || row.must_ask === "true";
 }
 function openingPromptText(id) {
-  return OPENING_PROMPTS.find((item) => item.id === id)?.text ?? id;
+  return OPENING_PROMPTS.find((item2) => item2.id === id)?.text ?? id;
 }
 function readOpeningReviewSnapshot(runtime) {
   const raw = runtime.stateDb.getMeta(META_OPENING_REVIEW);
@@ -43679,7 +45782,7 @@ var StateDbDepthDecisionStore = class {
   }
   toDepthDecision(record) {
     const raw = readNodeFieldsRaw(this.runtime.stateDb, record.id);
-    const entry2 = this.catalog.find((item) => item.criterionId === record.fields.criterion);
+    const entry2 = this.catalog.find((item2) => item2.criterionId === record.fields.criterion);
     const status2 = toDepthStatus(record.fields.status);
     return {
       nodeId: record.id,
@@ -44134,7 +46237,7 @@ var BUILTIN_CRITERIA = {
 function buildCriterionStates(stateDb, decisions, catalog) {
   return decisions.map((decision) => {
     const raw = readNodeFieldsRaw(stateDb, decision.id);
-    const entry2 = catalog.find((item) => item.criterionId === decision.fields.criterion);
+    const entry2 = catalog.find((item2) => item2.criterionId === decision.fields.criterion);
     const skipCount = typeof raw.skip_count === "number" ? raw.skip_count : 0;
     const askCount = typeof raw.ask_count === "number" ? raw.ask_count : 0;
     const mustAsk = decision.fields.must_ask === true || raw.must_ask === true || entry2?.mustAskClass !== null || isDecisionMustAsk(stateDb, decision.id);
@@ -44158,43 +46261,43 @@ function findCatalogQuestion(questions, questionId, criterionId) {
 }
 function toDiscoveryReadiness(report, stateDb) {
   const blockers = [];
-  for (const item of report.drilldown.conflicts) {
+  for (const item2 of report.drilldown.conflicts) {
     blockers.push({
-      decisionId: item.decisionId,
-      criterionId: item.criterionId,
-      label: item.label,
+      decisionId: item2.decisionId,
+      criterionId: item2.criterionId,
+      label: item2.label,
       kind: "conflict"
     });
   }
-  for (const item of report.drilldown.mustAsk) {
+  for (const item2 of report.drilldown.mustAsk) {
     blockers.push({
-      decisionId: item.decisionId,
-      criterionId: item.criterionId,
-      label: item.label,
+      decisionId: item2.decisionId,
+      criterionId: item2.criterionId,
+      label: item2.label,
       kind: "must_ask"
     });
   }
-  for (const item of report.drilldown.openStandard) {
+  for (const item2 of report.drilldown.openStandard) {
     blockers.push({
-      decisionId: item.decisionId,
-      criterionId: item.criterionId,
-      label: item.label,
+      decisionId: item2.decisionId,
+      criterionId: item2.criterionId,
+      label: item2.label,
       kind: "open_standard"
     });
   }
-  for (const item of report.drilldown.pendingVerification) {
+  for (const item2 of report.drilldown.pendingVerification) {
     blockers.push({
-      decisionId: item.decisionId,
-      criterionId: item.criterionId,
-      label: item.label,
+      decisionId: item2.decisionId,
+      criterionId: item2.criterionId,
+      label: item2.label,
       kind: "pending_verification"
     });
   }
-  for (const item of report.drilldown.blockedByPrereqScope) {
+  for (const item2 of report.drilldown.blockedByPrereqScope) {
     blockers.push({
-      decisionId: item.decisionId,
-      criterionId: item.criterionId,
-      label: item.label,
+      decisionId: item2.decisionId,
+      criterionId: item2.criterionId,
+      label: item2.label,
       kind: "prereq"
     });
   }
@@ -44480,9 +46583,9 @@ function readProjectLocalQuestions(stateDb) {
     throw error;
   }
 }
-function parseCriticBody(text8) {
+function parseCriticBody(text10) {
   try {
-    return JSON.parse(text8);
+    return JSON.parse(text10);
   } catch (error) {
     if (error instanceof SyntaxError)
       return null;
@@ -44495,7 +46598,7 @@ function readStringListMeta(stateDb, key) {
     if (!raw)
       return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    return Array.isArray(parsed) ? parsed.filter((item2) => typeof item2 === "string") : [];
   } catch (error) {
     if (error instanceof SyntaxError)
       return [];
@@ -44618,11 +46721,11 @@ function selectHighSignalCorpusQuestions(questions, activatedPacks, existingCrit
     transcript,
     ...decisions.map((d8) => `${d8.fields.criterion} ${String(d8.fields.value ?? "")}`)
   ].join("\n");
-  const score = (item) => {
-    const criterion = item.criteria[0] ?? "";
-    const pack = packIdFromSourceFile(item.source_file);
+  const score = (item2) => {
+    const criterion = item2.criteria[0] ?? "";
+    const pack = packIdFromSourceFile(item2.source_file);
     const domainBoost = pack === "payments" || /^(?:payments|billing)\./i.test(criterion) ? 4 : pack === "web" || /^(?:product|web)\./i.test(criterion) ? 3 : 0;
-    return (item.must_ask ? 10 : 0) + (item.risk_tier === "critical" ? 5 : item.risk_tier === "high" ? 2 : 0) + domainBoost;
+    return (item2.must_ask ? 10 : 0) + (item2.risk_tier === "critical" ? 5 : item2.risk_tier === "high" ? 2 : 0) + domainBoost;
   };
   const candidatesByPack = /* @__PURE__ */ new Map();
   const seenCriteria = new Set(existingCriteria);
@@ -44643,12 +46746,12 @@ function selectHighSignalCorpusQuestions(questions, activatedPacks, existingCrit
     if (!q2.must_ask && q2.risk_tier !== "critical" && q2.risk_tier !== "high")
       continue;
     seenCriteria.add(primaryCriterion);
-    const list = candidatesByPack.get(pack) ?? [];
-    list.push(q2);
-    candidatesByPack.set(pack, list);
+    const list2 = candidatesByPack.get(pack) ?? [];
+    list2.push(q2);
+    candidatesByPack.set(pack, list2);
   }
-  for (const list of candidatesByPack.values()) {
-    list.sort((a19, b2) => score(b2) - score(a19));
+  for (const list2 of candidatesByPack.values()) {
+    list2.sort((a19, b2) => score(b2) - score(a19));
   }
   const perPackQuota = /* @__PURE__ */ new Map([
     ["payments", 2],
@@ -44726,7 +46829,7 @@ function selectActiveSeams(seams, activatedPacks, transcript) {
 init_discovery_existing_code();
 
 // dist/discovery/discovery-controller-actions.js
-import crypto10 from "node:crypto";
+import crypto11 from "node:crypto";
 import { AntiNagGuard, BoundedDeferralPolicy, DeterministicClarifyRephraser } from "@ef-harness/discovery";
 async function answer(self, params2) {
   const queueKey = params2.workItemId?.trim() || "__active__";
@@ -44759,7 +46862,7 @@ async function answer(self, params2) {
     }
     const card = self.readActiveCard();
     const decision = self.resolveDecisionForQuestion(runtime, card, params2.questionId);
-    const cardItem = card?.questions.find((item) => item.questionId === params2.questionId) ?? null;
+    const cardItem = card?.questions.find((item2) => item2.questionId === params2.questionId) ?? null;
     if (params2.optionsVersion !== void 0 && cardItem !== null && cardItem.optionsVersion !== params2.optionsVersion) {
       throw new Error(`Stale optionsVersion ${String(params2.optionsVersion)} for ${params2.questionId} (current ${String(cardItem.optionsVersion)}).`);
     }
@@ -44908,7 +47011,7 @@ async function acceptRecommended(self, params2) {
   const card = self.readActiveCard();
   let targetCriteria;
   if (params2.scope !== "open" && card && (!params2.batchId || params2.batchId === card.batchId)) {
-    targetCriteria = card.questions.filter((item) => item.status !== "settled").map((item) => item.criterionId);
+    targetCriteria = card.questions.filter((item2) => item2.status !== "settled").map((item2) => item2.criterionId);
   }
   const result = depth.acceptAll.accept({
     scope: params2.scope ?? (targetCriteria ? "batch" : "open"),
@@ -45079,7 +47182,7 @@ async function rephrase(self, params2) {
   const decision = self.resolveDecisionForQuestion(runtime, card, params2.questionId);
   const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions(), readProjectLocalQuestions(runtime.stateDb));
   const catalogQuestion = findCatalogQuestion(catalogData.questions, params2.questionId, decision.fields.criterion);
-  const existingItem = card?.questions.find((item) => item.questionId === params2.questionId) ?? null;
+  const existingItem = card?.questions.find((item2) => item2.questionId === params2.questionId) ?? null;
   const baseQuestion = catalogQuestion ?? {
     id: params2.questionId,
     text: existingItem?.text ?? decision.title,
@@ -45097,7 +47200,7 @@ async function rephrase(self, params2) {
   };
   const orchestrator = await self.tryCreateOrchestrator();
   const guard = new AntiNagGuard(new DeterministicClarifyRephraser(), orchestrator ?? void 0);
-  const criterionIds = runtime.discovery.repo.listDecisions().map((item) => item.fields.criterion);
+  const criterionIds = runtime.discovery.repo.listDecisions().map((item2) => item2.fields.criterion);
   const quotes2 = (decision.fields.evidence ?? []).map((span) => span.quote).filter((quote) => quote.length > 0);
   const state = {
     id: decision.fields.criterion,
@@ -45155,9 +47258,9 @@ async function rephrase(self, params2) {
   };
   const updatedCard = card ? {
     ...card,
-    questions: card.questions.some((item) => item.questionId === params2.questionId) ? card.questions.map((item) => item.questionId === params2.questionId ? updatedItem : item) : [...card.questions, updatedItem]
+    questions: card.questions.some((item2) => item2.questionId === params2.questionId) ? card.questions.map((item2) => item2.questionId === params2.questionId ? updatedItem : item2) : [...card.questions, updatedItem]
   } : {
-    batchId: `batch-${crypto10.randomUUID().slice(0, 8)}`,
+    batchId: `batch-${crypto11.randomUUID().slice(0, 8)}`,
     cursor: 0,
     status: "open",
     questions: [updatedItem]
@@ -45174,7 +47277,7 @@ async function rephrase(self, params2) {
 }
 
 // dist/discovery/discovery-controller-batch-flow.js
-import crypto11 from "node:crypto";
+import crypto12 from "node:crypto";
 import { AntiNagGuard as AntiNagGuard2, DeterministicClarifyRephraser as DeterministicClarifyRephraser2, DiscoveryPromptOrchestrator, OPENING_RUBRIC_IDS as OPENING_RUBRIC_IDS2, OPENING_RUBRIC_MAP_V1, briefCreditGate, evidenceTurnIds, isTaskInstruction as isTaskInstruction2, retireBriefScopedDecisions, selectNextBatch } from "@ef-harness/discovery";
 async function runOpeningStep(self, runtime, orchestrator, depth, catalogData, latestText, turnId, threadId) {
   const turns = runtime.discovery.repo.listTurns({ threadId }).map((turn) => ({
@@ -45222,7 +47325,7 @@ async function runOpeningStep(self, runtime, orchestrator, depth, catalogData, l
       if (!current || gate === "block" || gate === "keep")
         continue;
       const replacedFrom = gate === "replace" ? current : null;
-      const entry2 = catalogData.depthCatalog.find((item) => item.criterionId === credit.criterionId);
+      const entry2 = catalogData.depthCatalog.find((item2) => item2.criterionId === credit.criterionId);
       const spans = credit.evidence.map((span) => ({
         rubricId: credit.rubric,
         turnId: span.turn,
@@ -45360,7 +47463,7 @@ function recordOpeningDelegations(self, runtime, depth, catalogData, userText, t
     const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
     if (!decision || decision.fields.status === "settled")
       continue;
-    const entry2 = catalogData.depthCatalog.find((item) => item.criterionId === criterionId);
+    const entry2 = catalogData.depthCatalog.find((item2) => item2.criterionId === criterionId);
     if (!entry2)
       continue;
     const assessment = depth.floor.assess(entry2);
@@ -45414,14 +47517,14 @@ async function runSilentBatchLoop(self, runtime, orchestrator, depth, catalogDat
       deferredQuestionIds: deferredIds,
       targetSize: depth.stages.profile().visibleQuestionCap
     });
-    const snapQuestions = selection.batch.snapshot.filter((item) => item.questionId !== "split-waves");
+    const snapQuestions = selection.batch.snapshot.filter((item2) => item2.questionId !== "split-waves");
     if (snapQuestions.length === 0)
       break;
-    const batchCriteria = snapQuestions.map((item) => ({
-      id: item.primaryCriterionId,
-      questionId: item.questionId,
-      mustAsk: item.targetCriteria.some((id) => catalogData.depthCatalog.some((entry2) => entry2.criterionId === id && entry2.mustAskClass !== null)),
-      options: item.options.map((option) => ({
+    const batchCriteria = snapQuestions.map((item2) => ({
+      id: item2.primaryCriterionId,
+      questionId: item2.questionId,
+      mustAsk: item2.targetCriteria.some((id) => catalogData.depthCatalog.some((entry2) => entry2.criterionId === id && entry2.mustAskClass !== null)),
+      options: item2.options.map((option) => ({
         id: option.id,
         label: option.label,
         recommended: option.recommended
@@ -45449,7 +47552,7 @@ async function runSilentBatchLoop(self, runtime, orchestrator, depth, catalogDat
       const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, settled.criterionId);
       if (!decision || decision.fields.status === "settled")
         continue;
-      const entry2 = catalogData.depthCatalog.find((item) => item.criterionId === settled.criterionId);
+      const entry2 = catalogData.depthCatalog.find((item2) => item2.criterionId === settled.criterionId);
       if (!entry2)
         continue;
       if (settled.basis === "delegated") {
@@ -45528,8 +47631,8 @@ async function runSilentBatchLoop(self, runtime, orchestrator, depth, catalogDat
         });
       }
     }
-    for (const item of snapQuestions) {
-      attemptedQuestions.add(item.questionId);
+    for (const item2 of snapQuestions) {
+      attemptedQuestions.add(item2.questionId);
     }
     if (settledInRound === 0 || settledInRound < snapQuestions.length) {
       break;
@@ -45541,7 +47644,7 @@ async function refreshVisibleQuestionCard(self, runtime, orchestrator, depth, ca
   const states = buildCriterionStates(runtime.stateDb, decisions, catalogData.depthCatalog);
   const deferredIds = decisions.filter((d8) => d8.fields.status === "deferred").map((d8) => d8.fields.question_id ?? d8.id);
   const nextVersionBase = readOptionsVersion(runtime.stateDb);
-  const batchId = `batch-${crypto11.randomUUID().slice(0, 8)}`;
+  const batchId = `batch-${crypto12.randomUUID().slice(0, 8)}`;
   const selection = selectNextBatch({
     workItemId: runtime.workItemId,
     scopeRev: runtime.discovery.repo.latestScope(runtime.workItemId)?.scope.scopeRev ?? 1,
@@ -45556,7 +47659,7 @@ async function refreshVisibleQuestionCard(self, runtime, orchestrator, depth, ca
     deferredQuestionIds: deferredIds,
     targetSize: depth.stages.profile().visibleQuestionCap
   });
-  const visibleSnapshots = selection.batch.snapshot.filter((item) => item.questionId !== "split-waves");
+  const visibleSnapshots = selection.batch.snapshot.filter((item2) => item2.questionId !== "split-waves");
   if (visibleSnapshots.length === 0) {
     self.closeOpenBatches(runtime, "answered");
     self.projectRuntime.saveActiveCard(null);
@@ -45613,21 +47716,21 @@ async function refreshVisibleQuestionCard(self, runtime, orchestrator, depth, ca
   runtime.discovery.placeBatch({
     workItemId: runtime.workItemId,
     id: batchId,
-    questions: items.map((item) => ({
-      decisionId: item.decisionId,
-      questionId: item.questionId,
-      criterionId: item.criterionId,
-      title: item.text,
-      options: item.options.map((opt) => opt.id)
+    questions: items.map((item2) => ({
+      decisionId: item2.decisionId,
+      questionId: item2.questionId,
+      criterionId: item2.criterionId,
+      title: item2.text,
+      options: item2.options.map((opt) => opt.id)
     }))
   });
-  for (const item of items) {
-    const dec = runtime.discovery.repo.getDecision(item.decisionId);
+  for (const item2 of items) {
+    const dec = runtime.discovery.repo.getDecision(item2.decisionId);
     if (dec) {
       const change = runtime.discovery.repo.allocateChangeSet({
         origin: "kernel",
         author: "discovery",
-        summary: `Bind question ${item.questionId}`
+        summary: `Bind question ${item2.questionId}`
       });
       runtime.discovery.repo.updateDecision({
         id: dec.id,
@@ -45635,9 +47738,9 @@ async function refreshVisibleQuestionCard(self, runtime, orchestrator, depth, ca
         text: dec.text,
         fields: {
           ...dec.fields,
-          question_id: item.questionId,
-          options: item.options.map((opt) => opt.id),
-          options_version: item.optionsVersion
+          question_id: item2.questionId,
+          options: item2.options.map((opt) => opt.id),
+          options_version: item2.optionsVersion
         },
         changeSetId: change.id,
         rev: change.rev,
@@ -45853,8 +47956,8 @@ function applyDelegatedSettlement(self, runtime, decision, optionId, rationale, 
     expectedVersion: fresh.version
   });
 }
-function reconcileDelegatedDefaultsFromText(self, runtime, text8, sourceCriterionId) {
-  const trimmed = text8.trim();
+function reconcileDelegatedDefaultsFromText(self, runtime, text10, sourceCriterionId) {
+  const trimmed = text10.trim();
   if (trimmed.length === 0)
     return;
   for (const rule of DELEGATED_CONTRADICTION_RULES) {
@@ -45941,7 +48044,7 @@ function applyAskValueDelegation(self, runtime, depth, catalogData, userTranscri
         delegated.push(criterionId);
         continue;
       }
-      const decision = runtime.discovery.repo.listDecisions().find((item) => item.fields.criterion === criterionId);
+      const decision = runtime.discovery.repo.listDecisions().find((item2) => item2.fields.criterion === criterionId);
       if (!decision)
         continue;
       const change = runtime.discovery.repo.allocateChangeSet({
@@ -45987,7 +48090,7 @@ function applyAskValueDelegation(self, runtime, depth, catalogData, userTranscri
       continue;
     if (decision.fields.status === "settled" || decision.fields.status === "conflict")
       continue;
-    const entry2 = catalogData.depthCatalog.find((item) => item.criterionId === criterionId);
+    const entry2 = catalogData.depthCatalog.find((item2) => item2.criterionId === criterionId);
     const bypassMustAskForRoutineConvention = criterionId === "data.money_storage" || criterionId === "data.ownership" || criterionId === "auth.tenant_isolation" && !isMultiTenantB2B;
     if (!entry2)
       continue;
@@ -46009,7 +48112,7 @@ function applyAskValueDelegation(self, runtime, depth, catalogData, userTranscri
 
 // dist/discovery/discovery-controller-critic.js
 init_pipeline_plan_snapshot();
-import crypto12 from "node:crypto";
+import crypto13 from "node:crypto";
 import { PROJECT_LOCAL_CRITIC_INSTRUCTION, buildProjectLocalCriticPrompt, parseProjectLocalCriticOutput } from "@ef-harness/discovery";
 async function activateCorpusAndSeamsAndCritic(self, runtime, userTranscript, openingReview, startedAt = self.now(), sourceTurnIds = []) {
   const trimmed = userTranscript.trim();
@@ -46112,7 +48215,7 @@ async function runProjectLocalCriticIfNeeded(self, runtime, userTranscript, nega
     transcript: userTranscript,
     settled: settledSummary.map((s8) => `${s8.criterionId}=${s8.value}`)
   });
-  const hash = crypto12.createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
+  const hash = crypto13.createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
   if (runtime.stateDb.getMeta(META_PROJECT_CRITIC_HASH) === hash) {
     return;
   }
@@ -46182,7 +48285,7 @@ async function runProjectLocalCriticIfNeeded(self, runtime, userTranscript, nega
     const merged = [...prior];
     const addedQuestions = [];
     for (const q2 of parsed.questions) {
-      if (merged.some((item) => item.criterion_id === q2.criterion_id) || existingCriteriaSet.has(q2.criterion_id)) {
+      if (merged.some((item2) => item2.criterion_id === q2.criterion_id) || existingCriteriaSet.has(q2.criterion_id)) {
         continue;
       }
       merged.push(q2);
@@ -46294,16 +48397,16 @@ var DiscoveryController = class {
    * to it, so one folder's chats do not share a discovery transcript (BUG-030). Null: a request with no thread id.
    */
   async handleUserMessage(rawText, target, opId, threadId = null) {
-    const text8 = rawText.trim().slice(0, 4e3);
+    const text10 = rawText.trim().slice(0, 4e3);
     const runtime = await this.ensureProject();
-    if (text8.length === 0) {
+    if (text10.length === 0) {
       return {
         accepted: false,
         messages: this.listChatMessages(),
         reply: null
       };
     }
-    const begun = this.projectRuntime.beginChatTurn({ opId, text: text8, target });
+    const begun = this.projectRuntime.beginChatTurn({ opId, text: text10, target });
     if (begun.assistant.status === "complete") {
       return {
         accepted: true,
@@ -46315,7 +48418,7 @@ var DiscoveryController = class {
       };
     }
     const folder = readExistingCodeSnapshot(runtime);
-    const folderAnswer = await settleExistingCodeAnswer({ text: text8, folder: folder.folder, state: folder.state }, {
+    const folderAnswer = await settleExistingCodeAnswer({ text: text10, folder: folder.folder, state: folder.state }, {
       scan: this.scanExistingCode,
       recordChoice: (choice) => recordExistingCodeChoice(runtime, choice),
       saveSummary: (summary) => runtime.stateDb.setMeta(META_EXISTING_CODE_SUMMARY, summary)
@@ -46329,13 +48432,13 @@ var DiscoveryController = class {
     const purposeBefore = settledPurposeText(runtime);
     const sendResult = await runtime.discovery.sendAsync({
       workItemId: runtime.workItemId,
-      text: text8,
+      text: text10,
       target,
       opId,
       threadId
     });
     const catalogData = buildCatalogPack(runtime.discovery.repo.listDecisions(), readProjectLocalQuestions(runtime.stateDb));
-    const depth = this.buildDepthRuntime(runtime, catalogData, text8, threadId);
+    const depth = this.buildDepthRuntime(runtime, catalogData, text10, threadId);
     const userTranscript = projectUserTranscript(runtime.discovery.repo.listTurns(threadId === null ? { threadId: null } : { threadId }), runtime.discovery.repo.listTurns());
     const startedAt = this.now();
     try {
@@ -46346,8 +48449,8 @@ var DiscoveryController = class {
         detail: "Extracting settled criteria and evidence",
         startedAt
       });
-      const openingReview = await this.runOpeningStep(runtime, orchestrator, depth, catalogData, text8, sendResult.turnId, threadId);
-      const delegatedFromOpening = this.recordOpeningDelegations(runtime, depth, catalogData, text8, sendResult.turnId, openingReview);
+      const openingReview = await this.runOpeningStep(runtime, orchestrator, depth, catalogData, text10, sendResult.turnId, threadId);
+      const delegatedFromOpening = this.recordOpeningDelegations(runtime, depth, catalogData, text10, sendResult.turnId, openingReview);
       this.emitActivity(runtime.workItemId, {
         active: true,
         stage: "batch_resolve",
@@ -46366,7 +48469,7 @@ var DiscoveryController = class {
       });
       await this.activateCorpusAndSeamsAndCritic(runtime, userTranscript, openingReview, startedAt, usableTurnIds(runtime, threadId));
       const enrichedCatalog = buildCatalogPack(runtime.discovery.repo.listDecisions(), readProjectLocalQuestions(runtime.stateDb));
-      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, text8, threadId);
+      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, text10, threadId);
       const autoDelegated = this.applyAskValueDelegation(runtime, enrichedDepth, enrichedCatalog, userTranscript, threadId);
       this.emitActivity(runtime.workItemId, {
         active: true,
@@ -46381,12 +48484,12 @@ var DiscoveryController = class {
       const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot2.readiness, (id) => names.get(id) ?? id);
       const planningLine = describePlanningChange(purposeBefore, settledPurposeText(runtime));
       const askWhichProduct = shouldAskWhichProduct({
-        turnText: text8,
+        turnText: text10,
         purposeSettled: settledPurposeText(runtime) !== null,
         askedBefore: runtime.discovery.repo.listTurns({ threadId }).some((turn) => turn.author === "developer" && turn.id !== sendResult.turnId && isTaskInstruction3(turn.text))
       });
       const folderQuestion = existingCodeQuestion({
-        text: text8,
+        text: text10,
         folder: folder.folder,
         state: readExistingCodeSnapshot(runtime).state
       });
@@ -46563,7 +48666,7 @@ var DiscoveryController = class {
     return raw;
   }
   resolveDecisionForQuestion(runtime, card, questionId) {
-    const fromCard = card?.questions.find((item) => item.questionId === questionId);
+    const fromCard = card?.questions.find((item2) => item2.questionId === questionId);
     if (fromCard) {
       const byId = runtime.discovery.repo.getDecision(fromCard.decisionId);
       if (byId)
@@ -46607,10 +48710,10 @@ var DiscoveryController = class {
    * The user answered a discovery question with `text`. The swarm log records it as a board post to discovery
    * and resumes the discovery worker. Published on the same bus as the other discovery events.
    */
-  emitDiscoveryAnswered(workItemId, questionId, text8) {
+  emitDiscoveryAnswered(workItemId, questionId, text10) {
     if (!this.onEvents)
       return;
-    this.onEvents([{ type: "discovery.answered", payload: { workItemId, questionId, text: text8 } }]);
+    this.onEvents([{ type: "discovery.answered", payload: { workItemId, questionId, text: text10 } }]);
   }
   emitDiscoveryUpdates(workItemId, snapshot2, includeChosenForYou) {
     if (!this.onEvents)
@@ -46646,8 +48749,8 @@ var DiscoveryController = class {
       }
     }
   }
-  reconcileDelegatedDefaultsFromText(runtime, text8, sourceCriterionId) {
-    return reconcileDelegatedDefaultsFromText(this, runtime, text8, sourceCriterionId);
+  reconcileDelegatedDefaultsFromText(runtime, text10, sourceCriterionId) {
+    return reconcileDelegatedDefaultsFromText(this, runtime, text10, sourceCriterionId);
   }
   activateCorpusAndSeamsAndCritic(runtime, userTranscript, openingReview, startedAt = this.now(), sourceTurnIds = []) {
     return activateCorpusAndSeamsAndCritic(this, runtime, userTranscript, openingReview, startedAt, sourceTurnIds);
@@ -46688,8 +48791,8 @@ function readableReason(error) {
     });
     return `the request is not valid (${parts.join("; ")})`;
   }
-  const text8 = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  const trimmed = text8.trim();
+  const text10 = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const trimmed = text10.trim();
   return trimmed.length > 0 ? trimmed : FALLBACK;
 }
 function zodIssuesOf(error) {
@@ -46700,10 +48803,70 @@ function zodIssuesOf(error) {
 }
 
 // dist/connections/connections-hub-rpc.js
-import crypto13 from "node:crypto";
+import crypto14 from "node:crypto";
 import http2 from "node:http";
+import path60 from "node:path";
 import { spawn as spawn10 } from "node:child_process";
+import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault4 } from "@ef-harness/governor";
 import { geminiCli } from "@ef-harness/runtime-adapters";
+
+// dist/connections/quick-catalog.js
+var ProbeCache = class {
+  timeoutMs;
+  cards = /* @__PURE__ */ new Map();
+  running = /* @__PURE__ */ new Set();
+  local = null;
+  models = null;
+  /** Called as each tool's own check ends, so the screen can take that result at once. Not for the other checks:
+   *  one that fails is started again on the next read, and telling the screen would make it read again for ever. */
+  onSettled = null;
+  constructor(timeoutMs = 15e3) {
+    this.timeoutMs = timeoutMs;
+  }
+  /** Never waits. With `refresh`, or when something was never checked, it starts checks that are not already running. */
+  read(probes, refresh) {
+    for (const id of probes.ids) {
+      if (refresh || !this.cards.has(id))
+        this.start(id, () => probes.cli(id), (card) => this.cards.set(id, card), (reason) => {
+          this.cards.set(id, { ...this.cards.get(id) ?? probes.placeholder(id), status: "check_failed", authDetail: reason, probedAt: Date.now() });
+        });
+    }
+    if (refresh || this.local === null)
+      this.start("local", probes.local, (value) => this.local = value, () => {
+      });
+    if (refresh || this.models === null)
+      this.start("models", probes.models, (value) => this.models = value, () => {
+      });
+    return {
+      clis: probes.ids.map((id) => this.cards.get(id) ?? probes.placeholder(id)),
+      local: this.local,
+      models: this.models,
+      checking: [...this.running].filter((key) => key !== "models")
+    };
+  }
+  start(key, run2, keep, failed) {
+    if (this.running.has(key))
+      return;
+    this.running.add(key);
+    let timer;
+    const limit = new Promise((_3, reject) => {
+      timer = setTimeout(() => reject(new Error("The check took too long.")), this.timeoutMs);
+      timer.unref?.();
+    });
+    void Promise.race([run2(), limit]).then(keep, (error) => failed(error instanceof Error ? error.message : "The check failed.")).finally(() => {
+      clearTimeout(timer);
+      this.running.delete(key);
+      if (key === "local" || key === "models")
+        return;
+      try {
+        this.onSettled?.();
+      } catch {
+      }
+    });
+  }
+};
+
+// dist/connections/connections-hub-rpc.js
 init_usage_and_keys();
 var API_PROVIDER_CATALOG = [
   {
@@ -46768,6 +48931,17 @@ var API_PROVIDER_CATALOG = [
     consoleUrl: "https://openrouter.ai/keys"
   },
   {
+    id: "copilot",
+    displayName: "GitHub Copilot",
+    billingKind: "plan_allowance",
+    billingLabel: "GitHub Copilot Plan Allowance",
+    keyPrefixHint: "GitHub Device OAuth",
+    defaultModel: "gpt-4o",
+    models: DEFAULT_COPILOT_MODELS,
+    supportedEfforts: ["off", "low", "medium", "high", "max"],
+    consoleUrl: "https://github.com/settings/copilot"
+  },
+  {
     id: "custom",
     displayName: "Custom OpenAI-Compatible",
     billingKind: "api_key",
@@ -46782,8 +48956,10 @@ var API_PROVIDER_CATALOG = [
 var activeOAuthFlows = /* @__PURE__ */ new Map();
 function openSystemBrowser(url) {
   try {
+    if (!/^https?:\/\//i.test(url))
+      return false;
     if (process.platform === "win32") {
-      const child2 = spawn10("cmd.exe", ["/d", "/s", "/c", "start", "", url], {
+      const child2 = spawn10("rundll32.exe", ["url.dll,FileProtocolHandler", url], {
         detached: true,
         stdio: "ignore",
         windowsHide: true
@@ -46803,8 +48979,8 @@ function base64Url(buf) {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 function createPkcePair() {
-  const verifier = base64Url(crypto13.randomBytes(32));
-  const challenge = base64Url(crypto13.createHash("sha256").update(verifier).digest());
+  const verifier = base64Url(crypto14.randomBytes(32));
+  const challenge = base64Url(crypto14.createHash("sha256").update(verifier).digest());
   return { verifier, challenge };
 }
 function isGeminiOptedIn(ctx) {
@@ -46840,8 +49016,8 @@ async function probeLocalRuntimes() {
       return Array.isArray(models) ? models.map((m6) => typeof m6?.name === "string" ? m6.name : "").filter((n4) => n4.length > 0) : [];
     }),
     probeEndpoint("lmstudio", "LM Studio (Local)", "http://127.0.0.1:1234", "/v1/models", (data2) => {
-      const list = data2?.data;
-      return Array.isArray(list) ? list.map((m6) => typeof m6?.id === "string" ? m6.id : "").filter((n4) => n4.length > 0) : [];
+      const list2 = data2?.data;
+      return Array.isArray(list2) ? list2.map((m6) => typeof m6?.id === "string" ? m6.id : "").filter((n4) => n4.length > 0) : [];
     })
   ]);
 }
@@ -46859,12 +49035,63 @@ async function probeAllSubscriptionClis(ctx, targetIds = SUBSCRIPTION_CLI_IDS) {
     });
   }));
 }
-async function getConnectionsCatalogRpc(ctx) {
-  const [clis, localModels] = await Promise.all([
-    probeAllSubscriptionClis(ctx),
-    probeLocalRuntimes()
-  ]);
+var probeCaches = /* @__PURE__ */ new Map();
+function checkingCard(id) {
+  const spec = CLI_COMMAND_CATALOG[id];
+  return {
+    id,
+    displayName: spec.displayName,
+    provider: spec.provider,
+    billingKind: spec.billingKind,
+    billingLabel: spec.billingLabel,
+    authMode: spec.authMode,
+    requiresOptIn: spec.requiresOptIn,
+    optedIn: true,
+    policyNotice: spec.policyNotice ?? null,
+    installed: false,
+    resolvedBinary: null,
+    version: null,
+    signedIn: false,
+    authDetail: "Checking this computer\u2026",
+    status: "checking",
+    defaultModel: spec.defaultModel,
+    models: spec.models,
+    supportedEfforts: spec.supportedEfforts,
+    defaultMaxConcurrency: spec.defaultMaxConcurrency,
+    install: spec.install,
+    loginCommandText: [spec.loginCommand.bin, ...spec.loginCommand.args].join(" "),
+    loginNote: spec.loginCommand.note,
+    probedAt: 0
+  };
+}
+async function getConnectionsCatalogRpc(ctx, params2 = {}, onProbeSettled = null) {
   const saved = listConnections(ctx);
+  const copilotConnected = saved.some((c8) => c8.enabled && c8.provider === "copilot");
+  const copilotModels = () => copilotConnected ? probeGitHubCopilotModels(ctx) : Promise.resolve(DEFAULT_COPILOT_MODELS);
+  let clis;
+  let localModels;
+  let liveCopilotModels;
+  let checking = [];
+  if (params2.quick === true) {
+    let cache = probeCaches.get(ctx.profileDir);
+    if (!cache)
+      probeCaches.set(ctx.profileDir, cache = new ProbeCache());
+    cache.onSettled = onProbeSettled;
+    const read = cache.read({
+      ids: SUBSCRIPTION_CLI_IDS,
+      placeholder: checkingCard,
+      cli: async (id) => (await probeAllSubscriptionClis(ctx, [id]))[0],
+      local: probeLocalRuntimes,
+      models: copilotModels
+    }, params2.refresh === true);
+    clis = read.clis;
+    localModels = read.local ?? [];
+    liveCopilotModels = read.models ?? DEFAULT_COPILOT_MODELS;
+    checking = read.checking;
+  } else {
+    [clis, localModels, liveCopilotModels] = await Promise.all([probeAllSubscriptionClis(ctx), probeLocalRuntimes(), copilotModels()]);
+  }
+  const apiProviders = API_PROVIDER_CATALOG.map((spec) => spec.id === "copilot" && liveCopilotModels.length > 0 ? { ...spec, models: liveCopilotModels, defaultModel: liveCopilotModels.includes(spec.defaultModel) ? spec.defaultModel : liveCopilotModels[0] } : spec);
   const routing = readConnectionRouting(ctx.broker);
   const oauthFlows = [...activeOAuthFlows.values()].map((h6) => h6.state);
   const cliLogs = sharedCliOutputLog.list(40);
@@ -46872,13 +49099,54 @@ async function getConnectionsCatalogRpc(ctx) {
     saved,
     clis,
     localModels,
-    apiProviders: API_PROVIDER_CATALOG,
+    apiProviders,
     routing,
     oauthFlows,
     cliLogs,
     geminiOptIn: isGeminiOptedIn(ctx),
-    platform: process.platform
+    platform: process.platform,
+    checking
   };
+}
+async function runTargetSmokeTestRpc(ctx, params2) {
+  const kind = typeof params2.kind === "string" ? params2.kind.trim() : "";
+  const id = typeof params2.id === "string" ? params2.id.trim() : "";
+  const model = typeof params2.model === "string" ? params2.model.trim() : "";
+  const effortRaw = typeof params2.effort === "string" ? params2.effort.trim() : "low";
+  const effort = effortRaw === "off" || effortRaw === "low" || effortRaw === "medium" || effortRaw === "high" || effortRaw === "max" ? effortRaw : "low";
+  const smokeInput = {
+    model: model || (id === "copilot" ? "gpt-4o" : "gpt-5"),
+    effort,
+    messages: [
+      {
+        role: "user",
+        content: 'Reply with ONLY valid JSON: {"status":"ok","harness":"ef"}'
+      }
+    ],
+    expectJson: true
+  };
+  try {
+    const res = kind === "local" ? await runLocalRuntimeTurn(id === "lmstudio" ? "lmstudio" : "ollama", smokeInput) : kind === "oauth" && id === "copilot" ? await runGitHubCopilotTurn(ctx, smokeInput) : kind === "oauth" && id === "openai" ? await runOpenAiSiwcTurn(ctx, smokeInput) : null;
+    if (!res) {
+      return { ok: false, message: `Unsupported test target: ${kind}:${id}` };
+    }
+    return {
+      ok: true,
+      elapsedMs: res.elapsedMs,
+      model: res.model,
+      text: res.text.slice(0, 240),
+      parsedJson: res.parsedJson ?? null
+    };
+  } catch (error) {
+    if (error instanceof NativeOAuthTurnError) {
+      return { ok: false, code: error.code, message: error.message, hint: error.hint };
+    }
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+      hint: "Check your connection settings and retry."
+    };
+  }
 }
 function toggleConnectionRpc(ctx, params2) {
   const id = typeof params2.id === "string" ? params2.id.trim() : "";
@@ -47032,9 +49300,10 @@ async function startBrowserOAuthRpc(ctx, params2) {
     const authUrl2 = body.verification_uri || "https://github.com/login/device";
     const userCode = body.user_code || "";
     const deviceCode = body.device_code || "";
-    const pollMs = Math.max(5e3, (body.interval ?? 5) * 1e3);
-    const expiresAt = Date.now() + Math.min(3e5, (body.expires_in ?? 300) * 1e3);
+    let nextPollMs = Math.max(5500, (body.interval ?? 5) * 1e3 + 500);
+    const expiresAt = Date.now() + Math.min(9e5, (body.expires_in ?? 900) * 1e3);
     let cancelled = false;
+    let pollTimer = null;
     const handle2 = {
       state: {
         flowId,
@@ -47048,65 +49317,151 @@ async function startBrowserOAuthRpc(ctx, params2) {
       },
       cancel: () => {
         cancelled = true;
-        clearInterval(poller);
+        if (pollTimer !== null)
+          clearTimeout(pollTimer);
         handle2.state = { ...handle2.state, status: "cancelled", message: "Sign-in cancelled.", completedAt: Date.now() };
       }
     };
     activeOAuthFlows.set(flowId, handle2);
     openSystemBrowser(authUrl2);
-    const poller = setInterval(() => {
+    const scheduleNextPoll = () => {
       if (cancelled)
         return;
-      if (Date.now() > expiresAt) {
-        clearInterval(poller);
-        handle2.state = { ...handle2.state, status: "failed", message: "Device code expired. Try again.", completedAt: Date.now() };
-        return;
-      }
-      void (async () => {
-        try {
-          const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
-            method: "POST",
-            headers: { Accept: "application/json", "Content-Type": "application/json" },
-            body: JSON.stringify({
-              client_id: clientId,
-              device_code: deviceCode,
-              grant_type: "urn:ietf:params:oauth:grant-type:device_code"
-            })
-          });
-          const tokenBody = await tokenRes.json();
-          if (tokenBody.access_token) {
-            clearInterval(poller);
-            const connId = `conn-copilot-${Date.now().toString(36)}`;
-            ctx.broker.writer.run("INSERT OR REPLACE INTO connections (id, provider, route, enabled, created_at) VALUES (?, 'copilot', 'github_device_flow', 1, ?)", [connId, Date.now()]);
-            ctx.broker.writer.run("INSERT OR REPLACE INTO connection_profiles (connection_id, kind, profile_json) VALUES (?, 'github_device_flow', ?)", [connId, JSON.stringify({ label: "GitHub Copilot (Device OAuth)", billingKind: "plan_allowance" })]);
-            handle2.state = {
-              ...handle2.state,
-              status: "completed",
-              message: "GitHub Copilot connected via Device OAuth!",
-              completedAt: Date.now()
-            };
-          } else if (tokenBody.error && tokenBody.error !== "authorization_pending" && tokenBody.error !== "slow_down") {
-            clearInterval(poller);
-            handle2.state = {
-              ...handle2.state,
-              status: "failed",
-              message: `GitHub sign-in stopped: ${tokenBody.error}`,
-              completedAt: Date.now()
-            };
-          }
-        } catch {
+      pollTimer = setTimeout(() => {
+        if (cancelled)
+          return;
+        if (Date.now() > expiresAt) {
+          handle2.state = {
+            ...handle2.state,
+            status: "failed",
+            message: "Device code expired. Click Connect GitHub Copilot to try again.",
+            completedAt: Date.now()
+          };
+          return;
         }
-      })();
-    }, pollMs);
+        void (async () => {
+          let tokenBody;
+          try {
+            const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+              method: "POST",
+              headers: { Accept: "application/json", "Content-Type": "application/json" },
+              body: JSON.stringify({
+                client_id: clientId,
+                device_code: deviceCode,
+                grant_type: "urn:ietf:params:oauth:grant-type:device_code"
+              })
+            });
+            tokenBody = await tokenRes.json();
+          } catch {
+            scheduleNextPoll();
+            return;
+          }
+          if (tokenBody.access_token) {
+            try {
+              const nowMs = Date.now();
+              const connId = `conn-copilot-${nowMs.toString(36)}`;
+              const vaultRef = `oauth-${connId}`;
+              let ghLogin = "";
+              try {
+                const userRes = await fetch("https://api.github.com/user", {
+                  headers: {
+                    Accept: "application/vnd.github+json",
+                    Authorization: `Bearer ${tokenBody.access_token}`,
+                    "User-Agent": "EF-Harness"
+                  }
+                });
+                if (userRes.ok) {
+                  const userJson = await userRes.json();
+                  if (typeof userJson.login === "string")
+                    ghLogin = userJson.login;
+                }
+              } catch {
+              }
+              try {
+                const vault4 = new WindowsDpapiSecretsVault4({
+                  global: ctx.broker,
+                  state: ctx.project,
+                  vaultDir: path60.join(ctx.profileDir, "vault")
+                });
+                await vault4.storeSecret({
+                  projectId,
+                  envScope: "prod",
+                  name: `OAUTH_${connId.replace(/[^A-Za-z0-9_]/g, "_")}`,
+                  value: JSON.stringify({ accessToken: tokenBody.access_token, provider: "copilot", login: ghLogin }),
+                  providerHint: "copilot",
+                  secretId: vaultRef
+                });
+              } catch {
+              }
+              const label = ghLogin ? `GitHub Copilot (@${ghLogin})` : "GitHub Copilot (Device OAuth)";
+              ctx.broker.writer.run("DELETE FROM connections WHERE provider = 'copilot' AND route = 'copilot_sdk'");
+              ctx.broker.writer.run("INSERT OR REPLACE INTO connections (id, provider, route, plan, vault_ref, currency, scale, enabled, created_at) VALUES (?, 'copilot', 'copilot_sdk', 'plan', ?, ?, 1000, 1, ?)", [connId, vaultRef, `allowance:${connId}`, nowMs]);
+              ctx.broker.writer.run("INSERT OR REPLACE INTO connection_profiles (connection_id, kind, profile_json, updated_at) VALUES (?, 'github_device_flow', ?, ?)", [connId, JSON.stringify({ label, accountLabel: ghLogin || label, billingKind: "plan_allowance" }), nowMs]);
+              handle2.state = {
+                ...handle2.state,
+                status: "completed",
+                message: `${label} connected via GitHub Device OAuth!`,
+                completedAt: Date.now()
+              };
+            } catch (saveErr) {
+              handle2.state = {
+                ...handle2.state,
+                status: "failed",
+                message: `GitHub authorized, but saving connection failed: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`,
+                completedAt: Date.now()
+              };
+            }
+            return;
+          }
+          if (tokenBody.error === "slow_down") {
+            const serverIntervalMs = typeof tokenBody.interval === "number" && tokenBody.interval > 0 ? tokenBody.interval * 1e3 + 500 : nextPollMs + 5e3;
+            nextPollMs = Math.max(nextPollMs + 5e3, serverIntervalMs);
+            scheduleNextPoll();
+            return;
+          }
+          if (tokenBody.error === "authorization_pending" || !tokenBody.error) {
+            scheduleNextPoll();
+            return;
+          }
+          handle2.state = {
+            ...handle2.state,
+            status: "failed",
+            message: `GitHub sign-in stopped: ${tokenBody.error_description || tokenBody.error}`,
+            completedAt: Date.now()
+          };
+        })();
+      }, nextPollMs);
+    };
+    scheduleNextPoll();
     return handle2.state;
   }
-  const pkce = createPkcePair();
-  const stateToken = base64Url(crypto13.randomBytes(16));
+  let currentPkce = createPkcePair();
+  let currentState = base64Url(crypto14.randomBytes(16));
+  let currentNonce = base64Url(crypto14.randomBytes(16));
   let hostIdRow = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", ["siwc_ext_agent_host_id"]);
-  let extAgentHostId = typeof hostIdRow?.value === "string" && hostIdRow.value.length > 0 ? hostIdRow.value : "";
-  if (!extAgentHostId) {
-    extAgentHostId = `ef-harness-${crypto13.randomUUID()}`;
-    ctx.broker.writer.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ["siwc_ext_agent_host_id", extAgentHostId]);
+  let extAgentHostId = "";
+  if (typeof hostIdRow?.value === "string" && hostIdRow.value.length > 0) {
+    try {
+      const parsed = JSON.parse(hostIdRow.value);
+      extAgentHostId = typeof parsed === "string" ? parsed : hostIdRow.value;
+    } catch {
+      extAgentHostId = hostIdRow.value;
+    }
+  }
+  if (!extAgentHostId || !extAgentHostId.startsWith("urn:uuid:")) {
+    extAgentHostId = `urn:uuid:${crypto14.randomUUID()}`;
+    ctx.broker.writer.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ["siwc_ext_agent_host_id", JSON.stringify(extAgentHostId)]);
+  }
+  let savedClientId = "";
+  try {
+    const clientRow = ctx.broker.writer.get("SELECT value FROM settings WHERE key = ?", ["siwc_issued_client_id"]);
+    if (typeof clientRow?.value === "string" && clientRow.value.length > 0) {
+      const parsed = JSON.parse(clientRow.value);
+      if (typeof parsed === "string" && parsed.trim().length > 0)
+        savedClientId = parsed.trim();
+    }
+  } catch {
+    savedClientId = "";
   }
   const server = http2.createServer();
   await new Promise((resolve, reject) => {
@@ -47114,8 +49469,27 @@ async function startBrowserOAuthRpc(ctx, params2) {
     server.listen(0, "127.0.0.1", () => resolve());
   });
   const addr = server.address();
-  const callbackUrl = `http://127.0.0.1:${String(addr.port)}/callback`;
-  const authUrl = providerRaw === "openrouter" ? `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(pkce.challenge)}&code_challenge_method=S256` : `https://auth.openai.com/oauth/authorize?response_type=code&client_id=dynamic_agent_client&redirect_uri=${encodeURIComponent(callbackUrl)}&scope=${encodeURIComponent("openid profile email offline_access chatgpt.tokens.use.direct")}&code_challenge=${encodeURIComponent(pkce.challenge)}&code_challenge_method=S256&state=${encodeURIComponent(stateToken)}&agent_name_hint=${encodeURIComponent("EF Harness")}&ext_agent_host_id=${encodeURIComponent(extAgentHostId)}`;
+  const callbackPath = providerRaw === "siwc" ? "/auth/callback" : "/callback";
+  const callbackUrl = `http://127.0.0.1:${String(addr.port)}${callbackPath}`;
+  const buildSiwcAuthUrl = (clientIdToUse) => {
+    const siwcParams = new URLSearchParams({
+      response_type: "code",
+      client_id: clientIdToUse,
+      redirect_uri: callbackUrl,
+      scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+      resource: "https://api.openai.com/v1",
+      code_challenge: currentPkce.challenge,
+      code_challenge_method: "S256",
+      state: currentState,
+      nonce: currentNonce,
+      ext_agent_host_id: extAgentHostId
+    });
+    if (clientIdToUse === "dynamic_agent_client") {
+      siwcParams.set("agent_name_hint", "EF Harness");
+    }
+    return `https://auth.openai.com/api/accounts/authorize?${siwcParams.toString()}`;
+  };
+  const authUrl = providerRaw === "openrouter" ? `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(currentPkce.challenge)}&code_challenge_method=S256` : buildSiwcAuthUrl(savedClientId || "dynamic_agent_client");
   const closeTimer = setTimeout(() => {
     server.close();
     if (handle.state.status === "pending") {
@@ -47144,37 +49518,62 @@ async function startBrowserOAuthRpc(ctx, params2) {
     }
   };
   activeOAuthFlows.set(flowId, handle);
+  let exchanging = false;
+  let retriedAfterRegistration = false;
+  const finishHtml = (res, ok, title, detail) => {
+    const color = ok ? "#67e8f9" : "#fda4af";
+    const esc = (s8) => s8.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<html><body style='background:#0b101d;color:${color};font-family:system-ui;padding:32px;max-width:600px'><h2>${esc(title)}</h2><p style='color:#cbd5e1;line-height:1.5'>${esc(detail)}</p><p style='color:#64748b;font-size:13px'>You can close this tab and return to EF Center \u2192 Connections.</p></body></html>`);
+  };
   server.on("request", (req, res) => {
     const reqUrl = new URL(req.url ?? "/", callbackUrl);
-    if (reqUrl.pathname !== "/callback") {
+    if (reqUrl.pathname !== callbackPath) {
       res.writeHead(404);
       res.end("Not found");
       return;
     }
+    if (exchanging) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<html><body style='background:#0b101d;color:#cbd5e1;font-family:system-ui;padding:32px'><h2>Completing sign-in\u2026</h2></body></html>");
+      return;
+    }
     const code = reqUrl.searchParams.get("code");
     const errParam = reqUrl.searchParams.get("error");
-    clearTimeout(closeTimer);
-    server.close();
-    if (errParam || !code) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end("<html><body style='background:#0b101d;color:#f8fafc;font-family:system-ui;padding:32px'><h2>Sign-in did not finish</h2><p>You can close this tab and return to EF Harness.</p></body></html>");
+    const returnedState = reqUrl.searchParams.get("state");
+    if (providerRaw === "siwc" && returnedState && returnedState !== currentState) {
+      clearTimeout(closeTimer);
+      server.close();
+      finishHtml(res, false, "State verification failed", "OAuth state mismatch. Please click Connect ChatGPT Plus / Pro again in EF Harness.");
       handle.state = {
         ...handle.state,
         status: "failed",
-        message: errParam ? `Provider declined sign-in: ${errParam}` : "Missing authorization code in callback.",
+        message: "OAuth state mismatch. Please click Connect ChatGPT Plus / Pro again.",
         completedAt: Date.now()
       };
       return;
     }
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end("<html><body style='background:#0b101d;color:#67e8f9;font-family:system-ui;padding:32px'><h2>Connected to EF Harness!</h2><p style='color:#cbd5e1'>You can close this tab and return to EF Center \u2192 Connections.</p></body></html>");
+    if (errParam || !code) {
+      clearTimeout(closeTimer);
+      server.close();
+      const msg = errParam ? `Provider declined sign-in: ${errParam}` : "Missing authorization code in callback.";
+      finishHtml(res, false, "Sign-in did not finish", msg);
+      handle.state = {
+        ...handle.state,
+        status: "failed",
+        message: msg,
+        completedAt: Date.now()
+      };
+      return;
+    }
+    exchanging = true;
     void (async () => {
       try {
         if (providerRaw === "openrouter") {
           const exchange2 = await fetch("https://openrouter.ai/api/v1/auth/keys", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code, code_verifier: pkce.verifier, code_challenge_method: "S256" })
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ code, code_verifier: currentPkce.verifier, code_challenge_method: "S256" })
           });
           const data3 = await exchange2.json();
           if (!exchange2.ok || !data3.key) {
@@ -47186,56 +49585,134 @@ async function startBrowserOAuthRpc(ctx, params2) {
             label: "OpenRouter (Browser OAuth)",
             rawKey: data3.key
           });
+          clearTimeout(closeTimer);
+          server.close();
           handle.state = {
             ...handle.state,
             status: "completed",
             message: "OpenRouter connected and key saved securely in OS vault!",
             completedAt: Date.now()
           };
+          finishHtml(res, true, "Connected to EF Harness!", "OpenRouter key saved securely in your OS vault.");
           return;
         }
-        const issuedClientId = reqUrl.searchParams.get("client_id") || "dynamic_agent_client";
-        const exchange = await fetch("https://auth.openai.com/oauth/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            grant_type: "authorization_code",
-            code,
-            redirect_uri: callbackUrl,
-            client_id: issuedClientId,
-            code_verifier: pkce.verifier
-          })
+        const callbackClientId = reqUrl.searchParams.get("client_id")?.trim() || "";
+        const issuedClientId = callbackClientId || savedClientId || "dynamic_agent_client";
+        if (issuedClientId && issuedClientId !== "dynamic_agent_client") {
+          savedClientId = issuedClientId;
+          ctx.broker.writer.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ["siwc_issued_client_id", JSON.stringify(issuedClientId)]);
+        }
+        const formBody = new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: callbackUrl,
+          client_id: issuedClientId,
+          code_verifier: currentPkce.verifier,
+          resource: "https://api.openai.com/v1"
         });
-        const data2 = await exchange.json();
+        const exchange = await fetch("https://auth.openai.com/api/accounts/oauth/token", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Accept: "application/json"
+          },
+          body: formBody.toString()
+        });
+        const data2 = await exchange.json().catch(() => ({}));
+        if ((!exchange.ok || !data2.access_token) && data2.error === "invalid_grant" && !retriedAfterRegistration && issuedClientId && issuedClientId !== "dynamic_agent_client") {
+          retriedAfterRegistration = true;
+          currentPkce = createPkcePair();
+          currentState = base64Url(crypto14.randomBytes(16));
+          currentNonce = base64Url(crypto14.randomBytes(16));
+          const retryUrl = buildSiwcAuthUrl(issuedClientId);
+          handle.state = {
+            ...handle.state,
+            authUrl: retryUrl,
+            message: "Client registered with OpenAI \u2014 completing fresh ChatGPT authorization in browser\u2026"
+          };
+          exchanging = false;
+          res.writeHead(302, { Location: retryUrl });
+          res.end();
+          return;
+        }
         if (!exchange.ok || !data2.access_token) {
           throw new Error(data2.error_description || data2.error || `OpenAI token exchange failed (HTTP ${String(exchange.status)})`);
         }
+        let accountEmail = "";
+        if (typeof data2.id_token === "string" && data2.id_token.split(".").length >= 2) {
+          try {
+            const payloadB64 = data2.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+            const payloadJson = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
+            if (typeof payloadJson.email === "string")
+              accountEmail = payloadJson.email;
+          } catch {
+          }
+        }
         const grantedScope = String(data2.scope ?? "");
         const hasPlanScope = grantedScope.includes("chatgpt.tokens.use.direct");
-        const connId = `conn-siwc-${Date.now().toString(36)}`;
-        ctx.broker.writer.run("INSERT OR REPLACE INTO connections (id, provider, route, enabled, created_at) VALUES (?, 'openai', 'sign_in_with_chatgpt', ?, ?)", [connId, hasPlanScope ? 1 : 0, Date.now()]);
-        ctx.broker.writer.run("INSERT OR REPLACE INTO connection_profiles (connection_id, kind, profile_json) VALUES (?, 'sign_in_with_chatgpt', ?)", [
+        const nowMs = Date.now();
+        const connId = `conn-siwc-${nowMs.toString(36)}`;
+        const vaultRef = `oauth-${connId}`;
+        const expiresAt = typeof data2.expires_in === "number" ? nowMs + data2.expires_in * 1e3 : null;
+        try {
+          const vault4 = new WindowsDpapiSecretsVault4({
+            global: ctx.broker,
+            state: ctx.project,
+            vaultDir: path60.join(ctx.profileDir, "vault")
+          });
+          await vault4.storeSecret({
+            projectId,
+            envScope: "prod",
+            name: `OAUTH_${connId.replace(/[^A-Za-z0-9_]/g, "_")}`,
+            value: JSON.stringify({
+              accessToken: data2.access_token,
+              refreshToken: data2.refresh_token ?? null,
+              idToken: data2.id_token ?? null,
+              clientId: issuedClientId,
+              extAgentHostId,
+              expiresAt,
+              scope: grantedScope
+            }),
+            providerHint: "openai",
+            secretId: vaultRef
+          });
+        } catch {
+        }
+        const label = hasPlanScope ? accountEmail ? `ChatGPT Plus / Pro (${accountEmail})` : "ChatGPT Plus / Pro Plan" : "ChatGPT (Plan Usage Scope Missing)";
+        ctx.broker.writer.run("DELETE FROM connections WHERE provider = 'openai' AND route = 'siwc'");
+        ctx.broker.writer.run("INSERT OR REPLACE INTO connections (id, provider, route, plan, vault_ref, currency, scale, enabled, created_at) VALUES (?, 'openai', 'siwc', 'chatgpt_plan', ?, ?, 1000, ?, ?)", [connId, vaultRef, `allowance:${connId}`, hasPlanScope ? 1 : 0, nowMs]);
+        ctx.broker.writer.run("INSERT OR REPLACE INTO connection_profiles (connection_id, kind, profile_json, updated_at) VALUES (?, 'sign_in_with_chatgpt', ?, ?)", [
           connId,
           JSON.stringify({
-            label: hasPlanScope ? "ChatGPT Plus / Pro Plan" : "ChatGPT (Plan Usage Scope Missing)",
+            label,
+            accountLabel: accountEmail || label,
             billingKind: "plan_allowance",
             hasPlanScope,
-            clientId: issuedClientId
-          })
+            clientId: issuedClientId,
+            expiresAt
+          }),
+          nowMs
         ]);
+        clearTimeout(closeTimer);
+        server.close();
         handle.state = {
           ...handle.state,
           status: hasPlanScope ? "completed" : "failed",
-          message: hasPlanScope ? "ChatGPT Plus / Pro plan connected via Sign in with ChatGPT!" : "Signed in, but 'Use your ChatGPT plan' permission (chatgpt.tokens.use.direct) was not granted. Retry or use Codex CLI.",
+          message: hasPlanScope ? `${label} connected via Sign in with ChatGPT!` : "Signed in, but 'Use your ChatGPT plan' permission (chatgpt.tokens.use.direct) was not granted. Retry or use Codex CLI.",
           completedAt: Date.now()
         };
+        finishHtml(res, hasPlanScope, hasPlanScope ? "Connected to EF Harness!" : "Plan permission not granted", handle.state.message);
       } catch (error) {
+        clearTimeout(closeTimer);
+        server.close();
+        const msg = error instanceof Error ? error.message : String(error);
         handle.state = {
           ...handle.state,
           status: "failed",
-          message: error instanceof Error ? error.message : String(error),
+          message: msg,
           completedAt: Date.now()
         };
+        finishHtml(res, false, "Could not complete sign-in", msg);
       }
     })();
   });
@@ -47277,7 +49754,7 @@ init_project_setup();
 init_dist();
 init_usage_and_keys();
 import os16 from "node:os";
-import path70 from "node:path";
+import path74 from "node:path";
 import { ThreePoolCapacityScheduler as ThreePoolCapacityScheduler4 } from "@ef-harness/governor";
 import { FinalAuditStore as FinalAuditStore2, ProjectMergeQueue as ProjectMergeQueue3 } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace8, HeftCriticalPathScheduler, KnowledgePacketSlicer as KnowledgePacketSlicer3 } from "@ef-harness/planner";
@@ -47327,13 +49804,13 @@ function toolInstructions(tools) {
   arguments schema: ${JSON.stringify(tool.parameters)}`)
   ].join("\n");
 }
-function jsonObjects(text8) {
+function jsonObjects(text10) {
   const found = [];
   let depth = 0;
   let start = -1;
   let inString = false;
-  for (let index = 0; index < text8.length; index += 1) {
-    const char = text8[index];
+  for (let index = 0; index < text10.length; index += 1) {
+    const char = text10[index];
     if (inString) {
       if (char === "\\")
         index += 1;
@@ -47348,7 +49825,7 @@ function jsonObjects(text8) {
     } else if (char === "}" && depth > 0) {
       depth -= 1;
       if (depth === 0)
-        found.push(text8.slice(start, index + 1));
+        found.push(text10.slice(start, index + 1));
     }
   }
   return found;
@@ -47487,13 +49964,13 @@ async function startProviderRelay(options) {
     if (rawUrl.includes("://")) {
       throw new RelayError(400, "the provider relay only accepts origin-form paths");
     }
-    const path114 = rawUrl.split("?")[0] ?? "/";
-    if (!path114.startsWith(basePath)) {
-      throw new RelayError(404, `path ${path114} is outside the relayed base path ${basePath}`);
+    const path120 = rawUrl.split("?")[0] ?? "/";
+    if (!path120.startsWith(basePath)) {
+      throw new RelayError(404, `path ${path120} is outside the relayed base path ${basePath}`);
     }
-    const suffix = path114.slice(basePath.length);
+    const suffix = path120.slice(basePath.length);
     if (!isAllowedEndpoint(suffix)) {
-      throw new RelayError(403, `path ${path114} is not an allowlisted provider endpoint`);
+      throw new RelayError(403, `path ${path120} is not an allowlisted provider endpoint`);
     }
     const presentedToken = credentialOf(req);
     assertAttemptToken(presentedToken, options.attemptTokens);
@@ -47508,7 +49985,7 @@ async function startProviderRelay(options) {
         hostTarget,
         rawBody: body,
         suffix,
-        path: path114,
+        path: path120,
         policy,
         timeoutMs,
         res,
@@ -47532,7 +50009,7 @@ async function startProviderRelay(options) {
         ...body.byteLength > 0 ? { body: new Uint8Array(body) } : {}
       });
       options.onUpstream?.({
-        path: path114,
+        path: path120,
         status: upstreamResponse.status,
         elapsedMs: Date.now() - started,
         ...policy?.model ? { model: policy.model } : {},
@@ -47545,7 +50022,7 @@ async function startProviderRelay(options) {
       }
       await writeStream(upstreamResponse.body, res);
     } catch (error) {
-      options.onUpstream?.({ path: path114, status: 0, elapsedMs: Date.now() - started });
+      options.onUpstream?.({ path: path120, status: 0, elapsedMs: Date.now() - started });
       throw error;
     } finally {
       clearTimeout(timer);
@@ -48107,7 +50584,7 @@ function networkRefusal(tier, allowed) {
 // dist/execution/sweep-runner.js
 init_build_coordinator_support();
 import { spawnSync as spawnSync8 } from "node:child_process";
-import path56 from "node:path";
+import path61 from "node:path";
 import { sweeps } from "@ef-harness/investigations";
 import { ProjectMergeQueue } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace2 } from "@ef-harness/planner";
@@ -48121,8 +50598,8 @@ async function runInvestigationSweep(input) {
   let slot = "";
   const engine = new HarnessRunEngine2({
     isolation: input.sandbox.selector,
-    telemetryDbPath: path56.join(input.dataDir, "telemetry.db"),
-    artifactRoot: path56.join(input.dataDir, "sweep-artifacts")
+    telemetryDbPath: path61.join(input.dataDir, "telemetry.db"),
+    artifactRoot: path61.join(input.dataDir, "sweep-artifacts")
   });
   try {
     const orchestrator = sweeps.wireSweepOrchestrator({
@@ -48308,8 +50785,8 @@ async function landSweep(input) {
     repo: input.workspaceDir,
     stateFile: input.stateDbPath,
     now: input.now,
-    telemetryDbPath: path56.join(input.dataDir, "telemetry.db"),
-    artifactRoot: path56.join(input.dataDir, "check-artifacts"),
+    telemetryDbPath: path61.join(input.dataDir, "telemetry.db"),
+    artifactRoot: path61.join(input.dataDir, "check-artifacts"),
     isolation: input.sandbox.selector,
     onCommitted: () => input.stateDb.adoptDataVersion()
   });
@@ -48346,9 +50823,9 @@ async function landSweep(input) {
       seriousFindingIds: []
     });
     const report = await queue.drain();
-    const hit = report.landed.find((item) => item.featureId === input.featureId);
+    const hit = report.landed.find((item2) => item2.featureId === input.featureId);
     if (hit === void 0 || hit.mergeSha.length === 0) {
-      const evicted = report.evicted.find((item) => item.featureId === input.featureId);
+      const evicted = report.evicted.find((item2) => item2.featureId === input.featureId);
       return { ok: false, integrationSha: null, detail: evicted?.trace ?? report.blocked ?? "merge queue refused the sweep" };
     }
     return { ok: true, integrationSha: hit.mergeSha, detail: "landed" };
@@ -48920,7 +51397,7 @@ function runtimeSnapshotSection(self, runtime) {
     }
   }
   return {
-    activeRuntime: record ? record.activeRuntime === "opencode" ? "opencode" : "worker-loop" : "none",
+    activeRuntime: record ? record.activeRuntime : "none",
     fallbackActive: record?.fallbackActive ?? false,
     fallbackNotice: record?.fallbackNotice ?? null,
     binaryPath: record?.binaryPath ?? null,
@@ -49110,7 +51587,7 @@ function stackOverviewOf(stateDb, title, projectKind) {
 // dist/execution/build-coordinator-loop.js
 import { spawnSync as spawnSync11 } from "node:child_process";
 import os14 from "node:os";
-import path66 from "node:path";
+import path70 from "node:path";
 import { repoProfile as repoProfile5 } from "@ef-harness/brownfield";
 import { ThreePoolCapacityScheduler as ThreePoolCapacityScheduler2 } from "@ef-harness/governor";
 import { agentSlotsFor } from "@ef-harness/sandbox";
@@ -49118,24 +51595,24 @@ import { GitWorkspace as GitWorkspace4, NodeCommandRunner, Phase0ExecutionContro
 
 // dist/brownfield/repo-baseline-runner.js
 import { execFile as execFile4 } from "node:child_process";
-import fs42, { promises as fsp } from "node:fs";
+import fs47, { promises as fsp } from "node:fs";
 import os13 from "node:os";
-import path58 from "node:path";
+import path63 from "node:path";
 import { promisify } from "node:util";
 import { repoProfile } from "@ef-harness/brownfield";
 
 // dist/brownfield/isolated-copy.js
 import { spawn as spawn13 } from "node:child_process";
-import { promises as fs41 } from "node:fs";
-import path57 from "node:path";
+import { promises as fs46 } from "node:fs";
+import path62 from "node:path";
 function cancelledError() {
   const error = new Error("isolated copy cancelled");
   error.name = "AbortError";
   return error;
 }
 function isInside(child, parent) {
-  const relative = path57.relative(parent, child);
-  return relative === "" || !relative.startsWith("..") && !path57.isAbsolute(relative);
+  const relative = path62.relative(parent, child);
+  return relative === "" || !relative.startsWith("..") && !path62.isAbsolute(relative);
 }
 function runGitNoShell(gitBinary, args, cwd, signal) {
   return new Promise((resolve, reject) => {
@@ -49173,20 +51650,20 @@ function runGitNoShell(gitBinary, args, cwd, signal) {
   });
 }
 async function createIsolatedCopy(options) {
-  const source = path57.resolve(options.sourceRepo);
-  const parent = path57.resolve(options.parentDir);
+  const source = path62.resolve(options.sourceRepo);
+  const parent = path62.resolve(options.parentDir);
   if (isInside(parent, source)) {
     throw new Error("isolated copy parentDir must be outside the source repository");
   }
   const gitBinary = options.gitBinary ?? (await resolveGitBinary()).gitPath;
   if (options.signal?.aborted)
     throw cancelledError();
-  await fs41.mkdir(parent, { recursive: true });
-  const containerDir = await fs41.mkdtemp(path57.join(parent, "ef-copy-"));
-  const copyPath = path57.join(containerDir, "repo");
+  await fs46.mkdir(parent, { recursive: true });
+  const containerDir = await fs46.mkdtemp(path62.join(parent, "ef-copy-"));
+  const copyPath = path62.join(containerDir, "repo");
   let removal = null;
   const dispose = () => {
-    removal ??= fs41.rm(containerDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    removal ??= fs46.rm(containerDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     return removal;
   };
   try {
@@ -49204,8 +51681,8 @@ var execFileAsync = promisify(execFile4);
 var KINDS = ["typecheck", "build", "lint", "test"];
 function readScripts(repoPath) {
   try {
-    const text8 = fs42.readFileSync(path58.join(repoPath, "package.json"), "utf8");
-    const json = JSON.parse(text8);
+    const text10 = fs47.readFileSync(path63.join(repoPath, "package.json"), "utf8");
+    const json = JSON.parse(text10);
     return {
       scripts: json.scripts ?? {},
       declaresDependencies: Object.keys(json.dependencies ?? {}).length + Object.keys(json.devDependencies ?? {}).length > 0
@@ -49238,15 +51715,15 @@ async function overlayWorkingTreeEdits(sourceRepo, copyRoot) {
     if (isRenameOrCopy)
       i73 += 1;
     if (code.includes("R") && origRel && !isInternalPath(origRel)) {
-      await fsp.rm(path58.join(copyRoot, origRel), { recursive: true, force: true });
+      await fsp.rm(path63.join(copyRoot, origRel), { recursive: true, force: true });
     }
     if (!rel || isInternalPath(rel))
       continue;
-    const src = path58.join(sourceRepo, rel);
-    const dst = path58.join(copyRoot, rel);
+    const src = path63.join(sourceRepo, rel);
+    const dst = path63.join(copyRoot, rel);
     const stat3 = await fsp.lstat(src).catch(() => null);
     if (stat3?.isFile()) {
-      await fsp.mkdir(path58.dirname(dst), { recursive: true });
+      await fsp.mkdir(path63.dirname(dst), { recursive: true });
       await fsp.copyFile(src, dst);
     } else if (stat3 === null) {
       await fsp.rm(dst, { recursive: true, force: true });
@@ -49272,12 +51749,12 @@ var RepoBaselineRunner = class {
     if (planned.length === 0) {
       return { results: [], skipped: [{ id: "baseline", reason: "the repo declares no typecheck, build, lint or test script" }] };
     }
-    const checkoutHasDependencies = fs42.existsSync(path58.join(repoPath, "node_modules"));
+    const checkoutHasDependencies = fs47.existsSync(path63.join(repoPath, "node_modules"));
     if (declaresDependencies2 && !checkoutHasDependencies) {
       return {
         results: [],
-        skipped: planned.map((item) => ({
-          id: item.kind,
+        skipped: planned.map((item2) => ({
+          id: item2.kind,
           reason: "dependencies are not installed in this checkout, so the script cannot run yet"
         }))
       };
@@ -49288,20 +51765,20 @@ var RepoBaselineRunner = class {
     try {
       await overlayWorkingTreeEdits(repoPath, copy2.path);
       if (checkoutHasDependencies) {
-        await fsp.cp(path58.join(repoPath, "node_modules"), path58.join(copy2.path, "node_modules"), { recursive: true });
+        await fsp.cp(path63.join(repoPath, "node_modules"), path63.join(copy2.path, "node_modules"), { recursive: true });
       }
-      for (const item of planned) {
-        const outcome = await this.options.commands.run({ id: item.kind, display: item.display, argv: item.argv, timeoutMs: this.options.timeoutMs ?? 3e5 }, copy2.path);
+      for (const item2 of planned) {
+        const outcome = await this.options.commands.run({ id: item2.kind, display: item2.display, argv: item2.argv, timeoutMs: this.options.timeoutMs ?? 3e5 }, copy2.path);
         if (outcome.exitCode === 0) {
-          results.push({ id: item.kind, status: "pass", preExisting: false });
+          results.push({ id: item2.kind, status: "pass", preExisting: false });
           continue;
         }
-        if (item.kind === "lint") {
-          results.push({ id: item.kind, status: "fail", preExisting: false, advisory: true });
+        if (item2.kind === "lint") {
+          results.push({ id: item2.kind, status: "fail", preExisting: false, advisory: true });
           continue;
         }
-        const failedBefore = await this.failedOnBaseline(repoPath, item, parentDir);
-        results.push({ id: item.kind, status: "fail", preExisting: failedBefore });
+        const failedBefore = await this.failedOnBaseline(repoPath, item2, parentDir);
+        results.push({ id: item2.kind, status: "fail", preExisting: failedBefore });
       }
       return { results };
     } finally {
@@ -49309,16 +51786,16 @@ var RepoBaselineRunner = class {
     }
   }
   /** Runs the same script on a clean isolated copy of the baseline commit. No baseline means not proven. */
-  async failedOnBaseline(repoPath, item, parentDir) {
+  async failedOnBaseline(repoPath, item2, parentDir) {
     const baseline = this.options.profile.baselineCommit;
     if (baseline === null)
       return false;
-    if (fs42.existsSync(path58.join(repoPath, "node_modules")))
+    if (fs47.existsSync(path63.join(repoPath, "node_modules")))
       return false;
     let baselineCopy = null;
     try {
       baselineCopy = await createIsolatedCopy({ sourceRepo: repoPath, commitSha: baseline, parentDir });
-      const outcome = await this.options.commands.run({ id: `${item.kind}-baseline`, display: item.display, argv: item.argv, timeoutMs: this.options.timeoutMs ?? 3e5 }, baselineCopy.path);
+      const outcome = await this.options.commands.run({ id: `${item2.kind}-baseline`, display: item2.display, argv: item2.argv, timeoutMs: this.options.timeoutMs ?? 3e5 }, baselineCopy.path);
       return outcome.exitCode !== 0;
     } catch {
       return false;
@@ -49334,8 +51811,8 @@ init_project_setup();
 init_build_coordinator_support();
 
 // dist/execution/merge-agent.js
-import fs50 from "node:fs";
-import path65 from "node:path";
+import fs53 from "node:fs";
+import path69 from "node:path";
 import { isSharedRegistryFile } from "@ef-harness/planner";
 init_acceptance_checks();
 
@@ -49446,9 +51923,9 @@ function createBuildAuditRunner() {
 
 // dist/execution/build-coordinator-task.js
 init_dist();
-import crypto15 from "node:crypto";
-import fs49 from "node:fs";
-import path64 from "node:path";
+import crypto16 from "node:crypto";
+import fs52 from "node:fs";
+import path68 from "node:path";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import { GitWorkspace as GitWorkspace3 } from "@ef-harness/planner";
 import { opencode as opencode5 } from "@ef-harness/runtime-adapters";
@@ -49459,110 +51936,21 @@ import { repoProfile as repoProfile4 } from "@ef-harness/brownfield";
 
 // dist/brownfield/brownfield-service.js
 import { createHash as createHash22 } from "node:crypto";
-import fs47 from "node:fs";
-import path62 from "node:path";
+import fs50 from "node:fs";
+import path66 from "node:path";
 import { l0Scan as l0Scan5, l1Codemap as l1Codemap3, l2Cards, opening, repoProfile as repoProfile3, xray as xray2 } from "@ef-harness/brownfield";
 import { CodeIndexDb, bindKnowledgeGraph as bindKnowledgeGraph6, bindNameRegistry } from "@ef-harness/db";
 
-// dist/brownfield/baseline-debt.js
-init_dist();
-import fs43 from "node:fs";
-import path59 from "node:path";
-import { l1Codemap } from "@ef-harness/brownfield";
-var SCANNED_EXTENSIONS = /\.(tsx?|jsx?|mjs|cjs|py|go|rs)$/i;
-var MAX_FILE_BYTES = 512 * 1024;
-var BASELINE_DEBT_SCAN_VERSION = 2;
-var debtFingerprint = baselineDebtFingerprint;
-function scanBaselineDebt(input) {
-  const filter = new l1Codemap.GeneratedAndVendoredFilter();
-  const files = [];
-  for (const rel of input.candidatePaths) {
-    if (!SCANNED_EXTENSIONS.test(rel))
-      continue;
-    const abs = path59.join(input.root, rel);
-    let stat3;
-    try {
-      stat3 = fs43.statSync(abs);
-    } catch {
-      continue;
-    }
-    if (!stat3.isFile() || stat3.size > MAX_FILE_BYTES)
-      continue;
-    const content = fs43.readFileSync(abs, "utf8");
-    if (filter.shouldSkip(rel, content, stat3.size).skip)
-      continue;
-    files.push({ path: rel, content });
-  }
-  const known = new Set(files.map((file) => file.path));
-  const rows = /* @__PURE__ */ new Map();
-  for (const finding of scanBaselineDebtFindings(files)) {
-    if (!known.has(finding.file))
-      continue;
-    const fingerprint = debtFingerprint(finding.ruleId, finding.file, finding.snippet);
-    if (rows.has(fingerprint))
-      continue;
-    rows.set(fingerprint, {
-      fingerprint,
-      baselineCommit: input.baselineCommit,
-      path: finding.file,
-      ruleId: finding.ruleId,
-      line: finding.line,
-      status: "open"
-    });
-  }
-  return { filesScanned: files.length, rows: [...rows.values()] };
-}
-function storeBaselineDebt(stateDb, rows, options = {}) {
-  const writer = stateDb.writer;
-  writer.exec("BEGIN IMMEDIATE");
-  try {
-    if (options.supersedeOpen === true)
-      writer.run("UPDATE baseline_debt SET status = 'superseded' WHERE status = 'open'");
-    const present = new Set(rows.map((row) => row.fingerprint));
-    const existing = writer.all("SELECT fingerprint, status FROM baseline_debt");
-    for (const row of existing) {
-      if (row.status === "open" && !present.has(row.fingerprint)) {
-        writer.run("UPDATE baseline_debt SET status = 'fixed' WHERE fingerprint = ?", [row.fingerprint]);
-      }
-    }
-    for (const row of rows) {
-      writer.run(`INSERT INTO baseline_debt(fingerprint, baseline_commit, path, rule_id, line, status)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(fingerprint) DO UPDATE SET path = excluded.path, line = excluded.line,
-           status = CASE WHEN baseline_debt.status = 'waived' THEN 'waived' ELSE 'open' END`, [row.fingerprint, row.baselineCommit, row.path, row.ruleId, row.line, row.status]);
-    }
-    writer.exec("COMMIT");
-  } catch (error) {
-    writer.exec("ROLLBACK");
-    throw error;
-  }
-}
-function readBaselineDebt(stateDb) {
-  const rows = stateDb.writer.all("SELECT fingerprint, baseline_commit, path, rule_id, line, status FROM baseline_debt ORDER BY path, line, rule_id");
-  return rows.map((row) => ({
-    fingerprint: row.fingerprint,
-    baselineCommit: row.baseline_commit,
-    path: row.path,
-    ruleId: row.rule_id,
-    line: row.line,
-    status: row.status
-  }));
-}
-function createBaselineDebtPort(stateDb) {
-  const known = new Set(stateDb.writer.all("SELECT fingerprint FROM baseline_debt WHERE status IN ('open','waived')").map((row) => row.fingerprint));
-  return { isKnownDebt: (fingerprint) => known.has(fingerprint) };
-}
-
 // dist/brownfield/baseline-test-health.js
 import { createHash as createHash20, randomUUID as randomUUID5 } from "node:crypto";
-import fs44 from "node:fs";
-import path60 from "node:path";
+import fs48 from "node:fs";
+import path64 from "node:path";
 import { l0Scan as l0Scan3, repoProfile as repoProfile2, testHealth } from "@ef-harness/brownfield";
 import { ATTEMPT_ROOT_SENTINEL, HarnessRunEngine as HarnessRunEngine3, attemptLayout, checkoutAttemptFolder, createHostSandboxSelector as createHostSandboxSelector3, disposeAttemptFolder } from "@ef-harness/sandbox";
 function ensureBrownfieldAttemptRoot(root) {
-  fs44.mkdirSync(root, { recursive: true });
+  fs48.mkdirSync(root, { recursive: true });
   try {
-    fs44.writeFileSync(path60.join(root, ATTEMPT_ROOT_SENTINEL), "ef-harness attempt root: created by the app\n", { flag: "wx" });
+    fs48.writeFileSync(path64.join(root, ATTEMPT_ROOT_SENTINEL), "ef-harness attempt root: created by the app\n", { flag: "wx" });
   } catch (error) {
     if (error.code !== "EEXIST")
       throw error;
@@ -49592,7 +51980,7 @@ function resolveBaselineCommand(argv, nodePath = process.execPath) {
 }
 function declaresDependencies(repoRoot) {
   try {
-    const json = JSON.parse(fs44.readFileSync(path60.join(repoRoot, "package.json"), "utf8"));
+    const json = JSON.parse(fs48.readFileSync(path64.join(repoRoot, "package.json"), "utf8"));
     return Object.keys(json.dependencies ?? {}).length + Object.keys(json.devDependencies ?? {}).length > 0;
   } catch {
     return false;
@@ -49643,7 +52031,7 @@ function createWorktreeInspector(runner) {
     },
     async hashFile(root, relativePath) {
       try {
-        return createHash20("sha256").update(fs44.readFileSync(path60.join(root, relativePath))).digest("hex");
+        return createHash20("sha256").update(fs48.readFileSync(path64.join(root, relativePath))).digest("hex");
       } catch {
         return null;
       }
@@ -49695,10 +52083,10 @@ function createBaselineTestHealthPort(wiring) {
         const runner = wiring.git ?? l0Scan3.createMinGitRepoInspector().runner;
         let baseHarness = wiring.harness;
         if (!baseHarness) {
-          const artifactRoot = path60.join(path60.dirname(wiring.worktreeRoot), "brownfield-artifacts");
-          fs44.mkdirSync(artifactRoot, { recursive: true });
+          const artifactRoot = path64.join(path64.dirname(wiring.worktreeRoot), "brownfield-artifacts");
+          fs48.mkdirSync(artifactRoot, { recursive: true });
           engine = new HarnessRunEngine3({
-            telemetryDbPath: path60.join(artifactRoot, "telemetry.db"),
+            telemetryDbPath: path64.join(artifactRoot, "telemetry.db"),
             artifactRoot,
             isolation: createHostSandboxSelector3({ settings: { pinTierDForLinuxParity: false } })
           });
@@ -49785,8 +52173,8 @@ function withBaselineGreen(profile, green) {
 
 // dist/brownfield/workspace-git.js
 import { createHash as createHash21 } from "node:crypto";
-import fs45 from "node:fs";
-import path61 from "node:path";
+import fs49 from "node:fs";
+import path65 from "node:path";
 import { l0Scan as l0Scan4 } from "@ef-harness/brownfield";
 function statusPaths(stdout) {
   const paths = /* @__PURE__ */ new Set();
@@ -49809,10 +52197,10 @@ function hashDirty(root, dirtyPaths) {
     hash.update(rel);
     hash.update("\0");
     try {
-      const abs = path61.join(root, rel);
-      const stat3 = fs45.statSync(abs);
+      const abs = path65.join(root, rel);
+      const stat3 = fs49.statSync(abs);
       if (stat3.isFile())
-        hash.update(fs45.readFileSync(abs));
+        hash.update(fs49.readFileSync(abs));
     } catch {
       hash.update("<deleted>");
     }
@@ -49841,7 +52229,7 @@ function createWorkspaceGit(runner = l0Scan4.createMinGitRepoInspector().runner)
       return diff.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
     },
     trackedAndUntracked(root) {
-      const split = (text8) => (text8 ?? "").split("\0").filter((entry2) => entry2.length > 0);
+      const split = (text10) => (text10 ?? "").split("\0").filter((entry2) => entry2.length > 0);
       const tracked = split(out(root, ["ls-files", "-z", "--cached", "--exclude-standard"]));
       const others = split(out(root, ["ls-files", "-z", "--others", "--exclude-standard"]));
       return [.../* @__PURE__ */ new Set([...tracked, ...others])].map((rel) => rel.replaceAll("\\", "/")).filter((rel) => !rel.startsWith(".ef-harness/")).sort();
@@ -49861,155 +52249,6 @@ function createWorkspaceGit(runner = l0Scan4.createMinGitRepoInspector().runner)
       return (log ?? "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
     }
   };
-}
-
-// dist/brownfield/xray-service.js
-import fs46 from "node:fs";
-import { l1Codemap as l1Codemap2, xray } from "@ef-harness/brownfield";
-import { bindKnowledgeGraph as bindKnowledgeGraph5 } from "@ef-harness/db";
-var BROWNFIELD_XRAY_META_KEY = "brownfield.xray";
-function parseJsonRecord2(raw) {
-  if (!raw)
-    return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-function isDisposition(value) {
-  return typeof value === "string" && xray.APP_AREA_DISPOSITIONS.includes(value);
-}
-function readBrownfieldXray(stateDb) {
-  const raw = stateDb.getMeta(BROWNFIELD_XRAY_META_KEY);
-  if (!raw)
-    return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed.schema !== "brownfield-xray@1" || !Array.isArray(parsed.areas))
-      return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-function buildAndPersistXray(input) {
-  const { stateDb, codeIndexPath, indexKey } = input;
-  const files = [];
-  if (fs46.existsSync(codeIndexPath)) {
-    const codeMap = new l1Codemap2.CodeIndexCodeMap(codeIndexPath);
-    for (const filePath of codeMap.listFiles(indexKey)) {
-      const symbols = codeMap.symbolsForPath(indexKey, filePath);
-      const pageRank = codeMap.fileRank(indexKey, filePath) ?? 0;
-      files.push({
-        path: filePath,
-        symbolCount: symbols.length,
-        pageRank
-      });
-    }
-  }
-  const debt = readBaselineDebt(stateDb);
-  const componentRows = stateDb.writer.all("SELECT id, title, fields FROM nodes WHERE kind = 'component' AND status = 'active'");
-  const components = componentRows.map((row) => {
-    const fields = parseJsonRecord2(row.fields);
-    const compPath = typeof fields.path === "string" ? fields.path : void 0;
-    return {
-      id: row.id,
-      title: row.title,
-      ...compPath ? { path: compPath } : {}
-    };
-  });
-  const existingAreaRows = stateDb.writer.all("SELECT id, fields FROM nodes WHERE kind = 'arch_node' AND status = 'active'");
-  const existingDispositions = /* @__PURE__ */ new Map();
-  for (const row of existingAreaRows) {
-    const fields = parseJsonRecord2(row.fields);
-    if (fields.arch_role === "app_area" && isDisposition(fields.disposition)) {
-      existingDispositions.set(row.id, fields.disposition);
-    }
-  }
-  const testHealthInput = input.testHealth ? {
-    status: input.testHealth.buildBlocked || input.testHealth.knownFailingCount > 0 ? "broken" : input.testHealth.passingCount > 0 ? "green" : "unmeasured",
-    summary: input.testHealth.quarantineSummary
-  } : null;
-  const snapshot2 = xray.clusterAppAreas({
-    commitSha: indexKey,
-    files,
-    debt,
-    components,
-    testHealth: testHealthInput,
-    existingDispositions,
-    generatedAtMs: input.now ? input.now() : Date.now()
-  });
-  const kg = bindKnowledgeGraph5(stateDb);
-  const activeEdges = stateDb.writer.all("SELECT src, dst FROM edges WHERE type = 'documents' AND valid_to_rev IS NULL");
-  const existingEdgeKeys = new Set(activeEdges.map((e9) => `${e9.src}\0${e9.dst}`));
-  const nodes = [];
-  const edges = [];
-  for (const area of snapshot2.areas) {
-    const existing = kg.getNode(area.id);
-    const fields = {
-      basis: "observed",
-      brownfieldLayer: "today",
-      arch_role: "app_area",
-      health: area.health,
-      anomalies: area.anomalies,
-      disposition: area.disposition,
-      suggestedDisposition: area.suggestedDisposition,
-      paths: area.paths,
-      fileCount: area.fileCount,
-      symbolCount: area.symbolCount,
-      keyFiles: area.keyFiles
-    };
-    const text8 = `${area.name}: ${String(area.fileCount)} files, ${String(area.symbolCount)} symbols, health=${area.health}, anomalies=${String(area.anomalies.length)}`;
-    if (!existing) {
-      nodes.push({
-        op: "create",
-        id: area.id,
-        kind: "arch_node",
-        title: area.name,
-        text: text8,
-        status: "active",
-        fields
-      });
-    } else {
-      nodes.push({
-        op: "update",
-        id: area.id,
-        class: "clarifying",
-        title: area.name,
-        text: text8,
-        fields
-      });
-    }
-    for (const componentId of area.componentNodeIds) {
-      const edgeKey2 = `${area.id}\0${componentId}`;
-      if (!existingEdgeKeys.has(edgeKey2)) {
-        existingEdgeKeys.add(edgeKey2);
-        edges.push({
-          op: "create",
-          src: area.id,
-          type: "documents",
-          dst: componentId
-        });
-      }
-    }
-  }
-  if (nodes.length > 0 || edges.length > 0) {
-    kg.commitChangeSet({
-      origin: "research",
-      author: "brownfield-xray",
-      summary: `xray cluster ${String(snapshot2.areas.length)} app area(s)`,
-      ...nodes.length > 0 ? { nodes } : {},
-      ...edges.length > 0 ? { edges } : {}
-    });
-  }
-  const withBaseline = {
-    ...snapshot2,
-    baseline: input.baseline ?? (input.testHealth ? { status: "measured" } : { status: "skipped", reason: "no baseline test health was recorded" })
-  };
-  stateDb.setMeta(BROWNFIELD_XRAY_META_KEY, JSON.stringify(withBaseline));
-  return withBaseline;
 }
 
 // dist/brownfield/brownfield-service.js
@@ -50343,8 +52582,8 @@ var BrownfieldService = class {
         emit("brownfield.index.completed", { projectId, indexKey, mode: "full", indexedFiles: result.indexedFiles, skippedFiles: result.skippedFiles });
         return { kind: "full", indexedFiles: result.indexedFiles };
       }
-      const present = changed.filter((rel) => SOURCE_FILE.test(rel) && fs47.existsSync(path62.join(workspaceDir, rel)));
-      const deleted = changed.filter((rel) => SOURCE_FILE.test(rel) && !fs47.existsSync(path62.join(workspaceDir, rel)));
+      const present = changed.filter((rel) => SOURCE_FILE.test(rel) && fs50.existsSync(path66.join(workspaceDir, rel)));
+      const deleted = changed.filter((rel) => SOURCE_FILE.test(rel) && !fs50.existsSync(path66.join(workspaceDir, rel)));
       const db = new l1Codemap3.CodeIndexDatabase(codeIndexPath);
       try {
         db.cloneCommit(previous.indexKey, indexKey);
@@ -50391,7 +52630,7 @@ var BrownfieldService = class {
     }
   }
   indexHas(indexKey) {
-    if (!fs47.existsSync(this.options.codeIndexPath))
+    if (!fs50.existsSync(this.options.codeIndexPath))
       return false;
     const db = new l1Codemap3.CodeIndexDatabase(this.options.codeIndexPath);
     try {
@@ -50529,7 +52768,7 @@ ${String(profile.baselineCommit)}`).digest("hex");
       if (!ASSET_FILE.test(rel) || !ASSET_ROOTS.some((root) => rel.startsWith(root)))
         continue;
       try {
-        assets.push({ path: rel, bytes: fs47.statSync(path62.join(workspaceDir, rel)).size });
+        assets.push({ path: rel, bytes: fs50.statSync(path66.join(workspaceDir, rel)).size });
       } catch {
       }
       if (assets.length >= MAX_ASSETS)
@@ -50656,7 +52895,7 @@ ${String(profile.baselineCommit)}`).digest("hex");
     const churn = this.git.churnByPath(workspaceDir);
     const scripts = /* @__PURE__ */ new Set();
     try {
-      const pkg = JSON.parse(fs47.readFileSync(path62.join(workspaceDir, "package.json"), "utf8"));
+      const pkg = JSON.parse(fs50.readFileSync(path66.join(workspaceDir, "package.json"), "utf8"));
       for (const name of Object.keys(pkg.scripts ?? {}))
         scripts.add(name);
     } catch {
@@ -50711,14 +52950,14 @@ ${String(profile.baselineCommit)}`).digest("hex");
   }
   readWorkspaceText(rel) {
     try {
-      return fs47.readFileSync(path62.join(this.options.workspaceDir, rel), "utf8");
+      return fs50.readFileSync(path66.join(this.options.workspaceDir, rel), "utf8");
     } catch {
       return null;
     }
   }
   mtime(rel) {
     try {
-      return fs47.statSync(path62.join(this.options.workspaceDir, rel)).mtimeMs;
+      return fs50.statSync(path66.join(this.options.workspaceDir, rel)).mtimeMs;
     } catch {
       return null;
     }
@@ -50780,9 +53019,9 @@ import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 
 // dist/execution/native-worker-driver.js
 import { execFileSync } from "node:child_process";
-import crypto14 from "node:crypto";
-import fs48 from "node:fs";
-import path63 from "node:path";
+import crypto15 from "node:crypto";
+import fs51 from "node:fs";
+import path67 from "node:path";
 
 // dist/execution/knowledge-call-observer.js
 import { randomUUID as randomUUID6 } from "node:crypto";
@@ -50862,30 +53101,30 @@ function stageWorkerId(stage) {
 }
 function toolCallToAction(name, args) {
   const input = typeof args === "object" && args !== null ? args : {};
-  const text8 = (key) => typeof input[key] === "string" ? input[key] : null;
+  const text10 = (key) => typeof input[key] === "string" ? input[key] : null;
   switch (name) {
     case "read_file":
-      return { verb: "Read", object: text8("path") ?? text8("file") ?? "file" };
+      return { verb: "Read", object: text10("path") ?? text10("file") ?? "file" };
     case "list":
-      return { verb: "Search", object: text8("glob") ?? text8("path") ?? "files" };
+      return { verb: "Search", object: text10("glob") ?? text10("path") ?? "files" };
     case "grep":
-      return { verb: "Search", object: `${text8("pattern") ?? "pattern"} in ${text8("glob") ?? "."}` };
+      return { verb: "Search", object: `${text10("pattern") ?? "pattern"} in ${text10("glob") ?? "."}` };
     case "kb.search":
-      return { verb: "Search", object: text8("query") ?? text8("q") ?? "knowledge base" };
+      return { verb: "Search", object: text10("query") ?? text10("q") ?? "knowledge base" };
     case "kb.get":
-      return { verb: "Read", object: text8("id") ?? text8("key") ?? "knowledge item" };
+      return { verb: "Read", object: text10("id") ?? text10("key") ?? "knowledge item" };
     case "harness.read_result":
-      return { verb: "Read", object: text8("resultId") ?? text8("id") ?? "result" };
+      return { verb: "Read", object: text10("resultId") ?? text10("id") ?? "result" };
     case "write_new_file":
-      return { verb: "Write", object: text8("path") ?? "file" };
+      return { verb: "Write", object: text10("path") ?? "file" };
     case "str_replace":
     case "search_replace":
     case "replace_lines":
-      return { verb: "Edit", object: text8("path") ?? text8("file") ?? "file" };
+      return { verb: "Edit", object: text10("path") ?? text10("file") ?? "file" };
     case "apply_patch":
-      return { verb: "Edit", object: text8("path") ?? "patch" };
+      return { verb: "Edit", object: text10("path") ?? "patch" };
     case "harness.run":
-      return { verb: "Test", object: text8("checkId") ?? text8("command") ?? "harness check" };
+      return { verb: "Test", object: text10("checkId") ?? text10("command") ?? "harness check" };
     case "harness.submit_candidate":
       return { verb: "Run", object: "candidate" };
     case "notes.update":
@@ -50978,13 +53217,13 @@ function mostFrequent(kinds) {
 
 // dist/execution/worker-tools.js
 import { bindKnowledgeSearch } from "@ef-harness/db";
-var text4 = (description) => ({ type: "string", description });
+var text5 = (description) => ({ type: "string", description });
 var params = (properties, required = []) => ({
   type: "object",
   properties,
   ...required.length > 0 ? { required } : {}
 });
-var lookup = params({ query: text4("Words to search for, in your own wording."), id: text4("Exact record id, if known.") });
+var lookup = params({ query: text5("Words to search for, in your own wording."), id: text5("Exact record id, if known.") });
 function harnessToolSpec(name) {
   if (name === "kb.search")
     return { description: "Search the project's requirements, contracts and rules.", parameters: lookup };
@@ -50993,22 +53232,22 @@ function harnessToolSpec(name) {
   if (name === "harness.ask_owner") {
     return {
       description: "Record a question for the owner. They do not answer during this attempt.",
-      parameters: params({ question: text4("The question."), criterionId: text4("Requirement it is about.") }, ["question"])
+      parameters: params({ question: text5("The question."), criterionId: text5("Requirement it is about.") }, ["question"])
     };
   }
   if (name === "harness.flag_blocked") {
-    return { description: "Report that this task cannot be done as written.", parameters: params({ reason: text4("Why.") }, ["reason"]) };
+    return { description: "Report that this task cannot be done as written.", parameters: params({ reason: text5("Why.") }, ["reason"]) };
   }
   if (name === "harness.dispute_test") {
     return {
       description: "Report a check you believe is wrong.",
-      parameters: params({ checkId: text4("The check."), counterexample: text4("Why it is wrong.") }, ["checkId", "counterexample"])
+      parameters: params({ checkId: text5("The check."), counterexample: text5("Why it is wrong.") }, ["checkId", "counterexample"])
     };
   }
   if (name === "harness.read_log") {
     return {
       description: "Read the log of an earlier command.",
-      parameters: params({ artifactId: text4("Log id from the command result."), query: text4("Optional filter.") }, ["artifactId"])
+      parameters: params({ artifactId: text5("Log id from the command result."), query: text5("Optional filter.") }, ["artifactId"])
     };
   }
   return null;
@@ -51298,13 +53537,13 @@ var StateDbAttemptCoordinator = class {
     }
   }
   appendTurn(row) {
-    const list = this.turnLists.get(row.attempt) ?? [];
-    const idx = list.findIndex((t4) => t4.step === row.step);
+    const list2 = this.turnLists.get(row.attempt) ?? [];
+    const idx = list2.findIndex((t4) => t4.step === row.step);
     if (idx >= 0)
-      list[idx] = row;
+      list2[idx] = row;
     else
-      list.push(row);
-    this.turnLists.set(row.attempt, list);
+      list2.push(row);
+    this.turnLists.set(row.attempt, list2);
     this.stateDb.writer.prepare(`INSERT OR REPLACE INTO turn_log(
            attempt, step, request_digest, items_artifact, tool_call,
            result_summary, result_artifact, checkpoint_commit, tokens_in, tokens_out
@@ -51350,9 +53589,9 @@ function createProtocolModelStream(input) {
   return {
     async *stream(request, options) {
       const replayItems = [];
-      for (const item of request.replayItems) {
-        if (item.type === "reasoning" && item.encryptedContent) {
-          replayItems.push({ canonicalJson: JSON.stringify({ encrypted_content: item.encryptedContent }) });
+      for (const item2 of request.replayItems) {
+        if (item2.type === "reasoning" && item2.encryptedContent) {
+          replayItems.push({ canonicalJson: JSON.stringify({ encrypted_content: item2.encryptedContent }) });
         }
       }
       const messages = [{ role: "user", text: request.body }];
@@ -51635,7 +53874,7 @@ ${input.brief}`,
     context: new LocalSixZoneContextBuilder(),
     budget: {
       async reserveAcrossScopes(req) {
-        const reservationId = `res-${crypto14.randomUUID()}`;
+        const reservationId = `res-${crypto15.randomUUID()}`;
         reservations.set(reservationId, req.amountUnits);
         return { ok: true, reservationId };
       },
@@ -51723,15 +53962,15 @@ ${input.brief}`,
     reader: {
       async readFile(requestedPath, range) {
         const result = fileReader.readFile(requestedPath, range ?? void 0);
-        const abs = path63.resolve(input.worktreePath, result.relativePath);
-        if (fs48.existsSync(abs)) {
-          readCache.note(input.attemptId, result.relativePath, fs48.readFileSync(abs, "utf8"));
+        const abs = path67.resolve(input.worktreePath, result.relativePath);
+        if (fs51.existsSync(abs)) {
+          readCache.note(input.attemptId, result.relativePath, fs51.readFileSync(abs, "utf8"));
         }
-        const text8 = result.lines.map((l8) => `${String(l8.lineNumber).padStart(4, "0")}: ${l8.text}`).join("\n");
+        const text10 = result.lines.map((l8) => `${String(l8.lineNumber).padStart(4, "0")}: ${l8.text}`).join("\n");
         return makeToolBody({
           ok: true,
           summary: `read ${result.relativePath} (${String(result.lines.length)} lines)`,
-          output: text8
+          output: text10
         });
       },
       async listFiles(glob) {
@@ -51766,8 +54005,8 @@ ${input.brief}`,
       writeNewFile: async (relPath, content) => ({
         filesWritten: [...(await editDispatcher.writeNewFile(relPath, content)).filesWritten]
       }),
-      replaceLines: async (relPath, start, end, text8, rangeHash) => ({
-        filesWritten: [...(await editDispatcher.replaceLines(relPath, start, end, text8, rangeHash)).filesWritten]
+      replaceLines: async (relPath, start, end, text10, rangeHash) => ({
+        filesWritten: [...(await editDispatcher.replaceLines(relPath, start, end, text10, rangeHash)).filesWritten]
       })
     },
     runner: {
@@ -51814,9 +54053,9 @@ ${input.brief}`,
           return makeToolBody({ ok: false, summary: "artifact_unavailable", output: "" });
         }
         try {
-          const text8 = (await input.sandboxArtifacts.readRaw(artifactId)).toString("utf8");
-          const bounded = text8.length > 32e3 ? `${text8.slice(0, 32e3)}
-... [truncated]` : text8;
+          const text10 = (await input.sandboxArtifacts.readRaw(artifactId)).toString("utf8");
+          const bounded = text10.length > 32e3 ? `${text10.slice(0, 32e3)}
+... [truncated]` : text10;
           return makeToolBody({ ok: true, summary: `read_log ${artifactId}`, output: bounded, artifactId });
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
@@ -51962,7 +54201,7 @@ function normalizeCrewLevel(level) {
 async function attemptConnection(self, runtime, attemptId, task, attemptNumber) {
   const keyInfo = await self.readVaultKeyInMemory(runtime);
   const baseConnection = await self.providerConnection(runtime, keyInfo);
-  const attemptToken = crypto15.randomBytes(16).toString("hex");
+  const attemptToken = crypto16.randomBytes(16).toString("hex");
   self.attemptTokens.set(attemptId, attemptToken);
   const workerPolicy = keyInfo?.provider === "deepseek" ? resolveDeepSeekTaskPolicy(taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber)) : null;
   const chosen = self.crew.levels?.[normalizeCrewLevel(task.level)];
@@ -52001,8 +54240,10 @@ async function runSingleTask(self, runtime, git6, governor, probe, task, options
     ]);
     return { taskId: task.taskId, outcome: "failed" };
   }
-  const attemptNumber = (retryCounts.get(task.taskId) ?? 0) + 1;
-  retryCounts.set(task.taskId, attemptNumber);
+  const tried = (retryCounts.get(task.taskId) ?? 0) + 1;
+  retryCounts.set(task.taskId, tried);
+  const saved = runtime.stateDb.writer.prepare("SELECT COALESCE(MAX(n), 0) AS n FROM attempts WHERE task = ?").get([task.taskId]);
+  const attemptNumber = Math.max(tried, Number(saved?.n ?? 0) + 1);
   const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
   self.ensureFeatureBranch(git6, task.featureId, git6.head("harness/integration"));
   const base = await composeWithMergeAgent(self, runtime, git6, {
@@ -52027,7 +54268,7 @@ async function runSingleTask(self, runtime, git6, governor, probe, task, options
     executionRole: "worker",
     needsHeavyLane: false
   }) : null;
-  const configDir = path64.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
+  const configDir = path68.join(projectDataDirOf(runtime), "opencode-configs", attemptId);
   let worktreePath = "";
   let keepBranch = false;
   let releaseMcp = null;
@@ -52053,10 +54294,10 @@ async function runSingleTask(self, runtime, git6, governor, probe, task, options
     for (const scopeEntry of task.writeScope) {
       if (scopeEntry.includes("*"))
         continue;
-      const absoluteScope = path64.join(worktreePath, scopeEntry);
-      const scopeDirectory = path64.extname(absoluteScope) === "" ? absoluteScope : path64.dirname(absoluteScope);
+      const absoluteScope = path68.join(worktreePath, scopeEntry);
+      const scopeDirectory = path68.extname(absoluteScope) === "" ? absoluteScope : path68.dirname(absoluteScope);
       try {
-        fs49.mkdirSync(scopeDirectory, { recursive: true });
+        fs52.mkdirSync(scopeDirectory, { recursive: true });
       } catch {
       }
     }
@@ -52114,6 +54355,7 @@ async function runSingleTask(self, runtime, git6, governor, probe, task, options
       buildScopeAcceptanceScript(task.writeScope)
     ];
     const { keyInfo, baseConnection, workerModel, workerEffort, connection } = await attemptConnection(self, runtime, attemptId, task, attemptNumber);
+    sqlRun(runtime.stateDb, "UPDATE attempts SET model = ? WHERE id = ?", [workerModel ?? baseConnection.model, attemptId]);
     self.emit([
       {
         type: "build.task_brief",
@@ -52157,7 +54399,7 @@ async function runSingleTask(self, runtime, git6, governor, probe, task, options
     };
     if (probe.activeRuntime !== "worker-loop") {
       if (probe.activeRuntime === "opencode") {
-        fs49.mkdirSync(configDir, { recursive: true });
+        fs52.mkdirSync(configDir, { recursive: true });
       }
       const dispatched = await dispatchForeignRuntimeAttempt({
         runtime: probe.activeRuntime,
@@ -52298,6 +54540,8 @@ async function runSingleTask(self, runtime, git6, governor, probe, task, options
           return { taskId: task.taskId, outcome: "retry" };
         }
       } else {
+        if ((connection.apiKey ?? "").trim() === "")
+          throw new Error("No AI connection. Add one on the System tab, then resume the build.");
         await runNativeWorkerLoopAttempt({
           stateDb: runtime.stateDb,
           telemetryDb: runtime.telemetryDb,
@@ -52688,7 +54932,7 @@ function emitCodedFiles(self, runtime, worktreePath, taskTitle, changedFiles) {
   for (const file of changedFiles) {
     try {
       const relativePath = normalizePosixRel(file.path);
-      const filePath = path64.resolve(worktreePath, file.path);
+      const filePath = path68.resolve(worktreePath, file.path);
       self.opts.onActivity({
         type: "artifact.file_created",
         payload: {
@@ -52713,16 +54957,16 @@ var DONE = /* @__PURE__ */ new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
 var MARKERS2 = /^(<<<<<<<|=======\r?$|>>>>>>>|\|\|\|\|\|\|\|)/m;
 var escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var quotes = ['"', "'", "`"];
-var hasLiteral = (text8, value) => quotes.some((quote) => text8.includes(`${quote}${value}${quote}`));
-var hasWord = (text8, symbol) => symbol !== "" && new RegExp(`(?<![\\w$])${escapeRe(symbol)}(?![\\w$])`).test(text8);
-var pageLiterals = (text8) => [...text8.matchAll(/(["'`])(\/[\w\-/]*)\1/g)].map((match) => match[2]);
-function missingWiring(text8, needs) {
+var hasLiteral = (text10, value) => quotes.some((quote) => text10.includes(`${quote}${value}${quote}`));
+var hasWord = (text10, symbol) => symbol !== "" && new RegExp(`(?<![\\w$])${escapeRe(symbol)}(?![\\w$])`).test(text10);
+var pageLiterals = (text10) => [...text10.matchAll(/(["'`])(\/[\w\-/]*)\1/g)].map((match) => match[2]);
+function missingWiring(text10, needs) {
   return needs.filter((need) => {
     if (need.kind === "nav")
-      return !hasLiteral(text8, need.path);
+      return !hasLiteral(text10, need.path);
     if (need.kind === "route")
-      return !(hasLiteral(text8, need.path) || hasWord(text8, need.symbol));
-    return !hasWord(text8, need.symbol);
+      return !(hasLiteral(text10, need.path) || hasWord(text10, need.symbol));
+    return !hasWord(text10, need.symbol);
   });
 }
 async function wireSharedFiles(self, runtime, git6, needs, landedFeatureIds) {
@@ -52812,16 +55056,16 @@ function judgeWiring(slot, handedOver, resolved, before, needs) {
     return `changed files outside the shared ones: ${touched.join(", ")}`;
   const after = [];
   for (const [file, old] of before) {
-    const absolute = path65.join(slot, ...file.split("/"));
-    if (!fs50.existsSync(absolute))
+    const absolute = path69.join(slot, ...file.split("/"));
+    if (!fs53.existsSync(absolute))
       return `${file} was removed`;
-    const text8 = fs50.readFileSync(absolute, "utf8");
-    after.push(text8);
-    const have = exportNames(text8);
+    const text10 = fs53.readFileSync(absolute, "utf8");
+    after.push(text10);
+    const have = exportNames(text10);
     const dropped = [...exportNames(old)].filter((name) => !have.has(name));
     if (dropped.length > 0)
       return `${file} lost the export ${dropped.join(", ")}`;
-    const lost = pageLiterals(old).filter((page) => !hasLiteral(text8, page));
+    const lost = pageLiterals(old).filter((page) => !hasLiteral(text10, page));
     if (lost.length > 0)
       return `${file} lost the page ${lost.join(", ")}`;
   }
@@ -52951,13 +55195,13 @@ function judge(slot, handedOver, resolved, files, required) {
   if (touched.length > 0)
     return `changed files outside the conflict: ${touched.join(", ")}`;
   for (const file of files) {
-    const absolute = path65.join(slot, ...file.split("/"));
-    if (!fs50.existsSync(absolute))
+    const absolute = path69.join(slot, ...file.split("/"));
+    if (!fs53.existsSync(absolute))
       return `${file} was removed`;
-    const text8 = fs50.readFileSync(absolute, "utf8");
-    if (MARKERS2.test(text8))
+    const text10 = fs53.readFileSync(absolute, "utf8");
+    if (MARKERS2.test(text10))
       return `${file} still has conflict markers`;
-    const have = exportNames(text8);
+    const have = exportNames(text10);
     const dropped = (required.get(file) ?? []).filter((name) => !have.has(name));
     if (dropped.length > 0)
       return `${file} lost the export ${dropped.join(", ")}`;
@@ -53120,7 +55364,7 @@ async function executeBuildLoop(self, runtime, options) {
   self.opts.projectRuntime.setPhase("building");
   await self.ensureGitIntegrationRepo(runtime.workspaceDir);
   const projectData = projectDataDirOf(runtime);
-  const git6 = new GitWorkspace4(runtime.workspaceDir, path66.join(projectData, "slots"), {
+  const git6 = new GitWorkspace4(runtime.workspaceDir, path70.join(projectData, "slots"), {
     storeRoot: dependencyStoreRootOf3(projectData),
     capacity: currentAgentSlots
   });
@@ -53373,6 +55617,11 @@ async function executeBuildLoop(self, runtime, options) {
         break;
       }
       if (admittedTasks.length > 0) {
+        self.liveCapacity = {
+          executionCap: governor.warmExecutionCap,
+          thinkingCap: governor.thinkingCap(),
+          pressure: governor.currentPressure()
+        };
         self.emit([
           {
             type: "build.wave_scheduled",
@@ -53444,7 +55693,10 @@ async function executeBuildLoop(self, runtime, options) {
     }
     git6.sweepAttemptBranches(attemptRefsToKeep(git6.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))));
   }
-  let finalPhaseStatus = self.stopped ? "stopped" : self.paused ? "paused" : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0 ? "failed" : "completed";
+  let finalPhaseStatus = self.stopped ? "stopped" : self.paused ? "paused" : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0 ? "failed" : (
+    // Work that is waiting on a person, a budget or a hold is not finished work.
+    heldTaskIds.size > 0 ? "paused" : "completed"
+  );
   if (finalPhaseStatus === "completed")
     await prepareProject(self, runtime, git6);
   const finalAudit = finalPhaseStatus === "completed" ? await self.completionAudit(runtime, git6, integrationCommits, planSnapshot.projectKind, options) : {
@@ -53485,7 +55737,8 @@ async function executeBuildLoop(self, runtime, options) {
           projectId: runtime.projectId,
           workItemId: runtime.workItemId,
           stage: "coding",
-          status: finalPhaseStatus === "completed" ? "complete" : "failed",
+          // A pause or a stop is what the person asked for, not a failure.
+          status: finalPhaseStatus === "completed" ? "complete" : finalPhaseStatus === "failed" ? "failed" : "stopped",
           elapsedMs
         }
       }
@@ -53526,7 +55779,7 @@ async function runPhase0IfNeeded(self, runtime, planSnapshot) {
   if (existingGate === "gate0_pass")
     return null;
   const dataDir = projectDataDirOf(runtime);
-  const integrationWorktree = path66.join(dataDir, "phase0-integration");
+  const integrationWorktree = path70.join(dataDir, "phase0-integration");
   removeDirectoryWithRetry(integrationWorktree);
   const added = spawnSync11("git", [
     "-C",
@@ -53563,8 +55816,8 @@ async function runPhase0IfNeeded(self, runtime, planSnapshot) {
   const commandRunner = existingRepo ? new NodeCommandRunner() : null;
   const stack = await createPhase0Stack({
     root: phase0Root,
-    statePath: path66.join(dataDir, "phase0-state.json"),
-    slotsRoot: path66.join(dataDir, "phase0-slots"),
+    statePath: path70.join(dataDir, "phase0-state.json"),
+    slotsRoot: path70.join(dataDir, "phase0-slots"),
     initRepo: false,
     baseline: existingRepo && commandRunner ? new RepoBaselineRunner({ commands: commandRunner, profile: existingRepo }) : null,
     now: self.now,
@@ -53615,8 +55868,8 @@ function agentReserveRamMb() {
 init_runtime_limits();
 init_exec_file_async();
 init_dist();
-import fs52 from "node:fs";
-import path68 from "node:path";
+import fs55 from "node:fs";
+import path72 from "node:path";
 import { CompletionWaveController, DeterministicRepoAuditor, FinalAuditStore, InMemoryBudgetLedger, LiveRouteCrawler, ShardedFinalProjectAuditor, bindCompletenessGateStaticAudit, makeFinding as makeFinding3, combineLayerA } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace6 } from "@ef-harness/planner";
 import { LocalBudgetLedger as LocalBudgetLedger2 } from "@ef-harness/providers";
@@ -53624,10 +55877,11 @@ import { isUiProjectKind } from "@ef-harness/shared-contracts";
 init_project_setup();
 
 // dist/execution/build-coordinator-verify.js
+init_send_chat();
 init_dist();
-import fs51 from "node:fs";
+import fs54 from "node:fs";
 import os15 from "node:os";
-import path67 from "node:path";
+import path71 from "node:path";
 import { ThreePoolCapacityScheduler as ThreePoolCapacityScheduler3 } from "@ef-harness/governor";
 import { GitWorkspace as GitWorkspace5 } from "@ef-harness/planner";
 import { CROSS_CUTTING_RULE_IDS, CleanVerifierRunner, bindCompletenessGate, canonicalJson as canonicalJson2, sealExpectationDocument, sha256Hex as sha256Hex4, verifierLeafAudit as verifierLeafAudit2 } from "@ef-harness/verifier";
@@ -53648,7 +55902,7 @@ async function createCheckSandboxImpl(self, runtime) {
     self.checkSandboxes.push(sandbox.engine);
     return sandbox;
   } catch {
-    const fallback = open5(fs51.mkdtempSync(path67.join(os15.tmpdir(), "ef-check-sandbox-")));
+    const fallback = open5(fs54.mkdtempSync(path71.join(os15.tmpdir(), "ef-check-sandbox-")));
     self.checkSandboxes.push(fallback.engine);
     return fallback;
   }
@@ -53903,6 +56157,8 @@ async function verifyInCleanCheckout(self, runtime, git6, governor, task, attemp
               visibility: spec.visibility,
               status: executed.status,
               failure: executed.failure,
+              // The end of the check's own output, so a failure can be read without opening files.
+              ...executed.status === "pass" ? {} : { detail: redactChatText(String(executed.detail ?? executed.stderr ?? "").slice(-2e3)) },
               tier: executed.tier,
               provider: executed.provider,
               unsandboxedOptIn: executed.unsandboxedOptIn,
@@ -53992,11 +56248,11 @@ async function completionAudit(self, runtime, git6, integrationCommits, rawProje
       passed: blocking.length === 0 && layerA.passed,
       blockingFindingCount: blocking.length,
       ...blocking.length > 0 ? {
-        blockingFindings: blocking.map((item) => ({
-          id: item.id,
-          severity: item.severity,
-          filePath: item.filePath,
-          detail: item.detail
+        blockingFindings: blocking.map((item2) => ({
+          id: item2.id,
+          severity: item2.severity,
+          filePath: item2.filePath,
+          detail: item2.detail
         }))
       } : {},
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
@@ -54049,13 +56305,13 @@ async function readCheckoutSnapshot(self, slotPath) {
   }
   const files = [];
   for (const relPath of relPaths) {
-    const absPath = path68.join(slotPath, relPath);
-    if (!fs52.existsSync(absPath))
+    const absPath = path72.join(slotPath, relPath);
+    if (!fs55.existsSync(absPath))
       continue;
-    const stat3 = fs52.statSync(absPath);
+    const stat3 = fs55.statSync(absPath);
     if (!stat3.isFile() || stat3.size > 512 * 1024)
       continue;
-    files.push({ path: relPath, content: fs52.readFileSync(absPath, "utf8") });
+    files.push({ path: relPath, content: fs55.readFileSync(absPath, "utf8") });
   }
   const entryFile = files.find((file) => file.path === "src/index.ts")?.path ?? files[0]?.path ?? "src/index.ts";
   return { files, entryFile };
@@ -54093,10 +56349,10 @@ async function buildShardInputs(self, db, slotPath, integrationSha, snapshot2) {
       continue;
     const fields = self.parseJsonValue(row.fields, {});
     const featureId = typeof fields.feature === "string" ? fields.feature : "";
-    const text8 = typeof fields.text === "string" && fields.text.trim() || typeof row.text === "string" && row.text.trim() || (typeof row.title === "string" ? row.title : row.id);
-    const list = reqsByFeature.get(featureId) ?? [];
-    list.push({ id: row.id, text: text8 });
-    reqsByFeature.set(featureId, list);
+    const text10 = typeof fields.text === "string" && fields.text.trim() || typeof row.text === "string" && row.text.trim() || (typeof row.title === "string" ? row.title : row.id);
+    const list2 = reqsByFeature.get(featureId) ?? [];
+    list2.push({ id: row.id, text: text10 });
+    reqsByFeature.set(featureId, list2);
   }
   const features = [];
   for (const row of featureRows) {
@@ -54114,8 +56370,8 @@ async function buildShardInputs(self, db, slotPath, integrationSha, snapshot2) {
       if (typeof reqRow.id === "string" && reqIdsFromTasks.has(reqRow.id) && !seenReq.has(reqRow.id)) {
         seenReq.add(reqRow.id);
         const fields = self.parseJsonValue(reqRow.fields, {});
-        const text8 = typeof fields.text === "string" && fields.text.trim() || (typeof reqRow.title === "string" ? reqRow.title : reqRow.id);
-        requirements.push({ id: reqRow.id, text: text8 });
+        const text10 = typeof fields.text === "string" && fields.text.trim() || (typeof reqRow.title === "string" ? reqRow.title : reqRow.id);
+        requirements.push({ id: reqRow.id, text: text10 });
       }
     }
     const diffPaths2 = featureFiles.map((file) => file.path);
@@ -54131,10 +56387,10 @@ async function buildShardInputs(self, db, slotPath, integrationSha, snapshot2) {
   for (const row of ruleRows) {
     if (typeof row.id !== "string")
       continue;
-    const text8 = typeof row.text === "string" && row.text.trim() || (typeof row.title === "string" ? row.title : row.id);
+    const text10 = typeof row.text === "string" && row.text.trim() || (typeof row.title === "string" ? row.title : row.id);
     rules.push({
       id: row.id,
-      requirements: [{ id: row.id, text: text8 }],
+      requirements: [{ id: row.id, text: text10 }],
       files: snapshot2.files,
       diff: "",
       active: true
@@ -54178,8 +56434,8 @@ async function runLayerAAudit(self, runtime, store, runId, slotPath, snapshot2) 
     })
   });
   const sandbox = await self.createCheckSandbox(runtime);
-  const pkgJsonPath = path68.join(slotPath, "package.json");
-  const pkgScripts = fs52.existsSync(pkgJsonPath) ? self.parseJsonValue(fs52.readFileSync(pkgJsonPath, "utf8"), {}).scripts ?? {} : {};
+  const pkgJsonPath = path72.join(slotPath, "package.json");
+  const pkgScripts = fs55.existsSync(pkgJsonPath) ? self.parseJsonValue(fs55.readFileSync(pkgJsonPath, "utf8"), {}).scripts ?? {} : {};
   const scriptNameFor = (kind) => {
     if (kind === "production_build")
       return typeof pkgScripts.build === "string" ? "build" : null;
@@ -54248,9 +56504,9 @@ async function runLayerBAudit(self, store, runId, rawProjectKind, options, conte
     if (packagesMissing(context.checkoutPath))
       return skipped("the app's packages are not installed, so it could not be started. Allow them with /build install");
   }
-  const port = given?.browser === void 0 && context !== void 0 ? createPlaywrightBrowserPort({ screenshotDir: path68.join(context.dataDir, "audit-screenshots", runId) }) : null;
+  const port = given?.browser === void 0 && context !== void 0 ? createPlaywrightBrowserPort({ screenshotDir: path72.join(context.dataDir, "audit-screenshots", runId) }) : null;
   const browser = given?.browser ?? port;
-  const boot = given?.boot ?? createProjectAppBootPort({ worktreePath: context.checkoutPath, stateDir: path68.join(context.dataDir, "audit-jobs") });
+  const boot = given?.boot ?? createProjectAppBootPort({ worktreePath: context.checkoutPath, stateDir: path72.join(context.dataDir, "audit-jobs") });
   const routes = given?.routes ?? auditRoutes(context?.checkoutPath, context?.checks ?? []);
   const findings = [];
   try {
@@ -54345,7 +56601,7 @@ function pageRoutesIn(root) {
   const walk = (dir, segments, appRouter) => {
     let entries;
     try {
-      entries = fs52.readdirSync(dir, { withFileTypes: true });
+      entries = fs55.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -54353,7 +56609,7 @@ function pageRoutesIn(root) {
       if (entry2.isDirectory()) {
         if (entry2.name === "api" || entry2.name === "node_modules" || entry2.name.startsWith("_") || entry2.name.includes("["))
           continue;
-        walk(path68.join(dir, entry2.name), /^\(.*\)$/.test(entry2.name) ? segments : [...segments, entry2.name], appRouter);
+        walk(path72.join(dir, entry2.name), /^\(.*\)$/.test(entry2.name) ? segments : [...segments, entry2.name], appRouter);
         continue;
       }
       const name = /^(.*)\.(?:tsx|jsx|ts|js)$/.exec(entry2.name)?.[1];
@@ -54368,9 +56624,9 @@ function pageRoutesIn(root) {
     }
   };
   for (const dir of ["app", "src/app"])
-    walk(path68.join(root, dir), [], true);
+    walk(path72.join(root, dir), [], true);
   for (const dir of ["pages", "src/pages"])
-    walk(path68.join(root, dir), [], false);
+    walk(path72.join(root, dir), [], false);
   return found;
 }
 function plannedUiChecks(db) {
@@ -54536,8 +56792,8 @@ async function runLayerCAudit(self, runtime, store, runId, snapshot2, catalog, s
 init_project_setup();
 init_dist();
 import { spawnSync as spawnSync12 } from "node:child_process";
-import fs53 from "node:fs";
-import path69 from "node:path";
+import fs56 from "node:fs";
+import path73 from "node:path";
 import { FeatureIntegratorEngine, InMemoryFeatureLifecycle, ProjectMergeQueue as ProjectMergeQueue2, createGitRefCas } from "@ef-harness/integrator";
 import { GitWorkspace as GitWorkspace7 } from "@ef-harness/planner";
 import { verifierLeafAudit as verifierLeafAudit3 } from "@ef-harness/verifier";
@@ -54653,8 +56909,8 @@ async function landAcceptedFeatures(self, runtime, git6, tasks, acceptedTaskIds)
     repo: runtime.workspaceDir,
     stateFile: runtime.stateDbPath,
     now: self.now,
-    telemetryDbPath: path69.join(dataDir, "telemetry.db"),
-    artifactRoot: path69.join(dataDir, "check-artifacts"),
+    telemetryDbPath: path73.join(dataDir, "telemetry.db"),
+    artifactRoot: path73.join(dataDir, "check-artifacts"),
     isolation: choice.selector,
     prepareWorktree: (worktree) => mergeWorktreePackages(self, runtime, git6, worktree),
     onCommitted: () => runtime.stateDb.adoptDataVersion(),
@@ -54696,7 +56952,7 @@ async function landAcceptedFeatures(self, runtime, git6, tasks, acceptedTaskIds)
         throw error;
       }
       const report = await queue.drain();
-      const hit = report.landed.find((item) => item.featureId === featureId);
+      const hit = report.landed.find((item2) => item2.featureId === featureId);
       if (hit !== void 0 && hit.mergeSha.length > 0) {
         landed[featureId] = hit.mergeSha;
         for (const branch of self.attemptBranches.releaseFeature(featureId))
@@ -54714,7 +56970,7 @@ async function landAcceptedFeatures(self, runtime, git6, tasks, acceptedTaskIds)
           }
         ]);
       } else {
-        const evicted = report.evicted.find((item) => item.featureId === featureId);
+        const evicted = report.evicted.find((item2) => item2.featureId === featureId);
         refused[featureId] = evicted?.trace ?? report.blocked ?? "merge queue refused the feature";
         self.emit([
           {
@@ -54861,7 +57117,7 @@ async function buildMergeRequest(self, runtime, git6, featureId, featureTasks, e
       screenBearing,
       openCcrIds: [],
       // The queue can only re-run regressions stored as test files under features/<id>/. The rest were re-run above.
-      earlierDoneFeatureIds: earlierDone.filter((id) => fs53.existsSync(path69.join(runtime.workspaceDir, "features", id)))
+      earlierDoneFeatureIds: earlierDone.filter((id) => fs56.existsSync(path73.join(runtime.workspaceDir, "features", id)))
     },
     taskIds: featureTasks.map((task) => task.taskId),
     requirementIds,
@@ -54877,16 +57133,16 @@ function existingScopedPaths(self, checkoutPath, scopes) {
     const literal = scope.replaceAll("\\", "/").replace(/^\.\//, "");
     if (literal.length === 0 || /[*?{[!]/.test(literal))
       continue;
-    const absolute = path69.join(checkoutPath, ...literal.split("/"));
-    if (fs53.existsSync(absolute)) {
+    const absolute = path73.join(checkoutPath, ...literal.split("/"));
+    if (fs56.existsSync(absolute)) {
       found.push(literal);
       continue;
     }
-    if (fs53.existsSync(path69.dirname(absolute))) {
+    if (fs56.existsSync(path73.dirname(absolute))) {
       try {
-        for (const entry2 of fs53.readdirSync(path69.dirname(absolute))) {
-          const rel = path69.posix.join(path69.posix.dirname(literal), entry2);
-          if (fs53.statSync(path69.join(checkoutPath, ...rel.split("/"))).isFile())
+        for (const entry2 of fs56.readdirSync(path73.dirname(absolute))) {
+          const rel = path73.posix.join(path73.posix.dirname(literal), entry2);
+          if (fs56.statSync(path73.join(checkoutPath, ...rel.split("/"))).isFile())
             found.push(rel);
         }
       } catch {
@@ -54930,9 +57186,9 @@ async function ensureIntegrationBranch(self, repoPath) {
   }
 }
 async function ensureGitIntegrationRepo(self, repoPath) {
-  fs53.mkdirSync(repoPath, { recursive: true });
+  fs56.mkdirSync(repoPath, { recursive: true });
   const inspected = await inspectWorkspaceFolder(repoPath);
-  if (inspected.primary === "empty" || !fs53.existsSync(path69.join(repoPath, ".git"))) {
+  if (inspected.primary === "empty" || !fs56.existsSync(path73.join(repoPath, ".git"))) {
     await initializeNewRepo({
       cwd: repoPath,
       userExplicitConsentToken: "harness-init"
@@ -54944,9 +57200,9 @@ async function ensureGitIntegrationRepo(self, repoPath) {
     windowsHide: true
   });
   if (checkHead.status !== 0) {
-    const readme = path69.join(repoPath, "README.md");
-    if (!fs53.existsSync(readme) && fs53.readdirSync(repoPath).every((name) => name === ".git")) {
-      fs53.writeFileSync(readme, "# Project\n", "utf8");
+    const readme = path73.join(repoPath, "README.md");
+    if (!fs56.existsSync(readme) && fs56.readdirSync(repoPath).every((name) => name === ".git")) {
+      fs56.writeFileSync(readme, "# Project\n", "utf8");
     }
     const { leftOut } = await setUpGit(repoPath);
     if (spawnSync12("git", ["-C", repoPath, "config", "user.email"], { windowsHide: true }).status !== 0) {
@@ -55028,18 +57284,18 @@ function loadWaveTasks(self, db) {
   const depsMap = /* @__PURE__ */ new Map();
   for (const row of depRows) {
     if (typeof row.src === "string" && typeof row.dst === "string") {
-      const list = depsMap.get(row.src) ?? [];
-      list.push(row.dst);
-      depsMap.set(row.src, list);
+      const list2 = depsMap.get(row.src) ?? [];
+      list2.push(row.dst);
+      depsMap.set(row.src, list2);
     }
   }
   const reqRows = sqlAll(db, `SELECT src, dst FROM edges WHERE type IN ('implements','obeys','handles_edge_case') AND valid_to_rev IS NULL`);
   const reqMap = /* @__PURE__ */ new Map();
   for (const row of reqRows) {
     if (typeof row.src === "string" && typeof row.dst === "string") {
-      const list = reqMap.get(row.src) ?? [];
-      list.push(row.dst);
-      reqMap.set(row.src, list);
+      const list2 = reqMap.get(row.src) ?? [];
+      list2.push(row.dst);
+      reqMap.set(row.src, list2);
     }
   }
   const tasks = [];
@@ -55243,7 +57499,12 @@ var BuildCoordinator = class {
   paused = false;
   stopped = false;
   runningPromise = null;
+  /** The running build's governor limits, set at each scheduled wave; null outside a build. */
+  liveCapacity = null;
+  taskSpend = null;
   lastRunResult = null;
+  /** Why the last build broke off before it could report a result; null when it did not. */
+  lastCrash = null;
   codingStartedAt = null;
   constructor(opts) {
     this.opts = opts;
@@ -55293,6 +57554,39 @@ var BuildCoordinator = class {
   get isRunning() {
     return this.runningPromise !== null;
   }
+  /** What the board cannot read from the project database. */
+  boardLive(projectId) {
+    return {
+      capacity: this.isRunning ? this.liveCapacity : null,
+      maxRetries: Math.max(0, this.runOptions?.maxRetriesPerTask ?? 2),
+      spendByTask: this.spendByTask(projectId)
+    };
+  }
+  /** Recorded model cost per task of one project, from the usage receipts. */
+  spendByTask(projectId) {
+    const telemetry = this.opts.getTelemetry?.();
+    if (!telemetry)
+      return /* @__PURE__ */ new Map();
+    if (this.taskSpend?.tail.telemetry !== telemetry)
+      this.taskSpend = { tail: new UsageReceiptTail(telemetry), byTask: /* @__PURE__ */ new Map() };
+    const { tail, byTask } = this.taskSpend;
+    try {
+      for (const row of tail.readNew()) {
+        const key = `${row.project}
+${row.taskId}`;
+        byTask.set(key, (byTask.get(key) ?? 0) + row.costMicroUsd);
+      }
+    } catch {
+      return /* @__PURE__ */ new Map();
+    }
+    const mine = /* @__PURE__ */ new Map();
+    const prefix = `${projectId}
+`;
+    for (const [key, spent] of byTask)
+      if (key.startsWith(prefix))
+        mine.set(key.slice(prefix.length), spent);
+    return mine;
+  }
   get isPaused() {
     return this.paused;
   }
@@ -55314,7 +57608,7 @@ var BuildCoordinator = class {
         stateDb: runtime.stateDb,
         stateDbPath: runtime.stateDbPath,
         workspaceDir: runtime.workspaceDir,
-        slotsRoot: path70.join(projectDataDirOf(runtime), "slots"),
+        slotsRoot: path74.join(projectDataDirOf(runtime), "slots"),
         dataDir: projectDataDirOf(runtime),
         sandbox: choice,
         request,
@@ -55372,10 +57666,16 @@ var BuildCoordinator = class {
     this.paused = false;
     this.stopped = false;
     this.persistControlMeta(runtime.stateDb, { paused: false, stopped: false });
-    const runPromise = this.executeBuildLoop(runtime, options).finally(() => {
-      if (this.runningPromise === runPromise) {
+    this.lastCrash = null;
+    const runPromise = this.executeBuildLoop(runtime, options).catch((error) => {
+      this.lastCrash = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+      if (this.runningPromise === runPromise)
         this.runningPromise = null;
-      }
+      this.emit([{ type: "build.failed", payload: { reason: this.lastCrash, timestamp: this.now() } }]);
+      throw error;
+    }).finally(() => {
+      if (this.runningPromise === runPromise)
+        this.runningPromise = null;
     });
     this.runningPromise = runPromise;
     return runPromise;
@@ -55488,7 +57788,7 @@ var BuildCoordinator = class {
   /** Writes the project file and, when allowed, the lockfile, outside a build run. */
   async prepareProjectNow(runtime) {
     await this.ensureIntegrationBranch(runtime.workspaceDir);
-    await prepareProject(this, runtime, new GitWorkspace8(runtime.workspaceDir, path70.join(projectDataDirOf(runtime), "slots")));
+    await prepareProject(this, runtime, new GitWorkspace8(runtime.workspaceDir, path74.join(projectDataDirOf(runtime), "slots")));
   }
   ensureIntegrationBranch(repoPath) {
     return ensureIntegrationBranch(this, repoPath);
@@ -55650,7 +57950,7 @@ init_approval_gate();
 // dist/pipeline/pipeline-orchestrator.js
 init_approval_gate();
 init_planning_stage();
-import path72 from "node:path";
+import path76 from "node:path";
 import {} from "@ef-harness/planner";
 init_pipeline_planning_inputs();
 init_planning_repair();
@@ -55900,7 +58200,7 @@ var PipelineOrchestrator = class {
     if (!warningsAcceptable(gaps, stored.acceptAllowed)) {
       throw new Error("Accept with warnings is only valid when every remaining gap is G4 or G5.");
     }
-    const dir = path72.dirname(runtime.stateDbPath);
+    const dir = path76.dirname(runtime.stateDbPath);
     const hash = computeDecisionsHash(runtime.stateDb);
     const loaded = loadCheckpoint(dir, runtime.workItemId);
     if (loaded.ok && loaded.checkpoint.decisionsHash === hash) {
@@ -55993,7 +58293,8 @@ var PipelineOrchestrator = class {
       exportedFiles: [...stored.exportedFiles],
       error: stored.error,
       updatedAt: stored.updatedAt,
-      ...stored.failurePacketPath ? { failurePacketPath: stored.failurePacketPath } : {}
+      ...stored.failurePacketPath ? { failurePacketPath: stored.failurePacketPath } : {},
+      ...runtime.phase === "stopped" && stored.status === "rejected" && stored.stage === "planning" && warningsAcceptable(stored.repairGaps ?? [], stored.acceptAllowed) ? { acceptWarnings: (stored.repairGaps ?? []).map((gap) => `${gap.rule} \xB7 ${gap.featureId}: ${gap.label}`.slice(0, 400)) } : {}
     };
   }
   readPlanSnapshot(stateDb) {
@@ -56110,7 +58411,7 @@ var PipelineOrchestrator = class {
             return outcome;
           }
           const retryNumber = attempt + 1;
-          const shortReason = failureText.replace(/\s+/g, " ").trim().slice(0, 160);
+          const shortReason = failureText.replace(/Click Retry[^.]*\.?/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
           const stageLabel2 = outcome.stage.replaceAll("_", " ");
           this.onLog?.("warn", "pipeline.stage.auto_retry", {
             projectId: runtime.projectId,
@@ -56130,7 +58431,7 @@ var PipelineOrchestrator = class {
                 status: "retrying",
                 attempt: retryNumber,
                 maxAttempts: maxRetries,
-                message: `${stageLabel2} failed (${shortReason}). Retrying automatically (${String(retryNumber)}/${String(maxRetries)}) from where it left off; finished work is kept.`
+                message: `The ${stageLabel2} step failed. Retrying automatically (${String(retryNumber)}/${String(maxRetries)}) from where it left off; finished work is kept. Reason: ${shortReason}`
               }
             }
           ]);
@@ -56202,7 +58503,7 @@ var PipelineOrchestrator = class {
     stateDb.setMeta(META_PIPELINE_PLAN, JSON.stringify(encodePlanBigInts(snapshot2)));
   }
   prepareDevResume(runtime, resume) {
-    const dir = path72.dirname(runtime.stateDbPath);
+    const dir = path76.dirname(runtime.stateDbPath);
     const hash = computeDecisionsHash(runtime.stateDb);
     const resetFrom = resume?.resetFromStage === true ? resume.fromStage : void 0;
     if (resetFrom)
@@ -56335,9 +58636,9 @@ var PipelineOrchestrator = class {
 };
 
 // dist/steering/steering-handler.js
-import crypto19 from "node:crypto";
-import fs54 from "node:fs";
-import path73 from "node:path";
+import crypto20 from "node:crypto";
+import fs57 from "node:fs";
+import path77 from "node:path";
 
 // dist/rpc/offer-claims.js
 var OFFER_KINDS = ["starter", "welcome_back", "resume"];
@@ -56387,13 +58688,13 @@ function sqlGet(db, sql, params2 = []) {
 function sqlRun2(db, sql, params2 = []) {
   db.writer.prepare(sql).run(params2);
 }
-function resolveSteeringTargets(tasks, clauseTargets, target, text8) {
+function resolveSteeringTargets(tasks, clauseTargets, target, text10) {
   const explicit = clauseTargets.filter((t4) => tasks.some((task) => task.taskId === t4));
   if (explicit.length > 0)
     return explicit;
   if (target && tasks.some((task) => task.taskId === target))
     return [target];
-  const lower = text8.toLowerCase();
+  const lower = text10.toLowerCase();
   return tasks.filter((task) => {
     const idMatch = lower.includes(task.taskId.toLowerCase());
     const featureMatch = lower.includes(task.featureId.toLowerCase());
@@ -56443,7 +58744,7 @@ var SteeringHandler = class {
         whereWeLeftOff: [],
         whatChanged: [],
         readyLines: [],
-        folderMissing: !fs54.existsSync(runtime.workspaceDir),
+        folderMissing: !fs57.existsSync(runtime.workspaceDir),
         interruptedTaskIds: [],
         activeBuildWork: false,
         resumedAt: null
@@ -56507,7 +58808,7 @@ var SteeringHandler = class {
     this.welcomeByProject.set(runtime.projectId, persisted);
     this.saveWelcomeBack(runtime.stateDb, persisted);
     if (persisted.blockedUntilResume)
-      runtime.stateDb.setMeta(WELCOME_RUN_META, crypto19.randomUUID());
+      runtime.stateDb.setMeta(WELCOME_RUN_META, crypto20.randomUUID());
     this.emit([{ type: "steering.welcome_back", payload: { projectId: runtime.projectId, ...persisted } }]);
     return persisted;
   }
@@ -56561,15 +58862,15 @@ var SteeringHandler = class {
     };
   }
   /** The preview for a steering card: reads the task catalog and classifies the message, and changes nothing. */
-  previewChatMessage(runtime, text8, target) {
-    return this.previewSteering(this.loadTaskCatalog(runtime.stateDb), text8, target);
+  previewChatMessage(runtime, text10, target) {
+    return this.previewSteering(this.loadTaskCatalog(runtime.stateDb), text10, target);
   }
   /**
    * Mirrors the router's dispatch for a message without dispatching it. Change, correct and remove clauses hold the tasks
    * they name (the same resolution the apply path uses); questions and additions hold nothing; pause and stop act on the build.
    */
-  previewSteering(tasks, text8, target) {
-    const trimmed = text8.trim();
+  previewSteering(tasks, text10, target) {
+    const trimmed = text10.trim();
     const fast = router_exports.classifyFastPath({
       text: trimmed,
       origin: "chat_composer",
@@ -56615,9 +58916,9 @@ var SteeringHandler = class {
       unaffectedTasks: control !== null ? [] : tasks.map((task) => task.taskId).filter((taskId) => !affected.has(taskId))
     };
   }
-  async handleChatMessage(runtime, text8, target, messageId) {
-    const trimmed = text8.trim();
-    const msgId = messageId ?? `steer-${this.now()}-${crypto19.randomBytes(3).toString("hex")}`;
+  async handleChatMessage(runtime, text10, target, messageId) {
+    const trimmed = text10.trim();
+    const msgId = messageId ?? `steer-${this.now()}-${crypto20.randomBytes(3).toString("hex")}`;
     const shortTasks = this.loadTaskCatalog(runtime.stateDb);
     let pausedNow = false;
     let stoppedNow = false;
@@ -56836,7 +59137,7 @@ var SteeringHandler = class {
     this.welcomeByProject.clear();
   }
   async submitThroughRouter(runtime, input) {
-    const stateDbPath = path73.join(path73.dirname(runtime.stateDbPath), "steering-router.db");
+    const stateDbPath = path77.join(path77.dirname(runtime.stateDbPath), "steering-router.db");
     const graphNodes = input.shortTasks.map((t4) => ({
       id: t4.taskId,
       kind: "task",
@@ -56876,11 +59177,11 @@ var SteeringHandler = class {
       router.close();
     }
   }
-  classifyHeuristicRouterV1(text8, tasks) {
-    const lower = text8.toLowerCase();
+  classifyHeuristicRouterV1(text10, tasks) {
+    const lower = text10.toLowerCase();
     const matchedTargets = tasks.filter((t4) => lower.includes(t4.taskId.toLowerCase()) || lower.includes(t4.featureId.toLowerCase()) || t4.title.toLowerCase().split(/\s+/).some((w2) => w2.length >= 4 && lower.includes(w2))).map((t4) => t4.taskId);
     const targetId = matchedTargets[0] ?? null;
-    const span = { start: 0, end: text8.length };
+    const span = { start: 0, end: text10.length };
     const isQuestion = lower.includes("?") || /^(what|how|which|where|why|status|progress|spend|cost|show|list)\b/.test(lower);
     if (isQuestion) {
       return {
@@ -56958,13 +59259,13 @@ var SteeringHandler = class {
   }
   resolveInboxQuestion(db, span, fallbackText) {
     const open5 = ownerQuestions(db);
-    const text8 = (span || fallbackText).trim();
-    const numbered = /^(?:answer\s+)?#?(\d+)\s*[:.)-]?\s+([\s\S]+)$/i.exec(text8);
-    const item = numbered ? open5.find((entry2) => entry2.number === Number(numbered[1])) : open5.length === 1 ? open5[0] : void 0;
-    if (item === void 0)
-      return open5.length === 0 ? `Recorded note: ${text8}` : formatQuestions(open5);
-    answerQuestion(db, item.id, numbered ? numbered[2] : text8, this.now());
-    return `Answered inbox item ${item.id} (${item.question}).`;
+    const text10 = (span || fallbackText).trim();
+    const numbered = /^(?:answer\s+)?#?(\d+)\s*[:.)-]?\s+([\s\S]+)$/i.exec(text10);
+    const item2 = numbered ? open5.find((entry2) => entry2.number === Number(numbered[1])) : open5.length === 1 ? open5[0] : void 0;
+    if (item2 === void 0)
+      return open5.length === 0 ? `Recorded note: ${text10}` : formatQuestions(open5);
+    answerQuestion(db, item2.id, numbered ? numbered[2] : text10, this.now());
+    return `Answered inbox item ${item2.id} (${item2.question}).`;
   }
   addFeatureToScope(db, description) {
     const suffix = randomSuffix();
@@ -56979,7 +59280,7 @@ var SteeringHandler = class {
     sqlRun2(db, `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
        VALUES (?, 'feature', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`, [
       featureId,
-      crypto19.createHash("sha256").update(featureFields).digest("hex"),
+      crypto20.createHash("sha256").update(featureFields).digest("hex"),
       description.slice(0, 80),
       description,
       featureFields,
@@ -56991,7 +59292,7 @@ var SteeringHandler = class {
     sqlRun2(db, `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
        VALUES (?, 'task', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`, [
       taskId,
-      crypto19.createHash("sha256").update(taskFields).digest("hex"),
+      crypto20.createHash("sha256").update(taskFields).digest("hex"),
       description.slice(0, 80),
       description,
       taskFields,
@@ -57140,7 +59441,7 @@ var SteeringHandler = class {
   }
 };
 function randomSuffix() {
-  return crypto19.randomBytes(3).toString("hex");
+  return crypto20.randomBytes(3).toString("hex");
 }
 
 // dist/project/project-context-registry.js
@@ -57233,7 +59534,7 @@ var ProjectContextRegistry = class {
 };
 
 // dist/project/projects-summary.js
-import fs55 from "node:fs";
+import fs58 from "node:fs";
 import { DatabaseSync as DatabaseSync9 } from "node:sqlite";
 import { resolveProjectPaths as resolveProjectPaths2 } from "@ef-harness/db";
 var PROJECT_SUMMARY_TTL_MS = 5e3;
@@ -57266,7 +59567,7 @@ function summarizeProjects(input) {
   return rows.sort((left, right) => (right.lastActivityAt ?? 0) - (left.lastActivityAt ?? 0));
 }
 function emptyFacts() {
-  return { phase: null, card: null, lastTurnAt: null };
+  return { phase: null, card: null, lastTurnAt: null, done: [] };
 }
 function closedRow(record, foregroundProjectId, cached) {
   return {
@@ -57281,6 +59582,10 @@ function closedRow(record, foregroundProjectId, cached) {
     workers: 0,
     needsYou: cached?.needsYou ?? 0,
     needsYouReasons: cached?.needsYouReasons ?? [],
+    known: cached?.known ?? false,
+    planning: false,
+    lastBuild: cached?.lastBuild ?? null,
+    done: cached?.done ?? [],
     spentMicroUsd: cached?.spentMicroUsd ?? null,
     lastActivityAt: cached?.lastActivityAt ?? record.lastOpenedAt ?? null
   };
@@ -57305,6 +59610,11 @@ function rowFrom(record, foregroundProjectId, live, facts) {
     workers: live?.workers ?? 0,
     needsYou: reasons.length,
     needsYouReasons: reasons,
+    // A project with no database has simply not started; one that could not be read stays unknown.
+    known: live !== null || facts.phase !== null,
+    planning: live?.planning ?? false,
+    lastBuild: live?.lastBuild ?? null,
+    done: facts.done,
     spentMicroUsd: live?.spentMicroUsd ?? null,
     lastActivityAt: facts.lastTurnAt ?? record.lastOpenedAt ?? null
   };
@@ -57322,14 +59632,14 @@ function readLive(live) {
 }
 function readFromDisk(projectId, profileDir) {
   const file = resolveProjectPaths2(projectId, profileDir).databasePath;
-  if (!fs55.existsSync(file))
-    return { phase: null, card: null, lastTurnAt: null };
+  if (!fs58.existsSync(file))
+    return emptyFacts();
   let db = null;
   try {
     db = new DatabaseSync9(file, { readOnly: true, timeout: 2e3 });
     return readFacts(db);
   } catch {
-    return { phase: null, card: null, lastTurnAt: null };
+    return emptyFacts();
   } finally {
     db?.close();
   }
@@ -57349,7 +59659,24 @@ function readFacts(db) {
   } catch {
     lastTurnAt = null;
   }
-  return { phase: meta("pipeline_phase") ?? "discovering", card: meta("active_question_card"), lastTurnAt };
+  const phase = meta("pipeline_phase") ?? "discovering";
+  const done2 = [];
+  if (meta("spec_expansion_status") === "complete")
+    done2.push("discovery", "spec");
+  const research = meta("research_stage_status");
+  if (research === "complete" || research === "skipped")
+    done2.push("research");
+  if (meta("skeleton_locked") === "true")
+    done2.push("architecture");
+  if (meta("pipeline_plan_snapshot"))
+    done2.push("planning");
+  if (phase === "building" || phase === "verifying" || phase === "complete")
+    done2.push("plan_ready");
+  if (phase === "verifying" || phase === "complete")
+    done2.push("building");
+  if (phase === "complete")
+    done2.push("verifying", "complete");
+  return { phase, card: meta("active_question_card"), lastTurnAt, done: done2 };
 }
 function cardHasQuestions(raw) {
   if (raw === null || raw.trim().length === 0 || raw === "null")
@@ -57360,6 +59687,26 @@ function cardHasQuestions(raw) {
   } catch {
     return false;
   }
+}
+
+// dist/project/open-folder.js
+import { spawn as spawn14 } from "node:child_process";
+import fs59 from "node:fs";
+function openInFileManager(folder) {
+  const command = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+  const child = spawn14(command, [folder], { detached: true, stdio: "ignore" });
+  child.on("error", () => void 0);
+  child.unref();
+}
+function openProjectFolder(records, params2, open5 = openInFileManager) {
+  const record = records.find((entry2) => entry2.id === params2.projectId);
+  if (!record)
+    return { opened: false, reason: "EF does not know that project." };
+  if (!fs59.existsSync(record.path) || !fs59.statSync(record.path).isDirectory()) {
+    return { opened: false, reason: `The folder ${record.path} is not there any more.` };
+  }
+  open5(record.path);
+  return { opened: true, path: record.path };
 }
 
 // dist/models/budget-status.js
@@ -57442,7 +59789,7 @@ var AllowanceReadingCache = class {
 };
 
 // dist/host/host-bridge.js
-import crypto20 from "node:crypto";
+import crypto21 from "node:crypto";
 var HostRequestError = class extends Error {
   code;
   constructor(message, code = "host_error") {
@@ -57510,7 +59857,7 @@ var HostBridge = class {
       const suffix = options.capability ? ` with capability "${options.capability}"` : "";
       return Promise.reject(new HostRequestError(`No connected host available${suffix}`, "host_unavailable"));
     }
-    const requestId = crypto20.randomUUID();
+    const requestId = crypto21.randomUUID();
     const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_HOST_REQUEST_TIMEOUT_MS);
     return new Promise((resolve, reject) => {
       const onAbort = () => {
@@ -57615,14 +59962,14 @@ function normalizeHostError(error) {
 }
 
 // dist/server.js
-import path86 from "node:path";
+import path90 from "node:path";
 import { SecretRedactor as SecretRedactor3, StreamingRedactor as StreamingRedactor2 } from "@ef-harness/shared-contracts";
 import { TelemetryDb as TelemetryDb5 } from "@ef-harness/db";
 
 // dist/portability-rpc.js
-import fs56 from "node:fs";
+import fs60 from "node:fs";
 import os17 from "node:os";
-import path77 from "node:path";
+import path81 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb4, openProjectStateDb as openProjectStateDb4 } from "@ef-harness/db";
 import { HiddenCheckPoolStore as HiddenCheckPoolStore2 } from "@ef-harness/planner";
 import { AllowancePacingController as AllowancePacingController2 } from "@ef-harness/providers";
@@ -57845,7 +60192,7 @@ function redactValue(value) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item));
+    return value.map((item2) => redactValue(item2));
   }
   const record = value;
   if (record.kind === "env_sync" && Array.isArray(record.variables)) {
@@ -59006,8 +61353,8 @@ function parseRuns(response, notModified) {
     return { completed: false, failed: false, inProgress: true, runs: [] };
   }
   const raw = parsed.check_runs ?? parsed.workflow_runs ?? [];
-  const runs = raw.map((item) => {
-    const row = item;
+  const runs = raw.map((item2) => {
+    const row = item2;
     return {
       id: row.id ?? 0,
       status: row.status ?? "queued",
@@ -59036,7 +61383,7 @@ var PrePushGuard = class {
     const visibility = await this.fetchVisibility();
     const remoteSha = await this.options.minGit.lsRemote(this.options.repoPath, this.options.headRef);
     const changed = await this.options.minGit.diffNameOnly(this.options.repoPath, `${this.options.baseRef}..HEAD`);
-    const workflowTouched = changed.some((path114) => path114.startsWith(WORKFLOW_PATH_PREFIX));
+    const workflowTouched = changed.some((path120) => path120.startsWith(WORKFLOW_PATH_PREFIX));
     const publicRepoBadge = visibility.visibility === "public" ? `Public repository (${visibility.owner}/${visibility.repo})` : null;
     return {
       visibility,
@@ -59072,7 +61419,7 @@ var PrePushGuard = class {
 };
 
 // ../../packages/ship-deploy/dist/github/credential-helper.js
-import { spawn as spawn14 } from "node:child_process";
+import { spawn as spawn15 } from "node:child_process";
 var EphemeralGitCredentialHelper = class {
   options;
   constructor(options) {
@@ -59094,7 +61441,7 @@ var EphemeralGitCredentialHelper = class {
       EF_GIT_ASKPASS_MODE: "1"
     };
     delete env.GIT_CONFIG_PARAMETERS;
-    const child = spawn14(invocation.argv[0] ?? "git", invocation.argv.slice(1), {
+    const child = spawn15(invocation.argv[0] ?? "git", invocation.argv.slice(1), {
       env,
       windowsHide: true,
       shell: false,
@@ -59469,8 +61816,8 @@ var BoundedCiRepairLoop = class {
 
 // ../../packages/ship-deploy/dist/ci-loop/ansi.js
 var ANSI_PATTERN = /\u001b\[[0-9;]*[A-Za-z]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u009b[0-9;]*[A-Za-z]/g;
-function stripAnsi(text8) {
-  return text8.replace(ANSI_PATTERN, "");
+function stripAnsi(text10) {
+  return text10.replace(ANSI_PATTERN, "");
 }
 
 // ../../packages/ship-deploy/dist/ci-loop/failed-ci-log-fetcher.js
@@ -59573,11 +61920,11 @@ var GraphGeneratedPrBuilder = class {
 };
 
 // ../../packages/ship-deploy/dist/ci-loop/linux-case-sensitivity-auto-repair.js
-import path74 from "node:path";
+import path78 from "node:path";
 var IMPORT_CASE_PATTERN = /(?:Cannot find module|Could not resolve) ['"]([^'"]+)['"]|TS2307: Cannot find module ['"]([^'"]+)['"]/i;
 var SHEBANG_CRLF_PATTERN = /\/bin\/bash\^M: bad interpreter/i;
-function normalizePosix2(path114) {
-  return path114.replaceAll("\\", "/");
+function normalizePosix2(path120) {
+  return path120.replaceAll("\\", "/");
 }
 var SOURCE_EXT = /\.(tsx|ts|jsx|js|mjs|cjs)$/;
 function stripSourceExt(filePath) {
@@ -59590,24 +61937,24 @@ function basenameWithoutExt(filePath) {
 function desiredImport(specifier, trackedPath, importerFile) {
   const tracked = stripSourceExt(normalizePosix2(trackedPath));
   if (importerFile) {
-    const fromDir = path74.posix.dirname(normalizePosix2(importerFile));
-    let relative = path74.posix.relative(fromDir, tracked);
+    const fromDir = path78.posix.dirname(normalizePosix2(importerFile));
+    let relative = path78.posix.relative(fromDir, tracked);
     if (relative === "")
       relative = ".";
     if (!relative.startsWith("."))
       relative = `./${relative}`;
     return relative;
   }
-  const dir = path74.posix.dirname(normalizePosix2(specifier));
-  const base = path74.posix.basename(tracked);
+  const dir = path78.posix.dirname(normalizePosix2(specifier));
+  const base = path78.posix.basename(tracked);
   if (dir === "." || dir === "")
     return `./${base}`;
   return `${dir}/${base}`;
 }
 function findTrackedCaseMatch(specifier, tracked, importerFile) {
   if (importerFile) {
-    const fromDir = path74.posix.dirname(normalizePosix2(importerFile));
-    const resolved = stripSourceExt(path74.posix.normalize(path74.posix.join(fromDir, specifier))).toLowerCase();
+    const fromDir = path78.posix.dirname(normalizePosix2(importerFile));
+    const resolved = stripSourceExt(path78.posix.normalize(path78.posix.join(fromDir, specifier))).toLowerCase();
     for (const file of tracked) {
       const candidate = stripSourceExt(normalizePosix2(file)).toLowerCase();
       if (candidate === resolved)
@@ -60182,21 +62529,21 @@ var ArgvSecretLeakError = class extends DeployAdapterError {
 
 // ../../packages/ship-deploy/dist/deploy-adapters/name-diff.js
 function diffSecretNameHashes(local, remote) {
-  const remoteByName = new Map(remote.map((item) => [item.name, item.hmac]));
-  const localNames = new Set(local.map((item) => item.name));
+  const remoteByName = new Map(remote.map((item2) => [item2.name, item2.hmac]));
+  const localNames = new Set(local.map((item2) => item2.name));
   const added = [];
   const changed = [];
   const deleted = [];
-  for (const item of local) {
-    const previous = remoteByName.get(item.name);
+  for (const item2 of local) {
+    const previous = remoteByName.get(item2.name);
     if (previous === void 0)
-      added.push(item.name);
-    else if (previous !== item.hmac)
-      changed.push(item.name);
+      added.push(item2.name);
+    else if (previous !== item2.hmac)
+      changed.push(item2.name);
   }
-  for (const item of remote) {
-    if (!localNames.has(item.name))
-      deleted.push(item.name);
+  for (const item2 of remote) {
+    if (!localNames.has(item2.name))
+      deleted.push(item2.name);
   }
   added.sort();
   changed.sort();
@@ -60236,8 +62583,8 @@ function looksLikeStripeTestSecret(value) {
 // ../../packages/ship-deploy/dist/deploy-adapters/name-only-sync-env.js
 var NameOnlySyncEnvController = class {
   vault;
-  constructor(vault3) {
-    this.vault = vault3;
+  constructor(vault4) {
+    this.vault = vault4;
   }
   buildDiff(projectId, envScope, remote) {
     const local = this.vault.listSecretNamesAndHashes(projectId, envScope);
@@ -60312,7 +62659,7 @@ var VercelDeployAdapter = class {
     this.syncEnvController.assertNoSecretBytesInLines(diffPlan.approvalLines);
     const secrets = await this.options.vault.listSecretsForDeploy(projectId, envScope);
     const touched = /* @__PURE__ */ new Set([...diffPlan.diff.added, ...diffPlan.diff.changed]);
-    const toApply = secrets.filter((item) => touched.has(item.name));
+    const toApply = secrets.filter((item2) => touched.has(item2.name));
     await this.syncEnvController.guardSecrets(targetEnv, toApply);
     await this.options.client.applyNameDiff(projectId, targetEnv, toApply, diffPlan.diff.deleted);
     return { synced: toApply.length + diffPlan.diff.deleted.length };
@@ -60426,12 +62773,12 @@ var DockerOverSshDeployAdapter = class {
     this.syncEnvController.assertNoSecretBytesInLines(diffPlan.approvalLines);
     const secrets = await this.options.vault.listSecretsForDeploy(projectId, envScope);
     const touched = /* @__PURE__ */ new Set([...diffPlan.diff.added, ...diffPlan.diff.changed]);
-    const toApply = secrets.filter((item) => touched.has(item.name));
+    const toApply = secrets.filter((item2) => touched.has(item2.name));
     await this.syncEnvController.guardSecrets(targetEnv, toApply);
     const envFile = this.envFileBody(toApply);
-    const path114 = `${this.options.remoteEnvDir ?? "/run/ef"}/${projectId}.env`;
+    const path120 = `${this.options.remoteEnvDir ?? "/run/ef"}/${projectId}.env`;
     await this.options.ssh.exec({
-      command: `install -m 600 /dev/stdin ${path114}`,
+      command: `install -m 600 /dev/stdin ${path120}`,
       stdin: envFile,
       strictHostKeyChecking: "yes"
     });
@@ -60524,12 +62871,12 @@ var DockerOverSshDeployAdapter = class {
     return { liveUrl };
   }
   envFileBody(secrets) {
-    return secrets.map((item) => `${item.name}=${item.value}`).join("\n");
+    return secrets.map((item2) => `${item2.name}=${item2.value}`).join("\n");
   }
   async listRemoteNameHashes() {
-    const path114 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
+    const path120 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
     const result = await this.options.ssh.exec({
-      command: `cat ${path114}`,
+      command: `cat ${path120}`,
       strictHostKeyChecking: "yes"
     });
     if (result.exitCode !== 0 || !result.stdout.trim())
@@ -60540,14 +62887,14 @@ var DockerOverSshDeployAdapter = class {
   async persistRemoteDigests(diffPlan) {
     const remote = await this.listRemoteNameHashes();
     const local = this.options.vault.listSecretNamesAndHashes(this.options.projectId, this.options.envScope);
-    const next = new Map(remote.map((item) => [item.name, item]));
+    const next = new Map(remote.map((item2) => [item2.name, item2]));
     for (const name of diffPlan.diff.deleted)
       next.delete(name);
-    for (const item of local)
-      next.set(item.name, item);
-    const path114 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
+    for (const item2 of local)
+      next.set(item2.name, item2);
+    const path120 = `${this.options.remoteEnvDir ?? "/run/ef"}/${this.options.projectId}.digests.json`;
     await this.options.ssh.exec({
-      command: `install -m 600 /dev/stdin ${path114}`,
+      command: `install -m 600 /dev/stdin ${path120}`,
       stdin: JSON.stringify([...next.values()]),
       strictHostKeyChecking: "yes"
     });
@@ -60613,8 +62960,8 @@ var VercelHttpClient = class {
   headers() {
     return { Authorization: `Bearer ${this.options.token}`, "content-type": "application/json" };
   }
-  async request(path114, init) {
-    const url = `${this.options.baseUrl.replace(/\/$/, "")}${path114}`;
+  async request(path120, init) {
+    const url = `${this.options.baseUrl.replace(/\/$/, "")}${path120}`;
     return this.fetchImpl(url, { ...init, headers: { ...this.headers(), ...init?.headers ?? {} } });
   }
   async probeAuth() {
@@ -60633,9 +62980,9 @@ var VercelHttpClient = class {
     if (!res.ok)
       throw new Error(`vercel_env_list_${res.status}`);
     const body = await res.json();
-    return (body.envs ?? []).map((item) => ({
-      name: item.key,
-      hmac: item.valueDigest ?? createHash24("sha256").update(item.key).digest("hex")
+    return (body.envs ?? []).map((item2) => ({
+      name: item2.key,
+      hmac: item2.valueDigest ?? createHash24("sha256").update(item2.key).digest("hex")
     }));
   }
   async applyNameDiff(projectId, target, secrets, deleted) {
@@ -60707,7 +63054,7 @@ var VercelHttpClient = class {
 };
 
 // ../../packages/ship-deploy/dist/deploy-adapters/dpapi-vault.js
-import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault3 } from "@ef-harness/governor";
+import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault5 } from "@ef-harness/governor";
 function toEnvScope(envScope) {
   if (envScope === "production" || envScope === "prod")
     return "prod";
@@ -60719,13 +63066,13 @@ function toEnvScope(envScope) {
     return "staging";
   return "prod";
 }
-function vaultNameHashPort(vault3) {
+function vaultNameHashPort(vault4) {
   return {
     listSecretNamesAndHashes(projectId, envScope) {
-      return vault3.listSecretNamesAndHashes(projectId, toEnvScope(envScope));
+      return vault4.listSecretNamesAndHashes(projectId, toEnvScope(envScope));
     },
     async listSecretsForDeploy(projectId, envScope) {
-      const entries = await vault3.materializeEnvEntries(projectId, toEnvScope(envScope), true);
+      const entries = await vault4.materializeEnvEntries(projectId, toEnvScope(envScope), true);
       const secrets = [];
       for (const [name, value] of Object.entries(entries)) {
         secrets.push({ secretId: name, name, value, envScope });
@@ -60757,7 +63104,7 @@ function nextIntegerPk(lastProcessedPk) {
 // ../../packages/ship-deploy/dist/live-migrations/contract-guard.js
 import { createHash as createHash26 } from "node:crypto";
 import { mkdirSync, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import path75 from "node:path";
+import path79 from "node:path";
 
 // ../../packages/ship-deploy/dist/live-migrations/ports.js
 import { createHash as createHash25 } from "node:crypto";
@@ -60775,7 +63122,7 @@ var PHASE_ORDER2 = [
 
 // ../../packages/ship-deploy/dist/live-migrations/orchestrator.js
 import { existsSync as existsSync3, mkdirSync as mkdirSync2, rmSync as rmSync2 } from "node:fs";
-import path76 from "node:path";
+import path80 from "node:path";
 
 // ../../packages/ship-deploy/dist/live-migrations/sqlite-session.js
 import { DatabaseSync as DatabaseSync11 } from "node:sqlite";
@@ -60929,23 +63276,23 @@ var MigrationStateStore = class {
          FROM live_migration_runs WHERE migration_id = :migration_id`, { migration_id: migrationId }));
     if (!row)
       return null;
-    const extra = JSON.parse(text5(row, "extra_json"));
+    const extra = JSON.parse(text6(row, "extra_json"));
     return {
-      migrationId: text5(row, "migration_id"),
-      env: text5(row, "env"),
-      dialect: text5(row, "dialect"),
-      commitSha: text5(row, "commit_sha"),
-      previousCommitSha: text5(row, "previous_commit_sha"),
-      sqlSha256: text5(row, "sql_sha256"),
-      currentPhase: text5(row, "current_phase"),
-      phases: JSON.parse(text5(row, "phase_json")),
-      classification: JSON.parse(text5(row, "classification_json")),
-      backup: nullableText2(row, "backup_json") ? JSON.parse(text5(row, "backup_json")) : null,
-      deploy: nullableText2(row, "deploy_json") ? JSON.parse(text5(row, "deploy_json")) : null,
+      migrationId: text6(row, "migration_id"),
+      env: text6(row, "env"),
+      dialect: text6(row, "dialect"),
+      commitSha: text6(row, "commit_sha"),
+      previousCommitSha: text6(row, "previous_commit_sha"),
+      sqlSha256: text6(row, "sql_sha256"),
+      currentPhase: text6(row, "current_phase"),
+      phases: JSON.parse(text6(row, "phase_json")),
+      classification: JSON.parse(text6(row, "classification_json")),
+      backup: nullableText2(row, "backup_json") ? JSON.parse(text6(row, "backup_json")) : null,
+      deploy: nullableText2(row, "deploy_json") ? JSON.parse(text6(row, "deploy_json")) : null,
       rolledBackTo: extra.rolledBackTo,
       contractExportPath: extra.contractExportPath,
       fastPath: extra.fastPath,
-      shipRunId: text5(row, "ship_run_id"),
+      shipRunId: text6(row, "ship_run_id"),
       detail: extra.detail
     };
   }
@@ -60985,7 +63332,7 @@ var MigrationStateStore = class {
          WHERE migration_id = :migration_id ORDER BY updated_at DESC LIMIT 1`, { migration_id: migrationId }));
     if (!row)
       return null;
-    return this.getCursor(migrationId, text5(row, "backfill_id"));
+    return this.getCursor(migrationId, text6(row, "backfill_id"));
   }
   getCursor(migrationId, backfillId) {
     const row = asRecord4(this.db.get(`SELECT backfill_id, last_processed_pk, rows_processed, rows_remaining_est, rows_total,
@@ -60996,16 +63343,16 @@ var MigrationStateStore = class {
       return null;
     const lastProcessedPk = nullableText2(row, "last_processed_pk");
     return {
-      backfillId: text5(row, "backfill_id"),
+      backfillId: text6(row, "backfill_id"),
       lastProcessedPk,
       nextPk: nextIntegerPk(lastProcessedPk),
       rowsProcessed: integer3(row, "rows_processed"),
       rowsRemainingEst: integer3(row, "rows_remaining_est"),
       rowsTotal: integer3(row, "rows_total"),
-      batchErrors: JSON.parse(text5(row, "batch_errors_json")),
+      batchErrors: JSON.parse(text6(row, "batch_errors_json")),
       paused: integer3(row, "paused") === 1,
       lastBatchMs: integer3(row, "last_batch_ms"),
-      progressText: text5(row, "progress_text")
+      progressText: text6(row, "progress_text")
     };
   }
   requireLocal(localId) {
@@ -61014,7 +63361,7 @@ var MigrationStateStore = class {
           ORDER BY created_at DESC LIMIT 1`, { pattern: `%:${escapeLike(localId)}` }));
     if (!row)
       throw new Error(`effect ${localId} not found`);
-    const found = this.ledger.store.findByIdempotency(text5(row, "idempotency_key"));
+    const found = this.ledger.store.findByIdempotency(text6(row, "idempotency_key"));
     if (!found)
       throw new Error(`effect ${localId} not found`);
     return found;
@@ -61072,7 +63419,7 @@ function asRecord4(value) {
     return null;
   return value;
 }
-function text5(row, key) {
+function text6(row, key) {
   const value = row[key];
   if (typeof value !== "string")
     throw new Error(`column ${key} is not text`);
@@ -61509,8 +63856,8 @@ function describeVercelMetricsPoll(deploymentId) {
 
 // ../../packages/ship-deploy/dist/post-deploy/redactor.js
 import { createHash as createHash27 } from "node:crypto";
-function sha2562(text8) {
-  return createHash27("sha256").update(text8).digest("hex");
+function sha2562(text10) {
+  return createHash27("sha256").update(text10).digest("hex");
 }
 function pattern(label, source) {
   return { label, expression: new RegExp(source, "g") };
@@ -61542,11 +63889,11 @@ function builtInPatterns() {
     pattern("URL_USERINFO", "([a-z][a-z0-9+.-]*:\\/\\/)[^\\s:@/]+:[^\\s@/]+@")
   ];
 }
-function redactPem(text8) {
+function redactPem(text10) {
   const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
   const end = ["-----END ", "PRIVATE KEY-----"].join("");
   const expression = new RegExp(`${begin}[\\s\\S]*?${end}`, "g");
-  return text8.replace(expression, "[REDACTED:PRIVATE_KEY]");
+  return text10.replace(expression, "[REDACTED:PRIVATE_KEY]");
 }
 var FallbackPacketSecurityRedactor = class {
   registered = [];
@@ -61555,19 +63902,19 @@ var FallbackPacketSecurityRedactor = class {
       return;
     this.registered.push({ value, label });
   }
-  redact(text8) {
-    let next = text8;
+  redact(text10) {
+    let next = text10;
     for (const secret of this.registered) {
       if (next.includes(secret.value)) {
         next = next.split(secret.value).join(`[REDACTED:${secret.label}]`);
       }
     }
-    for (const item of builtInPatterns()) {
-      next = next.replace(item.expression, (match, userinfoPrefix) => {
-        if (item.label === "URL_USERINFO" && userinfoPrefix) {
+    for (const item2 of builtInPatterns()) {
+      next = next.replace(item2.expression, (match, userinfoPrefix) => {
+        if (item2.label === "URL_USERINFO" && userinfoPrefix) {
           return `${userinfoPrefix}[REDACTED:URL_USERINFO]@`;
         }
-        return `[REDACTED:${item.label}]`;
+        return `[REDACTED:${item2.label}]`;
       });
     }
     return redactPem(next);
@@ -61690,10 +64037,10 @@ var TenMinuteErrorWatchMonitor = class {
     return this.finish(input, controls, logs, pollCount, sawOffline ? "paused-local-offline" : "clean", null);
   }
   async finish(input, controls, logs, pollCount, verdict, breach) {
-    const text8 = this.deps.redactor.redact(logs.join("\n"));
+    const text10 = this.deps.redactor.redact(logs.join("\n"));
     const stored = await this.deps.cas.put({
       kind: "log",
-      text: text8 || `watch ${input.env} ${input.deploymentId} ${verdict}`
+      text: text10 || `watch ${input.env} ${input.deploymentId} ${verdict}`
     });
     return {
       verdict,
@@ -61904,9 +64251,9 @@ var HttpReadOnlyPage = class {
     this.viewport = viewport;
     this.fetchImpl = fetchImpl;
   }
-  async goto(path114, options) {
+  async goto(path120, options) {
     this.assertOpen();
-    const url = joinUrl(this.baseUrl, path114);
+    const url = joinUrl(this.baseUrl, path120);
     assertSmokeRequestAllowed("GET", url);
     const response = await fetchReadOnly(url, readOnlyRequest(options?.redirect ?? "follow", this.fetchImpl));
     this.hops.push({ method: "GET", url });
@@ -61939,9 +64286,9 @@ var HttpReadOnlyPage = class {
     return [...this.skipped];
   }
   screenshot() {
-    const text8 = `viewport=${this.viewport.width}x${this.viewport.height}
+    const text10 = `viewport=${this.viewport.width}x${this.viewport.height}
 ${this.lastHtml.slice(0, 4e3)}`;
-    return new TextEncoder().encode(text8);
+    return new TextEncoder().encode(text10);
   }
   async close() {
     this.closed = true;
@@ -62180,7 +64527,7 @@ function collectInlineScriptErrors(html, into) {
       vm.runInNewContext(code, {
         console: {
           error: (...args) => {
-            into.push(args.map((item) => String(item)).join(" "));
+            into.push(args.map((item2) => String(item2)).join(" "));
           },
           log: () => void 0,
           warn: () => void 0
@@ -62212,7 +64559,7 @@ function headerConsoleErrors(headers) {
     const value = JSON.parse(raw);
     if (!Array.isArray(value))
       return [];
-    return value.filter((item) => typeof item === "string");
+    return value.filter((item2) => typeof item2 === "string");
   } catch (error) {
     return error instanceof SyntaxError ? [] : [];
   }
@@ -62293,7 +64640,7 @@ var EnvironmentRollbackPolicyController = class {
     this.deps = deps;
   }
   async handle(request) {
-    const existing = [...this.pending.values()].find((item) => item.request.shipRunId === request.shipRunId && !item.resolved);
+    const existing = [...this.pending.values()].find((item2) => item2.request.shipRunId === request.shipRunId && !item2.resolved);
     if (existing) {
       return this.awaiting(existing.request, this.cardId(existing.request));
     }
@@ -62951,8 +65298,8 @@ Value: v=DKIM1`;
       receipt: null
     };
   }
-  redact(text8) {
-    return this.deps.redactor ? this.deps.redactor.redact(text8) : text8;
+  redact(text10) {
+    return this.deps.redactor ? this.deps.redactor.redact(text10) : text10;
   }
 };
 async function dispatchProbe(request, lookup2, tlsProbe, fetchImpl) {
@@ -63095,14 +65442,14 @@ var SqlitePostDeployStore = class {
     if (!row)
       return void 0;
     const ci = this.shipRuns.get(id);
-    const state = text6(row, "logical_state");
+    const state = text7(row, "logical_state");
     const receiptJson = nullableText3(row, "receipt_json");
     return {
       id,
       kind: "deploy",
       environment: ci?.environment ?? "preview",
       headSha: ci?.headSha ?? "",
-      deploymentId: text6(row, "deployment_id"),
+      deploymentId: text7(row, "deployment_id"),
       url: ci?.url ?? "",
       state,
       schemaStatus: schemaStatusFor(state),
@@ -63127,7 +65474,7 @@ var SqlitePostDeployStore = class {
       const record = asRecord5(row);
       if (!record)
         continue;
-      receipts.push(JSON.parse(text6(record, "receipt_json")));
+      receipts.push(JSON.parse(text7(record, "receipt_json")));
     }
     return receipts;
   }
@@ -63197,7 +65544,7 @@ function asRecord5(value) {
     return null;
   return value;
 }
-function text6(row, key) {
+function text7(row, key) {
   const value = row[key];
   if (typeof value !== "string")
     throw new Error(`column ${key} is not text`);
@@ -63286,7 +65633,7 @@ var shipDeployModules = [
 ];
 
 // dist/portability-rpc.js
-import { PressureHysteresisStateMachine as PressureHysteresisStateMachine2, ThreePoolCapacityScheduler as ThreePoolCapacityScheduler5, WindowsDpapiSecretsVault as WindowsDpapiSecretsVault4 } from "@ef-harness/governor";
+import { PressureHysteresisStateMachine as PressureHysteresisStateMachine2, ThreePoolCapacityScheduler as ThreePoolCapacityScheduler5, WindowsDpapiSecretsVault as WindowsDpapiSecretsVault6 } from "@ef-harness/governor";
 import { broker, exporter, portabilityDependencySeams, portabilityModules, rehydration } from "@ef-harness/portability";
 var LIMITS2 = { pool2WarmSlots: 2, heavyLanePermits: 1, sessionProcessCap: 4 };
 var ASYNC_PORTABILITY_METHODS = /* @__PURE__ */ new Set([
@@ -63306,7 +65653,7 @@ function handlePortabilityMethod(method, params2, ctx) {
           bundledMinGitPath.name,
           PressureHysteresisStateMachine2.name,
           ThreePoolCapacityScheduler5.name,
-          WindowsDpapiSecretsVault4.name,
+          WindowsDpapiSecretsVault6.name,
           reentry_exports.ColdOpenReconciler.name,
           AllowancePacingController2.name,
           effects_exports.ExternalEffectLedger.name,
@@ -63350,10 +65697,10 @@ async function handleExportBundle(params2, profileDir) {
   const secretRedactor = new SecretRedactor2();
   const canaries = [];
   if (Array.isArray(params2.vaultCanaries)) {
-    for (const item of params2.vaultCanaries) {
-      if (typeof item === "string" && item.length > 0) {
-        canaries.push(item);
-        secretRedactor.register("VAULT_SECRET", item);
+    for (const item2 of params2.vaultCanaries) {
+      if (typeof item2 === "string" && item2.length > 0) {
+        canaries.push(item2);
+        secretRedactor.register("VAULT_SECRET", item2);
       }
     }
   }
@@ -63394,15 +65741,15 @@ async function handleExportBundle(params2, profileDir) {
     ...entity.text !== void 0 ? { text: redactText(entity.text) } : {},
     fields: redactRecord2(entity.fields)
   }));
-  const history = rawHistory.map((item) => ({
-    ...item,
-    summary: redactText(item.summary)
+  const history = rawHistory.map((item2) => ({
+    ...item2,
+    summary: redactText(item2.summary)
   }));
   const canonicalGraphSha256 = rehydration.computeCanonicalGraphSha256(entities, history);
   const historyPath = history.length > 0 ? "history/0001.jsonl" : "";
   const filesByPath = {};
   if (historyPath) {
-    filesByPath[historyPath] = history.map((item) => JSON.stringify(item)).join("\n") + "\n";
+    filesByPath[historyPath] = history.map((item2) => JSON.stringify(item2)).join("\n") + "\n";
   }
   const tree = {
     manifest: {
@@ -63446,8 +65793,8 @@ async function handleExportBundle(params2, profileDir) {
     }
   }
   if (bundlePath) {
-    fs56.mkdirSync(path77.dirname(bundlePath), { recursive: true });
-    fs56.writeFileSync(bundlePath, zip);
+    fs60.mkdirSync(path81.dirname(bundlePath), { recursive: true });
+    fs60.writeFileSync(bundlePath, zip);
   }
   return {
     ok: true,
@@ -63548,10 +65895,10 @@ async function handleSyncBundle(params2) {
     const searchQuery = readText4(params2.searchQuery);
     const searchHits = searchQuery ? database.search(searchQuery).map((hit) => hit.id) : [];
     const targetDbPath = readText4(params2.targetDbPath);
-    const onDisk = fs56.existsSync(database.path);
+    const onDisk = fs60.existsSync(database.path);
     if (targetDbPath) {
-      fs56.mkdirSync(path77.dirname(targetDbPath), { recursive: true });
-      fs56.copyFileSync(database.path, targetDbPath);
+      fs60.mkdirSync(path81.dirname(targetDbPath), { recursive: true });
+      fs60.copyFileSync(database.path, targetDbPath);
     }
     return {
       ok: true,
@@ -63568,30 +65915,30 @@ async function handleSyncBundle(params2) {
     };
   } finally {
     database.close();
-    fs56.rmSync(path77.dirname(database.path), { recursive: true, force: true });
+    fs60.rmSync(path81.dirname(database.path), { recursive: true, force: true });
   }
 }
 async function collectWindowsVaultCanaries(profileDir, projectId, canaries, redactor2) {
-  const vaultDir = path77.join(profileDir, "vault");
-  if (!fs56.existsSync(vaultDir))
+  const vaultDir = path81.join(profileDir, "vault");
+  if (!fs60.existsSync(vaultDir))
     return;
   const state = openProjectStateDb4({ projectId, rootDir: profileDir });
   const global = GlobalBrokerDb4.open({ root: profileDir });
-  const vault3 = new WindowsDpapiSecretsVault4({
+  const vault4 = new WindowsDpapiSecretsVault6({
     global,
     state,
     vaultDir
   });
   try {
     for (const envScope of ["dev", "staging", "prod"]) {
-      const listed = vault3.listSecretNamesAndHashes(projectId, envScope);
-      for (const item of listed) {
-        const secretId = `${projectId}:${envScope}:${item.name}`;
+      const listed = vault4.listSecretNamesAndHashes(projectId, envScope);
+      for (const item2 of listed) {
+        const secretId = `${projectId}:${envScope}:${item2.name}`;
         try {
-          const stored = await vault3.readSecret(secretId);
+          const stored = await vault4.readSecret(secretId);
           if (stored && stored.value.length > 0) {
             canaries.push(stored.value);
-            redactor2.register(item.name, stored.value);
+            redactor2.register(item2.name, stored.value);
           }
         } catch {
         }
@@ -63631,8 +65978,8 @@ function parseHistoryFromFileMap(files) {
 }
 function readBundleBytes(params2) {
   const bundlePath = readText4(params2.bundlePath);
-  if (bundlePath && fs56.existsSync(bundlePath)) {
-    return new Uint8Array(fs56.readFileSync(bundlePath));
+  if (bundlePath && fs60.existsSync(bundlePath)) {
+    return new Uint8Array(fs60.readFileSync(bundlePath));
   }
   const bundleBase64 = readText4(params2.bundleBase64);
   if (bundleBase64) {
@@ -63644,18 +65991,18 @@ function readEntities2(raw) {
   if (!Array.isArray(raw))
     return [];
   const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object")
+  for (const item2 of raw) {
+    if (!item2 || typeof item2 !== "object")
       continue;
-    const rec = item;
+    const rec = item2;
     const id = readText4(rec.id);
     const kind = readText4(rec.kind);
     const title = typeof rec.title === "string" ? rec.title : "";
-    const text8 = typeof rec.text === "string" ? rec.text : "";
+    const text10 = typeof rec.text === "string" ? rec.text : "";
     const revision = typeof rec.revision === "number" ? rec.revision : 1;
     const fields = rec.fields && typeof rec.fields === "object" && !Array.isArray(rec.fields) ? rec.fields : {};
     if (id && kind) {
-      out.push({ id, kind, revision, title, text: text8, fields });
+      out.push({ id, kind, revision, title, text: text10, fields });
     }
   }
   return out;
@@ -63664,10 +66011,10 @@ function readHistory(raw) {
   if (!Array.isArray(raw))
     return [];
   const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object")
+  for (const item2 of raw) {
+    if (!item2 || typeof item2 !== "object")
       continue;
-    const rec = item;
+    const rec = item2;
     const changeId = readText4(rec.changeId) ?? readText4(rec.id);
     const entityId = readText4(rec.entityId) ?? "unknown";
     const revision = typeof rec.revision === "number" ? rec.revision : 1;
@@ -63708,8 +66055,8 @@ function durableGrant(profileDir, params2) {
   const projectId = readText4(params2.projectId) ?? "proj-cafe";
   const connectionId = readText4(params2.connectionId) ?? "openrouter-key-1";
   const grantId = readText4(params2.grantId) ?? "grant-cafe";
-  const root = path77.join(profileDir, "broker");
-  fs56.mkdirSync(root, { recursive: true });
+  const root = path81.join(profileDir, "broker");
+  fs60.mkdirSync(root, { recursive: true });
   const first = GlobalBrokerDb4.open({ root });
   try {
     const store = new broker.SqliteGlobalGrantStore(first);
@@ -63779,7 +66126,7 @@ function rehydrateProbe() {
     const hash = node?.contentHash ?? "";
     return {
       path: database.path,
-      onDisk: fs56.existsSync(database.path),
+      onDisk: fs60.existsSync(database.path),
       writerEpoch: database.writerEpoch(),
       title: node?.title ?? "",
       hashOk: /^sha256:[0-9a-f]{64}$/.test(hash),
@@ -63790,7 +66137,7 @@ function rehydrateProbe() {
     };
   } finally {
     database.close();
-    fs56.rmSync(path77.dirname(database.path), { recursive: true, force: true });
+    fs60.rmSync(path81.dirname(database.path), { recursive: true, force: true });
   }
 }
 function readText4(value) {
@@ -63798,10 +66145,10 @@ function readText4(value) {
 }
 
 // dist/ship-rpc.js
-import fs57 from "node:fs";
-import path78 from "node:path";
+import fs61 from "node:fs";
+import path82 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb5, openProjectStateDb as openProjectStateDb5 } from "@ef-harness/db";
-import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault5 } from "@ef-harness/governor";
+import { WindowsDpapiSecretsVault as WindowsDpapiSecretsVault7 } from "@ef-harness/governor";
 var ASYNC_SHIP_METHODS = /* @__PURE__ */ new Set([
   "ship.push",
   "ship.openPr",
@@ -63832,8 +66179,8 @@ function handleShipMethod(method, params2, ctx) {
     return { handled: true, result: recordMigration(params2, ctx.statePath) };
   }
   if (method === "ship.parseSmoke") {
-    const text8 = typeof params2.text === "string" ? params2.text : "";
-    const report = createPostDeployCleanVerifier().parseCollectedCaseIds(text8);
+    const text10 = typeof params2.text === "string" ? params2.text : "";
+    const report = createPostDeployCleanVerifier().parseCollectedCaseIds(text10);
     return { handled: true, result: { format: report.format, cases: report.cases.length } };
   }
   if (method === "ship.vaultNames") {
@@ -64204,22 +66551,22 @@ async function handleShipCiWatch(params2, ctx) {
       if (params2.autoApplyCaseRepair !== false) {
         for (const action of planned) {
           if (action.kind === "rewrite_import") {
-            const abs = path78.join(repoPath, action.file);
-            if (fs57.existsSync(abs)) {
-              const current = fs57.readFileSync(abs, "utf8");
+            const abs = path82.join(repoPath, action.file);
+            if (fs61.existsSync(abs)) {
+              const current = fs61.readFileSync(abs, "utf8");
               const next = caseRepair.applyImportRewrite(current, action.before, action.after, action.file);
               if (next !== current) {
-                fs57.writeFileSync(abs, next, "utf8");
+                fs61.writeFileSync(abs, next, "utf8");
                 appliedFiles.push(action.file);
               }
             }
           } else if (action.kind === "normalize_crlf") {
-            const abs = path78.join(repoPath, action.file);
-            if (fs57.existsSync(abs)) {
-              const current = fs57.readFileSync(abs, "utf8");
+            const abs = path82.join(repoPath, action.file);
+            if (fs61.existsSync(abs)) {
+              const current = fs61.readFileSync(abs, "utf8");
               const normalized = current.replace(/\r\n/g, "\n");
               if (normalized !== current) {
-                fs57.writeFileSync(abs, normalized, "utf8");
+                fs61.writeFileSync(abs, normalized, "utf8");
                 appliedFiles.push(action.file);
               }
             }
@@ -64418,13 +66765,13 @@ function listWindowsVaultNames(params2, profileDir) {
   const projectId = readText5(params2.projectId) ?? "ship";
   const state = openProjectStateDb5({ projectId, rootDir: profileDir });
   const global = GlobalBrokerDb5.open({ root: profileDir });
-  const vault3 = new WindowsDpapiSecretsVault5({
+  const vault4 = new WindowsDpapiSecretsVault7({
     global,
     state,
-    vaultDir: path78.join(profileDir, "vault")
+    vaultDir: path82.join(profileDir, "vault")
   });
   try {
-    const names = deploy_adapters_exports.vaultNameHashPort(vault3).listSecretNamesAndHashes(projectId, "prod").map((item) => item.name);
+    const names = deploy_adapters_exports.vaultNameHashPort(vault4).listSecretNamesAndHashes(projectId, "prod").map((item2) => item2.name);
     return { available: true, names };
   } finally {
     state.close();
@@ -64517,10 +66864,10 @@ function readNames(value) {
   if (!Array.isArray(value))
     return null;
   const names = [];
-  for (const item of value) {
-    if (typeof item !== "string")
+  for (const item2 of value) {
+    if (typeof item2 !== "string")
       return null;
-    names.push(item);
+    names.push(item2);
   }
   return names;
 }
@@ -64946,10 +67293,10 @@ var InsufficientDiskHeadroomError = class extends ComponentDownloaderError {
   freeBytes;
   componentSizeBytes;
   remainingBytes;
-  constructor(freeBytes, componentSizeBytes) {
-    const remainingBytes = freeBytes - 2n * componentSizeBytes;
-    super(`Refusing download: freeBytes (${freeBytes}) - 2 * componentSize (${componentSizeBytes}) = ${remainingBytes} bytes, which is below the 5 GB reserve`);
-    this.freeBytes = freeBytes;
+  constructor(freeBytes2, componentSizeBytes) {
+    const remainingBytes = freeBytes2 - 2n * componentSizeBytes;
+    super(`Refusing download: freeBytes (${freeBytes2}) - 2 * componentSize (${componentSizeBytes}) = ${remainingBytes} bytes, which is below the 5 GB reserve`);
+    this.freeBytes = freeBytes2;
     this.componentSizeBytes = componentSizeBytes;
     this.remainingBytes = remainingBytes;
   }
@@ -65057,10 +67404,10 @@ async function hashFile2(filePath) {
 // dist/components/zip-archive.js
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { open as open3, mkdir as mkdir5, rm as rm5, writeFile as writeFile6 } from "node:fs/promises";
-import path80 from "node:path";
+import path84 from "node:path";
 
 // dist/components/paths.js
-import path79 from "node:path";
+import path83 from "node:path";
 var COMPONENT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 function assertSafeComponentId(componentId) {
   if (!COMPONENT_ID.test(componentId) || componentId.includes("..")) {
@@ -65080,9 +67427,9 @@ function assertSafeRelativePath2(relativePath) {
 }
 function safeChildPath(root, relativePath) {
   const safe = assertSafeRelativePath2(relativePath);
-  const resolvedRoot = path79.resolve(root);
-  const resolved = path79.resolve(resolvedRoot, ...safe.split("/"));
-  if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path79.sep}`)) {
+  const resolvedRoot = path83.resolve(root);
+  const resolved = path83.resolve(resolvedRoot, ...safe.split("/"));
+  if (resolved !== resolvedRoot && !resolved.startsWith(`${resolvedRoot}${path83.sep}`)) {
     throw new UnsafeArchivePathError(relativePath);
   }
   return resolved;
@@ -65200,7 +67547,7 @@ async function extractZip(archivePath, destinationDir, expected) {
       if (!hashesEqual(sha256Hex7(data2), file.sha256))
         throw new ChecksumMismatchError(safeName2);
       const dest = safeChildPath(destinationDir, safeName2);
-      await mkdir5(path80.dirname(dest), { recursive: true });
+      await mkdir5(path84.dirname(dest), { recursive: true });
       await writeFile6(dest, data2);
     }
   } finally {
@@ -65225,7 +67572,7 @@ function isRecord12(value) {
 }
 function sortCanonical(value) {
   if (Array.isArray(value))
-    return value.map((item) => sortCanonical(item));
+    return value.map((item2) => sortCanonical(item2));
   if (!isRecord12(value))
     return value;
   const sorted = {};
@@ -65368,10 +67715,10 @@ function readManifest(value) {
   }
   return { keyId: value.keyId, components };
 }
-function verifyAndReadManifest(text8, publicKeyRaw, expectedKeyId) {
+function verifyAndReadManifest(text10, publicKeyRaw, expectedKeyId) {
   let parsed;
   try {
-    parsed = JSON.parse(text8);
+    parsed = JSON.parse(text10);
   } catch (error) {
     void error;
     throw new ManifestParseError("manifest JSON is invalid");
@@ -65436,11 +67783,11 @@ function assertStrictTlsEnabled(env) {
 // dist/components/disk-headroom.js
 import { statfsSync as statfsSync2 } from "node:fs";
 var COMPONENT_DOWNLOAD_RESERVE_BYTES = 5000000000n;
-function remainingDownloadHeadroom(freeBytes, componentSizeBytes) {
-  return freeBytes - 2n * componentSizeBytes;
+function remainingDownloadHeadroom(freeBytes2, componentSizeBytes) {
+  return freeBytes2 - 2n * componentSizeBytes;
 }
-function componentDownloadFits(freeBytes, componentSizeBytes) {
-  return remainingDownloadHeadroom(freeBytes, componentSizeBytes) >= COMPONENT_DOWNLOAD_RESERVE_BYTES;
+function componentDownloadFits(freeBytes2, componentSizeBytes) {
+  return remainingDownloadHeadroom(freeBytes2, componentSizeBytes) >= COMPONENT_DOWNLOAD_RESERVE_BYTES;
 }
 var nodeDiskHeadroomGuard = {
   freeBytes(targetDirectory) {
@@ -65449,10 +67796,10 @@ var nodeDiskHeadroomGuard = {
   }
 };
 async function assertComponentDownloadHeadroom(guard, targetDirectory, componentSizeBytes) {
-  const freeBytes = await guard.freeBytes(targetDirectory);
+  const freeBytes2 = await guard.freeBytes(targetDirectory);
   const size = BigInt(componentSizeBytes);
-  if (!componentDownloadFits(freeBytes, size)) {
-    throw new InsufficientDiskHeadroomError(freeBytes, size);
+  if (!componentDownloadFits(freeBytes2, size)) {
+    throw new InsufficientDiskHeadroomError(freeBytes2, size);
   }
 }
 
@@ -65493,16 +67840,16 @@ function ensureEmptyDir(dir) {
 
 // dist/components/av-quarantine-integrity-checker.js
 import { existsSync as existsSync5, readFileSync as readFileSync5, readdirSync as readdirSync3 } from "node:fs";
-import path82 from "node:path";
+import path86 from "node:path";
 
 // dist/components/catalog.js
 import { mkdirSync as mkdirSync4, readFileSync as readFileSync4, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import path81 from "node:path";
+import path85 from "node:path";
 function isRecord14(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function catalogFilePath(componentsRoot) {
-  return path81.join(componentsRoot, "_catalog", "components.json");
+  return path85.join(componentsRoot, "_catalog", "components.json");
 }
 function readComponentCatalog(componentsRoot) {
   try {
@@ -65543,7 +67890,7 @@ function readComponentCatalog(componentsRoot) {
 }
 function writeComponentCatalog(componentsRoot, components) {
   const file = catalogFilePath(componentsRoot);
-  mkdirSync4(path81.dirname(file), { recursive: true });
+  mkdirSync4(path85.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   writeFileSync3(tmp, JSON.stringify({ components }), "utf8");
   renameSync2(tmp, file);
@@ -65556,13 +67903,13 @@ function upsertCatalogComponent(componentsRoot, component) {
 
 // dist/components/component-disk-usage-manager.js
 import { existsSync as existsSync6, readdirSync as readdirSync4, readFileSync as readFileSync6, rmSync as rmSync4, statSync as statSync3 } from "node:fs";
-import path83 from "node:path";
+import path87 from "node:path";
 
 // dist/components/signed-component-downloader.js
 import { existsSync as existsSync7 } from "node:fs";
 import { copyFile as copyFile2, mkdir as mkdir6, open as open4, rm as rm6, writeFile as writeFile7 } from "node:fs/promises";
 import { homedir } from "node:os";
-import path84 from "node:path";
+import path88 from "node:path";
 var MAX_CHECKSUM_RETRIES = 2;
 function assertComponentExecutableAllowed(component) {
   if (component.verified !== true) {
@@ -65688,7 +68035,7 @@ var SignedComponentDownloader = class {
   }
   async transferBody(entry2, url, onProgress) {
     const part = this.partPath(entry2.id);
-    await mkdir6(path84.dirname(part), { recursive: true });
+    await mkdir6(path88.dirname(part), { recursive: true });
     const existing = existsSync7(part) ? (await hashFile2(part)).bytes : 0;
     const pending = this.intent.get(entry2.id);
     if (pending === "cancel")
@@ -65823,8 +68170,8 @@ var SignedComponentDownloader = class {
         sha256: entry2.sha256,
         sizeBytes: entry2.sizeBytes
       };
-      await writeFile7(path84.join(staging, "component.json"), JSON.stringify(metadata), "utf8");
-      await writeFile7(path84.join(staging, "files.json"), JSON.stringify({ id: entry2.id, label: entry2.label, files: entry2.files }), "utf8");
+      await writeFile7(path88.join(staging, "component.json"), JSON.stringify(metadata), "utf8");
+      await writeFile7(path88.join(staging, "files.json"), JSON.stringify({ id: entry2.id, label: entry2.label, files: entry2.files }), "utf8");
       atomicDirectorySwap(staging, live);
       swapped = true;
       await rm6(this.partPath(entry2.id), { force: true });
@@ -65867,7 +68214,7 @@ var SignedComponentDownloader = class {
     if (file === void 0)
       throw new ChecksumMismatchError(entry2.id);
     const dest = safeChildPath(staging, file.path);
-    await mkdir6(path84.dirname(dest), { recursive: true });
+    await mkdir6(path88.dirname(dest), { recursive: true });
     await copyFile2(this.partPath(entry2.id), dest);
     const hashed = await hashFile2(dest);
     if (hashed.bytes !== file.sizeBytes || !hashesEqual(hashed.sha256, file.sha256)) {
@@ -65875,13 +68222,13 @@ var SignedComponentDownloader = class {
     }
   }
   liveDir(componentId) {
-    return path84.join(this.componentsRoot, componentId);
+    return path88.join(this.componentsRoot, componentId);
   }
   stagingDir(componentId) {
-    return path84.join(this.componentsRoot, "_incoming", `${componentId}.staging`);
+    return path88.join(this.componentsRoot, "_incoming", `${componentId}.staging`);
   }
   partPath(componentId) {
-    return path84.join(this.componentsRoot, "_incoming", `${componentId}.part`);
+    return path88.join(this.componentsRoot, "_incoming", `${componentId}.part`);
   }
 };
 async function cancelBody(response) {
@@ -65906,6 +68253,7 @@ var DAILY_AGGREGATE_RETENTION_MS = 90 * 24 * 60 * 60 * 1e3;
 var TELEMETRY_SIZE_BUDGET_BYTES = 50 * 1024 * 1024;
 var CRASH_DUMP_MAX_BYTES = 50 * 1024 * 1024;
 var DAEMON_LOG_LINE_CAP = 2e3;
+var SELF_CHECK_BUDGET_MS = 2e3;
 var SPARKLINE_POINT_CAP = 48;
 var DISK_WARN_BYTES = 15 * 1024 * 1024 * 1024;
 var DISK_PAUSE_BYTES = 5 * 1024 * 1024 * 1024;
@@ -65936,10 +68284,10 @@ var RedactionCanaryLeakError = class extends Error {
 };
 
 // dist/diagnostics/pii-scrub.js
-function scrubDiagnosticsText(text8, context) {
+function scrubDiagnosticsText(text10, context) {
   for (const canary of context.canaries)
     context.redactor.registerCanary(canary);
-  let next = context.redactor.redact(text8);
+  let next = context.redactor.redact(text10);
   next = next.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<EMAIL>");
   next = next.replace(/[A-Za-z]:\\Users\\[^\\/\s]+/g, (match) => {
     const drive = match.slice(0, 1);
@@ -65955,9 +68303,9 @@ function scrubDiagnosticsText(text8, context) {
   assertCanariesAbsent(next, context);
   return next;
 }
-function replaceTokens(text8, tokens, replacement, minLength) {
+function replaceTokens(text10, tokens, replacement, minLength) {
   const ordered = [...tokens].filter((token) => token.length >= minLength).sort((left, right) => right.length - left.length);
-  let next = text8;
+  let next = text10;
   for (const token of ordered) {
     if (!next.includes(token))
       continue;
@@ -65965,14 +68313,14 @@ function replaceTokens(text8, tokens, replacement, minLength) {
   }
   return next;
 }
-function assertCanariesAbsent(text8, context) {
+function assertCanariesAbsent(text10, context) {
   for (const canary of context.canaries) {
-    if (canary.length >= 8 && text8.includes(canary)) {
+    if (canary.length >= 8 && text10.includes(canary)) {
       throw new RedactionCanaryLeakError();
     }
   }
   for (const username of context.windowsUsernames) {
-    if (username.length >= 3 && text8.includes(username)) {
+    if (username.length >= 3 && text10.includes(username)) {
       throw new RedactionCanaryLeakError();
     }
   }
@@ -66080,8 +68428,8 @@ var RedactedDiagnosticsBundleExporter = class {
     });
     return {
       files: BUNDLE_FILE_ORDER.filter((name) => staged.has(name)).map((name) => {
-        const text8 = staged.get(name) ?? "";
-        return toFile(name, text8);
+        const text10 = staged.get(name) ?? "";
+        return toFile(name, text10);
       })
     };
   }
@@ -66105,10 +68453,10 @@ function stageBundleEntries(entries) {
   for (const name of BUNDLE_FILE_ORDER) {
     if (!ALLOWED_BUNDLE_FILES.has(name))
       continue;
-    const text8 = entries[name];
-    if (typeof text8 !== "string")
+    const text10 = entries[name];
+    if (typeof text10 !== "string")
       continue;
-    staged.set(name, text8);
+    staged.set(name, text10);
   }
   return staged;
 }
@@ -66123,11 +68471,11 @@ function sanitizeGraph(nodes) {
   }
   return { nodeCount: clean.length, nodes: clean };
 }
-function toFile(name, text8) {
+function toFile(name, text10) {
   return {
     name,
-    text: text8,
-    bytes: new Uint8Array(Buffer.from(text8, "utf8"))
+    text: text10,
+    bytes: new Uint8Array(Buffer.from(text10, "utf8"))
   };
 }
 function stableJson(value) {
@@ -66136,7 +68484,7 @@ function stableJson(value) {
 }
 function sortValue2(value) {
   if (Array.isArray(value))
-    return value.map((item) => sortValue2(item));
+    return value.map((item2) => sortValue2(item2));
   if (!value || typeof value !== "object")
     return value;
   const record = value;
@@ -66248,20 +68596,20 @@ function rebuildTelemetryDatabase(filePath, live) {
   const reopened = TelemetryDb4.open({ filePath, now: () => 0 });
   reopened.close();
 }
-function fileByteSize(path114) {
+function fileByteSize(path120) {
   try {
-    return statSync4(path114).size;
+    return statSync4(path120).size;
   } catch {
     return 0;
   }
 }
-function inspectSqliteFile(path114, name) {
-  const bytes = fileByteSize(path114);
-  const walBytes = fileByteSize(`${path114}-wal`);
-  if (!existsSync8(path114)) {
+function inspectSqliteFile(path120, name) {
+  const bytes = fileByteSize(path120);
+  const walBytes = fileByteSize(`${path120}-wal`);
+  if (!existsSync8(path120)) {
     return {
       name,
-      path: path114,
+      path: path120,
       bytes,
       walBytes,
       schemaVersion: null,
@@ -66270,7 +68618,7 @@ function inspectSqliteFile(path114, name) {
   }
   let database = null;
   try {
-    database = new DatabaseSync13(path114, { readOnly: true });
+    database = new DatabaseSync13(path120, { readOnly: true });
     const versionRow = database.prepare("PRAGMA user_version").get();
     const schemaVersion = readNumberField(versionRow, "user_version");
     const checks = database.prepare("PRAGMA quick_check").all();
@@ -66278,7 +68626,7 @@ function inspectSqliteFile(path114, name) {
     const quickCheck = details.length === 0 ? "unknown" : details.join("; ");
     return {
       name,
-      path: path114,
+      path: path120,
       bytes,
       walBytes,
       schemaVersion,
@@ -66288,7 +68636,7 @@ function inspectSqliteFile(path114, name) {
     const message = error instanceof Error ? error.message : "unreadable";
     return {
       name,
-      path: path114,
+      path: path120,
       bytes,
       walBytes,
       schemaVersion: null,
@@ -66298,8 +68646,8 @@ function inspectSqliteFile(path114, name) {
     database?.close();
   }
 }
-function readTelemetryRows(path114, sinceMs) {
-  const database = openTelemetryDatabase(path114, true);
+function readTelemetryRows(path120, sinceMs) {
+  const database = openTelemetryDatabase(path120, true);
   try {
     const rows = database.prepare("SELECT id, ts, kind, data FROM telemetry WHERE ts >= ? ORDER BY ts ASC").all(sinceMs);
     const parsed = [];
@@ -66317,8 +68665,8 @@ function readTelemetryRows(path114, sinceMs) {
     database.close();
   }
 }
-function readLatestTelemetryKind(path114, kind) {
-  const database = openTelemetryDatabase(path114, true);
+function readLatestTelemetryKind(path120, kind) {
+  const database = openTelemetryDatabase(path120, true);
   try {
     const row = database.prepare("SELECT id, ts, kind, data FROM telemetry WHERE kind = ? ORDER BY ts DESC LIMIT 1").get(kind);
     if (!row)
@@ -66633,9 +68981,9 @@ function utilization(pool) {
 }
 
 // dist/canvas/session.js
-import fs58 from "node:fs";
+import fs62 from "node:fs";
 import os18 from "node:os";
-import path85 from "node:path";
+import path89 from "node:path";
 import { CanvasLayoutInputError, CanvasLayoutRepo, NODE_KINDS as NODE_KINDS3, bindKnowledgeGraph as bindKnowledgeGraph10, viewLevelOf } from "@ef-harness/db";
 import { GpuWhisperPriorityArbiter } from "@ef-harness/governor";
 import { WindowsJobObjectManager as WindowsJobObjectManager2 } from "@ef-harness/sandbox";
@@ -66667,7 +69015,7 @@ function stringList3(fields, key) {
   const value = fields[key];
   if (!Array.isArray(value))
     return [];
-  return value.filter((item) => typeof item === "string");
+  return value.filter((item2) => typeof item2 === "string");
 }
 function normalizeLevel(value) {
   if (value === "Junior" || value === "Jr")
@@ -66724,7 +69072,7 @@ function parseFields2(raw) {
 function stringArray2(value) {
   if (!Array.isArray(value))
     return [];
-  return value.filter((item) => typeof item === "string");
+  return value.filter((item2) => typeof item2 === "string");
 }
 var CanonicalStateDb = class {
   db;
@@ -67017,9 +69365,9 @@ var CanonicalStateDb = class {
     const scopes = /* @__PURE__ */ new Map();
     for (const row of this.all("SELECT task, path_prefix FROM task_scopes ORDER BY task, path_prefix")) {
       const task = textOf(row, "task");
-      const list = scopes.get(task);
-      if (list)
-        list.push(textOf(row, "path_prefix"));
+      const list2 = scopes.get(task);
+      if (list2)
+        list2.push(textOf(row, "path_prefix"));
       else
         scopes.set(task, [textOf(row, "path_prefix")]);
     }
@@ -67144,10 +69492,10 @@ var CanonicalStateDb = class {
       throw new Error(`missing node ${id}`);
     return node;
   }
-  rewrite(node, text8, status2, fields, change) {
+  rewrite(node, text10, status2, fields, change) {
     this.matrixCellTotal = void 0;
     const encoded = JSON.stringify(fields);
-    const hash = digest({ id: node.id, title: node.title, text: text8, status: status2, fields: encoded, rev: change.rev });
+    const hash = digest({ id: node.id, title: node.title, text: text10, status: status2, fields: encoded, rev: change.rev });
     this.run(`UPDATE nodes
           SET version = version + 1,
               content_hash = :hash,
@@ -67156,20 +69504,20 @@ var CanonicalStateDb = class {
               status = :status,
               change_set = :change_set,
               updated_rev = :rev
-        WHERE id = :id`, { hash, text: text8, fields: encoded, status: status2, change_set: change.id, rev: change.rev, id: node.id });
+        WHERE id = :id`, { hash, text: text10, fields: encoded, status: status2, change_set: change.id, rev: change.rev, id: node.id });
   }
   insertNodeInChange(draft, change) {
-    const text8 = draft.text ?? "";
+    const text10 = draft.text ?? "";
     const status2 = draft.status ?? "active";
     const fields = JSON.stringify(draft.fields ?? {});
-    const hash = digest({ id: draft.id, title: draft.title, text: text8, status: status2, fields, rev: change.rev });
+    const hash = digest({ id: draft.id, title: draft.title, text: text10, status: status2, fields, rev: change.rev });
     this.run(`INSERT INTO nodes (id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
        VALUES (:id, :kind, 1, :hash, :title, :text, :fields, :status, :change_set, :rev, :rev)`, {
       id: draft.id,
       kind: draft.kind,
       hash,
       title: draft.title,
-      text: text8,
+      text: text10,
       fields,
       status: status2,
       change_set: change.id,
@@ -67550,8 +69898,8 @@ var CanvasIntentDaemon = class {
     this.tabs.close();
   }
   ask(params2) {
-    const text8 = typeof params2.text === "string" ? params2.text : "";
-    return { responderId: "ask-owner-responder@1", text: text8 };
+    const text10 = typeof params2.text === "string" ? params2.text : "";
+    return { responderId: "ask-owner-responder@1", text: text10 };
   }
   impact(params2) {
     const startId = typeof params2.startId === "string" ? params2.startId : "";
@@ -67670,13 +70018,13 @@ var CanvasDaemonSession = class {
   revisionCounter = 0;
   linkedTabEdges = /* @__PURE__ */ new Set();
   constructor(options) {
-    fs58.mkdirSync(options.profileDir, { recursive: true });
+    fs62.mkdirSync(options.profileDir, { recursive: true });
     this.state = options.state;
     this.layout = new CanvasLayoutRepo(options.state.writer);
     this.intents = new CanvasIntentDaemon();
-    this.focusStore = router_exports.RouterStore.open(path85.join(options.profileDir, "steering-focus.sqlite"));
+    this.focusStore = router_exports.RouterStore.open(path89.join(options.profileDir, "steering-focus.sqlite"));
     this.jobs = new WindowsJobObjectManager2({
-      stateDbPath: path85.join(options.profileDir, "job-objects.sqlite")
+      stateDbPath: path89.join(options.profileDir, "job-objects.sqlite")
     });
     const pressure = options.pressure ?? (() => "GREEN");
     this.deps = {
@@ -67887,9 +70235,9 @@ var CanvasDaemonSession = class {
         taskStateByNodeId.set(row.task, row.state);
         const feat = typeof row.feature === "string" && row.feature.length > 0 ? row.feature : featureOfTask2.get(row.task);
         if (feat) {
-          const list = featureStates.get(feat) ?? [];
-          list.push(row.state);
-          featureStates.set(feat, list);
+          const list2 = featureStates.get(feat) ?? [];
+          list2.push(row.state);
+          featureStates.set(feat, list2);
         }
       }
     } catch {
@@ -68230,9 +70578,9 @@ var DaemonComposerSink = class {
     this.hint = draft.hint;
     this.status = draft.status;
   }
-  submitExplicit(text8) {
+  submitExplicit(text10) {
     this.submitCount += 1;
-    this.lastSubmitted = text8;
+    this.lastSubmitted = text10;
   }
   snapshot() {
     return {
@@ -68438,7 +70786,7 @@ function downloaderFor(profileDir) {
   if (existing)
     return existing;
   const created = new SignedComponentDownloader({
-    componentsRoot: path86.join(profileDir, "components"),
+    componentsRoot: path90.join(profileDir, "components"),
     manifestUrl: "https://components.ef-harness.local/manifest.json"
   });
   downloaders.set(profileDir, created);
@@ -68524,9 +70872,9 @@ function streamingPort() {
     registerCanary(secret) {
       secrets.register("SECRET", secret);
     },
-    redact(text8) {
+    redact(text10) {
       const stream = secrets.openStream();
-      return stream.push(text8) + stream.flush();
+      return stream.push(text10) + stream.flush();
     }
   };
 }
@@ -68534,10 +70882,413 @@ function isSuspend(params2) {
   return params2.type === "suspend";
 }
 
+// dist/bootstrap/pipe-probe.js
+import net2 from "node:net";
+function pipeRoundTrip(pipePath) {
+  return new Promise((resolve) => {
+    const started = performance.now();
+    const socket = net2.connect(pipePath);
+    const done2 = (value) => {
+      socket.destroy();
+      resolve(value);
+    };
+    socket.once("connect", () => done2(Math.round(performance.now() - started)));
+    socket.once("error", () => done2(null));
+  });
+}
+
+// dist/diagnostics/diagnostics-rpc.js
+init_send_chat();
+import { execFile as execFile5 } from "node:child_process";
+import fs63 from "node:fs";
+import os19 from "node:os";
+import path91 from "node:path";
+import { DatabaseSync as DatabaseSync16 } from "node:sqlite";
+import { vault } from "@ef-harness/governor";
+import { SecretRedactor as SecretRedactor4 } from "@ef-harness/shared-contracts";
+
+// dist/diagnostics/self-check.js
+import { existsSync as existsSync10 } from "node:fs";
+import { DatabaseSync as DatabaseSync15 } from "node:sqlite";
+var DiagnosticsSelfCheck = class {
+  probes;
+  options;
+  constructor(probes, options = {}) {
+    this.probes = probes;
+    this.options = options;
+  }
+  async run() {
+    const started = performance.now();
+    const timeoutMs = this.options.probeTimeoutMs ?? 400;
+    const budgetMs = this.options.budgetMs ?? SELF_CHECK_BUDGET_MS;
+    const items = await Promise.all([
+      this.bounded("sqlite-quick-check", "SQLite PRAGMA quick_check", timeoutMs, () => this.sqlite()),
+      this.bounded("named-pipe-rtt", "Named Pipe RTT", timeoutMs, () => this.pipe()),
+      this.bounded("mingit-version", "MinGit version", timeoutMs, () => this.minGit()),
+      this.bounded("dpapi-vault-unlock", "DPAPI vault unlock", timeoutMs, () => this.dpapi()),
+      this.bounded("disk-headroom", "Disk headroom", timeoutMs, () => this.disk()),
+      this.bounded("active-port-leases", "Active port leases", timeoutMs, () => this.leases())
+    ]);
+    const durationMs = performance.now() - started;
+    return {
+      items,
+      durationMs,
+      withinBudget: durationMs < budgetMs
+    };
+  }
+  sqlite() {
+    const checks = [
+      ["state.db", this.probes.stateDbPath],
+      ["global.db", this.probes.globalDbPath],
+      ["telemetry.db", this.probes.telemetryPath]
+    ];
+    const details = checks.map(([name, path120]) => quickCheckDetail(name, path120));
+    const failed = details.filter((detail) => !detail.ok);
+    if (failed.length === 0) {
+      return {
+        id: "sqlite-quick-check",
+        name: "SQLite PRAGMA quick_check",
+        status: "green",
+        detail: details.map((detail) => detail.detail).join("; "),
+        fixSteps: []
+      };
+    }
+    return {
+      id: "sqlite-quick-check",
+      name: "SQLite PRAGMA quick_check",
+      status: "red",
+      detail: failed.map((detail) => detail.detail).join("; "),
+      fixSteps: [
+        "When telemetry.db fails quick_check, click Rebuild Telemetry DB. That rebuild does not modify state.db.",
+        "When state.db or global.db fails quick_check, leave the file in place and restore from the last verified backup."
+      ]
+    };
+  }
+  async pipe() {
+    const rtt = await this.probes.namedPipe.roundTripMs();
+    if (rtt === null) {
+      return item("named-pipe-rtt", "Named Pipe RTT", "red", "Named pipe is not accepting connections", ["Start harnessd so the per-user named pipe is listening, then re-run Self-Check."]);
+    }
+    if (rtt >= 200) {
+      return item("named-pipe-rtt", "Named Pipe RTT", "amber", `Named pipe round trip is ${rtt} ms`, ["Close extra EF Harness windows and re-run Self-Check if the pipe stays slow."]);
+    }
+    return item("named-pipe-rtt", "Named Pipe RTT", "green", `Named pipe round trip is ${rtt} ms`, []);
+  }
+  async minGit() {
+    const version = await this.probes.minGit.version();
+    if (!version) {
+      return item("mingit-version", "MinGit version", "red", "MinGit is missing or failed its version probe", ["Open Settings, Components, Repair MinGit, then re-run Self-Check."]);
+    }
+    return item("mingit-version", "MinGit version", "green", `MinGit ${version}`, []);
+  }
+  async dpapi() {
+    const result = await this.probes.dpapi.unlock();
+    if (!result.ok) {
+      return item("dpapi-vault-unlock", "DPAPI vault unlock", "red", result.detail || "DPAPI vault did not unlock", ["Sign in to Windows and reopen EF Harness so the DPAPI vault can unlock, then re-run Self-Check."]);
+    }
+    return item("dpapi-vault-unlock", "DPAPI vault unlock", "green", result.detail || "DPAPI vault unlocked", []);
+  }
+  async disk() {
+    const reading = await this.probes.disk.freeBytes();
+    const classified = classifyDiskHeadroom(reading.drive, reading.freeBytes);
+    return item("disk-headroom", "Disk headroom", classified.status, classified.detail, classified.fixSteps);
+  }
+  async leases() {
+    const leases = await this.probes.leases.leases();
+    const stuck = leases.filter((lease) => lease.stuck);
+    if (stuck.length > 0) {
+      const names = stuck.map((lease) => `${lease.port} ${lease.owner}`).join(", ");
+      return item("active-port-leases", "Active port leases", "red", `Stuck port leases: ${names}`, ["Release the stuck port lease from the port broker, then re-run Self-Check."]);
+    }
+    if (leases.length === 0) {
+      return item("active-port-leases", "Active port leases", "green", "No active port leases", []);
+    }
+    return item("active-port-leases", "Active port leases", "green", `${leases.length} active port leases`, []);
+  }
+  async bounded(id, name, timeoutMs, run2) {
+    const started = performance.now();
+    const outcome = await withTimeout2(Promise.resolve().then(() => {
+      try {
+        return run2();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "probe failed";
+        return item(id, name, "red", message, [
+          `The ${name} probe failed. Re-run Self-Check after that subsystem recovers.`
+        ]);
+      }
+    }), timeoutMs, () => item(id, name, "red", `${name} timed out`, [
+      `The ${name} probe did not finish in time. Re-run Self-Check after that subsystem recovers.`
+    ]));
+    return { ...outcome, id, name, durationMs: performance.now() - started };
+  }
+};
+function classifyDiskHeadroom(drive, freeBytes2) {
+  const label = `${drive} has ${freeBytes2} bytes free`;
+  if (freeBytes2 < DISK_STOP_BYTES) {
+    return {
+      status: "red",
+      detail: `${label}, below the 2 GB emergency floor`,
+      fixSteps: [
+        "Free space immediately and pause builds before SQLite or Git hit a full disk, then re-run Self-Check."
+      ]
+    };
+  }
+  if (freeBytes2 < DISK_PAUSE_BYTES) {
+    return {
+      status: "red",
+      detail: `${label}, below the 5 GB dispatch floor`,
+      fixSteps: ["Free space on the reported drive or run safe cache cleanup, then re-run Self-Check."]
+    };
+  }
+  if (freeBytes2 < DISK_WARN_BYTES) {
+    return {
+      status: "amber",
+      detail: `${label}, below the 15 GB warning line`,
+      fixSteps: ["Run safe cache cleanup or move worktrees before free space reaches 5 GB."]
+    };
+  }
+  return { status: "green", detail: label, fixSteps: [] };
+}
+function quickCheckDetail(name, path120) {
+  if (!existsSync10(path120))
+    return { ok: false, detail: `${name}: missing` };
+  let database = null;
+  try {
+    database = new DatabaseSync15(path120, { readOnly: true });
+    const rows = database.prepare("PRAGMA quick_check").all();
+    const details = rows.map((row) => {
+      const value = row.quick_check;
+      return typeof value === "string" ? value : String(value);
+    });
+    const text10 = details.join("; ");
+    return { ok: text10 === "ok", detail: `${name}: ${text10}` };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unreadable";
+    return { ok: false, detail: `${name}: ${message}` };
+  } finally {
+    database?.close();
+  }
+}
+function item(id, name, status2, detail, fixSteps) {
+  return { id, name, status: status2, detail, fixSteps };
+}
+function withTimeout2(promise, timeoutMs, onTimeout) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(onTimeout()), timeoutMs);
+    promise.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    }, () => {
+      clearTimeout(timer);
+      resolve(onTimeout());
+    });
+  });
+}
+
+// dist/diagnostics/diagnostics-rpc.js
+var NAMES = {
+  "sqlite-quick-check": { name: "Databases", fix: "Restore the damaged database from a backup, then run the check again." },
+  "named-pipe-rtt": { name: "Connection to EF", fix: "Close extra EF windows and restart EF." },
+  "mingit-version": { name: "Git", fix: "Install Git, then run the check again." },
+  "dpapi-vault-unlock": { name: "Saved key storage", fix: "Sign in to Windows again, then restart EF." },
+  "disk-headroom": { name: "Free disk space", fix: "Free some space on the drive." },
+  "active-port-leases": { name: "Preview ports", fix: "Restart EF to release the stuck ports." }
+};
+var PASS = { green: "pass", amber: "warn", red: "fail" };
+async function selfCheck(ctx, probes = {}) {
+  const report = await new DiagnosticsSelfCheck({
+    stateDbPath: ctx.stateDbPath,
+    globalDbPath: ctx.globalDbPath,
+    telemetryPath: ctx.telemetryPath,
+    namedPipe: probes.namedPipe ?? { roundTripMs: ctx.pipeRoundTrip },
+    minGit: probes.minGit ?? { version: gitVersion },
+    dpapi: probes.dpapi ?? { unlock: () => vaultUnlock(ctx.profileDir) },
+    disk: probes.disk ?? { freeBytes: () => freeBytes(ctx.profileDir) },
+    leases: probes.leases ?? { leases: () => portLeases(ctx.globalDbPath) }
+  }, { probeTimeoutMs: 5e3, budgetMs: 6e3 }).run();
+  return {
+    startedAt: Date.now() - Math.round(process.uptime() * 1e3),
+    checkedAt: Date.now(),
+    checks: report.items.map((item2) => ({
+      id: item2.id,
+      name: NAMES[item2.id]?.name ?? item2.name,
+      status: PASS[item2.status],
+      detail: item2.detail,
+      fix: item2.status === "green" ? [] : [NAMES[item2.id]?.fix ?? "Run the check again after restarting EF."]
+    }))
+  };
+}
+function logTail(ctx, params2) {
+  const level = params2.level === "warn" || params2.level === "error" ? params2.level : "info";
+  const search = typeof params2.search === "string" ? params2.search.trim().toLowerCase() : "";
+  const limit = Math.max(1, Math.min(500, typeof params2.limit === "number" ? Math.floor(params2.limit) : 200));
+  const rows = readTail(ctx.logFile).map((line) => logRow(line, ctx.token)).filter((row) => level === "info" || row.level === "error" || row.level === level).filter((row) => !search || row.text.toLowerCase().includes(search));
+  return { file: ctx.logFile, lines: rows.slice(-limit), matched: rows.length };
+}
+function saveBundle(ctx, params2) {
+  const canary = typeof params2.canary === "string" ? params2.canary : "";
+  const secrets = new SecretRedactor4();
+  if (ctx.token)
+    secrets.register("SECRET", ctx.token);
+  if (canary)
+    secrets.register("SECRET", canary);
+  const exporter2 = new RedactedDiagnosticsBundleExporter();
+  const lines2 = readTail(ctx.logFile).map((line) => redactChatText(line));
+  if (typeof params2.logLine === "string")
+    lines2.push(params2.logLine);
+  const preview = exporter2.createPreview({
+    osVersion: `${os19.type()} ${os19.release()}`,
+    ramClass: `${String(Math.round(os19.totalmem() / 1024 ** 3))} GB`,
+    cpuClass: `${String(os19.cpus().length)} threads`,
+    appVersion: ctx.appVersion,
+    componentVersions: { node: process.versions.node },
+    metrics24h: {},
+    governorTimeline: [],
+    daemonLogLines: lines2,
+    schemaHealth: {},
+    includeSanitizedGraph: false,
+    graphNodes: [],
+    redactor: {
+      registerCanary: (secret) => secrets.register("SECRET", secret),
+      redact: (text10) => {
+        const stream = secrets.openStream();
+        return stream.push(text10) + stream.flush();
+      }
+    },
+    windowsUsernames: [os19.userInfo().username],
+    repoFolderNames: [],
+    hostnames: [os19.hostname()],
+    canaries: canary ? [canary] : []
+  });
+  let secretCount = 0;
+  for (const file of preview.files) {
+    secretCount += secrets.scanForSecrets(file.text).length;
+    if (canary && file.text.includes(canary))
+      secretCount += 1;
+  }
+  if (secretCount > 0)
+    throw new Error("The bundle still held a secret after cleaning, so it was not saved.");
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+  const destination = path91.join(ctx.profileDir, "diagnostics", `ef-diagnostics-${stamp}.zip`);
+  exporter2.saveZip(preview, destination);
+  return {
+    path: destination,
+    files: preview.files.map((file) => ({ name: file.name, byteLength: file.bytes.byteLength })),
+    secretCount
+  };
+}
+function readTail(file, maxBytes = 512 * 1024) {
+  if (!fs63.existsSync(file))
+    return [];
+  const size = fs63.statSync(file).size;
+  const start = Math.max(0, size - maxBytes);
+  const buffer = Buffer.alloc(size - start);
+  const handle = fs63.openSync(file, "r");
+  try {
+    fs63.readSync(handle, buffer, 0, buffer.length, start);
+  } finally {
+    fs63.closeSync(handle);
+  }
+  const lines2 = buffer.toString("utf8").split("\n").filter((line) => line.trim().length > 0);
+  if (start > 0)
+    lines2.shift();
+  return lines2.slice(-DAEMON_LOG_LINE_CAP);
+}
+function logRow(line, token) {
+  const clean = redactChatText(token ? line.replaceAll(token, "[redacted]") : line);
+  try {
+    const record = JSON.parse(clean);
+    const { ts: ts7, level, msg, ...rest } = record;
+    const extra = Object.entries(rest).filter(([key]) => key !== "pid").map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`).join(" ");
+    return {
+      at: typeof ts7 === "number" ? ts7 : null,
+      level: level === "error" || level === "fatal" ? "error" : level === "warn" ? "warn" : "info",
+      text: [typeof msg === "string" ? msg : "", extra].filter(Boolean).join(" ").slice(0, 600)
+    };
+  } catch {
+    return { at: null, level: "info", text: clean.slice(0, 600) };
+  }
+}
+function gitVersion() {
+  return new Promise((resolve) => {
+    execFile5("git", ["--version"], { windowsHide: true, timeout: 4e3 }, (error, stdout) => {
+      resolve(error ? null : stdout.trim().replace(/^git version /, ""));
+    });
+  });
+}
+async function vaultUnlock(profileDir) {
+  try {
+    await vault.sharedDpapiMaterialStore(path91.join(profileDir, "vault")).warm();
+    return { ok: true, detail: "Windows can unlock saved keys." };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : "Windows could not unlock saved keys." };
+  }
+}
+function freeBytes(dir) {
+  const stats = fs63.statfsSync(dir);
+  return { drive: path91.parse(path91.resolve(dir)).root, freeBytes: stats.bavail * stats.bsize };
+}
+function portLeases(globalDbPath) {
+  const database = new DatabaseSync16(globalDbPath, { readOnly: true });
+  try {
+    const rows = database.prepare("SELECT port, project, environment, expires_at FROM port_leases").all();
+    return rows.map((row) => ({
+      port: Number(row.port),
+      owner: `${String(row.project)}/${String(row.environment)}`,
+      stuck: typeof row.expires_at === "number" && row.expires_at <= Date.now()
+    }));
+  } finally {
+    database.close();
+  }
+}
+
+// dist/rpc/task-detail.js
+import path92 from "node:path";
+import { LocalArtifactManager as LocalArtifactManager2 } from "@ef-harness/sandbox";
+init_send_chat();
+var MAX_DIFF_CHARS = 6e4;
+var LOG_PART_CHARS = 16e3;
+async function readCheckLog(dataDir, artifactId, offset) {
+  if (!/^sha256:[0-9a-f]{64}$/.test(artifactId))
+    throw new Error("That output is not a saved check output.");
+  const stored = await new LocalArtifactManager2(path92.join(dataDir, "check-artifacts")).readRaw(artifactId);
+  const whole = redactChatText(stored.toString("utf8"));
+  const start = Math.max(0, Math.min(Math.floor(offset), whole.length));
+  const end = Math.min(whole.length, start + LOG_PART_CHARS);
+  return { artifactId, offset: start, text: whole.slice(start, end), nextOffset: end < whole.length ? end : null, totalChars: whole.length };
+}
+var text8 = (value) => typeof value === "string" && value.length > 0 ? value : null;
+var num2 = (value) => typeof value === "number" || typeof value === "bigint" ? Number(value) : null;
+async function readTaskDetail(db, workspaceDir, taskId, diffOf = readAttemptDiff) {
+  const attempts = db.all("SELECT id, n, state, outcome, model, started_at, ended_at FROM attempts WHERE task = ? ORDER BY n, started_at", [taskId]).map((row) => ({
+    attemptId: String(row.id),
+    n: num2(row.n) ?? 0,
+    state: String(row.state ?? ""),
+    outcome: text8(row.outcome) === null ? null : redactChatText(String(row.outcome)),
+    model: text8(row.model),
+    startedAt: num2(row.started_at),
+    endedAt: num2(row.ended_at)
+  }));
+  const latest = db.all(`SELECT a.base_commit AS base, c.commit_sha AS sha FROM candidates c JOIN attempts a ON a.id = c.attempt
+      WHERE c.task = ? ORDER BY c.received_at DESC LIMIT 1`, [taskId])[0];
+  const base = text8(latest?.base);
+  const sha = text8(latest?.sha);
+  const full = base && sha ? await diffOf(workspaceDir, base, sha) : null;
+  return {
+    taskId,
+    attempts,
+    diff: full === null ? null : {
+      text: redactChatText(full.slice(0, MAX_DIFF_CHARS)),
+      files: [...full.matchAll(/^diff --git a\/.+? b\/(.+)$/gm)].map((match) => match[1]),
+      truncated: full.length > MAX_DIFF_CHARS
+    }
+  };
+}
+
 // dist/rpc/combination-handlers.js
-import crypto21 from "node:crypto";
-import fs59 from "node:fs";
-import path87 from "node:path";
+import crypto22 from "node:crypto";
+import fs64 from "node:fs";
+import path93 from "node:path";
 var RADAR_DIMENSIONS = [
   { id: "contracts", label: "Shared Contracts" },
   { id: "db-schema", label: "SQLite Schema & Migrations" },
@@ -68667,28 +71418,21 @@ function appendLog(ctx, runId, level, chunkId, message) {
 }
 function scanRepoForRadarAndFindings(repoRoot, runId) {
   const findings = [];
-  let pkgCount = 0;
   let rendererNodeHits = 0;
-  if (repoRoot && fs59.existsSync(repoRoot)) {
-    const packagesDir = path87.join(repoRoot, "packages");
-    if (fs59.existsSync(packagesDir)) {
-      for (const entry2 of fs59.readdirSync(packagesDir, { withFileTypes: true })) {
-        if (entry2.isDirectory() && fs59.existsSync(path87.join(packagesDir, entry2.name, "package.json"))) {
-          pkgCount += 1;
-        }
-      }
-    }
-    const rendererSrc = path87.join(repoRoot, "apps", "renderer", "src");
-    if (fs59.existsSync(rendererSrc)) {
+  let rendererScanned = false;
+  if (repoRoot && fs64.existsSync(repoRoot)) {
+    const rendererSrc = path93.join(repoRoot, "apps", "renderer", "src");
+    if (fs64.existsSync(rendererSrc)) {
+      rendererScanned = true;
       const stack = [rendererSrc];
       while (stack.length > 0) {
         const current = stack.pop();
-        for (const entry2 of fs59.readdirSync(current, { withFileTypes: true })) {
-          const full = path87.join(current, entry2.name);
+        for (const entry2 of fs64.readdirSync(current, { withFileTypes: true })) {
+          const full = path93.join(current, entry2.name);
           if (entry2.isDirectory()) {
             stack.push(full);
           } else if (/\.(ts|tsx|js|mjs)$/.test(entry2.name)) {
-            const content = fs59.readFileSync(full, "utf8");
+            const content = fs64.readFileSync(full, "utf8");
             if (/from\s+["']node:/.test(content)) {
               rendererNodeHits += 1;
               findings.push({
@@ -68697,7 +71441,7 @@ function scanRepoForRadarAndFindings(repoRoot, runId) {
                 category: "renderer-purity",
                 severity: "blocker",
                 title: "Illegal node:* import in renderer source",
-                filePath: path87.relative(repoRoot, full).replace(/\\/g, "/"),
+                filePath: path93.relative(repoRoot, full).replace(/\\/g, "/"),
                 line: 1,
                 detail: "Renderer bundle must contain zero node:* built-in imports.",
                 resolved: false,
@@ -68711,21 +71455,15 @@ function scanRepoForRadarAndFindings(repoRoot, runId) {
     }
   }
   const radar = RADAR_DIMENSIONS.map((dim) => {
-    if (dim.id === "renderer-purity" && rendererNodeHits > 0) {
-      return {
-        dimensionId: dim.id,
-        label: dim.label,
-        score: Math.max(0, 100 - rendererNodeHits * 25),
-        status: "fail",
-        evidenceCount: rendererNodeHits
-      };
+    if (dim.id !== "renderer-purity" || !rendererScanned) {
+      return { dimensionId: dim.id, label: dim.label, score: 0, status: "unchecked", evidenceCount: 0 };
     }
     return {
       dimensionId: dim.id,
       label: dim.label,
-      score: pkgCount > 0 || !repoRoot ? 100 : 80,
-      status: pkgCount > 0 || !repoRoot ? "pass" : "warn",
-      evidenceCount: dim.id === "dag-layers" ? pkgCount : 1
+      score: Math.max(0, 100 - rendererNodeHits * 25),
+      status: rendererNodeHits > 0 ? "fail" : "pass",
+      evidenceCount: rendererNodeHits
     };
   });
   return { radar, findings };
@@ -68794,16 +71532,16 @@ function requireRun(ctx, params2) {
 }
 function handleAuditStart(params2, ctx) {
   const projectId = readString(params2.projectId) ?? readString(params2.project_id) ?? ctx.projectId;
-  const repoRoot = readString(params2.repoRoot) ?? readString(params2.repo_root) ?? "";
-  const runId = readString(params2.runId) ?? `combo-${crypto21.randomUUID().slice(0, 8)}`;
+  const repoRoot = readString(params2.repoRoot) ?? readString(params2.repo_root) ?? ctx.workspaceDir ?? "";
+  const runId = readString(params2.runId) ?? `combo-${crypto22.randomUUID().slice(0, 8)}`;
   const now = Date.now();
   const scanned = scanRepoForRadarAndFindings(repoRoot, runId);
   const extraFindings = Array.isArray(params2.findings) ? params2.findings : [];
   const allFindings = [...scanned.findings];
-  for (const item of extraFindings) {
-    if (!item || typeof item !== "object")
+  for (const item2 of extraFindings) {
+    if (!item2 || typeof item2 !== "object")
       continue;
-    const rec = item;
+    const rec = item2;
     const id = readString(rec.id) ?? `F-${String(allFindings.length + 1).padStart(3, "0")}`;
     allFindings.push({
       id,
@@ -68958,8 +71696,8 @@ function handlePlanGenerate(params2, ctx) {
   ].join("\n");
   const outputPath = readString(params2.outputPath);
   if (outputPath) {
-    fs59.mkdirSync(path87.dirname(outputPath), { recursive: true });
-    fs59.writeFileSync(outputPath, planMarkdown, "utf8");
+    fs64.mkdirSync(path93.dirname(outputPath), { recursive: true });
+    fs64.writeFileSync(outputPath, planMarkdown, "utf8");
   }
   const findingsCount = ctx.stateDb.prepare("SELECT COUNT(*) AS cnt FROM combination_rpc_findings WHERE run_id = ?").get(run2.runId).cnt ?? 0;
   emitCombinationScoutReady(ctx.emitOutboxEvents, {
@@ -69077,7 +71815,7 @@ function handleLogTail(params2, ctx) {
 function handleHandoffExport(params2, ctx) {
   const run2 = requireRun(ctx, params2);
   const now = Date.now();
-  const handoffId = `handoff-${crypto21.randomUUID().slice(0, 8)}`;
+  const handoffId = `handoff-${crypto22.randomUUID().slice(0, 8)}`;
   const remainingChunks = ctx.stateDb.prepare("SELECT id FROM combination_rpc_chunks WHERE run_id = ? AND status != 'completed' ORDER BY order_index ASC").all(run2.runId).map((r62) => r62.id);
   const unresolvedBlockers = ctx.stateDb.prepare("SELECT id FROM combination_rpc_findings WHERE run_id = ? AND resolved = 0 AND severity = 'blocker'").all(run2.runId).map((r62) => r62.id);
   const bundlePayload = {
@@ -69091,12 +71829,10 @@ function handleHandoffExport(params2, ctx) {
     tier0TokensSaved: run2.tier0TokensSaved,
     llmTokensUsed: run2.llmTokensUsed
   };
-  const sha2564 = crypto21.createHash("sha256").update(JSON.stringify(bundlePayload)).digest("hex");
-  const exportPath = readString(params2.exportPath);
-  if (exportPath) {
-    fs59.mkdirSync(path87.dirname(exportPath), { recursive: true });
-    fs59.writeFileSync(exportPath, JSON.stringify({ ...bundlePayload, sha256: sha2564 }, null, 2), "utf8");
-  }
+  const sha2564 = crypto22.createHash("sha256").update(JSON.stringify(bundlePayload)).digest("hex");
+  const exportPath = readString(params2.exportPath) ?? path93.join(ctx.profileDir, "handoffs", `${handoffId}.json`);
+  fs64.mkdirSync(path93.dirname(exportPath), { recursive: true });
+  fs64.writeFileSync(exportPath, JSON.stringify({ ...bundlePayload, sha256: sha2564 }, null, 2), "utf8");
   ctx.stateDb.prepare(`INSERT INTO combination_rpc_handoffs(
         handoff_id, run_id, project_id, created_at_ms, remaining_chunks_json, unresolved_blockers_json, sha256, export_path
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(handoffId, run2.runId, run2.projectId, now, JSON.stringify(remainingChunks), JSON.stringify(unresolvedBlockers), sha2564, exportPath);
@@ -69144,8 +71880,8 @@ function handleCertifyLaunch(params2, ctx) {
       unmetRequirements
     };
   }
-  const certificateId = `cert-${crypto21.randomUUID().slice(0, 8)}`;
-  const digestSha256 = crypto21.createHash("sha256").update(JSON.stringify({ certificateId, runId: run2.runId, projectId: run2.projectId, completedChunks, now })).digest("hex");
+  const certificateId = `cert-${crypto22.randomUUID().slice(0, 8)}`;
+  const digestSha256 = crypto22.createHash("sha256").update(JSON.stringify({ certificateId, runId: run2.runId, projectId: run2.projectId, completedChunks, now })).digest("hex");
   ctx.stateDb.prepare(`INSERT INTO combination_rpc_certificates(
         certificate_id, run_id, project_id, issued_at_ms, digest_sha256, total_chunks, completed_chunks, unresolved_blockers
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)`).run(certificateId, run2.runId, run2.projectId, now, digestSha256, chunks.length, completedChunks);
@@ -69378,8 +72114,8 @@ function reduceSwarmEvent(state, event) {
       return;
     case "context.updated":
       state.contextItems.clear();
-      for (const item of event.items)
-        state.contextItems.set(item.id, item);
+      for (const item2 of event.items)
+        state.contextItems.set(item2.id, item2);
       if (event.readiness)
         state.readiness = event.readiness;
       return;
@@ -69411,10 +72147,10 @@ var ARTIFACT_CONTEXT_KIND = {
   plan: "file",
   code: "code"
 };
-function mapBusItem(item, ctx) {
+function mapBusItem(item2, ctx) {
   const at2 = ctx.now();
-  const payload = item.payload;
-  switch (item.type) {
+  const payload = item2.payload;
+  switch (item2.type) {
     case "pipeline.stage":
       return mapPipelineStage(payload, ctx, at2);
     case "pipeline.failed": {
@@ -69438,7 +72174,7 @@ function mapBusItem(item, ctx) {
     case "build.task_failed":
       return mapTaskFailed(payload, ctx, at2);
     case "build.completed":
-      return mapBuildCompleted(ctx, at2);
+      return mapBuildCompleted(payload, ctx, at2);
     case "build.paused":
     case "build.stopped":
       return removalSignals(ctx, at2, "build:");
@@ -69535,7 +72271,7 @@ function mapTaskBrief(payload, ctx, at2) {
   if (!taskId)
     return [];
   const workerId = builderWorkerId(taskId);
-  const attempt = num2(payload, "attemptNumber") ?? 1;
+  const attempt = num3(payload, "attemptNumber") ?? 1;
   const title = str(payload, "title") ?? taskId;
   const existing = ctx.state.workers.get(workerId);
   const live = existing !== void 0 && !existing.removed;
@@ -69653,9 +72389,12 @@ function mapTaskFailed(payload, ctx, at2) {
   out.push(boardPost(ctx, out, at2, workerId, ["coordinator"], `Failed ${taskId}: ${reason}`, "error"));
   return out;
 }
-function mapBuildCompleted(ctx, at2) {
+function mapBuildCompleted(payload, ctx, at2) {
   const out = [];
-  if (!ctx.state.phasesCompleted.has("build")) {
+  const status2 = payload?.status;
+  if (status2 === "failed" || status2 === "paused" || status2 === "stopped") {
+    out.push(eventSignal({ t: "thread.upserted", at: at2, thread: buildThread(ctx.state, status2 === "failed" ? "failed" : "waiting") }));
+  } else if (!ctx.state.phasesCompleted.has("build")) {
     out.push(eventSignal({ t: "thread.upserted", at: at2, thread: buildThread(ctx.state, "done") }));
     out.push(eventSignal({ t: "phase.completed", at: at2, phase: "build" }));
   }
@@ -69692,7 +72431,7 @@ function mapThinkingStarted(payload, ctx, at2) {
   return out;
 }
 function mapThinkingCompleted(payload, ctx, at2) {
-  ctx.state.observedTokens += (num2(payload, "outputTokens") ?? 0) + (num2(payload, "reasoningTokens") ?? 0);
+  ctx.state.observedTokens += (num3(payload, "outputTokens") ?? 0) + (num3(payload, "reasoningTokens") ?? 0);
   const stage = str(payload, "stage");
   if (!stage || !STAGE_ROLE[stage])
     return [];
@@ -69717,8 +72456,8 @@ function mapThinkingCompleted(payload, ctx, at2) {
 }
 function mapSpend(payload, ctx, at2) {
   const active = obj(payload, "active");
-  const usedUsd = active ? num2(active, "spentUsd") : void 0;
-  const limitUsd = active ? num2(active, "capUsd") : void 0;
+  const usedUsd = active ? num3(active, "spentUsd") : void 0;
+  const limitUsd = active ? num3(active, "capUsd") : void 0;
   if (usedUsd === void 0 || limitUsd === void 0 || usedUsd < 0 || limitUsd < 0)
     return [];
   return [eventSignal({ t: "budget.updated", at: at2, usedUsd, limitUsd, tokens: ctx.state.observedTokens })];
@@ -69735,7 +72474,7 @@ function mapArtifactCreated(payload, ctx, at2) {
     kind: contextKind,
     title: str(payload, "label") ?? id,
     tokens: ctx.artifactTokens(payload) ?? 0,
-    updatedAt: num2(payload, "createdAt") ?? at2
+    updatedAt: num3(payload, "createdAt") ?? at2
   });
   return [contextUpdated(at2, [...items.values()], ctx.state.readiness)];
 }
@@ -69744,8 +72483,8 @@ function mapDiscoveryReadiness(payload, ctx, at2) {
   const known = readiness ? obj(readiness, "known") : void 0;
   if (!known)
     return [];
-  const settled = num2(known, "settledTotal");
-  const total = num2(known, "activeDenominator");
+  const settled = num3(known, "settledTotal");
+  const total = num3(known, "activeDenominator");
   if (settled === void 0 || total === void 0)
     return [];
   const current = ctx.state.readiness;
@@ -69756,7 +72495,7 @@ function mapDiscoveryReadiness(payload, ctx, at2) {
 function contextFill(readiness, items) {
   const total = readiness?.total ?? 0;
   const settled = Math.min(readiness?.settled ?? 0, total);
-  const artifacts = items.filter((item) => item.kind === "spec" || item.kind === "architecture").length;
+  const artifacts = items.filter((item2) => item2.kind === "spec" || item2.kind === "architecture").length;
   const done2 = settled + Math.min(artifacts, EXPECTED_SPEC_ARCH_ARTIFACTS);
   const denominator = total + EXPECTED_SPEC_ARCH_ARTIFACTS;
   return Math.min(1, Math.max(0, done2 / denominator));
@@ -69770,10 +72509,10 @@ function mapDiscoveryCard(payload, ctx, at2) {
     return [];
   const question = first;
   const questionId = str(question, "questionId");
-  const text8 = str(question, "text");
-  if (!questionId || !text8 || ctx.state.questionIds.has(questionId))
+  const text10 = str(question, "text");
+  if (!questionId || !text10 || ctx.state.questionIds.has(questionId))
     return [];
-  const out = [eventSignal({ t: "question.pending", at: at2, questionId, text: text8 })];
+  const out = [eventSignal({ t: "question.pending", at: at2, questionId, text: text10 })];
   const discovery = stageWorkerId("discovery");
   if (isLiveWorker(ctx.state, discovery)) {
     out.push(eventSignal({ t: "waiting.on", at: at2, id: discovery, on: "user", reason: "answer needed" }));
@@ -69782,11 +72521,11 @@ function mapDiscoveryCard(payload, ctx, at2) {
   return out;
 }
 function mapDiscoveryAnswered(payload, ctx, at2) {
-  const text8 = str(payload, "text");
-  if (!text8)
+  const text10 = str(payload, "text");
+  if (!text10)
     return [];
   const discovery = stageWorkerId("discovery");
-  const out = [boardPost(ctx, [], at2, "user", [discovery], text8, "answer")];
+  const out = [boardPost(ctx, [], at2, "user", [discovery], text10, "answer")];
   const worker = ctx.state.workers.get(discovery);
   if (worker && !worker.removed && worker.status === "waiting")
     out.push(statusSignal(at2, discovery, "working"));
@@ -69858,8 +72597,9 @@ function threadInfo(state, phase, status2) {
     phase,
     status: status2,
     description: "",
-    done: status2 === "done" ? 1 : 0,
-    total: 1
+    // A planning step holds no build tasks, so it adds nothing to "X of Y tasks done".
+    done: 0,
+    total: 0
   };
 }
 function buildThread(state, status2, extra = {}) {
@@ -69872,7 +72612,7 @@ function buildThread(state, status2, extra = {}) {
     status: status2,
     description: "",
     done: completed,
-    total: Math.max(1, assigned)
+    total: assigned
   };
 }
 function str(source, key) {
@@ -69883,9 +72623,9 @@ function strList(source, key) {
   const value = source[key];
   if (!Array.isArray(value))
     return [];
-  return value.filter((item) => typeof item === "string" && item.length > 0);
+  return value.filter((item2) => typeof item2 === "string" && item2.length > 0);
 }
-function num2(source, key) {
+function num3(source, key) {
   const value = source[key];
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
@@ -69899,8 +72639,8 @@ import { decodeSwarmEvent, decodeSwarmEventRow, SWARM_TEXT_MAX_CHARS } from "@ef
 
 // dist/swarm/swarm-snapshot.js
 import { createHash as createHash31 } from "node:crypto";
-import fs60 from "node:fs";
-import path88 from "node:path";
+import fs65 from "node:fs";
+import path94 from "node:path";
 var SWARM_SNAPSHOT_VERSION = 1;
 var SWARM_SNAPSHOT_EVERY = 500;
 function anchorOf(payloadJson) {
@@ -69969,8 +72709,8 @@ function restoreSnapshot(target, snapshot2) {
   for (const phase of s8.phasesCompleted)
     target.phasesCompleted.add(phase);
   target.contextItems.clear();
-  for (const [id, item] of s8.contextItems)
-    target.contextItems.set(id, item);
+  for (const [id, item2] of s8.contextItems)
+    target.contextItems.set(id, item2);
   target.questionIds.clear();
   for (const id of s8.questionIds)
     target.questionIds.add(id);
@@ -69989,11 +72729,11 @@ function restoreSnapshot(target, snapshot2) {
   target.observedTokens = 0;
 }
 function swarmSnapshotFile(stateDbPath, readOnly) {
-  const file = path88.join(path88.dirname(stateDbPath), "swarm-snapshot.json");
+  const file = path94.join(path94.dirname(stateDbPath), "swarm-snapshot.json");
   return {
     load() {
       try {
-        return JSON.parse(fs60.readFileSync(file, "utf8"));
+        return JSON.parse(fs65.readFileSync(file, "utf8"));
       } catch {
         return null;
       }
@@ -70002,15 +72742,15 @@ function swarmSnapshotFile(stateDbPath, readOnly) {
       if (readOnly)
         return;
       const temporary = `${file}.${process.pid}.tmp`;
-      fs60.writeFileSync(temporary, JSON.stringify(snapshot2));
-      fs60.renameSync(temporary, file);
+      fs65.writeFileSync(temporary, JSON.stringify(snapshot2));
+      fs65.renameSync(temporary, file);
     }
   };
 }
 
 // dist/swarm/swarm-text.js
 import { getSharedSecretRedactor as getSharedSecretRedactor3 } from "@ef-harness/shared-contracts";
-var defaultTextRedactor = (text8) => getSharedSecretRedactor3().redact(text8);
+var defaultTextRedactor = (text10) => getSharedSecretRedactor3().redact(text10);
 function redactSwarmEvent(event, redact3) {
   switch (event.t) {
     case "swarm.started":
@@ -70028,7 +72768,7 @@ function redactSwarmEvent(event, redact3) {
     case "context.request":
       return { ...event, topic: redact3(event.topic) };
     case "context.updated":
-      return { ...event, items: event.items.map((item) => ({ ...item, title: redact3(item.title) })) };
+      return { ...event, items: event.items.map((item2) => ({ ...item2, title: redact3(item2.title) })) };
     case "board.post":
       return { ...event, post: { ...event.post, body: redact3(event.post.body) } };
     case "task.completed":
@@ -70373,10 +73113,10 @@ var SwarmHub = class {
   /** Called from the daemon's `publishBusEvents` for every bus batch. */
   observeBus(items) {
     this.observe("bus", (ref, runtime) => {
-      for (const item of items) {
-        if (item.type === "swarm.event")
+      for (const item2 of items) {
+        if (item2.type === "swarm.event")
           continue;
-        this.apply(runtime, this.safeMap(() => mapBusItem(item, this.mapContext(ref)), item.type));
+        this.apply(runtime, this.safeMap(() => mapBusItem(item2, this.mapContext(ref)), item2.type));
       }
     });
   }
@@ -70398,12 +73138,14 @@ var SwarmHub = class {
       this.apply(runtime, this.safeMap(() => mapKnowledgeDeliver(signal, this.mapContext(ref)), "knowledge_deliver"));
     });
   }
-  /** Project lookup for `swarm.events.since`. Only the open (active) project is readable. */
+  /** Project lookup for `swarm.events.since`: the project in front, else any other open one. */
   rpcContext() {
     return {
       resolveStateDb: (projectId) => {
         const ref = this.options.resolveProject();
-        return ref !== null && ref.projectId === projectId ? ref.stateDb : null;
+        if (ref !== null && ref.projectId === projectId)
+          return ref.stateDb;
+        return this.options.openStateDb?.(projectId) ?? null;
       }
     };
   }
@@ -70472,8 +73214,8 @@ var SwarmHub = class {
         const purpose = ref.purpose?.() ?? null;
         const name = ref.projectName.trim();
         if (purpose && purpose.trim().length > 0) {
-          const text8 = purpose.trim();
-          return { title: text8.length > 120 ? `${text8.slice(0, 117)}...` : text8, summary: text8 };
+          const text10 = purpose.trim();
+          return { title: text10.length > 120 ? `${text10.slice(0, 117)}...` : text10, summary: text10 };
         }
         return { title: name.length > 0 ? name : "Project", summary: "" };
       },
@@ -70603,7 +73345,7 @@ function swarmEventsSince(record, ctx) {
 }
 
 // dist/swarm/swarm-project-facts.js
-import fs61 from "node:fs";
+import fs66 from "node:fs";
 var PURPOSE_CRITERION = "product.purpose";
 function discoveryPurposeOf(source) {
   const value = settledDecisionsSnapshot(source)?.decisions[PURPOSE_CRITERION];
@@ -70614,19 +73356,19 @@ function artifactBytesOf(payload) {
   if (typeof filePath !== "string" || filePath.length === 0)
     return null;
   try {
-    return fs61.statSync(filePath).size;
+    return fs66.statSync(filePath).size;
   } catch {
     return null;
   }
 }
 
 // dist/preview/create-runner.js
-import path105 from "node:path";
+import path111 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb8 } from "@ef-harness/db";
 
 // dist/preview/broker-port-lease.js
-import net2 from "node:net";
-import path89 from "node:path";
+import net3 from "node:net";
+import path95 from "node:path";
 import { GlobalBrokerDb as GlobalBrokerDb6, PortLeaseConflictError as BrokerPortLeaseConflictError, PortLeaseNotFoundError } from "@ef-harness/db";
 
 // dist/preview/errors.js
@@ -70703,7 +73445,7 @@ function resolvePreviewPortStart() {
 }
 function tryListen(port) {
   return new Promise((resolve) => {
-    const server = net2.createServer();
+    const server = net3.createServer();
     const fail = () => {
       server.removeAllListeners();
       server.close(() => resolve(null));
@@ -70801,7 +73543,7 @@ var BrokerPortLeaseRepo = class {
     if (this.broker.getProject(projectId) === null) {
       this.broker.registerProject({
         id: projectId,
-        path: path89.resolve(this.projectPath, projectId),
+        path: path95.resolve(this.projectPath, projectId),
         displayName: projectId,
         schemaVersion: 1,
         lastOpenedAt: Date.now(),
@@ -70845,8 +73587,8 @@ var BrokerPortLeaseRepo = class {
 
 // dist/preview/git-integration-pool.js
 import { execFileSync as execFileSync2 } from "node:child_process";
-import fs62 from "node:fs";
-import path90 from "node:path";
+import fs67 from "node:fs";
+import path96 from "node:path";
 import { ProjectMergeQueue as ProjectMergeQueue4 } from "@ef-harness/integrator";
 var GitIntegrationWorktreePool = class {
   slots;
@@ -70864,8 +73606,8 @@ var GitIntegrationWorktreePool = class {
     this.developerCheckoutPath = options.developerCheckoutPath;
     this.workerSlotPath = options.workerSlotPath;
     this.head = options.headSha;
-    this.mainRepo = path90.resolve(options.wtRoot, "..", "preview-main", options.projectId);
-    fs62.mkdirSync(this.mainRepo, { recursive: true });
+    this.mainRepo = path96.resolve(options.wtRoot, "..", "preview-main", options.projectId);
+    fs67.mkdirSync(this.mainRepo, { recursive: true });
     git3(this.mainRepo, ["init", "-b", "main"], false);
     git3(this.mainRepo, ["config", "user.name", "EF Harness"]);
     git3(this.mainRepo, ["config", "user.email", "foundation@ef-harness.local"]);
@@ -70886,15 +73628,15 @@ var GitIntegrationWorktreePool = class {
     }
     const headCommit = this.requireCommit(options.headSha);
     git3(this.mainRepo, ["update-ref", "refs/heads/harness/integration", headCommit]);
-    this.slots = new WorktreeSlotManager({ wtRoot: path90.resolve(options.wtRoot) });
+    this.slots = new WorktreeSlotManager({ wtRoot: path96.resolve(options.wtRoot) });
     this.queue = new ProjectMergeQueue4({
       repo: this.mainRepo,
-      stateFile: path90.join(this.mainRepo, ".ef-preview-merge-queue.sqlite")
+      stateFile: path96.join(this.mainRepo, ".ef-preview-merge-queue.sqlite")
     });
     this.queue.integrationSha();
   }
   integrationPath() {
-    return path90.resolve(this.slotsDirectory(), "integration");
+    return path96.resolve(this.slotsDirectory(), "integration");
   }
   async materialize(sha) {
     const commit = this.requireCommit(sha);
@@ -70949,10 +73691,10 @@ var GitIntegrationWorktreePool = class {
   }
   slotsDirectory() {
     const listed = git3(this.mainRepo, ["worktree", "list", "--porcelain"]);
-    const worktree = listed.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length)).find((dir) => path90.basename(dir) === "integration");
+    const worktree = listed.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length)).find((dir) => path96.basename(dir) === "integration");
     if (worktree)
-      return path90.dirname(worktree);
-    return path90.resolve(path90.dirname(this.mainRepo), "..", "wt-unresolved");
+      return path96.dirname(worktree);
+    return path96.resolve(path96.dirname(this.mainRepo), "..", "wt-unresolved");
   }
   checkout(worktreePath) {
     return {
@@ -70966,33 +73708,33 @@ var GitIntegrationWorktreePool = class {
     };
   }
   assertDecoupled(integration) {
-    const resolved = path90.resolve(integration);
-    const developer = path90.resolve(this.developerCheckoutPath);
-    const worker = path90.resolve(this.workerSlotPath);
+    const resolved = path96.resolve(integration);
+    const developer = path96.resolve(this.developerCheckoutPath);
+    const worker = path96.resolve(this.workerSlotPath);
     if (resolved === developer || resolved === worker) {
       throw new Error("preview checkout must stay decoupled from the developer checkout and worker slots");
     }
-    if (!resolved.endsWith(`${path90.sep}integration`)) {
+    if (!resolved.endsWith(`${path96.sep}integration`)) {
       throw new Error("preview checkout must be wt/<project>/integration");
     }
-    if (resolved.includes(`${path90.sep}slot-`) || resolved.endsWith(`${path90.sep}merge`)) {
+    if (resolved.includes(`${path96.sep}slot-`) || resolved.endsWith(`${path96.sep}merge`)) {
       throw new Error("preview checkout cannot use a coding worker or merge slot");
     }
   }
 };
 function writeTree(root, files) {
-  for (const entry2 of fs62.readdirSync(root)) {
+  for (const entry2 of fs67.readdirSync(root)) {
     if (entry2 === ".git")
       continue;
-    fs62.rmSync(path90.join(root, entry2), { recursive: true, force: true });
+    fs67.rmSync(path96.join(root, entry2), { recursive: true, force: true });
   }
   for (const [relative, contents] of Object.entries(files)) {
-    const dest = path90.resolve(root, relative);
-    if (!dest.startsWith(root + path90.sep) && dest !== root) {
+    const dest = path96.resolve(root, relative);
+    if (!dest.startsWith(root + path96.sep) && dest !== root) {
       throw new Error(`fixture path escapes the integration worktree: ${relative}`);
     }
-    fs62.mkdirSync(path90.dirname(dest), { recursive: true });
-    fs62.writeFileSync(dest, contents, "utf8");
+    fs67.mkdirSync(path96.dirname(dest), { recursive: true });
+    fs67.writeFileSync(dest, contents, "utf8");
   }
 }
 function git3(cwd, args, useCwd = true) {
@@ -71001,8 +73743,8 @@ function git3(cwd, args, useCwd = true) {
 }
 
 // dist/preview/last-good-preview-fallback-store.js
-import fs63 from "node:fs";
-import path91 from "node:path";
+import fs68 from "node:fs";
+import path97 from "node:path";
 
 // dist/preview/preview-partition.js
 var PROJECT_ID = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
@@ -71074,9 +73816,9 @@ var LastGoodPreviewFallbackStore = class {
   }
   load() {
     const file = this.file();
-    if (!fs63.existsSync(file))
+    if (!fs68.existsSync(file))
       return;
-    const parsed = JSON.parse(fs63.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs68.readFileSync(file, "utf8"));
     if (!parsed || typeof parsed !== "object")
       return;
     for (const value of Object.values(parsed)) {
@@ -71086,18 +73828,18 @@ var LastGoodPreviewFallbackStore = class {
     }
   }
   persist() {
-    fs63.mkdirSync(this.directory, { recursive: true });
+    fs68.mkdirSync(this.directory, { recursive: true });
     const payload = {};
     for (const [projectId, record] of this.records)
       payload[projectId] = record;
     const file = this.file();
     const temp = `${file}.tmp`;
-    fs63.writeFileSync(temp, `${JSON.stringify(payload)}
+    fs68.writeFileSync(temp, `${JSON.stringify(payload)}
 `, "utf8");
-    fs63.renameSync(temp, file);
+    fs68.renameSync(temp, file);
   }
   file() {
-    return path91.join(this.directory, "last-good-preview.json");
+    return path97.join(this.directory, "last-good-preview.json");
   }
 };
 function isRecord16(value) {
@@ -71108,7 +73850,7 @@ function isRecord16(value) {
 }
 
 // dist/preview/live-preview-daemon-runner.js
-import path92 from "node:path";
+import path98 from "node:path";
 var firstBootProbeFloorMsOverride;
 function firstBootProbeFloorMs() {
   return firstBootProbeFloorMsOverride ?? HEALTH_PROBE_FAIL_MS;
@@ -71439,7 +74181,7 @@ var LivePreviewDaemonRunner = class {
         detectedWithinMs: probe.elapsedMs,
         stderr,
         reason: probe.reason,
-        redact: (text8) => this.deps.env.redact(text8)
+        redact: (text10) => this.deps.env.redact(text10)
       });
       this.banner = plan.banner;
       this.stderrRedacted = plan.stderrRedacted;
@@ -71557,17 +74299,17 @@ var LivePreviewDaemonRunner = class {
     };
   }
   assertIntegration(cwd) {
-    if (!cwd.endsWith(`${path92.sep}integration`)) {
+    if (!cwd.endsWith(`${path98.sep}integration`)) {
       throw new Error("preview server must run from wt/<project>/integration");
     }
   }
 };
 
 // dist/preview/persistent-demo-db-manager.js
-import fs64 from "node:fs";
-import net3 from "node:net";
-import path93 from "node:path";
-import { DatabaseSync as DatabaseSync15 } from "node:sqlite";
+import fs69 from "node:fs";
+import net4 from "node:net";
+import path99 from "node:path";
+import { DatabaseSync as DatabaseSync17 } from "node:sqlite";
 
 // dist/preview/sql-guard.js
 var CREATE_TABLE = /^CREATE TABLE IF NOT EXISTS [A-Za-z_][A-Za-z0-9_]* \([A-Za-z0-9_,() ]+\)$/i;
@@ -71623,7 +74365,7 @@ var PersistentDemoDbManager = class {
     const template = options.testEnv.ensureTemplate(options.projectId);
     const snapshot2 = options.templates.snapshotPath(options.projectId);
     const demo = this.databaseFile();
-    const resolved = /* @__PURE__ */ new Set([path93.resolve(template), path93.resolve(snapshot2), path93.resolve(demo)]);
+    const resolved = /* @__PURE__ */ new Set([path99.resolve(template), path99.resolve(snapshot2), path99.resolve(demo)]);
     if (resolved.size !== 3) {
       throw new Error("preview demo database must stay separate from automated test template databases");
     }
@@ -71632,7 +74374,7 @@ var PersistentDemoDbManager = class {
     return previewDatabaseName(this.options.projectId, this.engine);
   }
   databaseFile() {
-    return path93.join(this.options.dataDir, "preview", this.databaseName());
+    return path99.join(this.options.dataDir, "preview", this.databaseName());
   }
   connectionString(dbPort) {
     if (this.engine === "sqlite")
@@ -71641,7 +74383,7 @@ var PersistentDemoDbManager = class {
     return `postgres://preview@127.0.0.1:${port}/${this.databaseName()}`;
   }
   ensureSeeded() {
-    if (!fs64.existsSync(this.databaseFile())) {
+    if (!fs69.existsSync(this.databaseFile())) {
       this.options.templates.cloneFunctionalSeed(this.options.projectId, this.databaseFile());
     }
     this.open();
@@ -71697,7 +74439,7 @@ var PersistentDemoDbManager = class {
       return;
     await this.stopEndpoint();
     this.open();
-    const server = net3.createServer((socket) => {
+    const server = net4.createServer((socket) => {
       let buffer = "";
       socket.on("data", (chunk) => {
         buffer += chunk.toString("utf8");
@@ -71762,10 +74504,10 @@ var PersistentDemoDbManager = class {
   open() {
     if (this.database)
       return;
-    if (!fs64.existsSync(this.databaseFile())) {
+    if (!fs69.existsSync(this.databaseFile())) {
       this.options.templates.cloneFunctionalSeed(this.options.projectId, this.databaseFile());
     }
-    const database = new DatabaseSync15(this.databaseFile());
+    const database = new DatabaseSync17(this.databaseFile());
     database.exec("PRAGMA busy_timeout = 3000");
     database.exec("PRAGMA journal_mode = DELETE");
     this.database = database;
@@ -71785,7 +74527,7 @@ var PersistentDemoDbManager = class {
 init_preview_job_supervisor();
 
 // dist/preview/real-env.js
-import { vault } from "@ef-harness/governor";
+import { vault as vault2 } from "@ef-harness/governor";
 var LAUNCH_ENV = [
   "PATH",
   "Path",
@@ -71820,7 +74562,7 @@ function scopeOf(secret) {
 }
 var PreviewLiveKeyGuard = class {
   governor;
-  constructor(governor = new vault.LiveKeyTestRefusalGuard()) {
+  constructor(governor = new vault2.LiveKeyTestRefusalGuard()) {
     this.governor = governor;
   }
   inspect(secret) {
@@ -71839,7 +74581,7 @@ var PreviewLiveKeyGuard = class {
     });
     if (!decision.allowed)
       return { allowed: false, code: decision.code, message: decision.message };
-    if (secret.kind === "stripe" && !secret.value.startsWith(vault.stripeTestPrefix())) {
+    if (secret.kind === "stripe" && !secret.value.startsWith(vault2.stripeTestPrefix())) {
       return refuse("stripe_test_required", "Refused to inject a non-test Stripe key into Live Preview.");
     }
     if ((secret.kind === "smtp" || secret.kind === "s3" || secret.kind === "oauth") && !isLoopbackUrl(secret.value)) {
@@ -71865,11 +74607,11 @@ var PreviewRuntimeEnv = class {
   registered = /* @__PURE__ */ new Map();
   constructor(guard) {
     this.guard = guard;
-    this.redactor = new vault.PacketSecurityRedactor();
-    this.injector = new vault.RuntimeOnlyEnvInjector({ readSecret: () => Promise.resolve(null) }, this.redactor, new vault.LiveKeyTestRefusalGuard());
+    this.redactor = new vault2.PacketSecurityRedactor();
+    this.injector = new vault2.RuntimeOnlyEnvInjector({ readSecret: () => Promise.resolve(null) }, this.redactor, new vault2.LiveKeyTestRefusalGuard());
   }
   prepare(input) {
-    if (!(this.injector instanceof vault.RuntimeOnlyEnvInjector)) {
+    if (!(this.injector instanceof vault2.RuntimeOnlyEnvInjector)) {
       throw new Error("preview env injector is not the governor runtime injector");
     }
     this.guard.assertPreviewSecrets(input.secrets);
@@ -71881,7 +74623,7 @@ var PreviewRuntimeEnv = class {
         env[name] = value;
     }
     for (const [name, value] of Object.entries(input.extras)) {
-      if (value.includes(vault.stripeLivePrefix())) {
+      if (value.includes(vault2.stripeLivePrefix())) {
         throw new LiveKeyRefusedError("stripe_live", "Refused to inject a live key into Live Preview.");
       }
       env[name] = value;
@@ -71893,8 +74635,8 @@ var PreviewRuntimeEnv = class {
     }
     return { env, argv: [...input.args], shell: false };
   }
-  redact(text8) {
-    let redacted = text8;
+  redact(text10) {
+    let redacted = text10;
     for (const [name, value] of this.registered) {
       if (value.length < 8)
         continue;
@@ -71917,9 +74659,9 @@ function assertNoSecretInArgv(command, args, secrets) {
 }
 
 // dist/preview/real-templates.js
-import fs68 from "node:fs";
-import path104 from "node:path";
-import { DatabaseSync as DatabaseSync19 } from "node:sqlite";
+import fs73 from "node:fs";
+import path110 from "node:path";
+import { DatabaseSync as DatabaseSync21 } from "node:sqlite";
 import { WindowsJobObjectManager as WindowsJobObjectManager5 } from "@ef-harness/sandbox";
 
 // ../../packages/test-env/dist/orchestrator/errors.js
@@ -72196,8 +74938,8 @@ function parseScalar(raw) {
     return false;
   return value;
 }
-function splitKey(text8) {
-  const match = /^([A-Za-z][A-Za-z0-9_]*):\s*(.*)$/.exec(text8);
+function splitKey(text10) {
+  const match = /^([A-Za-z][A-Za-z0-9_]*):\s*(.*)$/.exec(text10);
   if (!match)
     return null;
   return { key: match[1] ?? "", raw: match[2] ?? "" };
@@ -72347,11 +75089,11 @@ function parseReadinessProbe(ready) {
   const httpMatch = /^http\s+GET\s+(\S+)\s+==\s+(\d{3})$/.exec(ready.trim());
   if (httpMatch) {
     const status2 = Number(httpMatch[2]);
-    const path114 = httpMatch[1];
-    if (!path114 || !Number.isInteger(status2)) {
+    const path120 = httpMatch[1];
+    if (!path120 || !Number.isInteger(status2)) {
       throw new ReadinessProbeError(`unsupported readiness probe: ${ready}`);
     }
-    return { type: "http", method: "GET", path: path114, status: status2 };
+    return { type: "http", method: "GET", path: path120, status: status2 };
   }
   if (/^tcp$/.test(ready.trim())) {
     return { type: "tcp" };
@@ -72473,21 +75215,21 @@ function filterServices(tier, services) {
 // ../../packages/test-env/dist/orchestrator/secrets.js
 var PLACEHOLDER = /\{([A-Za-z][A-Za-z0-9_.-]*)\}/g;
 var SECRET_PREFIX = "secret.";
-function resolveTemplates(templates, values, vault3) {
+function resolveTemplates(templates, values, vault4) {
   const resolved = {};
   for (const [key, template] of Object.entries(templates)) {
-    resolved[key] = resolveTemplate(template, values, vault3);
+    resolved[key] = resolveTemplate(template, values, vault4);
   }
   return resolved;
 }
-function resolveTemplate(template, values, vault3) {
+function resolveTemplate(template, values, vault4) {
   return template.replace(PLACEHOLDER, (whole, token) => {
     if (token.startsWith(SECRET_PREFIX)) {
       const name = token.slice(SECRET_PREFIX.length);
       if (name === "") {
         throw new MissingEnvironmentSecretError(name);
       }
-      const secret = vault3.get(name);
+      const secret = vault4.get(name);
       if (secret === void 0) {
         throw new MissingEnvironmentSecretError(name);
       }
@@ -72500,21 +75242,21 @@ function resolveTemplate(template, values, vault3) {
     return value;
   });
 }
-function runtimeVaultInjection(kind, vault3) {
+function runtimeVaultInjection(kind, vault4) {
   if (kind === "verifier" || kind === "preview")
-    return vault3.entries();
+    return vault4.entries();
   return {};
 }
-function collectSecretValues(vault3) {
+function collectSecretValues(vault4) {
   const values = /* @__PURE__ */ new Set();
-  for (const value of Object.values(vault3.entries())) {
+  for (const value of Object.values(vault4.entries())) {
     if (value.length >= 6)
       values.add(value);
   }
   return [...values];
 }
-function redactSecrets(text8, secrets) {
-  let redacted = text8;
+function redactSecrets(text10, secrets) {
+  let redacted = text10;
   const ordered = [...secrets].sort((left, right) => right.length - left.length);
   for (const secret of ordered) {
     if (secret.length === 0)
@@ -72558,7 +75300,7 @@ var ServiceProviderRegistry = class {
 };
 
 // ../../packages/test-env/dist/orchestrator/orchestrator.js
-import { spawn as spawn15 } from "node:child_process";
+import { spawn as spawn16 } from "node:child_process";
 import { randomBytes as randomBytes3 } from "node:crypto";
 
 // ../../packages/test-env/dist/orchestrator/command.js
@@ -72580,29 +75322,29 @@ function commandExecutable(file) {
 }
 
 // ../../packages/test-env/dist/orchestrator/directories.js
-import fs65 from "node:fs/promises";
-import path94 from "node:path";
+import fs70 from "node:fs/promises";
+import path100 from "node:path";
 var RETRYABLE = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 function environmentDirectories(worktreePath, environmentId) {
-  const root = path94.join(worktreePath, ENV_DIRECTORY_NAME, environmentId);
+  const root = path100.join(worktreePath, ENV_DIRECTORY_NAME, environmentId);
   return {
     root,
-    temp: path94.join(root, "temp"),
-    upload: path94.join(root, "upload"),
-    buildOutput: path94.join(root, "build-output")
+    temp: path100.join(root, "temp"),
+    upload: path100.join(root, "upload"),
+    buildOutput: path100.join(root, "build-output")
   };
 }
 async function createEnvironmentDirectories(directories, marker) {
-  await fs65.mkdir(directories.temp, { recursive: true });
-  await fs65.mkdir(directories.upload, { recursive: true });
-  await fs65.mkdir(directories.buildOutput, { recursive: true });
-  await fs65.writeFile(path94.join(directories.root, "owned.json"), `${JSON.stringify(marker)}
+  await fs70.mkdir(directories.temp, { recursive: true });
+  await fs70.mkdir(directories.upload, { recursive: true });
+  await fs70.mkdir(directories.buildOutput, { recursive: true });
+  await fs70.writeFile(path100.join(directories.root, "owned.json"), `${JSON.stringify(marker)}
 `, "utf8");
 }
 async function removeDirectoryWithBusyRetry(directory, options) {
   const attempts = options?.attempts ?? 8;
   const baseDelay = options?.delayMs ?? 25;
-  const remove = options?.remove ?? ((target) => fs65.rm(target, { recursive: true, force: true }));
+  const remove = options?.remove ?? ((target) => fs70.rm(target, { recursive: true, force: true }));
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
@@ -72621,10 +75363,10 @@ async function removeDirectoryWithBusyRetry(directory, options) {
 async function removeStaleEnvironmentDirectories(workspaceRoots, liveEnvironmentIds) {
   const removed = [];
   for (const root of workspaceRoots) {
-    const parent = path94.join(root, ENV_DIRECTORY_NAME);
+    const parent = path100.join(root, ENV_DIRECTORY_NAME);
     let entries;
     try {
-      entries = await fs65.readdir(parent);
+      entries = await fs70.readdir(parent);
     } catch (error) {
       const code = error instanceof Error && "code" in error ? String(error.code) : "";
       if (code === "ENOENT")
@@ -72632,7 +75374,7 @@ async function removeStaleEnvironmentDirectories(workspaceRoots, liveEnvironment
       throw error;
     }
     for (const entry2 of entries) {
-      const directory = path94.join(parent, entry2);
+      const directory = path100.join(parent, entry2);
       const environmentId = await readOwnedEnvironmentId(directory);
       if (environmentId === null || liveEnvironmentIds.has(environmentId))
         continue;
@@ -72644,8 +75386,8 @@ async function removeStaleEnvironmentDirectories(workspaceRoots, liveEnvironment
 }
 async function readOwnedEnvironmentId(directory) {
   try {
-    const text8 = await fs65.readFile(path94.join(directory, "owned.json"), "utf8");
-    const parsed = JSON.parse(text8);
+    const text10 = await fs70.readFile(path100.join(directory, "owned.json"), "utf8");
+    const parsed = JSON.parse(text10);
     return typeof parsed.environmentId === "string" ? parsed.environmentId : null;
   } catch (error) {
     if (error instanceof Error)
@@ -72660,15 +75402,15 @@ function delay6(ms) {
 }
 
 // ../../packages/test-env/dist/orchestrator/net.js
-import { execFile as execFile5 } from "node:child_process";
+import { execFile as execFile6 } from "node:child_process";
 import { readdirSync as readdirSync5, readFileSync as readFileSync7, readlinkSync } from "node:fs";
 import http4 from "node:http";
-import net4 from "node:net";
+import net5 from "node:net";
 import { promisify as promisify2 } from "node:util";
-var execFileAsync2 = promisify2(execFile5);
+var execFileAsync2 = promisify2(execFile6);
 function canBindPort(port, host = "127.0.0.1") {
   return new Promise((resolve) => {
-    const server = net4.createServer();
+    const server = net5.createServer();
     const finish = (value) => {
       server.removeAllListeners();
       if (server.listening) {
@@ -72683,7 +75425,7 @@ function canBindPort(port, host = "127.0.0.1") {
 }
 function tcpConnectable(port, host, timeoutMs) {
   return new Promise((resolve) => {
-    const socket = net4.connect({ port, host });
+    const socket = net5.connect({ port, host });
     let settled = false;
     const finish = (value) => {
       if (settled)
@@ -72699,12 +75441,12 @@ function tcpConnectable(port, host, timeoutMs) {
     socket.once("error", () => finish(false));
   });
 }
-function httpStatus(port, path114, hostHeader, timeoutMs) {
+function httpStatus(port, path120, hostHeader, timeoutMs) {
   return new Promise((resolve) => {
     const request = http4.request({
       host: "127.0.0.1",
       port,
-      path: path114,
+      path: path120,
       method: "GET",
       headers: { host: hostHeader },
       timeout: timeoutMs
@@ -72782,15 +75524,15 @@ function linuxListenInodes(port) {
   const inodes = /* @__PURE__ */ new Set();
   const portHex = port.toString(16).toUpperCase().padStart(4, "0");
   for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
-    let text8 = "";
+    let text10 = "";
     try {
-      text8 = readFileSync7(file, "utf8");
+      text10 = readFileSync7(file, "utf8");
     } catch (error) {
       if (error instanceof Error)
         continue;
       continue;
     }
-    for (const line of text8.split("\n")) {
+    for (const line of text10.split("\n")) {
       const fields = line.trim().split(/\s+/);
       const local = fields[1];
       const state = fields[3];
@@ -73074,7 +75816,7 @@ var TestEnvOrchestrator = class {
       state.urls[name] = url2;
       return url2;
     }
-    const provisioned = state.provisioned.find((item) => item.provider.serviceName === name);
+    const provisioned = state.provisioned.find((item2) => item2.provider.serviceName === name);
     if (!provisioned)
       throw new UnknownServiceError(name);
     const started = provisioned.provider.start ? await provisioned.provider.start(provisioned.context) : { url: provisioned.result.url ?? "" };
@@ -73087,8 +75829,8 @@ var TestEnvOrchestrator = class {
   }
   async resetData(state) {
     this.assertLive(state);
-    for (const item of state.provisioned) {
-      await item.provider.resetData(item.context);
+    for (const item2 of state.provisioned) {
+      await item2.provider.resetData(item2.context);
     }
   }
   destroyEnvironment(state) {
@@ -73113,8 +75855,8 @@ var TestEnvOrchestrator = class {
       await this.capture(failures, () => this.stopChild(child));
     }
     await this.capture(failures, () => this.waitUntilQuiet(state.job));
-    for (const item of [...state.provisioned].reverse()) {
-      await this.capture(failures, () => item.provider.destroy(item.context));
+    for (const item2 of [...state.provisioned].reverse()) {
+      await this.capture(failures, () => item2.provider.destroy(item2.context));
     }
     await this.capture(failures, () => {
       this.options.envProcesses.deleteEnvironment(state.id);
@@ -73129,8 +75871,8 @@ var TestEnvOrchestrator = class {
     }
   }
   async rollback(acquired) {
-    for (const item of [...acquired.provisioned].reverse()) {
-      await item.provider.destroy(item.context);
+    for (const item2 of [...acquired.provisioned].reverse()) {
+      await item2.provider.destroy(item2.context);
     }
     if (acquired.job)
       await this.options.jobs.terminateJob(acquired.job);
@@ -73438,7 +76180,7 @@ function allocatedUrl(host, port, ready) {
 function spawnCommand(file, args, cwd, env) {
   const stdio = ["ignore", "pipe", "pipe"];
   if (!useWindowsShell(file)) {
-    return spawn15(commandExecutable(file), [...args], {
+    return spawn16(commandExecutable(file), [...args], {
       cwd,
       env,
       stdio,
@@ -73446,7 +76188,7 @@ function spawnCommand(file, args, cwd, env) {
     });
   }
   const commandLine = [file, ...args].map(quoteWindowsArg).join(" ");
-  return spawn15(commandLine, {
+  return spawn16(commandLine, {
     cwd,
     env,
     stdio,
@@ -73482,49 +76224,49 @@ import { GlobalBrokerDb as GlobalBrokerDb7, PortLeaseConflictError as PortLeaseC
 import { WindowsJobObjectManager as WindowsJobObjectManager3 } from "@ef-harness/sandbox";
 
 // ../../packages/test-env/dist/services/binary-launcher.js
-import { spawn as spawn16 } from "node:child_process";
+import { spawn as spawn17 } from "node:child_process";
 
 // ../../packages/test-env/dist/services/embedded-postgres-provider.js
-import { execFile as execFile6 } from "node:child_process";
+import { execFile as execFile7 } from "node:child_process";
 import { randomBytes as randomBytes4 } from "node:crypto";
-import { existsSync as existsSync11 } from "node:fs";
+import { existsSync as existsSync12 } from "node:fs";
 import { mkdir as mkdir7 } from "node:fs/promises";
-import path96 from "node:path";
+import path102 from "node:path";
 
 // ../../packages/test-env/dist/services/job.js
 import { randomUUID as randomUUID8 } from "node:crypto";
 import { WindowsJobObjectManager as WindowsJobObjectManager4 } from "@ef-harness/sandbox";
 
 // ../../packages/test-env/dist/services/net-util.js
-import net5 from "node:net";
+import net6 from "node:net";
 
 // ../../packages/test-env/dist/services/paths.js
-import { existsSync as existsSync10, readFileSync as readFileSync8 } from "node:fs";
-import os19 from "node:os";
-import path95 from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync8 } from "node:fs";
+import os20 from "node:os";
+import path101 from "node:path";
 var COMPONENT_RELATIVE = {
-  postgres: path95.join("postgres", "bin", "postgres.exe"),
-  initdb: path95.join("postgres", "bin", "initdb.exe"),
-  psql: path95.join("postgres", "bin", "psql.exe"),
-  mailpit: path95.join("mailpit", "mailpit.exe"),
-  garnet: path95.join("garnet", "GarnetServer.exe"),
-  memurai: path95.join("memurai", "memurai.exe")
+  postgres: path101.join("postgres", "bin", "postgres.exe"),
+  initdb: path101.join("postgres", "bin", "initdb.exe"),
+  psql: path101.join("postgres", "bin", "psql.exe"),
+  mailpit: path101.join("mailpit", "mailpit.exe"),
+  garnet: path101.join("garnet", "GarnetServer.exe"),
+  memurai: path101.join("memurai", "memurai.exe")
 };
 
 // ../../packages/test-env/dist/services/http-record-replay-provider.js
 import { createHash as createHash32 } from "node:crypto";
 import { mkdir as mkdir8, readFile as readFile5, writeFile as writeFile8 } from "node:fs/promises";
 import http5, {} from "node:http";
-import path97 from "node:path";
+import path103 from "node:path";
 
 // ../../packages/test-env/dist/services/local-object-storage-provider.js
 import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { mkdir as mkdir9, readFile as readFile6, rm as rm7, writeFile as writeFile9 } from "node:fs/promises";
 import http6, {} from "node:http";
-import path99 from "node:path";
+import path105 from "node:path";
 
 // ../../packages/test-env/dist/services/upload-rules.js
-import path98 from "node:path";
+import path104 from "node:path";
 var DEFAULT_UPLOAD_POLICY = {
   maxBytes: 5 * 1024 * 1024,
   allowedContentTypes: [
@@ -73540,18 +76282,18 @@ var DEFAULT_UPLOAD_POLICY = {
 
 // ../../packages/test-env/dist/services/redis-compatible-provider.js
 import { writeFile as writeFile10, mkdir as mkdir10 } from "node:fs/promises";
-import path100 from "node:path";
+import path106 from "node:path";
 
 // ../../packages/test-env/dist/services/redis-config.js
 var DANGEROUS_SHARED_REDIS_COMMANDS = ["FLUSHALL", "SHUTDOWN", "CONFIG"];
 var DANGEROUS = new Set(DANGEROUS_SHARED_REDIS_COMMANDS);
 
 // ../../packages/test-env/dist/services/redis-protocol.js
-import net6, {} from "node:net";
+import net7, {} from "node:net";
 
 // ../../packages/test-env/dist/services/sqlite-env-provider.js
 import { copyFile as copyFile3, mkdir as mkdir11, rm as rm8, stat as stat2, writeFile as writeFile11 } from "node:fs/promises";
-import path101 from "node:path";
+import path107 from "node:path";
 
 // ../../packages/test-env/dist/auth-payment-mocks/jwt-rs256.js
 import { createHash as createHash33, createPublicKey as createPublicKey2, createSign, createVerify, generateKeyPairSync } from "node:crypto";
@@ -73571,8 +76313,8 @@ import { createHmac, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 
 // ../../packages/test-env/dist/auth-payment-mocks/stripe-api-backend.js
 import { randomBytes as randomBytes8 } from "node:crypto";
-import { spawn as spawn17 } from "node:child_process";
-import { existsSync as existsSync12 } from "node:fs";
+import { spawn as spawn18 } from "node:child_process";
+import { existsSync as existsSync13 } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 var LIVE_KEY_MARKER = ["sk", "_live_"].join("");
@@ -73580,18 +76322,18 @@ var LIVE_KEY_MARKER = ["sk", "_live_"].join("");
 // ../../packages/test-env/dist/auth-payment-mocks/resource-lease-store.js
 import { mkdirSync as mkdirSync7 } from "node:fs";
 import { dirname as dirname4 } from "node:path";
-import { DatabaseSync as DatabaseSync16 } from "node:sqlite";
+import { DatabaseSync as DatabaseSync18 } from "node:sqlite";
 
 // ../../packages/test-env/dist/auth-payment-mocks/hard-coded-port-fallback.js
 import { spawnSync as spawnSync14 } from "node:child_process";
 
 // ../../packages/test-env/dist/synthetic-data/bounds.js
-function measureText(text8, unit) {
+function measureText(text10, unit) {
   if (unit === "utf8_bytes")
-    return Buffer.byteLength(text8, "utf8");
+    return Buffer.byteLength(text10, "utf8");
   if (unit === "utf16_code_units")
-    return text8.length;
-  return Array.from(text8).length;
+    return text10.length;
+  return Array.from(text10).length;
 }
 function fitString(desired, max, unit, exact) {
   const normalized = desired.normalize("NFC");
@@ -73696,8 +76438,8 @@ function parseCheckExpression(expression, column) {
     maxLength = match[3] === "<" ? limit - 1 : limit;
     lengthUnit = kind === "octet_length" ? "utf8_bytes" : "code_points";
   }
-  const list = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s+IN\s*\(([^)]*)\)/gi;
-  for (const match of expression.matchAll(list)) {
+  const list2 = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s+IN\s*\(([^)]*)\)/gi;
+  for (const match of expression.matchAll(list2)) {
     if (!applies(match[1]) || match[2] === void 0)
       continue;
     const values = [];
@@ -73718,8 +76460,8 @@ function parseCheckExpression(expression, column) {
 
 // ../../packages/test-env/dist/synthetic-data/hash.js
 import { createHash as createHash34 } from "node:crypto";
-function sha256Hex8(text8) {
-  return createHash34("sha256").update(text8, "utf8").digest("hex");
+function sha256Hex8(text10) {
+  return createHash34("sha256").update(text10, "utf8").digest("hex");
 }
 function canonicalJson5(value) {
   if (value === null)
@@ -73737,7 +76479,7 @@ function canonicalJson5(value) {
   if (typeof value === "string")
     return JSON.stringify(value.normalize("NFC"));
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson5(item)).join(",")}]`;
+    return `[${value.map((item2) => canonicalJson5(item2)).join(",")}]`;
   }
   const record = value;
   const keys = Object.keys(record).sort();
@@ -76388,7 +79130,7 @@ function parseRecipe(input) {
 function recipeToCanonical(recipe) {
   const vocabularies = {};
   for (const key of Object.keys(recipe.vocabularies).sort()) {
-    vocabularies[key] = (recipe.vocabularies[key] ?? []).map((item) => item.normalize("NFC"));
+    vocabularies[key] = (recipe.vocabularies[key] ?? []).map((item2) => item2.normalize("NFC"));
   }
   const hints = {};
   for (const key of Object.keys(recipe.columnHints).sort()) {
@@ -76481,10 +79223,10 @@ function readVocabularies(value) {
     throw new RecipeValidationError("vocabularies must be an object");
   const vocabularies = {};
   for (const [key, entry2] of Object.entries(value)) {
-    if (!Array.isArray(entry2) || entry2.some((item) => typeof item !== "string")) {
+    if (!Array.isArray(entry2) || entry2.some((item2) => typeof item2 !== "string")) {
       throw new RecipeValidationError(`vocabulary "${key}" must be a string array`);
     }
-    vocabularies[key.normalize("NFC")] = entry2.map((item) => item.normalize("NFC"));
+    vocabularies[key.normalize("NFC")] = entry2.map((item2) => item2.normalize("NFC"));
   }
   return vocabularies;
 }
@@ -76508,7 +79250,7 @@ function readBoundaries(value) {
       ...typeof entry2.cutoff === "string" ? { cutoff: new Date(entry2.cutoff).toISOString() } : {},
       ...typeof entry2.timezone === "string" ? { timezone: entry2.timezone } : {},
       ...typeof entry2.maxLength === "number" ? { maxLength: entry2.maxLength } : {},
-      ...Array.isArray(entry2.samples) ? { samples: entry2.samples.filter((item) => typeof item === "string") } : {}
+      ...Array.isArray(entry2.samples) ? { samples: entry2.samples.filter((item2) => typeof item2 === "string") } : {}
     };
     return boundary;
   });
@@ -76516,10 +79258,10 @@ function readBoundaries(value) {
 function readStringList(value, label) {
   if (value === void 0)
     return [];
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+  if (!Array.isArray(value) || value.some((item2) => typeof item2 !== "string")) {
     throw new RecipeValidationError(`${label} must be a string array`);
   }
-  return value.map((item) => item.normalize("NFC"));
+  return value.map((item2) => item2.normalize("NFC"));
 }
 function readStringMap(value, label) {
   if (value === void 0)
@@ -77168,12 +79910,12 @@ function selfReference(index, count, keys, edge) {
 }
 function fillDeferredEdges(plan, built, finals, recipe, rng, deferred) {
   for (const edge of plan.deferredEdges) {
-    const entry2 = built.find((item) => item.table.name === edge.fromTable);
+    const entry2 = built.find((item2) => item2.table.name === edge.fromTable);
     if (!entry2)
       continue;
     const parents = (finals.get(edge.toTable) ?? []).map((row) => row[edge.toColumn] ?? null);
     const softParent = softDeletedKey(plan, edge.toTable, finals);
-    const column = entry2.table.columns.find((item) => item.name === edge.fromColumn);
+    const column = entry2.table.columns.find((item2) => item2.name === edge.fromColumn);
     const pool = parentPool(parents);
     const cdf = recipe.profile === "performance" ? zipfCdf(pool.length) : null;
     entry2.rows.forEach((row, index) => {
@@ -77222,7 +79964,7 @@ function softDeletedKey(plan, table, finals) {
   const row = rows[ROLES.indexOf("nullable_soft")];
   if (!row)
     return null;
-  const edge = plan.edges.find((item) => item.toTable === table && !item.self);
+  const edge = plan.edges.find((item2) => item2.toTable === table && !item2.self);
   const column = edge?.toColumn ?? Object.keys(row)[0];
   if (!column)
     return null;
@@ -77374,7 +80116,7 @@ function commitUnique(table, row, index, tracker) {
 }
 function nudge(table, row, columns, index, attempt) {
   for (const name of columns) {
-    const column = table.columns.find((item) => item.name === name);
+    const column = table.columns.find((item2) => item2.name === name);
     if (!column || column.primaryKey)
       continue;
     if (column.family === "text" || column.family === "timestamp") {
@@ -77451,7 +80193,7 @@ var UniqueTracker = class {
 function appendBrownfield(tables, recipe, built) {
   for (const [tableName, rows] of Object.entries(recipe.sanitizedBrownfield)) {
     const table = tables.get(tableName);
-    const entry2 = built.find((item) => item.table.name === tableName);
+    const entry2 = built.find((item2) => item2.table.name === tableName);
     if (!table || !entry2) {
       throw new SchemaMetadataError(`sanitizedBrownfield references unknown table ${tableName}`);
     }
@@ -77500,7 +80242,7 @@ function toLoadPlan(built, deferred) {
   }));
   const updates = [];
   for (const cell3 of deferred) {
-    const entry2 = built.find((item) => item.table.name === cell3.table);
+    const entry2 = built.find((item2) => item2.table.name === cell3.table);
     const row = entry2?.rows[cell3.rowIndex];
     if (!entry2 || !row)
       continue;
@@ -77523,14 +80265,14 @@ function collectCoverage(tables, generated, recipe, plan) {
   let duplicateValues = false;
   let maxLength = false;
   for (const table of generated) {
-    const normalized = tables.find((item) => item.name === table.name);
+    const normalized = tables.find((item2) => item2.name === table.name);
     for (const row of table.rows) {
       for (const [key, value] of Object.entries(row)) {
         if (typeof value === "string")
           strings2.push(value);
         if (typeof value === "number")
           numbers.push(value);
-        const column = normalized?.columns.find((item) => item.name === key);
+        const column = normalized?.columns.find((item2) => item2.name === key);
         if (!column)
           continue;
         if (value === null && column.nullable)
@@ -77616,21 +80358,21 @@ function cardinalityCoverage(plan, generated) {
   return { zero, one, many, orphan };
 }
 function requireColumn(table, name) {
-  const column = table.columns.find((item) => item.name === name);
+  const column = table.columns.find((item2) => item2.name === name);
   if (!column)
     throw new SchemaMetadataError(`${table.name}.${name} is not a column`);
   return column;
 }
 
 // ../../packages/test-env/dist/synthetic-data/postgres-port.js
-import fs66 from "node:fs";
-import path102 from "node:path";
-import { DatabaseSync as DatabaseSync17 } from "node:sqlite";
+import fs71 from "node:fs";
+import path108 from "node:path";
+import { DatabaseSync as DatabaseSync19 } from "node:sqlite";
 
 // ../../packages/test-env/dist/synthetic-data/sqlite-engine.js
-import { DatabaseSync as DatabaseSync18 } from "node:sqlite";
+import { DatabaseSync as DatabaseSync20 } from "node:sqlite";
 function openSqlite(file, readOnly = false) {
-  const db = new DatabaseSync18(file, {
+  const db = new DatabaseSync20(file, {
     readOnly,
     enableForeignKeyConstraints: true
   });
@@ -77672,8 +80414,8 @@ function runBatch(db, batch) {
 }
 
 // ../../packages/test-env/dist/synthetic-data/template-manager.js
-import fs67 from "node:fs";
-import path103 from "node:path";
+import fs72 from "node:fs";
+import path109 from "node:path";
 function hashMigrations(migrations) {
   return sha256Hex8(migrations.map((sql) => sql.normalize("NFC")).join("\n--ef-migration--\n"));
 }
@@ -77689,15 +80431,15 @@ function environmentDatabaseName(envId) {
 }
 var LocalSqliteFilePort = class {
   async copyTemplateFile(templatePath, destinationPath) {
-    await fs67.promises.mkdir(path103.dirname(destinationPath), { recursive: true });
-    await fs67.promises.copyFile(templatePath, destinationPath);
-    await fs67.promises.chmod(destinationPath, 420);
+    await fs72.promises.mkdir(path109.dirname(destinationPath), { recursive: true });
+    await fs72.promises.copyFile(templatePath, destinationPath);
+    await fs72.promises.chmod(destinationPath, 420);
   }
   async removeDatabaseFile(filePath) {
-    if (!fs67.existsSync(filePath))
+    if (!fs72.existsSync(filePath))
       return;
-    await fs67.promises.chmod(filePath, 438);
-    await fs67.promises.rm(filePath, { force: true });
+    await fs72.promises.chmod(filePath, 438);
+    await fs72.promises.rm(filePath, { force: true });
   }
 };
 var DiskLane2 = class {
@@ -77803,7 +80545,7 @@ var TemplateDatabaseManager = class {
     if (record.activeClones.has(envId)) {
       throw new Error(`Environment ${envId} already has a clone of ${template.name}`);
     }
-    const location = this.options.dialect === "sqlite" ? path103.join(this.options.rootDir, this.options.projectId, "clones", `${name}.sqlite`) : name;
+    const location = this.options.dialect === "sqlite" ? path109.join(this.options.rootDir, this.options.projectId, "clones", `${name}.sqlite`) : name;
     if (this.options.dialect === "sqlite") {
       await this.sqlitePort.copyTemplateFile(record.handle.location, location);
     } else {
@@ -77938,8 +80680,8 @@ var TemplateDatabaseManager = class {
     return handle;
   }
   async buildSqlite(name, migrations, dataset) {
-    const file = path103.join(this.options.rootDir, this.options.projectId, `${name}.sqlite`);
-    await fs67.promises.mkdir(path103.dirname(file), { recursive: true });
+    const file = path109.join(this.options.rootDir, this.options.projectId, `${name}.sqlite`);
+    await fs72.promises.mkdir(path109.dirname(file), { recursive: true });
     const db = openSqlite(file);
     try {
       for (const migration of migrations) {
@@ -78023,9 +80765,9 @@ var TemplateDatabaseManager = class {
   }
 };
 async function lockReadOnly(file) {
-  await fs67.promises.chmod(file, 292);
+  await fs72.promises.chmod(file, 292);
   try {
-    const handle = await fs67.promises.open(file, "r+");
+    const handle = await fs72.promises.open(file, "r+");
     await handle.close();
   } catch {
     return;
@@ -78067,11 +80809,11 @@ var RealPreviewTemplates = class {
       process.setMaxListeners(64);
     this.manager = new TemplateDatabaseManager({
       projectId,
-      rootDir: path104.join(root, "template-manager"),
+      rootDir: path110.join(root, "template-manager"),
       dialect: "sqlite"
     });
     const jobs = new WindowsJobObjectManager5({
-      stateDbPath: path104.join(root, "template-jobs.sqlite")
+      stateDbPath: path110.join(root, "template-jobs.sqlite")
     });
     this.orchestrator = new TestEnvOrchestrator({
       projectId,
@@ -78089,27 +80831,27 @@ var RealPreviewTemplates = class {
   }
   snapshotPath(projectId) {
     this.manager.stats();
-    return path104.join(this.root, "seed-snapshots", projectId, "functional.sqlite");
+    return path110.join(this.root, "seed-snapshots", projectId, "functional.sqlite");
   }
   cloneFunctionalSeed(projectId, destPath) {
     const snapshotPath = this.snapshotPath(projectId);
-    if (path104.resolve(snapshotPath) === path104.resolve(destPath)) {
+    if (path110.resolve(snapshotPath) === path110.resolve(destPath)) {
       throw new Error("refusing to clone a seed snapshot onto itself");
     }
-    if (!fs68.existsSync(snapshotPath))
+    if (!fs73.existsSync(snapshotPath))
       writeSeedFile(snapshotPath);
-    fs68.mkdirSync(path104.dirname(destPath), { recursive: true });
-    fs68.copyFileSync(snapshotPath, destPath);
+    fs73.mkdirSync(path110.dirname(destPath), { recursive: true });
+    fs73.copyFileSync(snapshotPath, destPath);
     return { snapshotId: `${projectId}:functional`, snapshotPath };
   }
   templateDatabasePath(projectId) {
-    return path104.join(this.root, "test-templates", projectId, "tpl_functional.sqlite");
+    return path110.join(this.root, "test-templates", projectId, "tpl_functional.sqlite");
   }
   ensureTemplate(projectId) {
     const file = this.templateDatabasePath(projectId);
-    if (!fs68.existsSync(file)) {
-      fs68.mkdirSync(path104.dirname(file), { recursive: true });
-      fs68.writeFileSync(file, "test-template-not-preview\n", "utf8");
+    if (!fs73.existsSync(file)) {
+      fs73.mkdirSync(path110.dirname(file), { recursive: true });
+      fs73.writeFileSync(file, "test-template-not-preview\n", "utf8");
     }
     return file;
   }
@@ -78175,10 +80917,10 @@ var MemoryEnvProcessStore = class {
   }
 };
 function writeSeedFile(file) {
-  fs68.mkdirSync(path104.dirname(file), { recursive: true });
-  if (fs68.existsSync(file))
-    fs68.rmSync(file, { force: true });
-  const db = new DatabaseSync19(file);
+  fs73.mkdirSync(path110.dirname(file), { recursive: true });
+  if (fs73.existsSync(file))
+    fs73.rmSync(file, { force: true });
+  const db = new DatabaseSync21(file);
   db.exec("PRAGMA journal_mode = DELETE");
   db.exec(SEED_SQL);
   db.close();
@@ -78201,10 +80943,10 @@ var systemPreviewScheduler = {
 // dist/preview/create-runner.js
 function createLivePreviewDaemonRunner(options) {
   const engine = options.engine ?? "sqlite";
-  const brokerRoot = path105.join(options.dataDir, "broker");
+  const brokerRoot = path111.join(options.dataDir, "broker");
   const broker2 = options.ports ? null : GlobalBrokerDb8.open({ root: brokerRoot });
   const ports = options.ports ?? new BrokerPortLeaseRepo(brokerOrThrow(broker2), options.dataDir);
-  const jobs = options.jobs ?? new PreviewJobSupervisor(path105.join(options.dataDir, "preview-jobs.sqlite"));
+  const jobs = options.jobs ?? new PreviewJobSupervisor(path111.join(options.dataDir, "preview-jobs.sqlite"));
   const guard = new PreviewLiveKeyGuard();
   const templates = new RealPreviewTemplates(options.dataDir, options.projectId);
   const worktrees = new GitIntegrationWorktreePool({
@@ -78234,7 +80976,7 @@ function createLivePreviewDaemonRunner(options) {
     env: new PreviewRuntimeEnv(guard),
     guard,
     demo,
-    fallback: new LastGoodPreviewFallbackStore(path105.join(options.dataDir, "preview-state"), timings.healthyBootWindowMs, timings.crashDetectMs),
+    fallback: new LastGoodPreviewFallbackStore(path111.join(options.dataDir, "preview-state"), timings.healthyBootWindowMs, timings.crashDetectMs),
     scheduler: options.scheduler ?? systemPreviewScheduler,
     timings,
     engine,
@@ -78255,24 +80997,24 @@ function brokerOrThrow(broker2) {
 init_preview_job_supervisor();
 
 // dist/preview/local-port-lease.js
-import net7 from "node:net";
+import net8 from "node:net";
 
 // dist/preview/local-template-seeder.js
-import fs69 from "node:fs";
-import path106 from "node:path";
-import { DatabaseSync as DatabaseSync20 } from "node:sqlite";
+import fs74 from "node:fs";
+import path112 from "node:path";
+import { DatabaseSync as DatabaseSync22 } from "node:sqlite";
 
 // dist/preview/local-worktree-pool.js
-import fs70 from "node:fs";
-import path107 from "node:path";
+import fs75 from "node:fs";
+import path113 from "node:path";
 
 // dist/preview/project-dev-server.js
 init_project_setup();
 init_dev_process();
 init_preview_job_supervisor();
 import { spawnSync as spawnSync15 } from "node:child_process";
-import fs71 from "node:fs";
-import path108 from "node:path";
+import fs76 from "node:fs";
+import path114 from "node:path";
 var INTEGRATION = "refs/heads/harness/integration";
 var INSTALL_TIMEOUT_MS = 10 * 6e4;
 var READY_TIMEOUT_MS = 3 * 6e4;
@@ -78284,14 +81026,14 @@ function previewDirOf(repoPath, dataDir) {
   const tip = git4(repoPath, ["rev-parse", "--verify", "-q", INTEGRATION]);
   if (!tip.ok || git4(repoPath, ["merge-base", "--is-ancestor", tip.out, "HEAD"]).ok)
     return repoPath;
-  const checkout = path108.join(dataDir, "preview-checkout");
-  if (fs71.existsSync(path108.join(checkout, ".git"))) {
+  const checkout = path114.join(dataDir, "preview-checkout");
+  if (fs76.existsSync(path114.join(checkout, ".git"))) {
     const moved = git4(checkout, ["checkout", "--force", "--detach", tip.out]);
     if (!moved.ok)
       throw new Error(`Preview could not move to the latest build: ${moved.err}`);
     return checkout;
   }
-  fs71.rmSync(checkout, { recursive: true, force: true });
+  fs76.rmSync(checkout, { recursive: true, force: true });
   git4(repoPath, ["worktree", "prune"]);
   const added = git4(repoPath, ["worktree", "add", "--detach", checkout, tip.out]);
   if (!added.ok)
@@ -78300,7 +81042,7 @@ function previewDirOf(repoPath, dataDir) {
 }
 function packageOf(dir) {
   try {
-    return JSON.parse(fs71.readFileSync(path108.join(dir, "package.json"), "utf8"));
+    return JSON.parse(fs76.readFileSync(path114.join(dir, "package.json"), "utf8"));
   } catch {
     return null;
   }
@@ -78309,13 +81051,13 @@ function devTargetOf(repoPath, dataDir) {
   const dir = previewDirOf(repoPath, dataDir);
   const config = readProjectConfig(dir);
   const pkg = packageOf(dir);
-  const manager = config?.packageManager ?? (fs71.existsSync(path108.join(dir, "package-lock.json")) ? "npm" : "pnpm");
+  const manager = config?.packageManager ?? (fs76.existsSync(path114.join(dir, "package-lock.json")) ? "npm" : "pnpm");
   const script = (name) => pkg?.scripts?.[name] ? `${manager} run ${name}` : void 0;
   const command = config?.dev ?? script("dev") ?? config?.start ?? script("start");
   if (command === void 0)
     return null;
   const hasPackages = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length > 0;
-  const missing2 = hasPackages && !fs71.existsSync(path108.join(dir, "node_modules"));
+  const missing2 = hasPackages && !fs76.existsSync(path114.join(dir, "node_modules"));
   return {
     dir,
     command,
@@ -78419,8 +81161,8 @@ var ProjectDevServer = class {
     if (this.quit)
       throw new Error("Preview was closed");
     if (!this.jobs) {
-      fs71.mkdirSync(this.stateDir, { recursive: true });
-      this.jobs = new PreviewJobSupervisor(path108.join(this.stateDir, "dev-server-jobs.sqlite"), DEV_JOB_LIMITS);
+      fs76.mkdirSync(this.stateDir, { recursive: true });
+      this.jobs = new PreviewJobSupervisor(path114.join(this.stateDir, "dev-server-jobs.sqlite"), DEV_JOB_LIMITS);
     }
     return this.jobs.spawn({ ...shellLine(line), cwd: this.target.dir, env: serverEnv(port) });
   }
@@ -78553,7 +81295,7 @@ function handleLandingMethod(method, params2, ctx) {
 }
 
 // dist/brownfield/brownfield-service-host.js
-import path109 from "node:path";
+import path115 from "node:path";
 import { l0Scan as l0Scan6 } from "@ef-harness/brownfield";
 var BrownfieldServiceHost = class {
   services = /* @__PURE__ */ new Map();
@@ -78624,7 +81366,7 @@ var BrownfieldServiceHost = class {
     const existing = this.services.get(runtime.projectId);
     if (existing)
       return existing;
-    const projectDir = path109.dirname(runtime.stateDbPath);
+    const projectDir = path115.dirname(runtime.stateDbPath);
     const scanner = new l0Scan6.BrownfieldL0RepoScanner({
       graph: { upsertObservedNode: () => void 0, listObserved: () => [] },
       meta: { get: (key) => runtime.stateDb.getMeta(key), set: (key, value) => runtime.stateDb.setMeta(key, value) }
@@ -78633,13 +81375,13 @@ var BrownfieldServiceHost = class {
       projectId: runtime.projectId,
       workspaceDir: runtime.workspaceDir,
       stateDb: runtime.stateDb,
-      codeIndexPath: path109.join(projectDir, "code-index.db"),
+      codeIndexPath: path115.join(projectDir, "code-index.db"),
       emit,
       testHealth: createBaselineTestHealthPort({
         projectId: runtime.projectId,
         stateDb: runtime.stateDb,
         workspaceDir: runtime.workspaceDir,
-        worktreeRoot: path109.join(projectDir, "brownfield-worktrees"),
+        worktreeRoot: path115.join(projectDir, "brownfield-worktrees"),
         scanner
       })
     });
@@ -78723,7 +81465,7 @@ function valueText(value) {
 }
 function criterionTopic(criterion) {
   const [head = criterion, ...rest] = criterion.split(".");
-  const words = (text8) => text8.replace(/[_-]+/g, " ").trim();
+  const words = (text10) => text10.replace(/[_-]+/g, " ").trim();
   const topic = rest.length > 0 ? `${words(head)}: ${words(rest.join(" "))}` : words(head);
   return topic.length > 0 ? topic.charAt(0).toUpperCase() + topic.slice(1) : criterion;
 }
@@ -78878,7 +81620,7 @@ async function runHumanFixStart(host, params2) {
   const taskId = readTaskId(params2);
   const entry2 = params2.entry === "chat" ? "chat_steering" : "card_inspector";
   const message = typeof params2.message === "string" && params2.message.trim().length > 0 ? params2.message.trim() : void 0;
-  const paths = Array.isArray(params2.paths) ? params2.paths.filter((path114) => typeof path114 === "string") : void 0;
+  const paths = Array.isArray(params2.paths) ? params2.paths.filter((path120) => typeof path120 === "string") : void 0;
   let lastVerify = null;
   const recordingVerifier = {
     run: async (id, sha) => {
@@ -78952,10 +81694,10 @@ function runHumanFixStatus(host, params2) {
 }
 
 // dist/rpc/ship-readiness.js
-import { execFile as execFile7 } from "node:child_process";
+import { execFile as execFile8 } from "node:child_process";
 function runCommand(command, args, cwd) {
   return new Promise((resolve, reject) => {
-    execFile7(command, [...args], { ...cwd !== void 0 ? { cwd } : {}, windowsHide: true, timeout: 15e3, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+    execFile8(command, [...args], { ...cwd !== void 0 ? { cwd } : {}, windowsHide: true, timeout: 15e3, maxBuffer: 1024 * 1024 }, (error, stdout) => {
       if (error)
         reject(error);
       else
@@ -78963,7 +81705,7 @@ function runCommand(command, args, cwd) {
     });
   });
 }
-var orNull = (promise) => promise.then((text8) => text8.trim().length > 0 ? text8.trim() : null, () => null);
+var orNull = (promise) => promise.then((text10) => text10.trim().length > 0 ? text10.trim() : null, () => null);
 function defaultShipGitPorts() {
   return {
     gitRemoteUrl: (repoPath, remote) => orNull(runCommand("git", ["-C", repoPath, "remote", "get-url", remote])),
@@ -79019,9 +81761,9 @@ async function shipReadiness(input, ports) {
 }
 
 // dist/bootstrap/m5-wiring.js
-import fs72 from "node:fs";
-import path110 from "node:path";
-import { DatabaseSync as DatabaseSync21 } from "node:sqlite";
+import fs77 from "node:fs";
+import path116 from "node:path";
+import { DatabaseSync as DatabaseSync23 } from "node:sqlite";
 import { l0Scan as l0Scan7, repoProfile as repoProfile8 } from "@ef-harness/brownfield";
 import { CasBlobStore as CasBlobStore2, bindKnowledgeGraph as bindKnowledgeGraph11 } from "@ef-harness/db";
 import { DbCasBlobStoreAdapter, createHarnessDocumentConverter } from "@ef-harness/intake";
@@ -79064,10 +81806,10 @@ function collectL0InWorker(root, options = {}) {
 
 // dist/bootstrap/m5-wiring.js
 function isNonEmptyRepo(workspaceDir) {
-  if (!fs72.existsSync(workspaceDir))
+  if (!fs77.existsSync(workspaceDir))
     return false;
   try {
-    const entries = fs72.readdirSync(workspaceDir);
+    const entries = fs77.readdirSync(workspaceDir);
     return entries.some((name) => name !== ".git" && name !== ".ef-harness");
   } catch {
     return false;
@@ -79156,7 +81898,7 @@ async function maybeRunBrownfieldOnOpen(runtime, canvasSession, emit) {
         });
       });
     } else {
-      const repoLabel = path110.basename(runtime.workspaceDir) || runtime.title;
+      const repoLabel = path116.basename(runtime.workspaceDir) || runtime.title;
       nodes.push({
         id: "brownfield-root",
         kind: "component",
@@ -79217,12 +81959,12 @@ function backfillRepoProfile(runtime) {
 async function ingestAttachmentsToCas(attachments, broker2, projectId) {
   if (!attachments || attachments.length === 0 || !broker2)
     return [];
-  const globalDb = new DatabaseSync21(broker2.filePath);
+  const globalDb = new DatabaseSync23(broker2.filePath);
   globalDb.exec("PRAGMA busy_timeout = 5000");
   try {
     const cas = new CasBlobStore2({
       globalDb,
-      rootDir: path110.join(broker2.layout.root, "cas"),
+      rootDir: path116.join(broker2.layout.root, "cas"),
       sleep: async () => {
       }
     });
@@ -79230,39 +81972,39 @@ async function ingestAttachmentsToCas(attachments, broker2, projectId) {
     const { converter } = createHarnessDocumentConverter({
       cas,
       holderId: projectId,
-      artifactRoot: path110.join(broker2.layout.root, "artifacts")
+      artifactRoot: path116.join(broker2.layout.root, "artifacts")
     });
     const receipts = [];
-    for (const item of attachments) {
-      const bytes = new Uint8Array(Buffer.from(item.base64Data, "base64"));
-      const mime = item.mimeType ?? "application/octet-stream";
-      if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg)$/i.test(item.fileName)) {
+    for (const item2 of attachments) {
+      const bytes = new Uint8Array(Buffer.from(item2.base64Data, "base64"));
+      const mime = item2.mimeType ?? "application/octet-stream";
+      if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg)$/i.test(item2.fileName)) {
         const stored = await adapter.putBlob(bytes, { retention: "evidence", holderKind: "project" });
         receipts.push({
-          fileName: item.fileName,
+          fileName: item2.fileName,
           mimeType: mime,
           hash: stored.hash,
           bytes: stored.bytesStored,
-          summary: `image ${item.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`
+          summary: `image ${item2.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`
         });
-      } else if (mime.startsWith("text/") || /\.(txt|md|json|csv|log)$/i.test(item.fileName)) {
+      } else if (mime.startsWith("text/") || /\.(txt|md|json|csv|log)$/i.test(item2.fileName)) {
         const stored = await adapter.putBlob(bytes, { retention: "evidence", holderKind: "project" });
         receipts.push({
-          fileName: item.fileName,
+          fileName: item2.fileName,
           mimeType: mime,
           hash: stored.hash,
           bytes: stored.bytesStored,
-          summary: `${item.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`
+          summary: `${item2.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`
         });
       } else {
-        const converted = await converter.convert({ fileName: item.fileName, bytes });
+        const converted = await converter.convert({ fileName: item2.fileName, bytes });
         const stored = await adapter.putBlob(bytes, { retention: "evidence", holderKind: "project" });
         receipts.push({
-          fileName: item.fileName,
+          fileName: item2.fileName,
           mimeType: mime,
           hash: stored.hash,
           bytes: bytes.byteLength,
-          summary: `${item.fileName} (${String(bytes.byteLength)} bytes, ${stored.hash}, ${String(converted.normalized.sections.length)} sections)`
+          summary: `${item2.fileName} (${String(bytes.byteLength)} bytes, ${stored.hash}, ${String(converted.normalized.sections.length)} sections)`
         });
       }
     }
@@ -79368,8 +82110,8 @@ function deriveApprovals(input) {
 }
 
 // dist/durable/daily-backup.js
-import fs73 from "node:fs";
-import path111 from "node:path";
+import fs78 from "node:fs";
+import path117 from "node:path";
 import { DAILY_BACKUP_RETENTION, runDailyRollingBackup } from "@ef-harness/db";
 var DailyBackupHelper = class {
   options;
@@ -79385,7 +82127,7 @@ var DailyBackupHelper = class {
     const timestamp = this.now();
     const errors = [];
     let globalResult = null;
-    if (fs73.existsSync(this.options.globalDbPath)) {
+    if (fs78.existsSync(this.options.globalDbPath)) {
       try {
         globalResult = runDailyRollingBackup({
           dbPath: this.options.globalDbPath,
@@ -79402,12 +82144,12 @@ var DailyBackupHelper = class {
     }
     const projects = {};
     for (const entry2 of this.options.listActiveStateDbs()) {
-      if (!fs73.existsSync(entry2.stateDbPath))
+      if (!fs78.existsSync(entry2.stateDbPath))
         continue;
       try {
         projects[entry2.projectId] = runDailyRollingBackup({
           dbPath: entry2.stateDbPath,
-          backupsDir: path111.join(path111.dirname(entry2.stateDbPath), "backups"),
+          backupsDir: path117.join(path117.dirname(entry2.stateDbPath), "backups"),
           targetDb: "state",
           now: timestamp,
           maxCopies: this.maxCopies
@@ -79496,7 +82238,7 @@ function linksGet(broker2, params2) {
 }
 
 // dist/durable/op-dedupe.js
-import crypto22 from "node:crypto";
+import crypto23 from "node:crypto";
 var COUNTER_STYLE_OP_ID = /^(chat|plan|ptf|discovery-[a-z]+)-\d{4,}$/;
 function isCounterStyleOpId(opId) {
   return COUNTER_STYLE_OP_ID.test(opId);
@@ -79513,7 +82255,7 @@ function dedupableOpId(record) {
 function requestHash(method, params2) {
   const keys = Object.keys(params2).filter((key) => key !== "op_id" && key !== "resumeFrom").sort();
   const body = keys.map((key) => `${key}:${JSON.stringify(params2[key])}`).join("|");
-  return crypto22.createHash("sha256").update(`${method}\0${body}`).digest("hex");
+  return crypto23.createHash("sha256").update(`${method}\0${body}`).digest("hex");
 }
 var OpDeduper = class {
   log;
@@ -79842,7 +82584,7 @@ var ThinkingCheckpointer = class {
 };
 
 // dist/bootstrap/task-run.js
-import crypto23 from "node:crypto";
+import crypto24 from "node:crypto";
 var TASK_PIPELINE = ["LEASED", "CODING", "STATIC_AUDIT", "CLEAN_VERIFY", "ACCEPTED"];
 var ACCEPTED_COMMIT = "c0ffee067m1accepted0000000000000000000001";
 var SimulatedTask = class {
@@ -79917,12 +82659,12 @@ var SimulatedTask = class {
       const line = `+${"x".repeat(64)}
 `;
       const copies = Math.ceil(this.largeDiffBytes / line.length);
-      const text8 = line.repeat(copies).slice(0, this.largeDiffBytes);
+      const text10 = line.repeat(copies).slice(0, this.largeDiffBytes);
       return {
         file: "src/print.ts",
         insertions: copies,
         deletions: 0,
-        hunks: [{ index: 0, header: "@@ large candidate", lines: [{ kind: "add", text: text8 }] }]
+        hunks: [{ index: 0, header: "@@ large candidate", lines: [{ kind: "add", text: text10 }] }]
       };
     }
     return {
@@ -80044,7 +82786,7 @@ function isM1View(value) {
   return typeof view.taskId === "string" && typeof view.state === "string" && Array.isArray(view.visited) && typeof view.live === "boolean";
 }
 function sha2563(bytes) {
-  return crypto23.createHash("sha256").update(bytes).digest("hex");
+  return crypto24.createHash("sha256").update(bytes).digest("hex");
 }
 
 // dist/bootstrap/daemon-server.js
@@ -80102,18 +82844,18 @@ function capCatchupReplay(rows, maxPerProject = CATCHUP_REPLAY_MAX_EVENTS) {
   const groups = /* @__PURE__ */ new Map();
   for (const event of rows) {
     const key = event.projectId ?? "";
-    const list = groups.get(key);
-    if (list)
-      list.push(event);
+    const list2 = groups.get(key);
+    if (list2)
+      list2.push(event);
     else
       groups.set(key, [event]);
   }
   const omitted = [];
   const kept = [];
-  for (const list of groups.values()) {
-    const drop = Math.max(0, list.length - maxPerProject);
-    omitted.push(...list.slice(0, drop));
-    kept.push(...list.slice(drop));
+  for (const list2 of groups.values()) {
+    const drop = Math.max(0, list2.length - maxPerProject);
+    omitted.push(...list2.slice(0, drop));
+    kept.push(...list2.slice(drop));
   }
   if (omitted.length === 0)
     return rows.slice();
@@ -80147,8 +82889,16 @@ var DEDUPED = /* @__PURE__ */ new Set([
 ]);
 var WAITS_FOR_RECOVERY = /* @__PURE__ */ new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings"]);
 var DEFERRED = /* @__PURE__ */ Symbol("deferred");
-var PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing."];
-var PROJECT_SCOPED_METHODS = /* @__PURE__ */ new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+var PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task."];
+var PROJECT_SCOPED_METHODS = /* @__PURE__ */ new Set([
+  "snapshot.get",
+  "project.resetSession",
+  "project.setSandboxOptIn",
+  "project.continue",
+  "project.continuationAudit",
+  "diff.get",
+  "ship.readiness"
+]);
 function isProjectScoped(method) {
   return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
 }
@@ -80156,7 +82906,7 @@ function requiredFolder(method, params2) {
   const requested = typeof params2.path === "string" ? params2.path.trim() : "";
   if (requested.length === 0)
     throw new RpcError(RPC_INVALID_REQUEST, `${method} requires a path`);
-  return path112.resolve(requested);
+  return path118.resolve(requested);
 }
 var HarnessDaemon = class {
   opts;
@@ -80202,7 +82952,8 @@ var HarnessDaemon = class {
       };
     },
     publish: this.brownfieldEmit(),
-    log: (level, message, fields) => this.log(level, message, fields)
+    log: (level, message, fields) => this.log(level, message, fields),
+    openStateDb: (projectId) => this.projectRuntime?.openStateDb(projectId) ?? null
   });
   projectRuntime = null;
   /** Per-project controllers (fusion M1); see project/project-context-registry.ts. */
@@ -80332,12 +83083,12 @@ var HarnessDaemon = class {
     try {
       const file = lockFilePath(this.opts.profileDir);
       if (readDaemonLock(file)?.pid === process.pid)
-        fs74.rmSync(file, { force: true });
+        fs79.rmSync(file, { force: true });
     } catch {
     }
   }
   async startUnguarded() {
-    fs74.mkdirSync(this.opts.profileDir, { recursive: true });
+    fs79.mkdirSync(this.opts.profileDir, { recursive: true });
     this.log("info", "startup.begin", { pid: process.pid, profile: this.opts.profileDir, pipe: this.opts.pipePath });
     this.startupPhase = "acquire_lock";
     this.acquireLock();
@@ -80358,7 +83109,7 @@ var HarnessDaemon = class {
       }
       opened = openHarnessDatabases(globalDatabasePath(this.opts.profileDir), m1Path, this.opts.daemonVersion);
     }
-    if (opened.project.mode !== "readwrite" && fs74.existsSync(shutdownReceiptPath(this.opts.profileDir)) && !fs74.existsSync(readyFilePath(this.opts.profileDir))) {
+    if (opened.project.mode !== "readwrite" && fs79.existsSync(shutdownReceiptPath(this.opts.profileDir)) && !fs79.existsSync(readyFilePath(this.opts.profileDir))) {
       this.log("warn", "reclaiming stale m1 state.db owner after clean shutdown receipt", {
         owner: opened.project.getOwner()
       });
@@ -80368,7 +83119,7 @@ var HarnessDaemon = class {
       opened.project.close();
       opened.telemetry.close();
       try {
-        const repair = new DatabaseSync22(stateDatabasePath(this.opts.profileDir), { timeout: 5e3 });
+        const repair = new DatabaseSync24(stateDatabasePath(this.opts.profileDir), { timeout: 5e3 });
         try {
           repair.exec("DELETE FROM meta WHERE key = 'owner'");
         } finally {
@@ -80455,13 +83206,18 @@ var HarnessDaemon = class {
       onActivity: (event, opts) => this.publishActivityEvent(event, opts),
       ...this.opts.transport ? { transport: this.opts.transport } : {}
     });
-    const totalRamGb = Math.max(8, Math.round(os20.totalmem() / (1024 * 1024 * 1024)));
-    this.multiProjectBroker = new portabilityBroker.GlobalMultiProjectBroker(new portabilityBroker.InMemoryGlobalGrantStore(), { getCwnd: () => 4 }, {
-      pool2WarmSlots: Math.max(2, Math.min(8, Math.floor(totalRamGb / 4))),
-      heavyLanePermits: 1,
-      sessionProcessCap: 16
-    });
-    const defaultProjectsRoot = this.opts.defaultProjectsRoot ?? path112.join(this.opts.profileDir, "workspaces");
+    const totalRamGb = Math.max(8, Math.round(os21.totalmem() / (1024 * 1024 * 1024)));
+    this.multiProjectBroker = new portabilityBroker.GlobalMultiProjectBroker(
+      // No pool is ever set per connection, so an unset pool must not refuse work: the daily cap and project budget limit spending.
+      new portabilityBroker.InMemoryGlobalGrantStore(Number.MAX_SAFE_INTEGER),
+      { getCwnd: () => 4 },
+      {
+        pool2WarmSlots: Math.max(2, Math.min(8, Math.floor(totalRamGb / 4))),
+        heavyLanePermits: 1,
+        sessionProcessCap: 16
+      }
+    );
+    const defaultProjectsRoot = this.opts.defaultProjectsRoot ?? path118.join(this.opts.profileDir, "workspaces");
     this.contexts = new ProjectContextRegistry((projectId) => this.createProjectContext(projectId, defaultProjectsRoot, flightRecorder), { isActive: (context) => context.build.isRunning });
     this.opDeduper = new OpDeduper({
       read: (opId) => this.readOp(opId),
@@ -80474,7 +83230,7 @@ var HarnessDaemon = class {
     this.recovery = this.createStartupRecovery();
     this.dailyBackupHelper = new DailyBackupHelper({
       globalDbPath: globalDatabasePath(this.opts.profileDir),
-      globalBackupsDir: path112.join(this.opts.profileDir, "backups", "global"),
+      globalBackupsDir: path118.join(this.opts.profileDir, "backups", "global"),
       listActiveStateDbs: () => (this.projectRuntime?.listOpenProjects() ?? []).map((p6) => ({
         projectId: p6.projectId,
         stateDbPath: resolveProjectPaths3(p6.projectId, this.opts.profileDir).databasePath
@@ -80487,7 +83243,7 @@ var HarnessDaemon = class {
     this.token = generateSessionToken();
     writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
     this.recoveryGate = this.recoverActiveProjectOnStart();
-    this.server = net8.createServer((socket) => this.onSocket(socket));
+    this.server = net9.createServer((socket) => this.onSocket(socket));
     this.startupPhase = "listen";
     await this.listenWithRetry();
     this.dailyBackupHelper?.start();
@@ -80700,6 +83456,7 @@ var HarnessDaemon = class {
   }
   async finishShutdown(reason) {
     this.stopped = true;
+    this.sectionPublisher.dispose();
     this.dailyBackupHelper?.stop();
     this.dailyBackupHelper = null;
     if (this.idleTimer)
@@ -80777,10 +83534,10 @@ var HarnessDaemon = class {
       this.bundle = null;
     }
     const receipt = { reason, wal, readersClosed, parked, closed };
-    fs74.mkdirSync(this.opts.profileDir, { recursive: true });
-    fs74.writeFileSync(shutdownReceiptPath(this.opts.profileDir), JSON.stringify(receipt, null, 2));
-    fs74.rmSync(readyFilePath(this.opts.profileDir), { force: true });
-    fs74.rmSync(lockFilePath(this.opts.profileDir), { force: true });
+    fs79.mkdirSync(this.opts.profileDir, { recursive: true });
+    fs79.writeFileSync(shutdownReceiptPath(this.opts.profileDir), JSON.stringify(receipt, null, 2));
+    fs79.rmSync(readyFilePath(this.opts.profileDir), { force: true });
+    fs79.rmSync(lockFilePath(this.opts.profileDir), { force: true });
     const server = this.server;
     this.server = null;
     if (server) {
@@ -80804,7 +83561,7 @@ var HarnessDaemon = class {
       if (daemonLockHeld(file)) {
         throw new DaemonAlreadyRunningError(readDaemonLock(file)?.pid ?? null, this.opts.profileDir, this.opts.pipePath);
       }
-      fs74.rmSync(file, { force: true });
+      fs79.rmSync(file, { force: true });
     }
     throw new DaemonAlreadyRunningError(readDaemonLock(file)?.pid ?? null, this.opts.profileDir, this.opts.pipePath);
   }
@@ -80865,7 +83622,7 @@ var HarnessDaemon = class {
       streams: /* @__PURE__ */ new Map(),
       dead: false,
       hostConn: {
-        id: crypto24.randomUUID(),
+        id: crypto25.randomUUID(),
         isAlive: () => !conn.dead && !socket.destroyed,
         sendNotification: (method, params2) => {
           this.notify(conn, method, params2);
@@ -80987,7 +83744,7 @@ var HarnessDaemon = class {
       protocol: CURRENT_PROTOCOL,
       pid: process.pid,
       // The profile this daemon serves, absolute and normalized. A client compares it with its own profile before using the pipe.
-      profile: path112.resolve(this.opts.profileDir),
+      profile: path118.resolve(this.opts.profileDir),
       capabilities: ["m1", "events", "diff", "build.stop", "host"]
     });
     this.touchIdle();
@@ -81000,6 +83757,15 @@ var HarnessDaemon = class {
    */
   async dispatch(conn, method, params2, id) {
     const record = params2 && typeof params2 === "object" ? params2 : {};
+    const result = await this.dispatchCall(conn, method, record, id);
+    if (!READ_ONLY_METHOD.test(method)) {
+      const projectId = this.eventProjectId(record);
+      if (projectId !== null)
+        this.sectionPublisher.mark(projectId, PATCH_SECTIONS);
+    }
+    return result;
+  }
+  async dispatchCall(conn, method, record, id) {
     if (method === "projects.summary")
       return this.projectsSummaryRpc();
     if (method === "projects.setForeground")
@@ -81132,12 +83898,24 @@ var HarnessDaemon = class {
     }
     if (method === "ship.readiness")
       return this.shipReadinessRpc(record);
+    if (method === "task.detail")
+      return this.taskDetailRpc(record);
+    if (method === "task.log")
+      return this.taskLogRpc(record);
+    if (method === "diagnostics.selfCheck")
+      return selfCheck(this.diagnosticsContext());
+    if (method === "diagnostics.logTail")
+      return logTail(this.diagnosticsContext(), record);
+    if (method === "diagnostics.bundle")
+      return saveBundle(this.diagnosticsContext(), record);
     const integrated = handleIntegratedMethod(method, record, this.integrationContext());
     if (integrated.handled)
       return integrated.result;
-    const combination = handleCombinationMethod(method, record, this.combinationContext());
-    if (combination.handled)
-      return combination.result;
+    if (method.startsWith("combination.")) {
+      const combination = await this.combinationRpc(method, record);
+      if (combination.handled)
+        return combination.result;
+    }
     const swarm = handleSwarmMethod(method, record, this.swarm.rpcContext());
     if (swarm.handled)
       return swarm.result;
@@ -81158,6 +83936,12 @@ var HarnessDaemon = class {
       return this.statusBody();
     if (method === "snapshot.get")
       return this.snapshot();
+    if (method === "activity.since") {
+      const projectId = this.eventProjectId(record);
+      if (projectId === null)
+        return { items: [], latest: 0 };
+      return this.activityFeed.since(projectId, Number(record.after) || 0, Number(record.limit) || 500);
+    }
     if (method === "cockpit.explain")
       return this.explain(record);
     if (method === "telemetry.metric")
@@ -81196,8 +83980,14 @@ var HarnessDaemon = class {
       return this.archiveProjectRpc(record, false);
     if (method === "project.delete")
       return this.deleteProjectRpc(record);
+    if (method === "project.openFolder")
+      return openProjectFolder(this.requireBundle().broker.listProjects(), record);
     if (method === "project.resetSession")
       return this.resetSessionRpc();
+    if (method === "project.continuationAudit")
+      return this.projectContinuationAuditRpc();
+    if (method === "project.continue")
+      return this.projectContinueRpc(record);
     if (method === "project.setSandboxOptIn")
       return this.setSandboxOptInRpc(record);
     if (method === "sandbox.status")
@@ -81255,13 +84045,13 @@ var HarnessDaemon = class {
     if (method === "chat.send")
       return this.sendChat(record);
     if (method === "intake.triage") {
-      const list = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+      const list2 = (value) => Array.isArray(value) ? value.filter((item2) => typeof item2 === "string") : [];
       const history = Array.isArray(record.history) ? record.history : [];
       return triageMessage(this.requireModelGateway(), {
         text: typeof record.text === "string" ? record.text : "",
-        pending: list(record.pending),
+        pending: list2(record.pending),
         atCard: record.atCard === true,
-        history: history.filter((item) => (item?.role === "user" || item?.role === "assistant") && typeof item.text === "string")
+        history: history.filter((item2) => (item2?.role === "user" || item2?.role === "assistant") && typeof item2.text === "string")
       });
     }
     if (method === "workspace.scan")
@@ -81275,7 +84065,9 @@ var HarnessDaemon = class {
       const found = await inspectPlace(folder, this.requireProjectRuntime().isProject(folder));
       if (found.kind !== "needs_git")
         throw new RpcError(RPC_INVALID_REQUEST, `workspace.setupGit: nothing to set up in ${folder}`);
-      return setUpGit(folder);
+      const result = await setUpGit(folder);
+      this.gitSection.forget(folder);
+      return result;
     }
     if (method === "chat.preview")
       return this.chatPreviewRpc(record);
@@ -81304,7 +84096,10 @@ var HarnessDaemon = class {
     if (method === "connections.list")
       return listConnections(await this.inspectorContext());
     if (method === "connections.catalog")
-      return getConnectionsCatalogRpc(await this.inspectorContext());
+      return getConnectionsCatalogRpc(await this.inspectorContext(), record, () => {
+        if (!this.stopped)
+          this.publish("connections.updated");
+      });
     if (method === "connections.toggle") {
       const res = toggleConnectionRpc(await this.inspectorContext(), record);
       this.publish("connections.updated");
@@ -81336,6 +84131,8 @@ var HarnessDaemon = class {
       return launchCliLoginRpc(await this.inspectorContext(), record);
     if (method === "connections.cliTestTurn")
       return runCliSmokeTestRpc(await this.inspectorContext(), record);
+    if (method === "connections.testTarget")
+      return runTargetSmokeTestRpc(await this.inspectorContext(), record);
     if (method === "connections.cliLogs") {
       const limit = typeof record.limit === "number" ? record.limit : 40;
       return { logs: sharedCliOutputLog.list(limit) };
@@ -81468,6 +84265,38 @@ var HarnessDaemon = class {
     });
     return this.canvasSessionValue;
   }
+  async taskDetailRpc(params2) {
+    const taskId = typeof params2.taskId === "string" ? params2.taskId : "";
+    if (taskId.length === 0)
+      throw new RpcError(RPC_INVALID_REQUEST, "taskId required");
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const db = asSqlDb(runtime.stateDb);
+    return readTaskDetail({ all: (sql, args) => db.prepare(sql).all(...args) }, runtime.workspaceDir, taskId);
+  }
+  /** `task.log {artifactId, offset}`: one part of a check's saved output, for the task drawer. */
+  async taskLogRpc(params2) {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const artifactId = typeof params2.artifactId === "string" ? params2.artifactId : "";
+    try {
+      return await readCheckLog(projectDataDirOf(runtime), artifactId, typeof params2.offset === "number" ? params2.offset : 0);
+    } catch (error) {
+      this.log("warn", "task.log_unreadable", { artifactId: artifactId.slice(0, 80), error: error instanceof Error ? error.message : "unknown" });
+      throw new RpcError(RPC_INVALID_REQUEST, "That check's output is no longer saved.");
+    }
+  }
+  diagnosticsContext() {
+    const paths = this.integrationContext();
+    return {
+      profileDir: this.opts.profileDir,
+      logFile: logFilePath(this.opts.profileDir),
+      stateDbPath: paths.statePath,
+      globalDbPath: paths.globalPath,
+      telemetryPath: this.telemetryDb().filePath,
+      pipeRoundTrip: () => pipeRoundTrip(this.opts.pipePath),
+      appVersion: this.opts.daemonVersion,
+      token: this.token
+    };
+  }
   integrationContext() {
     const bundle2 = this.requireBundle();
     const active = this.projectRuntime?.activeProject() ?? null;
@@ -81489,12 +84318,30 @@ var HarnessDaemon = class {
       resourceTelemetry: this.resourceTelemetry
     };
   }
+  /**
+   * Runs a combination call in the project it names, so a panel pinned to one project never audits the one in front.
+   * A name harnessd cannot open keeps the old meaning: the foreground project, with the name stored as given.
+   */
+  async combinationRpc(method, record) {
+    const run2 = () => handleCombinationMethod(method, record, this.combinationContext());
+    const named = typeof record.projectId === "string" && record.projectId.length > 0 ? record.projectId : null;
+    if (named === null)
+      return run2();
+    let resolved = null;
+    try {
+      resolved = await this.resolveCallProject(method, named);
+    } catch {
+      return run2();
+    }
+    return resolved === null ? run2() : runInProject(resolved, async () => run2());
+  }
   combinationContext() {
     const bundle2 = this.requireBundle();
     const active = this.projectRuntime?.activeProject() ?? null;
     return {
       profileDir: this.opts.profileDir,
       projectId: active?.projectId ?? M1_PROJECT_ID,
+      ...active?.workspaceDir ? { workspaceDir: active.workspaceDir } : {},
       stateDb: active?.stateDb ? asSqlDb(active.stateDb) : bundle2.stateDb,
       emitOutboxEvents: (events) => this.publishBusEvents(events)
     };
@@ -81608,7 +84455,7 @@ var HarnessDaemon = class {
   }
   /** Where the desktop updater looks for running builds. EF_BUILD_ACTIVITY_FILE overrides the default (F21). */
   buildActivityPath() {
-    return process.env.EF_BUILD_ACTIVITY_FILE || path112.join(os20.homedir(), ".local", "state", "ef-harness", "build-activity.json");
+    return process.env.EF_BUILD_ACTIVITY_FILE || path118.join(os21.homedir(), ".local", "state", "ef-harness", "build-activity.json");
   }
   startBuildActivity() {
     this.buildActivityTimer = setInterval(() => this.writeBuildActivity(), 2e3);
@@ -81628,10 +84475,10 @@ var HarnessDaemon = class {
     this.buildActivityLast = builds;
     const file = this.buildActivityPath();
     try {
-      fs74.mkdirSync(path112.dirname(file), { recursive: true });
+      fs79.mkdirSync(path118.dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
-      fs74.writeFileSync(tmp, JSON.stringify({ active: builds > 0, builds, at: Date.now() }));
-      fs74.renameSync(tmp, file);
+      fs79.writeFileSync(tmp, JSON.stringify({ active: builds > 0, builds, at: Date.now() }));
+      fs79.renameSync(tmp, file);
     } catch (error) {
       this.log("warn", "build activity write failed", { cause: error instanceof Error ? error.message : "unknown" });
     }
@@ -81689,8 +84536,8 @@ var HarnessDaemon = class {
     if (!explicit)
       runner = await this.projectDevServer(runtime, runner) ?? runner;
     if (!runner && typeof params2.command === "string" && explicit) {
-      const dataDir = path112.join(this.opts.profileDir, "preview", runtime.projectId);
-      const wtRoot = typeof params2.wtRoot === "string" ? params2.wtRoot : path112.join(this.opts.profileDir, "wt");
+      const dataDir = path118.join(this.opts.profileDir, "preview", runtime.projectId);
+      const wtRoot = typeof params2.wtRoot === "string" ? params2.wtRoot : path118.join(this.opts.profileDir, "wt");
       const headSha = typeof params2.headSha === "string" ? params2.headSha : "HEAD";
       runner = createLivePreviewDaemonRunner({
         projectId: runtime.projectId,
@@ -81729,7 +84576,7 @@ var HarnessDaemon = class {
     if (current?.serves(target))
       return current;
     await current?.quitHarness();
-    const server = new ProjectDevServer(target, path112.join(this.opts.profileDir, "preview", runtime.projectId), (snapshot2) => this.publishBusEvents([{ type: "preview.updated", payload: { ...snapshot2 } }]));
+    const server = new ProjectDevServer(target, path118.join(this.opts.profileDir, "preview", runtime.projectId), (snapshot2) => this.publishBusEvents([{ type: "preview.updated", payload: { ...snapshot2 } }]));
     this.previewRunners.set(runtime.projectId, server);
     return server;
   }
@@ -81740,7 +84587,7 @@ var HarnessDaemon = class {
     if (instruction.length === 0) {
       throw new RpcError(RPC_INVALID_REQUEST, "pointToFix instruction must not be empty");
     }
-    const opId = typeof params2.op_id === "string" && params2.op_id.trim().length > 0 ? params2.op_id.trim() : `ptf-${crypto24.randomUUID()}`;
+    const opId = typeof params2.op_id === "string" && params2.op_id.trim().length > 0 ? params2.op_id.trim() : `ptf-${crypto25.randomUUID()}`;
     const steering = await this.requireSteeringHandler().handleChatMessage(runtime, instruction, target, opId);
     this.publishBusEvents([
       {
@@ -81772,6 +84619,58 @@ var HarnessDaemon = class {
     this.projectCanvasSessions.set(runtime.projectId, session);
     return session;
   }
+  gitSection = createGitSectionReader((args, cwd) => execGit({ args: [...args], cwd, timeoutMs: 3e3 }));
+  /** Sends changed parts of the screen as they happen, so the page never needs a reload to be current. */
+  sectionPublisher = new SectionPublisher({
+    build: (projectId, section) => this.buildSection(projectId, section),
+    publish: (patch) => this.broadcastEvents([
+      {
+        seq: this.latestSeq(),
+        id: crypto25.randomUUID(),
+        type: STATE_PATCH_EVENT,
+        payload: { ...patch },
+        ephemeral: true,
+        projectId: patch.projectId
+      }
+    ])
+  });
+  /** Plain-words history of each project, kept beside its database. */
+  activityFeed = new ActivityFeed({
+    fileFor: (projectId) => runInProject(projectId, () => {
+      const summary = this.projectRuntime?.activeProjectSummary();
+      return summary && summary.projectId === projectId ? path118.join(path118.dirname(summary.stateDbPath), "activity.jsonl") : null;
+    }),
+    publish: (projectId, item2) => this.broadcastEvents([
+      { seq: this.latestSeq(), id: crypto25.randomUUID(), type: ACTIVITY_ITEM_EVENT, payload: { projectId, item: item2 }, ephemeral: true, projectId }
+    ])
+  });
+  buildSection(projectId, section) {
+    if (this.stopped)
+      return void 0;
+    return runInProject(projectId, () => {
+      const runtime = this.projectRuntime?.activeProject();
+      if (!runtime || runtime.projectId !== projectId)
+        return void 0;
+      const sources = this.sectionSources(runtime);
+      return sources ? buildPatchSection(sources, section) : void 0;
+    });
+  }
+  sectionSources(runtime) {
+    const { buildCoordinator: coordinator, pipelineOrchestrator: orchestrator, steeringHandler: steering } = this;
+    if (!coordinator || !orchestrator || !steering)
+      return null;
+    return {
+      runtime,
+      summary: this.requireProjectRuntime().activeProjectSummary(),
+      boardDb: this.opts.simTask ? this.requireState() : asSqlDb(runtime.stateDb),
+      sectionDb: asSqlDb(runtime.stateDb),
+      coordinator,
+      orchestrator,
+      steering,
+      models: () => this.requireModelGateway().routingSummary(),
+      git: (workspaceDir) => this.gitSection.read(workspaceDir)
+    };
+  }
   async snapshot() {
     await this.awaitStartupProbesBounded();
     const view = this.task.view(this.windowCount());
@@ -81794,27 +84693,24 @@ var HarnessDaemon = class {
       sections: {
         m1: view,
         sandbox: sandboxStatus,
-        board: readBoardProjection(boardDb),
+        board: readBoardProjection(boardDb, coordinator.boardLive(runtime.projectId)),
         chat: { messages: controller.listChatMessages() },
-        project: activeProject ? {
-          projectId: activeProject.projectId,
-          workItemId: activeProject.workItemId,
-          workspaceDir: activeProject.workspaceDir,
-          title: activeProject.title,
-          phase: activeProject.phase,
-          stateDbPath: activeProject.stateDbPath,
-          turnCount: activeProject.turnCount,
-          hasActiveCard: activeProject.hasActiveCard
-        } : null,
+        project: projectSection(activeProject),
         discovery: controller.snapshotSectionSync(),
         models: modelGateway.routingSummary(),
         plan: orchestrator.planSnapshotSection(runtime),
         planPreview: orchestrator.planPreviewSnapshotSection(runtime),
         runtime: coordinator.runtimeSnapshotSection(runtime),
+        work: workSection(orchestrator, coordinator),
+        governor: governorSection(coordinator),
+        inbox: needsSection(runtime, coordinator),
+        combination: readCombinationSnapshot(asSqlDb(runtime.stateDb), runtime.projectId),
+        revs: this.sectionPublisher.revisionsFor(runtime.projectId),
         steering: steering.steeringSnapshotSection(runtime),
         welcomeBack: steering.welcomeBackSnapshotSection(runtime),
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
+        git: activeProject?.workspaceDir ? await this.gitSection.read(activeProject.workspaceDir) : null,
         liveActivity: (() => {
           const pid = activeProject?.projectId ?? runtime.projectId;
           if (activeProject?.workspaceDir) {
@@ -81944,10 +84840,10 @@ var HarnessDaemon = class {
     let removedStateDb = false;
     if (deleteStateDb) {
       const dbPath = resolveProjectPaths3(projectId, this.opts.profileDir).databasePath;
-      if (fs74.existsSync(dbPath)) {
-        fs74.rmSync(dbPath, { force: true });
-        fs74.rmSync(`${dbPath}-wal`, { force: true });
-        fs74.rmSync(`${dbPath}-shm`, { force: true });
+      if (fs79.existsSync(dbPath)) {
+        fs79.rmSync(dbPath, { force: true });
+        fs79.rmSync(`${dbPath}-wal`, { force: true });
+        fs79.rmSync(`${dbPath}-shm`, { force: true });
         removedStateDb = true;
       }
     }
@@ -82006,8 +84902,8 @@ var HarnessDaemon = class {
     const requested = typeof params2.path === "string" ? params2.path.trim() : "";
     if (requested.length === 0)
       throw new RpcError(RPC_INVALID_REQUEST, "workspace.scan requires a path");
-    const scanPath = path112.resolve(requested);
-    if (!fs74.existsSync(scanPath) || !fs74.statSync(scanPath).isDirectory()) {
+    const scanPath = path118.resolve(requested);
+    if (!fs79.existsSync(scanPath) || !fs79.statSync(scanPath).isDirectory()) {
       throw new RpcError(RPC_INVALID_REQUEST, `workspace.scan: not a folder: ${scanPath}`);
     }
     const runtime = await this.requireDiscoveryController().ensureProject();
@@ -82248,8 +85144,60 @@ var HarnessDaemon = class {
       return false;
     }
   }
+  async checkActiveBackendConnectivity() {
+    const broker2 = this.bundle?.broker;
+    let kind = "api";
+    let id = "default";
+    let label = "active cloud provider";
+    if (broker2) {
+      try {
+        const routing = readConnectionRouting(broker2);
+        if (routing.activeBackend) {
+          kind = routing.activeBackend.kind;
+          id = routing.activeBackend.id;
+          label = `${routing.activeBackend.id} (${routing.activeBackend.kind})`;
+        }
+      } catch {
+      }
+    }
+    if (kind === "local" || id === "ollama" || id === "lmstudio") {
+      return { online: true, localOnly: true, backendLabel: label };
+    }
+    const hostById = {
+      copilot: "api.githubcopilot.com",
+      openai: "api.openai.com",
+      codex: "api.openai.com",
+      deepseek: "api.deepseek.com",
+      anthropic: "api.anthropic.com",
+      "claude-code": "api.anthropic.com",
+      google: "generativelanguage.googleapis.com",
+      gemini: "generativelanguage.googleapis.com",
+      openrouter: "openrouter.ai",
+      cursor: "api2.cursor.sh"
+    };
+    const host = hostById[id.toLowerCase()] ?? "api.openai.com";
+    const online = await Promise.race([
+      dns2.promises.lookup(host).then(() => true, () => false),
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), 1800);
+        timer.unref?.();
+      })
+    ]);
+    return { online, localOnly: false, backendLabel: label };
+  }
   devResumeController() {
-    return new ResumeController(this.requireProjectRuntime(), this.requirePipelineOrchestrator(), this.requireBuildCoordinator());
+    const activeProjectId = this.projectRuntime?.activeProject()?.projectId ?? "";
+    return new ResumeController(this.requireProjectRuntime(), this.requirePipelineOrchestrator(), this.requireBuildCoordinator(), {
+      checkConnectivity: () => this.checkActiveBackendConnectivity(),
+      onProgress: (stage, text10) => {
+        this.publishDiscoveryEvents([
+          {
+            type: "pipeline.activity",
+            payload: { projectId: activeProjectId, stage, text: text10 }
+          }
+        ]);
+      }
+    });
   }
   async devResumeStatusRpc() {
     const runtime = await this.requireDiscoveryController().ensureProject();
@@ -82270,6 +85218,21 @@ var HarnessDaemon = class {
   }
   devExportBundleRpc() {
     return this.devResumeController().exportBundle();
+  }
+  projectContinuationAuditRpc() {
+    return { audit: this.devResumeController().auditContinuation() };
+  }
+  async projectContinueRpc(params2) {
+    const runtime = this.projectRuntime?.activeProject();
+    if (runtime) {
+      this.brownfieldServices.start(runtime, this.brownfieldEmit());
+    }
+    const result = await this.devResumeController().continueProject({
+      execute: params2.execute !== false,
+      autoStartBuild: params2.autoStartBuild === true
+    });
+    this.publish("project.continued");
+    return result;
   }
   devClearCheckpointsRpc(params2) {
     const fromStage = isResumeStage(params2.fromStage) ? params2.fromStage : void 0;
@@ -82302,7 +85265,7 @@ var HarnessDaemon = class {
     const oldName = typeof params2.oldName === "string" ? params2.oldName.trim() : "";
     const newName = typeof params2.newName === "string" ? params2.newName.trim() : "";
     const file = typeof params2.file === "string" ? params2.file.trim() : "";
-    const globs = Array.isArray(params2.globs) ? params2.globs.filter((item) => typeof item === "string") : [];
+    const globs = Array.isArray(params2.globs) ? params2.globs.filter((item2) => typeof item2 === "string") : [];
     if (kind === null || slug2.length === 0 || oldName.length === 0 || newName.length === 0 || file.length === 0) {
       throw new RpcError(RPC_INVALID_REQUEST, "sweeps.run requires kind, slug, oldName, newName, and file");
     }
@@ -82364,7 +85327,7 @@ var HarnessDaemon = class {
     const rawOp = typeof params2.op_id === "string" ? params2.op_id.trim() : "";
     const dedupable = dedupableOpId(params2);
     const resumeFrom = parseResumeFrom(params2);
-    const opId = dedupable ?? `${rawOp.length > 0 && isCounterStyleOpId(rawOp) ? rawOp : "chat"}-${crypto24.randomUUID()}`;
+    const opId = dedupable ?? `${rawOp.length > 0 && isCounterStyleOpId(rawOp) ? rawOp : "chat"}-${crypto25.randomUUID()}`;
     const result = await this.requireOpDeduper().run("chat.send", params2, () => this.sendChatTurn(params2, opId, true), { persist: false, replay: () => this.replayFinishedChat(dedupable, resumeFrom) });
     return applyResumeOffset(result, resumeFrom);
   }
@@ -82374,9 +85337,9 @@ var HarnessDaemon = class {
    */
   async chatPreviewRpc(params2) {
     const runtime = await this.requireDiscoveryController().ensureProject();
-    const text8 = typeof params2.text === "string" ? params2.text : "";
+    const text10 = typeof params2.text === "string" ? params2.text : "";
     const target = typeof params2.target === "string" && params2.target.length > 0 ? params2.target : void 0;
-    return this.requireSteeringHandler().previewChatMessage(runtime, text8, target);
+    return this.requireSteeringHandler().previewChatMessage(runtime, text10, target);
   }
   /**
    * `offer.claim {kind}`: the window asks before it offers the starter, the welcome-back, or runs Resume. Two windows on one
@@ -82392,7 +85355,7 @@ var HarnessDaemon = class {
     const runtime = await this.requireDiscoveryController().ensureProject();
     return {
       repo: runtime.workspaceDir,
-      stateFile: path112.join(path112.dirname(runtime.stateDbPath), "human-fix.db"),
+      stateFile: path118.join(path118.dirname(runtime.stateDbPath), "human-fix.db"),
       verifier: this.opts.humanFixVerifier ?? unconnectedCleanVerifier
     };
   }
@@ -82452,14 +85415,14 @@ var HarnessDaemon = class {
   async sendChatTurn(params2, opId, fromRequest) {
     const parsed = ChatSendParamsSchema.safeParse(withoutOperation(params2));
     const rawText = typeof params2.text === "string" ? params2.text.trim().slice(0, 4e3) : "";
-    const text8 = parsed.success ? parsed.data.text.trim().slice(0, 4e3) : rawText;
+    const text10 = parsed.success ? parsed.data.text.trim().slice(0, 4e3) : rawText;
     const target = typeof params2.target === "string" ? params2.target : null;
     const workItemId = parsed.success && parsed.data.workItemId ? parsed.data.workItemId : typeof params2.workItemId === "string" && params2.workItemId.trim().length > 0 ? params2.workItemId.trim() : null;
     const controller = this.requireDiscoveryController();
     const runtime = await controller.ensureProject();
     const receipts = parsed.success && fromRequest ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId) : [];
-    const effectiveText = receipts.length > 0 ? `${text8}
-[Attached: ${receipts.map((r62) => r62.summary).join("; ")}]`.slice(0, 4e3) : text8;
+    const effectiveText = receipts.length > 0 ? `${text10}
+[Attached: ${receipts.map((r62) => r62.summary).join("; ")}]`.slice(0, 4e3) : text10;
     if (effectiveText.length === 0) {
       return { accepted: false, messages: controller.listChatMessages(), reply: null };
     }
@@ -82497,7 +85460,7 @@ var HarnessDaemon = class {
       const pipeline = this.requirePipelineOrchestrator();
       const projectRuntime = this.requireProjectRuntime();
       projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
-      const changeId = `dec-user-change-${Date.now().toString(36)}-${crypto24.randomUUID().slice(0, 6)}`;
+      const changeId = `dec-user-change-${Date.now().toString(36)}-${crypto25.randomUUID().slice(0, 6)}`;
       try {
         bindKnowledgeGraph12(runtime.stateDb).commitChangeSet({
           origin: "chat",
@@ -82633,9 +85596,9 @@ var HarnessDaemon = class {
       });
     }
   }
-  async runDiscoveryTurn(runtime, text8, target, opId, threadId) {
+  async runDiscoveryTurn(runtime, text10, target, opId, threadId) {
     const controller = this.requireDiscoveryController();
-    const res = await controller.handleUserMessage(text8, target, opId, threadId);
+    const res = await controller.handleUserMessage(text10, target, opId, threadId);
     this.maybeTriggerPipelineAfterDiscovery(threadId);
     return {
       ...res,
@@ -82740,7 +85703,7 @@ var HarnessDaemon = class {
       if (!broker2 || !projectRuntime)
         return;
       const workspaceDir = broker2.getSetting("active_workspace_dir");
-      if (typeof workspaceDir !== "string" || workspaceDir.length === 0 || !fs74.existsSync(workspaceDir))
+      if (typeof workspaceDir !== "string" || workspaceDir.length === 0 || !fs79.existsSync(workspaceDir))
         return;
       const runtime = await projectRuntime.openProject({ workspaceDir });
       runInProject(runtime.projectId, () => this.recoverProject(runtime));
@@ -82906,7 +85869,7 @@ var HarnessDaemon = class {
         { path: diff.file, insertions: diff.insertions, deletions: diff.deletions, hunks: diff.hunks.length }
       ]
     };
-    const hunks = Array.isArray(params2.hunks) ? params2.hunks.filter((item) => typeof item === "number") : null;
+    const hunks = Array.isArray(params2.hunks) ? params2.hunks.filter((item2) => typeof item2 === "number") : null;
     if (!hunks)
       return summary;
     const selected = diff.hunks.filter((hunk) => hunks.includes(hunk.index));
@@ -82985,11 +85948,7 @@ var HarnessDaemon = class {
   }
   publishBusEvents(events) {
     this.invalidateProjectSummaries(events);
-    try {
-      this.publishDiscoveryEvents(events);
-    } finally {
-      this.swarm.observeBus(events);
-    }
+    this.publishDiscoveryEvents(events);
   }
   noteDiscoveryRunning() {
     const runtime = this.projectRuntime?.activeProject();
@@ -83012,17 +85971,20 @@ var HarnessDaemon = class {
         ...opts ? { opts } : {},
         projectMode,
         buffer: this.liveActivity,
-        persist: (item) => this.publishBusEvents([item]),
-        broadcast: (item) => {
-          this.swarm.observeBus([item]);
+        persist: (item2) => this.publishBusEvents([item2]),
+        broadcast: (item2) => {
+          this.swarm.observeBus([item2]);
+          const owner = this.eventProjectId(item2.payload);
+          if (owner !== null)
+            this.activityFeed.record(owner, item2.type, item2.payload);
           this.broadcastEvents([
             {
               seq: this.latestSeq(),
-              id: crypto24.randomUUID(),
-              type: item.type,
-              payload: item.payload,
+              id: crypto25.randomUUID(),
+              type: item2.type,
+              payload: item2.payload,
               ephemeral: true,
-              projectId: this.eventProjectId(item.payload)
+              projectId: this.eventProjectId(item2.payload)
             }
           ]);
         }
@@ -83032,14 +85994,21 @@ var HarnessDaemon = class {
   }
   publishDiscoveryEvents(events) {
     this.swarm.observeBus(events);
+    for (const item2 of events) {
+      const projectId = this.eventProjectId(item2.payload);
+      if (projectId === null)
+        continue;
+      this.sectionPublisher.mark(projectId, sectionsForEvent(item2.type));
+      this.activityFeed.record(projectId, item2.type, item2.payload);
+    }
     const bundle2 = this.bundle;
     if (!bundle2 || events.length === 0)
       return;
     if (bundle2.project.mode !== "readwrite") {
       const ephemeral = [];
-      for (const item of events) {
-        if (item.type === "pipeline.failed" || item.type === "pipeline.reopen_discovery") {
-          const projectId = typeof item.payload.projectId === "string" ? item.payload.projectId : "";
+      for (const item2 of events) {
+        if (item2.type === "pipeline.failed" || item2.type === "pipeline.reopen_discovery") {
+          const projectId = typeof item2.payload.projectId === "string" ? item2.payload.projectId : "";
           try {
             this.liveActivity.failRunning(projectId);
           } catch {
@@ -83047,55 +86016,55 @@ var HarnessDaemon = class {
         }
         ephemeral.push({
           seq: this.latestSeq(),
-          id: crypto24.randomUUID(),
-          type: item.type,
-          payload: item.payload,
+          id: crypto25.randomUUID(),
+          type: item2.type,
+          payload: item2.payload,
           ephemeral: true,
-          projectId: this.eventProjectId(item.payload)
+          projectId: this.eventProjectId(item2.payload)
         });
       }
       this.broadcastEvents(ephemeral);
       return;
     }
-    const isHeartbeat = (item) => item.type === "pipeline.stage" && item.payload.status === "running" || item.type === "pipeline.activity";
+    const isHeartbeat = (item2) => item2.type === "pipeline.stage" && item2.payload.status === "running" || item2.type === "pipeline.activity";
     const heartbeats = events.filter(isHeartbeat);
     if (heartbeats.length > 0) {
-      this.broadcastEvents(heartbeats.map((item) => ({
+      this.broadcastEvents(heartbeats.map((item2) => ({
         seq: this.latestSeq(),
-        id: crypto24.randomUUID(),
-        type: item.type,
-        payload: item.payload,
+        id: crypto25.randomUUID(),
+        type: item2.type,
+        payload: item2.payload,
         ephemeral: true,
-        projectId: this.eventProjectId(item.payload)
+        projectId: this.eventProjectId(item2.payload)
       })));
-      events = events.filter((item) => !isHeartbeat(item));
+      events = events.filter((item2) => !isHeartbeat(item2));
       if (events.length === 0)
         return;
     }
     const stored = [];
-    for (const item of events) {
-      if (item.type === "pipeline.stage" || item.type === "pipeline.failed" || item.type === "pipeline.reopen_discovery") {
+    for (const item2 of events) {
+      if (item2.type === "pipeline.stage" || item2.type === "pipeline.failed" || item2.type === "pipeline.reopen_discovery") {
         try {
-          if (item.type === "pipeline.stage")
-            this.liveActivity.applyPipelineStage(item.payload);
+          if (item2.type === "pipeline.stage")
+            this.liveActivity.applyPipelineStage(item2.payload);
           else {
-            const projectId2 = typeof item.payload.projectId === "string" ? item.payload.projectId : "";
+            const projectId2 = typeof item2.payload.projectId === "string" ? item2.payload.projectId : "";
             this.liveActivity.failRunning(projectId2);
           }
         } catch {
         }
       }
-      const id = crypto24.randomUUID();
+      const id = crypto25.randomUUID();
       const rev = this.rev;
       const createdAt = Date.now();
-      const subject = typeof item.payload.workItemId === "string" ? item.payload.workItemId : M1_PROJECT_ID;
-      const projectId = this.eventProjectId(item.payload);
+      const subject = typeof item2.payload.workItemId === "string" ? item2.payload.workItemId : M1_PROJECT_ID;
+      const projectId = this.eventProjectId(item2.payload);
       const receipt = bundle2.queue.submitOperationSync({
         opId: `outbox-${id}`,
         kind: "append_outbox",
-        request: { id, type: item.type, rev },
+        request: { id, type: item2.type, rev },
         execute: () => {
-          const appended = bundle2.outbox.appendEvent({ id, type: item.type, subject, rev, payload: item.payload, createdAt }, ["ui_projection"]);
+          const appended = bundle2.outbox.appendEvent({ id, type: item2.type, subject, rev, payload: item2.payload, createdAt }, ["ui_projection"]);
           if (projectId !== null) {
             bundle2.stateDb.prepare("INSERT OR REPLACE INTO outbox_project(seq, project_id) VALUES (?, ?)").run(Number(appended.seq), projectId);
           }
@@ -83107,16 +86076,16 @@ var HarnessDaemon = class {
         seq: receipt.result.seq,
         id: receipt.result.id,
         type: receipt.result.type,
-        payload: item.payload,
+        payload: item2.payload,
         projectId
       });
     }
-    if (events.some((item) => item.type.startsWith("build.") || item.type.startsWith("pipeline."))) {
+    if (events.some((item2) => item2.type.startsWith("build.") || item2.type.startsWith("pipeline."))) {
       const runtime = this.projectRuntime?.activeProject();
       if (runtime) {
         try {
-          const projection = readBoardProjection(asSqlDb(runtime.stateDb));
-          const id = crypto24.randomUUID();
+          const projection = readBoardProjection(asSqlDb(runtime.stateDb), this.buildCoordinator?.boardLive(runtime.projectId) ?? {});
+          const id = crypto25.randomUUID();
           const receipt = bundle2.queue.submitOperationSync({
             opId: `outbox-${id}`,
             kind: "append_outbox",
@@ -83157,7 +86126,7 @@ var HarnessDaemon = class {
   insertEvent(type) {
     const bundle2 = this.requireBundle();
     const view = this.task.view(this.windowCount());
-    const id = crypto24.randomUUID();
+    const id = crypto25.randomUUID();
     const rev = this.rev;
     const createdAt = Date.now();
     const receipt = bundle2.queue.submitOperationSync({
@@ -83370,11 +86339,11 @@ var HarnessDaemon = class {
       pid: process.pid,
       pipe: this.opts.pipePath,
       daemonVersion: this.opts.daemonVersion,
-      profile: path112.resolve(this.opts.profileDir),
+      profile: path118.resolve(this.opts.profileDir),
       electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE === "1",
       readers: this.bundle?.readers.size ?? 0
     };
-    fs74.writeFileSync(readyFilePath(this.opts.profileDir), JSON.stringify(body));
+    fs79.writeFileSync(readyFilePath(this.opts.profileDir), JSON.stringify(body));
   }
   requireState() {
     return this.requireBundle().stateDb;
@@ -83453,7 +86422,7 @@ var HarnessDaemon = class {
     return {
       foregroundProjectId: runtime.foregroundProjectId(),
       m1Degraded: this.m1DegradedMessage,
-      projects: summarizeProjects({
+      projects: withArchived(broker2, summarizeProjects({
         records: broker2.listProjects(),
         profileDir: this.opts.profileDir,
         foregroundProjectId: runtime.foregroundProjectId(),
@@ -83477,11 +86446,13 @@ var HarnessDaemon = class {
               title: project.title,
               workers: context?.build.activeSessions.size ?? 0,
               building: context?.build.isRunning ?? false,
+              planning: context?.pipeline.isRunning() ?? false,
+              lastBuild: context?.build.lastCrash ? "failed" : context?.build.lastRunResult?.status ?? null,
               spentMicroUsd: gateway ? gateway.spentMicroUsd() : null
             };
           });
         }
-      })
+      }))
     };
   }
   /** `projects.setForeground {projectId}`: a pure switch. Work in every other project keeps running. */
@@ -83560,11 +86531,11 @@ var HarnessDaemon = class {
   }
   log(level, msg, fields = {}) {
     const file = logFilePath(this.opts.profileDir);
-    fs74.mkdirSync(path112.dirname(file), { recursive: true });
+    fs79.mkdirSync(path118.dirname(file), { recursive: true });
     const token = this.token;
     const raw = JSON.stringify({ ts: Date.now(), level, msg, ...fields });
     const line = token.length > 0 ? raw.replaceAll(token, "[redacted]") : raw;
-    fs74.appendFileSync(file, `${line}
+    fs79.appendFileSync(file, `${line}
 `);
   }
 };
@@ -83574,6 +86545,7 @@ function summaryInvalidatingEvent(type) {
 function isResumeStage(value) {
   return value === "discovery" || value === "spec_expansion" || value === "research" || value === "architecture" || value === "planning" || value === "plan_preview" || value === "coding";
 }
+var READ_ONLY_METHOD = /(\.(get|list|status|summary|tail|since|url|readiness|explain|ping|probe|detail)|^(connections|diagnostics|host|links)\..*)$/;
 var RpcError = class extends Error {
   code;
   constructor(code, message) {
@@ -83583,7 +86555,7 @@ var RpcError = class extends Error {
   }
 };
 function isProtocol(value) {
-  return SUPPORTED_PROTOCOLS.some((item) => item === value);
+  return SUPPORTED_PROTOCOLS.some((item2) => item2 === value);
 }
 function errorCode3(error) {
   if (error && typeof error === "object" && "code" in error)
@@ -83592,17 +86564,17 @@ function errorCode3(error) {
 }
 async function clearStalePipe(pipePath) {
   try {
-    await fs74.promises.stat(pipePath);
+    await fs79.promises.stat(pipePath);
   } catch {
     return;
   }
   if (await pipeAcceptsConnections(pipePath))
     throw new PipeInUseError(pipePath);
-  await fs74.promises.unlink(pipePath);
+  await fs79.promises.unlink(pipePath);
 }
 function pipeAcceptsConnections(pipePath) {
   return new Promise((resolve) => {
-    const socket = net8.connect(pipePath);
+    const socket = net9.connect(pipePath);
     const timer = setTimeout(() => {
       socket.destroy();
       resolve(false);
@@ -83629,6 +86601,9 @@ function readChatThreadId(value) {
   const trimmed = value.trim();
   return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : null;
 }
+function withArchived(broker2, rows) {
+  return rows.map((row) => ({ ...row, archived: broker2.isProjectArchived(row.projectId) }));
+}
 function paramsWithOperation(record) {
   const params2 = record.params;
   const operation = record.op_id;
@@ -83653,13 +86628,13 @@ function delay8(ms) {
     setTimeout(resolve, ms);
   });
 }
-function parseDiffText(text8) {
+function parseDiffText(text10) {
   const hunks = [];
   let file = "";
   let insertions = 0;
   let deletions = 0;
   let current = null;
-  for (const line of text8.split(/\r?\n/)) {
+  for (const line of text10.split(/\r?\n/)) {
     if (line.startsWith("+++ b/")) {
       file = line.slice(6).trim();
       continue;
@@ -83734,7 +86709,7 @@ var LAST_FATAL_FILE = "harnessd-last-fatal.json";
 function describeHolders(profileDir) {
   const holders = {};
   try {
-    const ready = JSON.parse(fs75.readFileSync(readyFilePath(profileDir), "utf8"));
+    const ready = JSON.parse(fs80.readFileSync(readyFilePath(profileDir), "utf8"));
     if (typeof ready.pid === "number") {
       holders.readyPid = ready.pid;
       holders.readyPidAlive = isProcessAlive(ready.pid);
@@ -83757,7 +86732,7 @@ function recordStartupFailure(profileDir, error, env = process.env) {
     code: err.code,
     profile: profileDir,
     pipe: defaultPipePath(env),
-    daemonVersion: text7(env.EF_HARNESS_DAEMON_VERSION, buildStamp()),
+    daemonVersion: text9(env.EF_HARNESS_DAEMON_VERSION, buildStamp()),
     ...describeHolders(profileDir)
   });
 }
@@ -83779,12 +86754,12 @@ function appendFatal(profileDir, kind, err, extra) {
   })}
 `;
   try {
-    const logs = path113.join(profileDir, "logs");
-    fs75.mkdirSync(logs, { recursive: true });
-    fs75.appendFileSync(path113.join(logs, "harnessd.jsonl"), line);
-    fs75.appendFileSync(path113.join(logs, "harnessd-fatal.log"), line);
+    const logs = path119.join(profileDir, "logs");
+    fs80.mkdirSync(logs, { recursive: true });
+    fs80.appendFileSync(path119.join(logs, "harnessd.jsonl"), line);
+    fs80.appendFileSync(path119.join(logs, "harnessd-fatal.log"), line);
     if (kind !== "process_exit_nonzero") {
-      fs75.writeFileSync(path113.join(profileDir, LAST_FATAL_FILE), JSON.stringify({ ts: Date.now(), pid: process.pid, kind, code: extra?.code, message: err.message }));
+      fs80.writeFileSync(path119.join(profileDir, LAST_FATAL_FILE), JSON.stringify({ ts: Date.now(), pid: process.pid, kind, code: extra?.code, message: err.message }));
     }
   } catch {
   }
@@ -83792,11 +86767,11 @@ function appendFatal(profileDir, kind, err, extra) {
 function loopbackModelGateway(env, profileDir) {
   if (env.EF_HARNESS_TEST_LOOPBACK_OPENAI !== "1")
     return void 0;
-  const chatUrl = text7(env.EF_HARNESS_CHAT_BASE_URL, "");
+  const chatUrl = text9(env.EF_HARNESS_CHAT_BASE_URL, "");
   if (chatUrl.length === 0)
     return void 0;
   return createModelGateway({
-    telemetry: TelemetryDb6.open({ filePath: path113.join(profileDir, "telemetry-loopback.db") }),
+    telemetry: TelemetryDb6.open({ filePath: path119.join(profileDir, "telemetry-loopback.db") }),
     projectId: "m1",
     providerOverride: { provider: "openai", apiKey: "sk-test-loopback-0001", customBaseUrl: chatUrl }
   });
@@ -83808,7 +86783,7 @@ function optionsFromEnv(env = process.env) {
     profileDir,
     pipePath: defaultPipePath(env, process.platform, (message) => appendWarning(profileDir, "pipe_path_normalised", message)),
     ...loopback === void 0 ? {} : { modelGateway: loopback },
-    daemonVersion: text7(env.EF_HARNESS_DAEMON_VERSION, buildStamp()),
+    daemonVersion: text9(env.EF_HARNESS_DAEMON_VERSION, buildStamp()),
     // Unset, the tier is detected at startup (see sandbox.status). Setting it only overrides the simulated task's label.
     ...env.EF_HARNESS_SANDBOX_TIER ? { sandboxTier: env.EF_HARNESS_SANDBOX_TIER } : {},
     sandboxProbeTimeoutMs: numberEnv(env.EF_HARNESS_SANDBOX_PROBE_TIMEOUT_MS, DEFAULT_SANDBOX_PROBE_TIMEOUT_MS),
@@ -83818,7 +86793,7 @@ function optionsFromEnv(env = process.env) {
     handshakeMs: numberEnv(env.EF_HARNESS_HANDSHAKE_MS, 5e3),
     simTask: env.EF_HARNESS_SIM_TASK === "1",
     simStepMs: numberEnv(env.EF_HARNESS_SIM_STEP_MS, 50),
-    diffNote: text7(env.EF_HARNESS_DIFF_NOTE, "worker note: grouped print rows"),
+    diffNote: text9(env.EF_HARNESS_DIFF_NOTE, "worker note: grouped print rows"),
     largeDiffBytes: numberEnv(env.EF_HARNESS_LARGE_DIFF_BYTES, 0),
     // EF_HARNESS_PROBE_ON_STARTUP=0 skips the sandbox worker probe (system-tier harness tests only).
     ...env.EF_HARNESS_PROBE_ON_STARTUP === "0" ? { probeOnStartup: false } : {},
@@ -83881,7 +86856,7 @@ function scheduleVaultWarmStart(profileDir, platform = process.platform) {
   if (platform !== "win32")
     return;
   setTimeout(() => {
-    vault2.sharedDpapiMaterialStore(path113.join(profileDir, "vault")).warm().catch((error) => {
+    vault3.sharedDpapiMaterialStore(path119.join(profileDir, "vault")).warm().catch((error) => {
       logWarmStartFailure(profileDir, error);
     });
   }, 0);
@@ -83891,14 +86866,14 @@ function logWarmStartFailure(profileDir, error) {
 }
 function appendWarning(profileDir, msg, message) {
   try {
-    const logs = path113.join(profileDir, "logs");
-    fs75.mkdirSync(logs, { recursive: true });
-    fs75.appendFileSync(path113.join(logs, "harnessd.jsonl"), `${JSON.stringify({ ts: Date.now(), level: "warn", msg, pid: process.pid, message })}
+    const logs = path119.join(profileDir, "logs");
+    fs80.mkdirSync(logs, { recursive: true });
+    fs80.appendFileSync(path119.join(logs, "harnessd.jsonl"), `${JSON.stringify({ ts: Date.now(), level: "warn", msg, pid: process.pid, message })}
 `);
   } catch {
   }
 }
-function text7(value, fallback) {
+function text9(value, fallback) {
   return value && value.length > 0 ? value : fallback;
 }
 function numberEnv(value, fallback) {
@@ -83915,14 +86890,14 @@ function reportMainFailure(error, env = process.env) {
   const profile = env.EF_HARNESS_PROFILE && env.EF_HARNESS_PROFILE.length > 0 ? env.EF_HARNESS_PROFILE : defaultProfileDir(env);
   recordStartupFailure(profile, error, env);
   try {
-    fs75.mkdirSync(profile, { recursive: true });
-    fs75.appendFileSync(path113.join(profile, "harnessd-fatal.log"), `${message}
+    fs80.mkdirSync(profile, { recursive: true });
+    fs80.appendFileSync(path119.join(profile, "harnessd-fatal.log"), `${message}
 `);
   } catch {
   }
   process.exitCode = 1;
 }
-var entry = process.argv[1] ? path113.resolve(process.argv[1]) : "";
+var entry = process.argv[1] ? path119.resolve(process.argv[1]) : "";
 if (entry.length > 0 && (entry === harnessdEntryPath() || /harnessd-main\.(ts|js)$/.test(entry))) {
   main().catch((error) => reportMainFailure(error));
 }

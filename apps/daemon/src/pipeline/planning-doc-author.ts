@@ -110,6 +110,7 @@ async function askDocument(
   instruction: string,
   args: AuthorDesignDocumentsInput,
   revising: boolean,
+  part: { readonly index: number; readonly total: number },
 ): Promise<string> {
   const result = await session.ask({
     instruction,
@@ -119,6 +120,8 @@ async function askDocument(
     expectJson: false,
     stage: "planning",
     activityLabel: `${revising ? "Revising" : "Writing"} · ${spec.path}`,
+    part,
+    attempt: revising ? 2 : 1,
     ...(spec.featureId !== undefined ? { feature: spec.featureId } : {}),
     ...(args.signal !== undefined ? { signal: args.signal } : {}),
   });
@@ -234,7 +237,7 @@ export async function authorDesignDocuments(
     const knownPaths = collectKnownPaths(spec.facts.paths);
     const validateOpts = knownPaths.size > 0 ? { knownPaths } : undefined;
     try {
-      const first = await askDocument(child, spec, designDocumentInstruction(spec), args, false);
+      const first = await askDocument(child, spec, designDocumentInstruction(spec), args, false, position);
       let validation = validateDesignDocument(spec.kind, first, validateOpts);
       if (!validation.ok) {
         args.onLog?.("info", "planning.docs.repair", {
@@ -247,6 +250,7 @@ export async function authorDesignDocuments(
           designDocumentRepairInstruction(validation.problems),
           args,
           true,
+          position,
         );
         validation = validateDesignDocument(spec.kind, second, validateOpts);
       }

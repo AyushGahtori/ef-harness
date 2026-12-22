@@ -1,62 +1,55 @@
+import { runStatus } from "../shell/run-status.js";
 import { memo, useMemo, useState } from "react";
+import { ActionButton } from "./ActionButton.js";
+import { planChecks } from "./plan-checks.js";
+import { PlanControls } from "./PlanControls.js";
+import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
 import { isOpenDecisionNode } from "../canvas/categories.js";
 
+import { ErrorCard } from "./ErrorCard.js";
+import type { CenterTabId } from "../shell/types.js";
+
 interface SpecPlanPanelProps {
   readonly view: DaemonView;
-  readonly onCommand: (command: string) => void;
+  readonly onCommand: (command: DashboardCommand) => void;
+  readonly onOpenCanvas: () => void;
+  readonly onSelectTab: (tab: CenterTabId) => void;
 }
 
-export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: SpecPlanPanelProps) {
+export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOpenCanvas, onSelectTab }: SpecPlanPanelProps) {
   const [subView, setSubView] = useState<"overview" | "diagnostics">("overview");
   const plan = view.plan ?? null;
   const preview = view.planPreview ?? null;
   const arch = useMemo(() => parseArchitecturePayload(view.architecture ?? null), [view.architecture]);
 
-  const tasks = useMemo(() => {
-    if (plan && plan.tasks.length > 0) return plan.tasks;
-    return (arch?.nodes ?? [])
-      .filter((n) => n.kind === "task")
-      .map((n) => ({
-        taskId: n.id,
-        band: "wave1" as const,
-        title: n.title || n.id,
-        featureId: n.feature ?? "Core",
-        level: "Mid",
-        writeScope: [] as readonly string[],
-      }));
-  }, [plan, arch]);
+  // Only the compiled plan has tasks. Before it exists nothing is guessed from the architecture.
+  const tasks = useMemo(() => plan?.tasks ?? [], [plan]);
+  const architectureParts = arch?.nodes.length ?? 0;
 
-  const features = useMemo(() => {
-    if (plan && plan.features.length > 0) {
-      return plan.features.map((f) => ({
+  const features = useMemo(
+    () =>
+      (plan?.features ?? []).map((f) => ({
         id: f.id,
         title: f.title,
         summary: f.dependsOn.length > 0 ? `Depends on: ${f.dependsOn.join(", ")}` : "Independent feature",
         taskCount: tasks.filter((t) => t.featureId === f.id).length,
-      }));
-    }
-    const archFeatures = (arch?.nodes ?? []).filter((n) => n.kind === "feature");
-    return archFeatures.map((f) => ({
-      id: f.id,
-      title: f.title || f.id,
-      summary: f.text?.slice(0, 90) || "Architecture feature",
-      taskCount: tasks.filter((t) => t.featureId === f.id).length,
-    }));
-  }, [plan, arch, tasks]);
+      })),
+    [plan, tasks],
+  );
 
   const openQuestions = useMemo(() => (arch?.nodes ?? []).filter(isOpenDecisionNode), [arch]);
   const exportedFiles = plan?.exportedFiles ?? [];
-  const invalidChecks = useMemo(() => {
-    const rawPreview = preview?.preview as { invalidChecks?: readonly { checkId: string; entryPoint: string; reason: string }[] } | null | undefined;
-    return Array.isArray(rawPreview?.invalidChecks) ? rawPreview.invalidChecks : [];
-  }, [preview]);
+  const checks = planChecks(preview?.preview ?? null, plan?.traceabilityPassed ?? null);
+  const invalidChecks = checks.state === "problems" ? checks.invalid : [];
 
   const currentPreset = preview?.preset ?? "Balanced";
   const taskCount = preview?.available ? preview.taskCount : tasks.length;
+  // Without a compiled plan the counts are unknown, not zero.
+  const compiled = preview?.available === true || tasks.length > 0;
   const peakWorkers = preview?.peakWorkers ?? null;
-  const estimatedCost = preview?.plannedCostLabel ?? (taskCount > 0 ? "Pending forecast" : "—");
+  const estimatedCost = preview?.plannedCostLabel ?? "—";
   const wallClock = preview?.wallClockLabel ?? "—";
   const paperworkCap = preview?.paperworkCapPercent !== null && preview?.paperworkCapPercent !== undefined
     ? `${String(preview.paperworkCapPercent)}%`
@@ -71,29 +64,11 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
     view.sandboxStatus?.tier === "none" &&
     !view.sandboxStatus.unsandboxedOptIn;
   const planRejected = plan?.status === "rejected";
-  const planRunning = plan?.status === "running";
+  const planRunning = view.work?.planning ?? plan?.status === "running";
   const traceabilityPassed = plan?.traceabilityPassed ?? null;
   const projectTitle = view.projectInfo?.title ?? view.project.name ?? "Project";
 
-  const statusTone = planRejected
-    ? "rose"
-    : planRunning
-      ? "cyan"
-      : invalidChecks.length > 0 || traceabilityPassed === false
-        ? "amber"
-        : preview?.available
-          ? "emerald"
-          : "indigo";
-
-  const statusText = planRejected
-    ? `Planning failed (${plan.stage})`
-    : planRunning
-      ? `Planning in progress (${plan.stage})…`
-      : approved
-        ? "Approved · Build active"
-        : preview?.available
-          ? "Plan Ready · Pending Approval"
-          : "Discovery / Planning";
+  const status = runStatus(view);
 
   return (
     <div className="ef-dash-panel" data-panel="spec-plan">
@@ -118,21 +93,20 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
               {invalidChecks.length > 0 || planRejected ? ` (${String(Math.max(invalidChecks.length, 1))})` : ""}
             </button>
           </div>
-          <span className={`ef-pill-badge ${statusTone}`}>
-            <span className={`ef-dot-live ${statusTone === "emerald" ? "" : statusTone}`} />
-            {statusText}
-          </span>
         </div>
 
         {planRejected ? (
-          <button type="button" className="ef-btn amber" onClick={() => onCommand("plan-retry")}>
+          <ActionButton view={view} command="plan-retry" onCommand={onCommand} className="ef-btn amber">
             ↻ Retry Planning
-          </button>
+          </ActionButton>
         ) : null}
       </div>
 
       {subView === "overview" ? (
         <>
+          {planRejected ? (
+            <ErrorCard view={view} title="Planning stopped" message={plan?.error ?? "Planning failed."} onCommand={onCommand} onSelectTab={onSelectTab} />
+          ) : null}
           {/* Live Status Banner */}
           <div
             className={`ef-card ${
@@ -142,18 +116,15 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
           >
             <div style={{ fontSize: 13 }}>
               {planRejected ? (
-                <>
-                  <strong style={{ color: "#fda4af" }}>Planning interrupted ({plan.stage}):</strong>{" "}
-                  {plan.error ?? "Review diagnostics and retry planning."}
-                </>
+                <strong style={{ color: "var(--efd-rose)" }}>Planning stopped at {plan.stage}.</strong>
               ) : planRunning ? (
                 <>
-                  <strong style={{ color: "#67e8f9" }}>Planning running ({plan.stage}):</strong>{" "}
+                  <strong style={{ color: "var(--efd-cyan)" }}>Planning running ({plan?.stage ?? "starting"}):</strong>{" "}
                   Generating architecture, feature plans, and verification checks for "{projectTitle}"…
                 </>
               ) : preview?.available ? (
                 <>
-                  <strong style={{ color: "#6ee7b7" }}>Ready to build:</strong>{" "}
+                  <strong style={{ color: "var(--efd-emerald)" }}>Ready to build:</strong>{" "}
                   {preview.message || `${String(taskCount)} tasks planned for "${projectTitle}".`}
                 </>
               ) : (
@@ -174,7 +145,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, marginBottom: 14 }}>
                 <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{taskCount}</div>
+                  <div className="ef-kpi-val">{compiled ? taskCount : "—"}</div>
                   <div className="ef-kpi-label">Tasks</div>
                   <div className="ef-kpi-sub">Compiled work units</div>
                 </div>
@@ -190,16 +161,16 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                 </div>
                 <div className="ef-kpi-card">
                   <div className="ef-kpi-val" style={{ fontSize: wallClock.length > 8 ? 16 : 22 }}>{wallClock}</div>
-                  <div className="ef-kpi-label">Wall Clock</div>
-                  <div className="ef-kpi-sub">Est. duration</div>
+                  <div className="ef-kpi-label">Estimated time</div>
+                  <div className="ef-kpi-sub">Start to finish</div>
                 </div>
                 <div className="ef-kpi-card">
                   <div className="ef-kpi-val">{paperworkCap}</div>
-                  <div className="ef-kpi-label">Paperwork Cap</div>
-                  <div className="ef-kpi-sub">Planning ratio</div>
+                  <div className="ef-kpi-label">Planning share of the cost</div>
+                  <div className="ef-kpi-sub">At most</div>
                 </div>
                 <div className="ef-kpi-card">
-                  <div className="ef-kpi-val">{features.length}</div>
+                  <div className="ef-kpi-val">{compiled ? features.length : "—"}</div>
                   <div className="ef-kpi-label">Features</div>
                   <div className="ef-kpi-sub">Feature modules</div>
                 </div>
@@ -231,63 +202,54 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                       type="button"
                       className={`ef-card ${active ? "glow-indigo" : ""}`}
                       style={{ textAlign: "left", padding: "9px 11px", cursor: "pointer" }}
+                      disabled={view.link?.offline === true}
                       onClick={() => onCommand(`plan-preset:${preset.id}`)}
                     >
-                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "#fff" }}>{preset.id}</div>
-                      <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>{preset.sub}</div>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--efd-text)" }}>{preset.id}</div>
+                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2 }}>{preset.sub}</div>
                     </button>
                   );
                 })}
               </div>
 
               <div
-                className={`ef-card ${
-                  traceabilityPassed === false || invalidChecks.length > 0
-                    ? "glow-amber"
-                    : traceabilityPassed === true
-                      ? "glow-emerald"
-                      : ""
-                }`}
+                className={`ef-card ${checks.state === "problems" ? "glow-amber" : checks.state === "passed" ? "glow-emerald" : ""}`}
+                data-plan-checks={checks.state}
                 style={{ padding: "11px 13px", marginBottom: 14 }}
               >
-                <div style={{ fontWeight: 600, fontSize: 12.5, color: traceabilityPassed === false ? "#fde68a" : "#6ee7b7" }}>
-                  {traceabilityPassed === true
-                    ? "✓ Traceability Verified"
-                    : traceabilityPassed === false
-                      ? "⚠ Traceability Gaps Block Build"
-                      : "Traceability Pending Compilation"}
+                <div style={{ fontWeight: 600, fontSize: 12.5, color: checks.state === "problems" ? "var(--efd-amber)" : checks.state === "passed" ? "var(--efd-emerald)" : "var(--efd-text)" }}>
+                  Plan checks: {checks.label}
                 </div>
-                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>
-                  {invalidChecks.length > 0
-                    ? `${String(invalidChecks.length)} check(s) need file path resolution — view Diagnostics.`
-                    : traceabilityPassed === true
-                      ? "Every requirement has a scoped task and independent check."
-                      : "Traceability checks run once all feature plans finish compiling."}
+                <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3 }}>
+                  {checks.state === "passed"
+                    ? "Every requirement has a task and a check."
+                    : checks.state === "problems"
+                      ? "The build is blocked until these are fixed. Open the check details."
+                      : "Checks run once every feature has been planned."}
                 </div>
               </div>
 
               {needsSandboxOptIn ? (
                 <div className="ef-card glow-amber" style={{ padding: "10px 12px", marginBottom: 12 }}>
-                  <div style={{ fontSize: 12, color: "#fde68a", marginBottom: 8 }}>
-                    No isolated container sandbox detected on Windows host. Enable unsandboxed local execution to start:
+                  <div style={{ fontSize: 12, color: "var(--efd-amber)", marginBottom: 8 }}>
+                    This computer has no isolated container for builds. To start, allow the build to run on this computer without isolation:
                   </div>
-                  <button type="button" className="ef-btn amber" onClick={() => onCommand("sandbox-opt-in")}>
-                    Allow Unsandboxed Build (Local Dev)
-                  </button>
+                  <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} className="ef-btn amber">
+                    Run on this computer without isolation
+                  </ActionButton>
                 </div>
               ) : null}
 
-              <button
-                type="button"
+              <ActionButton
+                view={view}
+                command="plan-approve-start"
+                onCommand={onCommand}
                 className="ef-btn primary-emerald"
                 disabled={approved || needsSandboxOptIn || !preview?.available}
                 style={{ width: "100%", padding: "11px 16px", fontSize: 13.5 }}
-                onClick={() => onCommand("plan-approve-start")}
               >
-                {approved
-                  ? "✓ Build Approved & Running"
-                  : `▶ START BUILD — Approve & Execute ${String(taskCount)} Tasks`}
-              </button>
+                {approved ? "✓ Plan approved" : compiled ? `▶ START BUILD — Approve & Execute ${String(taskCount)} Tasks` : "▶ START BUILD"}
+              </ActionButton>
 
               <div
                 style={{
@@ -297,32 +259,32 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                   marginTop: 10,
                   padding: "9px 11px",
                   borderRadius: 9,
-                  background: "#0d1119",
-                  border: "1px solid rgba(148,163,184,0.14)",
+                  background: "var(--efd-bg-inset)",
+                  border: "1px solid var(--efd-border)",
                   fontSize: 12,
-                  color: "#cbd5e1",
+                  color: "var(--efd-text)",
                 }}
               >
                 <span>
-                  🛡 Sandbox tier: <strong>{view.sandboxStatus?.tier ?? "host-worktree"}</strong>
-                  {view.sandboxStatus?.unsandboxedOptIn ? " (local opt-in enabled)" : ""}
+                  🛡 Build isolation: <strong title={`Sandbox tier: ${view.sandboxStatus?.tier ?? "unknown"}`}>{view.sandboxStatus?.tier ?? "Not checked yet"}</strong>
+                  {view.sandboxStatus?.unsandboxedOptIn ? " (running on this computer without isolation is allowed)" : ""}
                 </span>
                 {view.sandboxStatus?.tier === "none" && !view.sandboxStatus.unsandboxedOptIn ? (
-                  <button type="button" className="ef-btn" style={{ padding: "3px 9px", fontSize: 11 }} onClick={() => onCommand("sandbox-opt-in")}>
+                  <ActionButton view={view} command="sandbox-opt-in" onCommand={onCommand} style={{ padding: "3px 9px", fontSize: 12 }}>
                     Enable
-                  </button>
+                  </ActionButton>
                 ) : null}
               </div>
             </div>
 
             {/* Right Card: Feature Breakdown, First Tasks & Exported Files */}
             <div className="ef-card">
-              <div className="ef-section-kicker">FEATURE BREAKDOWN &amp; TRACEABILITY</div>
-              <h3 className="ef-section-title">Planned Features ({features.length})</h3>
+              <div className="ef-section-kicker">FEATURES AND REQUIREMENTS</div>
+              <h3 className="ef-section-title">Planned Features{compiled ? ` (${String(features.length)})` : ""}</h3>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 7, marginBottom: 16 }}>
                 {features.length === 0 ? (
-                  <p style={{ fontSize: 12.5, color: "#94a3b8", margin: 0 }}>No features compiled yet.</p>
+                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>No features compiled yet.</p>
                 ) : (
                   features.map((feat) => (
                     <div
@@ -334,13 +296,13 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                         gap: 10,
                         padding: "9px 11px",
                         borderRadius: 9,
-                        background: "#0d1119",
-                        border: "1px solid rgba(148,163,184,0.1)",
+                        background: "var(--efd-bg-inset)",
+                        border: "1px solid var(--efd-border)",
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "#eef2ff" }}>{feat.title}</div>
-                        <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--efd-text)" }}>{feat.title}</div>
+                        <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {feat.summary}
                         </div>
                       </div>
@@ -350,7 +312,21 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                 )}
               </div>
 
-              <div className="ef-section-kicker">First Tasks Sequence ({tasks.length} total)</div>
+              {tasks.length === 0 ? (
+                <div data-no-plan="true" style={{ marginBottom: 12 }}>
+                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: "0 0 8px" }}>
+                    {architectureParts > 0
+                      ? `No plan yet. The architecture has ${String(architectureParts)} part${architectureParts === 1 ? "" : "s"}.`
+                      : "No plan yet."}
+                  </p>
+                  {architectureParts > 0 ? (
+                    <button type="button" className="ef-btn" onClick={onOpenCanvas}>
+                      Open Canvas
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="ef-section-kicker">First Tasks Sequence{compiled ? ` (${String(tasks.length)} total)` : ""}</div>
               <div className="ef-code-box" style={{ marginTop: 6, maxHeight: 190, overflowY: "auto" }}>
                 {tasks.length === 0
                   ? "No compiled tasks yet."
@@ -358,10 +334,10 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                       const scope = t.writeScope.length > 0 ? t.writeScope.join(", ") : "scoped files";
                       return (
                         <div key={t.taskId} style={{ padding: "2px 0" }}>
-                          <span style={{ color: "#67e8f9" }}>{String(idx + 1).padStart(2, "0")}</span>{" "}
-                          <span style={{ color: "#a5b4fc" }}>[{t.level}]</span>{" "}
+                          <span style={{ color: "var(--efd-cyan)" }}>{String(idx + 1).padStart(2, "0")}</span>{" "}
+                          <span style={{ color: "var(--efd-indigo)" }}>[{t.level}]</span>{" "}
                           <strong>{t.title}</strong>{" "}
-                          <span style={{ color: "#64748b" }}>→ {scope}</span>
+                          <span style={{ color: "var(--efd-text-dim)" }}>→ {scope}</span>
                         </div>
                       );
                     })}
@@ -372,7 +348,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                   <div className="ef-section-kicker">Exported Plan Artifacts ({exportedFiles.length})</div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 4 }}>
                     {exportedFiles.slice(0, 8).map((file) => (
-                      <span key={file} className="ef-pill-badge" style={{ fontFamily: "var(--efd-mono)", fontSize: 10.5 }}>
+                      <span key={file} className="ef-pill-badge" style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>
                         {file}
                       </span>
                     ))}
@@ -381,6 +357,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
               ) : null}
             </div>
           </div>
+          <PlanControls view={view} onCommand={onCommand} />
         </>
       ) : (
         <div className="ef-grid-2">
@@ -389,28 +366,33 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
             <h3 className="ef-section-title">Requirements &amp; Check Diagnostics</h3>
             {planRejected ? (
               <div className="ef-card glow-rose" style={{ marginBottom: 12, padding: 12 }}>
-                <div style={{ fontWeight: 600, color: "#fda4af", fontSize: 12.5 }}>Planning Failure ({plan.stage})</div>
-                <div style={{ fontSize: 12, color: "#fecdd3", marginTop: 4 }}>{plan.error ?? "Unknown planning failure"}</div>
+                <div style={{ fontWeight: 600, color: "var(--efd-rose)", fontSize: 12.5 }}>Planning Failure ({plan.stage})</div>
+                <div style={{ fontSize: 12, color: "var(--efd-rose)", marginTop: 4 }}>{plan.error ?? "Unknown planning failure"}</div>
               </div>
             ) : null}
-            {invalidChecks.length > 0 ? (
+            {checks.state === "problems" ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+                {traceabilityPassed === false ? (
+                  <div className="ef-card glow-amber" style={{ padding: 10, fontSize: 12, color: "var(--efd-text)" }}>
+                    A requirement has no task or no check.
+                  </div>
+                ) : null}
                 {invalidChecks.map((gap) => (
                   <div key={gap.checkId} className="ef-card glow-amber" style={{ padding: 10 }}>
-                    <strong style={{ fontSize: 12.5, color: "#fde68a" }}>{gap.checkId}</strong>
-                    <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 3 }}>{gap.reason}</div>
+                    <strong style={{ fontSize: 12.5, color: "var(--efd-amber)" }}>{gap.checkId}</strong>
+                    <div style={{ fontSize: 12, color: "var(--efd-text)", marginTop: 3 }}>{gap.reason}</div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 12.5, color: "#6ee7b7", marginBottom: 12 }}>
-                ✓ All active unit checks pass entry-point validation.
+              <div className={`ef-card ${checks.state === "passed" ? "glow-emerald" : ""}`} style={{ padding: 12, fontSize: 12.5, color: checks.state === "passed" ? "var(--efd-emerald)" : "var(--efd-text)", marginBottom: 12 }}>
+                Plan checks: {checks.label}
               </div>
             )}
             <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="ef-btn amber" onClick={() => onCommand("plan-retry")}>
+              <ActionButton view={view} command="plan-retry" onCommand={onCommand} className="ef-btn amber">
                 ↻ Retry Planning
-              </button>
+              </ActionButton>
               <button type="button" className="ef-btn" onClick={() => setSubView("overview")}>
                 Back to Plan Preview
               </button>
@@ -421,7 +403,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
             <div className="ef-section-kicker">UNSETTLED QUESTIONS ({openQuestions.length})</div>
             <h3 className="ef-section-title">Open Decisions</h3>
             {openQuestions.length === 0 ? (
-              <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 12.5, color: "#6ee7b7" }}>
+              <div className="ef-card glow-emerald" style={{ padding: 12, fontSize: 12.5, color: "var(--efd-emerald)" }}>
                 No unsettled questions blocking this plan.
               </div>
             ) : (
@@ -435,7 +417,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand }: Sp
                       alignItems: "center",
                       padding: "8px 11px",
                       borderRadius: 8,
-                      background: "#0d1119",
+                      background: "var(--efd-bg-inset)",
                       border: "1px solid rgba(251,191,36,0.28)",
                       fontSize: 12.5,
                     }}

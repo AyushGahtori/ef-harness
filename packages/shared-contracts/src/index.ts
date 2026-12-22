@@ -831,3 +831,17 @@ export type {
 } from "./combination/index.js";
 
 export * from "./swarm-events.js";
+
+// Live screen updates.
+export { PATCH_SECTIONS, STATE_PATCH_EVENT, StatePatchSchema, GovernorSectionSchema, NeedsSectionSchema } from "./packets/index.js";
+export type { PatchSection, StatePatch, GovernorSection, NeedsSection, NeedsPermission, NeedsQuestion } from "./packets/index.js";
+
+// Plain words for a run.
+export { activityLine, describeActivity, failureHint, formatElapsed, stepName, IGNORED_ACTIVITY_EVENTS } from "./activity-text.js";
+export { ACTIVITY_ITEM_EVENT, ActivityItemSchema, ACTIVITY_STAGES, ACTIVITY_KINDS, ACTIVITY_STATUSES } from "./packets/index.js";
+export type { ActivityItem, ActivityDraft } from "./packets/index.js";
+export {
+  OPENCODE_BUILD_MAX_VERSION,
+  OPENCODE_BUILD_MIN_VERSION,
+  OPENCODE_CHAT_MIN_VERSION,
+} from "./opencode-versions.js";

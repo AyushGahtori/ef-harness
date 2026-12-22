@@ -331,6 +331,10 @@ export const ModelRoutingSnapshotSectionSchema = z
     spentMicroUsd: nonNegativeIntSchema,
     reservedMicroUsd: nonNegativeIntSchema,
     capMicroUsd: nonNegativeIntSchema,
+    /** Roles the person routed to a chosen backend in Connections; that model is used instead of `roles[role]`. */
+    routes: z
+      .record(z.string().max(64), z.object({ kind: z.string().max(16), id: z.string().max(64), model: z.string().max(200) }).strict())
+      .optional(),
   })
   .strict();
 export type ModelRoutingSnapshotSection = z.infer<typeof ModelRoutingSnapshotSectionSchema>;

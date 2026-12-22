@@ -3,10 +3,10 @@ import { REPLAY_SPEEDS, type SwarmUi } from "../../store/swarmStore.js";
 import { formatClock } from "../format.js";
 import type { PanelActions } from "../types.js";
 
-const TEXT_1 = "#ececef";
-const TEXT_2 = "#9a9aa2";
-const BORDER = "#26262a";
-const SURFACE = "#141416";
+const TEXT_1 = "var(--text-1, #ececef)";
+const TEXT_2 = "var(--text-2, #9a9aa2)";
+const BORDER = "var(--border, #26262a)";
+const SURFACE = "var(--surface, #141416)";
 
 /**
  * The words above the scrubber. Live when the view follows the run. Otherwise the replay position, and how many live

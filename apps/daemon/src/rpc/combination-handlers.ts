@@ -26,6 +26,8 @@ export interface CombinationSqlDb {
 export interface CombinationRpcContext {
   readonly profileDir: string;
   readonly projectId: string;
+  /** The project's folder, so an audit started from a button knows what to read. */
+  readonly workspaceDir?: string;
   readonly stateDb: CombinationSqlDb;
   readonly emitOutboxEvents: CombinationOutboxEmitter;
 }
@@ -34,7 +36,8 @@ export interface AuditRadarPoint {
   readonly dimensionId: string;
   readonly label: string;
   readonly score: number;
-  readonly status: "pass" | "warn" | "fail";
+  /** "unchecked" means no check exists for this dimension, or it could not run. It is never shown as a score. */
+  readonly status: "pass" | "warn" | "fail" | "unchecked";
   readonly evidenceCount: number;
 }
 
@@ -342,20 +345,13 @@ function scanRepoForRadarAndFindings(
   runId: string,
 ): { readonly radar: readonly AuditRadarPoint[]; readonly findings: readonly CombinationFinding[] } {
   const findings: CombinationFinding[] = [];
-  let pkgCount = 0;
   let rendererNodeHits = 0;
+  let rendererScanned = false;
 
   if (repoRoot && fs.existsSync(repoRoot)) {
-    const packagesDir = path.join(repoRoot, "packages");
-    if (fs.existsSync(packagesDir)) {
-      for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
-        if (entry.isDirectory() && fs.existsSync(path.join(packagesDir, entry.name, "package.json"))) {
-          pkgCount += 1;
-        }
-      }
-    }
     const rendererSrc = path.join(repoRoot, "apps", "renderer", "src");
     if (fs.existsSync(rendererSrc)) {
+      rendererScanned = true;
       const stack = [rendererSrc];
       while (stack.length > 0) {
         const current = stack.pop()!;
@@ -387,22 +383,17 @@ function scanRepoForRadarAndFindings(
     }
   }
 
+  // Only the renderer import rule has a check. Every other dimension says so instead of claiming a pass.
   const radar: AuditRadarPoint[] = RADAR_DIMENSIONS.map((dim) => {
-    if (dim.id === "renderer-purity" && rendererNodeHits > 0) {
-      return {
-        dimensionId: dim.id,
-        label: dim.label,
-        score: Math.max(0, 100 - rendererNodeHits * 25),
-        status: "fail",
-        evidenceCount: rendererNodeHits,
-      };
+    if (dim.id !== "renderer-purity" || !rendererScanned) {
+      return { dimensionId: dim.id, label: dim.label, score: 0, status: "unchecked", evidenceCount: 0 };
     }
     return {
       dimensionId: dim.id,
       label: dim.label,
-      score: pkgCount > 0 || !repoRoot ? 100 : 80,
-      status: pkgCount > 0 || !repoRoot ? "pass" : "warn",
-      evidenceCount: dim.id === "dag-layers" ? pkgCount : 1,
+      score: Math.max(0, 100 - rendererNodeHits * 25),
+      status: rendererNodeHits > 0 ? "fail" : "pass",
+      evidenceCount: rendererNodeHits,
     };
   });
 
@@ -481,7 +472,7 @@ function requireRun(ctx: CombinationRpcContext, params: Record<string, unknown>)
 
 function handleAuditStart(params: Record<string, unknown>, ctx: CombinationRpcContext) {
   const projectId = readString(params.projectId) ?? readString(params.project_id) ?? ctx.projectId;
-  const repoRoot = readString(params.repoRoot) ?? readString(params.repo_root) ?? "";
+  const repoRoot = readString(params.repoRoot) ?? readString(params.repo_root) ?? ctx.workspaceDir ?? "";
   const runId = readString(params.runId) ?? `combo-${crypto.randomUUID().slice(0, 8)}`;
   const now = Date.now();
 
@@ -925,11 +916,10 @@ function handleHandoffExport(params: Record<string, unknown>, ctx: CombinationRp
     llmTokensUsed: run.llmTokensUsed,
   };
   const sha256 = crypto.createHash("sha256").update(JSON.stringify(bundlePayload)).digest("hex");
-  const exportPath = readString(params.exportPath);
-  if (exportPath) {
-    fs.mkdirSync(path.dirname(exportPath), { recursive: true });
-    fs.writeFileSync(exportPath, JSON.stringify({ ...bundlePayload, sha256 }, null, 2), "utf8");
-  }
+  // Without a named file the handoff still has to land somewhere the person can open: EF's own folder.
+  const exportPath = readString(params.exportPath) ?? path.join(ctx.profileDir, "handoffs", `${handoffId}.json`);
+  fs.mkdirSync(path.dirname(exportPath), { recursive: true });
+  fs.writeFileSync(exportPath, JSON.stringify({ ...bundlePayload, sha256 }, null, 2), "utf8");
 
   ctx.stateDb
     .prepare(

@@ -111,6 +111,8 @@ export const PlanSnapshotSectionSchema = z
     error: noteSchema.nullable(),
     updatedAt: nonNegativeIntSchema.nullable(),
     failurePacketPath: pathSchema.nullable().optional(),
+    /** Set only when planning stopped on warnings the owner may accept. */
+    acceptWarnings: z.array(noteSchema).optional(),
   })
   .strict();
 export type PlanSnapshotSection = z.infer<typeof PlanSnapshotSectionSchema>;
@@ -178,7 +180,8 @@ export type RuntimeSessionSummary = z.infer<typeof RuntimeSessionSummarySchema>;
 /** Snapshot section for `sections.runtime`. */
 export const RuntimeSnapshotSectionSchema = z
   .object({
-    activeRuntime: z.enum(["opencode", "worker-loop", "none"]),
+    // Every runtime the backend can pick. Reporting a foreign tool as "worker-loop" told people EF was coding itself.
+    activeRuntime: z.enum(["opencode", "codex", "copilot", "cursor", "claude-code", "gemini", "worker-loop", "none"]),
     fallbackActive: z.boolean(),
     fallbackNotice: noteSchema.nullable(),
     binaryPath: pathSchema.nullable(),

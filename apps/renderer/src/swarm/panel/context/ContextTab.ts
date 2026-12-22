@@ -5,12 +5,12 @@ import { budgetPercent, budgetView, workerById, type BudgetView } from "../../st
 import { formatAgo } from "../format.js";
 import { WorkerChip } from "../common/WorkerChip.js";
 
-const BLUE = "#3b82f6";
-const AMBER = "#e0b44c";
-const RED = "#ef5b5b";
-const TEXT_1 = "#ececef";
-const TEXT_2 = "#9a9aa2";
-const BORDER = "#26262a";
+const BLUE = "var(--blue, #3b82f6)";
+const AMBER = "var(--amber, #e0b44c)";
+const RED = "var(--red, #ef5b5b)";
+const TEXT_1 = "var(--text-1, #ececef)";
+const TEXT_2 = "var(--text-2, #9a9aa2)";
+const BORDER = "var(--border, #26262a)";
 
 /** The bottle's breakdown, in the spec's order (§4.5). */
 export const KIND_LABEL: Readonly<Record<ContextKind, string>> = {

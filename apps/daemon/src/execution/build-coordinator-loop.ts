@@ -372,6 +372,11 @@ export async function executeBuildLoop(
       }
 
       if (admittedTasks.length > 0) {
+        self.liveCapacity = {
+          executionCap: governor.warmExecutionCap,
+          thinkingCap: governor.thinkingCap(),
+          pressure: governor.currentPressure(),
+        };
         self.emit([
           {
             type: "build.wave_scheduled",
@@ -469,7 +474,10 @@ export async function executeBuildLoop(
       ? "paused"
       : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0
         ? "failed"
-        : "completed";
+        : // Work that is waiting on a person, a budget or a hold is not finished work.
+          heldTaskIds.size > 0
+          ? "paused"
+          : "completed";
 
   // A landed task may have added a package.
   if (finalPhaseStatus === "completed") await prepareProject(self, runtime, git);
@@ -533,7 +541,8 @@ export async function executeBuildLoop(
           projectId: runtime.projectId,
           workItemId: runtime.workItemId,
           stage: "coding",
-          status: finalPhaseStatus === "completed" ? "complete" : "failed",
+          // A pause or a stop is what the person asked for, not a failure.
+          status: finalPhaseStatus === "completed" ? "complete" : finalPhaseStatus === "failed" ? "failed" : "stopped",
           elapsedMs,
         },
       },

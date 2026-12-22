@@ -409,6 +409,8 @@ export class PlanningStage {
   readonly workspaceDir: string;
   readonly modelGateway: ModelGateway | undefined;
   readonly defaultFeatureModel: PlannerOracleModel | undefined;
+  /** The features of the current run, in order, so a call can say which one of how many it is. */
+  featureOrder: readonly string[] = [];
   readonly slicer: KnowledgePacketSlicer;
   readonly now: () => number;
   readonly maxLeafTasksPerFeature: number | undefined;

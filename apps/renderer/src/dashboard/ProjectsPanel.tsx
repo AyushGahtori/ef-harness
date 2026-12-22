@@ -1,38 +1,49 @@
 import { memo, useState } from "react";
+import type { DashboardCommand } from "../shell/commands.js";
+import { projectStatus } from "../shell/run-status.js";
+import { ProjectManage } from "./ProjectManage.js";
 import type { DaemonView } from "../shell/types.js";
 import type { DashboardProjectRow } from "./types.js";
 
 interface ProjectsPanelProps {
   readonly view: DaemonView;
   readonly projects: readonly DashboardProjectRow[];
-  readonly onCommand: (command: string) => void;
+  readonly load: "loading" | "ok" | "failed";
+  readonly onCommand: (command: DashboardCommand) => void;
   readonly onOpenProject?: (projectId: string) => void;
 }
 
 const STAGES = [
-  "Discovery",
-  "Spec",
-  "Research",
-  "Architecture",
-  "Planning",
-  "Plan Ready",
-  "Building",
-  "Verifying",
-  "Complete",
+  ["discovery", "Discovery"],
+  ["spec", "Spec"],
+  ["research", "Research"],
+  ["architecture", "Architecture"],
+  ["planning", "Planning"],
+  ["plan_ready", "Plan Ready"],
+  ["building", "Building"],
+  ["verifying", "Verifying"],
+  ["complete", "Complete"],
 ] as const;
 
-function stageIndexForPhase(phase: string): number {
-  const p = phase.toLowerCase();
-  if (p.includes("complete") || p.includes("done") || p.includes("ship")) return 8;
-  if (p.includes("verif")) return 7;
-  if (p.includes("build") || p.includes("cod")) return 6;
-  if (p.includes("ready") || p.includes("preview") || p.includes("approv")) return 5;
-  if (p.includes("plan")) return 4;
-  if (p.includes("arch")) return 3;
-  if (p.includes("research")) return 2;
-  if (p.includes("spec")) return 1;
-  return 0;
-}
+/** The stage a phase name is working on, or null when the phase does not say. */
+const PHASE_STAGE: Readonly<Record<string, string>> = {
+  discovering: "discovery",
+  spec_expansion: "spec",
+  research: "research",
+  architecture: "architecture",
+  planning: "planning",
+  plan_preview: "plan_ready",
+  building: "building",
+  verifying: "verifying",
+};
+
+const WAITING_FOR: Readonly<Record<string, string>> = {
+  question: "A question is waiting",
+  plan_ready: "The plan is ready to review",
+  build_paused: "The build is paused",
+};
+
+const money = (micro: number | null): string => (micro === null ? "—" : `$${(micro / 1_000_000).toFixed(2)}`);
 
 function relativeTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
@@ -43,44 +54,28 @@ function relativeTime(ms: number): string {
   return `${String(Math.floor(diffSec / 86400))}d ago`;
 }
 
-export const ProjectsPanel = memo(function ProjectsPanel({ view, projects, onCommand, onOpenProject }: ProjectsPanelProps) {
+export const ProjectsPanel = memo(function ProjectsPanel({ view, projects: rows, load, onCommand, onOpenProject }: ProjectsPanelProps) {
   const [subView, setSubView] = useState<"table" | "timeline">("table");
   const activeProjectId = view.projectInfo?.projectId ?? view.project.id;
-
-  const rows: readonly DashboardProjectRow[] =
-    projects.length > 0
-      ? projects
-      : [
-          {
-            projectId: activeProjectId,
-            title: view.projectInfo?.title ?? view.project.name ?? activeProjectId,
-            workspaceDir: view.projectInfo?.workspaceDir ?? "",
-            phase: view.projectInfo?.phase ?? "Discovery",
-            activeWorkers: view.workers.length,
-            building: view.run === "running",
-            foreground: true,
-            needsYou: view.inbox.filter((i) => i.bucket === "needs-you" && i.unread).length,
-            needsYouReasons: [],
-            spentMicroUsd: view.spend.active.kind === "api" ? Math.round(view.spend.active.spentUsd * 1_000_000) : 0,
-            lastActivityMs: Date.now(),
-            paused: view.run === "paused",
-          },
-        ];
-
-  const totalSpent = rows.reduce((sum, r) => sum + r.spentMicroUsd / 1_000_000, 0);
+  const spends = rows.filter((r) => r.spentMicroUsd !== null);
+  const totalSpent = spends.length === 0 ? null : spends.reduce((sum, r) => sum + (r.spentMicroUsd ?? 0), 0);
   const totalWorkers = rows.reduce((sum, r) => sum + r.activeWorkers, 0);
   const needsAttention = rows.filter((r) => r.needsYou > 0).length;
+  const open = (projectId: string) => {
+    if (onOpenProject) onOpenProject(projectId);
+    else onCommand(`projects:open:${projectId}`);
+  };
 
   return (
     <div className="ef-dash-panel" data-panel="projects">
       <div className="ef-sub-bar">
         <div>
-          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#fff" }}>
+          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "var(--efd-text)" }}>
             All Projects · {rows.length} Registered
           </h2>
-          <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 3 }}>
-            {rows.filter((r) => r.building).length} Active Builds · {needsAttention} Needs Attention · Total Spent: $
-            {totalSpent.toFixed(2)} · {totalWorkers} Active Workers
+          <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3 }}>
+            {rows.filter((r) => r.building).length} Active Builds · {needsAttention} Needs Attention · Spent (open projects):{" "}
+            {money(totalSpent)} · {totalWorkers} Active Workers
           </div>
         </div>
 
@@ -99,13 +94,21 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects, onCom
         </div>
       </div>
 
-      {subView === "table" ? (
-        <div className="ef-card" style={{ padding: 0, overflow: "hidden" }}>
+      {load === "failed" ? (
+        <div className="ef-card glow-amber" role="alert" style={{ marginBottom: 12, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span>Could not refresh. This list may be out of date.</span>
+          <button type="button" className="ef-btn" onClick={() => onCommand("projects:refresh")}>Retry</button>
+        </div>
+      ) : null}
+      {rows.length === 0 ? (
+        <div className="ef-card">{load === "loading" ? "Loading projects…" : load === "failed" ? "The project list could not be loaded." : "No projects yet."}</div>
+      ) : subView === "table" ? (
+        <div className="ef-card" style={{ padding: 0, overflow: "auto" }}>
           <table className="ef-table">
             <thead>
               <tr>
                 <th>Project</th>
-                <th>Phase</th>
+                <th>Status</th>
                 <th>Workers</th>
                 <th>Needs You</th>
                 <th>Spent</th>
@@ -116,59 +119,58 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects, onCom
             <tbody>
               {rows.map((proj) => {
                 const isCurrent = proj.foreground || proj.projectId === activeProjectId;
-                const spentUsd = (proj.spentMicroUsd / 1_000_000).toFixed(2);
+                const status = projectStatus(proj);
+                const canResume = proj.phase === "paused" && !proj.building;
+                const reason = proj.needsYouReasons.map((key) => WAITING_FOR[key] ?? key).join(" · ");
                 return (
                   <tr
                     key={proj.projectId}
                     style={
                       isCurrent
-                        ? { background: "rgba(34, 211, 238, 0.06)", boxShadow: "inset 3px 0 0 #22d3ee" }
+                        ? { background: "rgba(34, 211, 238, 0.06)", boxShadow: "inset 3px 0 0 var(--efd-cyan)" }
                         : undefined
                     }
                   >
-                    <td>
-                      <div style={{ fontWeight: 600, fontSize: 13, color: "#fff" }}>{proj.title}</div>
-                      <div style={{ fontSize: 11, color: "#64748b", fontFamily: "var(--efd-mono)" }}>
+                    <td data-label="Project">
+                      <div style={{ fontWeight: 600, fontSize: 13, color: "var(--efd-text)" }}>{proj.title}</div>
+                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", overflowWrap: "anywhere" }}>
                         {proj.workspaceDir || proj.projectId}
                       </div>
                     </td>
-                    <td>
-                      <span className={`ef-pill-badge ${proj.paused ? "amber" : proj.building ? "cyan" : "indigo"}`}>
-                        {proj.paused ? "Paused" : proj.phase}
+                    <td data-label="Status">
+                      <span className={`ef-pill-badge ${status.tone === "amber" ? "amber" : status.tone === "red" ? "rose" : status.tone === "blue" ? "cyan" : status.tone === "green" ? "emerald" : ""}`}>
+                        {status.label}
                       </span>
                     </td>
-                    <td>{proj.activeWorkers > 0 ? `${String(proj.activeWorkers)} active` : <span style={{ color: "#64748b" }}>0</span>}</td>
-                    <td title={proj.needsYouReasons.join("; ")}>
+                    <td data-label="Workers">{proj.known ? proj.activeWorkers : "—"}</td>
+                    <td data-label="Needs you">
                       {proj.needsYou > 0 ? (
-                        <span style={{ color: "#fbbf24", fontWeight: 600 }}>{proj.needsYou} pending</span>
+                        <div style={{ color: "var(--efd-amber)", fontWeight: 600 }}>
+                          {reason || `${String(proj.needsYou)} waiting`}
+                          {proj.needsYouReasons.includes("question") || proj.needsYouReasons.includes("plan_ready") ? (
+                            <button type="button" className="ef-btn" style={{ marginLeft: 8 }} onClick={() => open(proj.projectId)}>
+                              {proj.needsYouReasons.includes("question") ? "Answer" : "Review"}
+                            </button>
+                          ) : null}
+                        </div>
                       ) : (
-                        <span style={{ color: "#64748b" }}>None</span>
+                        <span style={{ color: "var(--efd-text-muted)" }}>{proj.known ? "Nothing" : "—"}</span>
                       )}
                     </td>
-                    <td style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>${spentUsd}</td>
-                    <td style={{ color: "#94a3b8", fontSize: 12 }}>{relativeTime(proj.lastActivityMs)}</td>
-                    <td>
+                    <td data-label="Spent" style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{money(proj.spentMicroUsd)}</td>
+                    <td data-label="Last activity" style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>{relativeTime(proj.lastActivityMs)}</td>
+                    <td data-label="Actions">
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button
-                          type="button"
-                          className={`ef-btn ${isCurrent ? "primary-cyan" : ""}`}
-                          style={{ padding: "4px 9px", fontSize: 11.5 }}
-                          onClick={() => {
-                            if (onOpenProject) onOpenProject(proj.projectId);
-                            else onCommand(`projects:open:${proj.projectId}`);
-                          }}
-                        >
+                        <button type="button" className={`ef-btn ${isCurrent ? "primary-cyan" : ""}`} aria-current={isCurrent ? "true" : undefined} onClick={() => open(proj.projectId)}>
                           {isCurrent ? "Active" : "Open"}
                         </button>
-                        <button
-                          type="button"
-                          className={`ef-btn ${proj.building ? "amber" : ""}`}
-                          style={{ padding: "4px 9px", fontSize: 11.5 }}
-                          onClick={() => onCommand(`projects:${proj.building ? "pause" : "resume"}:${proj.projectId}`)}
-                        >
-                          {proj.building ? "Pause" : "Resume"}
-                        </button>
+                        {proj.building ? (
+                          <button type="button" className="ef-btn amber" onClick={() => onCommand(`projects:pause:${proj.projectId}`)}>Pause</button>
+                        ) : canResume ? (
+                          <button type="button" className="ef-btn" onClick={() => onCommand(`projects:resume:${proj.projectId}`)}>Resume</button>
+                        ) : null}
                       </div>
+                      <ProjectManage view={view} project={proj} onCommand={onCommand} />
                     </td>
                   </tr>
                 );
@@ -178,54 +180,33 @@ export const ProjectsPanel = memo(function ProjectsPanel({ view, projects, onCom
         </div>
       ) : (
         <div className="ef-card" style={{ overflowX: "auto" }}>
-          <div className="ef-section-kicker">WORKSPACE — PHASE PROGRESSION MATRIX</div>
+          <div className="ef-section-kicker">FINISHED STAGES</div>
           <table className="ef-table" style={{ marginTop: 8 }}>
             <thead>
               <tr>
                 <th style={{ minWidth: 150 }}>Project</th>
-                {STAGES.map((stage) => (
-                  <th key={stage} style={{ textAlign: "center" }}>{stage}</th>
+                {STAGES.map(([key, label]) => (
+                  <th key={key} style={{ textAlign: "center" }}>{label}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {rows.map((proj) => {
-                const idx = stageIndexForPhase(proj.phase);
+                const working = proj.phase === null ? undefined : PHASE_STAGE[proj.phase];
                 return (
                   <tr key={proj.projectId}>
-                    <td>
-                      <div style={{ fontWeight: 600, color: "#fff" }}>{proj.title}</div>
-                      <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                        {proj.activeWorkers} workers · ${(proj.spentMicroUsd / 1_000_000).toFixed(2)}
-                      </div>
+                    <td data-label="Project">
+                      <div style={{ fontWeight: 600, color: "var(--efd-text)" }}>{proj.title}</div>
+                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)" }}>{projectStatus(proj).label}</div>
                     </td>
-                    {STAGES.map((stage, sIdx) => {
-                      const passed = sIdx < idx;
-                      const current = sIdx === idx;
+                    {STAGES.map(([key, label]) => {
+                      const passed = proj.done.includes(key);
+                      const current = !passed && key === working;
+                      const state = passed ? "done" : current ? "current" : proj.known ? "not done" : "unknown";
                       return (
-                        <td key={stage} style={{ textAlign: "center" }}>
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              width: 18,
-                              height: 18,
-                              borderRadius: 99,
-                              background: passed
-                                ? "#34d399"
-                                : current
-                                  ? proj.paused
-                                    ? "#fbbf24"
-                                    : "#22d3ee"
-                                  : "rgba(148,163,184,0.16)",
-                              color: "#0b0e14",
-                              fontSize: 10,
-                              fontWeight: 700,
-                            }}
-                            title={`${proj.title}: ${stage}`}
-                          >
-                            {passed ? "✓" : current ? "●" : ""}
+                        <td key={key} data-label={label} style={{ textAlign: "center" }}>
+                          <span className={`ef-stage-dot ${passed ? "done" : current ? "current" : ""}`} role="img" aria-label={`${label}: ${state}`}>
+                            {passed ? "✓" : current ? "●" : proj.known ? "○" : "—"}
                           </span>
                         </td>
                       );

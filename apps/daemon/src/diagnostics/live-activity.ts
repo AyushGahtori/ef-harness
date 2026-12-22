@@ -60,6 +60,7 @@ export interface LiveThinkingDelta {
 
 export interface LiveThinkingCompleted {
   readonly callId: string;
+  readonly label?: string;
   readonly projectId: string;
   readonly stage: LiveThinkingStage;
   readonly role: string;
@@ -87,9 +88,31 @@ export type LiveActivityEvent =
   | { readonly type: "model.thinking.started"; readonly payload: LiveThinkingStarted }
   | { readonly type: "model.thinking.delta"; readonly payload: LiveThinkingDelta }
   | { readonly type: "model.thinking.completed"; readonly payload: LiveThinkingCompleted }
-  | { readonly type: "artifact.file_created"; readonly payload: LiveFileCreated };
+  | { readonly type: "artifact.file_created"; readonly payload: LiveFileCreated }
+  | { readonly type: "model.answer.checked"; readonly payload: LiveAnswerChecked };
+
+/** What became of a model's answer once it was checked. */
+export interface LiveAnswerChecked {
+  readonly projectId: string;
+  readonly stage: string;
+  readonly label: string;
+  readonly accepted: boolean;
+  readonly problemCount: number;
+  readonly firstProblems: readonly string[];
+}
+
+/** One finished try of a stage that was run again. */
+export interface LiveStageTry {
+  readonly status: LiveStageStatus;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly elapsedMs: number | null;
+}
 
 export interface LiveStageState {
+  /** 1 on the first try; absent means 1. */
+  readonly attempt?: number;
+  readonly earlier?: readonly LiveStageTry[];
   readonly stage: LivePipelineStage;
   readonly status: LiveStageStatus;
   readonly startedAt: number | null;
@@ -145,6 +168,8 @@ export interface LiveActivityDispatch {
 }
 
 interface MutableStage {
+  attempt?: number;
+  earlier?: readonly LiveStageTry[];
   stage: LivePipelineStage;
   status: LiveStageStatus;
   startedAt: number | null;
@@ -303,6 +328,8 @@ function blankProject(): ProjectActivity {
   return { stages: blankStages(), thinkingBlocks: [], createdFiles: [] };
 }
 
+const PLANNING_STEPS: readonly string[] = ["spec_expansion", "research", "architecture", "planning"];
+
 export class LiveActivityBuffer {
   private readonly projects = new Map<string, ProjectActivity>();
   private readonly timelinePaths = new Map<string, string>();
@@ -338,7 +365,8 @@ export class LiveActivityBuffer {
 
   applyEvent(event: LiveActivityEvent, fromDisk = false): void {
     const projectId = event.payload.projectId;
-    if (projectId.length === 0) return;
+    // A check verdict belongs to the activity history, not to the thinking blocks a reconnect replays.
+    if (projectId.length === 0 || event.type === "model.answer.checked") return;
     const project = this.project(projectId);
     if (event.type === "model.thinking.started") this.applyStarted(project, event.payload);
     else if (event.type === "model.thinking.delta") this.applyDelta(project, event.payload);
@@ -366,8 +394,25 @@ export class LiveActivityBuffer {
     const stage = project.stages.find((item) => item.stage === stageName);
     if (!stage) return;
     const elapsed = typeof payload.elapsedMs === "number" && Number.isFinite(payload.elapsedMs) ? Math.max(0, payload.elapsedMs) : null;
+    if (rawStatus === "started") {
+      // Planning went back to this step, so a later step still marked running belongs to the abandoned try.
+      const at = PLANNING_STEPS.indexOf(stageName);
+      for (const later of project.stages) {
+        if (at < 0 || PLANNING_STEPS.indexOf(later.stage) <= at || later.status !== "running") continue;
+        later.status = "failed";
+        later.completedAt = this.now();
+        later.elapsedMs = later.startedAt !== null ? Math.max(0, later.completedAt - later.startedAt) : 0;
+      }
+    }
     if (rawStatus === "started" || rawStatus === "running") {
-      if (stage.status === "pending" || stage.startedAt === null) {
+      // A new try begins only on "started": a late "running" heartbeat must not revive a finished stage.
+      const again = rawStatus === "started" && (stage.status === "completed" || stage.status === "failed");
+      if (again) {
+        const ended = { status: stage.status, startedAt: stage.startedAt, completedAt: stage.completedAt, elapsedMs: stage.elapsedMs };
+        stage.earlier = [...(stage.earlier ?? []), ended].slice(-5);
+        stage.attempt = (stage.attempt ?? 1) + 1;
+      }
+      if (again || stage.status === "pending" || stage.startedAt === null) {
         stage.status = "running";
         stage.startedAt = this.now();
         stage.completedAt = null;
@@ -381,6 +426,14 @@ export class LiveActivityBuffer {
       stage.completedAt = completedAt;
       stage.elapsedMs = elapsed ?? (stage.startedAt !== null ? Math.max(0, completedAt - stage.startedAt) : 0);
       if (stage.startedAt === null) stage.startedAt = completedAt - (stage.elapsedMs ?? 0);
+      return;
+    }
+    if (rawStatus === "stopped") {
+      // Paused or stopped by the person: not running, not finished, and the next start is a fresh one.
+      stage.status = "pending";
+      stage.startedAt = null;
+      stage.completedAt = null;
+      stage.elapsedMs = elapsed;
       return;
     }
     if (rawStatus === "failed" || rawStatus === "error") {

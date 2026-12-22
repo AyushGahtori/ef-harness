@@ -1,9 +1,25 @@
+import { HEARTBEAT_KEYS, sameViewExcept } from "../shell/view-state.js";
 import { memo, useState } from "react";
+import type { GatewayRole } from "@ef-harness/shared-contracts/packets/discovery-rpc.js";
+import { ActionButton } from "./ActionButton.js";
+import { codingToolStatus } from "./runtime-status.js";
+import { LandingCard } from "./LandingCard.js";
+import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
+
+const MODEL_ROLES: readonly { readonly role: GatewayRole; readonly label: string; readonly does: string }[] = [
+  { role: "discoveryPrimary", label: "Discovery & questions", does: "Asks what you want built" },
+  { role: "discoveryStrongerReviewer", label: "Second reviewer", does: "Re-checks hard answers" },
+  { role: "architect", label: "Architect", does: "Draws the parts and how they connect" },
+  { role: "featurePlanner", label: "Feature planner", does: "Splits the work into features" },
+  { role: "taskAuthor", label: "Task writer", does: "Writes each task and its checks" },
+  { role: "worker", label: "Coding workers", does: "Write the code" },
+  { role: "narrativeWriter", label: "Summaries", does: "Writes the plain-language reports" },
+];
 
 interface ShipPanelProps {
   readonly view: DaemonView;
-  readonly onCommand: (command: string) => void;
+  readonly onCommand: (command: DashboardCommand) => void;
 }
 
 export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelProps) {
@@ -12,20 +28,15 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
   const probe = runtime?.probe ?? null;
   const auth = runtime?.auth ?? null;
   const sessions = runtime?.activeSessions ?? [];
-  const models = (view.models ?? {}) as Record<string, unknown>;
-
-  const activeModel = String(models.activeModel ?? models.primaryModel ?? models.defaultModel ?? "Provider default");
-  const spendUsd = view.spend.active.kind === "api" ? view.spend.active.spentUsd : 0;
-  const capUsd = view.spend.active.kind === "api" ? view.spend.active.capUsd : 0;
-
-  const roles = [
-    { role: "Discovery & Q&A", target: "Specification extraction & clarifying questions", model: String(models.discoveryModel ?? activeModel) },
-    { role: "Architect", target: "System diagramming & feature contracts", model: String(models.architectModel ?? activeModel) },
-    { role: "Planner & Task Author", target: "Work decomposition & scoped checks", model: String(models.plannerModel ?? activeModel) },
-    { role: "Feature Workers", target: "Scoped code authoring in isolated worktrees", model: String(models.workerModel ?? activeModel) },
-    { role: "QA Verifiers", target: "Clean-worktree red-before-green checks", model: "Deterministic Runner" },
-    { role: "Integrators", target: "Feature branch merge & shared wiring", model: String(models.integratorModel ?? activeModel) },
-  ];
+  const models = view.models;
+  const tool = codingToolStatus(runtime);
+  const git = view.git ?? null;
+  const money = (microUsd: number): string => `$${(microUsd / 1_000_000).toFixed(2)}`;
+  const modelFor = (role: GatewayRole): string => {
+    const route = models?.routes?.[role];
+    if (route) return route.model.length > 0 ? `${route.model} (${route.id})` : route.id;
+    return models?.configured ? (models.roles[role] ?? "—") : "—";
+  };
 
   return (
     <div className="ef-dash-panel" data-panel="ship">
@@ -39,25 +50,24 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
           </button>
         </div>
 
-        <button type="button" className="ef-btn primary-cyan" onClick={() => onCommand("runtime-probe")}>
-          🚀 Probe Coding Runtime
-        </button>
+        <ActionButton view={view} command="runtime-probe" onCommand={onCommand} className="ef-btn primary-cyan">
+          Check coding tool
+        </ActionButton>
       </div>
 
       {subView === "runtime" ? (
         <>
+          <LandingCard view={view} onCommand={onCommand} />
           <div
-            className={`ef-card ${probe?.installed ? "glow-emerald" : "glow-amber"}`}
+            className={`ef-card ${tool.tone === "emerald" ? "glow-emerald" : tool.tone === "grey" ? "" : "glow-amber"}`}
+            data-coding-tool={tool.tone}
             style={{ marginBottom: 14, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}
           >
-            <div style={{ fontSize: 13, fontWeight: 600 }}>
-              {probe
-                ? `${runtime?.activeRuntime ?? "Coding runtime"}: ${probe.status} (${probe.trust})`
-                : "Runtime not probed yet — click Probe Coding Runtime to inspect installed version & trust."}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" }}>{tool.headline}</div>
+              <div style={{ fontSize: 12, color: "var(--efd-text-muted)", marginTop: 3, overflowWrap: "anywhere" }}>{tool.detail}</div>
             </div>
-            <span className={`ef-pill-badge ${probe?.installed ? "emerald" : "amber"}`}>
-              {probe ? (probe.installed ? "Verified" : "Not Installed") : "Pending Probe"}
-            </span>
+            <span className={`ef-pill-badge ${tool.tone === "grey" ? "" : tool.tone}`}>{tool.badge}</span>
           </div>
 
           <div className="ef-grid-2">
@@ -69,7 +79,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
                   <table className="ef-table">
                     <tbody>
                       <tr>
-                        <td style={{ color: "#94a3b8" }}>Installed</td>
+                        <td style={{ color: "var(--efd-text-muted)" }}>Installed</td>
                         <td>
                           <span className={`ef-pill-badge ${probe.installed ? "emerald" : "rose"}`}>
                             {probe.installed ? "YES" : "NO"}
@@ -77,32 +87,32 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
                         </td>
                       </tr>
                       <tr>
-                        <td style={{ color: "#94a3b8" }}>Version</td>
+                        <td style={{ color: "var(--efd-text-muted)" }}>Version</td>
                         <td style={{ fontFamily: "var(--efd-mono)" }}>{probe.version ?? "unknown"}</td>
                       </tr>
                       <tr>
-                        <td style={{ color: "#94a3b8" }}>ACP Protocol</td>
+                        <td style={{ color: "var(--efd-text-muted)" }}>ACP Protocol</td>
                         <td>{probe.supportsAcp ? "Supported" : "Missing"}</td>
                       </tr>
                       <tr>
-                        <td style={{ color: "#94a3b8" }}>Trust Rating</td>
-                        <td><span className="ef-pill-badge emerald">{probe.trust}</span></td>
+                        <td style={{ color: "var(--efd-text-muted)" }}>Trust Rating</td>
+                        <td><span className={`ef-pill-badge ${probe.trust === "conformance_verified" ? "emerald" : "rose"}`}>{probe.trust === "conformance_verified" ? "Passed checks" : "Did not pass checks"}</span></td>
                       </tr>
                       <tr>
-                        <td style={{ color: "#94a3b8" }}>Status / Gate</td>
+                        <td style={{ color: "var(--efd-text-muted)" }}>Status / Gate</td>
                         <td>{probe.status} · {probe.gateReason}</td>
                       </tr>
                       {runtime?.binaryPath ? (
                         <tr>
-                          <td style={{ color: "#94a3b8" }}>Binary Path</td>
-                          <td style={{ fontFamily: "var(--efd-mono)", fontSize: 11.5 }}>{runtime.binaryPath}</td>
+                          <td style={{ color: "var(--efd-text-muted)" }}>Binary Path</td>
+                          <td style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>{runtime.binaryPath}</td>
                         </tr>
                       ) : null}
                     </tbody>
                   </table>
                 ) : (
-                  <p style={{ fontSize: 12.5, color: "#94a3b8", margin: 0 }}>
-                    No probe receipt recorded yet. Click <strong>Probe Coding Runtime</strong> above.
+                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>
+                    Not checked yet. Press <strong>Check coding tool</strong> above.
                   </p>
                 )}
               </div>
@@ -110,7 +120,7 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
               <div className="ef-card">
                 <div className="ef-section-kicker">ACTIVE CODING SESSIONS ({sessions.length})</div>
                 {sessions.length === 0 ? (
-                  <p style={{ fontSize: 12.5, color: "#94a3b8", margin: "6px 0 0" }}>
+                  <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: "6px 0 0" }}>
                     No active coding worker sessions running right now.
                   </p>
                 ) : (
@@ -120,13 +130,13 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
                       style={{
                         padding: "9px 11px",
                         borderRadius: 8,
-                        background: "#0d1119",
-                        border: "1px solid rgba(148,163,184,0.14)",
+                        background: "var(--efd-bg-inset)",
+                        border: "1px solid var(--efd-border)",
                         marginTop: 8,
                       }}
                     >
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{s.taskId} · {s.status}</div>
-                      <div style={{ fontSize: 11.5, color: "#94a3b8", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
+                      <div style={{ fontSize: 12, color: "var(--efd-text-muted)", fontFamily: "var(--efd-mono)", marginTop: 2 }}>
                         {s.sessionId} · {s.mode} · pid {s.pid}
                       </div>
                     </div>
@@ -144,31 +154,45 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
                 >
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>
-                      {auth?.signedIn ? (auth.provider ?? "Connected Provider") : "Provider key not verified yet"}
+                      {!auth ? "Sign-in not checked yet" : auth.signedIn ? (auth.provider ?? "Connected provider") : "No provider signed in"}
                     </div>
-                    <div style={{ fontSize: 11.5, color: "#94a3b8" }}>
-                      {auth?.signedIn ? `Authenticated via ${auth.source}` : "Probe runtime or configure provider in settings"}
+                    <div style={{ fontSize: 12, color: "var(--efd-text-muted)" }}>
+                      {auth?.signedIn ? "Key provided by EF Harness" : "Add or check a connection in Connections"}
                     </div>
                   </div>
-                  <span className={`ef-pill-badge ${auth?.signedIn ? "emerald" : "amber"}`}>
-                    {auth?.signedIn ? "✓ Connected" : "Unchecked"}
+                  <span className={`ef-pill-badge ${auth?.signedIn ? "emerald" : auth ? "amber" : ""}`}>
+                    {!auth ? "Not checked yet" : auth.signedIn ? "✓ Connected" : "Signed out"}
                   </span>
                 </div>
 
                 <div className="ef-section-kicker">Operations Blueprint</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 6 }}>
                   <div className="ef-kpi-card" style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#94a3b8", fontSize: 12 }}>Workspace</span>
-                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 11.5 }}>
+                    <span style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>Workspace</span>
+                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>
                       {view.projectInfo?.workspaceDir || view.project.name}
                     </span>
                   </div>
-                  <div className="ef-kpi-card" style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#94a3b8", fontSize: 12 }}>Git Branch</span>
-                    <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>{view.project.branch}</span>
+                  <div className="ef-kpi-card" data-git-state={git === null ? "unknown" : git.repo ? "repo" : "none"} style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                    <span style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>Git</span>
+                    {git === null ? (
+                      <span style={{ fontSize: 12 }}>Not checked yet</span>
+                    ) : !git.repo ? (
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                        No git repository
+                        <ActionButton view={view} command="setup-git" onCommand={onCommand}>Set up git</ActionButton>
+                      </span>
+                    ) : (
+                      <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12, textAlign: "right", overflowWrap: "anywhere" }}>
+                        {git.branch ?? "No branch yet"}
+                        {git.changedFiles === null ? "" : git.changedFiles === 0 ? " · no changes" : ` · ${String(git.changedFiles)} changed`}
+                        <br />
+                        <span style={{ color: "var(--efd-text-muted)" }}>{git.lastCommit ? `${git.lastCommit.hash} ${git.lastCommit.subject}` : "No commit yet"}</span>
+                      </span>
+                    )}
                   </div>
                   <div className="ef-kpi-card" style={{ padding: "9px 12px", display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "#94a3b8", fontSize: 12 }}>Preview URL</span>
+                    <span style={{ color: "var(--efd-text-muted)", fontSize: 12 }}>Preview URL</span>
                     <span style={{ fontFamily: "var(--efd-mono)", fontSize: 12 }}>{view.previewUrl ?? "Not running"}</span>
                   </div>
                 </div>
@@ -181,21 +205,24 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
           <div className="ef-card">
             <div className="ef-section-kicker">AI TEAM ROLES &amp; MODEL CONFIGURATION</div>
             <h3 className="ef-section-title">Configured Roles</h3>
+            {!models?.configured ? (
+              <p role="status" style={{ fontSize: 12.5, color: "var(--efd-text-muted)" }}>No AI connection yet. Add one in Connections.</p>
+            ) : null}
             <table className="ef-table">
               <thead>
                 <tr>
                   <th>Role</th>
-                  <th>Assigned Model</th>
+                  <th>Model</th>
                 </tr>
               </thead>
               <tbody>
-                {roles.map((r) => (
+                {MODEL_ROLES.map((r) => (
                   <tr key={r.role}>
                     <td>
-                      <div style={{ fontWeight: 600, color: "#eef2ff" }}>{r.role}</div>
-                      <div style={{ fontSize: 11, color: "#64748b" }}>{r.target}</div>
+                      <div style={{ fontWeight: 600, color: "var(--efd-text)" }}>{r.label}</div>
+                      <div style={{ fontSize: 12, color: "var(--efd-text-dim)" }}>{r.does}</div>
                     </td>
-                    <td><span className="ef-pill-badge indigo">{r.model}</span></td>
+                    <td><span className="ef-pill-badge indigo" data-role-model={r.role}>{modelFor(r.role)}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -204,24 +231,19 @@ export const ShipPanel = memo(function ShipPanel({ view, onCommand }: ShipPanelP
 
           <div className="ef-card">
             <div className="ef-section-kicker">SPEND TELEMETRY ({view.project.name})</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 8 }}>
-              <div className="ef-kpi-card">
-                <div className="ef-kpi-val">${spendUsd.toFixed(2)}</div>
-                <div className="ef-kpi-label">Recorded Spend</div>
+            <p data-spend-line="true" style={{ fontSize: 13.5, margin: "8px 0 0", fontVariantNumeric: "tabular-nums" }}>
+              {models
+                ? `${money(models.spentMicroUsd)} spent · ${money(models.reservedMicroUsd)} reserved · ${models.capMicroUsd > 0 ? `${money(models.capMicroUsd)} limit` : "no limit set"}`
+                : "Spend: —"}
+            </p>
+            {models && models.capMicroUsd > 0 ? (
+              <div className="ef-progress-track" style={{ marginTop: 8 }}>
+                <div className="ef-progress-fill" style={{ width: `${String(Math.min(100, Math.round((models.spentMicroUsd / models.capMicroUsd) * 100)))}%` }} />
               </div>
-              <div className="ef-kpi-card">
-                <div className="ef-kpi-val">{capUsd > 0 ? `$${capUsd.toFixed(2)}` : "Unset"}</div>
-                <div className="ef-kpi-label">Budget Cap</div>
-                {capUsd > 0 ? (
-                  <div className="ef-progress-track" style={{ marginTop: 6 }}>
-                    <div className="ef-progress-fill" style={{ width: `${String(Math.min(100, Math.round((spendUsd / capUsd) * 100)))}%` }} />
-                  </div>
-                ) : null}
-              </div>
-            </div>
+            ) : null}
           </div>
         </div>
       )}
     </div>
   );
-});
+}, sameViewExcept(HEARTBEAT_KEYS));

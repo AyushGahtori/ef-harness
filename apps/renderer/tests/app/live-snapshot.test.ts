@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { snapshotFromDaemonResult } from "../../src/app/live-port.js";
+import { ManualClock } from "../../src/shell/clock.js";
+import { DaemonStore } from "../../src/shell/daemon-store.js";
 
 const PLAN_SECTION = {
   status: "ready",
@@ -138,5 +140,17 @@ describe("live daemon snapshot", () => {
     expect(snapshot?.planPreview).toBeNull();
     expect(snapshot?.runtime).toBeNull();
     expect(snapshot?.welcomeBack).toBeNull();
+  });
+});
+
+describe("sections the screen reads straight from a reply", () => {
+  it("keeps git and running work through to the view", () => {
+    const git = { repo: true, branch: "main", changedFiles: 2, lastCommit: null };
+    const work = { planning: false, building: true, lastBuild: null };
+    const snapshot = snapshotFromDaemonResult({ as_of_seq: 1, stream_epoch: "1", sections: { git, work } });
+    expect(snapshot).not.toBeNull();
+    const store = new DaemonStore({ clock: new ManualClock(), initial: snapshot! });
+    expect(store.view().git).toEqual(git);
+    expect(store.view().work).toEqual(work);
   });
 });
