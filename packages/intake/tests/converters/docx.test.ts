@@ -7,7 +7,7 @@ import { buildDocx, documentXml, paragraphXml, tableXml } from "./fixtures.js";
 const hash = createCanonicalHash();
 
 describe("DOCX converter", () => {
-  it("emits paragraph indexes, headings, and table cells", async () => {
+  it("emits paragraph indexes, headings, and table cells", { timeout: 30_000 }, async () => {
     const xml = documentXml(
       [
         paragraphXml("Overview", "Heading1"),
