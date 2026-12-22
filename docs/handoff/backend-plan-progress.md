@@ -43,6 +43,25 @@ The files with a new failing name were rerun here and on the untouched copy; onl
 (a prompt version, and a closed build reopening as paused), both fixed. The other failures happen without it too.
 Release tier not rerun since the planning and chat changes.
 
+## T65, old failing tests (2026-12-22, in progress)
+Fixed: result-cache (it opened the real %LOCALAPPDATA% database), state.db version 9, spend cap (expired dates),
+fast-guard duplicate, key hint, security scan comment, two files with conflict markers, ef.mjs process test tier,
+brownfield daemon test, project reopen, prompt version.
+Still failing, with what is known:
+- `scripts/bin/ef.test.mjs`: a leftover timer (all its tests pass; no single test leaks).
+- `ef-dev-runtime.system`, `ef-one-window.system`: expect a launch flow / desktop build; not looked at closely.
+- `harnessd-park.system`: says the daemon is not built.
+- `document-contract.system`: sandbox refuses a node script outside the work folder. Do not loosen the rule.
+- `m5-rich-interaction.system`: `workspace.scan` returns no nodeCount and records no `brownfield-l0-init`; may be a
+  real regression.
+- `canvas-built-bundle.browser`, `reef.system`, `vault.system` (memory), `portability` exporter, `owner-answers`,
+  `signed-provider-policy` (timing): not looked at.
+Lines added after the last full run have not all been run together.
+
+## Where things stand
+Phase 2 is mostly open: M2 Quick fix and Feature routes, M5, M8, M1b front desk, P9, the screen parts, and almost all
+of the 50 situations (they also need screens, real-model runs and the owner's check). The plan's bug gate is not met.
+
 ## Test facts
 - Run: `EF_TEST_BUDGET=warn node node_modules/vitest/vitest.mjs run <paths> --maxWorkers=2`
 - Untouched copy, fast + system: 75 tests failed in 42 files before any change.
