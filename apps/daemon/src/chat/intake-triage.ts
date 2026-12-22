@@ -36,7 +36,12 @@ const AT_CARD =
 
 const MAX_REPLY = 4_000;
 
+/** M1: clear small talk needs no model, and must never open a project. The whole message has to be it. */
+const GREETING = /^(?:hi|hii+|hello|hey|yo|good (?:morning|afternoon|evening)|thanks|thank you|thx)(?:\s+(?:there|all|ef))?\s*[!.,]*$/i;
+const HELLO_REPLY = "Hi. Tell me what you want to build or change, or ask me a question.";
+
 export async function triageMessage(gateway: ModelGateway, input: TriageInput): Promise<Triage> {
+  if (GREETING.test(input.text.trim())) return { kind: "talk", reply: HELLO_REPLY };
   if (!gateway.routingSummary().configured) return { kind: "unknown" };
   const pending =
     input.pending.length > 0 ? `Pending build request:\n${input.pending.join("\n")}` : "No build request is pending.";
