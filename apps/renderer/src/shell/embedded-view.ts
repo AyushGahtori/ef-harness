@@ -5,7 +5,7 @@ import type { CenterTabId, ShellSlotRegistry, ShellViewModel } from "./types.js"
 /**
  * Unified EF Dashboard mount for embedded side panels (OpenCode / desktop webview):
  * renders a single preserved live React root (`ef-unified-dashboard`) containing the
- * animated underline tab bar and all 11 EF surfaces with zero innerHTML teardown or flicker.
+ * animated underline tab bar and all 11 EF surfaces, updated in place with no teardown or flicker.
  */
 export function EmbeddedSurfaceView(props: {
   model: ShellViewModel;
