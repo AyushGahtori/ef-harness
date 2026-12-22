@@ -93,6 +93,26 @@ function entries(dir: string): string[] {
   }
 }
 
+/**
+ * Gives the copy the project's installed packages without copying them. pnpm's packages are Windows junctions, which
+ * Node can only recreate with admin rights, so each entry gets a junction of its own; removing one leaves its target.
+ */
+function linkPackages(from: string, to: string): void {
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of entries(from)) {
+    const link = path.join(to, name);
+    if (fs.existsSync(link)) continue;
+    let real: string;
+    try {
+      real = fs.realpathSync(path.join(from, name));
+    } catch {
+      continue; // a link to something that is gone
+    }
+    if (fs.statSync(real).isDirectory()) fs.symlinkSync(real, link, "junction");
+    else fs.copyFileSync(real, link);
+  }
+}
+
 interface Check {
   readonly name: string;
   /** Null: not run. Empty: passed. */
@@ -300,8 +320,7 @@ async function change(input: QuickChangeInput): Promise<string> {
 
     say("Running the type check, tests and start check");
     const installed = path.join(repo, "node_modules");
-    // Copied, never linked, so nothing done to the copy can reach the person's own packages.
-    if (fs.existsSync(installed)) await fs.promises.cp(installed, path.join(slot, "node_modules"), { recursive: true });
+    if (fs.existsSync(installed)) linkPackages(installed, path.join(slot, "node_modules"));
     const runIn = commandIn(sandbox, slot, attemptId);
     const jobs = path.join(dataDir, "quick-jobs");
     const after = await runChecks(slot, jobs, runIn);

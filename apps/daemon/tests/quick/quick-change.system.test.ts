@@ -162,6 +162,21 @@ describe("a small change to an existing project (B14)", () => {
     expect(app.run("branch", "--list", "harness/quick/*")).toBe("");
   });
 
+  it("checks a project whose packages are junctions, as pnpm installs them, and leaves them alone", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    const store = path.join(app.folder, "node_modules", ".pnpm", "dep@1");
+    fs.mkdirSync(store, { recursive: true });
+    fs.writeFileSync(path.join(store, "package.json"), JSON.stringify({ name: "dep", type: "module", main: "index.js" }));
+    fs.writeFileSync(path.join(store, "index.js"), "export default 1;\n");
+    fs.symlinkSync(store, path.join(app.folder, "node_modules", "dep"), "junction");
+    fs.writeFileSync(path.join(app.folder, "test.js"), 'import dep from "dep";\nif (dep !== 1) process.exit(1);\n');
+    app.run("commit", "-am", "use a package");
+
+    const shown = await app.say("change the button text to Store");
+    expect(shown).toContain("Tests: passed.");
+    expect(fs.readFileSync(path.join(store, "index.js"), "utf8")).toBe("export default 1;\n");
+  });
+
   it("changes nothing on no", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
     await app.say("change the button text to Store");

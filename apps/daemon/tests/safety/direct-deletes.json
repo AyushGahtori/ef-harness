@@ -1,6 +1,7 @@
 {
   "apps/daemon/src/brownfield/isolated-copy.ts": 1,
   "apps/daemon/src/brownfield/repo-baseline-runner.ts": 2,
+  "apps/daemon/src/chat/quick-change.ts": 2,
   "apps/daemon/src/components/component-disk-usage-manager.ts": 1,
   "apps/daemon/src/components/signed-component-downloader.ts": 1,
   "apps/daemon/src/components/staging-swap.ts": 5,
