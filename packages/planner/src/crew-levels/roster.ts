@@ -467,9 +467,9 @@ export function defaultModelRoster(): VersionedModelRoster {
 
   return VersionedModelRoster.seed([
     make("claude-haiku-4-5", "Junior", "anthropic", "anthropic", "anthropic-api", 40_000n),
-    make("gpt-4.1-mini", "Mid", "openai", "openai", "openai-api", 75_000n),
+    make("gpt-6-luna", "Mid", "openai", "openai", "openai-api", 75_000n),
     make("claude-sonnet-4-6", "Senior", "anthropic", "anthropic", "anthropic-api", 140_000n),
-    make("gpt-5", "Senior", "openai", "openai", "openai-api", 150_000n),
+    make("gpt-6-sol", "Senior", "openai", "openai", "openai-api", 150_000n),
     make("claude-opus-4-6", "Principal", "anthropic", "anthropic", "anthropic-api", 400_000n),
   ]);
 }

@@ -224,6 +224,7 @@ export class SteeringMessageRouter {
   ): Promise<
     { ok: true; clauses: PlannedClause[] } | { ok: false; reason: "router_blocked" | "invalid_target"; errors: string[] }
   > {
+    if (this.model.plan) return { ok: true, clauses: this.model.plan(text) };
     if (!this.model.usesProvider) {
       const clauses = planMessage({ text, cards, focus, previousTargets });
       await completeOfflineRouter(toRouterV1(clauses));

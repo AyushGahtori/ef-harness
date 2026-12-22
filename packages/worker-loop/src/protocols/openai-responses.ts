@@ -249,6 +249,7 @@ class OpenAIResponsesTranslator implements SseTranslator {
       this.usageValue = usageFromResponses(response?.usage);
       const reason = asString(asRecord(response?.incomplete_details)?.reason);
       if (reason === "max_output_tokens") this.stop = "max_tokens";
+      else if (reason === "content_filter") this.stop = "refusal";
       const output = response?.output;
       const events: StreamEvent[] = [];
       if (Array.isArray(output)) {

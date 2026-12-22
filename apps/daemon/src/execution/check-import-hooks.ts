@@ -7,6 +7,8 @@ export const CHECK_IMPORT_HOOKS = String.raw`
 (function teachWebImports() {
   const nodeModule = require("node:module");
   if (typeof nodeModule.registerHooks !== "function") return;
+  // The check's answer is its only output: Node's notice that type stripping is experimental stays out of it.
+  process.emitWarning = () => {};
   const fs = require("node:fs");
   const path = require("node:path");
   const url = require("node:url");

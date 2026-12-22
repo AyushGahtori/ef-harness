@@ -81,3 +81,16 @@ Running: ab481b1480287f0c3 backend bugs; ab455db6587e4d53c package A (models, pr
 package C (tools, installs). Next: wave 2 = B (coding engine, after A) and E (chat and changes, after the backend
 bugs agent); wave 3 = D (verification, after B), F (screens, after E); wave 4 = G (release, legal).
 Keep 2-3 medium agents running. Verified by lead: retired Claude ids in code; coding priced as DeepSeek.
+
+## ~21:40 state
+Done: launch packages A (models, prices), C (tools, installs), remaining backend bugs (P1 P3 P9 D2 D3 B6 P5), all
+uncommitted until B and E finish (they share files). Committed: pause-words fix, check import rules, release test
+fixes (durable, brownfield 36/36, M1, undo, slot pool, scorecard, review trials, export identity).
+Running: a23fdd8daf62aaec4 package B (coding engine), acf9476446b91350f package E (chat and changes).
+Next: typecheck + tests, commit; package D (verification), F (screens + wiring of new commands: plan.leaveOutFeature,
+plan.changeModel, backups.list/restore, project.writeState/useHere, GUI approvePlan install flag), G (release).
+Release files still needing something: opencode-plugin bridge/commands/discovery/project-place (OPENCODE_V245_EXE),
+fork-tree and fusion-staging (need sibling clone; pass in the owner's folder), packaging (gitleaks),
+vault tests (VaultSvc), docs-parity and release-veto (old docs problem, package G), audit provider-terms
+(owner: Connections screen names Antigravity), perf SLOs (speed on a busy laptop), m3 zombie case (Unix only),
+continuity and durable five-projects (rerun when idle).

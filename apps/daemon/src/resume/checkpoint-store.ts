@@ -45,6 +45,8 @@ export interface DevPipelineCheckpoint {
   readonly projectId: string;
   readonly workItemId: string;
   readonly decisionsHash: string;
+  /** A hash per answer the work was built from, so a change can be traced to what it makes stale. */
+  readonly answers?: import("./answer-change.js").AnswerMarks;
   readonly updatedAt: number;
   readonly lastFailedStage: ResumeStage | null;
   readonly lastError: string | null;
@@ -207,7 +209,7 @@ function renameReplacing(from: string, to: string): void {
 
 export function patchStage(
   projectDataDir: string,
-  base: Pick<DevPipelineCheckpoint, "projectId" | "workItemId" | "decisionsHash">,
+  base: Pick<DevPipelineCheckpoint, "projectId" | "workItemId" | "decisionsHash" | "answers">,
   patch: {
     readonly stage: "spec_expansion" | "research" | "architecture" | "planning";
     readonly value?: DevPipelineCheckpoint["stages"]["spec_expansion"] | DevPipelineCheckpoint["stages"]["research"] | DevPipelineCheckpoint["stages"]["architecture"] | DevPipelineCheckpoint["stages"]["planning"];
@@ -231,6 +233,7 @@ export function patchStage(
           projectId: base.projectId,
           workItemId: base.workItemId,
           decisionsHash: base.decisionsHash,
+          ...(base.answers ? { answers: base.answers } : {}),
           updatedAt: patch.now ?? Date.now(),
           lastFailedStage: null,
           lastError: null,
@@ -264,6 +267,7 @@ export function patchStage(
   const next: DevPipelineCheckpoint = {
     ...current,
     decisionsHash: base.decisionsHash,
+    ...(base.answers ? { answers: base.answers } : {}),
     updatedAt: patch.now ?? Date.now(),
     lastFailedStage: patch.lastFailedStage === undefined ? current.lastFailedStage : patch.lastFailedStage,
     lastError: patch.lastError === undefined ? current.lastError : redactChatText(patch.lastError ?? ""),

@@ -5,6 +5,7 @@ import { type RuntimeSnapshotSection } from "@ef-harness/shared-contracts";
 import { readNewestEnabledProviderKey } from "../connections/usage-and-keys.js";
 import { readRoleModels } from "../models/role-model-settings.js";
 import { subscriptionWorkerModel } from "./build-crew.js";
+import { PROVIDER_DEFAULTS } from "../models/model-catalog.js";
 import { providerRoute, startProviderRelay, type ProviderRelay } from "../models/provider-relay.js";
 import { probeAllForeignRuntimes, type RuntimeSelectionMode } from "./foreign-runtime-registry.js";
 import {
@@ -49,7 +50,7 @@ export async function probeRuntime(
     : {
         connectionId: "conn-none",
         provider: "openai",
-        model: "gpt-4o",
+        model: PROVIDER_DEFAULTS.openai.strong,
         baseUrl: FALLBACK_PROBE_BASE_URL,
         paid: false,
       };
@@ -211,6 +212,7 @@ export async function providerConnection(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
   keyInfo: { readonly provider: string; readonly apiKey: string } | null,
+  upstream?: string,
 ): Promise<opencode.ProviderConnection> {
   if (!keyInfo) {
     const hostModel =
@@ -232,14 +234,14 @@ export async function providerConnection(
     return {
       connectionId: "conn-local",
       provider: "openai",
-      model: "gpt-4o",
+      model: PROVIDER_DEFAULTS.openai.strong,
       baseUrl: FALLBACK_PROBE_BASE_URL,
       paid: false,
     };
   }
   void runtime;
   const route = providerRoute(keyInfo.provider);
-  const relay = await self.ensureProviderRelay(keyInfo.provider, keyInfo.apiKey);
+  const relay = await self.ensureProviderRelay(keyInfo.provider, keyInfo.apiKey, upstream);
   return {
     connectionId: `conn-${keyInfo.provider}`,
     provider: toProviderId(keyInfo.provider),
@@ -272,6 +274,7 @@ export async function ensureProviderRelay(
   self: BuildCoordinator,
   provider: string,
   apiKey: string,
+  upstream?: string,
 ): Promise<ProviderRelay> {
   if (self.relayState !== null && self.relayState.provider === provider)
     return self.relayState.relay;
@@ -283,7 +286,7 @@ export async function ensureProviderRelay(
   const relay = await startProviderRelay({
     provider,
     apiKey,
-    upstreamBaseUrl: self.opts.relayUpstreamBaseUrl ?? route.upstreamBaseUrl,
+    upstreamBaseUrl: self.opts.relayUpstreamBaseUrl ?? upstream ?? route.upstreamBaseUrl,
     basePath: route.basePath,
     ...(self.opts.hostBridge ? { hostBridge: self.opts.hostBridge } : {}),
     attemptTokens: () => [...self.attemptTokens.values()],
@@ -303,6 +306,7 @@ export async function ensureProviderRelay(
           },
         },
       ]);
+      if ([401, 402, 403, 429].includes(info.status)) self.upstreamFailure = info.status;
       void self.getAllowancePacing().observeProviderResponse({
         connectionId: `conn-${provider}`,
         provider,

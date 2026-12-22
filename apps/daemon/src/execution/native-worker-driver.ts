@@ -11,6 +11,9 @@ import { insertUsageReceipts } from "../connections/usage-and-keys.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { cachePolicyFor } from "../models/cache-policy.js";
 import { outputCeilingForProvider } from "../models/task-model-policy.js";
+import { currentModel, findModel, isModelNotFound, modelOutputLimit } from "../models/model-catalog.js";
+import { estimateRecordedCostMicroUsd, GATEWAY_PRICE_TABLE_VERSION } from "../models/model-gateway.js";
+import { apiKeys } from "@ef-harness/providers";
 import {
   AnthropicMessagesAdapter,
   EditToolDispatcher,
@@ -84,6 +87,17 @@ export interface NativeWorkerDriverInput {
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => number;
   readonly maxSteps?: number;
+  /** Asked before every model call; false once the spending cap is reached. */
+  readonly spendAllowed?: () => boolean;
+  /** The provider does not have this model: the one to use instead, or null. */
+  readonly replaceModel?: (refused: string) => Promise<string | null>;
+  /** Every error a model call ends with, so the caller can say what happened. */
+  readonly onModelError?: (error: unknown) => void;
+  /** A rate limit is being waited out. */
+  readonly onRateLimitWait?: (waitMs: number) => void;
+  /** True once the build is paused or stopped: a wait ends at once. */
+  readonly shouldStop?: () => boolean;
+  readonly sleep?: (ms: number) => Promise<void>;
   /** Observes each knowledge-base call (kb.*) the builder makes, with its request and delivery. Must not throw. */
   readonly onKnowledgeCall?: KnowledgeCallObserver;
   /** Observes every tool call the builder makes, for the Reef swarm log. Must not throw. */
@@ -110,6 +124,9 @@ function makeToolBody(
     terminal: partial.terminal ?? null,
   };
 }
+
+const MAX_RATE_LIMIT_WAIT_MS = 15 * 60_000;
+const MAX_RATE_LIMIT_WAITS = 5;
 
 function protocolForProvider(provider: string, override?: ProtocolFamily): ProtocolFamily {
   if (override) return override;
@@ -403,6 +420,8 @@ function createProtocolModelStream(input: {
   readonly protocol: ProtocolFamily;
   readonly profile: ModelProfile;
   readonly fetchImpl?: typeof fetch;
+  readonly replaceModel?: (refused: string) => Promise<string | null>;
+  readonly onModelError?: (error: unknown) => void;
   readonly telemetryDb?: TelemetryDb;
   readonly projectId?: string;
   readonly featureId?: string;
@@ -422,6 +441,9 @@ function createProtocolModelStream(input: {
     redactor.registerVaultSecret(input.apiKey, "provider_api_key");
   }
 
+  let model = input.model;
+  let replaced = false;
+
   return {
     async *stream(request, options): AsyncIterable<LoopStreamEvent> {
       const replayItems: OpaqueReplayItem[] = [];
@@ -437,11 +459,11 @@ function createProtocolModelStream(input: {
         projectId: input.projectId ?? "worker",
         lineageKey: `${input.projectId ?? "worker"}:task:${input.taskId ?? "worker"}`,
       });
-      const maxAttempts = 2;
+      let maxAttempts = 2;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const effort = input.reasoningEffort;
         const protocolRequest: ModelTurnRequest = {
-          model: input.model,
+          model,
           profile: input.profile,
           route,
           prefix: { zone1: KERNEL_RULES_TEXT, zone2: "" },
@@ -468,6 +490,7 @@ function createProtocolModelStream(input: {
 
         let emittedOutput = false;
         let transientFailure = false;
+        try {
         for await (const event of adapter.stream(protocolRequest, callOptions)) {
           if (event.type === "text_delta") {
             emittedOutput = true;
@@ -484,7 +507,7 @@ function createProtocolModelStream(input: {
             if (input.onToolCall && input.taskId !== undefined) {
               input.onToolCall({
                 taskId: input.taskId,
-                model: input.model,
+                model,
                 name: event.call.name,
                 args: { ...event.call.arguments },
               });
@@ -511,18 +534,25 @@ function createProtocolModelStream(input: {
               const cachedTok = event.usage.cacheReadInputTokens;
               const outTok = event.usage.outputTokens;
               const reasonTok = event.usage.reasoningTokens;
-              const uncached = Math.max(0, inTok - cachedTok);
-              const costMicroUsd = Math.round((uncached * 0.3 + cachedTok * 0.006 + outTok * 1.2));
+              const at = input.now ? input.now() : Date.now();
+              const costMicroUsd = estimateRecordedCostMicroUsd(
+                new apiKeys.VersionedPriceTableEstimator(),
+                input.provider,
+                model,
+                event.usage,
+                at,
+                workerCachePolicy.ttl !== undefined ? { cacheTtl: workerCachePolicy.ttl } : undefined,
+              );
               try {
                 insertUsageReceipts(input.telemetryDb, [
                   {
-                    timestamp: input.now ? input.now() : Date.now(),
+                    timestamp: at,
                     project: input.projectId,
                     feature: input.featureId ?? "worker",
                     taskId: input.taskId ?? "worker",
                     role: "worker",
                     connection: input.provider,
-                    model: input.model,
+                    model,
                     phase: "coding",
                     currency: "micro_usd",
                     inputTokens: inTok,
@@ -535,9 +565,9 @@ function createProtocolModelStream(input: {
                     tokPerSec: 0,
                     gpuMs: 0,
                     pricingSource: "estimated",
-                    priceTableVersion: "deepseek-v4-flash-1",
+                    priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
                     provider: input.provider,
-                    kModel: effort ? `${input.model}@${effort}` : input.model,
+                    kModel: effort ? `${model}@${effort}` : model,
                     windowKind: "5h",
                     allowanceUsedPpm: 0,
                     resetAt: 0,
@@ -569,7 +599,6 @@ function createProtocolModelStream(input: {
               attempt + 1 < maxAttempts &&
               (errKind === "stream_terminated" ||
                 errKind === "overloaded" ||
-                errKind === "rate_limit" ||
                 errKind === "stream_stall" ||
                 errKind === "unknown_timeout");
             if (retryable) {
@@ -577,8 +606,22 @@ function createProtocolModelStream(input: {
               await new Promise((r) => setTimeout(r, 2_000));
               break;
             }
+            input.onModelError?.(event.error);
             yield { type: "error", error: event.error };
           }
+        }
+        } catch (error) {
+          if (!emittedOutput && !replaced && input.replaceModel && isModelNotFound(error)) {
+            const substitute = await input.replaceModel(model);
+            if (substitute) {
+              model = substitute;
+              replaced = true;
+              maxAttempts += 1;
+              continue;
+            }
+          }
+          input.onModelError?.(error);
+          throw error;
         }
         if (!transientFailure) break;
       }
@@ -596,8 +639,10 @@ function runGit(worktreePath: string, args: readonly string[]): string {
  * sandboxed `HarnessRunEngine`, and `state.db` persistence.
  */
 export async function runNativeWorkerLoopAttempt(
-  input: NativeWorkerDriverInput,
+  request: NativeWorkerDriverInput,
 ): Promise<AttemptExecutionResult> {
+  // A saved setting may still name a model the provider has retired.
+  const input: NativeWorkerDriverInput = { ...request, model: currentModel(request.provider, request.model) };
   const now = input.now ?? (() => Date.now());
   const protocol = protocolForProvider(input.provider, input.protocol);
   const route = routeForProvider(input.provider);
@@ -606,8 +651,8 @@ export async function runNativeWorkerLoopAttempt(
     id: input.model,
     provider: input.provider,
     family: input.provider,
-    contextWindow: input.provider === "deepseek" ? 1_048_576 : 128_000,
-    maxOutputTokens: outputCeilingForProvider(input.provider),
+    contextWindow: findModel(input.provider, input.model)?.contextWindow ?? (input.provider === "deepseek" ? 1_048_576 : 128_000),
+    maxOutputTokens: modelOutputLimit(input.provider, input.model, outputCeilingForProvider(input.provider)),
     editFormat,
     supportsParallelToolCalls: false,
     supportsReasoningReplay: false,
@@ -708,6 +753,7 @@ export async function runNativeWorkerLoopAttempt(
     fileReader: readCache,
   });
 
+  let rateLimitWaits = 0;
   const reservations = new Map<string, number>();
   let spentUnits = 0;
 
@@ -728,10 +774,13 @@ export async function runNativeWorkerLoopAttempt(
       taskId: input.taskId,
       now,
       ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
+      ...(input.replaceModel ? { replaceModel: input.replaceModel } : {}),
+      ...(input.onModelError ? { onModelError: input.onModelError } : {}),
     }),
     context: new LocalSixZoneContextBuilder(),
     budget: {
       async reserveAcrossScopes(req) {
+        if (input.spendAllowed && !input.spendAllowed()) return { ok: false, blockingScopes: ["project"] };
         const reservationId = `res-${crypto.randomUUID()}`;
         reservations.set(reservationId, req.amountUnits);
         return { ok: true, reservationId };
@@ -740,6 +789,7 @@ export async function runNativeWorkerLoopAttempt(
         const reserved = reservations.get(reservationId) ?? 0;
         reservations.delete(reservationId);
         spentUnits += actualUnits;
+        rateLimitWaits = 0;
         return { spentUnits: actualUnits, overrunUnits: Math.max(0, actualUnits - reserved) };
       },
       async releaseReservation(reservationId) {
@@ -989,12 +1039,24 @@ export async function runNativeWorkerLoopAttempt(
         const baselineFingerprints = new Set(
           readBaselineDebt(input.stateDb).map((row) => row.fingerprint),
         );
-        const gate = await runShiftLeftGate({
-          worktree: input.worktreePath,
-          baseRef: input.baseCommitSha,
-          baselineFingerprints,
-          requireCleanWorktree: true,
-        });
+        // The gate reads what is committed, and nothing commits during an attempt: commit for the check only, then
+        // take the commit back so the work stays in the worktree for the coordinator to commit.
+        const head = runGit(input.worktreePath, ["rev-parse", "HEAD"]);
+        runGit(input.worktreePath, ["add", "-A"]);
+        const tree = runGit(input.worktreePath, ["write-tree"]);
+        const candidate = runGit(input.worktreePath, ["commit-tree", tree, "-p", head, "-m", "candidate under check"]);
+        runGit(input.worktreePath, ["reset", "--soft", candidate]);
+        let gate: Awaited<ReturnType<typeof runShiftLeftGate>>;
+        try {
+          gate = await runShiftLeftGate({
+            worktree: input.worktreePath,
+            baseRef: input.baseCommitSha,
+            baselineFingerprints,
+            requireCleanWorktree: true,
+          });
+        } finally {
+          runGit(input.worktreePath, ["reset", "--soft", head]);
+        }
         if (!gate.ok) {
           const message = renderShiftLeftFeedback(gate);
           return makeToolBody({
@@ -1026,7 +1088,14 @@ export async function runNativeWorkerLoopAttempt(
     },
     pacing: {
       async waitForRateLimit(retryAfterMs) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(10, retryAfterMs), 5_000)));
+        // As long as the provider asked, growing each time it asks again; a longer wait parks the attempt instead.
+        rateLimitWaits += 1;
+        if (retryAfterMs > MAX_RATE_LIMIT_WAIT_MS || rateLimitWaits > MAX_RATE_LIMIT_WAITS) return false;
+        const waitMs = Math.max(retryAfterMs, 1_000 * 2 ** rateLimitWaits);
+        input.onRateLimitWait?.(waitMs);
+        const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+        for (let left = waitMs; left > 0 && !input.shouldStop?.(); left -= 1_000) await sleep(Math.min(left, 1_000));
+        return true;
       },
     },
     clock: { now },

@@ -17,6 +17,7 @@ const FAILURE_KINDS = new Set<string>([
   "stream_stall",
   "unknown_timeout",
   "malformed_request",
+  "refusal",
   "unknown",
 ]);
 

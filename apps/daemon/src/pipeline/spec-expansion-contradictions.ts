@@ -168,6 +168,9 @@ export async function runPreModelContradictions(input: {
   };
 }
 
+const NO_LOGIN = /\b(no|without( a| any)?) (log[- ]?in|sign[- ]?in|user accounts?|accounts?)\b|\bsingle shared (user )?(role|account)\b/i;
+const SEPARATE_PEOPLE = /\bownership\b|\bowner[- ]only\b|\badmin(istrator)?s?\b|\bmultiple (user )?roles\b|\brole[- ]based\b|\bper[- ]user\b/i;
+
 const PROVIDER_NAMES = /\b(stripe|firebase|supabase|auth0|twilio|sendgrid|mailgun|paypal|aws|azure)\b/i;
 
 /**
@@ -211,6 +214,24 @@ export function plainContradictionConflicts(input: {
         plainEnglishConflict: `External integrations are set to none, but ${provider} is named in a settled answer.`,
         concreteCounterexample: `The plan would need ${provider} while also promising no outside services.`,
         resolutionOptions: [`Add ${provider} to the integrations`, `Remove ${provider} from the settled answers`],
+      });
+    }
+  }
+
+  // P9: "no login, one shared role" cannot coexist with owners, admins or different roles.
+  const noLogin = settled.find((d) => NO_LOGIN.test(answerOf(d)));
+  if (noLogin !== undefined) {
+    const roles = settled.find((d) => d.nodeId !== noLogin.nodeId && !NO_LOGIN.test(answerOf(d)) && SEPARATE_PEOPLE.test(answerOf(d)));
+    if (roles !== undefined) {
+      const shown = (d: ParsedDecisionInfo): string => (d.value ?? d.text).trim();
+      out.push({
+        id: "WP13:no-login-vs-separate-people",
+        layer: 1,
+        nodeIds: [noLogin.nodeId, roles.nodeId],
+        criterionIds: [noLogin.criterionId, roles.criterionId],
+        plainEnglishConflict: `One answer says "${shown(noLogin)}", another says "${shown(roles)}".`,
+        concreteCounterexample: "Without a sign-in the app cannot tell people apart, so it cannot give them owners or different rights.",
+        resolutionOptions: ["No sign-in: everyone who opens the app can do everything", "Add a sign-in, so each person has their own rights"],
       });
     }
   }

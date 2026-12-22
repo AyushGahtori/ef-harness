@@ -1,3 +1,4 @@
+import type { PlannedClause } from "./types.js";
 import type { MessageRow } from "./database.js";
 import {
   EmptyOutboxConsumersError,
@@ -41,6 +42,8 @@ export interface AmbiguityHoldPort {
 }
 
 export interface RouterModelPort {
+  /** A caller that has already sorted the message gives its clauses here; the router only orders, stores and dispatches them. */
+  plan?(text: string): PlannedClause[];
   complete(prompt: RouterPrompt): unknown;
   completeAsync?(prompt: RouterPrompt): Promise<unknown>;
   readonly usesProvider: boolean;

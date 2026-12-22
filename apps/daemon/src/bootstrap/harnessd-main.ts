@@ -6,6 +6,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { TelemetryDb } from "@ef-harness/db";
 import { readAlive, startAliveRecord, unexpectedEnd, writeBoot } from "../lifecycle/beacon.js";
 import { vault } from "@ef-harness/governor";
+import { useBundledTools } from "../execution/required-tools.js";
 import { createModelGateway } from "../models/model-gateway.js";
 import { DEFAULT_SANDBOX_PROBE_TIMEOUT_MS, createHarnessDaemon, type HarnessdOptions } from "./daemon-server.js";
 import { readDaemonLock } from "./process-lock.js";
@@ -171,6 +172,8 @@ export function installHarnessdCrashHandlers(profileDir = defaultProfileDir()): 
 export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const profileDir = env.EF_HARNESS_PROFILE && env.EF_HARNESS_PROFILE.length > 0 ? env.EF_HARNESS_PROFILE : defaultProfileDir(env);
   installHarnessdCrashHandlers(profileDir);
+  // The installed app carries Git, npm and pnpm in `harnessd/tools`, one folder above this bundle.
+  useBundledTools(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
   const daemon = createHarnessDaemon(optionsFromEnv(env));
   installShutdownSignals(daemon);
   // Read before this start overwrites it (S3).

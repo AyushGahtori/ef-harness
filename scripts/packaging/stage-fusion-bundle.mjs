@@ -7,6 +7,7 @@ function parseArgs(argv) {
   let mode = "unsigned-dev";
   let outputRoot = path.join(repoRoot(), "node_modules", ".cache", "ef-harness-packaging", "fusion-resources");
   let nodeBin;
+  let toolsDir;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--release") mode = "release";
@@ -17,14 +18,17 @@ function parseArgs(argv) {
     } else if (arg === "--node-bin" && argv[i + 1]) {
       nodeBin = path.resolve(argv[i + 1]);
       i += 1;
+    } else if (arg === "--tools-dir" && argv[i + 1]) {
+      toolsDir = path.resolve(argv[i + 1]);
+      i += 1;
     }
   }
-  return { mode, outputRoot, nodeBin };
+  return { mode, outputRoot, nodeBin, toolsDir };
 }
 
 async function main() {
-  const { mode, outputRoot, nodeBin } = parseArgs(process.argv.slice(2));
-  const staged = await stageFusionResources(outputRoot, { mode, nodeBin });
+  const { mode, outputRoot, nodeBin, toolsDir } = parseArgs(process.argv.slice(2));
+  const staged = await stageFusionResources(outputRoot, { mode, nodeBin, toolsDir });
   console.log(
     JSON.stringify(
       {
@@ -32,6 +36,7 @@ async function main() {
         mode,
         resourcesRoot: staged.resourcesRoot,
         nodeVersion: staged.nodeInfo.version,
+        tools: staged.toolVersions,
         daemonBytes: staged.daemonInfo.sizeBytes,
         nativeCount: staged.daemonInfo.nativeCount,
         manifestPath: staged.manifestPath,

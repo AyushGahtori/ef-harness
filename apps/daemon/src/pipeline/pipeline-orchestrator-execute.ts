@@ -24,8 +24,10 @@ import type {
 import {
   buildArchitectureRequirements,
   buildPlanningInputs,
+  readLeftOutFeatures,
   readNegativeConstraints,
   toProjectKind,
+  withoutFeatures,
 } from "./pipeline-planning-inputs.js";
 import {
   META_PIPELINE_THREAD,
@@ -33,6 +35,8 @@ import {
   estimateCostMicroUsd,
   toPersistedPlanSnapshot,
 } from "./pipeline-plan-snapshot.js";
+import { readPlanChanges } from "../chat/plan-revision.js";
+import { priceCall } from "../models/model-catalog.js";
 import {
   buildArchReopenQuestionCard,
   resolveArchReopenTarget,
@@ -181,6 +185,8 @@ export async function executePipeline(
       return self.failPipeline(stateDb, projectId, workItemId, "spec_expansion", error);
     }
   }
+
+  if (self.stopRequested) return { status: "rejected", stage: "spec_expansion", reason: "cancelled", errors: ["cancelled"] };
 
   if (self.disposed || stateDb.isClosed()) {
     return {
@@ -348,6 +354,8 @@ export async function executePipeline(
     };
   }
 
+  if (self.stopRequested) return { status: "rejected", stage: "research", reason: "cancelled", errors: ["cancelled"] };
+
   self.setPhaseSafe("architecture");
   if (!dev.reuseArchitecture) draftFiles(runtime.workspaceDir).reset("architecture");
   const architectureStartedAt = self.now();
@@ -485,6 +493,12 @@ export async function executePipeline(
             }
           : {}),
         decisions: [
+          ...readPlanChanges(stateDb).map((change) => ({
+            id: change.id,
+            title: "Change the user asked for (overrides earlier choices)",
+            text: change.text,
+            basis: "explicit" as const,
+          })),
           ...(userBrief.trim().length > 0 &&
           !mappedDecisions.some((item) => item.id === "D-user-product-brief")
             ? [
@@ -562,6 +576,8 @@ export async function executePipeline(
     };
   }
 
+  if (self.stopRequested) return { status: "rejected", stage: "architecture", reason: "cancelled", errors: ["cancelled"] };
+
   if (archResult.status === "failed") {
     self.noteDevStage(dev, "architecture", {
       ...(archResult.lastDraftRaw ? { lastDraftRaw: archResult.lastDraftRaw } : {}),
@@ -600,10 +616,10 @@ export async function executePipeline(
   }
 
   const negativeConstraints = readNegativeConstraints(stateDb);
-  const planningInputs = buildPlanningInputs(
-    specResult.expandedSpec,
-    archResult,
-    negativeConstraints,
+  const planChanges = readPlanChanges(stateDb);
+  const planningInputs = withoutFeatures(
+    buildPlanningInputs(specResult.expandedSpec, archResult, negativeConstraints),
+    readLeftOutFeatures(stateDb),
   );
   const architectureElapsedMs = Math.max(0, self.now() - architectureStartedAt);
   // Published to the canvas by the architecture stage just above; sent before the stage completes so the canvas can open on it.
@@ -763,6 +779,7 @@ export async function executePipeline(
         ...archResult.nodes
           .filter((node) => node.kind === "rule" && node.status === "active")
           .map((node) => `${node.id}: ${node.text}`),
+        ...planChanges.map((change) => `Change the user asked for: ${change.text}`),
       ],
       cachedPlanning: { ...(dev.checkpoint?.stages.planning ?? {}), completedFeatures: { ...completedFeatures } },
       onFeatureCompleted: (featureId, data) => {
@@ -822,6 +839,7 @@ export async function executePipeline(
   }
 
   const leftPayload = leftGapsPayload(repairLeft);
+  if (!planResult.ok && self.stopRequested) return { status: "rejected", stage: "planning", reason: "cancelled", errors: ["cancelled"] };
   if (!planResult.ok) {
     self.noteDevFailure(dev, "planning", planResult.message);
     if (leftPayload?.acceptAllowed !== true && self.willAutoRetry("planning", planResult.message, planResult.reason)) {
@@ -995,11 +1013,30 @@ export function stageLimitHooks(
   };
 }
 
-/** One build task has cost $0.09–0.21, retries included ($15 over 70–160 tasks, handoff 33). */
+/** One build task has cost $0.09–0.21, retries included ($15 over 70–160 tasks, handoff 33). Used when no model is known. */
 export const BUILD_COST_PER_TASK_USD = 0.15;
+/** Tokens one task uses, retries included; priced at Sonnet rates this is the measured figure above. */
+const TASK_TOKENS = { fresh: 25_000, cached: 60_000, output: 5_000 };
+/** Tasks vary: a plan costs from this much less to this much more than the middle figure. */
+const COST_SPREAD = { low: 0.6, high: 1.5 };
+
+/** What one task costs on the model the workers will use. A subscription or a local model costs nothing here. */
+function taskCostUsd(summary: Partial<ReturnType<ModelGateway["routingSummary"]>>): number {
+  const route = summary.routes?.worker;
+  if (route && ["cli", "oauth", "local"].includes(route.kind)) return 0;
+  const provider = route?.id ?? summary.activeProvider;
+  const model = route?.model ?? summary.roles?.worker;
+  if (!provider || !model) return BUILD_COST_PER_TASK_USD;
+  // Anthropic counts cached tokens beside the input; the others count them inside it.
+  const inputTokens = provider === "anthropic" ? TASK_TOKENS.fresh : TASK_TOKENS.fresh + TASK_TOKENS.cached;
+  const usage = { inputTokens, outputTokens: TASK_TOKENS.output, reasoningTokens: 0, cacheReadInputTokens: TASK_TOKENS.cached, cacheCreationInputTokens: 0 };
+  return priceCall(provider, model, usage, Date.now()).costMicroUsd / 1_000_000;
+}
 
 export interface BuildCostForecast {
   readonly estimatedBuildCostUsd: number;
+  readonly estimatedBuildCostLowUsd: number;
+  readonly estimatedBuildCostHighUsd: number;
   readonly spentSoFarUsd: number;
   readonly projectCapUsd: number;
   /** The build would stop part-way at the current cap. */
@@ -1011,13 +1048,16 @@ export interface BuildCostForecast {
 /** What the planned build will likely cost, next to what the project may spend. */
 export function buildCostForecast(gateway: Pick<ModelGateway, "routingSummary">, taskCount: number): BuildCostForecast {
   const cents = (value: number): number => Math.round(value * 100) / 100;
-  const { spentMicroUsd, capMicroUsd } = gateway.routingSummary();
-  const estimatedBuildCostUsd = cents(Math.max(1, taskCount) * BUILD_COST_PER_TASK_USD);
+  const summary = gateway.routingSummary();
+  const { spentMicroUsd, capMicroUsd } = summary;
+  const estimatedBuildCostUsd = cents(Math.max(1, taskCount) * taskCostUsd(summary));
   const spentSoFarUsd = cents(spentMicroUsd / 1_000_000);
   const projectCapUsd = cents(capMicroUsd / 1_000_000);
   const willExceedCap = spentSoFarUsd + estimatedBuildCostUsd > projectCapUsd;
   return {
     estimatedBuildCostUsd,
+    estimatedBuildCostLowUsd: cents(estimatedBuildCostUsd * COST_SPREAD.low),
+    estimatedBuildCostHighUsd: cents(estimatedBuildCostUsd * COST_SPREAD.high),
     spentSoFarUsd,
     projectCapUsd,
     willExceedCap,

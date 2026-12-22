@@ -232,7 +232,7 @@ describe("ModelGateway", () => {
       systemPrompt: "Plan cleanly",
       messages: [{ role: "user", text: "Create plan" }],
     });
-    expect(plannerRes.model).toBe("gpt-4o");
+    expect(plannerRes.model).toBe("gpt-6-sol");
     expect(plannerRes.parsed).toEqual({ steps: ["init"] });
     expect(openAiRequests[0]?.url).toBe("https://api.openai.com/v1/chat/completions");
     expect(JSON.parse(openAiRequests[0]?.body ?? "{}") as { max_tokens?: number }).not.toHaveProperty("max_tokens");
@@ -265,7 +265,7 @@ describe("ModelGateway", () => {
       systemPrompt: "Implement safely",
       messages: [{ role: "user", text: "Execute task" }],
     });
-    expect(workerRes.model).toBe("claude-3-5-haiku-latest");
+    expect(workerRes.model).toBe("claude-haiku-5-5");
     expect(workerRes.parsed).toEqual({ status: "ready" });
     expect(anthropicRequests[0]?.url).toBe("https://api.anthropic.com/v1/messages");
     expect(anthropicRequests[0]?.headers["x-api-key"]).toBe(anthropicKey);
@@ -311,9 +311,9 @@ describe("ModelGateway", () => {
         required: ["answer"],
       },
     });
-    expect(geminiRes.model).toBe("gemini-2.0-flash");
+    expect(geminiRes.model).toBe("gemini-3.5-flash-lite");
     expect(geminiRes.parsed).toEqual({ answer: "yes" });
-    expect(geminiRequests[0]?.url).toContain("gemini-2.0-flash:streamGenerateContent?alt=sse");
+    expect(geminiRequests[0]?.url).toContain("gemini-3.5-flash-lite:streamGenerateContent?alt=sse");
     expect(geminiRequests[0]?.url.includes(geminiKey)).toBe(false);
     expect(geminiRequests[0]?.headers["x-goog-api-key"]).toBe(geminiKey);
     expect(geminiRequests[0]?.body).toContain('"responseMimeType":"application/json"');
@@ -336,10 +336,10 @@ describe("ModelGateway", () => {
       spentMicroUsd: 0,
       reservedMicroUsd: 0,
       roles: {
-        discoveryPrimary: "gpt-4o-mini",
-        discoveryStrongerReviewer: "gpt-4o",
-        planner: "gpt-4o",
-        worker: "gpt-4o-mini",
+        discoveryPrimary: "gpt-6-luna",
+        discoveryStrongerReviewer: "gpt-6-sol",
+        planner: "gpt-6-sol",
+        worker: "gpt-6-luna",
       },
     });
 
@@ -347,7 +347,7 @@ describe("ModelGateway", () => {
     const cappedGateway = createModelGateway({
       telemetry,
       projectId: "proj-small-cap",
-      budgetCapMicroUsd: 400,
+      budgetCapMicroUsd: 350,
       providerOverride: { provider: "openai", apiKey: testApiKey("small-cap") },
       transport: {
         async post() {
@@ -356,7 +356,7 @@ describe("ModelGateway", () => {
             status: 200,
             body: JSON.stringify({
               choices: [{ finish_reason: "stop", message: { content: '{"ok":true}' } }],
-              // For gpt-4o-mini: 1000 input * 150_000/1M = 150, 500 output * 600_000/1M = 300 -> 450 micro_usd
+              // For gpt-6-luna: 1000 input * $0.10 = 100, 500 output * $0.50 = 250 -> 350 micro_usd
               usage: { prompt_tokens: 1_000, completion_tokens: 500 },
             }),
           };
@@ -367,9 +367,9 @@ describe("ModelGateway", () => {
     const first = await cappedGateway.adapterForRole("discoveryPrimary").completeJson({
       messages: [{ role: "user", text: "first" }],
     });
-    expect(first.costMicroUsd).toBe(450);
+    expect(first.costMicroUsd).toBe(350);
     expect(transportCalls).toBe(1);
-    expect(cappedGateway.routingSummary().spentMicroUsd).toBe(450);
+    expect(cappedGateway.routingSummary().spentMicroUsd).toBe(350);
 
     // Second call must be rejected BEFORE transport is called
     await expect(
@@ -383,7 +383,7 @@ describe("ModelGateway", () => {
     const restartedGateway = createModelGateway({
       telemetry,
       projectId: "proj-small-cap",
-      budgetCapMicroUsd: 400,
+      budgetCapMicroUsd: 350,
       providerOverride: { provider: "openai", apiKey: testApiKey("small-cap") },
       transport: {
         async post() {
@@ -392,7 +392,7 @@ describe("ModelGateway", () => {
         },
       },
     });
-    expect(restartedGateway.routingSummary().spentMicroUsd).toBe(450);
+    expect(restartedGateway.routingSummary().spentMicroUsd).toBe(350);
     await expect(
       restartedGateway.adapterForRole("worker").completeTurn({
         messages: [{ role: "user", text: "should block" }],

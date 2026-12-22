@@ -16,6 +16,38 @@ import { OPENCODE_BUILD_MIN_VERSION } from "@ef-harness/shared-contracts";
  * - Primary + compatibility-fallback flags so vendor CLI flag renames degrade gracefully.
  */
 
+/** Ids a signed-in backend no longer serves; a saved one gives way to the backend's default. */
+export const RETIRED_SUBSCRIPTION_MODELS: ReadonlySet<string> = new Set([
+  "gpt-4o",
+  "gpt-4.1",
+  "gpt-5",
+  "o3",
+  "o3-mini",
+  "claude-sonnet-4",
+  "claude-opus-4",
+  "claude-3.7-sonnet",
+  "claude-sonnet-4-20250514",
+  "claude-opus-4-20250514",
+  "claude-3-5-sonnet-latest",
+  "claude-3-5-haiku-latest",
+  "gemini-2.5-pro",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "deepseek-chat",
+  "deepseek-reasoner",
+]);
+
+/** What each signed-in backend uses when nothing (or a retired id) is saved. Local runtimes pick their own. */
+export const SUBSCRIPTION_DEFAULT_MODELS: Readonly<Record<string, string>> = {
+  cursor: "auto",
+  codex: "gpt-5.3-codex",
+  copilot: "claude-sonnet-5.6",
+  gemini: "gemini-3.8-flash",
+  "claude-code": "claude-sonnet-5-6",
+  opencode: "deepseek-v4-pro",
+  openai: "gpt-6.2-sol",
+};
+
 export type SubscriptionCliId = "cursor" | "codex" | "copilot" | "gemini" | "claude-code" | "opencode";
 export type ReasoningEffortLevel = "off" | "low" | "medium" | "high" | "max";
 
@@ -194,7 +226,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       note: "Opens OpenAI ChatGPT sign-in in your browser using your ChatGPT Plus / Pro subscription.",
     },
     defaultModel: "gpt-5.3-codex",
-    models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.1-codex-mini", "gpt-5", "o3", "gpt-4o"],
+    models: ["gpt-6.2-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.4", "gpt-5.3-codex"],
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     defaultMaxConcurrency: 2,
     install: {
@@ -247,8 +279,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       args: [],
       note: "Run `/login` inside Copilot CLI (or use one-click GitHub Device Login above).",
     },
-    defaultModel: "claude-sonnet-4",
-    models: ["claude-sonnet-4", "claude-opus-4", "gpt-5", "o3-mini", "gemini-2.5-pro"],
+    defaultModel: "claude-sonnet-5.6",
+    models: ["claude-sonnet-5.6", "claude-opus-5.6", "claude-haiku-5.5", "gpt-6.2-sol", "gpt-6-luna"],
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     defaultMaxConcurrency: 2,
     install: {
@@ -297,8 +329,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       args: [],
       note: "Starts unmodified Gemini CLI in your terminal so you can complete Sign in with Google directly inside Gemini CLI.",
     },
-    defaultModel: "gemini-2.5-pro",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    defaultModel: "gemini-3.8-flash",
+    models: ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"],
     supportedEfforts: ["off", "low", "medium", "high"],
     defaultMaxConcurrency: 1,
     install: {
@@ -347,8 +379,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       args: ["auth", "login", "--console"],
       note: "Authenticates Claude Code with your Anthropic Console API account (or paste an `sk-ant-` key in API Keys).",
     },
-    defaultModel: "claude-sonnet-4-20250514",
-    models: ["claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
+    defaultModel: "claude-sonnet-5-6",
+    models: ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     defaultMaxConcurrency: 2,
     install: {
@@ -403,7 +435,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       note: "Uses your connected EF Harness API keys automatically.",
     },
     defaultModel: "deepseek-v4-pro",
-    models: ["deepseek-v4-pro", "deepseek-flash", "deepseek-chat", "deepseek-reasoner"],
+    models: ["deepseek-v4-pro", "deepseek-flash"],
     supportedEfforts: ["off", "low", "high", "max"],
     defaultMaxConcurrency: 4,
     install: {

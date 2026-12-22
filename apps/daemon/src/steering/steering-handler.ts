@@ -14,6 +14,8 @@ import {
   reentry,
   router as steeringRouter,
 } from "@ef-harness/steering";
+import { planAddedFeature } from "./plan-added-feature.js";
+import { classifyByWords, classifyMessage, DEFAULT_QUESTION, type Classification } from "../chat/classify-message.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import { WELCOME_RUN_META } from "../rpc/offer-claims.js";
 import type { ModelGateway } from "../models/model-gateway.js";
@@ -21,6 +23,12 @@ import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/pro
 
 const META_WELCOME_BACK = "welcome_back_gate_state";
 const META_STEERING_ROUTES = "steering_recent_routes";
+/** The last message EF had to ask about, so the answer to the question is read with it. */
+const META_UNCLEAR = "steering_unclear_message";
+/** More tasks than this matched by shared words alone is a guess: EF asks which one instead. */
+const MAX_WORD_MATCHES = 3;
+/** States in which a task has not been started, so it can still be changed or held back. */
+const NOT_STARTED: readonly string[] = ["READY", "PLANNED", "PENDING", "BLOCKED"];
 
 export interface SteeringEvent {
   readonly type:
@@ -119,6 +127,36 @@ function resolveSteeringTargets(
     .map((task) => task.taskId);
 }
 
+const INTENT_OF = {
+  change: "edit_existing",
+  add: "add_new_feature",
+  undo: "undo_feature",
+  control: "stop_control",
+  question: "read_only_query",
+  answer: "answer_question",
+  talk: "read_only_query",
+  unclear: "answer_question",
+} as const;
+
+function routerIntentOf(kind: Classification["kind"]): "change" | "new_feature" | "remove" | "control" | "question" {
+  if (kind === "change") return "change";
+  if (kind === "add") return "new_feature";
+  if (kind === "undo") return "remove";
+  return kind === "control" ? "control" : "question";
+}
+
+/** The tasks a sorted message is about: the model's, else the pinned one, else (only without a model) shared words. */
+function targetsOf(
+  tasks: readonly SteeringPreviewTask[],
+  sorted: Classification,
+  target: string | undefined,
+  text: string,
+): string[] {
+  if (sorted.byWords) return resolveSteeringTargets(tasks, sorted.targets, target, text);
+  if (sorted.targets.length > 0) return [...sorted.targets];
+  return target && tasks.some((task) => task.taskId === target) ? [target] : [];
+}
+
 /**
  * Coordinates mid-build chat steering via `@ef-harness/steering` and enforces
  * cold-open reconciliation behind `NoRunUntilResumeGate` until explicit `build.resume`.
@@ -129,6 +167,8 @@ export class SteeringHandler {
   private readonly welcomeByProject = new Map<string, WelcomeBackSnapshotSection>();
   private readonly pausedBySteering = new Map<string, boolean>();
   private readonly stoppedBySteering = new Map<string, boolean>();
+  /** The last sorted message per project, so Apply does what its preview said without a second model call. */
+  private readonly classified = new Map<string, { readonly text: string; readonly result: Classification }>();
 
   constructor(private readonly opts: SteeringHandlerOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -310,17 +350,36 @@ export class SteeringHandler {
     };
   }
 
+  /** What a typed message asks for (B7). Changes nothing; the answer is kept until the message is applied. */
+  async classify(runtime: ActiveProjectRuntime, text: string): Promise<Classification> {
+    // The window's "[Talking about: ...]" line is context for the task, not part of what was asked.
+    const key = text.split("\n[")[0]!.trim();
+    const cached = this.classified.get(runtime.projectId);
+    if (cached?.text === key) return cached.result;
+    const previous = runtime.stateDb.getMeta(META_UNCLEAR);
+    const result = await classifyMessage(this.opts.modelGateway, {
+      text: key,
+      tasks: this.loadTaskCatalog(runtime.stateDb),
+      openQuestions: ownerQuestions(runtime.stateDb).map((item) => `${String(item.number)}: ${item.question}`),
+      ...(previous ? { previous } : {}),
+    });
+    this.classified.set(runtime.projectId, { text: key, result });
+    return result;
+  }
+
   /** The preview for a steering card: reads the task catalog and classifies the message, and changes nothing. */
-  previewChatMessage(runtime: ActiveProjectRuntime, text: string, target?: string): SteeringPreview {
-    return this.previewSteering(this.loadTaskCatalog(runtime.stateDb), text, target);
+  async previewChatMessage(runtime: ActiveProjectRuntime, text: string, target?: string): Promise<SteeringPreview> {
+    const classification = await this.classify(runtime, text);
+    return this.previewSteering(this.loadTaskCatalog(runtime.stateDb), text, target, classification);
   }
 
   /**
    * Mirrors the router's dispatch for a message without dispatching it. Change, correct and remove clauses hold the tasks
    * they name (the same resolution the apply path uses); questions and additions hold nothing; pause and stop act on the build.
    */
-  previewSteering(tasks: readonly SteeringPreviewTask[], text: string, target?: string): SteeringPreview {
+  previewSteering(tasks: readonly SteeringPreviewTask[], text: string, target?: string, classification?: Classification): SteeringPreview {
     const trimmed = text.trim();
+    const sorted = classification ?? classifyByWords(trimmed, false);
     // The router runs its zero-model fast path first (emergency phrases, explicit buttons); only a miss reaches the model.
     const fast = steeringRouter.classifyFastPath({
       text: trimmed,
@@ -337,15 +396,14 @@ export class SteeringHandler {
             control: clause.control ?? null,
             targetIds: clause.targetCandidateIds,
           }))
-        : (() => {
-            const value = this.classifyHeuristicRouterV1(trimmed, tasks);
-            return ("clauses" in value ? value.clauses : []).map((clause) => ({
-              text: trimmed.slice(clause.span.start, clause.span.end),
-              intent: clause.intent,
-              control: null,
-              targetIds: clause.target_id === null ? [] : [clause.target_id],
-            }));
-          })();
+        : [
+            {
+              text: trimmed,
+              intent: routerIntentOf(sorted.kind),
+              control: sorted.kind === "control" ? (/\bpause\b/i.test(trimmed) ? "pause" : "stop") : null,
+              targetIds: sorted.targets,
+            },
+          ];
     const affected = new Set<string>();
     let control: "pause" | "stop" | null = null;
     const intents: { text: string; intent: string }[] = [];
@@ -356,7 +414,7 @@ export class SteeringHandler {
         continue;
       }
       if (clause.intent === "change" || clause.intent === "correct_evidence" || clause.intent === "remove") {
-        for (const taskId of resolveSteeringTargets(tasks, clause.targetIds, target, trimmed)) affected.add(taskId);
+        for (const taskId of targetsOf(tasks, sorted, target, trimmed)) affected.add(taskId);
       }
     }
     return {
@@ -386,8 +444,48 @@ export class SteeringHandler {
     const targetIds: string[] = [];
     if (target) targetIds.push(target);
 
+    const added: Array<{ featureId: string; taskId: string; words: string; reply: number }> = [];
+
+    const sorted = await this.classify(runtime, trimmed);
+    this.classified.delete(runtime.projectId);
+    runtime.stateDb.setMeta(META_UNCLEAR, sorted.kind === "unclear" ? trimmed : "");
     const resolveTargets = (clauseTargets: readonly string[]): string[] =>
       resolveSteeringTargets(shortTasks, clauseTargets, target, trimmed);
+    const matched = (): string[] => targetsOf(shortTasks, sorted, target, trimmed);
+    const titled = (taskId: string): string => `${taskId} ("${shortTasks.find((task) => task.taskId === taskId)?.title ?? taskId}")`;
+    const startBuild = (): string => (runtime.phase === "complete" ? " Press Start build to make it." : "");
+    const say = (msg: string): { ok: true; detail: string } => {
+      replies.push(msg);
+      return { ok: true, detail: msg };
+    };
+    const addTask = (words: string, lead: string): { ok: true; detail: string } => {
+      const created = this.addFeatureToScope(runtime.stateDb, words);
+      if (!targetIds.includes(created.taskId)) targetIds.push(created.taskId);
+      // Held until its short planning step is done, so a running build does not start it half-described.
+      this.placeTaskHold(runtime.stateDb, created.taskId, "requirement_change", msgId);
+      added.push({ ...created, words, reply: replies.length });
+      this.emit([{ type: "steering.scope_updated", payload: { ...created } }]);
+      return say(`${lead} task ${created.taskId}.`);
+    };
+    /** A change to tasks that exist: each is named, with what happens to it. */
+    const changeTasks = (affected: readonly string[], words: string): { ok: true; detail: string } => {
+      const lines = affected.map((taskId) => {
+        if (!targetIds.includes(taskId)) targetIds.push(taskId);
+        const followUp = `task-steer-${randomSuffix()}`;
+        return this.applyTaskChange(runtime.stateDb, taskId, words, followUp) === "edited"
+          ? `${titled(taskId)} has not started, so it now includes this.`
+          : `${titled(taskId)} is already started or finished, so follow-up task ${followUp} makes the change.`;
+      });
+      return say(`I'll make this change. ${lines.join(" ")}${startBuild()}`);
+    };
+    /** Questions, thanks and unclear messages change nothing. */
+    const answer = (clauseText: string): { ok: true; detail: string } => {
+      if (sorted.kind === "unclear") return say(`${sorted.question ?? DEFAULT_QUESTION} Nothing has changed yet.`);
+      if (sorted.kind === "talk") return say("OK. Nothing was changed.");
+      if (sorted.kind === "answer") return say(this.resolveInboxQuestion(runtime.stateDb, clauseText, trimmed));
+      const open = ownerQuestions(runtime.stateDb);
+      return say([this.answerReadOnlyStatus(runtime), ...(open.length > 0 ? [formatQuestions(open)] : []), "Nothing was changed."].join("\n"));
+    };
 
     const kernelPort: steeringRouter.KernelControlPort = {
       stop: (req) => {
@@ -409,66 +507,42 @@ export class SteeringHandler {
     };
 
     const dispatchPort: steeringRouter.ClauseDispatchPort = {
-      readOnlyQuery: () => {
-        const open = ownerQuestions(runtime.stateDb);
-        const answer = [this.answerReadOnlyStatus(runtime), ...(open.length > 0 ? [formatQuestions(open)] : [])].join("\n");
-        replies.push(answer);
-        return { ok: true, detail: answer };
-      },
-      answerQuestion: (clause) => {
-        const resolved = this.resolveInboxQuestion(runtime.stateDb, clause.clauseText, trimmed);
-        replies.push(resolved);
-        return { ok: true, detail: resolved };
-      },
+      readOnlyQuery: (clause) => answer(clause.clauseText),
+      answerQuestion: (clause) => answer(clause.clauseText),
       editExisting: (clause) => {
-        const affected = resolveTargets(clause.targetCandidateIds);
         const words = (clause.clauseText || trimmed).trim();
-        let edited = 0;
-        let followUps = 0;
-        for (const taskId of affected) {
-          if (!targetIds.includes(taskId)) targetIds.push(taskId);
-          if (this.applyTaskChange(runtime.stateDb, taskId, words) === "edited") edited += 1;
-          else followUps += 1;
+        const affected = matched();
+        if (affected.length === 0) return addTask(words, "No planned task covers that, so I added it as new");
+        if (sorted.byWords && affected.length > MAX_WORD_MATCHES) {
+          return say(`Which part do you mean: ${affected.slice(0, 6).map(titled).join(", ")}? Nothing has changed yet.`);
         }
-        const plural = (n: number): string => `${String(n)} task${n === 1 ? "" : "s"}`;
-        const msg =
-          affected.length > 0
-            ? `I'll make this change: ${[edited > 0 ? `${plural(edited)} not started yet ${edited === 1 ? "is" : "are"} updated` : "", followUps > 0 ? `${plural(followUps)} already started or finished ${followUps === 1 ? "gets" : "get"} a follow-up task` : ""].filter(Boolean).join(", ")}.`
-            : "No active task matched the change request cleanly; recorded steering note without disrupting running tasks.";
-        replies.push(msg);
-        return { ok: true, detail: msg };
+        return changeTasks(affected, words);
       },
       undoFeature: (clause) => {
-        const affected = resolveTargets(clause.targetCandidateIds);
+        const words = (clause.clauseText || trimmed).trim();
+        const affected = matched();
+        if (affected.length === 0 || (sorted.byWords && affected.length > MAX_WORD_MATCHES)) {
+          return say("Which part should I take out? I could not tell from that, so nothing has changed.");
+        }
+        const held: string[] = [];
+        const built: string[] = [];
         for (const taskId of affected) {
+          const state = String(sqlGet(runtime.stateDb, "SELECT state FROM task_runtime WHERE task = ?", [taskId])?.state ?? "");
+          if (!NOT_STARTED.includes(state)) {
+            built.push(taskId);
+            continue;
+          }
           if (!targetIds.includes(taskId)) targetIds.push(taskId);
           this.placeTaskHold(runtime.stateDb, taskId, "requirement_change", msgId);
+          held.push(taskId);
         }
-        const msg =
-          affected.length > 0
-            ? `Held affected task(s) (${affected.join(", ")}) for feature undo.`
-            : "No active task matched feature undo target.";
-        replies.push(msg);
-        return { ok: true, detail: msg };
+        if (held.length > 0) say(`Held back, so it will not be built: ${held.map(titled).join(", ")}.`);
+        if (built.length > 0) changeTasks(built, words);
+        return { ok: true, detail: replies.join(" ") };
       },
-      addNewFeature: (clause) => {
-        const created = this.addFeatureToScope(runtime.stateDb, clause.clauseText || trimmed);
-        if (!targetIds.includes(created.taskId)) targetIds.push(created.taskId);
-        const msg = `Added your request as a new task (${created.taskId}). It has no test of its own, so only that its files are written is checked.${runtime.phase === "complete" ? " Press Start build to make it." : " The running work is not held."}`;
-        replies.push(msg);
-        this.emit([{ type: "steering.scope_updated", payload: { ...created } }]);
-        return { ok: true, detail: msg };
-      },
-      reserveFeature: (clause) => {
-        const affected = resolveTargets(clause.targetCandidateIds);
-        for (const taskId of affected) {
-          if (!targetIds.includes(taskId)) targetIds.push(taskId);
-          this.placeTaskHold(runtime.stateDb, taskId, "user_pause", msgId);
-        }
-        const msg = `Reserved feature hold on ${affected.join(", ") || "matching scope"}.`;
-        replies.push(msg);
-        return { ok: true, detail: msg };
-      },
+      addNewFeature: (clause) => addTask((clause.clauseText || trimmed).trim(), "Added new feature work as"),
+      // A new feature gets its own task; no existing task is held or changed for it.
+      reserveFeature: () => ({ ok: true, detail: "" }),
       approve: () => {
         const msg = "Recorded approval confirmation.";
         replies.push(msg);
@@ -490,7 +564,17 @@ export class SteeringHandler {
       kernelPort,
       dispatchPort,
       shortTasks,
+      sorted,
     });
+
+    for (const item of added) {
+      const plan = await planAddedFeature({ db: runtime.stateDb, modelGateway: this.opts.modelGateway, ...item });
+      sqlRun(runtime.stateDb, "DELETE FROM task_holds WHERE task = ? AND source = ?", [item.taskId, msgId]);
+      const checked = plan
+        ? `It is planned: ${String(plan.files.length)} file${plan.files.length === 1 ? "" : "s"} and ${String(plan.checks)} check${plan.checks === 1 ? "" : "s"}.`
+        : "I could not plan it just now, so it is only checked that its files are written.";
+      replies[item.reply] = `${replies[item.reply] ?? ""} ${checked}${runtime.phase === "complete" ? " Press Start build to make it." : " The running work is not held."}`;
+    }
 
     if (stoppedNow) {
       await this.opts.buildCoordinator.stop(runtime, `steering:${msgId}`);
@@ -500,7 +584,7 @@ export class SteeringHandler {
       this.emit([{ type: "steering.paused", payload: { messageId: msgId } }]);
     }
 
-    const replyText = replies.join(" ").trim() || "Steering update recorded.";
+    const replyText = replies.join(" ").trim() || "Nothing was changed.";
     const intents = routedReceipt.clauses.map((c) => c.intentType);
     this.appendRouteHistory(runtime.stateDb, {
       messageId: routedReceipt.messageId,
@@ -635,6 +719,7 @@ export class SteeringHandler {
       readonly kernelPort: steeringRouter.KernelControlPort;
       readonly dispatchPort: steeringRouter.ClauseDispatchPort;
       readonly shortTasks: readonly { readonly taskId: string; readonly featureId: string; readonly title: string }[];
+      readonly sorted: Classification;
     },
   ): Promise<steeringRouter.MessageReceipt> {
     const stateDbPath = path.join(path.dirname(runtime.stateDbPath), "steering-router.db");
@@ -664,7 +749,18 @@ export class SteeringHandler {
       },
       model: {
         usesProvider: false,
-        complete: (prompt) => this.classifyHeuristicRouterV1(prompt.messageText, input.shortTasks),
+        // Already sorted (B7); the router only orders, stores and dispatches it.
+        complete: () => ({ clauses: [] }),
+        plan: (text) => [
+          steeringRouter.plannedClause({
+            clauseText: text,
+            span: { start: 0, end: text.length },
+            intentType: INTENT_OF[input.sorted.kind],
+            routerIntent: routerIntentOf(input.sorted.kind),
+            targetCandidateIds: [...input.sorted.targets],
+            control: input.sorted.kind === "control" ? (/\bpause\b/i.test(text) ? "pause" : "stop") : null,
+          }),
+        ],
       },
     });
     try {
@@ -677,98 +773,6 @@ export class SteeringHandler {
     } finally {
       router.close();
     }
-  }
-
-  private classifyHeuristicRouterV1(
-    text: string,
-    tasks: readonly { readonly taskId: string; readonly featureId: string; readonly title: string }[],
-  ): steeringRouter.RouterV1 {
-    const lower = text.toLowerCase();
-    const matchedTargets = tasks
-      .filter(
-        (t) =>
-          lower.includes(t.taskId.toLowerCase()) ||
-          lower.includes(t.featureId.toLowerCase()) ||
-          t.title
-            .toLowerCase()
-            .split(/\s+/)
-            .some((w) => w.length >= 4 && lower.includes(w)),
-      )
-      .map((t) => t.taskId);
-
-    const targetId = matchedTargets[0] ?? null;
-    const span: steeringRouter.TextSpan = { start: 0, end: text.length };
-
-    const isQuestion =
-      lower.includes("?") ||
-      /^(what|how|which|where|why|status|progress|spend|cost|show|list)\b/.test(lower);
-    if (isQuestion) {
-      return {
-        clauses: [
-          {
-            span,
-            intent: "question",
-            target_id: targetId,
-            confidence: 0.95,
-            needs_clarification: false,
-          },
-        ],
-      };
-    }
-
-    if (/\b(add|new feature|also build|create feature|include)\b/.test(lower)) {
-      return {
-        clauses: [
-          {
-            span,
-            intent: "new_feature",
-            target_id: targetId,
-            confidence: 0.9,
-            needs_clarification: false,
-          },
-        ],
-      };
-    }
-
-    if (/\b(remove|undo|drop|cancel feature)\b/.test(lower)) {
-      return {
-        clauses: [
-          {
-            span,
-            intent: "remove",
-            target_id: targetId,
-            confidence: 0.9,
-            needs_clarification: false,
-          },
-        ],
-      };
-    }
-
-    if (/\b(change|update|modify|fix|switch|rename|adjust|instead)\b/.test(lower)) {
-      return {
-        clauses: [
-          {
-            span,
-            intent: "change",
-            target_id: targetId,
-            confidence: 0.9,
-            needs_clarification: false,
-          },
-        ],
-      };
-    }
-
-    return {
-      clauses: [
-        {
-          span,
-          intent: "question",
-          target_id: targetId,
-          confidence: 0.85,
-          needs_clarification: false,
-        },
-      ],
-    };
   }
 
   private answerReadOnlyStatus(runtime: ActiveProjectRuntime): string {
@@ -793,7 +797,7 @@ export class SteeringHandler {
     // "2: use Postgres" or "#2 use Postgres" answers question 2; with one question open the whole message answers it.
     const numbered = /^(?:answer\s+)?#?(\d+)\s*[:.)-]?\s+([\s\S]+)$/i.exec(text);
     const item = numbered ? open.find((entry) => entry.number === Number(numbered[1])) : open.length === 1 ? open[0] : undefined;
-    if (item === undefined) return open.length === 0 ? `Recorded note: ${text}` : formatQuestions(open);
+    if (item === undefined) return open.length === 0 ? "No question is waiting for an answer, so nothing was changed." : formatQuestions(open);
     answerQuestion(db, item.id, numbered ? numbered[2]! : text, this.now());
     return `Answered inbox item ${item.id} (${item.question}).`;
   }
@@ -866,7 +870,7 @@ export class SteeringHandler {
    * B5: a change asked for during a build is made. A task that has not started gets it in its brief; one that is running
    * or finished gets a small follow-up task on the same files, after it.
    */
-  private applyTaskChange(db: ProjectStateDb, taskId: string, words: string): "edited" | "follow_up" {
+  private applyTaskChange(db: ProjectStateDb, taskId: string, words: string, followUpId?: string): "edited" | "follow_up" {
     const node = sqlGet(db, "SELECT n.title AS title, n.fields AS fields, tr.state AS state, tr.feature AS feature, tr.level AS level FROM nodes n JOIN task_runtime tr ON tr.task = n.id WHERE n.id = ?", [taskId]);
     if (!node) return "edited";
     let fields: Record<string, unknown> = {};
@@ -876,11 +880,12 @@ export class SteeringHandler {
       // A task with unreadable fields still gets the change.
     }
     const changes = [...(Array.isArray(fields.user_changes) ? (fields.user_changes as string[]) : []), words];
-    if (["READY", "PLANNED", "PENDING", "BLOCKED"].includes(String(node.state))) {
-      sqlRun(db, "UPDATE nodes SET fields = ? WHERE id = ?", [JSON.stringify({ ...fields, user_changes: changes }), taskId]);
+    if (NOT_STARTED.includes(String(node.state))) {
+      // Every change of a node is a new version (the database refuses it otherwise).
+      sqlRun(db, "UPDATE nodes SET fields = ?, version = version + 1 WHERE id = ?", [JSON.stringify({ ...fields, user_changes: changes }), taskId]);
       return "edited";
     }
-    const created = `task-steer-${randomSuffix()}`;
+    const created = followUpId ?? `task-steer-${randomSuffix()}`;
     const csId = `cs-${created}`;
     const rev = Number(sqlGet(db, "SELECT COALESCE(MAX(rev), 0) AS n FROM change_sets")?.n ?? 0) + 1;
     const now = this.now();

@@ -115,7 +115,14 @@ export const BEFORE_BACKUP_RETENTION = 5;
  * D2: a checked copy of a project's database before a risky step (a build, a redesign). Keeps the newest five, and
  * removes copies that stopped halfway.
  */
-export function runBackupBefore(options: { readonly dbPath: string; readonly backupsDir: string; readonly step: string; readonly now?: number }): string {
+export function runBackupBefore(options: {
+  readonly dbPath: string;
+  readonly backupsDir: string;
+  readonly step: string;
+  readonly now?: number;
+  /** The exported plan files; copied beside the database copy. */
+  readonly planDir?: string;
+}): string {
   const now = options.now ?? Date.now();
   fs.mkdirSync(options.backupsDir, { recursive: true });
   for (const name of fs.readdirSync(options.backupsDir)) {
@@ -134,9 +141,19 @@ export function runBackupBefore(options: { readonly dbPath: string; readonly bac
     conn.close();
   }
   fs.renameSync(temp, destination);
+  if (options.planDir !== undefined && fs.existsSync(options.planDir)) fs.cpSync(options.planDir, planCopyOf(destination), { recursive: true });
   const all = fs.readdirSync(options.backupsDir).filter((name) => name.startsWith("before-") && name.endsWith(".db")).sort();
-  for (const old of all.slice(0, Math.max(0, all.length - BEFORE_BACKUP_RETENTION))) fs.rmSync(path.join(options.backupsDir, old), { force: true });
+  for (const old of all.slice(0, Math.max(0, all.length - BEFORE_BACKUP_RETENTION))) {
+    const gone = path.join(options.backupsDir, old);
+    fs.rmSync(gone, { force: true });
+    fs.rmSync(planCopyOf(gone), { recursive: true, force: true });
+  }
   return destination;
+}
+
+/** Where the plan files of a "before" copy are kept. */
+export function planCopyOf(backupFile: string): string {
+  return backupFile.replace(/\.db$/, ".plans");
 }
 
 export interface DailyRollingBackupOptions {

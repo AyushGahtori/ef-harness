@@ -300,6 +300,8 @@ export {
   restoreVacuumBackup,
   runDailyRollingBackup,
   runBackupBefore,
+  planCopyOf,
+  assertDatabaseFileHealthy,
   runTwelveStepRebuild,
   statfsDiskSpace,
   systemClock,

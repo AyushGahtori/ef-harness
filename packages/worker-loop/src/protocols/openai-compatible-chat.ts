@@ -66,8 +66,16 @@ export function prepareOpenAICompatibleChat(
     body.response_format = { type: "json_object" };
   }
   if (request.profile.supportsParallelToolCalls) body.parallel_tool_calls = true;
-  if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
-  if (request.reasoningEffort === "off") {
+  // OpenAI's reasoning models refuse `max_tokens`, the `thinking` field, a temperature, and (with function
+  // tools on this endpoint) any reasoning effort but "none".
+  const openAiReasoning = request.route === "api_key" && request.profile.provider === "openai" && /^(gpt-[5-9]|o\d)/.test(request.model);
+  if (request.maxOutputTokens !== undefined) body[openAiReasoning ? "max_completion_tokens" : "max_tokens"] = request.maxOutputTokens;
+  if (openAiReasoning) {
+    if (request.profile.supportsToolCalling && request.tools.length > 0) body.reasoning_effort = "none";
+    else if (request.reasoningEffort !== undefined && request.reasoningEffort !== "off") {
+      body.reasoning_effort = request.reasoningEffort === "max" ? "high" : request.reasoningEffort;
+    }
+  } else if (request.reasoningEffort === "off") {
     body.thinking = { type: "disabled" };
     if (request.temperature !== undefined) body.temperature = request.temperature;
   } else if (request.reasoningEffort !== undefined) {
@@ -201,6 +209,8 @@ class ChatTranslator implements SseTranslator {
       this.stop = "max_tokens";
     } else if (finish === "stop") {
       this.stop = "end_turn";
+    } else if (finish === "content_filter") {
+      this.stop = "refusal";
     }
     return events;
   }

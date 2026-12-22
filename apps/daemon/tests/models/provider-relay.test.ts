@@ -143,8 +143,8 @@ describe("provider relay", () => {
       basePath: "/v1",
       model: "deepseek-flash",
     });
-    expect(providerRoute("anthropic").model).toBe("claude-sonnet-4-5");
-    expect(providerRoute("unknown-provider").model).toBe("gpt-4o");
+    expect(providerRoute("anthropic").model).toBe("claude-sonnet-5-6");
+    expect(providerRoute("unknown-provider").model).toBe("gpt-6-sol");
   });
 
   it("injects per-attempt DeepSeek model, thinking, and reasoning_effort on forwarded chat requests", async () => {

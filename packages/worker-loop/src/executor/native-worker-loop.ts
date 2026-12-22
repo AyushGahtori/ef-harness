@@ -230,7 +230,12 @@ export class NativeWorkerLoop {
           continue;
         }
         if (failure.kind === "rate_limit") {
-          await this.deps.pacing.waitForRateLimit(failure.retryAfterMs ?? 0);
+          if ((await this.deps.pacing.waitForRateLimit(failure.retryAfterMs ?? 0)) === false) {
+            return {
+              type: "terminal",
+              result: await this.finish(attempt.id, "parked", "rate_limit", true),
+            };
+          }
           return { type: "retry" };
         }
         if (failure.kind === "usage_limit") {

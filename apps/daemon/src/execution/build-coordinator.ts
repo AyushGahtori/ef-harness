@@ -1,11 +1,14 @@
 import type { BuildCrew } from "./build-crew.js";
 import { prepareProject } from "./project-setup.js";
+import { credentialProblem } from "./required-tools.js";
 import os from "node:os";
 import path from "node:path";
 import { type ChangedFile, type WorkspaceFile } from "@ef-harness/completeness-gate";
 import type { GlobalBrokerDb, ProjectStateDb, TelemetryDb } from "@ef-harness/db";
 import type { broker as portabilityBroker } from "@ef-harness/portability";
 import { UsageReceiptTail } from "../connections/usage-and-keys.js";
+import { readBudgetCap } from "../models/budget-status.js";
+import { DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD } from "../models/model-gateway.js";
 import { ThreePoolCapacityScheduler } from "@ef-harness/governor";
 import {
   FinalAuditStore,
@@ -122,6 +125,7 @@ import {
 import type { KnowledgeCallObserver } from "./knowledge-call-observer.js";
 import { AttemptBranchLedger } from "./attempt-branch-ledger.js";
 import type { PermissionRelay } from "./permission-relay.js";
+import { projectSpendSince } from "./daily-spend.js";
 import { releasePauseHolds, settleBuild, settleBuildFailure, type BuildStep } from "./build-outcome.js";
 import type { PreflightPorts } from "./build-preflight.js";
 
@@ -275,6 +279,10 @@ export interface BuildCoordinatorOptions {
   }) => void;
   readonly fallbackWorker?: FallbackWorkerPort;
   readonly relayUpstreamBaseUrl?: string;
+  /** Where the local model servers answer. Tests point these at a fake. */
+  readonly localModelUrls?: Partial<Record<"ollama" | "lmstudio", string>>;
+  /** Used to ask a provider which models a key may use. Tests pass a fake. */
+  readonly providerFetch?: typeof fetch;
   readonly hostBridge?: import("../models/model-gateway.js").HostModelBridge;
   readonly multiProjectBroker?: portabilityBroker.GlobalMultiProjectBroker;
   readonly globalDailySpendCapMicroUsd?: number;
@@ -333,6 +341,8 @@ export function preflightPorts(self: BuildCoordinator, runtime: ActiveProjectRun
   return {
     // Nor does it start agent processes, so the memory floor does not apply to it.
     ...(needsModel ? {} : { freeMemoryBytes: () => Number.POSITIVE_INFINITY }),
+    // A connected model means a saved key or sign-in has to be read.
+    ...(needsModel && self.opts.profileDir ? { credentialCheck: () => credentialProblem(path.join(self.opts.profileDir, "vault")) } : {}),
     ...(self.opts.modelCheck && needsModel ? { modelCheck: () => self.opts.modelCheck!(runtime) } : {}),
     ...(self.opts.networkCheck ? { networkCheck: () => self.opts.networkCheck!(runtime) } : {}),
   };
@@ -352,6 +362,15 @@ export class BuildCoordinator {
   readonly attemptTokens = new Map<string, string>();
   /** Task id to the reason its last attempt was rejected, quoted into the next brief. */
   readonly retryFeedback = new Map<string, string>();
+  /** Task id to the commit of its rejected work, put back for the first retry (S5), and the files it put back. */
+  readonly retryCandidates = new Map<string, string>();
+  readonly carriedFiles = new Map<string, readonly string[]>();
+  /** A retired or unlisted model id to the one used instead, for the rest of this run. */
+  readonly modelSubstitutes = new Map<string, string>();
+  /** What a model did that paused the build or set a task aside; quoted in the build's last message. */
+  modelNote: string | null = null;
+  /** The last refusal status a coding agent's relay saw (401, 402, 403, 429). */
+  upstreamFailure: number | null = null;
   /** Agents at once, and model and thinking per level, as saved by `/build`. Read when a build starts. */
   crew: BuildCrew = {};
   /** Serialises leaf integration so parallel tasks of one feature cannot race on its branch. */
@@ -431,6 +450,30 @@ export class BuildCoordinator {
     return this.pacingBridge;
   }
 
+  private projectSpend: { readonly tail: UsageReceiptTail; readonly byProject: Map<string, number> } | null = null;
+
+  /** The project spending cap, against everything recorded for this project: planning, chat and coding. */
+  checkProjectSpendCap(runtime: ActiveProjectRuntime): {
+    readonly allowed: boolean;
+    readonly spentMicroUsd: number;
+    readonly capMicroUsd: number;
+  } {
+    const broker = this.opts.getBroker();
+    const capMicroUsd = (broker ? readBudgetCap(broker) : undefined) ?? DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD;
+    const telemetry = runtime.telemetryDb;
+    if (!telemetry) return { allowed: true, spentMicroUsd: 0, capMicroUsd };
+    try {
+      if (this.projectSpend?.tail.telemetry !== telemetry) this.projectSpend = { tail: new UsageReceiptTail(telemetry), byProject: new Map() };
+      const { tail, byProject } = this.projectSpend;
+      for (const row of tail.readNew()) byProject.set(row.project, (byProject.get(row.project) ?? 0) + row.costMicroUsd);
+      const spentMicroUsd = byProject.get(runtime.projectId) ?? 0;
+      return { allowed: spentMicroUsd < capMicroUsd, spentMicroUsd, capMicroUsd };
+    } catch {
+      // Spend that cannot be read is not spend that may continue.
+      return { allowed: false, spentMicroUsd: 0, capMicroUsd };
+    }
+  }
+
   checkGlobalDailySpendCap(nowMs = this.now()): {
     readonly allowed: boolean;
     readonly spentMicroUsd: number;
@@ -440,23 +483,25 @@ export class BuildCoordinator {
     if (capMicroUsd === undefined || capMicroUsd <= 0) {
       return { allowed: true, spentMicroUsd: 0, capMicroUsd: 0 };
     }
-    const telemetry = this.opts.getTelemetry?.();
-    if (!telemetry) {
-      return { allowed: true, spentMicroUsd: 0, capMicroUsd };
-    }
+    const telemetry = this.opts.getTelemetry?.() ?? null;
     const d = new Date(nowMs);
     const dayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
     try {
-      if (this.dailySpend?.tail.telemetry !== telemetry) this.dailySpend = { tail: new UsageReceiptTail(telemetry), byDay: new Map() };
-      const { tail, byDay } = this.dailySpend;
-      for (const row of tail.readNew()) {
-        const day = Date.UTC(new Date(row.timestamp).getUTCFullYear(), new Date(row.timestamp).getUTCMonth(), new Date(row.timestamp).getUTCDate());
-        byDay.set(day, (byDay.get(day) ?? 0) + row.costMicroUsd);
+      let spentMicroUsd = 0;
+      if (telemetry) {
+        if (this.dailySpend?.tail.telemetry !== telemetry) this.dailySpend = { tail: new UsageReceiptTail(telemetry), byDay: new Map() };
+        const { tail, byDay } = this.dailySpend;
+        for (const row of tail.readNew()) {
+          const day = Date.UTC(new Date(row.timestamp).getUTCFullYear(), new Date(row.timestamp).getUTCMonth(), new Date(row.timestamp).getUTCDate());
+          byDay.set(day, (byDay.get(day) ?? 0) + row.costMicroUsd);
+        }
+        spentMicroUsd = byDay.get(dayStartMs) ?? 0;
       }
-      const spentMicroUsd = byDay.get(dayStartMs) ?? 0;
+      // Planning, chat and coding record in each project's own database.
+      if (this.opts.profileDir) spentMicroUsd += projectSpendSince(this.opts.profileDir, dayStartMs, telemetry?.filePath);
       return { allowed: spentMicroUsd < capMicroUsd, spentMicroUsd, capMicroUsd };
     } catch {
-      return { allowed: true, spentMicroUsd: 0, capMicroUsd };
+      return { allowed: false, spentMicroUsd: 0, capMicroUsd };
     }
   }
 
@@ -1018,16 +1063,17 @@ export class BuildCoordinator {
   providerConnection(
     runtime: ActiveProjectRuntime,
     keyInfo: { readonly provider: string; readonly apiKey: string } | null,
+    upstream?: string,
   ): Promise<opencode.ProviderConnection> {
-    return providerConnection(this, runtime, keyInfo);
+    return providerConnection(this, runtime, keyInfo, upstream);
   }
 
   notifyJobDegradation(): void {
     return notifyJobDegradation(this);
   }
 
-  ensureProviderRelay(provider: string, apiKey: string): Promise<ProviderRelay> {
-    return ensureProviderRelay(this, provider, apiKey);
+  ensureProviderRelay(provider: string, apiKey: string, upstream?: string): Promise<ProviderRelay> {
+    return ensureProviderRelay(this, provider, apiKey, upstream);
   }
 
   private terminateLiveSessions(
@@ -1046,7 +1092,7 @@ export class BuildCoordinator {
     return disposeAdapters(this);
   }
 
-  private persistControlMeta(
+  persistControlMeta(
     db: ProjectStateDb,
     state: { readonly paused: boolean; readonly stopped: boolean },
   ): void {

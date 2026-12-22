@@ -1,0 +1,118 @@
+/**
+ * B6: a feature added during a build gets a short planning step, so its task has a brief, real files and real checks
+ * instead of one sentence and its own empty folder.
+ */
+import crypto from "node:crypto";
+import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
+import type { ModelGateway } from "../models/model-gateway.js";
+
+const MAX_FILES = 8;
+const MAX_CHECKS = 6;
+
+const SYSTEM_PROMPT = `You plan one small feature that is added to an app while it is being built.
+Answer with one JSON object only:
+{"title": "short task title",
+ "brief": "what to build, how it connects to the existing files, and what done looks like",
+ "files": ["relative/path.ts"],
+ "checks": [{"file": "relative/path.ts", "export": "functionName", "input": [arguments], "expected": value, "assertion": "one plain sentence"}]}
+Use the existing files when the feature belongs in them. Every check calls an exported function in one of "files" and compares its return value. Give at least one check.`;
+
+export interface AddedFeaturePlan {
+  readonly checks: number;
+  readonly files: readonly string[];
+}
+
+function relativeFile(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const file = value.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!file || file.length > 200 || /^(\/|[A-Za-z]:)/.test(file) || file.split("/").some((part) => part === ".." || part === ".git")) return null;
+  return /\.[A-Za-z0-9]{1,5}$/.test(file) ? file : null;
+}
+
+function rows(db: ProjectStateDb, sql: string): Array<Record<string, unknown>> {
+  return db.writer.prepare(sql).all([]) as Array<Record<string, unknown>>;
+}
+
+function run(db: ProjectStateDb, sql: string, params: readonly SqlValue[]): void {
+  db.writer.prepare(sql).run(params);
+}
+
+/** The app's files as the other tasks name them, so the new task builds into the app and not beside it. */
+function existingFiles(db: ProjectStateDb): string[] {
+  const out = new Set<string>();
+  for (const row of rows(db, "SELECT fields FROM nodes WHERE kind = 'task' AND status = 'active'")) {
+    try {
+      const scope = (JSON.parse(String(row.fields)) as { write_scope?: unknown }).write_scope;
+      for (const entry of Array.isArray(scope) ? scope : []) {
+        const file = relativeFile(entry);
+        if (file) out.add(file);
+      }
+    } catch {
+      // An unreadable task names no files.
+    }
+  }
+  return [...out].sort().slice(0, 120);
+}
+
+/** Returns null when no usable plan came back; the task is then left as it was. */
+export async function planAddedFeature(input: {
+  readonly db: ProjectStateDb;
+  readonly modelGateway: Pick<ModelGateway, "adapterForRole">;
+  readonly featureId: string;
+  readonly taskId: string;
+  readonly words: string;
+}): Promise<AddedFeaturePlan | null> {
+  const { db, featureId, taskId, words } = input;
+  let answer: Record<string, unknown>;
+  try {
+    const result = await input.modelGateway.adapterForRole("taskAuthor").completeJson({
+      systemPrompt: SYSTEM_PROMPT,
+      messages: [{ role: "user", text: `Feature asked for: ${words}\n\nExisting files:\n${existingFiles(db).join("\n") || "(none yet)"}` }],
+      maxOutputTokens: 8_000,
+    });
+    answer = result.parsed;
+  } catch {
+    return null;
+  }
+  const files = [...new Set((Array.isArray(answer.files) ? answer.files : []).map(relativeFile).filter((file): file is string => file !== null))].slice(0, MAX_FILES);
+  const brief = typeof answer.brief === "string" ? answer.brief.trim().slice(0, 4_000) : "";
+  const checks = (Array.isArray(answer.checks) ? (answer.checks as Array<Record<string, unknown> | null>) : [])
+    .filter((check): check is Record<string, unknown> => {
+      const file = relativeFile(check?.file);
+      return file !== null && files.includes(file) && typeof check?.export === "string" && check.expected !== undefined;
+    })
+    .slice(0, MAX_CHECKS);
+  if (files.length === 0 || brief.length === 0 || checks.length === 0) return null;
+
+  const rev = Number(rows(db, "SELECT COALESCE(MAX(rev), 0) AS n FROM change_sets")[0]?.n ?? 0) + 1;
+  const csId = `cs-plan-${taskId}`;
+  run(db, "INSERT OR IGNORE INTO change_sets(id, rev, origin, author, created_at, summary) VALUES (?, ?, 'chat', 'steering', ?, ?)", [csId, rev, Date.now(), `Plan added feature: ${words.slice(0, 100)}`]);
+  const title = typeof answer.title === "string" && answer.title.trim() ? answer.title.trim().slice(0, 80) : words.slice(0, 80);
+  const task = JSON.stringify({
+    feature: featureId,
+    write_scope: files,
+    band: "wave1",
+    compiled_brief_text: `${title}\n\nThe request, in the user's words: ${words}\n\n${brief}\n\nWrite only these files: ${files.join(", ")}.`,
+  });
+  run(db, "UPDATE nodes SET title = ?, fields = ?, content_hash = ?, change_set = ?, updated_rev = ?, version = version + 1 WHERE id = ?", [title, task, crypto.createHash("sha256").update(task).digest("hex"), csId, rev, taskId]);
+  checks.forEach((check, index) => {
+    const id = `check-${taskId}-${String(index + 1)}`;
+    const assertion = typeof check.assertion === "string" ? check.assertion.slice(0, 300) : "returns the expected value";
+    const fields = JSON.stringify({
+      feature: featureId,
+      kind: "unit",
+      entry_point: relativeFile(check.file),
+      export: check.export,
+      input: JSON.stringify(check.input ?? []),
+      expected: JSON.stringify(check.expected),
+      assertion,
+    });
+    run(
+      db,
+      `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+       VALUES (?, 'check', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      [id, crypto.createHash("sha256").update(fields).digest("hex"), assertion.slice(0, 80), assertion, fields, csId, rev, rev],
+    );
+  });
+  return { checks: checks.length, files };
+}

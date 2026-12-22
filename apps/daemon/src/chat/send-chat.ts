@@ -1,3 +1,5 @@
+import { PROVIDER_DEFAULTS } from "../models/model-catalog.js";
+
 export interface ChatTurn {
   readonly role: "user" | "assistant";
   readonly text: string;
@@ -52,16 +54,16 @@ interface ProviderChat {
 
 const PROVIDER_CHATS: Readonly<Record<string, ProviderChat>> = {
   deepseek: { url: "https://api.deepseek.com/chat/completions", model: "deepseek-flash", style: "openai" },
-  openai: { url: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini", style: "openai" },
+  openai: { url: "https://api.openai.com/v1/chat/completions", model: PROVIDER_DEFAULTS.openai.cheap, style: "openai" },
   openrouter: {
     url: "https://openrouter.ai/api/v1/chat/completions",
-    model: "deepseek/deepseek-chat",
+    model: PROVIDER_DEFAULTS.openrouter.cheap,
     style: "openai",
   },
-  anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-3-5-haiku-latest", style: "anthropic" },
+  anthropic: { url: "https://api.anthropic.com/v1/messages", model: PROVIDER_DEFAULTS.anthropic.cheap, style: "anthropic" },
   gemini: {
-    url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
-    model: "gemini-2.0-flash",
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${PROVIDER_DEFAULTS.gemini.cheap}:generateContent`,
+    model: PROVIDER_DEFAULTS.gemini.cheap,
     style: "gemini",
   },
 };

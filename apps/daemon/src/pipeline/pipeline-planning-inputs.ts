@@ -241,6 +241,33 @@ export function encodePlanBigInts(value: unknown): unknown {
   return value;
 }
 
+/** The features the user chose to leave out of this plan (P5). */
+export const META_LEFT_OUT_FEATURES = "plan_left_out_features";
+
+export function readLeftOutFeatures(stateDb: Pick<ProjectStateDb, "getMeta">): string[] {
+  try {
+    const parsed = JSON.parse(stateDb.getMeta(META_LEFT_OUT_FEATURES) ?? "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Planning inputs without the left-out features: their requirements, contracts and records go with them. */
+export function withoutFeatures<T extends ReturnType<typeof buildPlanningInputs>>(inputs: T, leftOut: readonly string[]): T {
+  if (leftOut.length === 0) return inputs;
+  const gone = new Set(leftOut);
+  return {
+    ...inputs,
+    features: inputs.features
+      .filter((feature) => !gone.has(feature.id))
+      .map((feature) => (feature.dependsOn ? { ...feature, dependsOn: feature.dependsOn.filter((id) => !gone.has(id)) } : feature)),
+    requirements: inputs.requirements.filter((item) => !gone.has(item.featureId)),
+    contracts: inputs.contracts.filter((item) => !gone.has(item.featureId)),
+    entities: inputs.entities.filter((item) => !gone.has(item.featureId)),
+  };
+}
+
 export function buildPlanningInputs(
   expandedSpec: ExpandedSpecArtifact,
   arch: ArchitectureStageAccepted,

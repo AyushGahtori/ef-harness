@@ -2,7 +2,10 @@
 // Builds the Windows installer for EF Harness from the patched OpenCode clone and this repo's bundles.
 //
 //   bun scripts/packaging/build-win-installer.ts [--app <clone>] [--out <dir>] [--baseline] [--cli <ef-cli.exe>]
+//     [--tools-dir <dir>]
 //
+// --tools-dir unpacked MinGit, Node zip and pnpm to ship inside the app (lib/tools-staging.mjs); EF_TOOLS_DIR also
+//             works. A signed (release) build fails without it.
 // --app       the patched clone (default: the sibling ef-harness-app folder)
 // --out       output folder (default: dist/win-installer under this repo, which is gitignored)
 // --baseline  also packs the unmodified electron-builder config so the size report can show what was removed
@@ -43,6 +46,7 @@ const APP = path.resolve(option("--app") ?? path.join(REPO, "..", "ef-harness-ap
 const VERSION: string = process.env.EF_E2E_APP_VERSION ?? JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8")).version;
 const OUT = path.resolve(option("--out") ?? path.join(REPO, "dist", "win-installer"));
 const BASELINE = args.includes("--baseline");
+const TOOLS_DIR = option("--tools-dir") ?? process.env.EF_TOOLS_DIR;
 // Task 01's finished ef-cli. When set, the installer ships this binary instead of rebuilding packages/cli.
 const CLI_OVERRIDE = option("--cli") ?? process.env.EF_CLI_PATH;
 
@@ -198,6 +202,7 @@ async function main() {
     STAGE,
     "--node-bin",
     nodeBin,
+    ...(TOOLS_DIR ? ["--tools-dir", path.resolve(TOOLS_DIR)] : []),
   ]);
 
   step("4/8", "Copy the staged bundles and ef-cli into the clone's resources/");

@@ -949,11 +949,12 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       expect(queryRes.steering.paused).toBe(false);
       expect(queryRes.steering.stopped).toBe(false);
 
-      // Selective feature edit -> holds ONLY task-auth, leaving task-billing unheld.
+      // Selective feature edit -> task-auth is named; it is running, so it keeps running and gets a follow-up task.
       const editRes = (await client.request("chat.send", {
         text: "Change authentication flow to use magic links",
       })) as { readonly reply: string };
       expect(editRes.reply).toContain("task-auth");
+      expect(editRes.reply).toMatch(/follow-up task task-steer-/);
 
       const snapAfterEdit = (await client.request("snapshot.get", {})) as {
         readonly sections: {
@@ -964,11 +965,10 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         };
       };
       const steeringSnap = SteeringSnapshotSectionSchema.parse(snapAfterEdit.sections.steering);
-      expect(steeringSnap.activeHolds.some((h) => h.taskId === "task-auth")).toBe(true);
-      expect(steeringSnap.activeHolds.some((h) => h.taskId === "task-billing")).toBe(false);
+      expect(steeringSnap.activeHolds).toEqual([]);
       const authRow = snapAfterEdit.sections.board.tasks.find((t) => t.task === "task-auth");
       const billingRow = snapAfterEdit.sections.board.tasks.find((t) => t.task === "task-billing");
-      expect(authRow?.effective_state).toBe("HELD");
+      expect(authRow?.effective_state).toBe("CODING");
       expect(billingRow?.effective_state).toBe("CODING");
 
       // Add new feature enters queued scope cleanly without holding task-billing.

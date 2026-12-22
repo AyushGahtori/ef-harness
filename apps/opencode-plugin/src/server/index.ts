@@ -268,6 +268,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
         void emitEvent("milestone", { type: milestone.type, text: milestone.text, seq: event.seq, projectId: projects.projectId }),
       offerPlanForm: (sessionID) => forms.offer(sessionID),
       offerRetryForm: (sessionID, seq, text) => forms.offerRetry(sessionID, seq, text),
+      offerTryForm: (sessionID, seq) => forms.offerTry(sessionID, seq),
     });
     attachLiveUpdates = (sessionID) => live.attach(sessionID);
 

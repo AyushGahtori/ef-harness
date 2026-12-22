@@ -269,16 +269,15 @@ function withoutQuotes(text: string): string {
   return text.replace(/["“”][^"“”]*["“”]/g, " ");
 }
 
-function isGlobalControl(text: string): boolean {
+const GLOBAL_CONTROL = new Set([
+  "stop", "stop everything", "stop it", "stop building", "stop work", "stop planning", "stop the build", "stop the planning",
+  "abort", "halt", "pause", "pause everything", "pause it", "pause build", "pause the build", "pause building",
+]);
+
+/** The whole message is an order to halt EF. Only such a message may pause or stop a build. */
+export function isGlobalControl(text: string): boolean {
   const normalized = text.trim().replace(/\s+/g, " ").replace(/[.!?]+$/g, "").toLowerCase();
-  return (
-    normalized === "stop" ||
-    normalized === "stop everything" ||
-    normalized === "abort" ||
-    normalized === "pause build" ||
-    normalized === "stop the build" ||
-    normalized === "pause the build"
-  );
+  return GLOBAL_CONTROL.has(normalized.replace(/^please\s+|,?\s+(?:please|now)$/g, ""));
 }
 
 function namesCard(lowered: string, card: ShortlistCard): boolean {

@@ -16,6 +16,7 @@ import {
   copyWasm,
   packageRoots,
 } from "./staging.mjs";
+import { stageTools } from "./tools-staging.mjs";
 
 const MIN_NODE_BINARY_BYTES = 10 * 1024 * 1024;
 const NODE24_VERSION_RE = /^v24\./;
@@ -570,7 +571,7 @@ export function stageDaemonWasm(resourcesRoot, harnessdRoot) {
  * Stages the full Fusion bundle `resources/` tree ready for the OpenCode v2.4.5 fork.
  *
  * @param {string} resourcesRoot
- * @param {{ mode?: 'unsigned-dev' | 'release', nodeBin?: string, nsisIncludePath?: string }} [options]
+ * @param {{ mode?: 'unsigned-dev' | 'release', nodeBin?: string, nsisIncludePath?: string, toolsDir?: string }} [options]
  */
 export async function stageFusionResources(resourcesRoot, options = {}) {
   const mode = options.mode ?? "unsigned-dev";
@@ -584,6 +585,14 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
 
   const harnessdRoot = path.join(resourcesRoot, "harnessd");
   const nodeInfo = stageNode24Binary(harnessdRoot, { nodeBin: options.nodeBin });
+  const toolsDir = options.toolsDir ?? process.env.EF_TOOLS_DIR;
+  if (!toolsDir && mode === "release") {
+    throw new Error("A release must ship Git, npm and pnpm: pass --tools-dir or set EF_TOOLS_DIR (see lib/tools-staging.mjs)");
+  }
+  const toolVersions = toolsDir ? stageTools(harnessdRoot, path.resolve(toolsDir)) : null;
+  if (!toolVersions) {
+    console.warn("NOT SHIPPED: Git, npm and pnpm. This installer only builds on a PC that already has them (EF_TOOLS_DIR).");
+  }
   const daemonInfo = await bundleHarnessDaemon(harnessdRoot);
   stageDaemonWasm(resourcesRoot, harnessdRoot);
   const { rendererRoot } = stageEfRenderer(resourcesRoot);
@@ -605,6 +614,7 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
     licensePath,
     launcherBinRoot: launcherInfo.binRoot,
     nodeInfo,
+    toolVersions,
     daemonInfo,
     manifestPath: manifest.manifestPath,
     nsisIncludePath: nsisInfo?.nsisIncludePath ?? null,

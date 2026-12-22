@@ -25,6 +25,8 @@ export {
   restoreVacuumBackup,
   runDailyRollingBackup,
   runBackupBefore,
+  planCopyOf,
+  assertDatabaseFileHealthy,
   statfsDiskSpace,
   vacuumBytesNeeded,
 } from "./backup.js";

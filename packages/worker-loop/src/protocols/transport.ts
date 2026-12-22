@@ -269,6 +269,15 @@ export async function* postProviderStream(
     const usage = finalizeUsage(applyHeaderCost(translator.usage(), headerMeta), streamed);
     const stopReason = translator.stopReason();
     yield { type: "usage", usage };
+    if (stopReason === "refusal") {
+      // Asking again would get the same answer, so this is a failure of its own kind and never retried.
+      throw new NormalizedModelError({
+        kind: "refusal",
+        message: "the model refused this request",
+        clientRequestId: prepared.clientRequestId,
+        idempotencyKey: prepared.idempotencyKey,
+      });
+    }
     yield { type: "stop", stopReason };
     endSpan("ok", { stopReason, outputTokens: usage.outputTokens, inputTokens: usage.inputTokens });
   } finally {

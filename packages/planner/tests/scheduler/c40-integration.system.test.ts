@@ -160,7 +160,7 @@ describe("C40 integration: real DB and compiler ports", () => {
     );
     expect(assignment.status).toBe("assigned");
     expect(assignment.connectionId).toBe("anthropic-api");
-    expect(assignment.modelId).not.toBe("gpt-4.1-mini");
+    expect(assignment.modelId).not.toBe("gpt-6-luna");
     expect(assignment.budgetShortfall).toBe(true);
   });
 

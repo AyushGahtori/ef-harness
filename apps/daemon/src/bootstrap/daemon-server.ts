@@ -199,6 +199,7 @@ import { ingestAttachmentsToCas } from "./m5-wiring.js";
 import { runWorkspaceScan } from "./workspace-scan.js";
 import { applyResumeOffset, deriveApprovals, parseResumeFrom, type ChatEnvelope, type ResumeFromOffset } from "../durable/chat-envelope.js";
 import { DailyBackupHelper } from "../durable/daily-backup.js";
+import { listRestorePoints, restorePoint } from "../durable/restore-point.js";
 import { linksDelete, linksGet, linksPut } from "../durable/links-rpc.js";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../durable/op-dedupe.js";
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
@@ -209,7 +210,7 @@ import { keepLongMessage, META_LONG_MESSAGES } from "../chat/long-message.js";
 import { keepAttachedFiles, META_ATTACHED_FILES } from "../chat/attached-files.js";
 import { plainError } from "./plain-error.js";
 import { looksLikeCodeQuestion, lookNote } from "../lanes/look.js";
-import { isChangeRequest } from "../chat/change-request.js";
+import { planIsRevisable, revisePlan } from "../chat/plan-revision.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
 import { preflightPorts } from "../execution/build-coordinator.js";
@@ -453,12 +454,13 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task."];
 const PROJECT_SCOPED_METHODS = new Set([
   "snapshot.get",
+  "pipeline.stop",
   "project.resetSession",
   "project.setSandboxOptIn",
   "project.continue",
@@ -480,6 +482,14 @@ interface ProjectContext {
   readonly build: BuildCoordinator;
   readonly steering: SteeringHandler;
   close(): Promise<void>;
+}
+
+function buildApproved(runtime: ActiveProjectRuntime): boolean {
+  try {
+    return new ApprovalGateStore(runtime.stateDb).readState().approved;
+  } catch {
+    return false;
+  }
 }
 
 /** The `path` of a folder request, absolute. */
@@ -1601,7 +1611,20 @@ export class HarnessDaemon {
     if (method === "discovery.rephrase") return this.discoveryRephraseRpc(record);
     if (method === "plan.get") return this.planGetRpc(record);
     if (method === "plan.retry") return this.planRetryRpc(record);
+    if (method === "pipeline.stop") {
+      await this.requireDiscoveryController().ensureProject();
+      return this.requirePipelineOrchestrator().stop();
+    }
+    if (method === "backups.list" || method === "backups.restore") return this.backupsRpc(method, record);
+    if (method === "project.writeState" || method === "project.useHere") {
+      await this.requireDiscoveryController().ensureProject();
+      const runtimes = this.requireProjectRuntime();
+      const projectId = runtimes.activeProjectId();
+      if (!projectId) throw new RpcError(RPC_INVALID_REQUEST, "Open a project first.");
+      return method === "project.useHere" ? runtimes.useHere(projectId) : runtimes.writeState(projectId);
+    }
     if (method === "plan.acceptWarnings") return this.planAcceptWarningsRpc(record);
+    if (method === "plan.leaveOutFeature" || method === "plan.changeModel") return this.planChoiceRpc(method, record);
     // Resume is a product feature: checkpoints are always kept and the person can resume interrupted planning.
     if (method === "resume.status") return this.devResumeStatusRpc();
     if (method === "resume.run") return this.devResumeRpc(record);
@@ -2745,11 +2768,49 @@ export class HarnessDaemon {
   }
 
   /** D2: a checked copy of the project's records before a step that rewrites them. A failed copy does not block the step. */
-  private backupBefore(runtime: { readonly projectId: string; readonly stateDbPath: string }, step: string): void {
+  private backupBefore(runtime: { readonly projectId: string; readonly stateDbPath: string; readonly workspaceDir?: string }, step: string): void {
     try {
-      runBackupBefore({ dbPath: runtime.stateDbPath, backupsDir: path.join(path.dirname(runtime.stateDbPath), "backups"), step });
+      runBackupBefore({
+        dbPath: runtime.stateDbPath,
+        backupsDir: path.join(path.dirname(runtime.stateDbPath), "backups"),
+        step,
+        ...(runtime.workspaceDir ? { planDir: path.join(runtime.workspaceDir, ".ef-harness", "plans") } : {}),
+      });
     } catch (error) {
       this.log("warn", "backup.before_step_failed", { projectId: runtime.projectId, step, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** D2: `backups.list` and `backups.restore {id}` for the open project. */
+  private async backupsRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    await this.requireDiscoveryController().ensureProject();
+    const runtimes = this.requireProjectRuntime();
+    const runtime = runtimes.activeProject();
+    if (!runtime) throw new RpcError(RPC_INVALID_REQUEST, "Open a project first.");
+    const { projectId, stateDbPath, workspaceDir } = runtime;
+    if (method === "backups.list") return { versions: listRestorePoints(path.join(path.dirname(stateDbPath), "backups")) };
+    const busy = this.workRunning();
+    if (busy !== "idle") throw new RpcError(RPC_INVALID_REQUEST, `Wait for ${busy} to finish, then restore.`);
+    try {
+      const done = await restorePoint({
+        dbPath: stateDbPath,
+        workspaceDir,
+        id: typeof params.id === "string" ? params.id : "",
+        close: async () => {
+          await this.contexts?.closeProject(projectId);
+          runtimes.closeProject(projectId);
+          const canvas = this.projectCanvasSessions.get(projectId);
+          if (canvas) {
+            await canvas.close().catch(() => undefined);
+            this.projectCanvasSessions.delete(projectId);
+          }
+        },
+      });
+      return done;
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : String(error));
+    } finally {
+      await runtimes.setForeground(projectId);
     }
   }
 
@@ -2766,6 +2827,24 @@ export class HarnessDaemon {
       triggered: "started" in res ? res.started : res.status === "plan_preview",
       ...res,
     };
+  }
+
+  /** P5: `plan.leaveOutFeature {featureId}` and `plan.changeModel {always?}`, each followed by a retry of planning. */
+  private async planChoiceRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    await this.requireDiscoveryController().ensureProject();
+    const orchestrator = this.requirePipelineOrchestrator();
+    let model: string | null = null;
+    try {
+      if (method === "plan.leaveOutFeature") orchestrator.leaveOutFeature(typeof params.featureId === "string" ? params.featureId : "");
+      else model = orchestrator.useOtherModel({ always: params.always === true });
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : String(error));
+    }
+    if (method === "plan.changeModel" && model === null) {
+      return { triggered: false, message: "No other model is set up. Add one in EF Center, then press Retry." };
+    }
+    const retried = await this.planRetryRpc({ wait: false });
+    return { ...(retried as Record<string, unknown>), ...(model ? { model } : {}) };
   }
 
   /**
@@ -3144,7 +3223,6 @@ export class HarnessDaemon {
     const pointed = readSelectTarget(params.selectTarget);
     // The chat thread (OpenCode session) the message came from: scopes the discovery transcript it is judged against.
     const threadId = readChatThreadId(params.threadId);
-    const mode = this.chatModeFor(runtime, effectiveText);
     const savedPlan = readPersistedPlan(runtime.stateDb);
     const planningStopped =
       savedPlan.status !== "reopen_discovery" &&
@@ -3182,61 +3260,24 @@ export class HarnessDaemon {
         };
       }
     }
-    const resumeWithChange = planningStopped ? parseResumeWithChange(effectiveText) : null;
+    const resumeWithChange =
+      planningStopped && planIsRevisable(runtime.phase, buildApproved(runtime)) ? parseResumeWithChange(effectiveText) : null;
     if (resumeWithChange) {
-      const pipeline = this.requirePipelineOrchestrator();
       const projectRuntime = this.requireProjectRuntime();
       projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
-      const changeId = `dec-user-change-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
-      try {
-        bindKnowledgeGraph(runtime.stateDb).commitChangeSet({
-          origin: "chat",
-          author: "user",
-          summary: "user change request before planning retry",
-          createdAt: Date.now(),
-          nodes: [
-            {
-              op: "create",
-              id: changeId,
-              kind: "decision",
-              title: `Change request: ${resumeWithChange.change.slice(0, 80)}`,
-              text: resumeWithChange.change,
-              status: "active",
-              fields: { basis: "explicit", source: "stopped_planning_change" },
-            },
-          ],
-          edges: [],
-        });
-      } catch (error) {
-        this.log("warn", "stopped-planning change decision could not be recorded", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      try {
-        const resumed = await pipeline.retry({ wait: false });
-        const started = "started" in resumed ? resumed.started : resumed.status === "plan_preview";
-        const reply = started
-          ? `Got it — I noted your change (“${resumeWithChange.change}”) and restarted planning from where it stopped. Progress shows here.`
-          : `Got it — I noted your change (“${resumeWithChange.change}”). Planning is already running.`;
-        projectRuntime.completeAssistantTurn(opId, { text: reply, target });
-        return {
-          accepted: true,
-          restarted: true,
-          messages: controller.listChatMessages(),
-          reply,
-        };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const reply = `I noted your change (“${resumeWithChange.change}”), but planning could not be restarted: ${message}`;
-        projectRuntime.completeAssistantTurn(opId, { text: reply, target });
-        return {
-          accepted: false,
-          phase: runtime.phase,
-          planningStopped: true,
-          messages: controller.listChatMessages(),
-          reply,
-        };
-      }
+      const revised = await revisePlan({
+        runtime,
+        text: resumeWithChange.change,
+        sorted: { kind: "change", targets: [] },
+        pipeline: this.requirePipelineOrchestrator(),
+      });
+      projectRuntime.completeAssistantTurn(opId, { text: revised.reply, target });
+      return {
+        accepted: revised.restarted,
+        ...(revised.restarted ? { restarted: true } : { phase: runtime.phase, planningStopped: true }),
+        messages: controller.listChatMessages(),
+        reply: revised.reply,
+      };
     }
     const result = await this.runChatTurn(
       runtime,
@@ -3244,7 +3285,7 @@ export class HarnessDaemon {
         opId,
         text: withSelectTarget(effectiveText, pointed, 4_000),
         target,
-        mode: this.chatModeFor(runtime, effectiveText),
+        mode: await this.chatModeFor(runtime, effectiveText),
       },
       threadId,
     );
@@ -3252,12 +3293,20 @@ export class HarnessDaemon {
     return receipts.length > 0 ? { ...withWorkItem, attachments: receipts.map(({ text: _text, picture: _picture, ...receipt }) => receipt) } : withWorkItem;
   }
 
-  private chatModeFor(runtime: ActiveProjectRuntime, text: string): ChatTurnReplay["mode"] {
-    // M4: a finished project still takes new work.
-    if (runtime.phase === "complete" && isChangeRequest(text)) return "steering";
+  /**
+   * Where a typed message goes. During and after a build, to steering; before one exists, a requested change revises the
+   * plan (B7). Only questions and small talk stay plain chat.
+   */
+  private async chatModeFor(runtime: ActiveProjectRuntime, text: string): Promise<ChatTurnReplay["mode"]> {
     if (runtime.phase === "discovering") return "discovery";
     if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") return "steering";
-    return "chat";
+    const revisable = planIsRevisable(runtime.phase, buildApproved(runtime));
+    // A stopped build takes changes to its tasks, as a running one does.
+    if (runtime.phase === "stopped" && !revisable) return "steering";
+    if (!revisable && runtime.phase !== "complete") return "chat";
+    const { kind } = await this.requireSteeringHandler().classify(runtime, text);
+    if (kind === "question" || kind === "talk" || kind === "answer") return "chat";
+    return revisable ? "revision" : "steering";
   }
 
   /** Runs (or re-runs, with the same op id) one chat turn of the given mode. Never throws for a model failure. */
@@ -3281,7 +3330,19 @@ export class HarnessDaemon {
     this.thinkingCheckpointer?.begin(runtime.projectId, opId);
     try {
       let result: Record<string, unknown>;
-      if (mode === "discovery") {
+      if (mode === "revision") {
+        const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+        this.backupBefore(runtime, "plan-change");
+        const sorted = await this.requireSteeringHandler().classify(runtime, effectiveText);
+        const revised = await revisePlan({ runtime, text: effectiveText, sorted, pipeline: this.requirePipelineOrchestrator() });
+        projectRuntime.completeAssistantTurn(opId, { text: revised.reply, target });
+        result = {
+          accepted: true,
+          ...(revised.restarted ? { restarted: true } : {}),
+          messages: controller.listChatMessages(),
+          ...this.chatEnvelope(runtime, revised.reply, null, begun.assistant.id),
+        };
+      } else if (mode === "discovery") {
         result = await this.runDiscoveryTurn(runtime, effectiveText, target, opId, threadId);
       } else if (mode === "steering") {
         this.backupBefore(runtime, "plan-change");

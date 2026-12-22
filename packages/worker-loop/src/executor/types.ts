@@ -39,6 +39,7 @@ export type ModelFailureKind =
   | "stream_stall"
   | "unknown_timeout"
   | "malformed_request"
+  | "refusal"
   | "unknown";
 
 export const READ_TOOL_NAMES = ["read_file", "list", "grep"] as const;

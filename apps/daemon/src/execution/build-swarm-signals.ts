@@ -1,9 +1,10 @@
+import { PROVIDER_DEFAULTS } from "../models/model-catalog.js";
 import { providerRoute } from "../models/provider-relay.js";
 import { resolveDeepSeekTaskPolicy, taskProfileForWorkerBand } from "../models/task-model-policy.js";
 import { taskBandForPlannedTask, type PlannedTaskRow } from "./build-coordinator-support.js";
 
 /** The model used when no provider key is saved. Matches the no-key branch of the provider connection. */
-const NO_KEY_FALLBACK_MODEL = "gpt-4o";
+const NO_KEY_FALLBACK_MODEL = PROVIDER_DEFAULTS.openai.strong;
 
 /**
  * The model a builder attempt runs with, decided the same way the attempt decides it: the DeepSeek task policy

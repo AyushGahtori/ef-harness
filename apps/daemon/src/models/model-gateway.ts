@@ -1,4 +1,5 @@
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
+import { runStopSignal } from "../pipeline/run-stop.js";
 import crypto from "node:crypto";
 import type { TelemetryDb } from "@ef-harness/db";
 import type {
@@ -66,6 +67,15 @@ import {
   type PolicyPressureLevel,
   type TaskProfile,
 } from "./task-model-policy.js";
+import {
+  currentModel,
+  isModelNotFound,
+  listProviderModels,
+  modelOutputLimit,
+  priceCall,
+  PROVIDER_DEFAULTS,
+  substituteModel,
+} from "./model-catalog.js";
 import { redactChatText, resolveSafeChatUrl, type ChatTransport } from "../chat/send-chat.js";
 import {
   THINKING_DELTA_CHAR_FLUSH,
@@ -82,7 +92,7 @@ import {
   readNewestEnabledProviderKey,
   type ConnectionKeyContext,
 } from "../connections/usage-and-keys.js";
-import { CLI_COMMAND_CATALOG, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
+import { CLI_COMMAND_CATALOG, RETIRED_SUBSCRIPTION_MODELS, SUBSCRIPTION_DEFAULT_MODELS, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
 import { runCliTurn, CliTurnError } from "../connections/cli-structured-turn.js";
 import {
   NativeOAuthTurnError,
@@ -110,6 +120,8 @@ export const PLANNING_GATEWAY_ROLES: ReadonlySet<GatewayRole> = new Set<GatewayR
 ]);
 
 export { GATEWAY_ROLES, type GatewayRole };
+
+const SWITCH_ON_REPEAT_SETTING = "switch_model_on_repeat";
 
 export type ModelGatewayErrorCode =
   | "no_provider_key"
@@ -149,6 +161,18 @@ export class EmptyReplyError extends ModelGatewayError {
   }
 }
 
+/** The provider refused the model id itself. `substitute` is a model it does list, when one was found. */
+export class ModelUnavailableError extends ModelGatewayError {
+  constructor(
+    readonly model: string,
+    provider: string,
+    readonly substitute: string | null,
+  ) {
+    super(`The model "${model}" is not available on your ${provider} account. Choose another model in Connections.`, "provider_error");
+    this.name = "ModelUnavailableError";
+  }
+}
+
 export class BudgetExceededError extends ModelGatewayError {
   readonly spentMicroUsd: number;
   readonly reservedMicroUsd: number;
@@ -156,7 +180,7 @@ export class BudgetExceededError extends ModelGatewayError {
 
   constructor(spentMicroUsd: number, reservedMicroUsd: number, capMicroUsd: number) {
     super(
-      `Project model budget exhausted (spent ${String(spentMicroUsd)} + reserved ${String(reservedMicroUsd)} micro_usd against cap ${String(capMicroUsd)} micro_usd).`,
+      `Spending cap reached: $${(spentMicroUsd / 1_000_000).toFixed(2)} of $${(capMicroUsd / 1_000_000).toFixed(2)} used on this project. Raise the cap to continue.`,
       "budget_exhausted",
     );
     this.name = "BudgetExceededError";
@@ -383,6 +407,20 @@ interface ProviderResolved {
   readonly customBaseUrl: string | null;
 }
 
+/** Light calls take the provider's cheap model, planning and review its strong one. */
+function rolesFor({ strong, cheap }: { readonly strong: string; readonly cheap: string }): Readonly<Record<GatewayRole, string>> {
+  return {
+    discoveryPrimary: cheap,
+    discoveryStrongerReviewer: strong,
+    planner: strong,
+    worker: cheap,
+    architect: strong,
+    featurePlanner: strong,
+    taskAuthor: strong,
+    narrativeWriter: strong,
+  };
+}
+
 const DEFAULT_ROLE_MODELS: Readonly<Record<ApiKeyProviderId, Readonly<Record<GatewayRole, string>>>> = {
   deepseek: {
     discoveryPrimary: DEEPSEEK_FLASH_MODEL,
@@ -394,46 +432,10 @@ const DEFAULT_ROLE_MODELS: Readonly<Record<ApiKeyProviderId, Readonly<Record<Gat
     taskAuthor: DEEPSEEK_PRO_MODEL,
     narrativeWriter: DEEPSEEK_PRO_MODEL,
   },
-  openai: {
-    discoveryPrimary: "gpt-4o-mini",
-    discoveryStrongerReviewer: "gpt-4o",
-    planner: "gpt-4o",
-    worker: "gpt-4o-mini",
-    architect: "gpt-4o",
-    featurePlanner: "gpt-4o",
-    taskAuthor: "gpt-4o",
-    narrativeWriter: "gpt-4o",
-  },
-  openrouter: {
-    discoveryPrimary: "deepseek/deepseek-chat",
-    discoveryStrongerReviewer: "deepseek/deepseek-r1",
-    planner: "anthropic/claude-3.5-sonnet",
-    worker: "deepseek/deepseek-chat",
-    architect: "anthropic/claude-3.5-sonnet",
-    featurePlanner: "anthropic/claude-3.5-sonnet",
-    taskAuthor: "anthropic/claude-3.5-sonnet",
-    narrativeWriter: "anthropic/claude-3.5-sonnet",
-  },
-  anthropic: {
-    discoveryPrimary: "claude-3-5-haiku-latest",
-    discoveryStrongerReviewer: "claude-3-5-sonnet-latest",
-    planner: "claude-3-5-sonnet-latest",
-    worker: "claude-3-5-haiku-latest",
-    architect: "claude-3-5-sonnet-latest",
-    featurePlanner: "claude-3-5-sonnet-latest",
-    taskAuthor: "claude-3-5-sonnet-latest",
-    narrativeWriter: "claude-3-5-sonnet-latest",
-  },
-  gemini: {
-    discoveryPrimary: "gemini-2.0-flash",
-    discoveryStrongerReviewer: "gemini-2.5-pro",
-    planner: "gemini-2.5-pro",
-    worker: "gemini-2.0-flash",
-    architect: "gemini-2.5-pro",
-    featurePlanner: "gemini-2.5-pro",
-    taskAuthor: "gemini-2.5-pro",
-    narrativeWriter: "gemini-2.5-pro",
-  },
+  openai: rolesFor(PROVIDER_DEFAULTS.openai),
+  openrouter: rolesFor(PROVIDER_DEFAULTS.openrouter),
+  anthropic: rolesFor(PROVIDER_DEFAULTS.anthropic),
+  gemini: rolesFor(PROVIDER_DEFAULTS.gemini),
   custom: {
     discoveryPrimary: "custom-model",
     discoveryStrongerReviewer: "custom-model",
@@ -454,7 +456,7 @@ const DEFAULT_PROVIDER_BASE_URLS: Readonly<Record<Exclude<ApiKeyProviderId, "cus
   gemini: "https://generativelanguage.googleapis.com/v1beta",
 };
 
-export const GATEWAY_PRICE_TABLE_VERSION = "2026.12-deepseek-offpeak";
+export const GATEWAY_PRICE_TABLE_VERSION = "2026.12-model-catalog";
 
 /**
  * Rates above are DeepSeek's PEAK prices. Off-peak is exactly half of each component
@@ -466,126 +468,6 @@ export const DEEPSEEK_OFF_PEAK_FACTOR_DEN = 2n;
 export function isDeepSeekPeak(date: Date): boolean {
   return !isDeepSeekOffPeakUtc(date.getTime());
 }
-
-const EXTRA_MODEL_RATES: readonly apiKeys.ModelMicroUsdRates[] = [
-  {
-    modelId: "deepseek-flash",
-    provider: "deepseek",
-    inputMicroUsdPer1M: 300_000n,
-    outputMicroUsdPer1M: 1_200_000n,
-    cachedInputReadMicroUsdPer1M: 6_000n,
-    cacheWriteMicroUsdPer1M: 300_000n,
-    reasoningTokenMicroUsdPer1M: 1_200_000n,
-  },
-  {
-    modelId: "deepseek-v4-pro",
-    provider: "deepseek",
-    inputMicroUsdPer1M: 1_320_000n,
-    outputMicroUsdPer1M: 3_960_000n,
-    cachedInputReadMicroUsdPer1M: 44_000n,
-    cacheWriteMicroUsdPer1M: 1_320_000n,
-    reasoningTokenMicroUsdPer1M: 3_960_000n,
-  },
-  {
-    modelId: "deepseek-chat",
-    provider: "deepseek",
-    inputMicroUsdPer1M: 270_000n,
-    outputMicroUsdPer1M: 1_100_000n,
-    cachedInputReadMicroUsdPer1M: 70_000n,
-    cacheWriteMicroUsdPer1M: 270_000n,
-    reasoningTokenMicroUsdPer1M: 1_100_000n,
-  },
-  {
-    modelId: "deepseek-reasoner",
-    provider: "deepseek",
-    inputMicroUsdPer1M: 550_000n,
-    outputMicroUsdPer1M: 2_190_000n,
-    cachedInputReadMicroUsdPer1M: 140_000n,
-    cacheWriteMicroUsdPer1M: 550_000n,
-    reasoningTokenMicroUsdPer1M: 2_190_000n,
-  },
-  {
-    modelId: "gpt-4o-mini",
-    provider: "openai",
-    inputMicroUsdPer1M: 150_000n,
-    outputMicroUsdPer1M: 600_000n,
-    cachedInputReadMicroUsdPer1M: 75_000n,
-    cacheWriteMicroUsdPer1M: 150_000n,
-    reasoningTokenMicroUsdPer1M: 600_000n,
-  },
-  {
-    modelId: "gpt-4o",
-    provider: "openai",
-    inputMicroUsdPer1M: 2_500_000n,
-    outputMicroUsdPer1M: 10_000_000n,
-    cachedInputReadMicroUsdPer1M: 1_250_000n,
-    cacheWriteMicroUsdPer1M: 2_500_000n,
-    reasoningTokenMicroUsdPer1M: 10_000_000n,
-  },
-  {
-    modelId: "gpt-5",
-    provider: "openai",
-    inputMicroUsdPer1M: 2_500_000n,
-    outputMicroUsdPer1M: 10_000_000n,
-    cachedInputReadMicroUsdPer1M: 250_000n,
-    cacheWriteMicroUsdPer1M: 2_500_000n,
-    reasoningTokenMicroUsdPer1M: 10_000_000n,
-  },
-  {
-    modelId: "claude-3-5-haiku-latest",
-    provider: "anthropic",
-    inputMicroUsdPer1M: 800_000n,
-    outputMicroUsdPer1M: 4_000_000n,
-    cachedInputReadMicroUsdPer1M: 80_000n,
-    cacheWriteMicroUsdPer1M: 1_000_000n,
-    reasoningTokenMicroUsdPer1M: 4_000_000n,
-  },
-  {
-    modelId: "claude-3-5-sonnet-latest",
-    provider: "anthropic",
-    inputMicroUsdPer1M: 3_000_000n,
-    outputMicroUsdPer1M: 15_000_000n,
-    cachedInputReadMicroUsdPer1M: 300_000n,
-    cacheWriteMicroUsdPer1M: 3_750_000n,
-    reasoningTokenMicroUsdPer1M: 15_000_000n,
-  },
-  {
-    modelId: "gemini-2.0-flash",
-    provider: "gemini",
-    inputMicroUsdPer1M: 100_000n,
-    outputMicroUsdPer1M: 400_000n,
-    cachedInputReadMicroUsdPer1M: 25_000n,
-    cacheWriteMicroUsdPer1M: 100_000n,
-    reasoningTokenMicroUsdPer1M: 400_000n,
-  },
-  {
-    modelId: "deepseek/deepseek-chat",
-    provider: "openrouter",
-    inputMicroUsdPer1M: 270_000n,
-    outputMicroUsdPer1M: 1_100_000n,
-    cachedInputReadMicroUsdPer1M: 70_000n,
-    cacheWriteMicroUsdPer1M: 270_000n,
-    reasoningTokenMicroUsdPer1M: 1_100_000n,
-  },
-  {
-    modelId: "deepseek/deepseek-r1",
-    provider: "openrouter",
-    inputMicroUsdPer1M: 550_000n,
-    outputMicroUsdPer1M: 2_190_000n,
-    cachedInputReadMicroUsdPer1M: 140_000n,
-    cacheWriteMicroUsdPer1M: 550_000n,
-    reasoningTokenMicroUsdPer1M: 2_190_000n,
-  },
-  {
-    modelId: "anthropic/claude-3.5-sonnet",
-    provider: "openrouter",
-    inputMicroUsdPer1M: 3_000_000n,
-    outputMicroUsdPer1M: 15_000_000n,
-    cachedInputReadMicroUsdPer1M: 300_000n,
-    cacheWriteMicroUsdPer1M: 3_750_000n,
-    reasoningTokenMicroUsdPer1M: 15_000_000n,
-  },
-];
 
 const ROLE_SYSTEM_PROMPTS: Readonly<Record<GatewayRole, string>> = {
   discoveryPrimary: ROLE_PROMPT_ENTRIES.discoveryPrimary.text,
@@ -660,28 +542,27 @@ export function estimateRecordedCostMicroUsd(
   timestampMs: number,
   options?: { readonly cacheTtl?: string },
 ): number {
-  const promptIncludesCache = provider !== "anthropic";
-  const completionIncludesReasoning = provider !== "anthropic";
-  const billableInputTokens = promptIncludesCache
-    ? Math.max(0, usage.inputTokens - usage.cacheReadInputTokens)
-    : usage.inputTokens;
-  const billableOutputTokens = completionIncludesReasoning
-    ? Math.max(0, usage.outputTokens - usage.reasoningTokens)
-    : usage.outputTokens;
-  const entry = estimator.estimate({
-    modelId: model,
-    inputTokens: BigInt(billableInputTokens),
-    outputTokens: BigInt(billableOutputTokens),
-    cachedReadTokens: BigInt(usage.cacheReadInputTokens),
-    cacheWriteTokens: BigInt(billableCacheWriteTokens(provider, usage.cacheCreationInputTokens, options?.cacheTtl)),
-    reasoningTokens: BigInt(usage.reasoningTokens),
-  });
-  const baseMicro = Number(entry.costMicroUsd);
-  // The table holds peak rates; every DeepSeek model is half price off-peak.
-  if (provider === "deepseek" && !isDeepSeekPeak(new Date(timestampMs))) {
-    return Math.round(baseMicro / Number(DEEPSEEK_OFF_PEAK_FACTOR_DEN));
+  const cacheWrites = billableCacheWriteTokens(provider, usage.cacheCreationInputTokens, options?.cacheTtl);
+  const priced = priceCall(provider, model, { ...usage, cacheCreationInputTokens: cacheWrites }, timestampMs);
+  let cost = priced.costMicroUsd;
+  if (priced.unknownModel) {
+    // A model the catalog does not list may still have a price from the signed provider policy.
+    const anthropic = provider === "anthropic";
+    const listed = estimator.estimate({
+      modelId: model,
+      inputTokens: BigInt(anthropic ? usage.inputTokens : Math.max(0, usage.inputTokens - usage.cacheReadInputTokens)),
+      outputTokens: BigInt(anthropic ? usage.outputTokens : Math.max(0, usage.outputTokens - usage.reasoningTokens)),
+      cachedReadTokens: BigInt(usage.cacheReadInputTokens),
+      cacheWriteTokens: BigInt(cacheWrites),
+      reasoningTokens: BigInt(usage.reasoningTokens),
+    });
+    if (listed.pricingStatus !== "unpriced_unknown_model" && listed.costMicroUsd > 0n) cost = Number(listed.costMicroUsd);
   }
-  return baseMicro;
+  // The catalog holds peak rates; every DeepSeek model is half price off-peak.
+  if (provider === "deepseek" && !isDeepSeekPeak(new Date(timestampMs))) {
+    return Math.round(cost / Number(DEEPSEEK_OFF_PEAK_FACTOR_DEN));
+  }
+  return cost;
 }
 
 /**
@@ -693,7 +574,7 @@ export function repriceStaleDeepSeekReceipts(telemetry: TelemetryDb): number {
   const estimator = new apiKeys.VersionedPriceTableEstimator();
   estimator.applyPolicyUpdate({
     priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
-    models: EXTRA_MODEL_RATES,
+    models: [],
     mode: "upsert",
   });
   const update = telemetry.writer.prepare("UPDATE telemetry SET data = ? WHERE id = ?");
@@ -817,6 +698,13 @@ export class ModelGateway {
   readonly tokenLedger = new TokenLedger();
   private readonly activeAbortControllers = new Set<AbortController>();
   private pressureLevel: PolicyPressureLevel = "GREEN";
+  /** Models a provider refused in this process, and what to use instead. */
+  private readonly substitutes = new Map<string, string>();
+
+  /** The id to send: a retired or refused one is swapped for its replacement. */
+  private usableModel(provider: string, model: string): string {
+    return this.substitutes.get(`${provider}:${model}`) ?? currentModel(provider, model);
+  }
   private reservedMicroUsd = 0;
 
   constructor(options: ModelGatewayOptions = {}) {
@@ -846,7 +734,7 @@ export class ModelGateway {
     this.estimator = new apiKeys.VersionedPriceTableEstimator();
     this.estimator.applyPolicyUpdate({
       priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
-      models: EXTRA_MODEL_RATES,
+      models: [],
       mode: "upsert",
     });
   }
@@ -1077,12 +965,14 @@ export class ModelGateway {
 
       const protocolFamily = protocolForProvider(creds.provider);
       const route = routeForProvider(creds.provider);
-      const model =
-        configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0
+      const model = this.usableModel(
+        creds.provider,
+        configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0 && configuredRoute.model !== "default"
           ? configuredRoute.model.trim()
           : request.model.trim().length > 0
             ? request.model
-            : this.modelForRole(creds.provider, role);
+            : this.modelForRole(creds.provider, role),
+      );
       const baseUrl = this.resolveEndpointBaseUrl(creds, options?.baseUrl);
       const adapter = createWorkerAdapter(protocolFamily);
 
@@ -1343,6 +1233,10 @@ export class ModelGateway {
     try {
       return await this.completeRoleTurnOnce(role, rawInput);
     } catch (error) {
+      if (error instanceof ModelUnavailableError && error.substitute && !rawInput.signal?.aborted) {
+        this.onLog?.("warn", "model.substituted", { projectId: this.activeProjectId(), role, from: error.model, to: error.substitute });
+        return this.completeRoleTurnOnce(role, rawInput);
+      }
       if (!(error instanceof EmptyReplyError) || rawInput.signal?.aborted) throw error;
       // A reply that ran out of room would do so again with the same limit: retry only with more.
       if (error.truncated && error.roomierLimit === undefined) throw error;
@@ -1352,6 +1246,10 @@ export class ModelGateway {
   }
 
   private async completeRoleTurnOnce(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
+    // S3: a stopped planning run makes no further call, and the one in flight is cancelled.
+    const stop = runStopSignal();
+    stop?.throwIfAborted();
+    if (stop) rawInput = { ...rawInput, signal: rawInput.signal ? AbortSignal.any([rawInput.signal, stop]) : stop };
     const promptVersion = rawInput.promptVersion ?? promptVersionId(ROLE_PROMPT_ENTRIES[role]);
     // `input` is what scripted adapters and bookkeeping see: a caller layout is flattened to messages,
     // anything else is passed through unchanged. The tiered layout of those calls is built below,
@@ -1451,13 +1349,15 @@ export class ModelGateway {
         configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0 && configuredRoute.model !== "default"
           ? configuredRoute.model.trim()
           : undefined;
-      const model =
+      const model = this.usableModel(
+        creds.provider,
         configuredApiModel ??
-        (roleOverride && roleOverride.trim().length > 0
-          ? roleOverride.trim()
-          : resolvedPolicy && !planningRole
-            ? resolvedPolicy.model
-            : this.modelForRole(creds.provider, role));
+          (roleOverride && roleOverride.trim().length > 0
+            ? roleOverride.trim()
+            : resolvedPolicy && !planningRole
+              ? resolvedPolicy.model
+              : this.modelForRole(creds.provider, role)),
+      );
       // Planning roles carry their own effort; only a patch repair drops to the policy's low effort.
       const policyEffort =
         planningRole && input.taskProfile?.kind !== "patch_repair" ? undefined : resolvedPolicy?.reasoningEffort;
@@ -1471,7 +1371,7 @@ export class ModelGateway {
         (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : undefined) ??
         policyEffort ??
         (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : undefined);
-      const outputCeiling = outputCeilingForProvider(creds.provider);
+      const outputCeiling = modelOutputLimit(creds.provider, model, outputCeilingForProvider(creds.provider));
       const kindCeiling = input.taskProfile ? Math.min(OUTPUT_CEILINGS[input.taskProfile.kind], outputCeiling) : undefined;
       const effectiveMaxOutputTokens =
         input.maxOutputTokens ?? kindCeiling ?? (creds.provider === "deepseek" ? DEEPSEEK_MAX_OUTPUT_TOKENS : undefined);
@@ -1699,6 +1599,7 @@ export class ModelGateway {
             !turnAbort.signal.aborted &&
             isRetryableGatewayStreamError(error);
           if (!canRetry) {
+            if (isModelNotFound(error)) throw await this.modelUnavailable(creds, model);
             throw this.sanitizeError(error, redactor);
           }
           const isTimeoutDrop = isStreamDropOrTimeoutError(error);
@@ -2130,7 +2031,50 @@ export class ModelGateway {
     return Math.max(0, this.capMicroUsd - this.spentMicroUsd() - this.reservedMicroUsd);
   }
 
+  /** A connection used for the planning roles for the current run only (P3, "change model"). */
+  private runRoute: RouteTarget | null = null;
+
+  useRunRoute(route: RouteTarget | null): void {
+    this.runRoute = route;
+  }
+
+  /** Another connection the user has set up, different from the one this role uses now; null when there is none. */
+  otherConfiguredRoute(role: GatewayRole): RouteTarget | null {
+    const broker = this.connectionsCtx?.broker;
+    if (!broker) return null;
+    const routing = readConnectionRouting(broker);
+    const active = this.detectActiveProvider();
+    const current = this.resolveConfiguredRouteForRole(role) ?? (active ? { kind: "api" as const, id: active, model: "default" } : null);
+    let keys: RouteTarget[] = [];
+    try {
+      keys = new ApiKeyGlobalDbConnections(this.connectionsCtx!.profileDir, broker)
+        .list()
+        .filter((row) => row.enabled)
+        .map((row) => ({ kind: "api" as const, id: row.provider, model: "default", effort: "high" as const }));
+    } catch (error) {
+      this.onLog?.("warn", "model-gateway.other_route.failed", describeError(error));
+    }
+    const candidates = [routing.activeBackend, ...Object.values(routing.roleRoutes), ...keys];
+    return (
+      candidates.find(
+        (route): route is RouteTarget =>
+          !!route &&
+          !(current && route.kind === current.kind && route.id === current.id && (route.model === current.model || route.model === "default")),
+      ) ?? null
+    );
+  }
+
+  /** The person's answer to "may EF switch to another model after the same failure twice?" (decision 2), remembered. */
+  switchOnRepeatAllowed(): boolean {
+    return this.connectionsCtx?.broker.getSetting(SWITCH_ON_REPEAT_SETTING) === "true";
+  }
+
+  allowSwitchOnRepeat(allowed: boolean): void {
+    this.connectionsCtx?.broker.setSetting(SWITCH_ON_REPEAT_SETTING, allowed ? "true" : "false");
+  }
+
   private resolveConfiguredRouteForRole(role: GatewayRole): RouteTarget | null {
+    if (this.runRoute && PLANNING_GATEWAY_ROLES.has(role)) return this.runRoute;
     const broker = this.connectionsCtx?.broker;
     if (!broker) return null;
     return resolveEffectiveRouteForRole(broker, role);
@@ -2150,7 +2094,7 @@ export class ModelGateway {
     const routing = readConnectionRouting(this.connectionsCtx.broker);
     const connKey = `${route.kind}:${route.id}`;
     const connDef = routing.connectionDefaults[connKey];
-    const model = route.model && route.model !== "default" ? route.model : (connDef?.model || (route.id === "copilot" ? "gpt-4o" : "gpt-5"));
+    const model = subscriptionModel(route.id, route.model && route.model !== "default" ? route.model : connDef?.model);
     const effort: ReasoningEffortLevel =
       (input.reasoningEffort as ReasoningEffortLevel | undefined) ??
       route.effort ??
@@ -2362,7 +2306,7 @@ export class ModelGateway {
     const broker = this.connectionsCtx?.broker;
     const routing = readConnectionRouting(broker);
     const connDef = routing.connectionDefaults[`cli:${cliId}`];
-    const model = route.model || connDef?.model || spec.defaultModel;
+    const model = subscriptionModel(cliId, route.model && route.model !== "default" ? route.model : connDef?.model);
     const effort: ReasoningEffortLevel =
       (input.reasoningEffort as ReasoningEffortLevel | undefined) ??
       (this.chosenEffort(role, input.taskProfile?.kind) as ReasoningEffortLevel | undefined) ??
@@ -2591,8 +2535,8 @@ export class ModelGateway {
   /** A fixed override wins, then one read from the connection settings, then the provider default. */
   private modelForRole(provider: ApiKeyProviderId, role: GatewayRole): string {
     const override = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
-    if (override && override.trim().length > 0) return override.trim();
-    return DEFAULT_ROLE_MODELS[provider][role];
+    if (override && override.trim().length > 0) return this.usableModel(provider, override.trim());
+    return this.usableModel(provider, DEFAULT_ROLE_MODELS[provider][role]);
   }
 
   /** The level the person chose for this role's stage on the EF composer. A repair keeps its own low effort. */
@@ -2932,6 +2876,14 @@ export class ModelGateway {
     };
   }
 
+  private async modelUnavailable(creds: ProviderResolved, model: string): Promise<ModelUnavailableError> {
+    const listed = await listProviderModels(creds.provider, creds.apiKey, this.fetchImpl ?? fetch);
+    const substitute = substituteModel(creds.provider, model, listed);
+    if (substitute) this.substitutes.set(`${creds.provider}:${model}`, substitute);
+    this.onLog?.("error", "model.not_available", { provider: creds.provider, model, substitute });
+    return new ModelUnavailableError(model, creds.provider, substitute);
+  }
+
   private sanitizeError(error: unknown, redactor: SecretRedactorPort): ModelGatewayError {
     if (error instanceof ModelGatewayError) return error;
     const rawMessage = error instanceof Error ? error.message : "The provider did not answer.";
@@ -2959,6 +2911,12 @@ function firstNonEmpty(...values: readonly (string | undefined)[]): string | und
     if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
   return undefined;
+}
+
+/** The model for a signed-in or local backend: a saved id that is retired gives way to the backend's default. */
+function subscriptionModel(backend: string, saved: string | undefined): string {
+  const fallback = SUBSCRIPTION_DEFAULT_MODELS[backend] ?? "default";
+  return saved && !RETIRED_SUBSCRIPTION_MODELS.has(saved) ? saved : fallback;
 }
 
 function protocolForProvider(provider: ApiKeyProviderId): ProtocolFamily {

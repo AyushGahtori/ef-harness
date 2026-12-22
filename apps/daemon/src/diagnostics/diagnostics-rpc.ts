@@ -8,6 +8,7 @@ import { vault } from "@ef-harness/governor";
 import { SecretRedactor, type StreamingRedactor } from "@ef-harness/shared-contracts";
 import { redactChatText } from "../chat/send-chat.js";
 import { RedactedDiagnosticsBundleExporter } from "./bundle-exporter.js";
+import { findTool } from "../execution/required-tools.js";
 import { DiagnosticsSelfCheck, type SelfCheckProbes } from "./self-check.js";
 import { DAEMON_LOG_LINE_CAP, type SelfCheckStatus } from "./types.js";
 
@@ -41,7 +42,8 @@ export interface LogRow {
 const NAMES: Readonly<Record<string, { name: string; fix: string }>> = {
   "sqlite-quick-check": { name: "Databases", fix: "Restore the damaged database from a backup, then run the check again." },
   "named-pipe-rtt": { name: "Connection to EF", fix: "Close extra EF windows and restart EF." },
-  "mingit-version": { name: "Git", fix: "Install Git, then run the check again." },
+  "mingit-version": { name: "Git", fix: "Install Git from https://git-scm.com/download/win, then restart EF." },
+  "package-managers": { name: "npm and pnpm", fix: "Install Node.js from https://nodejs.org, run `npm install -g pnpm`, then restart EF." },
   "dpapi-vault-unlock": { name: "Saved key storage", fix: "Sign in to Windows again, then restart EF." },
   "disk-headroom": { name: "Free disk space", fix: "Free some space on the drive." },
   "active-port-leases": { name: "Preview ports", fix: "Restart EF to release the stuck ports." },
@@ -63,6 +65,7 @@ export async function selfCheck(
       dpapi: probes.dpapi ?? { unlock: () => vaultUnlock(ctx.profileDir) },
       disk: probes.disk ?? { freeBytes: () => freeBytes(ctx.profileDir) },
       leases: probes.leases ?? { leases: () => portLeases(ctx.globalDbPath) },
+      packageManagers: probes.packageManagers ?? { find: () => ({ npm: findTool("npm") !== null, pnpm: findTool("pnpm") !== null }) },
     },
     { probeTimeoutMs: 5_000, budgetMs: 6_000 },
   ).run();

@@ -145,6 +145,12 @@ export interface ActiveProjectRuntime {
   readonly activeCard: ActiveQuestionCard | null;
 }
 
+export interface ProjectWriteState {
+  readonly writable: boolean;
+  readonly ownerPid: number | null;
+  readonly message: string | null;
+}
+
 export interface CreateProjectInput {
   readonly workspaceDir: string;
   readonly title: string;
@@ -643,6 +649,28 @@ export class ProjectRuntimeManager {
       if (!handle.stateDb.isClosed()) open.push(this.snapshotOf(handle));
     }
     return open;
+  }
+
+  /** D3: whether this window may save the project, and if not, which one has it. */
+  writeState(projectId: string): ProjectWriteState {
+    const stateDb = this.openHandles.get(projectId)?.stateDb;
+    if (!stateDb || stateDb.mode !== "readonly") return { writable: stateDb !== undefined, ownerPid: null, message: null };
+    const owner = stateDb.getOwner();
+    const since = owner ? `, open since ${new Date(owner.acquiredAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "";
+    const who = owner ? `Another EF window (process ${String(owner.pid)}${since})` : "Another EF window";
+    return {
+      writable: false,
+      ownerPid: owner?.pid ?? null,
+      message: `${who} has this project open, so this view is read-only. Close that window, then choose "Use it here".`,
+    };
+  }
+
+  /** D3 "Use it here": open the project again, for writing if the other window has let go of it. */
+  async useHere(projectId: string): Promise<ProjectWriteState> {
+    if (this.writeState(projectId).writable) return this.writeState(projectId);
+    this.closeProject(projectId);
+    await this.setForeground(projectId);
+    return this.writeState(projectId);
   }
 
   closeProject(projectId: string): boolean {

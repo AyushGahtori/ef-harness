@@ -66,7 +66,7 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
     case "task.parked":
       return { key: `parked:${event.seq}`, type, text: `Task ${named(payload) ?? ""} needs you`.replace("  ", " ") };
     case "build.paused":
-      return { key: `paused:${event.seq}`, type, text: "Build paused" };
+      return { key: `paused:${event.seq}`, type, text: typeof payload.message === "string" ? payload.message : "Build paused" };
     case "build.stopped":
       return { key: `stopped:${event.seq}`, type, text: "Build stopped" };
     case "recovery.unexpected_end":

@@ -60,5 +60,7 @@
   "packages/test-kit/src/temp.ts": 1,
   "packages/verifier/src/advanced/boundary-mutation-prober.ts": 1,
   "packages/verifier/src/surfaces/ports/database.ts": 1,
-  "packages/verifier/src/ui-contract/verifier.ts": 1
+  "packages/verifier/src/ui-contract/verifier.ts": 1,
+  "apps/daemon/src/durable/restore-point.ts": 1,
+  "packages/db/src/migrations/backup.ts": 1
 }

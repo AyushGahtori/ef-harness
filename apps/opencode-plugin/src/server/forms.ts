@@ -7,6 +7,8 @@ export const START_BUILD = "Start build";
 export const RAISE_AND_START = "Raise cap and start";
 export const REVIEW_PLAN = "Review plan first";
 export const CHANGE_SOMETHING = "Change something";
+export const START_WITHOUT_INSTALL = "Start without installing";
+export const INSTALL_AND_TRY = "Install and try the app";
 export const RETRY_PLANNING = "Retry planning";
 export const LEAVE_IT = "Leave it for now";
 export const ADD_BUDGET = "Add budget";
@@ -65,7 +67,7 @@ export interface PlanShown {
 export class PlanForms {
   private readonly open = new Map<
     string,
-    { sessionID: string; planId: string | undefined; kind: "plan" | "retry" | "park"; projectId?: string | null }
+    { sessionID: string; planId: string | undefined; kind: "plan" | "retry" | "park" | "try"; projectId?: string | null }
   >();
   private offeredFor = new Set<string>();
   /** The park each session was last offered: one form per park, offered again only after the budget is unparked. */
@@ -251,7 +253,9 @@ export class PlanForms {
     // `again` is a click asking for it: show it even when it was already offered.
     if (this.offeredFor.has(key) && !again) return undefined;
     this.offeredFor.add(key);
-    // Choosing a start option is the developer's yes to this, so the words are on the option itself.
+    // Choosing a start option is the developer's yes to this, so the words are on the option itself. Installing runs
+    // third-party code when the app is started, so there is a way to start without it.
+    const packages = ". EF downloads the app's packages (install scripts off), then type checks and starts the app, which runs their code on this PC";
     const internet = plan.networkOpen ? ". Build commands will be able to use the internet: no sandbox here can block it" : "";
     const form = rec(
       await this.forms.create({
@@ -270,11 +274,16 @@ export class PlanForms {
             options: [
               ...(plan.raiseCapTo === undefined
                 ? []
-                : [{ value: RAISE_AND_START, label: `Raise cap to $${plan.raiseCapTo} and start build`, description: `Lets this project spend up to $${plan.raiseCapTo}, then begins${internet}` }]),
+                : [{ value: RAISE_AND_START, label: `Raise cap to $${plan.raiseCapTo} and start build`, description: `Lets this project spend up to $${plan.raiseCapTo}, then begins${packages}${internet}` }]),
               {
                 value: START_BUILD,
                 label: START_BUILD,
-                description: `${plan.raiseCapTo === undefined ? "Approve the plan and begin" : "Begin with the current cap; it may stop part-way"}${internet}`,
+                description: `${plan.raiseCapTo === undefined ? "Approve the plan and begin" : "Begin with the current cap; it may stop part-way"}${packages}${internet}`,
+              },
+              {
+                value: START_WITHOUT_INSTALL,
+                label: START_WITHOUT_INSTALL,
+                description: `Build only. No packages are downloaded, so the app is not type checked or tried${internet}`,
               },
               { value: REVIEW_PLAN, label: REVIEW_PLAN, description: "Show me the plan summary here" },
               { value: CHANGE_SOMETHING, label: CHANGE_SOMETHING, description: "I want to change something before building" },
@@ -293,13 +302,57 @@ export class PlanForms {
   }
 
   /** What the start options say they do: raise the cap, allow the internet where it cannot be blocked, then start. */
-  private async startFromCard(raise: boolean): Promise<StartResult> {
+  private async startFromCard(raise: boolean, install: boolean): Promise<StartResult> {
     const plan = readPlanSummary(await this.client.call("plan.get", {}, { timeoutMs: 120_000 }));
     if (raise && plan.raiseCapTo !== undefined) {
       await this.client.call("budget.setCap", { capMicroUsd: plan.raiseCapTo * 1_000_000 }, { timeoutMs: 10_000 });
     }
     if (plan.networkOpen) await this.client.call("project.setSandboxOptIn", { allowNetwork: true }, { timeoutMs: 120_000 });
-    return startBuild(this.client);
+    return startBuild(this.client, install ? "install" : "");
+  }
+
+  /** The build ended without the app's packages: offer to install them, then check and start the app. Once per build. */
+  async offerTry(sessionID: string, seq: number): Promise<string | undefined> {
+    const key = `${sessionID}:try:${seq}`;
+    if (this.offeredFor.has(key)) return undefined;
+    this.offeredFor.add(key);
+    const what = "EF has not installed the app's packages, so it has not type checked or started the app. Installing downloads them from the internet (install scripts off); starting the app then runs their code on this PC.";
+    const form = rec(
+      await this.forms.create({
+        sessionID,
+        title: "Try the app?",
+        metadata: { kind: "ef.try" },
+        fields: [
+          {
+            key: "decision",
+            type: "string",
+            title: "Try the app?",
+            description: what,
+            required: true,
+            default: LEAVE_IT,
+            custom: false,
+            options: [
+              { value: INSTALL_AND_TRY, label: INSTALL_AND_TRY, description: "Install the packages, type check, start the app and run the final check again" },
+              { value: LEAVE_IT, label: LEAVE_IT, description: "Nothing is downloaded or started" },
+            ],
+          },
+        ],
+      }),
+    );
+    const formID = typeof form.id === "string" ? form.id : undefined;
+    if (formID) this.open.set(formID, { sessionID, planId: undefined, kind: "try" });
+    this.log("form.try_offered", { sessionID, formID });
+    return formID;
+  }
+
+  /** `build.start` on a finished plan writes the lockfile and runs the final check, this time with the packages. */
+  private async installAndTry(): Promise<string> {
+    const started = rec(
+      await this.client.call("build.start", { wait: false, crew: "install" }, { opId: `try-${Date.now().toString(36)}`, timeoutMs: 120_000 }),
+    );
+    return started.started === true
+      ? "Installing the packages, then checking and starting the app. I'll post progress here."
+      : "The check did not start. Run /build install to try again.";
   }
 
   /** `pipeline.failed`: planning stopped. Offer a retry (`plan.retry`), once per failure event. */
@@ -366,14 +419,21 @@ export class PlanForms {
       });
       return;
     }
-    if (pending.kind === "retry") {
+    if (pending.kind === "try") {
+      if (decision !== INSTALL_AND_TRY) {
+        await this.say(pending.sessionID, "Okay. Nothing was installed, so the app has not been tried. Run /build install when you want to.");
+        return;
+      }
+      const text = await this.installAndTry().catch((error: unknown) => `Could not try the app: ${error instanceof Error ? error.message : String(error)}`);
+      await this.say(pending.sessionID, text);
+    } else if (pending.kind === "retry") {
       if (decision === RETRY_PLANNING) {
         await this.say(pending.sessionID, (await retryPlanning(this.client)).message);
       } else {
         await this.say(pending.sessionID, "Okay. Say /plan or tell me when you want to try planning again.");
       }
-    } else if (decision === START_BUILD || decision === RAISE_AND_START) {
-      const result = await this.startFromCard(decision === RAISE_AND_START).catch((error: unknown) => ({
+    } else if (decision === START_BUILD || decision === RAISE_AND_START || decision === START_WITHOUT_INSTALL) {
+      const result = await this.startFromCard(decision === RAISE_AND_START, decision !== START_WITHOUT_INSTALL).catch((error: unknown) => ({
         started: false,
         message: `Could not start the build: ${error instanceof Error ? error.message : String(error)}`,
       }));

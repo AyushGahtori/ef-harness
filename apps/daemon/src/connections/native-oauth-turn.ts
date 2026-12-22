@@ -51,12 +51,12 @@ export class NativeOAuthTurnError extends Error {
 }
 
 export const DEFAULT_COPILOT_MODELS: readonly string[] = [
-  "gpt-4o",
-  "claude-sonnet-4",
-  "claude-3.7-sonnet",
-  "gpt-4.1",
-  "o3-mini",
-  "gemini-2.5-pro",
+  "claude-sonnet-5.6",
+  "claude-opus-5.6",
+  "claude-haiku-5.5",
+  "gpt-6.2-sol",
+  "gpt-6-luna",
+  "gpt-5.3-codex",
 ];
 
 interface CachedCopilotSession {
@@ -269,7 +269,7 @@ export async function runGitHubCopilotTurn(
   }
 
   const { sessionToken, apiBaseUrl } = await exchangeGitHubCopilotSessionToken(accessToken, input.signal);
-  const model = input.model && input.model !== "default" ? input.model : "gpt-4o";
+  const model = input.model && input.model !== "default" ? input.model : "claude-sonnet-5.6";
   const mappedEffort = mapCopilotReasoningEffort(input.effort);
 
   const sendRequest = async (includeEffort: boolean): Promise<Response> => {
@@ -308,7 +308,7 @@ export async function runGitHubCopilotTurn(
       throw new NativeOAuthTurnError(
         `GitHub Copilot rejected model "${model}" (HTTP 400): ${errBody.slice(0, 220)}`,
         "model_unsupported",
-        `Choose a different model on the GitHub Copilot card (for example gpt-4o or claude-sonnet-4).`,
+        `Choose a different model on the GitHub Copilot card (for example claude-sonnet-5.6 or gpt-6.2-sol).`,
       );
     }
   }
@@ -450,7 +450,7 @@ export async function runOpenAiSiwcTurn(
     );
   }
 
-  const model = input.model && input.model !== "default" ? input.model : "gpt-5";
+  const model = input.model && input.model !== "default" ? input.model : "gpt-6.2-sol";
   const body: Record<string, unknown> = {
     model,
     store: false,

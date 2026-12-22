@@ -1,4 +1,5 @@
 
+import { newAnswerClash } from "./answer-clash.js";
 import {
   AcceptAllRecommendedAction,
   AskValueInterrogationGuard,
@@ -365,7 +366,7 @@ export class DiscoveryController {
         state: readExistingCodeSnapshot(runtime).state,
       });
       if (folderQuestion !== null) markExistingCodeAsked(runtime);
-      const reply = [folderAnswer.line, planningLine, base, folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
+      const reply = [folderAnswer.line, planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
         .filter((part): part is string => part !== null)
         .join(" ");
 

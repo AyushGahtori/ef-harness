@@ -144,7 +144,7 @@ describe("gateway prompt caching", () => {
         telemetry,
         projectId: "proj-b",
         providerOverride: { provider, apiKey: `${provider}-test-key-0001` },
-        roleModels: { planner: provider === "openai" ? "gpt-5" : "deepseek-flash", worker: "gpt-4o" },
+        roleModels: { planner: provider === "openai" ? "gpt-5.1" : "deepseek-flash", worker: "gpt-5.4" },
         transport: {
           async post(request: ChatTransportRequest) {
             sent[`${provider}:${(JSON.parse(request.body) as { model: string }).model}`] = JSON.parse(request.body) as Record<string, unknown>;
@@ -158,9 +158,9 @@ describe("gateway prompt caching", () => {
     const deepseek = makeGateway("deepseek", { prompt_tokens: 2000, completion_tokens: 5, prompt_cache_hit_tokens: 1920 });
     await deepseek.completeRoleTurn("planner", { messages: [{ role: "user", text: "hi" }], expectJson: true, taskProfile: { kind: "planning" } });
 
-    expect(sent["openai:gpt-5"]).toMatchObject({ prompt_cache_key: "proj-b:conversation", prompt_cache_retention: "24h" });
-    expect(sent["openai:gpt-4o"]).toMatchObject({ prompt_cache_key: "proj-b:worker" });
-    expect(sent["openai:gpt-4o"]).not.toHaveProperty("prompt_cache_retention");
+    expect(sent["openai:gpt-5.1"]).toMatchObject({ prompt_cache_key: "proj-b:conversation", prompt_cache_retention: "24h" });
+    expect(sent["openai:gpt-5.4"]).toMatchObject({ prompt_cache_key: "proj-b:worker" });
+    expect(sent["openai:gpt-5.4"]).not.toHaveProperty("prompt_cache_retention");
     const deepSeekBody = Object.entries(sent).find(([key]) => key.startsWith("deepseek:"))![1];
     expect(deepSeekBody).not.toHaveProperty("prompt_cache_key");
     expect(deepSeekBody).not.toHaveProperty("prompt_cache_retention");

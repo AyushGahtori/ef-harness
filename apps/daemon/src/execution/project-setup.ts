@@ -3,8 +3,8 @@
  *
  * Worktrees get their packages from the lockfile on `harness/integration` (install scripts off, one shared store). A new
  * project has no lockfile, so nothing was installed and only syntax could be checked. The harness writes the lockfile
- * there itself, after the developer allows it once for the project (`/build install`), and again when a package.json
- * changes. With TypeScript installed, a task's own type errors then fail its verification.
+ * there itself, after the developer allows it once for the project (the Start card, the card after a build, or
+ * `/build install`), and again when a package.json changes. With TypeScript installed, a task's own type errors then fail its verification.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -96,21 +96,28 @@ export function readProjectConfig(repoPath: string, branch = BRANCH): ProjectYam
   return committed.status === 0 ? parseProjectYaml(committed.stdout) : null;
 }
 
-export async function prepareProject(self: BuildCoordinator, runtime: ActiveProjectRuntime, git: GitWorkspace): Promise<void> {
+/** Whether this project wants packages and nobody has allowed them yet: its app cannot be type checked or started. */
+export function installWaiting(runtime: ActiveProjectRuntime): boolean {
+  return Boolean(runtime.stateDb.getMeta(META_ASKED)) && runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed";
+}
+
+/** Returns why the allowed install failed, or null. The build must not carry on when it did. */
+export async function prepareProject(self: BuildCoordinator, runtime: ActiveProjectRuntime, git: GitWorkspace): Promise<string | null> {
   const repo = git.repo;
   const show = (file: string): string | null => {
     const out = spawnSync("git", ["-C", repo, "show", `${BRANCH}:${file}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     return out.status === 0 ? out.stdout : null;
   };
   const rootPackage = show("package.json");
-  if (rootPackage === null) return;
+  if (rootPackage === null) return null;
   let pkg: PackageJson;
   try {
     pkg = JSON.parse(rootPackage) as PackageJson;
   } catch {
-    return;
+    return null;
   }
-  if (show("yarn.lock") !== null) return;
+  if (show("yarn.lock") !== null) return null;
+  let failure: string | null = null;
   const manager = show("package-lock.json") !== null || pkg.packageManager?.startsWith("npm") ? "npm" : "pnpm";
   const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
   const changes = new Map<string, string>();
@@ -134,13 +141,15 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
       changes.set(lockName, await lockfileAt(self, runtime, repo, BRANCH, manager, manifests));
       runtime.stateDb.setMeta(META_LOCK_INPUTS, inputs);
     } catch (error) {
-      self.emit([{ type: "build.install_failed", payload: { detail: error instanceof Error ? error.message : String(error) } }]);
+      failure = error instanceof Error ? error.message : String(error);
+      self.emit([{ type: "build.install_failed", payload: { detail: failure } }]);
     }
   }
   if (changes.size > 0) {
     commitToIntegration(repo, changes);
     self.emit([{ type: "build.project_prepared", payload: { files: [...changes.keys()], packageManager: manager } }]);
   }
+  return failure;
 }
 
 /** Whether any package.json among `manifests` asks for a package. */
@@ -278,7 +287,7 @@ function askToInstall(self: BuildCoordinator, runtime: ActiveProjectRuntime): vo
   if (runtime.stateDb.getMeta(META_ASKED)) return;
   runtime.stateDb.setMeta(META_ASKED, "1");
   const subject =
-    "This project needs packages installed before it can be type-checked. It downloads them from the internet with install scripts off. Allow it with /build install.";
+    "This project needs packages installed before it can be type checked or started. EF downloads them from the internet with install scripts off. Allow it on the card after the build, or with /build install.";
   sqlRun(
     runtime.stateDb,
     `INSERT OR IGNORE INTO inbox_items(id, kind, subject, owner_role, priority, status, payload, created_at)

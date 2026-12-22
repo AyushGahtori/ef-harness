@@ -11,6 +11,7 @@ export const NORMALIZED_ERROR_KINDS = [
   "stream_terminated",
   "unknown_timeout",
   "malformed_request",
+  "refusal",
   "unknown",
 ] as const;
 

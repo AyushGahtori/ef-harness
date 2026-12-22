@@ -1,5 +1,6 @@
 /** DiscoveryController: answer, accept-recommended, autopilot, skip/defer and rephrase actions. */
 
+import { newAnswerClash } from "./answer-clash.js";
 import crypto from "node:crypto";
 import {
   AntiNagGuard,
@@ -256,13 +257,9 @@ export async function answer(
       );
 
       const snapshot = self.snapshotSectionSync();
-      const assistantReply = formatActionChatReply(
-        answeredText.length > 0
-          ? `Saved answer for ${decision.fields.criterion}.`
-          : `Updated ${decision.fields.criterion}.`,
-        nextCard,
-        snapshot.readiness,
-      );
+      const clash = newAnswerClash(runtime);
+      const saved = answeredText.length > 0 ? `Saved answer for ${decision.fields.criterion}.` : `Updated ${decision.fields.criterion}.`;
+      const assistantReply = formatActionChatReply(clash ? `${saved} ${clash}` : saved, nextCard, snapshot.readiness);
       self.projectRuntime.appendTurn({
         role: "assistant",
         text: assistantReply,

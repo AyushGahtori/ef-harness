@@ -1,5 +1,5 @@
 
-import { failureKind } from "./failure-kind.js";
+import { failureKind, failureSignature } from "./failure-kind.js";
 import type { BuildCostForecast } from "./pipeline-orchestrator-execute.js";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -28,11 +28,14 @@ import {
   computeDecisionsHash,
   loadCheckpoint,
   patchStage,
+  saveAtomic,
   shouldReuseStage,
   type DevPipelineCheckpoint,
   type ResumeStage,
 } from "../resume/checkpoint-store.js";
-import { encodePlanBigInts } from "./pipeline-planning-inputs.js";
+import { answerMarks, applyLookChange, lookOnlyChange, readSettledAnswers, replanNotice } from "../resume/answer-change.js";
+import type { RouteTarget } from "../connections/routing-settings.js";
+import { encodePlanBigInts, META_LEFT_OUT_FEATURES, readLeftOutFeatures } from "./pipeline-planning-inputs.js";
 import { warningsAcceptable } from "./planning-repair.js";
 import {
   emptyPlanPreviewSection,
@@ -41,6 +44,7 @@ import {
   META_PIPELINE_THREAD,
   readPersistedPlan,
 } from "./pipeline-plan-snapshot.js";
+import { runStoppable } from "./run-stop.js";
 import { failPipeline, reopenDiscovery } from "./pipeline-orchestrator-reopen.js";
 import { DEFAULT_STAGE_STALL_MS } from "./stage-watchdog.js";
 export {
@@ -211,6 +215,8 @@ export function isAutoRetryableFailure(stage: string, message: string, reason?: 
   return true;
 }
 
+const STOPPED_BY_USER = "You stopped planning. Finished work is kept; press Retry to carry on.";
+
 /** Longest a shutdown waits for an in-flight pipeline run after it has been stopped (plan 24 add-on: exit within 15 s). */
 export const SHUTDOWN_STAGE_WAIT_MS = 10_000;
 
@@ -226,6 +232,18 @@ export async function boundedWait(settled: Promise<unknown>, ms: number): Promis
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+function routeName(route: RouteTarget): string {
+  return route.model && route.model !== "default" ? `${route.id} (${route.model})` : route.id;
+}
+
+function spentSoFarMicroUsd(gateway: ModelGateway | undefined): number {
+  try {
+    return gateway?.spentMicroUsd() ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 
 /**
  * Coordinates the post-discovery pipeline:
@@ -261,9 +279,15 @@ export class PipelineOrchestrator {
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
   private autoRetryRemaining = 0;
+  /** What the previous attempt of this run failed with; the same again means the same model will not do better. */
+  private lastFailure: string | null = null;
+  private switchedModel = false;
   /** Set per run by the execute path: stops the run's active stage (its model calls), used at shutdown. */
   stopActiveStage: (() => void) | null = null;
   disposed = false;
+  /** S3: the person stopped the run in flight. */
+  stopRequested = false;
+  private runAbort: AbortController | null = null;
 
   constructor(options: PipelineOrchestratorOptions) {
     this.projectRuntime = options.projectRuntime;
@@ -348,6 +372,26 @@ export class PipelineOrchestrator {
     }
   }
 
+  /**
+   * `pipeline.stop` (S3): ends the run in flight. Its model calls are cancelled and no new one is made; finished stages,
+   * feature plans and written tasks stay saved, so Retry carries on from them.
+   */
+  async stop(waitMs = SHUTDOWN_STAGE_WAIT_MS): Promise<{ readonly stopped: boolean }> {
+    if (this.pendingTimer) {
+      clearImmediate(this.pendingTimer);
+      this.pendingTimer = null;
+    }
+    const run = this.inFlight;
+    if (!run) return { stopped: false };
+    this.stopRequested = true;
+    this.runAbort?.abort(new Error("Planning was stopped."));
+    this.stopActiveStage?.();
+    await boundedWait(run.catch(() => undefined), waitMs);
+    // A run that did not exit in time is left behind; it can make no more calls, and a new run may start.
+    if (this.inFlight === run) this.inFlight = null;
+    return { stopped: true };
+  }
+
   async runIfReady(discoveryReadiness?: DiscoveryReadiness): Promise<PipelineRunOutcome | null> {
     if (this.disposed) return null;
     if (this.inFlight) return this.inFlight;
@@ -388,6 +432,30 @@ export class PipelineOrchestrator {
     });
     this.inFlight = promise;
     return promise;
+  }
+
+  /** P5 "Leave it out": this feature is not planned again. The caller retries planning afterwards. */
+  leaveOutFeature(featureId: string): { readonly leftOut: readonly string[] } {
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) throw new Error("Open a project first.");
+    const loaded = loadCheckpoint(path.dirname(runtime.stateDbPath), runtime.workItemId);
+    const features = (loaded.ok ? (loaded.checkpoint.stages.architecture?.accepted?.nodes ?? []) : []).filter((node) => node.kind === "feature");
+    const found = features.find((node) => node.id === featureId);
+    if (!found) throw new Error(`There is no feature "${featureId}" in this plan.`);
+    const leftOut = [...new Set([...readLeftOutFeatures(runtime.stateDb), featureId])];
+    if (features.every((node) => leftOut.includes(node.id))) throw new Error("That is the only feature left, so it cannot be left out.");
+    runtime.stateDb.setMeta(META_LEFT_OUT_FEATURES, JSON.stringify(leftOut));
+    this.projectRuntime.appendTurn({ role: "assistant", text: `Leaving "${found.title}" out of the plan. The other features are kept.` });
+    return { leftOut };
+  }
+
+  /** P5 "Change model": the next retry uses another connection the user has set up. Returns its name, or null when there is none. */
+  useOtherModel(options: { readonly always?: boolean } = {}): string | null {
+    const other = this.otherModelFor("planning");
+    if (!other) return null;
+    if (options.always === true) this.modelGateway.allowSwitchOnRepeat(true);
+    this.modelGateway.useRunRoute(other);
+    return routeName(other);
   }
 
   async retry(options: { readonly wait?: boolean; readonly discoveryReadiness?: DiscoveryReadiness } = {}): Promise<
@@ -649,6 +717,17 @@ export class PipelineOrchestrator {
     return this.failPipeline(runtime.stateDb, runtime.projectId, runtime.workItemId, stage, error);
   }
 
+  /** After a stopped run: the project says "stopped", with what to do next. A run that finished anyway is left alone. */
+  private noteStopped(runtime: ActiveProjectRuntime, outcome: PipelineRunOutcome): PipelineRunOutcome {
+    if (outcome.status !== "rejected" || runtime.stateDb.isClosed()) return outcome;
+    const stored = readPersistedPlan(runtime.stateDb);
+    const stage = outcome.stage;
+    this.savePlanSnapshot(runtime.stateDb, { ...stored, status: "rejected", stage, error: STOPPED_BY_USER, updatedAt: this.now() });
+    this.setPhaseSafe("stopped");
+    this.emit([{ type: "pipeline.stage", payload: { projectId: runtime.projectId, workItemId: runtime.workItemId, stage, status: "failed", message: STOPPED_BY_USER } }]);
+    return { status: "rejected", stage, reason: "cancelled", errors: [STOPPED_BY_USER] };
+  }
+
   private logDetachedRunError(error: unknown): void {
     this.onLog?.("error", "pipeline.run.unhandled", {
       message: error instanceof Error ? error.message : String(error),
@@ -657,9 +736,32 @@ export class PipelineOrchestrator {
 
   /** True when the current run still has automatic retries left for this stage/error (suppresses premature stop/card). */
   willAutoRetry(stage: string, error: unknown, reason?: string): boolean {
-    if (this.disposed || this.autoRetryRemaining <= 0) return false;
+    if (this.disposed || this.stopRequested || this.autoRetryRemaining <= 0) return false;
     const message = error instanceof Error ? error.message : String(error ?? "");
-    return isAutoRetryableFailure(stage, message, reason);
+    if (!isAutoRetryableFailure(stage, message, reason)) return false;
+    if (!this.isRepeat(stage, message)) return true;
+    return !this.switchedModel && this.otherModelFor(stage) !== null && this.modelGateway.switchOnRepeatAllowed?.() === true;
+  }
+
+  private isRepeat(stage: string, message: string): boolean {
+    return failureKind(message) !== "transient" && this.lastFailure === failureSignature(stage, message);
+  }
+
+  private otherModelFor(stage: string): RouteTarget | null {
+    const role = stage === "architecture" ? "architect" : stage === "planning" ? "featurePlanner" : "planner";
+    return this.modelGateway.otherConfiguredRoute?.(role) ?? null;
+  }
+
+  /** P3: said when automatic retries stop because the same model made the same mistake twice. */
+  private noteRepeatedFailure(stage: string): void {
+    const other = this.otherModelFor(stage);
+    const step = stage.replaceAll("_", " ");
+    this.projectRuntime.appendTurn?.({
+      role: "assistant",
+      text: other
+        ? `The same model failed the same way twice at the ${step} step, so I stopped instead of trying the same thing again. ${routeName(other)} is also set up: choose "Change model" to retry with it.`
+        : `The same model failed the same way twice at the ${step} step, so I stopped instead of trying the same thing again. No other model is set up: add one in EF Center, then press Retry.`,
+    });
   }
 
   private executePipeline(
@@ -668,13 +770,20 @@ export class PipelineOrchestrator {
     resumeOptions?: DevResumeRunOptions,
   ): Promise<PipelineRunOutcome> {
     const token = this.runClaims?.begin(runtime) ?? null;
-    const run = (async (): Promise<PipelineRunOutcome> => {
+    const abort = new AbortController();
+    this.runAbort = abort;
+    this.stopRequested = false;
+    const run = runStoppable(abort.signal, async (): Promise<PipelineRunOutcome> => {
       const maxRetries = this.maxAutoRetries;
       let currentResumeOptions = resumeOptions;
       try {
         for (let attempt = 0; ; attempt += 1) {
           const canRetryAgain = attempt < maxRetries;
           this.autoRetryRemaining = canRetryAgain ? maxRetries - attempt : 0;
+          if (attempt === 0) {
+            this.lastFailure = null;
+            this.switchedModel = false;
+          }
           let outcome: PipelineRunOutcome;
           try {
             const { executePipeline: runPipeline } = await import("./pipeline-orchestrator-execute.js");
@@ -702,10 +811,18 @@ export class PipelineOrchestrator {
             acceptWarningsStop ||
             this.disposed ||
             runtime.stateDb.isClosed() ||
-            !isAutoRetryableFailure(outcome.stage, failureText, outcome.reason)
+            !this.willAutoRetry(outcome.stage, failureText, outcome.reason)
           ) {
+            if (outcome.status === "rejected" && !this.disposed && this.isRepeat(outcome.stage, failureText)) this.noteRepeatedFailure(outcome.stage);
             return outcome;
           }
+          if (this.isRepeat(outcome.stage, failureText)) {
+            const other = this.otherModelFor(outcome.stage)!;
+            this.switchedModel = true;
+            this.modelGateway.useRunRoute(other);
+            this.projectRuntime.appendTurn?.({ role: "assistant", text: `The same model failed the same way twice, so I am switching to ${routeName(other)} for this run, as you allowed.` });
+          }
+          this.lastFailure = failureSignature(outcome.stage, failureText);
           const retryNumber = attempt + 1;
           // The advice to retry by hand does not apply while it retries by itself.
           const shortReason = failureText.replace(/Click Retry[^.]*\.?/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
@@ -739,8 +856,10 @@ export class PipelineOrchestrator {
         }
       } finally {
         this.autoRetryRemaining = 0;
+        this.lastFailure = null;
+        this.modelGateway.useRunRoute?.(null);
       }
-    })();
+    }).then((outcome) => (abort.signal.aborted && !this.disposed ? this.noteStopped(runtime, outcome) : outcome));
     if (!this.runClaims) return run;
     return run.then(
       (outcome) => {
@@ -781,6 +900,8 @@ export class PipelineOrchestrator {
     stage: string,
     error: unknown,
   ): PipelineRunOutcome {
+    // A call cancelled by Stop is not a failure to show or retry.
+    if (this.stopRequested) return { status: "rejected", stage, reason: "cancelled", errors: [STOPPED_BY_USER] };
     return failPipeline(this, stateDb, projectId, workItemId, stage, error);
   }
 
@@ -836,6 +957,7 @@ export class PipelineOrchestrator {
     readonly enabled: boolean;
     readonly dir: string;
     readonly hash: string;
+    readonly answers: ReturnType<typeof answerMarks>;
     readonly checkpoint: DevPipelineCheckpoint | null;
     readonly reuseSpec: boolean;
     readonly reuseResearch: boolean;
@@ -849,9 +971,24 @@ export class PipelineOrchestrator {
     if (resetFrom) clearCheckpoint(dir, runtime.workItemId, resetFrom);
     const loaded = loadCheckpoint(dir, runtime.workItemId);
     let checkpoint = loaded.ok ? loaded.checkpoint : null;
+    const answers = readSettledAnswers(runtime.stateDb);
     if (checkpoint && checkpoint.decisionsHash !== hash) {
-      checkpoint = swapCheckpointForAnswers(dir, runtime.workItemId, checkpoint, hash);
-      this.onLog?.("info", "pipeline.answers_changed", { projectId: runtime.projectId, earlierWorkRestored: checkpoint !== null });
+      const old = checkpoint;
+      const features = Object.keys(old.stages.planning?.completedFeatures ?? {}).length;
+      const change = lookOnlyChange(old, answers);
+      checkpoint = swapCheckpointForAnswers(dir, runtime.workItemId, old, hash);
+      const restored = checkpoint !== null;
+      if (!restored) {
+        if (change) {
+          saveAtomic(dir, applyLookChange(old, change, hash, answers));
+          const saved = loadCheckpoint(dir, runtime.workItemId);
+          checkpoint = saved.ok ? saved.checkpoint : null;
+        }
+        if (old.stages.spec_expansion) {
+          this.projectRuntime.appendTurn?.({ role: "assistant", text: replanNotice({ change, features, spentMicroUsd: spentSoFarMicroUsd(this.modelGateway) }) });
+        }
+      }
+      this.onLog?.("info", "pipeline.answers_changed", { projectId: runtime.projectId, earlierWorkRestored: restored, redoneFeatures: change?.redo.length ?? features });
     }
     // Automatic runs and plain Retry pass no resume options. They must still reuse stages whose
     // decisions hash matches, otherwise every app restart re-spends the spec/research/architecture calls.
@@ -860,6 +997,7 @@ export class PipelineOrchestrator {
       enabled: true,
       dir,
       hash,
+      answers: answerMarks(answers),
       checkpoint,
       reuseSpec: use && shouldReuseStage("spec_expansion", resetFrom, checkpoint),
       reuseResearch: use && shouldReuseStage("research", resetFrom, checkpoint),
@@ -877,7 +1015,7 @@ export class PipelineOrchestrator {
     if (!dev.enabled || dev.dir.length === 0) return;
     const runtime = this.projectRuntime.activeProject();
     if (!runtime) return;
-    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash, answers: dev.answers }, {
       stage,
       value,
       now: this.now(),
@@ -894,7 +1032,7 @@ export class PipelineOrchestrator {
     if (!dev.enabled || dev.dir.length === 0) return;
     const runtime = this.projectRuntime.activeProject();
     if (!runtime) return;
-    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash, answers: dev.answers }, {
       stage: "planning",
       featureId,
       feature,
@@ -906,7 +1044,7 @@ export class PipelineOrchestrator {
     if (!dev.enabled || dev.dir.length === 0) return;
     const runtime = this.projectRuntime.activeProject();
     if (!runtime) return;
-    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash, answers: dev.answers }, {
       stage: "planning",
       featureId,
       removeFeature: true,
@@ -923,7 +1061,7 @@ export class PipelineOrchestrator {
     const runtime = this.projectRuntime.activeProject();
     if (!runtime) return;
     const message = error instanceof Error ? error.message : String(error);
-    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash }, {
+    patchStage(dev.dir, { projectId: runtime.projectId, workItemId: runtime.workItemId, decisionsHash: dev.hash, answers: dev.answers }, {
       stage: stage === "research" || stage === "architecture" || stage === "planning" || stage === "spec_expansion" ? stage : "planning",
       lastFailedStage: stage,
       lastError: message,

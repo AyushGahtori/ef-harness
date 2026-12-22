@@ -26,6 +26,8 @@ export interface SelfCheckProbes {
   readonly dpapi: DpapiProbePort;
   readonly disk: DiskHeadroomProbePort;
   readonly leases: PortLeaseProbePort;
+  /** Left out: not reported. */
+  readonly packageManagers?: { find(): { readonly npm: boolean; readonly pnpm: boolean } };
 }
 
 export interface SelfCheckOptions {
@@ -50,6 +52,9 @@ export class DiagnosticsSelfCheck {
       this.bounded("dpapi-vault-unlock", "DPAPI vault unlock", timeoutMs, () => this.dpapi()),
       this.bounded("disk-headroom", "Disk headroom", timeoutMs, () => this.disk()),
       this.bounded("active-port-leases", "Active port leases", timeoutMs, () => this.leases()),
+      ...(this.probes.packageManagers
+        ? [this.bounded("package-managers", "npm and pnpm", timeoutMs, () => this.packageManagers())]
+        : []),
     ]);
     const durationMs = performance.now() - started;
     return {
@@ -123,6 +128,15 @@ export class DiagnosticsSelfCheck {
       );
     }
     return item("mingit-version", "MinGit version", "green", `MinGit ${version}`, []);
+  }
+
+  private packageManagers(): Omit<SelfCheckItem, "durationMs"> {
+    const found = this.probes.packageManagers!.find();
+    const missing = (["npm", "pnpm"] as const).filter((tool) => !found[tool]);
+    if (missing.length === 0) return item("package-managers", "npm and pnpm", "green", "npm and pnpm were found", []);
+    return item("package-managers", "npm and pnpm", "red", `${missing.join(" and ")} not found`, [
+      "Install Node.js from https://nodejs.org, run npm install -g pnpm, then restart EF.",
+    ]);
   }
 
   private async dpapi(): Promise<Omit<SelfCheckItem, "durationMs">> {

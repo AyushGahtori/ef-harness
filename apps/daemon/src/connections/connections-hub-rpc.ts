@@ -14,7 +14,9 @@ import {
   type CliProbeSnapshot,
   type ReasoningEffortLevel,
   type SubscriptionCliId,
+  SUBSCRIPTION_DEFAULT_MODELS,
 } from "./cli-command-catalog.js";
+import { offeredModels, PROVIDER_DEFAULTS } from "../models/model-catalog.js";
 import { ProbeCache, type CliCard } from "./quick-catalog.js";
 import { sharedCliOutputLog } from "./cli-output-log.js";
 import { CliTurnError, runCliTurn } from "./cli-structured-turn.js";
@@ -66,8 +68,8 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
     billingKind: "api_key",
     billingLabel: "Pay per Token (Off-peak 50% off)",
     keyPrefixHint: "sk-...",
-    defaultModel: "deepseek-v4-pro",
-    models: ["deepseek-v4-pro", "deepseek-flash", "deepseek-reasoner", "deepseek-chat"],
+    defaultModel: PROVIDER_DEFAULTS.deepseek.strong,
+    models: offeredModels("deepseek"),
     supportedEfforts: ["off", "low", "high", "max"],
     consoleUrl: "https://platform.deepseek.com/api_keys",
   },
@@ -77,8 +79,8 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
     billingKind: "api_key",
     billingLabel: "API Key or ChatGPT Plus/Pro Plan",
     keyPrefixHint: "sk-proj-...",
-    defaultModel: "gpt-5",
-    models: ["gpt-5.4", "gpt-5", "gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
+    defaultModel: PROVIDER_DEFAULTS.openai.strong,
+    models: offeredModels("openai"),
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     consoleUrl: "https://platform.openai.com/api-keys",
   },
@@ -88,8 +90,8 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
     billingKind: "api_key",
     billingLabel: "Pay per Token (Claude Console)",
     keyPrefixHint: "sk-ant-...",
-    defaultModel: "claude-sonnet-4-20250514",
-    models: ["claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"],
+    defaultModel: PROVIDER_DEFAULTS.anthropic.strong,
+    models: offeredModels("anthropic"),
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     consoleUrl: "https://console.anthropic.com/settings/keys",
   },
@@ -99,8 +101,8 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
     billingKind: "api_key",
     billingLabel: "Pay per Token (AI Studio / Vertex)",
     keyPrefixHint: "AIza...",
-    defaultModel: "gemini-2.5-pro",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"],
+    defaultModel: PROVIDER_DEFAULTS.gemini.strong,
+    models: offeredModels("gemini"),
     supportedEfforts: ["off", "low", "medium", "high"],
     consoleUrl: "https://aistudio.google.com/apikey",
   },
@@ -110,14 +112,8 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
     billingKind: "api_key",
     billingLabel: "Pay per Token (OpenRouter Credits)",
     keyPrefixHint: "sk-or-v1-...",
-    defaultModel: "anthropic/claude-sonnet-4",
-    models: [
-      "anthropic/claude-sonnet-4",
-      "openai/gpt-5",
-      "google/gemini-2.5-pro",
-      "deepseek/deepseek-chat",
-      "deepseek/deepseek-r1",
-    ],
+    defaultModel: PROVIDER_DEFAULTS.openrouter.strong,
+    models: offeredModels("openrouter"),
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     consoleUrl: "https://openrouter.ai/keys",
   },
@@ -127,7 +123,7 @@ export const API_PROVIDER_CATALOG: readonly ApiProviderSpec[] = [
     billingKind: "plan_allowance",
     billingLabel: "GitHub Copilot Plan Allowance",
     keyPrefixHint: "GitHub Device OAuth",
-    defaultModel: "gpt-4o",
+    defaultModel: "claude-sonnet-5.6",
     models: DEFAULT_COPILOT_MODELS,
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     consoleUrl: "https://github.com/settings/copilot",
@@ -388,7 +384,7 @@ export async function runTargetSmokeTestRpc(
       : "low";
 
   const smokeInput = {
-    model: model || (id === "copilot" ? "gpt-4o" : "gpt-5"),
+    model: model || (SUBSCRIPTION_DEFAULT_MODELS[id] ?? "default"),
     effort,
     messages: [
       {

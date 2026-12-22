@@ -17,7 +17,8 @@ import { composeAttemptBase, git as runGit, type AttemptBase } from "./attempt-b
 import type { BuildCoordinator, BuildRunOptions } from "./build-coordinator.js";
 import { randomHex, sqlRun, type PlannedTaskRow } from "./build-coordinator-support.js";
 import { attemptConnection } from "./build-coordinator-task.js";
-import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
+import { runCodingWorker } from "./coding-run.js";
+import { pauseForModel } from "./coding-failures.js";
 import { checkoutForChecks } from "./project-setup.js";
 
 const TRIES = 2;
@@ -265,6 +266,11 @@ async function resolveConflict(
       const brief = [mergeBrief(files, related, problem), decisionSection(runtime.stateDb, featureId)].filter(Boolean).join("\n\n");
       recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, ours);
       await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours, brief, files });
+      // A model that cannot answer has not failed to merge: try again after resume.
+      if (self.paused || self.stopped) {
+        finishMergeAttempt(self, runtime.stateDb, attemptId, "paused");
+        return false;
+      }
 
       const resolved = snapshot(slot);
       problem = judge(slot, handedOver, resolved, files, required);
@@ -395,11 +401,13 @@ async function runMergeWorker(
   }
   // Joining two people's work is the hardest level of task.
   const task: PlannedTaskRow = { ...input.owner, level: "L3" };
-  const { baseConnection, workerModel, workerEffort, connection } = await attemptConnection(self, runtime, input.attemptId, task, 1);
+  const { target, workerEffort, driver } = await attemptConnection(self, runtime, input.attemptId, task, 1);
+  if (target.kind === "none") {
+    pauseForModel(self, runtime, target.reason);
+    return;
+  }
   const sandbox = await self.createCheckSandbox(runtime);
-  await runNativeWorkerLoopAttempt({
-    stateDb: runtime.stateDb,
-    telemetryDb: runtime.telemetryDb,
+  const run = await runCodingWorker(self, runtime, driver, task.title, {
     git,
     sandboxEngine: sandbox.engine,
     sandboxArtifacts: sandbox.artifacts,
@@ -415,14 +423,9 @@ async function runMergeWorker(
     writeScope: input.files,
     requirements: [],
     level: "L3",
-    provider: baseConnection.provider,
-    model: workerModel ?? baseConnection.model,
     ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
-    baseUrl: baseConnection.baseUrl,
-    apiKey: connection.apiKey ?? "",
-    now: self.now,
-    ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
   });
+  if (run.stop?.scope === "build") pauseForModel(self, runtime, run.stop.message);
 }
 
 function mergeBrief(files: readonly string[], related: readonly PlannedTaskRow[], problem: string): string {

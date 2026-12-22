@@ -11,6 +11,7 @@ import { ArchitectureStage } from "../../src/pipeline/architecture-stage.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { PlanningStage } from "../../src/pipeline/planning-stage.js";
 import { ResearchStage } from "../../src/pipeline/research-stage.js";
+import { runStoppable } from "../../src/pipeline/run-stop.js";
 import { SpecExpansionStage } from "../../src/pipeline/spec-expansion-stage.js";
 import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
 
@@ -143,4 +144,45 @@ describe("shutdown during a long planning stage", () => {
     await orchestrator.abortAndAwait(300);
     expect(Date.now() - startedAt).toBeLessThan(5_000);
   }, 60_000);
+});
+
+describe("Stop planning (S3)", () => {
+  it("stops the run, says what to do next, and lets a later run start", async () => {
+    const { orchestrator, runtimeMgr } = await setUp();
+    const { planningStarted } = stubStagesUpToAHangingPlan("cancellable");
+
+    const run = orchestrator.runIfReady();
+    await planningStarted;
+    await expect(orchestrator.stop()).resolves.toEqual({ stopped: true });
+
+    await expect(run).resolves.toMatchObject({ status: "rejected", reason: "cancelled" });
+    expect(runtimeMgr.getPhase()).toBe("stopped");
+    expect(orchestrator.planSnapshotSection(runtimeMgr.activeProject()).error).toMatch(/You stopped planning/);
+    expect(orchestrator.isRunning()).toBe(false);
+    await expect(orchestrator.stop()).resolves.toEqual({ stopped: false });
+  }, 60_000);
+
+  it("a model call made by a stopped run never reaches a model", async () => {
+    let calls = 0;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-stop-call-"));
+    const profileDir = path.join(root, "profile");
+    const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "0.1.0-test");
+    cleanup.push(() => {
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+      removeQuietly(root);
+    });
+    const gateway = createModelGateway({
+      broker: opened.broker,
+      telemetry: opened.telemetry,
+      adapters: { planner: { completeTurn: async () => ((calls += 1), {}) as never, completeJson: async () => ((calls += 1), {}) as never } },
+    } as never);
+    const stopped = new AbortController();
+    stopped.abort(new Error("Planning was stopped."));
+    await expect(
+      runStoppable(stopped.signal, () => gateway.completeRoleTurn("planner", { systemPrompt: "s", messages: [] } as never)),
+    ).rejects.toThrow("Planning was stopped.");
+    expect(calls).toBe(0);
+  });
 });

@@ -208,7 +208,8 @@ export interface FormatterPort {
 }
 
 export interface PacingPort {
-  waitForRateLimit(retryAfterMs: number): Promise<void>;
+  /** Returns false when the wait is too long or has gone on too often: the attempt parks. */
+  waitForRateLimit(retryAfterMs: number): Promise<boolean | void>;
 }
 
 export interface ClockPort {

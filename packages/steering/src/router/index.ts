@@ -5,6 +5,7 @@ export { RouterStore } from "./database.js";
 export type { MessageRow } from "./database.js";
 export {
   DeterministicRouterModel,
+  isGlobalControl,
   matchTargets,
   planMessage,
   splitClauseSpans,

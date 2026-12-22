@@ -25,9 +25,12 @@ import {
 } from "../models/task-model-policy.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { dispatchForeignRuntimeAttempt } from "./foreign-runtime-registry.js";
-import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
+import { codingEndpoint, runCodingWorker } from "./coding-run.js";
+import { connectionName, resolveCodingConnection } from "./coding-connection.js";
+import { codingStop, pauseForModel, type CodingStop } from "./coding-failures.js";
+import { spawnSync } from "node:child_process";
 import { briefSourceIds, holdReasonFor } from "./build-swarm-signals.js";
-import { HOST_CONNECTION_ID, workerRoleModel } from "./build-coordinator-runtime.js";
+import { workerRoleModel } from "./build-coordinator-runtime.js";
 import {
   buildCheckCommand,
   collectAcceptancePlan,
@@ -64,7 +67,7 @@ export function normalizeCrewLevel(level: string): "L1" | "L2" | "L3" {
   return "L2";
 }
 
-/** The model, effort and relay credentials one coding attempt runs on. */
+/** The model, effort and credentials one coding attempt runs on. */
 export async function attemptConnection(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
@@ -72,8 +75,11 @@ export async function attemptConnection(
   task: PlannedTaskRow,
   attemptNumber: number,
 ) {
-  const keyInfo = await self.readVaultKeyInMemory(runtime);
-  const baseConnection = await self.providerConnection(runtime, keyInfo);
+  // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
+  const chosen = self.crew.levels?.[normalizeCrewLevel(task.level)];
+  const picked = chosen?.model ?? workerRoleModel(self);
+  const target = await resolveCodingConnection(self, runtime, picked);
+  const keyInfo = target.kind === "key" ? { provider: target.provider, apiKey: target.apiKey } : null;
   // The child only ever sees a per-attempt token; the vault key stays host-side in the relay.
   const attemptToken = crypto.randomBytes(16).toString("hex");
   self.attemptTokens.set(attemptId, attemptToken);
@@ -83,29 +89,27 @@ export async function attemptConnection(
           taskProfileForWorkerBand(taskBandForPlannedTask(task), attemptNumber),
         )
       : null;
-  // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
-  const chosen = self.crew.levels?.[normalizeCrewLevel(task.level)];
-  const picked = chosen?.model ?? workerRoleModel(self) ?? workerPolicy?.model;
-  // Without an API key only an app subscription model can be reached.
-  const workerModel =
-    baseConnection.connectionId === HOST_CONNECTION_ID && picked?.startsWith("opencode:") !== true
-      ? baseConnection.model
-      : picked;
+  // An app model name means nothing to a provider's own API.
+  const named = picked?.startsWith("opencode:") ? undefined : picked;
+  let workerModel =
+    target.kind === "key" ? (named ?? target.model ?? workerPolicy?.model) : target.kind === "none" ? picked : target.model;
+  if (keyInfo && workerModel !== undefined) {
+    workerModel = self.modelSubstitutes.get(`${keyInfo.provider}:${workerModel}`) ?? workerModel;
+  }
   const workerEffort = chosen?.effort ?? workerPolicy?.reasoningEffort;
+  const { baseConnection, connection, driver } = await codingEndpoint(self, runtime, target, {
+    token: attemptToken,
+    taskId: task.taskId,
+    ...(workerModel !== undefined ? { model: workerModel } : {}),
+    ...(workerEffort !== undefined ? { effort: workerEffort } : {}),
+  });
   if (workerModel !== undefined || workerEffort !== undefined) {
     self.attemptPolicies.set(attemptToken, {
       model: workerModel ?? baseConnection.model,
       ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
     });
   }
-  const connection: opencode.ProviderConnection = keyInfo || baseConnection.connectionId === HOST_CONNECTION_ID
-    ? {
-        ...baseConnection,
-        ...(workerModel !== undefined ? { model: workerModel } : {}),
-        apiKey: attemptToken,
-      }
-    : baseConnection;
-  return { keyInfo, baseConnection, workerModel, workerEffort, connection };
+  return { target, keyInfo, baseConnection, workerModel, workerEffort, connection, driver };
 }
 
 export async function runSingleTask(
@@ -156,6 +160,8 @@ export async function runSingleTask(
       .map((other) => other.featureId),
   });
   if (!base.ok) {
+    // The merge agent stopped because the model did: the task waits.
+    if (self.paused || self.stopped) return { taskId: task.taskId, outcome: "held" };
     self.emit([
       { type: "build.task_failed", payload: { taskId: task.taskId, reason: "dependency_merge_conflict", conflictWith: base.conflictWith } },
     ]);
@@ -183,6 +189,9 @@ export async function runSingleTask(
   let releaseMcp: (() => Promise<void>) | null = null;
   const adapterRef: { current: opencode.OpenCodeRuntimeAdapter | null } = { current: null };
   let sessionId: string | null = null;
+  let spendStopped = false;
+  let modelStop: CodingStop | null = null;
+  self.upstreamFailure = null;
 
   try {
     git.branch(branchName, baseCommitSha);
@@ -215,6 +224,15 @@ export async function runSingleTask(
       } catch {
         // An entry outside the worktree is rejected by the completeness gate, not here.
       }
+    }
+
+    // The first retry starts from the rejected work and fixes it (S5); a later one starts clean.
+    const rejected = tried === 2 ? self.retryCandidates.get(task.taskId) : undefined;
+    self.retryCandidates.delete(task.taskId);
+    self.carriedFiles.delete(task.taskId);
+    if (rejected !== undefined) {
+      const carried = putBack(worktreePath, rejected);
+      if (carried.length > 0) self.carriedFiles.set(task.taskId, carried);
     }
 
     // Capture the main repository state before the turn so a write that escapes the attempt
@@ -304,7 +322,7 @@ export async function runSingleTask(
             buildScopeAcceptanceScript(task.writeScope),
           ]);
 
-    const { keyInfo, baseConnection, workerModel, workerEffort, connection } = await attemptConnection(self, runtime, attemptId, task, attemptNumber);
+    const { target, keyInfo, baseConnection, workerModel, workerEffort, connection, driver } = await attemptConnection(self, runtime, attemptId, task, attemptNumber);
     sqlRun(runtime.stateDb, "UPDATE attempts SET model = ? WHERE id = ?", [workerModel ?? baseConnection.model, attemptId]);
 
     // The brief is the context this builder is handed before its first action. The swarm log records the
@@ -356,7 +374,8 @@ export async function runSingleTask(
       bearerToken: mcpLease.bearerToken,
     };
 
-    if (probe.activeRuntime !== "worker-loop") {
+    // A local or subscription model is reached by EF's own worker only.
+    if (probe.activeRuntime !== "worker-loop" && target.kind !== "local" && target.kind !== "subscription") {
       if (probe.activeRuntime === "opencode") {
         fs.mkdirSync(configDir, { recursive: true });
       }
@@ -521,10 +540,12 @@ export async function runSingleTask(
           return { taskId: task.taskId, outcome: "retry" };
         }
       } else {
-        if ((connection.apiKey ?? "").trim() === "") throw new Error("No AI connection. Add one on the System tab, then resume the build.");
-        await runNativeWorkerLoopAttempt({
-          stateDb: runtime.stateDb,
-          telemetryDb: runtime.telemetryDb,
+        if (target.kind === "none") {
+          pauseForModel(self, runtime, target.reason);
+          self.emit([{ type: "build.task_held", payload: { taskId: task.taskId, reason: "no_ai_connection", message: target.reason } }]);
+          return { taskId: task.taskId, outcome: "held" };
+        }
+        const run = await runCodingWorker(self, runtime, driver, task.title, {
           git,
           sandboxEngine: sandbox.engine,
           sandboxArtifacts: sandbox.artifacts,
@@ -540,17 +561,14 @@ export async function runSingleTask(
           writeScope: task.writeScope,
           requirements: task.implementsRequirementIds,
           level: task.level,
-          provider: baseConnection.provider,
-          model: workerModel ?? baseConnection.model,
           ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
-          baseUrl: baseConnection.baseUrl,
-          apiKey: connection.apiKey ?? "",
-          now: self.now,
-          ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
-          ...(self.opts.onKnowledgeCall ? { onKnowledgeCall: self.opts.onKnowledgeCall } : {}),
         });
+        modelStop = run.stop;
+        spendStopped = run.result?.outcome === "budget_exhausted";
       }
     }
+
+    if (modelStop) return holdForModel(self, runtime, task.taskId, modelStop);
 
     if (self.paused || self.stopped || self.loadActiveHolds(runtime.stateDb).has(task.taskId)) {
       self.emit([
@@ -563,11 +581,29 @@ export async function runSingleTask(
       return { taskId: task.taskId, outcome: "held" };
     }
 
+    if (spendStopped) {
+      self.emit([{ type: "build.task_held", payload: { taskId: task.taskId, reason: "spending_cap_reached" } }]);
+      git.commitAll(worktreePath, `WIP checkpoint ${task.taskId} (${attemptId})`);
+      return { taskId: task.taskId, outcome: "held" };
+    }
+
     const candidateSha = git.commitAll(
       worktreePath,
       `feat(${task.featureId}): ${task.title}\n\nEF-Feature: ${task.featureId}\nEF-Task: ${task.taskId}`,
     );
     if (candidateSha === null || candidateSha === baseCommitSha) {
+      // A coding agent that was refused by the provider changed nothing: that is not the task's failure.
+      // EF's own worker reports its errors itself; only an outside coding agent needs what the relay saw.
+      const refused: number | null = probe.activeRuntime !== "worker-loop" ? self.upstreamFailure : null;
+      if (refused !== null) {
+        const kind = refused === 429 ? "rate_limit" : refused === 402 ? "billing" : "auth";
+        const stop = codingStop(null, Object.assign(new Error(`HTTP ${String(refused)}`), { kind }), {
+          connection: connectionName(target),
+          model: workerModel ?? baseConnection.model,
+          taskTitle: task.title,
+        });
+        if (stop) return holdForModel(self, runtime, task.taskId, stop);
+      }
       // An empty candidate diff must never reach the static audit as a pass.
       self.emit([
         {
@@ -636,6 +672,7 @@ export async function runSingleTask(
       );
       retryCounts.set(`${task.taskId}:hint`, 1);
       self.retryFeedback.set(task.taskId, findingSummary);
+      self.retryCandidates.set(task.taskId, candidateSha);
       self.emit([
         {
           type: "build.task_failed",
@@ -763,6 +800,7 @@ export async function runSingleTask(
         ladderSummary || verification.workerFacing.summary,
       );
       retryCounts.set(`${task.taskId}:hint`, attemptNumber);
+      self.retryCandidates.set(task.taskId, candidateSha);
       // Only what the worker is allowed to see: the hint ladder or the worker-facing summary, never a sealed case.
       self.retryFeedback.set(
         task.taskId,
@@ -957,9 +995,30 @@ export function buildHintLadderFeedback(
 
 const RETRY_FEEDBACK_CHARS = 3_000;
 
-function retryFeedbackSection(feedback: string | undefined): string {
+function retryFeedbackSection(feedback: string | undefined, carried: readonly string[] | undefined): string {
   if (!feedback) return "";
-  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. The worktree has been reset, so write the complete change again.`;
+  const next = carried
+    ? `Your files from that attempt are still in the worktree: ${carried.join(", ")}. Read them, fix only what is reported, then submit.`
+    : "The worktree has been reset, so write the complete change again.";
+  return `\n\n## Why your last attempt was rejected\n${feedback.slice(0, RETRY_FEEDBACK_CHARS)}\nFix exactly this. ${next}`;
+}
+
+/** Puts a rejected attempt's changes back, uncommitted. Empty when they no longer apply. */
+function putBack(worktreePath: string, commit: string): string[] {
+  const git = (...args: string[]) => spawnSync("git", ["-C", worktreePath, ...args], { encoding: "utf8", windowsHide: true });
+  if (git("cherry-pick", "--no-commit", commit).status !== 0) {
+    git("reset", "--hard", "HEAD");
+    return [];
+  }
+  return git("diff", "--cached", "--name-only").stdout.split(/\r?\n/).filter(Boolean);
+}
+
+/** A task the model could not do is kept for later, never failed. */
+function holdForModel(self: BuildCoordinator, runtime: ActiveProjectRuntime, taskId: string, stop: CodingStop) {
+  if (stop.scope === "build") pauseForModel(self, runtime, stop.message);
+  else self.modelNote = stop.message;
+  self.emit([{ type: "build.task_held", payload: { taskId, reason: stop.reason, message: stop.message } }]);
+  return { taskId, outcome: "held" as const };
 }
 
 export function compileNarrowBrief(
@@ -972,7 +1031,7 @@ export function compileNarrowBrief(
 ): string {
   const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
-  const feedback = `${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId))}`;
+  const feedback = `${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId), self.carriedFiles.get(task.taskId))}`;
   let persistedCompiledBrief = "";
   try {
     const nodeRow = sqlAll(runtime.stateDb, "SELECT fields FROM nodes WHERE id = ?", [
@@ -988,7 +1047,9 @@ export function compileNarrowBrief(
     // Ignore malformed stored brief metadata and compile fresh slice brief below.
   }
   if (persistedCompiledBrief.length > 0) {
-    const compactBrief = limitBrief(persistedCompiledBrief.replace(/\n{3,}/g, "\n\n"));
+    // The stored brief predates anything the user asked to change (B5), so those words are added to it.
+    const asked = (task.changes ?? []).map((change) => `\nChange you must make: ${change}`).join("");
+    const compactBrief = `${limitBrief(persistedCompiledBrief.replace(/\n{3,}/g, "\n\n"))}${asked}`;
     return hintStep
       ? `${compactBrief}\n\n[Retry Hint Step ${hintStep}]: Address prior verification findings strictly within ${task.writeScope.join(", ")}.${feedback}`
       : `${compactBrief}${feedback}`;

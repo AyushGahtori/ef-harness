@@ -4,6 +4,7 @@ import type { Socket } from "node:net";
 import type { ReasoningEffort } from "@ef-harness/worker-loop";
 import { waveLineageKey } from "./cache-policy.js";
 import { chatEventStream, extractTools, messagesEventStream, parseToolReply, toolInstructions } from "./host-tool-protocol.js";
+import { PROVIDER_DEFAULTS } from "./model-catalog.js";
 import type { HostModelBridge, HostModelRequest } from "./model-gateway.js";
 import { parseOpenCodeHostModel } from "./task-model-policy.js";
 
@@ -215,20 +216,20 @@ export async function startProviderRelay(options: ProviderRelayOptions): Promise
 export function providerRoute(provider: string): { readonly upstreamBaseUrl: string; readonly basePath: string; readonly model: string } {
   switch (provider) {
     case "anthropic":
-      return { upstreamBaseUrl: "https://api.anthropic.com/v1", basePath: "/v1", model: "claude-sonnet-4-5" };
+      return { upstreamBaseUrl: "https://api.anthropic.com/v1", basePath: "/v1", model: PROVIDER_DEFAULTS.anthropic.strong };
     case "openrouter":
-      return { upstreamBaseUrl: "https://openrouter.ai/api/v1", basePath: "/v1", model: "openai/gpt-4o-mini" };
+      return { upstreamBaseUrl: "https://openrouter.ai/api/v1", basePath: "/v1", model: PROVIDER_DEFAULTS.openrouter.cheap };
     case "gemini":
       return {
         upstreamBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
         basePath: "/v1beta",
-        model: "gemini-2.0-flash",
+        model: PROVIDER_DEFAULTS.gemini.strong,
       };
     case "deepseek":
-      return { upstreamBaseUrl: "https://api.deepseek.com/v1", basePath: "/v1", model: "deepseek-flash" };
+      return { upstreamBaseUrl: "https://api.deepseek.com/v1", basePath: "/v1", model: PROVIDER_DEFAULTS.deepseek.cheap };
     case "openai":
     default:
-      return { upstreamBaseUrl: "https://api.openai.com/v1", basePath: "/v1", model: "gpt-4o" };
+      return { upstreamBaseUrl: "https://api.openai.com/v1", basePath: "/v1", model: PROVIDER_DEFAULTS.openai.strong };
   }
 }
 
@@ -429,7 +430,7 @@ function resolveHostRelayModel(rawBody: Buffer, policyModel: string | undefined)
   }
 }
 
-function extractMessagesFromBody(rawBody: Buffer): {
+export function extractMessagesFromBody(rawBody: Buffer): {
   readonly systemText: string;
   readonly history: Array<{ readonly role: "user" | "assistant"; readonly text: string }>;
   readonly maxOutputTokens?: number;

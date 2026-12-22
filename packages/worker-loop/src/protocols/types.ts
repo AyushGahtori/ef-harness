@@ -34,6 +34,7 @@ export const STOP_REASONS = [
   "max_tokens",
   "output_budget_cutoff",
   "stop",
+  "refusal",
 ] as const;
 export type StopReason = (typeof STOP_REASONS)[number];
 

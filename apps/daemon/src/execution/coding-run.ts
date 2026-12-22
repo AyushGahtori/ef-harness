@@ -1,0 +1,232 @@
+/** One run of EF's own coding worker on the resolved connection, with what its model errors mean. */
+import { listProviderModels, substituteModel } from "../models/model-catalog.js";
+import type { opencode } from "@ef-harness/runtime-adapters";
+import type { ReasoningEffort } from "@ef-harness/worker-loop";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import type { BuildCoordinator } from "./build-coordinator.js";
+import { HOST_CONNECTION_ID } from "./build-coordinator-runtime.js";
+import { toProviderId } from "./build-coordinator-support.js";
+import { APP_CURRENT_MODEL, connectionName, localModels, textModelFetch, type CodingConnection, type TextAsk } from "./coding-connection.js";
+import { codingStop, type CodingStop } from "./coding-failures.js";
+import { runNativeWorkerLoopAttempt, type NativeWorkerDriverInput } from "./native-worker-driver.js";
+import { parseOpenCodeHostModel } from "../models/task-model-policy.js";
+
+/** A port nothing listens on: the call is answered by `fetchImpl`, never sent. */
+const NO_ENDPOINT = "http://127.0.0.1:9/v1";
+
+export interface CodingDriver {
+  readonly name: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly fetchImpl?: typeof fetch;
+  /** False where the spend is recorded elsewhere or cannot be known. */
+  readonly recordSpend: boolean;
+  /** The error a text-only model answered with, which the stream itself cannot carry. */
+  readonly failure: { error: unknown };
+  readonly replaceModel?: (refused: string) => Promise<string | null>;
+}
+
+interface Attempt {
+  readonly token: string;
+  readonly taskId: string;
+  readonly model?: string;
+  readonly effort?: ReasoningEffort;
+}
+
+/**
+ * What a resolved connection means for one attempt: `connection` is what an outside coding agent is handed, `driver`
+ * what EF's own worker uses.
+ */
+export async function codingEndpoint(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  target: CodingConnection,
+  attempt: Attempt,
+): Promise<{ readonly baseConnection: opencode.ProviderConnection; readonly connection: opencode.ProviderConnection; readonly driver: CodingDriver }> {
+  const name = connectionName(target);
+  const failure: { error: unknown } = { error: null };
+  const placeholder = (connectionId: string, provider: string, model: string, baseUrl: string): opencode.ProviderConnection => ({
+    connectionId,
+    provider: toProviderId(provider),
+    model,
+    baseUrl,
+    paid: false,
+  });
+
+  if (target.kind === "key") {
+    const base = await self.providerConnection(runtime, { provider: target.provider, apiKey: target.apiKey }, target.upstream);
+    const model = attempt.model ?? base.model;
+    return {
+      baseConnection: base,
+      connection: { ...base, model, apiKey: attempt.token },
+      driver: {
+        name,
+        provider: base.provider === "openai" && target.provider === "custom" ? "custom" : base.provider,
+        model,
+        baseUrl: base.baseUrl,
+        apiKey: attempt.token,
+        recordSpend: true,
+        failure,
+        replaceModel: async (refused) => {
+          const listed = await listProviderModels(target.provider, target.apiKey, self.opts.providerFetch ?? fetch);
+          return swap(self, attempt, target.provider, refused, substituteModel(target.provider, refused, listed));
+        },
+      },
+    };
+  }
+
+  if (target.kind === "local") {
+    const base = placeholder(`conn-${target.server}`, target.server, target.model, target.baseUrl);
+    return {
+      baseConnection: base,
+      connection: base,
+      driver: {
+        name,
+        provider: target.server,
+        model: target.model,
+        baseUrl: target.baseUrl,
+        // A local server asks for none; the worker's adapter wants some text there.
+        apiKey: "no-key-needed-by-a-local-server",
+        recordSpend: true,
+        failure,
+        replaceModel: async (refused) => {
+          const listed = await localModels(self, target.server);
+          return swap(self, attempt, target.server, refused, listed?.find((id) => id !== refused && !/embed/i.test(id)) ?? null);
+        },
+      },
+    };
+  }
+
+  if (target.kind === "none") {
+    const base = placeholder("conn-none", "openai", attempt.model ?? "none", NO_ENDPOINT);
+    return { baseConnection: base, connection: base, driver: { name, provider: "openai", model: base.model, baseUrl: NO_ENDPOINT, apiKey: "", recordSpend: false, failure } };
+  }
+
+  const onError = (error: unknown): void => {
+    failure.error = error;
+  };
+  if (target.kind === "app") {
+    // Only an outside coding agent needs a real address for the app's model.
+    let base = placeholder(HOST_CONNECTION_ID, "openai", target.model, NO_ENDPOINT);
+    if (self.lastProbe && self.lastProbe.activeRuntime !== "worker-loop") {
+      const relay = await self.ensureProviderRelay("openai", "app-subscription");
+      base = { ...base, baseUrl: relay.baseUrl, apiKey: "app-subscription" };
+    }
+    const ref = parseOpenCodeHostModel(target.model);
+    return {
+      baseConnection: base,
+      connection: { ...base, apiKey: attempt.token },
+      driver: {
+        name,
+        provider: "openai",
+        model: target.model,
+        baseUrl: NO_ENDPOINT,
+        apiKey: attempt.token,
+        recordSpend: target.model !== APP_CURRENT_MODEL,
+        failure,
+        fetchImpl: textModelFetch(target.model, (ask) => askApp(self, ref!, attempt, ask), onError),
+      },
+    };
+  }
+
+  const model = `${target.id}/${target.model}`;
+  const base = placeholder(`conn-${target.id}`, "openai", model, NO_ENDPOINT);
+  return {
+    baseConnection: base,
+    connection: base,
+    driver: {
+      name,
+      provider: "openai",
+      model,
+      baseUrl: NO_ENDPOINT,
+      apiKey: attempt.token,
+      // The gateway records the call itself.
+      recordSpend: false,
+      failure,
+      fetchImpl: textModelFetch(model, (ask) => askGateway(self, attempt, ask), onError),
+    },
+  };
+}
+
+function swap(self: BuildCoordinator, attempt: Attempt, provider: string, refused: string, substitute: string | null): string | null {
+  if (substitute === null) return null;
+  self.modelSubstitutes.set(`${provider}:${refused}`, substitute);
+  self.attemptPolicies.set(attempt.token, { model: substitute, ...(attempt.effort !== undefined ? { reasoningEffort: attempt.effort } : {}) });
+  self.emit([{ type: "build.task_debug", payload: { taskId: attempt.taskId, reason: "model_not_available_replaced", model: refused, substitute } }]);
+  return substitute;
+}
+
+async function askApp(self: BuildCoordinator, ref: { readonly providerID: string; readonly modelID: string }, attempt: Attempt, ask: TextAsk) {
+  const bridge = self.opts.hostBridge;
+  if (!bridge) throw new Error("The app is not connected.");
+  const response = await bridge.requestModel(
+    {
+      role: "worker",
+      providerID: ref.providerID,
+      modelID: ref.modelID,
+      layout: { role: "worker", stageGuide: ask.stageGuide, history: ask.history, volatile: [ask.last] },
+      expectJson: true,
+      ...(attempt.effort !== undefined ? { reasoningEffort: attempt.effort } : {}),
+    },
+    { ...(ask.signal ? { signal: ask.signal } : {}), timeoutMs: 300_000 },
+  );
+  return { text: response.text, inputTokens: response.tokens?.input ?? 0, outputTokens: response.tokens?.output ?? 0 };
+}
+
+/** A signed-in tool or plan is reached the way planning reaches it. */
+async function askGateway(self: BuildCoordinator, attempt: Attempt, ask: TextAsk) {
+  const result = await self.opts.modelGateway.completeRoleTurn("worker", {
+    systemPrompt: ask.stageGuide,
+    messages: [...ask.history, ask.last],
+    expectJson: true,
+    allowUnparsedJson: true,
+    taskId: attempt.taskId,
+    ...(ask.signal ? { signal: ask.signal } : {}),
+  });
+  return { text: result.text, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens };
+}
+
+type WorkerInput = Omit<NativeWorkerDriverInput, "stateDb" | "telemetryDb" | "provider" | "model" | "baseUrl" | "apiKey" | "fetchImpl">;
+
+export async function runCodingWorker(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  driver: CodingDriver,
+  taskTitle: string,
+  input: WorkerInput,
+): Promise<{ readonly result: Awaited<ReturnType<typeof runNativeWorkerLoopAttempt>> | null; readonly stop: CodingStop | null }> {
+  let failed: unknown = null;
+  let result: Awaited<ReturnType<typeof runNativeWorkerLoopAttempt>> | null = null;
+  try {
+    result = await runNativeWorkerLoopAttempt({
+      ...input,
+      stateDb: runtime.stateDb,
+      ...(driver.recordSpend ? { telemetryDb: runtime.telemetryDb } : {}),
+      provider: driver.provider,
+      model: driver.model,
+      baseUrl: driver.baseUrl,
+      apiKey: driver.apiKey,
+      ...(driver.fetchImpl ? { fetchImpl: driver.fetchImpl } : {}),
+      now: self.now,
+      spendAllowed: () => self.checkProjectSpendCap(runtime).allowed && self.checkGlobalDailySpendCap(self.now()).allowed,
+      ...(driver.replaceModel ? { replaceModel: driver.replaceModel } : {}),
+      onModelError: (error) => {
+        failed = error;
+      },
+      onRateLimitWait: (waitMs) =>
+        self.emit([{ type: "build.task_debug", payload: { taskId: input.taskId, reason: "model_rate_limit_wait", waitMs, retryAt: self.now() + waitMs } }]),
+      shouldStop: () => self.paused || self.stopped,
+      ...(self.opts.onToolCall ? { onToolCall: self.opts.onToolCall } : {}),
+      ...(self.opts.onKnowledgeCall ? { onKnowledgeCall: self.opts.onKnowledgeCall } : {}),
+    });
+  } catch (error) {
+    // Only a model call's own failure is a reason to wait; anything else stays a crash.
+    const fromModel = error instanceof Error && ("kind" in error || error.name === "UnknownOutcomeReconciliationError");
+    if (!fromModel) throw error;
+    failed = error;
+  }
+  const stop = codingStop(result, driver.failure.error ?? failed, { connection: driver.name, model: driver.model, taskTitle });
+  return { result, stop };
+}

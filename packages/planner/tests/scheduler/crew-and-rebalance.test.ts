@@ -117,7 +117,7 @@ describe("crew presets", () => {
     expect(complexBalancedCp.level).toBe("Senior");
     expect(complexBalancedCp.modelId).toBe("claude-sonnet-4-6");
     expect(complexCheapest.level).toBe("Mid");
-    expect(complexCheapest.modelId).toBe("gpt-4.1-mini");
+    expect(complexCheapest.modelId).toBe("gpt-6-luna");
   });
 
   it("prefers an unthrottled subscription and parks instead of a silent paid fallback", () => {

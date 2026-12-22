@@ -29,6 +29,8 @@ export interface LiveSurfaceDeps {
   readonly emitMilestone: (milestone: Milestone, event: HarnessdEvent) => void;
   readonly offerPlanForm: (sessionID: string) => Promise<unknown>;
   readonly offerRetryForm: (sessionID: string, seq: number, text: string) => Promise<unknown>;
+  /** A build ended without the app's packages: the card that offers to install them and try the app. */
+  readonly offerTryForm?: (sessionID: string, seq: number) => Promise<unknown>;
 }
 
 export interface LiveSurfaces {
@@ -59,6 +61,8 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
         offerNativeRetryUnlessShown(turns, failureKeyOf(event), () => {
           void deps.offerRetryForm(session, event.seq, milestone.text).catch((error: unknown) => log("form.retry_offer_failed", { error: String(error) }));
         });
+      } else if (milestone.type === "build.completed" && (event.payload as { needsInstall?: unknown }).needsInstall === true && !client.catchingUp) {
+        void deps.offerTryForm?.(session, event.seq).catch((error: unknown) => log("form.try_offer_failed", { error: String(error) }));
       }
       deps.emitMilestone(milestone, event);
     },

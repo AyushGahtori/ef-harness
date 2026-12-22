@@ -9,8 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { inspectPlace } from "../project/workspace-inspect.js";
+import { missingTools } from "./required-tools.js";
 
-export type BuildBlockedAction = "choose_folder" | "fix_git" | "open_connections" | "allow_internet" | "free_space" | "free_memory" | "open_other";
+export type BuildBlockedAction = "choose_folder" | "fix_git" | "open_connections" | "allow_internet" | "free_space" | "free_memory" | "open_other" | "install_tools";
 
 export class BuildBlockedError extends Error {
   constructor(
@@ -23,6 +24,10 @@ export class BuildBlockedError extends Error {
 }
 
 export interface PreflightPorts {
+  /** The plain message for a tool this PC lacks (Git, the package manager), or null. Looks on the PATH by default. */
+  readonly toolCheck?: () => string | null;
+  /** The plain message for a Credential Manager that does not work, or null. */
+  readonly credentialCheck?: () => Promise<string | null>;
   /** The plain reason no model can do the work, or null. */
   readonly modelCheck?: () => Promise<string | null>;
   /** The plain reason the internet question is still open, or null. */
@@ -38,6 +43,11 @@ const MIN_FREE_MEMORY_BYTES = 150 * 1024 * 1024;
 
 export async function preflightBuild(workspaceDir: string, ports: PreflightPorts = {}): Promise<void> {
   checkFolder(workspaceDir);
+  // Before the Git check, which needs Git itself.
+  const noTool = (ports.toolCheck ?? (() => missingTools(workspaceDir)))();
+  if (noTool) throw new BuildBlockedError("install_tools", noTool);
+  const noVault = await ports.credentialCheck?.();
+  if (noVault) throw new BuildBlockedError("install_tools", noVault);
   await checkGit(workspaceDir);
   const holder = otherBuildHolder(workspaceDir, ports.lockDir);
   if (holder !== null) {

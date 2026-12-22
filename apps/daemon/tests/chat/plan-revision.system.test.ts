@@ -1,0 +1,130 @@
+// covers: AREA-CHAT — B7: before a build exists, a requested change revises the plan; a question stays chat
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
+import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
+import { planIsRevisable, readPlanChanges } from "../../src/chat/plan-revision.js";
+import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
+import { closeOpenProjectStateDbs } from "@ef-harness/db";
+import { uniquePipe } from "@ef-harness/test-kit";
+import { createHarnessDaemon, type HarnessDaemon } from "../../src/bootstrap/daemon-server.js";
+import { readSessionToken } from "../../src/bootstrap/session-token.js";
+import { PipeClient } from "../bootstrap/pipe-client.js";
+
+let running: { daemon: HarnessDaemon; client: PipeClient } | null = null;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await running?.client.close();
+  await running?.daemon.shutdown("test");
+  running = null;
+  closeOpenProjectStateDbs();
+  for (const dir of folders.splice(0)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
+    } catch {
+      // A file Windows still holds is left in the temp folder.
+    }
+  }
+});
+
+const folders: string[] = [];
+function tempDir(name: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `ef-${name}-`));
+  folders.push(dir);
+  return dir;
+}
+
+/** The daemon from source, in this process, so the spy on the planner is the one it calls. */
+async function boot(profileDir: string, workspaceDir: string): Promise<PipeClient> {
+  const pipePath = uniquePipe("ef-revise");
+  const daemon = createHarnessDaemon({
+    profileDir,
+    pipePath,
+    daemonVersion: "0.0.0",
+    sandboxTier: "B",
+    idleMs: 0,
+    handshakeMs: 2_000,
+    simTask: false,
+    simStepMs: 0,
+    diffNote: "unused",
+    largeDiffBytes: 0,
+  });
+  await daemon.start();
+  const client = await PipeClient.connect(pipePath, readSessionToken(path.join(profileDir, "session.token")));
+  running = { daemon, client };
+  await client.request("project.open", { workspaceDir });
+  return client;
+}
+
+async function seed(phase: "architecture" | "planning" | "plan_preview" | "stopped"): Promise<{ profile: string; workspace: string }> {
+  const profile = tempDir("revise-profile");
+  const workspace = tempDir("revise-ws");
+  const opened = openHarnessDatabases(globalDatabasePath(profile), stateDatabasePath(profile), "0.0.0");
+  try {
+    const projects = new ProjectRuntimeManager({ profileDir: profile, appVersion: "0.0.0", broker: opened.broker });
+    await projects.createProject({ workspaceDir: workspace, title: "Revise" });
+    projects.setPhase(phase);
+    projects.close();
+  } finally {
+    opened.broker.close();
+    opened.project.close();
+    opened.telemetry.close();
+  }
+  return { profile, workspace };
+}
+
+describe("a change typed before the build", () => {
+  it.each(["architecture", "planning", "plan_preview", "stopped"] as const)("during %s goes to the plan", async (phase) => {
+    const retry = vi.spyOn(PipelineOrchestrator.prototype, "retry").mockResolvedValue({ started: true, status: "running" });
+    const { profile, workspace } = await seed(phase);
+    const client = await boot(profile, workspace);
+
+    const result = (await client.request("chat.send", { text: "please add a dark mode" })) as { reply: string; routed?: boolean };
+    expect(result.reply).toContain("to the plan");
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    const unclear = (await client.request("chat.send", { text: "hmm" })) as { reply: string };
+    expect(unclear.reply).toContain("Nothing has changed yet.");
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("pipeline.stop answers when nothing is running", async () => {
+    const { profile, workspace } = await seed("plan_preview");
+    const client = await boot(profile, workspace);
+    await expect(client.request("pipeline.stop", {})).resolves.toEqual({ stopped: false });
+  });
+
+  it("is recorded where the design reads it", async () => {
+    const { revisePlan } = await import("../../src/chat/plan-revision.js");
+    const { profile, workspace } = await seed("plan_preview");
+    const opened = openHarnessDatabases(globalDatabasePath(profile), stateDatabasePath(profile), "0.0.0");
+    const projects = new ProjectRuntimeManager({ profileDir: profile, appVersion: "0.0.0", broker: opened.broker });
+    try {
+      const runtime = await projects.openProject({ workspaceDir: workspace });
+      let stops = 0;
+      await revisePlan({
+        runtime,
+        text: "use a sidebar instead of tabs",
+        sorted: { kind: "change", targets: [] },
+        pipeline: { isRunning: () => true, stop: async () => void (stops += 1), retry: async () => undefined },
+      });
+      expect(stops).toBe(1);
+      expect(readPlanChanges(runtime.stateDb).map((change) => change.text)).toEqual(["use a sidebar instead of tabs"]);
+    } finally {
+      projects.close();
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+    }
+  });
+
+  it("is told apart from a change to a build that was already started", () => {
+    expect(planIsRevisable("stopped", false)).toBe(true);
+    expect(planIsRevisable("stopped", true)).toBe(false);
+    expect(planIsRevisable("building", true)).toBe(false);
+    expect(planIsRevisable("complete", true)).toBe(false);
+  });
+});

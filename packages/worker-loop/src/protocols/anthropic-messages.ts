@@ -84,7 +84,7 @@ export function prepareAnthropicMessages(
     body.tools = tools;
   }
   if (caching && breakpoints.take()) markConversationTail(body.messages as Record<string, unknown>[], control);
-  if (request.temperature !== undefined) body.temperature = request.temperature;
+  if (request.temperature !== undefined && acceptsSampling(request.model)) body.temperature = request.temperature;
   return {
     url: messagesUrl(options.baseUrl),
     headers: identityHeaders(
@@ -105,6 +105,11 @@ export function prepareAnthropicMessages(
     model: request.model,
     route: request.route,
   };
+}
+
+/** Claude 4.7 and later (and the 5 family) answer 400 to a sampling setting. */
+function acceptsSampling(model: string): boolean {
+  return !/claude-(fable|mythos)|claude-(opus|sonnet|haiku)-(4-[7-9]|[5-9])/.test(model);
 }
 
 /** A base that already ends in `/v1` (the provider relay's does) must not get a second one. */
@@ -257,6 +262,7 @@ class AnthropicTranslator implements SseTranslator {
       else if (reason === "max_tokens") this.stop = "max_tokens";
       else if (reason === "end_turn") this.stop = "end_turn";
       else if (reason === "stop_sequence") this.stop = "stop";
+      else if (reason === "refusal") this.stop = "refusal";
       return [];
     }
     return [];

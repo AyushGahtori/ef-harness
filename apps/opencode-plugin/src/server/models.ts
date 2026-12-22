@@ -265,7 +265,8 @@ export class HostModelGateway {
         ...(parentId ? { parentID: parentId } : {}),
         title: `EF Gateway (${payload.role})`,
         agent: GATEWAY_AGENT_ID,
-        model: { providerID: payload.providerID, id: payload.modelID },
+        // "app/current" is EF saying nothing was picked: the app's own current model answers.
+        ...(payload.providerID === "app" && payload.modelID === "current" ? {} : { model: { providerID: payload.providerID, id: payload.modelID } }),
         location: { directory: this.ctx.location.directory },
         metadata: {
           efHidden: true,

@@ -22,7 +22,7 @@ import { openEnforcingSelector } from "./host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
-import { prepareProject, readProjectConfig } from "./project-setup.js";
+import { installWaiting, prepareProject, readProjectConfig } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -97,6 +97,9 @@ async function runClaimedBuild(
 
   self.runOptions = options;
   self.failedMerges.clear();
+  self.modelNote = null;
+  self.modelSubstitutes.clear();
+  self.retryCandidates.clear();
   self.opts.projectRuntime.setPhase("building");
 
   await self.ensureGitIntegrationRepo(runtime.workspaceDir);
@@ -177,10 +180,13 @@ async function runClaimedBuild(
   const parked = new Set<string>();
   const queued = new Set<string>();
 
+  /** Why the allowed package install failed: the build pauses there instead of building on an app it cannot check. */
+  let installFailure: string | null = null;
   self.step = "coding";
   try {
     while (!self.paused && !self.stopped) {
-      await prepareProject(self, runtime, git);
+      installFailure = await prepareProject(self, runtime, git);
+      if (installFailure !== null) break;
       const allTasks = self.loadWaveTasks(runtime.stateDb);
       const activeHolds = self.loadActiveHolds(runtime.stateDb);
       for (const heldId of activeHolds) heldTaskIds.add(heldId);
@@ -279,6 +285,27 @@ async function runClaimedBuild(
           },
         ]);
         for (const task of selected) parked.add(task.taskId);
+        if (running.size === 0) break;
+        selected.length = 0;
+      }
+
+      const capCheck = self.checkProjectSpendCap(runtime);
+      if (!capCheck.allowed && selected.length > 0) {
+        self.emit([
+          {
+            type: "build.task_debug",
+            payload: {
+              taskId: selected[0]!.taskId,
+              reason: "spending_cap_reached",
+              spentMicroUsd: capCheck.spentMicroUsd,
+              capMicroUsd: capCheck.capMicroUsd,
+            },
+          },
+        ]);
+        for (const task of selected) {
+          heldTaskIds.add(task.taskId);
+          parked.add(task.taskId);
+        }
         if (running.size === 0) break;
         selected.length = 0;
       }
@@ -489,7 +516,7 @@ async function runClaimedBuild(
 
   let finalPhaseStatus: "completed" | "paused" | "stopped" | "failed" = self.stopped
     ? "stopped"
-    : self.paused
+    : self.paused || installFailure !== null
       ? "paused"
       : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0
         ? "failed"
@@ -505,7 +532,10 @@ async function runClaimedBuild(
   if (heldBack) finalPhaseStatus = "paused";
 
   // A landed task may have added a package.
-  if (finalPhaseStatus === "completed") await prepareProject(self, runtime, git);
+  if (finalPhaseStatus === "completed") {
+    installFailure = await prepareProject(self, runtime, git);
+    if (installFailure !== null) finalPhaseStatus = "paused";
+  }
 
   if (finalPhaseStatus === "completed") self.step = "final_check";
   const finalAudit =
@@ -535,6 +565,10 @@ async function runClaimedBuild(
     self.opts.projectRuntime.setPhase("paused");
   }
 
+  const cap = self.checkProjectSpendCap(runtime);
+  const dollars = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
+  const capReached = finalPhaseStatus === "paused" && !cap.allowed;
+
   const summary: BuildRunResult = {
     status: finalPhaseStatus,
     runtimeMode: probe.activeRuntime,
@@ -546,17 +580,23 @@ async function runClaimedBuild(
     gate0Result,
     finalAudit,
     message:
-      finalPhaseStatus === "completed"
+      capReached
+        ? `Build paused: spending cap reached (${dollars(cap.spentMicroUsd)} of ${dollars(cap.capMicroUsd)} used). Raise the cap, then resume.`
+        : finalPhaseStatus === "paused" && self.modelNote !== null
+        ? `Build paused: ${self.modelNote}`
+        : finalPhaseStatus === "completed"
         ? `Build completed (${acceptedTaskIds.length} accepted).`
         : finalPhaseStatus === "paused"
-          ? heldBack
+          ? installFailure !== null
+            ? `Build paused: the app's packages could not be installed. Check your internet connection, then resume. ${installFailure.slice(0, 600)}`
+            : heldBack
             ? `Build paused: ${String(waitingTasks)} task${waitingTasks === 1 ? " is" : "s are"} still waiting (${self.checkGlobalDailySpendCap(self.now()).allowed ? "held back for now" : "today's spending limit is reached"}).`
             : "Build paused safely."
           : finalPhaseStatus === "stopped"
             ? "Build stopped cleanly."
             : blockingAuditFindings > 0
               ? `Build failed final audit (${blockingAuditFindings} unwaived critical/high finding(s)).`
-              : `Build finished with ${failedTaskIds.length} failed task(s).`,
+              : `Build finished with ${failedTaskIds.length} failed task(s). Build again with a stronger model for them (/build L1=<model> L2=<model> L3=<model>), or ask in the chat to leave them out.`,
   };
   self.lastRunResult = summary;
   if (self.codingStartedAt !== null) {
@@ -586,6 +626,8 @@ async function runClaimedBuild(
         waitingTasks: heldBack ? waitingTasks : 0,
         readyToLand: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && Object.keys(integrationCommits).length > 0,
         unlandedFeatures,
+        // Packages were never allowed, so the app was not tried: the plugin offers to do that now.
+        needsInstall: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && installWaiting(runtime),
         hasRunCommand: Boolean(runConfig?.dev ?? runConfig?.start),
         totalSpentUsd: totalSpentUsd(self),
       },

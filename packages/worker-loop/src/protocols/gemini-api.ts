@@ -165,6 +165,7 @@ class GeminiTranslator implements SseTranslator {
       const finish = asString(candidateRecord.finishReason);
       if (finish === "MAX_TOKENS") this.stop = "max_tokens";
       else if (finish === "STOP") this.stop = "end_turn";
+      else if (finish === "SAFETY" || finish === "PROHIBITED_CONTENT" || finish === "BLOCKLIST") this.stop = "refusal";
       const parts = asRecord(candidateRecord.content)?.parts;
       if (!Array.isArray(parts)) continue;
       for (const part of parts) events.push(...this.eventsFromPart(part));
