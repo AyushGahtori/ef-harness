@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import type { l0Scan } from "@ef-harness/brownfield";
 
@@ -6,7 +7,9 @@ export const L0_COLLECT_DEADLINE_MS = 10_000;
 /** A worker that has not answered by then is terminated and the open reports the failure. */
 export const L0_COLLECT_TIMEOUT_MS = 30_000;
 
-export const DEFAULT_L0_WORKER_FILE = new URL("./l0-scan-worker.js", import.meta.url);
+const BESIDE = new URL("./l0-scan-worker.js", import.meta.url);
+/** Run from source (tests), a thread cannot load TypeScript: the built worker is used then. */
+export const DEFAULT_L0_WORKER_FILE = existsSync(BESIDE) ? BESIDE : new URL("../../dist/bootstrap/l0-scan-worker.js", import.meta.url);
 
 export type L0CollectOutcome = l0Scan.L0CollectResult;
 

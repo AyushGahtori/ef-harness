@@ -166,14 +166,18 @@ describe("brownfield system core", () => {
     expect(snapshot.areas.some((area) => area.anomalies.some((anomaly) => anomaly.kind === "broken_test"))).toBe(true);
   });
 
-  it("imports an existing repo through project.create and reports brownfield mode", async ({ expect }) => {
+  it("imports an existing repo without reading it, and reads it when asked", async ({ expect }) => {
     const kit = await daemonReady!;
     const created = (await kit.call(
       "project.create",
       { workspaceDir: importRepoRoot, title: "Existing Node App" },
       "bf-sys-import-1",
-    )) as { brownfield?: { scanned: boolean; mode: string }; project?: { projectId?: string } };
-    expect(created.brownfield).toMatchObject({ scanned: true, mode: "brownfield" });
+    )) as { brownfield?: unknown; project?: { projectId?: string } };
+    // Creating a project reads nothing of yours; the read is asked for (E6).
+    expect(created.brownfield).toBeUndefined();
     expect(created.project?.projectId).toBeTruthy();
+    const scanned = (await kit.call("workspace.scan", { path: importRepoRoot }, "bf-sys-scan-1")) as { scanned: boolean; fileCount?: number };
+    expect(scanned.scanned).toBe(true);
+    expect(scanned.fileCount).toBeGreaterThan(0);
   });
 });
