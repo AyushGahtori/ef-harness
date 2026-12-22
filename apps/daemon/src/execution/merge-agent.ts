@@ -303,7 +303,7 @@ async function resolveConflict(
   return false;
 }
 
-function snapshot(slot: string): string {
+export function snapshot(slot: string): string {
   runGit(slot, ["add", "-A"]);
   return runGit(slot, ["write-tree"]).out;
 }
@@ -330,7 +330,7 @@ function judge(
   return "";
 }
 
-async function failingCheck(
+export async function failingCheck(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
   git: GitWorkspace,
@@ -364,7 +364,7 @@ async function failingCheck(
   }
 }
 
-async function runMergeWorker(
+export async function runMergeWorker(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
   git: GitWorkspace,
@@ -375,11 +375,14 @@ async function runMergeWorker(
     readonly ours: string;
     readonly brief: string;
     readonly files: readonly string[];
+    /** What this job is, when it is not a merge. */
+    readonly title?: string;
+    readonly handoffId?: string;
   },
 ): Promise<void> {
   const options: Partial<BuildRunOptions> = self.runOptions ?? {};
   const handoff = {
-    taskId: `merge:${input.owner.featureId}`,
+    taskId: input.handoffId ?? `merge:${input.owner.featureId}`,
     featureId: input.owner.featureId,
     attemptId: input.attemptId,
     worktreePath: input.slot,
@@ -418,7 +421,7 @@ async function runMergeWorker(
     attemptNumber: 1,
     epoch: 1,
     baseCommitSha: input.ours,
-    title: "Resolve a merge conflict",
+    title: input.title ?? "Resolve a merge conflict",
     brief: input.brief,
     writeScope: input.files,
     requirements: [],
@@ -440,7 +443,7 @@ function mergeBrief(files: readonly string[], related: readonly PlannedTaskRow[]
 }
 
 /** A row for the worker's turn log. The task's own state is left alone: it is already finished. */
-function recordMergeAttempt(
+export function recordMergeAttempt(
   self: BuildCoordinator,
   db: ProjectStateDb,
   taskId: string,
@@ -456,7 +459,7 @@ function recordMergeAttempt(
   );
 }
 
-function finishMergeAttempt(self: BuildCoordinator, db: ProjectStateDb, attemptId: string, problem: string): void {
+export function finishMergeAttempt(self: BuildCoordinator, db: ProjectStateDb, attemptId: string, problem: string): void {
   sqlRun(db, "UPDATE attempts SET state = ?, ended_at = ?, outcome = ? WHERE id = ?", [
     problem === "" ? "accepted" : "rejected",
     self.now(),

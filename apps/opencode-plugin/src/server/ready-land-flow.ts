@@ -50,6 +50,8 @@ export interface BuildSummary {
   readonly screens: string;
   /** Where the browser check kept its pictures, or "". */
   readonly screenshotFolder: string;
+  /** What happened when each feature was used: tested, failed, not tested. "" when the plan has no features. */
+  readonly behaviour?: string;
   /** The app's packages were never installed, or it was never started: the card must not sound finished. */
   readonly notTried: boolean;
 }
@@ -85,6 +87,7 @@ export function readBuildSummary(
     spentUsd: typeof body.totalSpentUsd === "number" ? body.totalSpentUsd : null,
     canRun: body.hasRunCommand === true,
     screens: screensLine(audit),
+    behaviour: behaviourLine(rec(body.behaviour)),
     screenshotFolder: folderOfShots(audit),
   };
 }
@@ -97,6 +100,22 @@ function screensLine(audit: Record<string, unknown>): string {
   const bad = shots.filter((shot) => shot.ok !== true).length;
   const pages = typeof audit.routesChecked === "number" ? audit.routesChecked : shots.length;
   return `Opened ${count(pages, "page")} in a real browser at desktop and phone width: ${bad === 0 ? "no problems seen" : `${count(bad, "screenshot")} ${bad === 1 ? "shows" : "show"} problems`}.`;
+}
+
+function behaviourLine(report: Record<string, unknown>): string {
+  const rows = (value: unknown) => (Array.isArray(value) ? value.map(rec) : []);
+  const tested = rows(report.tested);
+  const failed = rows(report.failed);
+  const skipped = rows(report.notTested);
+  if (tested.length + failed.length + skipped.length === 0) return "";
+  const named = (list: readonly Record<string, unknown>[], why: "detail" | "reason") =>
+    list.slice(0, 3).map((row) => `${String(row.title)} (${String(row[why]).slice(0, 160)})`).join("; ");
+  return [
+    `Features used like a person would: ${String(tested.length)} tested and working, ${String(failed.length)} failed, ${String(skipped.length)} not tested.`,
+    ...(failed.length > 0 ? [`Failed: ${named(failed, "detail")}.`] : []),
+    ...(skipped.length > 0 ? [`Not tested: ${named(skipped, "reason")}.`] : []),
+    ...(Number(report.contractOnlyTasks) > 0 ? [`${count(Number(report.contractOnlyTasks), "task")} got only a check that the code is declared, not that it works.`] : []),
+  ].join(" ");
 }
 
 function folderOfShots(audit: Record<string, unknown>): string {
@@ -114,6 +133,7 @@ export function readyText(summary: BuildSummary, folder: string): string {
     ...(summary.notIncluded.length > 0 ? [`Left out of the build: ${summary.notIncluded.slice(0, 5).join(", ")}.`] : []),
     summary.audit,
     ...(summary.screens === "" ? [] : [summary.screens]),
+    ...(summary.behaviour ? [summary.behaviour] : []),
     ...(summary.spentUsd !== null ? [`Spent so far: $${summary.spentUsd.toFixed(2)}.`] : []),
     `The new code is not in your folder "${folder}" yet.`,
     // A long path, so it goes last where it does not break up the sentences.

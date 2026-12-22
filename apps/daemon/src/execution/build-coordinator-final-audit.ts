@@ -41,6 +41,7 @@ import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
 import { classifyEntryPoint } from "./acceptance-checks.js";
+import { behaviourReport, contractOnlyTasks, readFeatureJourneys, runJourneys } from "./journey-check.js";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
 import { packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
 import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
@@ -95,9 +96,33 @@ export async function completionAudit(
       layerA,
     );
 
+    // Every feature is used again on the finished app.
+    const journeys = readFeatureJourneys(runtime.stateDb);
+    const journeyResults = await runJourneys({
+      journeys,
+      checkoutPath: slotPath,
+      stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
+      ports: options.finalAuditPorts,
+    });
+    const journeyFeature = new Map<string, string>();
+    const journeyFindings: ConfirmedFinding[] = [];
+    for (const journey of journeyResults) {
+      if (journey.status === "not_tested") continue;
+      const found = journey.status === "failed" ? [layerBFinding(`journey:${journey.featureId}`, `Using "${journey.title}" failed at ${journey.detail}`)] : [];
+      for (const finding of found) journeyFeature.set(finding.id, journey.featureId);
+      store.saveCheck(runId, { id: `B:journey:${journey.featureId}`, passed: found.length === 0, llmTokens: 0, findings: found });
+      journeyFindings.push(...found);
+    }
+    const behaviour = behaviourReport(
+      journeys,
+      new Map(journeyResults.map((journey) => [journey.featureId, journey])),
+      contractOnlyTasks(runtime.stateDb, self.loadWaveTasks(runtime.stateDb)),
+    );
+
     store.completeRun(runId, 0);
 
     const allFindings: ConfirmedFinding[] = [
+      ...journeyFindings,
       ...layerA.findings,
       ...layerBResult.findings,
       ...layerCResult.findings,
@@ -119,9 +144,11 @@ export async function completionAudit(
               severity: item.severity,
               filePath: item.filePath,
               detail: item.detail,
+              ...(journeyFeature.has(item.id) ? { featureId: journeyFeature.get(item.id)! } : {}),
             })),
           }
         : {}),
+      behaviour,
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
       layerB: layerBResult.summary,
       ...(layerBResult.summary.screenshots === undefined ? {} : { screenshots: layerBResult.summary.screenshots }),

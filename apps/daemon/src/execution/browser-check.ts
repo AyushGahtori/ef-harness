@@ -86,11 +86,11 @@ export function describeLocator(locator: UiLocator): string {
   return `${locator.absent ? "no " : ""}${what}${locator.name === undefined ? "" : ` named "${locator.name}"`}`;
 }
 
-interface CheckLocator {
+export interface CheckLocator {
   first(): CheckLocator;
   waitFor(options: { state: "visible" | "hidden"; timeout: number }): Promise<void>;
 }
-interface CheckPage {
+export interface CheckPage {
   getByRole(role: string, options?: { name: string | RegExp }): CheckLocator;
   getByLabel(text: string): CheckLocator;
   getByTestId(id: string): CheckLocator;
@@ -100,7 +100,7 @@ interface CheckPage {
   on(event: "pageerror", handler: (error: Error) => void): void;
 }
 
-function find(page: CheckPage, locator: UiLocator): CheckLocator {
+export function findOnPage(page: CheckPage, locator: UiLocator): CheckLocator {
   if (locator.by === "role") return page.getByRole(locator.value, locator.name === undefined ? undefined : { name: new RegExp(escapeForName(locator.name), "i") });
   if (locator.by === "label") return page.getByLabel(locator.value);
   if (locator.by === "testid") return page.getByTestId(locator.value);
@@ -124,7 +124,7 @@ export async function problemsOnPage(browser: AuditBrowser, baseUrl: string, rou
     const status = response?.status() ?? 0;
     if (status >= 400) return [`${route} answered HTTP ${String(status)}`];
     for (const locator of locators) {
-      const target = find(page, locator).first();
+      const target = findOnPage(page, locator).first();
       await target.waitFor({ state: locator.absent ? "hidden" : "visible", timeout: 5_000 }).catch(() => {
         problems.push(locator.absent ? `${describeLocator(locator)}: it is on ${route}` : `${describeLocator(locator)} is not on ${route}`);
       });

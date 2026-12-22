@@ -3,7 +3,7 @@ import { FEATURE_PLANNER_RULES_TEXT } from "@ef-harness/planner";
 
 /** feature-planner.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
-  "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
+  "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, journey, feature_integration.",
   'schema must be "feature-planner@1".',
   "Each task, wiring task, and feature_integration has only these keys: id, goal, files, touches, requirements, depends_on, level, behaviors, task_type, checks, contract_ids, entity_ids, exports, consumes, wiring_needs.",
   'Code sets write_scope (it equals files), integration_slot ("096" for feature_integration, null otherwise) and the feature_integration depends_on (every leaf). Do NOT write write_scope, integration_slot, or depends_on on feature_integration.',
@@ -33,11 +33,13 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   "Every requirement needs at least one visible check on a task whose requirements include that requirement id. Count those checks across the tasks that own the requirement.",
   "A visible entry_point is a route (GET /api/items), a page (/items or /items role=button[name=Save]), or a name listed in that same task's exports.",
   'Example: task catalog-leaf has requirements ["REQ-catalog"] and exports ["listCatalog"]. Its check has requirement_ids ["REQ-catalog"], entry_point "listCatalog", export_name "listCatalog", and example.assertion expect(result.value).toBe("ok").',
+  "journey: for every feature a person can use (a screen or an HTTP API), an array of steps the finished app is tested with in a real browser. Leave it out only when nothing of the feature can be reached from a screen or an API. Steps are objects: {\"do\":\"goto\",\"path\":\"/books\"}, {\"do\":\"fill\",\"target\":\"label=Title\",\"value\":\"Dune\"}, {\"do\":\"click\",\"target\":\"role=button[name=Add book]\"}, {\"do\":\"expectText\",\"text\":\"Dune\"}, {\"do\":\"reload\"}, {\"do\":\"request\",\"method\":\"POST\",\"path\":\"/api/books\",\"body\":\"{\\\"title\\\":\\\"Dune\\\"}\"}, {\"do\":\"expectStatus\",\"status\":201}, {\"do\":\"expectBody\",\"contains\":\"Dune\"}.",
+  "A target is role=button[name=Add book], label=Title, placeholder=Title, testid=add, text=Add or a CSS selector. A journey does what a person does and then expects what they would see; where the data should be saved, reload and expect it again. It needs at least one expect step, and the expected text must not be on the page before the action.",
   "Do not invent keys: type, name, title, description, status, priority, wave, featureId.",
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.4.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.5.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [

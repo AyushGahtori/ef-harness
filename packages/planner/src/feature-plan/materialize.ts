@@ -43,14 +43,15 @@ export function materialize(input: MaterializeInput): RelationSource[] {
     const journeyIndex = sources.findIndex((source) => source.id === input.plan.journeyCheck.id);
     const existing = journeyIndex >= 0 ? sources[journeyIndex] : undefined;
     const scriptPath = featureJourneyTestPath(input.featureId);
+    const steps = input.plan.journey === undefined ? {} : { journey_steps: input.plan.journey };
     if (existing !== undefined) {
       sources[journeyIndex] = {
         ...existing,
-        fields: { ...existing.fields, gate: "feature_journey", script_path: scriptPath },
+        fields: { ...existing.fields, gate: "feature_journey", script_path: scriptPath, ...steps },
       };
     } else {
       const node = visibleCheckNode(input.plan.journeyCheck, input.featureId, "feature_journey");
-      sources.push({ ...node, fields: { ...node.fields, script_path: scriptPath } });
+      sources.push({ ...node, fields: { ...node.fields, script_path: scriptPath, ...steps } });
     }
   }
   for (const sealed of input.sealed) {

@@ -11,6 +11,7 @@ export type { AuthoredOracles, SealAuthorInput } from "./independent-oracle-auth
 export { JitFeaturePlanner } from "./jit-feature-planner.js";
 export type { PlannerRun, ReplanRun } from "./jit-feature-planner.js";
 export { featureJourneyTestPath, renderFeatureJourneyScript, splitModuleExport } from "./journey-script.js";
+export { parseJourneySteps, type JourneyStep } from "./journey-steps.js";
 export { materialize } from "./materialize.js";
 export { selectOracleAuthor, selectPlannerModel } from "./model-family.js";
 export type { OracleSelection } from "./model-family.js";

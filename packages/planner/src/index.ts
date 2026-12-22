@@ -601,6 +601,8 @@ export {
   featureJourneyTestPath,
   renderFeatureJourneyScript,
   splitModuleExport,
+  parseJourneySteps,
+  type JourneyStep,
   MAX_BEHAVIORS,
   buildArchitectureContextView,
   expandRequirementIds,

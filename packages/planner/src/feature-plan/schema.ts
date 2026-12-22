@@ -1,5 +1,6 @@
 import { FeaturePlanError } from "./errors.js";
 import { splitModuleExport } from "./journey-script.js";
+import { parseJourneySteps } from "./journey-steps.js";
 import { isTouchTag, type TouchTag } from "./touches.js";
 import {
   asRecord,
@@ -35,7 +36,7 @@ const DIVERSITY = new Set<Diversity>(["happy", "boundary", "negative", "adversar
 const LEVELS = new Set<TaskLevel>(["Junior", "Mid", "Senior"]);
 const TASK_TYPES = new Set<TaskType>(["leaf", "wiring", "feature_integration"]);
 
-const PLAN_KEYS = ["schema", "tasks", "wiring_tasks", "journey_check", "feature_integration"] as const;
+const PLAN_KEYS = ["schema", "tasks", "wiring_tasks", "journey_check", "journey", "feature_integration"] as const;
 const TASK_KEYS = [
   "id",
   "goal",
@@ -97,6 +98,7 @@ export const FeaturePlannerV1Schema = {
       throw new FeaturePlanError("invalid_model_output", "journey_check must be visible");
     }
     const allTasks = [...tasks, ...wiring];
+    const steps = parseJourneySteps(record.journey);
     // The model no longer writes depends_on for the integration slot; code adds every leaf.
     const integration = integrationDropsDependsOn
       ? { ...parsedIntegration, dependsOn: allTasks.filter((task) => task.taskType === "leaf").map((task) => task.id) }
@@ -107,6 +109,7 @@ export const FeaturePlannerV1Schema = {
       tasks: allTasks,
       integration,
       journeyCheck: journey,
+      ...(steps.length === 0 ? {} : { journey: steps }),
     };
   },
 };

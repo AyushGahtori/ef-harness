@@ -259,6 +259,22 @@ function sentence(type: string, p: Payload): Line | null {
       return line("merging", "merge", "rejected", "Connecting the new parts did not work.", str(p.problem) || undefined);
     case "build.wiring_skipped":
       return line("merging", "step", "info", "Nothing to connect.", reason || undefined);
+    case "build.journey":
+      return p.status === "passed"
+        ? line("checking", "check", "done", `Used "${str(p.title)}" in the app: it works.`)
+        : p.status === "failed"
+          ? line("checking", "check", "failed", `Used "${str(p.title)}" in the app: it does not work.`, str(p.detail) || undefined)
+          : line("checking", "check", "info", `"${str(p.title)}" could not be tried in the app.`, str(p.detail) || undefined);
+    case "build.repair_started":
+      return line("checking", "step", "started", "Fixing a problem the final check found.", str(p.finding) || undefined);
+    case "build.repair_done":
+      return line("checking", "step", "done", "A problem the final check found was fixed; checking again.", str(p.finding) || undefined);
+    case "build.repair_rejected":
+      return line("checking", "step", "rejected", "A fix for the final check was not kept.", str(p.problem) || undefined);
+    case "build.repair_skipped":
+      return line("checking", "problem", "info", "Problems were not fixed: the spending limit is reached.");
+    case "build.rules_advisory":
+      return line("checking", "check", "info", `Advice: ${count(Array.isArray(p.rules) ? p.rules.length : 0, "general rule")} for this feature ${Array.isArray(p.rules) && p.rules.length === 1 ? "has" : "have"} no passing check.`);
     case "build.merge_started":
       return line("merging", "merge", "started", `${feature}: resolving a merge conflict in ${count(files.length, "file")}.`);
     case "build.merge_resolved":

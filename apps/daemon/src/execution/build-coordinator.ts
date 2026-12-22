@@ -166,6 +166,12 @@ export interface BuildCoordinatorEvent {
     | "build.merge_started"
     | "build.merge_resolved"
     | "build.merge_rejected"
+    | "build.journey"
+    | "build.repair_started"
+    | "build.repair_done"
+    | "build.repair_rejected"
+    | "build.repair_skipped"
+    | "build.rules_advisory"
     | "build.task_accepted"
     | "build.task_failed"
     | "build.paused"
@@ -229,7 +235,11 @@ export interface BuildRunOptions {
     readonly boot?: AppBootPort;
     readonly browser?: UiPlaywrightContractVerifierPort;
     readonly routes?: readonly WebRoute[];
+    /** The browser journeys are clicked through in. Tests pass a double. */
+    readonly launch?: () => Promise<import("./playwright-browser-port.js").AuditBrowser>;
   };
+  /** Repair rounds after a failed final check: at most 2, the default. */
+  readonly repairRounds?: number;
 }
 
 export interface RuntimeProbeRecord {
@@ -305,7 +315,11 @@ export interface FinalAuditSummary {
     readonly severity: string;
     readonly filePath: string | null;
     readonly detail: string;
+    /** The feature whose journey failed. */
+    readonly featureId?: string;
   }[];
+  /** What happened when each feature was used. */
+  readonly behaviour?: import("./journey-check.js").BehaviourReport;
   readonly layerA?: { readonly passed: boolean; readonly findingCount: number };
   readonly layerB?: LayerBSummary;
   /** Pictures of each checked page at both widths, and how many pages were visited. */
@@ -331,6 +345,7 @@ export interface BuildRunResult {
   readonly integrationCommits: Readonly<Record<string, string>>;
   readonly gate0Result: Phase0RunResult | null;
   readonly finalAudit: FinalAuditSummary;
+  readonly behaviour?: import("./journey-check.js").BehaviourReport;
   readonly message: string;
 }
 
@@ -369,6 +384,8 @@ export class BuildCoordinator {
   readonly modelSubstitutes = new Map<string, string>();
   /** What a model did that paused the build or set a task aside; quoted in the build's last message. */
   modelNote: string | null = null;
+  /** Each feature's journey as run when it landed in this build. */
+  readonly journeyResults = new Map<string, import("./journey-check.js").JourneyResult>();
   /** The last refusal status a coding agent's relay saw (401, 402, 403, 429). */
   upstreamFailure: number | null = null;
   /** Agents at once, and model and thinking per level, as saved by `/build`. Read when a build starts. */

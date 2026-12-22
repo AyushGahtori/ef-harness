@@ -1,3 +1,4 @@
+import type { JourneyStep } from "./journey-steps.js";
 import type { DescribedResponse, WorkerTier } from "@ef-harness/shared-contracts";
 
 import type { TouchTag } from "./touches.js";
@@ -215,6 +216,8 @@ export interface FeaturePlanDocument {
   readonly tasks: readonly PlannedTask[];
   readonly integration: PlannedTask;
   readonly journeyCheck: PlannedCheck;
+  /** The steps a person takes to use this feature; absent when the plan has none. */
+  readonly journey?: readonly JourneyStep[];
   /**
    * Leaf groups expanded for the task author. Absent on plans saved before this field.
    * Task `requirementIds` stay as group ids.

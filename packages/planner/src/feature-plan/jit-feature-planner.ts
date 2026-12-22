@@ -73,6 +73,7 @@ export class JitFeaturePlanner {
       tasks: [...kept, ...delta.tasks],
       integration: input.previous.integration,
       journeyCheck: input.previous.journeyCheck,
+      ...(input.previous.journey === undefined ? {} : { journey: input.previous.journey }),
     };
     const leafIds = merged.tasks.filter((task) => task.taskType === "leaf").map((task) => task.id);
     const sameDependencies =

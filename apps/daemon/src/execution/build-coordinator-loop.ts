@@ -23,7 +23,7 @@ import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { installWaiting, prepareProject, readProjectConfig } from "./project-setup.js";
-import type { BuildCoordinator, BuildRunOptions, BuildRunResult } from "./build-coordinator.js";
+import type { BuildCoordinator, BuildRunOptions, BuildRunResult, FinalAuditSummary } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
   type PlannedTaskRow,
@@ -38,6 +38,8 @@ import { claimBuildFolder, preflightBuild, recordStarterCommit, starterFilesPres
 import fs from "node:fs";
 import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
+import { repairAuditFindings } from "./audit-repair.js";
+import { behaviourReport, contractOnlyTasks, readFeatureJourneys } from "./journey-check.js";
 
 /** Attempt refs whose feature has not landed stay. Everything else is residue from a landed feature. */
 function attemptRefsToKeep(
@@ -100,6 +102,7 @@ async function runClaimedBuild(
   self.modelNote = null;
   self.modelSubstitutes.clear();
   self.retryCandidates.clear();
+  self.journeyResults.clear();
   self.opts.projectRuntime.setPhase("building");
 
   await self.ensureGitIntegrationRepo(runtime.workspaceDir);
@@ -538,7 +541,7 @@ async function runClaimedBuild(
   }
 
   if (finalPhaseStatus === "completed") self.step = "final_check";
-  const finalAudit =
+  let finalAudit: FinalAuditSummary =
     finalPhaseStatus === "completed"
       ? await self.completionAudit(
           runtime,
@@ -552,6 +555,17 @@ async function runClaimedBuild(
           runId: null,
           reason: `completion wave did not run: build status is ${finalPhaseStatus}`,
         };
+
+  if (finalPhaseStatus === "completed" && finalAudit.ran && (finalAudit.blockingFindingCount ?? 0) > 0) {
+    finalAudit = await repairAuditFindings(self, runtime, git, { audit: finalAudit, integrationCommits, projectKind: planSnapshot.projectKind, options });
+    await self.disposeAdapters();
+    self.disposeCheckSandboxes();
+    if (self.stopped) finalPhaseStatus = "stopped";
+    else if (self.paused) finalPhaseStatus = "paused";
+  }
+  const behaviour =
+    finalAudit.behaviour ??
+    behaviourReport(readFeatureJourneys(runtime.stateDb), self.journeyResults, contractOnlyTasks(runtime.stateDb, self.loadWaveTasks(runtime.stateDb)));
 
   const blockingAuditFindings = finalAudit.blockingFindingCount ?? 0;
   if (finalPhaseStatus === "completed" && finalAudit.ran && blockingAuditFindings > 0) {
@@ -579,6 +593,7 @@ async function runClaimedBuild(
     integrationCommits,
     gate0Result,
     finalAudit,
+    behaviour,
     message:
       capReached
         ? `Build paused: spending cap reached (${dollars(cap.spentMicroUsd)} of ${dollars(cap.capMicroUsd)} used). Raise the cap, then resume.`

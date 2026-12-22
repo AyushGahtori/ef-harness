@@ -1,0 +1,113 @@
+/**
+ * What the final check finds is repaired: each blocking finding becomes a coding task on the files concerned, kept only
+ * when it stays inside them and the finished tasks' checks still pass. Then the check runs again. Two rounds at most,
+ * and no task starts once a spending cap is reached.
+ */
+import { isSharedRegistryFile, type GitWorkspace } from "@ef-harness/planner";
+import { git as runGit } from "./attempt-base.js";
+import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
+import { randomHex, type PlannedTaskRow } from "./build-coordinator-support.js";
+import { failingCheck, finishMergeAttempt, recordMergeAttempt, runMergeWorker, snapshot } from "./merge-agent.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+
+export const MAX_REPAIR_ROUNDS = 2;
+const MAX_FINDINGS_PER_ROUND = 10;
+const REF = "refs/heads/harness/integration";
+const DONE = new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
+
+type Finding = NonNullable<FinalAuditSummary["blockingFindings"]>[number];
+
+const clean = (scope: string): string => scope.replaceAll("\\", "/").replace(/^\.\//, "").replace(/[*?{[].*$/, "").replace(/\/+$/, "");
+const inScope = (file: string, scopes: readonly string[]): boolean =>
+  scopes.some((scope) => file === clean(scope) || clean(scope) === "" || file.startsWith(`${clean(scope)}/`));
+
+export async function repairAuditFindings(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  input: {
+    readonly audit: FinalAuditSummary;
+    readonly integrationCommits: Record<string, string>;
+    readonly projectKind: string | null;
+    readonly options: BuildRunOptions;
+  },
+): Promise<FinalAuditSummary> {
+  let audit = input.audit;
+  const rounds = Math.min(MAX_REPAIR_ROUNDS, Math.max(0, input.options.repairRounds ?? MAX_REPAIR_ROUNDS));
+  for (let round = 1; round <= rounds; round += 1) {
+    if (!audit.ran || (audit.blockingFindings?.length ?? 0) === 0 || self.paused || self.stopped) break;
+    let changed: string | null = null;
+    for (const finding of audit.blockingFindings!.slice(0, MAX_FINDINGS_PER_ROUND)) {
+      if (self.paused || self.stopped) break;
+      if (!self.checkProjectSpendCap(runtime).allowed || !self.checkGlobalDailySpendCap(self.now()).allowed) {
+        self.emit([{ type: "build.repair_skipped", payload: { round, reason: "spending_cap_reached" } }]);
+        break;
+      }
+      changed = (await repairOne(self, runtime, git, finding, round)) ?? changed;
+    }
+    if (changed === null) break;
+    const last = Object.keys(input.integrationCommits).at(-1);
+    if (last !== undefined) input.integrationCommits[last] = changed;
+    const again = await self.completionAudit(runtime, git, input.integrationCommits, input.projectKind, input.options);
+    // A second check that could not run proves nothing: the first one's findings stand.
+    if (!again.ran) break;
+    audit = again;
+  }
+  return audit;
+}
+
+/** One finding, one coding task on `harness/integration`. Returns the new commit, or null when nothing was kept. */
+async function repairOne(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  finding: Finding,
+  round: number,
+): Promise<string | null> {
+  const done = self.loadWaveTasks(runtime.stateDb).filter((task) => DONE.has(task.state));
+  const byFeature = finding.featureId === undefined ? [] : done.filter((task) => task.featureId === finding.featureId);
+  const byFile = finding.filePath === null ? [] : done.filter((task) => inScope(finding.filePath!, task.writeScope));
+  const related: readonly PlannedTaskRow[] = byFeature.length > 0 ? byFeature : byFile.length > 0 ? byFile : done;
+  const owner = related[0];
+  if (owner === undefined) return null;
+  const base = git.head(REF);
+  const shared = runGit(git.repo, ["ls-tree", "-r", "--name-only", base]).out.split(/\r?\n/).filter(isSharedRegistryFile);
+  const scope = [...new Set([...(finding.filePath === null ? [] : [finding.filePath]), ...related.flatMap((task) => task.writeScope), ...shared])];
+  const attemptId = `att-repair-${randomHex(4)}`;
+  const slot = await git.checkout(base, `repair-${attemptId}`);
+  const reject = (problem: string): null => {
+    finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
+    self.emit([{ type: "build.repair_rejected", payload: { finding: finding.detail, round, problem } }]);
+    return null;
+  };
+  try {
+    const handedOver = snapshot(slot);
+    self.emit([{ type: "build.repair_started", payload: { finding: finding.detail, round, featureId: owner.featureId } }]);
+    const brief = [
+      "The finished app was checked and this is wrong. Fix it so the app really does it; do not fake the result and do not remove features.",
+      finding.detail,
+      `You may edit: ${scope.join(", ")}`,
+      "When it is fixed, submit.",
+    ].join("\n");
+    recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
+    await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files: scope, title: "Fix a problem the final check found", handoffId: `repair:${owner.featureId}` });
+    if (self.paused || self.stopped) return reject("paused");
+    const resolved = snapshot(slot);
+    const touched = runGit(slot, ["diff", "--name-only", handedOver, resolved]).out.split(/\r?\n/).filter((file) => file !== "");
+    if (touched.length === 0) return reject("nothing was changed");
+    const outside = touched.filter((file) => !inScope(file, scope));
+    if (outside.length > 0) return reject(`changed files outside the ones concerned: ${outside.join(", ")}`);
+    const commit = runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "repair: fix a final check finding"]);
+    if (commit.status !== 0) return reject("the repair could not be committed");
+    const failing = await failingCheck(self, runtime, git, related, "repair", commit.out);
+    if (failing !== "") return reject(failing);
+    runGit(git.repo, ["update-ref", REF, commit.out, base]);
+    finishMergeAttempt(self, runtime.stateDb, attemptId, "");
+    self.emit([{ type: "build.repair_done", payload: { finding: finding.detail, round, sha: commit.out, files: touched } }]);
+    return commit.out;
+  } catch (error) {
+    return reject(error instanceof Error ? error.message : String(error));
+  } finally {
+    git.removeSlot(slot);
+  }
+}

@@ -46,6 +46,18 @@ describe("plain words", () => {
     expect(readBuildSummary({ finalAudit: { ran: true, layerB: { skipped: true, reason: "non-UI project" } } }).notTried).toBe(false);
   });
 
+  it("says which features were tested, failed and not tested", () => {
+    const behaviour = {
+      tested: [{ title: "Add a book" }],
+      failed: [{ title: "Tick it off", detail: "step 2 of 3 (click text=Done): it never appeared" }],
+      notTested: [{ title: "Export", reason: "no journey was planned for it" }],
+    };
+    const text = readyText(readBuildSummary({ status: "failed", behaviour, finalAudit: { ran: true } }), "shop");
+    expect(text).toContain("1 tested and working, 1 failed, 1 not tested.");
+    expect(text).toContain("Tick it off (step 2 of 3");
+    expect(text).toContain("Export (no journey was planned for it)");
+  });
+
   it("shows the build cost as a range", () => {
     expect(estimateLine({ estimatedBuildCostUsd: 2, estimatedBuildCostLowUsd: 1.2, estimatedBuildCostHighUsd: 3, spentSoFarUsd: 0.5, projectCapUsd: 10 })).toBe(
       "Estimated build: $1.20 to $3.00 (spent $0.50 of $10.00 cap)",

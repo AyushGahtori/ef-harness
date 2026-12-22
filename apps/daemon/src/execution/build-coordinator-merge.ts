@@ -27,6 +27,8 @@ import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
 import { openEnforcingSelector } from "./host-sandbox.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
+import { readFeatureJourneys, runJourneys } from "./journey-check.js";
+import { adviseCrossCuttingRules } from "./rule-advisory.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import {
@@ -276,6 +278,20 @@ export async function landAcceptedFeatures(
   return { landed, refused };
 }
 
+async function journeyAtLanding(self: BuildCoordinator, runtime: ActiveProjectRuntime, slot: string, featureId: string): Promise<void> {
+  const journeys = readFeatureJourneys(runtime.stateDb).filter((journey) => journey.featureId === featureId && journey.steps.length > 0);
+  if (journeys.length === 0) return;
+  const [result] = await runJourneys({
+    journeys,
+    checkoutPath: slot,
+    stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
+    ports: self.runOptions?.finalAuditPorts,
+  });
+  if (result === undefined) return;
+  self.journeyResults.set(featureId, result);
+  self.emit([{ type: "build.journey", payload: { featureId, title: result.title, status: result.status, detail: result.detail } }]);
+}
+
 /** Builds the merge request from real state: feature tip checks, scopes, and changed paths. */
 export async function buildMergeRequest(
   self: BuildCoordinator,
@@ -340,6 +356,10 @@ export async function buildMergeRequest(
       if (run.status !== "pass") checksPass = false;
     }
     if (!(await earlierFeaturesStillPass(self, runtime, git, sandbox, featureId, earlierDone))) checksPass = false;
+    // Used like a person would, and held against the cross-cutting rules. Both only report here: a shared menu or
+    // route is connected after all features landed, and the final check runs the journey again and blocks on it.
+    await journeyAtLanding(self, runtime, slot, featureId);
+    await adviseCrossCuttingRules(self, runtime, sandbox, slot, featureId, featureTasks).catch(() => []);
     // Real feature-level static audit over the merged tip (the integrator's own commits included).
     const changed = readChangedWorkspaceFiles(git, integrationBase, merged, slot, true);
     changedFiles = changed.changedFiles;
