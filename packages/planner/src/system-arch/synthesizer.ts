@@ -1,4 +1,3 @@
-import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
 import {
   TOUCHES_TAGS,
   countSkeletonWords,
@@ -11,6 +10,15 @@ import { skeletonDraft } from "./persist-skeleton.js";
 import { isSoftKeyCode, skeletonKeyViolations } from "./skeleton-keys.js";
 import { countTokens } from "../slicer/tokens.js";
 import { fatalPrecheck, isFatal, sharedOwners } from "./precheck.js";
+import { applyRepairResponse, unwrapDraft } from "./repair-response.js";
+import {
+  buildPlacementInstruction,
+  mapDraftRequirements,
+  placeRequirements,
+  requirementAliases,
+  type PlacedRequirement,
+  type RequirementAliases,
+} from "./requirement-aliases.js";
 import { ArchitectureStore, openArchitectureStore, type NodeDraft } from "./state-db.js";
 import {
   MAX_REPAIR_PASSES,
@@ -71,56 +79,94 @@ export class SystemArchitectureSynthesizer {
     }
 
     this.seed(input);
+    // N3: the model sees short names; `input` keeps the real ids for the store and the checks.
+    const names = requirementAliases(input);
+    const ask = names.input;
     const seededDraft = input.initialDraftRaw?.trim() ?? "";
     let passes = seededDraft.length > 0 ? 1 : 0;
     let lastDraftRaw =
       seededDraft.length > 0
-        ? await this.complete(input, {
+        ? await this.complete(ask, {
             kind: "synthesis",
             repairPass: 1,
-            violations: input.initialViolations ?? [],
-            instruction: buildSeededInstruction(input.initialViolations ?? [], seededDraft),
+            violations: forModel(input.initialViolations ?? [], names),
+            instruction: buildSeededInstruction(
+              forModel(input.initialViolations ?? [], names),
+              mapDraftRequirements(seededDraft, names.toShort),
+            ),
           })
-        : await this.complete(input, { kind: "synthesis", repairPass: 0, violations: [] });
+        : await this.complete(ask, { kind: "synthesis", repairPass: 0, violations: [] });
+    lastDraftRaw = unwrapDraft(lastDraftRaw);
     let baseDraft = isJsonObject(lastDraftRaw) ? lastDraftRaw : "";
-    let parsed = parseArchitectOutput(lastDraftRaw);
-    let skeleton: SystemSkeleton | null = parsed.kind === "skeleton" ? parsed.skeleton : null;
-    let blocking = this.openingViolations(parsed, input);
+    const dropped = new Set<string>();
+    let skeleton: SystemSkeleton | null = null;
+    let blocking: ArchitectureViolation[] = [];
+    let stop = false;
 
-    if (parsed.kind === "skeleton" && !blocking.some((item) => isFatal(item.code))) {
-      blocking = await this.persistAndCheck(parsed.skeleton, input);
-    }
-
-    while (passes < MAX_REPAIR_PASSES && blocking.some((item) => isRepairable(item.code))) {
-      passes += 1;
-      lastDraftRaw = await this.repairDraft(input, passes, blocking, baseDraft);
-      if (isJsonObject(lastDraftRaw)) baseDraft = lastDraftRaw;
-      parsed = parseArchitectOutput(lastDraftRaw);
+    /** Parses one draft, maps the short names back and runs every check that can run. */
+    const check = async (draft: string, first: boolean): Promise<void> => {
+      const parsed = parseArchitectOutput(draft);
       if (parsed.kind === "blocked") {
         blocking = [...parsed.violations];
         skeleton = null;
-        break;
+        stop = true;
+        return;
       }
       if (parsed.kind === "invalid") {
-        blocking = [...parsed.violations];
-        continue;
+        // N4: report the content problems together with the shape problems, not one pass later.
+        blocking = [...parsed.violations, ...unplacedInRawDraft(draft, input, names)];
+        return;
       }
-      const repaired = quoteSkeletonDiagrams(parsed.skeleton);
-      const fatal = fatalPrecheck(repaired, input);
-      skeleton = repaired;
-      if (fatal.length > 0) {
-        blocking = fatal;
-        break;
+      this.logCleanups(parsed.cleanups);
+      const mapped = withRealRequirements(parsed.skeleton, names, dropped);
+      // The first draft is checked as written; a repaired one gets its diagram labels quoted first.
+      skeleton = first ? mapped : quoteSkeletonDiagrams(mapped);
+      const fatal = fatalPrecheck(skeleton, input);
+      if (first ? !fatal.some((item) => isFatal(item.code)) : fatal.length === 0) {
+        blocking = await this.persistAndCheck(skeleton, input);
+        return;
       }
-      blocking = await this.persistAndCheck(repaired, input);
+      blocking = fatal;
+      stop = !first;
+    };
+
+    await check(lastDraftRaw, true);
+
+    let previous = blocking;
+    let unchanged = 0;
+    while (!stop && passes < MAX_REPAIR_PASSES && blocking.some((item) => isRepairable(item.code))) {
+      passes += 1;
+      lastDraftRaw = await this.repairDraft(ask, passes, forModel(blocking, names), baseDraft, skeleton);
+      if (isJsonObject(lastDraftRaw)) baseDraft = lastDraftRaw;
+      await check(lastDraftRaw, false);
+      unchanged = signature(blocking) === signature(previous) ? unchanged + 1 : 0;
+      // Stop when the same issues come back twice, or when a later pass no longer reduces them.
+      if (unchanged >= 2 || (passes >= 2 && issueCount(blocking) >= issueCount(previous))) break;
+      previous = blocking;
+    }
+
+    let placedByEf: PlacedRequirement[] = [];
+    const draftSkeleton = skeleton as SystemSkeleton | null;
+    if (!stop && draftSkeleton !== null && blocking.some((item) => item.code === "orphan_requirements")) {
+      placedByEf = await this.placeLeftOvers(input, names, draftSkeleton, blocking, passes);
+      if (placedByEf.length > 0) {
+        const placed = withPlacements(draftSkeleton, placedByEf);
+        skeleton = placed;
+        blocking = await this.persistAndCheck(placed, input);
+        lastDraftRaw = addPlacementsToDraft(lastDraftRaw, placedByEf, names);
+      }
+    }
+    if (dropped.size > 0) {
+      this.onLog?.("warn", "architecture.requirements.unknown_names_removed", { names: [...dropped] });
     }
 
     // WP14: a missing product, quality, screen, operations or question key is repaired when possible, but
     // alone it never rejects the run; assemble prints "Not decided yet" and an open question for it.
     const hard = blocking.filter((item) => !isSoftKeyCode(item.code));
-    const accepted = hard.length === 0 && skeleton !== null;
-    const owners = skeleton ? sharedOwners(skeleton) : {};
-    const wordCount = skeleton ? countSkeletonWords(skeleton) : 0;
+    const finalSkeleton = skeleton as SystemSkeleton | null;
+    const accepted = hard.length === 0 && finalSkeleton !== null;
+    const owners = finalSkeleton ? sharedOwners(finalSkeleton) : {};
+    const wordCount = finalSkeleton ? countSkeletonWords(finalSkeleton) : 0;
     return {
       started: true,
       accepted,
@@ -137,16 +183,45 @@ export class SystemArchitectureSynthesizer {
             message: hard.map((item) => item.message).join(" "),
           },
       refusal: null,
-      lastDraftRaw,
+      lastDraftRaw: mapDraftRequirements(lastDraftRaw, (name) => names.toReal(name)),
+      ...(placedByEf.length > 0 ? { placedByEf } : {}),
+      ...(dropped.size > 0 ? { droppedRequirementRefs: [...dropped] } : {}),
     };
   }
 
-  private openingViolations(
-    parsed: ReturnType<typeof parseArchitectOutput>,
+  private logCleanups(cleanups: Readonly<Record<string, number>> | undefined): void {
+    if (cleanups && Object.keys(cleanups).length > 0) {
+      this.onLog?.("info", "architecture.draft.cleaned", { ...cleanups });
+    }
+  }
+
+  /** One small call for the requirements no feature holds; shared words decide whatever it leaves out. */
+  private async placeLeftOvers(
     input: SynthesisInput,
-  ): ArchitectureViolation[] {
-    if (parsed.kind === "invalid" || parsed.kind === "blocked") return [...parsed.violations];
-    return fatalPrecheck(parsed.skeleton, input);
+    names: RequirementAliases,
+    skeleton: SystemSkeleton,
+    blocking: readonly ArchitectureViolation[],
+    passes: number,
+  ): Promise<PlacedRequirement[]> {
+    const orphans = new Set(blocking.filter((item) => item.code === "orphan_requirements").flatMap((item) => item.ids));
+    const unplaced = input.requirements.filter((item) => orphans.has(item.id));
+    if (unplaced.length === 0 || skeleton.feature_map.length === 0) return [];
+    let reply = "";
+    try {
+      reply = await this.complete(names.input, {
+        kind: "placement",
+        repairPass: passes,
+        violations: [],
+        instruction: buildPlacementInstruction(unplaced, skeleton.feature_map, names.toShort),
+      });
+    } catch (error) {
+      this.onLog?.("warn", "architecture.placement.call_failed", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+    const placed = placeRequirements(reply, unplaced, skeleton.feature_map, names.toShort);
+    this.onLog?.("warn", "architecture.requirements.placed_by_ef", { count: placed.length });
+    return placed;
   }
 
   private async persistAndCheck(skeleton: SystemSkeleton, input: SynthesisInput): Promise<ArchitectureViolation[]> {
@@ -168,8 +243,7 @@ export class SystemArchitectureSynthesizer {
     }
     const report = await this.gate.run(this.store);
     const budget = wordBudgetViolation(skeleton);
-    const unknown = unknownRequirementRefs(skeleton, input);
-    return dedupe([...(budget ? [budget] : []), ...unknown, ...report.blocking, ...skeletonKeyViolations(skeleton)]);
+    return dedupe([...(budget ? [budget] : []), ...report.blocking, ...skeletonKeyViolations(skeleton)]);
   }
 
   private async complete(
@@ -197,8 +271,8 @@ export class SystemArchitectureSynthesizer {
 
   /**
    * One repair pass. The model is asked for a JSON Patch against its own last draft (already in the
-   * conversation). A patch that fails to parse or apply gets one corrected retry, then one full
-   * regeneration. A response that is not patch-shaped is taken as a full draft, as before.
+   * conversation). A reply that cannot be used gets one corrected retry, then one full regeneration. A
+   * reply that would cost a section or a feature is never taken: the base draft is kept.
    * Returns the full draft text.
    */
   private async repairDraft(
@@ -206,11 +280,12 @@ export class SystemArchitectureSynthesizer {
     repairPass: number,
     violations: readonly ArchitectureViolation[],
     baseDraft: string,
+    skeleton: SystemSkeleton | null,
   ): Promise<string> {
     if (baseDraft === "") {
-      return this.regenerate(input, repairPass, violations, "the previous output was not a JSON object");
+      return unwrapDraft(await this.regenerate(input, repairPass, violations, "the previous output was not a JSON object"));
     }
-    let instruction = buildRepairInstruction(violations, repairPass);
+    let instruction = buildRepairInstruction(violations, repairPass, skeleton);
     let lastReason = "";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const raw = await this.complete(input, { kind: "repair", repairPass, violations, instruction });
@@ -219,7 +294,10 @@ export class SystemArchitectureSynthesizer {
       lastReason = outcome.reason;
       instruction = buildPatchRetryInstruction(outcome.reason);
     }
-    return this.regenerate(input, repairPass, violations, lastReason);
+    const regenerated = applyRepairResponse(await this.regenerate(input, repairPass, violations, lastReason), baseDraft);
+    if (regenerated.kind === "draft") return regenerated.draft;
+    this.onLog?.("warn", "architecture.repair.reply_refused", { repairPass, reason: regenerated.reason });
+    return baseDraft;
   }
 
   private async regenerate(
@@ -353,22 +431,93 @@ export function advertisedRequirementIds(prompt: string): string[] {
   return [...new Set(ids)];
 }
 
-/** Requirement ids a feature cites that were never supplied. The persist step drops them silently, so name them. */
-function unknownRequirementRefs(skeleton: SystemSkeleton, input: SynthesisInput): ArchitectureViolation[] {
-  const supplied = new Set(input.requirements.map((item) => item.id));
-  const violations: ArchitectureViolation[] = [];
-  for (const feature of skeleton.feature_map) {
-    const unknown = [...new Set(feature.requirements.filter((id) => !supplied.has(id)))];
-    if (unknown.length === 0) continue;
-    violations.push(
-      violation(
-        "dangling_ref",
-        `${feature.id} cites requirement ${unknown.join(", ")}, which was not supplied. Use an exact ID from the requirements list.`,
-        [feature.id, ...unknown],
-      ),
-    );
+/** Maps the model's names back to real ids. An unknown name is removed and noted, never guessed. */
+function withRealRequirements(skeleton: SystemSkeleton, names: RequirementAliases, dropped: Set<string>): SystemSkeleton {
+  return {
+    ...skeleton,
+    feature_map: skeleton.feature_map.map((feature) => ({
+      ...feature,
+      requirements: [
+        ...new Set(
+          feature.requirements.flatMap((name) => {
+            const id = names.toReal(name);
+            if (id === undefined) dropped.add(name);
+            return id === undefined ? [] : [id];
+          }),
+        ),
+      ],
+    })),
+  };
+}
+
+/** The requirements no feature lists, read from a draft whose shape is still wrong somewhere else. */
+function unplacedInRawDraft(draft: string, input: SynthesisInput, names: RequirementAliases): ArchitectureViolation[] {
+  let features: unknown;
+  try {
+    features = (JSON.parse(draft) as { feature_map?: unknown } | null)?.feature_map;
+  } catch {
+    return [];
   }
-  return violations;
+  if (!Array.isArray(features) || features.length === 0) return [];
+  const listed = new Set<string>();
+  for (const feature of features as { requirements?: unknown }[]) {
+    if (!Array.isArray(feature?.requirements)) return [];
+    for (const name of feature.requirements as unknown[]) {
+      const id = typeof name === "string" ? names.toReal(name.trim()) : undefined;
+      if (id !== undefined) listed.add(id);
+    }
+  }
+  const missing = input.requirements
+    .filter((item) => (item.scope ?? "in_scope") === "in_scope" && !listed.has(item.id))
+    .map((item) => item.id)
+    .sort();
+  if (missing.length === 0) return [];
+  return [violation("orphan_requirements", `orphan_requirements: [${missing.map((id) => `'${id}'`).join(", ")}]`, missing)];
+}
+
+/** Violations as the model should read them: its own short requirement names. */
+function forModel(violations: readonly ArchitectureViolation[], names: RequirementAliases): ArchitectureViolation[] {
+  return violations.map((item) => ({ ...item, message: names.shortenText(item.message), ids: item.ids.map(names.toShort) }));
+}
+
+/** Shape errors arrive joined in one message, so each part counts as one issue. */
+function issueCount(violations: readonly ArchitectureViolation[]): number {
+  return violations.reduce(
+    (total, item) => total + (item.code === "schema_invalid" ? item.message.split("; ").length : Math.max(1, item.ids.length)),
+    0,
+  );
+}
+
+function signature(violations: readonly ArchitectureViolation[]): string {
+  return violations.map((item) => `${item.code}:${item.message}`).sort().join("\n");
+}
+
+function withPlacements(skeleton: SystemSkeleton, placed: readonly PlacedRequirement[]): SystemSkeleton {
+  return {
+    ...skeleton,
+    feature_map: skeleton.feature_map.map((feature) => ({
+      ...feature,
+      requirements: [
+        ...feature.requirements,
+        ...placed.filter((item) => item.feature === feature.id).map((item) => item.requirement),
+      ],
+    })),
+  };
+}
+
+function addPlacementsToDraft(draft: string, placed: readonly PlacedRequirement[], names: RequirementAliases): string {
+  try {
+    const value = JSON.parse(draft) as { feature_map?: { id?: unknown; requirements?: unknown }[] };
+    for (const feature of value.feature_map ?? []) {
+      const extra = placed.filter((item) => item.feature === feature.id).map((item) => names.toShort(item.requirement));
+      if (extra.length > 0) {
+        feature.requirements = [...(Array.isArray(feature.requirements) ? (feature.requirements as unknown[]) : []), ...extra];
+      }
+    }
+    return JSON.stringify(value);
+  } catch {
+    return draft;
+  }
 }
 
 function persistenceViolation(error: unknown): ArchitectureViolation {
@@ -406,7 +555,7 @@ export const SYSTEM_ARCHITECT_SCHEMA_GUIDE = [
   '  "topology": { "directories": ["src/core"], "packages": [{ "name": "app-web", "path": ".", "runtime": "browser" }] },',
   '  "stack": [{ "name": "TypeScript", "version": "5", "boundary": "text" }],',
   '  "auth": { "model": "text", "tenant": "text", "session": "text", "contract_id": "contract:auth-session" },',
-  '  "feature_map": [{ "id": "F-Feature", "title": "text", "depends_on": [], "requirements": ["REQ-ID"], "owns": ["entity:Name"] }],',
+  '  "feature_map": [{ "id": "F-Feature", "title": "text", "depends_on": [], "requirements": ["R1", "R7"], "owns": ["entity:Name"] }],',
   '  "seams": [{ "id": "seam:a-b", "from": "F-A", "to": "F-B", "contract_id": "contract:name" }],',
   '  "diagrams": [{ "id": "diagram:context", "kind": "context", "source": "flowchart LR\\n  A[User] --> B[App]" }],',
   '  "adrs": [{ "id": "adr:id", "title": "text", "choice": "text", "justified_by": ["<supplied decision or research id>"] }],',
@@ -623,14 +772,36 @@ export function buildSynthesisInput(input: SynthesisInput): string {
 }
 
 /** The volatile repair turn: violations plus a request for a patch, never the draft itself. */
-export function buildRepairInstruction(violations: readonly ArchitectureViolation[], repairPass: number): string {
+export function buildRepairInstruction(
+  violations: readonly ArchitectureViolation[],
+  repairPass: number,
+  skeleton: SystemSkeleton | null = null,
+): string {
+  const wrongName = violations.some((item) => NAME_CODES.has(item.code));
   return [
     `repair pass ${repairPass} of ${MAX_REPAIR_PASSES}`,
     `violations: ${JSON.stringify(violations)}`,
+    ...(wrongName && skeleton !== null
+      ? [
+          `allowed names: ${JSON.stringify({
+            features: skeleton.feature_map.map((item) => item.id),
+            entities: skeleton.entities.map((item) => item.id),
+            contracts: skeleton.contracts.map((item) => item.id),
+          })}`,
+        ]
+      : []),
     'Reply with ONLY one JSON object { "patch": [ ... ] } holding RFC 6902 operations (add, remove, replace, move, copy, test) against your previous architecture JSON (the last full draft in this conversation).',
     "Touch only the paths the violations name. Do not resend the architecture and do not shrink or degrade anything that is already valid.",
   ].join("\n");
 }
+
+const NAME_CODES: ReadonlySet<string> = new Set([
+  "dangling_ref",
+  "flow_step_unresolved",
+  "screen_call_unresolved",
+  "column_reference_unknown",
+  "dual_owner",
+]);
 
 function buildPatchRetryInstruction(reason: string): string {
   return [
@@ -664,27 +835,3 @@ function isJsonObject(text: string): boolean {
     return false;
   }
 }
-
-type RepairOutcome = { readonly kind: "draft"; readonly draft: string } | { readonly kind: "failed"; readonly reason: string };
-
-/** Applies a patch-shaped response to the base draft; anything else is passed through as a full draft. */
-export function applyRepairResponse(raw: string, baseDraft: string): RepairOutcome {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return { kind: "draft", draft: raw };
-  }
-  const isPatchShaped =
-    Array.isArray(value) ||
-    (typeof value === "object" && value !== null && "patch" in value && !("components" in value));
-  if (!isPatchShaped) return { kind: "draft", draft: raw };
-  try {
-    const ops = parsePatchResponse(value);
-    return { kind: "draft", draft: JSON.stringify(applyJsonPatch(JSON.parse(baseDraft) as unknown, ops)) };
-  } catch (error) {
-    const reason = error instanceof JsonPatchError ? error.message : error instanceof Error ? error.message : String(error);
-    return { kind: "failed", reason };
-  }
-}
-

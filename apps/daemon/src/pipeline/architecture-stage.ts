@@ -615,7 +615,7 @@ export class ArchitectureStage {
       // Without the v3 tables the conversation is kept in memory for the length of the run.
       const memory: ConversationMessage[] = [];
       const profileFor = (request: ArchitectModelRequest) =>
-        request.kind === "repair"
+        request.kind === "repair" || request.kind === "placement"
           ? ({ kind: "patch_repair" } as const)
           : ({ kind: "architecture", criticality: "critical", retryAttempt: request.repairPass } as const);
       const instructionFor = (request: ArchitectModelRequest): string =>

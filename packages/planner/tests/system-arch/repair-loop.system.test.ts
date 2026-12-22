@@ -50,9 +50,8 @@ describe("bounded architecture repair", () => {
     expect(result.accepted).toBe(false);
     expect(result.repairPasses).toBe(2);
     expect(result.diagnostic?.contractId).toBe("system-architect@1");
-    expect(result.diagnostic?.violations.map((item) => item.code)).toEqual(
-      expect.arrayContaining(["orphan_requirements", "invalid_mermaid"]),
-    );
-    expect(result.diagnostic?.message).toMatch(/orphan_requirements: \['REQ-14', 'REQ-19', 'REQ-22'\]/);
+    // Since EF_BACKEND_PLAN N3, left-over requirements are placed by EF; the broken diagram still fails the run.
+    expect(result.diagnostic?.violations.map((item) => item.code)).toEqual(["invalid_mermaid"]);
+    expect(result.placedByEf?.map((item) => item.requirement).sort()).toEqual([...ORPHANS].sort());
   });
 });

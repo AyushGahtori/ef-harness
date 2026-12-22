@@ -1,3 +1,4 @@
+import { type DraftCleanups, normalizeArchitectDraft } from "./draft-normalize.js";
 import {
   type ArchitectureViolation,
   type OpenQuestionSpec,
@@ -44,7 +45,7 @@ export const TOUCHES_TAGS = [
 const TOUCHES = new Set<string>(TOUCHES_TAGS);
 
 export type ArchitectParse =
-  | { readonly kind: "skeleton"; readonly skeleton: SystemSkeleton }
+  | { readonly kind: "skeleton"; readonly skeleton: SystemSkeleton; readonly cleanups?: DraftCleanups }
   | { readonly kind: "blocked"; readonly violations: readonly ArchitectureViolation[] }
   | { readonly kind: "invalid"; readonly violations: readonly ArchitectureViolation[] };
 
@@ -67,14 +68,15 @@ export function parseArchitectOutput(raw: string): ArchitectParse {
     return parseBlocked(value);
   }
   const errors: string[] = [];
-  const skeleton = readSkeleton(value, errors);
+  const cleaned = normalizeArchitectDraft(value);
+  const skeleton = readSkeleton(cleaned.value, errors);
   if (!skeleton || errors.length > 0) {
     return {
       kind: "invalid",
       violations: [violation("schema_invalid", errors.join("; ") || "system-architect@1 output is invalid")],
     };
   }
-  return { kind: "skeleton", skeleton };
+  return { kind: "skeleton", skeleton, cleanups: cleaned.cleanups };
 }
 
 export function countSkeletonWords(skeleton: SystemSkeleton): number {

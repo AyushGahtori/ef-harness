@@ -1,4 +1,5 @@
 import { JsonPatchError, applyJsonPatch, parsePatchResponse } from "@ef-harness/shared-contracts";
+import { unwrapReply } from "./repair-response.js";
 import { productDecisions } from "./product-decisions.js";
 
 /** Bump when the guide or the section list changes. */
@@ -266,7 +267,7 @@ async function askSection(
         continue;
       }
       try {
-        base = applyJsonPatch(base, parsePatchResponse(response)) as Record<string, unknown>;
+        base = applyJsonPatch(base, parsePatchResponse(unwrapReply(response))) as Record<string, unknown>;
       } catch (error) {
         verdict = { problems: [`the patch was rejected: ${error instanceof JsonPatchError ? error.message : String(error)}`] };
         continue;

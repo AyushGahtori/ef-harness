@@ -93,14 +93,18 @@ describe("architect repair by patch", () => {
     expect(model.calls.map((call) => call.kind)).toEqual(["synthesis", "repair"]);
   });
 
-  it("keeps two repair passes as the cap (spec: at most 2 targeted repair passes)", async () => {
+  // Changed for EF_BACKEND_PLAN N3/N4: a repair that stops helping ends after two passes, and requirements
+  // still left without a feature are then placed by EF instead of failing the run.
+  it("stops after two passes that change nothing, then places the left-over requirements", async () => {
     const broken = kitchenJson({ omitRequirements: ORPHANS });
     const noop = JSON.stringify({ patch: [] });
     const { model, result } = run([broken, noop, noop]);
     const outcome = await result;
-    expect(outcome.accepted).toBe(false);
+    expect(outcome.accepted).toBe(true);
     expect(outcome.repairPasses).toBe(2);
-    expect(model.calls).toHaveLength(3);
+    // The draft, two patches, and one placement call (which here gets no answer and falls back to shared words).
+    expect(model.calls.filter((call) => call.kind === "repair")).toHaveLength(2);
+    expect(outcome.placedByEf?.map((item) => item.requirement).sort()).toEqual([...ORPHANS].sort());
     expect(kitchenSkeleton().feature_map).toHaveLength(4);
   });
 });

@@ -147,19 +147,20 @@ describe("requirement references in the architect's skeleton", () => {
     store = undefined;
   });
 
-  it("names a feature's citation of an unsupplied requirement and repairs it", async () => {
+  // Changed for EF_BACKEND_PLAN N3: an invented requirement name is removed and noted, with no repair call.
+  it("removes a feature's citation of an unsupplied requirement and notes it", async () => {
     store = openArchitectureStore();
     const draft = JSON.parse(kitchenJson()) as { feature_map: { requirements: string[] }[] };
     draft.feature_map[0]?.requirements.push("REQ-99");
-    const model = new FakeModelAdapter([JSON.stringify(draft), kitchenJson()]);
+    const model = new FakeModelAdapter([JSON.stringify(draft)]);
     const result = await new SystemArchitectureSynthesizer({ model, store, now: () => 1_700_000_000_000 }).synthesize(
       kitchenInput(),
     );
 
     expect(result.accepted).toBe(true);
-    expect(result.repairPasses).toBe(1);
-    const dangling = model.calls[1]?.violations.find((item) => item.code === "dangling_ref");
-    expect(dangling?.message).toMatch(/REQ-99/);
+    expect(result.repairPasses).toBe(0);
+    expect(result.droppedRequirementRefs).toEqual(["REQ-99"]);
+    expect(result.lastDraftRaw).not.toContain("REQ-99");
   });
 
   it("accepts a deferred requirement that no feature cites", async () => {

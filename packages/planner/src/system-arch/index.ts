@@ -16,6 +16,8 @@ export {
   buildSynthesisInput,
   graphContradictionEngine,
 } from "./synthesizer.js";
+export { applyRepairResponse, unwrapDraft, unwrapReply } from "./repair-response.js";
+export { normalizeArchitectDraft } from "./draft-normalize.js";
 export type { SynthesizerOptions } from "./synthesizer.js";
 export {
   MAX_REPAIR_PASSES,

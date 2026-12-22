@@ -47,10 +47,13 @@ describe("architect WP14 keys", () => {
     expect(parsed.skeleton.screens).toBeUndefined();
   });
 
-  it("still rejects an unknown top-level key, and accepts a draft with the WP14 keys", () => {
+  // Changed for EF_BACKEND_PLAN N2: an unknown key is removed and counted, it no longer rejects the draft.
+  it("removes an unknown top-level key, and accepts a draft with the WP14 keys", () => {
     const withExtra = JSON.parse(kitchenJson()) as Record<string, unknown>;
     withExtra.unknown_key = "x";
-    expect(parseArchitectOutput(JSON.stringify(withExtra)).kind).toBe("invalid");
+    const cleaned = parseArchitectOutput(JSON.stringify(withExtra));
+    expect(cleaned).toMatchObject({ kind: "skeleton", cleanups: { removed_unknown_key: 1 } });
+    expect(cleaned.kind === "skeleton" && "unknown_key" in cleaned.skeleton).toBe(false);
     expect(parseArchitectOutput(kitchenJson()).kind).toBe("skeleton");
   });
 

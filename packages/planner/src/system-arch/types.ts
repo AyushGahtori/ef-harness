@@ -2,8 +2,11 @@ export const PHASE0_FOUNDATION = "phase0-foundation";
 
 export const WORD_BUDGET = 12_000;
 
-/** Spec: IMPLEMENTATION_TASKS.md, bounded automated repair loop, "at most 2 targeted repair passes". */
-export const MAX_REPAIR_PASSES = 2;
+/**
+ * The bounded repair loop. Two passes always run; a third and fourth run only while the number of issues
+ * keeps going down (EF_BACKEND_PLAN.md N4, which replaces the earlier cap of two).
+ */
+export const MAX_REPAIR_PASSES = 4;
 
 export const VIOLATION_CODES = [
   "dangling_ref",
@@ -415,13 +418,17 @@ export interface SynthesisResult {
   readonly diagnostic: StructuredDiagnostic | null;
   readonly refusal: ConflictRefusal | null;
   readonly lastDraftRaw?: string;
+  /** Requirements EF put into a feature itself, because the model left them out. */
+  readonly placedByEf?: readonly { readonly requirement: string; readonly feature: string }[];
+  /** Requirement names the model invented; they were removed. */
+  readonly droppedRequirementRefs?: readonly string[];
 }
 
 /**
  * `synthesis` starts the conversation (or re-seeds it from a given draft), `repair` asks for a JSON Patch
  * against the last full draft, `regenerate` asks for one complete corrected draft after patches failed.
  */
-export type ArchitectRequestKind = "synthesis" | "repair" | "regenerate";
+export type ArchitectRequestKind = "synthesis" | "repair" | "regenerate" | "placement";
 
 export interface ArchitectModelRequest {
   readonly attempt: string;
