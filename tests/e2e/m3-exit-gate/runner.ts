@@ -68,7 +68,8 @@ export class M3ParallelBenchmarkRunner {
       }));
       const merges = await landFeatures(dir, features);
       const viewsTracked = trackedViews(dir);
-      const plaintext = ["sk", "_live_", "m3"].join("");
+      // A test-mode key: the vault refuses to hold a live one.
+      const plaintext = ["sk", "_test_", "m3"].join("");
       await storeWithRealVault(path.join(dir, "secrets"), "PROVIDER_TOKEN", plaintext);
       const secretsFound = scanTreeForSecrets(dir);
       const prompts = buildWorkerPrompts(

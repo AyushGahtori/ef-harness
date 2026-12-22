@@ -12,7 +12,7 @@ import {
 } from "@ef-harness/db";
 import { NamedPipeServer, SessionTokenStore } from "@ef-harness/ipc";
 import { WorktreeSlotManager as GitWorktreeSlotManager } from "@ef-harness/git-engine";
-import { CommandDeniedError, HarnessRunEngine, WindowsJobManager } from "@ef-harness/sandbox";
+import { CommandDeniedError, WindowsJobManager } from "@ef-harness/sandbox";
 import {
   ServiceProviderRegistry,
   SqliteEnvProcessStore,
@@ -29,6 +29,8 @@ import {
   type CleanVerifierDeps,
 } from "@ef-harness/verifier";
 import { createHarnessDaemon } from "@ef-harness/daemon";
+import { uniquePipe } from "../../../packages/test-kit/src/temp.js";
+import { createCheckSandbox } from "../../../apps/daemon/src/execution/acceptance-checks.js";
 
 export interface KitchenStatement {
   run(...args: readonly unknown[]): unknown;
@@ -178,10 +180,7 @@ export async function exerciseRealM1(temp: string, state: KitchenSql): Promise<v
     supports: () => false,
     collect: () => Promise.resolve([]),
   });
-  const engine = new HarnessRunEngine({
-    artifactRoot: path.join(temp, "run-artifacts"),
-    telemetryDbPath: path.join(temp, "run-telemetry.db"),
-  });
+  const { engine } = createCheckSandbox({ dataDir: temp, projectId: "kitchen" });
   try {
     await engine.executeSandboxedCommand({
       attemptId: "m1-kitchen-probe",
@@ -242,7 +241,7 @@ export async function exerciseRealM1(temp: string, state: KitchenSql): Promise<v
   const profile = path.join(temp, "daemon-profile");
   const daemon = createHarnessDaemon({
     profileDir: profile,
-    pipePath: path.join(profile, "harnessd.sock"),
+    pipePath: uniquePipe("m1"),
     daemonVersion: "0.0.0",
     sandboxTier: "C",
     idleMs: 60_000,
@@ -256,7 +255,7 @@ export async function exerciseRealM1(temp: string, state: KitchenSql): Promise<v
   await daemon.shutdown("rpc");
   const tokenStore = new SessionTokenStore({ directory: path.join(temp, "ipc-token") });
   const pipe = new NamedPipeServer({
-    pipePath: path.join(temp, "ipc.sock"),
+    pipePath: uniquePipe("m1-ipc"),
     tokenStore,
     daemonVersion: "0.0.0",
   });

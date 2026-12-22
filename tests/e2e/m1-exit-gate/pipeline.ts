@@ -1209,7 +1209,8 @@ export async function runM1ExitGate(): Promise<ExitGateResult> {
       avgVerificationMs,
     };
   } catch (error) {
-    fs.rmSync(temp, { recursive: true, force: true });
+    // A cleanup that fails must not replace the error that says why the run failed.
+    try { fs.rmSync(temp, { recursive: true, force: true }); } catch { /* left for the system to clear */ }
     throw error;
   }
 }
