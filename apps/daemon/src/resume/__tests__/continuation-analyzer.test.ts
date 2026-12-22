@@ -351,3 +351,38 @@ describe("analyzeProjectContinuation", () => {
     ]);
   });
 });
+
+// EF_BACKEND_PLAN N7: the finished design lives in the database; its exported files are only a copy.
+describe("a finished plan whose files were deleted", () => {
+  it("stays at architecture 100% and plan 100%, so nothing is redesigned", () => {
+    const workspaceDir = tempDir("no-plan-files");
+    const stateDb = makeMockStateDb({
+      nodes: [
+        { id: "F-Tasks", kind: "feature", fields: { arch_role: "feature" } },
+        { id: "contract:tasks", kind: "contract", fields: {} },
+      ],
+      meta: {
+        skeleton_locked: "true",
+        pipeline_plan_snapshot: makePlanSnapshot(
+          [{ id: "F-Tasks", title: "Tasks" }],
+          [{ taskId: "T-1", featureId: "F-Tasks", writeScope: ["src/tasks.ts"] }],
+        ),
+      },
+    });
+
+    const report = analyzeProjectContinuation({
+      projectId: "p",
+      workItemId: "wi-1",
+      title: "todo",
+      phase: "plan_ready",
+      workspaceDir,
+      stateDbPath: path.join(workspaceDir, "state.db"),
+      stateDb,
+    });
+
+    expect(report.architecturePct).toBe(100);
+    expect(report.planningPct).toBe(100);
+    expect(report.strategy).toBe("continue_coding");
+    expect(report.stats.hasArchitectureMd).toBe(false);
+  });
+});

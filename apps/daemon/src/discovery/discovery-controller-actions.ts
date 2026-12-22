@@ -118,7 +118,26 @@ export async function answer(
     const initialDepth = self.buildDepthRuntime(runtime, initialCatalog, "", threadId);
 
     let answeredText = "";
-    if (selectedIds.includes("use_recommended_default")) {
+    if (selectedIds.includes("keep_answer") && freeText.length === 0) {
+      // "Keep my answer" changes nothing but the mark that it was being checked.
+      const change = runtime.discovery.repo.allocateChangeSet({
+        origin: "chat",
+        author: "developer",
+        summary: `Kept the answer for ${decision.fields.criterion}`,
+      });
+      const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+      const { being_checked: checked, ...kept } = fresh.fields;
+      runtime.discovery.repo.updateDecision({
+        id: fresh.id,
+        title: fresh.title,
+        text: fresh.text,
+        fields: { ...kept, ...(checked !== undefined ? { kept_after_check: checked } : {}) },
+        changeSetId: change.id,
+        rev: change.rev,
+        expectedVersion: fresh.version,
+      });
+      answeredText = `Kept your answer for ${decision.title}`;
+    } else if (selectedIds.includes("use_recommended_default")) {
       const rec = initialDepth.stages.recommendationFor(decision.fields.criterion);
       if (rec.kind === "option") {
         self.applyDelegatedSettlement(
@@ -133,9 +152,11 @@ export async function answer(
         throw new Error(`No safe recommended default exists for ${decision.fields.criterion}.`);
       }
     } else {
-      const resolvedValue = resolveAnswerValue(cardItem, selectedIds, freeText);
+      // A typed answer replaces the old one even when the "keep" button was still selected.
+      const chosen = selectedIds.filter((id) => id !== "keep_answer");
+      const resolvedValue = resolveAnswerValue(cardItem, chosen, freeText);
       answeredText = resolvedValue;
-      const selectedOptionId = selectedIds[0];
+      const selectedOptionId = chosen[0];
       if (threadId !== null) runtime.discovery.repo.claimLegacyTurns(threadId);
       const turnSeq = runtime.discovery.repo.countTurns() + 1;
       const turnId = `turn-${String(turnSeq).padStart(4, "0")}`;
@@ -161,12 +182,13 @@ export async function answer(
         end: resolvedValue.length,
         quote: resolvedValue,
       };
+      const { being_checked: _checked, ...previousFields } = fresh.fields;
       runtime.discovery.repo.updateDecision({
         id: fresh.id,
         title: fresh.title,
         text: resolvedValue,
         fields: {
-          ...fresh.fields,
+          ...previousFields,
           status: "settled",
           basis: "explicit",
           value: resolvedValue,

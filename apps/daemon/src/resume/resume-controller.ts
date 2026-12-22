@@ -1,4 +1,5 @@
 import path from "node:path";
+import { rewritePlanFiles } from "./rewrite-plan-files.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
 import type { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime, ProjectRuntimeManager } from "../project/project-runtime.js";
@@ -283,6 +284,23 @@ export class ResumeController {
       };
     }
 
+    // N7: write missing plan files again from the database. No model call and no cost.
+    let restoredNote = "";
+    if (!audit.stats.hasArchitectureMd || !audit.stats.hasMasterPlanMd) {
+      try {
+        const written = rewritePlanFiles({
+          stateDb: runtime.stateDb,
+          workspaceDir: runtime.workspaceDir,
+          workItemId: runtime.workItemId,
+        });
+        if (written.length > 0) {
+          restoredNote = `The plan files were missing. EF wrote ${String(written.length)} of them again. Nothing was redesigned.\n`;
+        }
+      } catch (error) {
+        restoredNote = `The plan files are missing and could not be written again: ${errorText(error)}\n`;
+      }
+    }
+
     // Strategy 1 & 2: Missing (0%) or Partial (1-99% / unmapped code) architecture
     if (audit.strategy === "full_architecture" || audit.strategy === "complete_partial_architecture") {
       if (audit.stats.settledDecisions === 0) {
@@ -300,21 +318,26 @@ export class ResumeController {
         };
       }
       const isPartial = audit.strategy === "complete_partial_architecture";
+      const unmapped = audit.codeMapping.unmappedCodeFiles.length;
       this.hooks.onProgress?.(
         "architecture",
         isPartial
-          ? `Preserving ${audit.stats.settledDecisions} settled decisions and completing missing architecture slices (${audit.architecturePct}% → 100%)...`
+          ? `Continuing the architecture (${audit.architecturePct}% done), keeping your ${audit.stats.settledDecisions} answers...`
           : `Synthesizing full architecture from ${audit.stats.settledDecisions} settled decisions...`,
       );
       void this.pipeline
         .resumeFromCheckpoint({
           useCheckpoints: true,
           fromStage: "architecture",
-          resetFromStage: true,
+          // An unfinished design keeps its last draft. A finished one is designed again only to take in
+          // code it does not cover; the stage refuses a result that loses features.
+          resetFromStage: !isPartial || audit.stats.skeletonLocked,
           useArchitectureDraftRepair: isPartial,
           contextBundleInjection: audit.contextBrief,
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          this.hooks.onProgress?.("architecture", `Could not continue the architecture: ${errorText(error)}`);
+        });
       return {
         ok: true,
         started: true,
@@ -322,7 +345,9 @@ export class ResumeController {
         nextStage: "architecture",
         audit,
         message: isPartial
-          ? `Detected partial architecture (${audit.architecturePct}% complete${audit.codeMapping.unmappedCodeFiles.length > 0 ? `, ${audit.codeMapping.unmappedCodeFiles.length} unmapped code file(s)` : ""}). Mapping existing code to architecture and completing only the missing slices now.\n${auditReportBlock}`
+          ? audit.stats.skeletonLocked
+            ? `${restoredNote}${String(unmapped)} code file(s) are not in the design yet. Designing again with them included; your current design is replaced only if nothing is lost.\n${auditReportBlock}`
+            : `${restoredNote}The architecture is not finished (${audit.architecturePct}%). Continuing from the last draft.\n${auditReportBlock}`
           : `Architecture is missing (0%). Starting full architecture & planning from your ${audit.stats.settledDecisions} settled decisions${audit.codeMapping.totalCodeFiles > 0 ? ` and ${audit.codeMapping.totalCodeFiles} existing code files` : ""}.\n${auditReportBlock}`,
       };
     }
@@ -340,14 +365,16 @@ export class ResumeController {
           useArchitectureDraftRepair: true,
           contextBundleInjection: audit.contextBrief,
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          this.hooks.onProgress?.("planning", `Could not continue planning: ${errorText(error)}`);
+        });
       return {
         ok: true,
         started: true,
         strategy: audit.strategy,
         nextStage: "planning",
         audit,
-        message: `Architecture is complete (100%), planning is at ${audit.planningPct}%. Reusing locked architecture and finishing only the remaining feature plans & tasks.\n${auditReportBlock}`,
+        message: `Architecture is complete (100%), planning is at ${audit.planningPct}%. Reusing locked architecture and finishing only the remaining feature plans & tasks.\n${restoredNote}${auditReportBlock}`,
       };
     }
 
@@ -474,4 +501,8 @@ export function resetInterruptedTasks(stateDb: {
     stateDb.writer.run("UPDATE task_runtime SET state = 'READY', holder_attempt = NULL WHERE task = ?", [task]);
   }
   return { kept, resetIds };
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

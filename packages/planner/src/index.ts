@@ -67,6 +67,7 @@ export {
   FakeModelAdapter,
   MAX_REPAIR_PASSES,
   PHASE0_FOUNDATION,
+  VIOLATION_CODES,
   SkeletonLockEnforcer,
   SystemArchitectureSynthesizer,
   WORD_BUDGET,

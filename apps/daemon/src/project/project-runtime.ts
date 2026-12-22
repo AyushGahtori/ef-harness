@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { restoreErasedAnswers } from "../discovery/restore-erased-answers.js";
 import fs from "node:fs";
 import path from "node:path";
 import { dependencyStoreRootOf, removeWarmPool } from "@ef-harness/planner";
@@ -830,6 +831,20 @@ export class ProjectRuntimeManager {
     return readActiveCard(handle.stateDb);
   }
 
+  /** Puts back answers an earlier version emptied, and drops the question that asked about them (N6). */
+  private restoreAnswers(handle: InternalProjectHandle): void {
+    try {
+      const restored = restoreErasedAnswers(handle.discovery.repo, handle.stateDb);
+      if (restored.length === 0) return;
+      const card = readActiveCard(handle.stateDb) as Partial<QuestionCard> | null;
+      if (card?.batchId?.startsWith("reopen-arch-") && card.questions?.every((item) => restored.includes(item.decisionId))) {
+        handle.stateDb.setMeta(META_ACTIVE_CARD, JSON.stringify(null));
+      }
+    } catch {
+      // A project must still open when its answers cannot be checked.
+    }
+  }
+
   /** Clear all persisted state, turns, decisions, plans, and telemetry for the active session, keeping workspace and keys. */
   resetActiveSession(): ActiveProjectRuntime {
     this.assertOpen();
@@ -1084,6 +1099,7 @@ export class ProjectRuntimeManager {
         drafts,
       };
       this.openHandles.set(input.projectId, handle);
+      this.restoreAnswers(handle);
       return handle;
     } catch (error) {
       if (ownsTelemetryDb) {
@@ -1247,7 +1263,7 @@ type GraphTurnRow = Parameters<KnowledgeGraphRepo["insertTurn"]>[0];
 type GraphOperationRow = Parameters<KnowledgeGraphRepo["insertOperation"]>[0];
 type GraphCountableTable = Parameters<KnowledgeGraphRepo["countRows"]>[0];
 
-class StateDbKnowledgeGraph implements KnowledgeGraphRepo {
+export class StateDbKnowledgeGraph implements KnowledgeGraphRepo {
   constructor(private readonly conn: SqliteConnection) {}
 
   transaction<T>(work: () => T): T {

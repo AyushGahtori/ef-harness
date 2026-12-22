@@ -522,6 +522,7 @@ export async function executePipeline(
             : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
+        keepExistingFeatures: dev.bundleText.length > 0,
         ...(dev.useDraftRepair &&
         cachedArchitecture?.lastDraftRaw &&
         !cachedArchitecture.lastDraftRaw.includes("[redacted-key]")
@@ -572,16 +573,15 @@ export async function executePipeline(
       self.noteDevFailure(dev, "architecture", target.message);
       return self.failPipeline(stateDb, projectId, workItemId, "architecture", target.message);
     }
-    const reason = summarizeIssueMessage(
-      archResult.issues[0]?.message ??
-        `Architecture check reopened discovery (${archResult.reason}).`,
-    );
-    const card = buildArchReopenQuestionCard(
-      target.decisionId,
-      target.criterionId,
-      reason,
-      self.now(),
-    );
+    const card = buildArchReopenQuestionCard(runtime, target, self.now());
+    const reason = card.questions[0]!.text;
+    // A question the user already answered with "keep my answer" is not asked again.
+    const answered = runtime.discovery.repo.getDecision(target.decisionId);
+    if (answered?.fields.kept_after_check === reason) {
+      const message = "The design still disagrees with an answer you chose to keep. Retry, or change that answer.";
+      self.noteDevFailure(dev, "architecture", message);
+      return self.failPipeline(stateDb, projectId, workItemId, "architecture", message);
+    }
     return self.reopenDiscovery(
       runtime,
       "architecture",

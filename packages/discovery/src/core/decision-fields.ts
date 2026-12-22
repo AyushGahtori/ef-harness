@@ -40,6 +40,10 @@ export interface DecisionFields {
   readonly question_id?: string;
   readonly options?: readonly string[];
   readonly options_version?: number;
+  /** A later step asked about this settled answer; the answer stays until the user replies. */
+  readonly being_checked?: string;
+  /** The question the user answered with "keep my answer", so it is not asked again. */
+  readonly kept_after_check?: string;
   readonly acceptance_examples?: readonly string[];
   readonly evidence?: readonly EvidenceSpan[];
   readonly needs_confirmation?: boolean;

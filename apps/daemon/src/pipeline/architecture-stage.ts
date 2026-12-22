@@ -114,6 +114,8 @@ export interface ArchitectureStageInput {
   readonly model?: ArchitectModelPort;
   readonly initialDraftRaw?: string;
   readonly initialViolations?: SynthesisInput["initialViolations"];
+  /** Set on a continuation: a design that drops a saved feature is refused and the saved one stays. */
+  readonly keepExistingFeatures?: boolean;
 }
 
 export interface ArchitectureStageAccepted {
@@ -291,15 +293,10 @@ export class ArchitectureStage {
         const isUserConflict =
           synthesis.refusal?.reason === "unresolved_contradictions" ||
           allViolations.some((v) => v.code === "unresolved_contradictions");
-        const isMissingDecision = allViolations.some((v) => v.code === "blocked");
-        const isInternalSynthesisError =
-          !isUserConflict &&
-          !isMissingDecision &&
-          ((!synthesis.accepted &&
-            synthesis.violations.length > 0 &&
-            synthesis.violations.every((v) => v.code === "schema_invalid" || v.code === "over_word_budget")) ||
-            allViolations.length === 0 ||
-            allViolations.every((v) => v.code === "schema_invalid" || v.code === "over_word_budget"));
+        // N5: the user is asked in three cases only. Everything else is EF's own failure.
+        const isMissingDecision = allViolations.some((v) => v.code === "blocked" && v.ids.length > 0);
+        const isRewrite = allViolations.some((v) => v.code === "brownfield_rewrite");
+        const isInternalSynthesisError = !isUserConflict && !isMissingDecision && !isRewrite;
 
         this.onLog?.("warn", "architecture synthesis rejected", {
           projectId,
@@ -364,6 +361,28 @@ export class ArchitectureStage {
       const nodes = completed.nodes;
       if (completed.added.length > 0) {
         this.onLog?.("info", "architecture.contracts.completed", { count: completed.added.length });
+      }
+
+      const lost = input.keepExistingFeatures === true ? this.featuresThatWouldBeLost(nodes) : [];
+      if (lost.length > 0) {
+        const message = `The new design would drop ${String(lost.length)} feature(s): ${lost.join(", ")}. Your existing design was kept.`;
+        this.onLog?.("warn", "architecture.replacement.refused", { projectId, revisionId, lost });
+        return {
+          status: "failed",
+          accepted: false,
+          projectId,
+          revisionId,
+          reason: "synthesis_failed",
+          message,
+          issues: [],
+          violations: [],
+          nodes,
+          edges,
+          synthesis,
+          gateReport,
+          lockedSkeleton: null,
+          canvasRevision: null,
+        };
       }
 
       try {
@@ -674,6 +693,18 @@ export class ArchitectureStage {
       };
     }
     throw new Error("ArchitectureStage requires either an ArchitectModelPort or a ModelGateway.");
+  }
+
+  /** Titles of saved features that have no counterpart, by id or title, in the new design. */
+  private featuresThatWouldBeLost(nodes: readonly SystemArchGraphNode[]): string[] {
+    const saved = this.stateDb.writer.all(
+      "SELECT id, title FROM nodes WHERE kind = 'feature' AND status = 'active' AND id <> 'phase0-foundation'",
+    ) as readonly { id?: unknown; title?: unknown }[];
+    const features = nodes.filter((node) => node.kind === "feature");
+    const known = new Set(features.flatMap((node) => [node.id, node.title.toLowerCase()]));
+    return saved
+      .filter((row) => !known.has(String(row.id)) && !known.has(String(row.title).toLowerCase()))
+      .map((row) => String(row.title));
   }
 
   private preflightDiscoveryIssues(): {

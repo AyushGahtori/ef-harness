@@ -321,16 +321,14 @@ export function analyzeProjectContinuation(input: ContinuationAuditInput): Conti
   // 1. Architecture coverage score & exact gaps
   const architectureGaps: string[] = [];
   let archScore = 0;
+  // From the database only: a deleted or moved plan file is a missing export, never missing work (N7).
   if (nodeCounts.archFeatureNodes > 0 || archCheckpointAccepted !== null) archScore += 30;
   else architectureGaps.push("No architecture feature graph nodes synthesized yet.");
 
-  if (skeletonLocked) archScore += 25;
+  if (skeletonLocked) archScore += 50;
   else architectureGaps.push("Architecture skeleton is not locked yet (may still be partial or failed consistency gate).");
 
-  if (hasArchitectureMd) archScore += 25;
-  else architectureGaps.push("Missing `.ef-harness/plans/ARCHITECTURE.md` on disk.");
-
-  if (nodeCounts.archContractNodes > 0 || hasArchitectureMd) archScore += 10;
+  if (nodeCounts.archContractNodes > 0 || skeletonLocked) archScore += 10;
   else architectureGaps.push("No architecture contracts/entities recorded in graph.");
 
   if (archScore === 0) {
@@ -365,14 +363,16 @@ export function analyzeProjectContinuation(input: ContinuationAuditInput): Conti
     if (expectedArchFeatures > 0 && plannedFeatures < expectedArchFeatures) {
       planningGaps.push(`Only ${plannedFeatures}/${expectedArchFeatures} architecture features have plans.`);
     }
-    if (hasMasterPlanMd || persistedPlan.status === "ready") pScore += 20;
+    const planReady = persistedPlan.status === "ready";
+    if (planReady || hasMasterPlanMd) pScore += 20;
     else planningGaps.push("Missing finalized `master-plan.md` / ready plan snapshot.");
 
     if (plannedTasks > 0) {
       pScore += 20;
-      const briefRatio = taskBriefsOnDisk > 0 ? Math.min(1, taskBriefsOnDisk / plannedTasks) : 0;
+      // A ready plan in the database has its task briefs there; the files are only an export of them.
+      const briefRatio = planReady ? 1 : Math.min(1, taskBriefsOnDisk / plannedTasks);
       pScore += briefRatio * 20;
-      if (taskBriefsOnDisk < plannedTasks) {
+      if (briefRatio < 1) {
         planningGaps.push(`Task briefs on disk: ${taskBriefsOnDisk}/${plannedTasks} (${plannedTasks - taskBriefsOnDisk} missing).`);
       }
     } else {

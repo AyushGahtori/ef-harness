@@ -22,6 +22,7 @@ export type { SynthesizerOptions } from "./synthesizer.js";
 export {
   MAX_REPAIR_PASSES,
   PHASE0_FOUNDATION,
+  VIOLATION_CODES,
   WORD_BUDGET,
   violation,
 } from "./types.js";

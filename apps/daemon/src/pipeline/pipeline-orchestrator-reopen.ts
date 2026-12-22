@@ -23,22 +23,17 @@ export function reopenDiscovery(
     (explicitDecisionId ? runtime.discovery.repo.getDecision(explicitDecisionId) : null) ??
     runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, criterionId);
   if (decision && decision.fields.status === "settled") {
+    // The answer stays as it is until the user answers the new question; only a mark is added.
     const change = runtime.discovery.repo.allocateChangeSet({
       origin: "planner",
       author: stage,
-      summary: `Reopen ${criterionId} from ${stage}`,
+      summary: `Check ${criterionId} from ${stage}`,
     });
-    const nextFields = { ...decision.fields };
-    delete (nextFields as Record<string, unknown>).basis;
     runtime.discovery.repo.updateDecision({
       id: decision.id,
       title: decision.title,
       text: decision.text,
-      fields: {
-        ...nextFields,
-        status: questionCard.questions[0]?.status === "conflict" ? "conflict" : "open",
-        value: null,
-      },
+      fields: { ...decision.fields, being_checked: questionCard.questions[0]?.text ?? reason },
       changeSetId: change.id,
       rev: change.rev,
       expectedVersion: decision.version,
@@ -219,27 +214,32 @@ export function failPipeline(
 }
 
 type ArchReopenTarget =
-  | { readonly kind: "existing"; readonly decisionId: string; readonly criterionId: string }
-  | { readonly kind: "new_criterion"; readonly decisionId: string; readonly criterionId: string }
+  | { readonly kind: "existing"; readonly decisionId: string; readonly criterionId: string; readonly code: string }
+  | { readonly kind: "new_criterion"; readonly decisionId: string; readonly criterionId: string; readonly code: string }
   | { readonly kind: "internal_failure"; readonly message: string };
+
+/** The only violation codes that may turn into a question for the user. */
+export const ASK_USER_CODES: ReadonlySet<string> = new Set(["unresolved_contradictions", "blocked", "brownfield_rewrite"]);
 
 export function resolveArchReopenTarget(
   runtime: ActiveProjectRuntime,
   reopen: ArchitectureStageReopen,
   expandedSpec: ExpandedSpecArtifact,
 ): ArchReopenTarget {
-  const candidateIds: string[] = [];
-  for (const issue of reopen.issues) {
-    for (const id of issue.ids) {
-      if (id && !candidateIds.includes(id)) candidateIds.push(id);
-    }
-  }
-  for (const violation of reopen.violations) {
-    for (const id of violation.ids) {
-      if (id && !candidateIds.includes(id)) candidateIds.push(id);
-    }
-  }
+  // Only the ids a user-facing violation names itself. The list of unplaced requirements is never used.
+  const asking = [...reopen.issues, ...reopen.violations].filter((item) => ASK_USER_CODES.has(item.code));
+  const candidateIds = [...new Set(asking.flatMap((item) => item.ids).filter((id) => id.length > 0))];
+  const firstMsg = reopen.issues[0]?.message ?? `Architecture synthesis failed (${reopen.reason}).`;
+  const internal: ArchReopenTarget = { kind: "internal_failure", message: summarizeIssueMessage(firstMsg) };
+  if (asking.length === 0) return internal;
+  const code = asking[0]!.code;
 
+  const existing = (decisionId: string, criterionId: string): ArchReopenTarget => ({
+    kind: "existing",
+    decisionId,
+    criterionId,
+    code,
+  });
   for (const rawId of candidateIds) {
     const fromExpanded = expandedSpec.decisions.find(
       (d) =>
@@ -251,54 +251,25 @@ export function resolveArchReopenTarget(
     if (fromExpanded) {
       const stored =
         runtime.discovery.repo.getDecision(fromExpanded.id) ??
-        runtime.discovery.repo.findDecisionByCriterion(
-          runtime.workItemId,
-          fromExpanded.criterionId,
-        );
-      return {
-        kind: "existing",
-        decisionId: stored?.id ?? fromExpanded.id,
-        criterionId: stored?.fields.criterion ?? fromExpanded.criterionId,
-      };
+        runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, fromExpanded.criterionId);
+      return existing(stored?.id ?? fromExpanded.id, stored?.fields.criterion ?? fromExpanded.criterionId);
     }
-
-    const byNode = runtime.discovery.repo.getDecision(rawId);
-    if (byNode) {
-      return {
-        kind: "existing",
-        decisionId: byNode.id,
-        criterionId: byNode.fields.criterion,
-      };
-    }
-    const byCrit = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, rawId);
-    if (byCrit) {
-      return {
-        kind: "existing",
-        decisionId: byCrit.id,
-        criterionId: byCrit.fields.criterion,
-      };
-    }
+    const stored =
+      runtime.discovery.repo.getDecision(rawId) ??
+      runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, rawId);
+    if (stored) return existing(stored.id, stored.fields.criterion);
   }
 
-  if (reopen.reason === "missing_decision" && candidateIds.length > 0) {
-    const rawMissing = candidateIds[0]!;
-    const cleanCriterion =
-      rawMissing
-        .replace(/^(?:decision|D)[:_-]/, "")
-        .replace(/[^A-Za-z0-9._-]+/g, ".")
-        .replace(/^\.+|\.+$/g, "") || "architecture.clarification";
-    return {
-      kind: "new_criterion",
-      decisionId: `D-${cleanCriterion.replaceAll(".", "-")}`,
-      criterionId: cleanCriterion,
-    };
-  }
-
-  const firstMsg = reopen.issues[0]?.message ?? `Architecture synthesis failed (${reopen.reason}).`;
-  return {
-    kind: "internal_failure",
-    message: summarizeIssueMessage(firstMsg),
-  };
+  const named =
+    code === "brownfield_rewrite"
+      ? "architecture.rewrite_permission"
+      : (candidateIds[0] ?? "")
+          .replace(/^(?:decision|D)[:_-]/, "")
+          .replace(/[^A-Za-z0-9._-]+/g, ".")
+          .replace(/^\.+|\.+$/g, "");
+  // "The model says which decision is missing": with no name there is nothing to ask.
+  if (named.length === 0) return internal;
+  return { kind: "new_criterion", decisionId: `D-${named.replaceAll(".", "-")}`, criterionId: named, code };
 }
 
 export function summarizeIssueMessage(raw: string): string {
@@ -307,32 +278,54 @@ export function summarizeIssueMessage(raw: string): string {
   return `${collapsed.slice(0, 357)}...`;
 }
 
+function plainWords(criterionId: string): string {
+  return criterionId.replace(/[._-]+/g, " ").trim();
+}
+
+/** The question in plain words. Internal error text is never shown. */
+export function archQuestionText(code: string, subject: string, ids: readonly string[] = []): string {
+  if (code === "brownfield_rewrite") {
+    const what = ids.length > 0 ? ` (${ids.join(", ")})` : "";
+    return `The design would rebuild code you already have${what}. May EF rewrite it?`;
+  }
+  if (code === "unresolved_contradictions") {
+    return `Two of your answers about "${subject}" do not fit together. Which one is right?`;
+  }
+  return `The design needs one more decision about "${subject}". What should it be?`;
+}
+
 export function buildArchReopenQuestionCard(
-  decisionId: string,
-  criterionId: string,
-  reason: string,
+  runtime: ActiveProjectRuntime,
+  target: { readonly decisionId: string; readonly criterionId: string; readonly code: string },
   nowMs: number,
 ): DiscoveryQuestionCard {
+  const decision =
+    runtime.discovery.repo.getDecision(target.decisionId) ??
+    runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, target.criterionId);
+  const value = typeof decision?.fields.value === "string" ? decision.fields.value : "";
+  const subject = decision && decision.title !== target.criterionId ? decision.title : plainWords(target.criterionId);
+  const options =
+    value.length > 0
+      ? [{ id: "keep_answer", label: `Keep my answer: ${value}`, recommended: true }]
+      : target.code === "brownfield_rewrite"
+        ? [
+            { id: "keep_existing_code", label: "Keep the existing code", recommended: true },
+            { id: "allow_rewrite", label: "Yes, rewrite it", recommended: false },
+          ]
+        : [{ id: "ef_decides", label: "Let EF decide", recommended: true }];
   return {
     batchId: `reopen-arch-${String(nowMs)}-${crypto.randomUUID().slice(0, 6)}`,
     cursor: 0,
     status: "open",
     questions: [
       {
-        decisionId,
-        questionId: `Q-ARCH-${criterionId.replaceAll(".", "-")}`,
-        criterionId,
-        text: reason,
-        whyAsking: "Architecture synthesis detected an unresolved decision or consistency issue.",
+        decisionId: target.decisionId,
+        questionId: `Q-ARCH-${target.criterionId.replaceAll(".", "-")}`,
+        criterionId: target.criterionId,
+        text: archQuestionText(target.code, subject),
+        whyAsking: "EF cannot finish the design without this. Your other answers are kept.",
         status: "conflict",
-        options: [
-          { id: "clarify_explicit", label: "Provide clarification", recommended: true },
-          {
-            id: "use_recommended_default",
-            label: "Use recommended architecture default",
-            recommended: false,
-          },
-        ],
+        options,
         optionsVersion: 1,
         rephrased: false,
         offerDefaultOrDefer: false,
