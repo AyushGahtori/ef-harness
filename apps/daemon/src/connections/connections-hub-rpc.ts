@@ -15,6 +15,7 @@ import {
   type ReasoningEffortLevel,
   type SubscriptionCliId,
 } from "./cli-command-catalog.js";
+import { ProbeCache, type CliCard } from "./quick-catalog.js";
 import { sharedCliOutputLog } from "./cli-output-log.js";
 import { CliTurnError, runCliTurn } from "./cli-structured-turn.js";
 import {
@@ -286,14 +287,71 @@ export async function probeAllSubscriptionClis(
   );
 }
 
-export async function getConnectionsCatalogRpc(ctx: ConnectionKeyContext): Promise<Record<string, unknown>> {
+const probeCaches = new Map<string, ProbeCache<readonly LocalRuntimeSnapshot[], readonly string[]>>();
+
+function checkingCard(id: SubscriptionCliId): CliCard {
+  const spec = CLI_COMMAND_CATALOG[id];
+  return {
+    id,
+    displayName: spec.displayName,
+    provider: spec.provider,
+    billingKind: spec.billingKind,
+    billingLabel: spec.billingLabel,
+    authMode: spec.authMode,
+    requiresOptIn: spec.requiresOptIn,
+    optedIn: true,
+    policyNotice: spec.policyNotice ?? null,
+    installed: false,
+    resolvedBinary: null,
+    version: null,
+    signedIn: false,
+    authDetail: "Checking this computer…",
+    status: "checking",
+    defaultModel: spec.defaultModel,
+    models: spec.models,
+    supportedEfforts: spec.supportedEfforts,
+    defaultMaxConcurrency: spec.defaultMaxConcurrency,
+    install: spec.install,
+    loginCommandText: [spec.loginCommand.bin, ...spec.loginCommand.args].join(" "),
+    loginNote: spec.loginCommand.note,
+    probedAt: 0,
+  };
+}
+
+/** With `quick`, saved keys and routing come back at once and tool checks carry on behind the answer. */
+export async function getConnectionsCatalogRpc(
+  ctx: ConnectionKeyContext,
+  params: Record<string, unknown> = {},
+  onProbeSettled: (() => void) | null = null,
+): Promise<Record<string, unknown>> {
   const saved = listConnections(ctx);
   const copilotConnected = saved.some((c) => c.enabled && c.provider === "copilot");
-  const [clis, localModels, liveCopilotModels] = await Promise.all([
-    probeAllSubscriptionClis(ctx),
-    probeLocalRuntimes(),
-    copilotConnected ? probeGitHubCopilotModels(ctx) : Promise.resolve(DEFAULT_COPILOT_MODELS),
-  ]);
+  const copilotModels = () => (copilotConnected ? probeGitHubCopilotModels(ctx) : Promise.resolve(DEFAULT_COPILOT_MODELS));
+  let clis: readonly CliCard[];
+  let localModels: readonly LocalRuntimeSnapshot[];
+  let liveCopilotModels: readonly string[];
+  let checking: readonly string[] = [];
+  if (params.quick === true) {
+    let cache = probeCaches.get(ctx.profileDir);
+    if (!cache) probeCaches.set(ctx.profileDir, (cache = new ProbeCache()));
+    cache.onSettled = onProbeSettled;
+    const read = cache.read(
+      {
+        ids: SUBSCRIPTION_CLI_IDS,
+        placeholder: checkingCard,
+        cli: async (id) => (await probeAllSubscriptionClis(ctx, [id]))[0]!,
+        local: probeLocalRuntimes,
+        models: copilotModels,
+      },
+      params.refresh === true,
+    );
+    clis = read.clis;
+    localModels = read.local ?? [];
+    liveCopilotModels = read.models ?? DEFAULT_COPILOT_MODELS;
+    checking = read.checking;
+  } else {
+    [clis, localModels, liveCopilotModels] = await Promise.all([probeAllSubscriptionClis(ctx), probeLocalRuntimes(), copilotModels()]);
+  }
   const apiProviders = API_PROVIDER_CATALOG.map((spec) =>
     spec.id === "copilot" && liveCopilotModels.length > 0
       ? { ...spec, models: liveCopilotModels, defaultModel: liveCopilotModels.includes(spec.defaultModel) ? spec.defaultModel : liveCopilotModels[0]! }
@@ -312,6 +370,7 @@ export async function getConnectionsCatalogRpc(ctx: ConnectionKeyContext): Promi
     cliLogs,
     geminiOptIn: isGeminiOptedIn(ctx),
     platform: process.platform,
+    checking,
   };
 }
 

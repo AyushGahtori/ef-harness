@@ -156,11 +156,7 @@ export function runtimeSnapshotSection(
     }
   }
   return {
-    activeRuntime: record
-      ? record.activeRuntime === "opencode"
-        ? "opencode"
-        : "worker-loop"
-      : "none",
+    activeRuntime: record ? record.activeRuntime : "none",
     fallbackActive: record?.fallbackActive ?? false,
     fallbackNotice: record?.fallbackNotice ?? null,
     binaryPath: record?.binaryPath ?? null,

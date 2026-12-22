@@ -188,6 +188,11 @@ export interface InvalidPlanCheck {
 }
 
 /** Validates that every active check in `state.db` has a runnable entry point (file path, HTTP route, or page/UI selector). */
+/** How many checks the validator above looks at. */
+export function countActiveChecks(db: ProjectStateDb): number {
+  return sqlAll(db, `SELECT id FROM nodes WHERE kind = 'check' AND status = 'active'`).length;
+}
+
 export function validatePlanChecks(db: ProjectStateDb): readonly InvalidPlanCheck[] {
   const rows = sqlAll(
     db,

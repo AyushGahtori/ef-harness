@@ -20,19 +20,28 @@ export interface ArchitectureRefresh {
   dispose(): void;
 }
 
+/**
+ * Task progress colours the nodes. These events do not name a project: the connection only carries the project on
+ * screen, so one without a project id counts.
+ */
+const TASK_EVENTS: ReadonlySet<string> = new Set([
+  "task.state",
+  "build.task_started",
+  "build.task_verified",
+  "build.task_accepted",
+  "build.task_failed",
+  "build.task_held",
+  "build.task_blocked",
+  "build.completed",
+]);
+
 /** True when the event says the architecture or live build state of `projectId` changed. */
 export function isArchitectureChange(event: DaemonEvent, projectId: string): boolean {
   if (!isRecord(event.payload)) return false;
-  if (event.payload.projectId !== projectId) return false;
-  if (
-    event.type === "canvas.architecture.published" ||
-    event.type === "task.state_changed" ||
-    event.type === "task.updated" ||
-    event.type === "build.progress" ||
-    event.type === "build.completed"
-  ) {
-    return true;
-  }
+  const named = event.payload.projectId;
+  if (TASK_EVENTS.has(event.type)) return named === undefined || named === projectId;
+  if (named !== projectId) return false;
+  if (event.type === "canvas.architecture.published") return true;
   return (
     event.type === "pipeline.stage" &&
     event.payload.stage === "architecture" &&

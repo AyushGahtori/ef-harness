@@ -258,6 +258,9 @@ export function guardFeatureModel(
         request.role === "feature-planner@1"
           ? FEATURE_PLANNER_SCHEMA_GUIDE
           : ORACLE_AUTHOR_SCHEMA_GUIDE;
+      const order = self.featureOrder ?? [];
+      const position = order.indexOf(featureId);
+      const part = position < 0 ? {} : { part: { index: position + 1, total: order.length } };
       const ask = async (retryAttempt: number, extra: string) => {
         if (inner) {
           const nextInput =
@@ -302,12 +305,21 @@ export function guardFeatureModel(
             feature: featureId,
             stage: "planning",
             activityLabel: `${featureId} · ${request.role}`,
+            ...part,
+            attempt: retryAttempt + 1,
             taskProfile: { kind: "planning", criticality: "critical", retryAttempt },
             ...(signal ? { signal } : {}),
           }),
         );
       };
+      const note = (problems: readonly string[]): void =>
+        self.modelGateway?.noteAnswerChecked?.({ projectId: self.stateDb.projectId, stage: "planning", label: featureId, problems });
       const accept = (raw: Record<string, unknown>): unknown => {
+        const accepted = validate(raw);
+        note([]);
+        return accepted;
+      };
+      const validate = (raw: Record<string, unknown>): unknown => {
         if (request.role === "feature-planner@1") {
           const context = planContextFromModelInput(originalInput, featureId);
           const normalized = normalizeFeaturePlanPayload(raw, {
@@ -368,6 +380,7 @@ export function guardFeatureModel(
           feature: featureId,
           stage: "planning",
           activityLabel: `${featureId} · ${request.role}`,
+          ...part,
           ...(signal ? { signal } : {}),
         } as const;
         const first = await modelCall(() =>
@@ -421,6 +434,7 @@ export function guardFeatureModel(
           const recovered = recoverVisibleChecks(base, lastValidationError, accept);
           if (recovered !== undefined) return recovered;
         }
+        note([message]);
         return recordFallback(message);
       };
       try {

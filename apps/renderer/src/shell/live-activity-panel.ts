@@ -84,6 +84,7 @@ function renderStagePill(activity: LiveActivityViewModel, stage: LiveStageView, 
     },
     h("span", { "data-role": "stage-marker", "aria-hidden": "true" }, marker),
     h("span", { "data-role": "stage-label" }, `${String(index)}. ${liveStageLabel(stage.stage)}`),
+    (stage.attempt ?? 1) > 1 ? h("span", { "data-role": "stage-attempt" }, `attempt ${String(stage.attempt)}`) : null,
     detail.length > 0 ? h("span", { "data-role": "stage-duration" }, detail) : null,
   );
 }

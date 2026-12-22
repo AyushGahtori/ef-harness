@@ -51,7 +51,7 @@ import { ProjectsSurface } from "./projects-surface.js";
 import { renderXrayTabSurface } from "./xray-surface.js";
 import { renderCombinationTabSurface } from "./combination-surface.js";
 import { attachSwarmToBrowser, createSwarmRuntime, SWARM_SLOT } from "../swarm/swarmRuntime.js";
-import { browserReefViewStorage, CENTER_REEF_VIEWS, ReefViewStore, type ReefViewId } from "../swarm/reefViews.js";
+import { CENTER_REEF_VIEWS, ReefViewStore, type ReefViewId } from "../swarm/reefViews.js";
 
 function liveEnvironment(
   shell: SingleAppShell,
@@ -59,7 +59,7 @@ function liveEnvironment(
 ): PhaseEnvironment {
   const view = shell.daemon.store.view();
   const projectId = view.projectInfo?.projectId ?? view.project.id;
-  const level = view.governor.level ?? pressure.snapshot().level;
+  const level = view.governor.level === "UNKNOWN" ? pressure.snapshot().level : view.governor.level;
   const governorLevel =
     level === "RED" ? "red" : level === "ORANGE" ? "orange" : level === "YELLOW" ? "yellow" : "green";
   return {
@@ -121,13 +121,17 @@ export function createProductShell(
     preferences,
     initialSnapshot: createDaemonSnapshot({
       // Replaced by the snapshot's `sections.project` as soon as harnessd answers (gap G7: no hard-wired m1).
-      project: { id: embed?.projectId ?? "m1", name: "EF Harness", branch: "connecting" },
+      project: { id: embed?.projectId ?? "m1", name: "EF Harness", branch: "" },
       streamEpoch: "1",
+      // Until harnessd has answered once, an embedded page knows nothing: it must not say there is no project.
+      ...(embed ? { link: { offline: true, lastUpdateAtMs: null } } : {}),
     }),
     viewport: { width: 1280, height: 800 },
     systemTheme: embed?.theme ?? "light",
     ...(embed ? { embed: { tab: embed.tab } } : {}),
   });
+  // EF Center never shows a model's words as they arrive, so they stay out of the view.
+  if (embed) shell.daemon.store.quietStream = true;
   shell.stream.requestSnapshot();
   const projects = new ProjectsSurface(live, () => shell.refreshView(), options.host ?? null);
   live.rpcTaps.add((method, body) => {
@@ -139,7 +143,8 @@ export function createProductShell(
   // The Reef panel's view (Reef, Swarm, Office, Board), kept per project. In the embed, Office and Board fill the page
   // below the switcher; in the full shell a choice of either switches the shell's own tab.
   const embedded = embed !== null;
-  const reefViews = new ReefViewStore(browserReefViewStorage());
+  // Office and Board have their own tabs, so the Reef always opens on the Reef view.
+  const reefViews = new ReefViewStore(null);
   const chooseReefView = (view: ReefViewId): void => {
     if (!embedded && CENTER_REEF_VIEWS.has(view)) {
       shell.activate(`tab:${view}`);

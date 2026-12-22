@@ -182,6 +182,9 @@ export interface FormattedStatusLine {
  * in `boardTaskFromStateDb`. There is no percent-complete field.
  */
 export interface BoardTaskRecord {
+  readonly attempt?: number | null;
+  readonly model?: string | null;
+  readonly spendMicroUsd?: number | null;
   readonly taskId: string;
   readonly feature: string;
   readonly state: string;
@@ -229,9 +232,9 @@ export interface BoardTaskPatch {
 /** Local port for Task 119 ThreePoolCapacityScheduler. */
 export interface ThreePoolCapacitySnapshot {
   readonly thinkingUsed: number;
-  readonly thinkingCapacity: number;
+  readonly thinkingCapacity: number | null;
   readonly runSlotsUsed: number;
-  readonly runSlotsCapacity: number;
+  readonly runSlotsCapacity: number | null;
   readonly verifierRunSlots: number;
   readonly workerRunSlots: number;
   readonly runSlotQueueDepth: number;

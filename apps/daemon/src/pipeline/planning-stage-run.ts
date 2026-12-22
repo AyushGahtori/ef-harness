@@ -129,6 +129,7 @@ export async function run(
 
   const recipeGenerator = new Phase0RecipeGenerator();
   const existingRepo = input.existingRepo;
+  self.featureOrder = input.features.filter((feature) => feature.active !== false).map((feature) => feature.id);
   const phase0Plan = recipeGenerator.generate({
     projectKind,
     ...(existingRepo ? { brownfield: true } : {}),

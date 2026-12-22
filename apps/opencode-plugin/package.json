@@ -25,7 +25,8 @@
     "test": "vitest run --config ../../vitest.config.ts --project fast test"
   },
   "dependencies": {
-    "@ef-harness/ipc": "workspace:*"
+    "@ef-harness/ipc": "workspace:*",
+    "@ef-harness/shared-contracts": "workspace:*"
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.5",

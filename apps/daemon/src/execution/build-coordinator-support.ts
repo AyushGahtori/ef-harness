@@ -99,7 +99,8 @@ export function buildScheduleGraph(
   const scheduleTasks: ScheduleTask[] = tasks.map((task) => ({
     id: task.taskId,
     featureId: task.featureId,
-    featureSlug: task.featureId,
+    // The scheduler wants a lowercase name; the git branches themselves keep the feature id.
+    featureSlug: task.featureId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "feature",
     waveIndex: 1,
     writeScope: [...task.writeScope],
     avgExecTimeMs: 60_000,

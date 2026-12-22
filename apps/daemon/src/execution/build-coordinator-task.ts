@@ -141,8 +141,11 @@ export async function runSingleTask(
     return { taskId: task.taskId, outcome: "failed" };
   }
 
-  const attemptNumber = (retryCounts.get(task.taskId) ?? 0) + 1;
-  retryCounts.set(task.taskId, attemptNumber);
+  // The retry budget is per run. The number is not: a restart or resume must not reuse a saved attempt's number.
+  const tried = (retryCounts.get(task.taskId) ?? 0) + 1;
+  retryCounts.set(task.taskId, tried);
+  const saved = runtime.stateDb.writer.prepare("SELECT COALESCE(MAX(n), 0) AS n FROM attempts WHERE task = ?").get([task.taskId]) as { n?: unknown } | undefined;
+  const attemptNumber = Math.max(tried, Number(saved?.n ?? 0) + 1);
   const attemptId = `att-${task.taskId}-${attemptNumber}-${randomHex(3)}`;
   self.ensureFeatureBranch(git, task.featureId, git.head("harness/integration"));
   const base = await composeWithMergeAgent(self, runtime, git, {
@@ -302,6 +305,7 @@ export async function runSingleTask(
           ]);
 
     const { keyInfo, baseConnection, workerModel, workerEffort, connection } = await attemptConnection(self, runtime, attemptId, task, attemptNumber);
+    sqlRun(runtime.stateDb, "UPDATE attempts SET model = ? WHERE id = ?", [workerModel ?? baseConnection.model, attemptId]);
 
     // The brief is the context this builder is handed before its first action. The swarm log records the
     // builder (with the model the attempt runs) and the slice it received from this event.
@@ -517,6 +521,7 @@ export async function runSingleTask(
           return { taskId: task.taskId, outcome: "retry" };
         }
       } else {
+        if ((connection.apiKey ?? "").trim() === "") throw new Error("No AI connection. Add one on the System tab, then resume the build.");
         await runNativeWorkerLoopAttempt({
           stateDb: runtime.stateDb,
           telemetryDb: runtime.telemetryDb,

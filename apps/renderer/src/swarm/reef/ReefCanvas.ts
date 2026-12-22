@@ -8,6 +8,8 @@
  */
 import { createElement as h, useEffect, useRef, useState, type ReactElement } from "react";
 import { Application, Ticker, TextureStyle } from "pixi.js";
+// The page forbids eval (its content security policy); without this Pixi cannot start at all.
+import "pixi.js/unsafe-eval";
 import type { SwarmStore, SwarmState } from "../store/swarmStore.js";
 import { useSwarmState } from "../store/swarmStore.js";
 import { SceneDirector } from "./director/SceneDirector.js";
@@ -313,6 +315,9 @@ export function ReefCanvas(props: ReefCanvasProps): ReactElement {
         overflow: "hidden",
       },
     }),
+    status === "failed"
+      ? h("p", { role: "alert", style: { position: "absolute", top: "12px", left: "12px", right: "12px", margin: 0, color: "#dbe7f5" } }, "The reef cannot be drawn on this computer. The panel beside it and the Office view show the same work.")
+      : null,
     h("div", { role: "status", "aria-live": "polite", style: SR_ONLY }, liveText),
   );
 }

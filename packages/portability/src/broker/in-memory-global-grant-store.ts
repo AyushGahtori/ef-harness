@@ -9,6 +9,9 @@ export class InMemoryGlobalGrantStore implements GlobalDbGrantStore {
   private readonly grants = new Map<string, GrantLeaseRow>();
   private locked = false;
 
+  /** unsetPool: what a pool nobody has set holds. The default, 0, refuses every grant from it. */
+  constructor(private readonly unsetPool = 0) {}
+
   beginImmediate<T>(fn: () => T): T {
     if (this.locked) {
       throw new Error("GlobalDbGrantStore: nested BEGIN IMMEDIATE is not supported.");
@@ -22,7 +25,7 @@ export class InMemoryGlobalGrantStore implements GlobalDbGrantStore {
   }
 
   getPoolRemaining(connectionId: string, currency: GrantCurrency): number {
-    return this.pools.get(poolKey(connectionId, currency)) ?? 0;
+    return this.pools.get(poolKey(connectionId, currency)) ?? this.unsetPool;
   }
 
   setPoolRemaining(connectionId: string, currency: GrantCurrency, units: number): void {

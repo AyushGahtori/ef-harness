@@ -40,10 +40,12 @@ import {
   type ShellPreferenceStore,
 } from "./preferences.js";
 import { commandForKey, type KeyInput } from "./shortcuts.js";
+import { ActionTracker, type ReplyReader } from "./action-tracker.js";
 import { diagnosticsHealthSlot } from "../diagnostics/mount.js";
 import { SingleAppShellView } from "./shell-view.js";
 import { EmbeddedSurfaceView } from "./embedded-view.js";
 import { resolveTheme } from "./theme.js";
+import { control, CONTROLS, parseControl } from "./controls.js";
 import type { AppliedPhasePreset, CenterTab, LifecyclePhase } from "../presets/types.js";
 import {
   CENTER_TABS,
@@ -123,8 +125,11 @@ export class SingleAppShell {
   private centerTab: CenterTabId = "office";
   private readonly embedTab: CenterTabId | null;
   private commandInterceptor: ((command: string) => boolean) | null = null;
+  private readonly actions: ActionTracker;
+  private readonly opIdSalt = Math.random().toString(36).slice(2, 8);
   private tabScratch = emptyTabScratch();
   private connection: ConnectionState = "live";
+  private lastUpdateAtMs: number | null = null;
   private themePreference: ThemePreference;
   private focusMode: boolean;
   private leftWidth: number;
@@ -209,13 +214,35 @@ export class SingleAppShell {
       heartbeat: this.heartbeat,
       initial,
     });
-    this.store.setGovernor(options.pressure.snapshot());
+    // This window's memory monitor starts at GREEN before it has read anything; only a raised level is news.
+    const firstPressure = options.pressure.snapshot();
+    if (firstPressure.level !== "GREEN") this.store.setGovernor(firstPressure);
+    this.actions = new ActionTracker(
+      () => this.clock.now(),
+      (states) => this.store.setActions(states),
+    );
+    this.store.subscribeEvents((event) => {
+      const shown = this.store.view().projectInfo?.projectId;
+      if (shown !== undefined && event.projectId !== undefined && event.projectId !== shown) return;
+      // A resume is answered only when the build ends, so the first sign of work confirms it.
+      if (event.type === "build.wave_scheduled" || event.type === "build.task_started") {
+        this.actions.confirm("resume-build", "The build is running again.");
+        // What was said about an earlier pause or stop is over.
+        this.actions.dismiss("pause-build");
+        this.actions.dismiss("stop-build");
+      }
+      if (event.type === "build.paused") this.actions.confirm("pause-build", "Build paused.");
+      if (event.type === "build.paused" || event.type === "build.stopped" || event.type === "build.completed" || event.type === "build.failed") {
+        this.actions.dismiss("resume-build");
+      }
+    });
     this.daemon = new DaemonStoreProvider(this.store);
     this.stream = new EventStreamSubscriber(
       options.client,
       initial.project.id,
       {
         onEvent: (event) => {
+          this.lastUpdateAtMs = Date.now();
           this.store.ingest(event);
           if (event.type === "discovery.activity") {
             const activity = this.store.view().discoveryActivity;
@@ -232,6 +259,8 @@ export class SingleAppShell {
         },
         onDisconnect: () => {
           this.connection = "reconnecting";
+          this.actions.failAll("Connection lost. Check the result after it reconnects, then press again.");
+          this.store.setLink({ offline: true, lastUpdateAtMs: this.lastUpdateAtMs });
           this.refresh();
         },
         onResyncRequired: () => {
@@ -243,6 +272,8 @@ export class SingleAppShell {
           const fromDaemon = composerLinesFromInbox(snapshot.inbox);
           if (fromDaemon.length > 0) this.chatLines = fromDaemon;
           this.store.hydrate(snapshot);
+          this.lastUpdateAtMs = Date.now();
+          if (this.store.view().link?.offline) this.store.setLink({ offline: false, lastUpdateAtMs: this.lastUpdateAtMs });
           if (fromDaemon.length === 0 && this.chatLines.length > 0) this.publishChat();
         },
       },
@@ -397,9 +428,9 @@ export class SingleAppShell {
       return;
     }
     if (command === "pause") {
+      // The run shows "paused" when harnessd says build.paused, not on the key press.
       if (this.viewModel().pauseEnabled) {
         this.stop.pauseAll({ projectId: this.projectId(), requestedAtMs: this.clock.now() });
-        this.store.setRun("paused");
       } else {
         this.refresh();
       }
@@ -608,11 +639,188 @@ export class SingleAppShell {
       return;
     }
     if (command === "plan-approve-start") {
+      if (this.actions.isWorking(command)) return;
       const body = this.store.view();
       this.approvePlanStart(body.planPreview?.preset ?? this.planPreset);
       return;
     }
+    if (command === "pause-build") {
+      this.runAction(command, "build.pauseProject", { projectId: this.projectId() }, "Pausing…", (body) =>
+        replyRecord(body).paused === true
+          ? { ok: true, message: "Build paused." }
+          : { ok: false, message: "The build did not pause." },
+      );
+      return;
+    }
+    if (command === "resume-build") {
+      this.runAction(command, "build.resume", { action: "Resume" }, "Resuming…", (body) =>
+        replyRecord(body).blockedUntilResume === true
+          ? { ok: false, message: "The build is still paused." }
+          : { ok: true, message: "Build resumed." },
+      );
+      return;
+    }
+    if (command === "stop-build") {
+      this.runAction(command, "build.stop", { projectId: this.projectId() }, "Stopping…", (body) =>
+        replyRecord(body).stopped === true ? { ok: true, message: "Build stopped." } : { ok: false, message: "The build did not stop." },
+      );
+      return;
+    }
+    if (command.startsWith("permission:")) {
+      const [, decision, attemptId, ...rest] = command.split(":");
+      this.runAction(command, "build.permissionAnswer", { attemptId, requestId: rest.join(":"), decision }, "Sending…", () => ({
+        ok: true,
+        message: decision === "allow" ? "Allowed once." : "Denied.",
+      }));
+      return;
+    }
+    if (command === "activity:load") {
+      if (this.connection === "live") this.requestPlanRpc("activity.since", { after: 0, limit: 500 });
+      return;
+    }
+    if (command === "state:refresh") {
+      if (this.connection === "live") this.stream.requestSnapshot();
+      return;
+    }
+    if (command === "budget:refresh") {
+      if (this.connection === "live") this.requestPlanRpc("budget.status", {});
+      return;
+    }
+    if (command.startsWith("task:detail:")) {
+      const taskId = command.slice("task:detail:".length);
+      this.runAction(command, "task.detail", { projectId: this.projectId(), taskId }, "Loading…", (body) => {
+        const reply = replyRecord(body);
+        if (!Array.isArray(reply.attempts)) return { ok: false, message: "The task could not be read." };
+        this.store.setTaskDetail(reply as never);
+        this.refresh();
+        return { ok: true, message: "Loaded." };
+      });
+      return;
+    }
+    if (command.startsWith("task:log:")) {
+      // `task:log:<offset>:<artifactId>`; the artifact id has a colon of its own.
+      const rest = command.slice("task:log:".length);
+      const offset = Number(rest.slice(0, rest.indexOf(":")));
+      const artifactId = rest.slice(rest.indexOf(":") + 1);
+      this.runAction(command, "task.log", { projectId: this.projectId(), artifactId, offset }, "Loading…", (body) => {
+        const reply = replyRecord(body);
+        if (typeof reply.text !== "string") return { ok: false, message: typeof reply.message === "string" ? reply.message : "The output could not be read." };
+        this.store.addTaskLog(artifactId, offset, {
+          text: reply.text,
+          nextOffset: typeof reply.nextOffset === "number" ? reply.nextOffset : null,
+          totalChars: typeof reply.totalChars === "number" ? reply.totalChars : reply.text.length,
+        });
+        this.refresh();
+        return { ok: true, message: "Loaded." };
+      });
+      return;
+    }
+    if (command.startsWith("task:humanfix:")) {
+      const taskId = command.slice("task:humanfix:".length);
+      this.runAction(command, "humanFix.start", { projectId: this.projectId(), taskId }, "Checking your edits…", (body) => {
+        const reply = replyRecord(body);
+        const reason = typeof reply.reason === "string" ? reply.reason : "The check did not run.";
+        return { ok: reply.status === "pass", message: reason };
+      });
+      return;
+    }
+    const call = parseControl(command);
+    if (call) {
+      const spec = CONTROLS[call.method];
+      const projectId = typeof call.params.projectId === "string" ? call.params.projectId : this.projectId();
+      this.runAction(command, call.method, { projectId, ...call.params }, spec.working, (body) => {
+        const reply = replyRecord(body);
+        const outcome = spec.result?.(reply) ?? { ok: true, message: "Done." };
+        if (spec.keep) {
+          this.store.setReply(spec.keep, projectId, reply);
+          this.refresh();
+        }
+        // After the tracker has settled this press, so a read that shares its name is not mistaken for it.
+        if (outcome.ok) for (const next of spec.then ?? []) queueMicrotask(() => this.activate(next === "budget:refresh" || next === "projects:refresh" ? next : control(next, { projectId })));
+        return outcome;
+      });
+      return;
+    }
+    if (command === "xray:scan") {
+      this.runAction(command, "brownfield.rescan", { projectId: this.projectId() }, "Starting the scan…", (body) =>
+        replyRecord(body).started === true ? { ok: true, message: "Scan started." } : { ok: false, message: "The scan did not start." },
+      );
+      return;
+    }
+    if (command === "xray:cancel") {
+      this.runAction(command, "brownfield.cancel", { projectId: this.projectId() }, "Cancelling…", (body) =>
+        replyRecord(body).cancelled === true ? { ok: true, message: "Scan cancelled." } : { ok: false, message: "No scan was running." },
+      );
+      return;
+    }
+    if (command === "diagnostics:check") {
+      this.runAction(command, "diagnostics.selfCheck", {}, "Checking…", (body) => {
+        const reply = replyRecord(body);
+        if (!Array.isArray(reply.checks)) return { ok: false, message: "The check did not run." };
+        this.store.setDiagnostics({ checks: reply.checks as never, startedAt: Number(reply.startedAt), checkedAt: Number(reply.checkedAt) });
+        this.refresh();
+        return { ok: true, message: "Checked." };
+      });
+      return;
+    }
+    if (command === "diagnostics:export") {
+      this.runAction(command, "diagnostics.bundle", {}, "Saving…", (body) => {
+        const path = replyRecord(body).path;
+        if (typeof path !== "string" || !path) return { ok: false, message: "The bundle was not saved." };
+        this.store.setDiagnostics({ bundlePath: path });
+        this.refresh();
+        return { ok: true, message: "Saved." };
+      });
+      return;
+    }
+    if (command.startsWith("diagnostics:log:")) {
+      const [, , level, ...search] = command.split(":");
+      this.runAction(command, "diagnostics.logTail", { level, search: search.join(":"), limit: 200 }, "Reading…", (body) => {
+        const lines = replyRecord(body).lines;
+        if (!Array.isArray(lines)) return { ok: false, message: "The log could not be read." };
+        this.store.setDiagnostics({ log: lines as never });
+        this.refresh();
+        return { ok: true, message: "Shown." };
+      });
+      return;
+    }
+    if (command === "setup-git") {
+      const folder = this.store.view().projectInfo?.workspaceDir;
+      if (!folder) {
+        this.actions.fail(command, "No project folder is open yet.");
+        return;
+      }
+      this.runAction(command, "workspace.setupGit", { folder }, "Setting up git…", (body) => {
+        const leftOut = replyRecord(body).leftOut;
+        if (!Array.isArray(leftOut)) return { ok: false, message: "Git was not set up." };
+        this.stream.requestSnapshot();
+        return {
+          ok: true,
+          message: leftOut.length === 0 ? "Git is set up." : `Git is set up. Left out of the first commit: ${leftOut.slice(0, 5).join(", ")}`,
+        };
+      });
+      return;
+    }
+    if (command === "combination:start") {
+      this.runAction(command, "combination.audit.start", { projectId: this.projectId() }, "Checking the code…", (body) => {
+        const record = replyRecord(body);
+        return record.ok === true
+          ? { ok: true, message: `Check finished: ${String(record.findingsCount ?? 0)} findings.` }
+          : { ok: false, message: "The check did not start." };
+      });
+      return;
+    }
+    if (command === "combination:export-handoff") {
+      this.runAction(command, "combination.handoff.export", { projectId: this.projectId() }, "Writing the handoff file…", (body) => {
+        const handoff = replyRecord(replyRecord(body).handoff);
+        return typeof handoff.exportPath === "string"
+          ? { ok: true, message: `Handoff saved to ${handoff.exportPath}` }
+          : { ok: false, message: "The handoff file was not written." };
+      });
+      return;
+    }
     if (command === "plan-retry") {
+      if (this.actions.isWorking(command)) return;
       this.retryPlanning();
       return;
     }
@@ -647,6 +855,7 @@ export class SingleAppShell {
       return;
     }
     if (command === "sandbox-opt-in") {
+      if (this.actions.isWorking(command)) return;
       this.enableUnsandboxedExecution();
       return;
     }
@@ -660,6 +869,7 @@ export class SingleAppShell {
       return;
     }
     if (command === "runtime-probe") {
+      if (this.actions.isWorking(command)) return;
       this.probeRuntime();
       return;
     }
@@ -746,7 +956,34 @@ export class SingleAppShell {
       }
       return;
     }
+    this.actions.fail(command, "This action is not available.");
     this.refresh();
+  }
+
+  /** Sends one button's request and tracks it; a second press while it is working is ignored. */
+  private runAction(
+    command: string,
+    method: string,
+    params: Record<string, unknown>,
+    workingText: string,
+    read: ReplyReader,
+  ): void {
+    if (this.actions.isWorking(command)) return;
+    if (this.connection !== "live") {
+      this.actions.fail(command, "Not connected to the EF backend. Try again once it reconnects.");
+      return;
+    }
+    const id = this.requestPlanRpc(method, params);
+    this.actions.begin(command, id, workingText, read);
+  }
+
+  /** Settles the button waiting on this request id, if there is one. */
+  noteActionReply(requestId: number, body: unknown): void {
+    this.actions.settle(requestId, body);
+  }
+
+  dismissAction(command: string): void {
+    this.actions.dismiss(command);
   }
 
   saveProviderKey(provider: string, rawKey: string): void {
@@ -792,21 +1029,29 @@ export class SingleAppShell {
     this.planPreset = preset;
     this.planMessage = "Approving the plan…";
     this.refresh();
-    this.requestPlanRpc("plan.approveStart", {
+    const id = this.requestPlanRpc("plan.approveStart", {
       preset,
       explicitStartBuildClick: true,
     });
+    // Two requests behind one button: an approved reply moves the same button on to the build start.
+    this.actions.begin("plan-approve-start", id, "Approving the plan…", (body) =>
+      replyRecord(body).approved === true
+        ? { ok: true, message: "Plan approved." }
+        : { ok: false, message: approvalRefusal(replyRecord(body)) },
+    );
   }
 
   retryPlanning(): void {
     if (this.connection !== "live") return;
     this.planMessage = "Retrying planning pipeline…";
-    const currentPlan = this.store.view().plan;
-    if (currentPlan) {
-      this.store.setPlan({ ...currentPlan, status: "running", error: null });
-    }
     this.refresh();
-    this.requestPlanRpc("plan.retry", { wait: false });
+    const id = this.requestPlanRpc("plan.retry", { wait: false });
+    this.actions.begin("plan-retry", id, "Starting planning again…", (body) => {
+      const record = replyRecord(body);
+      return record.triggered === true
+        ? { ok: true, message: "Planning started again." }
+        : { ok: false, message: typeof record.reason === "string" ? record.reason : "Planning did not restart." };
+    });
   }
 
   resumeBuild(action: string): void {
@@ -818,18 +1063,38 @@ export class SingleAppShell {
   probeRuntime(): void {
     this.planMessage = "Probing the coding runtime…";
     this.refresh();
-    this.requestPlanRpc("connections.runtimeProbe", {});
+    const id = this.requestPlanRpc("connections.runtimeProbe", {});
+    this.actions.begin("runtime-probe", id, "Checking the coding tool…", () => ({ ok: true, message: "Coding tool checked." }));
   }
 
   enableUnsandboxedExecution(): void {
     if (this.connection !== "live") return;
     this.planMessage = "Enabling unsandboxed local execution for this project…";
     this.refresh();
-    this.requestPlanRpc("project.setSandboxOptIn", { enabled: true });
+    const id = this.requestPlanRpc("project.setSandboxOptIn", { enabled: true });
+    this.actions.begin("sandbox-opt-in", id, "Saving your choice…", (body) =>
+      replyRecord(body).unsandboxedOptIn === true
+        ? { ok: true, message: "Saved. You can now start the build." }
+        : { ok: false, message: "The choice was not saved." },
+    );
   }
 
   notePlanRpcResult(method: string, body: unknown): void {
     const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    // Background reads: a failure leaves what is on screen as it was, and is not a planning message.
+    if (method === "activity.since") {
+      const projectId = this.store.view().projectInfo?.projectId ?? "";
+      this.store.activity.show(projectId);
+      if (Array.isArray(record.items)) this.store.activity.add(projectId, record.items);
+      return;
+    }
+    if (method === "budget.status") {
+      if (typeof record.spentMicroUsd === "number") {
+        this.store.setBudget({ projectId: this.store.view().projectInfo?.projectId ?? "", spentMicroUsd: record.spentMicroUsd, capMicroUsd: typeof record.capMicroUsd === "number" ? record.capMicroUsd : null, dailySpentMicroUsd: typeof record.dailySpentMicroUsd === "number" ? record.dailySpentMicroUsd : null, dailyCapMicroUsd: typeof record.dailyCapMicroUsd === "number" ? record.dailyCapMicroUsd : null });
+        this.refresh();
+      }
+      return;
+    }
     if (isRpcFailure(record)) {
       this.planMessage = rpcFailureText(record);
       this.refresh();
@@ -875,7 +1140,12 @@ export class SingleAppShell {
     if (method === "plan.approveStart") {
       if (record.approved === true) {
         this.planMessage = "Plan approved. Sending the build start signal…";
-        this.requestPlanRpc("build.start", { wait: false });
+        const id = this.requestPlanRpc("build.start", { wait: false });
+        this.actions.begin("plan-approve-start", id, "Starting the build…", (reply) =>
+          replyRecord(reply).started === true
+            ? { ok: true, message: "Build started." }
+            : { ok: false, message: "The build did not start." },
+        );
       } else {
         const approval = record.approval && typeof record.approval === "object" ? (record.approval as Record<string, unknown>) : {};
         const decision = approval.decision && typeof approval.decision === "object" ? (approval.decision as Record<string, unknown>) : {};
@@ -918,16 +1188,18 @@ export class SingleAppShell {
     }
   }
 
-  private requestPlanRpc(method: string, params: Record<string, unknown>): void {
+  private requestPlanRpc(method: string, params: Record<string, unknown>): number {
     this.keyRpcId += 1;
     const id = this.keyRpcId;
     this.client.postMessage({
       jsonrpc: "2.0",
       id,
       method,
-      op_id: `plan-${String(id)}`,
+      // Unique per window load: harnessd stores op ids, so a counter that restarts with the page would collide.
+      op_id: `plan-${this.opIdSalt}-${String(id)}`,
       params: { project: this.viewModel().project.id, ...params },
     } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
+    return id;
   }
 
   noteUpdateStatus(notice: { phase?: unknown; behind?: unknown; message?: unknown }): void {
@@ -1021,14 +1293,17 @@ export class SingleAppShell {
     return true;
   }
 
-  dispatchCanvasRpc(method: string, params: Record<string, unknown>): void {
+  /** Returns the request id, so the caller can tell its own reply from an older one. */
+  dispatchCanvasRpc(method: string, params: Record<string, unknown>): number {
     this.keyRpcId += 1;
+    const id = this.keyRpcId;
     this.client.postMessage({
       jsonrpc: "2.0",
-      id: this.keyRpcId,
+      id,
       method,
       params,
     } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
+    return id;
   }
 
   noteChatSend(body: unknown): void {
@@ -1666,6 +1941,7 @@ const PRESET_TAB: Readonly<Record<string, CenterTabId>> = {
   "pr-ci-loop": "ship",
   "deploy-pipeline": "ship",
   diagnostics: "diagnostics",
+  models: "models",
 };
 
 function shellTabForPreset(tab: string): CenterTabId | null {
@@ -1881,6 +2157,15 @@ function chatFailureText(body: unknown): string {
 }
 
 /** JSON-RPC error object forwarded by the preload bridge. */
+function replyRecord(body: unknown): Record<string, unknown> {
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+function approvalRefusal(record: Record<string, unknown>): string {
+  const decision = replyRecord(replyRecord(record.approval).decision);
+  return typeof decision.message === "string" && decision.message.length > 0 ? decision.message : "The plan was not approved.";
+}
+
 function isRpcFailure(record: Record<string, unknown>): boolean {
   return typeof record.code === "number" && typeof record.message === "string" && !("approved" in record);
 }

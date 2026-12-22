@@ -1,3 +1,4 @@
+import { activityLine, failureHint, formatElapsed, stepName } from "@ef-harness/shared-contracts";
 import type { HarnessdEvent } from "./harnessd/client.js";
 import { createPlanningRepairModel, type PlanningRepairBlock } from "../gui/view-model.js";
 import { isOpenCard, type QuestionCard } from "./question-bridge.js";
@@ -9,50 +10,10 @@ import { isOpenCard, type QuestionCard } from "./question-bridge.js";
  * The daemon's heartbeat arrives every 5 s; a timer line is written at most every `timerEveryMs` so the block stays readable.
  */
 
+// The wording lives in shared-contracts so the EF Center page says the same thing.
+export { activityLine, failureHint, formatElapsed, stepName };
+
 const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
-
-const STEP_NAMES: Record<string, string> = {
-  spec_expansion: "Expanding the spec",
-  research: "Researching",
-  architecture: "Writing the architecture",
-  planning: "Planning the tasks",
-};
-
-export const stepName = (stage: string): string => STEP_NAMES[stage] ?? `Working on ${stage.replaceAll("_", " ")}`;
-
-/**
- * The line a failure shows. A missing provider key names the fix (B9.5): "Add your key in Settings under EF Harness, then press Retry",
- * not only "press Retry". Other messages stay as the backend wrote them.
- */
-export function failureHint(message: string): string {
-  if (/no enabled provider key/i.test(message)) {
-    return "Add an API key or connect a subscription/CLI in EF Center → Connections (or Settings under EF Harness), then press Retry.";
-  }
-  if (/auth_required|not logged in|needs sign-in/i.test(message)) {
-    return `${message} — Open EF Center → Connections to reconnect, then press Retry.`;
-  }
-  if (/quota_exhausted|plan allowance limit/i.test(message)) {
-    return `${message} — Switch active subscription/API in EF Center → Connections, then press Retry.`;
-  }
-  return message;
-}
-
-/**
- * One `pipeline.activity` line (contract 2a): the daemon's plain-English text, or `Wrote <path>` for a file with no text.
- * "Step n of m:" is added only when the text does not already carry the counts. Null when there is nothing to say.
- */
-export function activityLine(payload: Record<string, unknown>): string | null {
-  const text = typeof payload.text === "string" ? payload.text.trim() : "";
-  const path = typeof payload.path === "string" ? payload.path.trim() : "";
-  let line = text.length > 0 ? text : payload.kind === "file" && path.length > 0 ? `Wrote ${path}` : "";
-  if (line.length === 0) return null;
-  const index = payload.index;
-  const total = payload.total;
-  if (typeof index === "number" && typeof total === "number" && total > 0 && index >= 1 && !line.includes(`${String(index)} of ${String(total)}`)) {
-    line = `Step ${String(index)} of ${String(total)}: ${line}`;
-  }
-  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
-}
 
 /** The architecture-ready line (contract 2c). Counts appear only when the payload has them. */
 export function architectureLine(payload: Record<string, unknown>): string {
@@ -62,16 +23,6 @@ export function architectureLine(payload: Record<string, unknown>): string {
   ].filter((part): part is string => part !== null);
   const summary = counts.length > 0 ? `: ${counts.join(", ")}` : "";
   return `Architecture ready${summary}. It is open in the Canvas panel (or type /canvas).`;
-}
-
-/** 2m 10s, 45s, 1h 05m. */
-export function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000));
-  if (total < 60) return `${String(total)}s`;
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  if (minutes < 60) return `${String(minutes)}m ${String(seconds).padStart(2, "0")}s`;
-  return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 export type LiveEnd =

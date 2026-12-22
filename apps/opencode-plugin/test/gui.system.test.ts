@@ -95,7 +95,7 @@ describe("embedded pages", () => {
   it("loads every panel with a query the renderer's embed mode accepts", () => {
     for (const panel of PANELS) {
       const query = embedQuery({ panel, projectId: "proj-1", theme: "dark" });
-      const expectedTab = panel === "center" ? "canvas" : panel;
+      const expectedTab = panel === "center" ? "now" : panel;
       expect(parseEmbedParams(`?${query}`)).toEqual({ tab: expectedTab, projectId: "proj-1", theme: "dark" });
     }
     expect(parseEmbedParams(`?${embedQuery({ panel: "office", projectId: null, theme: "light" })}`)).toEqual({ tab: "office", projectId: null, theme: "light" });

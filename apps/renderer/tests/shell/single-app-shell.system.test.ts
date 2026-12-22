@@ -13,9 +13,54 @@ import { CENTER_TABS, PHASES } from "../../src/shell/types.js";
 const phases: PhaseId[] = ["discover", "plan", "build", "ship"];
 const tabs: CenterTabId[] = CENTER_TABS.map((tab) => tab.id);
 
+const PROJECT = {
+  projectId: "kitchen-app",
+  workItemId: "work-1",
+  workspaceDir: "C:/work/kitchen-app",
+  title: "kitchen-app",
+  phase: "building",
+  stateDbPath: "C:/profile/kitchen-app.db",
+  turnCount: 1,
+  hasActiveCard: false,
+};
+
+/** harnessd sends a changed section as a `state.patch` for the project on screen. */
+function patchEvent(seq: number, section: string, value: unknown): DaemonEvent {
+  return {
+    seq,
+    streamEpoch: "epoch-1",
+    topic: "state",
+    type: "state.patch",
+    payload: { projectId: PROJECT.projectId, section, rev: seq, value },
+  };
+}
+
+function runtimeSection(workers: number): unknown {
+  return {
+    activeRuntime: "opencode",
+    fallbackActive: false,
+    fallbackNotice: null,
+    binaryPath: null,
+    probe: null,
+    auth: null,
+    activeSessions: Array.from({ length: workers }, (_, index) => ({
+      sessionId: `s${index}`,
+      taskId: `t${index}`,
+      attemptId: `a${index}`,
+      mode: "wrapped",
+      status: "working",
+      pid: index + 1,
+    })),
+    paused: false,
+    stopped: false,
+    lastProbedAt: null,
+  };
+}
+
 function runningShell() {
   return createConnectedShell({
     snapshot: createDaemonSnapshot({
+      projectInfo: PROJECT,
       run: "running",
       inbox: [
         { id: "q1", bucket: "needs-you", title: "Pick a database", unread: true },
@@ -56,7 +101,9 @@ describe("single app shell layout", () => {
     expect(html).toContain('data-height="48"');
     expect(html).toContain('data-fixed="true"');
     expect(buttonTag(html, "Stop")).not.toContain("disabled");
-    expect(html).toContain("Green");
+    // Nothing has measured the computer yet, so the pill must not claim it is fine.
+    expect(html).toContain("Idle");
+    expect(html).not.toContain("Green");
     expect(html).toContain("$1.42 / $10");
     expect(model.layout.centerWidthPx).toBeGreaterThanOrEqual(420);
     expect(model.layout.topBarHeightPx).toBe(48);
@@ -215,17 +262,9 @@ describe("daemon stream", () => {
     const { shell, client, clock } = connected;
     const before = shell.reactCommitCount;
     shell.daemon.store.noteInput(clock.now());
-    const events: DaemonEvent[] = Array.from({ length: 200 }, (_, index) => ({
-      seq: index + 1,
-      streamEpoch: "epoch-1",
-      topic: "worker",
-      type: "worker.status",
-      payload: {
-        id: `w${index % 50}`,
-        status: "working",
-        detail: `tick ${index}`,
-      },
-    }));
+    const events: DaemonEvent[] = Array.from({ length: 200 }, (_, index) =>
+      patchEvent(index + 1, "runtime", runtimeSection(50)),
+    );
     client.deliver({
       jsonrpc: "2.0",
       method: "events.batch",
@@ -266,7 +305,7 @@ describe("daemon stream", () => {
       },
     });
     expect(shell.viewModel().connection).toBe("reconnecting");
-    expect(shell.renderHtml()).toContain("Reconnecting to harnessd...");
+    expect(shell.renderHtml()).toContain("Reconnecting to the EF backend...");
     expect(shell.viewModel().workers.some((worker) => worker.id === "ghost")).toBe(false);
     expect(client.sent.some((message) => "method" in message && message.method === "snapshot.get")).toBe(true);
     expect(buttonTag(shell.renderHtml(), "Stop")).toContain("disabled");
@@ -286,7 +325,7 @@ describe("daemon stream", () => {
     expect(model.connection).toBe("live");
     expect(model.composerDraft).toBe("still typing");
     expect(model.workers.map((worker) => worker.id)).toEqual(["kept"]);
-    expect(shell.renderHtml()).not.toContain("Reconnecting to harnessd...");
+    expect(shell.renderHtml()).not.toContain("Reconnecting to the EF backend...");
     expect(buttonTag(shell.renderHtml(), "Stop")).not.toContain("disabled");
     shell.dispose();
   });
@@ -295,7 +334,7 @@ describe("daemon stream", () => {
     const { shell, client } = runningShell();
     shell.setComposerDraft("draft survives");
     client.close();
-    expect(shell.renderHtml()).toContain("Reconnecting to harnessd...");
+    expect(shell.renderHtml()).toContain("Reconnecting to the EF backend...");
     expect(buttonTag(shell.renderHtml(), "Pause")).toContain("disabled");
     client.deliver({
       jsonrpc: "2.0",
@@ -437,18 +476,7 @@ describe("accessibility, heartbeat, and security", () => {
     connected.client.deliver({
       jsonrpc: "2.0",
       method: "events.batch",
-      params: {
-        stream_epoch: "epoch-1",
-        events: [
-          {
-            seq: 1,
-            streamEpoch: "epoch-1",
-            topic: "worker",
-            type: "worker.status",
-            payload: { id: "w1", status: "working", detail: "hidden" },
-          },
-        ],
-      },
+      params: { stream_epoch: "epoch-1", events: [patchEvent(1, "runtime", runtimeSection(1))] },
     });
     connected.clock.flush(15);
     expect(connected.sink.samples).toHaveLength(0);
@@ -478,33 +506,17 @@ describe("accessibility, heartbeat, and security", () => {
       method: "events.batch",
       params: {
         stream_epoch: "epoch-1",
-        events: [
-          {
-            seq: 1,
-            streamEpoch: "epoch-1",
-            topic: "governor",
-            type: "governor.updated",
-            payload: { level: "yellow", driver: "CPU" },
-          },
-        ],
+        events: [patchEvent(1, "governor", { level: "YELLOW", thinkingCap: 4, executionCap: 2 })],
       },
     });
     clock.flush(15);
-    expect(shell.viewModel().governor).toEqual({ level: "YELLOW", driver: "CPU" });
+    expect(shell.viewModel().governor).toEqual({ level: "YELLOW", driver: "2 tasks at once" });
     client.deliver({
       jsonrpc: "2.0",
       method: "events.batch",
       params: {
         stream_epoch: "epoch-1",
-        events: [
-          {
-            seq: 2,
-            streamEpoch: "epoch-1",
-            topic: "governor",
-            type: "governor.updated",
-            payload: { level: "RED", driver: "Disk" },
-          },
-        ],
+        events: [patchEvent(2, "governor", { level: "RED", thinkingCap: 1, executionCap: 1 })],
       },
     });
     clock.flush(15);
@@ -544,7 +556,7 @@ describe("accessibility, heartbeat, and security", () => {
   });
 
   it("sends composer text into the chat list and keeps the live controls responding", () => {
-    const { shell, client } = runningShell();
+    const { shell, client, clock } = runningShell();
     expect(shell.sendComposer("   ")).toBe(false);
     expect(shell.viewModel().composerDraft).toBe("   ");
     expect(shell.sendComposer("  HI  ")).toBe(true);
@@ -598,6 +610,17 @@ describe("accessibility, heartbeat, and security", () => {
     shell.activate("dictate");
     expect(shell.viewModel().dictating).toBe(true);
     shell.activate("pause");
+    // The run reads "paused" only when the backend says so, never on the press.
+    expect(shell.viewModel().run).toBe("running");
+    client.deliver({
+      jsonrpc: "2.0",
+      method: "events.batch",
+      params: {
+        stream_epoch: "epoch-1",
+        events: [{ seq: 1, streamEpoch: "epoch-1", topic: "build", type: "build.paused", payload: {}, ephemeral: true }],
+      },
+    });
+    clock.flush();
     expect(shell.viewModel().run).toBe("paused");
     shell.activate("resume");
     expect(shell.viewModel().run).toBe("running");

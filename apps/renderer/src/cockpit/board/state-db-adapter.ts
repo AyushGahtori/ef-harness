@@ -52,6 +52,9 @@ export interface StateDbBoardRow {
   readonly updated_at_ms: number;
   readonly accepted_label: string | null;
   readonly spend_label: string | null;
+  readonly attempt?: number | null;
+  readonly model?: string | null;
+  readonly spend_micro_usd?: number | null;
 }
 
 export function boardTaskFromStateDb(row: StateDbBoardRow): BoardTaskRecord {
@@ -96,5 +99,8 @@ export function boardTaskFromStateDb(row: StateDbBoardRow): BoardTaskRecord {
     updatedAtMs: row.updated_at_ms,
     acceptedLabel: row.accepted_label,
     spendLabel: row.spend_label,
+    attempt: row.attempt ?? null,
+    model: row.model ?? null,
+    spendMicroUsd: row.spend_micro_usd ?? null,
   };
 }

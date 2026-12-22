@@ -425,6 +425,18 @@ describe("swarmSource: project lifecycle", () => {
     expect(transport.listenerCount()).toBe(1);
   });
 
+  it("keeps what it holds when the same project is started again and again", async () => {
+    const { transport, store, source } = harness();
+    transport.append(PROJECT, 1, budgetEvent(1));
+    source.start(PROJECT);
+    await settle();
+    const held = store.getState().model;
+    for (let beat = 0; beat < 100; beat += 1) source.start(PROJECT);
+    await settle();
+    expect(store.getState().model).toEqual(held);
+    expect(transport.listenerCount()).toBe(1);
+  });
+
   it("stop clears the project, unsubscribes, and ignores later live events", async () => {
     const { transport, store, source } = harness();
     transport.append(PROJECT, 1, budgetEvent(1));

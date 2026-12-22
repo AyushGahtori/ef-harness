@@ -330,6 +330,13 @@ export async function executePipeline(
         failurePacketPath: self.writeStageFailure(projectId, "research", error),
       });
       researchCitations = [];
+      // Close the stage, or it stays "running" on screen for the rest of the run.
+      self.emit([
+        {
+          type: "pipeline.stage",
+          payload: { projectId, workItemId, stage: "research", status: "failed", message: "Planning continues without research." },
+        },
+      ]);
     }
 
   if (self.disposed || stateDb.isClosed()) {

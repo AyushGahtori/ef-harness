@@ -60,6 +60,8 @@ export const PHASES = [
 export type PhaseId = (typeof PHASES)[number]["id"];
 
 export const CENTER_TABS = [
+  { id: "now", label: "Now", ownerTask: "EF Center C1" },
+  { id: "models", label: "Models & Budget", ownerTask: "EF Center D3" },
   { id: "office", label: "Office", ownerTask: "Task 162" },
   { id: "board", label: "Board", ownerTask: "Task 124" },
   { id: "canvas", label: "Canvas", ownerTask: "Task 153" },
@@ -134,7 +136,8 @@ export interface SpendState {
 }
 
 export interface PressureSnapshot {
-  level: PressureLevel;
+  /** "UNKNOWN" outside a build: nothing measures the computer then. */
+  level: PressureLevel | "UNKNOWN";
   driver: string;
 }
 
@@ -199,6 +202,8 @@ export interface ResolvedLayout {
 }
 
 export interface DaemonEvent {
+  /** The EF project the event is about; absent for daemon-wide events. */
+  projectId?: string;
   seq: number;
   streamEpoch: string;
   topic: string;
@@ -209,7 +214,17 @@ export interface DaemonEvent {
 
 export type LiveActivityStageStatus = "pending" | "running" | "completed" | "failed";
 
+export interface LiveStageTry {
+  readonly status: LiveActivityStageStatus;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly elapsedMs: number | null;
+}
+
 export interface LiveStageView {
+  /** 1 on the first try; absent means 1. */
+  readonly attempt?: number;
+  readonly earlier?: readonly LiveStageTry[];
   readonly stage: string;
   readonly status: LiveActivityStageStatus;
   readonly startedAt: number | null;
@@ -321,9 +336,84 @@ export interface DaemonSnapshot {
   combination?: import("../app/combination-surface.js").CombinationSnapshotView | null;
   officeCombination?: import("../office/cast/combination-visuals.js").OfficeCombinationVisualState | null;
   devResume?: import("./dev-resume-controls.js").DevResumeSummary | null;
+  /** Buttons pressed in this window and how each went (never from harnessd). */
+  actions?: import("./action-tracker.js").ActionStates;
+  /** `sections.git`; null or absent means "not checked". */
+  git?: import("@ef-harness/shared-contracts/packets/git.js").GitSnapshotSection | null;
+  /** Set by this window when the line to harnessd drops. */
+  link?: import("./link-state.js").LinkState;
+  /** `sections.work`: what harnessd says is running. */
+  work?: import("@ef-harness/shared-contracts/packets/work.js").WorkSnapshotSection | null;
+  /** Open questions and permission requests. */
+  needs?: import("@ef-harness/shared-contracts/packets/needs.js").NeedsSection | null;
+  /** The newest patch revision held for each section. */
+  revs?: Record<string, number>;
+  currentStep?: CurrentStep | null;
+  budget?: BudgetReading | null;
+  diagnostics?: DiagnosticsReading | null;
+  taskDetails?: Readonly<Record<string, TaskDetailReading>>;
+  taskLogs?: Record<string, TaskLogReading>;
+  /** Answers to the screen's own reads (`shell/controls.ts`), each with the project it was read for. */
+  replies?: Readonly<Record<string, { projectId: string; body: Record<string, unknown> }>>;
+  /** Counts changes to the saved connections, so the Connections page reads them again. */
+  connectionsRev?: number;
+}
+
+/** The newest thing the run said it is doing. */
+export interface CurrentStep {
+  text: string;
+  stage: string;
+  step?: { index: number; total: number };
+}
+
+/** What `task.detail` returns for the task drawer. */
+export interface TaskDetailReading {
+  taskId: string;
+  attempts: readonly { attemptId: string; n: number; state: string; outcome: string | null; model: string | null; startedAt: number | null; endedAt: number | null }[];
+  diff: { text: string; files: readonly string[]; truncated: boolean } | null;
+}
+
+/** As much of one check's saved output as has been read so far. */
+export interface TaskLogReading {
+  text: string;
+  nextOffset: number | null;
+  totalChars: number;
+}
+
+/** What the Diagnostics screen has read from harnessd. */
+export interface DiagnosticsReading {
+  startedAt?: number;
+  checkedAt?: number;
+  checks?: readonly { id: string; name: string; status: "pass" | "warn" | "fail"; detail: string; fix: readonly string[] }[];
+  log?: readonly { at: number | null; level: "info" | "warn" | "error"; text: string }[];
+  bundlePath?: string;
+}
+
+/** The project's spend against its cap, as harnessd reports it; null cap means none is set. */
+export interface BudgetReading {
+  projectId: string;
+  spentMicroUsd: number;
+  capMicroUsd: number | null;
+  dailySpentMicroUsd: number | null;
+  dailyCapMicroUsd: number | null;
 }
 
 export interface DaemonView {
+  currentStep?: CurrentStep | null;
+  budget?: BudgetReading | null;
+  diagnostics?: DiagnosticsReading | null;
+  taskDetails?: Readonly<Record<string, TaskDetailReading>>;
+  taskLogs?: Record<string, TaskLogReading>;
+  /** Answers to the screen's own reads (`shell/controls.ts`), each with the project it was read for. */
+  replies?: Readonly<Record<string, { projectId: string; body: Record<string, unknown> }>>;
+  /** Counts changes to the saved connections, so the Connections page reads them again. */
+  connectionsRev?: number;
+  needs?: import("@ef-harness/shared-contracts/packets/needs.js").NeedsSection | null;
+  revs?: Record<string, number>;
+  work?: import("@ef-harness/shared-contracts/packets/work.js").WorkSnapshotSection | null;
+  link?: import("./link-state.js").LinkState;
+  actions?: import("./action-tracker.js").ActionStates;
+  git?: import("@ef-harness/shared-contracts/packets/git.js").GitSnapshotSection | null;
   asOfSeq: number;
   streamEpoch: string;
   project: ProjectBadge;
@@ -497,6 +587,7 @@ export function phaseById(id: PhaseId): (typeof PHASES)[number] {
 
 export function emptyTabScratch(): Record<CenterTabId, string> {
   return {
+    now: "",
     office: "",
     board: "",
     canvas: "",
@@ -504,6 +595,7 @@ export function emptyTabScratch(): Record<CenterTabId, string> {
     preview: "",
     ship: "",
     diagnostics: "",
+    models: "",
     xray: "",
     combination: "",
     projects: "",

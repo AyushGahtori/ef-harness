@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { OPENCODE_BUILD_MIN_VERSION } from "@ef-harness/shared-contracts";
 
 /**
  * Centralized, versioned CLI Command Catalog for subscription-backed and API-backed CLIs.
@@ -78,6 +79,8 @@ export interface CliProbeSnapshot {
   readonly installed: boolean;
   readonly resolvedBinary: string | null;
   readonly version: string | null;
+  /** Set when this install works for chat but the build engine refuses its version. */
+  readonly buildNote?: string;
   readonly signedIn: boolean;
   readonly authDetail: string;
   readonly status: "ready" | "needs_login" | "missing" | "opt_in_required";
@@ -564,6 +567,17 @@ export function buildSafeSpawnCommand(
   return { command: resolvedBinary, args: [...args] };
 }
 
+/** Why builds cannot use this install, or nothing when they can (or the version is unreadable). */
+export function buildVersionNote(id: SubscriptionCliId, version: string): string | undefined {
+  const found = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (id !== "opencode" || !found) return undefined;
+  const floor = OPENCODE_BUILD_MIN_VERSION.split(".").map(Number);
+  const parts = [found[1], found[2], found[3]].map(Number);
+  const gap = parts.map((part, index) => part - (floor[index] ?? 0)).find((difference) => difference !== 0) ?? 0;
+  if (gap >= 0) return undefined;
+  return `Installed ${version}. Builds need OpenCode ${OPENCODE_BUILD_MIN_VERSION} or newer, so they use EF's built-in worker.`;
+}
+
 /**
  * Probes a single CLI binary for version and auth status using the refreshed PATH (0 tokens).
  */
@@ -733,6 +747,7 @@ export async function probeSubscriptionCli(
     installed: true,
     resolvedBinary: resolved,
     version,
+    ...(buildVersionNote(spec.id, version) ? { buildNote: buildVersionNote(spec.id, version)! } : {}),
     signedIn,
     authDetail,
     status: signedIn ? "ready" : "needs_login",

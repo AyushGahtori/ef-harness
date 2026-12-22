@@ -12,13 +12,13 @@ export type GraphMode = "hive" | "mentions";
 export const GRAPH_MODE_LABEL: Readonly<Record<GraphMode, string>> = { hive: "Hive", mentions: "Mentions" };
 
 /** Colours from the spec tokens (§5). The graph is dark only, like the rest of the panel. */
-const BLUE = "#3b82f6";
-const GREEN = "#7cc36b";
-const AMBER = "#e0b44c";
-const TEXT_1 = "#ececef";
-const TEXT_2 = "#9a9aa2";
-const BORDER = "#26262a";
-const SURFACE = "#141416";
+const BLUE = "var(--blue, #3b82f6)";
+const GREEN = "var(--green, #7cc36b)";
+const AMBER = "var(--amber, #e0b44c)";
+const TEXT_1 = "var(--text-1, #ececef)";
+const TEXT_2 = "var(--text-2, #9a9aa2)";
+const BORDER = "var(--border, #26262a)";
+const SURFACE = "var(--surface, #141416)";
 
 /**
  * The node that arrow keys move to. Arrow keys and Home and End clamp at the ends. Null for any other key.

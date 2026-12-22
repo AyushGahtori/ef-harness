@@ -20,8 +20,9 @@ const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export function parseEmbedParams(search: string): EmbedParams | null {
   const query = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   if (query.get("embed") !== "1") return null;
-  const rawTab = query.get("tab") ?? "office";
-  const tab = rawTab === "center" ? "canvas" : rawTab;
+  // EF Center opens on Now; a panel that names a tab gets that tab.
+  const rawTab = query.get("tab") ?? "now";
+  const tab = rawTab === "center" ? "now" : rawTab;
   if (!isCenterTabId(tab)) return null;
   const project = query.get("project");
   const theme = query.get("theme");
@@ -49,4 +50,12 @@ export function readThemeMessage(data: unknown): ResolvedThemeName | null {
   const record = data as { type?: unknown; theme?: unknown };
   if (record.type !== "ef-theme") return null;
   return record.theme === "dark" || record.theme === "light" ? record.theme : null;
+}
+
+/**
+ * The connection to the backend is taken only from this window's own preload. A framed page (the app being previewed)
+ * can post to us too, and whoever supplies the port receives everything typed here, keys included.
+ */
+export function isOwnPortMessage(event: { readonly data: unknown; readonly source: unknown }, self: unknown): boolean {
+  return event.data === "ef-port" && event.source === self;
 }

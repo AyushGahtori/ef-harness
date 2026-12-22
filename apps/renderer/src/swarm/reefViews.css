@@ -75,3 +75,17 @@
 .swarm-root[data-reef-view="board"] .swarm-body {
   display: none;
 }
+
+[data-theme="light"] .reef-switcher {
+  border-bottom-color: #d9d9de;
+  background: #f7f7f8;
+  color: #17171a;
+}
+[data-theme="light"] .reef-switcher-tab {
+  color: #55555e;
+}
+[data-theme="light"] .reef-switcher-tab:hover,
+[data-theme="light"] .reef-switcher-tab[aria-selected="true"] {
+  background: #ececef;
+  color: #17171a;
+}

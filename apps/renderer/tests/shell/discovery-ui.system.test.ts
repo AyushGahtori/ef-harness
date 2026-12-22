@@ -908,7 +908,9 @@ describe("discovery and question card shell UI", () => {
     const html = shell.renderHtml();
     expect(html).toContain("Budget: $0.14 / $10");
     expect(html).toContain("Phase: planning");
-    expect(shell.viewModel().project.branch).toBe("planning");
+    // The phase is the project phase; `project.branch` is only ever the git branch.
+    expect(shell.daemon.store.view().projectInfo?.phase).toBe("planning");
+    expect(shell.viewModel().project.branch).toBe("");
 
     // Simulate an in-flight discovery RPC making discoveryBusy = true, then Clear session still fires
     shell.answerDiscoveryOption("q-auth", "opt-guest", 3);

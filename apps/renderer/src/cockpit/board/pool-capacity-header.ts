@@ -11,8 +11,8 @@ export function formatPoolCapacityHeader(snapshot: ThreePoolCapacitySnapshot): s
     `${roleCount(snapshot.verifierRunSlots, "Verifier", "Verifiers")}, ` +
     `${roleCount(snapshot.workerRunSlots, "Worker", "Workers")} · ${snapshot.runSlotQueueDepth} queued`;
   return (
-    `Thinking: ${snapshot.thinkingUsed}/${snapshot.thinkingCapacity} · ` +
-    `Run slots: ${snapshot.runSlotsUsed}/${snapshot.runSlotsCapacity} (${slots}) · ` +
+    `Thinking: ${snapshot.thinkingUsed}/${snapshot.thinkingCapacity ?? "—"} · ` +
+    `Run slots: ${snapshot.runSlotsUsed}/${snapshot.runSlotsCapacity ?? "—"} (${slots}) · ` +
     `Merge queue: ${merge}`
   );
 }

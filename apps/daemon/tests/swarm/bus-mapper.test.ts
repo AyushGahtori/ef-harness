@@ -203,6 +203,14 @@ describe("swarm bus mapper (real bus payload shapes)", () => {
     ]);
   });
 
+  it("does not tick the build step for a build that left work behind", () => {
+    for (const status of ["paused", "stopped", "failed"]) {
+      const state = initialSwarmRunState();
+      const events = eventsOf(mapBusItem({ type: "build.completed", payload: { status } }, ctxFor(state)));
+      expect(events.map((event) => event.t)).not.toContain("phase.completed");
+    }
+  });
+
   it("removes every live worker when the build completes, and only builders when it pauses", () => {
     const state = initialSwarmRunState();
     apply(state, mapBusItem({ type: "model.thinking.started", payload: { stage: "discovery", label: "Asking", model: "m1" } }, ctxFor(state)));

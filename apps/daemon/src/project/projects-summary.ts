@@ -22,11 +22,29 @@ export interface ProjectSummaryRow {
   /** Things waiting on the person: an open question card, a plan to approve, a paused build. */
   readonly needsYou: number;
   readonly needsYouReasons: readonly ("question" | "plan_ready" | "build_paused")[];
+  /** False when nothing has been read for this project since EF started: its state is unknown, not empty. */
+  readonly known: boolean;
+  readonly planning: boolean;
+  /** How the last build of this run ended, or null. */
+  readonly lastBuild: string | null;
+  /** The stages this project has a saved result for. */
+  readonly done: readonly ProjectStage[];
   /** Spend recorded for the project (open projects only; null otherwise). */
   readonly spentMicroUsd: number | null;
   /** The newest chat turn, else the last time the project was opened. */
   readonly lastActivityAt: number | null;
 }
+
+export type ProjectStage =
+  | "discovery"
+  | "spec"
+  | "research"
+  | "architecture"
+  | "planning"
+  | "plan_ready"
+  | "building"
+  | "verifying"
+  | "complete";
 
 interface MinimalDb {
   prepare(sql: string): { get(...params: unknown[]): unknown };
@@ -37,6 +55,8 @@ export interface OpenProjectFacts {
   readonly title: string;
   readonly workers: number;
   readonly building: boolean;
+  readonly planning?: boolean;
+  readonly lastBuild?: string | null;
   readonly spentMicroUsd: number | null;
 }
 
@@ -73,6 +93,7 @@ export interface SummarizeProjectsInput {
 }
 
 interface StateFacts {
+  readonly done: readonly ProjectStage[];
   readonly phase: string | null;
   readonly card: string | null;
   readonly lastTurnAt: number | null;
@@ -107,7 +128,7 @@ export function summarizeProjects(input: SummarizeProjectsInput): ProjectSummary
 }
 
 function emptyFacts(): StateFacts {
-  return { phase: null, card: null, lastTurnAt: null };
+  return { phase: null, card: null, lastTurnAt: null, done: [] };
 }
 
 /** A project that is not open: the registry row, filled with the last cached phase and spend when we have one. */
@@ -128,6 +149,10 @@ function closedRow(
     workers: 0,
     needsYou: cached?.needsYou ?? 0,
     needsYouReasons: cached?.needsYouReasons ?? [],
+    known: cached?.known ?? false,
+    planning: false,
+    lastBuild: cached?.lastBuild ?? null,
+    done: cached?.done ?? [],
     spentMicroUsd: cached?.spentMicroUsd ?? null,
     lastActivityAt: cached?.lastActivityAt ?? record.lastOpenedAt ?? null,
   };
@@ -155,6 +180,11 @@ function rowFrom(
     workers: live?.workers ?? 0,
     needsYou: reasons.length,
     needsYouReasons: reasons,
+    // A project with no database has simply not started; one that could not be read stays unknown.
+    known: live !== null || facts.phase !== null,
+    planning: live?.planning ?? false,
+    lastBuild: live?.lastBuild ?? null,
+    done: facts.done,
     spentMicroUsd: live?.spentMicroUsd ?? null,
     lastActivityAt: facts.lastTurnAt ?? record.lastOpenedAt ?? null,
   };
@@ -175,13 +205,13 @@ function readLive(live: OpenProjectFacts): StateFacts {
 
 function readFromDisk(projectId: string, profileDir: string): StateFacts {
   const file = resolveProjectPaths(projectId, profileDir).databasePath;
-  if (!fs.existsSync(file)) return { phase: null, card: null, lastTurnAt: null };
+  if (!fs.existsSync(file)) return emptyFacts();
   let db: DatabaseSync | null = null;
   try {
     db = new DatabaseSync(file, { readOnly: true, timeout: 2_000 });
     return readFacts(db as unknown as MinimalDb);
   } catch {
-    return { phase: null, card: null, lastTurnAt: null };
+    return emptyFacts();
   } finally {
     db?.close();
   }
@@ -202,7 +232,17 @@ function readFacts(db: MinimalDb): StateFacts {
   } catch {
     lastTurnAt = null;
   }
-  return { phase: meta("pipeline_phase") ?? "discovering", card: meta("active_question_card"), lastTurnAt };
+  const phase = meta("pipeline_phase") ?? "discovering";
+  const done: ProjectStage[] = [];
+  if (meta("spec_expansion_status") === "complete") done.push("discovery", "spec");
+  const research = meta("research_stage_status");
+  if (research === "complete" || research === "skipped") done.push("research");
+  if (meta("skeleton_locked") === "true") done.push("architecture");
+  if (meta("pipeline_plan_snapshot")) done.push("planning");
+  if (phase === "building" || phase === "verifying" || phase === "complete") done.push("plan_ready");
+  if (phase === "verifying" || phase === "complete") done.push("building");
+  if (phase === "complete") done.push("verifying", "complete");
+  return { phase, card: meta("active_question_card"), lastTurnAt, done };
 }
 
 /** A saved card counts when it still holds at least one question. */

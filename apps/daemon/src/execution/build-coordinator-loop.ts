@@ -391,6 +391,11 @@ async function runClaimedBuild(
       }
 
       if (admittedTasks.length > 0) {
+        self.liveCapacity = {
+          executionCap: governor.warmExecutionCap,
+          thinkingCap: governor.thinkingCap(),
+          pressure: governor.currentPressure(),
+        };
         self.emit([
           {
             type: "build.wave_scheduled",
@@ -488,7 +493,10 @@ async function runClaimedBuild(
       ? "paused"
       : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0
         ? "failed"
-        : "completed";
+        : // Work that is waiting on a person, a budget or a hold is not finished work.
+          heldTaskIds.size > 0
+          ? "paused"
+          : "completed";
 
   // N9: "completed" means every planned task is done. Held or unstarted work makes it paused, with a count.
   const waitingTasks = self
@@ -562,7 +570,8 @@ async function runClaimedBuild(
           projectId: runtime.projectId,
           workItemId: runtime.workItemId,
           stage: "coding",
-          status: finalPhaseStatus === "completed" ? "complete" : "failed",
+          // A pause or a stop is what the person asked for, not a failure.
+          status: finalPhaseStatus === "completed" ? "complete" : finalPhaseStatus === "failed" ? "failed" : "stopped",
           elapsedMs,
         },
       },

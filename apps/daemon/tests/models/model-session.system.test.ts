@@ -183,6 +183,19 @@ describe("ModelSession", () => {
     expect(turn.messages.at(-1)?.text).toContain("RFC 6902");
   });
 
+  it("says the last answer was rejected before asking for a repair", async () => {
+    const { gateway, store } = setup();
+    const verdicts: Array<{ problems: readonly string[]; callsSoFar: number }> = [];
+    const noting = Object.assign(gateway, {
+      noteAnswerChecked: (input: { problems: readonly string[] }) => verdicts.push({ problems: input.problems, callsSoFar: gateway.calls.length }),
+    });
+    const session = new ModelSessions(noting, store).open(spec);
+    await session.ask({ instruction: "write it", taskProfile: { kind: "architect" as never }, activityLabel: "Architecture" });
+    await session.repair({ violations: ["a is empty", "b is missing"], schemaId: "architecture@1", activityLabel: "Architecture" });
+    expect(verdicts).toEqual([{ problems: ["a is empty", "b is missing"], callsSoFar: 1 }]);
+    expect(gateway.calls[1]!.input.activityLabel).toBe("Architecture · fix 2 problems");
+  });
+
   it("does not persist a turn when the call fails, and serializes concurrent asks", async () => {
     const { sessions, store } = setup();
     const failing: SessionGateway = {

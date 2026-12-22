@@ -108,19 +108,36 @@ function preserveUi(next: LiveActivityViewModel, previous?: LiveActivityViewMode
   };
 }
 
+const PLANNING_STEPS: readonly string[] = ["spec_expansion", "research", "architecture", "planning"];
+
 function applyStage(current: LiveActivityViewModel, payload: Record<string, unknown>): LiveActivityViewModel {
   const stageName = typeof payload.stage === "string" ? payload.stage : "";
   const rawStatus = typeof payload.status === "string" ? payload.status : "";
   if (!LIVE_STAGE_ORDER.includes(stageName as (typeof LIVE_STAGE_ORDER)[number])) return current;
   const elapsed = numberOrNull(payload.elapsedMs);
+  // Planning went back to this step, so a later step still marked running belongs to the abandoned try.
+  const restarted = rawStatus === "started" ? PLANNING_STEPS.indexOf(stageName) : -1;
   const stages = current.stages.map((stage) => {
+    if (restarted >= 0 && PLANNING_STEPS.indexOf(stage.stage) > restarted && stage.status === "running") {
+      return {
+        ...stage,
+        status: "failed" as const,
+        completedAt: Date.now(),
+        elapsedMs: stage.startedAt !== null ? Math.max(0, Date.now() - stage.startedAt) : 0,
+      };
+    }
     if (stage.stage !== stageName) return stage;
     if (rawStatus === "started" || rawStatus === "running") {
       if (stage.status === "running" && stage.startedAt !== null) return stage;
+      const finished = stage.status === "completed" || stage.status === "failed";
+      // A new try begins only on "started": a late "running" heartbeat must not revive a finished stage.
+      if (finished && rawStatus !== "started") return stage;
+      const ended = { status: stage.status, startedAt: stage.startedAt, completedAt: stage.completedAt, elapsedMs: stage.elapsedMs };
       return {
         ...stage,
+        ...(finished ? { attempt: (stage.attempt ?? 1) + 1, earlier: [...(stage.earlier ?? []), ended].slice(-5) } : {}),
         status: "running" as const,
-        startedAt: stage.startedAt ?? Date.now(),
+        startedAt: finished ? Date.now() : stage.startedAt ?? Date.now(),
         completedAt: null,
         elapsedMs: elapsed,
       };
@@ -133,6 +150,9 @@ function applyStage(current: LiveActivityViewModel, payload: Record<string, unkn
         completedAt: Date.now(),
         elapsedMs: elapsed ?? stage.elapsedMs ?? 0,
       };
+    }
+    if (rawStatus === "stopped") {
+      return { ...stage, status: "pending" as const, startedAt: null, completedAt: null, elapsedMs: elapsed };
     }
     if (rawStatus === "failed" || rawStatus === "error") {
       return {
@@ -305,6 +325,17 @@ function parseStages(raw: unknown): LiveStageView[] {
         startedAt: numberOrNull(item.startedAt),
         completedAt: numberOrNull(item.completedAt),
         elapsedMs: numberOrNull(item.elapsedMs),
+        ...(typeof item.attempt === "number" && item.attempt > 1 ? { attempt: item.attempt } : {}),
+        ...(Array.isArray(item.earlier)
+          ? {
+              earlier: item.earlier.filter(isRecord).map((tried) => ({
+                status: stageStatus(tried.status),
+                startedAt: numberOrNull(tried.startedAt),
+                completedAt: numberOrNull(tried.completedAt),
+                elapsedMs: numberOrNull(tried.elapsedMs),
+              })),
+            }
+          : {}),
       });
     }
   }

@@ -179,6 +179,14 @@ export interface ModelRoutingSummary {
   readonly spentMicroUsd: number;
   readonly reservedMicroUsd: number;
   readonly capMicroUsd: number;
+  readonly routes: Readonly<Record<string, { readonly kind: string; readonly id: string; readonly model: string }>>;
+}
+
+function partFields(input: Pick<GatewayTurnInput, "part" | "attempt">): Record<string, number> {
+  return {
+    ...(input.part ? { partIndex: input.part.index, partTotal: input.part.total } : {}),
+    ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
+  };
 }
 
 export interface GatewayTurnInput {
@@ -224,6 +232,10 @@ export interface GatewayTurnInput {
   /** Present when a caller already classified the turn. Otherwise inferred from `taskProfile.kind`. */
   readonly stage?: LiveThinkingStage;
   readonly activityLabel?: string;
+  /** "Part 2 of 5", when the work is split and the caller knows how many parts there are. Shown, never sent to the model. */
+  readonly part?: { readonly index: number; readonly total: number };
+  /** Which try at this answer this is, from 1. Shown, never sent to the model. */
+  readonly attempt?: number;
   /** `id@version` of the prompt this call sends. Defaults to the role's own prompt entry. */
   readonly promptVersion?: string;
   /**
@@ -1300,6 +1312,21 @@ export class ModelGateway {
    * whole reply on reasoning and sends nothing. A reply cut off by the output limit is not repeated. Each try is
    * reserved, metered and logged as its own call.
    */
+  /** The verdict on the last answer: no problems means it was accepted. */
+  noteAnswerChecked(input: { readonly projectId: string; readonly stage: string; readonly label: string; readonly problems: readonly string[] }): void {
+    this.onActivity?.({
+      type: "model.answer.checked",
+      payload: {
+        projectId: input.projectId,
+        stage: input.stage,
+        label: input.label,
+        accepted: input.problems.length === 0,
+        problemCount: input.problems.length,
+        firstProblems: input.problems.slice(0, 3),
+      },
+    });
+  }
+
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
     // Calls about the project (chat, discovery) are shown the pictures of the message being answered.
     const pictured = rawInput.snapshot === "project" ? withPictures(rawInput, this.turnPictures) : rawInput;
@@ -1572,6 +1599,7 @@ export class ModelGateway {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -1589,6 +1617,7 @@ export class ModelGateway {
       emitActivity({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -1885,6 +1914,7 @@ export class ModelGateway {
       this.onActivity?.({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -1924,6 +1954,7 @@ export class ModelGateway {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -2016,6 +2047,7 @@ export class ModelGateway {
         type: "model.thinking.completed",
         payload: {
           callId,
+          label: input.activityLabel?.trim() || input.feature || role,
           projectId,
           stage,
           role,
@@ -2159,6 +2191,7 @@ export class ModelGateway {
       this.onActivity?.({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -2252,6 +2285,7 @@ export class ModelGateway {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -2294,6 +2328,7 @@ export class ModelGateway {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -2356,6 +2391,7 @@ export class ModelGateway {
       this.onActivity?.({
         type: "model.thinking.started",
         payload: {
+          ...partFields(input),
           callId,
           projectId,
           stage,
@@ -2447,6 +2483,7 @@ export class ModelGateway {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -2484,6 +2521,7 @@ export class ModelGateway {
           type: "model.thinking.completed",
           payload: {
             callId,
+            label: input.activityLabel?.trim() || input.feature || role,
             projectId,
             stage,
             role,
@@ -2523,7 +2561,18 @@ export class ModelGateway {
       spentMicroUsd: this.spentMicroUsd(),
       reservedMicroUsd: this.reservedMicroUsd,
       capMicroUsd: this.capMicroUsd,
+      routes: this.configuredRoutes(),
     };
+  }
+
+  /** The backend each role will really use, for roles the person routed in Connections. */
+  private configuredRoutes(): Record<string, { kind: string; id: string; model: string }> {
+    const routes: Record<string, { kind: string; id: string; model: string }> = {};
+    for (const role of GATEWAY_ROLES) {
+      const route = this.resolveConfiguredRouteForRole(role);
+      if (route) routes[role] = { kind: route.kind, id: route.id, model: route.model };
+    }
+    return routes;
   }
 
   private rolesMap(provider: ApiKeyProviderId): Readonly<Record<GatewayRole, string>> {

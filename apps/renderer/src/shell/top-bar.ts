@@ -47,6 +47,7 @@ function levelLabel(level: ShellViewModel["governor"]["level"]): string {
   if (level === "GREEN") return "Green";
   if (level === "YELLOW") return "Yellow";
   if (level === "ORANGE") return "Orange";
+  if (level === "UNKNOWN") return "Idle";
   return "Red";
 }
 
@@ -70,7 +71,7 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
         "data-command": "toggle-project-menu",
         "aria-haspopup": "listbox",
         "aria-expanded": model.projectMenuOpen ? "true" : "false",
-        "aria-label": `Project ${model.project.name}, branch ${model.project.branch}`,
+        "aria-label": model.project.branch ? `Project ${model.project.name}, branch ${model.project.branch}` : `Project ${model.project.name}`,
         "data-focused": model.focusId === "project-switcher" ? "true" : "false",
         style: {
           ...focusedOutline(model.keyboardModality && model.focusId === "project-switcher", focusRing),
@@ -226,7 +227,7 @@ export function FixedTopBar(props: { model: ShellViewModel }): ReactNode {
       ? h(
           "div",
           { id: "reconnecting-banner", role: "status", "aria-live": "polite" },
-          "Reconnecting to harnessd...",
+          "Reconnecting to the EF backend...",
         )
       : null,
     model.stopConfirmOpen

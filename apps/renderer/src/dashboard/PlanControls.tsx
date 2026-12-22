@@ -1,0 +1,159 @@
+import { useEffect, useState } from "react";
+import { ActionButton } from "./ActionButton.js";
+import { ConfirmButton } from "./ConfirmButton.js";
+import { control, replyOf } from "../shell/controls.js";
+import type { DashboardCommand } from "../shell/commands.js";
+import type { DaemonView } from "../shell/types.js";
+
+interface PlanControlsProps {
+  readonly view: DaemonView;
+  readonly onCommand: (command: DashboardCommand) => void;
+}
+
+const LEVELS = ["L1", "L2", "L3"] as const;
+const LEVEL_LABELS = { L1: "Simple tasks", L2: "Normal tasks", L3: "Hard tasks" } as const;
+const EFFORTS = ["off", "low", "high", "max"] as const;
+const STAGE_LABELS: Readonly<Record<string, string>> = {
+  discovery: "Questions",
+  spec_expansion: "Spec",
+  research: "Research",
+  architecture: "Architecture",
+  planning: "Task plan",
+  plan_preview: "Plan review",
+  coding: "Build",
+};
+
+interface Crew {
+  maxAgents?: number;
+  levels?: Partial<Record<(typeof LEVELS)[number], { model?: string; effort?: string }>>;
+}
+
+/** Warnings left by planning, who builds, and where to restart from. */
+export function PlanControls({ view, onCommand }: PlanControlsProps) {
+  const projectId = view.projectInfo?.projectId ?? "";
+  const offline = view.link?.offline === true;
+  const busy = view.work?.planning === true || view.work?.building === true;
+  const [draft, setDraft] = useState<Crew | null>(null);
+  const [from, setFrom] = useState("");
+
+  useEffect(() => {
+    onCommand(control("crew.get"));
+    onCommand(control("resume.status"));
+  }, [projectId, offline, busy, onCommand]);
+
+  const warnings = view.plan?.acceptWarnings ?? [];
+  const saved = replyOf(view, "crew.get")?.crew as Crew | undefined;
+  const crew = draft ?? saved ?? null;
+  const resume = replyOf(view, "resume.status");
+  const done = (resume?.completedStages ?? []) as string[];
+  const next = typeof resume?.nextStage === "string" ? resume.nextStage : "";
+  const stageName = (stage: string): string => STAGE_LABELS[stage] ?? stage;
+
+  const choose = (level: (typeof LEVELS)[number], key: "model" | "effort", value: string): void => {
+    const choice = { ...crew?.levels?.[level], [key]: value };
+    if (value === "") delete choice[key];
+    setDraft({ ...crew, levels: { ...crew?.levels, [level]: choice } });
+  };
+
+  return (
+    <>
+      {warnings.length > 0 ? (
+        <section className="ef-card" style={{ marginTop: 14 }}>
+          <h3 className="ef-section-title">Planning stopped on warnings ({warnings.length})</h3>
+          <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+          <ConfirmButton
+            view={view}
+            command={control("plan.acceptWarnings")}
+            onCommand={onCommand}
+            question={`Go on to the plan review with ${String(warnings.length)} warning(s) left open? Planning is not run again.`}
+            confirmLabel="Accept the warnings"
+          >
+            Accept and continue
+          </ConfirmButton>
+        </section>
+      ) : null}
+
+      <section className="ef-card" style={{ marginTop: 14 }}>
+        <h3 className="ef-section-title">Who builds</h3>
+        {crew === null ? (
+          <div className="ef-muted-line">Not loaded.</div>
+        ) : (
+          <>
+            <div className="ef-setting">
+              <label>
+                <span>Workers at once</span>
+                <select
+                  className="ef-input"
+                  value={crew.maxAgents ?? ""}
+                  onChange={(event) => {
+                    const { maxAgents: _dropped, ...rest } = crew;
+                    setDraft(event.target.value === "" ? rest : { ...rest, maxAgents: Number(event.target.value) });
+                  }}
+                >
+                  <option value="">EF chooses</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => <option key={count} value={count}>{count}</option>)}
+                </select>
+              </label>
+            </div>
+            {LEVELS.map((level) => (
+              <div className="ef-setting" key={level}>
+                <label>
+                  <span>{LEVEL_LABELS[level]}: model</span>
+                  <input className="ef-input" placeholder="EF chooses" value={crew.levels?.[level]?.model ?? ""} onChange={(event) => choose(level, "model", event.target.value)} />
+                </label>
+                <label>
+                  <span>{LEVEL_LABELS[level]}: thinking</span>
+                  <select className="ef-input" value={crew.levels?.[level]?.effort ?? ""} onChange={(event) => choose(level, "effort", event.target.value)}>
+                    <option value="">EF chooses</option>
+                    {EFFORTS.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+                  </select>
+                </label>
+              </div>
+            ))}
+            <ActionButton view={view} command={control("crew.set", { crew })} onCommand={onCommand} disabled={draft === null} title={draft === null ? "Nothing changed yet" : ""}>
+              Save crew
+            </ActionButton>
+          </>
+        )}
+      </section>
+
+      <section className="ef-card" style={{ marginTop: 14 }}>
+        <h3 className="ef-section-title">Restart from a stage</h3>
+        {resume?.canResume !== true ? (
+          <div className="ef-muted-line">{busy ? "Available once planning and building have stopped." : "There is nothing to restart yet."}</div>
+        ) : (
+          <>
+            <p className="ef-muted-line">
+              Finished: {done.length > 0 ? done.map(stageName).join(", ") : "nothing yet"}. Next: {stageName(next)}.
+            </p>
+            <div className="ef-setting">
+              <ActionButton view={view} command={control("resume.run")} onCommand={onCommand} disabled={busy} title={busy ? "Something is still running" : ""}>
+                Continue at {stageName(next)}
+              </ActionButton>
+              {done.length > 0 ? (
+                <label>
+                  <span>Or redo from</span>
+                  <select className="ef-input" value={from} onChange={(event) => setFrom(event.target.value)}>
+                    <option value="">Choose a stage</option>
+                    {done.map((stage) => <option key={stage} value={stage}>{stageName(stage)}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              {from !== "" && done.includes(from) ? (
+                <ConfirmButton
+                  view={view}
+                  command={control("resume.run", { fromStage: from })}
+                  onCommand={onCommand}
+                  question={`Redo from ${stageName(from)}? The saved results of that stage and every stage after it are thrown away and made again, which costs model calls.`}
+                  confirmLabel="Redo"
+                >
+                  Redo from here
+                </ConfirmButton>
+              ) : null}
+            </div>
+          </>
+        )}
+      </section>
+    </>
+  );
+}

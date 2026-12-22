@@ -16,6 +16,7 @@ import type { TaskProfile } from "./task-model-policy.js";
 /** The one gateway method sessions need. */
 export interface SessionGateway {
   completeRoleTurn(role: GatewayRole, input: GatewayTurnInput): Promise<GatewayTurnResult>;
+  noteAnswerChecked?(input: { readonly projectId: string; readonly stage: string; readonly label: string; readonly problems: readonly string[] }): void;
 }
 
 export interface OpenSessionInput {
@@ -49,6 +50,8 @@ export interface AskInput {
   readonly allowUnparsedJson?: boolean;
   readonly stage?: LiveThinkingStage;
   readonly activityLabel?: string;
+  readonly part?: { readonly index: number; readonly total: number };
+  readonly attempt?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -60,6 +63,8 @@ export interface RepairInput {
   readonly feature?: string;
   readonly stage?: LiveThinkingStage;
   readonly activityLabel?: string;
+  readonly part?: { readonly index: number; readonly total: number };
+  readonly attempt?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -168,6 +173,8 @@ export class ModelSession {
         ...(input.allowUnparsedJson === true ? { allowUnparsedJson: true } : {}),
         ...(input.stage !== undefined ? { stage: input.stage } : {}),
         ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
+        ...(input.part !== undefined ? { part: input.part } : {}),
+        ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
         ...(this.spec.promptVersion !== undefined ? { promptVersion: this.spec.promptVersion } : {}),
       });
@@ -206,6 +213,14 @@ export class ModelSession {
 
   /** Continues this session with a request for a JSON Patch of only the failing paths. */
   repair(input: RepairInput): Promise<GatewayTurnResult> {
+    // Asking for a repair is the verdict on the last answer: say so before the model is asked again.
+    const fix = `fix ${String(input.violations.length)} ${input.violations.length === 1 ? "problem" : "problems"}`;
+    this.gateway.noteAnswerChecked?.({
+      projectId: this.record.projectId,
+      stage: input.stage ?? this.spec.stage,
+      label: input.activityLabel ?? input.feature ?? this.record.key,
+      problems: input.violations,
+    });
     return this.ask({
       instruction: patchRepairInstruction(input),
       taskProfile: { kind: "patch_repair" },
@@ -214,7 +229,9 @@ export class ModelSession {
       ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       ...(input.feature !== undefined ? { feature: input.feature } : {}),
       ...(input.stage !== undefined ? { stage: input.stage } : {}),
-      ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
+      activityLabel: input.activityLabel !== undefined ? `${input.activityLabel} · ${fix}` : fix,
+      ...(input.part !== undefined ? { part: input.part } : {}),
+      ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     });
   }

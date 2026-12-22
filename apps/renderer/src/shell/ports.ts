@@ -20,6 +20,8 @@ export type ShellDownlink =
       params: { snapshot: DaemonSnapshot };
     }
   | { jsonrpc: "2.0"; method: "disconnected" }
+  /** The pipe came back after a drop: subscribe again and read a fresh snapshot. */
+  | { jsonrpc: "2.0"; method: "reconnected" }
   | {
       jsonrpc: "2.0";
       method: "stream.chunk";
@@ -81,6 +83,8 @@ export class EventStreamSubscriber {
   private epoch: string;
   private lastApplied: number;
   private resyncing = false;
+  /** harnessd could not continue from our cursor, so subscribe again once the fresh snapshot says where to start. */
+  private resubscribeAfterSnapshot = false;
   private rpcId = 1;
 
   constructor(
@@ -102,7 +106,7 @@ export class EventStreamSubscriber {
     this.lastApplied = cursor.seq;
   }
 
-  start(): void {
+  private subscribe(): void {
     this.port.postMessage(
       readOnlyRpc(
         "events.subscribe",
@@ -115,6 +119,10 @@ export class EventStreamSubscriber {
       ),
     );
     this.rpcId += 1;
+  }
+
+  start(): void {
+    this.subscribe();
     this.unsubscribe = this.port.onMessage((message) => {
       this.onMessage(message);
     });
@@ -143,14 +151,28 @@ export class EventStreamSubscriber {
       this.handlers.onDisconnect();
       return;
     }
+    if (message.method === "reconnected") {
+      // A new pipe session knows nothing about us: without this the page stays silent until it is reloaded.
+      this.resyncing = true;
+      this.resubscribeAfterSnapshot = false;
+      this.subscribe();
+      this.requestSnapshot();
+      return;
+    }
     if (message.method === "resync_required") {
-      this.resync(message.params.stream_epoch, message.params.latest_seq);
+      this.resubscribeAfterSnapshot = true;
+      if (this.resyncing) this.requestSnapshot();
+      else this.resync(message.params.stream_epoch, message.params.latest_seq);
       return;
     }
     if (message.method === "snapshot") {
       this.resyncing = false;
       this.adopt({ seq: message.params.snapshot.asOfSeq, epoch: message.params.snapshot.streamEpoch });
       this.handlers.onSnapshot(message.params.snapshot);
+      if (this.resubscribeAfterSnapshot) {
+        this.resubscribeAfterSnapshot = false;
+        this.subscribe();
+      }
       return;
     }
     if (message.method === "stream.chunk") return;
@@ -245,9 +267,12 @@ export interface ImmediateKernelStopController {
   resume(request: ResumeRequest): { resumed: true };
 }
 
+/** Stop requests count from here so their ids never collide with the event stream's (from 1) or the shell's (from 9000). */
+const STOP_RPC_ID_BASE = 500_000;
+
 export class BridgeKernelStopController implements ImmediateKernelStopController {
   readonly calls: KernelStopRequest[] = [];
-  private rpcId = 1;
+  private rpcId = STOP_RPC_ID_BASE;
   private opSeq = 0;
 
   constructor(

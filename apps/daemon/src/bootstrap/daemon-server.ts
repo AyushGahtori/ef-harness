@@ -37,6 +37,8 @@ import {
 import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import { inspectPlace, setUpGit } from "../project/workspace-inspect.js";
+import { execGit } from "@ef-harness/git-engine";
+import { createGitSectionReader } from "./git-section.js";
 import { classifyWorkspace } from "../project/workspace-choice.js";
 import { findUserDocuments, userDocumentsText } from "../discovery/user-documents.js";
 import { META_EXISTING_CODE_SUMMARY, META_USER_DOCUMENTS, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
@@ -92,6 +94,11 @@ import {
 import { generateSessionToken, timingSafeTokenEqual, writeSessionToken } from "./session-token.js";
 import { explainCockpit } from "../cockpit/explain.js";
 import { readBoardProjection } from "../cockpit/board-projection.js";
+import { ACTIVITY_ITEM_EVENT, PATCH_SECTIONS, STATE_PATCH_EVENT, type PatchSection } from "@ef-harness/shared-contracts";
+import { SectionPublisher, sectionsForEvent } from "./section-publisher.js";
+import { buildPatchSection, governorSection, needsSection, projectSection, workSection, type SectionSources } from "./snapshot-sections.js";
+import { readCombinationSnapshot } from "../rpc/combination-snapshot.js";
+import { ActivityFeed } from "../diagnostics/activity-feed.js";
 import {
   InspectorInboxError,
   fetchDiffRange,
@@ -147,6 +154,7 @@ import { SteeringHandler } from "../steering/steering-handler.js";
 import { NO_PROJECT_CONTEXT, ProjectContextRegistry } from "../project/project-context-registry.js";
 import { runInProject, scopedProjectId, scopedTo } from "../project/project-scope.js";
 import { PROJECT_SUMMARY_TTL_MS, summarizeProjects, type CachedProjectSummary } from "../project/projects-summary.js";
+import { openProjectFolder } from "../project/open-folder.js";
 import { flushCheckpointWrites } from "../resume/checkpoint-store.js";
 import { readRoleModels, writeRoleModels } from "../models/role-model-settings.js";
 import {
@@ -169,7 +177,10 @@ import {
 } from "../models/budget-status.js";
 import { HostBridge, type HostConnection } from "../host/host-bridge.js";
 import { handleIntegratedMethod, handleLifecycleMethod } from "../server.js";
-import { handleCombinationMethod, type CombinationRpcContext } from "../rpc/combination-handlers.js";
+import { pipeRoundTrip } from "./pipe-probe.js";
+import { logTail, saveBundle, selfCheck, type DiagnosticsContext } from "../diagnostics/diagnostics-rpc.js";
+import { readCheckLog, readTaskDetail } from "../rpc/task-detail.js";
+import { handleCombinationMethod, type CombinationDispatch, type CombinationRpcContext } from "../rpc/combination-handlers.js";
 import { SwarmHub, artifactBytesOf, discoveryPurposeOf, handleSwarmMethod } from "../swarm/index.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
@@ -445,7 +456,7 @@ const DEDUPED = new Set([
 const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings"]);
 const DEFERRED = Symbol("deferred");
 
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task."];
 const PROJECT_SCOPED_METHODS = new Set([
   "snapshot.get",
   "project.resetSession",
@@ -453,6 +464,7 @@ const PROJECT_SCOPED_METHODS = new Set([
   "project.continue",
   "project.continuationAudit",
   "diff.get",
+  "ship.readiness",
 ]);
 
 /** Calls that act on one project and accept an optional `projectId` (plan section 15.4 B). */
@@ -520,6 +532,7 @@ export class HarnessDaemon {
     },
     publish: this.brownfieldEmit(),
     log: (level, message, fields) => this.log(level, message, fields),
+    openStateDb: (projectId) => this.projectRuntime?.openStateDb(projectId) ?? null,
   });
   private projectRuntime: ProjectRuntimeManager | null = null;
   /** Per-project controllers (fusion M1); see project/project-context-registry.ts. */
@@ -806,7 +819,8 @@ export class HarnessDaemon {
       });
     const totalRamGb = Math.max(8, Math.round(os.totalmem() / (1024 * 1024 * 1024)));
     this.multiProjectBroker = new portabilityBroker.GlobalMultiProjectBroker(
-      new portabilityBroker.InMemoryGlobalGrantStore(),
+      // No pool is ever set per connection, so an unset pool must not refuse work: the daily cap and project budget limit spending.
+      new portabilityBroker.InMemoryGlobalGrantStore(Number.MAX_SAFE_INTEGER),
       { getCwnd: () => 4 },
       {
         pool2WarmSlots: Math.max(2, Math.min(8, Math.floor(totalRamGb / 4))),
@@ -1088,6 +1102,7 @@ export class HarnessDaemon {
 
   private async finishShutdown(reason: string): Promise<ShutdownReceipt> {
     this.stopped = true;
+    this.sectionPublisher.dispose();
     this.dailyBackupHelper?.stop();
     this.dailyBackupHelper = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -1391,6 +1406,16 @@ export class HarnessDaemon {
    */
   private async dispatch(conn: Conn, method: string, params: unknown, id: unknown): Promise<unknown> {
     const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
+    const result = await this.dispatchCall(conn, method, record, id);
+    // A command can change state without publishing an event (answering, pausing). Unchanged sections send nothing.
+    if (!READ_ONLY_METHOD.test(method)) {
+      const projectId = this.eventProjectId(record);
+      if (projectId !== null) this.sectionPublisher.mark(projectId, PATCH_SECTIONS);
+    }
+    return result;
+  }
+
+  private async dispatchCall(conn: Conn, method: string, record: Record<string, unknown>, id: unknown): Promise<unknown> {
     if (method === "projects.summary") return this.projectsSummaryRpc();
     if (method === "projects.setForeground") return this.setForegroundRpc(record);
     // Handled before project scoping: it names one project and must never fall back to the foreground one.
@@ -1509,10 +1534,17 @@ export class HarnessDaemon {
       return handleLifecycleMethod(method, record, this.integrationContext());
     }
     if (method === "ship.readiness") return this.shipReadinessRpc(record);
+    if (method === "task.detail") return this.taskDetailRpc(record);
+    if (method === "task.log") return this.taskLogRpc(record);
+    if (method === "diagnostics.selfCheck") return selfCheck(this.diagnosticsContext());
+    if (method === "diagnostics.logTail") return logTail(this.diagnosticsContext(), record);
+    if (method === "diagnostics.bundle") return saveBundle(this.diagnosticsContext(), record);
     const integrated = handleIntegratedMethod(method, record, this.integrationContext());
     if (integrated.handled) return integrated.result;
-    const combination = handleCombinationMethod(method, record, this.combinationContext());
-    if (combination.handled) return combination.result;
+    if (method.startsWith("combination.")) {
+      const combination = await this.combinationRpc(method, record);
+      if (combination.handled) return combination.result;
+    }
     const swarm = handleSwarmMethod(method, record, this.swarm.rpcContext());
     if (swarm.handled) return swarm.result;
     const landing = handleLandingMethod(method, record, {
@@ -1526,6 +1558,11 @@ export class HarnessDaemon {
     if (method === "host.respond") return this.hostBridge.respond(record);
     if (method === "daemon.status") return this.statusBody();
     if (method === "snapshot.get") return this.snapshot();
+    if (method === "activity.since") {
+      const projectId = this.eventProjectId(record);
+      if (projectId === null) return { items: [], latest: 0 };
+      return this.activityFeed.since(projectId, Number(record.after) || 0, Number(record.limit) || 500);
+    }
     if (method === "cockpit.explain") return this.explain(record);
     if (method === "telemetry.metric") return this.recordMetric(record);
     if (method === "events.subscribe") return this.subscribe(conn, record);
@@ -1545,6 +1582,7 @@ export class HarnessDaemon {
     if (method === "project.archive") return this.archiveProjectRpc(record, true);
     if (method === "project.unarchive") return this.archiveProjectRpc(record, false);
     if (method === "project.delete") return this.deleteProjectRpc(record);
+    if (method === "project.openFolder") return openProjectFolder(this.requireBundle().broker.listProjects(), record);
     if (method === "project.resetSession") return this.resetSessionRpc();
     if (method === "project.continuationAudit") return this.projectContinuationAuditRpc();
     if (method === "project.continue") return this.projectContinueRpc(record);
@@ -1600,7 +1638,9 @@ export class HarnessDaemon {
       const folder = requiredFolder(method, record);
       const found = await inspectPlace(folder, this.requireProjectRuntime().isProject(folder));
       if (found.kind !== "needs_git") throw new RpcError(RPC_INVALID_REQUEST, `workspace.setupGit: nothing to set up in ${folder}`);
-      return setUpGit(folder);
+      const result = await setUpGit(folder);
+      this.gitSection.forget(folder);
+      return result;
     }
     if (method === "chat.preview") return this.chatPreviewRpc(record);
     if (method === "offer.claim") return this.offerClaimRpc(record);
@@ -1621,7 +1661,9 @@ export class HarnessDaemon {
       return { resolved: true, item: resolved };
     }
     if (method === "connections.list") return listConnections(await this.inspectorContext());
-    if (method === "connections.catalog") return getConnectionsCatalogRpc(await this.inspectorContext());
+    if (method === "connections.catalog") return getConnectionsCatalogRpc(await this.inspectorContext(), record, () => {
+      if (!this.stopped) this.publish("connections.updated");
+    });
     if (method === "connections.toggle") {
       const res = toggleConnectionRpc(await this.inspectorContext(), record);
       this.publish("connections.updated");
@@ -1788,6 +1830,40 @@ export class HarnessDaemon {
     return this.canvasSessionValue;
   }
 
+  private async taskDetailRpc(params: Record<string, unknown>): Promise<unknown> {
+    const taskId = typeof params.taskId === "string" ? params.taskId : "";
+    if (taskId.length === 0) throw new RpcError(RPC_INVALID_REQUEST, "taskId required");
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const db = asSqlDb(runtime.stateDb);
+    return readTaskDetail({ all: (sql, args) => db.prepare(sql).all(...args) as Record<string, unknown>[] }, runtime.workspaceDir, taskId);
+  }
+
+  /** `task.log {artifactId, offset}`: one part of a check's saved output, for the task drawer. */
+  private async taskLogRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    const artifactId = typeof params.artifactId === "string" ? params.artifactId : "";
+    try {
+      return await readCheckLog(projectDataDirOf(runtime), artifactId, typeof params.offset === "number" ? params.offset : 0);
+    } catch (error) {
+      this.log("warn", "task.log_unreadable", { artifactId: artifactId.slice(0, 80), error: error instanceof Error ? error.message : "unknown" });
+      throw new RpcError(RPC_INVALID_REQUEST, "That check's output is no longer saved.");
+    }
+  }
+
+  private diagnosticsContext(): DiagnosticsContext {
+    const paths = this.integrationContext();
+    return {
+      profileDir: this.opts.profileDir,
+      logFile: logFilePath(this.opts.profileDir),
+      stateDbPath: paths.statePath,
+      globalDbPath: paths.globalPath,
+      telemetryPath: this.telemetryDb().filePath,
+      pipeRoundTrip: () => pipeRoundTrip(this.opts.pipePath),
+      appVersion: this.opts.daemonVersion,
+      token: this.token,
+    };
+  }
+
   private integrationContext() {
     const bundle = this.requireBundle();
     // Diagnostics and migration effects describe the project the user is actually in; the m1 bundle
@@ -1812,12 +1888,30 @@ export class HarnessDaemon {
     };
   }
 
+  /**
+   * Runs a combination call in the project it names, so a panel pinned to one project never audits the one in front.
+   * A name harnessd cannot open keeps the old meaning: the foreground project, with the name stored as given.
+   */
+  private async combinationRpc(method: string, record: Record<string, unknown>): Promise<CombinationDispatch> {
+    const run = (): CombinationDispatch => handleCombinationMethod(method, record, this.combinationContext());
+    const named = typeof record.projectId === "string" && record.projectId.length > 0 ? record.projectId : null;
+    if (named === null) return run();
+    let resolved: string | null = null;
+    try {
+      resolved = await this.resolveCallProject(method, named);
+    } catch {
+      return run();
+    }
+    return resolved === null ? run() : runInProject(resolved, async () => run());
+  }
+
   private combinationContext(): CombinationRpcContext {
     const bundle = this.requireBundle();
     const active = this.projectRuntime?.activeProject() ?? null;
     return {
       profileDir: this.opts.profileDir,
       projectId: active?.projectId ?? M1_PROJECT_ID,
+      ...(active?.workspaceDir ? { workspaceDir: active.workspaceDir } : {}),
       stateDb: active?.stateDb ? asSqlDb(active.stateDb) : bundle.stateDb,
       emitOutboxEvents: (events) => this.publishBusEvents(events),
     };
@@ -2115,6 +2209,63 @@ export class HarnessDaemon {
     return session;
   }
 
+  private readonly gitSection = createGitSectionReader((args, cwd) => execGit({ args: [...args], cwd, timeoutMs: 3_000 }));
+
+  /** Sends changed parts of the screen as they happen, so the page never needs a reload to be current. */
+  private readonly sectionPublisher = new SectionPublisher({
+    build: (projectId, section) => this.buildSection(projectId, section),
+    publish: (patch) =>
+      this.broadcastEvents([
+        {
+          seq: this.latestSeq(),
+          id: crypto.randomUUID(),
+          type: STATE_PATCH_EVENT,
+          payload: { ...patch },
+          ephemeral: true,
+          projectId: patch.projectId,
+        },
+      ]),
+  });
+
+  /** Plain-words history of each project, kept beside its database. */
+  private readonly activityFeed = new ActivityFeed({
+    fileFor: (projectId) =>
+      runInProject(projectId, () => {
+        const summary = this.projectRuntime?.activeProjectSummary();
+        return summary && summary.projectId === projectId ? path.join(path.dirname(summary.stateDbPath), "activity.jsonl") : null;
+      }),
+    publish: (projectId, item) =>
+      this.broadcastEvents([
+        { seq: this.latestSeq(), id: crypto.randomUUID(), type: ACTIVITY_ITEM_EVENT, payload: { projectId, item }, ephemeral: true, projectId },
+      ]),
+  });
+
+  private buildSection(projectId: string, section: PatchSection): unknown {
+    if (this.stopped) return undefined;
+    return runInProject(projectId, () => {
+      const runtime = this.projectRuntime?.activeProject();
+      if (!runtime || runtime.projectId !== projectId) return undefined;
+      const sources = this.sectionSources(runtime);
+      return sources ? buildPatchSection(sources, section) : undefined;
+    });
+  }
+
+  private sectionSources(runtime: ActiveProjectRuntime): SectionSources | null {
+    const { buildCoordinator: coordinator, pipelineOrchestrator: orchestrator, steeringHandler: steering } = this;
+    if (!coordinator || !orchestrator || !steering) return null;
+    return {
+      runtime,
+      summary: this.requireProjectRuntime().activeProjectSummary(),
+      boardDb: this.opts.simTask ? this.requireState() : asSqlDb(runtime.stateDb),
+      sectionDb: asSqlDb(runtime.stateDb),
+      coordinator,
+      orchestrator,
+      steering,
+      models: () => this.requireModelGateway().routingSummary(),
+      git: (workspaceDir) => this.gitSection.read(workspaceDir),
+    };
+  }
+
   private async snapshot(): Promise<unknown> {
     // The runtime section reads the startup probe's stored result, so wait for it rather than report an empty probe.
     await this.awaitStartupProbesBounded();
@@ -2138,29 +2289,24 @@ export class HarnessDaemon {
       sections: {
         m1: view,
         sandbox: sandboxStatus,
-        board: readBoardProjection(boardDb),
+        board: readBoardProjection(boardDb, coordinator.boardLive(runtime.projectId)),
         chat: { messages: controller.listChatMessages() },
-        project: activeProject
-          ? {
-              projectId: activeProject.projectId,
-              workItemId: activeProject.workItemId,
-              workspaceDir: activeProject.workspaceDir,
-              title: activeProject.title,
-              phase: activeProject.phase,
-              stateDbPath: activeProject.stateDbPath,
-              turnCount: activeProject.turnCount,
-              hasActiveCard: activeProject.hasActiveCard,
-            }
-          : null,
+        project: projectSection(activeProject),
         discovery: controller.snapshotSectionSync(),
         models: modelGateway.routingSummary(),
         plan: orchestrator.planSnapshotSection(runtime),
         planPreview: orchestrator.planPreviewSnapshotSection(runtime),
         runtime: coordinator.runtimeSnapshotSection(runtime),
+        work: workSection(orchestrator, coordinator),
+        governor: governorSection(coordinator),
+        inbox: needsSection(runtime, coordinator),
+        combination: readCombinationSnapshot(asSqlDb(runtime.stateDb), runtime.projectId),
+        revs: this.sectionPublisher.revisionsFor(runtime.projectId),
         steering: steering.steeringSnapshotSection(runtime),
         welcomeBack: steering.welcomeBackSnapshotSection(runtime),
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
+        git: activeProject?.workspaceDir ? await this.gitSection.read(activeProject.workspaceDir) : null,
         liveActivity: (() => {
           const pid = activeProject?.projectId ?? runtime.projectId;
           if (activeProject?.workspaceDir) {
@@ -3591,12 +3737,7 @@ export class HarnessDaemon {
 
   private publishBusEvents(events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[]): void {
     this.invalidateProjectSummaries(events);
-    try {
-      this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
-    } finally {
-      // Mirrors every persisted bus item into the Reef log. observeBus never throws and skips swarm.event items.
-      this.swarm.observeBus(events);
-    }
+    this.publishDiscoveryEvents(events as readonly DiscoveryBusEvent[]);
   }
 
   private noteDiscoveryRunning(): void {
@@ -3623,6 +3764,8 @@ export class HarnessDaemon {
         broadcast: (item) => {
           // Only ephemeral activity lands here (it never reaches publishBusEvents), so the swarm sees it once, here.
           this.swarm.observeBus([item]);
+          const owner = this.eventProjectId(item.payload);
+          if (owner !== null) this.activityFeed.record(owner, item.type, item.payload);
           this.broadcastEvents([
             {
               seq: this.latestSeq(),
@@ -3643,8 +3786,15 @@ export class HarnessDaemon {
   private publishDiscoveryEvents(
     events: readonly { readonly type: string; readonly payload: Record<string, unknown> }[],
   ): void {
-    // Discovery cards, readiness and answers reach the Reef log here; observeBus never throws.
+    // Every bus event passes here exactly once: the Reef log, the screen's sections and the activity history.
+    // None of the three throws.
     this.swarm.observeBus(events);
+    for (const item of events) {
+      const projectId = this.eventProjectId(item.payload);
+      if (projectId === null) continue;
+      this.sectionPublisher.mark(projectId, sectionsForEvent(item.type));
+      this.activityFeed.record(projectId, item.type, item.payload);
+    }
     const bundle = this.bundle;
     if (!bundle || events.length === 0) return;
     if (bundle.project.mode !== "readwrite") {
@@ -3739,7 +3889,10 @@ export class HarnessDaemon {
       const runtime = this.projectRuntime?.activeProject();
       if (runtime) {
         try {
-          const projection = readBoardProjection(asSqlDb(runtime.stateDb)) as unknown as Record<string, unknown>;
+          const projection = readBoardProjection(
+            asSqlDb(runtime.stateDb),
+            this.buildCoordinator?.boardLive(runtime.projectId) ?? {},
+          ) as unknown as Record<string, unknown>;
           const id = crypto.randomUUID();
           const receipt = bundle.queue.submitOperationSync<{ seq: number; id: string; type: string }>({
             opId: `outbox-${id}`,
@@ -4142,7 +4295,7 @@ export class HarnessDaemon {
     return {
       foregroundProjectId: runtime.foregroundProjectId(),
       m1Degraded: this.m1DegradedMessage,
-      projects: summarizeProjects({
+      projects: withArchived(broker, summarizeProjects({
         records: broker.listProjects(),
         profileDir: this.opts.profileDir,
         foregroundProjectId: runtime.foregroundProjectId(),
@@ -4164,11 +4317,13 @@ export class HarnessDaemon {
               title: project.title,
               workers: context?.build.activeSessions.size ?? 0,
               building: context?.build.isRunning ?? false,
+              planning: context?.pipeline.isRunning() ?? false,
+              lastBuild: context?.build.lastCrash ? "failed" : (context?.build.lastRunResult?.status ?? null),
               spentMicroUsd: gateway ? gateway.spentMicroUsd() : null,
             };
           });
         },
-      }),
+      })),
     };
   }
 
@@ -4278,6 +4433,9 @@ function isResumeStage(value: unknown): value is ResumeStage {
   );
 }
 
+/** Calls that only read, so they never need the screen to be told about a change. */
+const READ_ONLY_METHOD = /(\.(get|list|status|summary|tail|since|url|readiness|explain|ping|probe|detail)|^(connections|diagnostics|host|links)\..*)$/;
+
 class RpcError extends Error {
   readonly code: number;
 
@@ -4337,6 +4495,14 @@ function readChatThreadId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : null;
+}
+
+/** Archiving is a setting beside the project list, so it is added to each summary row here. */
+function withArchived<T extends { readonly projectId: string }>(
+  broker: { isProjectArchived(id: string): boolean },
+  rows: readonly T[],
+): readonly (T & { readonly archived: boolean })[] {
+  return rows.map((row) => ({ ...row, archived: broker.isProjectArchived(row.projectId) }));
 }
 
 function paramsWithOperation(record: Record<string, unknown>): unknown {

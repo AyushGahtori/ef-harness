@@ -17,7 +17,7 @@ import {
   type ViewNode,
 } from "@ef-harness/planner";
 import { describePlanArtifact } from "../diagnostics/live-activity.js";
-import { repairPlanUnitChecks, validatePlanChecks } from "../execution/acceptance-checks.js";
+import { countActiveChecks, repairPlanUnitChecks, validatePlanChecks } from "../execution/acceptance-checks.js";
 import { draftFiles } from "./draft-files.js";
 import { authorDesignDocuments } from "./planning-doc-author.js";
 import type {
@@ -70,9 +70,13 @@ export function buildPlanPreview(
   } catch {
     // Non-fatal if DB is read-only or in-memory stub without nodes table.
   }
+  // Null when the checks could not be read: the screen then says "Not run", never "Passed".
+  let checkCount: number | null = null;
   const invalidChecks = (() => {
     try {
-      return validatePlanChecks(self.stateDb);
+      const invalid = validatePlanChecks(self.stateDb);
+      checkCount = countActiveChecks(self.stateDb);
+      return invalid;
     } catch {
       return [];
     }
@@ -82,6 +86,7 @@ export function buildPlanPreview(
     ...built,
     ...(tokenRows.length > 0 ? { tokenSummary: tokenRows } : {}),
     ...(invalidChecks.length > 0 ? { invalidChecks } : {}),
+    ...(checkCount !== null ? { checkCount } : {}),
   };
 
   return {

@@ -101,7 +101,8 @@ export function resolveTheme(
   return name === "dark" ? DARK_THEME : LIGHT_THEME;
 }
 
-export function governorColors(level: PressureLevel, tokens: ThemeTokens): { fg: string; bg: string } {
+export function governorColors(level: PressureLevel | "UNKNOWN", tokens: ThemeTokens): { fg: string; bg: string } {
+  if (level === "UNKNOWN") return { fg: tokens.topBarText, bg: tokens.topBar };
   if (level === "GREEN") return { fg: tokens.greenFg, bg: tokens.greenBg };
   if (level === "YELLOW") return { fg: tokens.yellowFg, bg: tokens.yellowBg };
   if (level === "ORANGE") return { fg: tokens.orangeFg, bg: tokens.orangeBg };

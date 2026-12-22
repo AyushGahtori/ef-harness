@@ -304,7 +304,7 @@
   });
 
   window.addEventListener("message", (event) => {
-    if (event.data !== "ef-port") return;
+    if (event.data !== "ef-port" || event.source !== window) return;
     const transferred = event.ports && event.ports[0];
     if (!transferred || port) return;
     attach(transferred);

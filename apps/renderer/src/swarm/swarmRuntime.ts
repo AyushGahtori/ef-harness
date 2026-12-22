@@ -9,7 +9,8 @@ import { SwarmView } from "./SwarmView.js";
 import { ReefViewStore, type ReefViewId } from "./reefViews.js";
 
 /** The placeholder the shell paints. The React panel replaces it, keeping its DOM identity across repaints. */
-export const SWARM_SLOT = "swarm-panel";
+export { SWARM_SLOT };
+import { SWARM_SLOT } from "./swarmSlot.js";
 /** The mood is evaluated about once a second (spec §3.6). */
 export const SWARM_TICK_MS = 1_000;
 /**

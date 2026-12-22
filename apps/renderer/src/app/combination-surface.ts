@@ -4,7 +4,7 @@ export interface CombinationRadarPointView {
   readonly dimensionId: string;
   readonly label: string;
   readonly score: number;
-  readonly status: "pass" | "warn" | "fail";
+  readonly status: "pass" | "warn" | "fail" | "unchecked";
   readonly evidenceCount: number;
 }
 
@@ -100,7 +100,7 @@ function renderRadarHeatmap(radar: readonly CombinationRadarPointView[]): string
       (pt) =>
         `<div data-radar-dimension="${escapeHtml(pt.dimensionId)}" data-radar-status="${escapeHtml(pt.status)}">` +
         `<strong>${escapeHtml(pt.label)}</strong>` +
-        `<span>${String(pt.score)}%</span>` +
+        `<span>${pt.status === "unchecked" ? "Not checked" : `${String(pt.score)}%`}</span>` +
         `<small>${String(pt.evidenceCount)} evidence</small>` +
         `</div>`,
     )

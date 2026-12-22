@@ -12,10 +12,12 @@ export interface GovernorPressureMachine {
 
 /** Shell Task 122 machine publishes snapshots. Adapt it to `.pressure`. */
 export function governorPressureFromShell(machine: PressureHysteresisStateMachine): GovernorPressureMachine {
-  let level = machine.snapshot().level;
+  // Animation throttling only: with no reading there is nothing to throttle.
+  const throttle = (value: PressureLevel | "UNKNOWN"): PressureLevel => (value === "UNKNOWN" ? "GREEN" : value);
+  let level = throttle(machine.snapshot().level);
   const listeners = new Set<(next: PressureLevel) => void>();
   machine.subscribe((snapshot) => {
-    level = snapshot.level;
+    level = throttle(snapshot.level);
     for (const listener of listeners) listener(level);
   });
   return {

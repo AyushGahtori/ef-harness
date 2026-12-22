@@ -274,6 +274,9 @@ importers:
       '@ef-harness/ipc':
         specifier: workspace:*
         version: link:../../packages/ipc
+      '@ef-harness/shared-contracts':
+        specifier: workspace:*
+        version: link:../../packages/shared-contracts
     devDependencies:
       '@opencode/plugin':
         specifier: 2.4.5

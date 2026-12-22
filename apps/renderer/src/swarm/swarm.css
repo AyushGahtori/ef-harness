@@ -833,3 +833,18 @@
     border-right-color: var(--blue);
   }
 }
+
+/* In a light host the panel's text and surfaces are light. The water scene keeps its own dark drawing. */
+[data-theme="light"] .swarm-root {
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --surface-hover: #ececef;
+  --border: #d9d9de;
+  --text-1: #17171a;
+  --text-2: #55555e;
+  --text-3: #83838c;
+  --blue: #1d5fd1;
+  --green: #2f7d32;
+  --amber: #8a6100;
+  --red: #c02626;
+}

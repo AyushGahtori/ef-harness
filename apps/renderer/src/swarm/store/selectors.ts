@@ -170,8 +170,11 @@ export function taskTotals(model: SwarmModel): TaskTotals {
   for (const id of model.threadOrder) {
     const thread = model.threads[id];
     if (thread === undefined) continue;
-    done += thread.done;
-    total += thread.total;
+    // Planning steps are not build tasks (histories saved before this fix still carry a count for them).
+    if (!(thread.id.startsWith("phase:") && thread.phase !== "build")) {
+      done += thread.done;
+      total += thread.total;
+    }
     if (thread.status !== "done") openThreads += 1;
   }
   return { done, total, openThreads };

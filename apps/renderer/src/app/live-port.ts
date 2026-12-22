@@ -1,6 +1,9 @@
 import { FrameCodec } from "@ef-harness/ipc/transport/frame-codec.js";
+import { parseXraySnapshot } from "./xray-surface.js";
 import { JSON_RPC_CHANNEL } from "@ef-harness/ipc/transport/constants.js";
 import {
+  parseGitSection,
+  parseWorkSection,
   createDaemonSnapshot,
   parseDiscoverySection,
   parseModelsSection,
@@ -12,9 +15,12 @@ import {
   parseWelcomeBackSection,
 } from "../shell/daemon-store.js";
 import { parseDevResume } from "../shell/dev-resume-controls.js";
+import { governorView, needsItems, parseNeeds, parseRevisions } from "../shell/live-sections.js";
+import { parseCombinationSnapshot } from "./combination-surface.js";
 import { parseLiveActivity } from "../shell/live-activity-state.js";
 import type { PreloadMessagePort, ShellPortMessage } from "../shell/ports.js";
-import type { DaemonEvent, DaemonSnapshot, InboxItem, RunMode } from "../shell/types.js";
+import { CONTROL_METHODS } from "../shell/controls.js";
+import type { DaemonEvent, DaemonSnapshot, InboxItem, PressureSnapshot, RunMode } from "../shell/types.js";
 
 export interface FramePort {
   start(): void;
@@ -26,11 +32,11 @@ export interface FramePort {
  * The badge shown before harnessd names the project. The real identity comes from `sections.project` (fusion M1
  * removed the hard-wired `m1` project, gap G7): the shell shows whatever project the snapshot is for.
  */
-const UNKNOWN_PROJECT = { id: "m1", name: "EF Harness", branch: "connecting" } as const;
+const UNKNOWN_PROJECT = { id: "m1", name: "EF Harness", branch: "" } as const;
 
 /** Calls that act on one project (harnessd `isProjectScoped`): an embed pinned to a project names it on each. */
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev."];
-const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "activity.", "budget.", "brownfield.", "task.", "humanFix.", "undo.", "inbox.", "landing.", "combination."];
+const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "ship.readiness", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
 
 export function isProjectScopedMethod(method: string): boolean {
   return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
@@ -40,7 +46,11 @@ export function isProjectScopedMethod(method: string): boolean {
  * RPC replies the shell needs to act on. `snapshot.get` is handled separately (it rebuilds the
  * whole store snapshot), and event-stream bookkeeping never needs a result callback.
  */
-const FORWARDED_RPC_METHODS = new Set([
+export const CONNECTION_LOST = "Connection lost";
+const FIRST_CONNECT_MS = 4_000;
+const CONNECTION_LOST_CODE = -32000;
+
+export const FORWARDED_RPC_METHODS = new Set([
   "connections.saveKey",
   "connections.runtimeProbe",
   "connections.list",
@@ -71,8 +81,18 @@ const FORWARDED_RPC_METHODS = new Set([
   "project.setSandboxOptIn",
   "cockpit.explain",
   "diff.get",
+  "activity.since",
+  "budget.status",
   "diagnostics.metrics",
   "diagnostics.bundle",
+  "diagnostics.selfCheck",
+  "task.detail",
+  "task.log",
+  "humanFix.start",
+  ...CONTROL_METHODS,
+  "brownfield.rescan",
+  "brownfield.cancel",
+  "diagnostics.logTail",
   "diagnostics.rebuildTelemetry",
   "fetchDiffRange",
   "fetchLogChunk",
@@ -97,7 +117,12 @@ const FORWARDED_RPC_METHODS = new Set([
   "build.start",
   "build.stop",
   "build.pauseAll",
+  "build.pauseProject",
   "build.resume",
+  "build.permissionAnswer",
+  "combination.audit.start",
+  "workspace.setupGit",
+  "combination.handoff.export",
   "composer.focus.begin",
   "composer.dictation.setRecording",
   "canvas.layout.load",
@@ -148,7 +173,7 @@ export class LivePreloadPort implements PreloadMessagePort {
   snapshotApplied = false;
   subscribeStatus = "pending";
   onActivity: (() => void) | null = null;
-  onRpcResult: ((method: string, body: unknown) => void) | null = null;
+  onRpcResult: ((method: string, body: unknown, id?: number) => void) | null = null;
   /**
    * Extra listeners for forwarded RPC results (surfaces that own their own calls, such as All projects). Each tap
    * gets the request id of the reply, so a surface can match a reply to its own request. Taps that take two
@@ -157,6 +182,8 @@ export class LivePreloadPort implements PreloadMessagePort {
   readonly rpcTaps = new Set<(method: string, body: unknown, id: number) => void>();
 
   private connected = false;
+  /** True once the pipe has been up: from then on a request made while it is down fails instead of waiting. */
+  private everConnected = false;
   private port: FramePort | null = null;
   private readonly frames = new FrameCodec();
   private outbound: ShellPortMessage[] = [];
@@ -170,6 +197,11 @@ export class LivePreloadPort implements PreloadMessagePort {
 
   attach(port: FramePort): void {
     this.port = port;
+    // A backend that never answers must not look like an empty app.
+    const late = setTimeout(() => {
+      if (!this.everConnected) this.emit({ jsonrpc: "2.0", method: "disconnected" });
+    }, FIRST_CONNECT_MS);
+    (late as unknown as { unref?: () => void }).unref?.();
     port.start();
     port.addEventListener("message", (event) => {
       this.onPortMessage(event.data);
@@ -177,8 +209,32 @@ export class LivePreloadPort implements PreloadMessagePort {
   }
 
   postMessage(message: ShellPortMessage): void {
+    // Nothing waits out an outage: a command sent later than it was pressed could do something no longer wanted.
+    if (this.everConnected && !this.connected) {
+      const request = requestId(message);
+      if (request) queueMicrotask(() => this.failRequest(request.id, request.method));
+      return;
+    }
     this.outbound.push(message);
     this.flush();
+  }
+
+  private failRequest(id: number, method: string): void {
+    if (!FORWARDED_RPC_METHODS.has(method)) return;
+    const body = { code: CONNECTION_LOST_CODE, message: CONNECTION_LOST };
+    this.onRpcResult?.(method, body, id);
+    for (const tap of this.rpcTaps) tap(method, body, id);
+  }
+
+  private onConnectionLost(): void {
+    this.connected = false;
+    this.frames.reset();
+    // Every request still waiting is answered now; none of them is sent again.
+    const waiting = [...this.methods];
+    this.methods.clear();
+    this.outbound = [];
+    this.emit({ jsonrpc: "2.0", method: "disconnected" });
+    for (const [id, method] of waiting) this.failRequest(id, method);
   }
 
   onMessage(listener: (message: ShellPortMessage) => void): () => void {
@@ -224,8 +280,15 @@ export class LivePreloadPort implements PreloadMessagePort {
 
   private onPortMessage(data: unknown): void {
     if (isRecord(data) && data.type === "status") {
-      this.connected = data.status === "connected";
-      if (this.connected) this.flush();
+      const up = data.status === "connected";
+      if (!up && this.connected) this.onConnectionLost();
+      else if (up && !this.connected) {
+        const again = this.everConnected;
+        this.connected = true;
+        this.everConnected = true;
+        if (again) this.emit({ jsonrpc: "2.0", method: "reconnected" });
+        this.flush();
+      }
       return;
     }
     const bytes = readBytes(data);
@@ -270,6 +333,8 @@ export class LivePreloadPort implements PreloadMessagePort {
     }
     if (typeof message.id !== "number") return;
     const method = this.methods.get(message.id);
+    // An answered request is no longer waiting, so a later disconnect must not fail it.
+    this.methods.delete(message.id);
     if (method === "snapshot.get" && "result" in message) {
       const snapshot = toSnapshot(message.result);
       if (snapshot) {
@@ -280,7 +345,7 @@ export class LivePreloadPort implements PreloadMessagePort {
     }
     if (method && FORWARDED_RPC_METHODS.has(method)) {
       const body = "result" in message ? message.result : "error" in message ? message.error : null;
-      this.onRpcResult?.(method, body);
+      this.onRpcResult?.(method, body, message.id);
       for (const tap of this.rpcTaps) tap(method, body, message.id);
     }
     if (method === "events.subscribe" && isRecord(message.result)) {
@@ -329,7 +394,7 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
       ? {
           id: info.projectId,
           name: typeof info.title === "string" ? info.title : info.projectId,
-          branch: typeof info.phase === "string" ? info.phase : "",
+          branch: parseGitSection(sections.git)?.branch ?? "",
         }
       : UNKNOWN_PROJECT;
   return createDaemonSnapshot({
@@ -337,7 +402,11 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
     streamEpoch,
     project,
     run: runMode(state, view.live === true),
-    inbox: inboxFromChat(sections.chat),
+    inbox: [...needsItems(parseNeeds(sections.inbox) ?? null), ...inboxFromChat(sections.chat)],
+    needs: parseNeeds(sections.inbox) ?? null,
+    revs: parseRevisions(sections.revs),
+    ...(governorView(sections.governor) ? { governor: governorView(sections.governor) as PressureSnapshot } : {}),
+    combination: "combination" in sections ? parseCombinationSnapshot(sections.combination) : null,
     projectInfo: sections.project === undefined ? null : parseProjectInfo(sections.project),
     discovery: sections.discovery === undefined ? null : parseDiscoverySection(sections.discovery),
     models: sections.models === undefined ? null : parseModelsSection(sections.models),
@@ -355,6 +424,9 @@ export function snapshotFromDaemonResult(result: unknown): DaemonSnapshot | null
           }
         : null,
     board: sections.board ?? null,
+    git: parseGitSection(sections.git),
+    work: parseWorkSection(sections.work),
+    xray: "xray" in sections ? parseXraySnapshot(sections.xray) : null,
     architecture: sections.architecture ?? null,
     previewUrl: isRecord(sections.preview) && typeof sections.preview.url === "string" ? sections.preview.url : null,
     liveActivity: "liveActivity" in sections ? parseLiveActivity(sections.liveActivity) : null,
@@ -387,7 +459,7 @@ function runMode(state: string, live: boolean): RunMode {
   return "running";
 }
 
-function asEvents(value: unknown, streamEpoch: string): DaemonEvent[] {
+export function asEvents(value: unknown, streamEpoch: string): DaemonEvent[] {
   if (!Array.isArray(value)) return [];
   const events: DaemonEvent[] = [];
   for (const item of value) {
@@ -399,6 +471,7 @@ function asEvents(value: unknown, streamEpoch: string): DaemonEvent[] {
       type: item.type,
       payload: item.payload ?? {},
       ...(item.ephemeral === true ? { ephemeral: true } : {}),
+      ...(typeof item.projectId === "string" ? { projectId: item.projectId } : {}),
     });
   }
   return events;

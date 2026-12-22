@@ -77,7 +77,7 @@ describe("SwarmPanel: Overview with the scripted run", () => {
     const markup = render(scripted(), "overview");
     expect(markup).toContain("Ship the model gateway");
     expect(markup).toContain('aria-current="step"');
-    expect(markup).toContain("3 of 5 tasks done");
+    expect(markup).toContain("3 of 5 started tasks done");
     expect(markup).toContain("1 thread open");
     expect(markup).toContain("Gateway spec");
     expect(markup).toContain("Now: Read state.sql");
