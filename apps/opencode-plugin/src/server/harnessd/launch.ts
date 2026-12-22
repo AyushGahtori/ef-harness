@@ -321,6 +321,14 @@ export async function ensureHarnessd(config: EfPluginConfig, log: PluginLog): Pr
     bootTimeoutMs: config.bootTimeoutMs,
     livePid: (maxAgeMs) => liveDaemonPid(config.profileDir, { maxAgeMs }),
     pipeFree: async () => !(await pipeAccepts(config.pipePath)),
+    stuckBoot: (spawnedAt) => stuckBoot(config.profileDir, spawnedAt, Date.now(), isAlive),
+    kill: (pid) => {
+      try {
+        process.kill(pid);
+      } catch {
+        // It ended by itself.
+      }
+    },
     log: (event, fields) => log(event, fields),
     logsDir: path.join(config.profileDir, "logs"),
   });
@@ -372,6 +380,26 @@ async function spawnDaemon(config: EfPluginConfig, log: PluginLog): Promise<void
 
 function psQuote(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
+}
+
+/** A start with no progress for this long is stuck (S2). The daemon reports every 5 s. */
+export const BOOT_SILENCE_MS = 20_000;
+
+/** The daemon that began after `spawnedAt`, is still alive and has been silent too long before listening, or null. */
+export function stuckBoot(
+  profileDir: string,
+  spawnedAt: number,
+  now: number,
+  alive: (pid: number) => boolean,
+): { readonly pid: number; readonly phase: string } | null {
+  try {
+    const boot = JSON.parse(fs.readFileSync(path.join(profileDir, "harnessd-boot.json"), "utf8")) as { pid?: unknown; phase?: unknown; at?: unknown };
+    if (typeof boot.pid !== "number" || typeof boot.at !== "number" || typeof boot.phase !== "string") return null;
+    if (boot.phase === "listening" || boot.at < spawnedAt - 1_000 || now - boot.at < BOOT_SILENCE_MS || !alive(boot.pid)) return null;
+    return { pid: boot.pid, phase: boot.phase };
+  } catch {
+    return null;
+  }
 }
 
 /**

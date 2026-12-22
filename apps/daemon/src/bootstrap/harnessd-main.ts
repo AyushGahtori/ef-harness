@@ -1,8 +1,10 @@
+import "./boot-line.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { TelemetryDb } from "@ef-harness/db";
+import { readAlive, startAliveRecord, unexpectedEnd, writeBoot } from "../lifecycle/beacon.js";
 import { vault } from "@ef-harness/governor";
 import { createModelGateway } from "../models/model-gateway.js";
 import { DEFAULT_SANDBOX_PROBE_TIMEOUT_MS, createHarnessDaemon, type HarnessdOptions } from "./daemon-server.js";
@@ -171,7 +173,16 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<void> 
   installHarnessdCrashHandlers(profileDir);
   const daemon = createHarnessDaemon(optionsFromEnv(env));
   installShutdownSignals(daemon);
+  // Read before this start overwrites it (S3).
+  const previous = unexpectedEnd(readAlive(profileDir));
   await daemon.start();
+  writeBoot(profileDir, "listening");
+  if (previous !== null) {
+    appendWarning(profileDir, "session_ended_unexpectedly", previous);
+    daemon.noticeUnexpectedEnd(previous);
+  }
+  const recordStop = startAliveRecord(profileDir, () => daemon.currentStep());
+  process.on("exit", (code) => recordStop(code === 0 ? "planned stop" : `exit code ${String(code)}: ${lastFatalReason ?? "unknown"}`));
   scheduleVaultWarmStart(profileDir);
   startEventLoopMonitor(profileDir);
 }

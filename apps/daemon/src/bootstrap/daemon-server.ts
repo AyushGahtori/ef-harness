@@ -189,6 +189,7 @@ import { linksDelete, linksGet, linksPut } from "../durable/links-rpc.js";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../durable/op-dedupe.js";
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
+import { writeBoot } from "../lifecycle/beacon.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
 import { preflightPorts } from "../execution/build-coordinator.js";
@@ -628,7 +629,9 @@ export class HarnessDaemon {
     this.startupPhase = "begin";
     this.startupProgress = setInterval(() => {
       this.log("info", "startup.progress", { phase: this.startupPhase, elapsedMs: Date.now() - startedAt });
+      writeBoot(this.opts.profileDir, this.startupPhase);
     }, 5_000);
+    writeBoot(this.opts.profileDir, this.startupPhase);
     this.startupProgress.unref();
     try {
       await this.startUnguarded();
@@ -662,6 +665,7 @@ export class HarnessDaemon {
     this.startupPhase = "acquire_lock";
     this.acquireLock();
     this.startupPhase = "open_databases";
+    writeBoot(this.opts.profileDir, this.startupPhase);
     // We hold the exclusive daemon lock, so a ready file whose pid is dead belongs to a daemon that crashed.
     const staleReady = removeStaleReadyFile(this.opts.profileDir);
     if (staleReady === "removed") this.log("warn", "removed ready file left by a daemon that is no longer running");
@@ -3290,6 +3294,11 @@ export class HarnessDaemon {
     try {
       this.recovery.recover(runtime);
       this.recoveredProjects.add(runtime.projectId);
+      if (this.unexpectedEndNotice !== null) {
+        const message = `${this.unexpectedEndNotice} Your files, answers and finished work are kept.`;
+        this.unexpectedEndNotice = null;
+        this.publishBusEvents([{ type: "recovery.unexpected_end", payload: { projectId: runtime.projectId, message } }]);
+      }
     } catch (error) {
       this.log("error", "project recovery failed", {
         projectId: runtime.projectId,
@@ -3949,6 +3958,20 @@ export class HarnessDaemon {
    * True while real work is running: an idle daemon may only die when no window is open AND no
    * build or pipeline stage is in flight (SimulatedTask alone is not the whole story).
    */
+  /** What the backend is doing, for the alive file (S3). */
+  currentStep(): string {
+    if (this.buildCoordinator?.isRunning === true) return "a build";
+    if ((this.pipelineOrchestrator as { inFlight?: unknown } | null)?.inFlight != null) return "architecture or planning";
+    return this.liveOps.size > 0 ? "a chat reply" : "idle";
+  }
+
+  /** Told once, in the chat of the first project recovered after a session that ended without a reason (S3). */
+  noticeUnexpectedEnd(text: string): void {
+    this.unexpectedEndNotice = text;
+  }
+
+  private unexpectedEndNotice: string | null = null;
+
   private hasActiveRealWork(): boolean {
     // S6: a chat reply being written, and work in any project, count too.
     if (this.liveOps.size > 0) return true;

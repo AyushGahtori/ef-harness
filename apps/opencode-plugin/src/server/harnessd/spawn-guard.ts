@@ -277,6 +277,12 @@ export interface StartDeps {
    */
   readonly pipeFree?: () => Promise<boolean>;
   readonly pollMs?: number;
+  /**
+   * The daemon of this start when it has stopped reporting progress (S2): its pid and where it stopped. Absent: a start is
+   * only ever waited out.
+   */
+  readonly stuckBoot?: (spawnedAtMs: number) => { readonly pid: number; readonly phase: string } | null;
+  readonly kill?: (pid: number) => void;
   readonly log: (event: string, fields?: Record<string, unknown>) => void;
   readonly logsDir: string;
 }
@@ -317,6 +323,7 @@ export async function startAndAwaitDaemon(deps: StartDeps): Promise<{ pid: numbe
   let joining = false;
   let pipeInUse = false;
   let freeRespawnUsed = false;
+  let stuckRespawnUsed = false;
   let fatalSince = spawnedAt - 2_000;
   let joinStep = 0;
   /** True when the pipe reads free twice, a second apart, with no live daemon pid in between. */
@@ -355,6 +362,16 @@ export async function startAndAwaitDaemon(deps: StartDeps): Promise<{ pid: numbe
         freeRespawnUsed = true;
         fatalSince = deps.now();
         deps.log("launch.respawn_after_free");
+        await deps.spawn();
+        continue;
+      }
+      const stuck = !joining && !stuckRespawnUsed ? (deps.stuckBoot?.(spawnedAt) ?? null) : null;
+      if (stuck !== null && deps.kill) {
+        // Only a start this launch made, and only once: that one process is stopped and started again.
+        stuckRespawnUsed = true;
+        deps.log("launch.boot_stuck", { pid: stuck.pid, phase: stuck.phase });
+        deps.kill(stuck.pid);
+        fatalSince = deps.now();
         await deps.spawn();
         continue;
       }
