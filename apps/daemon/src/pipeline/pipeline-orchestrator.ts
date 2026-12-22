@@ -24,6 +24,7 @@ import type { LiveActivityEvent } from "../diagnostics/live-activity.js";
 import type { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import {
   clearCheckpoint,
+  swapCheckpointForAnswers,
   computeDecisionsHash,
   loadCheckpoint,
   patchStage,
@@ -845,8 +846,8 @@ export class PipelineOrchestrator {
     const loaded = loadCheckpoint(dir, runtime.workItemId);
     let checkpoint = loaded.ok ? loaded.checkpoint : null;
     if (checkpoint && checkpoint.decisionsHash !== hash) {
-      clearCheckpoint(dir, runtime.workItemId, "spec_expansion");
-      checkpoint = null;
+      checkpoint = swapCheckpointForAnswers(dir, runtime.workItemId, checkpoint, hash);
+      this.onLog?.("info", "pipeline.answers_changed", { projectId: runtime.projectId, earlierWorkRestored: checkpoint !== null });
     }
     // Automatic runs and plain Retry pass no resume options. They must still reuse stages whose
     // decisions hash matches, otherwise every app restart re-spends the spec/research/architecture calls.

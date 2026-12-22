@@ -19,7 +19,11 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 2. (done) S2, S3, S9, S7 step 4 only.
    Open: S2 step 2 on Windows (`Start-Process` loses stderr), S2 steps 4-5 (database work off the main thread, step
    on screen). S7 steps 1-3 (non-blocking git in the build files EF Center is editing, combined status calls).
-3. P1-P9 (P7 done), B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
+3. Planning: P4, P6, P7, P8 done. P3 only stops account errors (no model switching). P5 was mostly in the code; the
+   Leave-it-out / Change-model buttons are missing. P1 keeps old work and restores it, but still one fingerprint for
+   all answers (no per-stage split, no cost notice). P2: cells are grouped already; no cap added (it would drop
+   requirements). P9 (conflicting answers) not done.
+4. B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
 4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
 
 ## Still open inside done items

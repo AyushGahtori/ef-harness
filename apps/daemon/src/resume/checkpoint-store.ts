@@ -327,6 +327,25 @@ export function patchStageQueued(
   );
 }
 
+/**
+ * P1: the answers changed. The work made for the old answers is moved aside, not deleted, and work made earlier for the
+ * new answers comes back. Returns the returned checkpoint, or null when these answers are new.
+ */
+export function swapCheckpointForAnswers(projectDataDir: string, workItemId: string, old: DevPipelineCheckpoint, hash: string): DevPipelineCheckpoint | null {
+  const file = checkpointFile(projectDataDir, workItemId);
+  const kept = (of: string): string => path.join(path.dirname(file), "previous", `${path.basename(file, ".json")}-${of.slice(0, 16)}.json`);
+  flushCheckpointWrites();
+  if (fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(kept(old.decisionsHash)), { recursive: true });
+    fs.copyFileSync(file, kept(old.decisionsHash));
+  }
+  clearCheckpoint(projectDataDir, workItemId, "spec_expansion");
+  if (!fs.existsSync(kept(hash))) return null;
+  fs.copyFileSync(kept(hash), file);
+  const loaded = loadCheckpoint(projectDataDir, workItemId);
+  return loaded.ok && loaded.checkpoint?.decisionsHash === hash ? loaded.checkpoint : null;
+}
+
 export function clearCheckpoint(projectDataDir: string, workItemId: string, fromStage?: ResumeStage): void {
   const file = checkpointFile(projectDataDir, workItemId);
   const key = liveKey(projectDataDir, workItemId);
