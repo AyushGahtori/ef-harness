@@ -92,7 +92,8 @@ export default defineConfig({
           retry: 0,
           setupFiles: ["./packages/test-kit/src/system-setup.ts"],
           // inProcessDaemon() loads the bundle: without this a release test would run whatever an earlier tier built.
-          globalSetup: ["./packages/test-kit/src/fast-global-setup.ts"],
+          // Release tests moved up from the system tier still use its git templates.
+          globalSetup: ["./packages/test-kit/src/fast-global-setup.ts", "./packages/test-kit/src/system-global-setup.ts"],
         },
       },
     ],
