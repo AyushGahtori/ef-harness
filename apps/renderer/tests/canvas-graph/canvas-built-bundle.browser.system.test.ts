@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,9 +9,7 @@ import { chromium, type Browser } from "playwright";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rendererRoot = path.resolve(here, "..", "..");
 const distAppDir = path.join(rendererRoot, "dist", "app");
-const screenshotDir = path.resolve(
-  "C:/Users/Ayush/.gemini/antigravity/brain/9b5df2cc-88c9-4245-9f96-befb35ca75db/canvas-screenshots",
-);
+const screenshotDir = path.join(os.tmpdir(), "ef-canvas-screenshots");
 
 // Realistic non-todo project (Budget & Expense Tracker) — zero hardcoded mockup text
 const REALISTIC_ARCHITECTURE = {

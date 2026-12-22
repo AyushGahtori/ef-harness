@@ -38,11 +38,15 @@ function layout() {
   const fork = path.join(root, "ef-harness-app");
   write(path.join(fork, "package.json"), JSON.stringify({ name: "fork", version: "2.4.5" }));
   write(path.join(fork, "packages", "desktop", "package.json"), "{}");
+  // The launcher checks that the desktop app is built before it starts anything.
+  write(path.join(fork, "packages", "desktop", "out", "main", "index.js"), "");
   write(path.join(fork, "packages", "cli", "package.json"), JSON.stringify({ name: "@opencode/cli" }));
   write(path.join(fork, "packages", "cli", "src", "index.ts"), "export {}\n");
   write(path.join(repo, "apps", "daemon", "dist", "bootstrap", "harnessd-main.js"), "//\n");
   write(path.join(repo, "apps", "daemon", "dist", "bootstrap", "paths.js"), "//\n");
   write(path.join(root, "bin", "bun.exe"), "");
+  // ... and that the EF plugin is built.
+  for (const file of ["gui-experimental.cjs", path.join("server", "index.js"), ".ef-built"]) write(path.join(repo, "apps", "opencode-plugin", "dist", file), "");
   write(path.join(fork, "packages", "desktop", "resources", "ef-cli-dev.exe"), "exe");
   return { repo, fork, desktop: path.join(fork, "packages", "desktop") };
 }

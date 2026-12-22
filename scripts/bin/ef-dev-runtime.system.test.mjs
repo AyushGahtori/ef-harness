@@ -42,6 +42,12 @@ function write(file, text) {
   fs.writeFileSync(file, text);
 }
 
+/** The launcher refuses to start without a built desktop app and EF plugin. */
+function writeBuiltOutputs(fork, repo) {
+  write(path.join(fork, "packages", "desktop", "out", "main", "index.js"), "");
+  for (const file of ["gui-experimental.cjs", path.join("server", "index.js"), ".ef-built"]) write(path.join(repo, "apps", "opencode-plugin", "dist", file), "");
+}
+
 /** A fork checkout with a CLI that depends on `core`, which depends on `schema`; `ui` is unrelated. */
 function makeFork(base) {
   write(path.join(base, "package.json"), JSON.stringify({ name: "fork", version: "2.4.5" }));
@@ -341,7 +347,7 @@ describe("prepareDevRun", () => {
   }
   const run = (s, extra = {}) =>
     prepareDevRun({
-      env: { LOCALAPPDATA: "C:\\L", PATH: path.join(root, "bin") },
+      env: { LOCALAPPDATA: path.join(root, "local"), PATH: path.join(root, "bin") },
       platform: "win32",
       repoRoot: s.repo,
       forkDir: s.fork,
@@ -419,7 +425,7 @@ describe("prepareDevRun", () => {
       sourceHash: () => (order.push("hash"), "H"),
       spawnImpl: (command, args, options) => {
         order.push(`spawn:${path.basename(args[0])}`);
-        expect(options.env).toMatchObject({ EF_HARNESS_PROFILE: path.join("C:\\L", "EFHarness-dev"), EF_HARNESS_PIPE: "\\\\.\\pipe\\efharness-dev-Ayush" });
+        expect(options.env).toMatchObject({ EF_HARNESS_PROFILE: path.join(root, "local", "EFHarness-dev"), EF_HARNESS_PIPE: "\\\\.\\pipe\\efharness-dev-Ayush" });
         return Object.assign(new EventEmitter(), { pid: 9, unref() {} });
       },
     });
@@ -436,6 +442,7 @@ describe("main with --prepare-only and --timing", () => {
     const fork = makeFork(path.join(root, "ef-harness-app"));
     const repo = path.join(root, "ef-harness");
     write(path.join(root, "ef-harness-app", "packages", "desktop", "package.json"), "{}");
+    writeBuiltOutputs(path.join(root, "ef-harness-app"), repo);
     write(path.join(repo, "apps", "daemon", "dist", "bootstrap", "harnessd-main.js"), "//\n");
     write(path.join(repo, "apps", "daemon", "dist", "bootstrap", "paths.js"), "//\n");
     write(path.join(root, "bin", "bun.exe"), "");
@@ -470,6 +477,7 @@ describe("main with --prepare-only and --timing", () => {
   it("keeps the old launch when EF_HARNESS_NO_PREBUILT=1 (no daemon pre-start, no CLI build)", async () => {
     const repo = path.join(root, "ef-harness");
     write(path.join(root, "ef-harness-app", "packages", "desktop", "package.json"), "{}");
+    writeBuiltOutputs(path.join(root, "ef-harness-app"), repo);
     write(path.join(root, "bin", "bun.exe"), "");
     const spawned = [];
     const code = await main([], {
