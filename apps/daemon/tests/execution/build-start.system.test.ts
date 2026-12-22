@@ -12,6 +12,7 @@ import { ApprovalGateStore } from "../../src/pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../../src/project/project-runtime.js";
 import { tempProfile } from "../bootstrap/support.js";
+import { SteeringHandler } from "../../src/steering/steering-handler.js";
 import { seedMultiFeatureProject } from "./execution-test-helpers.js";
 
 const cleanup: string[] = [];
@@ -184,4 +185,25 @@ describe("a build that pauses or fails", () => {
     git(workspaceDir, "branch", "-f", "harness/integration", "HEAD~1");
     expect(starterFilesPresent(runtime.stateDb, workspaceDir, false)).toBe(false);
   });
+});
+
+describe("new work after the app is finished", () => {
+  it("builds a task added to a finished project, and keeps the finished ones", async () => {
+    const { manager, runtime, coordinator, events } = await project();
+    const first = await coordinator.startBuild(runtime, run);
+    expect(first.acceptedTaskIds, first.message).toHaveLength(2);
+    manager.setPhase("complete");
+
+    const steering = new SteeringHandler({ projectRuntime: manager, modelGateway: createModelGateway({ projectId: runtime.projectId }) } as never);
+    const reply = await steering.handleChatMessage(runtime, "add a new dark mode feature", undefined, "m-new");
+    const added = runtime.stateDb.writer.prepare("SELECT task FROM task_runtime WHERE state = 'READY'").all([]) as { task: string }[];
+    expect(added, JSON.stringify(reply)).toHaveLength(1);
+
+    const second = await coordinator.startBuild(runtime, { ...run, taskExecutor: async ({ taskId, worktreePath }) => {
+      const dir = path.join(worktreePath, "src", taskId.replace("task-", "feat-"));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "index.ts"), "export const dark = true;\n");
+    } });
+    expect(second.acceptedTaskIds, second.message + JSON.stringify(events.filter((e) => /fail|reject/.test(e.type + JSON.stringify(e.payload).slice(0, 200))).slice(-4))).toContain(added[0]!.task);
+  }, 180_000);
 });

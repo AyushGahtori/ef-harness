@@ -192,6 +192,7 @@ import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
 import { fitMessage } from "../chat/fit-message.js";
+import { isChangeRequest } from "../chat/change-request.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
 import { preflightPorts } from "../execution/build-coordinator.js";
@@ -2971,7 +2972,7 @@ export class HarnessDaemon {
     const pointed = readSelectTarget(params.selectTarget);
     // The chat thread (OpenCode session) the message came from: scopes the discovery transcript it is judged against.
     const threadId = readChatThreadId(params.threadId);
-    const mode = this.chatModeFor(runtime);
+    const mode = this.chatModeFor(runtime, effectiveText);
     const savedPlan = readPersistedPlan(runtime.stateDb);
     const planningStopped =
       savedPlan.status !== "reopen_discovery" &&
@@ -3071,7 +3072,7 @@ export class HarnessDaemon {
         opId,
         text: withSelectTarget(effectiveText, pointed, 4_000),
         target,
-        mode: this.chatModeFor(runtime),
+        mode: this.chatModeFor(runtime, effectiveText),
       },
       threadId,
     );
@@ -3079,7 +3080,9 @@ export class HarnessDaemon {
     return receipts.length > 0 ? { ...withWorkItem, attachments: receipts } : withWorkItem;
   }
 
-  private chatModeFor(runtime: ActiveProjectRuntime): ChatTurnReplay["mode"] {
+  private chatModeFor(runtime: ActiveProjectRuntime, text: string): ChatTurnReplay["mode"] {
+    // M4: a finished project still takes new work.
+    if (runtime.phase === "complete" && isChangeRequest(text)) return "steering";
     if (runtime.phase === "discovering") return "discovery";
     if (runtime.phase === "building" || runtime.phase === "verifying" || runtime.phase === "paused") return "steering";
     return "chat";

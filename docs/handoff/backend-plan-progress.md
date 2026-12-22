@@ -27,6 +27,9 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
    B9 retry reason was already given to the next try (the choice card is a screen part). D2: backup before each build,
    five kept, half files removed. Open: backups before redesign / plan change / database update, plan files in the
    backup, "Restore an earlier version".
+   M3, M4 (change requests on a finished project become a task), M6 (documents reach the design; no "use them?"
+   question or disagreement check), M7 (warning only). Fixed on the way: every chat-added task was refused with
+   `missing_required_checks`; such tasks are now checked only for their files existing. B6 still has no planning step.
    B6-B8, D2, D3, M1a, M3, M7, T65, E18, bug gate.
 4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
 

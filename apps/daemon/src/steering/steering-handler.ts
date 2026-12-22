@@ -454,7 +454,7 @@ export class SteeringHandler {
       addNewFeature: (clause) => {
         const created = this.addFeatureToScope(runtime.stateDb, clause.clauseText || trimmed);
         if (!targetIds.includes(created.taskId)) targetIds.push(created.taskId);
-        const msg = `Added new feature "${created.featureId}" (${created.taskId}) to queued scope without holding active tasks.`;
+        const msg = `Added your request as a new task (${created.taskId}). It has no test of its own, so only that its files are written is checked.${runtime.phase === "complete" ? " Press Start build to make it." : " The running work is not held."}`;
         replies.push(msg);
         this.emit([{ type: "steering.scope_updated", payload: { ...created } }]);
         return { ok: true, detail: msg };
@@ -833,7 +833,9 @@ export class SteeringHandler {
       ],
     );
 
-    const taskFields = JSON.stringify({ feature: featureId, write_scope: [`src/${featureId}/**`], band: "wave1" });
+    // No test was planned for it, so it is checked like scaffolding: its files must exist. Without this it was always
+    // refused as `missing_required_checks`.
+    const taskFields = JSON.stringify({ feature: featureId, write_scope: [`src/${featureId}/**`], band: "wave1", surface: "smoke" });
     sqlRun(
       db,
       `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
