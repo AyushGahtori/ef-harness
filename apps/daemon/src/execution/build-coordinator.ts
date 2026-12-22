@@ -122,6 +122,8 @@ import {
 import type { KnowledgeCallObserver } from "./knowledge-call-observer.js";
 import { AttemptBranchLedger } from "./attempt-branch-ledger.js";
 import type { PermissionRelay } from "./permission-relay.js";
+import { releasePauseHolds, settleBuild, settleBuildFailure, type BuildStep } from "./build-outcome.js";
+import type { PreflightPorts } from "./build-preflight.js";
 
 export interface BuildCoordinatorEvent {
   readonly type:
@@ -164,6 +166,7 @@ export interface BuildCoordinatorEvent {
     | "build.paused"
     | "build.stopped"
     | "build.completed"
+    | "build.failed"
     | "pipeline.stage"
     | "sweep.progress"
     | "sweep.verified"
@@ -276,6 +279,10 @@ export interface BuildCoordinatorOptions {
   readonly globalDailySpendCapMicroUsd?: number;
   /** Observes each builder knowledge-base call (the Reef swarm log). Passed to the native worker driver. */
   readonly onKnowledgeCall?: KnowledgeCallObserver;
+  /** The plain reason no model can do the work, or null. Asked before each run (N10). */
+  readonly modelCheck?: (runtime: ActiveProjectRuntime) => Promise<string | null>;
+  /** The plain reason the internet question is still open, or null. */
+  readonly networkCheck?: (runtime: ActiveProjectRuntime) => Promise<string | null>;
 }
 
 export interface FinalAuditSummary {
@@ -316,6 +323,16 @@ export interface BuildRunResult {
   readonly gate0Result: Phase0RunResult | null;
   readonly finalAudit: FinalAuditSummary;
   readonly message: string;
+}
+
+/** The checks before a run (N10), with what only the daemon can answer. */
+export function preflightPorts(self: BuildCoordinator, runtime: ActiveProjectRuntime, options: BuildRunOptions = {}): PreflightPorts {
+  // A run that brings its own worker needs no connected model.
+  const needsModel = !options.taskExecutor && !options.fallbackWorker && !self.opts.fallbackWorker;
+  return {
+    ...(self.opts.modelCheck && needsModel ? { modelCheck: () => self.opts.modelCheck!(runtime) } : {}),
+    ...(self.opts.networkCheck ? { networkCheck: () => self.opts.networkCheck!(runtime) } : {}),
+  };
 }
 
 /**
@@ -377,6 +394,9 @@ export class BuildCoordinator {
   private runningPromise: Promise<BuildRunResult> | null = null;
   lastRunResult: BuildRunResult | null = null;
   codingStartedAt: number | null = null;
+  /** Where the run is, so a failure can say it. */
+  step: BuildStep = "checks";
+  stopReason: string | null = null;
 
   constructor(readonly opts: BuildCoordinatorOptions) {
     this.dailySpendCapMicroUsd = opts.globalDailySpendCapMicroUsd;
@@ -550,12 +570,23 @@ export class BuildCoordinator {
     this.paused = false;
     this.stopped = false;
     this.persistControlMeta(runtime.stateDb, { paused: false, stopped: false });
+    releasePauseHolds(runtime.stateDb);
+    this.step = "checks";
+    this.stopReason = null;
 
-    const runPromise = this.executeBuildLoop(runtime, options).finally(() => {
-      if (this.runningPromise === runPromise) {
-        this.runningPromise = null;
-      }
-    });
+    const runPromise = this.executeBuildLoop(runtime, options)
+      .then(
+        (result) => settleBuild(this, runtime, result),
+        (error: unknown) => {
+          settleBuildFailure(this, runtime, error);
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (this.runningPromise === runPromise) {
+          this.runningPromise = null;
+        }
+      });
     this.runningPromise = runPromise;
     return runPromise;
   }
@@ -571,7 +602,8 @@ export class BuildCoordinator {
     this.paused = false;
     this.stopped = false;
     this.persistControlMeta(runtime.stateDb, { paused: false, stopped: false });
-    return this.startBuild(runtime, { ...options, skipPhase0: true });
+    // The first setup runs again only if it never finished or its files are gone (`runPhase0IfNeeded`).
+    return this.startBuild(runtime, options);
   }
 
   async pauseAll(runtime?: ActiveProjectRuntime | null, reason = "user_pause"): Promise<void> {
@@ -586,6 +618,7 @@ export class BuildCoordinator {
 
   async stop(runtime?: ActiveProjectRuntime | null, reason = "user_stop"): Promise<void> {
     this.stopped = true;
+    this.stopReason = reason;
     const targetRuntime = runtime ?? this.opts.projectRuntime.activeProject();
     if (targetRuntime) {
       this.persistControlMeta(targetRuntime.stateDb, { paused: this.paused, stopped: true });

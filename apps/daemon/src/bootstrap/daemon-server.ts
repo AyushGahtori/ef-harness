@@ -189,6 +189,9 @@ import { linksDelete, linksGet, linksPut } from "../durable/links-rpc.js";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../durable/op-dedupe.js";
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
+import { noModelReason } from "../execution/model-ready.js";
+import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
+import { preflightPorts } from "../execution/build-coordinator.js";
 import { ThinkingCheckpointer } from "../durable/thinking-checkpoint.js";
 import { isM1View, sha256, SimulatedTask, type M1View } from "./task-run.js";
 
@@ -963,7 +966,7 @@ export class HarnessDaemon {
     // A daily cap the user set (budget.setDailyCap) survives a restart; the option is the fallback.
     const storedDailyCap = this.bundle ? readDailyCap(this.bundle.broker) : undefined;
     const dailyCap = storedDailyCap ?? this.opts.globalDailySpendCapMicroUsd;
-    const build = new BuildCoordinator({
+    const build: BuildCoordinator = new BuildCoordinator({
       projectRuntime,
       modelGateway,
       pipelineOrchestrator: pipeline,
@@ -981,6 +984,9 @@ export class HarnessDaemon {
       ...(this.multiProjectBroker ? { multiProjectBroker: this.multiProjectBroker } : {}),
       ...(dailyCap !== undefined ? { globalDailySpendCapMicroUsd: dailyCap } : {}),
       ...(this.opts.openCodeBinaryPath !== undefined ? { openCodeBinaryPath: this.opts.openCodeBinaryPath } : {}),
+      modelCheck: (runtime): Promise<string | null> => noModelReason(build, runtime, this.hostBridge.hasHost("models")),
+      networkCheck: async (runtime) =>
+        networkRefusal((await this.sandboxDetector.detect()).enforcing.tier, runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true"),
       onEvents: (events) => inProject(() => this.publishBusEvents(events)),
       onActivity: (event, opts) => inProject(() => this.publishActivityEvent(event, opts)),
       onToolCall: (call) => this.swarm.observeToolCall(call),
@@ -1687,6 +1693,13 @@ export class HarnessDaemon {
         } catch (error) {
           throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : "invalid build settings");
         }
+      }
+      // "Started" is answered only after the checks pass (N8, N10).
+      try {
+        await preflightBuild(runtime.workspaceDir, preflightPorts(coordinator, runtime, this.opts.buildRunOptions));
+      } catch (error) {
+        if (!(error instanceof BuildBlockedError)) throw error;
+        throw new RpcError(RPC_INVALID_REQUEST, error.message);
       }
       // Write-ahead claim: a crash leaves it open, and the next start reports the build as waiting for Resume.
       const claims = new RunClaimStore(runtime.stateDb);

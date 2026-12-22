@@ -33,6 +33,9 @@ import {
   toTaskHoldReason,
 } from "./build-coordinator-support.js";
 import { wireSharedFiles } from "./merge-agent.js";
+import { preflightPorts } from "./build-coordinator.js";
+import { claimBuildFolder, preflightBuild, recordStarterCommit, starterFilesPresent } from "./build-preflight.js";
+import fs from "node:fs";
 import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
 
@@ -60,6 +63,20 @@ function attemptRefsToKeep(
 }
 
 export async function executeBuildLoop(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  options: BuildRunOptions,
+): Promise<BuildRunResult> {
+  await preflightBuild(runtime.workspaceDir, preflightPorts(self, runtime, options));
+  const releaseFolder = claimBuildFolder(runtime.workspaceDir);
+  try {
+    return await runClaimedBuild(self, runtime, options);
+  } finally {
+    releaseFolder();
+  }
+}
+
+async function runClaimedBuild(
   self: BuildCoordinator,
   runtime: ActiveProjectRuntime,
   options: BuildRunOptions,
@@ -101,6 +118,7 @@ export async function executeBuildLoop(
     // Best-effort repair; do not abort build loop on read-only or minimal test DBs.
   }
   if (!options.skipPhase0) {
+    self.step = "first_setup";
     gate0Result = await self.runPhase0IfNeeded(runtime, planSnapshot);
     if (gate0Result && gate0Result.status !== "gate0_pass") {
       const result: BuildRunResult = {
@@ -159,6 +177,7 @@ export async function executeBuildLoop(
   const parked = new Set<string>();
   const queued = new Set<string>();
 
+  self.step = "coding";
   try {
     while (!self.paused && !self.stopped) {
       await prepareProject(self, runtime, git);
@@ -471,9 +490,17 @@ export async function executeBuildLoop(
         ? "failed"
         : "completed";
 
+  // N9: "completed" means every planned task is done. Held or unstarted work makes it paused, with a count.
+  const waitingTasks = self
+    .loadWaveTasks(runtime.stateDb)
+    .filter((t) => t.state !== "ACCEPTED" && t.state !== "MERGED_TO_FEATURE").length;
+  const heldBack = finalPhaseStatus === "completed" && waitingTasks > 0;
+  if (heldBack) finalPhaseStatus = "paused";
+
   // A landed task may have added a package.
   if (finalPhaseStatus === "completed") await prepareProject(self, runtime, git);
 
+  if (finalPhaseStatus === "completed") self.step = "final_check";
   const finalAudit =
     finalPhaseStatus === "completed"
       ? await self.completionAudit(
@@ -515,7 +542,9 @@ export async function executeBuildLoop(
       finalPhaseStatus === "completed"
         ? `Build completed (${acceptedTaskIds.length} accepted).`
         : finalPhaseStatus === "paused"
-          ? "Build paused safely."
+          ? heldBack
+            ? `Build paused: ${String(waitingTasks)} task${waitingTasks === 1 ? " is" : "s are"} still waiting (${self.checkGlobalDailySpendCap(self.now()).allowed ? "held back for now" : "today's spending limit is reached"}).`
+            : "Build paused safely."
           : finalPhaseStatus === "stopped"
             ? "Build stopped cleanly."
             : blockingAuditFindings > 0
@@ -546,6 +575,7 @@ export async function executeBuildLoop(
       type: "build.completed",
       payload: {
         ...summary,
+        waitingTasks: heldBack ? waitingTasks : 0,
         readyToLand: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && Object.keys(integrationCommits).length > 0,
         unlandedFeatures,
         hasRunCommand: Boolean(runConfig?.dev ?? runConfig?.start),
@@ -582,10 +612,13 @@ export async function runPhase0IfNeeded(
   runtime: ActiveProjectRuntime,
   planSnapshot: PersistedPlanSnapshot,
 ): Promise<Phase0RunResult | null> {
-  const existingGate = runtime.stateDb.getMeta("phase0_gate0_status");
-  if (existingGate === "gate0_pass") return null;
-
   const dataDir = projectDataDirOf(runtime);
+  if (runtime.stateDb.getMeta("phase0_gate0_status") === "gate0_pass") {
+    const existing = repoProfile.isExistingRepo(repoProfile.readRepoProfile(runtime.stateDb));
+    if (starterFilesPresent(runtime.stateDb, runtime.workspaceDir, existing)) return null;
+    // The note says the setup passed, but its files are gone (N10): run it again from the start.
+    fs.rmSync(path.join(dataDir, "phase0-state.json"), { force: true });
+  }
   // Phase 0 must run with HEAD attached to `harness/integration`, and the harness must never
   // switch the developer's own checkout. An attached linked worktree gives both: a real branch
   // checkout outside the workspace, removed again when the gate finishes.
@@ -654,6 +687,7 @@ export async function runPhase0IfNeeded(
       projectKind: existingRepo ? "brownfield" : toProjectKind(planSnapshot.projectKind),
     });
     runtime.stateDb.setMeta("phase0_gate0_status", result.status);
+    if (result.status === "gate0_pass") recordStarterCommit(runtime.stateDb, runtime.workspaceDir);
     self.emit([
       {
         type: "build.phase0",

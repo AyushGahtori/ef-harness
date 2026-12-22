@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { releasePauseHolds } from "../execution/build-outcome.js";
 import { restoreErasedAnswers } from "../discovery/restore-erased-answers.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -1100,6 +1101,7 @@ export class ProjectRuntimeManager {
       };
       this.openHandles.set(input.projectId, handle);
       this.restoreAnswers(handle);
+      settleInterruptedBuild(handle.stateDb);
       return handle;
     } catch (error) {
       if (ownsTelemetryDb) {
@@ -1142,6 +1144,18 @@ function deriveProjectId(workspaceDir: string): string {
   const canonical = canonicalProjectPath(workspaceDir);
   const digest = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
   return `proj-${digest}`;
+}
+
+/**
+ * A project just opened has no build running in this EF (N8, N9): "building" becomes "paused", which offers Resume,
+ * and pause holds left from before are removed so the next build can run those tasks.
+ */
+function settleInterruptedBuild(stateDb: ProjectStateDb): void {
+  releasePauseHolds(stateDb);
+  const phase = readPhase(stateDb);
+  if (phase !== "building" && phase !== "verifying") return;
+  stateDb.setMeta(META_PIPELINE_PHASE, "paused");
+  syncProjectRuntimeState(stateDb, "paused");
 }
 
 function readPhase(stateDb: ProjectStateDb): ProjectPipelinePhase {

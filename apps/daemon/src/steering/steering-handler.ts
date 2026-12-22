@@ -286,7 +286,7 @@ export class SteeringHandler {
 
     if (!blocked) {
       this.pausedBySteering.set(runtime.projectId, false);
-      sqlRun(runtime.stateDb, "DELETE FROM task_holds WHERE reason = 'user_pause' AND source LIKE 'reentry%'");
+      sqlRun(runtime.stateDb, "DELETE FROM task_holds WHERE reason = 'user_pause'");
       if (runtime.phase === "paused") {
         this.opts.projectRuntime.setPhase("building");
       }

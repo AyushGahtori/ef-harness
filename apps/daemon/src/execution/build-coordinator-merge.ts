@@ -520,17 +520,31 @@ export async function ensureIntegrationBranch(
   }
 }
 
+/** Later harness commits need an author on a computer that has none set. */
+function configureAuthorIfMissing(repoPath: string): void {
+  if (spawnSync("git", ["-C", repoPath, "config", "user.email"], { windowsHide: true }).status === 0) return;
+  spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], { windowsHide: true });
+  spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
+}
+
 export async function ensureGitIntegrationRepo(
   self: BuildCoordinator,
   repoPath: string,
 ): Promise<void> {
   fs.mkdirSync(repoPath, { recursive: true });
   const inspected = await inspectWorkspaceFolder(repoPath);
-  if (inspected.primary === "empty" || !fs.existsSync(path.join(repoPath, ".git"))) {
+  if (inspected.primary === "empty") {
     await initializeNewRepo({
       cwd: repoPath,
       userExplicitConsentToken: "harness-init",
     });
+  } else if (!fs.existsSync(path.join(repoPath, ".git"))) {
+    // Files but no git (N10): make it, with a first commit that leaves keys and `.env` files out.
+    const { leftOut } = await setUpGit(repoPath);
+    configureAuthorIfMissing(repoPath);
+    if (leftOut.length > 0) {
+      self.emit([{ type: "build.baseline_excluded", payload: { files: [...leftOut] } }]);
+    }
   }
   const checkHead = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
     cwd: repoPath,
@@ -544,11 +558,7 @@ export async function ensureGitIntegrationRepo(
     }
     // The first commit goes through the secret scan: keys and `.env` files stay on disk, out of git.
     const { leftOut } = await setUpGit(repoPath);
-    // Later harness commits need an author on a computer that has none set.
-    if (spawnSync("git", ["-C", repoPath, "config", "user.email"], { windowsHide: true }).status !== 0) {
-      spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], { windowsHide: true });
-      spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
-    }
+    configureAuthorIfMissing(repoPath);
     if (leftOut.length > 0) {
       self.emit([{ type: "build.baseline_excluded", payload: { files: [...leftOut] } }]);
     }

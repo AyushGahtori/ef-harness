@@ -69,8 +69,13 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
       return { key: `paused:${event.seq}`, type, text: "Build paused" };
     case "build.stopped":
       return { key: `stopped:${event.seq}`, type, text: "Build stopped" };
+    case "build.failed":
+      return { key: `build.failed:${String(event.seq)}`, type, text: String(payload.message ?? "The build stopped.") };
     case "build.completed": {
-      // Stopped and paused builds have their own lines.
+      // Stopped and paused builds have their own lines. A build that paused itself on held work says so here.
+      if (payload.status === "paused" && Number(payload.waitingTasks) > 0) {
+        return { key: `build.completed:${String(event.seq)}`, type, text: String(payload.message) };
+      }
       if (payload.status === "stopped" || payload.status === "paused") return null;
       const accepted = Array.isArray(payload.acceptedTaskIds) ? payload.acceptedTaskIds.length : null;
       const failed = Array.isArray(payload.failedTaskIds) ? payload.failedTaskIds.length : 0;
