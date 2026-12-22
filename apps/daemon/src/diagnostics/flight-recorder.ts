@@ -29,14 +29,27 @@ export interface FailurePacketInput {
   readonly parsedTopLevelKeys?: readonly string[];
   readonly rawOutput?: string;
   readonly stack?: string | undefined;
+  /** Every problem found, not only the first, and which try this was. */
+  readonly issues?: readonly string[];
+  readonly attempt?: number;
 }
+
+/** Enough to hold a whole architecture reply. */
+const RAW_REPLY_LIMIT = 200_000;
 
 /**
  * Secret-safe failure packets and per-project run traces.
  * Optional: with no profile directory, every write is a no-op.
  */
 export class FlightRecorder {
+  private readonly lastReplies = new Map<string, { readonly model: string; readonly rawOutput: string }>();
+
   constructor(private readonly profileDir: string | undefined) {}
+
+  /** The newest model reply of a project, held in memory so a later stage failure can show it. */
+  noteModelReply(projectId: string, model: string, rawOutput: string): void {
+    this.lastReplies.set(projectId, { model, rawOutput: rawOutput.slice(0, RAW_REPLY_LIMIT) });
+  }
 
   writeFailurePacket(packet: FailurePacketInput): string | null {
     if (!this.profileDir) return null;
@@ -45,7 +58,8 @@ export class FlightRecorder {
     const stamp = Date.now();
     const name = `${stamp}-${safeToken(packet.stage)}-${safeToken(packet.role)}-${randomBytes(3).toString("hex")}.json`;
     const file = path.join(dir, name);
-    const raw = packet.rawOutput ?? "";
+    const last = packet.projectId === undefined ? undefined : this.lastReplies.get(packet.projectId);
+    const raw = (packet.rawOutput ?? last?.rawOutput ?? "").slice(0, RAW_REPLY_LIMIT);
     const body = {
       schema: "ef-failure-packet@1",
       ts: stamp,
@@ -53,7 +67,7 @@ export class FlightRecorder {
       stage: packet.stage,
       role: packet.role,
       featureId: packet.featureId ?? null,
-      model: packet.model ?? null,
+      model: packet.model ?? last?.model ?? null,
       reasoningEffort: packet.reasoningEffort ?? null,
       maxOutputTokens: packet.maxOutputTokens ?? null,
       finishReason: packet.finishReason ?? null,
@@ -65,6 +79,9 @@ export class FlightRecorder {
       parsedTopLevelKeys: packet.parsedTopLevelKeys ?? [],
       rawOutputHead: redact(raw.slice(0, 1500)),
       rawOutputTail: redact(raw.slice(-1500)),
+      rawOutput: redact(raw),
+      issues: (packet.issues ?? []).map((issue) => redact(issue)),
+      attempt: packet.attempt ?? null,
       stack: redact(packet.stack),
     };
     fs.writeFileSync(file, JSON.stringify(body, null, 2), "utf8");

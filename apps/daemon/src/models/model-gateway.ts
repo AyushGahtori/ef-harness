@@ -1666,6 +1666,7 @@ export class ModelGateway {
       flushReasoning();
       const activeRequest = executedRequest!;
       const rawOutput = (collectedText.length > 0 ? collectedText : structuredText).trim();
+      this.flightRecorder?.noteModelReply(this.activeProjectId(), model, rawOutput);
       const cleanedText =
         input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
       const resolvedUsage = finalizeTurnUsage(finalUsage, activeRequest, rawOutput);
@@ -1910,6 +1911,7 @@ export class ModelGateway {
     }
 
     const rawOutput = response.text.trim();
+    this.flightRecorder?.noteModelReply(this.activeProjectId(), `${hostModel.providerID}/${hostModel.modelID}`, rawOutput);
     const cleanedText =
       input.expectJson || input.responseSchema ? stripReasoningAndFences(rawOutput) : rawOutput;
     const resolvedUsage = normalizeHostUsage(

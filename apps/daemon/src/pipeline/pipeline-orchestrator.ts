@@ -679,6 +679,17 @@ export class PipelineOrchestrator {
             outcome = this.surfaceRunFailure(runtime, error);
           }
           const failureText = outcome.status === "rejected" ? (outcome.errors[0] ?? outcome.reason) : "";
+          if (outcome.status === "rejected") {
+            this.flightRecorder?.writeFailurePacket({
+              projectId: runtime.projectId,
+              stage: outcome.stage,
+              role: outcome.stage,
+              errorCode: outcome.reason,
+              errorMessage: failureText,
+              issues: outcome.errors,
+              attempt: attempt + 1,
+            });
+          }
           const acceptWarningsStop = outcome.status === "rejected" && outcome.acceptAllowed === true;
           if (
             !canRetryAgain ||
