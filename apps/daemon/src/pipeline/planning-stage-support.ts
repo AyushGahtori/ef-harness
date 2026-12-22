@@ -293,9 +293,20 @@ export function applySemanticRepair(
   if (integrationId.length > 0 && removeIds.includes(integrationId)) return "refused to remove the feature integration task";
   const removed = new Set(removeIds);
   const next = tasks.filter((task) => !(isJsonRecord(task) && typeof task.id === "string" && removed.has(task.id)));
+  let integration = base.integration;
   const changes = Array.isArray(response.changeTasks) ? response.changeTasks : [];
   for (const change of changes) {
     if (!isJsonRecord(change) || typeof change.id !== "string" || change.id.length === 0) return "a changeTasks entry has no id";
+    // The integration slot is a real task the model may legitimately ask to update. Merge safe fields while
+    // keeping its identity, taskType and integrationSlot immutable; applyValidatedPatch rebuilds dependsOn.
+    if (integrationId.length > 0 && change.id === integrationId && isJsonRecord(integration)) {
+      const safePatch: Record<string, unknown> = {};
+      for (const key of ["goal", "behaviors", "checks", "contractIds", "entityIds", "exports", "consumes", "files", "writeScope", "touches", "requirementIds", "level"] as const) {
+        if (key in change) safePatch[key] = change[key];
+      }
+      integration = { ...integration, ...safePatch };
+      continue;
+    }
     const index = next.findIndex((task) => isJsonRecord(task) && task.id === change.id);
     if (index < 0) return `changeTasks names unknown task ${change.id}`;
     const current = next[index];
@@ -308,7 +319,7 @@ export function applySemanticRepair(
     if (next.some((task) => isJsonRecord(task) && task.id === add.id)) return `addTasks duplicates ${add.id}`;
     next.push(add);
   }
-  return { ...base, tasks: next };
+  return { ...base, tasks: next, integration };
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { WiringEntry } from "../execution/merge-agent.js";
 /** Persisted plan snapshots and empty plan sections for the pipeline orchestrator. */
 
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -27,6 +28,7 @@ export function toPersistedPlanSnapshot(
       title: f.title,
       dependsOn: [...f.dependsOn],
     })),
+    ...wiringOf(plan),
     tasks: plan.compiledTasks.map((t) => ({
       taskId: t.taskId,
       featureId: t.featureId,
@@ -45,6 +47,16 @@ export function toPersistedPlanSnapshot(
     error: null,
     updatedAt,
   };
+}
+
+/** Every task's wiring needs, with the feature and the files that hold what is to be registered. */
+function wiringOf(plan: PlanningStageSuccess): { readonly wiringNeeds?: readonly WiringEntry[] } {
+  const wiringNeeds = plan.featurePlans.flatMap((feature) =>
+    [...feature.tasks, feature.integration].flatMap((task) =>
+      (task.wiringNeeds ?? []).map((need) => ({ ...need, featureId: feature.featureId, files: [...task.files] })),
+    ),
+  );
+  return wiringNeeds.length === 0 ? {} : { wiringNeeds };
 }
 
 export function estimateCostMicroUsd(plan: PlanningStageSuccess): bigint {

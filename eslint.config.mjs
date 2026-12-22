@@ -122,6 +122,8 @@ export default tseslint.config(
       // Stray duplicate checkout that lives inside this working tree (not part of the repo).
       "ef-harness/**",
       "packages/governor/prebuilt/**",
+      // The desktop app's source (OpenCode with EF changes) has its own checks, run from inside it.
+      "opencode/**",
     ],
   },
   ...tseslint.configs.recommended,

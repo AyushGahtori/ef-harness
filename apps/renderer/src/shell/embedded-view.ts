@@ -1,21 +1,18 @@
 import type { ReactNode } from "react";
-import { renderCenterPanel } from "./center-tabs.js";
-import { h, tone } from "./dom.js";
+import { h } from "./dom.js";
 import type { CenterTabId, ShellSlotRegistry, ShellViewModel } from "./types.js";
 
 /**
- * The page an OpenCode side panel shows in embed mode (fusion plan D8): one `CENTER_TABS` slot and nothing else. The
- * left rail (chat), the top bar and the composer are OpenCode's own in the fused app, so they are not drawn here.
- * The panel keeps the same `panel-<tab>` markup the desktop shell uses, so live surfaces (Pixi office, canvas,
- * preview webview) mount exactly as they do there.
+ * Unified EF Dashboard mount for embedded side panels (OpenCode / desktop webview):
+ * renders a single preserved live React root (`ef-unified-dashboard`) containing the
+ * animated underline tab bar and all 11 EF surfaces with zero innerHTML teardown or flicker.
  */
 export function EmbeddedSurfaceView(props: {
   model: ShellViewModel;
   slots: ShellSlotRegistry;
   tab: CenterTabId;
 }): ReactNode {
-  const { model, slots, tab } = props;
-  const pinned = { ...model, centerTab: tab };
+  const { model, tab } = props;
   return h(
     "div",
     {
@@ -23,11 +20,11 @@ export function EmbeddedSurfaceView(props: {
       "data-embed": "true",
       "data-tab": tab,
       "data-phase": model.phase,
-      "data-theme": model.tokens.name,
+      "data-theme": "dark",
       "data-revision": String(model.revision),
       "data-connection": model.connection,
       "data-project": model.project.id,
-      ...tone(model.tokens.text, model.tokens.canvas),
+      style: { width: "100%", height: "100vh", background: "#0b0e14", color: "#eef2ff", overflow: "hidden" },
     },
     h(
       "main",
@@ -36,11 +33,13 @@ export function EmbeddedSurfaceView(props: {
         "data-zone": "center",
         "data-tab": tab,
         "data-worker-count": String(model.workerCount),
+        style: { width: "100%", height: "100%", padding: 0, margin: 0, overflow: "hidden" },
       },
-      model.connection === "live"
-        ? null
-        : h("p", { role: "status", "data-connection": model.connection }, "Reconnecting to harnessd…"),
-      renderCenterPanel(tab, pinned, slots),
+      h("div", {
+        "data-preserve-slot": "ef-unified-dashboard",
+        "data-dashboard-tab": tab,
+        style: { width: "100%", height: "100%" },
+      }),
     ),
   );
 }

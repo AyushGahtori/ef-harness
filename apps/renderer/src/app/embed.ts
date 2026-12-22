@@ -20,7 +20,8 @@ const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export function parseEmbedParams(search: string): EmbedParams | null {
   const query = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   if (query.get("embed") !== "1") return null;
-  const tab = query.get("tab") ?? "office";
+  const rawTab = query.get("tab") ?? "office";
+  const tab = rawTab === "center" ? "canvas" : rawTab;
   if (!isCenterTabId(tab)) return null;
   const project = query.get("project");
   const theme = query.get("theme");

@@ -1,5 +1,8 @@
 // covers: AREA-PLUGIN — the pipe client against a real daemon process: session.hello, pushed events, and op_id dedupe
 import { NamedPipeClient } from "@ef-harness/ipc";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { builtDaemonPresent, startRealDaemon, until, type RealDaemon } from "./support/live.js";
 
@@ -9,6 +12,7 @@ import { builtDaemonPresent, startRealDaemon, until, type RealDaemon } from "./s
 describe("NamedPipeClient against a real harnessd process", () => {
   let daemon: RealDaemon;
   let client: NamedPipeClient;
+  let folder: string;
   const pushed: { seq: number; type: string }[] = [];
 
   beforeAll(async () => {
@@ -17,10 +21,14 @@ describe("NamedPipeClient against a real harnessd process", () => {
     client = new NamedPipeClient({ pipePath: daemon.pipePath, tokenPath: daemon.tokenPath, clientName: "pipe-client-live", opIdInParams: true, requestTimeoutMs: 15_000 });
     client.on("events", (batch: { events: { seq: number; type: string }[] }) => pushed.push(...batch.events));
     await client.start();
+    // The daemon opens no project on its own, so one is opened here before anything asks about it.
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), "ef-pipe-client-"));
+    await client.request("project.create", { workspaceDir: folder, title: "Pipe client" }, "pipe-live-create");
   }, 60_000);
   afterAll(async () => {
     await client?.close();
     await daemon?.stop();
+    if (folder) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("completes session.hello with the daemon's own pid and feature list", () => {
@@ -37,8 +45,9 @@ describe("NamedPipeClient against a real harnessd process", () => {
     const sub = (await client.request("events.subscribe", { since_seq: 0, stream_epoch: snapshot.stream_epoch })) as { status: string };
     expect(sub.status).toBe("live");
     await until("a pushed event", () => pushed.length > 0, 10_000);
+    // The first one is a replay of something from before the snapshot; later events may follow it live.
     expect(pushed[0]?.seq).toBeGreaterThan(0);
-    expect(pushed.at(-1)?.seq).toBeLessThanOrEqual(snapshot.as_of_seq);
+    expect(pushed[0]?.seq).toBeLessThanOrEqual(snapshot.as_of_seq);
     const seqs = pushed.map((event) => event.seq);
     expect(new Set(seqs).size).toBe(seqs.length);
   });

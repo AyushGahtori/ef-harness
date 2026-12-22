@@ -95,6 +95,70 @@ describe("the retry card", () => {
     expect(planRetryCalls(fake.calls)).toHaveLength(0);
     expect(reply.text).toContain("/retry");
   });
+
+  it("typing plain 'retry' or 'continue' into the retry card runs plan.retry", async () => {
+    const fake = fakeClient((method) => (method === "plan.retry" ? { triggered: true } : {}));
+    const turns = turnsWith(fake.client);
+    const offered = await turns.retryOffer("Planning stopped: boom");
+    const wrapped = 'User has answered your questions: "Run planning again from where it stopped?"="retry"';
+
+    const reply = await turns.answers("ses-1", offered.question?.toolCallId ?? "", wrapped);
+
+    expect(planRetryCalls(fake.calls)).toHaveLength(1);
+    expect(reply.text).toContain("restarted");
+  });
+
+  it("typing a question into the retry card sends it to chat and keeps a fresh retry card open while stopped", async () => {
+    const fake = fakeClient((method) =>
+      method === "chat.send"
+        ? { accepted: true, reply: "What happened: architecture hit a blocker.", phase: "stopped", planningStopped: true }
+        : {},
+    );
+    const turns = turnsWith(fake.client);
+    const offered = await turns.retryOffer("Planning stopped: boom");
+    const wrapped = 'User has answered your questions: "Run planning again from where it stopped?"="what happened?"';
+
+    const reply = await turns.answers("ses-1", offered.question?.toolCallId ?? "", wrapped);
+
+    expect(fake.calls.some((call) => call.method === "chat.send" && call.params.text === "what happened?")).toBe(true);
+    expect(reply.text).toContain("What happened");
+    expect(reply.question).toBeDefined();
+    expect(reply.question?.input.questions[0]?.options.map((o) => o.label)).toEqual([RETRY_LABEL, NOT_NOW_LABEL]);
+  });
+
+  it("typing a change-and-retry instruction into the retry card forwards it to chat without re-showing a stopped card once restarted", async () => {
+    const fake = fakeClient((method) =>
+      method === "chat.send"
+        ? { accepted: true, restarted: true, reply: "Got it — noted your change and restarted planning." }
+        : {},
+    );
+    const turns = turnsWith(fake.client);
+    const offered = await turns.retryOffer("Planning stopped: boom");
+    const wrapped =
+      'User has answered your questions: "Run planning again from where it stopped?"="continue, but change this feature"';
+
+    const reply = await turns.answers("ses-1", offered.question?.toolCallId ?? "", wrapped);
+
+    expect(
+      fake.calls.some((call) => call.method === "chat.send" && call.params.text === "continue, but change this feature"),
+    ).toBe(true);
+    expect(reply.text).toContain("restarted planning");
+    expect(reply.question).toBeUndefined();
+  });
+
+  it("re-offers the retry card if plan.retry fails so the user can retry again", async () => {
+    const fake = fakeClient((method) => {
+      if (method === "plan.retry") throw new Error("backend busy");
+      return {};
+    });
+    const turns = turnsWith(fake.client);
+    const offered = await turns.retryOffer("Planning stopped: boom");
+
+    const reply = await turns.answers("ses-1", offered.question?.toolCallId ?? "", RETRY_LABEL);
+
+    expect(reply.text).toContain("backend busy");
+    expect(reply.question).toBeDefined();
+  });
 });
 
 describe("a failed planning follow", () => {

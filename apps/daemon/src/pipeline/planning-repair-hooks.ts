@@ -53,6 +53,17 @@ export function buildRepairHooks(input: RepairHookInput): RepairHooks {
       : false;
   };
 
+  /**
+   * Every task id in the completed feature set. A task may depend on a task in another feature (the global
+   * dependency pass creates those edges too), so the patch validator must know the whole plan, not only this feature.
+   */
+  const allTaskIds = (): Set<string> =>
+    new Set(
+      Object.values(completedFeatures).flatMap((feature) =>
+        [...feature.featurePlan.tasks, feature.featurePlan.integration].map((task) => task.id),
+      ),
+    );
+
   /** Saves a validated patch. Worker briefs of changed tasks are dropped: they were written for the old task. */
   const save = (featureId: string, current: DevCompletedFeature, patched: PatchedFeature): void => {
     const stale = new Set(patched.changedIds);
@@ -113,7 +124,7 @@ export function buildRepairHooks(input: RepairHookInput): RepairHooks {
       if (!current || !task || !modelReady() || overCap()) return { authorCalls: 0 };
       try {
         const reply = await ask("taskAuthor", "low", featureId, `${taskId} · task repair`, { gap: gap.message, task }, taskId);
-        const patched = applyFeatureRepairPatch(current.featurePlan, reply, [gap]);
+        const patched = applyFeatureRepairPatch(current.featurePlan, reply, [gap], allTaskIds());
         if (typeof patched === "string") {
           warn("planning.repair.task_patch_rejected", featureId, patched, taskId);
           return { authorCalls: 1 };
@@ -133,7 +144,7 @@ export function buildRepairHooks(input: RepairHookInput): RepairHooks {
           featurePlan: current.featurePlan,
           gaps: gaps.map((gap) => ({ gapId: gap.gapId, message: gap.message })),
         });
-        const patched = applyFeatureRepairPatch(current.featurePlan, reply, gaps);
+        const patched = applyFeatureRepairPatch(current.featurePlan, reply, gaps, allTaskIds());
         if (typeof patched === "string") {
           warn("planning.repair.feature_patch_rejected", featureId, patched);
           return { plannerCalls: 1, authorCalls: 0 };

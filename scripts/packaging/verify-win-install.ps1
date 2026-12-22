@@ -6,7 +6,7 @@
   1. Silent per-user install into <Scratch>\install\EF Harness.
   2. PATH: the user PATH holds resources\bin, and `ef` resolves in a fresh environment built the way a new shell builds it.
   3. `ef --version` prints the version the installer shipped (resources\ef-cli.version).
-  4. `ef` starts the app. The background service (ef-cli serve --service, started by the app from a staged copy of
+  4. The app is started. The background service (ef-cli serve --service, started by the app from a staged copy of
      the CLI under its userData) is checked through its process, its registration file, its port, and the database
      bootstrap line in its log.
   5. The app and its service are stopped and the silent uninstaller removes the install directory.
@@ -127,6 +127,13 @@ $realBefore = Get-RealProfileState
 $preCli = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'ef-cli.exe' } | ForEach-Object { [pscustomobject]@{ ProcessId = $_.ProcessId; ExecutablePath = $_.ExecutablePath } })
 $Evidence['preRun.cliProcesses'] = @($preCli | ForEach-Object { "pid=$($_.ProcessId) $($_.ExecutablePath)" })
 
+# A step that throws must not leave the install, its PATH entry and its desktop icon behind.
+trap {
+  $leftover = Join-Path $InstallDir 'Uninstall EF Harness.exe'
+  if (Test-Path -LiteralPath $leftover) { Start-Process -FilePath $leftover -ArgumentList '/S' }
+  break
+}
+
 # 1. Silent per-user install into the scratch folder.
 $install = Start-Process -FilePath $Installer -ArgumentList '/S', "/D=$InstallDir" -Wait -PassThru
 $Checks['install.exitCode'] = $install.ExitCode
@@ -147,7 +154,8 @@ $savedPath = $env:Path
 $env:Path = $newShellPath
 try {
   $whereEf = (& cmd.exe /d /c 'where ef' 2>&1 | Out-String).Trim()
-  $efVersion = (& cmd.exe /d /c 'ef --version' 2>&1 | Out-String).Trim()
+  # Named by full path: a run from source also puts an `ef` on PATH, and that one must not stand in for this install.
+  $efVersion = (& cmd.exe /d /c (Join-Path $shimDir 'ef.cmd') --version | Out-String).Trim()
   $efVersionExit = $LASTEXITCODE
 } finally {
   $env:Path = $savedPath
@@ -161,7 +169,7 @@ $Checks['version.exitCode'] = $efVersionExit
 $Checks['version.matchesShipped'] = $efVersion -eq "ef v$shippedVersion"
 $Evidence['version.output'] = $efVersion
 
-# 4. Start the app through `ef` in the isolated environment and wait for the background service.
+# 4. Start the app in the isolated environment and wait for the background service.
 $saved = @{}
 $isolatedNames = 'APPDATA', 'LOCALAPPDATA', 'EF_HARNESS_HOME', 'EF_HARNESS_PROFILE', 'EF_HARNESS_PIPE', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'
 foreach ($name in $isolatedNames) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
@@ -189,10 +197,9 @@ $set = Start-Process -FilePath (Join-Path $InstallDir 'resources\ef-cli.exe') -A
 $Checks['service.portConfigExit'] = $set.ExitCode
 $Evidence['service.port'] = $servicePort
 try {
-  # The launcher spawns the GUI detached and returns once the OS reports the spawn.
-  $launch = (& cmd.exe /d /c 'ef' 2>&1 | Out-String).Trim()
-  $Checks['launch.exitCode'] = $LASTEXITCODE
-  $Evidence['launch.output'] = $launch
+  # Opened the way the desktop icon opens it.
+  $app = Start-Process -FilePath (Join-Path $InstallDir 'EF Harness.exe') -PassThru
+  $Checks['launch.started'] = -not $app.HasExited
   # Wait for the service: its process and its registration file in the scratch state root.
   $deadline = (Get-Date).AddSeconds($ServiceWaitSeconds)
   while ((Get-Date) -lt $deadline) {
@@ -223,6 +230,11 @@ try {
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
   $env:Path = $savedLaunchPath
 }
+
+# 4b. The EF service works from the installed files alone: its libraries load, it starts, and it reads a folder of code.
+$serviceCheck = (& node (Join-Path $PSScriptRoot 'check-installed-service.mjs') (Join-Path $InstallDir 'resources\harnessd') | Out-String).Trim()
+$Checks['efService.works'] = $LASTEXITCODE -eq 0
+$Evidence['efService.check'] = $serviceCheck
 
 # 5. Uninstall while the app and its service are still running. The installer must stop the service itself; nothing
 # is stopped here. Whether the install's executable is locked just before the uninstall is recorded as evidence.

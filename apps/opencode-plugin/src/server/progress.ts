@@ -1,3 +1,4 @@
+import { estimateLine } from "./plan-flow.js";
 import path from "node:path";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
@@ -46,7 +47,7 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
     case "pipeline.plan_preview": {
       const tasks = typeof payload.taskCount === "number" ? `${payload.taskCount} tasks` : "plan";
       const workers = typeof payload.peakWorkers === "number" ? `, up to ${payload.peakWorkers} workers` : "";
-      return { key: `plan:${String(payload.planId ?? event.seq)}`, type, text: `Plan ready (${tasks}${workers}). Waiting for your Start build.` };
+      return { key: `plan:${String(payload.planId ?? event.seq)}`, type, text: `Plan ready (${tasks}${workers}). ${estimateLine(payload) === undefined ? "" : `${estimateLine(payload)}. `}Waiting for your Start build.` };
     }
     case "pipeline.failed":
       return { key: `pipeline.failed:${event.seq}`, type, text: `Planning stopped at ${label(stage || "a stage")}: ${failureHint(String(payload.message ?? payload.reason ?? "unknown error"))} Say /retry to run it again from where it stopped.${failureDetails(payload)}` };
@@ -68,8 +69,20 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
       return { key: `paused:${event.seq}`, type, text: "Build paused" };
     case "build.stopped":
       return { key: `stopped:${event.seq}`, type, text: "Build stopped" };
-    case "build.completed":
-      return { key: "build.completed", type, text: "Build complete" };
+    case "build.completed": {
+      // Stopped and paused builds have their own lines.
+      if (payload.status === "stopped" || payload.status === "paused") return null;
+      const accepted = Array.isArray(payload.acceptedTaskIds) ? payload.acceptedTaskIds.length : null;
+      const failed = Array.isArray(payload.failedTaskIds) ? payload.failedTaskIds.length : 0;
+      const tasks = (n: number): string => `${String(n)} task${n === 1 ? "" : "s"}`;
+      const head =
+        payload.status === "failed"
+          ? failed > 0 ? `Build finished with ${String(failed)} failed task${failed === 1 ? "" : "s"}.` : "Build finished with problems."
+          : accepted === null ? "Build complete" : `Build complete: ${tasks(accepted)} accepted, ${String(failed)} failed.`;
+      const next = payload.readyToLand === true ? " Use the card below, or /land, to put it in your folder." : "";
+      // One line per finished build: a later build of the same window says so too.
+      return { key: `build.completed:${String(event.seq)}`, type, text: `${head}${next}` };
+    }
     default:
       return null;
   }

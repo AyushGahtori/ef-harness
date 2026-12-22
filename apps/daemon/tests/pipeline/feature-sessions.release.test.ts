@@ -71,6 +71,7 @@ function harness() {
   stage.stateDb = stateDb;
   stage.now = () => 1_000_000;
   stage.deterministicFallbackCount = 0;
+  stage.gateRepairNotes = {};
   const snapshot = { features: [{ id: "F-A", title: "A" }, { id: "F-B", title: "B" }], contracts: [], entities: [], limits: {} };
   const model = (
     stage as unknown as {

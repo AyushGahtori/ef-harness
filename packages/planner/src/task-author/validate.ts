@@ -63,7 +63,10 @@ export function validateTaskDetail(detail: TaskDetail, context: ValidateContext)
       problems.push(`handoff_to[${String(index)}].task ${item.task} is not a task that depends on this one`);
     }
   }
-  const text = JSON.stringify(detail).toLowerCase();
+  // A spec row's own id can hold "not_applicable". Citing that id is what the author is asked to do, so it is not the phrase.
+  let cited = JSON.stringify(detail);
+  for (const id of context.sourceIds) if (id.includes("not_applicable")) cited = cited.split(id).join("");
+  const text = cited.toLowerCase();
   for (const phrase of AUTHOR_BLOCKLIST) {
     if (text.includes(phrase.toLowerCase())) problems.push(`contains the generic or internal phrase "${phrase}"; say something specific to this task`);
   }

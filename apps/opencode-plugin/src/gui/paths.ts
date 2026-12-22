@@ -1,7 +1,10 @@
+import { pipeLeafWith } from "../../../../packages/ipc/src/transport/pipe-rule.mjs";
+
 /**
  * Where the main part finds harnessd and the renderer bundle. Same rules as the server part's `resolveConfig`
  * (src/server/config.ts), written over injected Node pieces: the GUI bundle also loads in the window, so it must not
- * require `node:path` or `node:os` at the top level. `test/gui.test.ts` checks both give the same answer.
+ * require `node:path`, `node:os` or `node:crypto` at the top level. The pipe name comes from the one shared rule
+ * (packages/ipc pipe-rule.mjs). `test/gui.system.test.ts` checks both give the same answer.
  */
 export interface HostPieces {
   readonly platform: string;
@@ -10,6 +13,8 @@ export interface HostPieces {
   readonly join: (...parts: string[]) => string;
   readonly dirname: (file: string) => string;
   readonly exists: (file: string) => boolean;
+  readonly resolve: (dir: string) => string;
+  readonly sha256Hex: (text: string) => string;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -33,11 +38,14 @@ export function resolveEmbedPaths(options: Readonly<Record<string, unknown>>, en
     (host.platform === "win32"
       ? host.join(text(env.LOCALAPPDATA) ?? host.join(host.homedir, "AppData", "Local"), "EFHarness")
       : host.join(text(env.XDG_DATA_HOME) ?? host.join(host.homedir, ".local", "share"), "EFHarness"));
-  const sanitized = host.username.replace(/[^A-Za-z0-9._-]/g, "_") || "user";
+  const windowsPipe = (): string => {
+    const localAppData = text(env.LOCALAPPDATA) ?? host.join(host.homedir, "AppData", "Local");
+    return `\\\\.\\pipe\\${pipeLeafWith({ profileDir, userName: host.username, localAppData }, host)}`;
+  };
   const pipePath =
     text(options.pipePath) ??
     text(env.EF_HARNESS_PIPE) ??
-    (host.platform === "win32" ? `\\\\.\\pipe\\efharness-${sanitized}` : host.join(profileDir, "harnessd.sock"));
+    (host.platform === "win32" ? windowsPipe() : host.join(profileDir, "harnessd.sock"));
   return {
     profileDir,
     pipePath,

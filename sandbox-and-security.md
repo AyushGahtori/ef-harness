@@ -5,7 +5,7 @@ Any worker, whether our own loop or another company's agent, can be wrong, confu
 ## Decisions in plain words
 
 1. **The boundary is the operating system, not tool names.** Every process an agent starts, by any tool, runs inside an OS sandbox. Foreign agents run *wrapped*: the whole vendor process tree inside the sandbox, keeping the native tools they were trained on. Where wrapping isn't possible, native shell tools are switched off and `harness.run` replaces them ([details](#foreign-agents-native-tools-or-ours)).
-2. **The sandbox is enforced by Windows, not by asking nicely.** Writes are limited to the attempt's worktree. Reads of personal secrets (SSH keys, browser profiles, cloud credentials, other repos, the harness's own data) are denied. Network is blocked at the OS level.
+2. **The sandbox is enforced by Windows, not by asking nicely.** Writes are limited to the attempt's worktree. Reads of personal secrets (SSH keys, browser profiles, cloud credentials, other repos, the harness's own data) are denied. Network is blocked at the OS level on tiers A, B and D. Where none of them can run, the network is not limited: the status says so and a build starts only after the developer allows it (`/build allow-internet`).
 3. **Coding workers have no direct internet.** They read documentation through a harness doc fetcher that returns cleaned, labeled text. Only the research stage browses, and it can't change anything.
 4. **Dependencies are installed by the kernel, not by workers,** with install scripts blocked unless the developer approves a package.
 5. **Secrets only enter processes that need them** (the verifier and dev server for a named task), never a worker's environment.

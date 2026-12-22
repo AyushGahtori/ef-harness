@@ -1,0 +1,142 @@
+// covers: AREA-EXEC — features never edit the shared menu; one checked wiring step adds them all to it
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { GitWorkspace } from "@ef-harness/planner";
+import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
+import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
+import { BuildCoordinator, type BuildTaskExecutor } from "../../src/execution/build-coordinator.js";
+import { missingWiring, wireSharedFiles, type WiringEntry } from "../../src/execution/merge-agent.js";
+import { createModelGateway } from "../../src/models/model-gateway.js";
+import { PipelineOrchestrator } from "../../src/pipeline/pipeline-orchestrator.js";
+import { ProjectRuntimeManager } from "../../src/project/project-runtime.js";
+import { tempProfile } from "../bootstrap/support.js";
+import { seedMultiFeatureProject } from "./execution-test-helpers.js";
+
+const cleanup: string[] = [];
+
+afterEach(() => {
+  for (const dir of cleanup.splice(0)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Windows can hold a worktree open for a moment.
+    }
+  }
+});
+
+const NAV = 'export const links = [{ href: "/", label: "Home" }];\n';
+const link = (page: string, label: string): string => `{ href: "${page}", label: "${label}" }`;
+const nav = (...entries: string[]): string => `export const links = [{ href: "/", label: "Home" }, ${entries.join(", ")}];\n`;
+const fn = (name: string): string => `export function ${name}(value: string): string {\n  return \`${name}:\${value}\`;\n}\n`;
+
+const NEEDS: WiringEntry[] = [
+  { featureId: "feat-books", kind: "nav", path: "/books", symbol: "", files: ["src/features/books.ts"] },
+  { featureId: "feat-lists", kind: "nav", path: "/lists", symbol: "", files: ["src/features/lists.ts"] },
+];
+
+/** A repository where both features are already merged on harness/integration; `edit` plays the wiring agent. */
+async function wire(needs: readonly WiringEntry[], edit: (worktree: string) => void) {
+  const profileDir = tempProfile("ef-wire-prof-");
+  const workspaceDir = tempProfile("ef-wire-ws-");
+  cleanup.push(profileDir, workspaceDir);
+  const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "test");
+  const manager = new ProjectRuntimeManager({ profileDir, broker: opened.broker });
+  try {
+    const runtime = await manager.createProject({ workspaceDir, title: "Wiring" });
+    const root = runtime.workspaceDir;
+    const git = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@local", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8", windowsHide: true });
+    if (!fs.existsSync(path.join(root, ".git"))) git("init", "-q");
+    for (const [file, text] of Object.entries({ "src/nav.ts": NAV, "src/features/books.ts": fn("books"), "src/features/lists.ts": fn("lists") })) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), text);
+    }
+    git("add", "src");
+    git("commit", "-q", "-m", "both features");
+    git("branch", "-f", "harness/integration", "HEAD");
+    seedMultiFeatureProject(
+      runtime.stateDb,
+      ["books", "lists"].map((name) => ({
+        featureId: `feat-${name}`,
+        taskId: `task-${name}`,
+        title: `Add ${name}`,
+        state: "ACCEPTED",
+        writeScope: [`src/features/${name}.ts`],
+        check: { checkId: `check-${name}`, entryPoint: `src/features/${name}.ts`, exportName: name, input: "x", expected: `${name}:x` },
+      })),
+    );
+    runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
+
+    const calls: string[] = [];
+    const taskExecutor: BuildTaskExecutor = async ({ worktreePath, writeScope, brief }) => {
+      calls.push(brief);
+      expect(writeScope).toEqual(["src/nav.ts"]);
+      edit(worktreePath);
+    };
+    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const gateway = createModelGateway({ projectId: runtime.projectId });
+    const coordinator = new BuildCoordinator({
+      projectRuntime: manager,
+      modelGateway: gateway,
+      pipelineOrchestrator: new PipelineOrchestrator({ projectRuntime: manager, modelGateway: gateway }),
+      profileDir,
+      getBroker: () => opened.broker,
+      openCodeBinaryPath: "no-such-opencode-binary",
+      onEvents: (batch) => events.push(...batch),
+    });
+    coordinator.runOptions = { taskExecutor };
+    const workspace = new GitWorkspace(root, path.join(profileDir, "slots"));
+    const sha = await wireSharedFiles(coordinator, runtime, workspace, needs, ["feat-books", "feat-lists"]);
+    return { sha, calls, events, landed: git("show", "harness/integration:src/nav.ts").stdout };
+  } finally {
+    manager.close();
+    opened.broker.close();
+    opened.project.close();
+    opened.telemetry.close();
+  }
+}
+
+const writeNav = (text: string) => (worktree: string) => fs.writeFileSync(path.join(worktree, "src/nav.ts"), text);
+
+describe("wiring the shared files", () => {
+  it("puts both features' pages in the menu", async () => {
+    const result = await wire(NEEDS, writeNav(nav(link("/books", "Books"), link("/lists", "Lists"))));
+
+    expect(result.sha).not.toBeNull();
+    expect(result.calls).toHaveLength(1);
+    expect(result.calls[0]).toContain("nav at /books");
+    expect(result.landed).toContain('"/books"');
+    expect(result.landed).toContain('"/lists"');
+    expect(result.landed).toContain('"/"');
+  }, 300_000);
+
+  it("rejects an answer that leaves the first feature's page out, and asks the developer", async () => {
+    const result = await wire(NEEDS, writeNav(nav(link("/lists", "Lists"))));
+
+    expect(result.sha).toBeNull();
+    expect(result.calls).toHaveLength(2);
+    expect(result.calls[1]).toContain("still not connected: nav /books (feat-books)");
+    expect(result.landed.trim()).toBe(NAV.trim());
+    expect(result.events.filter((event) => event.type === "build.wiring_rejected")).toHaveLength(2);
+  }, 300_000);
+
+  it("rejects an answer that drops a page that was already there", async () => {
+    const result = await wire(NEEDS, writeNav(`export const links = [${link("/books", "Books")}, ${link("/lists", "Lists")}];\n`));
+
+    expect(result.sha).toBeNull();
+    expect(result.calls[1]).toContain("lost the page /");
+  }, 300_000);
+
+  it("calls no model when nothing needs connecting", async () => {
+    const result = await wire([], writeNav("broken"));
+    expect(result).toMatchObject({ sha: null, calls: [] });
+  }, 120_000);
+
+  it("reads what is already connected", () => {
+    expect(missingWiring(nav(link("/books", "Books")), NEEDS).map((need) => need.path)).toEqual(["/lists"]);
+    expect(missingWiring("import { Theme } from './theme';\n<Theme>", [{ kind: "provider", path: "src/theme", symbol: "Theme" }])).toEqual([]);
+    expect(missingWiring("const ThemeToggle = 1;", [{ kind: "provider", path: "src/theme", symbol: "Theme" }])).toHaveLength(1);
+  });
+});

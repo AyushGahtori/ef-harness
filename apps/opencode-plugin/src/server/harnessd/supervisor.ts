@@ -113,7 +113,7 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
   if (/is not answering yet/i.test(message)) {
     return { code: "timeout", reason: `${message.slice(0, 200)}. Wait a moment and press Retry. Log: ${config.profileDir}/logs/harnessd.jsonl` };
   }
-  if (/did not become ready/i.test(message)) {
+  if (/did not become ready|did not accept a connection/i.test(message)) {
     return { code: "timeout", reason: `The backend did not answer within ${String(Math.round(config.launchTimeoutMs / 1000))} s. Its log is in ${config.profileDir}.` };
   }
   if (/launcher timed out|launcher exited|spawn/i.test(message)) {
@@ -149,6 +149,7 @@ export class DaemonSupervisor {
   private busySince: number | undefined;
   private readonly hungKillMs: number;
   private readonly busyRetryMs: number;
+  private disposed = false;
 
   constructor(private readonly ports: SupervisorPorts) {
     this.hungKillMs = ports.hungKillMs ?? 120_000;
@@ -181,6 +182,7 @@ export class DaemonSupervisor {
 
   /** Called from the gate: starts the first launch, joins one in flight, and refuses to spawn while waiting or failed. */
   async ensureReady(): Promise<void> {
+    if (this.disposed) throw new BackendUnavailableError(this.current);
     if (this.current.state === "ready" && this.ports.isConnected()) return;
     const config = this.ports.resolve();
     const running = inflightByPipe.get(config.pipePath);
@@ -217,8 +219,62 @@ export class DaemonSupervisor {
     return pending;
   }
 
+  /**
+   * User-turn startup guardrail: waits patiently while EF Harness is starting, retrying, or recovering from a
+   * transient startup race so an early chat message ("hi", etc.) starts the backend and is delivered instead of
+   * failing immediately. Permanent install/profile errors (`missing_node`, `missing_entry`, `profile_mismatch`)
+   * still fail fast.
+   */
+  async waitUntilReady(
+    timeoutMs?: number,
+    sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  ): Promise<void> {
+    if (this.current.state === "ready" && this.ports.isConnected()) return;
+    const config = this.ports.resolve();
+    const budget = timeoutMs ?? Math.max(config.bootTimeoutMs ?? 90_000, 60_000);
+    const deadline = this.now() + budget;
+    let triggeredRecovery = false;
+
+    while (true) {
+      if (this.current.state === "ready" && this.ports.isConnected()) return;
+      try {
+        await this.ensureReady();
+        if (this.ports.isConnected() || this.current.state === "ready") return;
+        // Joined a peer tab's in-flight launch on the same pipe: now connect this tab's own client.
+        if (this.now() >= deadline) throw new BackendUnavailableError(this.current);
+        continue;
+      } catch (error) {
+        if (!(error instanceof BackendUnavailableError)) throw error;
+        const code = this.current.code;
+        if (code !== null && NON_RETRYABLE.has(code)) throw error;
+        if (this.now() >= deadline) throw error;
+
+        if (this.current.state === "failed") {
+          if (triggeredRecovery) throw error;
+          triggeredRecovery = true;
+          this.ports.log("supervisor.turn_recovery", { attempt: this.current.attempt, code });
+          const next = await this.retry();
+          if (next.state === "ready" && this.ports.isConnected()) return;
+          if (next.code !== null && NON_RETRYABLE.has(next.code)) throw new BackendUnavailableError(next);
+          if (next.state === "failed" && !next.autoRetry) throw new BackendUnavailableError(next);
+          continue;
+        }
+
+        // State is "starting" or "retrying" (backoff / busy wait): wait briefly and check again.
+        const remaining = deadline - this.now();
+        if (remaining <= 0) throw error;
+        const nextWait =
+          this.current.nextRetryAt !== null
+            ? Math.max(50, Math.min(500, this.current.nextRetryAt - this.now()))
+            : 250;
+        await sleep(Math.min(remaining, nextWait));
+      }
+    }
+  }
+
   /** The banner's Retry: a new attempt now, or the launch already in flight. Resolves with the state after it settles. */
   async retry(): Promise<BackendState> {
+    if (this.disposed) return this.current;
     const config = this.ports.resolve();
     const running = inflightByPipe.get(config.pipePath);
     if (running) {
@@ -230,12 +286,14 @@ export class DaemonSupervisor {
     return this.current;
   }
 
-  /** Stops a scheduled automatic attempt, for plugin cleanup. */
+  /** Stops a scheduled automatic attempt and prevents any in-flight attempt from rescheduling or emitting after cleanup. */
   dispose(): void {
+    this.disposed = true;
     this.clearTimer();
   }
 
   private run(config: EfPluginConfig): Promise<void> {
+    if (this.disposed) return Promise.reject(new BackendUnavailableError(this.current));
     const pipe = config.pipePath;
     this.clearTimer();
     const preflight = this.preflight(config);
@@ -255,22 +313,25 @@ export class DaemonSupervisor {
           budgetMs,
           `harnessd did not become ready: the launch did not finish within ${budgetMs} ms`,
         );
+        if (this.disposed) return;
         this.failures = 0;
         this.windowStartedAt = undefined;
         this.busySince = undefined;
         this.set({ state: "ready", attempt: this.current.attempt, reason: null, code: null, nextRetryAt: null, autoRetry: true });
         this.ports.log("supervisor.ready", { attempt: this.current.attempt });
       } catch (error) {
+        if (this.disposed) return;
         const failure = classifyLaunchError(error, config);
         if (this.isBusy(failure, config)) {
           // Busy, not dead: waited for (never respawned) until hungKillMs without an answer, then terminated.
           if (!(await this.busyOrHung(config))) throw new BackendUnavailableError(this.current);
         }
+        if (this.disposed) return;
         if (this.failures === 0) this.windowStartedAt = this.now();
         this.failures += 1;
         const autoRetry = !NON_RETRYABLE.has(failure.code) && this.mayRetry(config);
         this.fail(failure.code, failure.reason, autoRetry);
-        this.ports.log("supervisor.failed", { attempt: this.current.attempt, code: failure.code, autoRetry });
+        this.ports.log("supervisor.failed", { attempt: this.current.attempt, code: failure.code, reason: failure.reason, autoRetry });
         if (autoRetry) this.schedule();
         throw new BackendUnavailableError(this.current);
       } finally {
@@ -357,6 +418,7 @@ export class DaemonSupervisor {
   }
 
   private schedule(): void {
+    if (this.disposed) return;
     const delay = this.explicitBackoff
       ? Math.min(this.maxBackoffMs, this.baseBackoffMs * 2 ** Math.max(0, this.failures - 1))
       : (DEFAULT_RETRY_SCHEDULE_MS[Math.min(DEFAULT_RETRY_SCHEDULE_MS.length, Math.max(1, this.failures)) - 1] ?? 10_000);
@@ -381,6 +443,7 @@ export class DaemonSupervisor {
   }
 
   private set(next: Omit<BackendState, "maxAutoAttempts">): void {
+    if (this.disposed) return;
     this.current = { ...next, maxAutoAttempts: this.maxAutoAttempts };
     this.ports.onChange?.(this.current);
   }

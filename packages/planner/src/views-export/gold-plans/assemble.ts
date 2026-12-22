@@ -96,11 +96,11 @@ export function assembleGoldPlan(input: GoldPlanInput): AssembledPlan {
       journey: isRecord(raw) ? (checkFrom(raw.journeyCheck)[0] ?? null) : null,
     };
   });
-  const assembled = resolveTaskExports(assembleTasks(input));
+  const flows = mergeFlows(active);
+  const assembled = resolveTaskExports(assembleTasks(input, flows));
   const { unresolved } = assembled;
   const conventions = arrayOf(draft.conventions).filter((item): item is string => typeof item === "string");
   const errorEnvelope = typeof draft.error_envelope === "string" ? draft.error_envelope : "";
-  const flows = mergeFlows(active);
   const world = authorWorld({
     tasks: assembled.tasks,
     contracts,
@@ -141,7 +141,10 @@ function resolveTaskExports(assembled: { tasks: GoldTask[]; unresolved: Assemble
   return { tasks, unresolved: assembled.unresolved };
 }
 
-function assembleTasks(input: GoldPlanInput): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
+function assembleTasks(
+  input: GoldPlanInput,
+  flows: readonly AssembledPlan["flows"][number][] = [],
+): { tasks: GoldTask[]; unresolved: AssembledPlan["unresolved"] } {
   const master = input.masterPlan;
   const fromPlans = tasksFromPlans(input.featurePlans);
   const body: GoldTask[] =
@@ -187,6 +190,14 @@ function assembleTasks(input: GoldPlanInput): { tasks: GoldTask[]; unresolved: A
   const entryFiles = (master?.phase0.find((recipe) => recipe.id === "P0.1")?.expectedOutputs ?? []).filter(
     (item) => /^src\/[^*]+\.[a-z]+$/.test(item),
   );
+  const primaryFlow = flows[0];
+  const lastStep = primaryFlow?.steps[primaryFlow.steps.length - 1];
+  const e2eInput = primaryFlow ? `user walks "${primaryFlow.title}"` : "user completes the primary end-to-end journey";
+  const e2eExpected = lastStep?.action
+    ? lastStep.action
+    : primaryFlow
+      ? `"${primaryFlow.title}" completes with visible result`
+      : "the primary end-to-end journey completes with visible result";
   const completion: GoldTask = {
     id: "FI-APP",
     title: "Full-application wiring, seed verification, and end-to-end journey",
@@ -201,9 +212,9 @@ function assembleTasks(input: GoldPlanInput): { tasks: GoldTask[]; unresolved: A
         kind: "ui",
         entryPoint: "e2e/journey.spec.ts",
         exportName: "",
-        input: "shopper completes the primary journey",
-        expected: "the journey reaches the confirmation screen",
-        assertion: "expect(page.getByRole('status')).toBeVisible()",
+        input: e2eInput,
+        expected: e2eExpected,
+        assertion: "expect(page.getByRole('main')).toBeVisible()",
       },
     ],
     wave: master?.completionWave.index ?? maxWave + 1,
@@ -723,7 +734,8 @@ function authorWorld(input: {
     return root;
   };
   const rules = input.active
-    .filter((node) => node.kind === "rule" && node.fields.system_rule === true)
+    // A "=> not_applicable" row says what does not apply. A model that quotes it has its answer rejected.
+    .filter((node) => node.kind === "rule" && node.fields.system_rule === true && !/=>\s*(?:not_applicable|open_[a-z_]+)\b/i.test(node.text))
     .map((node) => {
       const scope = isRecord(node.fields.scope_predicate) ? node.fields.scope_predicate : {};
       return { id: node.id, text: node.text, touches: [...stringList(scope.any), ...stringList(scope.all)] };

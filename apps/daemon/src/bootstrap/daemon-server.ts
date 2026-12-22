@@ -3,6 +3,7 @@ import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
 import { META_PACKAGE_INSTALL } from "../execution/project-setup.js";
 import { parsePermissionAnswer, type PermissionAnswerParams } from "../execution/permission-relay.js";
 import crypto from "node:crypto";
+import dns from "node:dns";
 import { readAttemptDiff } from "./attempt-diff.js";
 import { fitSectionsToBudget } from "./snapshot-frame-fit.js";
 import fs from "node:fs";
@@ -10,7 +11,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
+import { bindKnowledgeGraph, resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
 import { FeatureUndoEngine } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
@@ -38,9 +39,10 @@ import { classifyWorkspace } from "../project/workspace-choice.js";
 import { META_EXISTING_CODE_SUMMARY, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
-import { chatPromptMessages, resumeLead } from "../resume/resume-reply.js";
+import { chatPromptMessages, parseResumeWithChange, resumeLead } from "../resume/resume-reply.js";
 import { triageMessage, type TriageInput } from "../chat/intake-triage.js";
-import { ResumeController } from "../resume/resume-controller.js";
+import { ResumeController, type ConnectivityStatus } from "../resume/resume-controller.js";
+import { readConnectionRouting } from "../connections/routing-settings.js";
 import type { ResumeStage } from "../resume/checkpoint-store.js";
 import { dispatchLiveActivity, LiveActivityBuffer, type LiveActivityEvent } from "../diagnostics/live-activity.js";
 import { openResourceTelemetry, type ResourceTelemetryFeed } from "../diagnostics/live-telemetry.js";
@@ -107,10 +109,28 @@ import { DiscoveryController, type DiscoveryBusEvent } from "../discovery/discov
 import { chatNoReplyError, isNoReplyCause } from "../discovery/discovery-controller-support.js";
 import { insertUsageReceipts, listConnections, loadUsageLedger, saveConnectionKey } from "../connections/usage-and-keys.js";
 import { saveKeyFailure } from "../connections/save-key-failure.js";
+import {
+  cancelOAuthFlowRpc,
+  getConnectionsCatalogRpc,
+  getOAuthStatusRpc,
+  launchCliInstallRpc,
+  launchCliLoginRpc,
+  probeAllSubscriptionClis,
+  removeConnectionRpc,
+  runCliSmokeTestRpc,
+  runTargetSmokeTestRpc,
+  setConnectionRoutingRpc,
+  setGeminiOptInRpc,
+  startBrowserOAuthRpc,
+  toggleConnectionRpc,
+} from "../connections/connections-hub-rpc.js";
+import { sharedCliOutputLog } from "../connections/cli-output-log.js";
+import { SUBSCRIPTION_CLI_IDS, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
 import { createModelGateway, defaultEffortForRole, GATEWAY_ROLES, type ModelGateway } from "../models/model-gateway.js";
 import { settledDecisionsSnapshot } from "../discovery/settled-snapshot.js";
 import { BuildCoordinator, type BuildRunOptions } from "../execution/build-coordinator.js";
-import { openEnforcingSelector } from "../execution/host-sandbox.js";
+import { projectDataDirOf } from "../execution/build-coordinator-support.js";
+import { META_NETWORK_ALLOWED, networkBlockedBy, networkRefusal, openEnforcingSelector } from "../execution/host-sandbox.js";
 import {
   SandboxTierDetector,
   type SandboxTierDetection,
@@ -150,6 +170,8 @@ import { handleCombinationMethod, type CombinationRpcContext } from "../rpc/comb
 import { SwarmHub, artifactBytesOf, discoveryPurposeOf, handleSwarmMethod } from "../swarm/index.js";
 import { openCanvasDaemonSession, type CanvasDaemonSession } from "../canvas/session.js";
 import { createLivePreviewDaemonRunner, type LivePreviewDaemonRunner } from "../preview/index.js";
+import { devTargetOf, ProjectDevServer } from "../preview/project-dev-server.js";
+import { handleLandingMethod } from "../rpc/landing-rpc.js";
 import { BrownfieldServiceHost } from "../brownfield/brownfield-service-host.js";
 import { readBrownfieldXray } from "../brownfield/xray-service.js";
 import { readDiscoveryControls, setDiscoveryStage, type DiscoveryControlsPort } from "../discovery/discovery-controls.js";
@@ -410,8 +432,15 @@ const DEDUPED = new Set([
 const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "plan.retry", "plan.acceptWarnings"]);
 const DEFERRED = Symbol("deferred");
 
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox."];
-const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing."];
+const PROJECT_SCOPED_METHODS = new Set([
+  "snapshot.get",
+  "project.resetSession",
+  "project.setSandboxOptIn",
+  "project.continue",
+  "project.continuationAudit",
+  "diff.get",
+]);
 
 /** Calls that act on one project and accept an optional `projectId` (plan section 15.4 B). */
 function isProjectScoped(method: string): boolean {
@@ -488,7 +517,7 @@ export class HarnessDaemon {
   private resourceTelemetry: ResourceTelemetryFeed | null = null;
   private resourceTelemetryPromise: Promise<ResourceTelemetryFeed> | null = null;
   private readonly projectCanvasSessions = new Map<string, CanvasDaemonSession>();
-  private readonly previewRunners = new Map<string, LivePreviewDaemonRunner>();
+  private readonly previewRunners = new Map<string, LivePreviewDaemonRunner | ProjectDevServer>();
   private readonly brownfieldServices = new BrownfieldServiceHost();
   private readonly liveActivity = new LiveActivityBuffer();
   private opDeduper: OpDeduper | null = null;
@@ -513,6 +542,9 @@ export class HarnessDaemon {
       onDetected: (detection) => this.onSandboxDetected(detection),
     });
     this.task = new SimulatedTask(opts.sandboxTier ?? "none", opts.diffNote, opts.largeDiffBytes);
+    // Stream live redacted CLI terminal chunks to subscribed UI panels (EF Center -> Connections / Diagnostics).
+    const emitCli = this.brownfieldEmit();
+    sharedCliOutputLog.subscribe((ev) => emitCli(ev.type, ev.payload));
   }
 
   /**
@@ -563,6 +595,7 @@ export class HarnessDaemon {
       isolation: verdict.isolation,
       guard: verdict.guard,
       tier: verdict.tier,
+      networkBlocked: networkBlockedBy(verdict.tier),
       label: verdict.label,
       note: verdict.note,
       protects: verdict.protects,
@@ -905,6 +938,7 @@ export class HarnessDaemon {
     const pipeline = new PipelineOrchestrator({
       projectRuntime,
       modelGateway,
+      maxAutoRetries: 3,
       canvasSessionFor: (runtime) => this.canvasSessionForProject(runtime),
       onEvents: (events) => inProject(() => this.publishBusEvents(events)),
       onActivity: (event, opts) => inProject(() => this.publishActivityEvent(event, opts)),
@@ -1458,6 +1492,12 @@ export class HarnessDaemon {
     if (combination.handled) return combination.result;
     const swarm = handleSwarmMethod(method, record, this.swarm.rpcContext());
     if (swarm.handled) return swarm.result;
+    const landing = handleLandingMethod(method, record, {
+      project: () => this.requireDiscoveryController().ensureProject(),
+      publish: (events) => this.publishBusEvents([...events]),
+      building: () => this.buildCoordinator?.isRunning ?? false,
+    });
+    if (landing.handled) return landing.result;
     if (method === "session.ping") return { ok: true };
     if (method === "host.register") return this.hostBridge.register(conn.hostConn, record);
     if (method === "host.respond") return this.hostBridge.respond(record);
@@ -1483,6 +1523,8 @@ export class HarnessDaemon {
     if (method === "project.unarchive") return this.archiveProjectRpc(record, false);
     if (method === "project.delete") return this.deleteProjectRpc(record);
     if (method === "project.resetSession") return this.resetSessionRpc();
+    if (method === "project.continuationAudit") return this.projectContinuationAuditRpc();
+    if (method === "project.continue") return this.projectContinueRpc(record);
     if (method === "project.setSandboxOptIn") return this.setSandboxOptInRpc(record);
     if (method === "sandbox.status") return this.sandboxStatusRpc(await this.sandboxDetector.detect());
     if (method === "sandbox.reprobe") return this.sandboxStatusRpc(await this.sandboxDetector.reprobe());
@@ -1556,6 +1598,45 @@ export class HarnessDaemon {
       return { resolved: true, item: resolved };
     }
     if (method === "connections.list") return listConnections(await this.inspectorContext());
+    if (method === "connections.catalog") return getConnectionsCatalogRpc(await this.inspectorContext());
+    if (method === "connections.toggle") {
+      const res = toggleConnectionRpc(await this.inspectorContext(), record);
+      this.publish("connections.updated");
+      return res;
+    }
+    if (method === "connections.remove") {
+      const res = removeConnectionRpc(await this.inspectorContext(), record);
+      this.publish("connections.updated");
+      return res;
+    }
+    if (method === "connections.setRouting") {
+      const res = setConnectionRoutingRpc(await this.inspectorContext(), record);
+      this.publish("connections.updated");
+      return res;
+    }
+    if (method === "connections.setGeminiOptIn") {
+      const res = setGeminiOptInRpc(await this.inspectorContext(), record);
+      this.publish("connections.updated");
+      return res;
+    }
+    if (method === "connections.cliProbe") {
+      const reqId = typeof record.cliId === "string" && (SUBSCRIPTION_CLI_IDS as readonly string[]).includes(record.cliId)
+        ? [record.cliId as SubscriptionCliId]
+        : SUBSCRIPTION_CLI_IDS;
+      const clis = await probeAllSubscriptionClis(await this.inspectorContext(), reqId);
+      return { clis };
+    }
+    if (method === "connections.cliLaunchInstall") return launchCliInstallRpc(record);
+    if (method === "connections.cliLaunchLogin") return launchCliLoginRpc(await this.inspectorContext(), record);
+    if (method === "connections.cliTestTurn") return runCliSmokeTestRpc(await this.inspectorContext(), record);
+    if (method === "connections.testTarget") return runTargetSmokeTestRpc(await this.inspectorContext(), record);
+    if (method === "connections.cliLogs") {
+      const limit = typeof record.limit === "number" ? record.limit : 40;
+      return { logs: sharedCliOutputLog.list(limit) };
+    }
+    if (method === "connections.oauthStart") return startBrowserOAuthRpc(await this.inspectorContext(), record);
+    if (method === "connections.oauthStatus") return getOAuthStatusRpc(record);
+    if (method === "connections.oauthCancel") return cancelOAuthFlowRpc(record);
     if (method === "budget.status") return this.budgetStatusRpc();
     if (method === "budget.setCap") return this.budgetSetCapRpc(record);
     if (method === "budget.setDailyCap") return this.budgetSetDailyCapRpc(record);
@@ -1592,9 +1673,13 @@ export class HarnessDaemon {
       }
       const coordinator = this.requireBuildCoordinator();
       const words = typeof params.crew === "string" ? params.crew.split(/\s+/).filter(Boolean) : [];
+      if (words.includes("allow-internet")) runtime.stateDb.setMeta(META_NETWORK_ALLOWED, "true");
+      const { enforcing } = await this.sandboxDetector.detect();
+      const refusal = networkRefusal(enforcing.tier, runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true");
+      if (refusal !== null) throw new RpcError(RPC_INVALID_REQUEST, refusal);
       // `/build install` allows this project's packages to be downloaded; the other words choose the agents.
       if (words.includes("install")) runtime.stateDb.setMeta(META_PACKAGE_INSTALL, "allowed");
-      const crew = words.filter((word) => word !== "install").join(" ");
+      const crew = words.filter((word) => word !== "install" && word !== "allow-internet").join(" ");
       if (crew.length > 0) {
         const broker = this.requireBundle().broker;
         try {
@@ -1905,7 +1990,9 @@ export class HarnessDaemon {
   private async previewStartRpc(params: Record<string, unknown>): Promise<unknown> {
     const runtime = await this.requireDiscoveryController().ensureProject();
     let runner = this.previewRunners.get(runtime.projectId);
-    if (!runner && typeof params.command === "string" && params.command.trim().length > 0) {
+    const explicit = typeof params.command === "string" && params.command.trim().length > 0;
+    if (!explicit) runner = (await this.projectDevServer(runtime, runner)) ?? runner;
+    if (!runner && typeof params.command === "string" && explicit) {
       const dataDir = path.join(this.opts.profileDir, "preview", runtime.projectId);
       const wtRoot = typeof params.wtRoot === "string" ? params.wtRoot : path.join(this.opts.profileDir, "wt");
       const headSha = typeof params.headSha === "string" ? params.headSha : "HEAD";
@@ -1935,6 +2022,23 @@ export class HarnessDaemon {
     });
     this.publishBusEvents([{ type: "preview.updated", payload: snap as unknown as Record<string, unknown> }]);
     return snap;
+  }
+
+  /** The project's own dev server, when `.ef/project.yaml` or package.json says how to run it. */
+  private async projectDevServer(
+    runtime: ActiveProjectRuntime,
+    current: LivePreviewDaemonRunner | ProjectDevServer | undefined,
+  ): Promise<ProjectDevServer | null> {
+    if (current && !(current instanceof ProjectDevServer)) return null;
+    const target = devTargetOf(runtime.workspaceDir, projectDataDirOf(runtime));
+    if (target === null) return null;
+    if (current?.serves(target)) return current;
+    await current?.quitHarness();
+    const server = new ProjectDevServer(target, path.join(this.opts.profileDir, "preview", runtime.projectId), (snapshot) =>
+      this.publishBusEvents([{ type: "preview.updated", payload: { ...snapshot } }]),
+    );
+    this.previewRunners.set(runtime.projectId, server);
+    return server;
   }
 
   private async previewPointToFixRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -2026,7 +2130,13 @@ export class HarnessDaemon {
         welcomeBack: steering.welcomeBackSnapshotSection(runtime),
         architecture: this.canvasSessionForProject(runtime).architectureSnapshot(),
         preview: this.previewSnapshotSection(runtime),
-        liveActivity: this.liveActivity.snapshot(activeProject?.projectId ?? runtime.projectId),
+        liveActivity: (() => {
+          const pid = activeProject?.projectId ?? runtime.projectId;
+          if (activeProject?.workspaceDir) {
+            this.liveActivity.attachProjectWorkspace(pid, activeProject.workspaceDir);
+          }
+          return this.liveActivity.snapshot(pid);
+        })(),
         xray: readBrownfieldXray(runtime.stateDb),
         devResume: new ResumeController(projectRuntime, orchestrator, coordinator).summary(
           orchestrator.isRunning() || coordinator.isRunning,
@@ -2417,28 +2527,35 @@ export class HarnessDaemon {
     PlanGetParamsSchema.parse(schemaParams);
     const runtime = await this.requireDiscoveryController().ensureProject();
     const orchestrator = this.requirePipelineOrchestrator();
-    return orchestrator.getPlanDetails(runtime, { noWait: noWait === true });
+    const details = await orchestrator.getPlanDetails(runtime, { noWait: noWait === true });
+    const { enforcing } = await this.sandboxDetector.detect();
+    return {
+      ...details,
+      network: { blocked: networkBlockedBy(enforcing.tier), allowed: runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true" },
+    };
   }
 
   /**
-   * `project.setSandboxOptIn`. Running without a sandbox is no longer an option: every checkout is isolated in its own
-   * worktree. The call stays so older clients keep working: it probes the isolation and answers `unsandboxedOptIn`
-   * as false. That field is deprecated and always false; it stays only so older clients keep parsing the reply.
+   * `project.setSandboxOptIn {allowNetwork: true}` (the old window sends `{enabled: true}`): the developer accepts that
+   * build commands can use the internet when no sandbox tier can block it. Stored per project. `unsandboxedOptIn` says
+   * whether they have.
    */
-  private async setSandboxOptInRpc(_params: Record<string, unknown>): Promise<unknown> {
-    await this.requireDiscoveryController().ensureProject();
+  private async setSandboxOptInRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = await this.requireDiscoveryController().ensureProject();
+    if (params.allowNetwork === true || params.enabled === true) runtime.stateDb.setMeta(META_NETWORK_ALLOWED, "true");
     const probed = await openEnforcingSelector();
-    return { ok: true, tier: probed.tier, provider: probed.provider, unsandboxedOptIn: false };
+    return { ok: true, tier: probed.tier, provider: probed.provider, unsandboxedOptIn: runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true" };
   }
 
   private async probeProjectSandbox(
-    _runtime: ActiveProjectRuntime,
+    runtime: ActiveProjectRuntime,
   ): Promise<{ readonly tier: string; readonly provider: string | null; readonly unsandboxedOptIn: boolean }> {
+    const unsandboxedOptIn = runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true";
     try {
       const probed = await openEnforcingSelector();
-      return { tier: probed.tier, provider: probed.provider, unsandboxedOptIn: false };
+      return { tier: probed.tier, provider: probed.provider, unsandboxedOptIn };
     } catch {
-      return { tier: "none", provider: null, unsandboxedOptIn: false };
+      return { tier: "none", provider: null, unsandboxedOptIn };
     }
   }
 
@@ -2486,11 +2603,70 @@ export class HarnessDaemon {
     }
   }
 
+  private async checkActiveBackendConnectivity(): Promise<ConnectivityStatus> {
+    const broker = this.bundle?.broker;
+    let kind: string = "api";
+    let id: string = "default";
+    let label = "active cloud provider";
+    if (broker) {
+      try {
+        const routing = readConnectionRouting(broker);
+        if (routing.activeBackend) {
+          kind = routing.activeBackend.kind;
+          id = routing.activeBackend.id;
+          label = `${routing.activeBackend.id} (${routing.activeBackend.kind})`;
+        }
+      } catch {
+        // Fall through to default cloud check
+      }
+    }
+    // Local runtimes (Ollama / LM Studio) work offline without internet access.
+    if (kind === "local" || id === "ollama" || id === "lmstudio") {
+      return { online: true, localOnly: true, backendLabel: label };
+    }
+    const hostById: Record<string, string> = {
+      copilot: "api.githubcopilot.com",
+      openai: "api.openai.com",
+      codex: "api.openai.com",
+      deepseek: "api.deepseek.com",
+      anthropic: "api.anthropic.com",
+      "claude-code": "api.anthropic.com",
+      google: "generativelanguage.googleapis.com",
+      gemini: "generativelanguage.googleapis.com",
+      openrouter: "openrouter.ai",
+      cursor: "api2.cursor.sh",
+    };
+    const host = hostById[id.toLowerCase()] ?? "api.openai.com";
+    const online = await Promise.race<boolean>([
+      dns.promises.lookup(host).then(
+        () => true,
+        () => false,
+      ),
+      new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 1_800);
+        timer.unref?.();
+      }),
+    ]);
+    return { online, localOnly: false, backendLabel: label };
+  }
+
   private devResumeController(): ResumeController {
+    const activeProjectId = this.projectRuntime?.activeProject()?.projectId ?? "";
     return new ResumeController(
       this.requireProjectRuntime(),
       this.requirePipelineOrchestrator(),
       this.requireBuildCoordinator(),
+      {
+        checkConnectivity: () => this.checkActiveBackendConnectivity(),
+        onProgress: (stage, text) => {
+          this.publishDiscoveryEvents([
+            {
+              type: "pipeline.activity",
+              payload: { projectId: activeProjectId, stage, text },
+            },
+          ]);
+        },
+      },
     );
   }
 
@@ -2515,6 +2691,24 @@ export class HarnessDaemon {
 
   private devExportBundleRpc(): unknown {
     return this.devResumeController().exportBundle();
+  }
+
+  private projectContinuationAuditRpc(): unknown {
+    return { audit: this.devResumeController().auditContinuation() };
+  }
+
+  private async projectContinueRpc(params: Record<string, unknown>): Promise<unknown> {
+    const runtime = this.projectRuntime?.activeProject();
+    if (runtime) {
+      // Refresh incremental brownfield L1 index in background if workspace has code files (zero LLM tokens)
+      this.brownfieldServices.start(runtime, this.brownfieldEmit());
+    }
+    const result = await this.devResumeController().continueProject({
+      execute: params.execute !== false,
+      autoStartBuild: params.autoStartBuild === true,
+    });
+    this.publish("project.continued");
+    return result;
   }
 
   private devClearCheckpointsRpc(params: Record<string, unknown>): unknown {
@@ -2753,6 +2947,9 @@ export class HarnessDaemon {
     const threadId = readChatThreadId(params.threadId);
     const mode = this.chatModeFor(runtime);
     const savedPlan = readPersistedPlan(runtime.stateDb);
+    const planningStopped =
+      savedPlan.status !== "reopen_discovery" &&
+      (runtime.phase === "stopped" || savedPlan.status === "rejected");
     const resumePlan =
       isPlanningResumeText(effectiveText) &&
       savedPlan.status !== "reopen_discovery" &&
@@ -2769,6 +2966,7 @@ export class HarnessDaemon {
         const started = "started" in resumed ? resumed.started : resumed.status === "plan_preview";
         return {
           accepted: true,
+          restarted: true,
           messages: controller.listChatMessages(),
           reply: started
             ? `${lead} Your answers and finished work are kept. Progress shows here.`
@@ -2778,8 +2976,66 @@ export class HarnessDaemon {
         const message = error instanceof Error ? error.message : String(error);
         return {
           accepted: false,
+          phase: runtime.phase,
+          planningStopped: true,
           messages: controller.listChatMessages(),
           reply: `Planning could not be restarted: ${message}`,
+        };
+      }
+    }
+    const resumeWithChange = planningStopped ? parseResumeWithChange(effectiveText) : null;
+    if (resumeWithChange) {
+      const pipeline = this.requirePipelineOrchestrator();
+      const projectRuntime = this.requireProjectRuntime();
+      projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+      const changeId = `dec-user-change-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+      try {
+        bindKnowledgeGraph(runtime.stateDb).commitChangeSet({
+          origin: "chat",
+          author: "user",
+          summary: "user change request before planning retry",
+          createdAt: Date.now(),
+          nodes: [
+            {
+              op: "create",
+              id: changeId,
+              kind: "decision",
+              title: `Change request: ${resumeWithChange.change.slice(0, 80)}`,
+              text: resumeWithChange.change,
+              status: "active",
+              fields: { basis: "explicit", source: "stopped_planning_change" },
+            },
+          ],
+          edges: [],
+        });
+      } catch (error) {
+        this.log("warn", "stopped-planning change decision could not be recorded", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      try {
+        const resumed = await pipeline.retry({ wait: false });
+        const started = "started" in resumed ? resumed.started : resumed.status === "plan_preview";
+        const reply = started
+          ? `Got it — I noted your change (“${resumeWithChange.change}”) and restarted planning from where it stopped. Progress shows here.`
+          : `Got it — I noted your change (“${resumeWithChange.change}”). Planning is already running.`;
+        projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+        return {
+          accepted: true,
+          restarted: true,
+          messages: controller.listChatMessages(),
+          reply,
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const reply = `I noted your change (“${resumeWithChange.change}”), but planning could not be restarted: ${message}`;
+        projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+        return {
+          accepted: false,
+          phase: runtime.phase,
+          planningStopped: true,
+          messages: controller.listChatMessages(),
+          reply,
         };
       }
     }
@@ -2952,8 +3208,10 @@ export class HarnessDaemon {
       const clean = result.text.trim().slice(0, 4_000);
       const reply = clean.length > 0 ? clean : "The provider returned an empty reply.";
       projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+      const stillStopped = runtime.phase === "stopped" || readPersistedPlan(runtime.stateDb).status === "rejected";
       return {
         accepted: true,
+        ...(stillStopped ? { planningStopped: true } : {}),
         messages: controller.listChatMessages(),
         ...this.chatEnvelope(runtime, reply, null, begun.assistant.id),
       };

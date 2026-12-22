@@ -1,3 +1,4 @@
+import type { ModelGateway } from "../models/model-gateway.js";
 /** PipelineOrchestrator: the stage-by-stage pipeline run. */
 
 import type { DiscoveryReadiness } from "@ef-harness/shared-contracts";
@@ -40,7 +41,7 @@ import {
 import { StageStalledError, StageWatchdog, type StageWatchdogOptions } from "./stage-watchdog.js";
 import { gapsFromPlanResult, joinRepairLabels, readPlanningSpend, repairPlanning, type RepairGap } from "./planning-repair.js";
 import { buildRepairHooks, leftGapsPayload, repairSpendReader } from "./planning-repair-hooks.js";
-import { frameworkFromStack, incompleteMessage, readFeatureRoutes } from "./planning-plan-gate.js";
+import { frameworkFromStack, incompleteMessage, readCapabilities, readFeatureRoutes } from "./planning-plan-gate.js";
 import type { FeaturePlanDocument } from "@ef-harness/planner";
 import type { DevCompletedFeature } from "../resume/checkpoint-store.js";
 import { activityText, type PipelineActivity } from "./pipeline-activity.js";
@@ -317,7 +318,10 @@ export async function executePipeline(
       ]);
     } catch (error) {
       // A research stage that went silent is a hang, not a missing source: it fails the run visibly with Retry.
-      if (error instanceof StageStalledError) return self.failPipeline(stateDb, projectId, workItemId, "research", error);
+      if (error instanceof StageStalledError) {
+        self.noteDevFailure(dev, "research", error);
+        return self.failPipeline(stateDb, projectId, workItemId, "research", error);
+      }
       self.onLog?.("warn", "pipeline.stage.failed", {
         projectId,
         workItemId,
@@ -360,6 +364,9 @@ export async function executePipeline(
     stateDb,
     canvasSession,
     modelGateway: self.modelGateway,
+    // PlanningStage authors the full design documents (authorDesignDocs: true) once the plan is settled;
+    // skipping the earlier per-section narrative-writer pass avoids 6–10 redundant LLM calls per project.
+    skipNarrativeDocs: true,
     ...(self.architectModel ? { model: self.architectModel } : {}),
     onActivity: (event, opts) => {
       archWatch.touch();
@@ -419,15 +426,55 @@ export async function executePipeline(
         text: decision.value,
         basis: decision.basis,
       }));
+      const continuationContext = stateDb.getMeta("continuation_reconciliation_context") ?? "";
+      let continuationObservedSubsystems: readonly {
+        readonly id: string;
+        readonly path: string;
+        readonly level: "L0" | "L1" | "L2";
+        readonly signature: string;
+      }[] = [];
+      try {
+        const rawAudit = stateDb.getMeta("continuation_audit_last");
+        if (rawAudit) {
+          const parsedAudit = JSON.parse(rawAudit) as {
+            codeMapping?: { unmappedSubsystems?: unknown; unmappedCodeFiles?: unknown };
+          };
+          const unmappedFiles = Array.isArray(parsedAudit.codeMapping?.unmappedCodeFiles)
+            ? parsedAudit.codeMapping.unmappedCodeFiles.filter((f): f is string => typeof f === "string")
+            : [];
+          if (Array.isArray(parsedAudit.codeMapping?.unmappedSubsystems)) {
+            continuationObservedSubsystems = parsedAudit.codeMapping.unmappedSubsystems
+              .filter((s): s is string => typeof s === "string" && s.length > 0)
+              .map((sub, idx) => {
+                const sampleFiles = unmappedFiles.filter((f) => f === sub || f.startsWith(`${sub}/`)).slice(0, 4);
+                return {
+                  id: `observed-sub-${String(idx + 1)}`,
+                  path: sub,
+                  level: "L1" as const,
+                  signature: sampleFiles.length > 0 ? `files: ${sampleFiles.join(", ")}` : `subsystem: ${sub}`,
+                };
+              });
+          }
+        }
+      } catch {
+        continuationObservedSubsystems = [];
+      }
+      const effectiveObservedSubsystems =
+        existingRepo?.observedSubsystems && existingRepo.observedSubsystems.length > 0
+          ? existingRepo.observedSubsystems
+          : continuationObservedSubsystems;
+      const effectiveArchMode =
+        existingRepo?.mode ?? (continuationObservedSubsystems.length > 0 ? "brownfield" : undefined);
+
       archResult = await archWatch.guard(archStage.run({
         projectId,
         projectKind,
         revisionId: `arch-${workItemId}-${String(self.now())}`,
-        ...(existingRepo
+        ...(effectiveArchMode
           ? {
-              mode: existingRepo.mode,
-              observedSubsystems: existingRepo.observedSubsystems,
-              authorizedRewrites: existingRepo.authorizedRewrites,
+              mode: effectiveArchMode,
+              observedSubsystems: effectiveObservedSubsystems,
+              authorizedRewrites: existingRepo?.authorizedRewrites ?? [],
             }
           : {}),
         decisions: [
@@ -453,6 +500,16 @@ export async function executePipeline(
                 },
               ]
             : []),
+          ...(continuationContext.trim().length > 0
+            ? [
+                {
+                  id: "D-continuation-reconciliation",
+                  title: "Existing workspace & architecture continuation map",
+                  text: continuationContext.slice(0, 2_500),
+                  basis: "explicit" as const,
+                },
+              ]
+            : []),
           ...(dev.bundleText
             ? [
                 {
@@ -465,7 +522,9 @@ export async function executePipeline(
             : []),
         ],
         requirements: buildArchitectureRequirements(specResult.expandedSpec, negativeConstraints),
-        ...(dev.useDraftRepair && cachedArchitecture?.lastDraftRaw
+        ...(dev.useDraftRepair &&
+        cachedArchitecture?.lastDraftRaw &&
+        !cachedArchitecture.lastDraftRaw.includes("[redacted-key]")
           ? {
               initialDraftRaw: cachedArchitecture.lastDraftRaw,
               ...(cachedArchitecture.lastViolations
@@ -482,6 +541,7 @@ export async function executePipeline(
         })),
       }));
     } catch (error) {
+      self.noteDevFailure(dev, "architecture", error);
       return self.failPipeline(stateDb, projectId, workItemId, "architecture", error);
     }
 
@@ -506,6 +566,10 @@ export async function executePipeline(
   if (archResult.status === "reopen_discovery") {
     const target = resolveArchReopenTarget(runtime, archResult, specResult.expandedSpec);
     if (target.kind === "internal_failure") {
+      // Clear any cached draft (e.g. a broken/corrupted draft) and record the actual error so retries start fresh
+      // and the status banner never stays stuck on an older failure.
+      self.noteDevStage(dev, "architecture", { lastViolations: archResult.violations });
+      self.noteDevFailure(dev, "architecture", target.message);
       return self.failPipeline(stateDb, projectId, workItemId, "architecture", target.message);
     }
     const reason = summarizeIssueMessage(
@@ -630,6 +694,7 @@ export async function executePipeline(
     modelGateway: self.modelGateway,
     allowDeterministicFallback: self.allowDeterministicFallback,
     secondModelReview: RUNTIME_LIMITS.planningSecondModelReview,
+    authorDesignDocs: true,
     ...(self.onLog ? { onLog: self.onLog } : {}),
     ...(self.flightRecorder ? { flightRecorder: self.flightRecorder } : {}),
     onActivity: (event, opts) => {
@@ -716,6 +781,7 @@ export async function executePipeline(
         routes: readFeatureRoutes(stateDb),
         framework: frameworkFromStack(archResult.lockedSkeleton?.stack ?? []),
         contracts: repairContracts,
+        capabilities: readCapabilities(stateDb),
         hooks: buildRepairHooks({
           self,
           dev,
@@ -744,11 +810,29 @@ export async function executePipeline(
       }
     }
   } catch (error) {
+    self.noteDevFailure(dev, "planning", error);
     return self.failPipeline(stateDb, projectId, workItemId, "planning", error);
   }
 
   const leftPayload = leftGapsPayload(repairLeft);
   if (!planResult.ok) {
+    self.noteDevFailure(dev, "planning", planResult.message);
+    if (leftPayload?.acceptAllowed !== true && self.willAutoRetry("planning", planResult.message, planResult.reason)) {
+      self.onLog?.("warn", "pipeline.stage.retry_deferred", {
+        projectId,
+        workItemId,
+        stage: "planning",
+        reason: planResult.reason,
+        message: planResult.message,
+      });
+      return {
+        status: "rejected",
+        stage: "planning",
+        reason: planResult.reason,
+        errors: planResult.errors,
+        ...(leftPayload ?? {}),
+      };
+    }
     const snapshot: PersistedPlanSnapshot = {
       status: "rejected",
       planId: planResult.masterPlan?.planId ?? null,
@@ -870,6 +954,7 @@ export async function executePipeline(
         taskCount: planResult.compiledTasks.length,
         peakWorkers: planResult.planPreview.peakWorkers,
         waitingForExplicitStart: approval.decision.waitingForExplicitStart,
+        ...buildCostForecast(self.modelGateway, planResult.compiledTasks.length),
       },
     },
   ]);
@@ -900,5 +985,35 @@ export function stageLimitHooks(
     onHeartbeat: (tick) => {
       self.emit([{ type: "pipeline.stage", payload: { projectId, workItemId, stage, status: "running", elapsedMs: tick.elapsedMs, silentMs: tick.silentMs } }]);
     },
+  };
+}
+
+/** One build task has cost $0.09–0.21, retries included ($15 over 70–160 tasks, handoff 33). */
+export const BUILD_COST_PER_TASK_USD = 0.15;
+
+export interface BuildCostForecast {
+  readonly estimatedBuildCostUsd: number;
+  readonly spentSoFarUsd: number;
+  readonly projectCapUsd: number;
+  /** The build would stop part-way at the current cap. */
+  readonly willExceedCap: boolean;
+  /** A cap with room to spare, rounded up to the next $5; the current cap when it is enough. */
+  readonly recommendedCapUsd: number;
+}
+
+/** What the planned build will likely cost, next to what the project may spend. */
+export function buildCostForecast(gateway: Pick<ModelGateway, "routingSummary">, taskCount: number): BuildCostForecast {
+  const cents = (value: number): number => Math.round(value * 100) / 100;
+  const { spentMicroUsd, capMicroUsd } = gateway.routingSummary();
+  const estimatedBuildCostUsd = cents(Math.max(1, taskCount) * BUILD_COST_PER_TASK_USD);
+  const spentSoFarUsd = cents(spentMicroUsd / 1_000_000);
+  const projectCapUsd = cents(capMicroUsd / 1_000_000);
+  const willExceedCap = spentSoFarUsd + estimatedBuildCostUsd > projectCapUsd;
+  return {
+    estimatedBuildCostUsd,
+    spentSoFarUsd,
+    projectCapUsd,
+    willExceedCap,
+    recommendedCapUsd: willExceedCap ? Math.ceil(((spentSoFarUsd + estimatedBuildCostUsd) * 1.25) / 5) * 5 : projectCapUsd,
   };
 }

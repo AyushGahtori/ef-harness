@@ -203,6 +203,8 @@ describe("offline pipeline live activity", () => {
     const orchestrator = new PipelineOrchestrator({
       projectRuntime: runtimeMgr,
       modelGateway: createModelGateway({}),
+      // Offline run: no provider key, so feature planning takes the deterministic path.
+      allowDeterministicFallback: true,
       canvasSessionFor: (active) => {
         const session = openCanvasDaemonSession({ state: active.stateDb, profileDir });
         sessions.push(session);

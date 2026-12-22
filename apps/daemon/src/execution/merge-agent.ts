@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
-import type { GitWorkspace } from "@ef-harness/planner";
+import { isSharedRegistryFile, type GitWorkspace, type WiringNeed } from "@ef-harness/planner";
 import { decisionSection } from "../pipeline/owner-answers.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { collectAcceptancePlan } from "./acceptance-checks.js";
@@ -18,10 +18,151 @@ import type { BuildCoordinator, BuildRunOptions } from "./build-coordinator.js";
 import { randomHex, sqlRun, type PlannedTaskRow } from "./build-coordinator-support.js";
 import { attemptConnection } from "./build-coordinator-task.js";
 import { runNativeWorkerLoopAttempt } from "./native-worker-driver.js";
+import { checkoutForChecks } from "./project-setup.js";
 
 const TRIES = 2;
 const DONE = new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
 const MARKERS = /^(<<<<<<<|=======\r?$|>>>>>>>|\|\|\|\|\|\|\|)/m;
+
+/** One thing a finished feature needs from a shared file, with the files that hold it. */
+export interface WiringEntry extends WiringNeed {
+  readonly featureId: string;
+  readonly files: readonly string[];
+}
+
+const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const quotes = ['"', "'", "`"] as const;
+const hasLiteral = (text: string, value: string): boolean => quotes.some((quote) => text.includes(`${quote}${value}${quote}`));
+const hasWord = (text: string, symbol: string): boolean => symbol !== "" && new RegExp(`(?<![\\w$])${escapeRe(symbol)}(?![\\w$])`).test(text);
+const pageLiterals = (text: string): string[] => [...text.matchAll(/(["'`])(\/[\w\-/]*)\1/g)].map((match) => match[2]!);
+
+/** The needs `text` (the shared files together) does not yet meet. */
+export function missingWiring<T extends WiringNeed>(text: string, needs: readonly T[]): T[] {
+  return needs.filter((need) => {
+    if (need.kind === "nav") return !hasLiteral(text, need.path);
+    if (need.kind === "route") return !(hasLiteral(text, need.path) || hasWord(text, need.symbol));
+    return !hasWord(text, need.symbol);
+  });
+}
+
+/**
+ * Connects the landed features to the app's shared files, on `harness/integration`. A coding agent edits only those
+ * files; code keeps the result only when nothing that was there is gone, every need is met and the finished tasks'
+ * checks still pass. No needs, or all of them already met, means no model call. Returns the new commit, or null.
+ */
+export async function wireSharedFiles(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  needs: readonly WiringEntry[],
+  landedFeatureIds: readonly string[],
+): Promise<string | null> {
+  const wanted = needs.filter((need) => landedFeatureIds.includes(need.featureId));
+  if (wanted.length === 0) return null;
+  const ref = "refs/heads/harness/integration";
+  const base = git.head(ref);
+  const files = lines(runGit(git.repo, ["ls-tree", "-r", "--name-only", base]).out).filter(isSharedRegistryFile);
+  if (files.length === 0) {
+    self.emit([{ type: "build.wiring_skipped", payload: { reason: "the app has no shared layout, menu or route file" } }]);
+    return null;
+  }
+  const before = new Map(files.map((file) => [file, runGit(git.repo, ["show", `${base}:${file}`]).out] as const));
+  if (missingWiring([...before.values()].join("\n"), wanted).length === 0) return null;
+
+  const related = self.loadWaveTasks(runtime.stateDb).filter((task) => DONE.has(task.state) && landedFeatureIds.includes(task.featureId));
+  const owner = related[0];
+  if (owner === undefined) return null;
+  let problem = "";
+  for (let attempt = 1; attempt <= TRIES; attempt += 1) {
+    if (self.paused || self.stopped) return null;
+    const attemptId = `att-wire-${randomHex(4)}`;
+    const slot = await git.checkout(base, `wire-${attemptId}`);
+    try {
+      const handedOver = snapshot(slot);
+      self.emit([{ type: "build.wiring_started", payload: { files, attempt, needs: wanted.length } }]);
+      const brief = [wiringBrief(files, wanted, problem), decisionSection(runtime.stateDb, owner.featureId)].filter(Boolean).join("\n\n");
+      recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
+      await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files });
+
+      const resolved = snapshot(slot);
+      problem = judgeWiring(slot, handedOver, resolved, before, wanted);
+      let wired = "";
+      if (problem === "") {
+        const commit = runGit(slot, ["commit-tree", resolved, "-p", base, "-m", "wiring: connect the new features"]);
+        if (commit.status !== 0) problem = "the wiring could not be committed";
+        else wired = commit.out;
+      }
+      if (problem === "") problem = await failingCheck(self, runtime, git, related, "wiring", wired);
+      finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
+      if (problem === "") {
+        runGit(git.repo, ["update-ref", ref, wired, base]);
+        self.emit([{ type: "build.wiring_done", payload: { files, sha: wired } }]);
+        return wired;
+      }
+      self.emit([{ type: "build.wiring_rejected", payload: { files, attempt, problem } }]);
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+      finishMergeAttempt(self, runtime.stateDb, attemptId, problem);
+      self.emit([{ type: "build.wiring_rejected", payload: { files, attempt, problem } }]);
+    } finally {
+      git.removeSlot(slot);
+    }
+  }
+  sqlRun(
+    runtime.stateDb,
+    `INSERT OR IGNORE INTO inbox_items(id, kind, subject, owner_role, priority, status, payload, created_at)
+     VALUES (?, 'question', ?, 'developer', 80, 'open', ?, ?)`,
+    [
+      `inbox-wiring-${String(self.now())}`,
+      `The new pages could not be connected to ${files.join(", ")} automatically. The features are built; add the links by hand, or say how.`,
+      JSON.stringify({ files, detail: problem }),
+      self.now(),
+    ],
+  );
+  return null;
+}
+
+function wiringBrief(files: readonly string[], needs: readonly WiringEntry[], problem: string): string {
+  const line = (need: WiringEntry): string => {
+    const what = need.symbol === "" ? "" : ` ${need.symbol}`;
+    const where = need.kind === "route" || need.kind === "nav" ? ` at ${need.path}` : ` from ${need.path}`;
+    return `- ${need.kind}${what}${where} (${need.featureId}; its code is in ${need.files.join(", ")})`;
+  };
+  return [
+    "Connect finished features to the app. Edit only these shared files: " + files.join(", "),
+    "Add each of the following. A route must be registered, a nav entry must be a link with exactly that address, an export or provider must be imported and used.",
+    ...needs.map(line),
+    "Keep every link, route and export that is already there.",
+    ...(problem !== "" ? [`Your previous try was rejected: ${problem}`] : []),
+    "When the files are right, submit.",
+  ].join("\n");
+}
+
+/** Why the wiring is not acceptable, or "". */
+function judgeWiring(
+  slot: string,
+  handedOver: string,
+  resolved: string,
+  before: ReadonlyMap<string, string>,
+  needs: readonly WiringEntry[],
+): string {
+  const touched = lines(runGit(slot, ["diff", "--name-only", handedOver, resolved]).out).filter((file) => !before.has(file));
+  if (touched.length > 0) return `changed files outside the shared ones: ${touched.join(", ")}`;
+  const after: string[] = [];
+  for (const [file, old] of before) {
+    const absolute = path.join(slot, ...file.split("/"));
+    if (!fs.existsSync(absolute)) return `${file} was removed`;
+    const text = fs.readFileSync(absolute, "utf8");
+    after.push(text);
+    const have = exportNames(text);
+    const dropped = [...exportNames(old)].filter((name) => !have.has(name));
+    if (dropped.length > 0) return `${file} lost the export ${dropped.join(", ")}`;
+    const lost = pageLiterals(old).filter((page) => !hasLiteral(text, page));
+    if (lost.length > 0) return `${file} lost the page ${lost.join(", ")}`;
+  }
+  const missing = missingWiring(after.join("\n"), needs);
+  return missing.length === 0 ? "" : `still not connected: ${missing.map((need) => `${need.kind} ${need.path} (${need.featureId})`).join(", ")}`;
+}
 
 /** Names a module exports, `default` included. */
 export function exportNames(source: string): Set<string> {
@@ -195,7 +336,7 @@ async function failingCheck(
   const all = self.loadWaveTasks(runtime.stateDb);
   const complete = (id: string) => all.filter((task) => task.featureId === id).every((task) => DONE.has(task.state));
   const sandbox = await self.createCheckSandbox(runtime);
-  const slot = await git.checkout(merged, `merge-check-${randomHex(4)}`);
+  const slot = await checkoutForChecks(self, runtime, git, merged, `merge-check-${randomHex(4)}`);
   try {
     for (const task of related) {
       const plan = collectAcceptancePlan({

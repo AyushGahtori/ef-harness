@@ -57,25 +57,25 @@ export const BUILTIN_CRITERIA: Readonly<Record<string, BuiltinCriterionDef>> = {
     priority: 1,
     stageApplicability: { prototype: true, mvp: true, production: true },
     options: [
-      { id: "browse_and_match", label: "Browse profiles and record matches" },
-      { id: "manage_entries", label: "Create, view, and update items" },
+      { id: "manage_entries", label: "Create, view, and update their own items" },
+      { id: "browse_content", label: "Find and read information that is already there" },
     ],
     recommendations: [
       {
         stage: "prototype",
-        optionId: "browse_and_match",
+        optionId: "manage_entries",
         rationale: "Focuses on the primary user action.",
         safeForLowerStage: true,
       },
       {
         stage: "mvp",
-        optionId: "browse_and_match",
+        optionId: "manage_entries",
         rationale: "Keeps the first MVP tightly scoped.",
         safeForLowerStage: true,
       },
       {
         stage: "production",
-        optionId: "browse_and_match",
+        optionId: "manage_entries",
         rationale: "Matches the stated goal.",
         safeForLowerStage: false,
       },
@@ -137,25 +137,25 @@ export const BUILTIN_CRITERIA: Readonly<Record<string, BuiltinCriterionDef>> = {
     priority: 3,
     stageApplicability: { prototype: true, mvp: true, production: true },
     options: [
-      { id: "show_matches_list", label: "Record the choice and show a saved matches list" },
-      { id: "reset_deck", label: "Save the choice and allow re-browsing" },
+      { id: "show_saved_result", label: "Save it and show it in their list" },
+      { id: "start_next", label: "Save it and let them start the next one" },
     ],
     recommendations: [
       {
         stage: "prototype",
-        optionId: "show_matches_list",
+        optionId: "show_saved_result",
         rationale: "Gives an immediate visible result.",
         safeForLowerStage: true,
       },
       {
         stage: "mvp",
-        optionId: "show_matches_list",
+        optionId: "show_saved_result",
         rationale: "Provides clear feedback after actions.",
         safeForLowerStage: true,
       },
       {
         stage: "production",
-        optionId: "show_matches_list",
+        optionId: "show_saved_result",
         rationale: "Keeps state transitions predictable.",
         safeForLowerStage: false,
       },

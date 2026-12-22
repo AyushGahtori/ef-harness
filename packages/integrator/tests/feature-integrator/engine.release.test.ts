@@ -29,6 +29,7 @@ import type {
   SealedCheck,
   ViewportCheck,
 } from "../../src/feature-integrator/index.js";
+import { listingWiring } from "./listing-wiring.js";
 import { commitMessage, commitParents, revParse } from "../../src/feature-integrator/git.js";
 import { gitOk } from "../../src/feature-integrator/git.js";
 import { commitAll, initRepo, pointRef, removeRepo, wiringNeed } from "./git-fixture.js";
@@ -262,7 +263,7 @@ describe("FeatureIntegratorEngine", () => {
 
       const dbLifecycle = bindProjectLifecycle(stateDb);
       const cas = bindRefLeaseManager(refManager);
-      const result = await new FeatureIntegratorEngine().integrate(
+      const result = await new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(
         request(prepared, "F-Db", {
           lifecycle: dbLifecycle,
           cas,
@@ -281,7 +282,7 @@ describe("FeatureIntegratorEngine", () => {
   it("preserves logical history when configured and still stamps the tip commit", async () => {
     const prepared = await prepare("F-Menu", shopLeaves());
     try {
-      const result = await new FeatureIntegratorEngine().integrate(
+      const result = await new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(
         request(prepared, "F-Menu", { history: "preserve" }),
       );
       expect(result.status).toBe("done");
@@ -304,7 +305,7 @@ describe("FeatureIntegratorEngine", () => {
       const real = createGitRefCas();
       let integrationAttempts = 0;
       let drifted = "";
-      const result = await new FeatureIntegratorEngine().integrate(
+      const result = await new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(
         request(prepared, "F-Menu", {
           cas: {
             async advance(input) {
@@ -340,7 +341,7 @@ describe("FeatureIntegratorEngine", () => {
       },
     ]);
     try {
-      const engine = new FeatureIntegratorEngine();
+      const engine = new FeatureIntegratorEngine({ wiring: listingWiring() });
       const sealed: SealedCheck = {
         id: "sealed-items",
         run(snapshot) {
@@ -383,7 +384,7 @@ describe("FeatureIntegratorEngine", () => {
     const vacuousRepo = await prepare("F-Menu", shopLeaves());
     try {
       await expect(
-        new FeatureIntegratorEngine().integrate(
+        new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(
           request(vacuousRepo, "F-Menu", {
             sealedChecks: [{ id: "sealed-vacuous", run: () => ({ pass: true, observed: "always" }) }],
           }),
@@ -400,7 +401,7 @@ describe("FeatureIntegratorEngine", () => {
     const prepared = await prepare("F-Menu", shopLeaves());
     try {
       await expect(
-        new FeatureIntegratorEngine().integrate(
+        new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(
           request(prepared, "F-Menu", { openContractChangeRequestIds: ["CCR-9"] }),
         ),
       ).rejects.toThrow(FeatureDoneRefusedError);
@@ -412,7 +413,7 @@ describe("FeatureIntegratorEngine", () => {
     const stale = await prepare("F-Menu", shopLeaves());
     try {
       await expect(
-        new FeatureIntegratorEngine().integrate(request(stale, "F-Menu", { expectedEpoch: 1 })),
+        new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(request(stale, "F-Menu", { expectedEpoch: 1 })),
       ).rejects.toThrow(StaleEpochError);
       expect(await revParse(stale.repo, INTEGRATION_REF)).toBe(stale.base);
     } finally {
@@ -422,7 +423,7 @@ describe("FeatureIntegratorEngine", () => {
     const early = await prepare("F-Menu", shopLeaves());
     try {
       early.lifecycle.init("F-Menu", 3, "IN_WAVE");
-      await expect(new FeatureIntegratorEngine().integrate(request(early, "F-Menu"))).rejects.toThrow(
+      await expect(new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(request(early, "F-Menu"))).rejects.toThrow(
         FeatureNotReadyError,
       );
     } finally {
@@ -433,7 +434,7 @@ describe("FeatureIntegratorEngine", () => {
   it("stops when feature-integrator@1 returns blocked", async () => {
     const prepared = await prepare("F-Menu", shopLeaves());
     try {
-      const result = await new FeatureIntegratorEngine().integrate(
+      const result = await new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(
         request(prepared, "F-Menu", {
           modelOutput: { blocked: true, reason: "Route contracts cannot both be kept" },
         }),
@@ -450,7 +451,7 @@ describe("FeatureIntegratorEngine", () => {
     const first = await prepare("F-A", shopLeaves());
     const second = await prepare("F-B", shopLeaves());
     try {
-      const engine = new FeatureIntegratorEngine();
+      const engine = new FeatureIntegratorEngine({ wiring: listingWiring() });
       const left = await engine.integrate(request(first, "F-A", { mode: "m3_queue" }));
       const right = await engine.integrate(request(second, "F-B", { mode: "m3_queue" }));
       expect(left.status).toBe("queued_for_merge");

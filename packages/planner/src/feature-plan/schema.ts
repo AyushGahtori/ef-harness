@@ -26,6 +26,8 @@ import {
   type PlannedTask,
   type TaskLevel,
   type TaskType,
+  type WiringNeed,
+  isSharedRegistryFile,
 } from "./types.js";
 
 const CHECK_KINDS = new Set<CheckKind>(["api", "ui", "unit"]);
@@ -51,7 +53,10 @@ const TASK_KEYS = [
   "entity_ids",
   "exports",
   "consumes",
+  "wiring_needs",
 ] as const;
+const WIRING_KEYS = ["kind", "path", "symbol"] as const;
+const WIRING_KINDS = new Set<WiringNeed["kind"]>(["route", "nav", "export", "provider"]);
 const CHECK_KEYS = ["id", "kind", "requirement_ids", "visibility", "entry_point", "export_name", "example"] as const;
 const EXAMPLE_KEYS = ["input", "expected", "assertion"] as const;
 const ORACLE_KEYS = ["schema", "held_back", "rubrics"] as const;
@@ -132,6 +137,26 @@ export const OracleAuthorV1Schema = {
   },
 };
 
+function parseWiringNeeds(value: unknown, label: string): WiringNeed[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new FeaturePlanError("invalid_model_output", `${label} must be an array`);
+  return value.map((item, index) => {
+    const at = `${label}[${String(index)}]`;
+    const record = asRecord(item, at);
+    assertExactKeys(record, WIRING_KEYS, at);
+    const kind = parseEnum(record.kind, WIRING_KINDS, `${at}.kind`) as WiringNeed["kind"];
+    const where = requireString(record.path, `${at}.path`);
+    const symbol = typeof record.symbol === "string" ? record.symbol.trim() : "";
+    if ((kind === "route" || kind === "nav") && !where.startsWith("/")) {
+      throw new FeaturePlanError("invalid_model_output", `${at}.path must be a page address starting with /`);
+    }
+    if ((kind === "export" || kind === "provider") && symbol === "") {
+      throw new FeaturePlanError("invalid_model_output", `${at}.symbol must name what to register`);
+    }
+    return { kind, path: where, symbol };
+  });
+}
+
 function parseTasks(value: unknown, label: string): PlannedTask[] {
   if (!Array.isArray(value)) {
     throw new FeaturePlanError("invalid_model_output", `${label} must be an array`);
@@ -181,10 +206,14 @@ function parseTask(record: Record<string, unknown>, label: string): PlannedTask 
     record.depends_on === undefined && taskType === "feature_integration"
       ? []
       : requireStringArray(record.depends_on, `${label}.depends_on`).map((id) => assertId(id, id));
+  const wiringNeeds = parseWiringNeeds(record.wiring_needs, `${label}.wiring_needs`);
+  // A shared file is wired once, after the features are merged; a task that also lists it may not write it.
+  const own = writeScope.filter((file) => !isSharedRegistryFile(file));
   return {
+    ...(wiringNeeds.length === 0 ? {} : { wiringNeeds }),
     id: assertId(requireString(record.id, `${label}.id`), `${label}.id`),
     goal: requireString(record.goal, `${label}.goal`),
-    writeScope,
+    writeScope: own.length === 0 ? writeScope : own,
     files,
     touches: parseTouches(record.touches, `${label}.touches`),
     requirementIds: requireStringArray(record.requirements, `${label}.requirements`).map((id) => assertId(id, id)),

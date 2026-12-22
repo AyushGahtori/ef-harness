@@ -8,7 +8,8 @@
   },
   "include": [
     "src/**/*.ts",
-    "src/canvas/MermaidView.tsx",
+    "src/canvas/**/*.tsx",
+    "src/dashboard/**/*.tsx",
     "src/**/*.d.ts"
   ],
   "references": [

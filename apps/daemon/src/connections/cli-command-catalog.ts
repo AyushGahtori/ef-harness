@@ -1,0 +1,828 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+/**
+ * Centralized, versioned CLI Command Catalog for subscription-backed and API-backed CLIs.
+ *
+ * Covers every Windows edge case:
+ * - Dynamic PATH refresh from Windows Registry (HKCU + HKLM) + well-known install directories so
+ *   newly installed CLIs (Cursor, Codex, Copilot, Gemini, Claude) are found without restarting EF.
+ * - Safe `.exe` / `.cmd` resolution via `where.exe` without `shell: true` (avoids DEP0190 & spaces bugs).
+ * - Prompt delivery via stdin/temp-file (avoids Windows 8,191-char `cmd.exe` command-line limit).
+ * - PowerShell `-ExecutionPolicy Bypass` for guided Windows installers.
+ * - Primary + compatibility-fallback flags so vendor CLI flag renames degrade gracefully.
+ */
+
+export type SubscriptionCliId = "cursor" | "codex" | "copilot" | "gemini" | "claude-code" | "opencode";
+export type ReasoningEffortLevel = "off" | "low" | "medium" | "high" | "max";
+
+export interface CliInstallGuide {
+  readonly windows: string;
+  readonly macos: string;
+  readonly linux: string;
+  readonly steps: readonly string[];
+  readonly docsUrl: string;
+}
+
+export interface CliStructuredArgsInput {
+  readonly model?: string | undefined;
+  readonly effort?: ReasoningEffortLevel | undefined;
+  readonly schemaFilePath?: string | undefined;
+  readonly schemaJson?: string | undefined;
+  readonly compatFallback?: boolean | undefined;
+}
+
+export interface CliWorkerArgsInput {
+  readonly model?: string | undefined;
+  readonly effort?: ReasoningEffortLevel | undefined;
+  readonly cwd: string;
+  readonly compatFallback?: boolean | undefined;
+}
+
+export interface CliCommandSpec {
+  readonly id: SubscriptionCliId;
+  readonly displayName: string;
+  readonly provider: string;
+  readonly billingKind: "plan_allowance" | "api_key";
+  readonly billingLabel: string;
+  readonly authMode: "direct_oauth" | "cli_browser_login" | "api_key_only" | "opt_in_cli";
+  readonly requiresOptIn: boolean;
+  readonly policyNotice?: string;
+  readonly binaries: readonly string[];
+  readonly versionArgs: readonly string[];
+  readonly authStatusArgs?: readonly string[];
+  readonly loginCommand: { readonly bin: string; readonly args: readonly string[]; readonly note: string };
+  readonly defaultModel: string;
+  readonly models: readonly string[];
+  readonly supportedEfforts: readonly ReasoningEffortLevel[];
+  readonly defaultMaxConcurrency: number;
+  readonly install: CliInstallGuide;
+  readonly promptDelivery: "stdin" | "arg_dash";
+  readonly streamFormat: "stream_json" | "json" | "text";
+  readonly buildStructuredArgs: (input: CliStructuredArgsInput) => readonly string[];
+  readonly buildWorkerArgs: (input: CliWorkerArgsInput) => readonly string[];
+}
+
+export interface CliProbeSnapshot {
+  readonly id: SubscriptionCliId;
+  readonly displayName: string;
+  readonly provider: string;
+  readonly billingKind: "plan_allowance" | "api_key";
+  readonly billingLabel: string;
+  readonly authMode: CliCommandSpec["authMode"];
+  readonly requiresOptIn: boolean;
+  readonly optedIn: boolean;
+  readonly policyNotice: string | null;
+  readonly installed: boolean;
+  readonly resolvedBinary: string | null;
+  readonly version: string | null;
+  readonly signedIn: boolean;
+  readonly authDetail: string;
+  readonly status: "ready" | "needs_login" | "missing" | "opt_in_required";
+  readonly defaultModel: string;
+  readonly models: readonly string[];
+  readonly supportedEfforts: readonly ReasoningEffortLevel[];
+  readonly defaultMaxConcurrency: number;
+  readonly install: CliInstallGuide;
+  readonly loginCommandText: string;
+  readonly loginNote: string;
+  readonly probedAt: number;
+}
+
+function mapCodexEffort(effort?: ReasoningEffortLevel): string | null {
+  if (!effort || effort === "off") return null;
+  if (effort === "max") return "xhigh";
+  return effort;
+}
+
+function mapCopilotEffort(effort?: ReasoningEffortLevel): string | null {
+  if (!effort || effort === "off") return null;
+  return effort;
+}
+
+function mapClaudeEffort(effort?: ReasoningEffortLevel): string | null {
+  if (!effort || effort === "off") return null;
+  return effort;
+}
+
+export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandSpec>> = {
+  cursor: {
+    id: "cursor",
+    displayName: "Cursor CLI",
+    provider: "cursor",
+    billingKind: "plan_allowance",
+    billingLabel: "Cursor Plan Usage Pool",
+    authMode: "cli_browser_login",
+    requiresOptIn: false,
+    binaries: ["agent", "cursor-agent"],
+    versionArgs: ["--version"],
+    authStatusArgs: ["status"],
+    loginCommand: {
+      bin: "agent",
+      args: ["login"],
+      note: "Opens Cursor in your browser to link your Cursor Pro / Business / Ultra subscription.",
+    },
+    defaultModel: "auto",
+    models: [
+      "auto",
+      "composer-2.5",
+      "claude-sonnet-5-thinking-high",
+      "claude-opus-5-thinking-high",
+      "gpt-5.3-codex",
+      "gpt-5.3-codex-high",
+      "gpt-5.6-sol-high",
+      "gpt-5.2",
+      "grok-4.7-high",
+    ],
+    supportedEfforts: ["off", "low", "medium", "high", "max"],
+    defaultMaxConcurrency: 1,
+    install: {
+      windows: "irm 'https://cursor.com/install?win32=true' | iex",
+      macos: "curl https://cursor.com/install -fsS | bash",
+      linux: "curl https://cursor.com/install -fsS | bash",
+      steps: [
+        "Run the official Cursor CLI installer in PowerShell (installs `agent` & `cursor-agent`).",
+        "Click Open Login Terminal (runs `agent login`) and approve in your browser.",
+        "Click Verify & Test Turn — EF Harness will drive Planning, Architecture & Coding through Cursor CLI.",
+      ],
+      docsUrl: "https://cursor.com/docs/cli/overview",
+    },
+    promptDelivery: "stdin",
+    streamFormat: "stream_json",
+    buildStructuredArgs({ model, compatFallback }) {
+      // Read-only `--mode ask` keeps Planning/Discovery/Architecture turns strictly non-mutating.
+      const args = ["--print", "--trust"];
+      if (!compatFallback) {
+        args.push("--mode", "ask", "--output-format", "stream-json", "--stream-partial-output");
+      } else {
+        args.push("--output-format", "text");
+      }
+      if (model && model !== "auto") args.push("--model", model);
+      return args;
+    },
+    buildWorkerArgs({ model, compatFallback }) {
+      const args = ["--print", "--force", "--trust"];
+      if (!compatFallback) {
+        args.push("--output-format", "stream-json", "--stream-partial-output");
+      } else {
+        args.push("--output-format", "text");
+      }
+      if (model && model !== "auto") args.push("--model", model);
+      return args;
+    },
+  },
+
+  codex: {
+    id: "codex",
+    displayName: "OpenAI Codex CLI",
+    provider: "openai",
+    billingKind: "plan_allowance",
+    billingLabel: "ChatGPT Plus / Pro Plan Allowance",
+    authMode: "direct_oauth",
+    requiresOptIn: false,
+    binaries: ["codex"],
+    versionArgs: ["--version"],
+    authStatusArgs: ["login", "status"],
+    loginCommand: {
+      bin: "codex",
+      args: ["login"],
+      note: "Opens OpenAI ChatGPT sign-in in your browser using your ChatGPT Plus / Pro subscription.",
+    },
+    defaultModel: "gpt-5.3-codex",
+    models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.1-codex-mini", "gpt-5", "o3", "gpt-4o"],
+    supportedEfforts: ["off", "low", "medium", "high", "max"],
+    defaultMaxConcurrency: 2,
+    install: {
+      windows: "npm install -g @openai/codex",
+      macos: "npm install -g @openai/codex",
+      linux: "npm install -g @openai/codex",
+      steps: [
+        "Install the official Codex CLI via npm (`npm install -g @openai/codex`).",
+        "Sign in via Continue with ChatGPT (browser OAuth) OR click Open Login Terminal (`codex login`).",
+        "Click Verify & Test Turn — supports model selection & reasoning effort per stage.",
+      ],
+      docsUrl: "https://developers.openai.com/codex/cli",
+    },
+    promptDelivery: "stdin",
+    streamFormat: "stream_json",
+    buildStructuredArgs({ model, effort, schemaFilePath, compatFallback }) {
+      const args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only"];
+      if (!compatFallback) args.push("--json");
+      if (model) args.push("--model", model);
+      const mapped = mapCodexEffort(effort);
+      if (mapped && !compatFallback) args.push("-c", `model_reasoning_effort="${mapped}"`);
+      if (schemaFilePath && !compatFallback) args.push("--output-schema", schemaFilePath);
+      args.push("-");
+      return args;
+    },
+    buildWorkerArgs({ model, effort, compatFallback }) {
+      const args = ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write"];
+      if (!compatFallback) args.push("--json");
+      if (model) args.push("--model", model);
+      const mapped = mapCodexEffort(effort);
+      if (mapped && !compatFallback) args.push("-c", `model_reasoning_effort="${mapped}"`);
+      args.push("-");
+      return args;
+    },
+  },
+
+  copilot: {
+    id: "copilot",
+    displayName: "GitHub Copilot CLI",
+    provider: "copilot",
+    billingKind: "plan_allowance",
+    billingLabel: "GitHub Copilot Plan Allowance",
+    authMode: "direct_oauth",
+    requiresOptIn: false,
+    binaries: ["copilot"],
+    versionArgs: ["--version"],
+    authStatusArgs: ["--version"],
+    loginCommand: {
+      bin: "copilot",
+      args: [],
+      note: "Run `/login` inside Copilot CLI (or use one-click GitHub Device Login above).",
+    },
+    defaultModel: "claude-sonnet-4",
+    models: ["claude-sonnet-4", "claude-opus-4", "gpt-5", "o3-mini", "gemini-2.5-pro"],
+    supportedEfforts: ["off", "low", "medium", "high", "max"],
+    defaultMaxConcurrency: 2,
+    install: {
+      windows: "winget install GitHub.Copilot",
+      macos: "brew install copilot-cli",
+      linux: "npm install -g @github/copilot",
+      steps: [
+        "Install GitHub Copilot CLI (`winget install GitHub.Copilot` or `npm install -g @github/copilot`).",
+        "Sign in with GitHub Device Flow above OR open Copilot terminal and type `/login`.",
+        "Click Verify & Test Turn to confirm your Copilot seat & model catalog.",
+      ],
+      docsUrl: "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+    },
+    promptDelivery: "stdin",
+    streamFormat: "text",
+    buildStructuredArgs({ model, effort, compatFallback }) {
+      const args = ["-s"];
+      if (model && !compatFallback) args.push("--model", model);
+      const mapped = mapCopilotEffort(effort);
+      if (mapped && !compatFallback) args.push(`--reasoning-effort=${mapped}`);
+      return args;
+    },
+    buildWorkerArgs({ model, effort, compatFallback }) {
+      const args = ["--allow-all-tools", "-s"];
+      if (model && !compatFallback) args.push("--model", model);
+      const mapped = mapCopilotEffort(effort);
+      if (mapped && !compatFallback) args.push(`--reasoning-effort=${mapped}`);
+      return args;
+    },
+  },
+
+  gemini: {
+    id: "gemini",
+    displayName: "Gemini CLI",
+    provider: "gemini",
+    billingKind: "plan_allowance",
+    billingLabel: "Gemini CLI Daily Quota (Opt-In)",
+    authMode: "opt_in_cli",
+    requiresOptIn: true,
+    policyNotice:
+      "Your Google login stays strictly inside your unmodified Gemini CLI. EF Harness never reads ~/.gemini credentials. Google prohibits third-party tools from proxying Antigravity or Gemini OAuth tokens.",
+    binaries: ["gemini"],
+    versionArgs: ["--version"],
+    loginCommand: {
+      bin: "gemini",
+      args: [],
+      note: "Starts unmodified Gemini CLI in your terminal so you can complete Sign in with Google directly inside Gemini CLI.",
+    },
+    defaultModel: "gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    supportedEfforts: ["off", "low", "medium", "high"],
+    defaultMaxConcurrency: 1,
+    install: {
+      windows: "npm install -g @google/gemini-cli",
+      macos: "npm install -g @google/gemini-cli",
+      linux: "npm install -g @google/gemini-cli",
+      steps: [
+        "Acknowledge the Google Gemini CLI policy toggle first.",
+        "Install Gemini CLI (`npm install -g @google/gemini-cli`).",
+        "Click Open Login Terminal (`gemini`) and finish Sign in with Google inside Gemini CLI, then exit.",
+        "Click Verify & Test Turn — EF Harness drives your local `gemini` binary over official headless/ACP mode.",
+      ],
+      docsUrl: "https://geminicli.com/docs/get-started/authentication/",
+    },
+    promptDelivery: "stdin",
+    streamFormat: "stream_json",
+    buildStructuredArgs({ model, compatFallback }) {
+      const args = ["-p", ""];
+      if (!compatFallback) args.push("--output-format", "stream-json");
+      if (model) args.push("--model", model);
+      return args;
+    },
+    buildWorkerArgs({ model, compatFallback }) {
+      const args = ["-p", "", "--yolo"];
+      if (!compatFallback) args.push("--output-format", "stream-json");
+      if (model) args.push("--model", model);
+      return args;
+    },
+  },
+
+  "claude-code": {
+    id: "claude-code",
+    displayName: "Claude Code CLI",
+    provider: "anthropic",
+    billingKind: "api_key",
+    billingLabel: "Anthropic Console API Key",
+    authMode: "api_key_only",
+    requiresOptIn: false,
+    policyNotice:
+      "Per Anthropic Legal & Compliance terms, third-party harnesses use Claude Console API keys (stored in your OS DPAPI vault) rather than Claude.ai consumer plan OAuth tokens.",
+    binaries: ["claude"],
+    versionArgs: ["--version"],
+    authStatusArgs: ["auth", "status"],
+    loginCommand: {
+      bin: "claude",
+      args: ["auth", "login", "--console"],
+      note: "Authenticates Claude Code with your Anthropic Console API account (or paste an `sk-ant-` key in API Keys).",
+    },
+    defaultModel: "claude-sonnet-4-20250514",
+    models: ["claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
+    supportedEfforts: ["off", "low", "medium", "high", "max"],
+    defaultMaxConcurrency: 2,
+    install: {
+      windows: "npm install -g @anthropic-ai/claude-code",
+      macos: "npm install -g @anthropic-ai/claude-code",
+      linux: "npm install -g @anthropic-ai/claude-code",
+      steps: [
+        "Paste your Anthropic Console API key (`sk-ant-...`) in the API Keys section.",
+        "Optionally install Claude Code CLI (`npm install -g @anthropic-ai/claude-code`) if you want Claude Code as your worker runtime.",
+        "Click Verify & Test Turn.",
+      ],
+      docsUrl: "https://code.claude.com/docs/en/cli-reference",
+    },
+    promptDelivery: "stdin",
+    streamFormat: "stream_json",
+    buildStructuredArgs({ model, effort, schemaJson, compatFallback }) {
+      const args = ["-p"];
+      if (!compatFallback) {
+        args.push("--output-format", "stream-json", "--verbose");
+        if (schemaJson) args.push("--json-schema", schemaJson);
+        const mapped = mapClaudeEffort(effort);
+        if (mapped) args.push("--effort", mapped);
+      } else {
+        args.push("--output-format", "json");
+      }
+      if (model) args.push("--model", model);
+      return args;
+    },
+    buildWorkerArgs({ model, effort, compatFallback }) {
+      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      if (!compatFallback) args.push("--permission-mode", "acceptEdits");
+      if (model) args.push("--model", model);
+      const mapped = mapClaudeEffort(effort);
+      if (mapped && !compatFallback) args.push("--effort", mapped);
+      return args;
+    },
+  },
+
+  opencode: {
+    id: "opencode",
+    displayName: "OpenCode CLI",
+    provider: "opencode",
+    billingKind: "api_key",
+    billingLabel: "Uses Connected API Key",
+    authMode: "api_key_only",
+    requiresOptIn: false,
+    binaries: ["opencode"],
+    versionArgs: ["--version"],
+    loginCommand: {
+      bin: "opencode",
+      args: ["auth", "login"],
+      note: "Uses your connected EF Harness API keys automatically.",
+    },
+    defaultModel: "deepseek-v4-pro",
+    models: ["deepseek-v4-pro", "deepseek-flash", "deepseek-chat", "deepseek-reasoner"],
+    supportedEfforts: ["off", "low", "high", "max"],
+    defaultMaxConcurrency: 4,
+    install: {
+      windows: "npm install -g opencode-ai",
+      macos: "brew install opencode",
+      linux: "curl -fsSL https://opencode.ai/install | bash",
+      steps: [
+        "Bundled with EF Harness automatically.",
+        "Connect any API key (DeepSeek, OpenAI, Anthropic, Gemini, OpenRouter) to run.",
+      ],
+      docsUrl: "https://opencode.ai/docs",
+    },
+    promptDelivery: "stdin",
+    streamFormat: "stream_json",
+    buildStructuredArgs({ model, effort, compatFallback }) {
+      const args = ["run"];
+      if (!compatFallback) args.push("--format", "json");
+      if (model) args.push("--model", model);
+      if (effort && effort !== "off" && !compatFallback) args.push("--variant", effort);
+      return args;
+    },
+    buildWorkerArgs({ model, effort, compatFallback }) {
+      const args = ["run"];
+      if (!compatFallback) args.push("--format", "json");
+      if (model) args.push("--model", model);
+      if (effort && effort !== "off" && !compatFallback) args.push("--variant", effort);
+      return args;
+    },
+  },
+};
+
+export const SUBSCRIPTION_CLI_IDS: readonly SubscriptionCliId[] = [
+  "cursor",
+  "codex",
+  "copilot",
+  "gemini",
+  "claude-code",
+  "opencode",
+];
+
+function execAsync(
+  command: string,
+  args: readonly string[],
+  options: { readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv } = {},
+): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        command,
+        [...args],
+        {
+          encoding: "utf8",
+          timeout: options.timeoutMs ?? 4_000,
+          windowsHide: true,
+          shell: false,
+          env: options.env ?? process.env,
+        },
+        (error, stdout, stderr) => {
+          const code =
+            error === null
+              ? 0
+              : typeof (error as { code?: unknown }).code === "number"
+                ? ((error as { code: number }).code)
+                : 1;
+          resolve({ exitCode: code, stdout: stdout ?? "", stderr: stderr ?? "" });
+        },
+      );
+    } catch {
+      resolve({ exitCode: 1, stdout: "", stderr: "" });
+    }
+  });
+}
+
+/**
+ * Re-reads the live Windows user+system PATH from the registry plus common CLI install locations
+ * so CLIs installed while EF Harness is open are detected immediately without a restart (W3).
+ */
+export async function buildRefreshedEnvPath(): Promise<string> {
+  const currentPath = process.env.PATH ?? process.env.Path ?? "";
+  if (process.platform !== "win32") return currentPath;
+  const parts = new Set<string>(currentPath.split(";").filter((p) => p.trim().length > 0));
+  const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
+  const appData = process.env.APPDATA ?? path.join(home, "AppData", "Roaming");
+  const wellKnown = [
+    path.join(appData, "npm"),
+    path.join(localAppData, "Microsoft", "WinGet", "Links"),
+    path.join(home, ".local", "bin"),
+    path.join(home, ".cursor", "bin"),
+    path.join(localAppData, "Programs", "cursor", "resources", "app", "bin"),
+    path.join(localAppData, "Programs", "cursor"),
+    path.join(home, ".bun", "bin"),
+  ];
+  for (const dir of wellKnown) {
+    if (fs.existsSync(dir)) parts.add(dir);
+  }
+  try {
+    const reg = await execAsync("powershell.exe", [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')",
+    ], { timeoutMs: 2_500 });
+    if (reg.exitCode === 0 && reg.stdout.trim().length > 0) {
+      for (const entry of reg.stdout.trim().split(";")) {
+        const clean = entry.trim();
+        if (clean.length > 0) parts.add(clean);
+      }
+    }
+  } catch {
+    // Fall back to existing PATH + well-known dirs.
+  }
+  return [...parts].join(";");
+}
+
+/**
+ * Resolves a CLI command safely on Windows (`.exe` preferred over `.cmd`/`.bat`) and Unix (W2).
+ */
+export async function resolveCliBinary(
+  candidates: readonly string[],
+  refreshedPath?: string,
+): Promise<string | null> {
+  const env: NodeJS.ProcessEnv = refreshedPath
+    ? { ...process.env, PATH: refreshedPath, Path: refreshedPath }
+    : process.env;
+  for (const bin of candidates) {
+    if (path.isAbsolute(bin) && fs.existsSync(bin)) return bin;
+    const locator = process.platform === "win32" ? "where.exe" : "which";
+    const found = await execAsync(locator, [bin], { timeoutMs: 2_500, env });
+    if (found.exitCode === 0 && found.stdout.trim().length > 0) {
+      const lines = found.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && fs.existsSync(l));
+      if (lines.length === 0) continue;
+      if (process.platform === "win32") {
+        // Prefer native .exe, then .cmd/.bat, avoiding extensionless POSIX bash shims on Windows.
+        const exe = lines.find((l) => /\.exe$/i.test(l));
+        if (exe) return exe;
+        const cmd = lines.find((l) => /\.(?:cmd|bat)$/i.test(l));
+        if (cmd) return cmd;
+      }
+      return lines[0]!;
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds a Node `spawn` / `execFile` invocation safe against Windows `.cmd` shims & Node DEP0190 (W2).
+ */
+export function buildSafeSpawnCommand(
+  resolvedBinary: string,
+  args: readonly string[],
+): { readonly command: string; readonly args: string[] } {
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedBinary)) {
+    const comspec =
+      process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
+    return { command: comspec, args: ["/d", "/s", "/c", resolvedBinary, ...args] };
+  }
+  return { command: resolvedBinary, args: [...args] };
+}
+
+/**
+ * Probes a single CLI binary for version and auth status using the refreshed PATH (0 tokens).
+ */
+export async function probeSubscriptionCli(
+  id: SubscriptionCliId,
+  options: {
+    readonly optedIn?: boolean;
+    readonly brokerHasAuth?: boolean;
+    readonly refreshedPath?: string;
+  } = {},
+): Promise<CliProbeSnapshot> {
+  const spec = CLI_COMMAND_CATALOG[id];
+  const now = Date.now();
+  const optedIn = !spec.requiresOptIn || options.optedIn === true;
+  const loginCommandText = [spec.loginCommand.bin, ...spec.loginCommand.args].join(" ");
+
+  if (!optedIn) {
+    return {
+      id: spec.id,
+      displayName: spec.displayName,
+      provider: spec.provider,
+      billingKind: spec.billingKind,
+      billingLabel: spec.billingLabel,
+      authMode: spec.authMode,
+      requiresOptIn: spec.requiresOptIn,
+      optedIn: false,
+      policyNotice: spec.policyNotice ?? null,
+      installed: false,
+      resolvedBinary: null,
+      version: null,
+      signedIn: false,
+      authDetail: "Opt-in required before probing or launching Gemini CLI.",
+      status: "opt_in_required",
+      defaultModel: spec.defaultModel,
+      models: spec.models,
+      supportedEfforts: spec.supportedEfforts,
+      defaultMaxConcurrency: spec.defaultMaxConcurrency,
+      install: spec.install,
+      loginCommandText,
+      loginNote: spec.loginCommand.note,
+      probedAt: now,
+    };
+  }
+
+  const effectivePath = options.refreshedPath ?? (await buildRefreshedEnvPath());
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: effectivePath,
+    Path: effectivePath,
+    NO_COLOR: "1",
+    FORCE_COLOR: "0",
+    CI: "1",
+  };
+  const resolved = await resolveCliBinary(spec.binaries, effectivePath);
+  if (!resolved) {
+    return {
+      id: spec.id,
+      displayName: spec.displayName,
+      provider: spec.provider,
+      billingKind: spec.billingKind,
+      billingLabel: spec.billingLabel,
+      authMode: spec.authMode,
+      requiresOptIn: spec.requiresOptIn,
+      optedIn: true,
+      policyNotice: spec.policyNotice ?? null,
+      installed: false,
+      resolvedBinary: null,
+      version: null,
+      signedIn: options.brokerHasAuth === true,
+      authDetail: `${spec.displayName} is not installed on PATH yet.`,
+      status: "missing",
+      defaultModel: spec.defaultModel,
+      models: spec.models,
+      supportedEfforts: spec.supportedEfforts,
+      defaultMaxConcurrency: spec.defaultMaxConcurrency,
+      install: spec.install,
+      loginCommandText,
+      loginNote: spec.loginCommand.note,
+      probedAt: now,
+    };
+  }
+
+  const verInv = buildSafeSpawnCommand(resolved, spec.versionArgs);
+  const runAuthProbe = Boolean(spec.authStatusArgs && spec.authStatusArgs !== spec.versionArgs && id !== "gemini");
+  const authInv = runAuthProbe && spec.authStatusArgs ? buildSafeSpawnCommand(resolved, spec.authStatusArgs) : null;
+  const listModelsInv = id === "cursor" ? buildSafeSpawnCommand(resolved, ["--list-models"]) : null;
+  const [verRes, authRes, listModelsRes] = await Promise.all([
+    execAsync(verInv.command, verInv.args, { timeoutMs: 10_000, env }),
+    authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 10_000, env }) : Promise.resolve(null),
+    listModelsInv ? execAsync(listModelsInv.command, listModelsInv.args, { timeoutMs: 8_000, env }) : Promise.resolve(null),
+  ]);
+  const verRaw = `${verRes.stdout}\n${verRes.stderr}`.trim();
+  const isStubShim =
+    verRes.exitCode !== 0 &&
+    /was not found|not installed|run .* to install|install-copilot-cli/i.test(verRaw);
+  if (isStubShim) {
+    return {
+      id: spec.id,
+      displayName: spec.displayName,
+      provider: spec.provider,
+      billingKind: spec.billingKind,
+      billingLabel: spec.billingLabel,
+      authMode: spec.authMode,
+      requiresOptIn: spec.requiresOptIn,
+      optedIn: true,
+      policyNotice: spec.policyNotice ?? null,
+      installed: false,
+      resolvedBinary: null,
+      version: null,
+      signedIn: options.brokerHasAuth === true,
+      authDetail: `${spec.displayName} is not installed yet (only an empty IDE shim was found on PATH).`,
+      status: "missing",
+      defaultModel: spec.defaultModel,
+      models: spec.models,
+      supportedEfforts: spec.supportedEfforts,
+      defaultMaxConcurrency: spec.defaultMaxConcurrency,
+      install: spec.install,
+      loginCommandText,
+      loginNote: spec.loginCommand.note,
+      probedAt: now,
+    };
+  }
+  const verMatch = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(verRaw);
+  const version = verMatch ? verMatch[0] : verRaw.split(/\r?\n/)[0]?.trim().slice(0, 48) || "installed";
+
+  let signedIn = options.brokerHasAuth === true;
+  let authDetail = signedIn ? "Authenticated via EF vault / OAuth." : "Installed. Sign in to activate.";
+
+  if (authRes) {
+    const out = `${authRes.stdout}\n${authRes.stderr}`.trim();
+    const lower = out.toLowerCase();
+    const explicitlyLoggedOut =
+      /not logged in|unauthenticated|no credentials|please login|sign in required|logged out|missing api key/.test(lower);
+    const explicitlyLoggedIn =
+      authRes.exitCode === 0 &&
+      !explicitlyLoggedOut &&
+      (/logged in|authenticated|active|signed in|account|@/.test(lower) || lower.includes('"loggedin":true'));
+    if (explicitlyLoggedIn) {
+      signedIn = true;
+      authDetail = out.split(/\r?\n/)[0]?.slice(0, 140) || "Signed in via CLI session.";
+    } else if (explicitlyLoggedOut && !options.brokerHasAuth) {
+      signedIn = false;
+      authDetail = "CLI installed, but not logged in yet. Click Open Login Terminal.";
+    }
+  } else if (id === "gemini") {
+    // Never read ~/.gemini credential files (per Google policy); user confirms login via Test Turn.
+    signedIn = options.brokerHasAuth === true;
+    authDetail = "Gemini CLI installed. Complete Sign in with Google in its terminal, then click Test Turn.";
+  }
+
+  const discoveredModels =
+    id === "cursor" && listModelsRes && listModelsRes.exitCode === 0
+      ? parseCursorListModelsOutput(listModelsRes.stdout)
+      : [];
+  const models = discoveredModels.length > 0 ? discoveredModels : spec.models;
+
+  return {
+    id: spec.id,
+    displayName: spec.displayName,
+    provider: spec.provider,
+    billingKind: spec.billingKind,
+    billingLabel: spec.billingLabel,
+    authMode: spec.authMode,
+    requiresOptIn: spec.requiresOptIn,
+    optedIn: true,
+    policyNotice: spec.policyNotice ?? null,
+    installed: true,
+    resolvedBinary: resolved,
+    version,
+    signedIn,
+    authDetail,
+    status: signedIn ? "ready" : "needs_login",
+    defaultModel: spec.defaultModel,
+    models,
+    supportedEfforts: spec.supportedEfforts,
+    defaultMaxConcurrency: spec.defaultMaxConcurrency,
+    install: spec.install,
+    loginCommandText,
+    loginNote: spec.loginCommand.note,
+    probedAt: now,
+  };
+}
+
+export function parseCursorListModelsOutput(raw: string): readonly string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const cleaned = rawLine.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+    if (!cleaned || /^available models$/i.test(cleaned) || cleaned.startsWith("Tip:")) continue;
+    const match = /^([A-Za-z0-9][A-Za-z0-9._:-]{1,64})\s+-\s+/.exec(cleaned);
+    const id = match?.[1]?.trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Launches a visible user terminal window to run an official CLI installer or interactive login
+ * command (W4: uses PowerShell `-NoProfile -ExecutionPolicy Bypass` on Windows so default execution
+ * policies never block official install scripts).
+ */
+export function launchVisibleTerminalCommand(input: {
+  readonly commandText: string;
+  readonly title: string;
+  readonly cwd?: string;
+  readonly onExit?: () => void;
+}): { readonly launched: boolean; readonly commandText: string; readonly error?: string } {
+  try {
+    const cwd = input.cwd && fs.existsSync(input.cwd) ? input.cwd : os.homedir();
+    if (process.platform === "win32") {
+      const safeTitle = input.title.replace(/['"`$]/g, "");
+      const script = `$Host.UI.RawUI.WindowTitle = '${safeTitle}'; Write-Host '=== ${safeTitle} ===' -ForegroundColor Cyan; Write-Host ''; ${input.commandText}; Write-Host ''; Write-Host 'When finished, close this window and return to EF Harness.' -ForegroundColor Green`;
+      const child = spawn(
+        "cmd.exe",
+        [
+          "/c",
+          "start",
+          safeTitle,
+          "powershell.exe",
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-NoExit",
+          "-Command",
+          script,
+        ],
+        { cwd, detached: true, stdio: "ignore", windowsHide: false },
+      );
+      child.on("close", () => input.onExit?.());
+      child.unref();
+      return { launched: true, commandText: input.commandText };
+    }
+    if (process.platform === "darwin") {
+      const escaped = input.commandText.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const child = spawn(
+        "osascript",
+        ["-e", `tell application "Terminal" to do script "${escaped}"`],
+        { cwd, detached: true, stdio: "ignore" },
+      );
+      child.on("close", () => input.onExit?.());
+      child.unref();
+      return { launched: true, commandText: input.commandText };
+    }
+    const child = spawn("x-terminal-emulator", ["-e", "sh", "-lc", `${input.commandText}; read -p 'Press Enter to close...'`], {
+      cwd,
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("close", () => input.onExit?.());
+    child.unref();
+    return { launched: true, commandText: input.commandText };
+  } catch (error) {
+    return {
+      launched: false,
+      commandText: input.commandText,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}

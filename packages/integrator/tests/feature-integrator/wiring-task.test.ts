@@ -1,6 +1,7 @@
 // covers: AREA-VERIFY — emits one wiring task for five disjoint leaves and owns the shared registration files
 import { describe, expect, it } from "vitest";
-import { UI_SHARED_FILES, AggregatedWiringTaskBuilder } from "../../src/feature-integrator/index.js";
+import { listingWiring } from "./listing-wiring.js";
+import { UI_SHARED_FILES } from "../../src/feature-integrator/index.js";
 import type { LeafCommitInput } from "../../src/feature-integrator/index.js";
 import { wiringNeed } from "./git-fixture.js";
 
@@ -18,7 +19,7 @@ function leaf(taskId: string, scope: string, needs: LeafCommitInput["wiringNeeds
 
 describe("AggregatedWiringTaskBuilder", () => {
   it("emits one wiring task for five disjoint leaves and owns the shared registration files", () => {
-    const builder = new AggregatedWiringTaskBuilder();
+    const builder = listingWiring();
     const task = builder.build("F-Shop", [
       leaf("T-1", "src/features/menu/**", [wiringNeed({ kind: "route", path: "/menu", taskId: "T-1", component: "MenuPage" })]),
       leaf("T-2", "src/features/orders/**", [wiringNeed({ kind: "route", path: "/orders", taskId: "T-2", component: "OrdersPage" })]),
@@ -41,7 +42,7 @@ describe("AggregatedWiringTaskBuilder", () => {
   });
 
   it("wires only queue, cron, and health files when the feature has zero UI routes", () => {
-    const builder = new AggregatedWiringTaskBuilder();
+    const builder = listingWiring();
     const task = builder.build("F-Cutoff", [
       leaf("T-Queue", "src/worker/queue/**", [wiringNeed({ kind: "queue", path: "orders.placed", taskId: "T-Queue" })]),
       leaf("T-Cron", "src/worker/cron/**", [wiringNeed({ kind: "cron", path: "*/5 * * * *", taskId: "T-Cron" })]),

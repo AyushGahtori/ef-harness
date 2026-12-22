@@ -91,6 +91,8 @@ import {
   readCheckoutSnapshot,
   runLayerAAudit,
   runLayerBAudit,
+  type LayerBContext,
+  type LayerBSummary,
   runLayerCAudit,
   syncKnowledgeGraphLastRev,
 } from "./build-coordinator-final-audit.js";
@@ -127,6 +129,7 @@ export interface BuildCoordinatorEvent {
     | "build.runtime_relay"
     | "build.runtime_degraded"
     | "build.task_debug"
+    | "build.baseline_excluded"
     | "build.permission_requested"
     | "build.permission_decided"
     | "build.relay_call"
@@ -149,6 +152,10 @@ export interface BuildCoordinatorEvent {
     | "build.install_needs_permission"
     | "build.install_failed"
     | "build.typecheck_failed"
+    | "build.wiring_started"
+    | "build.wiring_done"
+    | "build.wiring_rejected"
+    | "build.wiring_skipped"
     | "build.merge_started"
     | "build.merge_resolved"
     | "build.merge_rejected"
@@ -284,7 +291,10 @@ export interface FinalAuditSummary {
     readonly detail: string;
   }[];
   readonly layerA?: { readonly passed: boolean; readonly findingCount: number };
-  readonly layerB?: { readonly ran: boolean; readonly skipped: boolean; readonly reason: string };
+  readonly layerB?: LayerBSummary;
+  /** Pictures of each checked page at both widths, and how many pages were visited. */
+  readonly screenshots?: LayerBSummary["screenshots"];
+  readonly routesChecked?: number;
   readonly layerC?: {
     readonly ran: boolean;
     readonly reason?: string;
@@ -685,11 +695,9 @@ export class BuildCoordinator {
     runId: string,
     rawProjectKind: string | null,
     options: BuildRunOptions,
-  ): Promise<{
-    readonly summary: { readonly ran: boolean; readonly skipped: boolean; readonly reason: string };
-    readonly findings: readonly ConfirmedFinding[];
-  }> {
-    return runLayerBAudit(this, store, runId, rawProjectKind, options);
+    context?: LayerBContext,
+  ): Promise<{ readonly summary: LayerBSummary; readonly findings: readonly ConfirmedFinding[] }> {
+    return runLayerBAudit(this, store, runId, rawProjectKind, options, context);
   }
 
   createFinalAuditBudgetLedgerPort(

@@ -40,7 +40,7 @@ import {
   type CheckSandbox,
 } from "./acceptance-checks.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
-import { typeErrors } from "./project-setup.js";
+import { typeErrors, withTaskPackages } from "./project-setup.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import {
   type PlannedTaskRow,
@@ -248,7 +248,9 @@ export async function verifyInCleanCheckout(
 
   const slots: WorktreeSlotManagerPort = {
     async checkoutImmutable(req) {
-      const slotPath = await git.checkout(req.commitSha, `verify-${attemptId}-${randomHex(2)}`);
+      // A task that added a package is checked with it installed.
+      const source = await withTaskPackages(self, runtime, git.repo, req.commitSha, changedFiles.map((file) => file.path));
+      const slotPath = await git.checkout(source, `verify-${attemptId}-${randomHex(2)}`);
       return {
         slotId: `verify-${attemptId}`,
         commitSha: req.commitSha,

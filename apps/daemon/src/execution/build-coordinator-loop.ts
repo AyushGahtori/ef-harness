@@ -22,7 +22,7 @@ import { openEnforcingSelector } from "./host-sandbox.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import type { PersistedPlanSnapshot } from "../pipeline/pipeline-orchestrator.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
-import { prepareProject } from "./project-setup.js";
+import { prepareProject, readProjectConfig } from "./project-setup.js";
 import type { BuildCoordinator, BuildRunOptions, BuildRunResult } from "./build-coordinator.js";
 import {
   buildScheduleGraph,
@@ -32,7 +32,9 @@ import {
   toProjectKind,
   toTaskHoldReason,
 } from "./build-coordinator-support.js";
+import { wireSharedFiles } from "./merge-agent.js";
 import { plannedWorkerModel } from "./build-swarm-signals.js";
+import { repairPlanUnitChecks } from "./acceptance-checks.js";
 
 /** Attempt refs whose feature has not landed stay. Everything else is residue from a landed feature. */
 function attemptRefsToKeep(
@@ -92,6 +94,12 @@ export async function executeBuildLoop(
   git.sweepLeftoverRemovals();
 
   const planSnapshot = self.opts.pipelineOrchestrator.readPlanSnapshot(runtime.stateDb);
+  // Auto-repair any legacy bare-function unit checks (B1) before Phase 0 or task verification runs.
+  try {
+    repairPlanUnitChecks(runtime.stateDb);
+  } catch {
+    // Best-effort repair; do not abort build loop on read-only or minimal test DBs.
+  }
   if (!options.skipPhase0) {
     gate0Result = await self.runPhase0IfNeeded(runtime, planSnapshot);
     if (gate0Result && gate0Result.status !== "gate0_pass") {
@@ -225,10 +233,16 @@ export async function executeBuildLoop(
         }
       }
 
-      // Two agents never work on the same files at once.
-      const selected = (waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds))).filter(
-        (task) => ![...running.values()].some((other) => scopesOverlap(task.writeScope, other.task.writeScope)),
-      );
+      // Two agents never work on the same files at once — compare against running tasks AND tasks already picked in this round (B8).
+      const candidates = waveTasks.length > 0 ? waveTasks : self.fallbackReadyTasks(runnable, new Set(completedIds));
+      const selected: PlannedTaskRow[] = [];
+      for (const task of candidates) {
+        const clashesRunning = [...running.values()].some((other) => scopesOverlap(task.writeScope, other.task.writeScope));
+        if (clashesRunning) continue;
+        const clashesSelected = selected.some((other) => scopesOverlap(task.writeScope, other.writeScope));
+        if (clashesSelected) continue;
+        selected.push(task);
+      }
       if (selected.length === 0 && running.size === 0) break;
 
       const spendCheck = self.checkGlobalDailySpendCap(self.now());
@@ -429,6 +443,11 @@ export async function executeBuildLoop(
         }
       }
     }
+    // Features never edit the menu or route list themselves; what they need there is added once they are all merged.
+    const wired = await wireSharedFiles(self, runtime, git, planSnapshot.wiringNeeds ?? [], Object.keys(landing.landed));
+    // The audit checks out the last integration commit, which is now the wired one.
+    const last = Object.keys(integrationCommits).at(-1);
+    if (wired !== null && last !== undefined) integrationCommits[last] = wired;
     unlandedFeatures = landing.refused;
     if (Object.keys(landing.refused).length > 0) {
       self.emit([
@@ -520,8 +539,30 @@ export async function executeBuildLoop(
       },
     ]);
   }
-  self.emit([{ type: "build.completed", payload: { ...summary } }]);
+  // What the "Your app is ready" card needs. Stopped and paused builds are not ready for anything.
+  const runConfig = readProjectConfig(git.repo);
+  self.emit([
+    {
+      type: "build.completed",
+      payload: {
+        ...summary,
+        readyToLand: (finalPhaseStatus === "completed" || finalPhaseStatus === "failed") && Object.keys(integrationCommits).length > 0,
+        unlandedFeatures,
+        hasRunCommand: Boolean(runConfig?.dev ?? runConfig?.start),
+        totalSpentUsd: totalSpentUsd(self),
+      },
+    },
+  ]);
   return summary;
+}
+
+/** The project's spend so far, or null when the gateway cannot say. */
+function totalSpentUsd(self: BuildCoordinator): number | null {
+  try {
+    return self.opts.modelGateway.routingSummary().spentMicroUsd / 1_000_000;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether two write scopes can name the same file. */

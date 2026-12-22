@@ -50,6 +50,8 @@ export class MergeWorktreePort {
     const attemptRoot = path.dirname(slotPath);
     disposeAttemptFolder(attemptLayout(attemptRoot, path.basename(slotPath)));
     rmSync(path.dirname(attemptRoot), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+    // With packages in it, git cannot remove the tree while the marks are on, so it is forgotten here instead.
+    if (removed.status !== 0) runGit(this.repo, ["worktree", "prune"]);
     this.db.run("DELETE FROM merge_queue_worktrees WHERE path = ?", [slotPath]);
   }
 

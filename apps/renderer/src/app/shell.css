@@ -96,7 +96,7 @@ body,
   padding: 10px 8px;
 }
 
-[role="tablist"] {
+[role="tablist"]:not(.ef-dash-tabs) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -104,7 +104,7 @@ body,
   border-bottom: 1px solid #d9d3c7;
 }
 
-[role="tablist"] button,
+[role="tablist"]:not(.ef-dash-tabs) button:not(.ef-dash-tab),
 [data-zone="topbar"] button {
   padding: 4px 10px;
   border-radius: 6px;
@@ -171,6 +171,55 @@ body,
   min-height: 360px;
   position: relative;
   border-radius: 10px;
+  overflow: hidden;
+}
+
+section[data-surface="canvas"] {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.ef-live-canvas-flow {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+html[data-embed],
+html[data-embed] body,
+html[data-embed] #app,
+html[data-embed] #ef-product-host,
+html[data-embed] #ef-product-host[data-shell-status="waiting"],
+html[data-embed] #single-app-shell {
+  height: 100vh;
+  width: 100%;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden;
+  background: #0b0e14 !important;
+  color: #eef2ff;
+  border: none !important;
+}
+
+html[data-embed] [data-zone="columns"],
+html[data-embed] [data-zone="center"] {
+  height: 100%;
+  min-height: 0;
+  padding: 0 !important;
+  margin: 0 !important;
   overflow: hidden;
 }
 

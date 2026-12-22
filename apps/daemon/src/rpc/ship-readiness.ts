@@ -17,10 +17,12 @@ export interface ShipGitPorts {
   headSubject(repoPath: string): Promise<string | null>;
   /** Whether GitHub is signed in on this computer. Only the answer is read: no token is returned or stored. */
   githubSignedIn(): Promise<boolean>;
+  /** Commits of a finished build that the checked-out branch does not have yet; 0 when there is none. */
+  unlandedCommits(repoPath: string): Promise<number>;
 }
 
 export interface ShipBlocker {
-  readonly code: "no_remote" | "no_github_auth";
+  readonly code: "no_remote" | "no_github_auth" | "unlanded_build";
   readonly message: string;
   readonly fix: string;
 }
@@ -64,17 +66,20 @@ export function defaultShipGitPorts(): ShipGitPorts {
       () => true,
       () => false,
     ),
+    unlandedCommits: (repoPath) =>
+      orNull(runCommand("git", ["-C", repoPath, "rev-list", "--count", "HEAD..refs/heads/harness/integration"])).then((count) => Number(count ?? 0)),
   };
 }
 
 export async function shipReadiness(input: { readonly repoPath: string; readonly remote?: string }, ports: ShipGitPorts): Promise<ShipReadiness> {
   const remote = input.remote && input.remote.length > 0 ? input.remote : "origin";
-  const [url, branch, headSha, headSubject, signedIn] = await Promise.all([
+  const [url, branch, headSha, headSubject, signedIn, unlanded] = await Promise.all([
     ports.gitRemoteUrl(input.repoPath, remote),
     ports.currentBranch(input.repoPath),
     ports.headSha(input.repoPath),
     ports.headSubject(input.repoPath),
     ports.githubSignedIn(),
+    ports.unlandedCommits(input.repoPath),
   ]);
   const blockers: ShipBlocker[] = [];
   if (url === null) {
@@ -89,6 +94,13 @@ export async function shipReadiness(input: { readonly repoPath: string; readonly
       code: "no_github_auth",
       message: "GitHub is not signed in on this computer.",
       fix: "Run: gh auth login, then run /ship again.",
+    });
+  }
+  if (unlanded > 0) {
+    blockers.push({
+      code: "unlanded_build",
+      message: `Your finished build (${String(unlanded)} commit(s)) is still on harness/integration and has not been put into your folder yet, so pushing now would send the old code.`,
+      fix: "Run /land (or switch to the branch you put it on), then run /ship again.",
     });
   }
   return {

@@ -14,7 +14,7 @@ import type { Rpc } from "@opencode/plugin/rpc";
 const anything = {} as const;
 const object = { type: "object" } as const;
 
-export const PANELS = ["office", "board", "canvas", "spec-plan", "preview", "ship", "diagnostics", "projects", "xray", "combination", "swarm"] as const;
+export const PANELS = ["center", "office", "board", "canvas", "spec-plan", "preview", "ship", "diagnostics", "projects", "xray", "combination", "swarm", "connections"] as const;
 export type PanelId = (typeof PANELS)[number];
 
 export const EfRpc = {

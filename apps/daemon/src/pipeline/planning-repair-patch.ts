@@ -24,6 +24,8 @@ export const REPAIR_PATCH_GUIDE = [
   "Return one JSON object and nothing else: { \"addTasks\": [], \"changeTasks\": [], \"removeTaskIds\": [], \"reasons\": [] }.",
   "Never return the whole plan and never return a JSON patch.",
   "A task is { id, goal, files, writeScope, touches, requirementIds, dependsOn, level, behaviors, exports, checks }.",
+  "Use a descriptive task id, goal and file path. Never put LEAFGROUP, a requirement id or a slice label in them; a requirement id belongs only in requirementIds.",
+  "The feature_integration id is globally unique (for example <feature-slug>-feature-integration); never reuse the shared id feature-integration.",
   "A changeTasks entry carries the task id and only the fields that change.",
   "An addTasks entry carries every field above. files and writeScope are the same 1 to 5 paths and must not overlap any other task.",
   "A check is { id, kind: api|ui|unit, requirementIds, visibility: \"visible\", entryPoint, example: { input, expected, assertion } }.",
@@ -84,7 +86,18 @@ export function materializeTask(raw: Record<string, unknown>, previous: PlannedT
   const dependsOn = strings(raw.dependsOn ?? previous?.dependsOn ?? []);
   const behaviors = strings(raw.behaviors ?? previous?.behaviors ?? [goal]);
   const exports = strings(raw.exports ?? previous?.exports ?? []);
-  if (writeScope === null || touches === null || requirementIds === null || dependsOn === null || behaviors === null || exports === null) {
+  const contractIds = strings(raw.contractIds ?? previous?.contractIds ?? []);
+  const entityIds = strings(raw.entityIds ?? previous?.entityIds ?? []);
+  if (
+    writeScope === null ||
+    touches === null ||
+    requirementIds === null ||
+    dependsOn === null ||
+    behaviors === null ||
+    exports === null ||
+    contractIds === null ||
+    entityIds === null
+  ) {
     return `task ${id} has a field that is not a list of strings`;
   }
   if (!touches.every((tag) => isTouchTag(tag))) return `task ${id} has an unknown touch tag`;
@@ -110,8 +123,8 @@ export function materializeTask(raw: Record<string, unknown>, previous: PlannedT
     behaviors,
     taskType: previous?.taskType ?? "leaf",
     integrationSlot: previous?.integrationSlot ?? null,
-    contractIds: previous?.contractIds ?? [],
-    entityIds: previous?.entityIds ?? [],
+    contractIds,
+    entityIds,
     exports,
     consumes: previous?.consumes ?? [],
     checks,
@@ -132,6 +145,7 @@ export function applyValidatedPatch(
   plan: FeaturePlanDocument,
   response: Record<string, unknown> | undefined,
   removableTaskIds: readonly string[],
+  knownTaskIds?: ReadonlySet<string>,
 ): PatchedFeature | string {
   if (response === undefined) return "the response was not JSON";
   if ("schema" in response || "patch" in response) return "a repair must be { addTasks, changeTasks, removeTaskIds, reasons }, not a whole plan";
@@ -163,22 +177,37 @@ export function applyValidatedPatch(
   const removed = plan.tasks.filter((task) => !tasks.some((next) => next.id === task.id)).map((task) => task.id);
   for (const task of tasks) {
     if (task.dependsOn.includes(task.id)) return `task ${task.id} depends on itself`;
-    const missing = task.dependsOn.find((dependency) => !ids.has(dependency));
+    const missing = task.dependsOn.find((dependency) => !ids.has(dependency) && !(knownTaskIds?.has(dependency) === true));
     if (missing !== undefined) return `task ${task.id} depends on missing task ${missing}`;
     if (task.dependsOn.includes(plan.integration.id)) return `task ${task.id} cannot depend on the integration slot`;
   }
+  const rawIntegration = isRecord(merged.integration) ? merged.integration : null;
+  let nextIntegrationBase: PlannedTask = plan.integration;
+  if (rawIntegration !== null && (rawIntegration as unknown) !== (plan.integration as unknown)) {
+    const materializedIntegration = materializeTask(rawIntegration, plan.integration);
+    if (typeof materializedIntegration === "string") return materializedIntegration;
+    nextIntegrationBase = {
+      ...materializedIntegration,
+      id: plan.integration.id,
+      taskType: plan.integration.taskType,
+      integrationSlot: plan.integration.integrationSlot,
+    };
+  }
   const integration: PlannedTask = {
-    ...plan.integration,
+    ...nextIntegrationBase,
     dependsOn: [...new Set([...plan.integration.dependsOn.filter((id) => !removed.includes(id)), ...tasks.map((task) => task.id)])],
   };
   const integrationChanged = JSON.stringify(integration) !== JSON.stringify(plan.integration);
+  if (integrationChanged && !changedIds.includes(integration.id) && JSON.stringify(nextIntegrationBase) !== JSON.stringify(plan.integration)) {
+    changedIds.push(integration.id);
+  }
   try {
     for (const task of tasks) assertTaskBounds(task);
     assertDisjointWriteScopes([...tasks, integration]);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  if (changedIds.length === 0 && removed.length === 0) return "the patch changed nothing";
+  if (changedIds.length === 0 && removed.length === 0 && !integrationChanged) return "the patch changed nothing";
   return {
     plan: { ...plan, tasks, integration: integrationChanged ? integration : plan.integration },
     changedIds,

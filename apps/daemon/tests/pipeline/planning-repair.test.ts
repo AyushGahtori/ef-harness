@@ -15,7 +15,11 @@ import { requiredRouteFilesFor } from "../../src/pipeline/planning-stage-support
 import type { DevCompletedFeature } from "../../src/resume/checkpoint-store.js";
 import { addRealDependencies, completenessInputFor } from "../../src/pipeline/planning-plan-gate.js";
 import {
+  applyCapabilityCoverage,
+  applyContractProducers,
+  applyDeterministicG5Fixes,
   applyFeatureRepairPatch,
+  applyNonNextRouteCoverage,
   applyRouteAdapters,
   changedTaskIds,
   classifyFailure,
@@ -119,6 +123,15 @@ describe("route file adapter", () => {
     expect(failures.filter((failure) => failure.rule === "G2")).toEqual([]);
   });
 
+  it("adds no second writer when another feature already writes the route file", () => {
+    const route = { featureId: "F-Auth", kind: "page_route" as const, value: "/login" };
+    const other = plan("F-Shell", [task("shell-pages", { writeScope: [nextRouteFile(route)], files: [nextRouteFile(route)] })]);
+    const result = applyRouteAdapters([plan("F-Auth", [task("auth-handler")]), other], [route], "Next.js");
+    expect(result.added).toEqual([]);
+    const shared = applyRouteAdapters([plan("F-Auth", [task("a")]), plan("F-Home", [task("b")])], [route, { ...route, featureId: "F-Home" }], "Next.js");
+    expect(shared.added.map((item) => item.featureId)).toEqual(["F-Auth"]);
+  });
+
   it("fills Next.js route files from the feature names", () => {
     const files = requiredRouteFilesFor(
       { id: "F-Auth", names: [{ kind: "page_route", value: "/login" }] },
@@ -141,6 +154,84 @@ describe("route file adapter", () => {
       "Express",
     );
     expect(express.added).toEqual([]);
+  });
+});
+
+describe("contract producer repair (G1)", () => {
+  const contract = { id: "contract:auth-session", featureId: "F-Auth", route: "GET /api/auth/session", method: "GET", statuses: [] };
+
+  it("binds a contract to a task that already exercises its route", () => {
+    const base = plan("F-Auth", [
+      task("auth-session", {
+        checks: [
+          {
+            id: "session-check",
+            kind: "api",
+            requirementIds: [],
+            visibility: "visible",
+            entryPoint: "GET /api/auth/session",
+            example: { input: "{}", expected: "200", assertion: "expect(res.status).toBe(200);" },
+          },
+        ],
+      }),
+    ]);
+    const result = applyContractProducers([base], [contract]);
+    expect(result.added).toEqual([]);
+    expect(result.plans[0]?.tasks[0]?.contractIds).toContain(contract.id);
+    const failures = checkPlanCompleteness(
+      completenessInputFor({ plans: result.plans, contracts: [{ id: contract.id, featureId: contract.featureId }], routes: [] }),
+    );
+    expect(failures.filter((failure) => failure.rule === "G1")).toEqual([]);
+  });
+
+  it("adds a small producer task and wires it into the integration slot when no task covers it", () => {
+    const base = plan("F-Auth", [task("auth-login")]);
+    const result = applyContractProducers([base], [contract]);
+    expect(result.added).toHaveLength(1);
+    const added = result.plans[0]?.tasks.find((item) => item.id === result.added[0]?.taskId);
+    expect(added?.contractIds).toEqual([contract.id]);
+    expect(added?.checks[0]?.entryPoint).toBe("GET /api/auth/session");
+    expect(added?.files[0]).toMatch(/contracts\/auth-session\.ts$/);
+    expect(result.plans[0]?.integration.dependsOn).toContain(added?.id);
+    const failures = checkPlanCompleteness(
+      completenessInputFor({ plans: result.plans, contracts: [{ id: contract.id, featureId: contract.featureId }], routes: [] }),
+    );
+    expect(failures.filter((failure) => failure.rule === "G1")).toEqual([]);
+  });
+
+  it("leaves a contract that already has a producer alone and respects HTTP method when binding", () => {
+    const base = plan("F-Auth", [task("auth-session", { contractIds: [contract.id] })]);
+    const result = applyContractProducers([base], [contract]);
+    expect(result.added).toEqual([]);
+    expect(result.plans[0]?.tasks).toHaveLength(1);
+
+    const deleteOnly = plan("F-Tasks", [
+      task("delete-task", {
+        checks: [
+          {
+            id: "del-check",
+            kind: "api",
+            requirementIds: ["REQ-1"],
+            visibility: "visible",
+            entryPoint: "DELETE /local/tasks/:id",
+            example: { input: "{}", expected: "200", assertion: "expect(res.status).toBe(200);" },
+          },
+        ],
+      }),
+    ]);
+    const getContract = {
+      id: "contract:F-Tasks:GET-local-tasks-id",
+      featureId: "F-Tasks",
+      route: "GET /local/tasks/:id",
+      method: "GET",
+      statuses: [],
+    };
+    const methodResult = applyContractProducers([deleteOnly], [getContract]);
+    expect(methodResult.added).toHaveLength(1);
+    expect(methodResult.plans[0]?.tasks[0]?.contractIds).toEqual([]);
+    const created = methodResult.plans[0]?.tasks[1];
+    expect(created?.contractIds).toEqual([getContract.id]);
+    expect(created?.goal).not.toContain("contract:F-Tasks:");
   });
 });
 
@@ -512,6 +603,188 @@ describe("repair loop", () => {
       expect(result.changedIds).toEqual(["login-form"]);
       expect(result.plan.tasks[0]).toBe(before.tasks[0]);
       expect(result.plan.integration.dependsOn).toContain("login-form");
+    });
+
+    it("accepts a changeTasks entry for the integration slot and merges safe fields", () => {
+      const before = base();
+      const result = applyFeatureRepairPatch(
+        before,
+        {
+          addTasks: [newTask],
+          changeTasks: [{ id: before.integration.id, dependsOn: [] }],
+          reasons: ["add form, keep the integration slot wired"],
+        },
+        [g1],
+      );
+      if (typeof result === "string") throw new Error(result);
+      expect(result.plan.integration.dependsOn).toContain("login-form");
+      expect(result.plan.integration.id).toBe(before.integration.id);
+
+      const integrationOnly = applyFeatureRepairPatch(
+        before,
+        {
+          changeTasks: [{ id: before.integration.id, goal: "Wire login and session", contractIds: ["contract:auth"] }],
+          reasons: ["bind contract on integration"],
+        },
+        [g1],
+      );
+      if (typeof integrationOnly === "string") throw new Error(integrationOnly);
+      expect(integrationOnly.plan.integration.goal).toBe("Wire login and session");
+      expect(integrationOnly.plan.integration.contractIds).toEqual(["contract:auth"]);
+      expect(integrationOnly.changedIds).toContain(before.integration.id);
+    });
+
+    it("skips expensive LLM feature patches when deterministic repair already fixed G1 and G3 gaps", async () => {
+      const leafGroupTask = task("leafgroup-001", {
+        goal: "Implement rules from LEAFGROUP-001",
+        files: ["src/rules/leafgroup-001.ts"],
+        writeScope: ["src/rules/leafgroup-001.ts"],
+      });
+      const completedFeatures: Record<string, DevCompletedFeature> = {
+        "F-Rules": completed(plan("F-Rules", [leafGroupTask])),
+      };
+      const g3 = classifyFailure({
+        rule: "G3",
+        featureId: "F-Rules",
+        subject: "leafgroup-001",
+        message: "F-Rules G3: task leafgroup-001 contains LEAFGROUP.",
+      });
+      const g1Missing = classifyFailure({
+        rule: "G1",
+        featureId: "F-Rules",
+        subject: "contract:rules-check",
+        message: "F-Rules G1: contract contract:rules-check has no producer task.",
+      });
+      let patchFeatureCalls = 0;
+      const outcome = await repairPlanning({
+        completedFeatures,
+        initialGaps: [g3, g1Missing],
+        routes: [],
+        framework: "React",
+        contracts: [
+          {
+            id: "contract:rules-check",
+            featureId: "F-Rules",
+            title: "Rules check",
+            entryPoint: "src/rules/check.ts",
+            schemaName: "RulesCheck",
+            route: "GET /rules/check",
+            method: "GET",
+            requestType: "{}",
+            responseType: "{}",
+            consumers: [],
+          },
+        ],
+        hooks: {
+          recheck: async () => ({ blocking: [], all: [] }),
+          patchTask: async () => ({ authorCalls: 0 }),
+          patchFeature: async () => {
+            patchFeatureCalls += 1;
+            return { plannerCalls: 1, authorCalls: 0 };
+          },
+          spend: () => ({ known: true, firstPassMicroUsd: 100_000, repairMicroUsd: 0 }),
+          emit: () => undefined,
+        },
+      });
+      expect(outcome.stop).toBe("clear");
+      expect(patchFeatureCalls).toBe(0);
+    });
+
+    it("classifies G7, G8, and phase0 G6 as non-blocking warnings consistent with planning-plan-gate", () => {
+      const g7 = classifyFailure({
+        rule: "G7",
+        featureId: "phase0",
+        subject: "risk:R-1",
+        message: "R-1 has no named task",
+      });
+      const g8 = classifyFailure({
+        rule: "G8",
+        featureId: "phase0",
+        subject: "operations",
+        message: "phase0 G8: operations is missing backup, rollback.",
+      });
+      const phase0G6 = classifyFailure({
+        rule: "G6",
+        featureId: "phase0-foundation",
+        subject: "cap:unsubscribe",
+        message: "phase0-foundation G6: capability cap:unsubscribe has no task.",
+      });
+      expect(g7.blocking).toBe(false);
+      expect(g8.blocking).toBe(false);
+      expect(phase0G6.blocking).toBe(false);
+    });
+
+    it("deterministically covers route-less contracts (G1), non-Next routes (G2), bare G5 checks, and feature G6 capabilities", () => {
+      const base = plan("F-Storage", [
+        task("storage-core", {
+          exports: ["saveItem"],
+          files: ["src/storage/core.ts"],
+          checks: [
+            {
+              id: "bare-check",
+              kind: "unit",
+              requirementIds: ["REQ-1"],
+              visibility: "visible",
+              entryPoint: "saveitem",
+              example: { input: "{}", expected: '{"ok":true}', assertion: "ok" },
+            },
+            {
+              id: "unknown-check",
+              kind: "unit",
+              requirementIds: ["REQ-1"],
+              visibility: "visible",
+              entryPoint: "nonExistentHelper",
+              example: { input: "{}", expected: "ok", assertion: "ok" },
+            },
+          ],
+        }),
+      ]);
+
+      const nonNext = applyNonNextRouteCoverage(
+        [base],
+        [{ featureId: "F-Storage", kind: "page_route", value: "#/list" }],
+        "React",
+      );
+      expect(nonNext.bound).toHaveLength(1);
+
+      const routelessG1 = applyContractProducers(nonNext.plans, [
+        { id: "contract:local-journal", featureId: "F-Storage", route: "" },
+      ]);
+      expect(routelessG1.added).toHaveLength(1);
+      expect(routelessG1.plans[0]?.tasks.some((t) => t.contractIds.includes("contract:local-journal"))).toBe(true);
+
+      const g5 = applyDeterministicG5Fixes(routelessG1.plans);
+      expect(g5.fixedCount).toBe(2);
+      const fixedChecks = g5.plans[0]?.tasks[0]?.checks ?? [];
+      expect(fixedChecks.find((c) => c.id === "bare-check")?.entryPoint).toBe("saveItem");
+      expect(fixedChecks.find((c) => c.id === "unknown-check")?.entryPoint).toBe("src/storage/core.ts");
+
+      const g6 = applyCapabilityCoverage(g5.plans, [
+        { id: "cap:notifications", featureId: "F-Storage", keywords: ["notification"] },
+        { id: "cap:unsubscribe", featureId: "phase0-foundation", keywords: ["unsubscribe"] },
+      ]);
+      expect(g6.added).toHaveLength(1);
+      expect(g6.added[0]?.capabilityId).toBe("cap:notifications");
+
+      const remaining = checkPlanCompleteness(
+        completenessInputFor({
+          plans: g6.plans,
+          contracts: [{ id: "contract:local-journal", featureId: "F-Storage" }],
+          routes: [{ featureId: "F-Storage", kind: "page_route", value: "#/list" }],
+          framework: "React",
+          capabilities: [{ id: "cap:notifications", featureId: "F-Storage", keywords: ["notification"] }],
+        }),
+      );
+      expect(remaining).toEqual([]);
+    });
+
+    it("accepts a dependency on a known task in another feature but rejects an unknown one", () => {
+      const crossFeature = { ...newTask, dependsOn: ["redact-log"] };
+      const known = applyFeatureRepairPatch(base(), { addTasks: [crossFeature] }, [g1], new Set(["redact-log"]));
+      expect(typeof known).not.toBe("string");
+      const unknown = applyFeatureRepairPatch(base(), { addTasks: [crossFeature] }, [g1]);
+      expect(typeof unknown).toBe("string");
+      expect(unknown).toContain("depends on missing task redact-log");
     });
   });
 

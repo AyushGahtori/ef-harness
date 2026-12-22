@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 /**
  * In-memory live activity for the pre-coding and coding timeline.
  * High-frequency thinking deltas stay out of SQLite; only the buffer and an
@@ -302,13 +305,38 @@ function blankProject(): ProjectActivity {
 
 export class LiveActivityBuffer {
   private readonly projects = new Map<string, ProjectActivity>();
+  private readonly timelinePaths = new Map<string, string>();
   private readonly now: () => number;
 
   constructor(options: { readonly now?: () => number } = {}) {
     this.now = options.now ?? (() => Date.now());
   }
 
-  applyEvent(event: LiveActivityEvent): void {
+  /** Links a project's workspace so planning/architecture milestones persist and replay across restarts. */
+  attachProjectWorkspace(projectId: string, workspaceDir: string): void {
+    if (!projectId || !workspaceDir) return;
+    const timelinePath = path.join(workspaceDir, ".ef-harness", "activity-timeline.jsonl");
+    if (this.timelinePaths.get(projectId) === timelinePath) return;
+    this.timelinePaths.set(projectId, timelinePath);
+    try {
+      if (!fs.existsSync(timelinePath)) return;
+      const lines = fs.readFileSync(timelinePath, "utf8").split(/\r?\n/).filter((line) => line.trim().length > 0);
+      for (const line of lines.slice(-300)) {
+        try {
+          const parsed = JSON.parse(line) as LiveActivityEvent;
+          if (parsed && typeof parsed.type === "string" && parsed.payload && typeof parsed.payload === "object") {
+            this.applyEvent(parsed, true);
+          }
+        } catch {
+          // Skip malformed line.
+        }
+      }
+    } catch {
+      // Ignore unreadable timeline file.
+    }
+  }
+
+  applyEvent(event: LiveActivityEvent, fromDisk = false): void {
     const projectId = event.payload.projectId;
     if (projectId.length === 0) return;
     const project = this.project(projectId);
@@ -316,6 +344,17 @@ export class LiveActivityBuffer {
     else if (event.type === "model.thinking.delta") this.applyDelta(project, event.payload);
     else if (event.type === "model.thinking.completed") this.applyCompleted(project, event.payload);
     else this.applyFile(project, event.payload);
+    if (!fromDisk && event.type !== "model.thinking.delta") {
+      const timelinePath = this.timelinePaths.get(projectId);
+      if (timelinePath) {
+        try {
+          fs.mkdirSync(path.dirname(timelinePath), { recursive: true });
+          fs.appendFileSync(timelinePath, `${JSON.stringify(event)}\n`, "utf8");
+        } catch {
+          // Non-fatal disk write failure.
+        }
+      }
+    }
   }
 
   applyPipelineStage(payload: Record<string, unknown>): void {

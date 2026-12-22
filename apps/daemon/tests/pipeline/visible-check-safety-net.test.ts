@@ -142,7 +142,7 @@ describe("missing visible check safety net", () => {
     const covered = attachExportVisibleCheck(payload, planError);
     expect(covered).not.toBeNull();
     const checks = ((covered!.tasks as Record<string, unknown>[])[0]?.checks ?? []) as Record<string, unknown>[];
-    expect(checks.some((check) => check.entry_point === "listCities" && check.export_name === "listCities")).toBe(true);
+    expect(checks.some((check) => check.entry_point === `${ROOT}/cities.ts` && check.export_name === "listCities")).toBe(true);
     expect(() => validate(covered!)).not.toThrow();
   });
 

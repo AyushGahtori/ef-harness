@@ -56,8 +56,14 @@ export function renderGoldPlanPack(dir: string, input: GoldPlanInput): string[] 
   write(path.join(dir, "DECISIONS.md"), renderDecisions(plan.decisions));
   write(path.join(dir, "master-plan.md"), renderMasterPlanMd(plan, input.masterPlan));
   const diagramFiles = new Map(plan.diagrams.map((diagram) => [diagram.slug, diagram.source]));
-  write(path.join(diagrams, "context.mmd"), diagramFiles.get("context") ?? "flowchart LR\n  user --> app\n");
-  write(path.join(diagrams, "data-flow.mmd"), diagramFiles.get("data-flow") ?? "flowchart LR\n  app --> db\n");
+  write(
+    path.join(diagrams, "context.mmd"),
+    withDiagramTitle(diagramFiles.get("context") ?? fallbackContext(plan), "System context — actors and external boundaries"),
+  );
+  write(
+    path.join(diagrams, "data-flow.mmd"),
+    withDiagramTitle(diagramFiles.get("data-flow") ?? fallbackDataFlow(plan), "Data flow — primary user actions to stores"),
+  );
   // No stub: the file exists only when the architect drew one or an entity declares a state machine.
   const machineDiagram = diagramFiles.get("state-machine") ?? (hasStateMachineDiagram(plan) ? stateMachineDiagram(plan) : undefined);
   if (machineDiagram !== undefined) write(path.join(diagrams, "state-machine.mmd"), machineDiagram);
@@ -122,13 +128,110 @@ function renderDecisions(decisions: readonly { readonly id: string; readonly tit
 
 const MAX_DIAGRAM_LINES = 240;
 
-function overview(plan: ReturnType<typeof assembleGoldPlan>): string {
+const DIAGRAM_CLASS_DEFS = [
+  "  classDef core fill:#daeae4,stroke:#316d5b,color:#173b30,stroke-width:2px",
+  "  classDef contract fill:#e8eef7,stroke:#3b5f8a,color:#1a2d47",
+  "  classDef store fill:#fff1ce,stroke:#947333,color:#40300b",
+  "  classDef gate fill:#f6e2d3,stroke:#9e5324,color:#47220d,stroke-width:2px",
+] as const;
+
+function mermaidLabel(raw: string): string {
+  return raw.replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;").replace(/\r?\n/g, " ").trim();
+}
+
+function withDiagramTitle(source: string, title: string): string {
+  const trimmed = source.trim();
+  if (trimmed.startsWith("---\n") || trimmed.startsWith("---\r\n")) return `${trimmed}\n`;
+  return `---\ntitle: ${title}\n---\n${trimmed}\n`;
+}
+
+function humanContractLabel(contract: ReturnType<typeof assembleGoldPlan>["contracts"][number]): string {
+  if (contract.route && contract.route.trim().length > 0) return mermaidLabel(contract.route);
+  const short = contract.id.replace(/^contract:/i, "").replace(/^F-[^:]+:/i, "");
+  return mermaidLabel(short || contract.id);
+}
+
+function humanFeatureLabel(feature: ReturnType<typeof assembleGoldPlan>["features"][number]): string {
+  const title = feature.title.trim();
+  if (title.length > 0 && title !== feature.id) return mermaidLabel(title);
+  return mermaidLabel(feature.id.replace(/^F-/, ""));
+}
+
+function fallbackContext(plan: ReturnType<typeof assembleGoldPlan>): string {
+  const lines = ["flowchart LR", '  user(["User"]) -->|uses| app["Application"]'];
+  for (const entity of plan.entities.slice(0, 6)) {
+    lines.push(`  app -->|persists| ${safe(entity.table)}[("${mermaidLabel(entity.table)}")]`);
+  }
+  if (plan.entities.length === 0) lines.push('  app -->|persists| store[("Data store")]');
+  lines.push(...DIAGRAM_CLASS_DEFS, "  class app core");
+  return lines.join("\n") + "\n";
+}
+
+function fallbackDataFlow(plan: ReturnType<typeof assembleGoldPlan>): string {
   const lines = ["flowchart LR"];
-  const nodes: string[] = [];
+  const flow = plan.flows[0];
+  if (flow && flow.steps.length > 0) {
+    lines.push(`  subgraph FLOW["${mermaidLabel(flow.title)}"]`);
+    let prev = "";
+    for (const [index, step] of flow.steps.slice(0, 8).entries()) {
+      const nodeId = `S${String(index + 1)}`;
+      lines.push(`    ${nodeId}["${mermaidLabel(step.actor)}: ${mermaidLabel(step.action).slice(0, 60)}"]`);
+      if (prev.length > 0) lines.push(`    ${prev} -->|next| ${nodeId}`);
+      prev = nodeId;
+    }
+    lines.push("  end");
+    if (flow.failureModes.length > 0 && prev.length > 0) {
+      lines.push(`  ERR{"Validation or store failure"}`);
+      lines.push(`  ${prev} -.->|error envelope| ERR`);
+      lines.push(...DIAGRAM_CLASS_DEFS, "  class ERR gate");
+    } else {
+      lines.push(...DIAGRAM_CLASS_DEFS);
+    }
+  } else {
+    lines.push('  user(["User"]) -->|request| app["Application"] -->|read/write| store[("Data store")]');
+    lines.push(...DIAGRAM_CLASS_DEFS, "  class app core", "  class store store");
+  }
+  return lines.join("\n") + "\n";
+}
+
+function overview(plan: ReturnType<typeof assembleGoldPlan>): string {
+  const lines = [
+    "---",
+    "title: Architecture overview — features, contracts and data stores",
+    "---",
+    "flowchart LR",
+  ];
+  const featureNodeIds: string[] = [];
+  const entityNodeIds: string[] = [];
+  const contractNodeIds: string[] = [];
+  if (plan.features.length > 0) {
+    lines.push('  subgraph FEAT["Features"]');
+    for (const feature of plan.features) {
+      const id = safe(feature.id);
+      featureNodeIds.push(id);
+      lines.push(`    ${id}["${humanFeatureLabel(feature)}"]`);
+    }
+    lines.push("  end");
+  }
+  if (plan.entities.length > 0) {
+    lines.push('  subgraph DATA["Data stores"]');
+    for (const entity of plan.entities) {
+      const id = safe(entity.table);
+      entityNodeIds.push(id);
+      lines.push(`    ${id}[("${mermaidLabel(entity.table)}")]`);
+    }
+    lines.push("  end");
+  }
+  if (plan.contracts.length > 0) {
+    lines.push('  subgraph CTR["Contracts"]');
+    for (const contract of plan.contracts) {
+      const id = safe(contract.id);
+      contractNodeIds.push(id);
+      lines.push(`    ${id}{{"${humanContractLabel(contract)}"}}`);
+    }
+    lines.push("  end");
+  }
   const edges = new Set<string>();
-  for (const feature of plan.features) nodes.push(`  ${safe(feature.id)}["${feature.id}"]`);
-  for (const entity of plan.entities) nodes.push(`  ${safe(entity.table)}[("${entity.table}")]`);
-  for (const contract of plan.contracts) nodes.push(`  ${safe(contract.id)}{{"${contract.id}"}}`);
   const featureIds = new Set(plan.features.map((feature) => feature.id));
   for (const contract of plan.contracts) {
     if (featureIds.has(contract.producer)) edges.add(`  ${safe(contract.producer)} -->|produces| ${safe(contract.id)}`);
@@ -139,19 +242,35 @@ function overview(plan: ReturnType<typeof assembleGoldPlan>): string {
   for (const entity of plan.entities) {
     if (featureIds.has(entity.owner)) edges.add(`  ${safe(entity.owner)} -->|owns| ${safe(entity.table)}`);
   }
-  lines.push(...nodes, ...edges);
+  const styles: string[] = [...DIAGRAM_CLASS_DEFS];
+  if (featureNodeIds.length > 0) styles.push(`  class ${featureNodeIds.join(",")} core`);
+  if (entityNodeIds.length > 0) styles.push(`  class ${entityNodeIds.join(",")} store`);
+  if (contractNodeIds.length > 0) styles.push(`  class ${contractNodeIds.join(",")} contract`);
+  const edgeBudget = Math.max(0, MAX_DIAGRAM_LINES - lines.length - styles.length);
+  lines.push(...[...edges].slice(0, edgeBudget), ...styles);
   return capLines(lines).join("\n") + "\n";
 }
 
 function dependency(plan: ReturnType<typeof assembleGoldPlan>): string {
-  const lines = ["flowchart LR"];
+  const lines = [
+    "---",
+    "title: Build dependency graph by wave",
+    "---",
+    "flowchart LR",
+  ];
   const byId = new Map(plan.tasks.map((task) => [task.id, task]));
   const node = (id: string): string => `T${safe(id)}`;
   const waves = [...new Set(plan.tasks.map((task) => task.wave))].sort((a, b) => a - b);
+  const gateNodeIds: string[] = [];
+  const foundationNodeIds: string[] = [];
   for (const wave of waves) {
-    lines.push(`  subgraph wave${String(wave)}["Wave ${String(wave)}"]`);
+    const waveLabel = wave === 0 ? "Phase 0 · Foundation" : `Wave ${String(wave)}`;
+    lines.push(`  subgraph wave${String(wave)}["${waveLabel}"]`);
     for (const task of plan.tasks.filter((item) => item.wave === wave)) {
-      lines.push(`    ${node(task.id)}["${String(task.number ?? 0).padStart(3, "0")} ${task.id}"]`);
+      const id = node(task.id);
+      if (task.type === "feature_integration" || task.type === "completion") gateNodeIds.push(id);
+      else if (task.type === "phase0") foundationNodeIds.push(id);
+      lines.push(`    ${id}["${String(task.number ?? 0).padStart(3, "0")} ${mermaidLabel(task.id)}"]`);
     }
     lines.push("  end");
   }
@@ -164,8 +283,12 @@ function dependency(plan: ReturnType<typeof assembleGoldPlan>): string {
       (parent.featureId === task.featureId ? within : cross).push(`  ${node(dep)} --> ${node(task.id)}`);
     }
   }
+  const styles: string[] = [...DIAGRAM_CLASS_DEFS];
+  if (gateNodeIds.length > 0) styles.push(`  class ${gateNodeIds.join(",")} gate`);
+  if (foundationNodeIds.length > 0) styles.push(`  class ${foundationNodeIds.join(",")} core`);
   // Cross-feature edges are the point of the graph, so they are kept first when space runs out.
-  lines.push(...cross, ...within);
+  const edgeBudget = Math.max(0, MAX_DIAGRAM_LINES - lines.length - styles.length);
+  lines.push(...[...cross, ...within].slice(0, edgeBudget), ...styles);
   return capLines(lines).join("\n") + "\n";
 }
 

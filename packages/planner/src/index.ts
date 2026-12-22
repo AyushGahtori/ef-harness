@@ -581,6 +581,8 @@ export type {
 } from "./master-plan/index.js";
 export {
   FeaturePlanDatabase,
+  materialize,
+  RelationsToEdgesNormalizer,
   FeaturePlanError,
   FeaturePlanningSession,
   HiddenCheckPoolStore,
@@ -601,13 +603,14 @@ export {
   MAX_BEHAVIORS,
   buildArchitectureContextView,
   expandRequirementIds,
-  rememberRequirementGroup,
-  snapshotRequirementGroups,
+  RequirementGroupRegistry,
   stampRequirementGroups,
+  isSharedRegistryFile,
   taskHasRunnableCheck,
   assertDisjointWriteScopes,
   assertTaskBounds,
   routeMatches,
+  withoutGroupIds,
 } from "./feature-plan/index.js";
 export type {
   ArchitectureContext,
@@ -627,7 +630,7 @@ export type {
   SealReceipt,
 } from "./feature-plan/index.js";
 export { DeterministicGraphCompiler, persistCompiledGraph, TraceabilitySqlGate } from "./graph-compiler/index.js";
-export { checkPlanCompleteness, entryPointKind, expectsProse, isNextjs, nextRouteFile } from "./graph-compiler/plan-completeness-gate.js";
+export { checkPlanCompleteness, entryPointKind, expectsProse, isNextjs, nextRouteFile, nonNextRouteCovered } from "./graph-compiler/plan-completeness-gate.js";
 export { capabilitiesFromDecisions, CAPABILITY_KEYWORDS } from "./graph-compiler/capabilities.js";
 export type { CapabilityNode } from "./graph-compiler/capabilities.js";
 export { createKitchenAppWavePlan } from "./graph-compiler/kitchen-plan.js";
@@ -1288,3 +1291,6 @@ export type {
   TaskContextPacket,
   TaskDetail,
 } from "./task-author/index.js";
+export type { WiringNeed } from "./feature-plan/index.js";
+export type { GoldPlanInput } from "./views-export/index.js";
+export * from "./design-docs/index.js";

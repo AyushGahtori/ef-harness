@@ -15,6 +15,8 @@ export interface ClarifyRequest {
 export interface ClarifyResponse {
   readonly text: string;
   readonly options: readonly QuestionOption[];
+  /** True when no model wrote it: the text is the stock wording. */
+  readonly fallback?: boolean;
 }
 
 /**
@@ -37,7 +39,7 @@ export class DeterministicClarifyRephraser implements ClarifyPort {
     if (text === request.previousText.trim()) {
       text = `${text} Pick one option.`;
     }
-    return { text, options: request.options };
+    return { text, options: request.options, fallback: true };
   }
 }
 
@@ -140,7 +142,12 @@ export class AntiNagGuard {
     question: CatalogQuestion,
     covered: readonly CriterionState[],
     criterionIds: readonly string[],
-    optionsInput: { readonly quotes?: readonly string[]; readonly forceRephrase?: boolean } = {},
+    optionsInput: {
+      readonly quotes?: readonly string[];
+      readonly forceRephrase?: boolean;
+      /** A question shown for the first time keeps its own wording when no model can reword it. */
+      readonly keepOriginalOnFailure?: boolean;
+    } = {},
   ): Promise<NagAdjustment> {
     const context = buildAdjustmentContext(question, covered, criterionIds);
     let text = question.text;
@@ -162,9 +169,12 @@ export class AntiNagGuard {
         : isAsyncClarifyPort(this.clarify)
           ? await this.clarify.rephraseAsync(request)
           : this.clarify.rephrase(request);
-      text = ensureDistinctRephrase(response.text, question.text, context.label);
-      options = [...response.options];
-      rephrased = true;
+      const neverAsked = context.skipCount === 0 && !context.ambiguous;
+      if (!(response.fallback === true && optionsInput.keepOriginalOnFailure === true && neverAsked)) {
+        text = ensureDistinctRephrase(response.text, question.text, context.label);
+        options = [...response.options];
+        rephrased = true;
+      }
     }
 
     return finalizeAdjustment(text, options, rephrased, context.skipCount, context.mustAsk);

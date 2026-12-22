@@ -1,0 +1,87 @@
+// covers: AREA-PLAN — tasks and dependencies added after the feature planner saved its plan reach the records a build reads
+import { describe, expect, it } from "vitest";
+import { bindKnowledgeGraph, openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
+import { FeaturePlanDatabase, type FeaturePlanDocument, type PlannedTask } from "@ef-harness/planner";
+import { tempDir } from "@ef-harness/test-kit";
+import { recordPlannedTasks } from "../../src/pipeline/planning-task-records.js";
+
+function task(id: string, dependsOn: readonly string[] = []): PlannedTask {
+  return {
+    id,
+    goal: `Build ${id}`,
+    level: "Junior",
+    writeScope: [`src/${id}.ts`],
+    files: [`src/${id}.ts`],
+    touches: [],
+    requirementIds: ["REQ-NOT-RECORDED"],
+    dependsOn: [...dependsOn],
+    behaviors: [`${id} works`],
+    taskType: "leaf",
+    contractIds: [],
+    entityIds: [],
+    checks: [],
+  };
+}
+
+function plan(tasks: readonly PlannedTask[], integrationDependsOn: readonly string[]): FeaturePlanDocument {
+  return {
+    featureId: "F-Shell",
+    tasks,
+    integration: { ...task("shell-integration", integrationDependsOn), taskType: "feature_integration" },
+    journeyCheck: { id: "J-shell", kind: "api", requirementIds: [], visibility: "visible", entryPoint: "GET /", example: { input: "", expected: "200", assertion: "" } },
+  } as unknown as FeaturePlanDocument;
+}
+
+function seeded(): { state: ProjectStateDb; records: FeaturePlanDatabase } {
+  const state = openProjectStateDb({ rootDir: tempDir("task-records"), projectId: "proj-task-records" });
+  bindKnowledgeGraph(state).commitChangeSet({
+    origin: "planner",
+    author: "seed",
+    summary: "feature",
+    nodes: [{ op: "create", id: "F-Shell", kind: "feature", title: "Shell", text: "Shell", status: "active", fields: {} }],
+    edges: [],
+  });
+  return { state, records: FeaturePlanDatabase.fromState(state) };
+}
+
+const rows = (state: ProjectStateDb, sql: string): string[] => (state.writer.all(sql) as readonly { value: string }[]).map((row) => row.value).sort();
+const buildable = (state: ProjectStateDb): string[] =>
+  rows(state, "SELECT tr.task AS value FROM task_runtime tr JOIN nodes n ON n.id = tr.task WHERE n.kind = 'task' AND n.status = 'active'");
+const order = (state: ProjectStateDb): string[] =>
+  rows(state, "SELECT src || ' after ' || dst AS value FROM edges WHERE type = 'depends_on' AND valid_to_rev IS NULL");
+
+describe("recordPlannedTasks", () => {
+  it("records a task and dependencies added after the first save, and nothing twice", () => {
+    const { state, records } = seeded();
+    try {
+      recordPlannedTasks(state, records, [plan([task("shell-nav")], ["shell-nav"])], []);
+      expect(buildable(state)).toEqual(["shell-integration", "shell-nav"]);
+
+      // A repair adds a page: the wiring task and the integration task now wait for it.
+      const repaired = [plan([task("shell-nav", ["list-page"]), task("list-page")], ["shell-nav", "list-page"])];
+      const second = recordPlannedTasks(state, records, repaired, []);
+      expect(second).toEqual({ added: ["list-page"], dependencies: 2, replaced: [] });
+      expect(buildable(state)).toEqual(["list-page", "shell-integration", "shell-nav"]);
+      expect(order(state)).toEqual(["shell-integration after list-page", "shell-integration after shell-nav", "shell-nav after list-page"]);
+
+      expect(recordPlannedTasks(state, records, repaired, [])).toEqual({ added: [], dependencies: 0, replaced: [] });
+    } finally {
+      state.close();
+    }
+  });
+
+  it("drops the old record of a task that was given a new id, so it is not built twice", () => {
+    const { state, records } = seeded();
+    try {
+      recordPlannedTasks(state, records, [plan([task("shell-leaf-1")], ["shell-leaf-1"])], []);
+
+      const renamed = [plan([task("shell-nav")], ["shell-nav"])];
+      const result = recordPlannedTasks(state, records, renamed, [{ from: "shell-leaf-1", to: "shell-nav" }]);
+      expect(result.replaced).toEqual(["shell-leaf-1"]);
+      expect(buildable(state)).toEqual(["shell-integration", "shell-nav"]);
+      expect(order(state)).toEqual(["shell-integration after shell-nav"]);
+    } finally {
+      state.close();
+    }
+  });
+});

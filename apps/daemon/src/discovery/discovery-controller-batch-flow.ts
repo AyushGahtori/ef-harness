@@ -586,6 +586,7 @@ export async function refreshVisibleQuestionCard(
       const adjusted = await guard.adjustAsync(catalogQuestion, [primaryState], criterionIds, {
         ...(quotes.length > 0 ? { quotes } : {}),
         forceRephrase: true,
+        keepOriginalOnFailure: true,
       });
       questionText = adjusted.text;
       options = adjusted.options;

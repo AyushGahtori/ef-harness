@@ -1,5 +1,6 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
+import { checkoutForChecks } from "./project-setup.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
 import { stackOverviewOf } from "./stack-overview.js";
@@ -53,6 +54,15 @@ import {
   limitBrief,
 } from "./build-coordinator-support.js";
 
+/** Maps plan level labels (`Junior`, `Mid`, `Senior`, `Principal`) to settings keys (`L1`, `L2`, `L3`) (B6). */
+export function normalizeCrewLevel(level: string): "L1" | "L2" | "L3" {
+  const normalized = level.trim().toLowerCase();
+  if (normalized === "l1" || normalized === "junior") return "L1";
+  if (normalized === "l2" || normalized === "mid" || normalized === "middle") return "L2";
+  if (normalized === "l3" || normalized === "senior" || normalized === "principal") return "L3";
+  return "L2";
+}
+
 /** The model, effort and relay credentials one coding attempt runs on. */
 export async function attemptConnection(
   self: BuildCoordinator,
@@ -73,7 +83,7 @@ export async function attemptConnection(
         )
       : null;
   // The developer's choice for this task level wins, then the Workers model from EF settings, then the built-in policy.
-  const chosen = self.crew.levels?.[task.level as "L1" | "L2" | "L3"];
+  const chosen = self.crew.levels?.[normalizeCrewLevel(task.level)];
   const picked = chosen?.model ?? workerRoleModel(self) ?? workerPolicy?.model;
   // Without an API key only an app subscription model can be reached.
   const workerModel =
@@ -640,7 +650,7 @@ export async function runSingleTask(
       let baseSlot = "";
       let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
       try {
-        baseSlot = await git.checkout(baseCommitSha, `base-${task.taskId}-${attemptId}`);
+        baseSlot = await checkoutForChecks(self, runtime, git, baseCommitSha, `base-${task.taskId}-${attemptId}`);
         verdict = await proveRedBeforeGreen({
           checks: plan.checks,
           runner: sandbox.runner,
@@ -882,11 +892,17 @@ export function resolveAcceptancePlan(
     };
   }
   try {
+    const isIntegration =
+      task.taskId.includes("integration") ||
+      task.taskId.toUpperCase().startsWith("FI-");
     const plan = collectAcceptancePlan({
       stateDb: runtime.stateDb,
       taskId: task.taskId,
       featureId: task.featureId,
       requirementIds: task.implementsRequirementIds,
+      writeScope: task.writeScope,
+      taskType: isIntegration ? "feature_integration" : "leaf",
+      phase: "task",
     });
     self.emit([
       {

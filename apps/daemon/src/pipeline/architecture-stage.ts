@@ -91,6 +91,12 @@ export interface ArchitectureStageOptions {
   readonly flightRecorder?: FlightRecorder;
   /** Largest architect input in characters; longer input has its record texts shortened (never dropped). */
   readonly inputBudgetChars?: number;
+  /**
+   * Skip the `narrative-writer@1` LLM pass after locking the skeleton. Set by the pipeline orchestrator
+   * when `PlanningStage.authorDesignDocs` will author the full design documents from the final plan,
+   * avoiding 6–10 redundant prose calls whose output is overwritten on ARCHITECTURE.md.
+   */
+  readonly skipNarrativeDocs?: boolean;
 }
 
 export interface ArchitectureStageInput {
@@ -218,6 +224,7 @@ export class ArchitectureStage {
   private readonly onPipelineActivity: PipelineActivitySink | undefined;
   private readonly flightRecorder: FlightRecorder | undefined;
   private readonly inputBudgetChars: number;
+  private readonly skipNarrativeDocs: boolean;
 
   constructor(options: ArchitectureStageOptions) {
     this.stateDb = options.stateDb;
@@ -232,6 +239,7 @@ export class ArchitectureStage {
     this.onPipelineActivity = options.onPipelineActivity;
     this.flightRecorder = options.flightRecorder;
     this.inputBudgetChars = options.inputBudgetChars ?? envBudget() ?? DEFAULT_ARCHITECT_INPUT_BUDGET_CHARS;
+    this.skipNarrativeDocs = options.skipNarrativeDocs ?? false;
   }
 
   async run(input: ArchitectureStageInput = {}): Promise<ArchitectureStageResult> {
@@ -404,7 +412,12 @@ export class ArchitectureStage {
         this.onPipelineActivity?.({ stage: "architecture", kind: "step", text: kind.length > 0 ? `Drew the ${kind} diagram` : "Drew a diagram" });
       }
 
-      if (input.model === undefined && this.defaultModel === undefined && this.modelGateway !== undefined) {
+      if (
+        !this.skipNarrativeDocs &&
+        input.model === undefined &&
+        this.defaultModel === undefined &&
+        this.modelGateway !== undefined
+      ) {
         await this.writeNarrativeDocs(revisionId, synthesis.lastDraftRaw);
       }
 
@@ -914,9 +927,23 @@ export class ArchitectureStage {
           ownerRole?: string;
         }
     > = [];
-    for (const node of nodes) {
+    const seenNodeIds = new Set<string>();
+    const claimedNames = new Set<string>();
+    // Primary owners (features, entities, arch_nodes) claim logical names before secondary contract nodes.
+    const orderedNodes = [
+      ...nodes.filter((node) => node.kind !== "contract"),
+      ...nodes.filter((node) => node.kind === "contract"),
+    ];
+    for (const node of orderedNodes) {
       if (!VALID_NODE_KINDS.has(node.kind)) continue;
-      const fields = sanitizeFieldsForStateDb(node.fields);
+      if (seenNodeIds.has(node.id)) {
+        this.onLog?.("warn", "architecture.persist.duplicate_node_dropped", { nodeId: node.id, kind: node.kind });
+        continue;
+      }
+      seenNodeIds.add(node.id);
+      const fields = sanitizeFieldsForStateDb(node.fields, claimedNames, (kind, value) => {
+        this.onLog?.("warn", "architecture.persist.duplicate_name_dropped", { nodeId: node.id, kind, value });
+      });
       const ownerRole = typeof node.fields.owner === "string" ? node.fields.owner : undefined;
       const shared = {
         id: node.id,
@@ -936,7 +963,12 @@ export class ArchitectureStage {
       }
     }
 
-    const knownIds = new Set<string>([...existingById.keys(), ...nodeMutations.map((node) => node.id)]);
+    const knownIds = new Set<string>([
+      ...[...existingById.values()]
+        .filter((row) => row.status === "active" && !supersedeNodeIds.has(row.id))
+        .map((row) => row.id),
+      ...nodeMutations.map((node) => node.id),
+    ]);
     const activeEdges = new Set(readCurrentEdges(this.stateDb).map((edge) => `${edge.src}\u0000${edge.type}\u0000${edge.dst}`));
     const edgeMutations: Array<{ op: "create"; src: string; type: string; dst: string }> = [];
     for (const edge of edges) {
@@ -1088,10 +1120,33 @@ function isCanvasArchitectureNode(node: SystemArchGraphNode): boolean {
   return node.kind === "decision" && node.fields.adr === true;
 }
 
-function sanitizeFieldsForStateDb(fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+function sanitizeFieldsForStateDb(
+  fields: Readonly<Record<string, unknown>>,
+  claimedNames?: Set<string>,
+  onDuplicateName?: (kind: string, value: string) => void,
+): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
     if (key === "depends_on" || key === "implements" || key === "verifies" || key === "consumes") {
+      continue;
+    }
+    if (key === "names" && Array.isArray(value)) {
+      const uniqueNames: Array<Record<string, unknown>> = [];
+      for (const entry of value) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const record = entry as Record<string, unknown>;
+        const kind = typeof record.kind === "string" ? record.kind.trim() : "";
+        const val = typeof record.value === "string" ? record.value.trim() : "";
+        if (kind.length === 0 || val.length === 0) continue;
+        const logicalKey = nameKey(kind, val);
+        if (claimedNames?.has(logicalKey)) {
+          onDuplicateName?.(kind, val);
+          continue;
+        }
+        claimedNames?.add(logicalKey);
+        uniqueNames.push({ ...record, kind, value: val });
+      }
+      if (uniqueNames.length > 0) next.names = uniqueNames;
       continue;
     }
     next[key] = value;

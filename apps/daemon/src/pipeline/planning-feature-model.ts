@@ -659,6 +659,7 @@ export async function authorTaskDetails(
     }
     const kg = bindKnowledgeGraph(self.stateDb);
     const nodeById = new Map(nodes.map((node) => [node.id, node] as const));
+    const worldTaskById = new Map(world.tasks.map((task) => [task.id, task] as const));
     // Each task is stored the moment it is authored, so a retry after a stall or a stop never pays for it again.
     const persisted = new Set<string>();
     const authorInput: Parameters<typeof authorTasks>[0] & {
@@ -675,44 +676,106 @@ export async function authorTaskDetails(
         // A cancelled run writes nothing: its late results are dropped, not stored.
         if (options.signal?.aborted) return;
         const node = nodeById.get(task.taskId);
-        if (node === undefined || node.kind === "contract" || node.kind === "entity") return;
+        if (node !== undefined) {
+          if (node.kind === "contract" || node.kind === "entity") return;
+          kg.commitChangeSet({
+            origin: "planner",
+            author: "task-author@1",
+            summary: `task detail for ${task.taskId}`,
+            nodes: [
+              {
+                op: "update",
+                id: node.id,
+                class: "compatible",
+                fields: { ...node.fields, detail: task.detail, detail_basis: task.basis, detail_hash: task.hash },
+              },
+            ],
+          });
+          persisted.add(task.taskId);
+          draftFiles(self.workspaceDir).task({ id: task.taskId, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, task.detail as DraftTaskDetail);
+          return;
+        }
+        const worldTask = worldTaskById.get(task.taskId);
+        if (worldTask === undefined) return;
         kg.commitChangeSet({
           origin: "planner",
           author: "task-author@1",
           summary: `task detail for ${task.taskId}`,
           nodes: [
             {
-              op: "update",
-              id: node.id,
-              class: "compatible",
-              fields: { ...node.fields, detail: task.detail, detail_basis: task.basis, detail_hash: task.hash },
+              op: "create",
+              id: worldTask.id,
+              kind: "task",
+              title: worldTask.title,
+              text: worldTask.goal,
+              status: "active",
+              fields: {
+                feature: worldTask.featureId,
+                write_scope: [...worldTask.writeScope],
+                detail: task.detail,
+                detail_basis: task.basis,
+                detail_hash: task.hash,
+              },
             },
           ],
         });
         persisted.add(task.taskId);
-        draftFiles(self.workspaceDir).task({ id: task.taskId, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, task.detail as DraftTaskDetail);
+        draftFiles(self.workspaceDir).task({ id: worldTask.id, title: worldTask.title, featureId: worldTask.featureId || "project" }, task.detail as DraftTaskDetail);
       },
     };
     const authored = await authorTasks(options.signal !== undefined ? { ...authorInput, signal: options.signal } : authorInput);
-    const mutations: Array<{
-      op: "update";
-      id: string;
-      class: "compatible";
-      fields: Record<string, unknown>;
-    }> = [];
-    for (const node of nodes) {
-      const result = authored.get(node.id);
-      if (result === undefined || node.kind === "contract" || node.kind === "entity") continue;
-      // Tasks reused from a stored detail never reach onAuthored, so every page is written here too (unchanged ones are skipped).
-      draftFiles(self.workspaceDir).task({ id: node.id, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, result.detail as DraftTaskDetail);
-      if (result.cached && node.fields.detail_hash === result.hash) continue;
-      if (persisted.has(node.id)) continue;
+    const mutations: Array<
+      | {
+          op: "update";
+          id: string;
+          class: "compatible";
+          fields: Record<string, unknown>;
+        }
+      | {
+          op: "create";
+          id: string;
+          kind: "task";
+          title: string;
+          text: string;
+          status: "active";
+          fields: Record<string, unknown>;
+        }
+    > = [];
+    for (const [taskId, result] of authored) {
+      const node = nodeById.get(taskId);
+      if (node !== undefined) {
+        if (node.kind === "contract" || node.kind === "entity") continue;
+        // Tasks reused from a stored detail never reach onAuthored, so every page is written here too (unchanged ones are skipped).
+        draftFiles(self.workspaceDir).task({ id: node.id, title: node.title, featureId: typeof node.fields.feature === "string" ? node.fields.feature : "project" }, result.detail as DraftTaskDetail);
+        if (result.cached && node.fields.detail_hash === result.hash) continue;
+        if (persisted.has(node.id)) continue;
+        mutations.push({
+          op: "update",
+          id: node.id,
+          class: "compatible",
+          fields: {
+            ...node.fields,
+            detail: result.detail,
+            detail_basis: result.basis,
+            detail_hash: result.hash,
+          },
+        });
+        continue;
+      }
+      const worldTask = worldTaskById.get(taskId);
+      if (worldTask === undefined) continue;
+      draftFiles(self.workspaceDir).task({ id: worldTask.id, title: worldTask.title, featureId: worldTask.featureId || "project" }, result.detail as DraftTaskDetail);
+      if (persisted.has(taskId)) continue;
       mutations.push({
-        op: "update",
-        id: node.id,
-        class: "compatible",
+        op: "create",
+        id: worldTask.id,
+        kind: "task",
+        title: worldTask.title,
+        text: worldTask.goal,
+        status: "active",
         fields: {
-          ...node.fields,
+          feature: worldTask.featureId,
+          write_scope: [...worldTask.writeScope],
           detail: result.detail,
           detail_basis: result.basis,
           detail_hash: result.hash,

@@ -155,7 +155,13 @@ export async function synthesizeSingleWaveArchitecture(
     const tags = [
       ...(feature.tags ?? (surface === "api" ? ["route"] : ["interactive_ui", "form_input"])),
     ];
-    const screenRoute = feature.routeHints?.[0] ?? `/${slug}`;
+    const rawRouteHint = feature.routeHints?.[0]?.trim().replace(/^#/, "").split(/\s+/)[0] ?? "";
+    const screenRoute =
+      rawRouteHint.length > 0
+        ? rawRouteHint.startsWith("/")
+          ? rawRouteHint
+          : `/${rawRouteHint}`
+        : `/${slug}`;
     const screens: readonly unknown[] =
       feature.screens && feature.screens.length > 0
         ? [...feature.screens]

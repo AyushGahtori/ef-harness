@@ -7,6 +7,7 @@ import {
   FeaturePlanDatabase,
   FeaturePlanError,
   FeaturePlanningSession,
+  RequirementGroupRegistry,
   MasterPlanOrchestrator,
   PaperworkBudgetEnvelopeAllocator,
   Phase0RecipeGenerator,
@@ -36,7 +37,6 @@ import {
   DEFAULT_ROSTER,
   defaultWaveTokenBudget,
   resolveLeafTaskBound,
-  resolvePlanningDeadlineMs,
   sha256Hex,
   toPlannerRequirementInput,
   toSafeMicroUsd,
@@ -74,6 +74,15 @@ import {
   readFeatureRoutes,
   splitCompleteness,
 } from "./planning-plan-gate.js";
+import { dedupeIntegrationTaskIds, repairLeafGroupTasks } from "./planning-plan-normalize.js";
+import { recordPlannedTasks } from "./planning-task-records.js";
+import {
+  applyCapabilityCoverage,
+  applyContractProducers,
+  applyDeterministicG5Fixes,
+  applyNonNextRouteCoverage,
+  applyRouteAdapters,
+} from "./planning-repair.js";
 
 export async function run(
   self: PlanningStage,
@@ -365,6 +374,7 @@ export async function run(
   // Group ids are planner-internal: they never replace a requirement spec, they only let one leaf
   // task implement several specs. The member map restores per-requirement traceability below.
   const memberIdsByRequirementGroup = new Map<string, readonly string[]>();
+  const groupRegistry = new RequirementGroupRegistry();
   const allocateRequirementGroupId = createRequirementGroupIdAllocator(
     new Set([
       ...input.features.map((feature) => feature.id),
@@ -405,7 +415,7 @@ export async function run(
               leaf.requirements.map((requirement) => requirement.id),
             );
             return toPlannerRequirementInput(
-              toGroupedRequirement(feature, groupId, index + 1, featureLeaves.length, leaf),
+              toGroupedRequirement(feature, groupId, index + 1, featureLeaves.length, leaf, groupRegistry),
               feature,
             );
           });
@@ -473,6 +483,7 @@ export async function run(
               },
               architectureContext,
               requirements: reqs,
+              requirementGroups: groupRegistry.records(feature.id),
               contracts,
               entities,
               roster: DEFAULT_ROSTER,
@@ -604,8 +615,99 @@ export async function run(
   }
 
   if (signal.aborted) return cancelled();
+  // Ids changed below, so the old record of each can be dropped.
+  const renamedTasks: { from: string; to: string }[] = [];
   {
-    // A task that links no requirement would fail the traceability gate. Link it to what it already serves, before anything is authored.
+    // Feature plans are written without knowing the other feature plans. Keep their integration task ids unique
+    // before the graph compiles; a colliding id is reported later as duplicate_task_id and is not a completeness gap.
+    const normalized = dedupeIntegrationTaskIds(featurePlans);
+    if (normalized.renames.length > 0) {
+      featurePlans.splice(0, featurePlans.length, ...normalized.plans);
+      for (const rename of normalized.renames) {
+        const plan = featurePlans.find((item) => item.featureId === rename.featureId);
+        if (plan !== undefined) {
+          self.writeFeaturePlanFile(plan.featureId, plan);
+          const cached = input.cachedPlanning?.completedFeatures?.[plan.featureId];
+          const brief =
+            cached?.workerBriefs.find(([taskId]) => taskId === rename.from)?.[1] ??
+            workerBriefsByTask.get(rename.from);
+          if (brief !== undefined) workerBriefsByTask.set(rename.to, brief as WorkerBrief);
+          if (cached !== undefined && !self.featureFallbackIds.has(plan.featureId)) {
+            input.onFeatureCompleted?.(plan.featureId, {
+              ...cached,
+              featurePlan: plan,
+              workerBriefs: cached.workerBriefs.map(([taskId, wb]) =>
+                taskId === rename.from ? ([rename.to, wb] as const) : ([taskId, wb] as const),
+              ),
+            });
+          }
+        }
+      }
+      renamedTasks.push(...normalized.renames);
+      self.onLog?.("warn", "planning.integration_ids.deduped", { renames: normalized.renames });
+    }
+  }
+  // Pre-gate deterministic normalization: close mechanical G1/G2/G3/G4/G5/G6 gaps at $0 cost BEFORE
+  // compilation, completeness checking, and task authoring. This prevents repair-loop churn and keeps
+  // task detail_hash stable across resumes (zero ping-pong re-authoring).
+  const stackFramework = frameworkFromStack(architectureFacts.stack.map((item) => item.name));
+  const activeContracts = (input.contracts ?? []).filter((contract) => wave1Ids.has(contract.featureId));
+  const activeRoutes = readFeatureRoutes(self.stateDb).filter((route) => wave1Ids.has(route.featureId));
+  const activeCapabilities = readCapabilities(self.stateDb, new Set(featurePlans.map((plan) => plan.featureId)));
+  const canRepairLeafGroups =
+    self.modelGateway !== undefined ||
+    input.featureModel !== undefined ||
+    self.defaultFeatureModel !== undefined ||
+    self.allowDeterministicFallback;
+  const planFingerprintBefore = new Map(featurePlans.map((plan) => [plan.featureId, JSON.stringify(plan)] as const));
+  {
+    if (canRepairLeafGroups) {
+      const leafRepaired = repairLeafGroupTasks(featurePlans);
+      // The plans can change with no rename: a group id in a behavior or a check is taken out in place.
+      featurePlans.splice(0, featurePlans.length, ...leafRepaired.plans);
+      if (leafRepaired.renames.length > 0) {
+        renamedTasks.push(...leafRepaired.renames);
+        for (const rename of leafRepaired.renames) {
+          const brief = workerBriefsByTask.get(rename.from);
+          if (brief !== undefined) workerBriefsByTask.set(rename.to, brief);
+        }
+        self.onLog?.("info", "planning.leaf_groups.repaired", { count: leafRepaired.renames.length });
+      }
+    }
+
+    const routed = applyRouteAdapters(featurePlans, activeRoutes, stackFramework);
+    if (routed.added.length > 0) {
+      featurePlans.splice(0, featurePlans.length, ...routed.plans);
+      self.onLog?.("info", "planning.route_adapters.added", { count: routed.added.length });
+    }
+
+    const nonNextRouted = applyNonNextRouteCoverage(featurePlans, activeRoutes, stackFramework);
+    if (nonNextRouted.bound.length > 0) {
+      featurePlans.splice(0, featurePlans.length, ...nonNextRouted.plans);
+      self.onLog?.("info", "planning.non_next_routes.bound", { count: nonNextRouted.bound.length });
+    }
+
+    const produced = applyContractProducers(featurePlans, activeContracts);
+    if (produced.added.length > 0) {
+      featurePlans.splice(0, featurePlans.length, ...produced.plans);
+      self.onLog?.("info", "planning.contract_producers.added", { count: produced.added.length });
+    } else {
+      featurePlans.splice(0, featurePlans.length, ...produced.plans);
+    }
+
+    const g5Fixed = applyDeterministicG5Fixes(featurePlans);
+    if (g5Fixed.fixedCount > 0) {
+      featurePlans.splice(0, featurePlans.length, ...g5Fixed.plans);
+      self.onLog?.("info", "planning.g5_checks.normalized", { count: g5Fixed.fixedCount });
+    }
+
+    const capCovered = applyCapabilityCoverage(featurePlans, activeCapabilities);
+    if (capCovered.added.length > 0) {
+      featurePlans.splice(0, featurePlans.length, ...capCovered.plans);
+      self.onLog?.("info", "planning.capabilities.covered", { count: capCovered.added.length });
+    }
+
+    // A task that links no requirement would fail the traceability gate. Link it to what it already serves.
     const linked = repairRequirementLinks(featurePlans);
     if (linked.repaired.length > 0) {
       self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: `Fixing ${String(linked.repaired.length)} tasks that had no requirement` });
@@ -614,19 +716,40 @@ export async function run(
         tasks: linked.repaired.map((item) => ({ featureId: item.featureId, taskId: item.taskId, requirementIds: item.requirementIds })),
       });
     }
+
+    // WP9: a consumed export becomes a real dependency on the task that owns it. Run BEFORE gates and BEFORE
+    // task authoring so dependency edges are canonical on pass 1 and detail_hash never ping-pongs on resume.
+    const dependencies = addRealDependencies(featurePlans);
+    featurePlans.splice(0, featurePlans.length, ...dependencies.plans);
+    if (dependencies.added.length > 0) self.onLog?.("info", "planning.real_dependencies.added", { count: dependencies.added.length });
+    if (dependencies.cycles.length > 0) {
+      self.onLog?.("warn", "planning.real_dependencies.cycle_skipped", { edges: dependencies.cycles.slice(0, 50) });
+    }
+    if (dependencies.unowned.length > 0) {
+      self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: completenessWarningText("G4", dependencies.unowned.length) });
+      self.onLog?.("warn", "planning.real_dependencies.unowned", { items: dependencies.unowned.slice(0, 50) });
+    }
+
+    // Persist any normalized feature plan back to its file & checkpoint so resumes load the canonical graph.
+    for (const plan of featurePlans) {
+      if (planFingerprintBefore.get(plan.featureId) === JSON.stringify(plan)) continue;
+      self.writeFeaturePlanFile(plan.featureId, plan);
+      const cached = input.cachedPlanning?.completedFeatures?.[plan.featureId];
+      if (cached !== undefined && !self.featureFallbackIds.has(plan.featureId)) {
+        const liveIds = new Set([...plan.tasks, plan.integration].map((task) => task.id));
+        input.onFeatureCompleted?.(plan.featureId, {
+          ...cached,
+          featurePlan: plan,
+          workerBriefs: cached.workerBriefs.filter(([taskId]) => liveIds.has(taskId)),
+        });
+      }
+    }
   }
   self.restoreFeatureEdges(preservedFeatureEdges);
-
-  // Task author: runs once the feature plans are committed and before the graph compiles.
-  if (input.skipTaskAuthor !== true) {
-    if (signal.aborted) return cancelled();
-    await startAuthorTaskDetailsForStage(self, () =>
-      self.authorTaskDetails(featurePlans, masterPlan, {
-        useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
-        parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
-        signal,
-      }),
-    );
+  // Before the slice graph is read: a task the repairs added needs its record to get a brief and to be built.
+  const records = recordPlannedTasks(self.stateDb, featureDb, featurePlans, renamedTasks);
+  if (records.added.length + records.dependencies + records.replaced.length > 0) {
+    self.onLog?.("info", "planning.task_records.synced", { added: records.added, dependencies: records.dependencies, replaced: records.replaced });
   }
 
   if (self.deadlineReached(deadlineAt)) {
@@ -638,20 +761,6 @@ export async function run(
       planningDeadlineMs,
       stage: "before the traceability gate; the plan is not yet proven traceable",
     });
-  }
-
-  // WP9: a consumed export becomes a real dependency on the task that owns it. An edge that would close a cycle is skipped and logged.
-  {
-    const dependencies = addRealDependencies(featurePlans);
-    featurePlans.splice(0, featurePlans.length, ...dependencies.plans);
-    if (dependencies.added.length > 0) self.onLog?.("info", "planning.real_dependencies.added", { count: dependencies.added.length });
-    if (dependencies.cycles.length > 0) {
-      self.onLog?.("warn", "planning.real_dependencies.cycle_skipped", { edges: dependencies.cycles.slice(0, 50) });
-    }
-    if (dependencies.unowned.length > 0) {
-      self.onPipelineActivity?.({ stage: "planning", kind: "check", status: "done", text: completenessWarningText("G4", dependencies.unowned.length) });
-      self.onLog?.("warn", "planning.real_dependencies.unowned", { items: dependencies.unowned.slice(0, 50) });
-    }
   }
 
   const omittedChecks = new Set(input.omitChecksForRequirementIds ?? []);
@@ -716,15 +825,15 @@ export async function run(
     visibleCheckCount: compilationInput.checks.filter((c) => c.visibility === "visible").length,
   };
 
-  // WP8: every page, endpoint, contract and task the plan names must be carried by a task. G1/G2/G3/G6 stop the run; G4/G5 only warn.
+  // WP8: every page, endpoint, contract and task the plan names must be carried by a task. G1/G2/G3 and feature-owned G6 stop; G4/G5/G7/G8 and phase0 gaps warn.
   const completenessSplit = splitCompleteness(
     checkPlanCompleteness(
       completenessInputFor({
         plans: featurePlans,
-        contracts: (input.contracts ?? []).map((contract) => ({ id: contract.id, featureId: contract.featureId })),
-        routes: readFeatureRoutes(self.stateDb),
-        framework: frameworkFromStack(architectureFacts.stack.map((item) => item.name)),
-        capabilities: readCapabilities(self.stateDb),
+        contracts: activeContracts.map((contract) => ({ id: contract.id, featureId: contract.featureId })),
+        routes: activeRoutes,
+        framework: stackFramework,
+        capabilities: activeCapabilities,
         ...readArchitectGate(self.stateDb),
       }),
     ),
@@ -820,6 +929,19 @@ export async function run(
       errors: [...new Set(errorMessages)],
       ...(finalOutcome !== null ? { completeness: finalOutcome } : {}),
     };
+  }
+
+  // Task author: runs ONLY AFTER the traceability, compiler, and completeness gates pass on the canonical
+  // normalized graph. Rejected or repair-pass runs spend zero task-author tokens.
+  if (input.skipTaskAuthor !== true) {
+    if (signal.aborted) return cancelled();
+    await startAuthorTaskDetailsForStage(self, () =>
+      self.authorTaskDetails(featurePlans, masterPlan, {
+        useModel: input.featureModel === undefined && self.defaultFeatureModel === undefined,
+        parallelism: Math.max(1, Math.min(parallelism.providerSlots, parallelism.hardwareSlots)),
+        signal,
+      }),
+    );
   }
 
   const sliceGraphBase = self.readSliceGraphBase(planEpoch);

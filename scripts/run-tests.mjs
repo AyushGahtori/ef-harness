@@ -33,7 +33,7 @@ const VITEST_BIN = path.join(path.dirname(require.resolve("vitest/package.json")
 
 /** Weight for a file with no recorded time yet (ms). Chosen near the fast-tier average so new files still spread out. */
 const UNKNOWN_FILE_MS = 5_000;
-const SKIP_DIRS = new Set(["node_modules", "dist", ".git", "test-results"]);
+const SKIP_DIRS = new Set(["opencode", "node_modules", "dist", ".git", "test-results"]);
 const TEST_FILE = {
   fast: /\.test\.(ts|tsx|mjs)$/,
   system: /\.system\.test\.(ts|tsx|mjs)$/,

@@ -71,12 +71,16 @@ export function isOpenCard(card: QuestionCard | null | undefined): card is Quest
   return !!card && card.status !== "answered" && card.status !== "superseded" && card.questions.length > 0;
 }
 
-/** harnessd writes some options as "short label — consequence". The form wants a short label and a description. */
+/**
+ * harnessd writes some options as "short label — consequence" or "short label (A consequence sentence.)". The form wants a
+ * short label and a description.
+ */
 export function splitOptionText(text: string): { label: string; description: string } {
   const trimmed = text.trim();
   const dash = trimmed.search(/\s[—–]\s/);
-  const head = dash > 0 ? trimmed.slice(0, dash).trim() : trimmed;
-  const tail = dash > 0 ? trimmed.slice(dash).replace(/^\s[—–]\s/, "").replace(/\s*\(Recommended\)\s*$/, "").trim() : "";
+  const sentence = dash > 0 ? null : /^(.+?)\s\(([^()]+\.)\)$/.exec(trimmed);
+  const head = sentence ? sentence[1]! : dash > 0 ? trimmed.slice(0, dash).trim() : trimmed;
+  const tail = sentence ? sentence[2]! : dash > 0 ? trimmed.slice(dash).replace(/^\s[—–]\s/, "").replace(/\s*\(Recommended\)\s*$/, "").trim() : "";
   if (head.length <= LABEL_MAX) return { label: head, description: tail };
   return { label: clip(head, LABEL_MAX), description: trimmed };
 }

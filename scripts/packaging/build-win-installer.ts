@@ -27,6 +27,8 @@ import { hasAuthenticodeCredentials, signPeFiles } from "./lib/signing.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { buildFusionNsisInclude } from "./lib/nsis-fusion.mjs";
 // @ts-expect-error plain ESM helper shared with the other packaging scripts
+import { generateUpdateFeed } from "./generate-update-feed.mjs";
+// @ts-expect-error plain ESM helper shared with the other packaging scripts
 import { buildInstallHelperNsis, buildUninstallNsis, UNINSTALL_HELPER } from "./lib/nsis-uninstall.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -36,25 +38,24 @@ const option = (name: string) => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const APP = path.resolve(option("--app") ?? path.join(REPO, "..", "ef-harness-app"));
+// EF Harness has one version, in the root package.json. A release is the tag v<version>.
+// EF_E2E_APP_VERSION is for a local update test only: a second build whose version a localhost feed advertises.
+const VERSION: string = process.env.EF_E2E_APP_VERSION ?? JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8")).version;
 const OUT = path.resolve(option("--out") ?? path.join(REPO, "dist", "win-installer"));
 const BASELINE = args.includes("--baseline");
 // Task 01's finished ef-cli. When set, the installer ships this binary instead of rebuilding packages/cli.
 const CLI_OVERRIDE = option("--cli") ?? process.env.EF_CLI_PATH;
 
-// The desktop adopts the background service only when this string equals the version compiled into ef-cli.exe.
-// A --cli binary can be a different build than packages/cli/package.json, so the shipped file follows the binary.
+// The desktop adopts the background service only when this string equals the version compiled into ef-cli.exe,
+// so ef-cli.version is written from what the binary itself reports.
 function shippedCliVersion(binary: string): string {
-  const fromPackage = String(JSON.parse(readFileSync(path.join(CLI_DIR, "package.json"), "utf8")).version);
-  if (!CLI_OVERRIDE) return fromPackage;
   const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 60_000, windowsHide: true });
   const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
   const match = text.match(/v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/);
   if (result.status !== 0 || !match?.[1]) {
     throw new Error(`could not read the version from ${binary}: ${text.trim() || result.error?.message || "no output"}`);
   }
-  if (match[1] !== fromPackage) {
-    console.log(`ef-cli.version: binary reports ${match[1]}; clone package.json says ${fromPackage}; shipping ${match[1]}`);
-  }
+  console.log(`ef-cli.version: ${match[1]}`);
   return match[1];
 }
 
@@ -62,6 +63,13 @@ const DESKTOP = path.join(APP, "packages", "desktop");
 const RESOURCES = path.join(DESKTOP, "resources");
 const CLI_DIR = path.join(APP, "packages", "cli", "dist", "cli-windows-x64");
 const CLI_EXE = path.join(CLI_DIR, "bin", "ef-cli.exe");
+// The installed package's name. It names the updater's download folder, which must not be stock OpenCode's.
+const PACKAGE_NAME = "ef-harness-desktop";
+// The installed app updates from this repository's GitHub releases, never from the app's own OpenCode feed.
+// For a local update test only, EF_E2E_FEED_URL points it at a localhost feed instead.
+const UPDATE_FEED = process.env.EF_E2E_FEED_URL
+  ? { provider: "generic", url: process.env.EF_E2E_FEED_URL, channel: "latest", useMultipleRangeRequest: false }
+  : { provider: "github", owner: "ayushgahtori", repo: "ef-harness" };
 const UNPACKED_OUT = path.join(OUT, "build");
 const UNPACKED = path.join(UNPACKED_OUT, "win-unpacked");
 const BASELINE_OUT = path.join(OUT, "baseline");
@@ -111,8 +119,8 @@ function step(label: string, message: string) {
   console.log(`\n[${label}] ${message}`);
 }
 
-function run(command: string, commandArgs: string[], cwd?: string) {
-  const result = spawnSync(command, commandArgs, { cwd, stdio: "inherit", windowsHide: true });
+function run(command: string, commandArgs: string[], cwd?: string, env: Record<string, string> = {}) {
+  const result = spawnSync(command, commandArgs, { cwd, stdio: "inherit", windowsHide: true, env: { ...process.env, ...env } });
   if (result.status !== 0) {
     throw new Error(`${command} ${commandArgs.join(" ")} exited with ${result.status ?? result.signal}`);
   }
@@ -161,9 +169,10 @@ async function main() {
   run("node", [path.join(REPO, "scripts", "opencode-fork", "verify-patches.mjs"), "--target", APP]);
 
   step("2/8", "Make sure the bundled CLI is built from the current patched clone");
-  // The CLI is rebuilt when it is missing or older than the patch receipt, so the installer never ships a stale binary.
-  // --cli / EF_CLI_PATH ships a finished binary (task 01) and does not rebuild it.
-  const receipt = path.join(APP, ".ef-fork-patches.json");
+  // The CLI is built every time, so the installer never ships a stale binary. It is a release-channel build, which
+  // gives the installed app its own service file and port, apart from a run from source. Its version carries EF's,
+  // so after an update the app replaces the service that is still running instead of adopting it.
+  // --cli / EF_CLI_PATH ships a finished binary (task 01) instead.
   if (CLI_OVERRIDE) {
     const override = path.resolve(CLI_OVERRIDE);
     if (!existsSync(override)) throw new Error(`--cli binary not found: ${override}`);
@@ -171,11 +180,11 @@ async function main() {
     copyFileSync(override, CLI_EXE);
     console.log(`using ef-cli.exe from ${override}`);
   } else {
-    const cliStale = !existsSync(CLI_EXE) || (existsSync(receipt) && statSync(CLI_EXE).mtimeMs < statSync(receipt).mtimeMs);
-    if (cliStale) {
-      console.log("ef-cli.exe is missing or older than the patch receipt; rebuilding it with script/build.ts --single");
-      run("bun", ["run", "script/build.ts", "--single"], path.join(APP, "packages", "cli"));
-    }
+    const base = JSON.parse(readFileSync(path.join(APP, "packages", "cli", "package.json"), "utf8")).version;
+    run("bun", ["run", "script/build.ts", "--single"], path.join(APP, "packages", "cli"), {
+      OPENCODE_CHANNEL: "latest",
+      OPENCODE_VERSION: `${base}+ef.${VERSION}`,
+    });
   }
   if (!existsSync(CLI_EXE)) throw new Error(`CLI build did not produce ${CLI_EXE}`);
 
@@ -203,7 +212,8 @@ async function main() {
   try {
     step("5/8", "Build the Electron bundles (electron-vite) and check them");
     run("bun", ["./script/copy-icons.ts", "prod"], DESKTOP);
-    run("bun", ["x", "electron-vite", "build"], DESKTOP);
+    // Without this the window code is built as the "dev" channel and the installed app uses the dev app's data folder.
+    run("bun", ["x", "electron-vite", "build"], DESKTOP, { OPENCODE_CHANNEL: "prod" });
     const { verifyBundles } = await import(pathToFileURL(path.join(DESKTOP, "script", "verify-bundles.ts")).href);
     await verifyBundles(path.join(DESKTOP, "out"));
 
@@ -287,15 +297,11 @@ async function main() {
         extraMetadata: {
           ...fresh.extraMetadata,
           author: { name: "EF Harness" },
-          // E2e only: a lower or higher app version so a localhost feed can advertise the other one.
-          ...(process.env.EF_E2E_APP_VERSION ? { version: process.env.EF_E2E_APP_VERSION } : {}),
+          name: PACKAGE_NAME,
+          version: VERSION,
         },
         copyright: "Copyright © 2026 EF Harness",
-        // The clone's publish URL is the upstream OpenCode feed. The unsigned installer must not embed it.
-        // Local auto-update test only: EF_E2E_FEED_URL points app-update.yml at a localhost feed.
-        publish: process.env.EF_E2E_FEED_URL
-          ? { provider: "generic", url: process.env.EF_E2E_FEED_URL, channel: "latest", useMultipleRangeRequest: false }
-          : null,
+        publish: UPDATE_FEED,
         files: [...fresh.files, ...EXCLUDED_FROM_ASAR],
         extraResources,
         nsis: { ...fresh.nsis, include: NSIS_INCLUDE, artifactName: "EF-Harness-Setup.exe" },
@@ -321,6 +327,15 @@ async function main() {
       config: modifiedConfig(UNPACKED_OUT),
     });
     if (signed) signPeFiles(findPortableExecutables(UNPACKED));
+    // electron-builder writes app-update.yml only when one run both packs the app and builds the installer. These are
+    // two runs, so it is written here. Without it the installed app never checks for updates.
+    writeFileSync(
+      path.join(UNPACKED, "resources", "app-update.yml"),
+      Object.entries({ ...UPDATE_FEED, updaterCacheDirName: `${PACKAGE_NAME}-updater` })
+        .map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`)
+        .join(""),
+      "utf8",
+    );
 
     step("8/8", "Build the NSIS installer from the unpacked app and sign it if a certificate is configured");
     await build({
@@ -334,6 +349,10 @@ async function main() {
     if (!existsSync(builtInstaller)) throw new Error(`NSIS build produced no installer at ${builtInstaller}`);
     if (signed) signPeFiles([builtInstaller]);
     copyFileSync(builtInstaller, INSTALLER);
+    // A release holds the installer, its blockmap (so an update downloads only what changed) and latest.yml, which
+    // the installed app reads. latest.yml is written here, after signing, so its checksum matches the shipped file.
+    copyFileSync(`${builtInstaller}.blockmap`, `${INSTALLER}.blockmap`);
+    generateUpdateFeed({ version: VERSION, artifacts: [INSTALLER], outputDir: OUT });
 
     const report = {
       signed,

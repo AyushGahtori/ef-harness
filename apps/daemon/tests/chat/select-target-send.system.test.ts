@@ -72,7 +72,8 @@ beforeAll(async () => {
   });
   await daemon.hello();
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ef-select-ws-"));
-  await daemon.call("project.open", { workspaceDir: workspace });
+  // An empty folder that was never a project is created, not opened.
+  await daemon.call("project.create", { workspaceDir: workspace, title: "Select target" });
 });
 
 afterAll(async () => {

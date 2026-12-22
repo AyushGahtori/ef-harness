@@ -2,9 +2,11 @@
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import floorPlanText from "../../assets/office/floorplan-v1.tmj";
-import { createDaemonCanvasSlot, type DaemonCanvasSlot } from "../canvas/graph/daemon-architecture-repo.js";
-import { renderDiagramsSection } from "../canvas/graph/canvas-surface.js";
-import { ReactFlowCanvasView } from "../canvas/graph/react-flow-canvas-view.js";
+import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
+import { CanvasApp, type CanvasConnectionStatus, type CanvasRpcReply } from "../canvas/CanvasApp.js";
+import { DashboardShell } from "../dashboard/DashboardShell.js";
+import type { DashboardProjectRow } from "../dashboard/types.js";
+import type { CliRunLogEntry } from "../dashboard/ConnectionsPanel.js";
 import { MemoryShellThemePort } from "../office/renderer/local-ports.js";
 import { OfficePixiViewport } from "../office/renderer/office-pixi-viewport.js";
 import { TiledFloorPlanLoader } from "../office/renderer/tiled-floor-plan-loader.js";
@@ -12,7 +14,8 @@ import { previewPartition } from "../preview/host/partition.js";
 import { POINT_TO_FIX_PICKER_INJECTION_SCRIPT } from "../preview/point-to-fix/injection-script.js";
 import { isEfPickResultMessage } from "../preview/point-to-fix/pick-message.js";
 import type { EfPickResultMessage } from "../preview/point-to-fix/types.js";
-import type { DaemonEvent, DaemonView } from "../shell/types.js";
+import type { CenterTabId, DaemonEvent, DaemonView } from "../shell/types.js";
+import { isCenterTabId } from "../shell/types.js";
 import { createArchitectureRefresh, type ArchitectureRefresh } from "./architecture-refresh.js";
 
 export interface LiveSurfaceShell {
@@ -21,6 +24,7 @@ export interface LiveSurfaceShell {
     subscribeEvents?(listener: (event: DaemonEvent) => void): () => void;
     store?: { view(): DaemonView };
   };
+  activate?(command: string): void;
   dispatchCanvasRpc?(method: string, params: Record<string, unknown>): void;
   sendPointToFix?(input: {
     readonly instruction: string;
@@ -31,10 +35,22 @@ export interface LiveSurfaceShell {
   }): boolean;
 }
 
+interface MountedDashboardState {
+  readonly container: HTMLElement;
+  readonly root: Root;
+  activeTab: CenterTabId;
+  latestCanvasReply: CanvasRpcReply | null;
+  canvasStatus: CanvasConnectionStatus;
+  projects: readonly DashboardProjectRow[];
+  pendingTimer: ReturnType<typeof setTimeout> | null;
+  lastRenderMs: number;
+}
+
 interface MountedCanvasState {
   readonly container: HTMLElement;
   readonly root: Root;
-  readonly slot: DaemonCanvasSlot;
+  latestReply: CanvasRpcReply | null;
+  status: CanvasConnectionStatus;
 }
 
 interface MountedOfficeState {
@@ -51,12 +67,53 @@ interface MountedPreviewState {
 }
 
 export class LiveSurfaceMounter {
+  private dashboardState: MountedDashboardState | null = null;
   private canvasState: MountedCanvasState | null = null;
   private officeState: MountedOfficeState | null = null;
   private previewState: MountedPreviewState | null = null;
   private unsubscribeDaemon: (() => void) | null = null;
   private unsubscribeEvents: (() => void) | null = null;
   private architectureRefresh: ArchitectureRefresh | null = null;
+  private readonly pendingConnectionRpcs = new Map<string, Array<(body: unknown) => void>>();
+  private readonly liveCliRuns = new Map<string, CliRunLogEntry>();
+  private liveCliLogsSnapshot: readonly CliRunLogEntry[] = [];
+  private lastProjectsFingerprint = "";
+
+  private readonly boundOnSelectTab = (tab: CenterTabId): void => {
+    const state = this.dashboardState;
+    if (!state) return;
+    state.activeTab = tab;
+    if (tab === "canvas") {
+      this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
+    } else if (tab === "projects") {
+      this.shell.activate?.("projects:refresh");
+    }
+    this.scheduleDashboardRender(true);
+  };
+
+  private readonly boundOnCommand = (command: string): void => {
+    this.shell.activate?.(command);
+  };
+
+  private readonly boundOnDispatchCanvasRpc = (method: string, params: Record<string, unknown>): void => {
+    if (this.dashboardState && method === "canvas.architecture.snapshot") {
+      this.dashboardState.canvasStatus = "updating";
+    }
+    this.shell.dispatchCanvasRpc?.(method, params);
+  };
+
+  private readonly boundOnSendPointToFix = (input: {
+    readonly instruction: string;
+    readonly target: string;
+    readonly selector?: string;
+    readonly efSource?: string | null;
+    readonly route?: string;
+  }): boolean => this.shell.sendPointToFix?.(input) ?? false;
+
+  private readonly boundCallConnectionsRpc = (
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<unknown> => this.callConnectionsRpc(method, params ?? {});
 
   constructor(private readonly shell: LiveSurfaceShell) {
     this.unsubscribeDaemon = shell.daemon.subscribe(() => {
@@ -65,12 +122,13 @@ export class LiveSurfaceMounter {
     this.architectureRefresh = createArchitectureRefresh({
       shownProjectId: () => this.shownProjectId(),
       refresh: () => {
-        if (this.canvasState) this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
+        if (this.canvasState || this.dashboardState) this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
       },
     });
     this.unsubscribeEvents =
       shell.daemon.subscribeEvents?.((event) => {
         this.architectureRefresh?.handle(event);
+        this.handleCliStreamEvent(event);
       }) ?? null;
   }
 
@@ -83,10 +141,55 @@ export class LiveSurfaceMounter {
 
   mountInto(root: HTMLElement): void {
     if (typeof root.querySelector !== "function") return;
+    const hadDashboard = this.dashboardState !== null;
+    this.mountDashboard(root);
     this.mountCanvas(root);
     this.mountOffice(root);
     this.mountPreview(root);
-    this.syncLiveState();
+    if (!hadDashboard || !this.dashboardState) {
+      this.syncLiveState();
+    }
+  }
+
+  handleProjectsSummary(body: unknown): void {
+    if (!body || typeof body !== "object") return;
+    const raw = (body as { projects?: unknown }).projects;
+    if (!Array.isArray(raw)) return;
+    const rows: DashboardProjectRow[] = raw
+      .filter((item): item is Record<string, unknown> => item !== null && typeof item === "object")
+      .map((item) => ({
+        projectId: String(item.projectId ?? item.id ?? ""),
+        title: String(item.title ?? item.name ?? item.projectId ?? "Project"),
+        workspaceDir: String(item.workspaceDir ?? ""),
+        phase: typeof item.phase === "string" && item.phase.length > 0 ? item.phase : "Discovery",
+        activeWorkers:
+          typeof item.workers === "number"
+            ? item.workers
+            : typeof item.activeWorkers === "number"
+              ? item.activeWorkers
+              : 0,
+        building: item.building === true,
+        foreground: item.foreground === true,
+        needsYou: typeof item.needsYou === "number" ? item.needsYou : 0,
+        needsYouReasons: Array.isArray(item.needsYouReasons) ? item.needsYouReasons.map(String) : [],
+        spentMicroUsd: typeof item.spentMicroUsd === "number" ? item.spentMicroUsd : 0,
+        lastActivityMs:
+          typeof item.lastActivityAt === "number"
+            ? item.lastActivityAt
+            : typeof item.lastActivityMs === "number"
+              ? item.lastActivityMs
+              : 0,
+        paused: item.paused === true,
+      }));
+    const fingerprint = JSON.stringify(rows);
+    if (fingerprint === this.lastProjectsFingerprint) return;
+    this.lastProjectsFingerprint = fingerprint;
+    if (this.dashboardState) {
+      this.dashboardState.projects = rows;
+      if (this.dashboardState.activeTab === "projects" || this.dashboardState.activeTab === "diagnostics") {
+        this.scheduleDashboardRender(true);
+      }
+    }
   }
 
   togglePointToFix(): boolean {
@@ -102,6 +205,112 @@ export class LiveSurfaceMounter {
     return this.previewState.pickerActive;
   }
 
+  handleConnectionsRpcResult(method: string, body: unknown): void {
+    const queue = this.pendingConnectionRpcs.get(method);
+    const resolver = queue?.shift();
+    if (resolver) resolver(body);
+  }
+
+  private callConnectionsRpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const queue = this.pendingConnectionRpcs.get(method) ?? [];
+      const timer = setTimeout(() => {
+        const idx = queue.indexOf(done);
+        if (idx >= 0) queue.splice(idx, 1);
+        reject(new Error(`RPC ${method} timed out after 60s`));
+      }, 60_000);
+      const done = (body: unknown): void => {
+        clearTimeout(timer);
+        if (
+          body &&
+          typeof body === "object" &&
+          typeof (body as { code?: unknown }).code === "number" &&
+          typeof (body as { message?: unknown }).message === "string"
+        ) {
+          reject(new Error(String((body as { message: string }).message)));
+          return;
+        }
+        resolve(body);
+      };
+      queue.push(done);
+      this.pendingConnectionRpcs.set(method, queue);
+      this.shell.dispatchCanvasRpc?.(method, params);
+    });
+  }
+
+  private handleCliStreamEvent(event: DaemonEvent): void {
+    if (event.type !== "cli.run.started" && event.type !== "cli.output.chunk" && event.type !== "cli.run.finished") {
+      return;
+    }
+    const p = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
+    const runId = typeof p.runId === "string" ? p.runId : "";
+    if (!runId) return;
+    if (event.type === "cli.run.started") {
+      this.liveCliRuns.set(runId, {
+        runId,
+        cliId: String(p.cliId ?? "cli"),
+        stage: String(p.stage ?? "turn"),
+        role: String(p.role ?? "agent"),
+        model: String(p.model ?? "default"),
+        effort: String(p.effort ?? "high"),
+        commandDisplay: String(p.commandDisplay ?? ""),
+        startedAt: typeof p.startedAt === "number" ? p.startedAt : Date.now(),
+        finishedAt: null,
+        elapsedMs: 0,
+        status: "running",
+        exitCode: null,
+        failureClass: null,
+        failureHint: null,
+        outputLines: [],
+        totalBytes: 0,
+      });
+    } else if (event.type === "cli.output.chunk") {
+      const prev = this.liveCliRuns.get(runId);
+      if (prev) {
+        const added = Array.isArray(p.lines) ? p.lines.filter((x): x is string => typeof x === "string") : [];
+        this.liveCliRuns.set(runId, {
+          ...prev,
+          outputLines: [...prev.outputLines, ...added].slice(-160),
+          totalBytes: typeof p.totalBytes === "number" ? p.totalBytes : prev.totalBytes,
+          elapsedMs: typeof p.elapsedMs === "number" ? p.elapsedMs : prev.elapsedMs,
+        });
+      }
+    } else if (event.type === "cli.run.finished") {
+      const prev = this.liveCliRuns.get(runId);
+      if (prev) {
+        this.liveCliRuns.set(runId, {
+          ...prev,
+          status: p.status === "completed" ? "completed" : "failed",
+          exitCode: typeof p.exitCode === "number" ? p.exitCode : null,
+          elapsedMs: typeof p.elapsedMs === "number" ? p.elapsedMs : Date.now() - prev.startedAt,
+          finishedAt: Date.now(),
+          failureClass: typeof p.failureClass === "string" ? p.failureClass : null,
+          failureHint: typeof p.failureHint === "string" ? p.failureHint : null,
+        });
+      }
+    }
+    this.liveCliLogsSnapshot = [...this.liveCliRuns.values()];
+    if (this.dashboardState?.activeTab === "connections") {
+      this.scheduleDashboardRender(false);
+    }
+  }
+
+  handleCanvasRpcResult(method: string, body: unknown): void {
+    if (!method.startsWith("canvas.")) return;
+    const reply: CanvasRpcReply = { method, body, receivedAt: Date.now() };
+    if (this.dashboardState) {
+      if (method === "canvas.architecture.snapshot") this.dashboardState.canvasStatus = "up_to_date";
+      this.dashboardState.latestCanvasReply = reply;
+      this.scheduleDashboardRender(true);
+    }
+    if (!this.canvasState) return;
+    if (method === "canvas.architecture.snapshot") {
+      this.canvasState.status = "up_to_date";
+    }
+    this.canvasState.latestReply = reply;
+    this.renderCanvas();
+  }
+
   dispose(): void {
     this.unsubscribeDaemon?.();
     this.unsubscribeDaemon = null;
@@ -109,12 +318,101 @@ export class LiveSurfaceMounter {
     this.unsubscribeEvents = null;
     this.architectureRefresh?.dispose();
     this.architectureRefresh = null;
-    this.canvasState?.slot.canvas.dispose();
+    if (this.dashboardState?.pendingTimer) clearTimeout(this.dashboardState.pendingTimer);
+    this.dashboardState?.root.unmount();
+    this.dashboardState = null;
     this.canvasState?.root.unmount();
     this.canvasState = null;
     this.officeState?.viewport.destroy();
     this.officeState = null;
     this.previewState = null;
+  }
+
+  private mountDashboard(root: HTMLElement): void {
+    const slot = root.querySelector<HTMLElement>('[data-preserve-slot="ef-unified-dashboard"]');
+    if (!slot) return;
+    const requestedTab = slot.dataset.dashboardTab ?? "canvas";
+    const initialTab: CenterTabId = isCenterTabId(requestedTab) ? requestedTab : "canvas";
+    if (this.dashboardState && slot !== this.dashboardState.container) {
+      slot.replaceWith(this.dashboardState.container);
+      this.scheduleDashboardRender(false);
+      return;
+    }
+    if (this.dashboardState) {
+      this.scheduleDashboardRender(false);
+      return;
+    }
+    const container = document.createElement("div");
+    container.dataset.preserveKeep = "ef-unified-dashboard";
+    container.className = "ef-unified-dashboard-host";
+    container.style.width = "100%";
+    container.style.height = "100%";
+    slot.replaceWith(container);
+
+    const reactRoot = createRoot(container);
+    this.dashboardState = {
+      container,
+      root: reactRoot,
+      activeTab: initialTab,
+      latestCanvasReply: null,
+      canvasStatus: "loading",
+      projects: [],
+      pendingTimer: null,
+      lastRenderMs: 0,
+    };
+    this.renderDashboardNow();
+    this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
+    this.shell.activate?.("projects:refresh");
+  }
+
+  private scheduleDashboardRender(immediate: boolean): void {
+    const state = this.dashboardState;
+    if (!state) return;
+    if (immediate) {
+      if (state.pendingTimer) {
+        clearTimeout(state.pendingTimer);
+        state.pendingTimer = null;
+      }
+      this.renderDashboardNow();
+      return;
+    }
+    // Coalesce background daemon heartbeats to at most ~8 fps so UI scrolling, dragging, and replay stay 60fps.
+    const elapsed = Date.now() - state.lastRenderMs;
+    if (elapsed >= 120) {
+      this.renderDashboardNow();
+      return;
+    }
+    if (state.pendingTimer === null) {
+      state.pendingTimer = setTimeout(() => {
+        if (this.dashboardState) {
+          this.dashboardState.pendingTimer = null;
+          this.renderDashboardNow();
+        }
+      }, 120 - elapsed);
+    }
+  }
+
+  private renderDashboardNow(): void {
+    if (!this.dashboardState) return;
+    const view = this.shell.daemon.store?.view();
+    if (!view) return;
+    const state = this.dashboardState;
+    state.lastRenderMs = Date.now();
+    state.root.render(
+      createElement(DashboardShell, {
+        activeTab: state.activeTab,
+        view,
+        projects: state.projects,
+        canvasStatus: state.canvasStatus,
+        latestCanvasReply: state.latestCanvasReply,
+        onSelectTab: this.boundOnSelectTab,
+        onCommand: this.boundOnCommand,
+        onDispatchCanvasRpc: this.boundOnDispatchCanvasRpc,
+        onSendPointToFix: this.boundOnSendPointToFix,
+        onCallConnectionsRpc: this.boundCallConnectionsRpc,
+        cliLogsLive: this.liveCliLogsSnapshot,
+      }),
+    );
   }
 
   private mountCanvas(root: HTMLElement): void {
@@ -129,46 +427,57 @@ export class LiveSurfaceMounter {
     container.dataset.canvasMount = "react-flow";
     container.className = "ef-live-canvas-flow";
     container.style.width = "100%";
-    container.style.height = "auto";
+    container.style.height = "100%";
     slot.replaceWith(container);
 
-    const canvasSlot = createDaemonCanvasSlot(() => this.shell.daemon.store?.view().architecture ?? null);
     const reactRoot = createRoot(container);
-    this.canvasState = { container, root: reactRoot, slot: canvasSlot };
+    this.canvasState = {
+      container,
+      root: reactRoot,
+      latestReply: null,
+      status: "loading",
+    };
     this.renderCanvas();
     this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
   }
 
   private renderCanvas(): void {
     if (!this.canvasState) return;
-    const { slot, root, container } = this.canvasState;
-    slot.render();
-    const snap = slot.canvas.readSnapshot();
-    if (!snap) return;
-    container.dataset.canvasNodes = String(snap.nodes.length);
-    container.dataset.canvasEdges = String(snap.edges.length);
+    const { root, container, latestReply, status } = this.canvasState;
+    const view = this.shell.daemon.store?.view();
+    const parsed = parseArchitecturePayload(view?.architecture ?? null);
+    const projectName = view?.projectInfo?.title ?? view?.project?.name ?? "EF Harness";
+    const projectId = view?.projectInfo?.projectId ?? view?.project?.id ?? "";
+    const themeAttr = document.querySelector("#single-app-shell")?.getAttribute("data-theme");
+    const theme: "dark" | "light" = themeAttr === "light" ? "light" : "dark";
+    const connectionStatus: CanvasConnectionStatus =
+      parsed !== null ? "up_to_date" : status === "loading" ? "loading" : "up_to_date";
+
+    container.dataset.canvasNodes = String(parsed?.nodes.length ?? 0);
+    container.dataset.canvasEdges = String(parsed?.edges.length ?? 0);
+
     root.render(
-      createElement(
-        "div",
-        null,
-        createElement(
-          "div",
-          { style: { height: "420px" } },
-          createElement(ReactFlowCanvasView, {
-            snapshot: snap,
-            onNodeDragStop: (nodeId, x, y) => {
-              this.shell.dispatchCanvasRpc?.("canvas.layout.upsert", {
-                nodeId,
-                viewLevel: snap.semanticLevel,
-                x,
-                y,
-                pinnedByUser: true,
-              });
-            },
-          }),
-        ),
-        renderDiagramsSection(snap.nodes),
-      ),
+      createElement(CanvasApp, {
+        projectName,
+        projectId,
+        nodes: parsed?.nodes ?? [],
+        edges: parsed?.edges ?? [],
+        layout: parsed?.layout ?? [],
+        ...(parsed?.hasExistingCode !== undefined ? { hasExistingCode: parsed.hasExistingCode } : {}),
+        theme,
+        connectionStatus,
+        latestRpcReply: latestReply,
+        onDispatchRpc: (method, params) => {
+          if (method === "canvas.architecture.snapshot" && this.canvasState) {
+            this.canvasState.status = "updating";
+          }
+          this.shell.dispatchCanvasRpc?.(method, params);
+        },
+        onRetryLoad: () => {
+          if (this.canvasState) this.canvasState.status = "loading";
+          this.shell.dispatchCanvasRpc?.("canvas.architecture.snapshot", {});
+        },
+      }),
     );
   }
 
@@ -297,6 +606,9 @@ export class LiveSurfaceMounter {
   }
 
   private syncLiveState(): void {
+    if (this.dashboardState) {
+      this.scheduleDashboardRender(false);
+    }
     if (this.canvasState) {
       this.renderCanvas();
     }

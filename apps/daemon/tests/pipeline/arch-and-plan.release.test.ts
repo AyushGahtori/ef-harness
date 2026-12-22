@@ -208,6 +208,24 @@ function createHorseTinderSkeleton(overrides: {
     error_envelope: "UI boundary catches storage errors and surfaces a reset action.",
     response_convention: "Domain stores return typed { ok, data } results.",
     rewrites: [],
+    // The sections a new plan must carry: without them the synthesizer asks the model to repair the draft.
+    product: {
+      problem: "Horse owners want to find compatible horses without a phone call.",
+      users: "Horse owners on their phones.",
+      non_goals: ["Accounts and payments"],
+    },
+    quality_targets: [{ name: "Swipe response", value: "under 100 ms", proved_by: "browser test" }],
+    screens: [
+      { route: "/", purpose: "Swipe through horses.", states: ["loading", "empty", "error", "ready"], calls: ["contract:horse-feed"], owner: "F-Swipe" },
+    ],
+    operations: {
+      environments: ["production"],
+      deploy: "Static files on a web host.",
+      logging: "Browser console.",
+      backup: "None: data stays in the browser.",
+      rollback: "Publish the previous build.",
+    },
+    open_questions: [{ question: "Should matches be shareable?", default: "Not in this release." }],
   };
 }
 
@@ -619,7 +637,8 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     expect(planResult.leafPlan.leafTaskCount).toBe(leaves.length);
     expect(planResult.leafPlan.maxLeafTasksTotal).toBe(DEFAULT_MAX_LEAF_TASKS_TOTAL);
     expect(planResult.leafPlan.deadlineExceeded).toBe(false);
-    expect(planResult.leafPlan.planningDeadlineMs).toBe(1_800_000);
+    // 45 s per requirement once that passes the 30 minute floor (BUG-017): 48 requirements here.
+    expect(planResult.leafPlan.planningDeadlineMs).toBe(48 * 45_000);
     expect(planResult.leafPlan.warnings).toEqual([]);
     // Slicing, not dropping: each leaf carries several requirement specs and every spec keeps an
     // implementing task (the expanded `implementsRequirementIds` below is the proof of coverage).
@@ -805,7 +824,7 @@ describe("Phases 7 & 8: ArchitectureStage + Canvas + PlanningStage", () => {
     const depMmd = path.join(planResult.exportedFiles.plansDir, "diagrams", "dependency-graph.mmd");
     const depBody = fs.readFileSync(depMmd, "utf8");
     expect(depBody).toContain("flowchart LR");
-    expect(depBody).toContain('subgraph wave0["Wave 0"]');
+    expect(depBody).toContain('subgraph wave0["Phase 0 · Foundation"]');
     expect(depBody).toContain('subgraph wave1["Wave 1"]');
     expect(depBody).toContain("-->");
   });

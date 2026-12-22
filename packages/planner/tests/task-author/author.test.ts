@@ -140,6 +140,37 @@ describe("Q05 validator", () => {
 
   const TASK = "F-Deck-leaf-0";
 
+  it("shows the author no internal group id, even when a saved behavior names one", () => {
+    const base = world();
+    const worded: AuthorWorld = {
+      ...base,
+      tasks: base.tasks.map((task) => (task.id === TASK ? { ...task, behaviors: ["Encode the 21 decisions for LEAFGROUP-001"] } : task)),
+    };
+    const packet = buildTaskContextPacket(worded, TASK);
+    expect(JSON.stringify(packet)).not.toContain("LEAFGROUP");
+    expect(packet.task.task.behaviors).toEqual(["Encode the 21 decisions for the feature rules"]);
+  });
+
+  it("leaves the rows that say what does not apply out of the author's rules", () => {
+    const input = swipeFixture();
+    const rule = (id: string, text: string) => ({ id, kind: "rule", status: "active", title: id, text, fields: { system_rule: true } });
+    const rules = assembleGoldPlan({
+      ...input,
+      nodes: [...input.nodes, rule("rule:kept", "Every write is logged"), rule("rule:na", "ALL http|private|404 => not_applicable")],
+    }).world.rules.map((item) => item.id);
+    expect(rules).toContain("rule:kept");
+    expect(rules).not.toContain("rule:na");
+  });
+
+  it("lets an invariant cite a spec row whose id says not_applicable, and still refuses the word in prose", () => {
+    const { detail, context } = detailFor(TASK);
+    const id = "rule:M06:terminal-primary:not_applicable-1";
+    const citing: TaskDetail = { ...detail, invariants: [{ name: "Terminal rows", rule: "A finished item stays finished", source_id: id }] };
+    expect(validateTaskDetail(citing, { ...context, sourceIds: new Set([...context.sourceIds, id]) })).toEqual([]);
+    const worded: TaskDetail = { ...detail, acceptance: "The 401 row is not_applicable" };
+    expect(validateTaskDetail(worded, context)).toEqual([expect.stringContaining("not_applicable")]);
+  });
+
   it("accepts the derived detail", () => {
     const { detail, context } = detailFor(TASK);
     expect(validateTaskDetail(detail, context)).toEqual([]);

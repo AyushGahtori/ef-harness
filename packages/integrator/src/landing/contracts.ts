@@ -60,6 +60,8 @@ export interface CombinedRegressionGate {
 }
 
 export interface LandingDependencies {
+  /** Where receipts and landing state are kept. Never the folder that holds the developer's repository. */
+  readonly dataDir?: string;
   readonly minGit?: MinGitRepoInspector;
   readonly dirtySnapshot?: DirtySnapshotEngine;
   readonly refLease?: RefLeaseAndCasManager;

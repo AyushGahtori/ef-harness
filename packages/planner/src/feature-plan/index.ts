@@ -77,11 +77,12 @@ export { validateFeaturePlan, taskHasRunnableCheck } from "./validate-plan.js";
 export { compileWorkerBrief } from "./worker-brief.js";
 export {
   expandRequirementIds,
-  rememberRequirementGroup,
-  clearRequirementGroups,
-  snapshotRequirementGroups,
+  RequirementGroupRegistry,
   stampRequirementGroups,
   focusRequirements,
-  OTHER_REQUIREMENTS_LINE,
+  alsoCoveredLine,
+  withoutGroupIds,
 } from "./requirement-groups.js";
 export type { RequirementGroupMember, RequirementGroupRecord } from "./requirement-groups.js";
+export { isSharedRegistryFile } from "./types.js";
+export type { WiringNeed } from "./types.js";

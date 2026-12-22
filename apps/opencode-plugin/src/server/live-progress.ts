@@ -1,5 +1,6 @@
 import type { HarnessdEvent } from "./harnessd/client.js";
 import { createPlanningRepairModel, type PlanningRepairBlock } from "../gui/view-model.js";
+import { isOpenCard, type QuestionCard } from "./question-bridge.js";
 
 /**
  * The live "what is it doing now" lines of a planning run, built from harnessd's events: the current step with a running
@@ -20,11 +21,19 @@ const STEP_NAMES: Record<string, string> = {
 export const stepName = (stage: string): string => STEP_NAMES[stage] ?? `Working on ${stage.replaceAll("_", " ")}`;
 
 /**
- * The line a failure shows. A missing provider key names the fix (B9.5): "Add your key in Connections, then press Retry",
+ * The line a failure shows. A missing provider key names the fix (B9.5): "Add your key in Settings under EF Harness, then press Retry",
  * not only "press Retry". Other messages stay as the backend wrote them.
  */
 export function failureHint(message: string): string {
-  if (/no enabled provider key/i.test(message)) return "Add your provider key in Connections, then press Retry.";
+  if (/no enabled provider key/i.test(message)) {
+    return "Add an API key or connect a subscription/CLI in EF Center → Connections (or Settings under EF Harness), then press Retry.";
+  }
+  if (/auth_required|not logged in|needs sign-in/i.test(message)) {
+    return `${message} — Open EF Center → Connections to reconnect, then press Retry.`;
+  }
+  if (/quota_exhausted|plan allowance limit/i.test(message)) {
+    return `${message} — Switch active subscription/API in EF Center → Connections, then press Retry.`;
+  }
   return message;
 }
 
@@ -65,7 +74,10 @@ export function formatElapsed(ms: number): string {
   return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-export type LiveEnd = { readonly kind: "done"; readonly text: string; readonly ms: number } | { readonly kind: "failed"; readonly text: string };
+export type LiveEnd =
+  | { readonly kind: "done"; readonly text: string; readonly ms: number }
+  | { readonly kind: "failed"; readonly text: string }
+  | { readonly kind: "question"; readonly text: string; readonly card: QuestionCard };
 
 export interface LiveProgressOptions {
   readonly timerEveryMs?: number;
@@ -79,6 +91,7 @@ export class LiveProgress {
   private tokens = 0;
   private calls = 0;
   private ended: LiveEnd | null = null;
+  private reopenReason: string | null = null;
   private lastLine: string | null = null;
   private readonly open = new Map<string, string>();
   private readonly timerEveryMs: number;
@@ -186,6 +199,28 @@ export class LiveProgress {
       case "pipeline.plan_preview":
         this.ended = { kind: "done", text: "The plan is ready.", ms: 0 };
         return [];
+      case "pipeline.reopen_discovery": {
+        const reason = typeof payload.reason === "string" && payload.reason.trim().length > 0 ? payload.reason.trim() : null;
+        if (reason !== null) this.reopenReason = reason;
+        const card = payload.card as QuestionCard | null | undefined;
+        if (isOpenCard(card)) {
+          const text = reason ?? "I need one quick clarification before continuing.";
+          this.ended = { kind: "question", text, card };
+          return [text];
+        }
+        return reason ? [`Needs clarification: ${reason}`] : ["Needs one quick clarification before continuing."];
+      }
+      case "discovery.card": {
+        const card = payload.card as QuestionCard | null | undefined;
+        if (!isOpenCard(card)) return [];
+        const text =
+          this.reopenReason ??
+          (card.questions.length === 1
+            ? "I need one quick answer before continuing."
+            : `I need ${String(card.questions.length)} quick answers before continuing.`);
+        this.ended = { kind: "question", text, card };
+        return [];
+      }
       case "pipeline.failed": {
         const already = this.repair.block.stopped !== null;
         const repairLines = this.repair.apply(event);

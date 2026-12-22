@@ -303,9 +303,14 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
         }
         return { triggered: false, alreadyShown: false, message: "The saved plan is in the chat." };
       }
-      const result = await retryPlanning(client);
-      changed();
-      return result;
+      try {
+        const result = await retryPlanning(client);
+        changed();
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { triggered: false, message: `Planning could not be restarted: ${message}` };
+      }
     },
     /**
      * `plan.acceptWarnings`. Forwarded as-is. A daemon without this method rejects the call; that rejection is the result,
@@ -433,19 +438,29 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       const record = rec(input);
       const provider = record.provider;
       const rawKey = record.rawKey;
-      if (typeof provider !== "string" || typeof rawKey !== "string" || rawKey.trim().length === 0) {
-        throw new Error("provider and rawKey are required");
+      const trimmedKey = typeof rawKey === "string" ? rawKey.trim() : "";
+      if (typeof provider !== "string" || trimmedKey.length === 0) {
+        return { outcome: "failed", message: "Not saved: provider and API key are required." };
       }
       const label = typeof record.label === "string" && record.label.trim().length > 0 ? record.label.trim() : `${provider} key`;
-      // The key is stored in the open folder's project vault, so the call names that project. A fixed id would file the
-      // key under another project; with no folder open there is nowhere to store it, and the window is told so (BUG-043).
-      await ports.ensureProject();
-      const projectId = ports.projects.projectId;
-      if (!projectId) throw new Error("Open a project folder first, then save the key again.");
-      const result = rec(await client.call("connections.saveKey", { projectId, label, rawKey: rawKey.trim(), provider }));
-      // Only the outcome and the daemon's readable message go back to the window: never the key, never a vault reference.
-      const message = typeof result.message === "string" && result.message.trim().length > 0 ? result.message.trim() : undefined;
-      return { outcome: typeof result.outcome === "string" ? result.outcome : "unknown", ...(message ? { message } : {}) };
+      // Prefer the open folder's project id when one is active (BUG-043). When Settings is opened before any EF project
+      // exists in the folder (or from a non-empty folder where ensureProject refuses to create one), fall back to the
+      // machine-wide "global" scope instead of failing with an unhandled RPC defect.
+      await ports.ensureProject().catch(() => undefined);
+      const projectId = ports.projects.projectId ?? "global";
+      try {
+        const result = rec(await client.call("connections.saveKey", { projectId, label, rawKey: trimmedKey, provider }));
+        // Only the outcome and the daemon's readable message go back to the window: never the key, never a vault reference.
+        const message = typeof result.message === "string" && result.message.trim().length > 0 ? result.message.trim() : undefined;
+        return { outcome: typeof result.outcome === "string" ? result.outcome : "unknown", ...(message ? { message } : {}) };
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : String(error);
+        const safe = raw.replaceAll(trimmedKey, "[redacted]").trim().slice(0, 240);
+        return {
+          outcome: "failed",
+          message: safe.length > 0 ? `Not saved: ${safe}` : "Not saved: could not reach the EF service. Try again.",
+        };
+      }
     },
     approvePlan: async () => {
       await ports.ensureProject();

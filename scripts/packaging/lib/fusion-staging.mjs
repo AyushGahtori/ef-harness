@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { REQUIRE_SHIM_BANNER } from "../../../apps/daemon/scripts/bundle-daemon.mjs";
 import { writeIntegrityManifest } from "./integrity-manifest.mjs";
 import { buildFusionNsisInclude, writeFusionNsisInclude } from "./nsis-fusion.mjs";
 import { ensureDir, repoRoot, walkFiles } from "./paths.mjs";
@@ -115,6 +116,46 @@ function stageNativePackage(harnessdRoot, scope, pkgName, platformPkgPrefix) {
   }
 }
 
+// Libraries the service loads by name while it runs, which bundling does not pick up: type checks at the merge step,
+// screen checks, image and font work, and reading Word files and source maps.
+const RUNTIME_LIBRARIES = ["typescript", "playwright", "sharp", "fontkit", "dompurify", "mammoth", "source-map", "yaml", "@parcel/watcher"];
+
+/** The installed folder of `name` as seen from `from`, or null. */
+function installedDir(name, from) {
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, "node_modules", name);
+    if (fs.existsSync(path.join(candidate, "package.json"))) return fs.realpathSync(candidate);
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/** Copies each library and everything it depends on into harnessd/node_modules, nesting a second version of one name. */
+function stageRuntimeLibraries(harnessdRoot) {
+  const root = repoRoot();
+  const users = ["packages/intake", "packages/integrator", "packages/verifier", "apps/daemon", "."].map((dir) => path.join(root, dir));
+  const placed = new Map();
+  const place = (source, name, parent) => {
+    const version = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8")).version;
+    let target = path.join(harnessdRoot, "node_modules", name);
+    if (placed.has(target) && placed.get(target) !== version) target = path.join(parent, "node_modules", name);
+    if (placed.get(target) === version) return;
+    placed.set(target, version);
+    copyDereferenced(source, target);
+    const manifest = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
+    for (const dependency of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
+      const found = installedDir(dependency, source);
+      // An optional dependency for another platform is simply not installed here.
+      if (found) place(found, dependency, target);
+      else if (manifest.dependencies?.[dependency]) throw new Error(`${name} depends on ${dependency}, which is not installed`);
+    }
+  };
+  for (const name of RUNTIME_LIBRARIES) {
+    const source = users.map((from) => installedDir(name, from)).find(Boolean);
+    if (!source) throw new Error(`${name} was not found under node_modules`);
+    place(source, name, harnessdRoot);
+  }
+}
+
 function stageNativeAddons(harnessdRoot) {
   const destModules = path.join(harnessdRoot, "node_modules");
   stageNativePackage(
@@ -131,6 +172,9 @@ function stageNativeAddons(harnessdRoot) {
       `@ast-grep/napi-${process.platform}-${process.arch}`,
     );
   }
+  // The PDF reader works only from its own folder: it loads its worker and its drawing addon by name at run time.
+  copyDereferenced(packageRoots("pdfjs-dist")[0], path.join(destModules, "pdfjs-dist"));
+  stageNativePackage(harnessdRoot, "@napi-rs", "@napi-rs/canvas", `@napi-rs/canvas-${process.platform}-${process.arch}`);
   const nodeFiles = walkFiles(destModules, (full) => full.endsWith(".node"));
   if (nodeFiles.length === 0) {
     throw new Error("No native .node binary staged under harnessd/node_modules");
@@ -180,6 +224,82 @@ function stageDaemonBuildAssets(harnessdRoot) {
 }
 
 /**
+ * Code finds its data files next to its own module, or a fixed number of folders up from it. In one bundled file every
+ * module would be the bundle itself, so each module of this repository keeps the address it has in the source tree
+ * (the technique packages/test-kit/src/daemon-bundle.ts uses). The daemon's own start code is left alone: its workers
+ * and its version stamp sit beside the bundle.
+ */
+function keepModuleAddresses(root) {
+  return {
+    name: "ef-module-addresses",
+    setup(build) {
+      build.onLoad({ filter: /\.(ts|js|mjs)$/ }, async (args) => {
+        const file = path.relative(root, args.path).split(path.sep).join("/");
+        if (file.startsWith("..") || file.includes("node_modules/") || file.startsWith("apps/daemon/src/bootstrap/")) return undefined;
+        const source = await fs.promises.readFile(args.path, "utf8");
+        if (!source.includes("import.meta.url")) return undefined;
+        return {
+          contents: source.replaceAll("import.meta.url", `__efAt(${JSON.stringify(file)})`),
+          loader: file.endsWith(".ts") ? "ts" : "js",
+        };
+      });
+    },
+  };
+}
+
+/**
+ * The code scan asks a short-lived child process for git by package name (packages/brownfield l0-scan/git-exec.ts),
+ * and a child process sees only what is installed beside the app, not what was bundled into it.
+ */
+async function stageSpawnedPackages(esbuild, appDir) {
+  const root = repoRoot();
+  const target = path.join(appDir, "node_modules", "@ef-harness", "git-engine");
+  await esbuild.build({
+    absWorkingDir: root,
+    entryPoints: [path.join(root, "packages", "git-engine", "dist", "index.js")],
+    outfile: path.join(target, "index.js"),
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: "node24",
+    banner: {
+      js: `${REQUIRE_SHIM_BANNER}\nconst __efRoot = new URL("../../../", import.meta.url); const __efAt = (file) => new URL(file, __efRoot).href;`,
+    },
+    plugins: [keepModuleAddresses(root)],
+    logLevel: "warning",
+  });
+  fs.writeFileSync(
+    path.join(target, "package.json"),
+    `${JSON.stringify({ name: "@ef-harness/git-engine", private: true, type: "module", exports: "./index.js" }, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+/** Copies the files that are read rather than imported to the same places under the app folder as in the source tree. */
+function stageModuleData(appDir) {
+  const root = repoRoot();
+  for (const name of ["corpus", "skills", "schema"]) copyFiltered(path.join(root, name), path.join(appDir, name));
+  fs.copyFileSync(path.join(root, "opening-prompts.md"), path.join(appDir, "opening-prompts.md"));
+  const compiled = /\.(ts|tsx|mts|cts|js|map|tsbuildinfo)$/;
+  for (const name of fs.readdirSync(path.join(root, "packages"))) {
+    // A package loads from dist, so its data files are needed there too, whether or not its build copied them.
+    for (const folder of ["src", "dist"]) {
+      const from = path.join(root, "packages", name, folder);
+      if (!fs.existsSync(from)) continue;
+      for (const file of walkFiles(from, (full) => !compiled.test(full))) {
+        for (const into of folder === "src" ? ["src", "dist"] : ["dist"]) {
+          const target = path.join(appDir, "packages", name, into, path.relative(from, file));
+          ensureDir(path.dirname(target));
+          fs.copyFileSync(file, target);
+        }
+      }
+    }
+  }
+  const fixtures = path.join(root, "packages", "meta-lab", "src", "benchmarks", "fixtures");
+  for (const into of ["src", "dist"]) copyFiltered(fixtures, path.join(appDir, "packages", "meta-lab", into, "benchmarks", "fixtures"));
+}
+
+/**
  * Bundles `apps/daemon/src/bootstrap/harnessd-main.ts` with esbuild into
  * `resources/harnessd/app/harnessd-main.js` and stages native/build assets.
  *
@@ -196,30 +316,47 @@ export async function bundleHarnessDaemon(harnessdRoot) {
   ensureDir(appDir);
   const outfile = path.join(appDir, "harnessd-main.js");
 
-  await esbuild.build({
-    absWorkingDir: root,
-    entryPoints: [entryPoint],
-    outfile,
-    bundle: true,
-    format: "esm",
-    platform: "node",
-    target: "node24",
-    external: [
-      "@parcel/watcher",
-      "@parcel/watcher-*",
-      "@ast-grep/napi",
-      "@ast-grep/napi-*",
-      "sharp",
-      "embedded-postgres",
-      "esbuild",
-      "electron",
-    ],
-    banner: {
-      js: 'import { createRequire as __efCreateRequire } from "node:module"; const require = __efCreateRequire(import.meta.url);',
-    },
-    sourcemap: false,
-    logLevel: "warning",
-  });
+  // Worker programs are separate files the service starts by address: beside it for its own two, and at their
+  // source-tree place for the two that belong to a package.
+  const workers = [
+    ["apps/daemon/src/bootstrap/startup-probe-worker.ts", "startup-probe-worker.js"],
+    ["apps/daemon/src/bootstrap/l0-scan-worker.ts", "l0-scan-worker.js"],
+    ["packages/intake/dist/converters/worker-main.js", "packages/intake/dist/converters/worker-main.js"],
+    ["packages/sandbox/dist/tier-c-d-selector/tier-c-release-worker.js", "packages/sandbox/dist/tier-c-d-selector/tier-c-release-worker.js"],
+  ];
+  for (const [source, target] of [["apps/daemon/src/bootstrap/harnessd-main.ts", "harnessd-main.js"], ...workers]) {
+    const up = "../".repeat(target.split("/").length - 1) || "./";
+    await esbuild.build({
+      absWorkingDir: root,
+      entryPoints: [path.join(root, source)],
+      outfile: path.join(appDir, target),
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      target: "node24",
+      external: [
+        "@parcel/watcher",
+        "@parcel/watcher-*",
+        "@ast-grep/napi",
+        "@ast-grep/napi-*",
+        "sharp",
+        "embedded-postgres",
+        "esbuild",
+        "electron",
+        "pdfjs-dist",
+        "pdfjs-dist/*",
+      ],
+      // The names the daemon's own bundler provides (apps/daemon/scripts/bundle-daemon.mjs): bundled CommonJS calls
+      // require(), and typescript reads __filename as it loads, neither of which an ES module has. __efAt gives a
+      // module the address it has in the source tree, rooted at this app folder.
+      banner: {
+        js: `${REQUIRE_SHIM_BANNER}\nconst __efRoot = new URL(${JSON.stringify(up)}, import.meta.url); const __efAt = (file) => new URL(file, __efRoot).href;`,
+      },
+      plugins: [keepModuleAddresses(root)],
+      sourcemap: false,
+      logLevel: "warning",
+    });
+  }
 
   if (!fs.existsSync(outfile) || fs.statSync(outfile).size < 1024) {
     throw new Error(`Bundled harnessd-main.js is missing or empty at ${outfile}`);
@@ -231,8 +368,11 @@ export async function bundleHarnessDaemon(harnessdRoot) {
     "utf8",
   );
 
+  stageRuntimeLibraries(harnessdRoot);
   const nativeFiles = stageNativeAddons(harnessdRoot);
   stageDaemonBuildAssets(harnessdRoot);
+  stageModuleData(appDir);
+  await stageSpawnedPackages(esbuild, appDir);
   return { entryPath: outfile, sizeBytes: fs.statSync(outfile).size, nativeCount: nativeFiles.length };
 }
 
@@ -286,6 +426,12 @@ export function stageFusionPlugin(resourcesRoot) {
     }
   }
 
+  // The server part ships as the single bundled file. The unbundled build imports files of this repository, which an
+  // install does not have, so the plugin would fail to load there.
+  const bundle = fs.readFileSync(path.join(distDest, "ef-harness.plugin.js"), "utf8");
+  const outside = bundle.match(/^(?:import|export)[^\n]*?from\s+["']\.\.?\/[^"']+["']/m);
+  if (outside) throw new Error(`The bundled plugin imports a file that is not in it: ${outside[0]}`);
+
   const rawPkg = JSON.parse(fs.readFileSync(path.join(pluginSrc, "package.json"), "utf8"));
   const stagedPkg = {
     name: rawPkg.name,
@@ -293,7 +439,7 @@ export function stageFusionPlugin(resourcesRoot) {
     private: true,
     type: rawPkg.type ?? "module",
     description: rawPkg.description,
-    exports: rawPkg.exports,
+    exports: { ...rawPkg.exports, "./server": "./dist/ef-harness.plugin.js" },
   };
   fs.writeFileSync(path.join(dest, "package.json"), `${JSON.stringify(stagedPkg, null, 2)}\n`, "utf8");
   return { pluginRoot: dest };
@@ -315,6 +461,19 @@ export function stageLauncherShims(resourcesRoot) {
     const from = path.join(src, name);
     if (!fs.existsSync(from)) {
       throw new Error(`Missing launcher shim source: ${from}`);
+    }
+    // ef.mjs imports from elsewhere in the repository, which an install does not have, so it ships as one file.
+    if (name === "ef.mjs") {
+      loadEsbuild().buildSync({
+        entryPoints: [from],
+        outfile: path.join(binRoot, name),
+        bundle: true,
+        format: "esm",
+        platform: "node",
+        target: "node24",
+        logLevel: "warning",
+      });
+      continue;
     }
     fs.copyFileSync(from, path.join(binRoot, name));
   }

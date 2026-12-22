@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -94,7 +95,8 @@ describe("embedded pages", () => {
   it("loads every panel with a query the renderer's embed mode accepts", () => {
     for (const panel of PANELS) {
       const query = embedQuery({ panel, projectId: "proj-1", theme: "dark" });
-      expect(parseEmbedParams(`?${query}`)).toEqual({ tab: panel, projectId: "proj-1", theme: "dark" });
+      const expectedTab = panel === "center" ? "canvas" : panel;
+      expect(parseEmbedParams(`?${query}`)).toEqual({ tab: expectedTab, projectId: "proj-1", theme: "dark" });
     }
     expect(parseEmbedParams(`?${embedQuery({ panel: "office", projectId: null, theme: "light" })}`)).toEqual({ tab: "office", projectId: null, theme: "light" });
     expect(() => checkRequest({ panel: "terminal", projectId: null, theme: "light" })).toThrow(/unknown EF panel/);
@@ -130,9 +132,18 @@ describe("embedded pages", () => {
       join: path.join,
       dirname: path.dirname,
       exists: () => false,
+      resolve: path.resolve,
+      sha256Hex: (value) => createHash("sha256").update(value).digest("hex"),
     };
     // The server part follows the real platform and home folder; with the same overrides, both must agree exactly.
-    for (const env of [{ EF_HARNESS_PROFILE: "/p" }, { EF_HARNESS_PROFILE: "/p", EF_HARNESS_PIPE: "/p/x.sock" }]) {
+    // The installed profile, the dev profile, some other folder, and an explicit pipe.
+    const local = path.join(os.tmpdir(), "ef-local");
+    for (const env of [
+      { LOCALAPPDATA: local, EF_HARNESS_PROFILE: path.join(local, "EFHarness") },
+      { LOCALAPPDATA: local, EF_HARNESS_PROFILE: path.join(local, "EFHarness-dev") },
+      { EF_HARNESS_PROFILE: "/p" },
+      { EF_HARNESS_PROFILE: "/p", EF_HARNESS_PIPE: "/p/x.sock" },
+    ]) {
       const server = resolveConfig({}, env, []);
       const gui = resolveEmbedPaths({}, env, { ...host, platform: process.platform, username: os.userInfo().username }, []);
       expect(gui.profileDir).toBe(server.profileDir);
@@ -156,6 +167,8 @@ describe("embedded pages", () => {
       join: path.join,
       dirname: path.dirname,
       exists: (file) => file === index,
+      resolve: path.resolve,
+      sha256Hex: (value) => createHash("sha256").update(value).digest("hex"),
     };
     const dirs = rendererSearchDirs({
       pluginDir,

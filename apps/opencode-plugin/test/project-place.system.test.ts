@@ -83,6 +83,8 @@ describe("where a second idea goes, against a real daemon", () => {
     await desk.projects.ensureOpen("ses-first");
     // The reply does not matter here; the message itself is the project's history.
     await desk.client.call("chat.send", { text: "Build a shop with a cart", op_id: "op-first", threadId: "ses-first" }).catch(() => undefined);
+    // While the first project is only talk (no files yet), a new chat joins this folder unasked. Give it work on disk.
+    fs.writeFileSync(path.join(folder, "index.html"), "<!doctype html><title>Shop</title>\n");
 
     const held = await desk.flow.gate("ses-second", "Build a tiny notes tool");
     expect(held?.text).toContain("already has the project");

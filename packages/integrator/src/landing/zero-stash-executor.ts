@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { CertificationReceipt } from "../combination/types.js";
 import { ParallelFeatureBranchManager } from "../feature-branches/branch-manager.js";
@@ -57,7 +58,7 @@ export class ZeroStashLandingExecutor {
     }
 
     const harnessRef = input.harnessIntegrationRef ?? DEFAULT_INTEGRATION;
-    const receiptFile = landingReceiptFile(input.repoPath);
+    const receiptFile = landingReceiptFile(input.repoPath, this.deps.dataDir);
     const report = await this.analyzer.analyze({
       repoPath: input.repoPath,
       targetBranch: input.targetBranch,
@@ -156,6 +157,11 @@ export class ZeroStashLandingExecutor {
       developerCheckout: false,
     }).stdout.trim();
     if (branch !== input.targetBranch) return null;
+    // A merge commit needs an author; a computer with no git identity still lands.
+    const identity =
+      runGit({ cwd: input.repoPath, args: ["config", "user.email"], developerCheckout: false }).stdout.trim() === ""
+        ? ["-c", "user.name=EF Harness", "-c", "user.email=harness@local.invalid"]
+        : [];
     const style = input.commitStyle ?? "keep_feature_commits";
     if (style === "squash_single_commit") {
       runGitOrThrow({
@@ -168,7 +174,7 @@ export class ZeroStashLandingExecutor {
       });
       runGitOrThrow({
         cwd: input.repoPath,
-        args: ["commit", "-m", "EF landing squash"],
+        args: [...identity, "commit", "-m", "EF landing squash"],
       });
     } else {
       runGitOrThrow({
@@ -180,10 +186,15 @@ export class ZeroStashLandingExecutor {
         args: ["merge", "--ff-only", harnessRef],
       });
       if (ff.exitCode !== 0) {
-        runGitOrThrow({
+        const merged = runGit({
           cwd: input.repoPath,
-          args: ["merge", "--no-ff", "--no-edit", harnessRef],
+          args: [...identity, "merge", "--no-ff", "--no-edit", harnessRef],
         });
+        if (merged.exitCode !== 0) {
+          // Leave the checkout as it was: a refused merge changes nothing, a half-done one is aborted.
+          runGit({ cwd: input.repoPath, args: ["merge", "--abort"] });
+          return null;
+        }
       }
     }
     return runGitOrThrow({
@@ -198,6 +209,11 @@ export class ZeroStashLandingExecutor {
     branchName: string,
     receiptFile: string,
   ): LandingExecutionResult {
+    // A later build lands beside an earlier one: ef/build, ef/build-2, ...
+    const wanted = branchName;
+    for (let n = 2; runGit({ cwd: input.repoPath, args: ["rev-parse", "--verify", "-q", `refs/heads/${branchName}`], developerCheckout: false }).exitCode === 0; n += 1) {
+      branchName = `${wanted}-${n}`;
+    }
     runGitOrThrow({
       cwd: input.repoPath,
       args: ["branch", branchName, report.harnessIntegrationSha],
@@ -219,11 +235,12 @@ export class ZeroStashLandingExecutor {
 
   private async postLandingCleanup(repoPath: string, harnessRef: string, landedSha: string): Promise<void> {
     const harnessHead = harnessRef.startsWith("refs/heads/") ? harnessRef : `refs/heads/${harnessRef}`;
-    const state = openFeatureBranchStateDb(path.join(path.dirname(repoPath), "feature-branch-state.db"));
+    const base = this.deps.dataDir ?? path.dirname(repoPath);
+    const state = openFeatureBranchStateDb(path.join(base, "feature-branch-state.db"));
     const manager = new ParallelFeatureBranchManager({
       repo: repoPath,
       state,
-      worktreeRoot: path.join(path.dirname(repoPath), "landing-worktrees"),
+      worktreeRoot: path.join(base, "landing-worktrees"),
       integrationRef: harnessHead,
     });
     try {
@@ -244,6 +261,8 @@ export class ZeroStashLandingExecutor {
   }
 }
 
-function landingReceiptFile(repoPath: string): string {
-  return path.join(path.dirname(repoPath), "landing-receipts.db");
+export function landingReceiptFile(repoPath: string, dataDir?: string): string {
+  const base = dataDir ?? path.dirname(repoPath);
+  fs.mkdirSync(base, { recursive: true });
+  return path.join(base, "landing-receipts.db");
 }

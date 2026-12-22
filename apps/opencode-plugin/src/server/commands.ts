@@ -6,6 +6,7 @@ import type { DiscoveryFlow } from "./discovery-controls.js";
 import { stageSummary } from "./discovery-controls.js";
 import type { UndoFlow } from "./undo-flow.js";
 import type { FixMyselfFlow } from "./fix-myself-flow.js";
+import type { ReadyLandFlow } from "./ready-land-flow.js";
 import type { ShipFlow } from "./ship-flow.js";
 import type { XrayFlow } from "./xray-flow.js";
 import type { EfTurns, TurnOutcome } from "./turn.js";
@@ -41,6 +42,8 @@ export interface CommandHost {
   readonly fixMyself: FixMyselfFlow;
   /** `/ship`: pushes this branch and opens a pull request (and optionally deploys), after an approval card. */
   readonly ship: ShipFlow;
+  /** `/land` and `/run`: the finished build, into the folder and into Preview. */
+  readonly ready: ReadyLandFlow;
   /** This folder, for the X-Ray read. */
   readonly directory: string;
   ensureProject(sessionID: string): Promise<unknown>;
@@ -146,6 +149,8 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
   define("ship", "Push this branch and open a pull request, after you approve the steps: /ship", (sessionID, args) =>
     host.ship.start(sessionID, args),
   );
+  define("land", "Put the finished build into your folder: /land, or /land undo", (sessionID, args) => host.ready.landCommand(sessionID, args));
+  define("run", "Run the latest build in the Preview panel: /run", async (sessionID) => host.ready.runCommand(sessionID));
   define("defer", "Decide the current question later", async (session) => {
     const snapshot = rec(await client.call("snapshot.get", {}, { timeoutMs: 30_000 }));
     const card = rec(rec(rec(snapshot.sections).discovery).currentCard);
@@ -158,7 +163,7 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
   });
   define("plan", "Show the plan summary", async () => describePlan(readPlanSummary(await client.call("plan.get", {}, { timeoutMs: 120_000 }))));
   define("retry", "Run planning again from where it stopped", async () => (await retryPlanning(client)).message);
-  define("build", "Start the build: /build agents=3 L1=low L3=max", async (_session, args) => (await startBuild(client, args)).message);
+  define("build", "Start the build: /build agents=3 L1=low L3=max (also: install, allow-internet)", async (_session, args) => (await startBuild(client, args)).message);
   define("answer", "See what EF asked you, and answer: /answer 2 use Postgres", async (_session, args) => {
     const listed = rec(await client.call("inbox.list", {}, { timeoutMs: 30_000 }));
     const items = (Array.isArray(listed.items) ? listed.items : []).map(rec);

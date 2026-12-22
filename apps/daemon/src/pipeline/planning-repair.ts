@@ -3,11 +3,15 @@
  * re-runs feature planning. A gap counts as fixed only when a recheck no longer reports its id.
  */
 import {
+  entryPointKind,
   expectsProse,
   isNextjs,
   nextRouteFile,
+  nonNextRouteCovered,
+  routeMatches,
   type CompletenessFailure,
   type FeaturePlanDocument,
+  type GateCapability,
   type GateRoute,
   type PlannedCheck,
   type PlannedTask,
@@ -18,10 +22,15 @@ import { createHash } from "node:crypto";
 import { MAX_REPAIR_PASSES, REPAIR_SPEND_CAP_RATIO, REPAIR_SPEND_FLOOR_MICRO_USD } from "./planning-gate-repair.js";
 import { addRealDependencies, plainGapLabel, type RealDependencyResult } from "./planning-plan-gate.js";
 import { applyValidatedPatch, type PatchedFeature } from "./planning-repair-patch.js";
+import { repairLeafGroupTasks } from "./planning-plan-normalize.js";
 import type { PlanningContractSpec } from "./planning-stage.js";
 
 const PHASE0 = new Set(["phase0", "phase0-foundation"]);
-const BLOCKING = new Set(["G1", "G2", "G3", "G6", "G7", "G8"]);
+/**
+ * G4, G5, G7 and G8 are warnings (matching planning-plan-gate.ts): architect-stage risks/targets/operations
+ * and phase0-owned gaps have no feature owner to repair during planning.
+ */
+const BLOCKING = new Set(["G1", "G2", "G3", "G6"]);
 
 export interface RepairGap {
   readonly gapId: string;
@@ -76,7 +85,7 @@ export function classifyFailure(failure: CompletenessFailure, plans: readonly Fe
     message: failure.message,
     label: gapLabel(failure, plans),
     phase0,
-    blocking: BLOCKING.has(failure.rule),
+    blocking: !phase0 && BLOCKING.has(failure.rule),
     rung,
   };
 }
@@ -159,8 +168,9 @@ function routeSlug(route: string): string {
 }
 
 function pathOf(value: string): string {
-  const embedded = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S+)$/i.exec(value.trim());
-  return embedded?.[1] ?? value.trim();
+  const trimmed = value.trim().replace(/^#(?=\/)/, "");
+  const embedded = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S+)$/i.exec(trimmed);
+  return embedded?.[1] ?? trimmed;
 }
 
 function methodOf(route: GateRoute, explicit?: string | null): string {
@@ -272,7 +282,8 @@ export function applyRouteAdapters(
     const extras: PlannedTask[] = [];
     for (const route of mine) {
       const file = nextRouteFile({ ...route, value: pathOf(route.value) });
-      if (routeFileWritten(plan, file) || extras.some((task) => task.writeScope.includes(file))) continue;
+      // Any feature that already writes the file covers the route (as the gate sees it): a second writer would collide.
+      if (plans.some((other) => routeFileWritten(other, file)) || added.some((item) => item.file === file)) continue;
       const task = routeAdapterTask({ featureId: plan.featureId, route, file, plan });
       extras.push(task);
       added.push({ featureId: plan.featureId, taskId: task.id, file, route: pathOf(route.value) });
@@ -286,6 +297,285 @@ export function applyRouteAdapters(
     return { ...plan, tasks: [...plan.tasks, ...extras], integration };
   });
   return { plans: nextPlans, added };
+}
+
+export interface NonNextRouteBound {
+  readonly featureId: string;
+  readonly taskId: string;
+  readonly route: string;
+}
+
+/**
+ * G2 without a model call for non-Next stacks (Vite, React, Express, Fastify, SPA hash routes, etc.).
+ * When a feature declares a route that no task's writeScope or check covers yet, binds a runnable check
+ * for that route onto the most relevant task in the feature so G2 passes cleanly without extra files.
+ */
+export function applyNonNextRouteCoverage(
+  plans: readonly FeaturePlanDocument[],
+  routes: readonly GateRoute[],
+  framework: string | undefined,
+): { readonly plans: FeaturePlanDocument[]; readonly bound: NonNextRouteBound[] } {
+  if (isNextjs(framework)) return { plans: [...plans], bound: [] };
+  const usedCheckIds = new Set(
+    plans.flatMap((plan) => [...plan.tasks, plan.integration].flatMap((task) => task.checks.map((check) => check.id))),
+  );
+  const bound: NonNextRouteBound[] = [];
+  const nextPlans = plans.map((original) => {
+    let plan = original;
+    const mine = routes.filter((route) => route.featureId === plan.featureId);
+    for (const route of mine) {
+      if (nonNextRouteCovered([...plan.tasks, plan.integration], route.value)) continue;
+      const path = pathOf(route.value);
+      if (!path.startsWith("/")) continue;
+      const method = methodOf(route);
+      const entry = route.kind === "page_route" ? `GET ${path}` : `${method} ${path}`;
+      const targetId = routeProducerId(plan, path);
+      const slug = routeSlug(path);
+      let checkId = `${targetId}-route-${slug}-check`;
+      let suffix = 2;
+      while (usedCheckIds.has(checkId)) {
+        checkId = `${targetId}-route-${slug}-check-${String(suffix)}`;
+        suffix += 1;
+      }
+      usedCheckIds.add(checkId);
+      const attach = (task: PlannedTask): PlannedTask => ({
+        ...task,
+        checks: [
+          ...task.checks,
+          {
+            id: checkId,
+            kind: route.kind === "page_route" ? "ui" : "api",
+            requirementIds: [...task.requirementIds],
+            visibility: "visible",
+            entryPoint: entry,
+            example: { input: entry, expected: "200", assertion: "expect(res.status).toBe(200);" },
+          },
+        ],
+      });
+      const isLeaf = plan.tasks.some((task) => task.id === targetId);
+      if (isLeaf) {
+        plan = { ...plan, tasks: plan.tasks.map((task) => (task.id === targetId ? attach(task) : task)) };
+      } else {
+        plan = { ...plan, integration: attach(plan.integration) };
+      }
+      bound.push({ featureId: plan.featureId, taskId: targetId, route: path });
+    }
+    return plan;
+  });
+  return { plans: nextPlans, bound };
+}
+
+function routeMethodFromEntryPoint(entryPoint: string): string | null {
+  const match = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.exec(entryPoint.trim());
+  return match?.[1]?.toUpperCase() ?? null;
+}
+
+function routePathFromEntryPoint(entryPoint: string): string {
+  const text = entryPoint.trim().replace(/^#(?=\/)/, "").replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "");
+  return text.split(/[\s?#]/)[0] ?? text;
+}
+
+function contractSlug(contract: ContractProducerInput): string {
+  let text = contract.id.replace(/^contract:/i, "");
+  if (text.toLowerCase().startsWith(contract.featureId.toLowerCase())) {
+    text = text.slice(contract.featureId.length).replace(/^[:_-]+/, "");
+  }
+  const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug.length > 0 ? slug : "contract";
+}
+
+function contractMethod(contract: ContractProducerInput): string {
+  const embedded = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.exec(contract.route.trim());
+  return (contract.method ?? embedded?.[1] ?? "GET").toUpperCase();
+}
+
+/** The common directory of the feature's files, else `src/<feature-slug>`. */
+function featureRootOfPlan(plan: FeaturePlanDocument): string {
+  const files = plan.tasks
+    .flatMap((task) => [...task.files])
+    .map((file) => file.replaceAll("\\", "/").replace(/^\.\//, ""))
+    .filter((file) => file.includes("/"));
+  if (files.length === 0) {
+    const slug = plan.featureId.replace(/^F-/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    return `src/${slug.length > 0 ? slug : "feature"}`;
+  }
+  let common = segmentsOfDir(files[0] ?? "");
+  for (const file of files.slice(1)) {
+    const parts = segmentsOfDir(file);
+    let kept = 0;
+    while (kept < common.length && kept < parts.length && common[kept] === parts[kept]) kept += 1;
+    common = common.slice(0, kept);
+  }
+  return common.length > 0 ? common.join("/") : "src";
+}
+
+function segmentsOfDir(file: string): string[] {
+  return file.split("/").slice(0, -1);
+}
+
+function uniqueFile(file: string, used: Set<string>): string {
+  let candidate = file;
+  let suffix = 2;
+  while (used.has(candidate.toLowerCase())) {
+    candidate = file.replace(/(\.[a-z0-9]+)$/i, `-${suffix}$1`);
+    suffix += 1;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export interface AddedContractTask {
+  readonly featureId: string;
+  readonly taskId: string;
+  readonly contractId: string;
+  readonly file: string;
+}
+
+/** The part of a contract a repair needs; a derived stub and a full PlanningContractSpec both satisfy it. */
+export interface ContractProducerInput {
+  readonly id: string;
+  readonly featureId: string;
+  readonly route: string;
+  readonly method?: string;
+  readonly statuses?: readonly { readonly code: number; readonly errorCode?: string; readonly when: string }[];
+}
+
+/**
+ * G1 without a model call. A contract produced by a feature must be listed by one of that feature's
+ * tasks. If a task already exercises the contract's route, bind it; otherwise add the smallest leaf
+ * task that produces the contract, under the feature root, with a runnable route check. The new task
+ * is wired into the integration slot. Already-covered contracts are left untouched.
+ */
+export function applyContractProducers(
+  plans: readonly FeaturePlanDocument[],
+  contracts: readonly ContractProducerInput[],
+): { readonly plans: FeaturePlanDocument[]; readonly added: AddedContractTask[] } {
+  const added: AddedContractTask[] = [];
+  const usedTaskIds = new Set(plans.flatMap((plan) => [...plan.tasks, plan.integration].map((task) => task.id)));
+  const usedFiles = new Set(
+    plans.flatMap((plan) => [...plan.tasks, plan.integration].flatMap((task) => [...task.files, ...task.writeScope])).map((file) => file.replaceAll("\\", "/").toLowerCase()),
+  );
+  const usedCheckIds = new Set(plans.flatMap((plan) => [...plan.tasks, plan.integration].flatMap((task) => task.checks.map((check) => check.id))));
+
+  const out = plans.map((original) => {
+    let plan = original;
+    for (const contract of contracts) {
+      if (contract.featureId !== plan.featureId) continue;
+      if (plan.tasks.some((task) => task.contractIds.includes(contract.id)) || plan.integration.contractIds.includes(contract.id)) continue;
+      const hasRoute = contract.route.trim().length > 0;
+      const slug = contractSlug(contract);
+      const featureLabel = plan.featureId.replace(/^F-/, "");
+      let owner: PlannedTask | undefined;
+      if (hasRoute) {
+        const path = pathOf(contract.route);
+        const method = contractMethod(contract);
+        // Prefer a task whose check matches both HTTP method and path; fall back to path-only only when the check has no method.
+        owner =
+          plan.tasks.find((task) =>
+            task.checks.some(
+              (check) =>
+                routeMethodFromEntryPoint(check.entryPoint) === method &&
+                routeMatches(path, routePathFromEntryPoint(check.entryPoint)),
+            ),
+          ) ??
+          plan.tasks.find((task) =>
+            task.checks.some(
+              (check) =>
+                routeMethodFromEntryPoint(check.entryPoint) === null &&
+                routeMatches(path, routePathFromEntryPoint(check.entryPoint)),
+            ),
+          );
+      } else {
+        // Route-less contract (CLI, library, local store, internal service): match an existing leaf task by slug.
+        const compactSlug = slug.replace(/-/g, "").toLowerCase();
+        owner = plan.tasks.find((task) => {
+          const hay = `${task.id} ${task.goal} ${task.files.join(" ")} ${(task.exports ?? []).join(" ")}`.toLowerCase().replace(/[^a-z0-9]+/g, "");
+          return compactSlug.length >= 3 && hay.includes(compactSlug);
+        });
+      }
+      if (owner !== undefined) {
+        plan = {
+          ...plan,
+          tasks: plan.tasks.map((task) => (task === owner ? { ...task, contractIds: [...new Set([...task.contractIds, contract.id])] } : task)),
+        };
+        continue;
+      }
+      const baseId = `${featureLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "feature"}-${slug}`;
+      let taskId = baseId;
+      let idSuffix = 2;
+      while (usedTaskIds.has(taskId)) {
+        taskId = `${baseId}-${idSuffix}`;
+        idSuffix += 1;
+      }
+      usedTaskIds.add(taskId);
+      const file = uniqueFile(`${featureRootOfPlan(plan)}/contracts/${slug}.ts`, usedFiles);
+      const success = contract.statuses?.find((status) => status.code >= 200 && status.code < 300)?.code ?? 200;
+      let checkId = `${taskId}-check`;
+      let checkSuffix = 2;
+      while (usedCheckIds.has(checkId)) {
+        checkId = `${taskId}-check-${checkSuffix}`;
+        checkSuffix += 1;
+      }
+      usedCheckIds.add(checkId);
+      const firstFeatureReq = plan.tasks.find((item) => item.requirementIds.length > 0)?.requirementIds[0];
+      const requirementIds =
+        plan.integration.requirementIds.length > 0
+          ? [...plan.integration.requirementIds]
+          : firstFeatureReq !== undefined
+            ? [firstFeatureReq]
+            : [];
+      const path = hasRoute ? pathOf(contract.route) : "";
+      const method = hasRoute ? contractMethod(contract) : "";
+      const humanSlug = slug.replace(/-/g, " ");
+      const task: PlannedTask = {
+        id: taskId,
+        goal: hasRoute ? `Handle ${method} ${path} for ${featureLabel}` : `Implement ${humanSlug} contract for ${featureLabel}`,
+        writeScope: [file],
+        files: [file],
+        touches: hasRoute ? ["route"] : [],
+        requirementIds,
+        dependsOn: [],
+        level: "Junior",
+        behaviors: [hasRoute ? `${method} ${path} returns ${String(success)}` : `${humanSlug} contract validates and returns expected output`],
+        taskType: "leaf",
+        integrationSlot: null,
+        contractIds: [contract.id],
+        entityIds: [],
+        exports: [],
+        consumes: [],
+        checks: [
+          hasRoute
+            ? {
+                id: checkId,
+                kind: "api",
+                requirementIds,
+                visibility: "visible",
+                entryPoint: `${method} ${path}`,
+                example: { input: "{}", expected: String(success), assertion: `expect(res.status).toBe(${String(success)});` },
+              }
+            : {
+                id: checkId,
+                kind: "unit",
+                requirementIds,
+                visibility: "visible",
+                entryPoint: file,
+                example: { input: "{}", expected: "ok", assertion: "expect(result).toBeDefined();" },
+              },
+        ],
+      };
+      plan = {
+        ...plan,
+        tasks: [...plan.tasks, task],
+        integration: {
+          ...plan.integration,
+          dependsOn: [...new Set([...plan.integration.dependsOn, taskId])],
+        },
+      };
+      added.push({ featureId: plan.featureId, taskId, contractId: contract.id, file });
+    }
+    return plan;
+  });
+  return { plans: out, added };
 }
 
 function applyTrivialG5(plans: readonly FeaturePlanDocument[], gaps: readonly RepairGap[]): FeaturePlanDocument[] {
@@ -311,11 +601,188 @@ function applyTrivialG5(plans: readonly FeaturePlanDocument[], gaps: readonly Re
   });
 }
 
+/**
+ * G5 without a model call: fixes unknown bare entry points (binding to a matching export or the task's
+ * primary module file) and trims quoted prose expectations on module checks.
+ */
+export function applyDeterministicG5Fixes(plans: readonly FeaturePlanDocument[]): {
+  readonly plans: FeaturePlanDocument[];
+  readonly fixedCount: number;
+} {
+  const exportedExact = new Set<string>();
+  const exportedLower = new Map<string, string>();
+  for (const plan of plans) {
+    for (const task of [...plan.tasks, plan.integration]) {
+      for (const name of task.exports ?? []) {
+        exportedExact.add(name);
+        const lower = name.toLowerCase();
+        if (!exportedLower.has(lower)) exportedLower.set(lower, name);
+      }
+    }
+  }
+  let fixedCount = 0;
+  const nextPlans = plans.map((plan) => {
+    let changed = false;
+    const fixTask = (task: PlannedTask): PlannedTask => {
+      const primaryModule = task.files.find((file) => entryPointKind(file) === "module");
+      const checksNext = task.checks.map((check) => {
+        let nextEntry = check.entryPoint;
+        let nextExpected = check.example.expected;
+        const trimmed = nextEntry.trim();
+        const kind = entryPointKind(trimmed);
+        if (kind === "other" && !exportedExact.has(trimmed)) {
+          const matchedExport = exportedLower.get(trimmed.toLowerCase());
+          if (matchedExport !== undefined) {
+            nextEntry = matchedExport;
+          } else if (primaryModule !== undefined) {
+            nextEntry = primaryModule;
+          }
+        }
+        const finalKind = entryPointKind(nextEntry);
+        const isModule = finalKind === "module" || (finalKind === "other" && exportedExact.has(nextEntry.trim()));
+        if (isModule && expectsProse(nextExpected)) {
+          const literal = quotedLiteral(nextExpected);
+          if (literal !== null) nextExpected = literal;
+        }
+        if (nextEntry === check.entryPoint && nextExpected === check.example.expected) return check;
+        changed = true;
+        fixedCount += 1;
+        return { ...check, entryPoint: nextEntry, example: { ...check.example, expected: nextExpected } };
+      });
+      if (checksNext.every((check, index) => check === task.checks[index])) return task;
+      return { ...task, checks: checksNext };
+    };
+    const tasks = plan.tasks.map(fixTask);
+    const integration = fixTask(plan.integration);
+    return changed ? { ...plan, tasks, integration } : plan;
+  });
+  return { plans: nextPlans, fixedCount };
+}
+
+export interface AddedCapabilityTask {
+  readonly featureId: string;
+  readonly taskId: string;
+  readonly capabilityId: string;
+  readonly file: string;
+}
+
+function capabilityCovered(plans: readonly FeaturePlanDocument[], capability: GateCapability): boolean {
+  const words = capability.keywords.map((word) => word.toLowerCase());
+  return plans.some((plan) =>
+    [...plan.tasks, plan.integration].some((task) => {
+      const checkText = task.checks.map((check) => `${check.id} ${check.entryPoint}`).join(" ");
+      const text = `${task.id} ${task.goal} ${task.writeScope.join(" ")} ${task.behaviors.join(" ")} ${checkText}`.toLowerCase();
+      return words.some((word) => text.includes(word));
+    }),
+  );
+}
+
+/**
+ * G6 without a model call for feature-owned capabilities. When an active feature owns a capability that
+ * no task mentions yet, adds a focused leaf task under that feature's root and wires it into the
+ * integration slot. Phase0-owned capabilities are left alone (non-blocking warnings).
+ */
+export function applyCapabilityCoverage(
+  plans: readonly FeaturePlanDocument[],
+  capabilities: readonly GateCapability[],
+): { readonly plans: FeaturePlanDocument[]; readonly added: AddedCapabilityTask[] } {
+  if (capabilities.length === 0) return { plans: [...plans], added: [] };
+  const usedTaskIds = new Set(plans.flatMap((plan) => [...plan.tasks, plan.integration].map((task) => task.id)));
+  const usedFiles = new Set(
+    plans
+      .flatMap((plan) => [...plan.tasks, plan.integration].flatMap((task) => [...task.files, ...task.writeScope]))
+      .map((file) => file.replaceAll("\\", "/").toLowerCase()),
+  );
+  const usedCheckIds = new Set(
+    plans.flatMap((plan) => [...plan.tasks, plan.integration].flatMap((task) => task.checks.map((check) => check.id))),
+  );
+  const added: AddedCapabilityTask[] = [];
+  const current = [...plans];
+
+  for (const capability of capabilities) {
+    if (phase0Owner(capability.featureId)) continue;
+    if (capabilityCovered(current, capability)) continue;
+    const planIndex = current.findIndex((plan) => plan.featureId === capability.featureId);
+    if (planIndex === -1) continue;
+    const plan = current[planIndex]!;
+    const featureLabel = plan.featureId.replace(/^F-/, "");
+    const rawSlug = capability.id.replace(/^(?:cap|capability):/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "capability";
+    const keyword = capability.keywords[0] ?? rawSlug.replace(/-/g, " ");
+    const baseId = `${featureLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "feature"}-${rawSlug}`;
+    let taskId = baseId;
+    let suffix = 2;
+    while (usedTaskIds.has(taskId)) {
+      taskId = `${baseId}-${String(suffix)}`;
+      suffix += 1;
+    }
+    usedTaskIds.add(taskId);
+    const file = uniqueFile(`${featureRootOfPlan(plan)}/${rawSlug}.ts`, usedFiles);
+    let checkId = `${taskId}-check`;
+    let checkSuffix = 2;
+    while (usedCheckIds.has(checkId)) {
+      checkId = `${taskId}-check-${String(checkSuffix)}`;
+      checkSuffix += 1;
+    }
+    usedCheckIds.add(checkId);
+    const firstFeatureReq = plan.tasks.find((item) => item.requirementIds.length > 0)?.requirementIds[0];
+    const requirementIds =
+      plan.integration.requirementIds.length > 0
+        ? [...plan.integration.requirementIds]
+        : firstFeatureReq !== undefined
+          ? [firstFeatureReq]
+          : [];
+    const task: PlannedTask = {
+      id: taskId,
+      goal: `Implement ${keyword} support for ${featureLabel}`,
+      writeScope: [file],
+      files: [file],
+      touches: [],
+      requirementIds,
+      dependsOn: [],
+      level: "Junior",
+      behaviors: [`Handles ${keyword} behavior for ${featureLabel}`],
+      taskType: "leaf",
+      integrationSlot: null,
+      contractIds: [],
+      entityIds: [],
+      exports: [],
+      consumes: [],
+      checks: [
+        {
+          id: checkId,
+          kind: "unit",
+          requirementIds,
+          visibility: "visible",
+          entryPoint: file,
+          example: { input: "{}", expected: "ok", assertion: "expect(result).toBeDefined();" },
+        },
+      ],
+    };
+    current[planIndex] = {
+      ...plan,
+      tasks: [...plan.tasks, task],
+      integration: {
+        ...plan.integration,
+        dependsOn: [...new Set([...plan.integration.dependsOn, taskId])],
+      },
+    };
+    added.push({ featureId: plan.featureId, taskId, capabilityId: capability.id, file });
+  }
+  return { plans: current, added };
+}
+
 export interface DeterministicRepair {
   readonly plans: FeaturePlanDocument[];
   readonly added: RouteAdapterAdded[];
+  readonly routesBound: readonly NonNextRouteBound[];
   readonly dependencies: RealDependencyResult;
   readonly contracts: DerivedContract[];
+  /** Leaf-group tasks whose internal id, goal and paths were replaced with descriptive ones. */
+  readonly leafGroupRenames: readonly { readonly featureId: string; readonly from: string; readonly to: string }[];
+  /** Contract producer tasks or bindings added without a model call. */
+  readonly contractsAdded: readonly AddedContractTask[];
+  /** Feature-owned capability tasks added without a model call. */
+  readonly capabilitiesAdded: readonly AddedCapabilityTask[];
   /** Cycle edges that were not added. The feature gap goes to R2. */
   readonly cycleGaps: RepairGap[];
 }
@@ -327,10 +794,16 @@ export function applyDeterministicRepairs(args: {
   readonly framework: string | undefined;
   readonly namesByFeature?: ReadonlyMap<string, readonly RouteName[]>;
   readonly contracts?: readonly { readonly id: string; readonly featureId: string; readonly route: string; readonly method?: string }[];
+  readonly capabilities?: readonly GateCapability[];
 }): DeterministicRepair {
-  const routed = applyRouteAdapters(args.plans, args.routes, args.framework);
-  const trivial = applyTrivialG5(routed.plans, args.gaps);
-  const dependencies = addRealDependencies(trivial);
+  // G3: internal leaf-group ids are planner bookkeeping, not task names. Repair them before routing or the
+  // chain's route adapters/contract tasks are named from the old ids.
+  const leafGroup = repairLeafGroupTasks(args.plans);
+  const routed = applyRouteAdapters(leafGroup.plans, args.routes, args.framework);
+  const nonNextRouted = applyNonNextRouteCoverage(routed.plans, args.routes, args.framework);
+  const trivial = applyTrivialG5(nonNextRouted.plans, args.gaps);
+  const g5Fixed = applyDeterministicG5Fixes(trivial);
+  const dependencies = addRealDependencies(g5Fixed.plans);
   const cycleGaps = dependencies.cycles.map((cycle) => {
     const featureId = featureOfTask(dependencies.plans, cycle.taskId);
     const to = featureOfTask(dependencies.plans, cycle.dependsOn);
@@ -360,7 +833,26 @@ export function applyDeterministicRepairs(args: {
       ...(contract.method !== undefined ? { method: contract.method } : {}),
     })),
   });
-  return { plans: dependencies.plans, added: routed.added, dependencies, contracts, cycleGaps };
+  // G1: a contract whose producer feature has no task listing it gets a small producer task. Include the
+  // contracts derived above, so a stub added in this pass is covered in the same pass.
+  const contractInputs: ContractProducerInput[] = [
+    ...(args.contracts ?? []),
+    ...contracts.map((contract) => planningContractFromDerived(contract)),
+  ];
+  const produced = applyContractProducers(dependencies.plans, contractInputs);
+  // G6: cover feature-owned capabilities deterministically when passed in.
+  const capCovered = applyCapabilityCoverage(produced.plans, args.capabilities ?? []);
+  return {
+    plans: capCovered.plans,
+    added: routed.added,
+    routesBound: nonNextRouted.bound,
+    dependencies,
+    contracts,
+    leafGroupRenames: leafGroup.renames,
+    contractsAdded: produced.added,
+    capabilitiesAdded: capCovered.added,
+    cycleGaps,
+  };
 }
 
 function namesFromRoutes(featureId: string, routes: readonly GateRoute[]): RouteName[] {
@@ -389,8 +881,9 @@ export function applyFeatureRepairPatch(
   plan: FeaturePlanDocument,
   response: Record<string, unknown> | undefined,
   gaps: readonly RepairGap[],
+  knownTaskIds?: ReadonlySet<string>,
 ): PatchedFeature | string {
-  return applyValidatedPatch(plan, response, removableTaskIds(gaps, plan));
+  return applyValidatedPatch(plan, response, removableTaskIds(gaps, plan), knownTaskIds);
 }
 
 export function changedTaskIds(before: FeaturePlanDocument, after: FeaturePlanDocument): string[] {
@@ -468,7 +961,57 @@ function replacePlan(
 ): void {
   const current = completed[featureId];
   if (current === undefined) return;
-  completed[featureId] = { ...current, featurePlan: plan };
+  const liveIds = new Set([...plan.tasks, plan.integration].map((task) => task.id));
+  completed[featureId] = {
+    ...current,
+    featurePlan: plan,
+    workerBriefs: current.workerBriefs.filter(([taskId]) => liveIds.has(taskId)),
+  };
+}
+
+/** True when the deterministic repair pass already fixed this gap, so we must not spend a model call re-patching it. */
+function isGapResolvedDeterministically(
+  gap: RepairGap,
+  completed: Readonly<Record<string, DevCompletedFeature>>,
+  deterministic: DeterministicRepair,
+): boolean {
+  const plan = completed[gap.featureId]?.featurePlan;
+  if (plan === undefined) return false;
+  const tasks = [...plan.tasks, plan.integration];
+  if (gap.rule === "G1") {
+    return tasks.some((task) => task.contractIds.includes(gap.subject));
+  }
+  if (gap.rule === "G2") {
+    const targetPath = pathOf(gap.subject);
+    return (
+      deterministic.added.some((item) => item.featureId === gap.featureId && item.route === targetPath) ||
+      deterministic.routesBound.some((item) => item.featureId === gap.featureId && item.route === targetPath)
+    );
+  }
+  if (gap.rule === "G3") {
+    if (deterministic.leafGroupRenames.some((rename) => rename.featureId === gap.featureId && rename.from === gap.subject)) {
+      return true;
+    }
+    const target = tasks.find((task) => task.id === gap.subject);
+    if (target === undefined) return false;
+    return (
+      !/leafgroup/i.test(target.id) &&
+      !/leafgroup/i.test(target.goal) &&
+      !target.writeScope.some((scope) => /leafgroup/i.test(scope))
+    );
+  }
+  if (gap.rule === "G6") {
+    return deterministic.capabilitiesAdded.some(
+      (item) => item.featureId === gap.featureId && item.capabilityId === gap.subject,
+    );
+  }
+  if (gap.rule === "G5" && gap.rung === "auto") {
+    for (const task of tasks) {
+      const check = task.checks.find((item) => item.id === gap.subject);
+      if (check !== undefined) return !expectsProse(check.example.expected);
+    }
+  }
+  return false;
 }
 
 /**
@@ -481,6 +1024,7 @@ export async function repairPlanning(args: {
   readonly routes: readonly GateRoute[];
   readonly framework: string | undefined;
   readonly contracts: PlanningContractSpec[];
+  readonly capabilities?: readonly GateCapability[];
   readonly namesByFeature?: ReadonlyMap<string, readonly RouteName[]>;
   readonly hooks: RepairHooks;
 }): Promise<RepairOutcome> {
@@ -526,6 +1070,7 @@ export async function repairPlanning(args: {
       framework: args.framework,
       ...(args.namesByFeature !== undefined ? { namesByFeature: args.namesByFeature } : {}),
       contracts: args.contracts,
+      ...(args.capabilities !== undefined ? { capabilities: args.capabilities } : {}),
     });
     for (const plan of deterministic.plans) replacePlan(args.completedFeatures, plan.featureId, plan);
     for (const contract of deterministic.contracts) {
@@ -549,11 +1094,29 @@ export async function repairPlanning(args: {
         rung: "auto",
       });
     }
+    for (const rename of deterministic.leafGroupRenames) {
+      args.hooks.emit("planning.repair.leaf_group_renamed", {
+        featureId: rename.featureId,
+        from: rename.from,
+        to: rename.to,
+      });
+    }
+    for (const item of deterministic.contractsAdded) {
+      args.hooks.emit("planning.repair.contract_task_added", {
+        featureId: item.featureId,
+        taskId: item.taskId,
+        contractId: item.contractId,
+        file: item.file,
+      });
+    }
     const files = deterministic.added.map((item) => item.file).slice(0, 20);
     if (files.length > 0) args.hooks.emit("planning.files_changed", { files });
 
+    // Filter out gaps already resolved by applyDeterministicRepairs so we never spend expensive model repair
+    // calls re-patching a G1/G2/G3/G5 gap that deterministic code already fixed in this pass.
+    const remainingGaps = gaps.filter((gap) => !isGapResolvedDeterministically(gap, args.completedFeatures, deterministic));
     const r2FromCycles = deterministic.cycleGaps.filter((gap) => !gap.phase0);
-    const taskGaps = gaps.filter((gap) => gap.rung === "task" && !gap.phase0);
+    const taskGaps = remainingGaps.filter((gap) => gap.rung === "task" && !gap.phase0);
     for (const gap of taskGaps) {
       const plan = args.completedFeatures[gap.featureId]?.featurePlan;
       const taskId = taskIdForGap(gap, plan);
@@ -564,7 +1127,7 @@ export async function repairPlanning(args: {
       authorCalls += patched.authorCalls;
     }
     const featureGaps = new Map<string, RepairGap[]>();
-    for (const gap of gaps) {
+    for (const gap of remainingGaps) {
       if (gap.phase0 || gap.rung !== "feature") continue;
       const list = featureGaps.get(gap.featureId) ?? [];
       list.push(gap);
@@ -636,17 +1199,19 @@ function contractPathSlug(contract: DerivedContract): string {
   return derivedContractId(contract.featureId, contract.method, contract.path).split(":").pop() ?? "contract";
 }
 
+const WARNING_RULES: ReadonlySet<string> = new Set(["G4", "G5", "G7", "G8"]);
+
 export function acceptAllowed(gaps: readonly RepairGap[]): boolean {
-  return gaps.length > 0 && gaps.every((gap) => gap.rule === "G4" || gap.rule === "G5");
+  return gaps.length > 0 && gaps.every((gap) => !gap.blocking || WARNING_RULES.has(gap.rule));
 }
 
-/** A stop may be accepted when the flag says so, or when every stored gap is G4 or G5. Any other rule rejects. */
+/** A stop may be accepted when the flag says so, or when every stored gap is a warning (G4/G5/G7/G8). Any other rule rejects. */
 export function warningsAcceptable(
   gaps: readonly { readonly rule: string }[],
   acceptAllowedFlag: boolean | undefined,
 ): boolean {
-  if (gaps.some((gap) => gap.rule !== "G4" && gap.rule !== "G5")) return false;
+  if (gaps.some((gap) => !WARNING_RULES.has(gap.rule))) return false;
   if (acceptAllowedFlag === true) return true;
-  return gaps.length > 0 && gaps.every((gap) => gap.rule === "G4" || gap.rule === "G5");
+  return gaps.length > 0 && gaps.every((gap) => WARNING_RULES.has(gap.rule));
 }
 

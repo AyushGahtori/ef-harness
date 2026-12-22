@@ -347,7 +347,8 @@ export class DiscoveryController {
       });
       const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
       const snapshot = this.snapshotSectionSync();
-      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness);
+      const names = new Map(enrichedCatalog.depthCatalog.map((entry) => [entry.criterionId, entry.label]));
+      const base = formatDiscoveryReply(openingReview, [...delegatedFromOpening, ...autoDelegated], card, snapshot.readiness, (id) => names.get(id) ?? id);
       // WP11: a replaced purpose is named once, and an instruction with no product asks which product to plan, once per thread.
       const planningLine = describePlanningChange(purposeBefore, settledPurposeText(runtime));
       const askWhichProduct = shouldAskWhichProduct({

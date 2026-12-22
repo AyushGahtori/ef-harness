@@ -2,6 +2,7 @@ import { readFormReply } from "./action-forms.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import type { ProjectMap } from "./project-map.js";
+import { asQuestionForm } from "./question-form.js";
 
 export const FORK_SYNTHETIC_NOTE = "Forked chats don't branch the plan";
 export const UNDO_FEATURE_OPTION = "Undo feature";
@@ -113,7 +114,7 @@ export class EfChatActions {
   async offerRevertForm(sessionID: string, featureId?: string): Promise<string | undefined> {
     if (!this.sessionApi.form) return undefined;
     const form = rec(
-      await this.sessionApi.form.create({
+      await this.sessionApi.form.create(asQuestionForm({
         sessionID,
         title: "EF Undo",
         metadata: { kind: "question", ef: "ef.revert", ...(featureId ? { featureId } : {}) },
@@ -132,7 +133,7 @@ export class EfChatActions {
             ],
           },
         ],
-      }),
+      })),
     );
     const formID = typeof form.id === "string" ? form.id : undefined;
     if (formID) {
@@ -145,7 +146,7 @@ export class EfChatActions {
   async offerMoveBlockedForm(sessionID: string): Promise<string | undefined> {
     if (!this.sessionApi.form) return undefined;
     const form = rec(
-      await this.sessionApi.form.create({
+      await this.sessionApi.form.create(asQuestionForm({
         sessionID,
         title: "Move blocked for EF session",
         metadata: { kind: "question", ef: "ef.move_blocked" },
@@ -161,7 +162,7 @@ export class EfChatActions {
             options: [{ value: MOVE_BLOCKED_OPTION, label: MOVE_BLOCKED_OPTION, description: "Keep this session in its project folder" }],
           },
         ],
-      }),
+      })),
     );
     const formID = typeof form.id === "string" ? form.id : undefined;
     if (formID) this.openForms.set(formID, { kind: "move", sessionID });

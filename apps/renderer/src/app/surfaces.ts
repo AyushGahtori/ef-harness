@@ -134,8 +134,8 @@ export function createProductShell(
     if (method === "projects.summary") projects.accept(body);
   });
   shell.setCommandInterceptor((command) => projects.activate(command));
-  // Only a page that shows the All projects tab polls the summary.
-  if (embed === null || embed.tab === "projects") projects.start();
+  // Poll projects.summary so the unified dashboard's All Projects & Diagnostics tabs stay live.
+  projects.start();
   // The Reef panel's view (Reef, Swarm, Office, Board), kept per project. In the embed, Office and Board fill the page
   // below the switcher; in the full shell a choice of either switches the shell's own tab.
   const embedded = embed !== null;
@@ -262,14 +262,17 @@ function mountSlots(
       },
       canvas: {
         ownerTask: "Task 153",
-        render: (model) =>
-          htmlSection(
+        render: (model) => {
+          // One live React root owns the entire Canvas screen (no duplicate static HTML above it).
+          canvasSlot.render();
+          return htmlSection(
             "canvas",
-            `${canvasSlot.render()}<div data-preserve-slot="canvas-flow" data-canvas-mount="react-flow" data-project-id="${escapeHtml(model.projectInfo?.projectId ?? model.project.id)}"></div>`,
+            `<div data-preserve-slot="canvas-flow" data-canvas-mount="react-flow" data-project-id="${escapeHtml(model.projectInfo?.projectId ?? model.project.id)}"></div>`,
             {
               "data-nodes": String(canvasSlot.canvas.readSnapshot()?.nodes.length ?? 0),
             },
-          ),
+          );
+        },
       },
       preview: {
         ownerTask: "Task 160",
@@ -324,6 +327,10 @@ function mountSlots(
       combination: {
         ownerTask: "Wave 6 CB-25",
         render: (model) => htmlSection("combination", renderCombinationTabSurface(model.combination)),
+      },
+      connections: {
+        ownerTask: "EF Center Connections",
+        render: () => htmlSection("connections", renderConnectionsHtml(connections.snapshot())),
       },
       diagnostics: {
         ownerTask: diagnostics.ownerTask,

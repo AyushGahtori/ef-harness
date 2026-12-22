@@ -170,7 +170,8 @@ export function contractNodeFor(contract: DerivedContract): SystemArchGraphNode 
       responseType: contract.responseType,
       consumers: [],
       origin: contract.origin,
-      names: [{ kind: "http_route", value: contract.path, method: contract.method }],
+      // Do not duplicate `names: [{ kind: "http_route", value: contract.path }]` here: the owning feature node
+      // already claims that logical name in the `names` table (PRIMARY KEY (kind, value)), matching `persist-skeleton.ts`.
     },
   };
 }

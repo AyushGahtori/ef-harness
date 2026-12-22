@@ -35,6 +35,10 @@ export interface LiveSurfaces {
   stop(): void;
   /** A chat of this project shows up (opened, sent to): it joins the project's live planning view (B10). */
   attach(sessionID: string): void;
+  /** True while a live planning follow run is open. */
+  busy(): boolean;
+  /** Epoch ms when the planning follower most recently handed off a reopened discovery question card. */
+  questionOfferedAt(): number;
 }
 
 export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
@@ -73,6 +77,7 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
     retryOffer: (failure, failureKey) => turns.retryOffer(failure, failureKey),
     repairStopOffer: (failure, failureKey, acceptEnabled) => turns.repairStopOffer(failure, failureKey, acceptEnabled),
     recoveryOffer: (failure, failureKey) => turns.recoveryOffer(failure, failureKey),
+    questionOffer: (text, card) => turns.questionOffer(text, card),
     // The catch-up reads the daemon's feature counts (read only); a failed read leaves the line without them.
     features: () => client.call("resume.status", {}, { timeoutMs: 3_000 }).then(featuresFromResumeStatus, () => null),
     costUsd: deps.costUsd,
@@ -98,5 +103,7 @@ export function wireLiveSurfaces(deps: LiveSurfaceDeps): LiveSurfaces {
       client.off("event", onCanvasEvent);
     },
     attach: (sessionID) => follower.attach(sessionID),
+    busy: () => follower.active,
+    questionOfferedAt: () => follower.questionOfferedAt,
   };
 }

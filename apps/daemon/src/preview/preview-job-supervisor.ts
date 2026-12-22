@@ -201,7 +201,10 @@ export class PreviewJobSupervisor implements WindowsJobSupervisor {
   private recent: { command: string; args: readonly string[]; cwd: string } | null = null;
   private closed = false;
 
-  constructor(stateDbPath: string) {
+  constructor(
+    stateDbPath: string,
+    private readonly limits: { readonly memoryBytes: number; readonly activeProcessLimit: number } = JOB_LIMITS,
+  ) {
     this.registry = new SqliteProjectStateDb(stateDbPath);
     if (process.platform === "win32") {
       this.windows = new WindowsJobObjectManager({ registry: this.registry });
@@ -284,7 +287,7 @@ export class PreviewJobSupervisor implements WindowsJobSupervisor {
     const handle = await posix.createJob({
       name,
       kind: "environment",
-      limits: JOB_LIMITS,
+      limits: this.limits,
     });
     const spawned = await posix.spawnInJob(handle, {
       file: input.command,
@@ -306,7 +309,7 @@ export class PreviewJobSupervisor implements WindowsJobSupervisor {
     const handle = await windows.createJob({
       name,
       kind: "environment",
-      limits: JOB_LIMITS,
+      limits: this.limits,
     });
     const child = spawn(input.command, [...input.args], {
       cwd: input.cwd,

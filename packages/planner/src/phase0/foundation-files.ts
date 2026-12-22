@@ -34,32 +34,55 @@ function tokensJson(): string {
   return `${JSON.stringify({ color, space: { "4": { $type: "dimension", $value: "4px" } } }, null, 2)}\n`;
 }
 
+function isViteReactStack(stackOverview?: string): boolean {
+  const stack = (stackOverview ?? "").toLowerCase();
+  return /\bvite\b/.test(stack) || (/\breact\b/.test(stack) && !/\bnext(?:\.js|js| \d+)\b/.test(stack));
+}
+
 function packageJson(_entryPath: string, stackOverview?: string): string {
   const stack = (stackOverview ?? "").toLowerCase();
+  const viteReact = isViteReactStack(stackOverview);
   const dependencies: Record<string, string> = {};
   if (/\bnext(?:\.js|js| \d+)\b/.test(stack)) {
     dependencies.next = "^15.0.0";
     dependencies.react = "^19.0.0";
     dependencies["react-dom"] = "^19.0.0";
+  } else if (viteReact) {
+    dependencies.react = "^18.3.1";
+    dependencies["react-dom"] = "^18.3.1";
   }
+  if (/\bdate-fns\b/.test(stack)) dependencies["date-fns"] = "^3.6.0";
   if (/\btailwind\b/.test(stack)) dependencies.tailwindcss = "^4.0.0";
   if (/\bfirebase|firestore\b/.test(stack)) dependencies.firebase = "^11.0.0";
   if (/\bstripe\b/.test(stack)) dependencies.stripe = "^17.0.0";
+  const scripts: Record<string, string> = {
+    typecheck: "node scripts/phase0/typecheck.mjs",
+    lint: "node scripts/phase0/lint.mjs",
+    build: viteReact ? "vite build" : "node scripts/phase0/build.mjs",
+    test: "node tests/phase0/scaffold-smoke.mjs",
+  };
+  if (viteReact) {
+    scripts.dev = "vite --host 127.0.0.1 --port 3000";
+    scripts.preview = "vite preview --host 127.0.0.1 --port 3000";
+  }
   return `${JSON.stringify(
     {
       name: "phase0-app",
       private: true,
       type: "module",
-      scripts: {
-        typecheck: "node scripts/phase0/typecheck.mjs",
-        lint: "node scripts/phase0/lint.mjs",
-        build: "node scripts/phase0/build.mjs",
-        test: "node tests/phase0/scaffold-smoke.mjs",
-      },
+      scripts,
       dependencies,
       devDependencies: {
         typescript: "^5.7.0",
         "@types/node": "^22.0.0",
+        ...(viteReact
+          ? {
+              vite: "^5.4.0",
+              "@vitejs/plugin-react": "^4.3.0",
+              "@types/react": "^18.3.0",
+              "@types/react-dom": "^18.3.0",
+            }
+          : {}),
         ...(/\bvitest\b/.test(stack) ? { vitest: "^3.0.0" } : {}),
       },
     },
@@ -87,10 +110,31 @@ export function filesForTask(
 ): Readonly<Record<string, string>> {
   const entry = entrySource(projectKind);
   switch (taskId) {
-    case "P0.1":
+    case "P0.1": {
+      const viteReact = isViteReactStack(stackOverview);
+      const viteFiles: Record<string, string> = viteReact
+        ? {
+            "index.html": `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>EF App</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n`,
+            "vite.config.ts": `import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\n\nexport default defineConfig({\n  plugins: [react()],\n});\n`,
+            "src/App.tsx": `import React from "react";\n\nexport function App(): React.ReactElement {\n  const hash = typeof window !== "undefined" ? window.location.hash || "#/" : "#/";\n  return (\n    <main aria-label="app-starter" data-route={hash}>\n      <h1>Starter Ready</h1>\n    </main>\n  );\n}\n\nexport default App;\n`,
+            "src/main.tsx": `import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { App } from "./App";\n\nconst el = document.getElementById("root");\nif (el) {\n  createRoot(el).render(<App />);\n}\n`,
+          }
+        : {};
       return {
         "package.json": packageJson(entry.path, stackOverview),
-        "tsconfig.json": `${JSON.stringify({ compilerOptions: { strict: true, target: "ES2023", module: "NodeNext" }, include: ["src"] }, null, 2)}\n`,
+        "tsconfig.json": `${JSON.stringify(
+          {
+            compilerOptions: {
+              strict: true,
+              target: "ES2023",
+              module: viteReact ? "ESNext" : "NodeNext",
+              ...(viteReact ? { moduleResolution: "bundler", jsx: "react-jsx", lib: ["ES2023", "DOM", "DOM.Iterable"] } : {}),
+            },
+            include: ["src"],
+          },
+          null,
+          2,
+        )}\n`,
         "eslint.config.mjs": "export default [];\n",
         ".env.example": envExample(stackOverview),
         "vitest.config.ts": "export default { test: { environment: \"node\" } };\n",
@@ -129,7 +173,7 @@ export function filesForTask(
         `),
         "scripts/phase0/lint.mjs": script(`
           import { existsSync } from "node:fs";
-          const entry = existsSync("src/server.ts") ? "src/server.ts" : "src/cli.ts";
+          const entry = existsSync("src/main.tsx") ? "src/main.tsx" : existsSync("src/server.ts") ? "src/server.ts" : "src/cli.ts";
           if (!existsSync(entry)) {
             process.stderr.write("missing entry\\n");
             process.exit(1);
@@ -138,7 +182,7 @@ export function filesForTask(
         `),
         "scripts/phase0/build.mjs": script(`
           import { existsSync } from "node:fs";
-          const entry = existsSync("src/server.ts") ? "src/server.ts" : "src/cli.ts";
+          const entry = existsSync("src/main.tsx") ? "src/main.tsx" : existsSync("src/server.ts") ? "src/server.ts" : "src/cli.ts";
           if (!existsSync(entry)) {
             process.stderr.write("missing entry\\n");
             process.exit(1);
@@ -146,7 +190,9 @@ export function filesForTask(
           process.stdout.write("build ok\\n");
         `),
         [entry.path]: entry.source,
+        ...viteFiles,
       };
+    }
     case "P0.2":
       return {
         "db/schema.sql": "CREATE TABLE phase0_skeleton (id TEXT PRIMARY KEY, owner TEXT NOT NULL);\n",

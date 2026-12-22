@@ -11,6 +11,52 @@ import {
 } from "./build-coordinator-support.js";
 
 export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): PlannedTaskRow[] {
+  // B7: ensure active task nodes without a task_runtime row (such as final wiring task FI-APP) get a READY record.
+  if (db.mode !== "readonly") {
+    const orphanTasks = sqlAll(
+      db,
+      `SELECT n.id AS task_id, n.feature AS feature_id, n.fields AS fields, n.updated_rev AS updated_rev
+         FROM nodes n
+         LEFT JOIN task_runtime tr ON tr.task = n.id
+        WHERE n.kind = 'task' AND n.status = 'active' AND tr.task IS NULL`,
+    ) as Array<{ task_id?: unknown; feature_id?: unknown; fields?: unknown; updated_rev?: unknown }>;
+    for (const orphan of orphanTasks) {
+      if (typeof orphan.task_id !== "string") continue;
+      let isPhase0 = false;
+      let level = "Senior";
+      if (typeof orphan.fields === "string") {
+        try {
+          const parsed = JSON.parse(orphan.fields) as Record<string, unknown>;
+          if (parsed.band === "phase0" || parsed.phase === "phase0") isPhase0 = true;
+          if (typeof parsed.level === "string" && parsed.level.length > 0) level = parsed.level;
+        } catch {
+          // Ignore malformed fields JSON.
+        }
+      }
+      if (isPhase0) continue;
+      const featureId = typeof orphan.feature_id === "string" && orphan.feature_id.length > 0 ? orphan.feature_id : "app-integration";
+      const updatedRev = typeof orphan.updated_rev === "number" ? orphan.updated_rev : 0;
+      try {
+        sqlRun(
+          db,
+          `INSERT OR IGNORE INTO task_runtime (task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, ?, 'READY', ?, 0, 0, ?)`,
+          [orphan.task_id, featureId, level, updatedRev],
+        );
+      } catch {
+        // Fallback for older test schemas that use (task, feature, state, level, attempts, updated_at).
+        try {
+          sqlRun(
+            db,
+            `INSERT OR IGNORE INTO task_runtime (task, feature, state, level, attempts, updated_at) VALUES (?, ?, 'READY', ?, 0, ?)`,
+            [orphan.task_id, featureId, level, self.now()],
+          );
+        } catch {
+          // Ignore incompatible minimal schema.
+        }
+      }
+    }
+  }
+
   const rows = sqlAll(
     db,
     `SELECT tr.task AS task_id, tr.feature AS feature_id, tr.state AS state, tr.level AS level,
@@ -86,6 +132,15 @@ export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): Plann
       implementsRequirementIds: reqMap.get(row.task_id) ?? [],
       surface,
     });
+  }
+  // Ensure final full-application wiring task (FI-APP) runs strictly after all other tasks if it has no explicit edges.
+  const otherTaskIds = tasks.filter((t) => t.taskId.toUpperCase() !== "FI-APP").map((t) => t.taskId);
+  if (otherTaskIds.length > 0) {
+    return tasks.map((task) =>
+      task.taskId.toUpperCase() === "FI-APP" && task.dependsOn.length === 0
+        ? { ...task, dependsOn: otherTaskIds }
+        : task,
+    );
   }
   return tasks;
 }

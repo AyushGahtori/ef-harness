@@ -28,7 +28,7 @@ import { type ActiveProjectRuntime, type PersistedChatTurn } from "../project/pr
 import type { DiscoveryChatLine } from "./discovery-controller.js";
 
 export const NO_PROVIDER_KEY_NOTICE =
-  "The message is saved. Add a provider key in Connections for a reply.";
+  "The message is saved. Add a provider key in Settings under EF Harness for a reply.";
 
 /**
  * The error `chat.send` answers with when it cannot reply. The renderer shows an RPC failure's message in the composer,
@@ -38,14 +38,14 @@ export const NO_PROVIDER_KEY_NOTICE =
 export function chatNoReplyError(cause: unknown): ChatNoReplyError {
   if (cause instanceof ChatNoReplyError) return cause;
   if (cause instanceof Error && cause.name === "SavedProviderKeyUnavailableError") {
-    const message = `${cause.message}. Re-enter the key in Connections to get a reply.`;
+    const message = `${cause.message}. Re-enter the key in Settings under EF Harness to get a reply.`;
     return new ChatNoReplyError(message, "provider_key_unreadable", `${message} The message is saved.`);
   }
   if (cause === null || cause === undefined || (cause instanceof Error && "code" in cause && cause.code === "no_provider_key")) {
-    return new ChatNoReplyError("Add a provider key in Connections to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
+    return new ChatNoReplyError("Add a provider key in Settings under EF Harness to get a reply.", "no_provider_key", NO_PROVIDER_KEY_NOTICE);
   }
   const detail = cause instanceof Error ? cause.message : String(cause);
-  const message = `Could not get a reply: ${detail.replace(/\s+/g, " ").slice(0, 200)}. Check the provider key in Connections.`;
+  const message = `Could not get a reply: ${detail.replace(/\s+/g, " ").slice(0, 200)}. Check the provider key in Settings under EF Harness.`;
   return new ChatNoReplyError(message, "chat_no_reply", `${message} The message is saved.`);
 }
 
@@ -172,11 +172,11 @@ export function formatActionChatReply(
 ): string {
   const parts = [
     summary,
-    `Readiness: ${String(readiness.known.settledTotal)}/${String(readiness.known.activeDenominator)} settled (${readiness.canStart.headline}).`,
+    `Readiness: ${readiness.canStart.headline}.`,
   ];
   const lead = card?.questions[0];
   if (lead) {
-    parts.push(`Next question (${lead.questionId}): ${lead.text}`);
+    parts.push(`Next question: ${lead.text}`);
   } else if (readiness.canStart.ready) {
     parts.push("Discovery complete. Generating architecture and plan...");
   }
@@ -188,25 +188,25 @@ export function formatDiscoveryReply(
   delegatedIds: readonly string[],
   card: DiscoveryQuestionCard | null,
   readiness: DiscoveryReadiness,
+  /** The plain name of a criterion: the reply never shows its id. */
+  nameOf: (criterionId: string) => string,
 ): string {
   const parts: string[] = [];
   if (openingReview && openingReview.credits.length > 0) {
     const coveredNames = openingReview.credits
-      .map((c) => `${c.criterionId}: ${c.value ?? ""}`)
+      .map((c) => `${nameOf(c.criterionId)}: ${c.value ?? ""}`)
       .slice(0, 4);
     parts.push(`Understood from your prompt: ${coveredNames.join("; ")}.`);
   } else {
     parts.push("Recorded your requirements for discovery.");
   }
   if (delegatedIds.length > 0) {
-    parts.push(`Chosen for you (delegated): ${delegatedIds.join(", ")}.`);
+    parts.push(`Chosen for you (delegated): ${delegatedIds.map(nameOf).join(", ")}.`);
   }
-  parts.push(
-    `Readiness: ${String(readiness.known.settledTotal)}/${String(readiness.known.activeDenominator)} settled (${readiness.canStart.headline}).`,
-  );
+  parts.push(`Readiness: ${readiness.canStart.headline}.`);
   const lead = card?.questions[0];
   if (lead) {
-    parts.push(`Next question (${lead.questionId}): ${lead.text}`);
+    parts.push(`Next question: ${lead.text}`);
   } else if (readiness.canStart.ready) {
     parts.push("All required discovery criteria are settled and ready for planning.");
   }

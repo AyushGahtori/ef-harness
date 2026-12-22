@@ -59,6 +59,8 @@ describe("zero-token full lifecycle planning", () => {
       stateDb,
       workspaceDir: path.join(root, "workspace"),
       now: () => 1_700_000_000_000,
+      // An offline run: with no model that can plan, the built-in stand-in plan is allowed (never in a real run).
+      allowDeterministicFallback: true,
     });
     const result = await planning.run({
       projectId,

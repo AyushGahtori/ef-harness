@@ -2,14 +2,16 @@
 // so they cannot derive different names for the same profile (plan 24, decision A11.2). Plain ESM with no build step and no dependencies.
 import crypto from "node:crypto";
 import path from "node:path";
+import {
+  DEV_PIPE_PREFIX,
+  DEV_PROFILE_NAME,
+  PROD_PIPE_PREFIX,
+  PROD_PROFILE_NAME,
+  pipeLeafWith,
+  sanitizePipeUser,
+} from "./pipe-rule.mjs";
 
-/** The dev profile folder name under %LOCALAPPDATA%. The owner's setup uses it today. */
-export const DEV_PROFILE_NAME = "EFHarness-dev";
-/** The installed app's profile folder name under %LOCALAPPDATA%. */
-export const PROD_PROFILE_NAME = "EFHarness";
-/** Pipe names: the dev profile uses `efharness-dev-<user>`; the installed profile uses `efharness-<user>`. */
-export const DEV_PIPE_PREFIX = "efharness-dev-";
-export const PROD_PIPE_PREFIX = "efharness-";
+export { DEV_PIPE_PREFIX, DEV_PROFILE_NAME, PROD_PIPE_PREFIX, PROD_PROFILE_NAME, sanitizePipeUser };
 
 /** The LOCALAPPDATA folder, with the same fallback everywhere (%USERPROFILE%\AppData\Local). */
 export function defaultLocalAppData(env, homedir) {
@@ -17,28 +19,18 @@ export function defaultLocalAppData(env, homedir) {
   return local ?? path.join(homedir, "AppData", "Local");
 }
 
-/** A user name made safe for a pipe name. */
-export function sanitizePipeUser(userName) {
-  const cleaned = String(userName ?? "").replace(/[^A-Za-z0-9._-]/g, "_");
-  return cleaned.length > 0 ? cleaned : "user";
-}
-
 /** The comparison key of a profile folder: resolved and lower-cased, so the same folder always gets the same key. */
 export function profileKey(profileDir) {
   return path.resolve(profileDir).toLowerCase();
 }
 
-/**
- * The pipe leaf (the name after `\\.\pipe\`) for a profile. Dev profile -> efharness-dev-<user>. Installed profile ->
- * efharness-<user>. Any other profile -> efharness-dev-<user>-<8 hex of sha256 of its folder>, so two profiles never share a pipe.
- */
-export function pipeLeafForProfile({ profileDir, userName, localAppData }) {
-  const user = sanitizePipeUser(userName);
-  const profile = path.resolve(profileDir);
-  if (profileKey(profile) === profileKey(path.join(localAppData, DEV_PROFILE_NAME))) return `${DEV_PIPE_PREFIX}${user}`;
-  if (profileKey(profile) === profileKey(path.join(localAppData, PROD_PROFILE_NAME))) return `${PROD_PIPE_PREFIX}${user}`;
-  const tag = crypto.createHash("sha256").update(profileKey(profile)).digest("hex").slice(0, 8);
-  return `${DEV_PIPE_PREFIX}${user}-${tag}`;
+/** The pipe leaf for a profile (the rule is in pipe-rule.mjs). */
+export function pipeLeafForProfile(input) {
+  return pipeLeafWith(input, {
+    resolve: path.resolve,
+    join: path.join,
+    sha256Hex: (text) => crypto.createHash("sha256").update(text).digest("hex"),
+  });
 }
 
 /**

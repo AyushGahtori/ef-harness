@@ -1,5 +1,6 @@
 /** BuildCoordinator: integration branches, leaf commits and feature landing. */
 
+import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
 import { composeAttemptBase, landingOrder } from "./attempt-base.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
@@ -20,6 +21,7 @@ import {
   type LeafCommitInput,
 } from "@ef-harness/integrator";
 import { GitWorkspace } from "@ef-harness/planner";
+import { setUpGit } from "../project/workspace-inspect.js";
 import { brownfieldGateInput, brownfieldLeafAuditFields } from "../brownfield/brownfield-gate-input.js";
 import { readBaselineDebt } from "../brownfield/baseline-debt.js";
 import { verifierLeafAudit } from "@ef-harness/verifier";
@@ -131,7 +133,7 @@ async function earlierFeaturesStillPass(
   const merged = composeAttemptBase({ repo: git.repo, featureId, dependencyFeatureIds: [] });
   if (!merged.ok) return false;
   const tasks = self.loadWaveTasks(runtime.stateDb);
-  const slot = await git.checkout(merged.sha, `regress-${featureId}-${randomHex(2)}`);
+  const slot = await checkoutForChecks(self, runtime, git, merged.sha, `regress-${featureId}-${randomHex(2)}`);
   try {
     for (const earlier of earlierDone) {
       const earlierTasks = tasks.filter((task) => task.featureId === earlier);
@@ -189,6 +191,7 @@ export async function landAcceptedFeatures(
     telemetryDbPath: path.join(dataDir, "telemetry.db"),
     artifactRoot: path.join(dataDir, "check-artifacts"),
     isolation: choice.selector,
+    prepareWorktree: (worktree) => mergeWorktreePackages(self, runtime, git, worktree),
     onCommitted: () => runtime.stateDb.adoptDataVersion(),
     stage0: {
       enabled: true,
@@ -326,7 +329,7 @@ export async function buildMergeRequest(
   let auditedPaths: string[] = [];
   let changedFiles: readonly ChangedFile[] = [];
   try {
-    slot = await git.checkout(merged, `land-${featureId}-${randomHex(2)}`);
+    slot = await checkoutForChecks(self, runtime, git, merged, `land-${featureId}-${randomHex(2)}`);
     for (const spec of checksToRun) {
       checkIds.push(spec.checkId);
       const run = await sandbox.runner.run({
@@ -490,22 +493,6 @@ export async function ensureIntegrationBranch(
   repoPath: string,
 ): Promise<void> {
   await self.ensureGitIntegrationRepo(repoPath);
-  const head = spawnSync("git", ["-C", repoPath, "rev-parse", "--verify", "HEAD"], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  if (head.status !== 0) {
-    const readme = path.join(repoPath, "README.md");
-    if (!fs.existsSync(readme)) fs.writeFileSync(readme, "# Project\n", "utf8");
-    spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], {
-      windowsHide: true,
-    });
-    spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
-    spawnSync("git", ["-C", repoPath, "add", "-A"], { windowsHide: true });
-    spawnSync("git", ["-C", repoPath, "commit", "-m", "chore: initial harness baseline"], {
-      windowsHide: true,
-    });
-  }
   const has = spawnSync(
     "git",
     ["-C", repoPath, "rev-parse", "--verify", "refs/heads/harness/integration"],
@@ -552,19 +539,19 @@ export async function ensureGitIntegrationRepo(
   });
   if (checkHead.status !== 0) {
     const readme = path.join(repoPath, "README.md");
-    if (!fs.existsSync(readme)) {
+    if (!fs.existsSync(readme) && fs.readdirSync(repoPath).every((name) => name === ".git")) {
       fs.writeFileSync(readme, "# Project\n", "utf8");
     }
-    spawnSync("git", ["config", "user.email", "harness@local.invalid"], {
-      cwd: repoPath,
-      windowsHide: true,
-    });
-    spawnSync("git", ["config", "user.name", "Harness"], { cwd: repoPath, windowsHide: true });
-    spawnSync("git", ["add", "-A"], { cwd: repoPath, windowsHide: true });
-    spawnSync("git", ["commit", "-m", "chore: initial harness baseline"], {
-      cwd: repoPath,
-      windowsHide: true,
-    });
+    // The first commit goes through the secret scan: keys and `.env` files stay on disk, out of git.
+    const { leftOut } = await setUpGit(repoPath);
+    // Later harness commits need an author on a computer that has none set.
+    if (spawnSync("git", ["-C", repoPath, "config", "user.email"], { windowsHide: true }).status !== 0) {
+      spawnSync("git", ["-C", repoPath, "config", "user.email", "harness@local.invalid"], { windowsHide: true });
+      spawnSync("git", ["-C", repoPath, "config", "user.name", "Harness"], { windowsHide: true });
+    }
+    if (leftOut.length > 0) {
+      self.emit([{ type: "build.baseline_excluded", payload: { files: [...leftOut] } }]);
+    }
   }
   const hasIntegration = spawnSync(
     "git",

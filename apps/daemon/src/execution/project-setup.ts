@@ -36,10 +36,17 @@ export function describeProject(pkg: PackageJson, manager: "pnpm" | "npm"): stri
   const all = { ...pkg.dependencies, ...pkg.devDependencies };
   const framework = "next" in all ? "nextjs" : "vite" in all ? "vite" : "express" in all ? "express" : "node";
   const exec = manager === "pnpm" ? "pnpm exec" : "npx";
+  const script = (name: string): boolean => Boolean(pkg.scripts?.[name]);
+  const port = framework === "vite" ? 5173 : 3000;
   const fields: Record<string, string> = {
     framework,
     packageManager: manager,
     install: `${manager} install`,
+    // What Preview starts, and on which port it usually answers.
+    dev: script("dev") ? `${manager} run dev` : framework === "nextjs" ? `${exec} next dev` : framework === "vite" ? `${exec} vite` : "",
+    build: script("build") ? `${manager} run build` : "",
+    start: script("start") ? `${manager} run start` : framework === "nextjs" ? `${exec} next start` : "",
+    port: String(port),
     test: pkg.scripts?.["test"] ? `${manager} run test` : "vitest" in all ? `${exec} vitest run` : "",
     typecheck: pkg.scripts?.["typecheck"] ? `${manager} run typecheck` : "typescript" in all ? `${exec} tsc --noEmit` : "",
   };
@@ -47,6 +54,46 @@ export function describeProject(pkg: PackageJson, manager: "pnpm" | "npm"): stri
     .filter(([, value]) => value !== "")
     .map(([key, value]) => `${key}: ${value}`)
     .join("\n")}\n`;
+}
+
+/** What `.ef/project.yaml` says about running the project. */
+export interface ProjectYamlConfig {
+  readonly framework: string;
+  readonly packageManager: "pnpm" | "npm";
+  readonly install?: string;
+  readonly dev?: string;
+  readonly build?: string;
+  readonly start?: string;
+  readonly test?: string;
+  readonly typecheck?: string;
+  readonly port?: number;
+}
+
+/** Reads the flat `key: value` lines `describeProject` writes (a developer may have edited them by hand). */
+export function parseProjectYaml(text: string): ProjectYamlConfig {
+  const fields = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const found = /^([A-Za-z]+):\s*(.*?)\s*(?:\s#.*)?$/.exec(line);
+    if (found) fields.set(found[1]!, found[2]!.replace(/^(["'])(.*)\1$/, "$2"));
+  }
+  const port = Number(fields.get("port"));
+  const optional = Object.fromEntries(
+    (["install", "dev", "build", "start", "test", "typecheck"] as const).flatMap((key) => (fields.get(key) ? [[key, fields.get(key)!]] : [])),
+  );
+  return {
+    framework: fields.get("framework") ?? "node",
+    packageManager: fields.get("packageManager") === "npm" ? "npm" : "pnpm",
+    ...optional,
+    ...(Number.isInteger(port) && port > 0 && port < 65536 ? { port } : {}),
+  };
+}
+
+/** The project's run settings: the file in the folder, else the one the build committed. Null when there is neither. */
+export function readProjectConfig(repoPath: string, branch = BRANCH): ProjectYamlConfig | null {
+  const onDisk = path.join(repoPath, ...PROJECT_FILE.split("/"));
+  if (fs.existsSync(onDisk)) return parseProjectYaml(fs.readFileSync(onDisk, "utf8"));
+  const committed = spawnSync("git", ["-C", repoPath, "show", `${branch}:${PROJECT_FILE}`], { encoding: "utf8", windowsHide: true });
+  return committed.status === 0 ? parseProjectYaml(committed.stdout) : null;
 }
 
 export async function prepareProject(self: BuildCoordinator, runtime: ActiveProjectRuntime, git: GitWorkspace): Promise<void> {
@@ -72,14 +119,8 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
   const ignore = show(".gitignore") ?? "";
   if (!/^\/?node_modules\/?\s*$/m.test(ignore)) changes.set(".gitignore", `${ignore}${ignore && !ignore.endsWith("\n") ? "\n" : ""}node_modules/\n`);
 
-  // What an install reads besides the lockfile: every package.json and packed local package, with its content id.
-  const listed = spawnSync("git", ["-C", repo, "ls-tree", "-r", BRANCH], { encoding: "utf8", windowsHide: true })
-    .stdout.split(/\r?\n/)
-    .map((line) => line.split("\t"))
-    .filter(([, file]) => file !== undefined && !file.includes("node_modules/") && (path.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
-  const manifests = listed.map(([, file]) => file!);
-  const wanted = manifests.some((file) => file.endsWith("package.json") && /"(d|devD)ependencies"\s*:\s*\{\s*"/.test(show(file) ?? ""));
-  const inputs = createHash("sha256").update(JSON.stringify(listed)).digest("hex");
+  const { manifests, inputs } = installInputs(repo, BRANCH);
+  const wanted = asksForPackages(manifests, show);
   const locked = show(lockName);
   const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
   // A lockfile the developer brought is theirs; it is only refreshed once a package.json changes.
@@ -89,30 +130,148 @@ export async function prepareProject(self: BuildCoordinator, runtime: ActiveProj
   if (stale && runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed") {
     askToInstall(self, runtime);
   } else if (stale) {
-    const stage = fs.mkdtempSync(path.join(os.tmpdir(), "ef-lock-"));
     try {
-      for (const file of [...manifests, ".npmrc", "pnpm-workspace.yaml", lockName]) {
-        // Bytes, not text: a packed package is binary.
-        const out = spawnSync("git", ["-C", repo, "cat-file", "blob", `${BRANCH}:${file}`], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-        if (out.status !== 0) continue;
-        const target = path.join(stage, ...file.split("/"));
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, out.stdout);
-      }
-      const run = self.opts.lockfileRunner ?? writeLockfile;
-      await run(manager, stage, dependencyStoreRootOf(projectDataDirOf(runtime)));
-      changes.set(lockName, fs.readFileSync(path.join(stage, lockName), "utf8"));
+      changes.set(lockName, await lockfileAt(self, runtime, repo, BRANCH, manager, manifests));
       runtime.stateDb.setMeta(META_LOCK_INPUTS, inputs);
     } catch (error) {
       self.emit([{ type: "build.install_failed", payload: { detail: error instanceof Error ? error.message : String(error) } }]);
-    } finally {
-      fs.rmSync(stage, { recursive: true, force: true });
     }
   }
   if (changes.size > 0) {
     commitToIntegration(repo, changes);
     self.emit([{ type: "build.project_prepared", payload: { files: [...changes.keys()], packageManager: manager } }]);
   }
+}
+
+/** Whether any package.json among `manifests` asks for a package. */
+function asksForPackages(manifests: readonly string[], show: (file: string) => string | null): boolean {
+  return manifests.some((file) => file.endsWith("package.json") && /"(d|devD)ependencies"\s*:\s*\{\s*"/.test(show(file) ?? ""));
+}
+
+/** The package.json and packed local packages at `ref`, and one id for all of them together. */
+function installInputs(repo: string, ref: string): { readonly manifests: readonly string[]; readonly inputs: string } {
+  const listed = spawnSync("git", ["-C", repo, "ls-tree", "-r", ref], { encoding: "utf8", windowsHide: true })
+    .stdout.split(/\r?\n/)
+    .map((line) => line.split("\t"))
+    .filter(([, file]) => file !== undefined && !file.includes("node_modules/") && (path.posix.basename(file) === "package.json" || file.endsWith(".tgz")));
+  return { manifests: listed.map(([, file]) => file!), inputs: createHash("sha256").update(JSON.stringify(listed)).digest("hex") };
+}
+
+/** The lockfile that matches the manifests at `ref`, resolved in a throwaway folder with install scripts off. */
+async function lockfileAt(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  repo: string,
+  ref: string,
+  manager: "pnpm" | "npm",
+  manifests: readonly string[],
+): Promise<string> {
+  const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), "ef-lock-"));
+  try {
+    for (const file of [...manifests, ".npmrc", "pnpm-workspace.yaml", lockName]) {
+      // Bytes, not text: a packed package is binary.
+      const out = spawnSync("git", ["-C", repo, "cat-file", "blob", `${ref}:${file}`], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+      if (out.status !== 0) continue;
+      const target = path.join(stage, ...file.split("/"));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, out.stdout);
+    }
+    const run = self.opts.lockfileRunner ?? writeLockfile;
+    await run(manager, stage, dependencyStoreRootOf(projectDataDirOf(runtime)));
+    return fs.readFileSync(path.join(stage, lockName), "utf8");
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The commit a task's checks should be checked out from. When the packages its manifests ask for are not the ones the
+ * lockfile holds (this task, or an earlier one, added a package, or there is no lockfile yet), that is the task's commit
+ * plus the matching lockfile,
+ * so the checkout has the packages before the type check runs. Otherwise it is the task's own commit. The extra commit
+ * is only checked out, never landed: the lockfile reaches `harness/integration` when the build finishes.
+ */
+export async function withTaskPackages(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  repo: string,
+  sha: string,
+  changedFiles: readonly string[],
+): Promise<string> {
+  const known = runtime.stateDb.getMeta(META_LOCK_INPUTS);
+  const { manifests, inputs } = installInputs(repo, sha);
+  const changed = changedFiles.some((file) => path.posix.basename(file.replaceAll("\\", "/")) === "package.json");
+  const show = (file: string): string | null => {
+    const out = spawnSync("git", ["-C", repo, "show", `${sha}:${file}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    return out.status === 0 ? out.stdout : null;
+  };
+  // A new project's first packages: nothing has written a lockfile yet, and a merge changes no file of its own.
+  const unlocked =
+    !known && show("pnpm-lock.yaml") === null && show("package-lock.json") === null && asksForPackages(manifests, show);
+  if (!changed && !unlocked && (!known || known === inputs)) return sha;
+  if (manifests.length === 0) return sha;
+  if (runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed") {
+    askToInstall(self, runtime);
+    return sha;
+  }
+  if (show("yarn.lock") !== null) return sha;
+  const manager = show("package-lock.json") !== null ? "npm" : "pnpm";
+  const lockName = manager === "pnpm" ? "pnpm-lock.yaml" : "package-lock.json";
+  try {
+    const lock = await lockfileAt(self, runtime, repo, sha, manager, manifests);
+    return lock === show(lockName) ? sha : commitFiles(repo, sha, new Map([[lockName, lock]]), "chore: lockfile for this check");
+  } catch (error) {
+    // The check still runs: the type error it then reports names the package that is missing.
+    self.emit([{ type: "build.install_failed", payload: { detail: error instanceof Error ? error.message : String(error) } }]);
+    return sha;
+  }
+}
+
+/**
+ * The merge worktree gets the same packages a task's checkout does, so a feature that imports one can be type-checked. A
+ * lockfile written for this only (a package was just added) is put back before anything is committed.
+ */
+export async function mergeWorktreePackages(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  worktree: string,
+): Promise<() => void> {
+  const at = (args: readonly string[]) => spawnSync("git", ["-C", worktree, ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  const head = at(["rev-parse", "HEAD"]).stdout.trim();
+  const source = head === "" ? "" : await withTaskPackages(self, runtime, git.repo, head, []);
+  const before = new Map<string, Buffer | null>();
+  if (source !== head) {
+    for (const name of ["pnpm-lock.yaml", "package-lock.json"]) {
+      const shown = at(["show", `${source}:${name}`]);
+      if (shown.status !== 0) continue;
+      const file = path.join(worktree, name);
+      before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+      fs.writeFileSync(file, shown.stdout);
+    }
+  }
+  await git.addPackages(worktree);
+  return () => {
+    for (const [file, bytes] of before) {
+      if (bytes === null) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, bytes);
+    }
+  };
+}
+
+/**
+ * A checkout that checks are run in: it has the packages `ref` asks for, even when its lockfile does not name them yet.
+ * Its HEAD may be a commit made only for this, so nothing committed in it may be landed.
+ */
+export async function checkoutForChecks(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  ref: string,
+  slotName: string,
+): Promise<string> {
+  return git.checkout(await withTaskPackages(self, runtime, git.repo, ref, []), slotName);
 }
 
 function askToInstall(self: BuildCoordinator, runtime: ActiveProjectRuntime): void {
@@ -154,8 +313,8 @@ const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
   });
 };
 
-/** Adds files to `harness/integration` without checking it out: a temporary index, then a commit. */
-function commitToIntegration(repo: string, files: ReadonlyMap<string, string>): void {
+/** `parent` plus `files`, as a new commit, without checking anything out: a temporary index, then `commit-tree`. */
+function commitFiles(repo: string, parent: string, files: ReadonlyMap<string, string>, message: string): string {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ef-index-"));
   const env = {
     ...process.env,
@@ -171,17 +330,24 @@ function commitToIntegration(repo: string, files: ReadonlyMap<string, string>): 
     return out.stdout.trim();
   };
   try {
-    const tip = git(["rev-parse", BRANCH]);
-    git(["read-tree", tip]);
+    git(["read-tree", parent]);
     for (const [file, text] of files) {
       const blob = git(["hash-object", "-w", "--stdin"], text);
       git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     }
-    const commit = git(["commit-tree", git(["write-tree"]), "-p", tip, "-m", "chore: project setup"]);
-    git(["update-ref", `refs/heads/${BRANCH}`, commit, tip]);
+    return git(["commit-tree", git(["write-tree"]), "-p", parent, "-m", message]);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/** Adds files to `harness/integration` without checking it out. */
+function commitToIntegration(repo: string, files: ReadonlyMap<string, string>): void {
+  const rev = (args: readonly string[]): string => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true }).stdout.trim();
+  const tip = rev(["rev-parse", BRANCH]);
+  const commit = commitFiles(repo, tip, files, "chore: project setup");
+  const moved = spawnSync("git", ["-C", repo, "update-ref", `refs/heads/${BRANCH}`, commit, tip], { encoding: "utf8", windowsHide: true });
+  if (moved.status !== 0) throw new Error(`git update-ref failed: ${moved.stderr}`);
 }
 
 /**

@@ -11,14 +11,22 @@ interface Call {
   readonly params: Record<string, unknown>;
 }
 
-function handlersWith(options: { projectId: string | null; saveKeyReply?: unknown }) {
+function handlersWith(options: {
+  projectId: string | null;
+  saveKeyReply?: unknown;
+  ensureProjectError?: Error;
+  saveKeyError?: Error;
+}) {
   const calls: Call[] = [];
   const client = {
     connected: true,
     sequence: 1,
     call: async (method: string, params: Record<string, unknown> = {}) => {
       calls.push({ method, params });
-      if (method === "connections.saveKey") return options.saveKeyReply ?? { outcome: "saved" };
+      if (method === "connections.saveKey") {
+        if (options.saveKeyError) throw options.saveKeyError;
+        return options.saveKeyReply ?? { outcome: "saved" };
+      }
       return {};
     },
   };
@@ -27,7 +35,10 @@ function handlersWith(options: { projectId: string | null; saveKeyReply?: unknow
     projects: { projectId: options.projectId, project: null, sessionIDs: new Set<string>() },
     log: () => undefined,
     directory: "C:/work/app",
-    ensureProject: async () => ({}),
+    ensureProject: async () => {
+      if (options.ensureProjectError) throw options.ensureProjectError;
+      return {};
+    },
     discovery: new DiscoveryFlow({ client: client as unknown as HarnessdClient, log: () => undefined }),
   } as unknown as RpcHandlerPorts;
   return { handlers: createRpcHandlers(ports), calls };
@@ -45,13 +56,30 @@ describe("saveKey names the open project", () => {
     expect(JSON.stringify(calls)).not.toContain('"m1"');
   });
 
-  it("refuses with a readable reason and calls nothing when no folder project is open", async () => {
-    const { handlers, calls } = handlersWith({ projectId: null });
+  it("falls back to the global vault when no folder project is open yet", async () => {
+    const { handlers, calls } = handlersWith({
+      projectId: null,
+      ensureProjectError: new Error("There is no EF project in this folder yet. Send a message and EF asks where it should go."),
+    });
 
-    await expect(handlers.saveKey({ provider: "openai", rawKey: "sk-test-1" })).rejects.toThrow(
-      "Open a project folder first, then save the key again.",
-    );
-    expect(calls.some((call) => call.method === "connections.saveKey")).toBe(false);
+    const reply = await handlers.saveKey({ provider: "deepseek", rawKey: "sk-test-1" });
+
+    expect(reply).toEqual({ outcome: "saved" });
+    const save = calls.find((call) => call.method === "connections.saveKey");
+    expect(save?.params).toMatchObject({ projectId: "global", provider: "deepseek", rawKey: "sk-test-1" });
+    expect(JSON.stringify(calls)).not.toContain('"m1"');
+  });
+
+  it("returns a readable failed outcome and redacts the key when the daemon call throws", async () => {
+    const { handlers } = handlersWith({
+      projectId: "proj-folder",
+      saveKeyError: new Error("pipe closed while sending sk-secret-999"),
+    });
+
+    const reply = await handlers.saveKey({ provider: "deepseek", rawKey: "sk-secret-999" });
+
+    expect(reply).toEqual({ outcome: "failed", message: "Not saved: pipe closed while sending [redacted]" });
+    expect(JSON.stringify(reply)).not.toContain("sk-secret-999");
   });
 
   it("passes the daemon's readable message through with a failed outcome, and never the key", async () => {

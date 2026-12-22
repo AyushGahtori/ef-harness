@@ -3,6 +3,7 @@ import type { PluginLog } from "./log.js";
 import { catchUpLine } from "./catch-up.js";
 import { formatElapsed, LiveProgress } from "./live-progress.js";
 import { failureKeyOf } from "./retry-dedupe.js";
+import type { QuestionCard } from "./question-bridge.js";
 import type { TurnOutcome } from "./turn.js";
 
 /**
@@ -29,6 +30,8 @@ export interface FollowDeps {
   readonly repairStopOffer?: (failure: string, failureKey: string, acceptEnabled: boolean) => Promise<TurnOutcome>;
   /** The card of a run resumed after a restart (B10): Continue and Retry from where it stopped. Posted once per key. */
   readonly recoveryOffer?: (failure: string, failureKey: string) => Promise<TurnOutcome>;
+  /** Offers a reopened discovery question card when spec/architecture pauses to ask the user. */
+  readonly questionOffer?: (text: string, card: QuestionCard) => Promise<TurnOutcome>;
   /** The feature counts for the catch-up line, read from the daemon (read only). Null when the read failed. */
   readonly features?: () => Promise<{ readonly cachedFeatureCount: number; readonly totalFeatureCount: number } | null>;
   readonly costUsd?: () => number | null;
@@ -53,6 +56,8 @@ interface ActiveRun {
   readonly startedAt: number;
   /** By session: a chat attaches to a run once. */
   readonly attachments: Map<string, Attachment>;
+  /** Chats whose live turn the person interrupted: run events do not open another one until the chat sends again. */
+  readonly interrupted: Set<string>;
   /** The lines of the run's first event, while the chats it attaches to are being attached (empty otherwise). */
   startLines: string[];
   readonly end: Promise<Outcome>;
@@ -82,9 +87,20 @@ export class PlanningFollower {
   /** The recovery card waiting to be posted, and the keys already posted (one card per key). */
   private cardKey: string | null = null;
   private readonly cardPosted = new Set<string>();
+  private lastQuestionEndedAt = 0;
   private readonly listener = (event: HarnessdEvent): void => this.onEvent(event);
 
   constructor(private readonly deps: FollowDeps) {}
+
+  /** True while a live planning follow run is open. */
+  get active(): boolean {
+    return this.run !== null && !this.run.ended;
+  }
+
+  /** Epoch ms when a follow run most recently closed by handing off a discovery question card. */
+  get questionOfferedAt(): number {
+    return this.lastQuestionEndedAt;
+  }
 
   start(): void {
     this.deps.client.on("event", this.listener);
@@ -98,6 +114,11 @@ export class PlanningFollower {
 
   /** A chat of this project shows up (opened, sent to): it attaches to the live run, or gets the recovery card. */
   attach(sessionID: string): void {
+    this.run?.interrupted.delete(sessionID);
+    this.attachWhenIdle(sessionID);
+  }
+
+  private attachWhenIdle(sessionID: string): void {
     if (this.deps.busy()) {
       this.pendingAttach.add(sessionID);
       return;
@@ -159,14 +180,15 @@ export class PlanningFollower {
 
   /** Every chat of the project attaches to the live run (or waits while a chat turn runs). Each chat only once. */
   private attachAll(): void {
-    for (const sessionID of this.deps.sessions()) this.attach(sessionID);
+    for (const sessionID of this.deps.sessions()) this.attachWhenIdle(sessionID);
   }
 
   private attachNow(sessionID: string): void {
     this.attachCard(sessionID);
     const run = this.run;
-    if (!run || run.attachments.has(sessionID)) return;
-    const attachment: Attachment = { primary: run.attachments.size === 0, write: null, queue: [], open: false };
+    if (!run || run.attachments.has(sessionID) || run.interrupted.has(sessionID)) return;
+    const primary = ![...run.attachments.values()].some((other) => other.primary);
+    const attachment: Attachment = { primary, write: null, queue: [], open: false };
     run.attachments.set(sessionID, attachment);
     if (run.startLines.length > 0) {
       attachment.queue.push(...run.startLines);
@@ -174,9 +196,18 @@ export class PlanningFollower {
     } else {
       this.catchUp(run, attachment);
     }
+    // `speak` returns when the turn is admitted, long before it runs: only an interrupt or a failed start releases the chat.
     this.deps
-      .speak(sessionID, { text: "", follow: { run: (write) => this.bind(run, attachment, write) } })
-      .catch((error: unknown) => this.deps.log("planning_follow.failed", { error: String(error) }));
+      .speak(sessionID, { text: "", follow: { run: (write, interrupted) => this.bind(run, sessionID, attachment, write, interrupted) } })
+      .catch((error: unknown) => {
+        this.deps.log("planning_follow.failed", { error: String(error) });
+        this.release(run, sessionID, attachment);
+      });
+  }
+
+  private release(run: ActiveRun, sessionID: string, attachment: Attachment): boolean {
+    if (run.ended || run.attachments.get(sessionID) !== attachment) return false;
+    return run.attachments.delete(sessionID);
   }
 
   /** The one catch-up line, first in the chat: read from the daemon's feature counts and the run's live state (read only). */
@@ -221,11 +252,22 @@ export class PlanningFollower {
     while (attachment.queue.length > 0) attachment.write(attachment.queue.shift() as string);
   }
 
-  /** The turn's writer: its queued lines go out now, in order; the turn ends with the run. */
-  private bind(run: ActiveRun, attachment: Attachment, write: (line: string) => void): Promise<Outcome> {
+  /** The turn's writer: its queued lines go out now, in order; the turn ends with the run, or when it is interrupted. */
+  private bind(run: ActiveRun, sessionID: string, attachment: Attachment, write: (line: string) => void, interrupted?: AbortSignal): Promise<Outcome> {
     attachment.write = write;
     this.drain(attachment);
-    return run.end.then((outcome) => (attachment.primary ? outcome : { text: outcome.text }));
+    const closing = run.end.then((outcome) => (attachment.primary ? outcome : { text: outcome.text }));
+    if (!interrupted) return closing;
+    const stopped = new Promise<Outcome>((resolve) => {
+      const stop = (): void => {
+        if (!this.release(run, sessionID, attachment)) return;
+        run.interrupted.add(sessionID);
+        resolve({ text: "" });
+      };
+      if (interrupted.aborted) stop();
+      else interrupted.addEventListener("abort", stop, { once: true });
+    });
+    return Promise.race([closing, stopped]);
   }
 
   /** The recovery card, once per key, in the first chat that attaches. */
@@ -249,6 +291,7 @@ export class PlanningFollower {
       progress: new LiveProgress({ ...(this.deps.costUsd ? { costUsd: this.deps.costUsd } : {}) }),
       startedAt: this.now(),
       attachments: new Map(),
+      interrupted: new Set(),
       startLines: [],
       end,
       resolveEnd,
@@ -270,13 +313,28 @@ export class PlanningFollower {
     if (this.run === run) this.run = null;
     const end = run.progress.result;
     const took = formatElapsed(this.now() - run.startedAt);
+    if (end?.kind === "question") this.lastQuestionEndedAt = this.now();
     const outcome: Promise<Outcome> | Outcome =
-      end?.kind === "failed"
-        ? this.failedOutcome(`${end.text}\nSay /retry to run it again from where it stopped. (Ran ${took}.)`, run.failedBy, run.progress.repairBlock)
-        : end?.kind === "done"
-          ? { text: `${end.text} (${took} in this view.)` }
-          : { text: `Stopped watching the plan after ${took} with no news. Check the Reef, or say /retry.` };
+      end?.kind === "question"
+        ? this.questionOutcome(end.text, end.card)
+        : end?.kind === "failed"
+          ? this.failedOutcome(`${end.text}\nSay /retry to run it again from where it stopped. (Ran ${took}.)`, run.failedBy, run.progress.repairBlock)
+          : end?.kind === "done"
+            ? { text: `${end.text} (${took} in this view.)` }
+            : { text: `Stopped watching the plan after ${took} with no news. Check the Reef, or say /retry.` };
     void Promise.resolve(outcome).then(run.resolveEnd);
+  }
+
+  /** Closes the follow turn with a native question dock call so the user can answer immediately. */
+  private async questionOutcome(text: string, card: QuestionCard): Promise<Outcome> {
+    if (!this.deps.questionOffer) return { text };
+    try {
+      const offered = await this.deps.questionOffer(text, card);
+      return offered.question ? { text: offered.text, question: offered.question } : { text: offered.text };
+    } catch (error) {
+      this.deps.log("planning_follow.question_offer_failed", { error: String(error) });
+      return { text };
+    }
   }
 
   /** The closing text of a failed run, with the retry card when one can be offered. */

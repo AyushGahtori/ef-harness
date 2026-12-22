@@ -137,7 +137,7 @@ describe("completeness gate (WP8)", () => {
     expect(splitCompleteness(g3).blocking).toHaveLength(1);
   });
 
-  it("G6 is blocking and repairable by its feature; a phase0 owner is listed but never sent to a re-plan", () => {
+  it("G6 is blocking and repairable by its feature; G7 is a warning and never sends a phase0 owner to a re-plan", () => {
     const plans = [plan("F-Orders", [task("orders-1")])];
     const failures = checkPlanCompleteness(
       completenessInputFor({
@@ -149,12 +149,28 @@ describe("completeness gate (WP8)", () => {
       }),
     );
     const split = splitCompleteness(failures);
-    expect(split.blocking.map((failure) => failure.rule).sort()).toEqual(["G6", "G7"]);
+    expect(split.blocking.map((failure) => failure.rule).sort()).toEqual(["G6"]);
+    expect(split.warnings.map((failure) => failure.rule)).toEqual(["G7"]);
     const outcome = completenessOutcomeOf(split.blocking);
     expect(outcome.featureIds).toEqual(["F-Orders"]);
     expect(outcome.missing).toContain("the refunds capability");
-    expect(outcome.missing).toContain("a risk or quality target");
     expect(outcome.missing).not.toMatch(/R-1|cap:/);
+  });
+
+  it("treats phase0 G6 and G8 failures as non-blocking warnings so no project hits an unrepairable brick wall", () => {
+    const plans = [plan("F-Todo", [task("todo-1")])];
+    const failures = checkPlanCompleteness(
+      completenessInputFor({
+        plans,
+        contracts: [],
+        routes: [],
+        capabilities: [{ id: "cap:account-deletion", featureId: "phase0-foundation", keywords: ["account deletion"] }],
+        operations: { environments: ["local"], deploy: "static", logging: "console", backup: "", rollback: "" },
+      }),
+    );
+    const split = splitCompleteness(failures);
+    expect(split.blocking).toEqual([]);
+    expect(split.warnings.map((failure) => failure.rule).sort()).toEqual(["G6", "G8"]);
   });
 
   it("reports two features that both own the same route, and nothing for a route owned once", () => {

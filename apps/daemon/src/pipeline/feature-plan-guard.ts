@@ -143,6 +143,7 @@ export function normalizeFeaturePlanPayload(raw: unknown, context: FeaturePlanNo
   if (isRecord(payload.feature_integration)) tasks.push(payload.feature_integration);
   for (const task of tasks) prepareTask(task, context);
   deoverlapTasks(tasks, context);
+  for (const task of tasks) normalizeTaskUnitChecks(task);
   const journey = payload.journey_check;
   const integration = payload.feature_integration;
   if (isRecord(integration)) {
@@ -222,9 +223,40 @@ export function assertPlannerCandidate(
 const BARE_EXPORT = /^[A-Za-z_$][\w$]*$/;
 const CHECK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/;
 
+function primaryScopeFile(task: Record<string, unknown>): string | null {
+  const scope = readStrings(task.write_scope);
+  return (
+    scope.find((entry) => !entry.startsWith("#") && /\.[a-z0-9]{1,5}$/i.test(entry)) ??
+    scope.find((entry) => !entry.startsWith("#") && entry.includes("/")) ??
+    null
+  );
+}
+
+/**
+ * Ensures unit checks always name a concrete file path in `entry_point` plus an explicit `export_name`,
+ * never a bare function identifier that the check runner cannot locate on disk (B1).
+ */
+function normalizeTaskUnitChecks(task: Record<string, unknown>): void {
+  if (!Array.isArray(task.checks)) return;
+  const targetFile = primaryScopeFile(task);
+  if (targetFile === null) return;
+  for (const check of task.checks) {
+    if (!isRecord(check)) continue;
+    const kind = typeof check.kind === "string" ? check.kind : "unit";
+    if (kind !== "unit") continue;
+    const ep = typeof check.entry_point === "string" ? check.entry_point.trim() : "";
+    if (BARE_EXPORT.test(ep)) {
+      if (typeof check.export_name !== "string" || check.export_name.trim().length === 0) {
+        check.export_name = ep;
+      }
+      check.entry_point = targetFile;
+    }
+  }
+}
+
 /**
  * Last-resort cover for a plan whose only remaining error is a missing visible check.
- * Adds one module check whose entry point is a name that owning leaf already exports.
+ * Adds one module check whose entry point is the owning leaf's concrete file and export name.
  * Returns null when the error is something else, or the owner exports no bare name.
  */
 export function attachExportVisibleCheck(raw: unknown, error: unknown): Record<string, unknown> | null {
@@ -241,6 +273,7 @@ export function attachExportVisibleCheck(raw: unknown, error: unknown): Record<s
       if (!Array.isArray(item.requirements) || !item.requirements.includes(requirementId)) continue;
       const exportName = readStrings(item.exports).find((name) => BARE_EXPORT.test(name));
       if (exportName === undefined) continue;
+      const targetFile = primaryScopeFile(item) ?? `src/${exportName}.ts`;
       const checks = Array.isArray(item.checks) ? item.checks : [];
       const id = nextCheckId(requirementId, checkIds(next));
       item.checks = [
@@ -250,7 +283,7 @@ export function attachExportVisibleCheck(raw: unknown, error: unknown): Record<s
           kind: "unit",
           requirement_ids: [requirementId],
           visibility: "visible",
-          entry_point: exportName,
+          entry_point: targetFile,
           export_name: exportName,
           example: {
             input: `call ${exportName}`,

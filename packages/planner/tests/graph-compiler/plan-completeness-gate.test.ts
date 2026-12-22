@@ -119,12 +119,60 @@ describe("G2 file mapping", () => {
     expect(failures).toEqual([]);
   });
 
-  it("on another stack only checks that a write scope names the route", () => {
+  it("on another stack accepts a route named by a write scope or exercised by a task check", () => {
     const routes = [{ featureId: "F-Auth", kind: "http_route" as const, value: "/api/auth/session" }];
     const named = checkPlanCompleteness({ framework: "Express", contracts: [], routes, tasks: [task({ id: "s", featureId: "F-Auth", writeScope: ["server/auth/session.ts"] })] });
     expect(named.map((failure) => failure.rule)).toEqual(["G2"]);
     const withRoute = checkPlanCompleteness({ framework: "Express", contracts: [], routes, tasks: [task({ id: "s", featureId: "F-Auth", writeScope: ["/api/auth/session"] })] });
     expect(withRoute).toEqual([]);
+    const checked = checkPlanCompleteness({
+      framework: "Express",
+      contracts: [],
+      routes,
+      tasks: [
+        task({
+          id: "s",
+          featureId: "F-Auth",
+          writeScope: ["server/auth/session.ts"],
+          checks: [{ id: "c1", entryPoint: "GET /api/auth/session", expected: "200" }],
+        }),
+      ],
+    });
+    expect(checked).toEqual([]);
+    const wrongFeature = checkPlanCompleteness({
+      framework: "Express",
+      contracts: [],
+      routes,
+      tasks: [task({ id: "s", featureId: "F-Other", checks: [{ id: "c1", entryPoint: "GET /api/auth/session", expected: "200" }] })],
+    });
+    expect(wrongFeature.map((failure) => failure.rule)).toEqual(["G2"]);
+
+    const hashRouteCovered = checkPlanCompleteness({
+      framework: "React",
+      contracts: [],
+      routes: [{ featureId: "F-List", kind: "page_route" as const, value: "#/list" }],
+      tasks: [
+        task({
+          id: "list-ui",
+          featureId: "F-List",
+          checks: [{ id: "c-list", entryPoint: "/list role=main[name=list]", expected: "visible" }],
+        }),
+      ],
+    });
+    expect(hashRouteCovered).toEqual([]);
+  });
+
+  it("reads a route written with its method or hash as the same path a write scope names", () => {
+    // The repair counts these as covered, so the gate must too, or the run can never pass.
+    for (const value of ["GET /api/items", "#/api/items"]) {
+      const failures = checkPlanCompleteness({
+        framework: "Express",
+        contracts: [],
+        routes: [{ featureId: "F-Items", kind: "http_route", value }],
+        tasks: [task({ id: "items", featureId: "F-Items", writeScope: ["src/api/items.ts"] })],
+      });
+      expect(failures, value).toEqual([]);
+    }
   });
 });
 

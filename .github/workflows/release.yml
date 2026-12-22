@@ -1,0 +1,61 @@
+# Builds the Windows installer on GitHub and publishes it as a release. Installed apps read latest.yml from the newest
+# release and update themselves, so pushing a tag is all it takes to ship: set "version" in package.json, commit, then
+# push the tag v<version>.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Enable long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - name: The tag must match the version
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: opencode/package.json
+      - name: Install EF Harness
+        run: pnpm install --frozen-lockfile
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Build EF Harness
+        run: |
+          npx tsc -b
+          pnpm --filter @ef-harness/renderer build
+          pnpm --filter @ef-harness/opencode-plugin build
+      - name: Install the desktop app
+        run: bun install --frozen-lockfile
+        working-directory: opencode
+      - name: Build the installer
+        run: bun scripts/packaging/build-win-installer.ts --app opencode
+      - name: The packaged EF service must work
+        run: node scripts/packaging/check-installed-service.mjs dist/win-installer/build/win-unpacked/resources/harnessd
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist/win-installer
+          gh release create "$GITHUB_REF_NAME" \
+            EF-Harness-Setup.exe EF-Harness-Setup.exe.blockmap latest.yml \
+            --title "EF Harness $GITHUB_REF_NAME" --generate-notes

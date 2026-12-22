@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "@ef-harness/test-kit";
 import type { ActionForms, FormReply } from "../src/server/action-forms.js";
 import type { HarnessdClient } from "../src/server/harnessd/client.js";
-import { CHOOSE_PLACE, CREATE_FOLDER, CREATE_IT, ProjectPlaceFlow, readPlace, SET_UP_GIT, type ProjectPlaceHost } from "../src/server/project-place-flow.js";
+import { CHOOSE_PLACE, CONTINUE_PROJECT, CREATE_FOLDER, CREATE_IT, ProjectPlaceFlow, readPlace, SET_UP_GIT, type ProjectPlaceHost } from "../src/server/project-place-flow.js";
 import { EfTurns } from "../src/server/turn.js";
 
 const IDEA = "Build a tiny notes tool in Node.js.\nTwo features only.";
@@ -20,6 +20,8 @@ interface Setup {
   readonly triage?: (text: string) => Record<string, unknown>;
   /** An empty folder instead of one with files. */
   readonly empty?: boolean;
+  /** What `project.continue` returns when continuing an existing project. */
+  readonly continueResult?: Record<string, unknown>;
 }
 
 function setup(options: Setup = {}) {
@@ -52,6 +54,9 @@ function setup(options: Setup = {}) {
       steps.push("create");
       const workspaceDir = params.separate ? path.join(directory, "notes") : String(params.workspaceDir);
       return { project: { projectId: "proj-new", workspaceDir }, ...(params.inPlace && options.inspect ? { existingCode: "stack node; 4 files" } : {}) };
+    }
+    if (method === "project.continue") {
+      return options.continueResult ?? {};
     }
     return {};
   });
@@ -99,25 +104,48 @@ function setup(options: Setup = {}) {
 }
 
 describe("when it asks", () => {
-  it("asks on a folder with files, with two choices and a box to type in, and sends nothing", async () => {
+  it("asks on a folder with files, with Continue, New Folder, and Choose choices plus a box to type in, and sends nothing", async () => {
     const t = setup();
     expect((await t.flow.gate("ses-1", IDEA))?.text).toContain("already has files");
     expect(t.cards).toHaveLength(1);
-    expect(t.cards[0]).toMatchObject({ options: [CREATE_FOLDER, CHOOSE_PLACE], custom: true });
+    expect(t.cards[0]).toMatchObject({ options: [CONTINUE_PROJECT, CREATE_FOLDER, CHOOSE_PLACE], custom: true });
     expect(t.steps).toEqual([]);
   });
 
-  it("never asks on an empty folder", async () => {
+  it("never asks on an empty folder for a build request", async () => {
     expect(await setup({ empty: true }).flow.gate("ses-1", IDEA)).toBeNull();
+  });
+
+  it("answers a greeting in an empty folder without creating a project or starting discovery, then lets a build request through", async () => {
+    const t = setup({
+      empty: true,
+      triage: (text) => (text === "hi" ? { kind: "talk", reply: "Hi! What would you like to build?" } : { kind: "build" }),
+    });
+    expect(await t.flow.gate("ses-1", "hi")).toEqual({ text: "Hi! What would you like to build?" });
+    expect(t.cards).toEqual([]);
+    expect(t.steps).toEqual([]);
+    expect(await t.flow.gate("ses-1", IDEA)).toBeNull();
+  });
+
+  it("answers a greeting in an untouched 0-turn project without starting discovery", async () => {
+    const t = setup({
+      project: { turns: 0 },
+      triage: (text) => (text === "hi" ? { kind: "talk", reply: "Hello!" } : { kind: "build" }),
+    });
+    expect(await t.flow.gate("ses-1", "hi")).toEqual({ text: "Hello!" });
+    expect(t.cards).toEqual([]);
+    expect(t.steps).toEqual([]);
+    expect(await t.flow.gate("ses-1", IDEA)).toBeNull();
   });
 
   it("does not ask a chat that already belongs to a project", async () => {
     expect(await setup({ links: [{}] }).flow.gate("ses-1", IDEA)).toBeNull();
   });
 
-  it("names the project the folder already has, but not while that project is still untouched", async () => {
+  it("names the project the folder already has, but not while that project is still untouched or the folder has no files", async () => {
     expect((await setup({ project: {} }).flow.gate("ses-1", IDEA))?.text).toContain("Swipe Shop");
     expect(await setup({ project: { turns: 0 } }).flow.gate("ses-1", IDEA)).toBeNull();
+    expect(await setup({ empty: true, project: { turns: 2, phase: "discovering" } }).flow.gate("ses-1", IDEA)).toBeNull();
     expect(await setup({ project: { turns: 0, phase: "stopped" } }).flow.gate("ses-1", IDEA)).not.toBeNull();
   });
 });
@@ -200,7 +228,57 @@ describe("the answer", () => {
     const t = setup({ project: {} });
     await t.flow.gate("ses-1", IDEA);
     await t.answer("here");
+    expect(t.paramsOf("project.continue")).toEqual({ execute: true });
     expect(t.steps).toEqual(["apply", "post:ok"]);
+  });
+
+  it("Continue this project on an existing project with greeting posts the continuation audit report directly", async () => {
+    const t = setup({
+      project: { phase: "plan_preview" },
+      continueResult: {
+        started: false,
+        message: "Loaded project context for todo2.\n\nArchitecture 100% · Plan 100% (31 tasks) · Code 0%.",
+      },
+    });
+    await t.flow.gate("ses-1", "hi");
+    expect(t.cards[0]?.options[0]).toBe(CONTINUE_PROJECT);
+    await t.answer(CONTINUE_PROJECT);
+    expect(t.paramsOf("project.continue")).toEqual({ execute: true });
+    expect(t.sent).toEqual([]);
+    expect(t.steps).toEqual(["post:Loaded project context for todo2.\n\nArchitecture 100% · Plan 100% (31 tasks) · Code 0%."]);
+    // Subsequent chat messages go straight through without showing the card again.
+    expect(await t.flow.gate("ses-1", "start building")).toBeNull();
+  });
+
+  it("Continue this project when a continuation loop starts posts the audit message without double-sending", async () => {
+    const t = setup({
+      project: { phase: "architecture" },
+      continueResult: {
+        started: true,
+        message: "Continuing project from partial architecture (80% done — completing missing 20%).",
+      },
+    });
+    await t.flow.gate("ses-1", IDEA);
+    await t.answer(CONTINUE_PROJECT);
+    expect(t.paramsOf("project.continue")).toEqual({ execute: true });
+    expect(t.sent).toEqual([]);
+    expect(t.steps).toEqual(["post:Continuing project from partial architecture (80% done — completing missing 20%)."]);
+  });
+
+  it("Continue this project reports offline cloud error cleanly without marking the session as permanently placed", async () => {
+    const t = setup({
+      project: { phase: "architecture" },
+      continueResult: {
+        ok: false,
+        started: false,
+        offline: true,
+        message: "Offline detected: your active cloud model (copilot) cannot be reached.",
+      },
+    });
+    await t.flow.gate("ses-1", "hi");
+    await t.answer(CONTINUE_PROJECT);
+    expect(t.sent).toEqual([]);
+    expect(t.steps).toEqual(["post:Offline detected: your active cloud model (copilot) cannot be reached."]);
   });
 
   it("a folder that cannot be used, or an answer it cannot read, asks again and says why", async () => {
@@ -293,7 +371,9 @@ describe("reading what was typed", () => {
   it("knows here, new, a full path and a folder name, and does not guess at a sentence", () => {
     const base = tempDir("places");
     fs.mkdirSync(path.join(base, "Web"));
-    for (const word of ["here", "Here.", "this folder", ".", "continue"]) expect(readPlace(word, base)).toEqual({ kind: "here" });
+    for (const word of ["here", "Here.", "this folder", ".", "continue", CONTINUE_PROJECT, "continue this project"]) {
+      expect(readPlace(word, base)).toEqual({ kind: "here" });
+    }
     for (const word of ["new", "a new folder", CREATE_FOLDER]) expect(readPlace(word, base)).toEqual({ kind: "new" });
     expect(readPlace("web", base)).toEqual({ kind: "folder", directory: path.join(base, "Web") });
     expect(readPlace('"put it in the web folder"', base)).toEqual({ kind: "folder", directory: path.join(base, "Web") });

@@ -4,6 +4,8 @@ import { bindProductPage, type ProductPageUpdate } from "./app/bind-page.js";
 import { parseEmbedParams, readThemeMessage } from "./app/embed.js";
 import { createProductShell } from "./app/surfaces.js";
 import "./app/shell.css";
+import "./canvas/canvas.css";
+import "./dashboard/dashboard.css";
 
 function updateBridge(): ProductPageUpdate | null {
   const host = window as Window & { efHarnessUpdate?: ProductPageUpdate };

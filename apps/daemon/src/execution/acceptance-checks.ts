@@ -1,7 +1,9 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
 import { FeaturePlanDatabase, HiddenCheckPoolStore } from "@ef-harness/planner";
+import { runUiCheck, type BrowserCheckOutcome } from "./browser-check.js";
 import {
   HarnessRunEngine,
   LocalArtifactManager,
@@ -154,17 +156,176 @@ function safePathToken(value: string): string {
   return cleaned.length > 0 ? cleaned : "item";
 }
 
-export type EntryPointKind = "file" | "http_route" | "ui_selector";
+export type EntryPointKind = "file" | "http_route" | "ui_selector" | "bare_identifier";
+
+const BARE_IDENTIFIER_RE = /^[A-Za-z_$][\w$]*$/;
+
+export function isBareIdentifierEntryPoint(entryPoint: string): boolean {
+  return BARE_IDENTIFIER_RE.test(entryPoint.trim());
+}
 
 export function classifyEntryPoint(entryPoint: string, surface: CheckSurface): EntryPointKind {
   const trimmed = entryPoint.trim();
   if (/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\//i.test(trimmed) || /^\/api(?:\/|$)/i.test(trimmed)) {
     return "http_route";
   }
-  if (/^(?:role=|text=|css=|xpath=|data-testid=|#|\.)/i.test(trimmed) || (surface === "browser" && !/\.[a-z]{1,4}$/i.test(trimmed))) {
+  if (
+    /^(?:role=|text=|css=|xpath=|data-testid=|#\/|\/|\.)/i.test(trimmed) ||
+    (surface === "browser" && !/\.[a-z]{1,4}$/i.test(trimmed))
+  ) {
     return "ui_selector";
   }
+  if (BARE_IDENTIFIER_RE.test(trimmed)) {
+    return "bare_identifier";
+  }
   return "file";
+}
+
+export interface InvalidPlanCheck {
+  readonly checkId: string;
+  readonly entryPoint: string;
+  readonly reason: string;
+}
+
+/** Validates that every active check in `state.db` has a runnable entry point (file path, HTTP route, or page/UI selector). */
+export function validatePlanChecks(db: ProjectStateDb): readonly InvalidPlanCheck[] {
+  const rows = sqlAll(
+    db,
+    `SELECT id, fields FROM nodes WHERE kind = 'check' AND status = 'active'`,
+  );
+  const invalid: InvalidPlanCheck[] = [];
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    if (!id) continue;
+    const fields = asRecord(row.fields);
+    const ep = typeof fields.entry_point === "string" ? fields.entry_point.trim() : "";
+    const surface = surfaceForKind(typeof fields.kind === "string" ? fields.kind : "unit");
+    if (ep.length === 0) {
+      invalid.push({ checkId: id, entryPoint: ep, reason: "entry_point is empty" });
+      continue;
+    }
+    if (classifyEntryPoint(ep, surface) === "bare_identifier") {
+      invalid.push({
+        checkId: id,
+        entryPoint: ep,
+        reason: `entry_point '${ep}' is a bare function/symbol name, not a file path, page, or route`,
+      });
+    }
+  }
+  return invalid;
+}
+
+function kebabTokens(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3);
+}
+
+function bestFileForBareIdentifier(bareName: string, candidates: readonly string[]): string | null {
+  const files = candidates.filter((file) => !file.startsWith("#") && /\.[a-z0-9]{1,5}$/i.test(file));
+  if (files.length === 0) return null;
+  if (files.length === 1) return files[0] ?? null;
+  const tokens = kebabTokens(bareName);
+  let best = files[0] ?? null;
+  let bestScore = -1;
+  for (const file of files) {
+    const lower = file.toLowerCase();
+    let score = 0;
+    for (const token of tokens) {
+      if (lower.includes(token)) score += 2;
+    }
+    if (lower.includes("index.")) score -= 1;
+    if (score > bestScore) {
+      bestScore = score;
+      best = file;
+    }
+  }
+  return best;
+}
+
+/**
+ * Repairs existing plans (such as `todo2`) whose unit check nodes store a bare function name
+ * in `entry_point` instead of a concrete file path + `export` name, without re-authoring tasks.
+ */
+export function repairPlanUnitChecks(db: ProjectStateDb): {
+  readonly repaired: number;
+  readonly unresolved: readonly string[];
+} {
+  if (db.mode === "readonly") {
+    return { repaired: 0, unresolved: [] };
+  }
+  const taskRows = sqlAll(
+    db,
+    `SELECT id, fields FROM nodes WHERE kind = 'task' AND status = 'active'`,
+  );
+  const filesByFeature = new Map<string, string[]>();
+  const filesByExport = new Map<string, string>();
+  const isBarrel = (filePath: string): boolean => /(?:^|\/)index\.[a-z0-9]+$/i.test(filePath);
+  for (const row of taskRows) {
+    const fields = asRecord(row.fields);
+    const feature = typeof fields.feature === "string" ? fields.feature : "";
+    const scope = stringList(fields.write_scope).filter((p) => !p.startsWith("#") && /\.[a-z0-9]{1,5}$/i.test(p));
+    if (feature && scope.length > 0) {
+      const list = filesByFeature.get(feature) ?? [];
+      list.push(...scope);
+      filesByFeature.set(feature, list);
+    }
+    const primary = scope[0];
+    if (primary) {
+      for (const exp of stringList(fields.exports)) {
+        if (!BARE_IDENTIFIER_RE.test(exp)) continue;
+        const existing = filesByExport.get(exp);
+        // Prefer leaf implementation files over feature barrel index files regardless of SQLite row order.
+        if (!existing || (isBarrel(existing) && !isBarrel(primary))) {
+          filesByExport.set(exp, primary);
+        }
+      }
+    }
+  }
+  const checkRows = sqlAll(
+    db,
+    `SELECT id, title, text, fields, version, updated_rev FROM nodes WHERE kind = 'check' AND status = 'active'`,
+  );
+  let repaired = 0;
+  const unresolved: string[] = [];
+  for (const row of checkRows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    if (!id) continue;
+    const fields = asRecord(row.fields);
+    const ep = typeof fields.entry_point === "string" ? fields.entry_point.trim() : "";
+    const surface = surfaceForKind(typeof fields.kind === "string" ? fields.kind : "unit");
+    if (classifyEntryPoint(ep, surface) !== "bare_identifier") continue;
+    const feature = typeof fields.feature === "string" ? fields.feature : "";
+    const resolved =
+      filesByExport.get(ep) ??
+      bestFileForBareIdentifier(ep, filesByFeature.get(feature) ?? []);
+    if (!resolved) {
+      unresolved.push(id);
+      continue;
+    }
+    const nextFields: Record<string, unknown> = {
+      ...fields,
+      entry_point: normalizePosix(resolved),
+      export: typeof fields.export === "string" && fields.export.trim().length > 0 ? fields.export : ep,
+    };
+    const nextFieldsJson = JSON.stringify(nextFields);
+    const title = typeof row.title === "string" ? row.title : id;
+    const text = typeof row.text === "string" ? row.text : "";
+    const version = typeof row.version === "number" ? row.version : 1;
+    const updatedRev = typeof row.updated_rev === "number" ? row.updated_rev : 0;
+    const nextHash = crypto
+      .createHash("sha256")
+      .update(`${id}\0${title}\0${text}\0${nextFieldsJson}`)
+      .digest("hex");
+    db.writer.run(
+      `UPDATE nodes SET fields = ?, content_hash = ?, version = ?, updated_rev = ? WHERE id = ?`,
+      [nextFieldsJson, nextHash, version + 1, updatedRev + 1, id],
+    );
+    repaired += 1;
+  }
+  return { repaired, unresolved };
 }
 
 function resolveApiCandidatePaths(entryPoint: string, checkoutPath?: string): string[] {
@@ -208,7 +369,8 @@ export function deriveStubPath(spec: AcceptanceCheckSpec, checkoutPath?: string)
     const candidates = resolveApiCandidatePaths(spec.entryPoint, checkoutPath);
     return candidates[0] ?? `src/api/${safePathToken(spec.checkId)}.ts`;
   }
-  return `src/__checks__/${safePathToken(spec.checkId)}.ts`;
+  // A screen check names things on a page, not a file: it is run against the booted app (`browser-check.ts`).
+  return null;
 }
 
 interface RawCheck {
@@ -359,18 +521,80 @@ export function collectAcceptancePlan(input: {
   readonly featureId: string;
   readonly requirementIds: readonly string[];
   readonly fallbackRequirementId?: string;
+  readonly writeScope?: readonly string[];
+  readonly taskType?: string;
+  readonly phase?: "task" | "feature_landing";
 }): AcceptancePlan {
   const skipped: string[] = [];
   const raw: RawCheck[] = [
     ...visibleRawChecks(input.stateDb, input.featureId, input.requirementIds),
     ...sealedRawChecks(input.featureId, input.requirementIds, input.stateDb),
   ];
+  const phase = input.phase ?? "task";
+  const normalizedScope = new Set(
+    (input.writeScope ?? [])
+      .filter((entry) => !entry.startsWith("#"))
+      .map((entry) => normalizePosix(entry)),
+  );
   const seen = new Set<string>();
-  const checks: AcceptanceCheckSpec[] = [];
+  const allChecks: AcceptanceCheckSpec[] = [];
   for (const entry of raw) {
     if (seen.has(entry.checkId)) continue;
     seen.add(entry.checkId);
-    checks.push(specFromRaw(entry, input.fallbackRequirementId ?? `req-${input.taskId}`));
+    const spec = specFromRaw(entry, input.fallbackRequirementId ?? `req-${input.taskId}`);
+    if (phase === "task" && (input.taskType === "leaf" || normalizedScope.size > 0)) {
+      // Feature journey and browser page checks run at feature landing after wiring (B3, B4).
+      if (spec.gate === "feature_journey" || spec.surface === "browser") {
+        skipped.push(spec.checkId);
+        continue;
+      }
+    }
+    allChecks.push(spec);
+  }
+  // When a leaf task declares its writeScope, prefer checks that target its own files so
+  // sibling tasks in the same feature do not all inherit identical feature-wide checks (B4).
+  const fileMatched =
+    normalizedScope.size > 0
+      ? allChecks.filter((spec) => normalizedScope.has(normalizePosix(spec.entryPoint)))
+      : [];
+  let checks: AcceptanceCheckSpec[];
+  if (fileMatched.length > 0) {
+    checks = fileMatched;
+  } else if (phase === "task" && normalizedScope.size > 0) {
+    const concreteFile = [...normalizedScope].find((file) => !file.includes("*") && /\.[a-z0-9]{1,5}$/i.test(file));
+    if (concreteFile) {
+      let primaryExport: string | undefined;
+      try {
+        const taskRow = sqlAll(
+          input.stateDb,
+          `SELECT fields FROM nodes WHERE id = ? AND kind = 'task' LIMIT 1`,
+          [input.taskId],
+        )[0];
+        const taskFields = asRecord(taskRow?.fields);
+        const exportsList = stringList(taskFields.exports).filter((exp) => BARE_IDENTIFIER_RE.test(exp));
+        primaryExport = exportsList[0];
+      } catch {
+        // Ignore if task node lookup is unavailable.
+      }
+      checks = [
+        {
+          checkId: `task-contract-${safePathToken(input.taskId)}`,
+          checkVersion: 1,
+          requirementId: input.requirementIds[0] ?? input.fallbackRequirementId ?? `req-${input.taskId}`,
+          visibility: "visible",
+          kind: "unit",
+          surface: "unit",
+          entryPoint: concreteFile,
+          ...(primaryExport ? { exportName: primaryExport } : {}),
+          expected: true,
+          assertion: "module_contract",
+        },
+      ];
+    } else {
+      checks = allChecks;
+    }
+  } else {
+    checks = allChecks;
   }
   const requirementIds = new Set<string>();
   for (const check of checks) requirementIds.add(check.requirementId);
@@ -441,6 +665,31 @@ const DRIVER_PREFIX = [
   "    if (fs.existsSync(resolved)) { entry = resolved; break; }",
   "  }",
   '  if (!entry) emit("fail", "module_not_found", null, "entry point is missing");',
+  "  if (SPEC.assertion === \"module_contract\") {",
+  "    const rawSrc = fs.readFileSync(entry, \"utf8\");",
+  "    if (rawSrc.includes(MARKER)) emit(\"fail\", \"stub_marker\", null, MARKER);",
+  "    let modObj = null;",
+  "    try { modObj = await importEntryModule(entry); }",
+  "    catch (error) {",
+  "      const message = error && error.message ? String(error.message) : String(error);",
+  "      if (message.includes(MARKER)) emit(\"fail\", \"stub_marker\", null, message);",
+  "      if (error instanceof SyntaxError || message.includes(\"SyntaxError\")) emit(\"fail\", \"syntax_error\", null, message);",
+  "      // TSX/React or relative TS imports without built deps: fall back to static export verification when non-stub source exists.",
+  "      modObj = null;",
+  "    }",
+  "    const expName = SPEC.exportName ? String(SPEC.exportName) : \"\";",
+  "    if (expName) {",
+  "      const runtimeHas = Boolean(modObj && (expName in modObj || (modObj.default && modObj.default.name === expName)));",
+  "      const sourceDecl = new RegExp(\"\\\\bexport\\\\s+(?:declare\\\\s+)?(?:async\\\\s+)?(?:function|const|let|var|class|interface|type|enum)\\\\s+\" + expName + \"\\\\b\").test(rawSrc);",
+  "      const sourceNamed = new RegExp(\"\\\\bexport\\\\s+(?:type\\\\s+)?\\\\{[^}]*\\\\b\" + expName + \"\\\\b[^}]*\\\\}\").test(rawSrc);",
+  "      const sourceDefault = new RegExp(\"\\\\bexport\\\\s+default\\\\s+(?:function\\\\s+)?\" + expName + \"\\\\b\").test(rawSrc);",
+  "      if (!runtimeHas && !sourceDecl && !sourceNamed && !sourceDefault) {",
+  "        emit(\"fail\", \"assertion\", modObj ? Object.keys(modObj) : [], \"expected export \" + expName + \" not found in \" + SPEC.entryPoint);",
+  "      }",
+  "    }",
+  "    if (rawSrc.trim().length === 0) emit(\"fail\", \"assertion\", \"\", \"module file is empty\");",
+  "    emit(\"pass\", null, true);",
+  "  }",
   "  let mod;",
   "  try { mod = await importEntryModule(entry); }",
   "  catch (error) {",
@@ -502,6 +751,7 @@ export function buildDriverSource(spec: AcceptanceCheckSpec, checkoutPath?: stri
     surface: spec.surface,
     candidatePaths,
     expected: spec.expected,
+    assertion: spec.assertion,
     input: spec.input ?? "",
   };
   if (httpMethodMatch?.[1]) payload.httpMethod = httpMethodMatch[1].toUpperCase();
@@ -601,6 +851,29 @@ function parseReporterStatuses(stdout: string): readonly string[] | null {
   }
 }
 
+/** A check the person would make by looking at the page: a UI check that names no source file. */
+export function isScreenCheck(spec: AcceptanceCheckSpec): boolean {
+  return spec.surface === "browser" && spec.legacy !== true && (spec.command === undefined || spec.command.length === 0) && classifyEntryPoint(spec.entryPoint, spec.surface) === "ui_selector";
+}
+
+function screenCheckRun(outcome: BrowserCheckOutcome, spec: AcceptanceCheckSpec, provider: string | null): CheckRun {
+  return {
+    checkId: spec.checkId,
+    status: outcome.pass ? "pass" : outcome.blocked ? "infra_error" : "fail",
+    failure: outcome.pass ? null : outcome.blocked ? "denied" : "assertion",
+    // The judge compares what was observed with the check's own expectation, so a pass reports that.
+    observed: outcome.pass ? spec.expected : { ok: false, problems: outcome.detail },
+    expected: spec.expected,
+    stdout: outcome.detail,
+    stderr: "",
+    tier: "browser",
+    provider,
+    unsandboxedOptIn: false,
+    artifactId: "",
+    detail: outcome.pass ? null : outcome.detail,
+  };
+}
+
 /**
  * Runs one check through the sandbox engine and reads the *artifact* body.
  *
@@ -613,10 +886,13 @@ export function createSandboxCheckRunner(input: {
   readonly projectId?: string;
   readonly timeoutMs?: number;
   readonly tierProvider?: string | null;
+  /** How a screen check is run; the default boots the app and opens the page. */
+  readonly screenCheck?: typeof runUiCheck;
 }): SandboxCheckRunner {
   const provider = input.tierProvider ?? null;
   return {
     async run(request): Promise<CheckRun> {
+      if (isScreenCheck(request.spec)) return screenCheckRun(await (input.screenCheck ?? runUiCheck)(request.spec, request.checkoutPath), request.spec, provider);
       const command = buildCheckCommand(request.spec, request.checkoutPath);
       let result;
       try {
@@ -780,7 +1056,7 @@ export function materializeContractStubs(checkoutPath: string, checks: readonly 
     const marker = JSON.stringify(CONTRACT_STUB_MARKER);
     const httpMethod =
       entryKind === "http_route" ? (/^(GET|POST|PUT|PATCH|DELETE)\s+/i.exec(spec.entryPoint.trim())?.[1]?.toUpperCase() ?? "GET") : null;
-    const stubExport = spec.exportName ?? httpMethod;
+    const stubExport = spec.assertion === "module_contract" ? null : (spec.exportName ?? httpMethod);
     const source =
       stubExport !== null
         ? [

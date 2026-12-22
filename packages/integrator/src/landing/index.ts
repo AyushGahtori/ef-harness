@@ -39,4 +39,4 @@ export type {
   UndoLandingResult,
   WorkingTreeEntry,
 } from "./types.js";
-export { ZeroStashLandingExecutor, type LandingExecutionInput, type LandingExecutionResult } from "./zero-stash-executor.js";
+export { ZeroStashLandingExecutor, landingReceiptFile, type LandingExecutionInput, type LandingExecutionResult } from "./zero-stash-executor.js";

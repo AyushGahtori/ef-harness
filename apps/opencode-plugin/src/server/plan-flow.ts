@@ -15,6 +15,23 @@ export interface PlanSummary {
   readonly cost: string | undefined;
   readonly wallClock: string | undefined;
   readonly message: string | undefined;
+  /** "Estimated build: ~$X (spent $Y of $Z cap)", or undefined before a plan is priced. */
+  readonly estimate: string | undefined;
+  /** The cap to raise to before starting, when the estimate would not fit under the current one. */
+  readonly raiseCapTo: number | undefined;
+  /** No sandbox here can block the internet and the developer has not yet accepted that for this project. */
+  readonly networkOpen: boolean;
+}
+
+/** The one line about money, from `plan.get`'s forecast or the `pipeline.plan_preview` event. */
+export function estimateLine(forecast: unknown): string | undefined {
+  const body = rec(forecast);
+  const cost = num(body.estimatedBuildCostUsd);
+  const spent = num(body.spentSoFarUsd);
+  const cap = num(body.projectCapUsd);
+  if (cost === undefined || spent === undefined || cap === undefined) return undefined;
+  const line = `Estimated build: ~$${cost.toFixed(2)} (spent $${spent.toFixed(2)} of $${cap.toFixed(2)} cap)`;
+  return body.willExceedCap === true ? `${line}. That is more than the cap allows, so the build would stop part-way` : line;
 }
 
 export function readPlanSummary(planGet: unknown): PlanSummary {
@@ -31,6 +48,9 @@ export function readPlanSummary(planGet: unknown): PlanSummary {
     cost: str(preview.plannedCostLabel) ?? str(preview.estimatedCostMicroUsd),
     wallClock: str(preview.wallClockLabel),
     message: str(preview.message),
+    estimate: estimateLine(body.forecast),
+    raiseCapTo: rec(body.forecast).willExceedCap === true ? num(rec(body.forecast).recommendedCapUsd) : undefined,
+    networkOpen: rec(body.network).blocked === false && rec(body.network).allowed !== true,
   };
 }
 
@@ -40,10 +60,11 @@ export function describePlan(summary: PlanSummary): string {
     summary.taskCount !== undefined ? `${summary.taskCount} tasks` : undefined,
     summary.peakWorkers !== undefined ? `up to ${summary.peakWorkers} workers at once` : undefined,
     summary.wallClock ? `about ${summary.wallClock}` : undefined,
-    summary.cost ? `estimated cost ${summary.cost}` : undefined,
+    summary.estimate === undefined && summary.cost ? `estimated cost ${summary.cost}` : undefined,
   ].filter((bit): bit is string => bit !== undefined);
   const head = bits.length > 0 ? `Plan ready: ${bits.join(", ")}.` : "Plan ready.";
-  return summary.approved ? `${head} It is already approved.` : head;
+  const money = summary.estimate === undefined ? "" : ` ${summary.estimate}.`;
+  return summary.approved ? `${head}${money} It is already approved.` : `${head}${money}`;
 }
 
 export interface StartResult {

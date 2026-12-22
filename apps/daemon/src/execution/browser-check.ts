@@ -1,0 +1,184 @@
+/**
+ * A planned UI check, run against the real page: boot the checkout's app, open the check's route in Chromium and look
+ * for the accessible elements the check names. It replaces the `src/__checks__/<id>.ts` stub a task could pass without
+ * ever drawing a page.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createProjectAppBootPort } from "./app-boot-port.js";
+import { launchAuditBrowser, type AuditBrowser } from "./playwright-browser-port.js";
+
+export interface UiLocator {
+  readonly by: "role" | "label" | "testid" | "text" | "css";
+  readonly value: string;
+  /** The accessible name, for `role`. */
+  readonly name?: string;
+  /** The check says this must not be there. */
+  readonly absent?: boolean;
+}
+
+export interface UiCheckSpec {
+  readonly entryPoint: string;
+  readonly assertion?: string;
+  readonly expected?: unknown;
+}
+
+const unquote = (value: string): string => value.trim().replace(/^(["'`/])([\s\S]*)\1[a-z]*$/, "$2");
+
+/** The page a check is about: the first word of its entry point that is a path or hash route (e.g. `#/about`), else `/`. */
+export function routeOf(entryPoint: string): string {
+  const hashFound = /(?:^|\s)(#\/[^\s]*)/.exec(entryPoint.trim());
+  if (hashFound?.[1]) return `/${hashFound[1]}`;
+  const found = /(?:^|\s)(\/[^\s]*)/.exec(entryPoint.trim());
+  return found?.[1] ?? "/";
+}
+
+function locatorsIn(text: string): UiLocator[] {
+  const found: UiLocator[] = [];
+  const add = (locator: UiLocator): void => {
+    if (locator.value.length > 0) found.push(locator);
+  };
+  for (const match of text.matchAll(/\b(?:get|query|find)(?:All)?ByRole\(\s*(["'`])([a-z]+)\1\s*(?:,\s*\{[^}]*?\bname\s*:\s*(\/(?:\\.|[^/])+\/[a-z]*|"[^"]*"|'[^']*'|`[^`]*`))?/g)) {
+    add({ by: "role", value: match[2]!, ...(match[3] ? { name: unquote(match[3]) } : {}) });
+  }
+  for (const match of text.matchAll(/(?:^|[\s(])role=([a-z]+)(?:\[name=("[^"]*"|'[^']*'|[^\]]*)\])?/g)) {
+    add({ by: "role", value: match[1]!, ...(match[2] ? { name: unquote(match[2]) } : {}) });
+  }
+  const simple: readonly (readonly [UiLocator["by"], RegExp])[] = [
+    ["label", /\b(?:get|query|find)(?:All)?ByLabel(?:Text)?\(\s*(\/(?:\\.|[^/])+\/[a-z]*|"[^"]*"|'[^']*'|`[^`]*`)/g],
+    ["testid", /\b(?:get|query|find)(?:All)?ByTestId\(\s*("[^"]*"|'[^']*'|`[^`]*`)/g],
+    ["testid", /\bdata-testid=("[^"]*"|'[^']*'|[\w-]+)/g],
+    ["text", /\b(?:get|query|find)(?:All)?ByText\(\s*(\/(?:\\.|[^/])+\/[a-z]*|"[^"]*"|'[^']*'|`[^`]*`)/g],
+    ["text", /(?:^|\s)text=("[^"]*"|'[^']*'|\S+)/g],
+    ["label", /\baria-label=("[^"]*"|'[^']*')/g],
+  ];
+  for (const [by, pattern] of simple) {
+    for (const match of text.matchAll(pattern)) add({ by, value: unquote(match[1]!) });
+  }
+  return found;
+}
+
+/** What the check expects on the page, read from its entry point and its assertion. */
+export function uiLocators(spec: UiCheckSpec): UiLocator[] {
+  const found = new Map<string, UiLocator>();
+  const keep = (locator: UiLocator): void => {
+    found.set(`${locator.by}|${locator.value}|${locator.name ?? ""}`, locator);
+  };
+  const entry = spec.entryPoint.trim();
+  for (const locator of locatorsIn(entry)) keep(locator);
+  const css = /^(?:css=)?([#.][A-Za-z][\w-]*)$/.exec(entry);
+  if (css) keep({ by: "css", value: css[1]! });
+  for (const statement of (spec.assertion ?? "").split(/;|\n/)) {
+    const absent = /\.not\.|\.toBeNull\(|toHaveLength\(\s*0\s*\)|toHaveCount\(\s*0\s*\)/.test(statement);
+    for (const locator of locatorsIn(statement)) keep(absent ? { ...locator, absent: true } : locator);
+  }
+  // With nothing to look for, the expected words must be on the page: a page that only renders proves nothing.
+  if (found.size === 0 && routeOf(entry) === "/" && typeof spec.expected === "string" && spec.expected.trim().length > 0) {
+    keep({ by: "text", value: spec.expected.trim() });
+  }
+  return [...found.values()];
+}
+
+export function describeLocator(locator: UiLocator): string {
+  // "button named "Add book"", not "role "button" named "Add book"".
+  const what = locator.by === "role" ? locator.value : `${locator.by} "${locator.value}"`;
+  return `${locator.absent ? "no " : ""}${what}${locator.name === undefined ? "" : ` named "${locator.name}"`}`;
+}
+
+interface CheckLocator {
+  first(): CheckLocator;
+  waitFor(options: { state: "visible" | "hidden"; timeout: number }): Promise<void>;
+}
+interface CheckPage {
+  getByRole(role: string, options?: { name: string | RegExp }): CheckLocator;
+  getByLabel(text: string): CheckLocator;
+  getByTestId(id: string): CheckLocator;
+  getByText(text: string): CheckLocator;
+  locator(selector: string): CheckLocator;
+  goto(url: string, options: { waitUntil: "domcontentloaded"; timeout: number }): Promise<{ status(): number } | null>;
+  on(event: "pageerror", handler: (error: Error) => void): void;
+}
+
+function find(page: CheckPage, locator: UiLocator): CheckLocator {
+  if (locator.by === "role") return page.getByRole(locator.value, locator.name === undefined ? undefined : { name: new RegExp(escapeForName(locator.name), "i") });
+  if (locator.by === "label") return page.getByLabel(locator.value);
+  if (locator.by === "testid") return page.getByTestId(locator.value);
+  if (locator.by === "text") return page.getByText(locator.value);
+  return page.locator(locator.value);
+}
+
+/** A name written as a pattern (`/add book/i`) keeps its meaning; a plain name is matched as written. */
+function escapeForName(name: string): string {
+  return /[\\^$*+?|[\]{}]/.test(name) ? name : name.replace(/[.()]/g, "\\$&");
+}
+
+/** Opens `route` and returns what is wrong with it; an empty list means the check holds. */
+export async function problemsOnPage(browser: AuditBrowser, baseUrl: string, route: string, locators: readonly UiLocator[]): Promise<string[]> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = (await context.newPage()) as unknown as CheckPage;
+    const problems: string[] = [];
+    page.on("pageerror", (error) => problems.push(`Uncaught ${error.name}: ${error.message}`));
+    const response = await page.goto(new URL(route, baseUrl).toString(), { waitUntil: "domcontentloaded", timeout: 60_000 });
+    const status = response?.status() ?? 0;
+    if (status >= 400) return [`${route} answered HTTP ${String(status)}`];
+    for (const locator of locators) {
+      const target = find(page, locator).first();
+      await target.waitFor({ state: locator.absent ? "hidden" : "visible", timeout: 5_000 }).catch(() => {
+        problems.push(locator.absent ? `${describeLocator(locator)}: it is on ${route}` : `${describeLocator(locator)} is not on ${route}`);
+      });
+    }
+    return problems;
+  } finally {
+    await context.close();
+  }
+}
+
+export interface BrowserCheckOutcome {
+  readonly pass: boolean;
+  /** True when the check could not be run at all (no browser, no packages): the app was not judged. */
+  readonly blocked: boolean;
+  readonly detail: string;
+}
+
+/** Whether the checkout has the packages its package.json asks for. */
+export function packagesMissing(checkoutPath: string): boolean {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(checkoutPath, "package.json"), "utf8")) as { dependencies?: object; devDependencies?: object };
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0 && !fs.existsSync(path.join(checkoutPath, "node_modules"));
+  } catch {
+    return false;
+  }
+}
+
+export async function runUiCheck(spec: UiCheckSpec, checkoutPath: string): Promise<BrowserCheckOutcome> {
+  if (packagesMissing(checkoutPath)) {
+    return { pass: false, blocked: true, detail: "This screen check needs the project's packages. Allow them with /build install, then run /build again." };
+  }
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-ui-check-"));
+  let browser: AuditBrowser | null = null;
+  try {
+    try {
+      browser = await launchAuditBrowser();
+    } catch (error) {
+      return { pass: false, blocked: true, detail: error instanceof Error ? error.message : String(error) };
+    }
+    let app;
+    try {
+      app = await createProjectAppBootPort({ worktreePath: checkoutPath, stateDir }).boot();
+    } catch (error) {
+      // No app yet is what an untouched base looks like, so this is a failed check and not a broken run.
+      return { pass: false, blocked: false, detail: `The app did not start: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    try {
+      const problems = await problemsOnPage(browser, app.baseUrl!, routeOf(spec.entryPoint), uiLocators(spec));
+      return { pass: problems.length === 0, blocked: false, detail: problems.join("; ") };
+    } finally {
+      await app.stop();
+    }
+  } finally {
+    await browser?.close().catch(() => undefined);
+    fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}

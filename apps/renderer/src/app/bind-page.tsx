@@ -70,23 +70,44 @@ export function bindProductPage(
     // inside it. When the markup *does* change, live surfaces marked `data-preserve-keep` are
     // carried over into their `data-preserve-slot` so their DOM identity and internal state survive.
     if (shouldRepaint(lastHtml, nextHtml)) {
-      lastHtml = nextHtml;
-      const thinkingScroll = captureThinkingScroll(root);
-      const preserved = new Map<string, HTMLElement>();
-      // A minimal host (tests, older shells) may only implement `innerHTML`.
       const canPreserve = typeof root.querySelectorAll === "function";
-      if (canPreserve) {
-        for (const node of root.querySelectorAll<HTMLElement>("[data-preserve-keep]")) {
-          const key = node.dataset.preserveKeep ?? "";
-          if (key.length > 0) preserved.set(key, node);
+      const existingEmbedDashboard =
+        canPreserve && typeof root.querySelector === "function"
+          ? root.querySelector<HTMLElement>('[data-preserve-keep="ef-unified-dashboard"]')
+          : null;
+      const nextIsEmbedDashboard =
+        nextHtml.includes('data-embed="true"') && nextHtml.includes('data-preserve-slot="ef-unified-dashboard"');
+
+      if (existingEmbedDashboard !== null && nextIsEmbedDashboard) {
+        // Unified EF Center is already mounted as a live React root inside `#single-app-shell`.
+        // Never rewrite `root.innerHTML` for embed updates (such as `data-revision` heartbeats or 5s
+        // project-summary polls): detaching and re-attaching the preserved subtree resets every
+        // scroll container back to top and causes a visible flicker across every tab.
+        lastHtml = nextHtml;
+        syncEmbedShellAttributes(root, nextHtml);
+      } else {
+        lastHtml = nextHtml;
+        const thinkingScroll = captureThinkingScroll(root);
+        const preserved = new Map<string, HTMLElement>();
+        const preservedScrolls = new Map<HTMLElement, { readonly top: number; readonly left: number }>();
+        // A minimal host (tests, older shells) may only implement `innerHTML`.
+        if (canPreserve) {
+          for (const node of root.querySelectorAll<HTMLElement>("[data-preserve-keep]")) {
+            const key = node.dataset.preserveKeep ?? "";
+            if (key.length > 0) {
+              preserved.set(key, node);
+              captureDescendantScrolls(node, preservedScrolls);
+            }
+          }
         }
-      }
-      root.innerHTML = nextHtml;
-      restoreThinkingScroll(root, thinkingScroll);
-      if (canPreserve) {
-        for (const [key, node] of preserved) {
-          const slot = root.querySelector<HTMLElement>(preserveSlotSelector(key));
-          if (slot !== null && slot !== node) slot.replaceWith(node);
+        root.innerHTML = nextHtml;
+        restoreThinkingScroll(root, thinkingScroll);
+        if (canPreserve) {
+          for (const [key, node] of preserved) {
+            const slot = root.querySelector<HTMLElement>(preserveSlotSelector(key));
+            if (slot !== null && slot !== node) slot.replaceWith(node);
+          }
+          restoreDescendantScrolls(preservedScrolls);
         }
       }
     }
@@ -192,13 +213,35 @@ export function bindProductPage(
     paint();
   };
 
-  shell.daemon.subscribe(paint);
+  let paintScheduled = false;
+  const schedulePaint = (): void => {
+    if (typeof requestAnimationFrame !== "function") {
+      paint();
+      return;
+    }
+    if (paintScheduled) return;
+    paintScheduled = true;
+    requestAnimationFrame(() => {
+      paintScheduled = false;
+      paint();
+    });
+  };
+  shell.daemon.subscribe(schedulePaint);
   live.onRpcResult = (method, body) => {
+    if (method === "projects.summary") {
+      liveSurfaces.handleProjectsSummary(body);
+      return;
+    }
     if (method === "connections.saveKey") {
       shell.noteProviderKeySave(body);
+      liveSurfaces.handleConnectionsRpcResult(method, body);
       const record = body && typeof body === "object" ? (body as { outcome?: unknown }) : {};
       if (record.outcome === "saved") draftKey = "";
       paint();
+      return;
+    }
+    if (method.startsWith("connections.") && method !== "connections.runtimeProbe") {
+      liveSurfaces.handleConnectionsRpcResult(method, body);
       return;
     }
     if (method === "chat.send") {
@@ -209,6 +252,10 @@ export function bindProductPage(
     if (method.startsWith("plan.") || method.startsWith("build.") || method === "connections.runtimeProbe") {
       shell.notePlanRpcResult?.(method, body);
       paint();
+      return;
+    }
+    if (method.startsWith("canvas.")) {
+      liveSurfaces.handleCanvasRpcResult(method, body);
       return;
     }
     if (
@@ -463,5 +510,45 @@ function restoreThinkingScroll(
     const previous = saved.get(id);
     if (!previous || previous.pin) node.scrollTop = node.scrollHeight;
     else node.scrollTop = previous.top;
+  }
+}
+
+function readAttr(html: string, name: string): string | null {
+  const match = new RegExp(`${name}="([^"]*)"`).exec(html);
+  return match?.[1] ?? null;
+}
+
+function syncEmbedShellAttributes(root: ParentNode, nextHtml: string): void {
+  const shellEl = root.querySelector<HTMLElement>("#single-app-shell");
+  if (!shellEl) return;
+  for (const attr of ["data-phase", "data-revision", "data-connection", "data-project", "data-tab"]) {
+    const val = readAttr(nextHtml, attr);
+    if (val !== null && shellEl.getAttribute(attr) !== val) {
+      shellEl.setAttribute(attr, val);
+    }
+  }
+}
+
+function captureDescendantScrolls(
+  container: HTMLElement,
+  out: Map<HTMLElement, { readonly top: number; readonly left: number }>,
+): void {
+  if (container.scrollTop > 0 || container.scrollLeft > 0) {
+    out.set(container, { top: container.scrollTop, left: container.scrollLeft });
+  }
+  if (typeof container.querySelectorAll !== "function") return;
+  for (const el of container.querySelectorAll<HTMLElement>("*")) {
+    if (el.scrollTop > 0 || el.scrollLeft > 0) {
+      out.set(el, { top: el.scrollTop, left: el.scrollLeft });
+    }
+  }
+}
+
+function restoreDescendantScrolls(
+  saved: ReadonlyMap<HTMLElement, { readonly top: number; readonly left: number }>,
+): void {
+  for (const [el, pos] of saved) {
+    if (el.scrollTop !== pos.top) el.scrollTop = pos.top;
+    if (el.scrollLeft !== pos.left) el.scrollLeft = pos.left;
   }
 }

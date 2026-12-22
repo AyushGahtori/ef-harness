@@ -169,7 +169,25 @@ export interface PlannedCheck {
   readonly example: CheckExample;
 }
 
+/**
+ * Something a finished feature needs from a file every feature shares (the menu, the route list, the providers). A task
+ * never edits those files itself: it says what it needs, and one wiring step adds it after the features are merged.
+ */
+export interface WiringNeed {
+  readonly kind: "route" | "nav" | "export" | "provider";
+  /** The page address for `route` and `nav`; the module that exports `symbol` otherwise. */
+  readonly path: string;
+  /** The name to register: a component or function. May be empty for `nav`. */
+  readonly symbol: string;
+}
+
+/** Root files that several features register themselves in. */
+const SHARED_REGISTRY = /^(?:src\/)?(?:app\/|components\/)?(?:layout|nav|navbar|routes|router|app|main|providers)\.(?:tsx|ts|jsx|js)$/i;
+export const isSharedRegistryFile = (file: string): boolean => SHARED_REGISTRY.test(file.replaceAll("\\", "/").replace(/^\.\//, ""));
+
 export interface PlannedTask {
+  /** Absent when the task needs nothing from a shared file. */
+  readonly wiringNeeds?: readonly WiringNeed[];
   readonly id: string;
   readonly goal: string;
   readonly writeScope: readonly string[];

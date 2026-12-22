@@ -39,3 +39,18 @@ export async function openEnforcingSelector(): Promise<EnforcingSandbox> {
   });
   return { selector, tier: verdict.tier, provider: hardeningRow?.title ?? null, verdict };
 }
+
+/** The developer has said build commands may use the internet, for this project. */
+export const META_NETWORK_ALLOWED = "sandbox_network_allowed";
+
+/** Only a hardening tier (A, B or D) limits the network. The worktree and the Tier C guard do not. */
+export const networkBlockedBy = (tier: HardeningTier): boolean => tier !== "none";
+
+/** Why a build may not start yet, or null when it may. EF never promises an isolation the host cannot give. */
+export function networkRefusal(tier: HardeningTier, allowed: boolean): string | null {
+  if (networkBlockedBy(tier) || allowed) return null;
+  return (
+    "This computer has no sandbox that can block the internet, so commands run during a build can use your network " +
+    "connection. If that is all right for this project, run /build allow-internet."
+  );
+}

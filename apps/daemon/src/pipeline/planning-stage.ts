@@ -202,6 +202,12 @@ export interface PlanningStageOptions {
   readonly networkRetryDelaysMs?: readonly number[];
   /** `planning.secondModelReview`. Off by default. */
   readonly secondModelReview?: boolean;
+  /**
+   * After the rich plan pack is written, have the model author the human design documents (architecture,
+   * each feature, the plan) from the same facts. Off by default so direct stage callers and tests keep the
+   * deterministic pack; the pipeline turns it on for real runs.
+   */
+  readonly authorDesignDocs?: boolean;
 }
 
 export interface PlanningStageInput {
@@ -428,6 +434,8 @@ export class PlanningStage {
   readonly planningDeadlineExplicit: boolean;
   /** `planning.secondModelReview`: a second model reviews the plan before it is shown. Off by default; zero calls when off. */
   readonly secondModelReview: boolean;
+  /** Write the architecture, feature and plan documents from the accepted plan with the model. */
+  readonly authorDesignDocs: boolean;
   /** Features of the current run whose plan is a deterministic stand-in (only with the flag). Never checkpointed. */
   readonly featureFallbackIds = new Set<string>();
   /** Set per run from the input: the completeness messages each feature must fix. */
@@ -473,6 +481,7 @@ export class PlanningStage {
       DEFAULT_PLANNING_DEADLINE_MS,
     );
     this.secondModelReview = options.secondModelReview ?? false;
+    this.authorDesignDocs = options.authorDesignDocs ?? false;
     this.onActivity = options.onActivity;
     this.onPipelineActivity = options.onPipelineActivity;
   }

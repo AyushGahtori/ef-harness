@@ -14,14 +14,11 @@ export interface RequirementGroupMember {
   readonly title?: string;
 }
 
-export const OTHER_REQUIREMENTS_LINE = "Other requirements of this feature are owned by other tasks.";
-export const MAX_FOCUSED_REQUIREMENTS = 5;
+/** The members of this task's groups that did not fit: they are still this task's to build. */
+export const alsoCoveredLine = (ids: readonly string[]): string =>
+  `Also covered by this task (see kb.get for details): ${ids.join(", ")}.`;
+export const MAX_FOCUSED_REQUIREMENTS = 8;
 const GROUP_PREFIX = "LEAFGROUP-";
-
-interface GroupRecord {
-  readonly featureId: string;
-  readonly members: readonly RequirementGroupMember[];
-}
 
 /** One leaf group, with each member's own id and EARS sentence. Passed into the author explicitly. */
 export interface RequirementGroupRecord {
@@ -30,42 +27,25 @@ export interface RequirementGroupRecord {
   readonly members: readonly RequirementGroupMember[];
 }
 
-const groupsById = new Map<string, GroupRecord[]>();
+/**
+ * The leaf groups one planning run minted. Group ids restart at `LEAFGROUP-001` for every project, so each run holds
+ * its own registry: nothing is shared between projects in the same daemon.
+ */
+export class RequirementGroupRegistry {
+  private readonly rows = new Map<string, RequirementGroupRecord>();
 
-/** Called when a leaf group is minted, so a later packet in this process can expand it. */
-export function rememberRequirementGroup(
-  featureId: string,
-  groupId: string,
-  members: readonly RequirementGroupMember[],
-): void {
-  const clean = members.filter((member) => !member.id.startsWith(GROUP_PREFIX));
-  const previous = groupsById.get(groupId) ?? [];
-  groupsById.set(groupId, [...previous.filter((row) => row.featureId !== featureId), { featureId, members: clean }]);
-}
-
-export function requirementGroupMembers(groupId: string, featureId?: string): readonly RequirementGroupMember[] {
-  const rows = groupsById.get(groupId) ?? [];
-  if (rows.length === 0) return [];
-  if (featureId !== undefined) {
-    const match = [...rows].reverse().find((row) => row.featureId === featureId);
-    if (match !== undefined) return match.members;
+  remember(featureId: string, groupId: string, members: readonly RequirementGroupMember[]): void {
+    const clean = members.filter((member) => !member.id.startsWith(GROUP_PREFIX));
+    this.rows.set(`${featureId}\n${groupId}`, { featureId, groupId, members: clean });
   }
-  return rows[rows.length - 1]?.members ?? [];
-}
 
-/** Test isolation. Production keeps the map for the life of the process. */
-export function clearRequirementGroups(): void {
-  groupsById.clear();
-}
-
-/** A copy of the groups minted in this process, for the caller to pass into `planAuthorWorld`. */
-export function snapshotRequirementGroups(): RequirementGroupRecord[] {
-  const records: RequirementGroupRecord[] = [];
-  for (const [groupId, rows] of groupsById) {
-    for (const row of rows) {
-      records.push({
+  /** A copy of the groups, of one feature when asked, for the caller to pass into a plan or the author. */
+  records(featureId?: string): RequirementGroupRecord[] {
+    return [...this.rows.values()]
+      .filter((row) => featureId === undefined || row.featureId === featureId)
+      .map((row) => ({
         featureId: row.featureId,
-        groupId,
+        groupId: row.groupId,
         members: row.members.map((member) => ({
           id: member.id,
           text: member.text,
@@ -74,18 +54,19 @@ export function snapshotRequirementGroups(): RequirementGroupRecord[] {
           ...(member.files !== undefined ? { files: [...member.files] } : {}),
           ...(member.title !== undefined ? { title: member.title } : {}),
         })),
-      });
-    }
+      }));
   }
-  return records;
 }
 
 /**
  * Copies this feature's groups onto the plan document so a later author run can read them
- * from the saved plan. No groups minted: the plan is returned unchanged.
+ * from the saved plan. No groups given: the plan is returned unchanged.
  */
-export function stampRequirementGroups<T extends { readonly featureId: string }>(plan: T): T {
-  const groups = snapshotRequirementGroups().filter((group) => group.featureId === plan.featureId);
+export function stampRequirementGroups<T extends { readonly featureId: string }>(
+  plan: T,
+  records: readonly RequirementGroupRecord[] = [],
+): T {
+  const groups = records.filter((group) => group.featureId === plan.featureId);
   if (groups.length === 0) return plan;
   return { ...plan, requirementGroups: groups };
 }
@@ -112,6 +93,14 @@ export function expandRequirementIds(
 
 export function isRequirementGroupId(id: string): boolean {
   return id.startsWith(GROUP_PREFIX);
+}
+
+/**
+ * Prose with the group ids taken out: a behavior like "Encode 21 decisions for LEAFGROUP-001" is read by a
+ * model, which then repeats the id in its own answer and has that answer rejected.
+ */
+export function withoutGroupIds(text: string): string {
+  return text.replace(/\bLEAFGROUP(?:-\d+)?\b/gi, "the feature rules");
 }
 
 export interface FocusedTaskFacts {
@@ -165,7 +154,7 @@ function memberScore(member: RequirementGroupMember, task: FocusedTaskFacts): nu
 }
 
 /**
- * Expands group ids, ranks members against this task, and keeps at most five.
+ * Expands group ids, ranks members against this task, and shows at most eight, naming the rest.
  * Plain requirement lists (no group id) come back unchanged.
  */
 export function focusRequirements(
@@ -184,6 +173,7 @@ export function focusRequirements(
   });
   ranked.sort((left, right) => right.score - left.score || left.index - right.index);
   const kept = ranked.slice(0, MAX_FOCUSED_REQUIREMENTS);
+  const dropped = ranked.slice(MAX_FOCUSED_REQUIREMENTS).map((row) => row.member.id);
   const must = kept
     .filter((row) => row.member.text.length > 0)
     .map((row) => ({ id: row.member.id, text: row.member.text }));
@@ -191,30 +181,36 @@ export function focusRequirements(
   return {
     ids,
     must,
-    other: ranked.length > MAX_FOCUSED_REQUIREMENTS ? OTHER_REQUIREMENTS_LINE : null,
+    other: dropped.length > 0 ? alsoCoveredLine(dropped) : null,
     grouped: true,
   };
 }
 
-export function groupMapFrom(explicit: ReadonlyMap<string, readonly string[]> | undefined, featureId: string | undefined): ReadonlyMap<string, readonly string[]> {
+export function groupMapFrom(
+  explicit: ReadonlyMap<string, readonly string[]> | undefined,
+  records: readonly RequirementGroupRecord[] = [],
+  featureId?: string,
+): ReadonlyMap<string, readonly string[]> {
   if (explicit !== undefined) return explicit;
   const map = new Map<string, readonly string[]>();
-  for (const [groupId, rows] of groupsById) {
-    const members = requirementGroupMembers(groupId, featureId);
-    if (members.length > 0) map.set(groupId, members.map((member) => member.id));
+  for (const group of records) {
+    if (featureId !== undefined && group.featureId !== featureId) continue;
+    if (group.members.length > 0) map.set(group.groupId, group.members.map((member) => member.id));
   }
   return map;
 }
 
 export function catalogFrom(
   members: readonly RequirementGroupMember[] | undefined,
-  featureId: string | undefined,
-  groupIds: readonly string[],
+  records: readonly RequirementGroupRecord[] = [],
+  featureId?: string,
+  groupIds: readonly string[] = [],
 ): ReadonlyMap<string, RequirementGroupMember> {
   const catalog = new Map<string, RequirementGroupMember>();
   for (const member of members ?? []) catalog.set(member.id, member);
-  for (const groupId of groupIds) {
-    for (const member of requirementGroupMembers(groupId, featureId)) {
+  for (const group of records) {
+    if (!groupIds.includes(group.groupId) || (featureId !== undefined && group.featureId !== featureId)) continue;
+    for (const member of group.members) {
       if (!catalog.has(member.id)) catalog.set(member.id, member);
     }
   }

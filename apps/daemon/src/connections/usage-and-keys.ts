@@ -123,12 +123,14 @@ function describeReadFailure(error: unknown): string {
 
 export async function readNewestEnabledProviderKey(
   ctx: ConnectionKeyContext,
+  preferredProvider?: ApiKeyProviderId,
 ): Promise<{ readonly provider: ApiKeyProviderId; readonly apiKey: string } | null> {
   let latest: { readonly provider: string } | undefined;
   try {
     const connections = new ApiKeyGlobalDbConnections(ctx.profileDir, ctx.broker);
     const enabled = connections.list().filter((row) => row.enabled);
-    latest = enabled.sort((left, right) => right.createdAt - left.createdAt)[0];
+    const matching = preferredProvider ? enabled.filter((row) => row.provider === preferredProvider) : enabled;
+    latest = matching.sort((left, right) => right.createdAt - left.createdAt)[0];
   } catch (error) {
     throw new SavedProviderKeyUnavailableError(describeReadFailure(error));
   }

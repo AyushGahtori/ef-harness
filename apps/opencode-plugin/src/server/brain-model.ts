@@ -136,7 +136,15 @@ export class HarnessdBrainModel {
     let seq = 0;
     const id = (): string => `brain-${Date.now().toString(36)}-${(seq += 1)}`;
 
+    // Fires when the person stops this turn, whether the host aborts the call or drops the stream.
+    const interrupted = new AbortController();
+    if (options.abortSignal?.aborted) interrupted.abort();
+    else options.abortSignal?.addEventListener("abort", () => interrupted.abort(), { once: true });
+
     const stream = new ReadableStream({
+      cancel() {
+        interrupted.abort();
+      },
       async start(controller) {
         // The turn is open until its closing card is attached: a failure in it may show the retry card (B4.3).
         turns.streamOpened();
@@ -203,7 +211,7 @@ export class HarnessdBrainModel {
           if (scripted) {
             turns.scripted.delete(sessionID);
             outcome = scripted.follow
-              ? await scripted.follow.run((line) => thoughts.line(line)).then((closing) =>
+              ? await scripted.follow.run((line) => thoughts.line(line), interrupted.signal).then((closing) =>
                   closing.question ? { text: closing.text, question: closing.question } : { text: closing.text },
                 )
               : scripted;

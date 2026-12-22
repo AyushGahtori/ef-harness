@@ -1,5 +1,4 @@
 // covers: AREA-DB — auto run reuses a finished checkpoint
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -30,7 +29,7 @@ function fixture() {
   const self = { projectRuntime: { listTurns: () => turns } };
   const prepare = (resume: unknown) =>
     (PipelineOrchestrator.prototype.prepareDevResume as unknown as (r: unknown, o: unknown) => ReturnType<PipelineOrchestrator["prepareDevResume"]>).call(self, runtime, resume);
-  return { prepare, dir };
+  return { prepare, dir, checkpoint };
 }
 
 describe("automatic and retry runs reuse matching checkpoints", () => {
@@ -49,11 +48,9 @@ describe("automatic and retry runs reuse matching checkpoints", () => {
   });
 
   it("drops the checkpoint when the decisions changed", () => {
-    const { prepare, dir } = fixture();
-    const file = path.join(dir, "dev-checkpoints", "WI-PROJECT.json");
-    const body = JSON.parse(fs.readFileSync(file, "utf8"));
-    body.decisionsHash = "stale";
-    fs.writeFileSync(file, JSON.stringify(body));
+    const { prepare, dir, checkpoint } = fixture();
+    // Saved the way the daemon saves it: it keeps a live copy, so an edit to the file alone is not read.
+    saveAtomic(dir, { ...checkpoint, decisionsHash: "stale" });
     expect(prepare(undefined).reuseSpec).toBe(false);
   });
 });

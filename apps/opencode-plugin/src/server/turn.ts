@@ -43,7 +43,7 @@ export interface TurnOutcome {
    * to the Updates block as they happen and resolves with the closing text when the run ends.
    */
   readonly follow?: {
-    readonly run: (write: (line: string) => void) => Promise<{ readonly text: string; readonly question?: TurnOutcome["question"] }>;
+    readonly run: (write: (line: string) => void, interrupted?: AbortSignal) => Promise<{ readonly text: string; readonly question?: TurnOutcome["question"] }>;
   };
 }
 
@@ -65,6 +65,9 @@ interface ChatLike {
   readonly questionCard?: QuestionCard | null;
   readonly discovery?: DiscoveryLike;
   readonly messages?: readonly { role?: string; text?: string }[];
+  readonly phase?: string;
+  readonly planningStopped?: boolean;
+  readonly restarted?: boolean;
 }
 
 /** Errors that mean the daemon did not take a send (the connection dropped, or harnessd is starting again): retried (B8). */
@@ -77,6 +80,21 @@ const SEND_RETRYABLE = /connection closed|ConnectionClosed|did not answer|starti
 export function isRetryCardAnswer(text: string): boolean {
   const trimmed = text.trim();
   return trimmed === RETRY_LABEL || trimmed === CONTINUE_LABEL;
+}
+
+/** Extracts the answer string from OpenCode's `"User has answered your questions: \"...\"=\"<answer>\""` wrapper. */
+export function extractCardAnswer(resultText: string): string {
+  const trimmed = resultText.trim();
+  const wrapped = /="([^"]*)"\s*\.?$/.exec(trimmed);
+  if (wrapped?.[1] !== undefined) return wrapped[1].trim();
+  return trimmed;
+}
+
+const PLAIN_RETRY_PHRASE =
+  /^(?:please\s+)?(?:\/?retry|continue|resume|try\s+again|go\s+on|keep\s+going|carry\s+on)(?:\s+(?:planning|from\s+where\s+it\s+stopped))?(?:\s+(?:please|pls))?[.!]*$/i;
+
+function isPlainRetryPhrase(answer: string): boolean {
+  return PLAIN_RETRY_PHRASE.test(answer.trim());
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -106,7 +124,7 @@ export function describeDiscovery(discovery: DiscoveryLike | undefined): string 
 export function unsentText(reason: string): string {
   const short = reason.replace(/\s+/g, " ").trim().slice(0, 160);
   // Retrying cannot help here: there is no model to reply with until a key is added.
-  if (/add a provider key/i.test(short)) return "There is no model key yet. Add a provider key in Connections, then send your message again.";
+  if (/add a provider key/i.test(short)) return "There is no model key yet. Add a provider key in Settings under EF Harness, then send your message again.";
   return `EF Harness could not send that message to the backend, so it was not applied. Send it again in a moment to retry.${short.length > 0 ? ` (${short})` : ""}`;
 }
 
@@ -133,6 +151,13 @@ export class EfTurns {
 
   /** When the last turn of this plugin instance finished (ms epoch); 0 before any. */
   lastTurnEndedAt = 0;
+
+  /**
+   * Startup-readiness guardrail called before `projectGate`, `ensureOpen`, and `chat.send`.
+   * Ensures an early user message sent while EF Harness is still booting waits for the backend
+   * to start instead of failing or skipping `projectGate`.
+   */
+  waitForBackendReady: (() => Promise<void>) | null = null;
 
   /**
    * Asked before a user message reaches the build. It returns the outcome to post instead (a steering card is waiting for
@@ -180,6 +205,22 @@ export class EfTurns {
   sendRetryDelayMs = 1_000;
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   now: () => number = () => Date.now();
+
+  /** Retries `projects.ensureOpen` when the backend momentarily drops or restarts between gate and open. */
+  private async ensureProjectOpen(sessionID: string, workItemId?: string): Promise<void> {
+    const started = this.now();
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await this.projects.ensureOpen(sessionID, workItemId);
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!SEND_RETRYABLE.test(message) || this.now() - started >= this.sendRetryWindowMs) throw error;
+        this.log("turn.open_retry", { sessionID, attempt, error: message });
+        await this.sleep(this.sendRetryDelayMs);
+      }
+    }
+  }
 
   /**
    * `chat.send`, queued while the backend is busy or restarting (B8): a send that the connection dropped on, or that
@@ -254,12 +295,15 @@ export class EfTurns {
   ): Promise<TurnOutcome> {
     // A retry card's label, typed or picked in the question dock, is planning's answer: plan.retry runs once, with no
     // chat-model turn (B11). Anything else is the chat's own message.
-    if (isRetryCardAnswer(text)) return this.once(`card:${opId}`, () => this.retryAnswer(text));
+    if (isRetryCardAnswer(text)) return this.once(`card:${opId}`, () => this.retryAnswer(sessionID, text, undefined, opId));
     this.onSend?.(sessionID);
     return this.once(`chat:${opId}`, async () => {
       // Read once, now: a selection made while this message is in flight is for the next message.
       const pointed = options?.selectTarget ?? null;
       try {
+        // Wait for EF Harness to finish starting (or recover) BEFORE projectGate/ensureOpen so an early message
+        // sent during startup never skips the project card or fails with a transient backend-not-ready error.
+        if (this.waitForBackendReady) await this.waitForBackendReady();
         // The folder's project is opened before the gate, so the gate's preview and chat.send both name this folder's project (BUG-033b).
         const workItemId = options?.workItemId ?? this.projects.workItemFor(sessionID);
         if (options?.skipProjectGate !== true && this.projectGate) {
@@ -267,7 +311,7 @@ export class EfTurns {
           const asked = await this.projectGate(sessionID, text);
           if (asked) return asked;
         }
-        await this.projects.ensureOpen(sessionID, workItemId);
+        await this.ensureProjectOpen(sessionID, workItemId);
         if (options?.skipSteeringGate !== true && this.steeringGate) {
           const held = await this.steeringGate(sessionID, text);
           if (held) {
@@ -408,24 +452,50 @@ export class EfTurns {
     return { text: failure, question: { toolCallId, input } };
   }
 
-  /** Retry runs the same `plan.retry` as /retry, once per card. Any other answer, "Not now" included, calls nothing. */
-  private async retryAnswer(resultText: string, mapped?: unknown): Promise<TurnOutcome> {
-    if (asRecord(mapped).kind === "repair-stop") return this.repairStopAnswer(resultText, asRecord(mapped).acceptEnabled === true);
-    if (!resultText.includes(RETRY_LABEL) && !resultText.includes(CONTINUE_LABEL)) {
+  /**
+   * Handles answers to the retry card: picking Retry/Continue (or typing a plain retry phrase) calls `plan.retry`;
+   * picking "Not now" leaves planning stopped; typing any other text (a question or a "continue, but change ..."
+   * instruction) is sent to chat so the person is never forced to use buttons only.
+   */
+  private async retryAnswer(sessionID: string, resultText: string, mapped?: unknown, opId?: string): Promise<TurnOutcome> {
+    if (asRecord(mapped).kind === "repair-stop") {
+      return this.repairStopAnswer(sessionID, resultText, asRecord(mapped).acceptEnabled === true, opId);
+    }
+    const answer = extractCardAnswer(resultText);
+    if (answer === NOT_NOW_LABEL || resultText.trim() === NOT_NOW_LABEL) {
+      return { text: "Planning stays stopped. Say /retry when you want to run it again from where it stopped." };
+    }
+    const wantsRetry =
+      answer === RETRY_LABEL ||
+      answer === CONTINUE_LABEL ||
+      resultText.includes(RETRY_LABEL) ||
+      resultText.includes(CONTINUE_LABEL) ||
+      isPlainRetryPhrase(answer);
+    if (!wantsRetry) {
+      if (answer.length > 0) {
+        return this.sendUserText(sessionID, answer, `retry-text:${opId ?? Date.now().toString(36)}`, { skipProjectGate: true });
+      }
       return { text: "Planning stays stopped. Say /retry when you want to run it again from where it stopped." };
     }
     try {
       const result = await retryPlanning(this.client);
+      if (!result.triggered && !/already running/i.test(result.message)) {
+        return this.retryOffer(`${result.message} /retry works too.`, `retry-not-started:${opId ?? Date.now().toString(36)}`);
+      }
       return { text: `${result.message} /retry works too.` };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log("turn.retry_failed", { error: message });
-      return { text: `Planning could not be restarted: ${message}. Say /retry to try again.` };
+      return this.retryOffer(
+        `Planning could not be restarted: ${message}. Say /retry to try again.`,
+        `retry-failed:${opId ?? Date.now().toString(36)}`,
+      );
     }
   }
 
   /** Accept is refused while a non-G4/G5 gap remains. A daemon that has no handler does not count as accepted. */
-  private async repairStopAnswer(resultText: string, acceptEnabled: boolean): Promise<TurnOutcome> {
+  private async repairStopAnswer(sessionID: string, resultText: string, acceptEnabled: boolean, opId?: string): Promise<TurnOutcome> {
+    const answer = extractCardAnswer(resultText);
     if (resultText.includes(ACCEPT_WARNINGS_LABEL)) {
       if (!acceptEnabled) {
         return { text: "Accept with warnings stays off while a gap other than G4 or G5 remains. Retry is still available." };
@@ -442,8 +512,16 @@ export class EfTurns {
         return { text: `Accept with warnings was not applied: ${message}` };
       }
     }
-    if (resultText.includes(REPAIR_RETRY_LABEL) || resultText.includes(RETRY_LABEL) || resultText.includes(CONTINUE_LABEL)) {
-      return this.retryAnswer(RETRY_LABEL);
+    if (
+      resultText.includes(REPAIR_RETRY_LABEL) ||
+      resultText.includes(RETRY_LABEL) ||
+      resultText.includes(CONTINUE_LABEL) ||
+      isPlainRetryPhrase(answer)
+    ) {
+      return this.retryAnswer(sessionID, RETRY_LABEL, undefined, opId);
+    }
+    if (answer.length > 0 && answer !== NOT_NOW_LABEL) {
+      return this.sendUserText(sessionID, answer, `repair-text:${opId ?? Date.now().toString(36)}`, { skipProjectGate: true });
     }
     return { text: "Planning stays stopped. Say /retry when you want to run it again from where it stopped." };
   }
@@ -452,11 +530,11 @@ export class EfTurns {
     return this.once(`answers:${toolCallId}`, async () => {
       await this.projects.ensureOpen(sessionID);
       const retryMapped = await this.storage.get(`retrymap:${toolCallId}`);
-      if (retryMapped) return this.retryAnswer(resultText, retryMapped);
+      if (retryMapped) return this.retryAnswer(sessionID, resultText, retryMapped, toolCallId);
       const map = (await this.storage.get(`qmap:${toolCallId}`)) as BridgeMap | undefined;
       if (!map) {
         // A retry or recovery card whose id is not in the map (a restart, a copy of the card): its label still runs planning (B11).
-        if (resultText.includes(RETRY_LABEL) || resultText.includes(CONTINUE_LABEL)) return this.retryAnswer(resultText);
+        if (resultText.includes(RETRY_LABEL) || resultText.includes(CONTINUE_LABEL)) return this.retryAnswer(sessionID, resultText, undefined, toolCallId);
         this.log("turn.answers_unknown_call", { toolCallId });
         return { text: "That question is no longer open. Tell me what you'd like to change, or type your next message." };
       }
@@ -515,12 +593,20 @@ export class EfTurns {
           lastAssistantText(response.messages) ||
           describeDiscovery(response.discovery);
     const card = response.questionCard ?? response.discovery?.currentCard;
-    const base = await this.withQuestion(text, isOpenCard(card) ? card : null);
+    const stillStopped = !isOpenCard(card) && response.restarted !== true && (response.planningStopped === true || response.phase === "stopped");
+    const base = stillStopped
+      ? await this.retryOffer(text, `stopped-chat:${response.turnId ?? Date.now().toString(36)}`)
+      : await this.withQuestion(text, isOpenCard(card) ? card : null);
     return {
       ...base,
       ...(typeof response.turnId === "string" ? { turnId: response.turnId } : {}),
       ...(typeof response.resumedFromOffset === "number" ? { resumedFromOffset: response.resumedFromOffset } : {}),
     };
+  }
+
+  /** Offer an open discovery question card (e.g. when architecture/spec reopens discovery) via the native question tool. */
+  questionOffer(text: string, card: QuestionCard): Promise<TurnOutcome> {
+    return this.withQuestion(text, isOpenCard(card) ? card : null);
   }
 
   private async withQuestion(text: string, card: QuestionCard | null): Promise<TurnOutcome> {

@@ -120,6 +120,7 @@ describe("Zero-token Offline Lifecycle fast replay", () => {
     expect(stubRel).toBe("src/app/api/checkout/route.ts");
 
     const stubs = materializeContractStubs(ws, [apiSpec, uiSpec]);
-    expect(stubs.length).toBe(2);
+    // The API check gets a route stub. The screen check gets none: a browser runs it against the built page.
+    expect(stubs.length).toBe(1);
   });
 });

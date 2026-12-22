@@ -11,12 +11,15 @@ import {
   planRequestFromMasterPlan,
   renderGoldPlanPack,
   type FeaturePlanDocument,
+  type GoldPlanInput,
   type MasterPlan,
   type ViewEdge,
   type ViewNode,
 } from "@ef-harness/planner";
 import { describePlanArtifact } from "../diagnostics/live-activity.js";
+import { repairPlanUnitChecks, validatePlanChecks } from "../execution/acceptance-checks.js";
 import { draftFiles } from "./draft-files.js";
+import { authorDesignDocuments } from "./planning-doc-author.js";
 import type {
   CompiledTaskSummary,
   DependencyGraphSummary,
@@ -61,8 +64,25 @@ export function buildPlanPreview(
     ...planRequestFromMasterPlan(masterPlan, { workItemId, extraWave1Tasks }),
     pricingAtMs: self.now(),
   });
+  // F1 (B1): auto-repair bare-function unit checks to file path + export, and surface any remaining invalid checks.
+  try {
+    repairPlanUnitChecks(self.stateDb);
+  } catch {
+    // Non-fatal if DB is read-only or in-memory stub without nodes table.
+  }
+  const invalidChecks = (() => {
+    try {
+      return validatePlanChecks(self.stateDb);
+    } catch {
+      return [];
+    }
+  })();
   const tokenRows = self.modelGateway?.tokenLedger?.byStage() ?? [];
-  const preview = tokenRows.length > 0 ? { ...built, tokenSummary: tokenRows } : built;
+  const preview = {
+    ...built,
+    ...(tokenRows.length > 0 ? { tokenSummary: tokenRows } : {}),
+    ...(invalidChecks.length > 0 ? { invalidChecks } : {}),
+  };
 
   return {
     preset: preview.preset,
@@ -163,7 +183,7 @@ export async function exportPlanViews(
   );
   fs.rmSync(args.plansExportDir, { recursive: true, force: true });
   await mkdir(args.plansExportDir, { recursive: true });
-  const written = renderGoldPlanPack(args.plansExportDir, {
+  const goldInput: GoldPlanInput = {
     nodes: nodeRows.map((row) => ({
       id: String(row.id),
       kind: String(row.kind),
@@ -187,9 +207,28 @@ export async function exportPlanViews(
     })),
     traceabilityPassed: args.traceability.passed,
     masterPlan: args.masterPlan,
-  });
+  };
+  const written = renderGoldPlanPack(args.plansExportDir, goldInput);
   for (const filePath of written) self.emitCreatedFile(filePath);
   emitPlanFileActivity(self, written, args.plansExportDir);
+
+  // The structured plan is already written. The model turns it into the design documents; on any miss the
+  // deterministic files above stay in place. Off by default for direct stage callers; the pipeline enables it.
+  if (self.authorDesignDocs) {
+    const projectTitle = self.stateDb.getMeta("project_title");
+    await authorDesignDocuments({
+      stateDb: self.stateDb,
+      modelGateway: self.modelGateway,
+      now: self.now,
+      plansDir: args.plansExportDir,
+      input: goldInput,
+      revision: args.masterPlan.planId,
+      projectTitle: projectTitle ?? undefined,
+      signal: self.planningAbort?.signal,
+      onLog: self.onLog,
+      onPipelineActivity: self.onPipelineActivity,
+    });
+  }
 
   const markdownFiles: string[] = [];
   const mermaidFiles: string[] = [];

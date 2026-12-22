@@ -23,6 +23,7 @@ describe("feature planner prompt stability", () => {
     stage.stateDb = { projectId: "proj-test" };
     stage.now = () => 1_000_000;
     stage.deterministicFallbackCount = 0;
+    stage.gateRepairNotes = {};
 
     const guarded = (
       stage as unknown as {

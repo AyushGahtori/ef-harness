@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type DependencyOptions, DependencyPool, populateWorktree } from "./dependency-pool.js";
-import type { PopulationResult } from "./dependency-population.js";
+import { detectPackageManager, type PopulationResult } from "./dependency-population.js";
 import type { WorkspacePort } from "./workspace-port.js";
 import {
   ATTEMPT_LOCK_SUFFIX,
@@ -176,13 +176,51 @@ export class GitWorkspace implements WorkspacePort {
           // checkout.workers=0 writes the files on every CPU: about 1.5 s against 4 s for one worker on a 5.4k-file repo.
           this.must(["-c", "checkout.workers=0", "worktree", "add", "--detach", worktree, ref]);
           // Dependencies arrive before the seal, as Medium-integrity trees renamed in from outside the Low tree.
-          if (this.pool !== null) this.populations.set(worktree, await populateWorktree(worktree, this.pool));
+          if (this.pool !== null) {
+            if (detectPackageManager(worktree) !== null) this.ignorePackages(worktree);
+            this.populations.set(worktree, await populateWorktree(worktree, this.pool));
+          }
         },
       });
       return sealed.worktreePath;
     } finally {
       this.pool?.release();
     }
+  }
+
+  /**
+   * Installs the packages the lockfile of a worktree this workspace did not create (the merge queue's) names. They go
+   * straight into it: a prepared folder already holds an empty `node_modules` that cannot be replaced, so a warm tree
+   * cannot be renamed in.
+   */
+  async addPackages(worktree: string): Promise<void> {
+    if (this.pool === null) return;
+    const manager = detectPackageManager(worktree);
+    if ((manager !== "pnpm" && manager !== "npm") || !this.ignorePackages(worktree)) return;
+    this.pool.hold();
+    try {
+      await this.pool.installInto(manager, worktree, false);
+    } catch (error) {
+      // The check still runs: the type error it then reports names the package that is missing.
+      this.pool.log(`packages were not installed for ${path.basename(worktree)}: ${errorText(error)}`);
+    } finally {
+      this.pool.release();
+    }
+  }
+
+  /**
+   * `git add -A` must never pick up installed packages. A tree whose ignore rules miss `node_modules` (a first feature
+   * that brought a `package.json` and no `.gitignore`) gets the line in this clone's own exclude file, which every
+   * worktree of it reads and nothing commits. False when a rule in the tree brings them back.
+   */
+  private ignorePackages(worktree: string): boolean {
+    const ignored = (): boolean => this.gitIn(worktree, ["check-ignore", "-q", "node_modules/probe"]).status === 0;
+    if (ignored()) return true;
+    const exclude = path.resolve(worktree, this.mustIn(worktree, ["rev-parse", "--git-path", "info/exclude"]).stdout.trim());
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    const lines = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8").split(/\r?\n/) : [];
+    if (!lines.includes("node_modules/")) fs.appendFileSync(exclude, "\nnode_modules/\n");
+    return ignored();
   }
 
   /** Host-only merge slot. Git runs here, never a sandboxed command, so it is neither prepared nor marked. */

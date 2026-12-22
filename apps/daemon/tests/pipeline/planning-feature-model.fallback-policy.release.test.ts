@@ -195,7 +195,8 @@ describe("feature planning never writes a stand-in plan in a real run", () => {
     expect(result.ok).toBe(true);
     expect(retry.callsFor("F-Profiles")).toBe(0);
     expect(retry.callsFor("F-Matches")).toBeGreaterThan(0);
-    expect(replanned).toEqual(["F-Matches"]);
+    // The kept feature may be saved again with the run's mechanical fixes. It is not planned again (no call above).
+    expect(replanned.filter((id) => id !== "F-Profiles")).toEqual(["F-Matches"]);
   }, 120_000);
 
   it("offline runs with the flag keep the stand-in plan, but a stand-in feature is never checkpointed", async () => {

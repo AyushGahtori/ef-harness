@@ -1,4 +1,5 @@
 // covers: AREA-PLUGIN — the client reports "catching up" only while its events.subscribe batch (the replay of missed events) is read
+import { ConnectionClosedError } from "@ef-harness/ipc";
 import { describe, expect, it } from "vitest";
 import type { EfPluginConfig } from "../src/server/config.js";
 import { HarnessdClient } from "../src/server/harnessd/client.js";
@@ -24,6 +25,29 @@ interface Seams {
   rawCall: (method: string, params: Record<string, unknown>) => Promise<unknown>;
   subscribe: () => Promise<void>;
 }
+
+describe("a call that loses the pipe", () => {
+  type Pipe = { pipe: { request: (method: string) => Promise<unknown> } };
+
+  it("asks a read again once the gate has harnessd back, and never repeats a change", async () => {
+    const client = new HarnessdClient(config, () => undefined);
+    let gates = 0;
+    client.gate = async () => {
+      gates += 1;
+    };
+    const sent: string[] = [];
+    (client as unknown as Pipe).pipe.request = async (method) => {
+      sent.push(method);
+      if (sent.filter((name) => name === method).length === 1) throw new ConnectionClosedError();
+      return "answered";
+    };
+
+    await expect(client.call("snapshot.get")).resolves.toBe("answered");
+    expect(gates).toBe(2);
+    await expect(client.call("build.start")).rejects.toThrow(ConnectionClosedError);
+    expect(sent).toEqual(["snapshot.get", "snapshot.get", "build.start"]);
+  });
+});
 
 describe("HarnessdClient.catchingUp", () => {
   it("is true while the subscribe batch is read and false once it returns", async () => {

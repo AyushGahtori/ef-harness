@@ -86,6 +86,8 @@ export interface ProjectMergeQueueOptions {
   /** Where each gate keeps copies of its journeys' proof logs. */
   readonly evidenceRoot?: string;
   readonly isolation?: IsolationResolver;
+  /** Gives the merge worktree what the gate needs to type-check it (its packages). The returned call undoes what must not be committed. */
+  readonly prepareWorktree?: (worktree: string) => Promise<() => void>;
   /** Called after this queue commits, so the project writer can adopt the new data_version. */
   readonly onCommitted?: () => void;
   /** Stage 0 Tier-0 pre-step (sidecar synthesis, zero-token conflict repair, radar). On by default. */
@@ -170,6 +172,7 @@ export class ProjectMergeQueue {
   private readonly landed: LandedFeature[] = [];
   private readonly evicted: EvictedFeature[] = [];
   private readonly escalations: Escalation[] = [];
+  private readonly prepareWorktree: ProjectMergeQueueOptions["prepareWorktree"];
   private readonly stage0: Required<Pick<Stage0QueueOptions, "enabled" | "radarPolicy">> & Stage0QueueOptions;
   private readonly tier0Drafts = new Map<string, Tier0Draft>();
   private readonly tier0Receipts: Tier0Receipt[] = [];
@@ -179,6 +182,7 @@ export class ProjectMergeQueue {
     this.now = options.now ?? (() => Date.now());
     this.hooks = options.hooks;
     this.integrationWorktree = options.integrationWorktree;
+    this.prepareWorktree = options.prepareWorktree;
     this.db = openMergeQueueStateDb(options.stateFile, options.onCommitted);
     this.engine = new ProjectIntegratorEngine(options.model);
     this.stage0 = {
@@ -194,6 +198,15 @@ export class ProjectMergeQueue {
       ...(options.evidenceRoot ? { evidenceRoot: options.evidenceRoot } : {}),
       ...(options.isolation ? { isolation: options.isolation } : {}),
     });
+  }
+
+  private async runGate(input: Parameters<CombinedRegressionGate["run"]>[0]): ReturnType<CombinedRegressionGate["run"]> {
+    const putBack = await this.prepareWorktree?.(input.worktree);
+    try {
+      return await this.gate.run(input);
+    } finally {
+      putBack?.();
+    }
   }
 
   enqueue(request: MergeFeatureRequest): string {
@@ -462,7 +475,7 @@ export class ProjectMergeQueue {
       let sha = revParse(slot.slotPath, "HEAD");
       this.transition(features, "VERIFYING", "verifying");
       this.remember(features, sha, null);
-      let gate = await this.gate.run({
+      let gate = await this.runGate({
         repo: slot.slotPath,
         worktree: slot.slotPath,
         baseSha: expectedSha,
@@ -491,7 +504,7 @@ export class ProjectMergeQueue {
         this.markDrafts(features, (draft) => (draft.gateRepair = true));
         sha = revParse(slot.slotPath, "HEAD");
         this.remember(features, sha, null);
-        gate = await this.gate.run({
+        gate = await this.runGate({
           repo: slot.slotPath,
           worktree: slot.slotPath,
           baseSha: expectedSha,

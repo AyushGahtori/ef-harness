@@ -22,7 +22,7 @@ import type {
   SealReceipt,
   WorkerBrief,
 } from "./types.js";
-import { stampRequirementGroups } from "./requirement-groups.js";
+import { stampRequirementGroups, type RequirementGroupRecord } from "./requirement-groups.js";
 import { compileWorkerBrief } from "./worker-brief.js";
 import type { FeatureArchitectureConsistency } from "./ports.js";
 
@@ -33,6 +33,8 @@ export interface SessionInput {
   /** Q04: stack, feature root, owned endpoints, upstream exports. Optional; older callers omit it. */
   readonly architectureContext?: ArchitectureContext;
   readonly requirements: readonly RequirementInput[];
+  /** The member specs behind each grouped requirement of this feature, kept on the saved plan. */
+  readonly requirementGroups?: readonly RequirementGroupRecord[];
   readonly contracts: readonly ContractInput[];
   readonly entities: readonly EntityInput[];
   readonly roster: ModelRoster;
@@ -186,7 +188,7 @@ export class FeaturePlanningSession {
       checkIds: sealed.map((row) => row.id),
       caseCount: sealed.length,
     };
-    this.plan = stampRequirementGroups(plan);
+    this.plan = stampRequirementGroups(plan, this.plan.requirementGroups);
     this.receipt = receipt;
     this.requirements = input.requirements;
     this.compileStartedAt = null;
@@ -243,7 +245,7 @@ export class FeaturePlanningSession {
   }
 
   private remember(input: SessionInput, plan: FeaturePlanDocument, receipt: SealReceipt): void {
-    this.plan = stampRequirementGroups(plan);
+    this.plan = stampRequirementGroups(plan, input.requirementGroups);
     this.receipt = receipt;
     this.requirements = input.requirements;
     this.contracts = input.contracts;

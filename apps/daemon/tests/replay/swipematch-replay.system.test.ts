@@ -67,8 +67,9 @@ async function replay(entries: readonly CassetteEntry[], recording: boolean) {
   const narrativeAnswer = (volatile: string): Record<string, unknown> | undefined => {
     const slug = /"section":"([^"]+)"/.exec(volatile)?.[1];
     if (slug === undefined) return undefined;
-    // Cite the first plan id the section context shows, so the answer always cites something real.
-    const cited = /"id":"([^"]+)"/.exec(volatile)?.[1] ?? "arch:topology";
+    // Cite the first plan id the section context shows, so the answer always cites something real. The overview shows
+    // none before features are planned, so it cites the seeded decision: an id that is not in the plan is rejected.
+    const cited = /"id":"([^"]+)"/.exec(volatile)?.[1] ?? "D-0001";
     return { paragraphs: [{ text: `Recorded text for ${slug}.`, cites: [cited] }] };
   };
   const gateway = new CassetteGateway(

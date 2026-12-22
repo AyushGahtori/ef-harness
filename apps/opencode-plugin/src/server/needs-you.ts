@@ -1,5 +1,6 @@
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { isOpenCard, type QuestionCard } from "./question-bridge.js";
 
 /**
  * Needs-you (fusion plan section 15.4 C, milestone M1). When this folder's EF project needs the person while they
@@ -75,6 +76,12 @@ export interface NeedsYouPorts {
     resume: false;
   }): Promise<unknown>;
   emit(notice: { projectId: string; title: string; reason: NeedsYouReason; text: string; sessionID: string | null }): Promise<void>;
+  /**
+   * Optional: when a `discovery.card` arrives outside any active turn or follow stream, open the real
+   * question card in the active session so the user actually sees and can answer it instead of only
+   * seeing "1 question is waiting." with no popup.
+   */
+  offerQuestion?(sessionID: string, text: string, card: QuestionCard): Promise<unknown>;
 }
 
 /** A card raised within this long after a turn of ours finished is that turn's own card. */
@@ -110,23 +117,31 @@ export class NeedsYouWatcher {
     this.seen.add(notice.key);
     this.announced.push(notice);
     const sessions = this.ports.sessions();
-    for (const sessionID of sessions) {
+    const latestSession = sessions.at(-1) ?? null;
+    const card = event.type === "discovery.card" ? (rec(event.payload).card as QuestionCard | null | undefined) : null;
+    if (notice.reason === "question" && latestSession !== null && isOpenCard(card) && this.ports.offerQuestion) {
       await this.ports
-        .postSynthetic({
-          sessionID,
-          text: `[EF] ${notice.text}`,
-          description: notice.text,
-          metadata: { ef: true, needsYou: notice.reason, seq: event.seq },
-          resume: false,
-        })
-        .catch((error: unknown) => this.log("needs_you.post_failed", { sessionID, error: String(error) }));
+        .offerQuestion(latestSession, notice.text, card)
+        .catch((error: unknown) => this.log("needs_you.question_offer_failed", { sessionID: latestSession, error: String(error) }));
+    } else {
+      for (const sessionID of sessions) {
+        await this.ports
+          .postSynthetic({
+            sessionID,
+            text: `[EF] ${notice.text}`,
+            description: notice.text,
+            metadata: { ef: true, needsYou: notice.reason, seq: event.seq },
+            resume: false,
+          })
+          .catch((error: unknown) => this.log("needs_you.post_failed", { sessionID, error: String(error) }));
+      }
     }
     await this.ports.emit({
       projectId,
       title: this.ports.projectTitle(),
       reason: notice.reason,
       text: notice.text,
-      sessionID: sessions.at(-1) ?? null,
+      sessionID: latestSession,
     });
     this.log("needs_you.announced", { projectId, reason: notice.reason });
   }

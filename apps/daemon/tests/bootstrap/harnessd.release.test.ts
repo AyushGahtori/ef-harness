@@ -134,7 +134,8 @@ describe("bootstrap harnessd", () => {
     client.close();
     const receiptFile = path.join(profile, "harnessd.shutdown.json");
     let seen = fs.existsSync(receiptFile);
-    for (let i = 0; i < 40 && !seen; i += 1) {
+    // Up to 30 s: a shutdown takes seconds on a busy computer, and how fast is not what this checks.
+    for (let i = 0; i < 600 && !seen; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       seen = fs.existsSync(receiptFile);
     }
@@ -171,7 +172,7 @@ describe("bootstrap harnessd", () => {
     client.close();
     const receiptFile = path.join(profile, "harnessd.shutdown.json");
     let seen = fs.existsSync(receiptFile);
-    for (let turn = 0; turn < 40 && !seen; turn += 1) {
+    for (let turn = 0; turn < 600 && !seen; turn += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       seen = fs.existsSync(receiptFile);
     }

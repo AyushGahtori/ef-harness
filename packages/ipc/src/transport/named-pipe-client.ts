@@ -240,7 +240,7 @@ export class NamedPipeClient extends EventEmitter {
 
   private async connectOnce(): Promise<void> {
     const token = (await this.loadToken()).trim().toLowerCase();
-    const socket = await openSocket(this.pipePath);
+    const socket = await openSocket(this.pipePath, Math.min(this.requestTimeoutMs, 10_000));
     this.socket = socket;
     this.writer = new SocketWriter(asWritable(socket), this.maxOutboundBytes);
     this.codec = new FrameCodec();
@@ -460,18 +460,45 @@ function protocolFrom(data: unknown): string {
   return "unknown";
 }
 
-function openSocket(pipePath: string): Promise<net.Socket> {
+function openSocket(pipePath: string, timeoutMs = 10_000): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const socket = net.connect(pipePath);
-    const onError = (error: Error): void => {
+    let settled = false;
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      socket.off("error", onError);
       socket.off("connect", onConnect);
+      socket.off("close", onClose);
+    };
+    const onError = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(error);
     };
+    const onClose = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new ConnectionClosedError("socket closed before connect"));
+    };
     const onConnect = (): void => {
-      socket.off("error", onError);
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(socket);
     };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      socket.on("error", () => undefined);
+      socket.destroy();
+      reject(new Error(`named pipe connect timed out after ${String(timeoutMs)} ms`));
+    }, timeoutMs);
+    timer.unref?.();
     socket.once("error", onError);
+    socket.once("close", onClose);
     socket.once("connect", onConnect);
   });
 }

@@ -1,4 +1,5 @@
 
+import type { BuildCostForecast } from "./pipeline-orchestrator-execute.js";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
 import { type ArchitectModelPort, type PlannerOracleModel } from "@ef-harness/planner";
@@ -100,6 +101,11 @@ export interface PipelineOrchestratorOptions {
    */
   readonly allowDeterministicFallback?: boolean;
   /**
+   * Automatic retries from saved checkpoints before stopping and asking the user to press Retry.
+   * Default 0 in direct unit tests; production daemon sets 3.
+   */
+  readonly maxAutoRetries?: number;
+  /**
    * Write-ahead claim around a pipeline run: `begin` runs before any model work and `end` when the run finishes.
    * A crash leaves the claim open, which is how startup recovery knows to resume the run from its last checkpoint.
    */
@@ -112,6 +118,8 @@ export interface PipelineRunClaims {
 }
 
 export interface PersistedPlanSnapshot {
+  /** What the planned features need connected in shared files. */
+  readonly wiringNeeds?: readonly import("../execution/merge-agent.js").WiringEntry[];
   readonly status: "idle" | "running" | "ready" | "reopen_discovery" | "rejected";
   readonly planId: string | null;
   readonly workItemId: string | null;
@@ -175,6 +183,31 @@ export type PipelineRunOutcome =
       readonly acceptAllowed?: boolean;
     };
 
+/** Rejection reasons that are deterministic or already exhausted repair: auto-retrying them only burns tokens. */
+export const NON_AUTO_RETRYABLE_REASONS: ReadonlySet<string> = new Set([
+  "daemon_stopped",
+  "cancelled",
+  "plan_incomplete",
+  "ownership_conflict",
+  "paperwork_budget_exceeded",
+  "oversized_must_task",
+  "provider_key_unavailable",
+]);
+
+/** True when a failed stage can be retried automatically without asking the user first. */
+export function isAutoRetryableFailure(stage: string, message: string, reason?: string): boolean {
+  if (stage === "discovery") return false;
+  if (reason !== undefined && NON_AUTO_RETRYABLE_REASONS.has(reason)) return false;
+  if (
+    /no enabled provider key|add a provider key|budget|spend cap|parked|daemon is stopping|daemon stopped|cancelled|aborted|plan_incomplete|press retry to plan those features again|two features own the same thing/i.test(
+      message,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Longest a shutdown waits for an in-flight pipeline run after it has been stopped (plan 24 add-on: exit within 15 s). */
 export const SHUTDOWN_STAGE_WAIT_MS = 10_000;
 
@@ -219,10 +252,12 @@ export class PipelineOrchestrator {
   readonly flightRecorder: FlightRecorder | undefined;
   readonly onActivity: PipelineOrchestratorOptions["onActivity"];
   readonly allowDeterministicFallback: boolean;
+  readonly maxAutoRetries: number;
   private readonly runClaims: PipelineRunClaims | undefined;
   private readonly stageStartedAt = new Map<string, number>();
   private inFlight: Promise<PipelineRunOutcome | null> | null = null;
   private pendingTimer: ReturnType<typeof setImmediate> | null = null;
+  private autoRetryRemaining = 0;
   /** Set per run by the execute path: stops the run's active stage (its model calls), used at shutdown. */
   stopActiveStage: (() => void) | null = null;
   disposed = false;
@@ -248,6 +283,7 @@ export class PipelineOrchestrator {
     this.flightRecorder = options.flightRecorder;
     this.onActivity = options.onActivity;
     this.allowDeterministicFallback = options.allowDeterministicFallback ?? false;
+    this.maxAutoRetries = Math.max(0, options.maxAutoRetries ?? 0);
     this.runClaims = options.runClaims;
   }
 
@@ -550,14 +586,20 @@ export class PipelineOrchestrator {
     readonly plan: PlanSnapshotSection;
     readonly planPreview: PlanPreviewSnapshotSection;
     readonly approval: PersistedApprovalState;
+    /** Null until there is a plan to price. */
+    readonly forecast: BuildCostForecast | null;
   }> {
     if (options.noWait !== true) await this.waitForIdle();
     const fresh = this.projectRuntime.activeProject() ?? runtime;
-    return {
-      plan: this.planSnapshotSection(fresh),
-      planPreview: this.planPreviewSnapshotSection(fresh),
-      approval: new ApprovalGateStore(fresh.stateDb, this.now).readState(),
-    };
+    const plan = this.planSnapshotSection(fresh);
+    const planPreview = this.planPreviewSnapshotSection(fresh);
+    const approval = new ApprovalGateStore(fresh.stateDb, this.now).readState();
+    let forecast: BuildCostForecast | null = null;
+    if (approval.taskCount > 0) {
+      const { buildCostForecast } = await import("./pipeline-orchestrator-execute.js");
+      forecast = buildCostForecast(this.modelGateway, approval.taskCount);
+    }
+    return { plan, planPreview, approval, forecast };
   }
 
   approveStart(
@@ -607,15 +649,80 @@ export class PipelineOrchestrator {
     });
   }
 
+  /** True when the current run still has automatic retries left for this stage/error (suppresses premature stop/card). */
+  willAutoRetry(stage: string, error: unknown, reason?: string): boolean {
+    if (this.disposed || this.autoRetryRemaining <= 0) return false;
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    return isAutoRetryableFailure(stage, message, reason);
+  }
+
   private executePipeline(
     runtime: ActiveProjectRuntime,
     discoveryReadiness?: DiscoveryReadiness,
     resumeOptions?: DevResumeRunOptions,
   ): Promise<PipelineRunOutcome> {
     const token = this.runClaims?.begin(runtime) ?? null;
-    const run = import("./pipeline-orchestrator-execute.js")
-      .then(({ executePipeline: runPipeline }) => runPipeline(this, runtime, discoveryReadiness, resumeOptions))
-      .catch((error: unknown) => this.surfaceRunFailure(runtime, error));
+    const run = (async (): Promise<PipelineRunOutcome> => {
+      const maxRetries = this.maxAutoRetries;
+      let currentResumeOptions = resumeOptions;
+      try {
+        for (let attempt = 0; ; attempt += 1) {
+          const canRetryAgain = attempt < maxRetries;
+          this.autoRetryRemaining = canRetryAgain ? maxRetries - attempt : 0;
+          let outcome: PipelineRunOutcome;
+          try {
+            const { executePipeline: runPipeline } = await import("./pipeline-orchestrator-execute.js");
+            outcome = await runPipeline(this, runtime, discoveryReadiness, currentResumeOptions);
+          } catch (error) {
+            outcome = this.surfaceRunFailure(runtime, error);
+          }
+          const failureText = outcome.status === "rejected" ? (outcome.errors[0] ?? outcome.reason) : "";
+          const acceptWarningsStop = outcome.status === "rejected" && outcome.acceptAllowed === true;
+          if (
+            !canRetryAgain ||
+            outcome.status !== "rejected" ||
+            NON_AUTO_RETRYABLE_REASONS.has(outcome.reason) ||
+            acceptWarningsStop ||
+            this.disposed ||
+            runtime.stateDb.isClosed() ||
+            !isAutoRetryableFailure(outcome.stage, failureText, outcome.reason)
+          ) {
+            return outcome;
+          }
+          const retryNumber = attempt + 1;
+          const shortReason = failureText.replace(/\s+/g, " ").trim().slice(0, 160);
+          const stageLabel = outcome.stage.replaceAll("_", " ");
+          this.onLog?.("warn", "pipeline.stage.auto_retry", {
+            projectId: runtime.projectId,
+            workItemId: runtime.workItemId,
+            stage: outcome.stage,
+            attempt: retryNumber,
+            maxAutoRetries: maxRetries,
+            reason: shortReason,
+          });
+          this.emit([
+            {
+              type: "pipeline.stage",
+              payload: {
+                projectId: runtime.projectId,
+                workItemId: runtime.workItemId,
+                stage: outcome.stage,
+                status: "retrying",
+                attempt: retryNumber,
+                maxAttempts: maxRetries,
+                message: `${stageLabel} failed (${shortReason}). Retrying automatically (${String(retryNumber)}/${String(maxRetries)}) from where it left off; finished work is kept.`,
+              },
+            },
+          ]);
+          // On a second architecture auto-retry, generate fresh instead of repeating a failing draft repair.
+          if (outcome.stage === "architecture" && retryNumber >= 2) {
+            currentResumeOptions = { ...currentResumeOptions, useArchitectureDraftRepair: false };
+          }
+        }
+      } finally {
+        this.autoRetryRemaining = 0;
+      }
+    })();
     if (!this.runClaims) return run;
     return run.then(
       (outcome) => {

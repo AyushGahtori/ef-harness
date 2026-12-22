@@ -1,8 +1,48 @@
-# EF Harness: architecture
+# EF Harness
 
-A desktop coding harness for developers. It interviews you until it understands the whole project, turns that into research, architecture and a task plan stored in one versioned knowledge database, then builds the app with a team of AI workers in isolated Git worktrees. Every piece of work is checked by an independent verifier before it is merged, and you can watch and steer the whole build.
+A desktop coding harness for developers. It interviews you until it understands the whole project, turns that into a plan, then builds the app with a team of AI workers and checks every piece before merging it.
 
-**Status:** design phase. No code yet. These documents are the proposed architecture; the [roadmap](roadmap.md) says what gets built first.
+[![Download for Windows](https://img.shields.io/badge/Download-EF%20Harness%20for%20Windows-2563eb?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/ayushgahtori/ef-harness/releases/latest/download/EF-Harness-Setup.exe)
+
+## Install
+
+Needs 64-bit Windows 10 or 11 and [Git for Windows](https://git-scm.com/download/win).
+
+1. Click **Download for Windows** above.
+2. Open the downloaded `EF-Harness-Setup.exe`. Windows may say **Windows protected your PC**, because the installer is not signed yet: click **More info**, then **Run anyway**.
+3. The app installs and opens. There is an **EF Harness** icon on your desktop for next time.
+4. Open **Settings**, choose **EF Harness**, and add your AI provider key.
+
+There is nothing else to start or stop: opening the app starts everything it needs.
+
+## Updates
+
+The app checks this page's [releases](https://github.com/ayushgahtori/ef-harness/releases) when it opens and every ten minutes. A new version downloads in the background. If it is ready within two minutes of opening, the app restarts into it; otherwise it installs when you close the app. It never restarts while a build is running. In **Settings** you can check by hand or turn automatic updates off.
+
+## What is in this repository
+
+| Folder | What it is |
+| --- | --- |
+| `apps/`, `packages/` | EF Harness: the background service, the planner and the plugin |
+| `opencode/` | The desktop app, built on [OpenCode](https://github.com/anomalyco/opencode) ([MIT licence](opencode/LICENSE)) |
+| `scripts/packaging/` | What turns both into one Windows installer |
+
+## Releasing a new version
+
+Set `version` in `package.json`, commit, then push the tag:
+
+```bash
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+GitHub builds the installer and publishes the release. Installed apps pick it up on their own.
+
+---
+
+# Architecture
+
+These documents are the design behind the app: research, architecture and a task plan live in one versioned knowledge database, AI workers build in isolated Git worktrees, and an independent verifier checks each piece before it is merged. The [roadmap](roadmap.md) says what is built in which order.
 
 ## The pattern in one paragraph
 

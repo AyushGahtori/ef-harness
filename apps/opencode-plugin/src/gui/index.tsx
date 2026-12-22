@@ -81,6 +81,7 @@ const CONTEXT_TAB_PLUGIN = "context";
  */
 
 const PANEL_ICONS = {
+  center: "workspace",
   office: "workspace",
   board: "checklist",
   canvas: "dot-grid",
@@ -92,6 +93,7 @@ const PANEL_ICONS = {
   xray: "magnifying-glass",
   combination: "flask",
   swarm: "split",
+  connections: "models",
 } as const satisfies Record<PanelId, string>;
 
 const SETTINGS_PAGE = "ef-harness";
@@ -588,7 +590,7 @@ function SettingsView(props: {
         </ctx.ui.SettingsRow>
         <ctx.ui.SettingsRow id="ef-key" title="Key" description={keyOutcome() ? `Last save: ${keyOutcome()}` : undefined}>
           <ctx.ui.TextInput label="API key" type="password" value={rawKey()} onInput={setRawKey} onSubmit={saveKey} />
-          <ctx.ui.Button variant="contrast" onClick={saveKey} disabled={rawKey().trim().length === 0}>
+          <ctx.ui.Button variant="contrast" class="shrink-0 whitespace-nowrap" onClick={saveKey} disabled={rawKey().trim().length === 0}>
             Save key
           </ctx.ui.Button>
         </ctx.ui.SettingsRow>
@@ -703,22 +705,28 @@ export function setup(ctx: Context): void {
     ),
   });
 
-  for (const [order, panel] of PANELS.entries()) {
-    ctx.add(MenuItem, () => {
-      const session = current();
-      return {
-        menu: "session.panel" as const,
-        id: `open-${panel}`,
-        title: `EF ${PANEL_TITLES[panel]}`,
-        icon: PANEL_ICONS[panel],
-        order: 100 + order,
-        ...(session && ctx.layout.state(panelKey(panel), session) !== "closed" ? { opened: true } : {}),
-        run: () => void openPanel(panel),
-      };
-    });
+  // Single unified New Tab menu entry: `EF Center` hosts all EF surfaces (Canvas, Office, Board, Spec/Plan, Preview,
+  // Ship, Diagnostics, All Projects, X-Ray, Combination, Reef, and Connections) inside one clean dashboard tab.
+  ctx.add(MenuItem, () => {
+    const session = current();
+    const isOpen =
+      session !== undefined &&
+      PANELS.some((panel) => ctx.layout.state(panelKey(panel), session) !== "closed");
+    return {
+      menu: "session.panel" as const,
+      id: "open-ef-center",
+      title: "EF Center",
+      icon: "workspace",
+      order: 100,
+      ...(isOpen ? { opened: true } : {}),
+      run: () => void openPanel("center"),
+    };
+  });
+
+  for (const panel of PANELS) {
     ctx.add(Command, {
       id: `open-${panel}`,
-      title: `EF: Open ${PANEL_TITLES[panel]}`,
+      title: panel === "center" ? "EF: Open EF Center" : `EF: Open ${PANEL_TITLES[panel]}`,
       group: "EF Harness",
       section: "navigation",
       run: () => {
@@ -807,11 +815,20 @@ export function setup(ctx: Context): void {
       void rpc(ctx)
         .retryRun({ sessionID, showPlan }, at(folder))
         .then((result) => {
-          if (!showPlan) return;
+          const body = result && typeof result === "object" ? (result as { triggered?: unknown; alreadyShown?: unknown; message?: unknown }) : {};
+          if (!showPlan) {
+            const message = typeof body.message === "string" && body.message.trim().length > 0 ? body.message : undefined;
+            if (body.triggered === false) {
+              ctx.toast.show({ title: "Planning did not restart", ...(message ? { description: message } : {}), variant: "error" });
+            } else if (message) {
+              ctx.toast.show({ title: "Retrying planning", description: message, variant: "default" });
+            }
+            return;
+          }
           // The plan is in this chat now (posted by this click, or already there): the banner says so, and a repeat click
           // only points at it. One click, one form (B8).
           setShownPlans((shown) => ({ ...shown, [planKey(folder, sessionID)]: true }));
-          if ((result as { alreadyShown?: unknown } | undefined)?.alreadyShown === true) {
+          if (body.alreadyShown === true) {
             ctx.toast.show({ title: "The plan is already in this chat", description: "It is above. Press Start build there.", variant: "default" });
           }
         })

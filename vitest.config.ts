@@ -8,7 +8,7 @@ import { workspaceAliases } from "./packages/test-kit/src/aliases";
 
 // scripts/test-kit/** are node:test self-tests of the test tooling; scripts/run-tests.mjs runs them with node --test.
 // scripts/harmony.test.mjs is a node:test file that scripts/run-tests.mjs runs once with node --test (not in vitest).
-const NOT_TESTS = ["**/node_modules/**", "**/dist/**", "**/test-results/**", "**/.git/**", "scripts/test-kit/**", "scripts/harmony.test.mjs"];
+const NOT_TESTS = ["**/node_modules/**", "**/dist/**", "**/test-results/**", "**/.git/**", "scripts/test-kit/**", "scripts/harmony.test.mjs", "opencode/**"];
 const FAST = ["**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs"];
 const SYSTEM = ["**/*.system.test.ts", "**/*.system.test.tsx", "**/*.system.test.mjs"];
 const RELEASE = ["**/*.release.test.ts", "**/*.release.test.tsx", "**/*.release.test.mjs"];
@@ -91,6 +91,8 @@ export default defineConfig({
           hookTimeout: 300_000,
           retry: 0,
           setupFiles: ["./packages/test-kit/src/system-setup.ts"],
+          // inProcessDaemon() loads the bundle: without this a release test would run whatever an earlier tier built.
+          globalSetup: ["./packages/test-kit/src/fast-global-setup.ts"],
         },
       },
     ],

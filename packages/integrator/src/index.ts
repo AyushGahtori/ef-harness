@@ -182,11 +182,19 @@ export {
   loadParcelWatcher,
 } from "./coexistence-watcher/index.js";
 export {
+  DIRTY_OVERLAP_FOUR_OPTIONS,
   LandingRollbackSafetyPoint,
   SafeLandingPreFlightAnalyzer,
   ZeroStashLandingExecutor,
   getLandingReceipt,
+  getLatestLandingReceiptForBranch,
+  landingReceiptFile,
   persistLandingReceipt,
+  type FourOptionId,
+  type CommitStyleChoice,
+  type LandingDependencies,
+  type LandingExecutionResult,
+  type PreFlightReport,
 } from "./landing/index.js";
 export { HumanFixFlowEngine, HumanFixStateDb, HumanFixTakeoverController } from "./human-fix/index.js";
 export {

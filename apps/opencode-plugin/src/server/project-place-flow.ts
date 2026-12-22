@@ -11,6 +11,7 @@ import type { Storage, TurnOutcome } from "./turn.js";
  * empty, hold code or need Git is decided by looking at the disk, never by a model. An empty folder is never asked about.
  */
 
+export const CONTINUE_PROJECT = "Continue this project";
 export const CREATE_FOLDER = "Create a new folder";
 export const CHOOSE_PLACE = "Choose where it goes";
 export const SET_UP_GIT = "Set up Git here";
@@ -61,7 +62,10 @@ export type Place =
 export function readPlace(answer: string, directory: string): Place {
   const text = answer.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
   if (text === CREATE_FOLDER || /^(a )?new( folder| one)?[.!]?$/i.test(text)) return { kind: "new" };
-  if (/^(\.[\\/]?|(right |in )?here|(in )?(this|the current|current) (folder|one|directory)|continue|same (project|folder))[.!]?$/i.test(text)) {
+  if (
+    text === CONTINUE_PROJECT ||
+    /^(\.[\\/]?|(right |in )?here|(in )?(this|the current|current) (folder|one|directory)|continue( this project| here)?|same (project|folder))[.!]?$/i.test(text)
+  ) {
     return { kind: "here" };
   }
   if (path.isAbsolute(text)) return { kind: "folder", directory: path.resolve(text) };
@@ -100,11 +104,17 @@ export interface ProjectPlaceHost {
   /** Sends the message to this folder's project. Must not consult this gate again. */
   readonly apply: (sessionID: string, text: string) => Promise<TurnOutcome>;
   readonly post: (sessionID: string, outcome: TurnOutcome) => Promise<void>;
+  /** Links this session to the existing project & attaches the live planning/architecture Updates stream. */
+  readonly onContinueStarted?: (sessionID: string) => Promise<void> | void;
   readonly log: (event: string, fields: Record<string, unknown>) => void;
 }
 
-/** This folder's project, as the question names it: none, one with history, or one whose saved data is gone. */
-type Existing = { readonly kind: "none" } | { readonly kind: "history"; readonly title: string } | { readonly kind: "lost" };
+/** This folder's project, as the question names it: empty/untouched, non-empty with no project, one with history, or one whose saved data is gone. */
+type Existing =
+  | { readonly kind: "empty" }
+  | { readonly kind: "none" }
+  | { readonly kind: "history"; readonly title: string }
+  | { readonly kind: "lost" };
 
 type Sorted = { readonly kind: "talk"; readonly reply: string } | { readonly kind: "build" | "add" | "go" };
 
@@ -158,6 +168,10 @@ export class ProjectPlaceFlow {
 
     const sorted = await this.triage(sessionID, text, open?.texts ?? []);
     if (sorted.kind === "talk") return this.talk(sessionID, text, sorted.reply, open);
+    if (existing.kind === "empty") {
+      this.host.log("project.gate", { sessionID, asked: false, reason: "empty_folder" });
+      return null;
+    }
     const waiting: Waiting = open ?? { texts: [], existing };
     this.waiting.set(sessionID, waiting);
     const said = text.trim().toLowerCase();
@@ -219,12 +233,13 @@ export class ProjectPlaceFlow {
     await this.host.projects.lookup();
     const project = this.host.projects.project;
     if (!project || !samePath(project.workspaceDir, this.host.directory)) {
-      return hasOwnFiles(this.host.directory) ? { kind: "none" } : skip("empty_folder");
+      return hasOwnFiles(this.host.directory) ? { kind: "none" } : { kind: "empty" };
     }
     const snapshot = rec(await this.host.client.call("snapshot.get", {}, { timeoutMs: 30_000 }));
     const turns = Number(rec(rec(rec(snapshot.sections).discovery).historySummary).turnCount ?? 0);
-    // Past discovery there is history even with no chat turn to count.
-    if (project.phase === "discovering" && turns === 0) return skip("no_history");
+    // Past discovery there is history even with no chat turn to count. While still discovering in an empty folder
+    // (no files on disk yet), a new chat starts straight in this folder instead of asking where the project goes.
+    if (project.phase === "discovering" && (turns === 0 || !hasOwnFiles(this.host.directory))) return { kind: "empty" };
     return { kind: "history", title: project.title };
   }
 
@@ -270,10 +285,25 @@ export class ProjectPlaceFlow {
           ? `The project saved for "${base}" has lost its data.`
           : `"${base}" already has files.`;
     const question = [problem, lead, "Where should this project go?"].filter(Boolean).join(" ");
-    await this.card(sessionID, "ef.project_place", "Where should this project go?", question, [
+    const options: Option[] = [];
+    if (existing.kind === "history") {
+      options.push({
+        value: CONTINUE_PROJECT,
+        label: CONTINUE_PROJECT,
+        description: `Read "${existing.title}", audit architecture/plan/code gaps, and continue here`,
+      });
+    } else if (existing.kind === "none") {
+      options.push({
+        value: CONTINUE_PROJECT,
+        label: CONTINUE_PROJECT,
+        description: `Read existing files in "${base}", map architecture to code, and continue here`,
+      });
+    }
+    options.push(
       { value: CREATE_FOLDER, label: CREATE_FOLDER, description: `A new folder inside "${base}"` },
       { value: CHOOSE_PLACE, label: CHOOSE_PLACE, description: placeHint(existing) },
-    ]);
+    );
+    await this.card(sessionID, "ef.project_place", "Where should this project go?", question, options);
     return question;
   }
 
@@ -305,7 +335,7 @@ export class ProjectPlaceFlow {
     }
     const target = place.kind === "here" ? this.host.directory : place.directory;
     const stays = samePath(target, this.host.directory);
-    if (stays && existing.kind === "history") return this.sendHere(sessionID, "");
+    if (stays && existing.kind === "history") return this.continueExistingHere(sessionID);
     if (stays && existing.kind === "lost") return again("That folder's project has lost its data.");
     if (!fs.existsSync(target)) return this.askCreate(sessionID, target);
     return this.use(sessionID, target, false);
@@ -406,6 +436,12 @@ export class ProjectPlaceFlow {
     if (found.kind !== "project") {
       created = await this.create({ workspaceDir: target, title: this.title(sessionID), inPlace: true });
       if (created.existingCode) notes.push(`I read the code there: ${created.existingCode}. EF is checking it for problems; /xray shows the report.`);
+      // Pre-populate continuation context so ArchitectureStage receives existing code-to-architecture mapping.
+      if (created.projectId) {
+        await this.host.client
+          .call("project.continue", { projectId: created.projectId, execute: false }, { timeoutMs: 20_000 })
+          .catch(() => undefined);
+      }
     }
     const uncommitted = Number(found.uncommitted ?? 0);
     if (uncommitted > 0) notes.push(`It has ${String(uncommitted)} uncommitted file(s); EF starts from your last commit.`);
@@ -442,6 +478,55 @@ export class ProjectPlaceFlow {
     if (typeof note !== "string" || note.length === 0) return undefined;
     await this.host.storage.set(noteKey(sessionID), "" as never);
     return note;
+  }
+
+  private async continueExistingHere(sessionID: string): Promise<void> {
+    // Register & attach this chat session BEFORE starting continuation so PlanningFollower streams live
+    // mapping/architecture/planning Updates directly into this chat as soon as the daemon emits them.
+    if (this.host.onContinueStarted) {
+      await Promise.resolve(this.host.onContinueStarted(sessionID)).catch((error: unknown) => {
+        this.host.log("project.continue_attach_failed", { sessionID, error: String(error) });
+      });
+    }
+
+    let continueMsg = "";
+    let startedLoop = false;
+    let isOffline = false;
+    try {
+      const res = rec(await this.host.client.call("project.continue", { execute: true }, { timeoutMs: 30_000 }));
+      if (typeof res.message === "string" && res.message.trim().length > 0) {
+        continueMsg = res.message.trim();
+      }
+      startedLoop = res.started === true;
+      isOffline = res.offline === true;
+    } catch (error) {
+      this.host.log("project.continue_failed", { sessionID, error: String(error) });
+    }
+
+    if (isOffline) {
+      this.takeRequest(sessionID);
+      await this.host.post(sessionID, {
+        text: continueMsg || "No internet connection detected for the active cloud model. Reconnect or switch to a local model in Connections.",
+        transient: true,
+      });
+      return;
+    }
+
+    const pendingText = this.waiting.get(sessionID)?.texts.join("\n\n").trim() ?? "";
+    const isGreetingOnly = pendingText.length === 0 || /^(hi|hello|hey|yo|sup|continue|resume)[.!?]*$/i.test(pendingText);
+
+    if (startedLoop || (continueMsg.length > 0 && isGreetingOnly)) {
+      await this.host.storage.set(choiceKey(sessionID), "here" as never);
+      this.takeRequest(sessionID);
+      await this.host.post(sessionID, { text: continueMsg || "Loaded project context and continuing from where it left off." });
+      // Ensure live Updates stream attaches even if the first pipeline.stage event fired slightly after project.continue returned.
+      if (startedLoop && this.host.onContinueStarted) {
+        await Promise.resolve(this.host.onContinueStarted(sessionID)).catch(() => undefined);
+      }
+      return;
+    }
+
+    return this.sendHere(sessionID, continueMsg);
   }
 
   private async sendHere(sessionID: string, note: string): Promise<void> {

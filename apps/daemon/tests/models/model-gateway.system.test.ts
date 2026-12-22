@@ -684,6 +684,44 @@ describe("ModelGateway", () => {
     expect(packet).toContain("[redacted-key]");
   });
 
+  it("asks once more when a finished reply has no answer text, and not when the output limit cut it off", async () => {
+    const run = async (replies: ReadonlyArray<{ finish: string; content: string }>) => {
+      const telemetry = openTempTelemetry();
+      const logs: string[] = [];
+      let calls = 0;
+      const gateway = createModelGateway({
+        telemetry,
+        projectId: "proj-empty",
+        providerOverride: { provider: "deepseek", apiKey: testApiKey("empty-retry") },
+        onLog: (_level, msg) => logs.push(msg),
+        transport: {
+          async post() {
+            const reply = replies[Math.min(calls, replies.length - 1)]!;
+            calls += 1;
+            return {
+              status: 200,
+              body: JSON.stringify({
+                choices: [{ finish_reason: reply.finish, message: { content: reply.content, reasoning_content: "thinking" } }],
+                usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+              }),
+            };
+          },
+        },
+      });
+      const outcome = await gateway
+        .completeRoleTurn("planner", { messages: [{ role: "user", text: "x" }], expectJson: true, taskProfile: { kind: "planning" } })
+        .then(
+          (result) => result.parsed,
+          (error: unknown) => (error as Error).message,
+        );
+      return { outcome, calls, retried: logs.includes("model.empty_reply.retry"), billed: loadUsageLedger(telemetry).count({ currency: "micro_usd", search: "proj-empty" }) };
+    };
+
+    expect(await run([{ finish: "stop", content: "" }, { finish: "stop", content: "{\"ok\":true}" }])).toEqual({ outcome: { ok: true }, calls: 2, retried: true, billed: 2 });
+    expect(await run([{ finish: "stop", content: "" }])).toEqual({ outcome: "The provider returned an empty reply.", calls: 2, retried: true, billed: 2 });
+    expect(await run([{ finish: "length", content: "" }])).toEqual({ outcome: "The provider returned an empty reply.", calls: 1, retried: false, billed: 1 });
+  });
+
   it("lets an explicit maxOutputTokens win over the per-kind ceiling", async () => {
     const telemetry = openTempTelemetry();
     const bodies: Array<Record<string, unknown>> = [];

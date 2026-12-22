@@ -4,6 +4,9 @@ import type { EfPluginConfig } from "../config.js";
 import { ProfileMismatchError, otherServedProfile } from "./profile-check.js";
 import type { PluginLog } from "../log.js";
 
+/** Reads, and opening a project that is already there. */
+const SAFE_TO_REPEAT = /\.(?:get|list)$|^project\.open$/;
+
 /** One row of harnessd's durable event stream, as delivered inside an `events.batch` notification. */
 export interface HarnessdEvent {
   readonly seq: number;
@@ -13,8 +16,15 @@ export interface HarnessdEvent {
 }
 
 /** harnessd's project-scoped calls (`isProjectScoped` in apps/daemon/src/bootstrap/daemon-server.ts). */
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox."];
-const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing."];
+const PROJECT_SCOPED_METHODS = new Set([
+  "snapshot.get",
+  "project.resetSession",
+  "project.setSandboxOptIn",
+  "project.continue",
+  "project.continuationAudit",
+  "diff.get",
+]);
 
 export function isProjectScoped(method: string): boolean {
   return PROJECT_SCOPED_METHODS.has(method) || PROJECT_SCOPED_PREFIXES.some((prefix) => method.startsWith(prefix));
@@ -47,7 +57,7 @@ export type HostRequestHandler = (method: string, params: unknown) => Promise<un
  * Emits: `event` (HarnessdEvent), `connected`, `disconnected`, `resync`.
  */
 export class HarnessdClient extends EventEmitter {
-  private readonly pipe: NamedPipeClient;
+  private pipe: NamedPipeClient;
   private lastSeq = 0;
   private epoch = 0;
   private subscribed = false;
@@ -74,9 +84,13 @@ export class HarnessdClient extends EventEmitter {
     private readonly log: PluginLog,
   ) {
     super();
-    this.pipe = new NamedPipeClient({
-      pipePath: config.pipePath,
-      tokenPath: config.tokenPath,
+    this.pipe = this.createPipe();
+  }
+
+  private createPipe(): NamedPipeClient {
+    const pipe = new NamedPipeClient({
+      pipePath: this.config.pipePath,
+      tokenPath: this.config.tokenPath,
       clientName: "opencode-plugin",
       opIdInParams: true,
       clientVersion: "0.0.0",
@@ -84,15 +98,22 @@ export class HarnessdClient extends EventEmitter {
       backoffBaseMs: 100,
       backoffMaxMs: 2_000,
     });
-    this.pipe.on("events", (params: unknown) => this.onBatch(params));
-    this.pipe.on("notification", (notification: unknown) => this.onNotification(notification));
-    this.pipe.on("connected", () => {
+    pipe.on("events", (params: unknown) => {
+      if (this.pipe !== pipe) return;
+      this.onBatch(params);
+    });
+    pipe.on("notification", (notification: unknown) => {
+      if (this.pipe !== pipe) return;
+      this.onNotification(notification);
+    });
+    pipe.on("connected", () => {
+      if (this.pipe !== pipe) return;
       // The daemon must serve this client's profile. One that serves another is closed here and never used.
-      const other = otherServedProfile(this.pipe.hello?.profile, this.config.profileDir);
+      const other = otherServedProfile(pipe.hello?.profile, this.config.profileDir);
       if (other !== null) {
         this.profileMismatch = new ProfileMismatchError(other);
         this.log("client.profile_mismatch", { served: other, expected: this.config.profileDir });
-        void this.pipe.close();
+        void pipe.close();
         return;
       }
       this.subscribed = false;
@@ -104,10 +125,25 @@ export class HarnessdClient extends EventEmitter {
         this.log("client.host_register_failed", { error: String(error) });
       });
     });
-    this.pipe.on("disconnected", () => {
+    pipe.on("disconnected", () => {
+      if (this.pipe !== pipe) return;
       this.subscribed = false;
       this.emit("disconnected");
     });
+    return pipe;
+  }
+
+  /**
+   * Replaces a wedged or stopped `NamedPipeClient` with a fresh one bound to the same handlers.
+   * Fire-and-forgets closing the old pipe so a stuck reconnect loop can never block recovery.
+   */
+  resetPipe(): void {
+    if (this.closed) return;
+    const stale = this.pipe;
+    this.subscribed = false;
+    this.profileMismatch = null;
+    this.pipe = this.createPipe();
+    void stale.close().catch(() => undefined);
   }
 
   get connected(): boolean {
@@ -122,10 +158,28 @@ export class HarnessdClient extends EventEmitter {
     return this.epoch;
   }
 
-  /** Resolves when connected (the pipe client keeps reconnecting on its own), rejects after `timeoutMs`. */
+  /**
+   * Resolves when connected, rejecting after `timeoutMs`.
+   * If the existing pipe client does not reattach promptly (for example because a half-open Windows named pipe
+   * wedged its reconnect loop after a daemon restart), resets the underlying `NamedPipeClient` and connects fresh.
+   */
   async waitConnected(timeoutMs: number): Promise<void> {
+    if (this.pipe.connected) return;
+    if (this.closed) throw new Error("harnessd client is closed");
     const deadline = Date.now() + timeoutMs;
+    const softWaitDeadline = Date.now() + Math.min(2_000, Math.max(250, Math.floor(timeoutMs / 4)));
     while (!this.pipe.connected) {
+      if (this.closed) throw new Error("harnessd client is closed");
+      if (Date.now() >= softWaitDeadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (this.pipe.connected) return;
+    this.log("client.pipe_reset", { pipePath: this.config.pipePath });
+    this.resetPipe();
+    void this.pipe.start().catch(() => undefined);
+    while (!this.pipe.connected) {
+      if (this.closed) throw new Error("harnessd client is closed");
+      if (this.profileMismatch !== null) throw this.profileMismatch;
       if (Date.now() > deadline) throw new Error("harnessd did not accept a connection in time");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -133,6 +187,10 @@ export class HarnessdClient extends EventEmitter {
 
   /** Resolves once the daemon accepted `session.hello`. */
   async connect(): Promise<void> {
+    if (this.pipe.connected) {
+      if (this.profileMismatch !== null) throw this.profileMismatch;
+      return;
+    }
     await this.pipe.start();
     if (this.profileMismatch !== null) throw this.profileMismatch;
   }
@@ -153,7 +211,17 @@ export class HarnessdClient extends EventEmitter {
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}, options: CallOptions = {}): Promise<T> {
     if (this.gate) await this.gate();
-    return this.rawCall<T>(method, withProject(method, params, this.projectScope?.() ?? null), options);
+    const send = () => this.rawCall<T>(method, withProject(method, params, this.projectScope?.() ?? null), options);
+    try {
+      return await send();
+    } catch (error) {
+      // harnessd can die between the gate and the reply, before this side has seen the pipe drop. A call that only reads
+      // is safe to ask again once the gate has it back; one that changes something is left to the person.
+      if (!(error instanceof Error && error.name === "ConnectionClosedError") || !SAFE_TO_REPEAT.test(method)) throw error;
+      this.log("client.call_repeated", { method });
+      if (this.gate) await this.gate();
+      return send();
+    }
   }
 
   private async rawCall<T>(method: string, params: Record<string, unknown>, options: CallOptions = {}): Promise<T> {

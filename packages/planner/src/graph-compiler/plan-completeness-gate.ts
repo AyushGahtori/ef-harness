@@ -41,6 +41,7 @@ export interface GateTask {
   readonly dependsOn: readonly string[];
   readonly exports: readonly string[];
   readonly consumedExports: readonly string[];
+  readonly behaviors?: readonly string[];
   readonly checks: readonly GateCheck[];
 }
 
@@ -124,7 +125,7 @@ export function entryPointKind(entryPoint: string): "module" | "route" | "page" 
 
 /** Next.js App Router file for a route: `/reveal/:matchId` page, `/api/x/:id` route handler. */
 export function nextRouteFile(route: GateRoute): string {
-  const path = route.value.split("?")[0] ?? "";
+  const path = routePathOf(route.value).split(/[?#]/)[0] ?? "";
   const segments = path
     .split("/")
     .filter((segment) => segment.length > 0)
@@ -135,6 +136,55 @@ export function nextRouteFile(route: GateRoute): string {
 
 export function isNextjs(framework: string | undefined): boolean {
   return framework !== undefined && framework.toLowerCase().replace(/[\s.]/g, "") === "nextjs";
+}
+
+/** The path part of a route value (`GET /api/x` becomes `/api/x`, `#/list` becomes `/list`). */
+function routePathOf(value: string): string {
+  const trimmed = value.trim().replace(/^#(?=\/)/, "");
+  const embedded = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i.exec(trimmed);
+  return embedded?.[1] ?? trimmed;
+}
+
+/** The path a check calls, from `GET /api/x`, `/page role=button[name=Save]`, or `#/list role=main`. */
+function entryPointRoutePath(entryPoint: string): string | null {
+  const text = entryPoint.trim().replace(/^#(?=\/)/, "");
+  const method = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)/i.exec(text);
+  if (method !== null) return method[1] ?? null;
+  const page = /^(\/[^\s?#]*)/.exec(text);
+  return page?.[1] ?? null;
+}
+
+function routeSegments(path: string): string[] {
+  return (path.split(/[?#]/)[0] ?? "")
+    .split("/")
+    .filter((part) => part.length > 0)
+    .map((part) => (part.startsWith(":") || (part.startsWith("{") && part.endsWith("}")) || (part.startsWith("[") && part.endsWith("]")) ? ":" : part.toLowerCase()));
+}
+
+/** True when two route paths address the same endpoint, treating `:id`, `{id}` and `[id]` alike. */
+function routePathsMatch(pattern: string, actual: string): boolean {
+  const left = routeSegments(routePathOf(pattern));
+  const right = routeSegments(actual);
+  return left.length === right.length && left.every((part, index) => part === ":" || right[index] === ":" || part === right[index]);
+}
+
+/**
+ * G2 on stacks without a route file convention: a task names the route in a write scope, or has a check
+ * that calls it. The gate and the daemon's $0 repair both use this, so they can never disagree.
+ */
+export function nonNextRouteCovered(
+  tasks: readonly { readonly writeScope: readonly string[]; readonly checks: readonly { readonly entryPoint: string }[] }[],
+  routeValue: string,
+): boolean {
+  const path = routePathOf(routeValue);
+  return tasks.some(
+    (task) =>
+      task.writeScope.some((scope) => scope.includes(routeValue) || (path !== "/" && scope.includes(path))) ||
+      task.checks.some((check) => {
+        const called = entryPointRoutePath(check.entryPoint);
+        return called !== null && routePathsMatch(routeValue, called);
+      }),
+  );
 }
 
 /** A write-scope entry covers a file when it names it, or is a `dir/**` glob over its folder. */
@@ -194,6 +244,8 @@ export function checkPlanCompleteness(input: PlanCompletenessInput): Completenes
   }
 
   // G2: every route has a task that writes its file (Next.js) or names it in a write scope (other stacks).
+  // A non-Next route is also covered when a task of the owning feature has a check that calls it: that is
+  // how a screen route is exercised in a Vite/React plan, where there is no framework route file to write.
   const nextjs = isNextjs(input.framework);
   for (const route of input.routes) {
     if (nextjs) {
@@ -201,8 +253,8 @@ export function checkPlanCompleteness(input: PlanCompletenessInput): Completenes
       const written = input.tasks.some((task) => task.writeScope.some((scope) => scopeCovers(scope, file)));
       if (!written) add("G2", route.featureId, route.value, `${route.kind} ${route.value} has no task writing ${file}.`);
     } else {
-      const named = input.tasks.some((task) => task.writeScope.some((scope) => scope.includes(route.value)));
-      if (!named) add("G2", route.featureId, route.value, `${route.kind} ${route.value} is named in no task's write scope.`);
+      const owned = input.tasks.filter((task) => task.featureId === route.featureId);
+      if (!nonNextRouteCovered(owned, route.value)) add("G2", route.featureId, route.value, `${route.kind} ${route.value} is named in no task's write scope.`);
     }
   }
 
@@ -240,11 +292,13 @@ export function checkPlanCompleteness(input: PlanCompletenessInput): Completenes
     }
   }
 
-  // G6: each chosen capability needs a task whose id, title or write scope names it.
+  // G6: each chosen capability needs a task whose id, title, write scope, behaviors or checks name it.
   for (const capability of input.capabilities ?? []) {
     const words = capability.keywords.map((word) => word.toLowerCase());
     const covered = input.tasks.some((task) => {
-      const text = `${task.id} ${task.title} ${task.writeScope.join(" ")}`.toLowerCase();
+      const checkText = task.checks.map((check) => `${check.id} ${check.entryPoint}`).join(" ");
+      const behaviorText = (task.behaviors ?? []).join(" ");
+      const text = `${task.id} ${task.title} ${task.writeScope.join(" ")} ${behaviorText} ${checkText}`.toLowerCase();
       return words.some((word) => text.includes(word));
     });
     if (!covered) add("G6", capability.featureId, capability.id, `capability ${capability.id} has no task (looked for ${capability.keywords.join(", ")}).`);

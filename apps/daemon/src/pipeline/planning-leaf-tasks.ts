@@ -1,6 +1,6 @@
 /** Leaf task synthesis: requirement grouping, slicing and merging to the wave ceiling. */
 
-import { type CompiledTaskBrief, type MustBandOversizeRefusal, rememberRequirementGroup } from "@ef-harness/planner";
+import { type CompiledTaskBrief, type MustBandOversizeRefusal, type RequirementGroupRegistry } from "@ef-harness/planner";
 import type {
   LeafTaskFeatureSummary,
   PlanningFeatureSpec,
@@ -273,6 +273,7 @@ export function toGroupedRequirement(
   groupIndex: number,
   groupCount: number,
   leaf: LeafRequirementGroup,
+  registry: RequirementGroupRegistry,
 ): PlanningRequirementSpec {
   const members = leaf.requirements;
   const first = members[0];
@@ -283,7 +284,7 @@ export function toGroupedRequirement(
   const nodeKinds = new Set(members.map((member) => member.nodeKind ?? "spec_item"));
   const touches = [...new Set(members.flatMap((member) => member.touches ?? []))];
   const kind = kinds.size === 1 ? ([...kinds][0] ?? defaultKind) : defaultKind;
-  rememberRequirementGroup(
+  registry.remember(
     feature.id,
     groupId,
     members.map((member) => ({
@@ -309,7 +310,9 @@ export function toGroupedRequirement(
     kind,
     entryPoint:
       first?.entryPoint ?? (kind === "api" ? `POST /api/${slug}` : "role=button[name=Save]"),
-    files: [`src/${slug}/${groupId.toLowerCase()}.ts`],
+    // Never hint a file name from the internal group id. The feature planner copies the hint into
+    // task ids and write scopes, and both G3 and the task-author lint reject the LEAFGROUP- token.
+    files: [`src/${slug}/requirements-${String(groupIndex)}.ts`],
     contractId: sharedMemberValue(members, (member) => member.contractId ?? null),
     entityId: sharedMemberValue(members, (member) => member.entityId ?? null),
     ruleId: sharedMemberValue(members, (member) => member.ruleId ?? null),
@@ -327,7 +330,7 @@ function sharedMemberValue<T>(
   return members.every((member) => read(member) === value) ? value : null;
 }
 
-export { expandRequirementIds, snapshotRequirementGroups as requirementGroupsForAuthor } from "@ef-harness/planner";
+export { expandRequirementIds } from "@ef-harness/planner";
 
 export function isOversizeRefusal(
   value: CompiledTaskBrief | MustBandOversizeRefusal | null,

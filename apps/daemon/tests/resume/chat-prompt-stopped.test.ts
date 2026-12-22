@@ -1,6 +1,6 @@
 // covers: B11 — while planning is stopped the chat model is told it cannot change how planning runs; the history is unchanged.
 import { describe, expect, it } from "vitest";
-import { chatPromptMessages, PLANNING_STOPPED_NOTE, CHAT_NOTE } from "../../src/resume/resume-reply.js";
+import { chatPromptMessages, parseResumeWithChange, PLANNING_STOPPED_NOTE, CHAT_NOTE } from "../../src/resume/resume-reply.js";
 
 const history = [
   { role: "user" as const, text: "make the checkout faster" },
@@ -33,5 +33,29 @@ describe("the chat prompt while planning is stopped (B11)", () => {
 
   it("an empty history while stopped is just the notes", () => {
     expect(chatPromptMessages([], true)).toEqual([{ role: "system", text: CHAT_NOTE }, { role: "system", text: PLANNING_STOPPED_NOTE }]);
+  });
+});
+
+describe("parseResumeWithChange", () => {
+  it("extracts the change instruction from leading and trailing retry/continue phrasing", () => {
+    expect(parseResumeWithChange("continue, but change this feature to use dark mode")).toEqual({
+      change: "change this feature to use dark mode",
+    });
+    expect(parseResumeWithChange("retry and remove the journal route")).toEqual({
+      change: "remove the journal route",
+    });
+    expect(parseResumeWithChange("/retry, keep everything browser-only")).toEqual({
+      change: "keep everything browser-only",
+    });
+    expect(parseResumeWithChange("add a search bar to the list page and continue")).toEqual({
+      change: "add a search bar to the list page",
+    });
+  });
+
+  it("returns null for plain questions and bare resume commands", () => {
+    expect(parseResumeWithChange("what happened?")).toBeNull();
+    expect(parseResumeWithChange("why did architecture fail?")).toBeNull();
+    expect(parseResumeWithChange("retry")).toBeNull();
+    expect(parseResumeWithChange("continue please")).toBeNull();
   });
 });

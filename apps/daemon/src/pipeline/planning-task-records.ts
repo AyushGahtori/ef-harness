@@ -1,0 +1,114 @@
+/**
+ * The task records a build reads (graph nodes, task_runtime rows and depends_on edges), brought in line with the final
+ * feature plans.
+ *
+ * The feature planner records a feature's tasks as it writes them. The steps after it add tasks (a missing page,
+ * contract or capability), add dependencies and give some tasks a new id. A build reads tasks and their order from the
+ * records, not from the plan files, so anything left out here is never built, or built before what it needs.
+ */
+import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
+import {
+  materialize,
+  RelationsToEdgesNormalizer,
+  type FeaturePlanDatabase,
+  type FeaturePlanDocument,
+  type PlannedTask,
+} from "@ef-harness/planner";
+
+export interface RecordedTasks {
+  /** Tasks that had no record and now do. */
+  readonly added: readonly string[];
+  readonly dependencies: number;
+  /** Records of an id that a rename left behind, now superseded. */
+  readonly replaced: readonly string[];
+}
+
+/** Records what is missing. A task or dependency already recorded is left as it is. */
+export function recordPlannedTasks(
+  state: ProjectStateDb,
+  featureDb: FeaturePlanDatabase,
+  plans: readonly FeaturePlanDocument[],
+  renames: readonly { readonly from: string; readonly to: string }[],
+): RecordedTasks {
+  const tasks = plans.flatMap((plan) => [...plan.tasks, plan.integration]);
+  const planned = new Set(tasks.map((task) => task.id));
+  const replaced = supersede(state, renames.map((rename) => rename.from).filter((id) => !planned.has(id)));
+  const added: string[] = [];
+  let dependencies = 0;
+
+  featureDb.transaction(() => {
+    const active = featureDb.activeIds();
+    const checkIds = plans.flatMap((plan) => [plan.journeyCheck, ...[...plan.tasks, plan.integration].flatMap((task) => task.checks)]).map((check) => check.id);
+    const coming = new Set([...active, ...planned, ...checkIds]);
+    // A link to something with no record would abort the whole save, so it is left out.
+    const keep = (ids: readonly string[]): string[] => ids.filter((id) => coming.has(id));
+    const linkedCheck = <T extends { readonly requirementIds: readonly string[] }>(check: T): T => ({ ...check, requirementIds: keep(check.requirementIds) });
+    // Dependencies are added below, for new and old tasks alike.
+    const linked = (task: PlannedTask): PlannedTask => ({
+      ...task,
+      dependsOn: [],
+      requirementIds: keep(task.requirementIds),
+      contractIds: keep(task.contractIds),
+      entityIds: keep(task.entityIds),
+      checks: task.checks.map(linkedCheck),
+    });
+    const normalizer = new RelationsToEdgesNormalizer(featureDb);
+    for (const plan of plans) {
+      const missing = new Set([...plan.tasks, plan.integration].map((task) => task.id).filter((id) => !active.has(id)));
+      if (missing.size === 0) continue;
+      normalizer.commit(
+        materialize({
+          featureId: plan.featureId,
+          featureTitle: plan.featureId,
+          requirements: [],
+          contracts: [],
+          entities: [],
+          plan: { ...plan, tasks: plan.tasks.map(linked), integration: linked(plan.integration), journeyCheck: linkedCheck(plan.journeyCheck) },
+          sealed: [],
+          includeTaskIds: missing,
+          includeRequirementIds: new Set(),
+        }),
+      );
+      added.push(...missing);
+    }
+    const recorded = new Set(featureDb.listEdges().filter((edge) => edge.type === "depends_on").map((edge) => `${edge.src}\u0000${edge.dst}`));
+    for (const task of tasks) {
+      for (const dependency of task.dependsOn) {
+        const key = `${task.id}\u0000${dependency}`;
+        if (recorded.has(key) || !coming.has(dependency)) continue;
+        recorded.add(key);
+        featureDb.insertEdge({ src: task.id, type: "depends_on", dst: dependency });
+        dependencies += 1;
+      }
+    }
+  });
+  return { added, dependencies, replaced };
+}
+
+/** Takes a renamed task's old record, and every link to or from it, out of the plan. */
+function supersede(state: ProjectStateDb, ids: readonly string[]): string[] {
+  const graph = bindKnowledgeGraph(state);
+  const old = ids.flatMap((id) => {
+    const node = graph.getNode(id);
+    return node !== null && node.status === "active" ? [node] : [];
+  });
+  if (old.length === 0) return [];
+  const gone = new Set(old.map((node) => node.id));
+  const links = state.writer.all("SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL") as readonly { src: string; type: string; dst: string }[];
+  graph.commitChangeSet({
+    origin: "planner",
+    author: "planning-task-records@1",
+    summary: "tasks given a new id",
+    nodes: old.map((node) => ({
+      op: "update" as const,
+      id: node.id,
+      class: "compatible" as const,
+      title: node.title,
+      text: node.text,
+      fields: node.fields,
+      status: "superseded" as const,
+    })),
+    edges: links.filter((link) => gone.has(link.src) || gone.has(link.dst)).map((link) => ({ op: "retire" as const, src: link.src, type: link.type, dst: link.dst })),
+  });
+  return [...gone];
+}

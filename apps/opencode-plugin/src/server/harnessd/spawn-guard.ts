@@ -138,6 +138,28 @@ export function liveDaemonPid(
   return null;
 }
 
+/**
+ * True when there is proof a daemon of this profile is on its way: a launcher holds the spawn lock (`ef` takes it before
+ * the window opens), or a daemon has taken its own lock. A ready file is no proof: a crash leaves one behind.
+ */
+export function daemonStarting(
+  profileDir: string,
+  options: { readonly now?: number | undefined; readonly maxAgeMs: number; readonly alive?: ((pid: number) => boolean) | undefined },
+): boolean {
+  const alive = options.alive ?? ((pid: number) => isAlive(pid));
+  const now = options.now ?? Date.now();
+  return [SPAWN_LOCK_FILE, DAEMON_LOCK_FILE].some((name) => {
+    const file = path.join(profileDir, name);
+    try {
+      const body = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown; ts?: unknown };
+      const since = typeof body.ts === "number" ? body.ts : fs.statSync(file).mtimeMs;
+      return typeof body.pid === "number" && now - since < options.maxAgeMs && alive(body.pid);
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** The pids the profile's own files name (daemon.lock, harnessd.ready.json), whether or not they are alive. */
 export function profileDaemonPids(profileDir: string): number[] {
   const pids: number[] = [];

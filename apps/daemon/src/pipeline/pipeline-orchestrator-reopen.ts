@@ -124,11 +124,13 @@ export function reopenDiscovery(
         stage,
         criterionId,
         reason,
+        card: questionCard,
       },
     },
     {
       type: "discovery.card",
       payload: {
+        projectId: runtime.projectId,
         workItemId: runtime.workItemId,
         card: questionCard,
       },
@@ -155,6 +157,21 @@ export function failPipeline(
   const rawMessage = error instanceof Error ? error.message : String(error);
   const message = summarizeIssueMessage(rawMessage);
   const reason = error instanceof StageStalledError ? "stage_stalled" : "stage_error";
+  if (!stateDb.isClosed() && self.willAutoRetry(stage, error)) {
+    self.onLog?.("warn", "pipeline.stage.retry_deferred", {
+      projectId,
+      workItemId,
+      stage,
+      reason,
+      message,
+    });
+    return {
+      status: "rejected",
+      stage,
+      reason,
+      errors: [message],
+    };
+  }
   const failurePacketPath = self.writeStageFailure(projectId, stage, error);
   self.onLog?.("error", "pipeline.stage.failed", {
     projectId,

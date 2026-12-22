@@ -1,0 +1,162 @@
+/**
+ * Boots the built project for the final audit's browser pass: `build` then `start` when the project has both (that is
+ * what catches bundling and server-rendering errors), else `dev`. A project of plain files (an index.html, no scripts)
+ * is served from this process. `stop()` kills the whole process tree, so no server is left holding a port or the audit
+ * checkout.
+ */
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import type { AppBootPort } from "@ef-harness/integrator";
+import { DEV_JOB_LIMITS, freeLoopbackPort, outputTail, serverEnv, shellLine, wait, waitForServer } from "../preview/dev-process.js";
+import { PreviewJobSupervisor } from "../preview/preview-job-supervisor.js";
+import { readProjectConfig } from "./project-setup.js";
+
+const BUILD_TIMEOUT_MS = 5 * 60_000;
+
+export interface ProjectRunScripts {
+  readonly build: string | null;
+  readonly start: string | null;
+  readonly dev: string | null;
+  readonly port: number;
+}
+
+/** How the project says it runs: `.ef/project.yaml` first, else its package.json scripts. */
+export function runScriptsOf(worktreePath: string): ProjectRunScripts {
+  const config = readProjectConfig(worktreePath);
+  let scripts: Record<string, string> = {};
+  try {
+    scripts = (JSON.parse(fs.readFileSync(path.join(worktreePath, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
+  } catch {
+    scripts = {};
+  }
+  const manager = config?.packageManager ?? "pnpm";
+  const script = (name: string): string | null => (scripts[name] ? `${manager} run ${name}` : null);
+  return {
+    build: config?.build ?? script("build"),
+    start: config?.start ?? script("start"),
+    dev: config?.dev ?? script("dev"),
+    port: config?.port ?? 3000,
+  };
+}
+
+/** The folder of a project made of plain files, or null when it has no index.html to open. */
+export function staticRootOf(worktreePath: string): string | null {
+  return [worktreePath, path.join(worktreePath, "public")].find((dir) => fs.existsSync(path.join(dir, "index.html"))) ?? null;
+}
+
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+};
+
+/** The file a request names under `root`, or null when it is not there or would leave the folder. */
+function fileFor(root: string, url: string): string | null {
+  let asked: string;
+  try {
+    asked = decodeURIComponent(new URL(url, "http://127.0.0.1").pathname);
+  } catch {
+    return null;
+  }
+  let file = path.join(root, asked);
+  if (file !== root && !file.startsWith(root + path.sep)) return null;
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
+  else if (!fs.existsSync(file)) file = `${file}.html`;
+  return fs.existsSync(file) ? file : null;
+}
+
+async function serveFiles(folder: string): ReturnType<AppBootPort["boot"]> {
+  const root = path.resolve(folder);
+  const server = http.createServer((request, response) => {
+    const file = fileFor(root, request.url ?? "/");
+    if (file === null) {
+      response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+      return;
+    }
+    response.writeHead(200, { "content-type": CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream" });
+    fs.createReadStream(file).pipe(response);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`,
+    pid: process.pid,
+    alive: () => server.listening,
+    stop: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+export function createProjectAppBootPort(input: {
+  readonly worktreePath: string;
+  /** Where the job registry is kept. */
+  readonly stateDir: string;
+  readonly timeoutMs?: number;
+}): AppBootPort {
+  return {
+    async boot() {
+      const scripts = runScriptsOf(input.worktreePath);
+      const production = scripts.build !== null && scripts.start !== null;
+      const command = production ? scripts.start! : scripts.dev ?? scripts.start;
+      if (command === null) {
+        const files = staticRootOf(input.worktreePath);
+        if (files !== null) return serveFiles(files);
+        throw new Error("no dev/start script in .ef/project.yaml or package.json");
+      }
+      fs.mkdirSync(input.stateDir, { recursive: true });
+      const jobs = new PreviewJobSupervisor(path.join(input.stateDir, "audit-jobs.sqlite"), DEV_JOB_LIMITS);
+      try {
+        if (production) {
+          const build = await jobs.spawn({ ...shellLine(scripts.build!), cwd: input.worktreePath, env: serverEnv(scripts.port) });
+          const done = await Promise.race([build.exited, wait(BUILD_TIMEOUT_MS).then(() => null)]);
+          const output = outputTail(build);
+          await jobs.terminate(build.jobId);
+          if (done === null) throw new Error(`\`${scripts.build!}\` took more than 5 minutes`);
+          if (done.code !== 0) throw new Error(`\`${scripts.build!}\` failed:\n${output}`);
+        }
+        const port = await freeLoopbackPort(scripts.port);
+        const job = await jobs.spawn({ ...shellLine(command), cwd: input.worktreePath, env: serverEnv(port) });
+        const baseUrl = await waitForServer(job, port, command, input.timeoutMs ?? 60_000);
+        return {
+          baseUrl,
+          pid: job.pid,
+          alive: () => job.poll() === null,
+          stop: async () => {
+            killTree(job.pid);
+            // `alive` is asked right after: give the exit a moment to be seen.
+            await Promise.race([job.exited, wait(5_000)]);
+            await jobs.close();
+          },
+        };
+      } catch (error) {
+        await jobs.close();
+        throw error;
+      }
+    },
+  };
+}
+
+/** A child started before the job held it escapes the job, so the tree is killed by id as well. */
+function killTree(pid: number): void {
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}

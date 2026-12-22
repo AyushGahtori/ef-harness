@@ -8,6 +8,7 @@ import { CoexistenceGuard } from "./coexistence.js";
 import { registerCommands, statusText } from "./commands.js";
 import { resolveConfig } from "./config.js";
 import { PlanForms } from "./forms.js";
+import { asQuestionForm } from "./question-form.js";
 import { HarnessdClient, type HarnessdEvent } from "./harnessd/client.js";
 import { withinMs } from "./harnessd/bounded.js";
 import { ensureHarnessd, probeDaemon } from "./harnessd/launch.js";
@@ -37,6 +38,7 @@ import { ProjectPlaceFlow } from "./project-place-flow.js";
 import { SteeringPreviewFlow } from "./steering-preview-flow.js";
 import { FixMyselfFlow } from "./fix-myself-flow.js";
 import { ShipFlow } from "./ship-flow.js";
+import { ReadyLandFlow } from "./ready-land-flow.js";
 import { wireLiveSurfaces } from "./live-wiring.js";
 
 const here = (() => {
@@ -119,22 +121,35 @@ async function setupPlugin(ctx: PluginSetupContext) {
         log("setup.daemon", { outcome });
         if (!attached) {
           // Bounded: a connect that never completes must fail the attempt (banner, Retry), not leave the backend "starting".
-          await withinMs(
-            client.connect(),
-            current.launchTimeoutMs,
-            `harnessd did not become ready: the pipe connection to ${current.pipePath} was not accepted within ${current.launchTimeoutMs} ms`,
-          );
+          try {
+            await withinMs(
+              client.connect(),
+              current.launchTimeoutMs,
+              `harnessd did not become ready: the pipe connection to ${current.pipePath} was not accepted within ${current.launchTimeoutMs} ms`,
+            );
+          } catch (error) {
+            // Reset any wedged initial pipe client so the next attempt starts with a fresh connection.
+            client.resetPipe();
+            throw error;
+          }
           attached = true;
         } else {
-          // harnessd went away (crash, restart, update). The pipe client keeps reconnecting by itself and re-reads
-          // the token, so all that is missing is a daemon to connect to.
+          // harnessd went away (crash, restart, update). waitConnected waits briefly for automatic reconnect and
+          // resets a wedged pipe client automatically if the daemon is already listening.
           await client.waitConnected(current.launchTimeoutMs);
         }
       },
       log,
       onChange: () => onBackendChange(),
     });
-    client.gate = () => supervisor.ensureReady();
+    client.gate = async () => {
+      await supervisor.ensureReady();
+      // Multi-tab guardrail: if this tab joined another tab's in-flight launch on the same pipe,
+      // the daemon is now running — ensure THIS tab's pipe client is attached too.
+      if (!client.connected) {
+        await supervisor.ensureReady();
+      }
+    };
     // The first launch starts at init, not on the first chat turn (B6). A failure is a banner, not a startup error.
     void supervisor.ensureReady().catch(() => undefined);
 
@@ -167,11 +182,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
 
     // Native forms the plugin opens for one decision each: welcome-back, the starter, the X-Ray retry, /undo. A failed
     // handler reports into the session in words the person can act on.
-    // The app draws only the forms it knows (question, web search, MCP). Ours are questions; `ef` keeps which one.
-    const createForm = (input: Record<string, unknown>): Promise<unknown> => {
-      const metadata = rec(input.metadata);
-      return ctx.session.form.create({ ...input, metadata: { ...metadata, kind: "question", ef: metadata.kind ?? true } } as never);
-    };
+    const createForm = (input: Record<string, unknown>): Promise<unknown> => ctx.session.form.create(asQuestionForm(input) as never);
     const actionForms = new ActionForms(
       { create: createForm },
       log,
@@ -202,6 +213,9 @@ async function setupPlugin(ctx: PluginSetupContext) {
     });
     turns.steeringGate = (sid, text) => steeringPreview.gate(sid, text);
 
+    // Forward-declared so ProjectPlaceFlow can attach the live Updates follower when "Continue this project" starts architecture/planning.
+    let attachLiveUpdates: (sessionID: string) => void = () => undefined;
+
     // Before a chat's first message in a folder that is not empty: a new folder, or a place the person types.
     const projectPlace = new ProjectPlaceFlow({
       client,
@@ -217,11 +231,16 @@ async function setupPlugin(ctx: PluginSetupContext) {
       },
       apply: (sid, text) => turns.userText(sid, text, `project-here-${crypto.randomUUID()}`, { skipProjectGate: true }),
       post: speak,
+      onContinueStarted: async (sessionID) => {
+        await projects.ensureOpen(sessionID).catch(() => undefined);
+        attachLiveUpdates(sessionID);
+      },
       cancel: async (sessionID, formID) => {
         await ctx.session.form.cancel({ sessionID, formID } as never);
       },
       log,
     });
+    turns.waitForBackendReady = () => supervisor.waitUntilReady(Math.max(config.bootTimeoutMs ?? 90_000, 90_000));
     turns.projectGate = (sid, text) => projectPlace.gate(sid, text);
     turns.takeArrivalNote = (sid) => projectPlace.takeNote(sid);
 
@@ -250,6 +269,20 @@ async function setupPlugin(ctx: PluginSetupContext) {
       offerPlanForm: (sessionID) => forms.offer(sessionID),
       offerRetryForm: (sessionID, seq, text) => forms.offerRetry(sessionID, seq, text),
     });
+    attachLiveUpdates = (sessionID) => live.attach(sessionID);
+
+    // The end of a build: the "Your app is ready" card, `/land` and `/run`.
+    const ready = new ReadyLandFlow({
+      client,
+      forms: actionForms,
+      log,
+      say,
+      directory: ctx.location.directory,
+      sessions: () => projects.sessionIDs,
+      accepts: ours,
+      openPanel: (panel, sessionID) => emitEvent("openPanel", { panel, directory: ctx.location.directory, sessionID }),
+    });
+    ready.start();
 
     // Host registrations run in the background, one at a time, each bounded and logged (B6). None of them holds the RPC
     // surface, the status header or the daemon launch; a host that never answers one leaves that one feature off.
@@ -323,6 +356,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
             undo,
             fixMyself,
             ship,
+            ready,
             directory: ctx.location.directory,
           }),
         ),
@@ -507,21 +541,28 @@ async function setupPlugin(ctx: PluginSetupContext) {
     // The header slot follows this folder's status: pushed on connection changes and on events that move it.
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
     const pushStatus = (): void => {
-      if (statusTimer) return;
+      if (disposed || statusTimer) return;
       statusTimer = setTimeout(() => {
         statusTimer = undefined;
+        if (disposed) return;
         void currentStatus()
-          .then((value) => emitEvent("status", value as unknown as Record<string, unknown>))
-          .catch((error: unknown) => log("rpc.status_push_failed", { error: String(error) }));
+          .then((value) => {
+            if (!disposed) return emitEvent("status", value as unknown as Record<string, unknown>);
+          })
+          .catch((error: unknown) => {
+            if (!disposed) log("rpc.status_push_failed", { error: String(error) });
+          });
       }, 500);
     };
     client.on("connected", pushStatus);
     // A new daemon (restart, update) or a missed stretch of events: refresh the header and cost now, and say so in the log.
     client.on("resync", () => {
+      if (disposed) return;
       log("client.resync_ui_refresh");
       pushStatus();
     });
     client.on("disconnected", () => {
+      if (disposed) return;
       pushStatus();
       // harnessd dropped (crash, update, exit): recover now, so a failed restart shows its banner without a user action.
       if (attached) void supervisor.ensureReady().catch(() => undefined);
@@ -548,10 +589,14 @@ async function setupPlugin(ctx: PluginSetupContext) {
         projectId: () => projects.projectId,
         projectTitle: () => projects.project?.title ?? "EF project",
         sessions: () => projects.sessionIDs,
-        busy: () => turns.busy,
-        lastTurnEndedAt: () => turns.lastTurnEndedAt,
+        busy: () => turns.busy || live.busy(),
+        lastTurnEndedAt: () => Math.max(turns.lastTurnEndedAt, live.questionOfferedAt()),
         postSynthetic: (input) => ctx.session.synthetic(input as never),
         emit: (notice) => emitEvent("needsYou", notice as unknown as Record<string, unknown>),
+        offerQuestion: async (sessionID, text, card) => {
+          const outcome = await turns.questionOffer(text, card);
+          await speak(sessionID, outcome);
+        },
       },
       log,
     );
@@ -567,6 +612,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
     return async () => {
       disposed = true;
       live.stop();
+      ready.stop();
       needsYou.stop();
       permissionCards.stop();
       if (statusTimer) clearTimeout(statusTimer);

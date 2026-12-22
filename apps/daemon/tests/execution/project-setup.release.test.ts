@@ -50,7 +50,7 @@ function packedCompiler(into: string): void {
 describe("project setup", () => {
   it("describes the project from its package.json", () => {
     expect(describeProject({ dependencies: { next: "15" }, devDependencies: { typescript: "5", vitest: "4" } }, "pnpm")).toBe(
-      "framework: nextjs\npackageManager: pnpm\ninstall: pnpm install\ntest: pnpm exec vitest run\ntypecheck: pnpm exec tsc --noEmit\n",
+      "framework: nextjs\npackageManager: pnpm\ninstall: pnpm install\ndev: pnpm exec next dev\nstart: pnpm exec next start\nport: 3000\ntest: pnpm exec vitest run\ntypecheck: pnpm exec tsc --noEmit\n",
     );
   });
 

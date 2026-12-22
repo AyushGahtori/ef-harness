@@ -201,15 +201,21 @@ export class GitIntegrationRepo {
     if (removed.code !== 0) throw new Phase0Error("git_rm", removed.stderr || removed.stdout);
   }
 
-  async removeRegisteredWorktrees(): Promise<void> {
+  async removeRegisteredWorktrees(onlyUnderDir?: string): Promise<void> {
     const listed = await this.git(["worktree", "list", "--porcelain"]);
     const paths: string[] = [];
     for (const line of listed.stdout.split(/\r?\n/)) {
       if (!line.startsWith("worktree ")) continue;
       paths.push(line.slice("worktree ".length).trim());
     }
-    for (const worktree of paths) {
-      if (path.resolve(worktree) === path.resolve(this.root)) continue;
+    const selfResolved = path.resolve(this.root).toLowerCase();
+    const scopePrefix = onlyUnderDir ? `${path.resolve(onlyUnderDir).toLowerCase()}${path.sep}` : null;
+    // The first entry of `git worktree list --porcelain` is always the main repository working tree.
+    // Never remove or delete the main repo (even when `this.root` is a linked integration worktree).
+    for (const worktree of paths.slice(1)) {
+      const lower = path.resolve(worktree).toLowerCase();
+      if (lower === selfResolved) continue;
+      if (scopePrefix !== null && !lower.startsWith(scopePrefix)) continue;
       await this.git(["worktree", "remove", "--force", worktree]);
       await fs.rm(worktree, { recursive: true, force: true });
     }

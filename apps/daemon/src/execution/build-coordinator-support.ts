@@ -355,19 +355,60 @@ export function evaluateScreenWorkspaceEvidence(
 export const MAX_BRIEF_CHARS = 16_000;
 const CUT = "\n…(cut here: read the rest with kb.search)";
 
-/** Shortens the longest paragraphs until the brief fits, so every section keeps its heading and its start. */
+const PROTECTED_SECTION_RE =
+  /(?:^|\n)#+\s*(?:rules?|invariants?|edge cases?|must survive|must do|handoffs?|acceptance|checklist|checks?|done when|write scope|contract|constraints?)\b|\b(?:acceptance criteria|must survive|write_scope|invariants?)\b/i;
+
+function isProtectedBriefParagraph(paragraph: string): boolean {
+  return PROTECTED_SECTION_RE.test(paragraph);
+}
+
+/**
+ * Shortens background and opening project paragraphs first until the brief fits,
+ * keeping rules, edge cases, handoffs, and acceptance checklists intact (B5).
+ */
 export function limitBrief(text: string, max = MAX_BRIEF_CHARS): string {
   if (text.length <= max) return text;
   const parts = text.split("\n\n");
   const total = () => parts.reduce((sum, part) => sum + part.length + 2, 0);
-  while (total() > max) {
-    let longest = 0;
-    for (let i = 1; i < parts.length; i += 1) if (parts[i]!.length > parts[longest]!.length) longest = i;
-    const keep = Math.max(200, parts[longest]!.length - (total() - max) - CUT.length);
-    if (keep + CUT.length >= parts[longest]!.length) break;
-    parts[longest] = `${parts[longest]!.slice(0, keep)}${CUT}`;
+
+  // Pass 1: trim only non-protected (background / opening project) paragraphs first.
+  const trimPool = (indices: readonly number[], minKeep: number): void => {
+    while (total() > max) {
+      let longest = -1;
+      for (const idx of indices) {
+        if (parts[idx]!.length <= minKeep + CUT.length) continue;
+        if (longest === -1 || parts[idx]!.length > parts[longest]!.length) longest = idx;
+      }
+      if (longest === -1) break;
+      const keep = Math.max(minKeep, parts[longest]!.length - (total() - max) - CUT.length);
+      if (keep + CUT.length >= parts[longest]!.length) break;
+      parts[longest] = `${parts[longest]!.slice(0, keep)}${CUT}`;
+    }
+  };
+
+  const backgroundIndices = parts
+    .map((part, idx) => ({ idx, protected: isProtectedBriefParagraph(part) }))
+    .filter((entry) => !entry.protected)
+    .map((entry) => entry.idx);
+  const allIndices = parts.map((_, idx) => idx);
+
+  trimPool(backgroundIndices, 120);
+  if (total() > max) {
+    // Pass 2: drop trailing background paragraphs completely before ever cutting protected rules/acceptance.
+    for (let i = backgroundIndices.length - 1; i >= 0 && total() > max; i -= 1) {
+      const idx = backgroundIndices[i]!;
+      if (parts[idx]!.length > CUT.length + 40) {
+        parts[idx] = `${parts[idx]!.slice(0, 40)}${CUT}`;
+      }
+    }
+  }
+  if (total() > max) {
+    trimPool(allIndices, 200);
   }
   const joined = parts.join("\n\n");
-  // Very many short paragraphs: cut the end.
-  return joined.length <= max ? joined : `${joined.slice(0, max - CUT.length)}${CUT}`;
+  if (joined.length <= max) return joined;
+  // Last resort: preserve the tail (rules/acceptance) rather than truncating the end off.
+  const headLen = Math.min(120, Math.max(0, max - CUT.length - 1));
+  const keepTail = Math.max(0, max - headLen - CUT.length - 1);
+  return `${joined.slice(0, headLen)}${CUT}\n${joined.slice(joined.length - keepTail)}`.slice(0, max);
 }

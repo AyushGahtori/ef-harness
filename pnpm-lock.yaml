@@ -215,6 +215,9 @@ importers:
       '@ef-harness/worker-loop':
         specifier: workspace:*
         version: link:../../packages/worker-loop
+      playwright:
+        specifier: ^1.55.0
+        version: 1.65.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

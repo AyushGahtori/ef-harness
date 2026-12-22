@@ -1,9 +1,10 @@
 import { readFormReply } from "./action-forms.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
-import { describePlan, readPlanSummary, retryPlanning, startBuild } from "./plan-flow.js";
+import { describePlan, readPlanSummary, retryPlanning, startBuild, type StartResult } from "./plan-flow.js";
 
 export const START_BUILD = "Start build";
+export const RAISE_AND_START = "Raise cap and start";
 export const REVIEW_PLAN = "Review plan first";
 export const CHANGE_SOMETHING = "Change something";
 export const RETRY_PLANNING = "Retry planning";
@@ -250,6 +251,8 @@ export class PlanForms {
     // `again` is a click asking for it: show it even when it was already offered.
     if (this.offeredFor.has(key) && !again) return undefined;
     this.offeredFor.add(key);
+    // Choosing a start option is the developer's yes to this, so the words are on the option itself.
+    const internet = plan.networkOpen ? ". Build commands will be able to use the internet: no sandbox here can block it" : "";
     const form = rec(
       await this.forms.create({
         sessionID,
@@ -262,10 +265,17 @@ export class PlanForms {
             title: describePlan(plan),
             description: plan.message ?? "The first build waits until you press Start build.",
             required: true,
-            default: START_BUILD,
+            default: plan.raiseCapTo === undefined ? START_BUILD : RAISE_AND_START,
             custom: false,
             options: [
-              { value: START_BUILD, label: START_BUILD, description: "Approve the plan and begin" },
+              ...(plan.raiseCapTo === undefined
+                ? []
+                : [{ value: RAISE_AND_START, label: `Raise cap to $${plan.raiseCapTo} and start build`, description: `Lets this project spend up to $${plan.raiseCapTo}, then begins${internet}` }]),
+              {
+                value: START_BUILD,
+                label: START_BUILD,
+                description: `${plan.raiseCapTo === undefined ? "Approve the plan and begin" : "Begin with the current cap; it may stop part-way"}${internet}`,
+              },
               { value: REVIEW_PLAN, label: REVIEW_PLAN, description: "Show me the plan summary here" },
               { value: CHANGE_SOMETHING, label: CHANGE_SOMETHING, description: "I want to change something before building" },
             ],
@@ -280,6 +290,16 @@ export class PlanForms {
     }
     this.log("form.plan_offered", { sessionID, formID, planId });
     return formID;
+  }
+
+  /** What the start options say they do: raise the cap, allow the internet where it cannot be blocked, then start. */
+  private async startFromCard(raise: boolean): Promise<StartResult> {
+    const plan = readPlanSummary(await this.client.call("plan.get", {}, { timeoutMs: 120_000 }));
+    if (raise && plan.raiseCapTo !== undefined) {
+      await this.client.call("budget.setCap", { capMicroUsd: plan.raiseCapTo * 1_000_000 }, { timeoutMs: 10_000 });
+    }
+    if (plan.networkOpen) await this.client.call("project.setSandboxOptIn", { allowNetwork: true }, { timeoutMs: 120_000 });
+    return startBuild(this.client);
   }
 
   /** `pipeline.failed`: planning stopped. Offer a retry (`plan.retry`), once per failure event. */
@@ -298,7 +318,8 @@ export class PlanForms {
             key: "decision",
             type: "string",
             title: message.slice(0, 200),
-            description: "Planning stopped before a plan was ready. Your answers are saved.",
+            // The reason is what the person needs to decide whether trying again is any use.
+            description: `Planning stopped before a plan was ready: ${message.slice(0, 200)}\n\nYour answers are saved.`,
             required: true,
             default: RETRY_PLANNING,
             custom: false,
@@ -351,8 +372,8 @@ export class PlanForms {
       } else {
         await this.say(pending.sessionID, "Okay. Say /plan or tell me when you want to try planning again.");
       }
-    } else if (decision === START_BUILD) {
-      const result = await startBuild(this.client).catch((error: unknown) => ({
+    } else if (decision === START_BUILD || decision === RAISE_AND_START) {
+      const result = await this.startFromCard(decision === RAISE_AND_START).catch((error: unknown) => ({
         started: false,
         message: `Could not start the build: ${error instanceof Error ? error.message : String(error)}`,
       }));

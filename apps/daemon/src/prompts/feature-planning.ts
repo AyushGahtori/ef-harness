@@ -5,12 +5,15 @@ import { FEATURE_PLANNER_RULES_TEXT } from "@ef-harness/planner";
 const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   "Closed feature-planner@1 keys only: schema, tasks, wiring_tasks, journey_check, feature_integration.",
   'schema must be "feature-planner@1".',
-  "Each task, wiring task, and feature_integration has only these keys: id, goal, files, touches, requirements, depends_on, level, behaviors, task_type, checks, contract_ids, entity_ids, exports, consumes.",
+  "Each task, wiring task, and feature_integration has only these keys: id, goal, files, touches, requirements, depends_on, level, behaviors, task_type, checks, contract_ids, entity_ids, exports, consumes, wiring_needs.",
   'Code sets write_scope (it equals files), integration_slot ("096" for feature_integration, null otherwise) and the feature_integration depends_on (every leaf). Do NOT write write_scope, integration_slot, or depends_on on feature_integration.',
+  'The feature_integration id must be unique across the whole project: use "<feature-slug>-feature-integration" (for example "checkout-feature-integration"), never the shared id "feature-integration".',
+  'Task ids, goals and file paths are descriptive names. Never use the token "LEAFGROUP", a requirement id, or an internal slice label as a task id or file name. A requirement id belongs only in requirements/requirement_ids.',
   'task_type is "leaf" | "wiring" | "feature_integration". Never use the key "type".',
   'level is "Junior" | "Mid" | "Senior".',
   "behaviors is an array of 1 to 6 short, individually verifiable behaviors. A task that covers several related behaviors lists each one.",
   "exports lists the names this task makes public to later tasks (for example a function or type name). consumes is [{ \"feature\": \"F-Other\", \"export\": \"name\" }] and may only cite upstream exports supplied in input.architectureContext.upstreamExports.",
+  'wiring_needs is optional: [{"kind": "route" | "nav" | "export" | "provider", "path": string, "symbol": string}]. Declare it when a page must appear in the app\'s shared menu or route list, or a provider must wrap the app: path is the page address ("/books") for route and nav, or the module for export and provider. Never list the shared layout, nav or routes file in files; it is connected for you after the features are merged.',
   "checks and journey_check use only these 7 keys: id, kind, requirement_ids, visibility, entry_point, export_name, example.",
   'visibility is "visible". kind is "api" | "ui" | "unit". example has only these 3 keys: input, expected, assertion.',
   "example.input, example.expected, and example.assertion MUST ALL be non-empty JSON strings. NEVER nest a JSON object or array in those fields.",
@@ -23,6 +26,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   "example.assertion MUST contain at least one concrete expect(...) or assert(...) call, for example expect(res.status).toBe(200). NEVER use plain English without expect( or assert(. NEVER use tautologies such as expect(true).toBe(true), .toBeDefined(), or .toBeTruthy().",
   'If kind is "api", entry_point, input, expected, and assertion together MUST include a route starting with / and an HTTP status code such as 200, 400, or 401.',
   'If kind is "ui", the check MUST reference an accessible hook (getByRole(...), getByLabelText(...), getByTestId(...), aria-label, or data-testid) and NEVER Tailwind utility classes (bg-*, text-*, flex-*, className).',
+  'A ui check is run in a real browser against the started app. Its entry_point is the page path followed by the locator, such as "/books role=button[name=Add]", and its assertion names only what a person can see on that page. NEVER point a ui check at a test file, a stub or src/__checks__/.',
   "NEVER reference Date.now(), sleep(), setTimeout(), setInterval(), a non-loopback https:// URL, or a private src/... file path inside check input, expected, assertion, or entry_point.",
   "Every supplied requirement id appears in some tasks[].requirements.",
   "A task with an empty requirements array may set checks to []. It may also include checks that are not visible. Setup, data, and glue tasks do not need a visible check.",
@@ -33,7 +37,7 @@ const FEATURE_PLANNER_SCHEMA_GUIDE_TEXT = [
   FEATURE_PLANNER_RULES_TEXT,
 ].join("\n");
 
-export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.2.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
+export const FEATURE_PLANNER_GUIDE_PROMPT = definePrompt({ id: "feature-planner.schema-guide", version: "1.4.0", text: FEATURE_PLANNER_SCHEMA_GUIDE_TEXT });
 
 /** oracle-author.schema-guide, moved verbatim from pipeline/planning-stage.ts. */
 const ORACLE_AUTHOR_SCHEMA_GUIDE_TEXT = [

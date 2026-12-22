@@ -31,6 +31,7 @@ export async function main(ctx: MainContext): Promise<void> {
   const electron = await load<typeof import("electron")>("electron");
   const fs = await load<typeof import("node:fs")>("node:fs");
   const net = await load<typeof import("node:net")>("node:net");
+  const crypto = await load<typeof import("node:crypto")>("node:crypto");
   const os = await load<typeof import("node:os")>("node:os");
   const path = await load<typeof import("node:path")>("node:path");
   const here = typeof __dirname === "string" ? __dirname : process.cwd();
@@ -51,6 +52,8 @@ export async function main(ctx: MainContext): Promise<void> {
       join: path.join,
       dirname: path.dirname,
       exists: (file) => fs.existsSync(file),
+      resolve: path.resolve,
+      sha256Hex: (text) => crypto.createHash("sha256").update(text).digest("hex"),
     },
     startDirs,
   );
@@ -91,8 +94,8 @@ export async function main(ctx: MainContext): Promise<void> {
         sandbox: true,
         nodeIntegration: false,
         partition: "persist:ef-harness",
-        // Only the Preview panel hosts a <webview> (the page it previews); every other embed keeps the tag off.
-        webviewTag: request.panel === "preview",
+        // Preview and unified EF Center embeds may host the Preview <webview>; every other embed keeps the tag off.
+        webviewTag: request.panel === "preview" || request.panel === "center",
       },
     });
     const contents = view.webContents;
@@ -129,7 +132,7 @@ export async function main(ctx: MainContext): Promise<void> {
       }
       provider.emit("targetGone", { projectId: request.projectId, kind: message.kind, id: message.id }, windowId);
     });
-    if (request.panel === "preview") {
+    if (request.panel === "preview" || request.panel === "center") {
       previewOwners.set(ownerKey, { projectId: request.projectId, windowId });
       contents.once("destroyed", () => previewOwners.delete(ownerKey));
       // The guest page the Preview shows gets our guest preload and sandbox, whatever the page's own tag asked for.

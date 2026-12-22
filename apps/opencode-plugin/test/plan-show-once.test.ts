@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessdClient } from "../src/server/harnessd/client.js";
 import { PlanForms } from "../src/server/forms.js";
+import { asQuestionForm } from "../src/server/question-form.js";
 import { createRpcHandlers } from "../src/server/rpc-handlers.js";
 
 // B8.1: one Resume click, one plan form. A click while the form is open (or still posting) posts nothing and says where it is.
@@ -105,5 +106,24 @@ describe("Resume posts one plan form per session (B8.1)", () => {
     expect(created).toHaveLength(1);
     expect(first.alreadyShown).toBe(false);
     expect(second.alreadyShown).toBe(true);
+  });
+});
+
+describe("the plan card's words", () => {
+  it("puts the estimate and the cap in the text the chat screen shows, and offers to raise a cap that is too low", async () => {
+    const cards: Array<{ fields: Array<{ description: string; default: string }> }> = [];
+    const forecast = { estimatedBuildCostUsd: 6, spentSoFarUsd: 1.42, projectCapUsd: 5, willExceedCap: true, recommendedCapUsd: 10 };
+    const client = { connected: true, call: async () => ({ ...PLAN_GET, forecast }) } as unknown as HarnessdClient;
+    const forms = new PlanForms(
+      client,
+      { create: async (input: Record<string, unknown>) => (cards.push(asQuestionForm(input) as never), { id: "form-1" }) } as never,
+      async () => undefined,
+      () => undefined,
+      { openSettings: () => undefined },
+    );
+    await forms.showPlan("ses-1");
+
+    expect(cards[0]!.fields[0]!.description).toContain("Estimated build: ~$6.00 (spent $1.42 of $5.00 cap)");
+    expect(cards[0]!.fields[0]!.default).toContain("Raise");
   });
 });

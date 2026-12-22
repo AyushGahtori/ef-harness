@@ -1,6 +1,5 @@
 // covers: leaf groups are expanded before a model sees them, and task text stays a brief
 import { describe, expect, it } from "vitest";
-import { clearRequirementGroups } from "../../src/feature-plan/requirement-groups.js";
 import type { RequirementGroupMember } from "../../src/feature-plan/requirement-groups.js";
 import {
   authorTasks,
@@ -105,7 +104,7 @@ describe("leaf group packets", () => {
     const packet = buildTaskContextPacket(world(["LEAFGROUP-007"]), "profile-leaf");
     const must = packet.task.must ?? [];
     expect(must.length).toBeGreaterThanOrEqual(1);
-    expect(must.length).toBeLessThanOrEqual(5);
+    expect(must.length).toBeLessThanOrEqual(8);
     expect(must.map((item) => item.id)).toEqual(["REQ-profile-budget", "REQ-profile-images"]);
     expect(JSON.stringify(packet)).not.toContain("LEAFGROUP");
     expect(taskPart(packet, true)).not.toContain("LEAFGROUP");
@@ -123,14 +122,15 @@ describe("leaf group packets", () => {
     `);
   });
 
-  it("keeps at most five members and names the rest in one line", () => {
-    const extra: RequirementGroupMember[] = Array.from({ length: 6 }, (_, index) => ({
+  it("shows at most eight members and names the rest as still this task's", () => {
+    const extra: RequirementGroupMember[] = Array.from({ length: 10 }, (_, index) => ({
       id: `REQ-extra-${String(index)}`,
       text: `Requirement ${String(index)} stores a distinct profile fact.`,
     }));
     const packet = buildTaskContextPacket(world(["LEAFGROUP-007"], extra), "profile-leaf");
-    expect(packet.task.must).toHaveLength(5);
-    expect(packet.task.other_requirements).toBe("Other requirements of this feature are owned by other tasks.");
+    expect(packet.task.must).toHaveLength(8);
+    // Ten members in the group: the two that did not fit are named, not handed to some other task.
+    expect(packet.task.other_requirements).toMatch(/^Also covered by this task \(see kb\.get for details\): (REQ-[\w-]+(, )?){2}\.$/);
     expect(JSON.stringify(packet)).not.toContain("LEAFGROUP");
   });
 
@@ -152,8 +152,7 @@ describe("leaf group packets", () => {
     expect(built.tasks[0]?.requirementIds).toEqual(["LEAFGROUP-007"]);
   });
 
-  it("expands an explicit group map without minting groups in this process", () => {
-    clearRequirementGroups();
+  it("expands an explicit group map without any shared state", () => {
     const members = MEMBERS.map((member) => ({ id: member.id, text: member.text, entityId: member.entityId, touches: [...(member.touches ?? [])], files: [...(member.files ?? [])], title: member.title }));
     const files = ["src/features/profile/budget.ts"];
     const leaf = {
@@ -195,15 +194,14 @@ describe("leaf group packets", () => {
     const packet = buildTaskContextPacket(world, "profile-leaf");
     const must = packet.task.must ?? [];
     expect(must.length).toBeGreaterThanOrEqual(1);
-    expect(must.length).toBeLessThanOrEqual(5);
+    expect(must.length).toBeLessThanOrEqual(8);
     expect(must.map((item) => item.id)).toEqual(["REQ-profile-budget", "REQ-profile-images"]);
     expect(must.map((item) => item.text)).toEqual(members.map((member) => member.text));
     expect(JSON.stringify(packet)).not.toContain("LEAFGROUP");
     expect(world.tasks.find((item) => item.id === "profile-leaf")?.requirementIds).toEqual(["LEAFGROUP-007"]);
   });
 
-  it("reads the same map off a saved feature plan when the process never minted groups", () => {
-    clearRequirementGroups();
+  it("reads the same map off a saved feature plan with no shared state", () => {
     const members = MEMBERS.map((member) => ({ id: member.id, text: member.text }));
     const files = ["src/features/profile/budget.ts"];
     const world = planAuthorWorld({

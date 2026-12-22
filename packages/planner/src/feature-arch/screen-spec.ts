@@ -96,7 +96,9 @@ export class ScreenSpecGenerator {
     }
     const slug = readString(value.slug, `${label}.slug`, issues);
     const title = readString(value.title, `${label}.title`, issues);
-    const route = readString(value.route, `${label}.route`, issues);
+    const rawRoute = readString(value.route, `${label}.route`, issues);
+    // Accept hash-style SPA routes (`#/list`, `#/about`) by normalizing the leading `#` to `/list`.
+    const route = rawRoute?.startsWith("#/") ? rawRoute.slice(1) : rawRoute;
     const templateId = readString(value.templateId, `${label}.templateId`, issues);
     const roles = readStringArray(value.roles, `${label}.roles`, issues);
     const states = readStringArray(value.states, `${label}.states`, issues);

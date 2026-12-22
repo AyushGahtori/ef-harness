@@ -8,6 +8,7 @@ import { stageChipLabel } from "./stage-picker.js";
 
 /** The side panels, one per renderer `CENTER_TABS` surface (plan D8), in the renderer's tab order. */
 export const PANEL_TITLES: Readonly<Record<PanelId, string>> = {
+  center: "EF Center",
   office: "Office",
   board: "Board",
   canvas: "Canvas",
@@ -19,6 +20,7 @@ export const PANEL_TITLES: Readonly<Record<PanelId, string>> = {
   xray: "X-Ray",
   combination: "Combination",
   swarm: "Reef",
+  connections: "Connections",
 };
 
 /** harnessd roles the EF settings page assigns a model to (apps/daemon `GATEWAY_ROLES`), with their labels. */

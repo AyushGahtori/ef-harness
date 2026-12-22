@@ -85,3 +85,34 @@ export function resumeReplyText(facts: ResumeFacts): string {
   if (facts.nextStage === "planning") return "Resuming planning from where it stopped.";
   return facts.label.trim().length > 0 ? `Resuming from ${facts.label.toLowerCase()}.` : "Resuming from where it stopped.";
 }
+
+const LEADING_RESUME_CHANGE =
+  /^(?:please\s+)?(?:\/?retry|continue|resume|go\s+on|keep\s+going|carry\s+on|try\s+again)(?:\s+(?:planning|from\s+where\s+it\s+stopped))?\s*(?:[,;:]\s*|\s+)(?:(?:but|and|however|except|instead|also|please)\s+)*(.+)$/i;
+
+const TRAILING_RESUME_CHANGE =
+  /^(.+?)\s*(?:[,;:]\s*|\s+)(?:and\s+|then\s+)?(?:please\s+)?(?:\/?retry|continue|resume|try\s+again)(?:\s+(?:planning|from\s+where\s+it\s+stopped))?[.!]?$/i;
+
+/**
+ * Extracts a change/instruction attached to a resume command while planning is stopped, e.g.
+ * "continue, but change this feature to use dark mode" or "use sqlite instead and retry".
+ * Returns null for questions or plain messages that do not ask to continue/retry.
+ */
+export function parseResumeWithChange(text: string): { readonly change: string } | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.endsWith("?")) return null;
+  const leading = LEADING_RESUME_CHANGE.exec(trimmed);
+  if (leading?.[1]) {
+    const change = leading[1].trim().replace(/^[,;:\s-]+/, "").trim();
+    if (change.length >= 3 && !/^(please|pls|now|planning|it|from where it stopped)[.!]?$/i.test(change)) {
+      return { change };
+    }
+  }
+  const trailing = TRAILING_RESUME_CHANGE.exec(trimmed);
+  if (trailing?.[1]) {
+    const change = trailing[1].trim().replace(/[,;:\s-]+$/, "").trim();
+    if (change.length >= 3 && !/^(please|pls|ok|okay|yes|just)$/i.test(change)) {
+      return { change };
+    }
+  }
+  return null;
+}

@@ -1568,7 +1568,7 @@ export class SingleAppShell {
   }
 
   private selectTab(tab: CenterTabId): void {
-    if (this.embedTab !== null) return;
+    // Allow switching tabs in both full shell and unified embedded EF Dashboard mode.
     this.centerTab = tab;
     this.focusZone = "tablist";
     this.focusId = `tab-${tab}`;
@@ -1627,7 +1627,7 @@ export class SingleAppShell {
     this.syncActivityClock();
     this.cachedHtml = renderToStaticMarkup(
       this.embedTab !== null
-        ? createElement(EmbeddedSurfaceView, { model: this.viewModel(), slots: this.slots, tab: this.embedTab })
+        ? createElement(EmbeddedSurfaceView, { model: this.viewModel(), slots: this.slots, tab: this.centerTab })
         : createElement(SingleAppShellView, { model: this.viewModel(), slots: this.slots }),
     );
   }

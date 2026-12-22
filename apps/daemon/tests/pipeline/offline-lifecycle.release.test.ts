@@ -87,7 +87,8 @@ function twoWaveSkeleton(): SystemSkeleton {
       directories: ["src/catalog", "src/checkout", "app/api/catalog", "app/api/checkout"],
       packages: [{ name: "web", path: ".", runtime: "browser" }],
     },
-    stack: [{ name: "Next.js", version: "15", boundary: "SSR storefront & API routes" }],
+    // Not Next.js: its routes need route files, which the built-in offline planner does not write.
+    stack: [{ name: "TypeScript", version: "5", boundary: "Storefront and API routes" }],
     auth: {
       model: "firebase_auth",
       tenant: "consumer",
@@ -124,6 +125,24 @@ function twoWaveSkeleton(): SystemSkeleton {
     error_envelope: "problem_json",
     response_convention: "camelCase",
     rewrites: [],
+    // The sections a new plan must carry: without them the synthesizer asks the model to repair the draft.
+    product: {
+      problem: "Buyers want to judge products without seeing the price first.",
+      users: "Shoppers on their phones.",
+      non_goals: ["Seller accounts"],
+    },
+    quality_targets: [{ name: "Swipe response", value: "under 100 ms", proved_by: "browser test" }],
+    screens: [
+      { route: "/", purpose: "Swipe through products.", states: ["loading", "empty", "error", "ready"], calls: ["contract:catalog-feed"], owner: "F-Catalog" },
+    ],
+    operations: {
+      environments: ["production"],
+      deploy: "A web host that runs Next.js.",
+      logging: "Server logs.",
+      backup: "Daily database backup.",
+      rollback: "Publish the previous build.",
+    },
+    open_questions: [{ question: "Should matches be shareable?", default: "Not in this release." }],
   };
 }
 
@@ -176,7 +195,8 @@ describe("Zero-token Offline Lifecycle system integration", () => {
     expect(inputs.features.find((f) => f.id === "F-Catalog")?.writePaths).toContain("src/catalog/**");
     expect(inputs.features.find((f) => f.id === "F-Checkout")?.dependsOn).toEqual(["F-Catalog"]);
 
-    const planning = new PlanningStage({ stateDb, workspaceDir: wsDir, now: () => 1_700_000_000_200 });
+    // An offline run: there is no planner model, so the built-in stand-in plan is allowed (never in a real run).
+    const planning = new PlanningStage({ stateDb, workspaceDir: wsDir, now: () => 1_700_000_000_200, allowDeterministicFallback: true });
     const planRes = await planning.run({
       projectId,
       projectKind: "web_saas",
@@ -185,14 +205,14 @@ describe("Zero-token Offline Lifecycle system integration", () => {
       requirements: inputs.requirements,
       contracts: inputs.contracts,
       entities: inputs.entities,
-      stackOverview: "Next.js + Firebase + Stripe",
+      stackOverview: "TypeScript + Firebase + Stripe",
       ...FAST_PLANNING,
     });
     if (!planRes.ok) throw new Error(`Planning failed (${planRes.reason}): ${planRes.message}`);
     expect(planRes.masterPlan.waves.length).toBeGreaterThanOrEqual(2);
     const masterPlanMd = fs.readFileSync(path.join(planRes.exportedFiles.plansDir, "master-plan.md"), "utf8");
     expect(masterPlanMd).toContain("## Wave 1 Compiled Tasks");
-    expect(masterPlanMd).toContain("## Wave 2 Projected");
+    expect(masterPlanMd).toContain("## Wave 2 Compiled Tasks");
 
     const gate = new ApprovalGateStore(stateDb, () => 1_700_000_000_300);
     gate.prepareForPreview({

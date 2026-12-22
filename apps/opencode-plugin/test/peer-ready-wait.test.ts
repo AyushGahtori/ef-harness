@@ -1,31 +1,54 @@
-// covers: AREA-PLUGIN — the plugin waits for ready.json before it spawns a daemon
+// covers: AREA-PLUGIN — the plugin waits for a daemon someone else is starting, and only then
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PEER_READY_WAIT_MS, waitForPeerDaemon } from "../src/server/harnessd/launch.js";
+import { tempDir } from "@ef-harness/test-kit";
+import { PEER_READY_WAIT_MS, STALE_READY_WAIT_MS, readyFilePresent, waitForPeerDaemon } from "../src/server/harnessd/launch.js";
+import { daemonStarting } from "../src/server/harnessd/spawn-guard.js";
 
 describe("peer ready wait", () => {
-  it("does not spawn while ready.json is absent, and may spawn once after the wait", async () => {
-    expect(PEER_READY_WAIT_MS).toBeGreaterThanOrEqual(20_000);
+  /** Runs the wait on a fake clock and says how long it took. */
+  const wait = async (deps: { readyFile: () => boolean; starting: () => boolean; pipeOpen?: () => Promise<boolean> }) => {
     let now = 0;
-    let slept = 0;
-    let spawned = 0;
     const peer = await waitForPeerDaemon({
       now: () => now,
       sleep: async (ms) => {
-        slept += ms;
         now += ms;
       },
-      readyFile: () => false,
       pipeOpen: async () => false,
-      probe: async () => {
-        spawned += 1;
-        return null;
-      },
+      probe: async () => null,
+      ...deps,
     });
-    expect(peer).toBeNull();
-    expect(spawned).toBe(0);
-    expect(slept).toBeGreaterThanOrEqual(PEER_READY_WAIT_MS);
-    if (peer === null) spawned += 1;
-    expect(spawned).toBe(1);
+    return { peer, ms: now };
+  };
+
+  it("starts a daemon at once when nobody else is starting one", async () => {
+    expect(await wait({ readyFile: () => false, starting: () => false })).toEqual({ peer: null, ms: 0 });
+  });
+
+  it("waits the full time for a daemon someone else is starting, then lets the caller go on", async () => {
+    expect(PEER_READY_WAIT_MS).toBeGreaterThanOrEqual(20_000);
+    expect(await wait({ readyFile: () => false, starting: () => true })).toEqual({ peer: null, ms: PEER_READY_WAIT_MS });
+  });
+
+  it("gives up after a short while on a ready file a crash left: its pid reused, or the file garbled", async () => {
+    const profile = tempDir("ef-ready-stale");
+    fs.writeFileSync(path.join(profile, "harnessd.ready.json"), "\0\0\0\0");
+    expect(await wait({ readyFile: () => readyFilePresent(profile), starting: () => false })).toEqual({ peer: null, ms: STALE_READY_WAIT_MS });
+  });
+
+  it("starts no second daemon while the pipe is taken and will not answer", async () => {
+    await expect(wait({ readyFile: () => true, starting: () => false, pipeOpen: async () => true })).rejects.toThrow("no second daemon was started");
+  });
+
+  it("counts a held lock as a daemon on its way, and a dead or old one as nothing", () => {
+    const profile = tempDir("ef-locks");
+    const starting = (alive: boolean, now = 10_000) => daemonStarting(profile, { maxAgeMs: 60_000, now, alive: () => alive });
+    expect(starting(true)).toBe(false);
+    fs.writeFileSync(path.join(profile, "harnessd-spawn.lock"), JSON.stringify({ pid: 4321, ts: 9_000 }));
+    expect(starting(true)).toBe(true);
+    expect(starting(false)).toBe(false);
+    expect(starting(true, 10_000_000)).toBe(false);
   });
 
   it("returns the answering daemon and does not spawn once ready.json and the pipe are up", async () => {
@@ -38,6 +61,7 @@ describe("peer ready wait", () => {
         now += ms;
       },
       readyFile: () => now >= 1_000,
+      starting: () => true,
       pipeOpen: async () => now >= 1_000,
       probe: async () => {
         probes += 1;
@@ -49,5 +73,26 @@ describe("peer ready wait", () => {
     expect(now).toBeLessThan(PEER_READY_WAIT_MS);
     expect(probes).toBe(1);
     expect(spawned).toBe(0);
+  });
+
+  it("ignores a ready.json left by a daemon that was killed, so a new one is started", async () => {
+    const profile = tempDir("ef-ready");
+    expect(readyFilePresent(profile)).toBe(false);
+    fs.writeFileSync(path.join(profile, "harnessd.ready.json"), JSON.stringify({ pid: 4321, daemonVersion: "1" }));
+    expect(readyFilePresent(profile, () => true)).toBe(true);
+    expect(readyFilePresent(profile, () => false)).toBe(false);
+
+    let now = 0;
+    const peer = await waitForPeerDaemon({
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      readyFile: () => readyFilePresent(profile, () => false),
+      starting: () => false,
+      pipeOpen: async () => false,
+      probe: async () => null,
+    });
+    expect(peer).toBeNull();
   });
 });

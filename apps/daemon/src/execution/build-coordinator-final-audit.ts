@@ -15,7 +15,9 @@ import {
   LiveRouteCrawler,
   ShardedFinalProjectAuditor,
   bindCompletenessGateStaticAudit,
+  makeFinding,
   combineLayerA,
+  type BootedApp,
   type BudgetLedgerPort,
   type CanonicalCatalog,
   type CheckRunnerPort,
@@ -37,7 +39,11 @@ import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { typeErrors } from "./project-setup.js";
 import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
-import { randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
+import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
+import { classifyEntryPoint } from "./acceptance-checks.js";
+import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "./app-boot-port.js";
+import { packagesMissing, problemsOnPage, routeOf, uiLocators, type UiCheckSpec } from "./browser-check.js";
+import { BrowserUnavailableError, createPlaywrightBrowserPort, launchAuditBrowser, type AuditScreenshot } from "./playwright-browser-port.js";
 
 /**
  * Runs the post-build completion audit against an immutable checkout of `harness/integration`:
@@ -74,7 +80,11 @@ export async function completionAudit(
     const shardInputs = await self.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
 
     const layerA = await self.runLayerAAudit(runtime, store, runId, slotPath, snapshot);
-    const layerBResult = await self.runLayerBAudit(store, runId, rawProjectKind, options);
+    const layerBResult = await self.runLayerBAudit(store, runId, rawProjectKind, options, {
+      checkoutPath: slotPath,
+      dataDir: projectDataDirOf(runtime),
+      checks: plannedUiChecks(runtime.stateDb),
+    });
     const layerCResult = await self.runLayerCAudit(
       runtime,
       store,
@@ -114,6 +124,8 @@ export async function completionAudit(
         : {}),
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
       layerB: layerBResult.summary,
+      ...(layerBResult.summary.screenshots === undefined ? {} : { screenshots: layerBResult.summary.screenshots }),
+      ...(layerBResult.summary.routesChecked === undefined ? {} : { routesChecked: layerBResult.summary.routesChecked }),
       layerC: layerCResult.summary,
     };
   } catch (error) {
@@ -428,60 +440,204 @@ export async function runLayerAAudit(
   return combineLayerA(checks);
 }
 
+export interface LayerBContext {
+  /** The clean checkout of the finished build. */
+  readonly checkoutPath: string;
+  /** The project's data folder: screenshots are kept there. */
+  readonly dataDir: string;
+  /** The planned screen checks, run again on the finished app. */
+  readonly checks: readonly UiCheckSpec[];
+}
+
+export interface LayerBSummary {
+  readonly ran: boolean;
+  readonly skipped: boolean;
+  readonly reason: string;
+  readonly screenshots?: readonly AuditScreenshot[];
+  readonly routesChecked?: number;
+}
+
+const skipped = (reason: string): { readonly summary: LayerBSummary; readonly findings: readonly ConfirmedFinding[] } => ({
+  summary: { ran: false, skipped: true, reason },
+  findings: [],
+});
+
+const layerBFinding = (code: string, detail: string): ConfirmedFinding =>
+  makeFinding({ code, kind: "layer_b", severity: "high", detail, fixCostUnits: 1n });
+
 export async function runLayerBAudit(
   self: BuildCoordinator,
   store: FinalAuditStore,
   runId: string,
   rawProjectKind: string | null,
   options: BuildRunOptions,
-): Promise<{
-  readonly summary: { readonly ran: boolean; readonly skipped: boolean; readonly reason: string };
-  readonly findings: readonly ConfirmedFinding[];
-}> {
+  context?: LayerBContext,
+): Promise<{ readonly summary: LayerBSummary; readonly findings: readonly ConfirmedFinding[] }> {
+  void self;
   const kind = toProjectKind(rawProjectKind);
-  if (!isUiProjectKind(kind)) {
-    return {
-      summary: { ran: false, skipped: true, reason: "non-UI project" },
-      findings: [],
-    };
+  if (!isUiProjectKind(kind)) return skipped("non-UI project");
+  const given = options.finalAuditPorts;
+  if (context === undefined && (!given?.boot || !given.browser)) return skipped("no checkout to start the app from");
+  if (context !== undefined && !given?.boot) {
+    const scripts = runScriptsOf(context.checkoutPath);
+    const runnable = scripts.dev !== null || scripts.start !== null || staticRootOf(context.checkoutPath) !== null;
+    // A desktop app opens its own window; with no server to start there is no page to visit.
+    if (!runnable && rawProjectKind === "desktop_electron") return skipped("a desktop app with no web server to open");
+    // With screens planned and nothing to run, the boot below fails the build. With neither, there is nothing to look at.
+    if (!runnable && context.checks.length === 0) return skipped("the project has nothing that can be run, so no page was opened");
+    if (packagesMissing(context.checkoutPath)) return skipped("the app's packages are not installed, so it could not be started. Allow them with /build install");
   }
-  const boot = options.finalAuditPorts?.boot;
-  const browser = options.finalAuditPorts?.browser;
-  if (!boot || !browser) {
-    return {
-      summary: {
-        ran: false,
-        skipped: true,
-        reason: "no boot or browser port configured for Layer B",
-      },
-      findings: [],
-    };
+
+  const port = given?.browser === undefined && context !== undefined ? createPlaywrightBrowserPort({ screenshotDir: path.join(context.dataDir, "audit-screenshots", runId) }) : null;
+  const browser = given?.browser ?? port!;
+  const boot = given?.boot ?? createProjectAppBootPort({ worktreePath: context!.checkoutPath, stateDir: path.join(context!.dataDir, "audit-jobs") });
+  const routes = given?.routes ?? auditRoutes(context?.checkoutPath, context?.checks ?? []);
+  const findings: ConfirmedFinding[] = [];
+  try {
+    let app: BootedApp;
+    try {
+      app = await boot.boot();
+    } catch (error) {
+      const finding = layerBFinding("app-boot", `The app did not start: ${error instanceof Error ? error.message : String(error)}`);
+      store.saveCheck(runId, { id: "B:boot", passed: false, llmTokens: 0, findings: [finding] });
+      return { summary: { ran: true, skipped: false, reason: "the app did not start", routesChecked: 0, screenshots: [] }, findings: [finding] };
+    }
+    // The crawler stops what it boots; the screen checks still need the server, so it only gets to let go of it.
+    let released = false;
+    try {
+      const crawler = new LiveRouteCrawler();
+      const report = await crawler.crawl({
+        kind,
+        routes,
+        commands: [],
+        operations: [],
+        // One server serves the crawl and the screen checks, so the crawl must not stop it.
+        boot: {
+          boot: async () => ({
+            ...app,
+            stop: async () => {
+              released = true;
+            },
+            alive: () => !released && app.alive(),
+          }),
+        },
+        browser,
+        commandsExec: {
+          async exec(argv) {
+            void argv;
+            return { exitCode: 0, stdout: "", stderr: "" };
+          },
+        },
+        fixCostUnits: 1n,
+        onCheck: (check) => store.saveCheck(runId, check),
+      });
+      findings.push(...report.findings);
+      findings.push(...(await screenCheckFindings(store, runId, app.baseUrl, context?.checks ?? [])));
+    } finally {
+      await app.stop();
+    }
+    if (app.alive()) findings.push(layerBFinding("leaked-process", `Leaked process ${String(app.pid)} after teardown`));
+  } catch (error) {
+    // Not being able to check is a finding too: a build nobody could look at is never reported as looked at.
+    const missing = error instanceof BrowserUnavailableError;
+    const finding = layerBFinding(missing ? "missing_playwright_chromium" : "browser-audit", error instanceof Error ? error.message : String(error));
+    store.saveCheck(runId, { id: "B:browser", passed: false, llmTokens: 0, findings: [finding] });
+    findings.push(finding);
+  } finally {
+    await port?.dispose();
   }
-  const crawler = new LiveRouteCrawler();
-  const report = await crawler.crawl({
-    kind,
-    routes: options.finalAuditPorts?.routes ?? [{ path: "/" }],
-    commands: [],
-    operations: [],
-    boot,
-    browser,
-    commandsExec: {
-      async exec(argv) {
-        void argv;
-        return { exitCode: 0, stdout: "", stderr: "" };
-      },
-    },
-    fixCostUnits: 1n,
-    onCheck: (check) => store.saveCheck(runId, check),
-  });
   return {
     summary: {
       ran: true,
       skipped: false,
-      reason: report.passed ? "all routes clean" : `${report.findings.length} route finding(s)`,
+      reason: findings.length === 0 ? "all routes clean" : `${findings.length} route finding(s)`,
+      routesChecked: routes.length,
+      screenshots: port?.screenshots() ?? [],
     },
-    findings: report.findings,
+    findings,
   };
+}
+
+/** Looks on the running app for what each planned screen check names. */
+async function screenCheckFindings(
+  store: FinalAuditStore,
+  runId: string,
+  baseUrl: string | null,
+  checks: readonly UiCheckSpec[],
+): Promise<ConfirmedFinding[]> {
+  if (checks.length === 0 || baseUrl === null) return [];
+  const browser = await launchAuditBrowser();
+  const findings: ConfirmedFinding[] = [];
+  try {
+    for (const check of checks.slice(0, 30)) {
+      const problems = await problemsOnPage(browser, baseUrl, routeOf(check.entryPoint), uiLocators(check));
+      const own = problems.length === 0 ? [] : [layerBFinding("screen-check", `${check.entryPoint}: ${problems.join("; ")}`)];
+      store.saveCheck(runId, { id: `B:screen:${check.entryPoint}`, passed: own.length === 0, llmTokens: 0, findings: own });
+      findings.push(...own);
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+  return findings;
+}
+
+/** The pages the plan's UI checks name and the pages the code has, always with the front page. */
+export function auditRoutes(checkoutPath: string | undefined, checks: readonly UiCheckSpec[]): { path: string }[] {
+  const routes = new Set<string>(["/", ...checks.map((check) => routeOf(check.entryPoint))]);
+  if (checkoutPath !== undefined) for (const route of pageRoutesIn(checkoutPath)) routes.add(route);
+  // A route with a placeholder has no address to visit.
+  return [...routes].filter((route) => !/[[\]{}:*]/.test(route)).slice(0, 20).map((route) => ({ path: route }));
+}
+
+/** Next.js pages on disk: `app/**\/page.tsx` and `pages/**`. Other stacks are reached through the checks. */
+function pageRoutesIn(root: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string, segments: readonly string[], appRouter: boolean): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name === "api" || entry.name === "node_modules" || entry.name.startsWith("_") || entry.name.includes("[")) continue;
+        walk(path.join(dir, entry.name), /^\(.*\)$/.test(entry.name) ? segments : [...segments, entry.name], appRouter);
+        continue;
+      }
+      const name = /^(.*)\.(?:tsx|jsx|ts|js)$/.exec(entry.name)?.[1];
+      if (name === undefined) continue;
+      if (appRouter) {
+        if (name === "page") found.push(`/${segments.join("/")}`);
+      } else if (!name.startsWith("_") && !name.includes("[") && !/\.(?:test|spec)$/.test(name)) {
+        found.push(`/${[...segments, ...(name === "index" ? [] : [name])].join("/")}`);
+      }
+    }
+  };
+  for (const dir of ["app", "src/app"]) walk(path.join(root, dir), [], true);
+  for (const dir of ["pages", "src/pages"]) walk(path.join(root, dir), [], false);
+  return found;
+}
+
+/** The screen checks the planner wrote (visible `check` nodes whose entry point is a page or an element). */
+function plannedUiChecks(db: ProjectStateDb): UiCheckSpec[] {
+  const checks: UiCheckSpec[] = [];
+  for (const row of sqlAll(db, "SELECT fields FROM nodes WHERE kind = 'check' AND status = 'active'")) {
+    let fields: Record<string, unknown>;
+    try {
+      fields = (typeof row.fields === "string" ? JSON.parse(row.fields) : (row.fields ?? {})) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const entryPoint = typeof fields.entry_point === "string" ? fields.entry_point : "";
+    if (fields.kind !== "ui" || fields.sealed === true || fields.visibility === "held_back" || classifyEntryPoint(entryPoint, "browser") !== "ui_selector" || entryPoint === "") continue;
+    checks.push({
+      entryPoint,
+      assertion: typeof fields.assertion === "string" ? fields.assertion : "",
+      ...(typeof fields.expected === "string" ? { expected: fields.expected } : {}),
+    });
+  }
+  return checks;
 }
 
 export function createFinalAuditBudgetLedgerPort(

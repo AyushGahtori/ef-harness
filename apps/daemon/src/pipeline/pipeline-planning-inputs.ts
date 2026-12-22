@@ -287,6 +287,12 @@ export function buildPlanningInputs(
 
   const topologyDirs = readTopologyDirectories(arch);
   const routesByFeature = collectRoutesByFeature(arch, expandedSpec);
+  // When a web project's architecture explicitly assigns page routes to specific features, an
+  // endpoint-only helper/service feature with no screen routes of its own should stay an "api"
+  // surface instead of getting a synthetic /<slug> page fabricated during wave architecture.
+  const anyFeatureHasScreens = featureNodes.some(
+    (node) => (routesByFeature.get(node.id)?.screens.length ?? 0) > 0,
+  );
 
   const features: PlanningFeatureSpec[] =
     featureNodes.length > 0
@@ -303,13 +309,17 @@ export function buildPlanningInputs(
           const screenPaths = featureRoutes?.screens ?? [];
           const writePaths = buildFeatureWritePaths(slug, topologyDirs);
           const names = readFeatureRouteNames(node.fields);
+          const featureSurface: PlanningFeatureSpec["surface"] =
+            surface === "web" && anyFeatureHasScreens && screenPaths.length === 0 && endpoints.length > 0
+              ? "api"
+              : surface;
           return {
             id: node.id,
             slug,
             title: node.title,
             dependsOn: dependsMap.get(node.id) ?? [],
             verticalSlice: rootFeatureIds.size > 0 ? rootFeatureIds.has(node.id) : index === 0,
-            surface,
+            surface: featureSurface,
             ...(endpoints.length > 0 ? { endpoints } : {}),
             ...(screenPaths.length > 0 ? { routeHints: screenPaths } : {}),
             ...(names.length > 0 ? { names } : {}),
@@ -337,17 +347,31 @@ export function buildPlanningInputs(
   const archReqs = buildArchitectureRequirements(expandedSpec, negativeConstraints);
   const requirements: PlanningRequirementSpec[] = archReqs.map((req, index) => {
     const featureId = ownerByReq.get(req.id) ?? features[index % features.length]!.id;
-    const featSlug =
-      features.find((f) => f.id === featureId)?.slug ?? defaultFeature.slug ?? "core";
+    const ownerFeature = features.find((f) => f.id === featureId);
+    const featSlug = ownerFeature?.slug ?? defaultFeature.slug ?? "core";
+    const featSurface = ownerFeature?.surface ?? surface;
+    const apiEntry = ownerFeature?.endpoints?.[0]
+      ? `${ownerFeature.endpoints[0].method} ${ownerFeature.endpoints[0].path}`
+      : `GET /api/${featSlug}`;
     return {
       id: req.id,
       featureId,
       title: req.title,
       ears: req.text,
       oracleSketch: `Verify ${req.title} succeeds under ${req.id}.`,
-      touches: expandedSpec.touches.length > 0 ? [...expandedSpec.touches] : ["interactive_ui"],
-      kind: surface === "cli" || surface === "api" ? "api" : "ui",
-      entryPoint: surface === "cli" ? `cli:${featSlug}` : `role=main[name=${featSlug}]`,
+      touches:
+        featSurface === "api"
+          ? ["route"]
+          : expandedSpec.touches.length > 0
+            ? [...expandedSpec.touches]
+            : ["interactive_ui"],
+      kind: featSurface === "cli" || featSurface === "api" ? "api" : "ui",
+      entryPoint:
+        featSurface === "cli"
+          ? `cli:${featSlug}`
+          : featSurface === "api"
+            ? apiEntry
+            : `role=main[name=${featSlug}]`,
       // Each requirement becomes its own leaf task, so each one needs its own file: sibling leaves
       // that share a write scope are rejected by the feature planner's collision policy.
       files: [`src/${featSlug}/${requirementFileToken(req.id)}.ts`],
@@ -358,15 +382,29 @@ export function buildPlanningInputs(
   for (const feature of features) {
     if (!requirements.some((r) => r.featureId === feature.id)) {
       const slug = feature.slug ?? "core";
+      const featSurface = feature.surface ?? surface;
+      const apiEntry = feature.endpoints?.[0]
+        ? `${feature.endpoints[0].method} ${feature.endpoints[0].path}`
+        : `GET /api/${slug}`;
       requirements.push({
         id: `REQ-${feature.id}`,
         featureId: feature.id,
         title: `${feature.title} primary behavior`,
         ears: `When ${feature.title} is invoked, the system shall complete the operation and surface status.`,
         oracleSketch: `Verify ${feature.title} primary behavior passes.`,
-        touches: expandedSpec.touches.length > 0 ? [...expandedSpec.touches] : ["interactive_ui"],
-        kind: surface === "cli" || surface === "api" ? "api" : "ui",
-        entryPoint: surface === "cli" ? `cli:${slug}` : `role=main[name=${slug}]`,
+        touches:
+          featSurface === "api"
+            ? ["route"]
+            : expandedSpec.touches.length > 0
+              ? [...expandedSpec.touches]
+              : ["interactive_ui"],
+        kind: featSurface === "cli" || featSurface === "api" ? "api" : "ui",
+        entryPoint:
+          featSurface === "cli"
+            ? `cli:${slug}`
+            : featSurface === "api"
+              ? apiEntry
+              : `role=main[name=${slug}]`,
         files: [`src/${slug}/index.ts`],
       });
     }
@@ -460,8 +498,12 @@ function collectRoutesByFeature(
     const isApi = /api_route|http_route|endpoint/i.test(kind) || /^\/?api\b/i.test(cleaned);
     if (isApi) {
       if (!bucket.endpoints.includes(cleaned)) bucket.endpoints.push(cleaned);
-    } else if (!bucket.screens.includes(cleaned)) {
-      bucket.screens.push(cleaned);
+    } else {
+      // Hash-style SPA routes (`#/list`, `#/about`) are valid UI routes; normalize to `/list` so
+      // ScreenSpecGenerator (`screens[].route must be a path starting with /`) accepts them.
+      const normalizedScreen = cleaned.replace(/^#/, "").split(/\s+/)[0] ?? "";
+      const screenPath = normalizedScreen.startsWith("/") ? normalizedScreen : `/${normalizedScreen}`;
+      if (screenPath.length > 0 && !bucket.screens.includes(screenPath)) bucket.screens.push(screenPath);
     }
   };
 
@@ -668,7 +710,12 @@ function realHttpRoute(fields: Record<string, unknown>, schemaText: string): str
     )
       return record.value;
   }
-  if (typeof fields.route === "string" && fields.route.startsWith("/")) return fields.route;
+  if (typeof fields.route === "string") {
+    const trimmed = fields.route.trim();
+    if (trimmed.startsWith("/")) return trimmed;
+    const routeMatch = trimmed.match(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S+)$/i);
+    if (routeMatch?.[1]) return routeMatch[1];
+  }
   const match = schemaText.match(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+(\/\S+)/);
   return match?.[1] ?? "";
 }

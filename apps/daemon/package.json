@@ -42,7 +42,8 @@
     "@ef-harness/spec-expansion": "workspace:*",
     "@ef-harness/steering": "workspace:*",
     "@ef-harness/verifier": "workspace:*",
-    "@ef-harness/worker-loop": "workspace:*"
+    "@ef-harness/worker-loop": "workspace:*",
+    "playwright": "^1.55.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -38,7 +38,7 @@ export function compileWorkerBrief(input: {
       goal: task.goal,
       files: task.files,
     },
-    groupMapFrom(input.memberIdsByGroupId, input.plan.featureId),
+    groupMapFrom(input.memberIdsByGroupId, input.plan.requirementGroups, input.plan.featureId),
     catalogFrom(
       [
         ...(input.members ?? []),
@@ -51,6 +51,7 @@ export function compileWorkerBrief(input: {
           title: requirement.title,
         })),
       ],
+      input.plan.requirementGroups,
       input.plan.featureId,
       task.requirementIds,
     ),

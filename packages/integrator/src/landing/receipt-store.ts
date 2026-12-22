@@ -51,7 +51,8 @@ export function getLandingReceipt(landingId: string): LandingReceipt | undefined
   );
 }
 
-export function getLatestLandingReceiptForBranch(branch: string): LandingReceipt | undefined {
+export function getLatestLandingReceiptForBranch(branch: string, stateFile?: string): LandingReceipt | undefined {
+  if (stateFile !== undefined) bindLandingReceiptState(stateFile);
   if (!boundStateFile) return undefined;
   return readReceipt(
     `SELECT landing_id, target_branch, pre_land_sha, landed_sha, safety_ref, strategy,

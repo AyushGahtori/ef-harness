@@ -1,5 +1,6 @@
 // covers: AREA-BOOT — a harnessd that cannot start (or exits non-zero) says why in logs/harnessd.jsonl, names the daemon that holds the pipe, and gives back the lock it took
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -77,12 +78,21 @@ describe("the final non-zero exit line carries the reason", () => {
 describe("a daemon whose start fails", () => {
   it("gives back the daemon.lock it took, so a dead owner's lock never hides the daemon that still holds the pipe", async () => {
     const profile = path.join(dir, "profile");
-    fs.mkdirSync(path.join(profile, "global.db"), { recursive: true });
-    const daemon = createHarnessDaemon(optionsFromEnv({ EF_HARNESS_PROFILE: profile, EF_HARNESS_PIPE: "\\\\.\\pipe\\efharness-startup-failure-test" }));
-    await expect(daemon.start()).rejects.toThrow();
-    expect(fs.existsSync(path.join(profile, "daemon.lock"))).toBe(false);
-    expect(fs.existsSync(path.join(profile, "harnessd.ready.json"))).toBe(false);
-  }, 30_000);
+    // Another server holds the pipe, as a daemon that is still running would.
+    const pipe = `\\\\.\\pipe\\efharness-startup-failure-test-${String(process.pid)}`;
+    const holder = net.createServer();
+    await new Promise<void>((resolve, reject) => holder.once("error", reject).listen(pipe, resolve));
+    const daemon = createHarnessDaemon(optionsFromEnv({ EF_HARNESS_PROFILE: profile, EF_HARNESS_PIPE: pipe }));
+    try {
+      await expect(daemon.start()).rejects.toThrow();
+      expect(fs.existsSync(path.join(profile, "daemon.lock"))).toBe(false);
+      expect(fs.existsSync(path.join(profile, "harnessd.ready.json"))).toBe(false);
+    } finally {
+      // A real process exits here; in the test its open databases must be closed before the folder is removed.
+      await daemon.shutdown("test");
+      await new Promise<void>((resolve) => holder.close(() => resolve()));
+    }
+  }, 60_000);
 });
 
 describe("reportMainFailure (main() rejected)", () => {

@@ -27,3 +27,8 @@ coverage/
 ef-harness/
 packages/governor/prebuilt/
 P/harnessd-spawn.lock
+
+# The desktop app (OpenCode with EF changes) is source here: its own .gitignore files decide what is skipped.
+!opencode/**
+opencode/**/node_modules/
+opencode/packages/desktop/resources/ef-cli*

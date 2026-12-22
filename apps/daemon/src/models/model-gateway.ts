@@ -82,6 +82,21 @@ import {
   readNewestEnabledProviderKey,
   type ConnectionKeyContext,
 } from "../connections/usage-and-keys.js";
+import { CLI_COMMAND_CATALOG, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
+import { runCliTurn, CliTurnError } from "../connections/cli-structured-turn.js";
+import {
+  NativeOAuthTurnError,
+  runGitHubCopilotTurn,
+  runLocalRuntimeTurn,
+  runOpenAiSiwcTurn,
+  type NativeTurnMessage,
+} from "../connections/native-oauth-turn.js";
+import {
+  isSubscriptionCliId,
+  readConnectionRouting,
+  resolveEffectiveRouteForRole,
+  type RouteTarget,
+} from "../connections/routing-settings.js";
 
 export const DEFAULT_PROJECT_BUDGET_CAP_MICRO_USD = 10_000_000;
 export const DEFAULT_CALL_RESERVATION_MICRO_USD = 1_000;
@@ -114,6 +129,13 @@ export class ModelGatewayError extends Error {
     super(message);
     this.name = "ModelGatewayError";
     this.code = code;
+  }
+}
+
+/** The model ended its turn with no answer text. `truncated`: its output limit ran out first. */
+export class EmptyReplyError extends ModelGatewayError {
+  constructor(readonly truncated: boolean, message = "The provider returned an empty reply.") {
+    super(message, "provider_error");
   }
 }
 
@@ -802,7 +824,12 @@ export class ModelGateway {
 
   async discoveryModels(): Promise<DiscoveryPromptModels> {
     if (!this.overrideAdapters.discoveryPrimary || !this.overrideAdapters.discoveryStrongerReviewer) {
-      await this.resolveCredentials();
+      const configured = this.resolveConfiguredRouteForRole("discoveryPrimary");
+      if (!configured || configured.kind === "api") {
+        await this.resolveCredentials(
+          configured?.kind === "api" ? (configured.id as ApiKeyProviderId) : undefined,
+        );
+      }
     }
     return {
       primary: this.adapterForRole("discoveryPrimary"),
@@ -976,13 +1003,42 @@ export class ModelGateway {
         });
         return;
       }
-      const creds = await this.resolveCredentials();
+      const configuredRoute = this.resolveConfiguredRouteForRole(role);
+      if (configuredRoute && (configuredRoute.kind === "cli" || configuredRoute.kind === "oauth" || configuredRoute.kind === "local")) {
+        const promptVersion = promptVersionId(ROLE_PROMPT_ENTRIES[role]);
+        const syntheticInput: GatewayTurnInput = {
+          systemPrompt: [request.prefix.zone1, request.prefix.zone2].filter((s) => s.trim().length > 0).join("\n\n"),
+          messages: request.messages,
+          expectJson: request.expectJson === true,
+          ...(request.responseSchema !== undefined ? { responseSchema: request.responseSchema } : {}),
+          ...(request.reasoningEffort !== undefined ? { reasoningEffort: request.reasoningEffort } : {}),
+          ...(options?.signal ? { signal: options.signal } : {}),
+        };
+        const result =
+          configuredRoute.kind === "cli"
+            ? await this.completeRoleTurnViaCli(role, syntheticInput, syntheticInput, configuredRoute, promptVersion, options?.signal ?? new AbortController().signal)
+            : await this.completeRoleTurnViaNativeBackend(role, syntheticInput, syntheticInput, configuredRoute, promptVersion, options?.signal ?? new AbortController().signal);
+        if (result.text.length > 0) {
+          yield { type: "text_delta", text: result.text };
+        }
+        yield { type: "usage", usage: result.usage };
+        yield { type: "stop", stopReason: "end_turn" };
+        return;
+      }
+      const creds = await this.resolveCredentials(
+        configuredRoute?.kind === "api" ? (configuredRoute.id as ApiKeyProviderId) : undefined,
+      );
       redactor = options?.redactor ?? createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
 
       const protocolFamily = protocolForProvider(creds.provider);
       const route = routeForProvider(creds.provider);
-      const model = request.model.trim().length > 0 ? request.model : this.modelForRole(creds.provider, role);
+      const model =
+        configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0
+          ? configuredRoute.model.trim()
+          : request.model.trim().length > 0
+            ? request.model
+            : this.modelForRole(creds.provider, role);
       const baseUrl = this.resolveEndpointBaseUrl(creds, options?.baseUrl);
       const adapter = createWorkerAdapter(protocolFamily);
 
@@ -1108,10 +1164,7 @@ export class ModelGateway {
       outcome: empty ? "empty_content" : jsonError ? "invalid_json" : "ok",
     });
     if ((empty || jsonError) && (input.expectJson || input.responseSchema) && !input.allowUnparsedJson && !parsed) {
-      throw new ModelGatewayError(
-        empty ? "The provider returned an empty reply." : "Model output was not a valid JSON object.",
-        empty ? "provider_error" : "invalid_json",
-      );
+      throw empty ? new EmptyReplyError(false) : new ModelGatewayError("Model output was not a valid JSON object.", "invalid_json");
     }
     return {
       role,
@@ -1210,7 +1263,22 @@ export class ModelGateway {
     return { ...layout, snapshot: resolution.snapshot, deltas: resolution.deltas };
   }
 
+  /**
+   * One role turn. A model that finishes normally with no answer text is asked once more: DeepSeek sometimes spends the
+   * whole reply on reasoning and sends nothing. A reply cut off by the output limit is not repeated. Each try is
+   * reserved, metered and logged as its own call.
+   */
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
+    try {
+      return await this.completeRoleTurnOnce(role, rawInput);
+    } catch (error) {
+      if (!(error instanceof EmptyReplyError) || error.truncated || rawInput.signal?.aborted) throw error;
+      this.onLog?.("warn", "model.empty_reply.retry", { projectId: this.activeProjectId(), role, feature: rawInput.feature ?? null });
+      return this.completeRoleTurnOnce(role, rawInput);
+    }
+  }
+
+  private async completeRoleTurnOnce(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
     const promptVersion = rawInput.promptVersion ?? promptVersionId(ROLE_PROMPT_ENTRIES[role]);
     // `input` is what scripted adapters and bookkeeping see: a caller layout is flattened to messages,
     // anything else is passed through unchanged. The tiered layout of those calls is built below,
@@ -1242,12 +1310,55 @@ export class ModelGateway {
       if (scripted) {
         return await this.completeRoleTurnFromOverride(role, input, scripted);
       }
-      const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
-      const hostModel = parseOpenCodeHostModel(roleOverride);
-      if (hostModel) {
-        return await this.completeRoleTurnViaHost(role, rawInput, input, hostModel, promptVersion, turnAbort.signal);
+      // Exclusive subscription / CLI / local / API routing from EF Center -> Connections:
+      // Only the selected backend for this role (or activeBackend) is used — never silently falls back to
+      // another provider or API key unless the user explicitly enabled `allowPaidFallback`.
+      const configuredRoute = this.resolveConfiguredRouteForRole(role);
+      const allowPaidFallback = readConnectionRouting(this.connectionsCtx?.broker).allowPaidFallback === true;
+
+      if (configuredRoute && configuredRoute.kind === "cli" && isSubscriptionCliId(configuredRoute.id)) {
+        try {
+          return await this.completeRoleTurnViaCli(role, rawInput, input, configuredRoute, promptVersion, turnAbort.signal);
+        } catch (cliErr) {
+          if (!allowPaidFallback) throw cliErr;
+          this.onLog?.("warn", "model.paid_fallback.triggered", {
+            projectId: this.activeProjectId(),
+            role,
+            from: `cli:${configuredRoute.id}`,
+            error: cliErr instanceof Error ? cliErr.message : String(cliErr),
+          });
+        }
+      } else if (configuredRoute && (configuredRoute.kind === "oauth" || configuredRoute.kind === "local")) {
+        try {
+          return await this.completeRoleTurnViaNativeBackend(
+            role,
+            rawInput,
+            input,
+            configuredRoute,
+            promptVersion,
+            turnAbort.signal,
+          );
+        } catch (nativeErr) {
+          if (!allowPaidFallback) throw nativeErr;
+          this.onLog?.("warn", "model.paid_fallback.triggered", {
+            projectId: this.activeProjectId(),
+            role,
+            from: `${configuredRoute.kind}:${configuredRoute.id}`,
+            error: nativeErr instanceof Error ? nativeErr.message : String(nativeErr),
+          });
+        }
+      } else if (!configuredRoute) {
+        const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
+        const hostModel = parseOpenCodeHostModel(roleOverride);
+        if (hostModel) {
+          return await this.completeRoleTurnViaHost(role, rawInput, input, hostModel, promptVersion, turnAbort.signal);
+        }
       }
-      const creds = await this.resolveCredentials();
+
+      const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
+      const preferredApiProvider =
+        configuredRoute?.kind === "api" ? (configuredRoute.id as ApiKeyProviderId) : undefined;
+      const creds = await this.resolveCredentials(preferredApiProvider);
       const redactor = createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
 
@@ -1263,17 +1374,27 @@ export class ModelGateway {
       // Planning roles name their model by role (a session must stay on one model to keep its cache);
       // other roles let the task policy pick between flash and pro.
       const planningRole = PLANNING_GATEWAY_ROLES.has(role);
+      const configuredApiModel =
+        configuredRoute?.kind === "api" && configuredRoute.model.trim().length > 0 && configuredRoute.model !== "default"
+          ? configuredRoute.model.trim()
+          : undefined;
       const model =
-        roleOverride && roleOverride.trim().length > 0
+        configuredApiModel ??
+        (roleOverride && roleOverride.trim().length > 0
           ? roleOverride.trim()
           : resolvedPolicy && !planningRole
             ? resolvedPolicy.model
-            : this.modelForRole(creds.provider, role);
+            : this.modelForRole(creds.provider, role));
       // Planning roles carry their own effort; only a patch repair drops to the policy's low effort.
       const policyEffort =
         planningRole && input.taskProfile?.kind !== "patch_repair" ? undefined : resolvedPolicy?.reasoningEffort;
+      const configuredApiEffort =
+        configuredRoute?.kind === "api" && configuredRoute.effort
+          ? (configuredRoute.effort === "medium" ? "high" : configuredRoute.effort)
+          : undefined;
       const baseEffort =
         input.reasoningEffort ??
+        configuredApiEffort ??
         (creds.provider === "deepseek" ? this.chosenEffort(role, input.taskProfile?.kind) : undefined) ??
         policyEffort ??
         (creds.provider === "deepseek" ? defaultEffortForRole(role, input.taskProfile?.kind) : undefined);
@@ -1652,7 +1773,7 @@ export class ModelGateway {
           message,
         });
         if (empty || !input.allowUnparsedJson) {
-          throw new ModelGatewayError(message, empty ? "provider_error" : "invalid_json");
+          throw empty ? new EmptyReplyError(truncated) : new ModelGatewayError(message, "invalid_json");
         }
       }
 
@@ -1833,9 +1954,10 @@ export class ModelGateway {
 
     if (empty || jsonError) {
       const message = empty ? "The host model returned an empty reply." : (jsonError ?? "invalid JSON");
-      if (empty || !input.allowUnparsedJson) {
-        throw new ModelGatewayError(message, empty ? "provider_error" : "invalid_json");
+      if (empty) {
+        throw new EmptyReplyError(stopReason === "max_tokens" || (effectiveMaxOutputTokens !== undefined && resolvedUsage.outputTokens >= effectiveMaxOutputTokens), message);
       }
+      if (!input.allowUnparsedJson) throw new ModelGatewayError(message, "invalid_json");
     }
 
     try {
@@ -1925,14 +2047,425 @@ export class ModelGateway {
     return Math.max(0, this.capMicroUsd - this.spentMicroUsd() - this.reservedMicroUsd);
   }
 
+  private resolveConfiguredRouteForRole(role: GatewayRole): RouteTarget | null {
+    const broker = this.connectionsCtx?.broker;
+    if (!broker) return null;
+    return resolveEffectiveRouteForRole(broker, role);
+  }
+
+  private async completeRoleTurnViaNativeBackend(
+    role: GatewayRole,
+    rawInput: GatewayTurnInput,
+    input: GatewayTurnInput,
+    route: RouteTarget,
+    promptVersion: string,
+    signal: AbortSignal,
+  ): Promise<GatewayTurnResult> {
+    if (!this.connectionsCtx) {
+      throw new ModelGatewayError("No connections context is configured.", "no_provider_key");
+    }
+    const routing = readConnectionRouting(this.connectionsCtx.broker);
+    const connKey = `${route.kind}:${route.id}`;
+    const connDef = routing.connectionDefaults[connKey];
+    const model = route.model && route.model !== "default" ? route.model : (connDef?.model || (route.id === "copilot" ? "gpt-4o" : "gpt-5"));
+    const effort: ReasoningEffortLevel =
+      (input.reasoningEffort as ReasoningEffortLevel | undefined) ??
+      route.effort ??
+      connDef?.effort ??
+      "high";
+
+    const layout = this.layoutForCall(role, rawInput, 60_000);
+    const turn = layoutToTurn(layout, { check: rawInput.layout !== undefined });
+    const layoutPrefixHash = prefixHash(layout);
+    const callStartedAt = this.now();
+    const callId = crypto.randomUUID();
+    const stage = inferLiveThinkingStage(input);
+    const projectId = this.activeProjectId();
+
+    const messages: NativeTurnMessage[] = [];
+    const systemText = [turn.systemPrompt.trim(), turn.zone2.trim()].filter((s) => s.length > 0).join("\n\n");
+    if (systemText.length > 0) messages.push({ role: "system", content: systemText });
+    for (const msg of turn.messages) {
+      const content = typeof msg.text === "string" ? msg.text.trim() : "";
+      if (content.length > 0) {
+        messages.push({
+          role: msg.role === "assistant" ? "assistant" : "user",
+          content,
+        });
+      }
+    }
+
+    const displayLabel =
+      route.kind === "oauth"
+        ? route.id === "copilot"
+          ? "GitHub Copilot"
+          : "ChatGPT Plus / Pro"
+        : route.id === "ollama"
+          ? "Ollama (Local)"
+          : "LM Studio (Local)";
+
+    try {
+      this.onActivity?.({
+        type: "model.thinking.started",
+        payload: {
+          callId,
+          projectId,
+          stage,
+          role,
+          feature: input.feature ?? null,
+          label: `${displayLabel} · ${input.activityLabel?.trim() || input.feature || role}`,
+          model: `${route.id}/${model}`,
+          reasoningEffort: effort,
+          startedAt: callStartedAt,
+        },
+      });
+    } catch {
+      // Ignore activity listener errors.
+    }
+
+    try {
+      const nativeInput = {
+        model,
+        effort,
+        messages,
+        expectJson: input.expectJson === true || input.responseSchema !== undefined,
+        signal,
+        onDelta: (delta: string) => {
+          this.notifyCallProgress();
+          try {
+            this.onActivity?.(
+              {
+                type: "model.thinking.delta",
+                payload: {
+                  callId,
+                  projectId,
+                  stage,
+                  textDelta: delta,
+                  outputDelta: delta,
+                  outputChars: delta.length,
+                  elapsedMs: Math.max(0, this.now() - callStartedAt),
+                  structured: input.expectJson === true || input.responseSchema !== undefined,
+                },
+              },
+              { ephemeral: true },
+            );
+          } catch {
+            // Ignore activity listener errors.
+          }
+        },
+      };
+
+      const res =
+        route.kind === "local"
+          ? await runLocalRuntimeTurn(route.id === "lmstudio" ? "lmstudio" : "ollama", nativeInput)
+          : route.id === "copilot"
+            ? await runGitHubCopilotTurn(this.connectionsCtx, nativeInput)
+            : await runOpenAiSiwcTurn(this.connectionsCtx, nativeInput);
+
+      const resolvedUsage: TokenUsage = {
+        inputTokens: res.usage.inputTokens,
+        outputTokens: res.usage.outputTokens,
+        totalTokens: res.usage.inputTokens + res.usage.outputTokens,
+        cacheReadInputTokens: res.usage.cachedInputTokens,
+        cacheCreationInputTokens: 0,
+        reasoningTokens: res.usage.reasoningTokens,
+        costMicroUsd: 0,
+      };
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const parsed =
+        res.parsedJson && typeof res.parsedJson === "object" && !Array.isArray(res.parsedJson)
+          ? (res.parsedJson as Record<string, unknown>)
+          : undefined;
+      const gatewayProvider = toGatewayProvider(route.id === "copilot" || route.id === "openai" ? "openai" : "custom");
+
+      this.recordReceipt({
+        role,
+        provider: gatewayProvider,
+        model: `${route.id}/${res.model}`,
+        inputTokens: resolvedUsage.inputTokens,
+        outputTokens: resolvedUsage.outputTokens,
+        cachedTokens: resolvedUsage.cacheReadInputTokens,
+        reasoningTokens: resolvedUsage.reasoningTokens,
+        costMicroUsd: 0,
+        pricingSource: "estimated",
+        ...(input.feature ? { feature: input.feature } : {}),
+        ...(input.taskId ? { taskId: input.taskId } : {}),
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
+        elapsedMs,
+        outcome: "ok",
+        promptVersion,
+      });
+
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: `${route.id}/${res.model}`,
+            reasoningEffort: effort,
+            elapsedMs,
+            reasoningTokens: resolvedUsage.reasoningTokens,
+            outputTokens: resolvedUsage.outputTokens,
+            status: "completed",
+          },
+        });
+      } catch {
+        // Ignore activity listener errors.
+      }
+
+      return {
+        role,
+        provider: gatewayProvider,
+        model: `${route.id}/${res.model}`,
+        text: res.text,
+        ...(parsed ? { parsed } : {}),
+        usage: resolvedUsage,
+        costMicroUsd: 0,
+        finishReason: "stop",
+        elapsedMs,
+        ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
+        promptVersion,
+      };
+    } catch (error) {
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const message =
+        error instanceof NativeOAuthTurnError
+          ? `${error.message} (${error.hint})`
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: `${route.id}/${model}`,
+            reasoningEffort: effort,
+            elapsedMs,
+            reasoningTokens: 0,
+            outputTokens: 0,
+            status: "failed",
+            errorMessage: message,
+          },
+        });
+      } catch {
+        // Ignore activity listener errors.
+      }
+      throw new ModelGatewayError(message, "provider_error");
+    }
+  }
+
+  private async completeRoleTurnViaCli(
+    role: GatewayRole,
+    rawInput: GatewayTurnInput,
+    input: GatewayTurnInput,
+    route: RouteTarget,
+    promptVersion: string,
+    signal: AbortSignal,
+  ): Promise<GatewayTurnResult> {
+    const cliId = route.id as SubscriptionCliId;
+    const spec = CLI_COMMAND_CATALOG[cliId];
+    const broker = this.connectionsCtx?.broker;
+    const routing = readConnectionRouting(broker);
+    const connDef = routing.connectionDefaults[`cli:${cliId}`];
+    const model = route.model || connDef?.model || spec.defaultModel;
+    const effort: ReasoningEffortLevel =
+      (input.reasoningEffort as ReasoningEffortLevel | undefined) ??
+      (this.chosenEffort(role, input.taskProfile?.kind) as ReasoningEffortLevel | undefined) ??
+      route.effort ??
+      connDef?.effort ??
+      "high";
+
+    const layout = this.layoutForCall(role, rawInput, 60_000);
+    const turn = layoutToTurn(layout, { check: rawInput.layout !== undefined });
+    const layoutPrefixHash = prefixHash(layout);
+    const callStartedAt = this.now();
+    const callId = crypto.randomUUID();
+    const stage = inferLiveThinkingStage(input);
+    const projectId = this.activeProjectId();
+
+    const promptParts: string[] = [];
+    if (turn.systemPrompt.trim().length > 0) promptParts.push(turn.systemPrompt.trim());
+    if (turn.zone2.trim().length > 0) promptParts.push(turn.zone2.trim());
+    for (const msg of turn.messages) {
+      const content = typeof msg.text === "string" ? msg.text.trim() : "";
+      if (content.length > 0) promptParts.push(`[${msg.role.toUpperCase()}]\n${content}`);
+    }
+    const promptText = promptParts.join("\n\n");
+
+    try {
+      this.onActivity?.({
+        type: "model.thinking.started",
+        payload: {
+          callId,
+          projectId,
+          stage,
+          role,
+          feature: input.feature ?? null,
+          label: `${spec.displayName} · ${input.activityLabel?.trim() || input.feature || role}`,
+          model: `${cliId}/${model}`,
+          reasoningEffort: effort,
+          startedAt: callStartedAt,
+        },
+      });
+    } catch {
+      // Ignore activity listener errors.
+    }
+
+    try {
+      const cliResult = await runCliTurn({
+        cliId,
+        mode: "structured",
+        stage,
+        role,
+        prompt: promptText,
+        model,
+        effort,
+        expectJson: input.expectJson === true || input.responseSchema !== undefined,
+        ...(input.responseSchema !== undefined ? { responseSchema: input.responseSchema } : {}),
+        ...(connDef?.maxConcurrency !== undefined ? { maxConcurrency: connDef.maxConcurrency } : {}),
+        signal,
+        onProgressDelta: (delta) => {
+          this.notifyCallProgress();
+          try {
+            this.onActivity?.(
+              {
+                type: "model.thinking.delta",
+                payload: {
+                  callId,
+                  projectId,
+                  stage,
+                  textDelta: delta.textDelta,
+                  ...(delta.outputDelta !== undefined ? { outputDelta: delta.outputDelta } : {}),
+                  outputChars: delta.outputChars,
+                  elapsedMs: delta.elapsedMs,
+                  structured: input.expectJson === true || input.responseSchema !== undefined,
+                },
+              },
+              { ephemeral: true },
+            );
+          } catch {
+            // Ignore activity listener errors.
+          }
+        },
+      });
+
+      const resolvedUsage: TokenUsage = {
+        inputTokens: cliResult.usage.inputTokens,
+        outputTokens: cliResult.usage.outputTokens,
+        totalTokens: cliResult.usage.inputTokens + cliResult.usage.outputTokens,
+        cacheReadInputTokens: cliResult.usage.cachedInputTokens,
+        cacheCreationInputTokens: 0,
+        reasoningTokens: cliResult.usage.reasoningTokens,
+        costMicroUsd: 0,
+      };
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const parsed =
+        cliResult.parsedJson && typeof cliResult.parsedJson === "object" && !Array.isArray(cliResult.parsedJson)
+          ? (cliResult.parsedJson as Record<string, unknown>)
+          : undefined;
+
+      this.recordReceipt({
+        role,
+        provider: toGatewayProvider(spec.provider),
+        model: `${cliId}/${model}`,
+        inputTokens: resolvedUsage.inputTokens,
+        outputTokens: resolvedUsage.outputTokens,
+        cachedTokens: resolvedUsage.cacheReadInputTokens,
+        reasoningTokens: resolvedUsage.reasoningTokens,
+        costMicroUsd: 0,
+        pricingSource: "estimated",
+        ...(input.feature ? { feature: input.feature } : {}),
+        ...(input.taskId ? { taskId: input.taskId } : {}),
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
+        elapsedMs,
+        outcome: "ok",
+        promptVersion,
+      });
+
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: `${cliId}/${model}`,
+            reasoningEffort: effort,
+            elapsedMs,
+            reasoningTokens: resolvedUsage.reasoningTokens,
+            outputTokens: resolvedUsage.outputTokens,
+            status: "completed",
+          },
+        });
+      } catch {
+        // Ignore activity listener errors.
+      }
+
+      return {
+        role,
+        provider: toGatewayProvider(spec.provider),
+        model: `${cliId}/${model}`,
+        text: cliResult.text,
+        ...(parsed ? { parsed } : {}),
+        usage: { ...resolvedUsage, costMicroUsd: 0 },
+        costMicroUsd: 0,
+        finishReason: "stop",
+        elapsedMs,
+        ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
+        promptVersion,
+      };
+    } catch (error) {
+      const elapsedMs = Math.max(0, this.now() - callStartedAt);
+      const message = error instanceof CliTurnError ? `${error.message} (${error.hint})` : error instanceof Error ? error.message : String(error);
+      try {
+        this.onActivity?.({
+          type: "model.thinking.completed",
+          payload: {
+            callId,
+            projectId,
+            stage,
+            role,
+            feature: input.feature ?? null,
+            model: `${cliId}/${model}`,
+            reasoningEffort: effort,
+            elapsedMs,
+            reasoningTokens: 0,
+            outputTokens: 0,
+            status: "failed",
+            errorMessage: message,
+          },
+        });
+      } catch {
+        // Ignore activity listener errors.
+      }
+      throw new ModelGatewayError(message, error instanceof CliTurnError && error.failureClass === "malformed_json" ? "invalid_json" : "provider_error");
+    }
+  }
+
   routingSummary(): ModelRoutingSummary {
     // Polled by the status calls: a provider read a moment ago is reused. Model calls always read it fresh.
     const activeProvider = this.recentActiveProvider();
     const roles = this.rolesMap(activeProvider ?? "openai");
+    const routing = readConnectionRouting(this.connectionsCtx?.broker);
+    const hasConfiguredRoute =
+      routing.activeBackend !== null ||
+      Object.values(routing.roleRoutes).some((r) => r !== null && r !== undefined);
     return {
       activeProvider,
       configured:
         activeProvider !== null ||
+        hasConfiguredRoute ||
         ((this.hostAdapter?.isAvailable() ?? false) &&
           Object.values(roles).some((model) => parseOpenCodeHostModel(model) !== null)),
       roles,
@@ -2009,10 +2542,21 @@ export class ModelGateway {
    * Reads the saved provider key once. The key is not logged or stored. Callers retry a failure themselves.
    */
   probeSavedProviderKey(): Promise<void> {
-    return this.resolveCredentials().then(() => undefined);
+    const routing = readConnectionRouting(this.connectionsCtx?.broker);
+    if (
+      routing.activeBackend &&
+      (routing.activeBackend.kind === "cli" ||
+        routing.activeBackend.kind === "oauth" ||
+        routing.activeBackend.kind === "local")
+    ) {
+      return Promise.resolve();
+    }
+    const preferred =
+      routing.activeBackend?.kind === "api" ? (routing.activeBackend.id as ApiKeyProviderId) : undefined;
+    return this.resolveCredentials(preferred).then(() => undefined);
   }
 
-  private async resolveCredentials(): Promise<ProviderResolved> {
+  private async resolveCredentials(preferredProvider?: ApiKeyProviderId): Promise<ProviderResolved> {
     if (this.providerOverride) {
       if (this.providerOverride.apiKey.trim().length === 0) {
         throw new ModelGatewayError("No enabled provider key is configured.", "no_provider_key");
@@ -2026,10 +2570,12 @@ export class ModelGateway {
     if (!this.connectionsCtx) {
       throw new ModelGatewayError("No connections context is configured.", "no_provider_key");
     }
-    const saved = await readNewestEnabledProviderKey(this.connectionsCtx);
+    const saved = await readNewestEnabledProviderKey(this.connectionsCtx, preferredProvider);
     if (!saved) {
       throw new ModelGatewayError(
-        "No enabled provider key is configured in Connections.",
+        preferredProvider
+          ? `Selected API backend "${preferredProvider}" has no enabled API key in EF Center → Connections.`
+          : "No enabled provider key is configured in Settings under EF Harness.",
         "no_provider_key",
       );
     }

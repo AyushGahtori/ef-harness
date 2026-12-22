@@ -1,4 +1,12 @@
 {
+  "design-doc.role": {
+    "version": "1.0.0",
+    "sha256": "5df35b44ad9931c649560a00948e804158c315d3f85fcc7664b7c44eb780af82"
+  },
+  "design-doc.style-guide": {
+    "version": "1.1.0",
+    "sha256": "f07b949bfd1706d9997090ed3850851c2dd9cec65bfb2093a899e5abc090c940"
+  },
   "narrative-writer.role": {
     "version": "1.0.0",
     "sha256": "3e24d8e952384bbf540a7786afba802efcbab4d62ba78c8d05d4ef25fd62814c"

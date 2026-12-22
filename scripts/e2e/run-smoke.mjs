@@ -294,7 +294,11 @@ async function startDaemon(profile, suffix) {
   };
   // main() is called explicitly; importing the module does not self-start (argv[1] check).
   const code = `const m = await import(${JSON.stringify(HARNESSD)}); await m.main(process.env);`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
+  // EF_E2E_PACKAGED=<resources/harnessd> drives the service exactly as the installer ships it, on its own Node.
+  const packaged = process.env.EF_E2E_PACKAGED;
+  const node = packaged ? path.join(packaged, "node.exe") : process.execPath;
+  const entry = packaged ? [path.join(packaged, "app", "harnessd-main.js")] : ["--input-type=module", "-e", code];
+  const child = spawn(node, entry, {
     env,
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,
@@ -514,6 +518,10 @@ async function finishRun(ctx, startedAt) {
     (p) => typeof p.CommandLine === "string" && (p.CommandLine.includes(ctx.profile) || p.CommandLine.includes(ctx.suffix)),
   );
   row.leftoverProcesses = stillTree.length + byMarker.length;
+  if (row.leftoverProcesses > 0) {
+    const names = after.filter((p) => stillTree.includes(p.ProcessId) || byMarker.includes(p));
+    log(redact(`leftover: ${names.map((p) => `${p.ProcessId} ${String(p.CommandLine ?? p.Name).slice(0, 220)}`).join(" | ")}`));
+  }
   // Worktrees still registered after the daemon stopped: created during the run minus what is left.
   let leftover = 0;
   for (const f of ctx.fixtures) {
@@ -566,6 +574,8 @@ async function scenarioGreenfield(ctx) {
   await rpc(ctx.client, "plan.approveStart", { explicitStartBuildClick: true });
   ctx.row.steps.push("plan-approve-start");
   if (DRY_RUN) return;
+  // A smoke run on a machine with no sandbox tier accepts that build commands can use the network.
+  await rpc(ctx.client, "project.setSandboxOptIn", { allowNetwork: true }, BUILD_TIMEOUT_MS);
   await rpc(ctx.client, "build.start", {}, BUILD_TIMEOUT_MS);
   const board = await waitForBuildIdle(ctx, fixture, BUILD_TIMEOUT_MS);
   const accepted = acceptedCount(board);
@@ -581,10 +591,11 @@ async function scenarioBrownfield(ctx) {
   const head = git(fixture, ["rev-parse", "HEAD"]);
   ctx.fixtures.push({ dir: fixture, worktreesBefore: worktreeCount(fixture) });
   await bootDaemon(ctx);
-  const created = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Totals brownfield" }, STEP_TIMEOUT_MS);
+  // Put on the folder itself, as the app does for "read my existing code": only then is the folder read.
+  const created = await rpc(ctx.client, "project.create", { workspaceDir: fixture, title: "Totals brownfield", inPlace: true }, STEP_TIMEOUT_MS);
   const projectId = created?.project?.projectId;
   assertThat(ctx, "project.create returned a projectId", projectId);
-  // X-Ray: the daemon scans a non-empty repo on open. Wait for a brownfield/X-Ray section, then check its baseline.
+  // Wait for the X-Ray section, then check its baseline.
   const xray = await waitForXray(ctx);
   observe(ctx, "xray-section-keys", Object.keys(xray.sections));
   observe(ctx, "xray-section", xray.section);

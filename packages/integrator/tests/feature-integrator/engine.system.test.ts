@@ -1,5 +1,6 @@
 // covers: AREA-VERIFY — squashes a wired feature with EF trailers and reaches DONE only when all 7 conditions hold
 import { describe, expect, it } from "vitest";
+import { listingWiring } from "./listing-wiring.js";
 import { FeatureIntegratorEngine, INTEGRATION_REF, InMemoryFeatureLifecycle, featureRef, parseEfTrailers } from "../../src/feature-integrator/index.js";
 import type {
   FeatureIntegrationRequest,
@@ -134,7 +135,7 @@ describe("feature integrator engine (system core)", () => {
   it("squashes a wired feature with EF trailers and reaches DONE only when all 7 conditions hold", async () => {
     const prepared = await prepare("F-Menu", shopLeaves());
     try {
-      const result = await new FeatureIntegratorEngine().integrate(request(prepared, "F-Menu"));
+      const result = await new FeatureIntegratorEngine({ wiring: listingWiring() }).integrate(request(prepared, "F-Menu"));
       expect(result.status).toBe("done");
       expect(result.featureState).toBe("DONE");
       expect(result.phase).toBe("INTEGRATING");

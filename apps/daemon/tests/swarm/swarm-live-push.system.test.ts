@@ -142,7 +142,8 @@ describe("swarm events reach a connected client over the live pipe", () => {
 
     await daemon.hello();
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ef-swarm-ws-"));
-    await daemon.call("project.open", { workspaceDir: workspace });
+    // An empty folder that was never a project is created, not opened.
+    await daemon.call("project.create", { workspaceDir: workspace, title: "Swarm live" });
     const swarmFrame = firstSwarmEvent(daemon, 10_000);
     await daemon.call("chat.send", { project: "m1", target: null, text: DISCOVERY_PROMPT, clauses: [] }, "oc-swarm-live-1");
 

@@ -453,7 +453,7 @@ describe("DiscoveryController end-to-end RPCs", () => {
       workItemId: "WI-DEMO",
       questionId: leadQuestion.questionId,
       optionsVersion: rephrasedItem?.optionsVersion,
-      selectedOptionIds: [leadQuestion.options[0]?.id ?? "browse_and_match"],
+      selectedOptionIds: [leadQuestion.options[0]?.id ?? "manage_entries"],
     })) as { accepted: boolean; discovery: unknown };
     expect(answered.accepted).toBe(true);
     const afterAnswer = DiscoverySnapshotSectionSchema.parse(answered.discovery);

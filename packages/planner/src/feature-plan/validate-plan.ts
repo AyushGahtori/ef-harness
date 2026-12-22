@@ -162,7 +162,10 @@ function coversRequirement(check: PlannedCheck, requirementId: string, taskExpor
   if (!check.requirementIds.includes(requirementId)) return false;
   const entry = classifyJourneyEntry(check.entryPoint, check.exportName ?? null);
   if (entry.kind === "api" || entry.kind === "page") return true;
-  return taskExports.includes(check.entryPoint.trim());
+  return (
+    taskExports.includes(check.entryPoint.trim()) ||
+    (typeof check.exportName === "string" && taskExports.includes(check.exportName.trim()))
+  );
 }
 
 function assertTouches(task: PlannedTask): void {
@@ -183,7 +186,8 @@ function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
       context.contracts,
     );
     if (known) writeAssertion(check, dropUnknownResponseReads(check.example.assertion, known));
-    assertCheckClean(check);
+    const taskPublicPaths = [...new Set([...task.files, ...task.writeScope])];
+    assertCheckClean(check, taskPublicPaths);
     const issue = fieldBindIssue(
       {
         checkId: check.id,
@@ -199,7 +203,7 @@ function assertVisibleChecks(task: PlannedTask, context: PlanContext): void {
   }
 }
 
-function assertCheckClean(check: PlannedCheck): void {
+function assertCheckClean(check: PlannedCheck, publicPaths: readonly string[] = []): void {
   if (expectsProse(check.example.expected)) {
     throw new FeaturePlanError(
       "check_expected_prose",
@@ -207,13 +211,16 @@ function assertCheckClean(check: PlannedCheck): void {
       { checkId: check.id },
     );
   }
-  const issues = lintOracleCase({
-    assertion: check.example.assertion,
-    input: check.example.input,
-    expected: check.example.expected,
-    entryPoint: check.entryPoint,
-    kind: check.kind,
-  });
+  const issues = lintOracleCase(
+    {
+      assertion: check.example.assertion,
+      input: check.example.input,
+      expected: check.example.expected,
+      entryPoint: check.entryPoint,
+      kind: check.kind,
+    },
+    publicPaths,
+  );
   if (issues.length > 0) {
     throw new FeaturePlanError("weak_visible_check", `Visible check ${check.id} failed the oracle lint`, {
       checkId: check.id,

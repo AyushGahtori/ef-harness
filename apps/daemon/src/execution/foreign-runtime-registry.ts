@@ -10,6 +10,7 @@ import {
 } from "@ef-harness/runtime-adapters";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
 import { PermissionRelay, type PermissionCard } from "./permission-relay.js";
+import { runCliTurn } from "../connections/cli-structured-turn.js";
 
 export const FOREIGN_RUNTIME_KEYS = [
   "opencode",
@@ -451,8 +452,30 @@ export async function dispatchForeignRuntimeAttempt(
   }
 
   if (input.runtime === "copilot") {
-    throw new Error("Copilot SDK client is not configured for live coding dispatch.");
+    const result = await runCliTurn({
+      cliId: "copilot",
+      mode: "worker",
+      stage: "coding",
+      role: "worker",
+      prompt: `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop.`,
+      model: input.connection.model,
+      cwd: input.worktreePath,
+      envOverrides: input.connection.apiKey ? { GH_TOKEN: input.connection.apiKey } : undefined,
+      extraSecrets: input.connection.apiKey ? [input.connection.apiKey] : undefined,
+    });
+    return { sessionId: result.runId, mode: "wrapped", pid: 0 };
   }
 
-  throw new Error("Cursor SDK client is not configured for live coding dispatch.");
+  const result = await runCliTurn({
+    cliId: "cursor",
+    mode: "worker",
+    stage: "coding",
+    role: "worker",
+    prompt: `${input.brief}\n\nWrite scope: ${input.writeScope.join(", ")}. Edit only files within the write scope, then stop.`,
+    model: input.connection.model,
+    cwd: input.worktreePath,
+    envOverrides: input.connection.apiKey ? { CURSOR_API_KEY: input.connection.apiKey } : undefined,
+    extraSecrets: input.connection.apiKey ? [input.connection.apiKey] : undefined,
+  });
+  return { sessionId: result.runId, mode: "wrapped", pid: 0 };
 }

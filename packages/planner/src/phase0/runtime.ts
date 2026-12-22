@@ -108,7 +108,7 @@ export async function createPhase0Stack(options: Phase0StackOptions): Promise<Ph
       closed = true;
       inner.close();
       await testEnv.dispose();
-      await repo.removeRegisteredWorktrees();
+      await repo.removeRegisteredWorktrees(options.slotsRoot);
       store.close();
       await fs.rm(options.slotsRoot, { recursive: true, force: true });
     },

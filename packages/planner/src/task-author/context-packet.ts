@@ -2,6 +2,7 @@ import {
   catalogFrom,
   focusRequirements,
   groupMapFrom,
+  withoutGroupIds,
   type RequirementGroupMember,
 } from "../feature-plan/requirement-groups.js";
 import { RULE_CATALOG, matchingRules } from "../slicer/rules.js";
@@ -147,8 +148,32 @@ export const ALWAYS_CITABLE = ["arch:conventions", "arch:topology"] as const;
 
 type FocusedMust = readonly { readonly id: string; readonly text: string }[];
 
-function shownTask(world: AuthorWorld, task: AuthorTask): { task: AuthorTask; must: FocusedMust; other: string | null } {
-  const map = groupMapFrom(world.memberIdsByGroupId, task.featureId);
+/**
+ * Prose as a model may read it. It never sees a planner group id or the spec's `not_applicable` token: it would
+ * repeat either one, and the validator rejects an answer that does. Ids are not prose and are never passed here.
+ */
+function readable(text: string): string {
+  return withoutGroupIds(text).replace(/\bnot_applicable\b/g, "does not apply");
+}
+
+function readableTask(task: AuthorTask): AuthorTask {
+  return {
+    ...task,
+    title: readable(task.title),
+    goal: readable(task.goal),
+    behaviors: task.behaviors.map(readable),
+    checks: task.checks.map((check) => ({
+      ...check,
+      input: readable(check.input),
+      expected: readable(check.expected),
+      assertion: readable(check.assertion),
+    })),
+  };
+}
+
+function shownTask(world: AuthorWorld, raw: AuthorTask): { task: AuthorTask; must: FocusedMust; other: string | null } {
+  const task = readableTask(raw);
+  const map = groupMapFrom(world.memberIdsByGroupId);
   const focused = focusRequirements(
     {
       featureId: task.featureId,
@@ -160,12 +185,12 @@ function shownTask(world: AuthorWorld, task: AuthorTask): { task: AuthorTask; mu
       files: task.files,
     },
     map,
-    catalogFrom(world.requirementMembers, task.featureId, task.requirementIds),
+    catalogFrom(world.requirementMembers),
   );
   if (!focused.grouped) return { task, must: [], other: null };
   return {
     task: { ...task, requirementIds: focused.ids },
-    must: focused.must,
+    must: focused.must.map((item) => ({ id: item.id, text: readable(item.text) })),
     other: focused.other,
   };
 }
@@ -247,6 +272,6 @@ export function knownSourceIds(world: AuthorWorld): Set<string> {
     ...world.entities.map((entity) => entity.id),
     ...world.tasks.flatMap((task) => task.requirementIds),
     ...(world.requirementMembers ?? []).map((member) => member.id),
-    ...[...groupMapFrom(world.memberIdsByGroupId, undefined).values()].flat(),
+    ...[...groupMapFrom(world.memberIdsByGroupId).values()].flat(),
   ]);
 }

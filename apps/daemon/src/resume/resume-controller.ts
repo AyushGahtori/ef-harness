@@ -10,6 +10,35 @@ import {
   type DevResumeSummary,
   type ResumeStage,
 } from "./checkpoint-store.js";
+import {
+  analyzeProjectContinuation,
+  type ContinuationAuditReport,
+  type ContinuationStrategy,
+} from "./continuation-analyzer.js";
+
+export const META_CONTINUATION_CONTEXT = "continuation_reconciliation_context" as const;
+export const META_CONTINUATION_AUDIT = "continuation_audit_last" as const;
+
+export interface ConnectivityStatus {
+  readonly online: boolean;
+  readonly localOnly: boolean;
+  readonly backendLabel: string;
+}
+
+export interface ResumeControllerHooks {
+  readonly checkConnectivity?: () => Promise<ConnectivityStatus>;
+  readonly onProgress?: (stage: string, text: string) => void;
+}
+
+export interface ProjectContinueResult {
+  readonly ok: boolean;
+  readonly started: boolean;
+  readonly offline?: boolean;
+  readonly strategy: ContinuationStrategy;
+  readonly nextStage: ResumeStage;
+  readonly audit: ContinuationAuditReport | null;
+  readonly message: string;
+}
 
 export interface DevResumeResult {
   readonly resumed: boolean;
@@ -27,6 +56,7 @@ export class ResumeController {
     private readonly projectRuntime: ProjectRuntimeManager,
     private readonly pipeline: PipelineOrchestrator,
     private readonly build: BuildCoordinator,
+    private readonly hooks: ResumeControllerHooks = {},
   ) {}
 
   summary(inFlightActive = false): DevResumeSummary | null {
@@ -115,6 +145,246 @@ export class ResumeController {
     const runtime = this.projectRuntime.activeProject();
     if (!runtime) return;
     clearCheckpoint(path.dirname(runtime.stateDbPath), runtime.workItemId, fromStage);
+  }
+
+  /** Fast, zero-token continuation audit across architecture, planning, and workspace code. */
+  auditContinuation(): ContinuationAuditReport | null {
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) return null;
+    return analyzeProjectContinuation({
+      projectId: runtime.projectId,
+      workItemId: runtime.workItemId,
+      title: runtime.title,
+      phase: runtime.phase,
+      workspaceDir: runtime.workspaceDir,
+      stateDbPath: runtime.stateDbPath,
+      stateDb: runtime.stateDb,
+    });
+  }
+
+  /**
+   * Intelligent project continuation entry point ("Continue this project"):
+   * 1. Runs token-efficient zero-LLM audit of architecture, plan, tasks, and workspace code.
+   * 2. Persists a compact (<2.5 KB) reconciliation brief in `state.db` so downstream architecture,
+   *    planning, and chat agents know exact percentages, code<->architecture mappings, and gaps.
+   * 3. Automatically routes to the minimal missing stage:
+   *    - 0% architecture -> runs full architecture + planning (or discovery if no decisions yet)
+   *    - 1-99% partial architecture / unmapped code -> maps code<->architecture and finishes ONLY missing gaps
+   *    - 100% architecture + <100% planning -> reuses locked architecture and finishes missing feature plans/tasks
+   *    - 100% architecture + 100% planning + <100% code -> restores context & resets interrupted tasks (never re-architects)
+   *    - 100% across all -> restores context cleanly for follow-up requests
+   */
+  async continueProject(options: {
+    readonly execute?: boolean;
+    readonly autoStartBuild?: boolean;
+  } = {}): Promise<ProjectContinueResult> {
+    const runtime = this.projectRuntime.activeProject();
+    if (!runtime) {
+      return {
+        ok: false,
+        started: false,
+        strategy: "full_architecture",
+        nextStage: "discovery",
+        audit: null,
+        message: "No active project is open in this folder.",
+      };
+    }
+
+    this.hooks.onProgress?.("architecture", `Auditing "${runtime.title}" workspace, architecture, plans, and code...`);
+    const audit = this.auditContinuation()!;
+    if (runtime.stateDb.mode !== "readonly") {
+      try {
+        runtime.stateDb.setMeta(META_CONTINUATION_CONTEXT, audit.contextBrief);
+        runtime.stateDb.setMeta(META_CONTINUATION_AUDIT, JSON.stringify(audit));
+      } catch {
+        // Non-fatal if metadata write fails under contention
+      }
+    }
+
+    const detailBullets: string[] = [
+      `• Architecture: ${audit.architecturePct}% (${audit.stats.archFeatureNodes} features, ${audit.stats.archContractNodes} contracts, skeleton ${audit.stats.skeletonLocked ? "locked" : "unlocked"}, ARCHITECTURE.md ${audit.stats.hasArchitectureMd ? "present" : "missing"})`,
+      `• Planning: ${audit.planningPct}% (${audit.stats.plannedFeatures} feature plans, ${audit.stats.plannedTasks} tasks, ${audit.stats.taskBriefsOnDisk} briefs on disk)`,
+      `• Code mapping: ${audit.codePct}% (${audit.codeMapping.totalCodeFiles} source files — ${audit.codeMapping.existingPlannedFiles.length} mapped, ${audit.codeMapping.unmappedCodeFiles.length} unmapped, ${audit.codeMapping.missingPlannedFiles.length} planned remaining)`,
+    ];
+    if (audit.codeMapping.unmappedSubsystems.length > 0) {
+      detailBullets.push(`• Unmapped code subsystems: ${audit.codeMapping.unmappedSubsystems.slice(0, 6).join(", ")}`);
+    }
+    if (audit.architectureGaps.length > 0) {
+      detailBullets.push(`• Architecture gaps: ${audit.architectureGaps.join("; ")}`);
+    }
+    if (audit.planningGaps.length > 0) {
+      detailBullets.push(`• Planning gaps: ${audit.planningGaps.join("; ")}`);
+    }
+    const auditReportBlock = detailBullets.join("\n");
+    this.hooks.onProgress?.(
+      audit.strategy === "continue_planning" ? "planning" : "architecture",
+      `Audit complete: Architecture ${audit.architecturePct}% · Plan ${audit.planningPct}% · Code ${audit.codePct}% (${audit.codeMapping.existingPlannedFiles.length} mapped, ${audit.codeMapping.unmappedCodeFiles.length} unmapped).`,
+    );
+
+    const execute = options.execute !== false;
+    if (this.pipeline.isRunning() || this.build.isRunning) {
+      return {
+        ok: true,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: this.build.isRunning ? "coding" : "planning",
+        audit,
+        message: `${audit.summaryLine}\n${auditReportBlock}\n\nA run is already in progress — context has been synced.`,
+      };
+    }
+
+    if (!execute) {
+      return {
+        ok: true,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: audit.strategy === "continue_coding" || audit.strategy === "verify_and_maintain" ? "plan_preview" : "architecture",
+        audit,
+        message: `${audit.summaryLine}\n${auditReportBlock}`,
+      };
+    }
+
+    // Connectivity preflight: local models (Ollama / LM Studio) work offline, but cloud providers cannot run without internet.
+    if (this.hooks.checkConnectivity) {
+      const conn = await this.hooks.checkConnectivity().catch(() => ({
+        online: true,
+        localOnly: false,
+        backendLabel: "active provider",
+      }));
+      if (!conn.online && !conn.localOnly) {
+        const offlineMsg = [
+          `Offline detected: your active cloud model (${conn.backendLabel}) cannot be reached without an internet connection.`,
+          `Reconnect to the internet, or switch to a local model (Ollama / LM Studio) in EF Center → Connections to work offline.`,
+          ``,
+          `Local workspace scan only (no cloud model called):`,
+          auditReportBlock,
+        ].join("\n");
+        this.hooks.onProgress?.("architecture", `Paused: no internet connection for cloud model (${conn.backendLabel}).`);
+        return {
+          ok: false,
+          started: false,
+          offline: true,
+          strategy: audit.strategy,
+          nextStage: audit.strategy === "continue_coding" || audit.strategy === "verify_and_maintain" ? "plan_preview" : "architecture",
+          audit,
+          message: offlineMsg,
+        };
+      }
+    }
+
+    if (runtime.stateDb.mode === "readonly") {
+      return {
+        ok: false,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: "discovery",
+        audit,
+        message: `${audit.summaryLine} Project database is read-only right now; retry the lock to continue.`,
+      };
+    }
+
+    // Strategy 1 & 2: Missing (0%) or Partial (1-99% / unmapped code) architecture
+    if (audit.strategy === "full_architecture" || audit.strategy === "complete_partial_architecture") {
+      if (audit.stats.settledDecisions === 0) {
+        healDiscoveryCache(runtime.stateDb);
+        return {
+          ok: true,
+          started: false,
+          strategy: audit.strategy,
+          nextStage: "discovery",
+          audit,
+          message:
+            audit.codeMapping.totalCodeFiles > 0
+              ? `Loaded ${audit.codeMapping.totalCodeFiles} existing code file(s) across [${audit.codeMapping.unmappedSubsystems.slice(0, 5).join(", ")}] into context.\n${auditReportBlock}\n\nTell me what you want to build or change and I'll map the architecture to your code first.`
+              : `Project context loaded.\n${auditReportBlock}\n\nTell me what you want to build so discovery can lock the decisions and architect it.`,
+        };
+      }
+      const isPartial = audit.strategy === "complete_partial_architecture";
+      this.hooks.onProgress?.(
+        "architecture",
+        isPartial
+          ? `Preserving ${audit.stats.settledDecisions} settled decisions and completing missing architecture slices (${audit.architecturePct}% → 100%)...`
+          : `Synthesizing full architecture from ${audit.stats.settledDecisions} settled decisions...`,
+      );
+      void this.pipeline
+        .resumeFromCheckpoint({
+          useCheckpoints: true,
+          fromStage: "architecture",
+          resetFromStage: true,
+          useArchitectureDraftRepair: isPartial,
+          contextBundleInjection: audit.contextBrief,
+        })
+        .catch(() => undefined);
+      return {
+        ok: true,
+        started: true,
+        strategy: audit.strategy,
+        nextStage: "architecture",
+        audit,
+        message: isPartial
+          ? `Detected partial architecture (${audit.architecturePct}% complete${audit.codeMapping.unmappedCodeFiles.length > 0 ? `, ${audit.codeMapping.unmappedCodeFiles.length} unmapped code file(s)` : ""}). Mapping existing code to architecture and completing only the missing slices now.\n${auditReportBlock}`
+          : `Architecture is missing (0%). Starting full architecture & planning from your ${audit.stats.settledDecisions} settled decisions${audit.codeMapping.totalCodeFiles > 0 ? ` and ${audit.codeMapping.totalCodeFiles} existing code files` : ""}.\n${auditReportBlock}`,
+      };
+    }
+
+    // Strategy 3: Architecture 100%, Planning incomplete
+    if (audit.strategy === "continue_planning") {
+      this.hooks.onProgress?.(
+        "planning",
+        `Reusing locked architecture (100%) and finishing remaining feature plans (${audit.planningPct}% → 100%)...`,
+      );
+      void this.pipeline
+        .resumeFromCheckpoint({
+          useCheckpoints: true,
+          fromStage: "planning",
+          useArchitectureDraftRepair: true,
+          contextBundleInjection: audit.contextBrief,
+        })
+        .catch(() => undefined);
+      return {
+        ok: true,
+        started: true,
+        strategy: audit.strategy,
+        nextStage: "planning",
+        audit,
+        message: `Architecture is complete (100%), planning is at ${audit.planningPct}%. Reusing locked architecture and finishing only the remaining feature plans & tasks.\n${auditReportBlock}`,
+      };
+    }
+
+    // Strategy 4: Architecture 100%, Planning 100%, Code < 100%
+    if (audit.strategy === "continue_coding") {
+      const reset = resetInterruptedTasks(runtime.stateDb);
+      if (options.autoStartBuild === true || (runtime.phase === "building" && (reset.kept > 0 || reset.resetIds.length > 0))) {
+        void this.build.resumeBuild(runtime).catch(() => undefined);
+        return {
+          ok: true,
+          started: true,
+          strategy: audit.strategy,
+          nextStage: "coding",
+          audit,
+          message: `Architecture 100% · Plan 100% (${audit.stats.plannedTasks} tasks). Resuming coding build (kept ${reset.kept} done, reset ${reset.resetIds.length} interrupted).\n${auditReportBlock}`,
+        };
+      }
+      this.projectRuntime.setPhase("plan_preview");
+      return {
+        ok: true,
+        started: false,
+        strategy: audit.strategy,
+        nextStage: "plan_preview",
+        audit,
+        message: `Loaded "${runtime.title}" into context.\n${auditReportBlock}\n\nSay \`/build\` or press Resume to start coding, or tell me any changes you want first.`,
+      };
+    }
+
+    // Strategy 5: 100% complete across architecture, planning, and code
+    return {
+      ok: true,
+      started: false,
+      strategy: audit.strategy,
+      nextStage: "coding",
+      audit,
+      message: `Loaded "${runtime.title}" into context — ready for your next feature, change, or verification.\n${auditReportBlock}`,
+    };
   }
 
   private resumeDiscovery(runtime: ActiveProjectRuntime): DevResumeResult {

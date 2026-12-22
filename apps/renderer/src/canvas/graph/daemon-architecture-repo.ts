@@ -31,6 +31,7 @@ export interface ArchitectureCanvasViewModel {
   readonly projectId: string | null;
   readonly viewLevel: SemanticZoomLevel;
   readonly publishedAt: number | null;
+  readonly hasExistingCode?: boolean;
   readonly nodes: readonly CanonicalGraphNode[];
   readonly edges: readonly CanonicalGraphEdge[];
   readonly layout: readonly SavedLayoutPosition[];
@@ -84,6 +85,11 @@ export function parseArchitecturePayload(payload: unknown): ArchitectureCanvasVi
     projectId: readNonEmpty(revision.projectId),
     viewLevel,
     publishedAt: readNumber(revision.publishedAt),
+    ...(typeof payload.hasExistingCode === "boolean"
+      ? { hasExistingCode: payload.hasExistingCode }
+      : typeof revision.hasExistingCode === "boolean"
+        ? { hasExistingCode: revision.hasExistingCode }
+        : {}),
     nodes: parsed.map((entry) => entry.node),
     edges,
     layout: readLayout(payload.layout, parsed, nodeIds),

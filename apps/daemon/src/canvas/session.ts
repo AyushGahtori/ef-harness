@@ -108,6 +108,7 @@ export interface ArchitectureCanvasSnapshot {
   readonly revision: ArchitectureCanvasRevision | null;
   readonly layout: readonly CanvasLayoutRow[];
   readonly outline: OutlineSnapshot;
+  readonly hasExistingCode?: boolean;
 }
 
 const VALID_NODE_KINDS = new Set<string>(NODE_KINDS.map((entry) => entry.kind));
@@ -333,12 +334,236 @@ export class CanvasDaemonSession {
   }
 
   architectureSnapshot(viewLevel?: 1 | 2 | 3 | 4): ArchitectureCanvasSnapshot {
-    const revision = this.latestArchitectureRevision();
-    const level = viewLevel ?? revision?.viewLevel ?? 1;
+    const rawRevision = this.latestArchitectureRevision();
+    const level = viewLevel ?? rawRevision?.viewLevel ?? 1;
+    const hasExistingCode = this.detectExistingCode();
+    const revision = rawRevision ? this.enrichRevisionFromStateDb(rawRevision) : null;
     return {
       revision,
       layout: this.layout.loadAll(level),
       outline: this.intents.readOutline(),
+      hasExistingCode,
+    };
+  }
+
+  private detectExistingCode(): boolean {
+    try {
+      const row = this.state.writer
+        .prepare(
+          `SELECT 1 AS hit FROM nodes
+           WHERE status IN ('active', 'draft')
+             AND (
+               kind = 'brownfield_module'
+               OR json_extract(fields, '$.basis') = 'observed'
+               OR json_extract(fields, '$.layer') = 'today'
+             )
+           LIMIT 1`,
+        )
+        .get();
+      return row !== undefined && row !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  private enrichRevisionFromStateDb(base: ArchitectureCanvasRevision): ArchitectureCanvasRevision {
+    const taskStateByNodeId = new Map<string, string>();
+    const featureStates = new Map<string, string[]>();
+
+    // 1. Live build state from task_runtime (mapped identically to canvas/graph/state-db-node.ts)
+    try {
+      const runtimeRows = this.state.writer
+        .prepare(`SELECT task, feature, state FROM task_runtime`)
+        .all() as Array<{ task?: unknown; feature?: unknown; state?: unknown }>;
+      const taskFeatureRows = this.state.writer
+        .prepare(
+          `SELECT id, json_extract(fields, '$.feature') AS feature
+           FROM nodes
+           WHERE kind = 'task' AND status IN ('active', 'draft')`,
+        )
+        .all() as Array<{ id?: unknown; feature?: unknown }>;
+      const featureOfTask = new Map<string, string>();
+      for (const r of taskFeatureRows) {
+        if (typeof r.id === "string" && typeof r.feature === "string" && r.feature.length > 0) {
+          featureOfTask.set(r.id, r.feature);
+        }
+      }
+      // Also check implements edges (task -> feature)
+      const implRows = this.state.writer
+        .prepare(`SELECT src, dst FROM edges WHERE type = 'implements' AND valid_to_rev IS NULL`)
+        .all() as Array<{ src?: unknown; dst?: unknown }>;
+      for (const e of implRows) {
+        if (typeof e.src === "string" && typeof e.dst === "string" && !featureOfTask.has(e.src)) {
+          featureOfTask.set(e.src, e.dst);
+        }
+      }
+
+      for (const row of runtimeRows) {
+        if (typeof row.task !== "string" || typeof row.state !== "string") continue;
+        taskStateByNodeId.set(row.task, row.state);
+        const feat =
+          typeof row.feature === "string" && row.feature.length > 0
+            ? row.feature
+            : featureOfTask.get(row.task);
+        if (feat) {
+          const list = featureStates.get(feat) ?? [];
+          list.push(row.state);
+          featureStates.set(feat, list);
+        }
+      }
+    } catch {
+      // Older or minimal test state DB without task_runtime
+    }
+
+    const aggregateFeatureState = (states: readonly string[]): string | null => {
+      if (states.length === 0) return null;
+      if (states.some((s) => s === "WAITING_INPUT" || s === "PARKED" || s === "ESCALATED" || s === "EXHAUSTED" || s === "HUMAN_OWNED")) {
+        return "held";
+      }
+      if (states.some((s) => s === "CODING" || s === "LEASED" || s === "STATIC_AUDIT")) {
+        return "working";
+      }
+      if (states.some((s) => s === "CLEAN_VERIFY")) {
+        return "verifying";
+      }
+      if (states.every((s) => s === "ACCEPTED" || s === "MERGED_TO_FEATURE")) {
+        return "done";
+      }
+      return "queued";
+    };
+
+    // 2. Load active/draft nodes from state.db to hydrate real basis, conflict, options, layer, and missing decisions
+    const dbNodes = new Map<
+      string,
+      { id: string; kind: string; title: string; text: string; status: string; fields: Record<string, unknown> }
+    >();
+    try {
+      const rows = this.state.writer
+        .prepare(`SELECT id, kind, title, text, status, fields FROM nodes WHERE status IN ('active', 'draft')`)
+        .all() as Array<{
+        id?: unknown;
+        kind?: unknown;
+        title?: unknown;
+        text?: unknown;
+        status?: unknown;
+        fields?: unknown;
+      }>;
+      for (const r of rows) {
+        if (typeof r.id !== "string" || typeof r.kind !== "string") continue;
+        let parsedFields: Record<string, unknown> = {};
+        if (typeof r.fields === "string" && r.fields.trim().length > 0) {
+          try {
+            const val: unknown = JSON.parse(r.fields);
+            if (val && typeof val === "object" && !Array.isArray(val)) {
+              parsedFields = val as Record<string, unknown>;
+            }
+          } catch {
+            parsedFields = {};
+          }
+        }
+        dbNodes.set(r.id, {
+          id: r.id,
+          kind: r.kind,
+          title: typeof r.title === "string" ? r.title : r.id,
+          text: typeof r.text === "string" ? r.text : "",
+          status: typeof r.status === "string" ? r.status : "active",
+          fields: parsedFields,
+        });
+      }
+    } catch {
+      // ignore if nodes table unavailable
+    }
+
+    const enrichedNodes: ArchitectureCanvasNode[] = [];
+    const presentIds = new Set<string>();
+
+    for (const node of base.nodes) {
+      presentIds.add(node.id);
+      const dbRow = dbNodes.get(node.id);
+      const mergedFields: Record<string, unknown> = {
+        ...(dbRow ? dbRow.fields : {}),
+        ...node.fields,
+      };
+      const directState = taskStateByNodeId.get(node.id);
+      const aggFeature = featureStates.get(node.id) ?? (node.featureId ? featureStates.get(node.featureId) : undefined);
+      const resolvedTaskState = directState ?? (aggFeature ? aggregateFeatureState(aggFeature) : null);
+      if (resolvedTaskState) {
+        mergedFields.task_state = resolvedTaskState;
+      }
+      if (dbRow?.status === "draft" && mergedFields.decision_status === undefined) {
+        mergedFields.decision_status = "open";
+      }
+      enrichedNodes.push({
+        ...node,
+        fields: mergedFields,
+      });
+    }
+
+    // Include real decision, conflict, and open_question nodes from state.db that were not in the published revision
+    let extraIdx = 0;
+    for (const row of dbNodes.values()) {
+      if (presentIds.has(row.id)) continue;
+      const archRole = typeof row.fields.arch_role === "string" ? row.fields.arch_role : null;
+      const isDecisionOrConflict =
+        row.kind === "decision" ||
+        row.kind === "conflict" ||
+        archRole === "open_question" ||
+        row.fields.conflict === true ||
+        row.fields.basis === "delegated" ||
+        row.fields.basis === "defaulted";
+      if (!isDecisionOrConflict) continue;
+      presentIds.add(row.id);
+      const fields: Record<string, unknown> = { ...row.fields };
+      if (row.status === "draft" && fields.decision_status === undefined) {
+        fields.decision_status = "open";
+      }
+      enrichedNodes.push({
+        id: row.id,
+        kind: row.kind,
+        title: row.title,
+        text: row.text,
+        archRole: archRole ?? (row.kind === "decision" ? "open_question" : null),
+        featureId: typeof row.fields.feature === "string" ? row.fields.feature : null,
+        knowledgeGraphNodeId: row.id,
+        viewLevel: 4,
+        x: 80 + (extraIdx % 4) * 280,
+        y: 80 + Math.floor(extraIdx / 4) * 120,
+        fields,
+      });
+      extraIdx += 1;
+    }
+
+    // 3. Preserve all real edges from state.db whose ends are present on the Canvas (never invent edges)
+    const enrichedEdges: ArchitectureCanvasEdge[] = [];
+    const seenEdges = new Set<string>();
+    const addEdge = (src: string, type: string, dst: string): void => {
+      if (!presentIds.has(src) || !presentIds.has(dst)) return;
+      const key = `${src}\u0000${type}\u0000${dst}`;
+      if (seenEdges.has(key)) return;
+      seenEdges.add(key);
+      enrichedEdges.push({ src, type, dst });
+    };
+
+    for (const edge of base.edges) {
+      addEdge(edge.src, edge.type, edge.dst);
+    }
+    try {
+      const dbEdges = this.state.writer
+        .prepare(`SELECT src, type, dst FROM edges WHERE valid_to_rev IS NULL`)
+        .all() as Array<{ src?: unknown; type?: unknown; dst?: unknown }>;
+      for (const e of dbEdges) {
+        if (typeof e.src === "string" && typeof e.type === "string" && typeof e.dst === "string") {
+          addEdge(e.src, e.type, e.dst);
+        }
+      }
+    } catch {
+      // ignore if edges table unavailable
+    }
+
+    return {
+      ...base,
+      nodes: enrichedNodes,
+      edges: enrichedEdges,
     };
   }
 

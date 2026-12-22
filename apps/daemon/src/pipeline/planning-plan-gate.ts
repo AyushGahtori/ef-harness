@@ -4,7 +4,6 @@
  */
 import {
   capabilitiesFromDecisions,
-  checkPlanCompleteness,
   type CapabilityNode,
   type CompletenessFailure,
   type FeaturePlanDocument,
@@ -19,13 +18,21 @@ import {
 import type { ParsedTask } from "@ef-harness/planner";
 
 /**
- * G1, G2, G3, G6, G7 and G8 stop the run; G4 and G5 are warnings. G3 fires only when LEAFGROUP is in a task title or write
- * scope (a stand-in), never for the planner-internal id.
+ * G1, G2, G3 and feature-owned G6 stop the run when repairable. G4, G5, G7 and G8 are warnings.
+ * G3 fires only when LEAFGROUP is in a task title or write scope (a stand-in), never for the planner-internal id.
+ *
+ * G7, G8, and any failure owned by `phase0` / `phase0-foundation` (or with no feature owner) are deliberately
+ * warnings: no feature planner or repair pass can rewrite locked architecture/phase0 rows during planning, so
+ * blocking on them would trap projects in an unrepairable `plan_incomplete` loop.
  */
-const BLOCKING_RULES: ReadonlySet<CompletenessFailure["rule"]> = new Set(["G1", "G2", "G3", "G6", "G7", "G8"]);
+const BLOCKING_RULES: ReadonlySet<CompletenessFailure["rule"]> = new Set(["G1", "G2", "G3", "G6"]);
 
 /** Owners with no feature to re-plan (architect-level risks, quality targets, operations, foundation capabilities). */
 const PHASE0_OWNERS: ReadonlySet<string> = new Set(["phase0", "phase0-foundation"]);
+
+function hasNoFeatureOwner(featureId: string): boolean {
+  return featureId.length === 0 || PHASE0_OWNERS.has(featureId);
+}
 
 /**
  * G5 for an entry point that is a bare name no task exports (not a route, not a page, not an export): a soft repair trigger.
@@ -54,10 +61,12 @@ export function splitCompleteness(
   standIn: ReadonlySet<string> = new Set(),
 ): CompletenessSplit {
   const counted = failures.filter((failure) => !(failure.rule === "G3" && standIn.has(failure.featureId)));
+  const isBlocking = (failure: CompletenessFailure): boolean =>
+    BLOCKING_RULES.has(failure.rule) && !hasNoFeatureOwner(failure.featureId);
   return {
-    blocking: counted.filter((failure) => BLOCKING_RULES.has(failure.rule)),
+    blocking: counted.filter(isBlocking),
     soft: counted.filter((failure) => isUnknownEntryPoint(failure)),
-    warnings: counted.filter((failure) => !BLOCKING_RULES.has(failure.rule) && !isUnknownEntryPoint(failure)),
+    warnings: counted.filter((failure) => !isBlocking(failure) && !isUnknownEntryPoint(failure)),
   };
 }
 
@@ -94,6 +103,7 @@ export function gateTasksOf(plans: readonly FeaturePlanDocument[]): GateTask[] {
       dependsOn: task.dependsOn,
       exports: task.exports ?? [],
       consumedExports: (task.consumes ?? []).map((consume) => consume.export),
+      behaviors: task.behaviors ?? [],
       checks: task.checks.map((check) => ({ id: check.id, entryPoint: check.entryPoint, expected: check.example.expected })),
     })),
   );
@@ -170,8 +180,11 @@ function stringListValue(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-/** The settled decisions, in the shape the capability derivation reads. */
-export function readCapabilities(db: { readonly writer: { all: (sql: string) => readonly unknown[] } }): GateCapability[] {
+/** The settled decisions, in the shape the capability derivation reads. `plannedFeatureIds` limits who may own one. */
+export function readCapabilities(
+  db: { readonly writer: { all: (sql: string) => readonly unknown[] } },
+  plannedFeatureIds?: ReadonlySet<string>,
+): GateCapability[] {
   let rows: readonly Record<string, unknown>[] = [];
   try {
     rows = db.writer.all("SELECT id, kind, status, title, text, fields FROM nodes WHERE kind = 'decision' AND status = 'active' ORDER BY id") as readonly Record<
@@ -188,7 +201,7 @@ export function readCapabilities(db: { readonly writer: { all: (sql: string) => 
     text: textValue(row.text),
     fields: parseRecord(row.fields) ?? {},
   }));
-  return capabilitiesFromDecisions(nodes);
+  return capabilitiesFromDecisions(nodes, plannedFeatureIds);
 }
 
 /**
@@ -371,6 +384,15 @@ export function completenessWarningText(rule: CompletenessFailure["rule"], count
   }
   if (rule === "G5") {
     return `${String(count)} check${plural} ${count === 1 ? "needs" : "need"} a closer look at the entry point or expected result`;
+  }
+  if (rule === "G6") {
+    return `${String(count)} project-wide capability note${plural} to review`;
+  }
+  if (rule === "G7") {
+    return `${String(count)} risk or quality target note${plural} to review`;
+  }
+  if (rule === "G8") {
+    return `${String(count)} operations note${plural} to review`;
   }
   return `${String(count)} plan note${plural} to review`;
 }

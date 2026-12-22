@@ -611,10 +611,16 @@ describe("kill -9 mid-reply on a real harnessd child", () => {
   it("kill -9 of harnessd mid-reply, then a restart, gives one complete assistant turn and no duplicates", async () => {
     const client = await PipeClient.connect(killPipe, readSessionToken(path.join(killProfile, "session.token")));
 
+    // A real daemon takes a message only for a project that is open.
+    const created = (await client.request("project.create", { workspaceDir: path.join(killProfile, "workspaces", "app"), title: "App" })) as {
+      project: { projectId: string };
+    };
+    const message = { project: created.project.projectId, target: null, text: HORSE_TINDER_PROMPT, clauses: [] };
+
     double.hold(OPENING_REVIEW);
     const opId = "oc-msg-kill9-0001";
     const pending = client
-      .requestEnvelope("chat.send", { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] }, opId)
+      .requestEnvelope("chat.send", message, opId)
       .catch(() => "connection lost");
     await double.heldRequest();
 
@@ -659,7 +665,7 @@ describe("kill -9 mid-reply on a real harnessd child", () => {
       const seenBefore = double.seen.length;
       const retried = (await retryClient.requestEnvelope(
         "chat.send",
-        { project: "m1", target: null, text: HORSE_TINDER_PROMPT, clauses: [] },
+        message,
         opId,
       )) as { replayed?: boolean; reply?: string | null; turnId?: string | null; phase?: string; approvals?: unknown[] };
       expect(retried.replayed).toBe(true);

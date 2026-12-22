@@ -5,6 +5,7 @@ import path from "node:path";
 import { tempDir } from "@ef-harness/test-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultShipGitPorts, shipReadiness, type ShipGitPorts } from "../../src/rpc/ship-readiness.js";
+import { landingFixture } from "../execution/landing-repo.js";
 
 /**
  * `ship.readiness` (MUST 3): a branch can be shipped only with a git remote and a GitHub sign-in on this computer. The
@@ -30,6 +31,7 @@ function GitPortsDouble(options: { readonly remoteUrl: string | null; readonly s
   return {
     gitRemoteUrl: async () => options.remoteUrl,
     currentBranch: async () => "feature/checkout",
+    unlandedCommits: async () => 0,
     headSha: async () => "9f1c2aa0e4b7d3c1a2b3c4d5e6f7a8b9c0d1e2f3",
     headSubject: async () => "Add checkout totals",
     githubSignedIn: github.githubSignedIn,
@@ -93,5 +95,19 @@ describe("ship.readiness: a branch ships only with a remote and a GitHub sign-in
 
     execFileSync("git", ["-C", repo, "remote", "add", "origin", "https://github.com/acme/app.git"], { windowsHide: true });
     expect(await ports.gitRemoteUrl(repo, "origin")).toBe("https://github.com/acme/app.git");
+  });
+
+  it("a finished build that is not in the folder blocks the push until it is landed", async () => {
+    const fixture = landingFixture();
+    const ports: ShipGitPorts = { ...defaultShipGitPorts(), githubSignedIn: async () => true, gitRemoteUrl: async () => "https://github.com/acme/app.git" };
+
+    const before = await shipReadiness({ repoPath: fixture.repo }, ports);
+    expect(before.ready).toBe(false);
+    expect(before.blockers.map((blocker) => blocker.code)).toEqual(["unlanded_build"]);
+    expect(before.blockers[0]!.message).toContain("1 commit(s)");
+
+    await fixture.call("landing.execute");
+
+    expect(await shipReadiness({ repoPath: fixture.repo }, ports)).toMatchObject({ ready: true, blockers: [] });
   });
 });
