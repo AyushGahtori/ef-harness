@@ -493,16 +493,15 @@ async function runClaimedBuild(
       ? "paused"
       : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0
         ? "failed"
-        : // Work that is waiting on a person, a budget or a hold is not finished work.
-          heldTaskIds.size > 0
-          ? "paused"
-          : "completed";
+        : "completed";
 
   // N9: "completed" means every planned task is done. Held or unstarted work makes it paused, with a count.
-  const waitingTasks = self
+  const unfinishedTasks = self
     .loadWaveTasks(runtime.stateDb)
     .filter((t) => t.state !== "ACCEPTED" && t.state !== "MERGED_TO_FEATURE").length;
-  const heldBack = finalPhaseStatus === "completed" && waitingTasks > 0;
+  const waitingTasks = Math.max(unfinishedTasks, heldTaskIds.size);
+  // Work that is waiting on a person, a budget or a hold is not finished work.
+  const heldBack = finalPhaseStatus === "completed" && (waitingTasks > 0 || heldTaskIds.size > 0);
   if (heldBack) finalPhaseStatus = "paused";
 
   // A landed task may have added a package.

@@ -314,7 +314,7 @@ describe("M5 rich interaction wiring", () => {
     });
     cleanups.push(async () => {
       await daemon.shutdown("test");
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     });
 
     await daemon.start();

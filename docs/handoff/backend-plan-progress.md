@@ -105,3 +105,11 @@ Not done: a scanned PDF with no text layer gives no text; the protocol request f
 their own; nothing is proven with a real subscription or seen on screen.
 Last full run: 7000 pass, 13 fail = 3 known (vault, fused-app, and document-contract, now fixed) + load timeouts
 (owner-answers, workspace-inspect, merge-queue also time out on the untouched copy).
+
+### Merge (2026-12-22)
+EF Center (snapshot/ef-center) and brand (snapshot/ef-brand) are merged into feat/backend-plan; nothing pushed, their
+folders untouched. Fixed: crash handler conflict, doubled "held work is paused" rule, missing activity sentence for
+recovery.unexpected_end, launcher test reading the real app build. Full run before those last fixes: 7202 pass,
+10 fail; after fixes only vault (win32=8) and fused-app (owner's window open) remain, plus slow-laptop timeouts.
+The brand fork changes (ef-harness-app, branch ef-brand) are not part of this repo and are not rebuilt.
+The screen parts of the plan (section 20) are no longer blocked: EF Center is now in this branch.

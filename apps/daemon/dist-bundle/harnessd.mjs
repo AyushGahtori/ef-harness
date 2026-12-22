@@ -56316,12 +56316,10 @@ async function runClaimedBuild(self, runtime, options) {
     }
     git6.sweepAttemptBranches(attemptRefsToKeep(git6.repo, self.loadWaveTasks(runtime.stateDb), new Set(Object.keys(landing.landed))));
   }
-  let finalPhaseStatus = self.stopped ? "stopped" : self.paused ? "paused" : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0 ? "failed" : (
-    // Work that is waiting on a person, a budget or a hold is not finished work.
-    heldTaskIds.size > 0 ? "paused" : "completed"
-  );
-  const waitingTasks = self.loadWaveTasks(runtime.stateDb).filter((t4) => t4.state !== "ACCEPTED" && t4.state !== "MERGED_TO_FEATURE").length;
-  const heldBack = finalPhaseStatus === "completed" && waitingTasks > 0;
+  let finalPhaseStatus = self.stopped ? "stopped" : self.paused ? "paused" : failedTaskIds.length > 0 || Object.keys(unlandedFeatures).length > 0 ? "failed" : "completed";
+  const unfinishedTasks = self.loadWaveTasks(runtime.stateDb).filter((t4) => t4.state !== "ACCEPTED" && t4.state !== "MERGED_TO_FEATURE").length;
+  const waitingTasks = Math.max(unfinishedTasks, heldTaskIds.size);
+  const heldBack = finalPhaseStatus === "completed" && (waitingTasks > 0 || heldTaskIds.size > 0);
   if (heldBack)
     finalPhaseStatus = "paused";
   if (finalPhaseStatus === "completed")
