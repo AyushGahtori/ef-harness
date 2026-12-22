@@ -16,7 +16,7 @@ describe("NamedPipeClient against a real harnessd process", () => {
   const pushed: { seq: number; type: string }[] = [];
 
   beforeAll(async () => {
-    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build first");
+    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build, then pnpm --filter @ef-harness/opencode-plugin build");
     daemon = await startRealDaemon({ sim: true });
     client = new NamedPipeClient({ pipePath: daemon.pipePath, tokenPath: daemon.tokenPath, clientName: "pipe-client-live", opIdInParams: true, requestTimeoutMs: 15_000 });
     client.on("events", (batch: { events: { seq: number; type: string }[] }) => pushed.push(...batch.events));

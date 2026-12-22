@@ -20,7 +20,7 @@ function alive(pid: number): boolean {
 
 describe("parking a real harnessd", () => {
   it("refuses a mutating call with no op_id at all, and leaves the daemon running", async () => {
-    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build first");
+    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build, then pnpm --filter @ef-harness/opencode-plugin build");
     const daemon = await startRealDaemon({ sim: true });
     try {
       const client = new NamedPipeClient({
@@ -42,7 +42,7 @@ describe("parking a real harnessd", () => {
   }, START_MS);
 
   it("parks a live daemon: the park is accepted and the daemon exits", async () => {
-    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build first");
+    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build, then pnpm --filter @ef-harness/opencode-plugin build");
     const daemon = await startRealDaemon({ sim: true });
     try {
       const config = resolveConfig({ profileDir: daemon.profileDir, pipePath: daemon.pipePath }, {}, []);
@@ -57,7 +57,7 @@ describe("parking a real harnessd", () => {
   }, START_MS);
 
   it("retires a stale daemon with the real park, pid check and ready file, and leaves nothing listening", async () => {
-    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build first");
+    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build, then pnpm --filter @ef-harness/opencode-plugin build");
     const daemon = await startRealDaemon({ sim: true });
     try {
       const config = resolveConfig({ profileDir: daemon.profileDir, pipePath: daemon.pipePath }, {}, []);

@@ -15,7 +15,7 @@ describe("Fusion Phase 6 & M3 continuity against real harnessd", () => {
   let stateDbPath: string;
 
   beforeAll(async () => {
-    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build first");
+    if (!builtDaemonPresent()) throw new Error("the daemon is not built: run pnpm build, then pnpm --filter @ef-harness/opencode-plugin build");
     daemon = await startRealDaemon({ sim: false, timeoutMs: 240_000, vaultDouble: true });
     workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ef-continuity-ws-"));
     client = new NamedPipeClient({
