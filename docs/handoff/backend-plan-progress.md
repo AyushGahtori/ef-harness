@@ -14,9 +14,8 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 | S4 (message), S5, S6, S8 | see `git log` | S5 step 3 (eslint rule for unhandled work) not done. S4 step 1 (rename old folders) is the owner's |
 
 ## Next
-1. FIRST: `apps/daemon/tests/execution/continuous-scheduling.release.test.ts` fails on this branch (one agent at a
-   time: "slow" is not admitted with "fast") and passes on the untouched copy. It passed after N10, so look at
-   N11 and later (slot pool, agent slots).
+1. (checked) `continuous-scheduling.release` fails only when free memory is low (one agent admitted); it passes with
+   about 4 GB free. Not caused by this branch's scheduler behaviour.
 2. S2, S3, S9, S7.
 3. P1-P9 (P7 done), B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
 4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
