@@ -54,6 +54,11 @@ From 75 failing tests to 3 known ones. Still failing, each for a reason outside 
 - `fused-app.smoke.system` — refuses to start because an EF Harness window is already open on this laptop.
 Also: several tests were writing to real folders (%LOCALAPPDATA% database, C:\L); both now use temp folders.
 
+## Done since the owner's "fix every failing test and finish everything" (2026-12-22)
+- D2: records copied before a replan and a chat change too. M1a: an unsorted message in an empty folder is asked about.
+- S5: lint rule `no-floating-promises` on source, its one finding fixed. M7: long messages kept whole for the design step.
+- B8: the built-in-worker notice is in plain words. Bug gate: kill-at-10-random-moments test passes.
+
 ## Where things stand
 Phase 2 is mostly open: M2 Quick fix and Feature routes, M5, M8, M1b front desk, P9, the screen parts, and almost all
 of the 50 situations (they also need screens, real-model runs and the owner's check). The plan's bug gate is not met.
