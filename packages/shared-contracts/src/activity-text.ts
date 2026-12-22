@@ -283,6 +283,8 @@ function sentence(type: string, p: Payload): Line | null {
       return line("coding", "step", "info", "The build stopped.", reason || undefined);
     case "build.failed":
       return line("coding", "step", "failed", "The build stopped with an error.", reason || undefined);
+    case "recovery.unexpected_end":
+      return line("setup", "step", "info", "EF was not closed properly last time.", str(p.message) || undefined);
     case "build.completed": {
       if (p.status === "failed") return line("coding", "step", "failed", "The build finished with failures.");
       const held = Array.isArray(p.heldTaskIds) ? p.heldTaskIds.length : 0;

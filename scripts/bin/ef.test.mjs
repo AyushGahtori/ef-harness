@@ -610,7 +610,7 @@ describe("launch log and early-death watch", () => {
       cwd: WIN_REPO,
       repoRoot: WIN_REPO,
       selfDir: path.join(WIN_REPO, "scripts", "bin"),
-      env: { PATH: path.dirname(bun), EF_HARNESS_PROFILE: profile, EF_HARNESS_NO_PREBUILT: "1" },
+      env: { PATH: path.dirname(bun), EF_HARNESS_PROFILE: profile, EF_HARNESS_NO_PREBUILT: "1", EF_ALLOW_STALE: "1" },
       stat: fakeFs({ files: [sibling, bun], dirs: ["C:\\Mi Proyecto"] }),
       spawnImpl,
       launchWatchMs: 2_000,
