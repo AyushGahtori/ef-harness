@@ -96,3 +96,14 @@ refused). Found: the plugin drops every file part (`brain-model.ts` latestInput)
 (`agent.ts`); the backend stores attachments but passes only name/size to models; `ConversationMessage` is text only.
 To do: (1) converter allowance, (2) plugin sends files, (3) document text reaches chat and design, (4) images/PDF sent
 natively by the provider adapters that support them, with a plain message when a model cannot read one.
+
+### Attachment state (2026-12-22, afternoon)
+Done and committed: converter allowance (bf60a4a8); file text reaches chat, discovery (project snapshot
+`attachedFiles`) and design (research fact) (3cb46ab5); plugin sends files and the backend accepts them (0f64ba94).
+Left: PICTURES are saved and named but not shown to any model. To do: `ConversationMessage` (worker-loop
+protocols/types.ts) gets `images?: {mimeType, base64}[]`; map it in anthropic-messages, openai-responses,
+openai-compatible-chat, gemini-api and the OpenCode host bridge; the gateway passes the newest turn's images; a model
+that refuses images gets one retry without them and the person is told. Never proven with a real subscription.
+Scanned PDFs with no text layer also give no text (needs the same path). Nothing seen on screen.
+Last full run: 7000 pass, 13 fail = 3 known (vault, fused-app, and document-contract, now fixed) + load timeouts
+(owner-answers, workspace-inspect, merge-queue also time out on the untouched copy).
