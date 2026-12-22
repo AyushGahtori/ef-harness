@@ -191,7 +191,7 @@ describe("baseline test health port", () => {
 
 type Event = { type: string; payload: Record<string, unknown> };
 
-function openProject(fixture: SemiBuiltVibeAppFixture, extra: Partial<ConstructorParameters<typeof BrownfieldService>[0]> = {}) {
+async function openProject(fixture: SemiBuiltVibeAppFixture, extra: Partial<ConstructorParameters<typeof BrownfieldService>[0]> = {}) {
   const projectId = "vibe";
   const rootDir = tempDir("ef-b1-state");
   dirs.push(rootDir);
@@ -204,7 +204,7 @@ function openProject(fixture: SemiBuiltVibeAppFixture, extra: Partial<Constructo
   const runtime = { projectId, workspaceDir: fixture.root, title: projectId, stateDb } as unknown as ActiveProjectRuntime;
   const events: Event[] = [];
   const emit = (type: string, payload: Record<string, unknown>): void => void events.push({ type, payload });
-  maybeRunBrownfieldOnOpen(runtime, canvasSession, emit);
+  await maybeRunBrownfieldOnOpen(runtime, canvasSession, emit);
   events.length = 0;
   const service = new BrownfieldService({
     projectId,
@@ -226,7 +226,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("indexes, seeds names and assets, records debt and conventions on first open", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
 
     const summary = await project.service.run();
     expect(summary).not.toBeNull();
@@ -302,7 +302,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("does nothing on a second open of an unchanged repo", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
     project.events.length = 0;
 
@@ -318,7 +318,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("re-indexes only what changed after a commit, and drops deleted files", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
     const debtBefore = readBaselineDebt(project.stateDb);
 
@@ -350,7 +350,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("follows the repo after the first open: new names are registered, removed ones released, drift is reported", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
     const registry = bindNameRegistry(project.stateDb);
     registry.allocateFeaturePrefix({ kind: "http_route", prefix: "/api/dashboard", feature: "dash" });
@@ -383,7 +383,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("a manual rescan rebuilds the index even when nothing changed", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
     expect((await project.service.run())?.rescan).toBe("unchanged");
     const forced = await project.service.run({ force: true });
@@ -394,7 +394,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("notices uncommitted edits and untracked files on open", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
 
     fixture.write("lib/orders.ts", "export function listOrders() { return []; }\nexport function archive(id: string) { return id; }\n");
@@ -417,7 +417,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("chooses focus files from the index instead of guessing from keywords", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     expect(project.service.selectFocus("export orders csv").selected).toEqual([]);
     await project.service.run();
 
@@ -472,7 +472,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
         };
       },
     };
-    const project = openProject(fixture, { testHealth: port });
+    const project = await openProject(fixture, { testHealth: port });
     const summary = await project.service.run();
     expect(summary?.testHealth).toMatchObject({ knownFailingCount: 1, passingCount: 3 });
     expect(calls).toEqual([fixture.baselineSha]);
@@ -497,7 +497,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
         throw error;
       },
     };
-    const project = openProject(fixture, { testHealth: failing });
+    const project = await openProject(fixture, { testHealth: failing });
     const summary = await project.service.run();
     expect(summary?.failedSteps).toContain("test_health");
     expect(project.events.find((event) => event.type === "brownfield.step.failed")?.payload).toMatchObject({
@@ -522,7 +522,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
         return { skipped: "the repo declares dependencies and a bare checkout has none installed" };
       },
     };
-    const project = openProject(fixture, { testHealth: skipping });
+    const project = await openProject(fixture, { testHealth: skipping });
     await project.service.run();
     expect((readBrownfieldXray(project.stateDb) as { baseline?: unknown } | null)?.baseline).toEqual({
       status: "skipped",
@@ -548,7 +548,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
         };
       },
     };
-    const project = openProject(fixture, { testHealth: port });
+    const project = await openProject(fixture, { testHealth: port });
     await project.service.run();
     expect((readBrownfieldXray(project.stateDb) as { baseline?: unknown } | null)?.baseline).toEqual({ status: "measured" });
   });
@@ -566,7 +566,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
       tests: [],
       confidence: "medium",
     }));
-    const project = openProject(fixture, { l2: { model, egress: { kind: "cloud" } } });
+    const project = await openProject(fixture, { l2: { model, egress: { kind: "cloud" } } });
     await project.service.run();
     const estimateEvent = project.events.find((event) => event.type === "brownfield.l2.estimated");
     expect(estimateEvent?.payload).toMatchObject({ requiresConfirmation: true, reasons: ["first_repo_cloud_egress"] });
@@ -592,7 +592,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("with no cloud egress configured, L2 never sends code", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
     const result = await project.service.runL2("fix the orders csv export", { confirmed: true });
     expect(result.skippedCloud).toBe(true);
@@ -608,7 +608,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
       },
       closeAll() {},
     } as unknown as l1Codemap.WasmTreeSitterIndexer;
-    const project = openProject(fixture, { indexer: broken });
+    const project = await openProject(fixture, { indexer: broken });
     const summary = await project.service.run();
     expect(summary?.failedSteps).toEqual(["index"]);
     // The other steps still ran.
@@ -646,7 +646,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("the host starts a pass in the background, shares a running pass, and survives a failing project", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     const runtime = {
       projectId: "vibe",
       workspaceDir: fixture.root,
@@ -672,14 +672,14 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("a worker editing an old file is judged only on what it changed (F-SB-04 in the daemon)", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     await project.service.run();
 
     const input = brownfieldGateInput({ stateDb: project.stateDb, workspaceDir: fixture.root });
     expect(input).not.toBeNull();
     expect(input?.registry.names.length).toBeGreaterThan(0);
-    expect(input?.textAtBaseline("components/orders-table.tsx")).toContain("paginate this table");
-    expect(input?.textAtBaseline("does/not/exist.ts")).toBeNull();
+    await expect(input?.textAtBaseline("components/orders-table.tsx")).resolves.toContain("paginate this table");
+    await expect(input?.textAtBaseline("does/not/exist.ts")).resolves.toBeNull();
 
     const before = fs.readFileSync(path.join(fixture.root, "components/orders-table.tsx"), "utf8");
     const after = before.replace("<td>{order.id}</td>", "<td>{order.id}</td><td>{String(order.id).length}</td>");
@@ -731,7 +731,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
         };
       },
     };
-    const project = openProject(fixture, { testHealth: fakeHealth });
+    const project = await openProject(fixture, { testHealth: fakeHealth });
     const stateBefore = project.stateDb.getMeta(BROWNFIELD_STATE_META_KEY);
     const xrayBefore = project.service.readXray();
     const controller = new AbortController();
@@ -754,7 +754,7 @@ describe("Brownfield B1 service on a semi-built vibe app", () => {
   it("BrownfieldServiceHost.cancel aborts an active pass, is idempotent, and leaves the stored state as it was", async () => {
     const fixture = createSemiBuiltVibeApp();
     closers.unshift(() => fixture.cleanup());
-    const project = openProject(fixture);
+    const project = await openProject(fixture);
     const stateBefore = project.stateDb.getMeta(BROWNFIELD_STATE_META_KEY);
     const runtime = {
       projectId: "vibe",
@@ -830,12 +830,12 @@ function inviteFeature() {
 const SCAFFOLD_FILES = ["package.json", "tsconfig.json", "eslint.config.mjs", "pnpm-lock.yaml"];
 
 describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
-  it("opening a real existing repo stores one profile and its observed facts", () => {
+  it("opening a real existing repo stores one profile and its observed facts", async () => {
     const fixture = createExistingKitchenRepo({ withTests: true });
     closers.unshift(() => fixture.cleanup());
     const project = openKitchenProject("kitchen", fixture.root);
 
-    const summary = maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
+    const summary = await maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
     expect(summary).toMatchObject({ scanned: true, mode: "brownfield" });
 
     const profile = repoProfile.readRepoProfile(project.stateDb);
@@ -858,7 +858,7 @@ describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
     expect(project.events[1]?.payload.mode).toBe("brownfield");
 
     // A second open changes nothing: the architecture revision exists and the profile is stored.
-    expect(maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit)).toBeNull();
+    await expect(maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit)).resolves.toBeNull();
     expect(repoProfile.readRepoProfile(project.stateDb)).toEqual(profile);
   });
 
@@ -866,7 +866,7 @@ describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
     const fixture = createExistingKitchenRepo({ withTests: true });
     closers.unshift(() => fixture.cleanup());
     const project = openKitchenProject("kitchen-plan", fixture.root);
-    maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
+    await maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
     const existing = existingRepoInputs(repoProfile.readRepoProfile(project.stateDb));
     expect(existing).not.toBeNull();
 
@@ -906,7 +906,7 @@ describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
     const fixture = createExistingKitchenRepo({ withTests: true });
     closers.unshift(() => fixture.cleanup());
     const project = openKitchenProject("kitchen-names", fixture.root);
-    maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
+    await maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
     const existing = existingRepoInputs(repoProfile.readRepoProfile(project.stateDb));
     expect(existing?.brownfieldNames.length).toBeGreaterThan(5);
 
@@ -937,7 +937,7 @@ describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
     }
   });
 
-  it("a project the harness built itself stays greenfield, and a folder with no code is greenfield", () => {
+  it("a project the harness built itself stays greenfield, and a folder with no code is greenfield", async () => {
     const built = createExistingKitchenRepo({ withTests: true });
     closers.unshift(() => built.cleanup());
     const project = openKitchenProject("harness-built", built.root);
@@ -949,28 +949,28 @@ describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
       nodes: [],
       edges: [],
     });
-    expect(maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit)).toBeNull();
+    await expect(maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit)).resolves.toBeNull();
     expect(repoProfile.readRepoProfile(project.stateDb)).toBeNull();
     expect(existingRepoInputs(null)).toBeNull();
 
     const docs = createDocsOnlyFolder();
     closers.unshift(() => docs.cleanup());
     const empty = openKitchenProject("docs-only", docs.root);
-    const summary = maybeRunBrownfieldOnOpen(empty.runtime, empty.canvasSession, empty.emit);
+    const summary = await maybeRunBrownfieldOnOpen(empty.runtime, empty.canvasSession, empty.emit);
     expect(summary?.mode).toBe("greenfield");
     expect(existingRepoInputs(repoProfile.readRepoProfile(empty.stateDb))).toBeNull();
   });
 
-  it("backfills the profile for a repo that was scanned before profiles existed", () => {
+  it("backfills the profile for a repo that was scanned before profiles existed", async () => {
     const fixture = createExistingKitchenRepo({ withTests: true });
     closers.unshift(() => fixture.cleanup());
     const project = openKitchenProject("kitchen-legacy", fixture.root);
-    maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
+    await maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
     // Simulate the state an older app left: observed nodes and a revision, but no profile.
     project.stateDb.writer.run("DELETE FROM meta WHERE key = ?", [repoProfile.REPO_PROFILE_META_KEY]);
     expect(repoProfile.readRepoProfile(project.stateDb)).toBeNull();
 
-    expect(maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit)).toBeNull();
+    await expect(maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit)).resolves.toBeNull();
     expect(repoProfile.readRepoProfile(project.stateDb)?.mode).toBe("brownfield");
   });
 
@@ -978,7 +978,7 @@ describe("an existing repo is planned as an existing repo (F-SB-00)", () => {
     const fixture = createExistingKitchenRepo({ withTests: true });
     closers.unshift(() => fixture.cleanup());
     const project = openKitchenProject("kitchen-arch", fixture.root);
-    maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
+    await maybeRunBrownfieldOnOpen(project.runtime, project.canvasSession, project.emit);
     const existing = existingRepoInputs(repoProfile.readRepoProfile(project.stateDb));
     if (!existing) throw new Error("expected an existing-repo profile");
 
