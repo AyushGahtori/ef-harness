@@ -25,7 +25,7 @@ export async function registerBrainProvider(ctx: RegistrationContext, packageNam
           modelID: MODEL_ID,
           providerID: PROVIDER_ID,
           name: "EF Brain",
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"] },
           variants: [],
           time: { released: 0 },
           cost: [],

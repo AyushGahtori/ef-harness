@@ -342,6 +342,8 @@ describe("M5 rich interaction wiring", () => {
     const sent = client.request("chat.send", {
       target: null,
       text: "Check attached spec",
+      // What the plugin also sends; the attachment must be kept with these beside it.
+      threadId: "ses-plugin",
       clauses: [],
       attachments: [
         {

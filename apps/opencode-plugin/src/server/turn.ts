@@ -1,3 +1,4 @@
+import type { MessageFile } from "./message-files.js";
 import type { SelectTarget } from "../chat-target.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
@@ -185,6 +186,13 @@ export class EfTurns {
    */
   chatTarget: { current(): SelectTarget | null } | null = null;
 
+  /** Files of a message not yet sent, by session: a card may hold the message back first. */
+  private readonly heldFiles = new Map<string, readonly MessageFile[]>();
+
+  holdFiles(sessionID: string, files: readonly MessageFile[]): void {
+    this.heldFiles.set(sessionID, files);
+  }
+
   /** Targets of messages the steering gate held, by session; Apply sends the held text with the target it had. */
   private readonly heldTargets = new Map<string, SelectTarget>();
 
@@ -336,7 +344,9 @@ export class EfTurns {
           ...(workItemId ? { workItemId } : {}),
           ...(resumeFrom ? { resumeFrom } : {}),
           ...(pointed ? { selectTarget: pointed } : {}),
+          ...(this.heldFiles.has(sessionID) ? { attachments: this.heldFiles.get(sessionID) } : {}),
         })) as ChatLike;
+        this.heldFiles.delete(sessionID);
         await this.clearPartialStream(opId).catch(() => undefined);
         this.projects.invalidate();
         this.log("turn.chat", {

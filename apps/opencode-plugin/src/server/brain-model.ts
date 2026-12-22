@@ -1,3 +1,4 @@
+import { messageFiles, type MessageFile } from "./message-files.js";
 import crypto from "node:crypto";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
@@ -17,6 +18,10 @@ interface PromptPart {
   readonly toolName?: string;
   readonly output?: unknown;
   readonly result?: unknown;
+  readonly data?: unknown;
+  readonly url?: unknown;
+  readonly mediaType?: unknown;
+  readonly filename?: unknown;
 }
 interface PromptMessage {
   readonly role: string;
@@ -46,7 +51,7 @@ function headerOf(headers: StreamOptions["headers"], name: string): string | und
 
 /** Latest turn of the prompt: the user's words, or the answers to the question the brain last asked. */
 export type BrainInput =
-  | { readonly kind: "text"; readonly text: string; readonly messageCount: number }
+  | { readonly kind: "text"; readonly text: string; readonly messageCount: number; readonly files?: readonly MessageFile[] }
   | { readonly kind: "answers"; readonly toolCallId: string; readonly resultText: string }
   | { readonly kind: "empty" };
 
@@ -66,7 +71,10 @@ export function latestInput(prompt: readonly PromptMessage[]): BrainInput {
         .map((part) => part.text ?? "")
         .join("\n")
         .trim();
-      return text.length > 0 ? { kind: "text", text, messageCount: index + 1 } : { kind: "empty" };
+      const { files, skipped } = messageFiles(parts(message));
+      const said = [text, ...skipped].filter(Boolean).join("\n") || (files.length > 0 ? "I attached these files." : "");
+      if (said.length === 0) return { kind: "empty" };
+      return { kind: "text", text: said, messageCount: index + 1, ...(files.length > 0 ? { files } : {}) };
     }
     return { kind: "empty" };
   }
@@ -225,6 +233,7 @@ export class HarnessdBrainModel {
                 )
               : scripted;
           } else if (input.kind === "text") {
+            if (input.files) turns.holdFiles(sessionID, input.files);
             outcome = await turns.userText(sessionID, input.text, opIdFor(sessionID, input), {
               ...(resumeFrom ? { resumeFrom } : {}),
               ...(workItemId ? { workItemId } : {}),

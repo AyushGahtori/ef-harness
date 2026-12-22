@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { BUILD_CREW_SETTING, buildCrewFrom, parseBuildCrew, readBuildCrew } from "../execution/build-crew.js";
 import { answerQuestion, ownerQuestions } from "../pipeline/owner-answers.js";
 import { META_PACKAGE_INSTALL } from "../execution/project-setup.js";
@@ -17,6 +18,7 @@ import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
   BuildResumeParamsSchema,
   ChatSendParamsSchema,
+  IntakeAttachmentSchema,
   ConnectionsRuntimeProbeParamsSchema,
   ConnectionsSaveKeyParamsSchema,
   ConnectionsUsageParamsSchema,
@@ -2973,9 +2975,11 @@ export class HarnessDaemon {
     if (typeof params.text === "string" && params.text.trim().length > MESSAGE_LIMIT) {
       runtime.stateDb.setMeta(META_LONG_MESSAGES, keepLongMessage(runtime.stateDb.getMeta(META_LONG_MESSAGES), params.text));
     }
+    // Checked on their own: the window's extra fields (thread, selection) fail the whole-message check.
+    const sent = z.array(IntakeAttachmentSchema).max(10).safeParse(params.attachments ?? []);
     const receipts =
-      parsed.success && fromRequest
-        ? await ingestAttachmentsToCas(parsed.data.attachments, this.bundle?.broker, runtime.projectId)
+      fromRequest && sent.success
+        ? await ingestAttachmentsToCas(sent.data, this.bundle?.broker, runtime.projectId)
         : [];
     if (receipts.length > 0) {
       runtime.stateDb.setMeta(META_ATTACHED_FILES, keepAttachedFiles(runtime.stateDb.getMeta(META_ATTACHED_FILES), receipts));

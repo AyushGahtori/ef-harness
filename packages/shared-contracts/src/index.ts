@@ -124,6 +124,7 @@ export {
   DiffstatSchema,
   DiscoveryAcceptRecommendedParamsSchema,
   DiscoveryAnswerParamsSchema,
+  IntakeAttachmentSchema,
   DiscoveryAutopilotParamsSchema,
   DiscoveryHistorySummarySchema,
   DiscoveryQuestionCardSchema,
