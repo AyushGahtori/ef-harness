@@ -18,6 +18,7 @@ export const META_EXISTING_CODE = "discovery_existing_code";
 export const META_EXISTING_CODE_SUMMARY = "discovery_existing_code_summary";
 /** The research fact the architecture stage gets for the existing code. Its id is fixed so a re-run replaces it. */
 export const EXISTING_CODE_FACT_ID = "existing-code";
+export const META_USER_DOCUMENTS = "discovery_user_documents";
 const SUMMARY_MAX_CHARS = 300;
 /** Written by the project record when the owner's chosen parent differs from the project folder. Optional. */
 export const META_CHOSEN_FOLDER = "discovery_chosen_folder";
@@ -145,10 +146,13 @@ export function summarizeWorkspaceScan(result: WorkspaceScanResult): ExistingCod
 /** The research fact for the architecture input, or none when no summary is stored. */
 export function existingCodeResearchFacts(
   summary: string | null | undefined,
+  documents?: string | null,
 ): readonly { readonly id: string; readonly title: string; readonly text: string }[] {
   const text = (summary ?? "").trim();
   if (text.length === 0) return [];
-  return [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text }];
+  const facts = [{ id: EXISTING_CODE_FACT_ID, title: "Existing code", text }];
+  if (documents) facts.push({ id: "owner-documents", title: "Your documents", text: documents });
+  return facts;
 }
 
 /**

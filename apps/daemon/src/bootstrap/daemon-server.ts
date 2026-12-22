@@ -36,7 +36,8 @@ import { ZodError } from "zod";
 import { FlightRecorder } from "../diagnostics/flight-recorder.js";
 import { inspectPlace, setUpGit } from "../project/workspace-inspect.js";
 import { classifyWorkspace } from "../project/workspace-choice.js";
-import { META_EXISTING_CODE_SUMMARY, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
+import { findUserDocuments, userDocumentsText } from "../discovery/user-documents.js";
+import { META_EXISTING_CODE_SUMMARY, META_USER_DOCUMENTS, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
 import { chatPromptMessages, statusNote, parseResumeWithChange, resumeLead } from "../resume/resume-reply.js";
@@ -931,6 +932,7 @@ export class HarnessDaemon {
       // E7: "read my existing code" runs the same bounded read as `workspace.scan`, once, for the chosen folder.
       scanExistingCode: async (scanPath) => {
         const runtime = await projectRuntime.ensureActiveProject({ defaultRootDir: defaultProjectsRoot });
+        runtime.stateDb.setMeta(META_USER_DOCUMENTS, userDocumentsText(findUserDocuments(scanPath)));
         return scanExistingCodeFolder({
           scanPath,
           run: (target) =>
@@ -2331,6 +2333,7 @@ export class HarnessDaemon {
    */
   private async readOwnCode(runtime: ActiveProjectRuntime): Promise<string | undefined> {
     recordExistingCodeChoice(runtime, { kind: "read_existing", path: runtime.workspaceDir });
+    runtime.stateDb.setMeta(META_USER_DOCUMENTS, userDocumentsText(findUserDocuments(runtime.workspaceDir)));
     try {
       const scanned = await scanExistingCodeFolder({
         scanPath: runtime.workspaceDir,
