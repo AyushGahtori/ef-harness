@@ -132,9 +132,19 @@ export class ModelGatewayError extends Error {
   }
 }
 
+/** Double the limit a cut-off reply had, within what the provider allows; undefined when there is no more room. */
+function roomier(limit: number | undefined, ceiling: number): number | undefined {
+  return limit !== undefined && limit < ceiling ? Math.min(ceiling, limit * 2) : undefined;
+}
+
 /** The model ended its turn with no answer text. `truncated`: its output limit ran out first. */
 export class EmptyReplyError extends ModelGatewayError {
-  constructor(readonly truncated: boolean, message = "The provider returned an empty reply.") {
+  /** `roomierLimit`: a larger output limit the provider allows, when the reply was cut off and one exists (P6). */
+  constructor(
+    readonly truncated: boolean,
+    message = "The provider returned an empty reply.",
+    readonly roomierLimit?: number,
+  ) {
     super(message, "provider_error");
   }
 }
@@ -1272,9 +1282,11 @@ export class ModelGateway {
     try {
       return await this.completeRoleTurnOnce(role, rawInput);
     } catch (error) {
-      if (!(error instanceof EmptyReplyError) || error.truncated || rawInput.signal?.aborted) throw error;
-      this.onLog?.("warn", "model.empty_reply.retry", { projectId: this.activeProjectId(), role, feature: rawInput.feature ?? null });
-      return this.completeRoleTurnOnce(role, rawInput);
+      if (!(error instanceof EmptyReplyError) || rawInput.signal?.aborted) throw error;
+      // A reply that ran out of room would do so again with the same limit: retry only with more.
+      if (error.truncated && error.roomierLimit === undefined) throw error;
+      this.onLog?.("warn", "model.empty_reply.retry", { projectId: this.activeProjectId(), role, feature: rawInput.feature ?? null, truncated: error.truncated });
+      return this.completeRoleTurnOnce(role, error.truncated ? { ...rawInput, maxOutputTokens: error.roomierLimit! } : rawInput);
     }
   }
 
@@ -1773,7 +1785,9 @@ export class ModelGateway {
           message,
         });
         if (empty || !input.allowUnparsedJson) {
-          throw empty ? new EmptyReplyError(truncated) : new ModelGatewayError(message, "invalid_json");
+          throw empty
+            ? new EmptyReplyError(truncated, undefined, roomier(effectiveMaxOutputTokens, outputCeiling))
+            : new ModelGatewayError(message, "invalid_json");
         }
       }
 
@@ -1955,7 +1969,8 @@ export class ModelGateway {
     if (empty || jsonError) {
       const message = empty ? "The host model returned an empty reply." : (jsonError ?? "invalid JSON");
       if (empty) {
-        throw new EmptyReplyError(stopReason === "max_tokens" || (effectiveMaxOutputTokens !== undefined && resolvedUsage.outputTokens >= effectiveMaxOutputTokens), message);
+        const cut = stopReason === "max_tokens" || (effectiveMaxOutputTokens !== undefined && resolvedUsage.outputTokens >= effectiveMaxOutputTokens);
+        throw new EmptyReplyError(cut, message, roomier(effectiveMaxOutputTokens, outputCeiling));
       }
       if (!input.allowUnparsedJson) throw new ModelGatewayError(message, "invalid_json");
     }

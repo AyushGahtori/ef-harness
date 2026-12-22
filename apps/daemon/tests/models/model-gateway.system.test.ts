@@ -684,7 +684,7 @@ describe("ModelGateway", () => {
     expect(packet).toContain("[redacted-key]");
   });
 
-  it("asks once more when a finished reply has no answer text, and not when the output limit cut it off", async () => {
+  it("asks once more when a reply has no answer text, with more room when the output limit cut it off", async () => {
     const run = async (replies: ReadonlyArray<{ finish: string; content: string }>) => {
       const telemetry = openTempTelemetry();
       const logs: string[] = [];
@@ -719,7 +719,7 @@ describe("ModelGateway", () => {
 
     expect(await run([{ finish: "stop", content: "" }, { finish: "stop", content: "{\"ok\":true}" }])).toEqual({ outcome: { ok: true }, calls: 2, retried: true, billed: 2 });
     expect(await run([{ finish: "stop", content: "" }])).toEqual({ outcome: "The provider returned an empty reply.", calls: 2, retried: true, billed: 2 });
-    expect(await run([{ finish: "length", content: "" }])).toEqual({ outcome: "The provider returned an empty reply.", calls: 1, retried: false, billed: 1 });
+    expect(await run([{ finish: "length", content: "" }, { finish: "stop", content: "{\"ok\":true}" }])).toEqual({ outcome: { ok: true }, calls: 2, retried: true, billed: 2 });
   });
 
   it("lets an explicit maxOutputTokens win over the per-kind ceiling", async () => {

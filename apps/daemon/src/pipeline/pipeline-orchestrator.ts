@@ -1,4 +1,5 @@
 
+import { failureKind } from "./failure-kind.js";
 import type { BuildCostForecast } from "./pipeline-orchestrator-execute.js";
 import path from "node:path";
 import type { ProjectStateDb } from "@ef-harness/db";
@@ -197,6 +198,7 @@ export const NON_AUTO_RETRYABLE_REASONS: ReadonlySet<string> = new Set([
 /** True when a failed stage can be retried automatically without asking the user first. */
 export function isAutoRetryableFailure(stage: string, message: string, reason?: string): boolean {
   if (stage === "discovery") return false;
+  if (failureKind(message) === "account") return false;
   if (reason !== undefined && NON_AUTO_RETRYABLE_REASONS.has(reason)) return false;
   if (
     /no enabled provider key|add a provider key|budget|spend cap|parked|daemon is stopping|daemon stopped|cancelled|aborted|plan_incomplete|press retry to plan those features again|two features own the same thing/i.test(
