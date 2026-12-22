@@ -53,3 +53,8 @@ It also has a "paused" status, a `build.failed` event, `lastCrash` and daemon-se
 Agreed with that session: keep this branch's `build.failed` / "paused" code. Its screens read `build.failed`
 `payload.reason`, and `build.completed` with status "paused" plus `heldTaskIds`. Keep its `lastBuild:` line in
 `daemon-server.ts` (must read "failed" after a crash). Its featureSlug fix stays in its branch.
+
+## Section 20 (screen parts): waiting on the EF Center branch
+That branch's screens are uncommitted (asked 2026-12-22), so no `apps/renderer` change is made here. It has parts of
+U1, U2, U3, U11, U14, U16; nothing of U4-U10, U12, U13, U15. After the merge, its `event-coverage` test will need
+`recovery.unexpected_end` (and any other new event) handled by a screen or listed as not for the screens.
