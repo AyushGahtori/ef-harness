@@ -172,6 +172,11 @@ function appendResponsesMessage(
     return;
   }
   const role = message.role === "system" || message.role === "assistant" ? message.role : "user";
+  if (role === "user" && message.images?.length) {
+    const pictures = message.images.map((image) => ({ type: "input_image", image_url: `data:${image.mimeType};base64,${image.base64}` }));
+    target.push({ role, content: [{ type: "input_text", text: message.text }, ...pictures] });
+    return;
+  }
   target.push({ role, content: message.text });
 }
 

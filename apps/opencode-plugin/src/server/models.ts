@@ -5,6 +5,7 @@ export const GATEWAY_AGENT_ID = "ef-gateway" as const;
 export interface GatewayPromptMessage {
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
+  readonly images?: readonly { readonly mimeType: string; readonly base64: string }[];
 }
 
 export interface GatewaySnapshotDelta {
@@ -154,7 +155,10 @@ export function layoutToOpenCodeContext(layout: GatewayPromptLayout): {
   const messages = allMessages.map((msg) => ({
     role: msg.role === "assistant" ? "assistant" : "user",
     // The app reads `content`; a message without it is not sent.
-    content: [{ type: "text", text: msg.text }],
+    content: [
+      { type: "text", text: msg.text },
+      ...(msg.images ?? []).map((image) => ({ type: "media", media: `data:${image.mimeType};base64,${image.base64}`, mediaType: image.mimeType })),
+    ],
   }));
   const lastPrompt = layout.volatile.at(-1)?.text ?? t2History.at(-1)?.text ?? roleText;
   return { system, messages, lastPrompt };

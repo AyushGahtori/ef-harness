@@ -136,6 +136,10 @@ function toChatMessage(message: ConversationMessage): Record<string, unknown> {
       })),
     };
   }
+  if (message.role === "user" && message.images?.length) {
+    const pictures = message.images.map((image) => ({ type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.base64}` } }));
+    return { role: "user", content: [{ type: "text", text: message.text }, ...pictures] };
+  }
   return { role: message.role, content: message.text };
 }
 

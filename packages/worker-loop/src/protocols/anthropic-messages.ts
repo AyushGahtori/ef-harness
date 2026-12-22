@@ -175,6 +175,10 @@ function toAnthropicMessage(
     }
     return { role: "assistant", content };
   }
+  if (message.images?.length) {
+    const pictures = message.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mimeType, data: image.base64 } }));
+    return { role: "user", content: [...pictures, { type: "text", text: message.text }] };
+  }
   return { role: "user", content: message.text };
 }
 

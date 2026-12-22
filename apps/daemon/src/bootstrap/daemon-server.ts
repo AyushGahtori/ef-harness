@@ -2521,7 +2521,7 @@ export class HarnessDaemon {
       ...(freeText !== undefined ? { freeText } : {}),
     });
     this.maybeTriggerPipelineAfterDiscovery(parsed.threadId ?? null);
-    return receipts.length > 0 ? { ...res, attachments: receipts.map(({ text: _text, ...receipt }) => receipt) } : res;
+    return receipts.length > 0 ? { ...res, attachments: receipts.map(({ text: _text, picture: _picture, ...receipt }) => receipt) } : res;
   }
 
   private async discoveryAcceptRecommendedRpc(params: Record<string, unknown>): Promise<unknown> {
@@ -2981,6 +2981,8 @@ export class HarnessDaemon {
       fromRequest && sent.success
         ? await ingestAttachmentsToCas(sent.data, this.bundle?.broker, runtime.projectId)
         : [];
+    // Pictures go with the message they were attached to, not with every later call. Each message sets its own.
+    this.modelGateway?.setTurnPictures?.(receipts.flatMap((receipt) => (receipt.picture ? [receipt.picture] : [])).slice(0, 4));
     if (receipts.length > 0) {
       runtime.stateDb.setMeta(META_ATTACHED_FILES, keepAttachedFiles(runtime.stateDb.getMeta(META_ATTACHED_FILES), receipts));
     }
@@ -3101,7 +3103,7 @@ export class HarnessDaemon {
       threadId,
     );
     const withWorkItem = workItemId !== null ? { ...result, workItemId } : result;
-    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts.map(({ text: _text, ...receipt }) => receipt) } : withWorkItem;
+    return receipts.length > 0 ? { ...withWorkItem, attachments: receipts.map(({ text: _text, picture: _picture, ...receipt }) => receipt) } : withWorkItem;
   }
 
   private chatModeFor(runtime: ActiveProjectRuntime, text: string): ChatTurnReplay["mode"] {
@@ -3179,6 +3181,7 @@ export class HarnessDaemon {
         ...this.chatEnvelope(runtime, null, null, turn.id),
       };
     } finally {
+      this.modelGateway?.setTurnPictures?.([]);
       this.thinkingCheckpointer?.end(runtime.projectId, opId);
       this.liveOps.delete(opId);
     }

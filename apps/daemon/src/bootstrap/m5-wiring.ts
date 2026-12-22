@@ -31,6 +31,8 @@ export interface IngestedAttachmentReceipt {
   readonly summary: string;
   /** What the model is given of the file: its text, or why there is none. */
   readonly text: string;
+  /** Set for a picture a model can be shown. */
+  readonly picture?: { readonly mimeType: string; readonly base64: string };
 }
 
 function isNonEmptyRepo(workspaceDir: string): boolean {
@@ -248,7 +250,8 @@ export async function ingestAttachmentsToCas(
           hash: stored.hash,
           bytes: stored.bytesStored,
           summary: `image ${item.fileName} (${String(stored.bytesStored)} bytes, ${stored.hash})`,
-          text: "This is a picture. It was saved, but you have not been shown it: say so if the request depends on it.",
+          text: "A picture, sent with the message it was attached to. If you cannot see it and the request depends on it, say so.",
+          ...(/^image\/(png|jpe?g|gif|webp)$/i.test(mime) ? { picture: { mimeType: mime.toLowerCase().replace("image/jpg", "image/jpeg"), base64: item.base64Data } } : {}),
         });
       } else if (mime.startsWith("text/") || /\.(txt|md|json|csv|log)$/i.test(item.fileName)) {
         const stored = await adapter.putBlob(bytes, { retention: "evidence", holderKind: "project" });

@@ -139,7 +139,8 @@ function toGeminiContent(
     }
     return { role: "model", parts };
   }
-  return { role: "user", parts: [{ text: message.text }] };
+  const pictures = (message.images ?? []).map((image) => ({ inlineData: { mimeType: image.mimeType, data: image.base64 } }));
+  return { role: "user", parts: [...pictures, { text: message.text }] };
 }
 
 class GeminiTranslator implements SseTranslator {

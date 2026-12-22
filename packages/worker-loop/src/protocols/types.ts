@@ -141,6 +141,8 @@ export interface AssistantToolCall {
 export interface ConversationMessage {
   readonly role: "system" | "user" | "assistant" | "tool";
   readonly text: string;
+  /** Pictures sent with a user message (base64, no data: prefix). Each protocol puts them in its own form. */
+  readonly images?: readonly { readonly mimeType: string; readonly base64: string }[];
   readonly toolCallId?: string;
   readonly name?: string;
   readonly toolCalls?: readonly AssistantToolCall[];

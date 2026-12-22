@@ -296,6 +296,22 @@ export interface HostModelBridge {
  * Adapter that routes `opencode:<providerID>/<modelID>` calls through a connected host
  * (OpenCode plugin hidden-session gateway) over the reverse channel (Fusion H5).
  */
+export interface TurnPicture {
+  readonly mimeType: string;
+  readonly base64: string;
+}
+
+/** The input with the pictures on its newest user message, or the same input when there is nothing to add. */
+function withPictures(input: GatewayTurnInput, pictures: readonly TurnPicture[]): GatewayTurnInput {
+  const at = input.messages.map((message) => message.role).lastIndexOf("user");
+  if (pictures.length === 0 || at < 0) return input;
+  return { ...input, messages: input.messages.map((message, index) => (index === at ? { ...message, images: pictures } : message)) };
+}
+
+function withNote(input: GatewayTurnInput, note: string): GatewayTurnInput {
+  return { ...input, messages: [...input.messages, { role: "user", text: note }] };
+}
+
 export class HostModelAdapter {
   constructor(private readonly bridge: HostModelBridge) {}
 
@@ -768,6 +784,12 @@ export class ModelGateway {
   private readonly planningEffortSettings: (() => Partial<Record<PlanningEffortStage, ReasoningEffort>> | undefined) | undefined;
   private readonly now: () => number;
   private readonly resolveProjectSnapshot: (() => unknown) | undefined;
+  private turnPictures: readonly TurnPicture[] = [];
+
+  /** The pictures of the message being answered. An empty list ends it. */
+  setTurnPictures(pictures: readonly TurnPicture[]): void {
+    this.turnPictures = pictures;
+  }
   private readonly snapshotEpochs = new ProjectSnapshotEpochs();
   private readonly onActivity: ModelGatewayOptions["onActivity"];
   private readonly onUsageRecorded: ((projectId: string) => void) | undefined;
@@ -1279,6 +1301,18 @@ export class ModelGateway {
    * reserved, metered and logged as its own call.
    */
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
+    // Calls about the project (chat, discovery) are shown the pictures of the message being answered.
+    const pictured = rawInput.snapshot === "project" ? withPictures(rawInput, this.turnPictures) : rawInput;
+    if (pictured !== rawInput) {
+      try {
+        return await this.completeRoleTurnOnce(role, pictured);
+      } catch (error) {
+        // A model that cannot take pictures says so in its own words: answer without them, and say that.
+        if (rawInput.signal?.aborted || !(error instanceof Error) || !/image|vision|multimodal|media|inline_?data|unsupported content/i.test(error.message)) throw error;
+        this.onLog?.("warn", "model.pictures_refused", { projectId: this.activeProjectId(), role, cause: error.message.slice(0, 200) });
+        rawInput = withNote(rawInput, "[This model cannot look at pictures, so the attached picture was not shown to you. Tell the person.]");
+      }
+    }
     try {
       return await this.completeRoleTurnOnce(role, rawInput);
     } catch (error) {
