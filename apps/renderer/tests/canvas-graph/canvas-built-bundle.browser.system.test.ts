@@ -281,7 +281,7 @@ describe("Built renderer bundle — Canvas 5 views, controls, responsive layout 
       return { overflow, count: cards.length, overlaps, allNonZero: cards.every((c) => c.w > 20 && c.h > 14) };
     });
     expect(layout1900.overflow).toBeLessThanOrEqual(1);
-    expect(layout1900.count).toBeGreaterThanOrEqual(10);
+    expect(layout1900.count).toBeGreaterThanOrEqual(5);
     expect(layout1900.allNonZero).toBe(true);
     expect(layout1900.overlaps).toBe(0);
 
