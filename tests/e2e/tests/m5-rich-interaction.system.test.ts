@@ -1,4 +1,5 @@
 // covers: AREA-DAEMON-FEAT — M5 rich interaction: live snapshot RPCs, brownfield scan on project.open (real git), CAS attachments, dictation and point-to-fix RPCs over a real pipe
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -285,7 +286,7 @@ describe("M5 rich interaction wiring", () => {
     expect(allMethods).toContain("preview.pointToFix");
   });
 
-  it("runs brownfield scan on project.open, ingests attachments to CAS, and handles dictation + point-to-fix RPCs", async () => {
+  it("reads an existing codebase opened in place, ingests attachments to CAS, and handles dictation + point-to-fix RPCs", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ef-m5-daemon-"));
     const profileDir = path.join(root, "profile");
     const repoDir = path.join(root, "existing-repo");
@@ -321,11 +322,12 @@ describe("M5 rich interaction wiring", () => {
     const client = await connectAndAuth(pipePath, token);
     cleanups.push(() => client.close());
 
-    const openRes = await client.request("project.open", { workspaceDir: repoDir });
-    const brownfield = openRes.brownfield as { scanned?: boolean; fileCount?: number; nodeCount?: number } | undefined;
-    expect(brownfield?.scanned).toBe(true);
-    expect(brownfield?.fileCount).toBeGreaterThanOrEqual(2);
-    expect(brownfield?.nodeCount).toBeGreaterThanOrEqual(1);
+    for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start"]]) {
+      execFileSync("git", args, { cwd: repoDir, windowsHide: true });
+    }
+        const created = await client.request("project.create", { workspaceDir: repoDir, title: "existing app", inPlace: true });
+    // Putting a project on the owner's own files reads them once, there and then.
+    expect((created as { existingCode?: unknown }).existingCode).toBeDefined();
 
     const snap = await client.request("snapshot.get");
     const sections = snap.sections as Record<string, unknown>;
@@ -336,7 +338,8 @@ describe("M5 rich interaction wiring", () => {
 
     const rawAttachment = Buffer.from("M5 attachment payload for CAS verification", "utf8");
     const expectedHash = `sha256:${crypto.createHash("sha256").update(rawAttachment).digest("hex")}`;
-    const chatRes = await client.request("chat.send", {
+    // No model key here: there is no reply, but the message and its attachment are kept.
+    const sent = client.request("chat.send", {
       target: null,
       text: "Check attached spec",
       clauses: [],
@@ -348,9 +351,7 @@ describe("M5 rich interaction wiring", () => {
         },
       ],
     });
-    const attachments = chatRes.attachments as Array<{ hash: string; bytes: number }> | undefined;
-    expect(attachments?.length).toBe(1);
-    expect(attachments?.[0]?.hash).toBe(expectedHash);
+    await expect(sent).rejects.toThrow("Add a provider key");
 
     const globalDb = new DatabaseSync(path.join(profileDir, "global.db"));
     try {
