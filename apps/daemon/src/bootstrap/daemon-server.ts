@@ -193,6 +193,7 @@ import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
 import { fitMessage } from "../chat/fit-message.js";
 import { plainError } from "./plain-error.js";
+import { looksLikeCodeQuestion, lookNote } from "../lanes/look.js";
 import { isChangeRequest } from "../chat/change-request.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
@@ -3227,7 +3228,11 @@ export class HarnessDaemon {
         messages: chatPromptMessages(
           controller.listChatMessages(),
           runtime.phase === "stopped" || readPersistedPlan(runtime.stateDb).status === "rejected",
-          statusNote({ phase: runtime.phase, running: this.workRunning(), lastError: readPersistedPlan(runtime.stateDb).error ?? null }),
+          [
+            statusNote({ phase: runtime.phase, running: this.workRunning(), lastError: readPersistedPlan(runtime.stateDb).error ?? null }),
+            // Look (M2): on a finished app, a question about the code is answered from its files.
+            runtime.phase === "complete" && looksLikeCodeQuestion(effectiveText) ? lookNote(runtime.workspaceDir, effectiveText) : "",
+          ].filter(Boolean).join("\n\n"),
         ),
         feature: `phase:${runtime.phase}`,
         stage: "chat",
