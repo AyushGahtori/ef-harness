@@ -21,10 +21,11 @@ describe("ci-replay release scorecard", () => {
     expect(first.scorecard.integrity.contentSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("passes the seven suite bars as local-port evidence", () => {
+  it("passes the eight suite bars as local-port evidence", () => {
     expect(first.scorecard.suites.map((suite) => suite.id)).toEqual([
       "suite:kitchen-web",
       "suite:resume-changer-brownfield",
+      "suite:semi-built-vibe-app",
       "suite:expense-cli",
       "suite:booking-api",
       "suite:ten-bug-set",

@@ -36,8 +36,8 @@ describe("review trials completeness", () => {
       expect(json.executed).toBe(16);
       const markdown = fs.readFileSync(path.join(reportDir, "review-trials-certification.md"), "utf8");
       expect(markdown).toBe(reportToMarkdown(report));
-      expect(markdown).toContain("area-a.test.ts");
-      expect(markdown).toContain("trial-6.test.ts");
+      expect(markdown).toContain("area-a.release.test.ts");
+      expect(markdown).toContain("trial-6.release.test.ts");
       expect(markdown).toContain("Skipped: 0");
     } finally {
       fs.rmSync(reportDir, { recursive: true, force: true });

@@ -61,6 +61,13 @@ function buildTreeSha(repoPath: string, entries: Map<string, string>): string {
   return mktree(repoPath, rootLines);
 }
 
+/** The fast-import path's author. A new computer often has no Git name set, and commit-tree would refuse. */
+function identityEnv(): NodeJS.ProcessEnv {
+  const name = "EF Harness";
+  const email = "foundation@ef-harness.local";
+  return { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+}
+
 function commitViaTreeCache(
   repoPath: string,
   parent: string,
@@ -81,6 +88,7 @@ function commitViaTreeCache(
     cwd: repoPath,
     encoding: "utf8",
     windowsHide: true,
+    env: identityEnv(),
   });
   if (commit.status !== 0) {
     throw new Error(`git commit-tree failed: ${commit.stderr ?? commit.stdout}`);
@@ -176,6 +184,7 @@ export class GitFastImportWriter {
               const commit = spawnSync("git", ["commit-tree", treeSha, "-m", message], {
                 cwd: this.repoPath,
                 encoding: "utf8",
+                env: identityEnv(),
                 windowsHide: true,
               });
               if (commit.status !== 0) {

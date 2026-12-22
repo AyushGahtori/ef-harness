@@ -23,22 +23,22 @@ const RUNNERS: readonly {
   file: string;
   run: (ctx: TrialContext) => Promise<readonly string[]>;
 }[] = [
-  { id: "A", kind: "area", title: "Storage, single-writer SQLite and crash safety", file: "area-a.test.ts", run: runAreaA },
-  { id: "B", kind: "area", title: "Honest discovery, exact-quote grounding and acyclic entailment", file: "area-b.test.ts", run: runAreaB },
-  { id: "C", kind: "area", title: "Context slicing, closed 28 tags and pull-to-push", file: "area-c.test.ts", run: runAreaC },
-  { id: "D", kind: "area", title: "Clean verification, step 3b oracles and anti-gaming", file: "area-d.test.ts", run: runAreaD },
-  { id: "E", kind: "area", title: "Parallel feature isolation, merge queue and CCR", file: "area-e.test.ts", run: runAreaE },
-  { id: "F", kind: "area", title: "Mid-build steering, holds and calm inbox", file: "area-f.test.ts", run: runAreaF },
-  { id: "G", kind: "area", title: "Windows sandbox, supply chain and secrets", file: "area-g.test.ts", run: runAreaG },
-  { id: "H", kind: "area", title: "Provider plans, terms and conformance", file: "area-h.test.ts", run: runAreaH },
-  { id: "I", kind: "area", title: "Interactive UX, brownfield and editor coexistence", file: "area-i.test.ts", run: runAreaI },
-  { id: "J", kind: "area", title: "Ship safety, investigations and portability", file: "area-j.test.ts", run: runAreaJ },
-  { id: "1", kind: "trial", title: "Clean-copy verification isolation", file: "trial-1.test.ts", run: runTrial1 },
-  { id: "2", kind: "trial", title: "Blind oracle independence and zero leakage", file: "trial-2.test.ts", run: runTrial2 },
-  { id: "3", kind: "trial", title: "Windows sandbox and proxy escape resistance", file: "trial-3.test.ts", run: runTrial3 },
-  { id: "4", kind: "trial", title: "Supply chain and secret hygiene", file: "trial-4.test.ts", run: runTrial4 },
-  { id: "5", kind: "trial", title: "Real-app multi-surface behavior", file: "trial-5.test.ts", run: runTrial5 },
-  { id: "6", kind: "trial", title: "Crash, hold and rollback resilience", file: "trial-6.test.ts", run: runTrial6 },
+  { id: "A", kind: "area", title: "Storage, single-writer SQLite and crash safety", file: "area-a.release.test.ts", run: runAreaA },
+  { id: "B", kind: "area", title: "Honest discovery, exact-quote grounding and acyclic entailment", file: "area-b.release.test.ts", run: runAreaB },
+  { id: "C", kind: "area", title: "Context slicing, closed 28 tags and pull-to-push", file: "area-c.release.test.ts", run: runAreaC },
+  { id: "D", kind: "area", title: "Clean verification, step 3b oracles and anti-gaming", file: "area-d.release.test.ts", run: runAreaD },
+  { id: "E", kind: "area", title: "Parallel feature isolation, merge queue and CCR", file: "area-e.release.test.ts", run: runAreaE },
+  { id: "F", kind: "area", title: "Mid-build steering, holds and calm inbox", file: "area-f.release.test.ts", run: runAreaF },
+  { id: "G", kind: "area", title: "Windows sandbox, supply chain and secrets", file: "area-g.release.test.ts", run: runAreaG },
+  { id: "H", kind: "area", title: "Provider plans, terms and conformance", file: "area-h.release.test.ts", run: runAreaH },
+  { id: "I", kind: "area", title: "Interactive UX, brownfield and editor coexistence", file: "area-i.release.test.ts", run: runAreaI },
+  { id: "J", kind: "area", title: "Ship safety, investigations and portability", file: "area-j.release.test.ts", run: runAreaJ },
+  { id: "1", kind: "trial", title: "Clean-copy verification isolation", file: "trial-1.release.test.ts", run: runTrial1 },
+  { id: "2", kind: "trial", title: "Blind oracle independence and zero leakage", file: "trial-2.release.test.ts", run: runTrial2 },
+  { id: "3", kind: "trial", title: "Windows sandbox and proxy escape resistance", file: "trial-3.release.test.ts", run: runTrial3 },
+  { id: "4", kind: "trial", title: "Supply chain and secret hygiene", file: "trial-4.release.test.ts", run: runTrial4 },
+  { id: "5", kind: "trial", title: "Real-app multi-surface behavior", file: "trial-5.release.test.ts", run: runTrial5 },
+  { id: "6", kind: "trial", title: "Crash, hold and rollback resilience", file: "trial-6.release.test.ts", run: runTrial6 },
 ];
 
 function receipt(item: (typeof RUNNERS)[number], evidence: readonly string[], durationMs: number): EvidenceReceipt {
