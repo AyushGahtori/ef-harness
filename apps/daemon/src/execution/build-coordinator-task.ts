@@ -52,6 +52,7 @@ import {
   taskBandForPlannedTask,
   toWorkerLevel,
   limitBrief,
+  taskGoal,
 } from "./build-coordinator-support.js";
 
 /** Maps plan level labels (`Junior`, `Mid`, `Senior`, `Principal`) to settings keys (`L1`, `L2`, `L3`) (B6). */
@@ -329,7 +330,7 @@ export async function runSingleTask(
       epoch: attemptNumber,
       worktreePath,
       baseCommit: baseCommitSha,
-      goal: task.title,
+      goal: taskGoal(task),
       writeScope: task.writeScope,
       tools: ["kb.get", "kb.search", "harness.run", "harness.read_result"],
       dependencies: runtimeAcp.createAttemptToolbox({
@@ -363,7 +364,7 @@ export async function runSingleTask(
         configDir,
         brief: compiledBrief,
         writeScope: task.writeScope,
-        mustChecklist: [task.title, ...task.implementsRequirementIds],
+        mustChecklist: [taskGoal(task), ...task.implementsRequirementIds],
         pinnedBaseCommitSha: baseCommitSha,
         connection,
         mcp,
@@ -964,7 +965,7 @@ export function compileNarrowBrief(
   baseCommit: string,
   hintStep?: number,
 ): string {
-  const taskText = `Implement ${task.title} within write scope ${task.writeScope.join(", ")}.`;
+  const taskText = `Implement ${taskGoal(task)} within write scope ${task.writeScope.join(", ")}.`;
   const decisions = decisionSection(runtime.stateDb, task.featureId);
   const feedback = `${decisions && `\n\n${decisions}`}${retryFeedbackSection(self.retryFeedback.get(task.taskId))}`;
   let persistedCompiledBrief = "";
@@ -995,7 +996,7 @@ export function compileNarrowBrief(
         kind: "task",
         version: 1,
         contentHash: sha256Hex(taskText),
-        title: task.title,
+        title: taskGoal(task),
         text: taskText,
         status: "active",
         fields: {

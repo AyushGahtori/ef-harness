@@ -422,13 +422,18 @@ export class SteeringHandler {
       },
       editExisting: (clause) => {
         const affected = resolveTargets(clause.targetCandidateIds);
+        const words = (clause.clauseText || trimmed).trim();
+        let edited = 0;
+        let followUps = 0;
         for (const taskId of affected) {
           if (!targetIds.includes(taskId)) targetIds.push(taskId);
-          this.placeTaskHold(runtime.stateDb, taskId, "requirement_change", msgId);
+          if (this.applyTaskChange(runtime.stateDb, taskId, words) === "edited") edited += 1;
+          else followUps += 1;
         }
+        const plural = (n: number): string => `${String(n)} task${n === 1 ? "" : "s"}`;
         const msg =
           affected.length > 0
-            ? `Held affected task(s) (${affected.join(", ")}) at safe boundary for requirement update; unaffected tasks continue.`
+            ? `I'll make this change: ${[edited > 0 ? `${plural(edited)} not started yet ${edited === 1 ? "is" : "are"} updated` : "", followUps > 0 ? `${plural(followUps)} already started or finished ${followUps === 1 ? "gets" : "get"} a follow-up task` : ""].filter(Boolean).join(", ")}.`
             : "No active task matched the change request cleanly; recorded steering note without disrupting running tasks.";
         replies.push(msg);
         return { ok: true, detail: msg };
@@ -853,6 +858,42 @@ export class SteeringHandler {
     );
 
     return { featureId, taskId };
+  }
+
+  /**
+   * B5: a change asked for during a build is made. A task that has not started gets it in its brief; one that is running
+   * or finished gets a small follow-up task on the same files, after it.
+   */
+  private applyTaskChange(db: ProjectStateDb, taskId: string, words: string): "edited" | "follow_up" {
+    const node = sqlGet(db, "SELECT n.title AS title, n.fields AS fields, tr.state AS state, tr.feature AS feature, tr.level AS level FROM nodes n JOIN task_runtime tr ON tr.task = n.id WHERE n.id = ?", [taskId]);
+    if (!node) return "edited";
+    let fields: Record<string, unknown> = {};
+    try {
+      fields = JSON.parse(String(node.fields ?? "{}")) as Record<string, unknown>;
+    } catch {
+      // A task with unreadable fields still gets the change.
+    }
+    const changes = [...(Array.isArray(fields.user_changes) ? (fields.user_changes as string[]) : []), words];
+    if (["READY", "PLANNED", "PENDING", "BLOCKED"].includes(String(node.state))) {
+      sqlRun(db, "UPDATE nodes SET fields = ? WHERE id = ?", [JSON.stringify({ ...fields, user_changes: changes }), taskId]);
+      return "edited";
+    }
+    const created = `task-steer-${randomSuffix()}`;
+    const csId = `cs-${created}`;
+    const rev = Number(sqlGet(db, "SELECT COALESCE(MAX(rev), 0) AS n FROM change_sets")?.n ?? 0) + 1;
+    const now = this.now();
+    sqlRun(db, "INSERT OR IGNORE INTO change_sets(id, rev, origin, author, created_at, summary) VALUES (?, ?, 'chat', 'steering', ?, ?)", [csId, rev, now, `Change: ${words.slice(0, 120)}`]);
+    const body = JSON.stringify({ ...fields, user_changes: changes, follows: taskId });
+    const title = `Change to "${String(node.title ?? taskId)}"`.slice(0, 80);
+    sqlRun(
+      db,
+      `INSERT INTO nodes(id, kind, version, content_hash, title, text, fields, status, change_set, created_rev, updated_rev)
+       VALUES (?, 'task', 1, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      [created, crypto.createHash("sha256").update(body).digest("hex"), title, words, body, csId, rev, rev],
+    );
+    sqlRun(db, "INSERT INTO edges(src, type, dst, change_set, valid_from_rev) VALUES (?, 'depends_on', ?, ?, ?)", [created, taskId, csId, rev]);
+    sqlRun(db, "INSERT INTO task_runtime(task, feature, state, level, epoch, submission_pending, updated_rev) VALUES (?, ?, 'READY', ?, 1, 0, ?)", [created, String(node.feature ?? "feature"), String(node.level ?? "L1"), rev]);
+    return "follow_up";
   }
 
   private placeTaskHold(db: ProjectStateDb, taskId: string, reason: string, source: string): void {

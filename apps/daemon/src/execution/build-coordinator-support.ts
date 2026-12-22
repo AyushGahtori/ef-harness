@@ -51,6 +51,13 @@ export interface PlannedTaskRow {
   readonly implementsRequirementIds: readonly string[];
   /** `smoke` marks a scaffolding task that may use the file-existence acceptance check. */
   readonly surface: string | null;
+  /** What you asked to change after the task was planned (B5), in your words. */
+  readonly changes?: readonly string[];
+}
+
+/** The task as a worker is told it: its title and every change you asked for. */
+export function taskGoal(task: PlannedTaskRow): string {
+  return [task.title, ...(task.changes ?? []).map((change) => `Change you must make: ${change}`)].join("\n");
 }
 
 export function defaultOpenCodeBinaryPath(configured?: string): string {

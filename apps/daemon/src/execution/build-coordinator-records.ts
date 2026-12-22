@@ -106,6 +106,7 @@ export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): Plann
     let writeScope: string[] = [];
     let isPhase0 = false;
     let surface: string | null = null;
+    let changes: string[] = [];
     if (typeof row.fields === "string") {
       try {
         const parsed = JSON.parse(row.fields) as Record<string, unknown>;
@@ -116,6 +117,7 @@ export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): Plann
         }
         if (parsed.band === "phase0" || parsed.phase === "phase0") isPhase0 = true;
         if (typeof parsed.surface === "string") surface = parsed.surface;
+        if (Array.isArray(parsed.user_changes)) changes = parsed.user_changes.filter((x): x is string => typeof x === "string");
       } catch {
         // Ignore malformed node fields JSON.
       }
@@ -131,6 +133,7 @@ export function loadWaveTasks(self: BuildCoordinator, db: ProjectStateDb): Plann
       dependsOn: depsMap.get(row.task_id) ?? [],
       implementsRequirementIds: reqMap.get(row.task_id) ?? [],
       surface,
+      changes,
     });
   }
   // Ensure final full-application wiring task (FI-APP) runs strictly after all other tasks if it has no explicit edges.

@@ -23,7 +23,8 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
    Leave-it-out / Change-model buttons are missing. P1 keeps old work and restores it, but still one fingerprint for
    all answers (no per-stage split, no cost notice). P2: cells are grouped already; no cap added (it would drop
    requirements). P9 (conflicting answers) not done.
-4. B5-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
+4. B5 done (a change reaches the task brief or becomes a follow-up task; the follow-up path has no end-to-end test).
+   B6-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
 4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
 
 ## Still open inside done items
@@ -33,6 +34,7 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 ## Test facts
 - Run: `EF_TEST_BUDGET=warn node node_modules/vitest/vitest.mjs run <paths> --maxWorkers=2`
 - Untouched copy, fast + system: 75 tests failed in 42 files before any change.
+- Fail on the untouched copy too: `m2-concurrent-builds` daily spend cap, `owner-answers.system`.
 - Release tier: `m4-worker-loop-adapters-pacing` fails without my changes too.
 - harnessd park / pipe-client tests need the daemon bundle, which this worktree does not build.
 - Fail on the untouched copy too: 7 tests in `durable.release` and 1 in `durable.mid-reply.release`;
