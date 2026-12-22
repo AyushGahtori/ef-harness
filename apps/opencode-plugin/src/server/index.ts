@@ -522,7 +522,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       planningEffort: async () => (await handlers.planningEffort()) as never,
       setPlanningEffort: async (input) => (await handlers.setPlanningEffort(input)) as never,
       saveKey: async (input) => (await handlers.saveKey(input)) as never,
-      approvePlan: async () => (await handlers.approvePlan()) as never,
+      approvePlan: async (input: unknown) => (await handlers.approvePlan(input)) as never,
       buildControl: async (input) => (await handlers.buildControl(input)) as never,
       acceptRecommended: async () => (await handlers.acceptRecommended()) as never,
       setAutopilot: async (input) => (await handlers.setAutopilot(input)) as never,

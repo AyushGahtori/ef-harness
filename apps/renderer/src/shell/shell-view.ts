@@ -1,4 +1,5 @@
 import { createElement, type ReactNode } from "react";
+import { START_CONSENT } from "./start-consent.js";
 import { CenterWorkspaceTabs } from "./center-tabs.js";
 import { renderDevResumeControls } from "./dev-resume-controls.js";
 import { h, tone } from "./dom.js";
@@ -271,6 +272,16 @@ function renderDiscoveryWorkspace(
                 "aria-label": "Approve and Start Build",
               },
               "Approve & Start Build",
+            ),
+            h("p", { "data-start-consent": "true" }, START_CONSENT),
+            h(
+              "button",
+              {
+                type: "button",
+                "data-command": "plan-approve-start-noinstall",
+                disabled: model.buildStartEnabled && !needsSandboxOptIn ? undefined : true,
+              },
+              "Start without installing",
             ),
           ),
         )

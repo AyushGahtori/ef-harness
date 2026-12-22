@@ -638,10 +638,14 @@ export class SingleAppShell {
       writeClipboard(filePath);
       return;
     }
-    if (command === "plan-approve-start") {
-      if (this.actions.isWorking(command)) return;
+    if (command === "plan-approve-start" || command === "plan-approve-start-noinstall") {
+      if (this.actions.isWorking("plan-approve-start")) return;
       const body = this.store.view();
-      this.approvePlanStart(body.planPreview?.preset ?? this.planPreset);
+      this.approvePlanStart(body.planPreview?.preset ?? this.planPreset, command === "plan-approve-start");
+      return;
+    }
+    if (command === "plan:forecast") {
+      if (this.connection === "live") this.requestPlanRpc("plan.get", {});
       return;
     }
     if (command === "pause-build") {
@@ -736,6 +740,8 @@ export class SingleAppShell {
           this.refresh();
         }
         // After the tracker has settled this press, so a read that shares its name is not mistaken for it.
+        // Both replace what is on screen with other records.
+        if (outcome.ok && (call.method === "backups.restore" || call.method === "project.useHere")) this.stream.requestSnapshot();
         if (outcome.ok) for (const next of spec.then ?? []) queueMicrotask(() => this.activate(next === "budget:refresh" || next === "projects:refresh" ? next : control(next, { projectId })));
         return outcome;
       });
@@ -1024,8 +1030,12 @@ export class SingleAppShell {
     this.refresh();
   }
 
+  /** The last Start click: whether the app's packages may be downloaded and the app tried. */
+  private installOnStart = true;
+
   /** Explicit `Start build` click: approves the plan preview, then asks the coordinator to run. */
-  approvePlanStart(preset: string): void {
+  approvePlanStart(preset: string, install = true): void {
+    this.installOnStart = install;
     this.planPreset = preset;
     this.planMessage = "Approving the plan…";
     this.refresh();
@@ -1105,6 +1115,9 @@ export class SingleAppShell {
       if (plan) this.store.setPlan(plan);
       const preview = parsePlanPreviewSection(record.planPreview);
       if (preview) this.store.setPlanPreview(preview);
+      if (record.forecast && typeof record.forecast === "object") {
+        this.store.setReply("plan.forecast", this.store.view().projectInfo?.projectId ?? "", record.forecast as Record<string, unknown>);
+      }
       const runtime = parseRuntimeSection(record.runtime);
       if (runtime) this.store.setRuntime(runtime);
       this.refresh();
@@ -1140,7 +1153,7 @@ export class SingleAppShell {
     if (method === "plan.approveStart") {
       if (record.approved === true) {
         this.planMessage = "Plan approved. Sending the build start signal…";
-        const id = this.requestPlanRpc("build.start", { wait: false });
+        const id = this.requestPlanRpc("build.start", { wait: false, ...(this.installOnStart ? { crew: "install" } : {}) });
         this.actions.begin("plan-approve-start", id, "Starting the build…", (reply) =>
           replyRecord(reply).started === true
             ? { ok: true, message: "Build started." }

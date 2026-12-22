@@ -30,7 +30,10 @@ export function estimateLine(forecast: unknown): string | undefined {
   const spent = num(body.spentSoFarUsd);
   const cap = num(body.projectCapUsd);
   if (cost === undefined || spent === undefined || cap === undefined) return undefined;
-  const line = `Estimated build: ~$${cost.toFixed(2)} (spent $${spent.toFixed(2)} of $${cap.toFixed(2)} cap)`;
+  const low = num(body.estimatedBuildCostLowUsd);
+  const high = num(body.estimatedBuildCostHighUsd);
+  const amount = low !== undefined && high !== undefined && high > low ? `$${low.toFixed(2)} to $${high.toFixed(2)}` : `~$${cost.toFixed(2)}`;
+  const line = `Estimated build: ${amount} (spent $${spent.toFixed(2)} of $${cap.toFixed(2)} cap)`;
   return body.willExceedCap === true ? `${line}. That is more than the cap allows, so the build would stop part-way` : line;
 }
 

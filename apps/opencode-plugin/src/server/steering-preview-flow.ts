@@ -19,6 +19,8 @@ export interface SteeringPreviewView {
   readonly affectedTasks: readonly { readonly taskId: string; readonly featureId: string }[];
   readonly unaffectedTasks: readonly string[];
   readonly control: "pause" | "stop" | null;
+  /** The message takes something out, so what has not started is not built. */
+  readonly removes: boolean;
 }
 
 const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
@@ -33,10 +35,11 @@ export function readSteeringPreview(value: unknown): SteeringPreviewView | null 
     .map((task) => ({ taskId: String(task.taskId), featureId: typeof task.featureId === "string" ? task.featureId : "" }));
   const unaffectedTasks = body.unaffectedTasks.filter((id): id is string => typeof id === "string");
   const control = body.control === "pause" || body.control === "stop" ? body.control : null;
-  return { affectedTasks, unaffectedTasks, control };
+  const removes = Array.isArray(body.intents) && body.intents.some((entry) => rec(entry).intent === "remove");
+  return { affectedTasks, unaffectedTasks, control, removes };
 }
 
-/** The card's words: what is held, what keeps running, and whether the whole build pauses or stops. */
+/** The card's words: what changes, what keeps running, and whether the whole build pauses or stops. */
 export function describeSteeringPreview(preview: SteeringPreviewView): string {
   const lines: string[] = [];
   if (preview.control === "pause") lines.push("Pauses the whole build: running workers park at a safe point.");
@@ -45,10 +48,14 @@ export function describeSteeringPreview(preview: SteeringPreviewView): string {
     const held = preview.affectedTasks
       .map((task) => (task.featureId.length > 0 ? `${task.taskId} (feature ${task.featureId})` : task.taskId))
       .join(", ");
-    lines.push(`Held at a safe boundary: ${held}.`);
+    lines.push(
+      preview.removes
+        ? `Takes out: ${held}. Tasks not started yet are not built. Tasks already running keep running and get a follow-up task.`
+        : `Changes: ${held}. Tasks not started yet get the change. Tasks already running keep running and get a follow-up task.`,
+    );
   }
   if (preview.control === null && preview.unaffectedTasks.length > 0) {
-    lines.push(`Keeps running: ${preview.unaffectedTasks.join(", ")}.`);
+    lines.push(`Not affected: ${preview.unaffectedTasks.join(", ")}.`);
   }
   return lines.join(" ");
 }

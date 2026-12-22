@@ -22,6 +22,9 @@ const said = (ok: unknown, yes: string, reply: ControlReply, no: string): Outcom
     ? { ok: true, message: yes }
     : { ok: false, message: typeof reply.reason === "string" ? reply.reason : typeof reply.message === "string" ? reply.message : no };
 
+const replanned = (r: ControlReply): Outcome =>
+  said(r.triggered, typeof r.model === "string" ? `Planning started again with ${r.model}.` : "Planning started again.", r, "Planning did not restart.");
+
 const read = (name: string): Control => ({ working: "Loading…", keep: name, result: () => ({ ok: true, message: "" }) });
 
 export const CONTROL_METHODS = [
@@ -53,6 +56,13 @@ export const CONTROL_METHODS = [
   "project.delete",
   "project.openFolder",
   "preview.start",
+  "plan.leaveOutFeature",
+  "plan.changeModel",
+  "pipeline.stop",
+  "backups.list",
+  "backups.restore",
+  "project.writeState",
+  "project.useHere",
 ] as const;
 
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
@@ -89,6 +99,17 @@ export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
   "project.archive": { working: "Archiving…", then: ["projects:refresh"], result: (r) => said(r.archived === true, "Archived.", r, "Not archived.") },
   "project.unarchive": { working: "Restoring…", then: ["projects:refresh"], result: (r) => said(r.archived === false, "Restored.", r, "Not restored.") },
   "project.delete": { working: "Removing…", then: ["projects:refresh"], result: (r) => said(r.deleted, "Removed from EF. Your project folder was not touched.", r, "Not removed.") },
+  "plan.leaveOutFeature": { working: "Starting…", result: replanned },
+  "plan.changeModel": { working: "Starting…", result: replanned },
+  "pipeline.stop": { working: "Stopping…", result: (r) => said(r.stopped, "Planning stopped.", r, "Nothing was running.") },
+  "backups.list": read("backups.list"),
+  "backups.restore": { working: "Restoring…", then: ["backups.list"], result: (r) => said(r.restored, "Restored.", r, "Nothing was restored.") },
+  "project.writeState": read("project.writeState"),
+  "project.useHere": {
+    working: "Taking over…",
+    keep: "project.useHere",
+    result: (r) => said(r.writable, "This window has the project now.", r, "The other window still has the project. Close it first."),
+  },
   "preview.start": {
     working: "Starting the preview…",
     keep: "preview.start",

@@ -92,12 +92,13 @@ describe("readSteeringPreview and describeSteeringPreview", () => {
       affectedTasks: [{ taskId: "task-auth", featureId: "login" }],
       unaffectedTasks: ["task-billing"],
       control: null,
+      removes: false,
     });
   });
 
-  it("says what is held and what keeps running", () => {
+  it("says what changes, and that running tasks keep running with a follow-up task", () => {
     expect(describeSteeringPreview(readSteeringPreview(HELD)!)).toBe(
-      "Held at a safe boundary: task-auth (feature login). Keeps running: task-billing.",
+      "Changes: task-auth (feature login). Tasks not started yet get the change. Tasks already running keep running and get a follow-up task. Not affected: task-billing.",
     );
   });
 
@@ -117,7 +118,7 @@ describe("steering preview gate (SteeringPreviewFlow)", () => {
     expect(calls[1]?.timeoutMs).toBe(15_000);
     expect(created).toHaveLength(1);
     expect(created[0]?.metadata).toEqual({ kind: "ef.steering_preview" });
-    expect(cardDescription(created)).toBe("Held at a safe boundary: task-auth (feature login). Keeps running: task-billing.");
+    expect(cardDescription(created)).toBe("Changes: task-auth (feature login). Tasks not started yet get the change. Tasks already running keep running and get a follow-up task. Not affected: task-billing.");
     expect(forms.pendingCount).toBe(1);
     expect(applied).toEqual([]);
   });

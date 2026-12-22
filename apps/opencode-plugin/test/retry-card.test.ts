@@ -68,7 +68,7 @@ describe("the retry card", () => {
     expect(offered.text).toBe("Planning stopped at architecture: The model timed out.");
     expect(offered.question).toBeDefined();
     const options = offered.question?.input.questions[0]?.options.map((option) => option.label);
-    expect(options).toEqual([RETRY_LABEL, NOT_NOW_LABEL]);
+    expect(options).toEqual([RETRY_LABEL, "Try another model", NOT_NOW_LABEL]);
   });
 
   it("picking Retry calls plan.retry once, and a repeated answer to the same card calls it no more", async () => {
@@ -123,7 +123,7 @@ describe("the retry card", () => {
     expect(fake.calls.some((call) => call.method === "chat.send" && call.params.text === "what happened?")).toBe(true);
     expect(reply.text).toContain("What happened");
     expect(reply.question).toBeDefined();
-    expect(reply.question?.input.questions[0]?.options.map((o) => o.label)).toEqual([RETRY_LABEL, NOT_NOW_LABEL]);
+    expect(reply.question?.input.questions[0]?.options.map((o) => o.label)).toEqual([RETRY_LABEL, "Try another model", NOT_NOW_LABEL]);
   });
 
   it("typing a change-and-retry instruction into the retry card forwards it to chat without re-showing a stopped card once restarted", async () => {

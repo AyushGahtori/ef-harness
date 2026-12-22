@@ -1,8 +1,9 @@
 import { runStatus } from "../shell/run-status.js";
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { planChecks } from "./plan-checks.js";
 import { PlanControls } from "./PlanControls.js";
+import { PlanningChoices, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
@@ -70,6 +71,17 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
 
   const status = runStatus(view);
 
+  // The price range comes with `plan.get`, not with the snapshot.
+  const forecast = view.replies?.["plan.forecast"];
+  const range = forecast && forecast.projectId === (view.projectInfo?.projectId ?? "") ? forecast.body : null;
+  const low = range?.estimatedBuildCostLowUsd;
+  const high = range?.estimatedBuildCostHighUsd;
+  const costRange = typeof low === "number" && typeof high === "number" ? `$${low.toFixed(2)} to $${high.toFixed(2)}` : null;
+  const needsForecast = preview?.available === true && range === null;
+  useEffect(() => {
+    if (needsForecast) onCommand("plan:forecast");
+  }, [needsForecast, onCommand]);
+
   return (
     <div className="ef-dash-panel" data-panel="spec-plan">
       <div className="ef-sub-bar">
@@ -95,6 +107,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
           </div>
         </div>
 
+        <StopPlanningButton view={view} onCommand={onCommand} />
         {planRejected ? (
           <ActionButton view={view} command="plan-retry" onCommand={onCommand} className="ef-btn amber">
             ↻ Retry Planning
@@ -159,6 +172,13 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                   <div className="ef-kpi-label">Planned Cost</div>
                   <div className="ef-kpi-sub">Model forecast</div>
                 </div>
+                {costRange !== null ? (
+                  <div className="ef-kpi-card" data-build-cost="true">
+                    <div className="ef-kpi-val" style={{ fontSize: 15 }}>{costRange}</div>
+                    <div className="ef-kpi-label">Build cost</div>
+                    <div className="ef-kpi-sub">Estimate</div>
+                  </div>
+                ) : null}
                 <div className="ef-kpi-card">
                   <div className="ef-kpi-val" style={{ fontSize: wallClock.length > 8 ? 16 : 22 }}>{wallClock}</div>
                   <div className="ef-kpi-label">Estimated time</div>
@@ -240,16 +260,13 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                 </div>
               ) : null}
 
-              <ActionButton
+              <StartBuildButtons
                 view={view}
-                command="plan-approve-start"
                 onCommand={onCommand}
-                className="ef-btn primary-emerald"
                 disabled={approved || needsSandboxOptIn || !preview?.available}
+                label={approved ? "✓ Plan approved" : compiled ? `▶ START BUILD — Approve & Execute ${String(taskCount)} Tasks` : "▶ START BUILD"}
                 style={{ width: "100%", padding: "11px 16px", fontSize: 13.5 }}
-              >
-                {approved ? "✓ Plan approved" : compiled ? `▶ START BUILD — Approve & Execute ${String(taskCount)} Tasks` : "▶ START BUILD"}
-              </ActionButton>
+              />
 
               <div
                 style={{

@@ -135,7 +135,7 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({ view, projectCo
 
           <section className="ef-card">
             <h3 className="ef-section-title">Export for support</h3>
-            <p className="ef-muted-line">Saves a zip with the backend log, with keys and your user name removed.</p>
+            <p className="ef-muted-line">Saves a zip on this computer with: your Windows, memory and processor kind, the EF version, and the recent backend log. Keys, your user name and the computer name are removed. Your project files are not in it. Nothing is sent anywhere.</p>
             <ActionButton view={view} command="diagnostics:export" onCommand={onCommand}>Save diagnostics bundle</ActionButton>
             {report?.bundlePath ? <div className="ef-muted-line" style={{ overflowWrap: "anywhere" }}>Saved to {report.bundlePath}</div> : null}
           </section>

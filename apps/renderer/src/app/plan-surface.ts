@@ -5,6 +5,7 @@ import type {
   SteeringSnapshotSection,
   WelcomeBackSnapshotSection,
 } from "@ef-harness/shared-contracts";
+import { START_CONSENT } from "../shell/start-consent.js";
 import { CREW_PRESETS } from "@ef-harness/shared-contracts/vocabularies/runtime.js";
 import { escapeHtml } from "./escape.js";
 
@@ -73,7 +74,9 @@ export function renderPlanPreviewCard(model: PlanSurfaceModel): string {
     : "";
   const startButton = approved
     ? `<p data-plan-approved="true" role="status">Approved. The build coordinator has the start signal.</p>`
-    : `<button type="button" data-testid="ef-start-build" data-command="plan-approve-start"${model.buildStartEnabled && !needsSandboxOptIn ? "" : " disabled"}>Start build</button>`;
+    : `<button type="button" data-testid="ef-start-build" data-command="plan-approve-start"${model.buildStartEnabled && !needsSandboxOptIn ? "" : " disabled"}>Start build</button>` +
+      `<p data-start-consent="true">${escapeHtml(START_CONSENT)}</p>` +
+      `<button type="button" data-command="plan-approve-start-noinstall"${model.buildStartEnabled && !needsSandboxOptIn ? "" : " disabled"}>Start without installing</button>`;
   return [
     `<h2>Plan preview</h2>`,
     `<p data-plan-message="true" role="status">${escapeHtml(model.planMessage.length > 0 ? model.planMessage : preview.message)}</p>`,

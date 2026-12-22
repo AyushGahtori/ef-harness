@@ -3,6 +3,8 @@ import path from "node:path";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { failureHint } from "./live-progress.js";
+import { planTitles } from "./plan-titles.js";
+import { reasonSentence } from "./reason-text.js";
 
 export interface Milestone {
   readonly key: string;
@@ -21,8 +23,10 @@ const named = (payload: Record<string, unknown>): string | undefined => {
 };
 
 /** Pure mapping from a harnessd event to the line shown in the transcript, or null when it is not a milestone. */
-export function milestoneFor(event: HarnessdEvent): Milestone | null {
+export function milestoneFor(event: HarnessdEvent, titles: ReadonlyMap<string, string> = new Map()): Milestone | null {
   const payload = rec(event.payload);
+  // The plan's title for a task, when known, reads better than its id.
+  const taskName = titles.get(named(payload) ?? "") ?? named(payload);
   const type = event.type;
   const stage = typeof payload.stage === "string" ? payload.stage : "";
   switch (type) {
@@ -54,9 +58,12 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
     case "build.wave_scheduled":
       return { key: `wave:${String(payload.wave ?? payload.waveId ?? event.seq)}`, type, text: `Wave ${String(payload.wave ?? payload.waveId ?? "")} scheduled`.trim() };
     case "build.task_accepted":
-      return { key: `accepted:${named(payload) ?? event.seq}`, type, text: `Task ${named(payload) ?? ""} accepted`.replace("  ", " ") };
+      return { key: `accepted:${named(payload) ?? event.seq}`, type, text: `Task ${taskName ?? ""} accepted`.replace("  ", " ") };
     case "build.task_failed":
-      return { key: `failed:${event.seq}`, type, text: `Task ${named(payload) ?? ""} failed`.replace("  ", " ") };
+      {
+      const reason = typeof payload.reason === "string" ? payload.reason : typeof payload.stage === "string" ? payload.stage : "";
+      return { key: `failed:${event.seq}`, type, text: `Task ${taskName ?? ""} failed${reason ? `. ${reasonSentence(reason)}` : ""}`.replace("  ", " ") };
+    }
     case "build.install_needs_permission":
       return { key: "install.permission", type, text: String(payload.detail ?? "This project needs packages installed. Allow it with /build install.") };
     case "build.install_failed":
@@ -64,7 +71,7 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
     case "build.merge_resolved":
       return { key: `merged:${event.seq}`, type, text: `Merged overlapping work on ${String((payload.files as string[] | undefined)?.join(", ") ?? "shared files")}` };
     case "task.parked":
-      return { key: `parked:${event.seq}`, type, text: `Task ${named(payload) ?? ""} needs you`.replace("  ", " ") };
+      return { key: `parked:${event.seq}`, type, text: `Task ${taskName ?? ""} needs you`.replace("  ", " ") };
     case "build.paused":
       return { key: `paused:${event.seq}`, type, text: typeof payload.message === "string" ? payload.message : "Build paused" };
     case "build.stopped":
@@ -88,7 +95,8 @@ export function milestoneFor(event: HarnessdEvent): Milestone | null {
           : accepted === null ? "Build complete" : `Build complete: ${tasks(accepted)} accepted, ${String(failed)} failed.`;
       const next = payload.readyToLand === true ? " Use the card below, or /land, to put it in your folder." : "";
       // One line per finished build: a later build of the same window says so too.
-      return { key: `build.completed:${String(event.seq)}`, type, text: `${head}${next}` };
+      const untried = payload.needsInstall === true ? " The app was not installed or tried." : "";
+      return { key: `build.completed:${String(event.seq)}`, type, text: `${head}${untried}${next}` };
     }
     default:
       return null;
@@ -133,11 +141,26 @@ export class ProgressFeed {
     return this.chain;
   }
 
+  private titles: ReadonlyMap<string, string> = new Map();
+  private loading = false;
+
+  /** A task the titles do not cover yet: read the plan again. This line keeps the id, later ones get the title. */
+  private loadTitles(payload: Record<string, unknown>): void {
+    const id = named(payload);
+    if (this.loading || id === undefined || this.titles.has(id)) return;
+    this.loading = true;
+    void planTitles(this.client).then((titles) => {
+      this.titles = titles;
+      this.loading = false;
+    });
+  }
+
   private stoppedAfterFailure = false;
 
   private onEvent(event: HarnessdEvent): void {
     if (!this.accepts(event)) return;
-    let milestone = milestoneFor(event);
+    if (event.type.startsWith("build.task_") || event.type === "task.parked") this.loadTitles(rec(event.payload));
+    let milestone = milestoneFor(event, this.titles);
     if (event.type === "pipeline.failed") this.stoppedAfterFailure = true;
     else if (this.stoppedAfterFailure && event.type === "pipeline.stage") {
       // A stage starting after a failure is a retry (from the form, /retry or a script): say so, even though nothing in the chat started it.

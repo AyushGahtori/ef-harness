@@ -461,6 +461,10 @@ const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "prev
 const PROJECT_SCOPED_METHODS = new Set([
   "snapshot.get",
   "pipeline.stop",
+  "backups.list",
+  "backups.restore",
+  "project.writeState",
+  "project.useHere",
   "project.resetSession",
   "project.setSandboxOptIn",
   "project.continue",

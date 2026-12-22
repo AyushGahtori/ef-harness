@@ -121,7 +121,7 @@ describe("the ready card", () => {
     await h.emit(1, "build.task_failed", { taskId: "T-3", reason: "empty_candidate_diff" });
     await h.emit(2, "build.completed", { ...DONE, status: "failed", failedTaskIds: ["T-3"], hasRunCommand: false, finalAudit: { ran: false } });
     expect(h.cards[0]!.title).toBe("Build finished with issues");
-    expect(h.cards[0]!.text).toContain("Failed: T-3 (empty candidate diff).");
+    expect(h.cards[0]!.text).toContain("Failed: T-3: The model changed no files. Try again, or choose a stronger model.");
     expect(h.cards[0]!.options).toEqual(["land_only", "keep_branch"]);
   });
 

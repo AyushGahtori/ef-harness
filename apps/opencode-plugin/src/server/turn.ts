@@ -3,6 +3,7 @@ import type { SelectTarget } from "../chat-target.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import type { ProjectMap } from "./project-map.js";
+import { CHANGE_MODEL_LABEL, leaveOutLabel, namedFeatures, runPlanChoice } from "./plan-choices.js";
 import { retryPlanning } from "./plan-flow.js";
 import { ACCEPT_WARNINGS_LABEL, PLAN_ACCEPT_WARNINGS_ACTION, REPAIR_RETRY_LABEL } from "../gui/view-model.js";
 import {
@@ -80,7 +81,7 @@ const SEND_RETRYABLE = /connection closed|ConnectionClosed|did not answer|starti
  */
 export function isRetryCardAnswer(text: string): boolean {
   const trimmed = text.trim();
-  return trimmed === RETRY_LABEL || trimmed === CONTINUE_LABEL;
+  return trimmed === RETRY_LABEL || trimmed === CONTINUE_LABEL || trimmed === CHANGE_MODEL_LABEL;
 }
 
 /** Extracts the answer string from OpenCode's `"User has answered your questions: \"...\"=\"<answer>\""` wrapper. */
@@ -394,7 +395,9 @@ export class EfTurns {
   async retryOffer(failure: string, failureKey = "project:"): Promise<TurnOutcome> {
     this.cardKeys.add(failureKey);
     const toolCallId = `ef-r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    await this.storage.set(`retrymap:${toolCallId}`, { kind: "retry" } as never);
+    const features = await namedFeatures(this.client, failure);
+    const leaveOut = Object.fromEntries(features.map((feature) => [leaveOutLabel(feature.title), feature.id]));
+    await this.storage.set(`retrymap:${toolCallId}`, { kind: "retry", leaveOut } as never);
     const input: QuestionToolInput = {
       questions: [
         {
@@ -402,6 +405,8 @@ export class EfTurns {
           question: "Run planning again from where it stopped?",
           options: [
             { label: RETRY_LABEL, description: "Picks the run up where it failed. Progress shows here." },
+            { label: CHANGE_MODEL_LABEL, description: "Runs planning again on another connection you set up." },
+            ...features.map((feature) => ({ label: leaveOutLabel(feature.title), description: "Plans the app without this feature." })),
             { label: NOT_NOW_LABEL, description: "Leaves the plan stopped. /retry works whenever you are ready." },
           ],
         },
@@ -474,6 +479,11 @@ export class EfTurns {
     const answer = extractCardAnswer(resultText);
     if (answer === NOT_NOW_LABEL || resultText.trim() === NOT_NOW_LABEL) {
       return { text: "Planning stays stopped. Say /retry when you want to run it again from where it stopped." };
+    }
+    const leaveOut = Object.entries(asRecord(asRecord(mapped).leaveOut)).find(([label]) => answer === label || resultText.includes(label));
+    if (leaveOut) return { text: await runPlanChoice(this.client, { method: "plan.leaveOutFeature", featureId: String(leaveOut[1]) }) };
+    if (answer === CHANGE_MODEL_LABEL || resultText.includes(CHANGE_MODEL_LABEL)) {
+      return { text: await runPlanChoice(this.client, { method: "plan.changeModel" }) };
     }
     const wantsRetry =
       answer === RETRY_LABEL ||

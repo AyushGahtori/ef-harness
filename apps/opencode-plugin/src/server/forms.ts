@@ -1,6 +1,7 @@
 import { readFormReply } from "./action-forms.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { CHANGE_MODEL_LABEL, leaveOutLabel, namedFeatures, runPlanChoice } from "./plan-choices.js";
 import { describePlan, readPlanSummary, retryPlanning, startBuild, type StartResult } from "./plan-flow.js";
 
 export const START_BUILD = "Start build";
@@ -67,7 +68,14 @@ export interface PlanShown {
 export class PlanForms {
   private readonly open = new Map<
     string,
-    { sessionID: string; planId: string | undefined; kind: "plan" | "retry" | "park" | "try"; projectId?: string | null }
+    {
+      sessionID: string;
+      planId: string | undefined;
+      kind: "plan" | "retry" | "park" | "try";
+      projectId?: string | null;
+      /** The retry card's "Leave out" options, label to feature id. */
+      leaveOut?: ReadonlyMap<string, string>;
+    }
   >();
   private offeredFor = new Set<string>();
   /** The park each session was last offered: one form per park, offered again only after the budget is unparked. */
@@ -255,7 +263,7 @@ export class PlanForms {
     this.offeredFor.add(key);
     // Choosing a start option is the developer's yes to this, so the words are on the option itself. Installing runs
     // third-party code when the app is started, so there is a way to start without it.
-    const packages = ". EF downloads the app's packages (install scripts off), then type checks and starts the app, which runs their code on this PC";
+    const packages = ". EF downloads the app's packages (install scripts off), then type checks and starts the app, which runs their code on this PC with your Windows account's rights, not in a sandbox";
     const internet = plan.networkOpen ? ". Build commands will be able to use the internet: no sandbox here can block it" : "";
     const form = rec(
       await this.forms.create({
@@ -360,6 +368,7 @@ export class PlanForms {
     const key = `${sessionID}:retry:${seq}`;
     if (this.offeredFor.has(key)) return undefined;
     this.offeredFor.add(key);
+    const features = await namedFeatures(this.client, message);
     let created: unknown;
     try {
       created = await this.forms.create({
@@ -378,6 +387,12 @@ export class PlanForms {
             custom: false,
             options: [
               { value: RETRY_PLANNING, label: RETRY_PLANNING, description: "Run the planning stages again" },
+              { value: CHANGE_MODEL_LABEL, label: CHANGE_MODEL_LABEL, description: "Run them again on another connection you set up" },
+              ...features.map((feature) => ({
+                value: leaveOutLabel(feature.title),
+                label: leaveOutLabel(feature.title),
+                description: "Plan the app without this feature",
+              })),
               { value: LEAVE_IT, label: LEAVE_IT, description: "I'll look at it later" },
             ],
           },
@@ -396,7 +411,8 @@ export class PlanForms {
       await this.say(sessionID, "Planning stopped. Say /retry to run it again from where it stopped.");
       return undefined;
     }
-    if (formID) this.open.set(formID, { sessionID, planId: undefined, kind: "retry" });
+    const leaveOut = new Map(features.map((feature) => [leaveOutLabel(feature.title), feature.id]));
+    if (formID) this.open.set(formID, { sessionID, planId: undefined, kind: "retry", leaveOut });
     this.log("form.retry_offered", { sessionID, formID, seq });
     return formID;
   }
@@ -427,7 +443,11 @@ export class PlanForms {
       const text = await this.installAndTry().catch((error: unknown) => `Could not try the app: ${error instanceof Error ? error.message : String(error)}`);
       await this.say(pending.sessionID, text);
     } else if (pending.kind === "retry") {
-      if (decision === RETRY_PLANNING) {
+      const featureId = pending.leaveOut?.get(decision);
+      if (decision === CHANGE_MODEL_LABEL || featureId !== undefined) {
+        const choice = featureId === undefined ? { method: "plan.changeModel" as const } : { method: "plan.leaveOutFeature" as const, featureId };
+        await this.say(pending.sessionID, await runPlanChoice(this.client, choice));
+      } else if (decision === RETRY_PLANNING) {
         await this.say(pending.sessionID, (await retryPlanning(this.client)).message);
       } else {
         await this.say(pending.sessionID, "Okay. Say /plan or tell me when you want to try planning again.");

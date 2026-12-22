@@ -945,7 +945,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         readonly steering: { readonly paused: boolean; readonly stopped: boolean };
       };
       expect(queryRes.routed).toBe(true);
-      expect(queryRes.reply).toContain("phase=paused");
+      expect(queryRes.reply).toContain("The build is paused");
       expect(queryRes.steering.paused).toBe(false);
       expect(queryRes.steering.stopped).toBe(false);
 

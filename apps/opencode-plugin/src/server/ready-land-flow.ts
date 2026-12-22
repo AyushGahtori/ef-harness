@@ -7,6 +7,8 @@ import path from "node:path";
 import type { ActionForms, FormOptionSpec, FormReply } from "./action-forms.js";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
+import { planTitles } from "./plan-titles.js";
+import { reasonSentence } from "./reason-text.js";
 
 export const LAND_AND_RUN = "land_and_run";
 export const LAND_ONLY = "land_only";
@@ -48,21 +50,38 @@ export interface BuildSummary {
   readonly screens: string;
   /** Where the browser check kept its pictures, or "". */
   readonly screenshotFolder: string;
+  /** The app's packages were never installed, or it was never started: the card must not sound finished. */
+  readonly notTried: boolean;
 }
 
-export function readBuildSummary(payload: unknown, failures: ReadonlyMap<string, string> = new Map()): BuildSummary {
+export function readBuildSummary(
+  payload: unknown,
+  failures: ReadonlyMap<string, string> = new Map(),
+  titles: ReadonlyMap<string, string> = new Map(),
+): BuildSummary {
   const body = rec(payload);
   const audit = rec(body.finalAudit);
   const blocking = typeof audit.blockingFindingCount === "number" ? audit.blockingFindingCount : 0;
+  const layer = rec(audit.layerB);
+  const notTried = body.needsInstall === true || (layer.skipped === true && layer.reason !== "non-UI project");
+  const titled = (id: string): string => titles.get(id) ?? id;
   return {
+    notTried,
     status: typeof body.status === "string" ? body.status : "completed",
     accepted: strings(body.acceptedTaskIds).length,
     failed: strings(body.failedTaskIds).map((id) => {
       const reason = failures.get(id);
-      return reason ? `${id} (${reason.replaceAll("_", " ")})` : id;
+      return reason ? `${titled(id)}: ${reasonSentence(reason).replace(/\.$/, "")}` : titled(id);
     }),
-    notIncluded: Object.keys(rec(body.unlandedFeatures)),
-    audit: audit.ran !== true ? "Final check: did not run." : blocking > 0 ? `Final check: ${count(blocking, "serious problem")} found.` : "Final check: passed.",
+    notIncluded: Object.keys(rec(body.unlandedFeatures)).map(titled),
+    audit:
+      audit.ran !== true
+        ? "Final check: did not run."
+        : blocking > 0
+          ? `Final check: ${count(blocking, "serious problem")} found.`
+          : notTried
+            ? "Final check of the code: no serious problems found."
+            : "Final check: passed.",
     spentUsd: typeof body.totalSpentUsd === "number" ? body.totalSpentUsd : null,
     canRun: body.hasRunCommand === true,
     screens: screensLine(audit),
@@ -89,8 +108,9 @@ const hasIssues = (summary: BuildSummary): boolean => summary.status !== "comple
 
 export function readyText(summary: BuildSummary, folder: string): string {
   const lines = [
+    ...(summary.notTried ? ["The app was not installed or tried, so nobody knows yet that it works."] : []),
     `${count(summary.accepted, "task")} accepted, ${String(summary.failed.length)} failed.`,
-    ...(summary.failed.length > 0 ? [`Failed: ${summary.failed.slice(0, 5).join(", ")}.`] : []),
+    ...(summary.failed.length > 0 ? [`Failed: ${summary.failed.slice(0, 5).join("; ")}.`] : []),
     ...(summary.notIncluded.length > 0 ? [`Left out of the build: ${summary.notIncluded.slice(0, 5).join(", ")}.`] : []),
     summary.audit,
     ...(summary.screens === "" ? [] : [summary.screens]),
@@ -137,7 +157,8 @@ export class ReadyLandFlow {
     if (!this.host.accepts(event)) return;
     const payload = rec(event.payload);
     if (event.type === "build.task_failed" && typeof payload.taskId === "string") {
-      this.failures.set(payload.taskId, typeof payload.reason === "string" ? payload.reason : "");
+      const reason = typeof payload.reason === "string" ? payload.reason : payload.stage;
+      this.failures.set(payload.taskId, typeof reason === "string" ? reason : "");
       return;
     }
     if (event.type === "build.task_accepted" && typeof payload.taskId === "string") {
@@ -149,14 +170,20 @@ export class ReadyLandFlow {
     const session = this.host.sessions().at(-1);
     if (session === undefined) return;
     this.offered.add(event.seq);
-    void this.offer(session, readBuildSummary(payload, this.failures)).catch((error: unknown) =>
-      this.host.log("ready.offer_failed", { error: String(error) }),
-    );
+    void this.summarise(payload)
+      .then((summary) => this.offer(session, summary))
+      .catch((error: unknown) => this.host.log("ready.offer_failed", { error: String(error) }));
+  }
+
+  /** Titles are read only when something has to be named. */
+  private async summarise(payload: Record<string, unknown>): Promise<BuildSummary> {
+    const names = strings(payload.failedTaskIds).length + Object.keys(rec(payload.unlandedFeatures)).length > 0;
+    return readBuildSummary(payload, this.failures, names ? await planTitles(this.host.client) : new Map());
   }
 
   /** The ready card. Returns the form id (tests answer it). */
   async offer(sessionID: string, summary: BuildSummary): Promise<string | undefined> {
-    const title = hasIssues(summary) ? "Build finished with issues" : "Your app is ready";
+    const title = hasIssues(summary) ? "Build finished with issues" : summary.notTried ? "Code written, app not tried" : "Your app is ready";
     return this.host.forms.open(
       {
         sessionID,

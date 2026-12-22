@@ -1,6 +1,7 @@
 import { runStatus } from "../shell/run-status.js";
 import { StatusPill } from "./StatusPill.js";
 import { ConnectionStrip } from "./ConnectionStrip.js";
+import { ReadOnlyBanner } from "./RecoveryControls.js";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
 import { CanvasApp } from "../canvas/CanvasApp.js";
@@ -181,6 +182,7 @@ export function DashboardShell(props: DashboardProps) {
       />
 
       <ConnectionStrip link={view.link} />
+      <ReadOnlyBanner view={view} onCommand={onCommand} />
       <div className="ef-sr-only" role="status" aria-live="polite">
         {waitingCount > 0 ? `${String(waitingCount)} waiting for you.` : ""}
       </div>

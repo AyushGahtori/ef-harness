@@ -9,6 +9,7 @@ import { UndoCard } from "./UndoCard.js";
 import { formatMicroUsd } from "./board-cards.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { ErrorCard } from "./ErrorCard.js";
+import { StopPlanningButton } from "./RecoveryControls.js";
 import { nowModel, QUIET_NOTICE_MS, quietNotice, timeLeft } from "./now.js";
 
 interface NowPanelProps {
@@ -104,6 +105,7 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
             </ActionButton>
           ) : null}
           {model.building ? stopBuild : null}
+          <StopPlanningButton view={view} onCommand={onCommand} />
           {model.status.key === "plan-ready" ? (
             <button type="button" className="ef-btn primary" onClick={() => onSelectTab("spec-plan")}>
               Review the plan

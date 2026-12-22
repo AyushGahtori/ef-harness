@@ -3,6 +3,7 @@ import type { DashboardCommand } from "../shell/commands.js";
 import type { CenterTabId, DaemonView } from "../shell/types.js";
 import { ActionButton } from "./ActionButton.js";
 import { errorInfo, type ErrorFix } from "./errors.js";
+import { PlanningChoices } from "./RecoveryControls.js";
 
 interface ErrorCardProps {
   readonly view: DaemonView;
@@ -48,6 +49,7 @@ export function ErrorCard({ view, title, message, onCommand, onSelectTab }: Erro
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
+      {title === "Planning stopped" ? <PlanningChoices view={view} onCommand={onCommand} /> : null}
       {open ? <pre className="ef-error-details">{message}</pre> : null}
     </section>
   );

@@ -462,9 +462,10 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
         };
       }
     },
-    approvePlan: async () => {
+    approvePlan: async (input?: unknown) => {
       await ports.ensureProject();
-      return startBuild(client);
+      // Like the chat card: packages are downloaded and the app tried only when the click says so.
+      return startBuild(client, rec(input).install === true ? "install" : "");
     },
     /** Allow once or Deny for a shell ask. The daemon refuses an ask that is no longer pending; that error comes back as is. */
     permissionAnswer: async (input: unknown) => {

@@ -87,7 +87,7 @@ describe("Planning stopped: the way forward is always visible", () => {
     await forms.offerRetry("ses-1", 5, "stopped");
     expect(created).toHaveLength(1);
     await forms.onOpenCodeEvent({ type: "form.replied", formID: "form-retry", answer: { decision: RETRY_PLANNING } });
-    expect(fake.calls).toEqual(["plan.retry"]);
+    expect(fake.calls).toEqual(["snapshot.get", "plan.retry"]);
     expect(says.join(" ")).toContain("restarted");
   });
 });

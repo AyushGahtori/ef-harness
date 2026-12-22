@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
+import { StartBuildButtons } from "./RecoveryControls.js";
 import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
@@ -151,15 +152,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
                 <p className="ef-muted-line" role="status">Preview server: {serverState ?? "not started from here"}</p>
                 {startError ? <div className="ef-fix-line" role="alert">{startError}</div> : null}
                 <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                  <ActionButton
-                    view={view}
-                    command="plan-approve-start"
-                    onCommand={onCommand}
-                    className="ef-btn primary-emerald"
-                    disabled={!view.planPreview?.available}
-                  >
-                    ▶ Start Build
-                  </ActionButton>
+                  <StartBuildButtons view={view} onCommand={onCommand} disabled={!view.planPreview?.available} label="▶ Start Build" />
                   <button type="button" className="ef-btn" onClick={() => setMode("devtools")}>
                     Inspect State
                   </button>

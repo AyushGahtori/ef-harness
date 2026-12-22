@@ -776,19 +776,27 @@ export class SteeringHandler {
   }
 
   private answerReadOnlyStatus(runtime: ActiveProjectRuntime): string {
-    const rows = sqlAll(
-      runtime.stateDb,
-      "SELECT state, COUNT(*) AS n FROM task_runtime GROUP BY state ORDER BY state ASC",
+    const counts = new Map(
+      sqlAll(runtime.stateDb, "SELECT state, COUNT(*) AS n FROM task_runtime GROUP BY state").map((r) => [String(r.state), Number(r.n ?? 0)]),
     );
-    const summaryParts = rows
-      .filter((r) => typeof r.state === "string")
-      .map((r) => `${String(r.state)}=${String(Number(r.n ?? 0))}`);
-    const holdsRow = sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_holds");
-    const holdsCount = Number(holdsRow?.n ?? 0);
-    const spentMicro = this.opts.modelGateway.spentMicroUsd();
-    const spentDollars = (spentMicro / 1_000_000).toFixed(4);
-    const runtimeMode = this.opts.buildCoordinator.latestProbe?.activeRuntime ?? "none";
-    return `Build phase=${runtime.phase}; runtime=${runtimeMode}; tasks(${summaryParts.join(", ") || "none"}); holds=${holdsCount}; spend=$${spentDollars}.`;
+    const total = (...states: string[]): number => states.reduce((sum, state) => sum + (counts.get(state) ?? 0), 0);
+    const tasks = (n: number, one: string, many: string): string | null => (n === 0 ? null : `${String(n)} ${n === 1 ? one : many}`);
+    const parts = [
+      tasks(total("ACCEPTED", "MERGED_TO_FEATURE"), "task is done", "tasks are done"),
+      tasks(total("LEASED", "CODING", "STATIC_AUDIT", "CLEAN_VERIFY"), "is being worked on", "are being worked on"),
+      tasks(total("DRAFTED", "READY"), "is waiting its turn", "are waiting their turn"),
+      tasks(total("WAITING_INPUT", "PARKED", "ESCALATED", "HUMAN_OWNED"), "needs you", "need you"),
+      tasks(total("EXHAUSTED"), "failed", "failed"),
+      tasks(Number(sqlGet(runtime.stateDb, "SELECT COUNT(*) AS n FROM task_holds")?.n ?? 0), "is held back", "are held back"),
+    ].filter((part): part is string => part !== null);
+    const state: Readonly<Record<string, string>> = {
+      building: "The build is running.",
+      paused: "The build is paused. Say /resume to go on.",
+      stopped: "The work is stopped. Say /resume to go on.",
+      complete: "The build is finished.",
+    };
+    const spent = (this.opts.modelGateway.spentMicroUsd() / 1_000_000).toFixed(2);
+    return [state[runtime.phase] ?? "No build is running yet.", parts.length > 0 ? `${parts.join(", ")}.` : "No tasks are planned yet.", `Spent so far: $${spent}.`].join(" ");
   }
 
   private resolveInboxQuestion(db: ProjectStateDb, span: string, fallbackText: string): string {
