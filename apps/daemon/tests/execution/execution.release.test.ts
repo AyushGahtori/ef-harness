@@ -935,7 +935,8 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       expect(reviewRes.blockedUntilResume).toBe(true);
       expect(reviewRes.gatePhase).toBe("REVIEWING_DRIFT");
 
-      // Read-only steering query while in building phase -> answers without placing holds.
+      // Read-only steering query -> answers without placing holds. No build is running after the restart, so the
+      // project says paused, not building (N8).
       const queryRes = (await client.request("chat.send", {
         text: "What is the current build status?",
       })) as {
@@ -944,7 +945,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
         readonly steering: { readonly paused: boolean; readonly stopped: boolean };
       };
       expect(queryRes.routed).toBe(true);
-      expect(queryRes.reply).toContain("phase=building");
+      expect(queryRes.reply).toContain("phase=paused");
       expect(queryRes.steering.paused).toBe(false);
       expect(queryRes.steering.stopped).toBe(false);
 

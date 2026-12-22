@@ -19,9 +19,12 @@ let calls = 0;
 const start = (daemon: TestDaemon, crew?: string): Promise<{ started: boolean }> =>
   daemon.call("build.start", { op_id: `net-${String((calls += 1))}`, wait: false, ...(crew ? { crew } : {}) });
 
+// These are about the internet question. A build now needs a model before it starts (N10), so each brings its own worker.
+const WORKER = { buildRunOptions: { taskExecutor: async () => undefined } };
+
 describe("a build and the network", () => {
   it("with no hardening tier: says the network is open, refuses until the developer allows it", async () => {
-    const daemon = await inProcessDaemon({ sandboxProbe: fakeProbe("worktree"), simTask: false });
+    const daemon = await inProcessDaemon({ sandboxProbe: fakeProbe("worktree"), simTask: false, ...WORKER });
     try {
       await approvedProject(daemon, "open");
       expect(await daemon.call("sandbox.status")).toMatchObject({ networkBlocked: false });
@@ -36,7 +39,7 @@ describe("a build and the network", () => {
   }, 120_000);
 
   it("`/build allow-internet` is the same yes", async () => {
-    const daemon = await inProcessDaemon({ sandboxProbe: fakeProbe("worktree"), simTask: false });
+    const daemon = await inProcessDaemon({ sandboxProbe: fakeProbe("worktree"), simTask: false, ...WORKER });
     try {
       await approvedProject(daemon, "word");
       expect((await start(daemon, "allow-internet")).started).toBe(true);
@@ -46,7 +49,7 @@ describe("a build and the network", () => {
   }, 120_000);
 
   it("with a tier that blocks the network, nothing is asked", async () => {
-    const daemon = await inProcessDaemon({ sandboxProbe: fakeProbe("D"), simTask: false });
+    const daemon = await inProcessDaemon({ sandboxProbe: fakeProbe("D"), simTask: false, ...WORKER });
     try {
       await approvedProject(daemon, "blocked");
       expect(await daemon.call("sandbox.status")).toMatchObject({ networkBlocked: true });
