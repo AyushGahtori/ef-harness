@@ -114,6 +114,8 @@ export interface BackendState {
   readonly nextRetryAt: number | null;
   /** False after a missing binary or after the automatic attempts ran out: only a manual Retry starts again. */
   readonly autoRetry: boolean;
+  /** While starting: the step the daemon is in, in words ("Opening databases…"). */
+  readonly step?: string;
 }
 
 /** Whether this folder's model setup is usable. `known` is false until the first answer, so the gate never flickers. */

@@ -1,3 +1,5 @@
+import { withBootStep } from "./boot-step.js";
+import { createStatusReuse } from "./status-reuse.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
@@ -107,6 +109,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
     let attached = false;
     // Filled in once the status push exists below; a launch that reports before then has nothing to push yet.
     let onBackendChange: () => void = () => undefined;
+    let bootProfileDir: string | undefined;
     const supervisor = new DaemonSupervisor({
       resolve: () => resolveConfig(ctx.options as Record<string, unknown>, process.env, [ctx.location.directory, here, process.cwd()]),
       isConnected: () => client.connected,
@@ -117,6 +120,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
         return answer !== null && (current.daemonVersion === undefined || answer.daemonVersion === current.daemonVersion);
       },
       launch: async (current) => {
+        bootProfileDir = current.profileDir;
         const { outcome } = await ensureHarnessd(current, log);
         log("setup.daemon", { outcome });
         if (!attached) {
@@ -468,7 +472,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       directory: ctx.location.directory,
       ensureProject: () => projects.ensureKnown(),
       emitOpenPanel: (panel) => emitEvent("openPanel", { panel, directory: ctx.location.directory }),
-      backend: () => supervisor.snapshot,
+      backend: () => (bootProfileDir === undefined ? supervisor.snapshot : withBootStep(supervisor.snapshot, bootProfileDir)),
       retryBackend: () => supervisor.retry(),
       discovery,
       chatTarget: chatTargets,
@@ -504,10 +508,12 @@ async function setupPlugin(ctx: PluginSetupContext) {
         void forms.offerPark(sessionID, park).catch((error: unknown) => log("form.park_offer_failed", { error: String(error) }));
       }
     };
+    // Overlapping asks share one read, and a late backend is asked less often (S7).
+    const reusedStatus = createStatusReuse(currentStatus);
     // Registered at once, and not awaited: the surface answers while the host is still settling its hooks (B6).
     // Setup carries on, so the status pushes, the watchers and the first launch are never held behind the host.
     void Promise.resolve(ctx.rpc.register(EfRpc, {
-      status: async () => (await currentStatus()) as never,
+      status: async () => (await reusedStatus.get()) as never,
       retryDaemon: async () => (await handlers.retryDaemon()) as never,
       retryRun: async (input) => (await handlers.retryRun(input)) as never,
       acceptWarnings: async () => (await handlers.acceptWarnings()) as never,
@@ -542,11 +548,13 @@ async function setupPlugin(ctx: PluginSetupContext) {
     // The header slot follows this folder's status: pushed on connection changes and on events that move it.
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
     const pushStatus = (): void => {
+      reusedStatus.changed();
       if (disposed || statusTimer) return;
       statusTimer = setTimeout(() => {
         statusTimer = undefined;
         if (disposed) return;
-        void currentStatus()
+        void reusedStatus
+          .get()
           .then((value) => {
             if (!disposed) return emitEvent("status", value as unknown as Record<string, unknown>);
           })
@@ -583,6 +591,15 @@ async function setupPlugin(ctx: PluginSetupContext) {
     });
 
     onBackendChange = pushStatus;
+    // While the daemon starts, the header follows the step it is in (S2 step 5).
+    let shownStep: string | undefined;
+    const stepTimer = setInterval(() => {
+      const step = bootProfileDir === undefined ? undefined : withBootStep(supervisor.snapshot, bootProfileDir).step;
+      if (step === shownStep) return;
+      shownStep = step;
+      pushStatus();
+    }, 1_000);
+    stepTimer.unref?.();
 
     const needsYou = new NeedsYouWatcher(
       client,
@@ -617,6 +634,7 @@ async function setupPlugin(ctx: PluginSetupContext) {
       needsYou.stop();
       permissionCards.stop();
       if (statusTimer) clearTimeout(statusTimer);
+      clearInterval(stepTimer);
       supervisor.dispose();
       await client.close().catch(() => undefined);
       log("cleanup");

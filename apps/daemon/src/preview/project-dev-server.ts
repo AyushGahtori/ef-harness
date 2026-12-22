@@ -7,6 +7,7 @@
  * scripts off. The whole process tree sits in a job that dies with the daemon.
  */
 import { deleteOwnedFolder } from "@ef-harness/db";
+import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -52,21 +53,27 @@ function git(dir: string, args: readonly string[]): { readonly ok: boolean; read
  * The developer's folder when it already holds the latest build (or there is no build), else a private checkout of
  * `harness/integration`, moved to its tip.
  */
-export function previewDirOf(repoPath: string, dataDir: string): string {
-  const tip = git(repoPath, ["rev-parse", "--verify", "-q", INTEGRATION]);
-  if (!tip.ok || git(repoPath, ["merge-base", "--is-ancestor", tip.out, "HEAD"]).ok) return repoPath;
+export async function previewDirOf(repoPath: string, dataDir: string): Promise<string> {
+  const tip = await gitBeside(repoPath, ["rev-parse", "--verify", "-q", INTEGRATION]);
+  if (!tip.ok || (await gitBeside(repoPath, ["merge-base", "--is-ancestor", tip.out, "HEAD"])).ok) return repoPath;
   const checkout = path.join(dataDir, "preview-checkout");
   if (fs.existsSync(path.join(checkout, ".git"))) {
     // This worktree belongs to Preview alone, so whatever an install left in it may be overwritten.
-    const moved = git(checkout, ["checkout", "--force", "--detach", tip.out]);
+    const moved = await gitBeside(checkout, ["checkout", "--force", "--detach", tip.out]);
     if (!moved.ok) throw new Error(`Preview could not move to the latest build: ${moved.err}`);
     return checkout;
   }
   deleteOwnedFolder(checkout, dataDir);
-  git(repoPath, ["worktree", "prune"]);
-  const added = git(repoPath, ["worktree", "add", "--detach", checkout, tip.out]);
+  await gitBeside(repoPath, ["worktree", "prune"]);
+  const added = await gitBeside(repoPath, ["worktree", "add", "--detach", checkout, tip.out]);
   if (!added.ok) throw new Error(`Preview could not check out the build: ${added.err}`);
   return checkout;
+}
+
+/** For the slow commands (a checkout of a large project): they run beside the event loop (S7). */
+async function gitBeside(dir: string, args: readonly string[]): Promise<{ readonly ok: boolean; readonly out: string; readonly err: string }> {
+  const result = await runCommandAsync("git", ["-C", dir, ...args], { timeoutMs: 600_000 });
+  return { ok: result.status === 0, out: result.stdout.trim(), err: result.stderr.trim() };
 }
 
 interface PackageJson {
@@ -84,8 +91,8 @@ function packageOf(dir: string): PackageJson | null {
 }
 
 /** What to run for this project, or null when it has nothing Preview can start. */
-export function devTargetOf(repoPath: string, dataDir: string): DevTarget | null {
-  const dir = previewDirOf(repoPath, dataDir);
+export async function devTargetOf(repoPath: string, dataDir: string): Promise<DevTarget | null> {
+  const dir = await previewDirOf(repoPath, dataDir);
   const config = readProjectConfig(dir);
   const pkg = packageOf(dir);
   const manager = config?.packageManager ?? (fs.existsSync(path.join(dir, "package-lock.json")) ? "npm" : "pnpm");

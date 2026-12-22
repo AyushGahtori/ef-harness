@@ -5,7 +5,7 @@
  * `landing.execute` does it (never stashing, never discarding), `landing.undo` moves the branch back, and
  * `landing.status` counts what is still waiting.
  */
-import { spawnSync } from "node:child_process";
+import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import {
   DIRTY_OVERLAP_FOUR_OPTIONS,
   SafeLandingPreFlightAnalyzer,
@@ -27,25 +27,26 @@ export interface LandingRpcContext {
   building(): boolean;
 }
 
-function git(repo: string, args: readonly string[]): { readonly ok: boolean; readonly out: string; readonly err: string } {
-  const result = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", windowsHide: true });
-  return { ok: result.status === 0, out: (result.stdout ?? "").trim(), err: (result.stderr ?? "").trim() };
+/** Git runs beside the event loop (S7): health and chat are answered while a large repository is read. */
+async function git(repo: string, args: readonly string[], timeoutMs = 60_000): Promise<{ readonly ok: boolean; readonly out: string }> {
+  const result = await runCommandAsync("git", ["-C", repo, ...args], { timeoutMs });
+  return { ok: result.status === 0, out: result.stdout.trim() };
 }
 
 /** Commits on `harness/integration` that the checked-out branch does not have; 0 when there is no build. */
-export function unlandedCommitCount(repo: string): number {
-  const counted = git(repo, ["rev-list", "--count", `HEAD..refs/heads/${INTEGRATION}`]);
+export async function unlandedCommitCount(repo: string): Promise<number> {
+  const counted = await git(repo, ["rev-list", "--count", `HEAD..refs/heads/${INTEGRATION}`]);
   return counted.ok ? Number(counted.out) : 0;
 }
 
-function branchOf(repo: string): string {
-  const name = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
+async function branchOf(repo: string): Promise<string> {
+  const name = await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
   return name.ok ? name.out : "HEAD";
 }
 
 async function preflight(repo: string): Promise<Record<string, unknown>> {
-  const targetBranch = branchOf(repo);
-  const unlandedCommits = unlandedCommitCount(repo);
+  const targetBranch = await branchOf(repo);
+  const unlandedCommits = await unlandedCommitCount(repo);
   if (unlandedCommits === 0) return { unlandedCommits, targetBranch };
   const report = await new SafeLandingPreFlightAnalyzer().analyze({ repoPath: repo, targetBranch, harnessIntegrationRef: INTEGRATION });
   return {
@@ -65,9 +66,9 @@ async function preflight(repo: string): Promise<Record<string, unknown>> {
 
 async function execute(params: Record<string, unknown>, runtime: ActiveProjectRuntime, ctx: LandingRpcContext): Promise<Record<string, unknown>> {
   const repo = runtime.workspaceDir;
-  const targetBranch = branchOf(repo);
+  const targetBranch = await branchOf(repo);
   if (ctx.building()) return { ok: false, targetBranch, reason: "The build is still running. Land it when it finishes." };
-  if (unlandedCommitCount(repo) === 0) return { ok: true, alreadyLanded: true, targetBranch };
+  if ((await unlandedCommitCount(repo)) === 0) return { ok: true, alreadyLanded: true, targetBranch };
   const executor = new ZeroStashLandingExecutor({
     dataDir: projectDataDirOf(runtime),
     // Both sides moved. Pre-flight has already merged them in memory and sends any conflict to the dialog, so what
@@ -98,18 +99,19 @@ async function execute(params: Record<string, unknown>, runtime: ActiveProjectRu
   };
 }
 
-function undo(runtime: ActiveProjectRuntime, ctx: LandingRpcContext): Record<string, unknown> {
+async function undo(runtime: ActiveProjectRuntime, ctx: LandingRpcContext): Promise<Record<string, unknown>> {
   const repo = runtime.workspaceDir;
-  const targetBranch = branchOf(repo);
+  const targetBranch = await branchOf(repo);
   const receipt = getLatestLandingReceiptForBranch(targetBranch, landingReceiptFile(repo, projectDataDirOf(runtime)));
   if (!receipt) return { ok: false, targetBranch, reason: "There is no landing to undo on this branch." };
-  if (git(repo, ["rev-parse", "HEAD"]).out !== receipt.landedSha) {
+  if ((await git(repo, ["rev-parse", "HEAD"])).out !== receipt.landedSha) {
     return { ok: false, targetBranch, reason: `${targetBranch} has changed since the build was put in it, so it was left as it is.` };
   }
   // `--keep` moves the branch and its files back, and refuses (changing nothing) when that would lose an edit. It goes
   // by file times until the index is refreshed: a file saved again with the same text would count as edited.
-  git(repo, ["update-index", "-q", "--refresh"]);
-  const moved = git(repo, ["reset", "--keep", receipt.preLandSha]);
+  await git(repo, ["update-index", "-q", "--refresh"]);
+  // A long limit: a reset that is cut off half way would leave the folder mixed.
+  const moved = await git(repo, ["reset", "--keep", receipt.preLandSha], 600_000);
   if (!moved.ok) {
     return { ok: false, targetBranch, reason: "Some of the landed files have edits you have not committed, so nothing was changed. Commit or move them first." };
   }
@@ -117,14 +119,17 @@ function undo(runtime: ActiveProjectRuntime, ctx: LandingRpcContext): Record<str
   return { ok: true, targetBranch, restoredSha: receipt.preLandSha };
 }
 
-function status(runtime: ActiveProjectRuntime): Record<string, unknown> {
+async function status(runtime: ActiveProjectRuntime): Promise<Record<string, unknown>> {
   const repo = runtime.workspaceDir;
-  const targetBranch = branchOf(repo);
-  const integration = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${INTEGRATION}`]);
-  const head = git(repo, ["rev-parse", "HEAD"]);
+  const targetBranch = await branchOf(repo);
+  const [integration, head, unlandedCommits] = await Promise.all([
+    git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${INTEGRATION}`]),
+    git(repo, ["rev-parse", "HEAD"]),
+    unlandedCommitCount(repo),
+  ]);
   return {
     targetBranch,
-    unlandedCommits: unlandedCommitCount(repo),
+    unlandedCommits,
     integrationSha: integration.ok ? integration.out : null,
     headSha: head.ok ? head.out : null,
     lastReceipt: getLatestLandingReceiptForBranch(targetBranch, landingReceiptFile(repo, projectDataDirOf(runtime))) ?? null,

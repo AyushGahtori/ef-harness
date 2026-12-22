@@ -74,7 +74,6 @@ import {
 import {
   checkpointTruncate,
   openHarnessDatabases,
-  prepareM1Database,
   type OpenDatabases,
   type SqlDb,
   type WalCheckpoint,
@@ -147,7 +146,8 @@ import {
   type SandboxTierDetection,
   type TierAvailabilityProbe,
 } from "@ef-harness/sandbox";
-import { startupOpenCodeCommandRunner, startupSandboxProbe } from "./startup-probe-runner.js";
+import type { HealedM1 } from "./startup-probe-job.js";
+import { runStartupProbeJob, startupOpenCodeCommandRunner, startupSandboxProbe } from "./startup-probe-runner.js";
 import { ApprovalGateStore } from "../pipeline/approval-gate.js";
 import { PipelineOrchestrator } from "../pipeline/pipeline-orchestrator.js";
 import { ProjectRuntimeManager, type ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -707,7 +707,9 @@ export class HarnessDaemon {
     const staleReady = removeStaleReadyFile(this.opts.profileDir);
     if (staleReady === "removed") this.log("warn", "removed ready file left by a daemon that is no longer running");
     const m1Path = stateDatabasePath(this.opts.profileDir);
-    const prepared = prepareM1Database(m1Path, (level, message, fields) => this.log(level, message, fields ?? {}));
+    // On a worker: the check reads the whole file, and the 5 s "still starting" lines must go on meanwhile (S2).
+    const prepared = await runStartupProbeJob<HealedM1>({ job: "heal-m1", databasePath: m1Path }, { timeoutMs: 600_000 });
+    for (const line of prepared.logs) this.log(line.level, line.message, line.fields);
     this.m1DegradedMessage = prepared.degraded;
     let opened: OpenDatabases;
     try {
@@ -2183,7 +2185,7 @@ export class HarnessDaemon {
     current: LivePreviewDaemonRunner | ProjectDevServer | undefined,
   ): Promise<ProjectDevServer | null> {
     if (current && !(current instanceof ProjectDevServer)) return null;
-    const target = devTargetOf(runtime.workspaceDir, projectDataDirOf(runtime));
+    const target = await devTargetOf(runtime.workspaceDir, projectDataDirOf(runtime));
     if (target === null) return null;
     if (current?.serves(target)) return current;
     await current?.quitHarness();

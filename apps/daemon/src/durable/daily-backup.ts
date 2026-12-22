@@ -1,10 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-  DAILY_BACKUP_RETENTION,
-  runDailyRollingBackup,
-  type DailyRollingBackupResult,
-} from "@ef-harness/db";
+import { DAILY_BACKUP_RETENTION, type DailyRollingBackupResult } from "@ef-harness/db";
+import { runStartupProbeJob } from "../bootstrap/startup-probe-runner.js";
 
 export interface ActiveStateDbEntry {
   readonly projectId: string;
@@ -17,6 +14,8 @@ export interface DailyBackupHelperOptions {
   readonly listActiveStateDbs: () => readonly ActiveStateDbEntry[];
   readonly maxCopies?: number;
   readonly now?: () => number;
+  /** Test seam: the worker the copies run on. */
+  readonly workerFile?: string;
   readonly log?: (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => void;
 }
 
@@ -40,20 +39,22 @@ export class DailyBackupHelper {
     this.now = options.now ?? Date.now;
   }
 
-  runOnce(): DailyBackupSweepReport {
+  /** One copy, on a worker thread: `VACUUM INTO` and `quick_check` of a large file must not stall the daemon (S7). */
+  private copy(dbPath: string, backupsDir: string, targetDb: "global" | "state", now: number): Promise<DailyRollingBackupResult> {
+    return runStartupProbeJob<DailyRollingBackupResult>(
+      { job: "daily-backup", options: { dbPath, backupsDir, targetDb, now, maxCopies: this.maxCopies } },
+      { timeoutMs: 600_000, ...(this.options.workerFile === undefined ? {} : { workerFile: this.options.workerFile }) },
+    );
+  }
+
+  async runOnce(): Promise<DailyBackupSweepReport> {
     const timestamp = this.now();
     const errors: Array<{ readonly target: string; readonly error: string }> = [];
     let globalResult: DailyRollingBackupResult | null = null;
 
     if (fs.existsSync(this.options.globalDbPath)) {
       try {
-        globalResult = runDailyRollingBackup({
-          dbPath: this.options.globalDbPath,
-          backupsDir: this.options.globalBackupsDir,
-          targetDb: "global",
-          now: timestamp,
-          maxCopies: this.maxCopies,
-        });
+        globalResult = await this.copy(this.options.globalDbPath, this.options.globalBackupsDir, "global", timestamp);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push({ target: "global", error: message });
@@ -65,13 +66,7 @@ export class DailyBackupHelper {
     for (const entry of this.options.listActiveStateDbs()) {
       if (!fs.existsSync(entry.stateDbPath)) continue;
       try {
-        projects[entry.projectId] = runDailyRollingBackup({
-          dbPath: entry.stateDbPath,
-          backupsDir: path.join(path.dirname(entry.stateDbPath), "backups"),
-          targetDb: "state",
-          now: timestamp,
-          maxCopies: this.maxCopies,
-        });
+        projects[entry.projectId] = await this.copy(entry.stateDbPath, path.join(path.dirname(entry.stateDbPath), "backups"), "state", timestamp);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push({ target: entry.projectId, error: message });
@@ -85,11 +80,11 @@ export class DailyBackupHelper {
   start(intervalMs = 6 * 60 * 60 * 1000): void {
     if (this.timer) return;
     const initial = setTimeout(() => {
-      this.runOnce();
+      void this.runOnce();
     }, 0);
     initial.unref?.();
     this.timer = setInterval(() => {
-      this.runOnce();
+      void this.runOnce();
     }, intervalMs);
     this.timer.unref?.();
   }

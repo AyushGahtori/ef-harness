@@ -18,7 +18,7 @@ describe("Daily rolling SQLite backups (§15.4 G)", () => {
     }
   });
 
-  it("keeps at most 7 rolling daily copies of global.db and active state.db", () => {
+  it("keeps at most 7 rolling daily copies of global.db and active state.db", async () => {
     const root = tempDir("ef-daily-backup");
     dirs.push(root);
 
@@ -40,7 +40,7 @@ describe("Daily rolling SQLite backups (§15.4 G)", () => {
       });
       for (let day = 0; day < 8; day += 1) {
         nowMs = baseMs + day * DAY_MS;
-        const report = helper.runOnce();
+        const report = await helper.runOnce();
         expect(report.errors).toEqual([]);
         expect(report.global?.created).toBe(true);
         expect(report.projects.p1?.created).toBe(true);

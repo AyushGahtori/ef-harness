@@ -2,6 +2,7 @@
  * B14/M2, the Quick fix route: one coding task on the files found, on a separate copy. The project's type check, tests
  * and start are run, the difference is shown, and nothing reaches the folder before a yes.
  */
+import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -326,12 +327,12 @@ async function change(input: QuickChangeInput): Promise<string> {
     const after = await runChecks(slot, jobs, runIn);
     let before: Check[] | null = null;
     if (after.some((check) => check.failure)) {
-      git(slot, ["checkout", "-q", "-f", "--detach", base]);
+      await runCommandAsync("git", ["-C", slot, "checkout", "-q", "-f", "--detach", base], { timeoutMs: 600_000 });
       before = await runChecks(slot, jobs, runIn);
     }
 
-    const changed = git(repo, ["diff", "--name-only", base, sha]).out.split(/\r?\n/).filter(Boolean);
-    const diff = git(repo, ["diff", base, sha]).out;
+    const changed = (await runCommandAsync("git", ["-C", repo, "diff", "--name-only", base, sha], { timeoutMs: 60_000 })).stdout.trim().split(/\r?\n/).filter(Boolean);
+    const diff = (await runCommandAsync("git", ["-C", repo, "diff", base, sha], { timeoutMs: 60_000 })).stdout.trim();
     const pending: PendingChange = { sha, base, branch, title, onBuild };
     runtime.stateDb.setMeta(META_PENDING_CHANGE, JSON.stringify(pending));
     keep = true;

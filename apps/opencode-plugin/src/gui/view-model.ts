@@ -129,7 +129,7 @@ export function headerView(input: {
   if (!live) return { kind: "starting", text: STARTING_TEXT, busy: true };
   if (backend?.state === "failed") return { kind: "failed", text: "EF · backend failed to start" };
   if (backend?.state === "retrying" || backend?.state === "starting" || backend?.state === "idle") {
-    return { kind: "starting", text: STARTING_TEXT, busy: true };
+    return { kind: "starting", text: backend.step ?? STARTING_TEXT, busy: true };
   }
   return { kind: "reconnecting", text: statusLine(live) };
 }
@@ -254,7 +254,7 @@ export function backendBanner(backend: BackendState): BannerItem | undefined {
 /** The calm window-level state while the backend starts or retries: one info line with a spinner, no button, no counter. */
 export function launchingBanner(backend: BackendState): BannerItem | undefined {
   if (backend.state !== "starting" && backend.state !== "retrying" && backend.state !== "idle") return undefined;
-  return { id: "backend", tone: "info", title: STARTING_TEXT.replace(/…$/, ""), detail: "", action: "none", busy: true };
+  return { id: "backend", tone: "info", title: STARTING_TEXT.replace(/…$/, ""), detail: backend.step ?? "", action: "none", busy: true };
 }
 
 /** How bad a backend state is, for picking the one banner to show when several folders report one. */
@@ -402,6 +402,7 @@ function readBackend(value: unknown): BackendState {
     code,
     nextRetryAt: typeof record.nextRetryAt === "number" && Number.isFinite(record.nextRetryAt) ? record.nextRetryAt : null,
     autoRetry: record.autoRetry !== false,
+    ...(typeof record.step === "string" && record.step.length > 0 ? { step: record.step } : {}),
   };
 }
 
