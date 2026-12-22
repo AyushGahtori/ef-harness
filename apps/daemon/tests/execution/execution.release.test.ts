@@ -528,7 +528,7 @@ describe("Step 4A: Plan Approval Gate, OpenCode Execution, Verifier, Integrator 
       };
       expect(missingProbe.activeRuntime).toBe("worker-loop");
       expect(missingProbe.fallbackActive).toBe(true);
-      expect(missingProbe.fallbackNotice).toMatch(/falling back to @ef-harness\/worker-loop/i);
+      expect(missingProbe.fallbackNotice).toMatch(/uses EF.s own simpler worker/i);
 
       const snapMissing = (await client.request("snapshot.get", {})) as {
         readonly sections: { readonly runtime: unknown };

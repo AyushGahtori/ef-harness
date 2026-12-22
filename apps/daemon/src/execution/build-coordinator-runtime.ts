@@ -92,7 +92,9 @@ export async function probeRuntime(
 
   const fallbackActive = activeRuntime === "worker-loop";
   const fallbackNotice = fallbackActive
-    ? `Engine probe unavailable at "${binaryPath}" (${probe.message}); falling back to @ef-harness/worker-loop.`
+    ? probe.status === "version_too_old"
+      ? `Your coding tool is version ${probe.version ?? "unknown"}, older than EF needs, so this build uses EF's own simpler worker. Update the tool to use it.`
+      : `No usable coding tool was found at "${binaryPath}" (${probe.message}), so this build uses EF's own simpler worker.`
     : null;
 
   const record: RuntimeProbeRecord = {
