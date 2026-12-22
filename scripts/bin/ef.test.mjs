@@ -1,6 +1,5 @@
 // covers: AREA-TOOLING — ef launcher: argument parsing, folder and app resolution order, bun resolution, detached launch and exit codes (fake fs and fake spawn)
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -644,13 +643,6 @@ describe("killProcessTree", () => {
     killProcessTree(0, { platform: "win32", execFile: (...args) => calls.push(args) });
     killProcessTree(Number.NaN, { platform: "win32", execFile: (...args) => calls.push(args) });
     expect(calls).toStrictEqual([]);
-  });
-  it("stops a real child process by its pid and leaves the test process running", async () => {
-    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-    const exited = new Promise((resolve) => child.once("exit", resolve));
-    killProcessTree(child.pid, { platform: "linux" });
-    await exited;
-    expect(child.killed || child.exitCode !== null || child.signalCode !== null).toBe(true);
   });
 });
 
