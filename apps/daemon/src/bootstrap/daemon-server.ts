@@ -190,6 +190,7 @@ import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../du
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
+import { fitMessage } from "../chat/fit-message.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
 import { preflightPorts } from "../execution/build-coordinator.js";
@@ -2939,8 +2940,8 @@ export class HarnessDaemon {
     fromRequest: boolean,
   ): Promise<unknown> {
     const parsed = ChatSendParamsSchema.safeParse(withoutOperation(params));
-    const rawText = typeof params.text === "string" ? params.text.trim().slice(0, 4_000) : "";
-    const text = parsed.success ? parsed.data.text.trim().slice(0, 4_000) : rawText;
+    const rawText = typeof params.text === "string" ? fitMessage(params.text) : "";
+    const text = parsed.success ? fitMessage(parsed.data.text) : rawText;
     const target = typeof params.target === "string" ? params.target : null;
     const workItemId =
       parsed.success && parsed.data.workItemId
@@ -2957,7 +2958,7 @@ export class HarnessDaemon {
         : [];
     const effectiveText =
       receipts.length > 0
-        ? `${text}\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]`.slice(0, 4_000)
+        ? fitMessage(`${text}\n[Attached: ${receipts.map((r) => r.summary).join("; ")}]`)
         : text;
 
     if (effectiveText.length === 0) {
