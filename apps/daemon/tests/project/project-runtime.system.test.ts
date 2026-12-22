@@ -156,7 +156,8 @@ describe("ProjectRuntimeManager", () => {
     expect(reopened.title).toBe("Horse Tinder");
     expect(reopened.workspaceDir).toBe(path.resolve(workspaceDir));
     expect(reopened.stateDbPath).toBe(stateDbPath);
-    expect(reopened.phase).toBe("building");
+    // A project closed mid-build reopens as paused (N10): nothing is running after a restart.
+    expect(reopened.phase).toBe("paused");
     expect(reopened.activeCard).toEqual(card);
 
     const restoredTurns = manager2.listTurns();
