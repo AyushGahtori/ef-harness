@@ -192,6 +192,7 @@ import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
 import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
 import { fitMessage } from "../chat/fit-message.js";
+import { plainError } from "./plain-error.js";
 import { isChangeRequest } from "../chat/change-request.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
@@ -4071,7 +4072,7 @@ export class HarnessDaemon {
       this.replyError(conn, id, RPC_INVALID_REQUEST, error.message.slice(0, 4_000));
       return;
     }
-    this.replyError(conn, id, RPC_INTERNAL_ERROR, message.slice(0, 4_000));
+    this.replyError(conn, id, RPC_INTERNAL_ERROR, plainError(message).slice(0, 4_000));
   }
 
   private requireBundle(): OpenDatabases {
