@@ -17,6 +17,7 @@ export {
 } from "./fakes.js";
 export {
   inProcessDaemon,
+  RpcChannel,
   type BootTiming,
   type DaemonEvent,
   type EventFilter,

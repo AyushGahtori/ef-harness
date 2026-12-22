@@ -97,7 +97,8 @@ interface Waiter {
 }
 
 /** The JSON-RPC side of one pipe connection: request/response by id, and notifications to listeners. */
-class RpcChannel {
+/** The framed connection to a backend, also for tests that start one as its own process. */
+export class RpcChannel {
   private readonly codec = new FrameCodec();
   private nextId = 1;
   private readonly waiters = new Map<number, Waiter>();
