@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
 import { FeaturePlanDatabase, HiddenCheckPoolStore } from "@ef-harness/planner";
 import { runUiCheck, type BrowserCheckOutcome } from "./browser-check.js";
+import { CHECK_IMPORT_HOOKS } from "./check-import-hooks.js";
 import {
   HarnessRunEngine,
   LocalArtifactManager,
@@ -762,7 +763,7 @@ export function buildDriverSource(spec: AcceptanceCheckSpec, checkoutPath?: stri
   if (httpMethodMatch?.[1]) payload.httpMethod = httpMethodMatch[1].toUpperCase();
   if (spec.exportName !== undefined) payload.exportName = spec.exportName;
   if (spec.args !== undefined) payload.args = spec.args;
-  return `const SPEC = ${JSON.stringify(payload)};\n${DRIVER_PREFIX}`;
+  return `const SPEC = ${JSON.stringify(payload)};\n${CHECK_IMPORT_HOOKS}\n${DRIVER_PREFIX}`;
 }
 
 export function buildCheckCommand(spec: AcceptanceCheckSpec, checkoutPath?: string): readonly string[] {
