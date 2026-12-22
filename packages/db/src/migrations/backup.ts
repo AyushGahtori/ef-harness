@@ -108,6 +108,37 @@ export function listDailyBackups(backupsDir: string, targetDb?: TargetDb): strin
   return files;
 }
 
+/** How many "before a risky step" copies are kept. */
+export const BEFORE_BACKUP_RETENTION = 5;
+
+/**
+ * D2: a checked copy of a project's database before a risky step (a build, a redesign). Keeps the newest five, and
+ * removes copies that stopped halfway.
+ */
+export function runBackupBefore(options: { readonly dbPath: string; readonly backupsDir: string; readonly step: string; readonly now?: number }): string {
+  const now = options.now ?? Date.now();
+  fs.mkdirSync(options.backupsDir, { recursive: true });
+  for (const name of fs.readdirSync(options.backupsDir)) {
+    if (!name.endsWith(".tmp")) continue;
+    const half = path.join(options.backupsDir, name);
+    // An hour old: not one another process is writing right now.
+    if (now - fs.statSync(half).mtimeMs > 3_600_000) fs.rmSync(half, { force: true });
+  }
+  const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
+  const destination = path.join(options.backupsDir, `before-${stamp}-${options.step.replace(/[^a-z0-9-]+/gi, "-")}.db`);
+  const temp = `${destination}.${String(process.pid)}.tmp`;
+  const conn = createNodeSqliteConnectionFactory().open(options.dbPath, { readOnly: false, targetDb: "state" });
+  try {
+    vacuumInto(conn, temp, "state", vacuumBytesNeeded(conn));
+  } finally {
+    conn.close();
+  }
+  fs.renameSync(temp, destination);
+  const all = fs.readdirSync(options.backupsDir).filter((name) => name.startsWith("before-") && name.endsWith(".db")).sort();
+  for (const old of all.slice(0, Math.max(0, all.length - BEFORE_BACKUP_RETENTION))) fs.rmSync(path.join(options.backupsDir, old), { force: true });
+  return destination;
+}
+
 export interface DailyRollingBackupOptions {
   readonly dbPath: string;
   readonly backupsDir: string;

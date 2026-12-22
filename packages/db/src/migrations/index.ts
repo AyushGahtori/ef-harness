@@ -24,6 +24,7 @@ export {
   renameWithRetry,
   restoreVacuumBackup,
   runDailyRollingBackup,
+  runBackupBefore,
   statfsDiskSpace,
   vacuumBytesNeeded,
 } from "./backup.js";

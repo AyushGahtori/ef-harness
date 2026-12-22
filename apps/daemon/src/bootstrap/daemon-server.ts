@@ -11,7 +11,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bindKnowledgeGraph, resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
+import { runBackupBefore, bindKnowledgeGraph, resolveProjectPaths, type ProjectStateDb, type SqlValue, type TelemetryDb } from "@ef-harness/db";
 import { FeatureUndoEngine } from "@ef-harness/integrator";
 import { broker as portabilityBroker } from "@ef-harness/portability";
 import {
@@ -1704,6 +1704,11 @@ export class HarnessDaemon {
       } catch (error) {
         if (!(error instanceof BuildBlockedError)) throw error;
         throw new RpcError(RPC_INVALID_REQUEST, error.message);
+      }
+      try {
+        runBackupBefore({ dbPath: runtime.stateDbPath, backupsDir: path.join(path.dirname(runtime.stateDbPath), "backups"), step: "build" });
+      } catch (error) {
+        this.log("warn", "backup.before_build_failed", { projectId: runtime.projectId, error: error instanceof Error ? error.message : String(error) });
       }
       // Write-ahead claim: a crash leaves it open, and the next start reports the build as waiting for Resume.
       const claims = new RunClaimStore(runtime.stateDb);

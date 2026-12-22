@@ -299,6 +299,7 @@ export {
   renameWithRetry as migrationsRenameWithRetry,
   restoreVacuumBackup,
   runDailyRollingBackup,
+  runBackupBefore,
   runTwelveStepRebuild,
   statfsDiskSpace,
   systemClock,

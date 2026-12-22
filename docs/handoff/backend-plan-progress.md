@@ -24,7 +24,10 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
    all answers (no per-stage split, no cost notice). P2: cells are grouped already; no cap added (it would drop
    requirements). P9 (conflicting answers) not done.
 4. B5 done (a change reaches the task brief or becomes a follow-up task; the follow-up path has no end-to-end test).
-   B6-B9, D2, D3, M1a, M3, M7, T65, E18, bug gate.
+   B9 retry reason was already given to the next try (the choice card is a screen part). D2: backup before each build,
+   five kept, half files removed. Open: backups before redesign / plan change / database update, plan files in the
+   backup, "Restore an earlier version".
+   B6-B8, D2, D3, M1a, M3, M7, T65, E18, bug gate.
 4. M1b, M2, M4-M6, M8, the 50 situations, section 20 (coordinate the renderer with the EF Center session).
 
 ## Still open inside done items
