@@ -43,20 +43,16 @@ The files with a new failing name were rerun here and on the untouched copy; onl
 (a prompt version, and a closed build reopening as paused), both fixed. The other failures happen without it too.
 Release tier not rerun since the planning and chat changes.
 
-## T65, old failing tests (2026-12-22, in progress)
-Fixed: result-cache (it opened the real %LOCALAPPDATA% database), state.db version 9, spend cap (expired dates),
-fast-guard duplicate, key hint, security scan comment, two files with conflict markers, ef.mjs process test tier,
-brownfield daemon test, project reopen, prompt version.
-Still failing, with what is known:
-- `scripts/bin/ef.test.mjs`: a leftover timer (all its tests pass; no single test leaks).
-- `ef-dev-runtime.system`, `ef-one-window.system`: expect a launch flow / desktop build; not looked at closely.
-- `harnessd-park.system`: says the daemon is not built.
-- `document-contract.system`: sandbox refuses a node script outside the work folder. Do not loosen the rule.
-- `m5-rich-interaction.system`: `workspace.scan` returns no nodeCount and records no `brownfield-l0-init`; may be a
-  real regression.
-- `canvas-built-bundle.browser`, `reef.system`, `vault.system` (memory), `portability` exporter, `owner-answers`,
-  `signed-provider-policy` (timing): not looked at.
-Lines added after the last full run have not all been run together.
+## T65, old failing tests (2026-12-22, done except three)
+From 75 failing tests to 3 known ones. Still failing, each for a reason outside the code under test:
+- `document-contract.system` — QUESTION FOR THE OWNER, and likely a real product bug: the app's PDF/Word converter
+  runs `node <EF's own worker>` through the sandbox, which refuses a script outside the work folder. So attaching a
+  PDF is probably refused in the app. Proposed fix, same pattern as the existing read-only tsc allowance (commit
+  2ed3826c): allow exactly that one worker file by real path and sha256, with tests that every other outside script
+  is still refused. It changes the sandbox policy, so it waits for a yes.
+- `vault.system` — Windows Credential Manager answers win32=8 from this session (service is running).
+- `fused-app.smoke.system` — refuses to start because an EF Harness window is already open on this laptop.
+Also: several tests were writing to real folders (%LOCALAPPDATA% database, C:\L); both now use temp folders.
 
 ## Where things stand
 Phase 2 is mostly open: M2 Quick fix and Feature routes, M5, M8, M1b front desk, P9, the screen parts, and almost all
