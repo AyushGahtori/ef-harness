@@ -152,7 +152,9 @@ export function wiringContentChecks(checkId: string, files: readonly WorkspaceFi
     {
       id: checkId,
       run(snapshot: { readonly files: ReadonlyMap<string, string> }) {
-        const missing = expected.filter((file) => snapshot.files.get(file.path) !== file.content);
+        // Windows checkouts turn LF into CRLF; that alone is not a difference.
+        const lines = (text: string | undefined) => text?.replace(/\r\n/g, "\n");
+        const missing = expected.filter((file) => lines(snapshot.files.get(file.path)) !== lines(file.content));
         if (missing.length > 0) {
           return {
             pass: false,

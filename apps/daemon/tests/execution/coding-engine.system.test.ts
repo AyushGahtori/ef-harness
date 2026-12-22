@@ -236,6 +236,13 @@ describe("model errors while coding (B10, S12)", () => {
     expect(landed()).toContain("export function alpha");
   });
 
+  it("carries on after one dropped connection", async () => {
+    const { coordinator, runtime, calls, events } = await localBuild(inTurn("drop", writeFiles(), submit()));
+    const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 0 });
+    expect(result, JSON.stringify(events.slice(-10))).toMatchObject({ status: "completed" });
+    expect(calls).toHaveLength(3);
+  });
+
   it("waits out a short rate limit and carries on", async () => {
     const { coordinator, runtime, events } = await localBuild(inTurn(error(429, "rate_limit_exceeded", "slow", { "retry-after": "1" })));
     const result = await coordinator.startBuild(runtime, { skipPhase0: true, maxRetriesPerTask: 0 });

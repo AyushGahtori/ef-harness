@@ -757,7 +757,10 @@ export class ModelGateway {
   async discoveryModels(): Promise<DiscoveryPromptModels> {
     if (!this.overrideAdapters.discoveryPrimary || !this.overrideAdapters.discoveryStrongerReviewer) {
       const configured = this.resolveConfiguredRouteForRole("discoveryPrimary");
-      if (!configured || configured.kind === "api") {
+      // A model of the app chosen for this role needs no provider key: the app answers, as in every other stage.
+      const override = this.roleModelsOverride.discoveryPrimary ?? this.settingsRoleModel("discoveryPrimary");
+      const byApp = !configured && (this.hostAdapter?.isAvailable() ?? false) && parseOpenCodeHostModel(override) !== null;
+      if (!byApp && (!configured || configured.kind === "api")) {
         await this.resolveCredentials(
           configured?.kind === "api" ? (configured.id as ApiKeyProviderId) : undefined,
         );

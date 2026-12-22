@@ -620,6 +620,12 @@ function createProtocolModelStream(input: {
               continue;
             }
           }
+          // Adapters throw a dropped connection rather than yield it: it gets the same one retry.
+          const kind = (error as { kind?: unknown } | null)?.kind;
+          if (!emittedOutput && attempt + 1 < maxAttempts && (kind === "stream_terminated" || kind === "overloaded" || kind === "stream_stall")) {
+            await new Promise((r) => setTimeout(r, 2_000));
+            continue;
+          }
           input.onModelError?.(error);
           throw error;
         }
