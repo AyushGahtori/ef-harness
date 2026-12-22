@@ -1,3 +1,4 @@
+import { deleteOwnedFolderAsync } from "@ef-harness/db";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -110,7 +111,7 @@ export async function createPhase0Stack(options: Phase0StackOptions): Promise<Ph
       await testEnv.dispose();
       await repo.removeRegisteredWorktrees(options.slotsRoot);
       store.close();
-      await fs.rm(options.slotsRoot, { recursive: true, force: true });
+      await deleteOwnedFolderAsync(options.slotsRoot, path.dirname(options.slotsRoot));
     },
   };
 }

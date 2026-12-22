@@ -1,3 +1,4 @@
+import { deleteOwnedFolder } from "@ef-harness/db";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -248,7 +249,7 @@ export class FeatureUndoExecutor {
       const removed = this.deps.git.run(["worktree", "remove", "--force", layout.worktreePath]);
       if (removed.status !== 0) this.deps.git.run(["worktree", "prune"]);
       disposeAttemptFolder(layout);
-      rmSync(attemptRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+      deleteOwnedFolder(attemptRoot, path.dirname(attemptRoot));
       this.deps.lease.release(lease.epoch);
     }
   }

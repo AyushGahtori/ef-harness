@@ -1,3 +1,4 @@
+import { deleteOwnedFolder, protectFolder } from "@ef-harness/db";
 import crypto from "node:crypto";
 import { releasePauseHolds } from "../execution/build-outcome.js";
 import { restoreErasedAnswers } from "../discovery/restore-erased-answers.js";
@@ -875,7 +876,7 @@ export class ProjectRuntimeManager {
         fs.rmSync(file, { force: true, maxRetries: 8, retryDelay: 120 });
       }
       for (const dirName of ["drafts", "backups", "artifacts"]) {
-        fs.rmSync(path.join(projectDir, dirName), { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+        deleteOwnedFolder(path.join(projectDir, dirName), projectDir);
       }
     }
     if (ownsTelemetryDb) {
@@ -1100,6 +1101,7 @@ export class ProjectRuntimeManager {
         drafts,
       };
       this.openHandles.set(input.projectId, handle);
+      protectFolder(workspaceDir);
       this.restoreAnswers(handle);
       settleInterruptedBuild(handle.stateDb);
       return handle;

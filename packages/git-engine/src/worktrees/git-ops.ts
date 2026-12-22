@@ -1,3 +1,4 @@
+import { deleteOwnedFolderAsync } from "@ef-harness/db";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { GitCommandFailedError, PathBusyError, SlotBusyError } from "./errors.js";
@@ -124,7 +125,7 @@ export async function rmWithRetry(
   baseDelayMs: number,
   options: RmWithRetryOptions = {},
 ): Promise<void> {
-  const rm = options.rm ?? ((path: string) => fs.rm(path, { recursive: true, force: true }));
+  const rm = options.rm ?? ((target: string) => deleteOwnedFolderAsync(target, path.dirname(target)));
   if (options.beforeCleanup) await options.beforeCleanup();
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {

@@ -1247,3 +1247,4 @@ export {
   setAsyncWindowsCommandRunnerForTests,
   setWindowsCommandRunnerForTests,
 } from "./state-db/process-identity.js";
+export * from "./owned-folder.js";

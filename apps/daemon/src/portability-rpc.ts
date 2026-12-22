@@ -1,3 +1,4 @@
+import { deleteOwnedFolder } from "@ef-harness/db";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -345,7 +346,7 @@ async function handleSyncBundle(params: Record<string, unknown>): Promise<unknow
     };
   } finally {
     database.close();
-    fs.rmSync(path.dirname(database.path), { recursive: true, force: true });
+    deleteOwnedFolder(path.dirname(database.path), path.dirname(path.dirname(database.path)));
   }
 }
 
@@ -575,7 +576,7 @@ function rehydrateProbe(): unknown {
     };
   } finally {
     database.close();
-    fs.rmSync(path.dirname(database.path), { recursive: true, force: true });
+    deleteOwnedFolder(path.dirname(database.path), path.dirname(path.dirname(database.path)));
   }
 }
 

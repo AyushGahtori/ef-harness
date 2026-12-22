@@ -1,5 +1,6 @@
 /** Module-level helpers shared by BuildCoordinator and its method groups. */
 
+import { deleteOwnedFolder, RefusedDeleteError } from "@ef-harness/db";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -213,8 +214,10 @@ export function randomHex(bytes: number): string {
 /** Best-effort recursive delete that tolerates Windows holding handles briefly. */
 export function removeDirectoryWithRetry(directory: string): void {
   try {
-    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
-  } catch {
+    deleteOwnedFolder(directory, path.dirname(directory));
+  } catch (error) {
+    // A refused delete is a bug in the caller and is never hidden.
+    if (error instanceof RefusedDeleteError) throw error;
     // A leftover per-attempt config directory is not a task failure; the next run rewrites it.
   }
 }

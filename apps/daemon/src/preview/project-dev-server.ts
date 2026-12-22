@@ -6,6 +6,7 @@
  * "Run it" never changes the developer's folder. Packages are installed first when the folder has none, with install
  * scripts off. The whole process tree sits in a job that dies with the daemon.
  */
+import { deleteOwnedFolder } from "@ef-harness/db";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -61,7 +62,7 @@ export function previewDirOf(repoPath: string, dataDir: string): string {
     if (!moved.ok) throw new Error(`Preview could not move to the latest build: ${moved.err}`);
     return checkout;
   }
-  fs.rmSync(checkout, { recursive: true, force: true });
+  deleteOwnedFolder(checkout, dataDir);
   git(repoPath, ["worktree", "prune"]);
   const added = git(repoPath, ["worktree", "add", "--detach", checkout, tip.out]);
   if (!added.ok) throw new Error(`Preview could not check out the build: ${added.err}`);

@@ -1,3 +1,4 @@
+import { deleteOwnedFolderAsync } from "@ef-harness/db";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -116,7 +117,7 @@ export class GitIntegrationRepo {
   }
 
   async addWorktree(branch: string, dest: string): Promise<void> {
-    await fs.rm(dest, { recursive: true, force: true });
+    await deleteOwnedFolderAsync(dest, path.dirname(dest));
     await fs.mkdir(path.dirname(dest), { recursive: true });
     const existing = await this.git(["rev-parse", "--verify", "--quiet", branch]);
     if (existing.code === 0) {
@@ -135,7 +136,7 @@ export class GitIntegrationRepo {
         throw new Phase0Error("git_worktree", removed.stderr || removed.stdout);
       }
     }
-    await fs.rm(dest, { recursive: true, force: true });
+    await deleteOwnedFolderAsync(dest, path.dirname(dest));
     if (!branch) return;
     await this.git(["branch", "-D", branch]);
   }
@@ -217,7 +218,7 @@ export class GitIntegrationRepo {
       if (lower === selfResolved) continue;
       if (scopePrefix !== null && !lower.startsWith(scopePrefix)) continue;
       await this.git(["worktree", "remove", "--force", worktree]);
-      await fs.rm(worktree, { recursive: true, force: true });
+      await deleteOwnedFolderAsync(worktree, onlyUnderDir ?? path.dirname(worktree));
     }
   }
 
