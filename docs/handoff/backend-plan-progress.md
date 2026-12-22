@@ -32,3 +32,7 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 - Fail on the untouched copy too: 7 tests in `durable.release` and 1 in `durable.mid-reply.release`;
   9 in `git-engine/tests/worktrees/slot-pool.release` fail when only the release tier is run.
 - Never call a real delete on home, Desktop or Documents in a test; use `assertOwnedFolder`, which only checks.
+
+## Merge with EF Center (`feat/ef-center`)
+It also has a "paused" status, a `build.failed` event, `lastCrash` and daemon-server changes (uncommitted on
+2026-12-22). Merge to one `build.failed` shape. Its featureSlug fix in `build-coordinator-support.ts` is not here.
