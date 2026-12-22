@@ -3,7 +3,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { planChecks } from "./plan-checks.js";
 import { PlanControls } from "./PlanControls.js";
-import { PlanningChoices, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
+import { EarlierVersions, PlanningChoices, StartBuildButtons, StopPlanningButton } from "./RecoveryControls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-repo.js";
@@ -57,7 +57,7 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
     : "—";
   const crewCounts = preview?.estimatedCrewCounts ?? {};
   const approved =
-    (preview?.approved === true && !preview?.waitingForExplicitStart) ||
+    (preview?.available === true && preview.approved === true && !preview.waitingForExplicitStart) ||
     view.projectInfo?.phase === "building" ||
     view.buildActivity?.running === true;
   const needsSandboxOptIn =
@@ -448,6 +448,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
           </div>
         </div>
       )}
+      {/* Always here: a lost or failed plan is when an earlier version is wanted. */}
+      <EarlierVersions view={view} onCommand={onCommand} />
     </div>
   );
 });

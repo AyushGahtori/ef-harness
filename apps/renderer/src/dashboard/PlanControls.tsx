@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { control, replyOf } from "../shell/controls.js";
-import { EarlierVersions } from "./RecoveryControls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 
@@ -156,7 +155,6 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
         )}
       </section>
 
-      <EarlierVersions view={view} onCommand={onCommand} />
     </>
   );
 }

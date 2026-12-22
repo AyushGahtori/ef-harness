@@ -43,7 +43,8 @@ describe("dashboard commands", () => {
     const sent = press(command);
     expect(sent).toHaveLength(1);
     expect(FORWARDED_RPC_METHODS.has(sent[0]!.method)).toBe(true);
-    expect(state(command)?.status).toBe("working");
+    // Both Start buttons report on the one "starting" state.
+    expect(state(command === "plan-approve-start-noinstall" ? "plan-approve-start" : command)?.status).toBe("working");
   });
 
   it("ignores a second press while the first is still working", () => {

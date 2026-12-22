@@ -645,7 +645,9 @@ export class SingleAppShell {
       return;
     }
     if (command === "plan:forecast") {
-      if (this.connection === "live") this.requestPlanRpc("plan.get", {});
+      if (this.connection !== "live") return;
+      const id = this.requestPlanRpc("plan.get", {});
+      this.actions.begin(command, id, "Working out the estimate…", () => ({ ok: true, message: "Estimate updated." }));
       return;
     }
     if (command === "pause-build") {
