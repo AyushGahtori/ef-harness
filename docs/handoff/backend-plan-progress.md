@@ -36,3 +36,6 @@ Plan: `C:\Users\Ayush\Desktop\ef harness\EF_BACKEND_PLAN.md`. Never push. Never 
 ## Merge with EF Center (`feat/ef-center`)
 It also has a "paused" status, a `build.failed` event, `lastCrash` and daemon-server changes (uncommitted on
 2026-12-22). Merge to one `build.failed` shape. Its featureSlug fix in `build-coordinator-support.ts` is not here.
+Agreed with that session: keep this branch's `build.failed` / "paused" code. Its screens read `build.failed`
+`payload.reason`, and `build.completed` with status "paused" plus `heldTaskIds`. Keep its `lastBuild:` line in
+`daemon-server.ts` (must read "failed" after a crash). Its featureSlug fix stays in its branch.
