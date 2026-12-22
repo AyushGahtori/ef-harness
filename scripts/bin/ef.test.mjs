@@ -537,10 +537,11 @@ describe("launch log and early-death watch", () => {
       };
       queueMicrotask(() => {
         child.emit("spawn");
+        // A test that stops watching first must not leave this timer behind it.
         setTimeout(() => {
           if (output !== "") fs.appendFileSync(log, output);
           if (exitCode !== null) child.emit("exit", exitCode);
-        }, exitAfterMs);
+        }, exitAfterMs).unref?.();
       });
       return child;
     };
