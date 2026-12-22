@@ -559,7 +559,7 @@ export function applyContractProducers(
                 requirementIds,
                 visibility: "visible",
                 entryPoint: file,
-                example: { input: "{}", expected: "ok", assertion: "expect(result).toBeDefined();" },
+                example: { input: "{}", expected: "ok", assertion: 'expect(result).toBe("ok");' },
               },
         ],
       };
@@ -754,7 +754,7 @@ export function applyCapabilityCoverage(
           requirementIds,
           visibility: "visible",
           entryPoint: file,
-          example: { input: "{}", expected: "ok", assertion: "expect(result).toBeDefined();" },
+          example: { input: "{}", expected: "ok", assertion: 'expect(result).toBe("ok");' },
         },
       ],
     };

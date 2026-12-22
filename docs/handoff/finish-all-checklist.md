@@ -94,3 +94,17 @@ fork-tree and fusion-staging (need sibling clone; pass in the owner's folder), p
 vault tests (VaultSvc), docs-parity and release-veto (old docs problem, package G), audit provider-terms
 (owner: Connections screen names Antigravity), perf SLOs (speed on a busy laptop), m3 zombie case (Unix only),
 continuity and durable five-projects (rerun when idle).
+
+## ~22:45 state
+Committed: all of packages A, B, C, E, F, G and the remaining plan bugs; screen fixes (renderer 1023/1023).
+Running: a6e91dd77400c9e7f package D (verification/journeys); a2a7dbc8d42742066 bug-gate tests;
+ac78ac843bf780722 quick-change route (B14/M2, M6, M5).
+Confirmed by lead: with no OpenCode key the desktop app enables free OpenCode models
+(ef-harness-app packages/core/src/plugin/provider/opencode.ts:483) unless OPENCODE_DISABLE_FREE_MODELS=1. Owner decides.
+Next: merge agents, pnpm build, typecheck, run fast+system once, rerun remaining release files, final tables.
+
+## ~21:00Z: package D committed (4ae7426f). 5-hour usage 83%, resets 23:40Z
+Start no new agents before the reset. Still running: a2a7dbc8d42742066 bug-gate, ac78ac843bf780722 quick-change.
+Stop them (TaskStop) at 95% and resume with SendMessage after the reset.
+After them: commit, pnpm build, typecheck, one fast+system run, remaining release files, then the final tables.
+Left after that if usage allows: backend plan S2 4-5, S7 1-3, E18.

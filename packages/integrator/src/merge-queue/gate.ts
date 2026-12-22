@@ -231,7 +231,7 @@ export class CombinedRegressionGate {
     const started = Date.now();
     const scripts = packageScripts(worktree);
     if (scripts.typecheck) {
-      return this.commandStep("typecheck", worktree, ["pnpm", "run", "typecheck"], started);
+      return this.commandStep("typecheck", worktree, scriptCommand(worktree, "typecheck"), started);
     }
     const tsconfig = path.join(worktree, "tsconfig.json");
     const sources = walk(worktree).filter((file) => SOURCE_FILE.test(file));
@@ -269,13 +269,13 @@ export class CombinedRegressionGate {
       };
     }
     if (!packageScripts(worktree).lint) return okStep("lint", "", started);
-    return this.commandStep("lint", worktree, ["pnpm", "run", "lint"], started);
+    return this.commandStep("lint", worktree, scriptCommand(worktree, "lint"), started);
   }
 
   private async build(worktree: string): Promise<StepOutcome> {
     const started = Date.now();
     if (!packageScripts(worktree).build) return okStep("build", "no build script", started);
-    return this.commandStep("build", worktree, ["pnpm", "run", "build"], started);
+    return this.commandStep("build", worktree, scriptCommand(worktree, "build"), started);
   }
 
   private migrations(worktree: string): StepOutcome {
@@ -451,6 +451,16 @@ function packageScripts(worktree: string): { readonly typecheck: boolean; readon
   } catch {
     return { typecheck: false, lint: false, build: false };
   }
+}
+
+/**
+ * A script that only runs a file of the project is started with this Node, as Phase 0 starts it: the Windows sandbox
+ * cannot reach a package manager installed in the person's own folders.
+ */
+function scriptCommand(worktree: string, name: string): readonly string[] {
+  const parsed = JSON.parse(readFileSync(path.join(worktree, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+  const own = /^node ([\w./-]+\.(?:mjs|cjs|js))$/.exec(String(parsed.scripts?.[name] ?? ""))?.[1];
+  return own === undefined ? ["pnpm", "run", name] : [process.execPath, own];
 }
 
 function tscBinary(): { readonly command: string; readonly prefix: readonly string[] } | null {

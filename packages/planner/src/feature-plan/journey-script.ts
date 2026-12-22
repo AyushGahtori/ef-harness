@@ -128,6 +128,16 @@ function appUrl(route) {
   return baseUrl + route;
 }
 
+// A planned string is often written as JSON, with its quotes, as the unit checks read it.
+function quotedText(value) {
+  try {
+    const parsed = JSON.parse(value);
+    return typeof parsed === "string" ? parsed : value;
+  } catch {
+    return value;
+  }
+}
+
 async function runModule(entry) {
   const imported = await import(pathToFileURL(path.resolve(entry.file)).href);
   const candidate = entry.exportName ? imported[entry.exportName] : imported.default;
@@ -144,7 +154,7 @@ async function runModule(entry) {
     actual = candidate;
   }
   const actualText = typeof actual === "string" ? actual : JSON.stringify(actual);
-  if (actualText !== spec.expected) throw new Error("assertion failed: " + actualText + " !== " + spec.expected);
+  if (actualText !== spec.expected && actualText !== quotedText(spec.expected)) throw new Error("assertion failed: " + actualText + " !== " + spec.expected);
 }
 
 async function runApi(entry) {

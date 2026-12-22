@@ -184,6 +184,8 @@ export class HarnessRunEngine {
       const first = decision.denials[0];
       throw new CommandDeniedError(first?.rule ?? "not_allowlisted", first?.reason ?? "command denied");
     }
+    // Checked as written above; started the way Windows can start it.
+    const segments = decision.segments.map(startableOnWindows);
     const slot = await this.selector.acquire({
       priority: request.priority ?? "worker",
       attemptId: request.attemptId,
@@ -198,7 +200,7 @@ export class HarnessRunEngine {
     let reportedMode = slot.mode;
     let reportedGuard: "C" | "none" | undefined;
     try {
-      const resolved = await this.resolveIsolation(request, commandId, decision.segments);
+      const resolved = await this.resolveIsolation(request, commandId, segments);
       markNodeModulesReadOnly(request.worktreePath);
       const attemptTemp =
         request.attemptTempDir ?? path.join(os.tmpdir(), "ef-harness-attempts", safeId(request.attemptId));
@@ -220,9 +222,9 @@ export class HarnessRunEngine {
         readonly terminationReason: TerminationReason;
       };
       if (resolved?.provider || resolved?.direct === true) {
-        const firstSegment = decision.segments[0];
+        const firstSegment = segments[0];
         const useShell =
-          decision.segments.length !== 1 || (firstSegment?.redirects.length ?? 0) > 0;
+          segments.length !== 1 || (firstSegment?.redirects.length ?? 0) > 0;
         const signalPart = request.signal !== undefined ? { signal: request.signal } : {};
         const commandSpec: CommandSpec = useShell
           ? {
@@ -404,4 +406,14 @@ export class HarnessRunEngine {
       ...(decision.guard !== undefined ? { guard: decision.guard } : {}),
     };
   }
+}
+
+/** npm and pnpm are .cmd files on Windows, which only the command shell can start. Plain arguments only. */
+function startableOnWindows(segment: PolicySegment): PolicySegment {
+  const [file, ...args] = segment.argv;
+  if (process.platform !== "win32" || (file !== "npm" && file !== "pnpm")) return segment;
+  if (!args.every((arg) => /^[\w.:=-]+$/.test(arg))) return segment;
+  // The shell looks in the current folder first: without this, a project's own npm.cmd would run instead.
+  const guard = ["set", "NoDefaultCurrentDirectoryInExePath=1&&"];
+  return { ...segment, argv: [process.env.ComSpec ?? "cmd.exe", "/d", "/s", "/c", ...guard, file, ...args] };
 }
