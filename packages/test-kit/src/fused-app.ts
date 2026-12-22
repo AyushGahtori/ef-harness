@@ -444,7 +444,8 @@ async function launch(): Promise<FusedApp> {
     app = await electron.launch({
       executablePath: electronExe,
       args: [main, "--project", projectDir],
-      env,
+      // Playwright wants no unset values.
+      env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
       timeout: LAUNCH_CONNECT_MS,
     });
     const launchedApp = app;
