@@ -89,3 +89,10 @@ U1, U2, U3, U11, U14, U16; nothing of U4-U10, U12, U13, U15. After the merge, it
 "fix every failing test and finish every thing in the list that I gave you, just leave the task in which you wanna ask
 some questions". So: fix all failing tests first, then every remaining item that needs no owner decision. Skip (and
 list in the report) whatever needs a question to the owner.
+
+## Attachments (owner said yes, 2026-12-22: "attachments are important, any kind which that specific model/sub. supports")
+Approved: the sandbox may run EF's one converter worker (real path + sha256, tests that other outside scripts stay
+refused). Found: the plugin drops every file part (`brain-model.ts` latestInput) and declares `input: ["text"]`
+(`agent.ts`); the backend stores attachments but passes only name/size to models; `ConversationMessage` is text only.
+To do: (1) converter allowance, (2) plugin sends files, (3) document text reaches chat and design, (4) images/PDF sent
+natively by the provider adapters that support them, with a plain message when a model cannot read one.
