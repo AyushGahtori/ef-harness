@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { deserializeDocument, serializeDocument } from "./assemble.js";
 import { assertRawFileSize, CONVERTER_MEMORY_LIMIT_BYTES, CONVERTER_WALL_CLOCK_MS } from "./limits.js";
 import { createCanonicalHash, type CanonicalHash } from "./ports/canonical-hash.js";
@@ -181,29 +181,29 @@ function parseWorkerPayload(stdout: string, stderr: string, exitCode = 0): Worke
   return parsed as WorkerSuccess | WorkerFailure;
 }
 
+/** The worker, and the loader hook it needs when it runs from source. A build ships JavaScript and needs no hook. */
+function workerFiles(): { readonly script: string; readonly hook: string | null } {
+  const ts = fileURLToPath(new URL("./worker-main.ts", import.meta.url));
+  if (!existsSync(ts)) return { script: fileURLToPath(new URL("./worker-main.js", import.meta.url)), hook: null };
+  return { script: ts, hook: fileURLToPath(new URL("./register-ts-hook.mjs", import.meta.url)) };
+}
+
+/** The files a sandbox must be told to trust so the converter can start in it. */
+export function converterWorkerFiles(): readonly string[] {
+  const { script, hook } = workerFiles();
+  return hook === null ? [script] : [script, hook];
+}
+
 function workerLaunch(memoryLimitBytes: number): {
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
 } {
-  const ts = fileURLToPath(new URL("./worker-main.ts", import.meta.url));
-  const js = fileURLToPath(new URL("./worker-main.js", import.meta.url));
-  const hook = new URL("./register-ts-hook.mjs", import.meta.url).href;
-  const script = existsSync(ts) ? ts : js;
+  const { script, hook } = workerFiles();
   void memoryLimitBytes;
   const cwd = moduleRoot(script);
-  return {
-    command: process.execPath,
-    cwd,
-    args: [
-      "--experimental-strip-types",
-      "--disable-warning=ExperimentalWarning",
-      "--no-warnings",
-      "--import",
-      hook,
-      script,
-    ],
-  };
+  const fromSource = hook === null ? [] : ["--experimental-strip-types", "--import", pathToFileURL(hook).href];
+  return { command: process.execPath, cwd, args: ["--disable-warning=ExperimentalWarning", "--no-warnings", ...fromSource, script] };
 }
 
 function moduleRoot(start: string): string {

@@ -1,4 +1,5 @@
 // covers: AREA-SANDBOX — command policy table: allowed runners, denied git writes and network installers
+import { pathToFileURL } from "node:url";
 import { tempDir } from "@ef-harness/test-kit";
 import { yieldToEventLoop } from "../support/event-loop.js";
 import fs from "node:fs";
@@ -129,6 +130,33 @@ describe("CommandPolicyEvaluator", () => {
 
       const required = decision([process.execPath, "-r", planted, path.join(root, "main.js")]);
       expect(required.allowed).toBe(false);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("allows exactly the app's own pinned files, only for the engine that names them", () => {
+    const outside = tempDir("efh-policy-trusted");
+    try {
+      const worker = path.join(outside, "worker.js");
+      const hook = path.join(outside, "hook.mjs");
+      const other = path.join(outside, "other.js");
+      for (const file of [worker, hook, other]) fs.writeFileSync(file, `// ${path.basename(file)}\n`);
+      const trusting = new CommandPolicyEvaluator([worker, hook]);
+      const run = (command: string[], by = trusting) => by.evaluate({ command, worktreePath: root, cwd: root }).allowed;
+
+      expect(run([process.execPath, "--import", hook, worker, path.join(outside, "request.json")])).toBe(true);
+      expect(run([process.execPath, worker])).toBe(true);
+      expect(run([process.execPath, other])).toBe(false);
+      expect(run([process.execPath, "--import", other, worker])).toBe(false);
+      expect(run([process.execPath, "--import", pathToFileURL(hook).href, worker])).toBe(true);
+      expect(run([process.execPath, "--import", pathToFileURL(other).href, worker])).toBe(false);
+      expect(run([process.execPath, worker], policy)).toBe(false);
+      const copy = path.join(outside, "copy.js");
+      fs.copyFileSync(worker, copy);
+      expect(run([process.execPath, copy])).toBe(false);
+      fs.appendFileSync(worker, "process.exit(1);\n");
+      expect(run([process.execPath, worker])).toBe(false);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }

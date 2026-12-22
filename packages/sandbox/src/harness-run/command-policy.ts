@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -92,13 +93,33 @@ function pinnedTypeScript(): PinnedToolchain | null {
   return pinnedToolchain;
 }
 
+/** Fingerprints files the app itself ships and launches through node (the document converter's worker). */
+function pinFiles(files: readonly string[]): readonly PinnedToolchain[] {
+  return files.map((file) => {
+    const realPath = fs.realpathSync(file);
+    return { realPath, sha256: createHash("sha256").update(fs.readFileSync(realPath)).digest("hex") };
+  });
+}
+
+/** The file a file: address names, or the address unchanged (which then matches nothing) when it names none. */
+function fileUrlPath(address: string): string {
+  try {
+    return fileURLToPath(address);
+  } catch {
+    return path.parse(process.cwd()).root;
+  }
+}
+
 function samePath(left: string, right: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 function isPinnedToolchain(script: string): boolean {
   const pinned = pinnedTypeScript();
-  if (pinned === null) return false;
+  return pinned !== null && matchesPin(script, pinned);
+}
+
+function matchesPin(script: string, pinned: PinnedToolchain): boolean {
   try {
     const realPath = fs.realpathSync(script);
     if (!samePath(realPath, pinned.realPath)) return false;
@@ -113,6 +134,16 @@ function denial(rule: string, reason: string): PolicyDenial {
 }
 
 export class CommandPolicyEvaluator {
+  private readonly trusted: readonly PinnedToolchain[];
+
+  /**
+   * `trustedNodeFiles`: exact files the app's own code may load through node although they are outside the attempt
+   * folder. Only the code that builds an engine can name them; a command cannot.
+   */
+  constructor(trustedNodeFiles: readonly string[] = []) {
+    this.trusted = pinFiles(trustedNodeFiles);
+  }
+
   evaluate(input: {
     readonly command: string | readonly string[];
     readonly worktreePath: string;
@@ -215,7 +246,7 @@ export class CommandPolicyEvaluator {
     }
     const hard = hardDeny(segment.argv, worktreePath, cwd);
     if (hard !== null) found.push(hard);
-    if (hard === null && !isAllowlisted(segment.argv, worktreePath, cwd)) {
+    if (hard === null && !isAllowlisted(segment.argv, worktreePath, cwd, this.trusted)) {
       found.push(denial("not_allowlisted", `${exe || "command"} is not on the command allowlist`));
     }
     return found;
@@ -262,9 +293,9 @@ function hardDeny(argv: readonly string[], worktreePath: string, cwd: string): P
   return null;
 }
 
-function isAllowlisted(argv: readonly string[], worktreePath: string, cwd: string): boolean {
+function isAllowlisted(argv: readonly string[], worktreePath: string, cwd: string, trusted: readonly PinnedToolchain[] = []): boolean {
   const exe = executableBase(argv[0] ?? "");
-  if (exe === "node") return nodeAllowed(argv, worktreePath, cwd);
+  if (exe === "node") return nodeAllowed(argv, worktreePath, cwd, trusted);
   if (exe === "git") {
     const sub = gitSubcommand(argv);
     return sub === "status" || sub === "diff";
@@ -350,7 +381,8 @@ function nodeTestRunAllowed(rest: readonly string[], worktreePath: string, cwd: 
   return true;
 }
 
-function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string): boolean {
+function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string, trusted: readonly PinnedToolchain[] = []): boolean {
+  const isTrusted = (file: string): boolean => trusted.some((pinned) => matchesPin(file, pinned));
   if (argv[1] === "--test") return nodeTestRunAllowed(argv.slice(2), worktreePath, cwd);
   // `--test=...` and other test-runner spellings are not the built-in runner; they never reach the generic path.
   if (argv[1]?.startsWith("--test")) return false;
@@ -365,8 +397,10 @@ function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string)
       continue;
     }
     if (arg === "-r" || arg === "--require" || arg === "--import") {
-      const loaded = argv[index + 1];
-      if (loaded !== undefined && !loaded.startsWith("-") && !pathInside(worktreePath, cwd, loaded)) {
+      // A file: address is judged by the file it names, not read as a relative path.
+      const named = argv[index + 1];
+      const loaded = named?.startsWith("file:") ? fileUrlPath(named) : named;
+      if (loaded !== undefined && !loaded.startsWith("-") && !pathInside(worktreePath, cwd, loaded) && !isTrusted(loaded)) {
         return false;
       }
       index += 2;
@@ -380,7 +414,7 @@ function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string)
       index += 1;
       continue;
     }
-    return pathInside(worktreePath, cwd, arg) || isPinnedToolchain(arg);
+    return pathInside(worktreePath, cwd, arg) || isPinnedToolchain(arg) || isTrusted(arg);
   }
   return sawEval;
 }

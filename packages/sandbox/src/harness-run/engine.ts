@@ -38,6 +38,8 @@ import type {
 } from "./types.js";
 
 export interface HarnessRunEngineDeps {
+  /** Files of the app's own that node may load from outside the attempt folder, pinned by path and content. */
+  readonly trustedNodeFiles?: readonly string[];
   readonly selector?: SandboxTierSelector;
   readonly isolation?: IsolationTierSelector;
   readonly artifacts?: ArtifactManager;
@@ -63,12 +65,13 @@ export class HarnessRunEngine {
   private readonly tracer: LocalTracer;
   private readonly denialLog: DenialLogger;
   private readonly telemetry: TelemetrySink;
-  private readonly policy = new CommandPolicyEvaluator();
+  private readonly policy: CommandPolicyEvaluator;
   private readonly ownsTelemetry: boolean;
   private readonly pool: WarmExecutionPool | null;
   private readonly isolation: IsolationTierSelector | null;
 
   constructor(deps: HarnessRunEngineDeps = {}) {
+    this.policy = new CommandPolicyEvaluator(deps.trustedNodeFiles);
     this.pool = deps.selector === undefined ? new WarmExecutionPool() : null;
     this.selector = deps.selector ?? this.pool ?? new WarmExecutionPool();
     this.isolation = deps.isolation ?? null;

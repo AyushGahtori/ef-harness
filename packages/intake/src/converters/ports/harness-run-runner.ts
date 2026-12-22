@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   HarnessRunEngine,
   LocalArtifactManager,
@@ -71,7 +70,7 @@ export class HarnessRunSandboxRunner implements SandboxRunner {
         worktreePath: sealed.worktreePath,
         attemptTempDir: sealed.tempPath,
         cwd: sealed.worktreePath,
-        command: [request.command, ...request.args.map(filesystemArg), requestPath],
+        command: [request.command, ...request.args, requestPath],
         timeoutMs: request.wallClockMs,
         memoryBytes: request.memoryLimitBytes,
       });
@@ -105,11 +104,6 @@ async function writeRequest(stdin: string): Promise<string> {
   await mkdir(dirname(requestPath), { recursive: true });
   await writeFile(requestPath, stdin);
   return requestPath;
-}
-
-function filesystemArg(arg: string): string {
-  if (arg.startsWith("file:")) return fileURLToPath(arg);
-  return arg;
 }
 
 function readWorkerPid(stdout: string): number {
