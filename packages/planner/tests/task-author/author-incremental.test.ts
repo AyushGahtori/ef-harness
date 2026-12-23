@@ -8,7 +8,10 @@ import { repoRoot } from "@ef-harness/test-kit";
 function worldOfFirstTasks(count: number): AuthorWorld {
   const plan = assembleGoldPlan(swipeFixture());
   return {
-    tasks: plan.tasks.slice(0, count).map((task) => ({
+    tasks: plan.tasks
+      .filter((task) => task.type !== "phase0")
+      .slice(0, count)
+      .map((task) => ({
       id: task.id,
       title: task.title,
       featureId: task.featureId,
@@ -89,5 +92,37 @@ describe("authorTasks onAuthored", () => {
       },
     });
     expect(result.size).toBe(3);
+  });
+
+  it("authors phase0 tasks deterministically without spending model calls", async () => {
+    const world = worldOfFirstTasks(3);
+    const mixed: AuthorWorld = {
+      ...world,
+      tasks: [
+        { ...world.tasks[0]!, id: "P0.1", type: "phase0" },
+        { ...world.tasks[1]!, id: "P0.2", type: "phase0" },
+        { ...world.tasks[2]!, id: "leaf-1", type: "leaf" },
+      ],
+    };
+    const asked: string[] = [];
+    const node = (): TaskAuthorNode => ({
+      fork: () => node(),
+      prime: () => undefined,
+      ask: (_instruction, meta) => {
+        asked.push(meta.taskId);
+        return Promise.resolve(null);
+      },
+      repair: () => Promise.resolve(null),
+    });
+    const result = await authorTasks({
+      world: mixed,
+      port: { open: () => node() },
+      parallelism: 2,
+    });
+    expect(asked).toEqual(["leaf-1"]);
+    expect(result.get("P0.1")?.basis).toBe("derived");
+    expect(result.get("P0.1")?.modelCalls).toBe(0);
+    expect(result.get("P0.2")?.basis).toBe("derived");
+    expect(result.get("P0.2")?.modelCalls).toBe(0);
   });
 });

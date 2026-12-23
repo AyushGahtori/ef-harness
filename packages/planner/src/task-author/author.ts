@@ -134,6 +134,16 @@ export async function authorTasks(input: AuthorTasksInput): Promise<Map<string, 
   for (const task of world.tasks) {
     const packet = buildTaskContextPacket(world, task.id);
     const hash = taskDetailHash(packet);
+    if (task.type === "phase0") {
+      const authored = derived(task.id, packet, hash, 0, 0);
+      out.set(task.id, authored);
+      try {
+        input.onAuthored?.(authored);
+      } catch {
+        // Storing is the caller's job; a storage error must not cost the other tasks.
+      }
+      continue;
+    }
     const reused = reuse(input, task.id, hash, port !== null);
     if (reused !== null) {
       out.set(task.id, { taskId: task.id, detail: reused, basis: reused.basis, hash, cached: true, modelCalls: 0, repairs: 0 });

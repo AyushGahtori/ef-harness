@@ -160,12 +160,34 @@ export function buildSettledProjectGraph(
         ? "backend_api"
         : "web_saas");
 
+  const rolesDecision = decisions.find((d) => d.criterionId === "actors.roles");
+  const audienceDecision = decisions.find((d) => d.criterionId === "product.audience");
+  const integrationsDecision = decisions.find((d) => d.criterionId === "integrations.external");
+  const privacyDecision = decisions.find((d) => d.criterionId === "privacy.class");
+  const authText = `${rolesDecision?.value ?? ""} ${audienceDecision?.value ?? ""} ${developerTurnsText}`;
+  const multiRole = /\b(admin|owner_and_admin|multiple|separate)\b/i.test(authText);
+  const hasAccounts = /\b(signup|signups|login|account|owner_and_admin|member|profile)\b/i.test(
+    authText.replace(/\b(?:no\s+login(?:\s+wall)?|no\s+sign[\s-]?ups?|without\s+login|single_role)\b/gi, ""),
+  );
+  const singleUserNoLogin =
+    !multiRole &&
+    !hasAccounts &&
+    /\b(single_operator|just me|no login|single_role)\b/i.test(authText);
+  const noExternalIntegrations =
+    integrationsDecision?.status === "settled" &&
+    /^\s*(?:none|no|local_only)\s*$/i.test(integrationsDecision.value ?? integrationsDecision.text);
+  const noPersonalData =
+    privacyDecision?.status === "settled" &&
+    /\bno_personal_data\b|\bno personal data\b/i.test(privacyDecision.value ?? privacyDecision.text);
+
   const touchesSet = new Set<TouchesTag>();
   if (profile !== "headless_cli") {
     touchesSet.add("interactive_ui");
     touchesSet.add("route");
   }
-  touchesSet.add("authz");
+  if (!singleUserNoLogin) {
+    touchesSet.add("authz");
+  }
   touchesSet.add("user_content");
 
   if (
@@ -179,6 +201,7 @@ export function buildSettledProjectGraph(
     touchesSet.add("file_upload");
   }
   if (
+    !noPersonalData &&
     /\b(owner|user|email|profile|account|contact|signup|signups|login|match)\b/i.test(combinedText)
   ) {
     touchesSet.add("personal_data");
@@ -188,6 +211,7 @@ export function buildSettledProjectGraph(
     "",
   );
   if (
+    !singleUserNoLogin &&
     /\b(signup|signups|sign[\s-]?ups?|login|accounts?|sessions?|passwords?|oauth|jwt)\b/i.test(
       authRelevantText,
     )
@@ -202,7 +226,8 @@ export function buildSettledProjectGraph(
     touchesSet.add("destructive_write");
   }
   if (
-    /\b(external|webhook|api|storage|indexeddb|localstorage|sqlite|sync|cloud)\b/i.test(
+    !noExternalIntegrations &&
+    /\b(external|webhook|sync|cloud|stripe|twilio|sendgrid|oauth)\b/i.test(
       combinedText,
     )
   ) {
@@ -241,17 +266,9 @@ export function buildSettledProjectGraph(
     });
   }
 
-  const rolesDecision = decisions.find((d) => d.criterionId === "actors.roles");
-  const audienceDecision = decisions.find((d) => d.criterionId === "product.audience");
-  const authText = `${rolesDecision?.value ?? ""} ${audienceDecision?.value ?? ""} ${developerTurnsText}`;
-  const multiRole = /\b(admin|owner_and_admin|multiple|separate)\b/i.test(authText);
-  const hasAccounts = /\b(signup|signups|login|account|owner_and_admin|member|profile)\b/i.test(
-    authText,
-  );
-
   if (outline && outline.roles.length > 0) {
     const hasUnauth = outline.roles.some((r) => r.unauthenticated);
-    if (!hasUnauth) {
+    if (!hasUnauth && !singleUserNoLogin) {
       nodes.push({
         nodeId: "role.visitor",
         kind: "role",
@@ -266,7 +283,7 @@ export function buildSettledProjectGraph(
         nodeId: `role.${role.slug}`,
         kind: "role",
         title: role.title,
-        touches: role.unauthenticated ? ["authn"] : ["authz"],
+        touches: singleUserNoLogin ? [] : role.unauthenticated ? ["authn"] : ["authz"],
         featureId: fid,
         attrs: {
           ...(role.admin ? { admin: true } : {}),
@@ -275,24 +292,24 @@ export function buildSettledProjectGraph(
       });
     }
   } else {
-    nodes.push(
-      {
+    if (!singleUserNoLogin) {
+      nodes.push({
         nodeId: "role.visitor",
         kind: "role",
         title: "Unauthenticated Visitor",
         touches: ["authn"],
         featureId: fid,
         attrs: { unauthenticated: true, anonymous: true },
-      },
-      {
-        nodeId: hasAccounts ? "role.member" : "role.owner",
-        kind: "role",
-        title: hasAccounts ? "Registered Member" : "Primary Owner",
-        touches: ["authz"],
-        featureId: fid,
-        attrs: {},
-      },
-    );
+      });
+    }
+    nodes.push({
+      nodeId: hasAccounts ? "role.member" : "role.owner",
+      kind: "role",
+      title: hasAccounts ? "Registered Member" : "Primary Owner",
+      touches: singleUserNoLogin ? [] : ["authz"],
+      featureId: fid,
+      attrs: {},
+    });
     if (multiRole) {
       nodes.push({
         nodeId: "role.admin",
@@ -473,16 +490,18 @@ export function buildSettledProjectGraph(
   }
 
   const integrationsToAdd: DomainIntegrationSpec[] =
-    outline && outline.integrations.length > 0
+    outline !== null
       ? [...outline.integrations]
-      : [
-          {
-            slug: "persistence",
-            title: isLocalFile
-              ? "Local Storage / Persistence Adapter"
-              : "Persistence & Asset Service",
-          },
-        ];
+      : noExternalIntegrations
+        ? []
+        : [
+            {
+              slug: "persistence",
+              title: isLocalFile
+                ? "Local Storage / Persistence Adapter"
+                : "Persistence & Asset Service",
+            },
+          ];
   for (const ig of integrationsToAdd) {
     nodes.push({
       nodeId: `integration.${ig.slug}`,
@@ -500,11 +519,14 @@ export function buildSettledProjectGraph(
         ? [...outline.endpoints]
         : inferFallbackEndpoints(combinedText, entitiesToAdd, touchesSet);
     for (const ep of endpointsToAdd) {
+      const epTouches: TouchesTag[] = ["route"];
+      if (!singleUserNoLogin) epTouches.push("authz");
+      if (ep.method !== "GET") epTouches.push("form_input");
       nodes.push({
         nodeId: `endpoint.${ep.slug}`,
         kind: "endpoint",
         title: `${ep.method} ${ep.path} — ${ep.title}`,
-        touches: ep.method === "GET" ? ["route", "authz"] : ["route", "authz", "form_input"],
+        touches: epTouches,
         featureId: fid,
         attrs: { method: ep.method, path: ep.path },
       });
