@@ -2,6 +2,8 @@ import { readFormReply } from "./action-forms.js";
 import type { HarnessdClient } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { CHANGE_MODEL_LABEL, leaveOutLabel, namedFeatures, runPlanChoice } from "./plan-choices.js";
+import { isPlanOnlyProject } from "./discovery-notes.js";
+import { BUILD_LATER, PLAN_ONLY_TEXT } from "../gui/view-model.js";
 import { describePlan, readPlanSummary, retryPlanning, startBuild, type StartResult } from "./plan-flow.js";
 import { plainFailure } from "./reason-text.js";
 
@@ -262,6 +264,7 @@ export class PlanForms {
     // `again` is a click asking for it: show it even when it was already offered.
     if (this.offeredFor.has(key) && !again) return undefined;
     this.offeredFor.add(key);
+    const planOnly = await isPlanOnlyProject(this.client);
     // Choosing a start option is the developer's yes to this, so the words are on the option itself. Installing runs
     // third-party code when the app is started, so there is a way to start without it.
     const packages = ". EF downloads the app's packages (install scripts off), then type checks and starts the app, which runs their code on this PC with your Windows account's rights, not in a sandbox";
@@ -269,24 +272,25 @@ export class PlanForms {
     const form = rec(
       await this.forms.create({
         sessionID,
-        title: "Start build?",
+        title: planOnly ? PLAN_ONLY_TEXT : "Start build?",
         metadata: { kind: "ef.plan", planId },
         fields: [
           {
             key: "decision",
             type: "string",
-            title: describePlan(plan),
-            description: plan.message ?? "The first build waits until you press Start build.",
+            title: describePlan(plan, planOnly),
+            description: planOnly ? `Read the plan, or ask for changes. Choose ${BUILD_LATER} when you want the app.` : (plan.message ?? "The first build waits until you press Start build."),
             required: true,
-            default: plan.raiseCapTo === undefined ? START_BUILD : RAISE_AND_START,
+            // Plan only: nothing that builds is preselected.
+            default: planOnly ? REVIEW_PLAN : plan.raiseCapTo === undefined ? START_BUILD : RAISE_AND_START,
             custom: false,
             options: [
               ...(plan.raiseCapTo === undefined
                 ? []
-                : [{ value: RAISE_AND_START, label: `Raise cap to $${plan.raiseCapTo} and start build`, description: `Lets this project spend up to $${plan.raiseCapTo}, then begins${packages}${internet}` }]),
+                : [{ value: RAISE_AND_START, label: planOnly ? `Raise cap to $${plan.raiseCapTo}. ${BUILD_LATER}` : `Raise cap to $${plan.raiseCapTo} and start build`, description: `Lets this project spend up to $${plan.raiseCapTo}, then begins${packages}${internet}` }]),
               {
                 value: START_BUILD,
-                label: START_BUILD,
+                label: planOnly ? BUILD_LATER : START_BUILD,
                 description: `${plan.raiseCapTo === undefined ? "Approve the plan and begin" : "Begin with the current cap; it may stop part-way"}${packages}${internet}`,
               },
               {
@@ -462,7 +466,7 @@ export class PlanForms {
     } else if (decision === REVIEW_PLAN) {
       const plan = readPlanSummary(await this.client.call("plan.get", {}, { timeoutMs: 120_000 }));
       this.offeredFor.delete(`${pending.sessionID}:${pending.planId ?? "plan"}`);
-      await this.say(pending.sessionID, `${describePlan(plan)} Say what to change, or run /build when you are happy with it.`);
+      await this.say(pending.sessionID, `${describePlan(plan, await isPlanOnlyProject(this.client))} Say what to change, or run /build when you are happy with it.`);
     } else {
       await this.say(pending.sessionID, "Tell me what you'd like to change and I'll take it from there. Run /build when you're ready to start.");
     }

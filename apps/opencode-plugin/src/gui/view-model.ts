@@ -35,7 +35,12 @@ export const ROLE_LABELS: ReadonlyArray<{ readonly role: string; readonly label:
   { role: "worker", label: "Workers", hint: "Builds the tasks." },
 ];
 
+/** What a project the owner asked to only plan says once the plan is finished, and what its start button says. */
+export const PLAN_ONLY_TEXT = "Plan finished. No code will be written";
+export const BUILD_LATER = "Build this plan";
+
 const PHASE_LABELS: Readonly<Record<string, string>> = {
+  plan_only: PLAN_ONLY_TEXT,
   idle: "Idle",
   discovery: "Discovery",
   questions: "Discovery",
@@ -284,7 +289,7 @@ export interface BannerLayout {
 export function layoutBanners(input: {
   readonly backends: readonly BackendState[];
   readonly session:
-    | { readonly gate: boolean; readonly budget: BudgetStatus | undefined; readonly stopped?: StoppedRun | null; readonly planShown?: boolean }
+    | { readonly gate: boolean; readonly budget: BudgetStatus | undefined; readonly stopped?: StoppedRun | null; readonly planShown?: boolean; readonly planOnly?: boolean }
     | undefined;
   readonly now: number;
 }): BannerLayout {
@@ -294,7 +299,7 @@ export function layoutBanners(input: {
   if (input.session?.gate) session.push(gateBanner());
   const budget = input.session?.budget ? budgetBanner(input.session.budget) : undefined;
   if (budget) session.push(budget);
-  if (input.session?.stopped) session.push(stoppedBanner(input.session.stopped, input.session.planShown === true));
+  if (input.session?.stopped) session.push(stoppedBanner(input.session.stopped, input.session.planShown === true, input.session.planOnly === true));
   return { window, session };
 }
 
@@ -302,7 +307,7 @@ export function layoutBanners(input: {
  * A planning run that stopped, with the Retry that continues it. It stays until the run moves on. A saved plan whose form
  * is already in this chat says so: "Plan shown in chat", and its button points there instead of posting another (B8).
  */
-export function stoppedBanner(stopped: StoppedRun, planShown = false): BannerItem {
+export function stoppedBanner(stopped: StoppedRun, planShown = false, planOnly = false): BannerItem {
   const stage = stopped.stage.replaceAll("_", " ");
   const saved = stopped.error === null && stopped.stage === "plan_preview";
   if (saved && planShown) {
@@ -310,7 +315,7 @@ export function stoppedBanner(stopped: StoppedRun, planShown = false): BannerIte
       id: "stopped",
       tone: "info",
       title: "Plan shown in chat ↑",
-      detail: "The plan form is in this chat, above. Press Start build there to begin the build.",
+      detail: planOnly ? `${PLAN_ONLY_TEXT}. The plan form is in this chat, above.` : "The plan form is in this chat, above. Press Start build there to begin the build.",
       action: "focus_plan",
     };
   }
@@ -318,7 +323,7 @@ export function stoppedBanner(stopped: StoppedRun, planShown = false): BannerIte
     id: "stopped",
     tone: stopped.error === null ? "info" : "danger",
     title: saved ? "Your plan is saved" : `Planning stopped at ${stage}`,
-    detail: saved ? "Press Resume to see it and start the build." : `${stopped.error ? `${stopped.error.slice(0, 200)} ` : ""}Retry continues from there; finished work is kept.`,
+    detail: saved ? (planOnly ? `${PLAN_ONLY_TEXT}. Press Resume to see it.` : "Press Resume to see it and start the build.") : `${stopped.error ? `${stopped.error.slice(0, 200)} ` : ""}Retry continues from there; finished work is kept.`,
     action: saved ? "show_plan" : "retry_run",
   };
 }

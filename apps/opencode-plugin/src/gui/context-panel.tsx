@@ -1,6 +1,6 @@
 /** @jsxImportSource solid-js */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import type { EfContextPanel, EfStatus } from "../rpc.js";
+import type { EfContextPanel, EfStatus, TakenFromText } from "../rpc.js";
 import { answerDraft, costLine, questionRows, stageAndPhaseLine } from "./context-panel-view.js";
 import { answerProgress, AUTO_COLLAPSE_ABOVE, explorerRows, newFiles, SECTIONS, type ExplorerRow, type FileKind, type SectionId } from "./context-tree.js";
 import { errorText } from "./error-text.js";
@@ -26,7 +26,7 @@ const STYLE = `
 [data-ef-context] .ef-chev{transition:transform .12s;flex:none;opacity:.7}
 [data-ef-context] .ef-chev[data-open]{transform:rotate(90deg)}
 [data-ef-context] .ef-pill{display:inline-block;border:1px solid var(--ef-line);border-radius:999px;padding:0 7px;font-size:11px;line-height:18px;opacity:.85}
-[data-ef-context] .ef-count{margin-left:auto;font-size:11px;opacity:.65;background:var(--ef-soft);border-radius:999px;padding:0 7px;line-height:17px}
+[data-ef-context] .ef-count{margin-left:auto;font-size:11px;opacity:.8;background:var(--ef-soft);border-radius:999px;padding:0 7px;line-height:17px}
 [data-ef-context] .ef-new{width:7px;height:7px;border-radius:50%;background:var(--ef-accent);flex:none;animation:ef-pulse 1.4s ease-in-out infinite}
 [data-ef-context] .ef-flash{animation:ef-flash 1.6s ease-out 1}
 
@@ -82,7 +82,7 @@ const memoryFor = (directory: string): PanelMemory => {
 };
 
 /** The parts of a read the panel draws. A read that changed none of them does not redraw anything. */
-const drawn = (value: EfContextPanel | undefined): string => JSON.stringify([value?.files ?? null, value?.questions ?? null, value?.git ?? null]);
+const drawn = (value: EfContextPanel | undefined): string => JSON.stringify([value?.files ?? null, value?.questions ?? null, value?.git ?? null, value?.notes ?? null]);
 
 /** Keeps the object of every row that did not change, so only new or changed rows are redrawn when a list updates. */
 function stableList<T>(key: (item: T) => string): (next: readonly T[]) => T[] {
@@ -307,6 +307,53 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
     return Math.round(Math.min(1, budget.usdSpent / budget.usdLimit) * 100);
   };
 
+  const keepTaken = stableList<TakenFromText>((item) => item.criterionId);
+  /** One answer read from the person's text: its value, the words on demand, and Change. */
+  const takenRow = (item: TakenFromText): JSX.Element => {
+    // Its own edit key: the same criterion also has a row under Questions and answers.
+    const key = `taken:${item.criterionId}`;
+    return (
+      <li data-ef-taken-item={item.criterionId} style={{ display: "flex", "flex-direction": "column", gap: "6px" }}>
+        <div class="text-12-regular text-text-base" style={{ "overflow-wrap": "anywhere" }}>
+          <span class="text-12-medium text-text-strong">{item.criterionLabel}:</span> {item.value}
+        </div>
+        <details class="text-12-regular text-text-weak">
+          <summary style={{ cursor: "pointer" }}>From {item.from}: show the words</summary>
+          <blockquote class="text-text-base" style={{ margin: "6px 0 0", "padding-left": "10px", "border-left": "2px solid var(--ef-line)", "white-space": "pre-wrap", "overflow-wrap": "anywhere" }}>{item.quote}</blockquote>
+        </details>
+        <Show
+          when={editing() === key}
+          fallback={
+            <button
+              type="button"
+              class="ef-btn text-12-regular"
+              aria-label={`Change ${item.criterionLabel}`}
+              style={{ "align-self": "flex-start" }}
+              onClick={() => {
+                setEditing(key);
+                setDraft(item.value);
+                setNotice(undefined);
+              }}
+            >
+              Change
+            </button>
+          }
+        >
+          <textarea aria-label={`New answer for ${item.criterionLabel}`} value={draft()} rows={2} onInput={(event) => setDraft(event.currentTarget.value)} style={{ width: "100%", "box-sizing": "border-box" }} />
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button type="button" class="ef-btn text-12-medium" onClick={() => save(item.criterionId)}>
+              Save answer
+            </button>
+            <button type="button" class="ef-btn text-12-regular" onClick={() => setEditing(null)}>
+              Cancel
+            </button>
+          </div>
+          <Show when={notice()}>{(message) => <div class="text-12-regular text-text-weak">{message()}</div>}</Show>
+        </Show>
+      </li>
+    );
+  };
+
   const sectionIcon = (section: SectionId): JSX.Element => svg(ICONS[section]);
   const renderRow = (row: ExplorerRow): JSX.Element => {
     const pad = `${String(6 + (row.depth > 0 ? (row.depth - 1) * 14 + 6 : 0))}px`;
@@ -397,6 +444,31 @@ export function EfContextSection(props: EfContextSectionProps): JSX.Element {
             <div class="text-12-regular text-text-weak">This folder is not a git repository, so the changes are the files EF wrote, listed below.</div>
           </Show>
         </div>
+
+        <Show when={(panel()?.notes?.planChanges.length ?? 0) > 0}>
+          <div data-ef-plan-changes style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+            <span class="text-12-medium text-text-strong" style={{ padding: "0 6px" }}>Your changes to the plan</span>
+            <ul class="ef-card" style={{ "list-style": "none", margin: 0, padding: "10px 12px", display: "flex", "flex-direction": "column", gap: "8px" }}>
+              <For each={panel()?.notes?.planChanges ?? []}>
+                {(change) => (
+                  <li style={{ display: "flex", gap: "8px", "align-items": "flex-start" }}>
+                    <span class="text-12-regular text-text-base" style={{ flex: "1", "min-width": 0, "overflow-wrap": "anywhere" }}>{change.text}</span>
+                    <span class="ef-pill">{change.state}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </div>
+        </Show>
+
+        <Show when={(panel()?.notes?.takenFromText.length ?? 0) > 0}>
+          <div data-ef-taken style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+            <span class="text-12-medium text-text-strong" style={{ padding: "0 6px" }}>Taken from your text</span>
+            <ul class="ef-card" style={{ "list-style": "none", margin: 0, padding: "10px 12px", display: "flex", "flex-direction": "column", gap: "10px" }}>
+              <For each={keepTaken(panel()?.notes?.takenFromText ?? [])}>{(item) => takenRow(item)}</For>
+            </ul>
+          </div>
+        </Show>
 
         <Show when={failure()}>
           {(message) => <div class="text-12-regular text-text-weak">Could not read the EF panel: {message()}</div>}

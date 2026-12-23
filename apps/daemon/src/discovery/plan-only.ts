@@ -36,8 +36,8 @@ export function isPlanOnly(stateDb: ProjectStateDb): boolean {
   }
 }
 
-export const PLAN_ONLY_NOTED = "Marked as plan only: you get the plan and no code is written. You can start the build later with Start build.";
+export const PLAN_ONLY_NOTED = "Marked as plan only: you get the plan and no code is written. If you want the app built later, press 'Build this plan'.";
 
 export function planFinishedText(tasks: number, folder: string): string {
-  return `Your plan is finished: ${String(tasks)} task${tasks === 1 ? "" : "s"}. No code is written, as you asked. The plan files are in ${folder.replace(/[\\/]+$/, "")}/.ef-harness/plans. When you want the app built, press Start build.`;
+  return `Your plan is finished: ${String(tasks)} task${tasks === 1 ? "" : "s"}. No code is written, as you asked. The plan files are in ${folder.replace(/[\\/]+$/, "")}/.ef-harness/plans. When you want the app built, press 'Build this plan'.`;
 }

@@ -203,6 +203,32 @@ export interface DiscoveryQaEntry {
   readonly mustAsk: boolean;
   /** "message": read out of the person's own message, so no question was put to them. Absent from an older harnessd. */
   readonly source?: "asked" | "message";
+  /** "Taken from your text": the file, or "your message", the answer was read from. */
+  readonly fromText?: string;
+}
+
+/** An answer read out of the owner's long text or documents, with the words it came from. */
+export interface TakenFromText {
+  /** Pass it back as `criterionId` to change the answer. */
+  readonly criterionId: string;
+  readonly criterionLabel: string;
+  readonly value: string;
+  readonly from: string;
+  readonly quote: string;
+}
+
+/** A change asked for while planning: waiting until a finished plan has it. */
+export interface PlanChange {
+  readonly id: string;
+  readonly text: string;
+  readonly state: "waiting" | "used";
+}
+
+export interface DiscoveryNotes {
+  /** The owner asked for a plan and no code, and has not started a build. */
+  readonly planOnly: boolean;
+  readonly takenFromText: readonly TakenFromText[];
+  readonly planChanges: readonly PlanChange[];
 }
 
 /** The EF Context panel's data for one folder. `fill` and `questions` are null when harnessd could not answer for them. */
@@ -211,6 +237,8 @@ export interface EfContextPanel {
   /** The project context fill, 0 to 1: the Reef's "Bottle fill". Null until the swarm log has one. */
   readonly fill: number | null;
   readonly questions: readonly DiscoveryQaEntry[] | null;
+  /** Null or absent when harnessd could not answer. */
+  readonly notes?: DiscoveryNotes | null;
   /** The files EF created in the folder, relative to it. */
   readonly files?: readonly string[];
   /** True when the folder is inside a git repository, so OpenCode's Review tab can show changes. */

@@ -36,7 +36,7 @@ export const START_BUILD_WORDS =
   /^(?:(?:ok(?:ay)?|yes|great|good|now)[, ]+)?(?:please )?(?:(?:start|begin|run)(?: the)?(?: build(?:ing)?| coding)?|build(?: it| the app)?|go(?: ahead)?|do it|let'?s (?:go|build|start))(?: now| please)?\s*[.!]*$/i;
 
 /** Typed words never start a build: the button does. Said without a model call, so the plan is never redone by mistake. */
-export const HOW_TO_START = "Press Start build on the plan card, or type /build. Nothing has started yet.";
+export const HOW_TO_START = "Press the build button on the plan card, or type /build. Nothing has started yet.";
 
 /** Planning states: there is no running or started build whose tasks a change could be made to. */
 export function planIsRevisable(phase: string, buildApproved: boolean): boolean {

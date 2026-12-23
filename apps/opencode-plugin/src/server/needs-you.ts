@@ -1,6 +1,8 @@
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { PluginLog } from "./log.js";
 import { isOpenCard, type QuestionCard } from "./question-bridge.js";
+import { PLAN_ONLY_TEXT } from "../gui/view-model.js";
+import { isPlanOnlyProject } from "./discovery-notes.js";
 
 /**
  * Needs-you (fusion plan section 15.4 C, milestone M1). When this folder's EF project needs the person while they
@@ -111,10 +113,12 @@ export class NeedsYouWatcher {
   private async onEvent(event: HarnessdEvent): Promise<void> {
     const projectId = this.ports.projectId();
     if (projectId === null || event.projectId !== projectId) return;
-    const notice = needsYouFor(event);
+    let notice = needsYouFor(event);
     if (!notice || this.seen.has(notice.key)) return;
     if (notice.reason === "question" && (this.ports.busy() || Date.now() - this.ports.lastTurnEndedAt() < TURN_GRACE_MS)) return;
     this.seen.add(notice.key);
+    // Plan only: the plan is finished and no build is waiting for them.
+    if (notice.reason === "plan_ready" && (await isPlanOnlyProject(this.client))) notice = { ...notice, text: `${PLAN_ONLY_TEXT}.` };
     this.announced.push(notice);
     const sessions = this.ports.sessions();
     const latestSession = sessions.at(-1) ?? null;

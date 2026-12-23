@@ -1,9 +1,10 @@
 import { ChatTargetStore, parseSelectTarget } from "../chat-target.js";
-import type { BackendState, BudgetStatus, DiscoveryState, EfContextPanel, EfStatus, ModelAccess, PanelId, ProjectStageId, StoppedRun } from "../rpc.js";
+import type { BackendState, BudgetStatus, DiscoveryNotes, DiscoveryState, EfContextPanel, EfStatus, ModelAccess, PanelId, ProjectStageId, StoppedRun } from "../rpc.js";
 import { PANELS, PROJECT_STAGE_IDS } from "../rpc.js";
 import type { HarnessdClient, HarnessdEvent } from "./harnessd/client.js";
 import type { DiscoveryFlow } from "./discovery-controls.js";
 import { readContextFill, readDiscoveryQaEntries } from "./context-panel.js";
+import { readDiscoveryNotes } from "./discovery-notes.js";
 import { retryPlanning } from "./plan-flow.js";
 import { insideGitRepo, listProjectFiles } from "./project-files.js";
 import type { PluginLog } from "./log.js";
@@ -69,6 +70,7 @@ const SUMMARY_REUSE_MS = 5_000;
 const DISCOVERY_CACHE_MS = 1_500;
 /** Longest a status push waits for the discovery controls before it answers without the stage. */
 const DISCOVERY_WAIT_MS = 3_000;
+const NOTES_CACHE_MS = 10_000;
 /** Longest any one status sub-call may take before the header answers without it (B6). */
 const STATUS_STEP_MS = 3_000;
 /** How long after a timed-out status step the header keeps saying the backend is busy (B8). */
@@ -174,7 +176,36 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       if (timer) clearTimeout(timer);
     }
   };
+  /** "Taken from your text", plan changes and plan-only. `snapshot.get` is slow, so the last answer is kept a while. */
+  let notesCache: { readonly at: number; readonly value: DiscoveryNotes | null } | null = null;
+  let notesPending: Promise<DiscoveryNotes | null> | null = null;
+  const discoveryNotes = async (): Promise<DiscoveryNotes | null> => {
+    const last = notesCache?.value ?? null;
+    if (notesCache && Date.now() - notesCache.at < NOTES_CACHE_MS) return last;
+    notesPending ??= client
+      .call<unknown>("snapshot.get", {}, { timeoutMs: 30_000 })
+      .then(readDiscoveryNotes)
+      .catch((error: unknown) => {
+        ports.log("rpc.discovery_notes_failed", { error: String(error) });
+        return last;
+      })
+      .then((value) => {
+        notesCache = { at: Date.now(), value };
+        notesPending = null;
+        return value;
+      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bounded = new Promise<DiscoveryNotes | null>((resolve) => {
+      timer = setTimeout(() => resolve(last), DISCOVERY_WAIT_MS);
+    });
+    try {
+      return await Promise.race([notesPending, bounded]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   const changed = (): void => {
+    notesCache = null;
     discoveryCache = null;
     ports.onChanged?.();
   };
@@ -205,7 +236,9 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
     // The live failure event first; without one (after a restart, or a missed event) the saved plan says it.
     const live = ports.planningStopped?.() === true;
     const stopped = live || (DISCOVERY_PHASES.has(result.phase) && (await savedPlanRejected()));
-    const phase = headerPhase(result.phase, stopped);
+    let phase = headerPhase(result.phase, stopped);
+    // A finished plan the owner asked for without code is not waiting for a build.
+    if (phase === "plan_preview" && client.connected && result.projectId !== null && (await discoveryNotes())?.planOnly) phase = "plan_only";
     // Busy: the pipe is up but a status step did not answer, so the backend is working, not starting (B8).
     return { ...result, phase, busy: busyNow() };
   };
@@ -393,7 +426,7 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
       const files = listProjectFiles(ports.directory);
       const git = insideGitRepo(ports.directory);
       if (projectId === null || !client.connected) return { status: await reading, fill: null, questions: null, files, git };
-      const [current, fill, questions] = await Promise.all([
+      const [current, fill, questions, notes] = await Promise.all([
         reading,
         readContextFill(client, projectId).catch((error: unknown) => {
           ports.log("rpc.context_fill_failed", { error: String(error) });
@@ -403,8 +436,9 @@ export function createRpcHandlers(ports: RpcHandlerPorts) {
           ports.log("rpc.discovery_qa_failed", { error: String(error) });
           return null;
         }),
+        discoveryNotes(),
       ]);
-      return { status: current, fill, questions, files, git };
+      return { status: current, fill, questions, notes, files, git };
     },
     /** Answers, or changes the answer of, one discovery question: the `discovery.answer` the Chosen-for-you override uses. */
     changeAnswer: async (input: unknown) => {

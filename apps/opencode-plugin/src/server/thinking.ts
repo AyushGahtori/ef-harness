@@ -52,7 +52,9 @@ export function headerText(label: string): string {
 export function statusHeader(event: HarnessdEvent): string | null {
   const payload = rec(event.payload);
   if (event.type === "discovery.activity" && payload.active === true && typeof payload.label === "string" && payload.label.length > 0) {
-    return headerText(payload.label) || null;
+    // A long text being read also says how long it is.
+    const size = payload.stage === "reading_text" && typeof payload.detail === "string" && payload.detail.length > 0 ? ` (${payload.detail})` : "";
+    return headerText(payload.label) ? `${headerText(payload.label)}${size}` : null;
   }
   if (event.type === "pipeline.stage" && payload.status === "started" && typeof payload.stage === "string") {
     return headerText(`starting ${payload.stage.replaceAll("_", " ")}`);

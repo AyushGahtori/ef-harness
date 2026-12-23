@@ -21,7 +21,8 @@ export function fillLine(fill: number | null): string {
 export function stageAndPhaseLine(status: EfStatus): string {
   const parts: string[] = [];
   if (status.discovery) parts.push(status.discovery.stageLabel);
-  const phase = phaseLabel(status.phase);
+  // A plan-only project already says so in the pill beside this line, so the line does not repeat it.
+  const phase = phaseLabel(status.phase === "plan_only" ? "plan_ready" : status.phase);
   if (phase) parts.push(phase);
   return parts.length > 0 ? parts.join(" · ") : "Stage not set";
 }
@@ -39,8 +40,15 @@ export interface QuestionRow {
   /** The answer, or "Waiting for an answer" while the question is open. */
   readonly answer: string;
   readonly waiting: boolean;
-  /** Short tags: "Recommended", "Chosen for you", "Must-ask". */
+  /** Short tags: "Recommended", "Chosen for you", "Must-ask", "From your message". */
   readonly marks: readonly string[];
+}
+
+/** `constraints.deadline_budget` reads "Constraints: deadline budget": the person never sees an id. */
+function topic(criterionId: string): string {
+  const [head = "", ...rest] = criterionId.split(".").map((part) => part.replace(/[_-]+/g, " ").trim());
+  const words = rest.length > 0 ? `${head}: ${rest.join(" ")}` : head;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** One row per question, in the order harnessd lists them. */
@@ -49,12 +57,12 @@ export function questionRows(entries: readonly DiscoveryQaEntry[]): QuestionRow[
     const waiting = entry.answer.length === 0;
     const marks: string[] = [];
     if (entry.recommended) marks.push("Recommended");
-    if (entry.source === "message") marks.push("From your message");
+    if (entry.source === "message") marks.push(`From ${entry.fromText ?? "your message"}`);
     if (entry.chosenForYou) marks.push("Chosen for you");
     if (entry.mustAsk) marks.push("Must-ask");
     return {
       criterionId: entry.criterionId,
-      question: entry.question.length > 0 ? entry.question : entry.criterionId,
+      question: entry.question.length > 0 ? entry.question : topic(entry.criterionId),
       answer: waiting ? "Waiting for an answer" : entry.answer,
       waiting,
       marks,

@@ -44,7 +44,7 @@ const HELLO_REPLY = "Hi. Tell me what you want to build or change, or ask me a q
 /** A greeting inside a project: the real state and the next step, without a model. */
 export function greetingReply(phase: string, openQuestion: string | null, planOnly = false): string {
   if (openQuestion !== null) return `Hi. I am waiting for your answer: ${openQuestion}`;
-  if (phase === "plan_preview" && planOnly) return "Hi. Your plan is finished, and no code has been written. Type what you want changed, or press Start build when you want the app.";
+  if (phase === "plan_preview" && planOnly) return "Hi. Your plan is finished, and no code has been written. Type what you want changed, or press 'Build this plan' when you want the app.";
   if (phase === "plan_preview") return "Hi. The plan is ready. Press Start build, or type what you want changed.";
   if (phase === "building" || phase === "verifying") return "Hi. The build is running. Ask me how it is going at any time.";
   if (phase === "paused" || phase === "stopped") return "Hi. The work is paused and nothing is lost. Say /resume to go on.";
