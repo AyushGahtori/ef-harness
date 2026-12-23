@@ -45,7 +45,6 @@ export const PROJECT_LOCAL_CRITIC_INSTRUCTION = [
   "- The product-brief block is the product. Do not invent a different product, and do not ask about anything already settled or explicitly excluded by negative constraints.",
   "- Each question MUST offer 2-4 concrete, mutually exclusive choices with explicit consequences.",
   "- Write each title, question, why_it_matters, label and consequence in the language of the product brief. Ids and JSON keys stay as they are.",
-  "- Write each title, question, why_it_matters, label and consequence in the language of the product brief. Ids and JSON keys stay as they are.",
   "",
   "Return strictly ONE valid JSON object matching this closed schema (no markdown fences, no extra keys):",
   "{",
@@ -73,9 +72,6 @@ export function buildProjectLocalCriticPrompt(input: {
   readonly negativeConstraints: readonly string[];
 }): string {
   return [
-    "<instruction>",
-    PROJECT_LOCAL_CRITIC_INSTRUCTION,
-    "</instruction>",
     "<data source=\"product-brief\">",
     input.transcript.trim().length > 0 ? input.transcript : "(no product brief was supplied)",
     "</data>",
@@ -88,9 +84,6 @@ export function buildProjectLocalCriticPrompt(input: {
     "<data source=\"negative-constraints\">",
     JSON.stringify(input.negativeConstraints),
     "</data>",
-    "<user>",
-    input.transcript,
-    "</user>",
   ].join("\n");
 }
 
