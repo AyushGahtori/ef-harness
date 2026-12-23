@@ -76,6 +76,13 @@ describe("generated journey scripts with no app running", () => {
     expect(run.stderr).toContain("Playwright is not installed in this project");
     expect(run.stderr).not.toContain("was not executed");
   });
+
+  it("/path: without APP_BASE_URL set, reports APP_BASE_URL missing before loading Playwright", () => {
+    const run = generateAndRun("F-no-url", "/", "", "ready", "");
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("APP_BASE_URL is not set");
+    expect(run.stderr).not.toContain("Playwright is not installed");
+  });
 });
 
 describe("journey entry classification", () => {
