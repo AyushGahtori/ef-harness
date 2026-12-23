@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–30 completed; file 31 is running.
+Last update: files 1–40 completed; file 41 is running.
 
 ## Done
 
@@ -34,6 +34,16 @@ Last update: files 1–30 completed; file 31 is running.
 28. PASS — apps/daemon/tests/execution/worktree-isolation-host.release.test.ts (21.5s)
 29. PASS — apps/daemon/tests/host/host-bridge-and-gateway.release.test.ts (12.8s)
 30. PASS — apps/daemon/tests/pipeline/arch-and-plan.release.test.ts (39.9s)
+31. PASS — apps/daemon/tests/pipeline/architecture-stage-deferred-scope.release.test.ts (13.2s)
+32. PASS — apps/daemon/tests/pipeline/feature-sessions.release.test.ts (20.0s)
+33. PASS — apps/daemon/tests/pipeline/full-lifecycle-poisoned-plan.release.test.ts (22.6s)
+34. PASS — apps/daemon/tests/pipeline/full-lifecycle-q04-root.release.test.ts (21.6s)
+35. PASS — apps/daemon/tests/pipeline/live-activity-pipeline.release.test.ts (31.1s)
+36. PASS — apps/daemon/tests/pipeline/narrative-stage.release.test.ts (13.2s)
+37. PASS — apps/daemon/tests/pipeline/offline-lifecycle.release.test.ts (25.7s)
+38. PASS — apps/daemon/tests/pipeline/offline-stream-retry.release.test.ts (15.9s)
+39. PASS — apps/daemon/tests/pipeline/pipeline-activity.release.test.ts (31.4s)
+40. PASS — apps/daemon/tests/pipeline/plan-only.release.test.ts (32.8s)
 
 ## Failure groups so far
 
@@ -42,12 +52,12 @@ Last update: files 1–30 completed; file 31 is running.
 - C missing service, tool, or account: 0
 - D time limit only: 0
 - Pending solo reruns: 3 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. Rerun each file alone after the sequential sweep before classification.
-- Counts through 30: 27 pass, 3 fail, 0 not run so far.
-- Not run: 122 of 152 included files (3 of 155 source files excluded as requested)
+- Counts through 40: 37 pass, 3 fail, 0 not run so far.
+- Not run: 112 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 31, `apps/daemon/tests/pipeline/architecture-stage-deferred-scope.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 41, `apps/daemon/tests/pipeline/planning-activity.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
