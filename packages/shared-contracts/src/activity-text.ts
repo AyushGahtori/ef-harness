@@ -293,6 +293,8 @@ function sentence(type: string, p: Payload): Line | null {
       return line("coding", "problem", "info", "The coding tool is not fully available.", str(p.notice) || reason || undefined);
     case "build.baseline_excluded":
       return line("setup", "step", "info", `Left ${count(files.length, "file")} of yours out of the starting point.`);
+    case "build.rate_limit_wait":
+      return line("coding", "step", "waiting", "Waiting for your AI connection's limit to reset.");
     case "build.paused":
       return line("coding", "step", "info", "The build is paused.", reason || undefined);
     case "build.stopped":

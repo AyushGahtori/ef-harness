@@ -539,7 +539,8 @@ describe("launch log and early-death watch", () => {
         child.emit("spawn");
         // A test that stops watching first must not leave this timer behind it.
         setTimeout(() => {
-          if (output !== "") fs.appendFileSync(log, output);
+          // The test may be over and its folder gone by now.
+          if (output !== "" && fs.existsSync(path.dirname(log))) fs.appendFileSync(log, output);
           if (exitCode !== null) child.emit("exit", exitCode);
         }, exitAfterMs).unref?.();
       });
