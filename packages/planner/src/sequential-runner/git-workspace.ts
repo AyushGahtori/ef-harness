@@ -503,6 +503,8 @@ export class GitWorkspace implements WorkspacePort {
         cwd,
         encoding: "utf8",
         windowsHide: true,
+        // Synchronous: a git that never returns would stop the whole backend, Stop included.
+        timeout: 5 * 60_000,
         env: {
           ...process.env,
           GIT_AUTHOR_NAME: "EF Harness",

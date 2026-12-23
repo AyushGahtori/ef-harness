@@ -743,7 +743,7 @@ export class SingleAppShell {
         }
         // After the tracker has settled this press, so a read that shares its name is not mistaken for it.
         // Both replace what is on screen with other records.
-        if (outcome.ok && (call.method === "backups.restore" || call.method === "project.useHere")) this.stream.requestSnapshot();
+        if (outcome.ok && (call.method === "backups.restore" || call.method === "backups.restoreNewer" || call.method === "project.useHere")) this.stream.requestSnapshot();
         if (outcome.ok || spec.always) for (const next of spec.then ?? []) queueMicrotask(() => this.activate(next === "budget:refresh" || next === "projects:refresh" ? next : control(next, { projectId })));
         return outcome;
       });
@@ -1391,6 +1391,8 @@ export class SingleAppShell {
     const record = body as Record<string, unknown>;
     if (isRpcFailure(record)) {
       this.discoveryError = rpcFailureText(record);
+      // Data from a newer EF: ask for the older copies, so the restore offer appears.
+      if (this.discoveryError.includes("newer EF")) queueMicrotask(() => this.activate(control("backups.newer")));
       this.refresh();
       return;
     }

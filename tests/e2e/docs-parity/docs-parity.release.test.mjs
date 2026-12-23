@@ -92,4 +92,19 @@ describe("DocsAndSchemaParitySuite", () => {
     expect(result.ok).toBe(false);
     expect(result.issues.some((i) => i.message.toLowerCase().includes(forbidden))).toBe(true);
   });
+
+  it("allows the account-suspension warnings and still bans the vendor as a connection", () => {
+    const vendor = ["anti", "gravity"].join("");
+    const { files } = JSON.parse(fs.readFileSync(path.join(repoRoot, "scripts", "policy-allowed-warnings.json"), "utf8"));
+    const catalog = "apps/daemon/src/connections/cli-command-catalog.ts";
+    const [warning] = files[catalog];
+    const policy = (content, rel = catalog) => new DocsAndSchemaParitySuite(makeTempFixture("warning", { [rel]: content })).runCheck("policy");
+    expect(policy(`export const policyNotice = "${warning}";\n`).ok).toBe(true);
+    // A connection beside the warning, a repeated or altered warning, and the warning in another file all fail.
+    expect(policy(`export const policyNotice = "${warning}";\nexport const id = "${vendor}";\n`).issues.every((i) => i.line === 2 && i.message.includes(vendor))).toBe(true);
+    expect(policy(`export const id = "${vendor}";\n`).ok).toBe(false);
+    expect(policy(`"${warning}"\n"${warning}"\n`).ok).toBe(false);
+    expect(policy(`"${warning.replace("prohibits", "allows")}"\n`).ok).toBe(false);
+    expect(policy(`"${warning}"\n`, "packages/demo/src/index.ts").ok).toBe(false);
+  });
 });

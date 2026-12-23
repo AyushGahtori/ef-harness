@@ -25,6 +25,13 @@ describe("git during a build", () => {
     expect((await execGit(["-c", "alias.slow=!sleep 5", "slow"], { timeoutMs: 200 })).status).toBeNull();
   });
 
+  it("answers once git has exited, even when a helper it started keeps the output open", async () => {
+    const started = Date.now();
+    const run = await execGit(["-c", "alias.bg=!sleep 30 & echo done", "bg"]);
+    expect(run).toMatchObject({ status: 0, stdout: "done\n" });
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 60_000);
+
   it("has no blocking git call left on the build path", () => {
     const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../src/execution");
     const blocking = fs

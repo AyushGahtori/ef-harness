@@ -35,6 +35,11 @@ const SKIP = new Set(["node_modules", "dist", "coverage", ".git", "security-audi
 export function scanWithdrawnVendor(): number {
   let hits = 0;
   const vendor = forbiddenProviderNeedle();
+  const allowed = (
+    JSON.parse(fs.readFileSync(path.join(repoRoot(), "scripts", "policy-allowed-warnings.json"), "utf8")) as {
+      files: Record<string, string[]>;
+    }
+  ).files;
   for (const rootName of SCAN_ROOTS) {
     const root = path.join(repoRoot(), rootName);
     const walk = (dir: string): void => {
@@ -48,7 +53,8 @@ export function scanWithdrawnVendor(): number {
         }
         if (!entry.isFile()) continue;
         if (full.includes(`${path.sep}security-audit${path.sep}`)) continue;
-        const text = fs.readFileSync(full, "utf8");
+        const rel = path.relative(repoRoot(), full).replaceAll("\\", "/");
+        const text = (allowed[rel] ?? []).reduce((rest, warning) => rest.replace(warning, ""), fs.readFileSync(full, "utf8"));
         if (text.toLowerCase().includes(vendor)) hits += 1;
       }
     };

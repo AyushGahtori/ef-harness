@@ -55,6 +55,8 @@ export function buildTierCEnvironment(input: TierCEnvironmentInput): Record<stri
     windir: input.systemRoot,
     PATH: input.pathEntries.join(";"),
     PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    // cmd.exe looks in the current folder before the PATH: a project's own npm.cmd must not stand in for the real one.
+    NoDefaultCurrentDirectoryInExePath: "1",
     COMSPEC: command,
     TEMP: temp,
     TMP: temp,

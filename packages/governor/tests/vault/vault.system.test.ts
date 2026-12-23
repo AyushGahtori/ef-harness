@@ -15,7 +15,7 @@ import {
   DPAPI_REENTRY_MESSAGE,
   LiveKeyRefusedError,
 } from "../../src/vault/types.js";
-import { WindowsDpapiSecretsVault } from "../../src/vault/vault.js";
+import { overflowBlobName, WindowsDpapiSecretsVault } from "../../src/vault/vault.js";
 
 class RecordingPurge implements SecretPurgeEngine {
   readonly secrets: string[] = [];
@@ -199,7 +199,7 @@ describe("WindowsDpapiSecretsVault", () => {
       await store.replaceStoredCiphertext(
         prod.credentialTarget,
         Buffer.from("not-a-dpapi-blob"),
-        path.join(vaultDir, "blobs", `${prod.secretId}.bin`),
+        path.join(vaultDir, "blobs", overflowBlobName(prod.secretId)),
       );
       const reentry = await vault.readSecret(prod.secretId).then(
         () => null,

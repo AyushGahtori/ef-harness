@@ -42,9 +42,14 @@ describe("the whole path", () => {
       await approveAndStart(run);
 
       // Pause after the first finished task, then resume.
-      await waitFor("a first finished task", 300_000, async () =>
-        run.events.slice(from).some((event) => event.type === "build.task_accepted") ? true : undefined,
-      );
+      await waitFor("a first finished task", 300_000, async () => {
+        const seen = run.events.slice(from);
+        if (seen.some((event) => event.type === "build.task_accepted")) return true;
+        // A build that has already ended will never finish a task: say why now, not after five minutes.
+        const over = seen.find((event) => ["build.completed", "build.failed", "build.paused"].includes(event.type));
+        if (over) throw new Error(`the build ended before any task: ${over.type} ${JSON.stringify(over.payload).slice(0, 600)}`);
+        return undefined;
+      });
       await run.call("build.pauseProject", { projectId: (await snapshot(run)).project.projectId });
       const paused = await buildEnd(run, from, 180_000);
       expect(paused.status, paused.message).toBe("paused");

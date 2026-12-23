@@ -486,13 +486,14 @@ function packageScripts(worktree: string): { readonly typecheck: boolean; readon
 
 /**
  * A script made of `node file` and installed tools (`tsc -b && vite build`) is started with this Node, one part at a
- * time: under the Windows guard the PATH holds only the system folder, so neither pnpm nor npm is found. Any other
- * script still goes through pnpm.
+ * time. Any other script (pre/post steps, quotes, variables, pipes) goes through the project's package manager, whose
+ * own script the sandbox starts with Node under the Windows guard.
  */
 function scriptCommands(worktree: string, name: string): readonly (readonly string[])[] {
-  const parsed = JSON.parse(readFileSync(path.join(worktree, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+  const parsed = JSON.parse(readFileSync(path.join(worktree, "package.json"), "utf8")) as { scripts?: Record<string, unknown>; packageManager?: string };
   const scripts = parsed.scripts ?? {};
-  const viaManager = [["pnpm", "run", name]];
+  const npm = existsSync(path.join(worktree, "package-lock.json")) || parsed.packageManager?.startsWith("npm") === true;
+  const viaManager = [[npm ? "npm" : "pnpm", "run", name]];
   if (scripts[`pre${name}`] !== undefined || scripts[`post${name}`] !== undefined) return viaManager;
   const commands: (readonly string[])[] = [];
   for (const part of String(scripts[name] ?? "").split("&&")) {

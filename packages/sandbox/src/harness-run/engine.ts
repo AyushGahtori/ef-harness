@@ -22,6 +22,7 @@ import { computeFailureFingerprint } from "./fingerprint.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
+import { packageScriptLaunch } from "./package-manager.js";
 import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
@@ -222,9 +223,14 @@ export class HarnessRunEngine {
         readonly terminationReason: TerminationReason;
       };
       if (resolved?.provider || resolved?.direct === true) {
-        const firstSegment = segments[0];
+        let firstSegment = segments[0];
         const useShell =
           segments.length !== 1 || (firstSegment?.redirects.length ?? 0) > 0;
+        if (resolved.guard === "C" && process.platform === "win32" && !useShell) {
+          // From the command as the policy checked it: the guard's PATH has no npm.cmd or pnpm.cmd.
+          const argv = packageScriptLaunch(decision.segments[0]?.argv ?? [], request.worktreePath);
+          if (argv !== null && firstSegment !== undefined) firstSegment = { ...firstSegment, argv };
+        }
         const signalPart = request.signal !== undefined ? { signal: request.signal } : {};
         const commandSpec: CommandSpec = useShell
           ? {

@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { isProjectScopedMethod } from "../../src/app/live-port.js";
-import { EarlierVersions, PlanningChoices, ReadOnlyBanner, StartBuildButtons, StopPlanningButton } from "../../src/dashboard/RecoveryControls.js";
+import { EarlierVersions, NewerDataBanner, PlanningChoices, ReadOnlyBanner, StartBuildButtons, StopPlanningButton } from "../../src/dashboard/RecoveryControls.js";
 import { createDaemonSnapshot } from "../../src/shell/daemon-store.js";
 import { control } from "../../src/shell/controls.js";
 import { createConnectedShell } from "../../src/shell/shell.js";
@@ -45,6 +45,17 @@ describe("screens for the new backend calls", () => {
     const banner = renderToStaticMarkup(createElement(ReadOnlyBanner, { view, onCommand }));
     expect(banner).toContain("Another EF window has this project open.");
     expect(banner).toContain("Use it here");
+  });
+
+  it("offers an older copy, behind a click, when a newer EF wrote the data", () => {
+    const view = {
+      ...setup().view(),
+      replies: { "backups.newer": { projectId: "p1", body: { newer: true, target: "p2", title: "Shop", versions: [{ id: "before-x.db", description: "Before the build, 2 Dec", hasPlanFiles: false }] } } },
+    } as never;
+    const html = renderToStaticMarkup(createElement(NewerDataBanner, { view, onCommand }));
+    expect(html).toContain("newer EF");
+    expect(html).toContain("Restore an older copy");
+    expect(renderToStaticMarkup(createElement(NewerDataBanner, { view: setup().view(), onCommand }))).toBe("");
   });
 
   it("names the project on the new calls", () => {

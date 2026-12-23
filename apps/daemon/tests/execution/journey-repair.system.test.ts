@@ -268,3 +268,55 @@ describe("cross-cutting rules at landing", () => {
     }
   }, 120_000);
 });
+
+describe("a broken rule at the final check", () => {
+  it("blocks the build, is repaired by a coding task, and the second check passes", async () => {
+    const profileDir = tempProfile("ef-rulefix-prof-");
+    const workspaceDir = tempProfile("ef-rulefix-ws-");
+    cleanup.push(profileDir, workspaceDir);
+    const opened = openHarnessDatabases(globalDatabasePath(profileDir), stateDatabasePath(profileDir), "test");
+    const manager = new ProjectRuntimeManager({ profileDir, broker: opened.broker });
+    try {
+      const runtime = await manager.createProject({ workspaceDir, title: "Books" });
+      new ApprovalGateStore(runtime.stateDb).approveStart({ explicitStartBuildClick: true });
+      seedMultiFeatureProject(runtime.stateDb, [
+        { featureId: "feat-books", taskId: "task-books", title: "Books", writeScope: ["package.json", "src/index.ts"], check: { checkId: "check-books", entryPoint: "src/index.ts", exportName: "books", input: "x", expected: "books:x" } },
+      ]);
+      const row = runtime.stateDb.writer.prepare("SELECT fields FROM nodes WHERE id = 'task-books'").get([]) as { fields: string };
+      runtime.stateDb.writer.prepare("UPDATE nodes SET fields = ?, version = version + 1 WHERE id = 'task-books'").run([JSON.stringify({ ...JSON.parse(row.fields), touches: ["personal_data", "logging"] })]);
+      runtime.stateDb.setMeta("sandbox_run_unsandboxed", "true");
+
+      const LEAKY = "export function books(value: string, user?: { password?: string }): string {\n  console.log(user?.password);\n  return `books:${value}`;\n}\n";
+      const briefs: string[] = [];
+      const taskExecutor: BuildTaskExecutor = async ({ taskId, worktreePath, brief }) => {
+        fs.mkdirSync(path.join(worktreePath, "src"), { recursive: true });
+        if (taskId.startsWith("repair:")) briefs.push(brief);
+        fs.writeFileSync(path.join(worktreePath, "src", "index.ts"), taskId.startsWith("repair:") ? BOOKS : LEAKY);
+        if (!taskId.startsWith("repair:")) fs.writeFileSync(path.join(worktreePath, "package.json"), '{"name":"books","private":true}\n');
+      };
+      const gateway = createModelGateway({ projectId: runtime.projectId });
+      const coordinator = new BuildCoordinator({
+        projectRuntime: manager,
+        modelGateway: gateway,
+        pipelineOrchestrator: new PipelineOrchestrator({ projectRuntime: manager, modelGateway: gateway }),
+        profileDir,
+        getBroker: () => opened.broker,
+        openCodeBinaryPath: "no-such-opencode-binary",
+      });
+      const options = { skipPhase0: true, maxRetriesPerTask: 0, taskExecutor };
+
+      const first = await coordinator.startBuild(runtime, { ...options, repairRounds: 0 });
+      expect(first.status, first.message).toBe("failed");
+      expect((first.finalAudit.blockingFindings ?? []).map((item) => item.detail).join(), `${first.message} ${JSON.stringify(first.finalAudit)}`).toContain("src/index.ts:2 (rule X-07)");
+
+      const second = await coordinator.startBuild(runtime, options);
+      expect(briefs.join()).toContain("(rule X-07)");
+      expect(second.status, `${second.message} ${JSON.stringify(second.finalAudit)}`).toBe("completed");
+    } finally {
+      manager.close();
+      opened.broker.close();
+      opened.project.close();
+      opened.telemetry.close();
+    }
+  }, 600_000);
+});

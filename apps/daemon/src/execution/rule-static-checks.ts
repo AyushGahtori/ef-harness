@@ -1,0 +1,311 @@
+/**
+ * The cross-cutting rules that can be read off the code, checked on the lines a build added. A finding blocks and goes to
+ * the repair rounds, so each check names only a shape that is wrong on its face: where the code could be right (a role
+ * check in a middleware, a signature verified in another file) there is no check here and the rule stays advice. No model.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import ts from "typescript";
+import { resolveRuleScope, scopeMatches, ACCEPTANCE_CROSS_CUTTING_RULE_IDS } from "@ef-harness/verifier";
+import type { ProjectStateDb } from "@ef-harness/db";
+import { sqlAll } from "./build-coordinator-support.js";
+import { execGit } from "./git-exec.js";
+
+export interface RuleViolation {
+  readonly ruleId: string;
+  readonly file: string;
+  readonly line: number;
+  readonly problem: string;
+}
+
+/** The rules with a check below. X-01, 03, 06, 09, 12 and 14 need a running app or judgement and stay advice. */
+export const STATIC_RULE_IDS = ["X-02", "X-04", "X-05", "X-07", "X-08", "X-10", "X-11", "X-13"] as const;
+
+const SKIPPED = /(^|\/)(node_modules|dist|build|out|coverage|vendor|fixtures?|__tests__|__mocks__|tests?|e2e|examples?|docs)\/|\.(test|spec|stories)\.|\.min\.|\.d\.[cm]?ts$|(opengraph|twitter)-image\./i;
+const CODE = /\.(ts|tsx|js|jsx|mjs|cjs)$/i;
+const MAX_BYTES = 500_000;
+
+const MONEY = String.raw`(?:(?:unit_?|total_?|sale_?|list_?|sub_?)?price|subtotal|salary|balance|total_?cost|unit_?cost|\w*_cents|(?:price|amount|total|cost|fee|balance)Cents)`;
+const SQL_FLOAT_MONEY = new RegExp(String.raw`(?<![\w.])["\x60\[]?${MONEY}["\x60\]]?\s+(?:REAL|FLOAT[48]?|DOUBLE(?:\s+PRECISION)?)\b`, "gi");
+const PRISMA_FLOAT_MONEY = new RegExp(String.raw`^[ \t]*${MONEY}[ \t]+Float\b`, "gim");
+const COLUMN = String.raw`(?:\*|\w+\([^()]*\)|[\w."\x60]+\*?)(?:\s+as\s+\w+)?`;
+/** A whole statement's shape, so that "select a file from the list" is not one. */
+const SQL_STATEMENT = new RegExp(
+  String.raw`^\s*(select\s+(?:distinct\s+)?${COLUMN}(?:\s*,\s*${COLUMN})*\s+from\s+[\w."\x60]+|insert\s+into\s+[\w."\x60]+\s*(?:\(|values\b)|update\s+[\w."\x60]+\s+set\s+[\w."\x60]+\s*=|delete\s+from\s+[\w."\x60]+\s+where\s)`,
+  "i",
+);
+const PROVIDER_KEY = /sk_live_[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_-]{30,}|sk-proj-[A-Za-z0-9_-]{30,}|ghp_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----(?:\\n|\s)*[A-Za-z0-9+/]{40,}/;
+const MADE_UP_KEY = /example|xxxx|placeholder|your|dummy|fake|(.)\1{7,}/i;
+const SECRET_ENV = /(SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_KEY|SECRET_KEY)$/;
+const PERSONAL = /^(password|passwordHash|password_hash|ssn|cvv|cardNumber|card_number|creditCard|creditCardNumber)$/;
+/** `errors.password` is a message about a password, not one. */
+const ABOUT_A_FIELD = /^(errors?|messages?|rules?|labels?|touched|validation|fields?|schema|i18n|t|copy|text|strings|selectors|placeholders|ids)$/i;
+const PUBLIC_ENV = /PUBLIC|^VITE_|^REACT_APP_/;
+const DEVELOPMENT_ONLY = /NODE_ENV|development|debug|isDev|production/i;
+
+/** Runs the checks of `rules` on one file's text. */
+export function checkFile(file: string, text: string, rules: ReadonlySet<string>): RuleViolation[] {
+  const found: RuleViolation[] = [];
+  const lineAt = (offset: number): number => text.slice(0, offset).split("\n").length;
+  const add = (ruleId: string, line: number, problem: string): void => {
+    if (rules.has(ruleId)) found.push({ ruleId, file, line, problem });
+  };
+  if (/\.(sql|prisma)$/i.test(file)) {
+    // Comments become spaces, so line numbers hold.
+    const bare = text.replace(file.toLowerCase().endsWith(".sql") ? /--[^\n]*|\/\*[\s\S]*?\*\//g : /\/\/[^\n]*/g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const match of bare.matchAll(file.toLowerCase().endsWith(".sql") ? SQL_FLOAT_MONEY : PRISMA_FLOAT_MONEY)) {
+      add("X-04", lineAt(match.index), `money is stored as a binary fraction (\`${match[0].trim()}\`). Use an integer of minor units (cents).`);
+    }
+    return found;
+  }
+  if (/\.html?$/i.test(file)) {
+    const bare = text.replace(/<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script>/gi, (part) => part.replace(/[^\n]/g, " "));
+    // An image with an id or no address yet may be given its text by a script.
+    for (const match of bare.matchAll(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
+      const tag = match[0];
+      if (!/\salt(\s*=|[\s/>])/i.test(tag) && !/\s(id|aria-hidden)\s*=/i.test(tag) && /\ssrc\s*=\s*["'][^"'{]+["']/i.test(tag)) {
+        add("X-13", lineAt(match.index), 'an image has no `alt` text. Say what it shows, or `alt=""` when it is decoration.');
+      }
+    }
+    return found;
+  }
+  if (!CODE.test(file)) return found;
+
+  const kind = /\.tsx$/i.test(file) ? ts.ScriptKind.TSX : /\.jsx$/i.test(file) ? ts.ScriptKind.JSX : /\.[cm]?js$/i.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const line = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const names = new Set<string>();
+  const imports = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) imports.add(node.moduleSpecifier.text);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
+      const [first] = node.arguments;
+      if (first && ts.isStringLiteral(first)) imports.add(first.text);
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(source);
+
+  /** The text of the function a node sits in, else the file's. */
+  const around = (node: ts.Node): string => {
+    for (let parent = node.parent; parent; parent = parent.parent) if (ts.isFunctionLike(parent)) return parent.getText(source);
+    return text;
+  };
+  const readsPassword = (node: ts.Node): boolean =>
+    /\b(req|request)\.body\.password\b|\{[^{}]*\bpassword\b[^{}]*\}\s*=\s*(await\s+)?(req|request)\.(body\b|json\(\))/.test(around(node));
+  const server =
+    !/^\s*["']use client["']/.test(text) &&
+    (["express", "fastify", "hono", "koa", "http", "node:http", "https", "node:https"].some((name) => imports.has(name)) ||
+      /export\s+(async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\b/.test(text) ||
+      /(^|\/)(pages\/api\/|server\.[cm]?[jt]s$)/i.test(file));
+  const boundedSomewhere = [...names].some((name) => /signal|abort|timeout|race/i.test(name));
+
+  const fromRequest = (node: ts.Expression): boolean => {
+    let current: ts.Expression = node;
+    const chain: string[] = [];
+    while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
+      if (ts.isPropertyAccessExpression(current)) chain.unshift(current.name.text);
+      current = current.expression;
+    }
+    return ts.isIdentifier(current) && /^(req|request)$/.test(current.text) && /^(body|query|params)$/.test(chain[0] ?? "") && chain.length > 1;
+  };
+  /** A value the file tests or converts somewhere may be safe where it is used. */
+  const checkedInFile = (node: ts.Expression): boolean => {
+    const value = node.getText(source).replace(/[.[\]()?*+^$|\\{}]/g, "\\$&");
+    return new RegExp(String.raw`(\.test|\.parse|Number|parseInt|isInteger|includes|validate\w*)\(\s*${value}\s*[,)]`).test(text);
+  };
+  /** The fixed text and the inserted values of a template or a `+` chain. */
+  const pieces = (node: ts.Expression): { fixed: string; inserted: ts.Expression[] } => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { fixed: node.text, inserted: [] };
+    if (ts.isTemplateExpression(node)) {
+      return { fixed: node.head.text + node.templateSpans.map((span) => `?${span.literal.text}`).join(""), inserted: node.templateSpans.map((span) => span.expression) };
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const left = pieces(node.left);
+      const right = pieces(node.right);
+      return { fixed: left.fixed + right.fixed, inserted: [...left.inserted, ...right.inserted] };
+    }
+    return { fixed: "?", inserted: [node] };
+  };
+  const secretEnv = (node: ts.Expression): boolean => {
+    let name = "";
+    let base: ts.Expression | null = null;
+    if (ts.isPropertyAccessExpression(node)) [name, base] = [node.name.text, node.expression];
+    else if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression)) [name, base] = [node.argumentExpression.text, node.expression];
+    return base !== null && /^(process\.env|import\.meta\.env)$/.test(base.getText(source)) && SECRET_ENV.test(name) && !PUBLIC_ENV.test(name);
+  };
+  const personal = (node: ts.Expression): boolean => {
+    if (ts.isIdentifier(node)) return node.text === "password" && readsPassword(node);
+    if (!ts.isPropertyAccessExpression(node)) return false;
+    if (/^(req|request)\.body$/.test(node.getText(source))) return readsPassword(node);
+    const chain = node.expression.getText(source).split(/[.?[\]]+/);
+    return PERSONAL.test(node.name.text) && !chain.some((part) => ABOUT_A_FIELD.test(part) || /^[A-Z][A-Z0-9_]+$/.test(part));
+  };
+  /** What a log call writes out as it is: its arguments, template parts and object values. */
+  const written = (node: ts.Expression): ts.Expression[] => {
+    if (ts.isTemplateExpression(node)) return node.templateSpans.flatMap((span) => written(span.expression));
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.flatMap((property) =>
+        ts.isShorthandPropertyAssignment(property) ? [property.name] : ts.isPropertyAssignment(property) ? written(property.initializer) : ts.isSpreadAssignment(property) ? written(property.expression) : [],
+      );
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) return [...written(node.left), ...written(node.right)];
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "JSON.stringify" && node.arguments[0]) return written(node.arguments[0]);
+    return [node];
+  };
+  const stackUses = (node: ts.Node): ts.Node[] => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "stack" && ts.isIdentifier(node.expression) && /^(e|ex|err|error|\w+Error)$/.test(node.expression.text)) return [node];
+    const uses: ts.Node[] = [];
+    ts.forEachChild(node, (child) => void uses.push(...stackUses(child)));
+    return uses;
+  };
+  const attribute = (element: ts.JsxOpeningLikeElement, ...wanted: readonly string[]): boolean =>
+    element.attributes.properties.some((item) => ts.isJsxSpreadAttribute(item) || wanted.includes(item.name.getText(source)));
+  const element = (node: ts.JsxOpeningElement | ts.JsxSelfClosingElement): void => {
+    const tag = node.tagName.getText(source);
+    if (tag === "img" && !attribute(node, "alt", "aria-hidden")) {
+      add("X-13", line(node), 'an image has no `alt` text. Say what it shows, or `alt=""` when it is decoration.');
+    }
+    const empty = ts.isJsxSelfClosingElement(node) || (ts.isJsxElement(node.parent) && node.parent.children.every((child) => ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces));
+    if (tag === "button" && empty && !attribute(node, "aria-label", "aria-labelledby", "title", "aria-hidden", "dangerouslySetInnerHTML", "children", "ref")) {
+      add("X-13", line(node), "a button has no name: no text, `aria-label` or `title`.");
+    }
+  };
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateTail(node)) {
+      const key = PROVIDER_KEY.exec(node.text)?.[0];
+      if (key !== undefined && !MADE_UP_KEY.test(key)) add("X-05", line(node), "a secret key is written into the code. Read it from configuration (an environment variable).");
+      if (/\b(create|alter)\s+table\b/i.test(node.text)) {
+        for (const match of node.text.matchAll(SQL_FLOAT_MONEY)) {
+          add("X-04", line(node) + node.text.slice(0, match.index).split("\n").length - 1, `money is stored as a binary fraction (\`${match[0].trim()}\`). Use an integer of minor units (cents).`);
+        }
+      }
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : "";
+      const owner = ts.isPropertyAccessExpression(callee) ? callee.expression.getText(source) : "";
+      const [first, second] = node.arguments;
+      if (first && /^(query|execute|exec|prepare|all|get|run|\$queryRawUnsafe|\$executeRawUnsafe)$/.test(method)) {
+        const sql = pieces(first);
+        if (SQL_STATEMENT.test(sql.fixed) && sql.inserted.some((value) => fromRequest(value) && !checkedInFile(value))) {
+          add("X-02", line(node), "a value from the request is put straight into SQL text (SQL injection). Pass it as a query parameter.");
+        }
+      }
+      if (/^(console|logger|log)$/.test(owner) && /^(log|info|warn|error|debug|trace|fatal)$/.test(method)) {
+        const values = node.arguments.flatMap((argument) => written(argument));
+        if (values.some(secretEnv)) add("X-05", line(node), "a secret from the configuration is written to the log. Do not log it.");
+        if (values.some(personal)) add("X-07", line(node), "a password or card number is written to the log. Leave it out.");
+      }
+      if (ts.isIdentifier(callee) && callee.text === "fetch" && server && !boundedSomewhere && first) {
+        const address = ts.isTemplateExpression(first) ? first.head.text : ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first) ? first.text : "";
+        const options = second === undefined || (ts.isObjectLiteralExpression(second) && !second.properties.some((item) => ts.isSpreadAssignment(item)));
+        if (/^https?:\/\/[^/]/i.test(address) && !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(address) && options) {
+          add("X-10", line(node), "a server calls another service with no timeout, so it can hang. Pass `signal: AbortSignal.timeout(10000)` and handle the failure.");
+        }
+      }
+      if (ts.isIdentifier(callee) && callee.text === "multer" && imports.has("multer")) {
+        const textOnly = /\.none\(\)/.test(text) && !/\.(single|array|fields|any)\(/.test(text);
+        const options = first && ts.isObjectLiteralExpression(first) ? first : null;
+        const spread = options?.properties.some((item) => ts.isSpreadAssignment(item)) ?? false;
+        const limited = options?.properties.some((item) => item.name?.getText(source) === "limits") ?? false;
+        if (!textOnly && (first === undefined || (options !== null && !spread && !limited))) {
+          add("X-08", line(node), "file uploads have no size limit. Give multer `limits: { fileSize }` and accept only the types needed.");
+        }
+        for (const item of options?.properties ?? []) {
+          if (ts.isPropertyAssignment(item) && item.name.getText(source) === "dest" && ts.isStringLiteral(item.initializer) && /^(\.\/)?(public|static)(\/|$)/.test(item.initializer.text)) {
+            add("X-08", line(node), "uploads are stored in a public folder, where anyone can open or run them. Store them outside it.");
+          }
+        }
+      }
+      if (/^(send|json|end|write)$/.test(method) && /^(res|response|reply|Response|NextResponse)\b/.test(owner)) {
+        // A function that asks which environment it is in may show the stack in development only.
+        if (node.arguments.flatMap(stackUses).length > 0 && !DEVELOPMENT_ONLY.test(around(node))) {
+          add("X-11", line(node), "the error's stack trace is sent to the browser. Send a short error message instead.");
+        }
+      }
+    }
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) element(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+/** The new side of `git diff --unified=0`: each changed file and the line numbers added to it. */
+export function addedLines(diff: string): Map<string, Set<number>> {
+  const files = new Map<string, Set<number>>();
+  let lines: Set<number> | null = null;
+  let header = false;
+  for (const row of diff.split("\n")) {
+    if (row.startsWith("diff --git ")) [header, lines] = [true, null];
+    else if (header && row.startsWith("+++ b/")) files.set(row.slice(6).replace(/[\t\r]+$/, ""), (lines = new Set()));
+    else if (row.startsWith("@@ ")) {
+      header = false;
+      const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(row);
+      if (!hunk || lines === null) continue;
+      for (let n = Number(hunk[1]), left = Number(hunk[2] ?? 1); left > 0; n += 1, left -= 1) lines.add(n);
+    }
+  }
+  return files;
+}
+
+/** The checked rules whose scope meets what the planned tasks touch. */
+function rulesInScope(stateDb: ProjectStateDb): Set<string> {
+  const parse = (raw: unknown): Record<string, unknown> => {
+    try {
+      return (typeof raw === "string" ? JSON.parse(raw) : (raw ?? {})) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  };
+  const tags = new Set<string>();
+  for (const row of sqlAll(stateDb, "SELECT fields FROM nodes WHERE kind = 'task' AND status = 'active'")) {
+    const touches = parse(row.fields).touches;
+    for (const tag of Array.isArray(touches) ? touches : []) tags.add(String(tag));
+  }
+  const nodes = new Map(sqlAll(stateDb, "SELECT id, fields FROM nodes WHERE kind = 'rule' AND status = 'active'").map((row) => [String(row.id), parse(row.fields)]));
+  return new Set(
+    ACCEPTANCE_CROSS_CUTTING_RULE_IDS.filter((ruleId) => {
+      if (!(STATIC_RULE_IDS as readonly string[]).includes(ruleId)) return false;
+      const scope = resolveRuleScope(ruleId, nodes.get(ruleId) ?? {});
+      return scope !== null && scopeMatches(scope, tags);
+    }),
+  );
+}
+
+/**
+ * Every violation on a line that `head` has and the developer's own branch does not: their existing code is never held
+ * against the build.
+ */
+export async function staticRuleViolations(input: {
+  readonly stateDb: ProjectStateDb;
+  readonly repo: string;
+  /** A checkout of `head`. */
+  readonly checkout: string;
+  readonly head: string;
+}): Promise<RuleViolation[]> {
+  const rules = rulesInScope(input.stateDb);
+  if (rules.size === 0) return [];
+  const base = await execGit(["-C", input.repo, "merge-base", "HEAD", input.head], { timeoutMs: 20_000 });
+  if (base.status !== 0) return [];
+  const diff = await execGit(["-C", input.repo, "-c", "core.quotepath=off", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base.stdout.trim(), input.head], { timeoutMs: 60_000 });
+  if (diff.status !== 0) return [];
+  const found: RuleViolation[] = [];
+  for (const [file, added] of addedLines(diff.stdout)) {
+    if (SKIPPED.test(file) || added.size === 0) continue;
+    const absolute = path.join(input.checkout, ...file.split("/"));
+    let text: string;
+    try {
+      const stat = fs.lstatSync(absolute);
+      if (!stat.isFile() || stat.size > MAX_BYTES) continue;
+      text = fs.readFileSync(absolute, "utf8");
+    } catch {
+      continue;
+    }
+    found.push(...checkFile(file, text, rules).filter((violation) => added.has(violation.line)));
+  }
+  return found;
+}

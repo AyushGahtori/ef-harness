@@ -1,0 +1,16 @@
+{
+  "note": "The only places the withdrawn vendor may be named: warnings that tell users Google suspends accounts for that use. Each entry is allowed once, in that file, character for character. The vendor stays banned as a connection.",
+  "files": {
+    "apps/daemon/src/connections/cli-command-catalog.ts": [
+      "Google prohibits third-party tools from proxying Antigravity or Gemini OAuth tokens."
+    ],
+    "apps/daemon/dist-bundle/harnessd.mjs": [
+      "Google prohibits third-party tools from proxying Antigravity or Gemini OAuth tokens."
+    ],
+    "apps/renderer/src/dashboard/ConnectionsPanel.tsx": [
+      "{/* Honest Policy Info Card for Google Antigravity */}",
+      ">Google Antigravity (Consumer Subscription)</strong>",
+      "Google prohibits third-party tools from proxying Antigravity consumer OAuth quotas and suspends accounts that do."
+    ]
+  }
+}

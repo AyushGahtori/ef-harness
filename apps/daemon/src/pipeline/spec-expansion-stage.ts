@@ -53,6 +53,7 @@ import {
   resolveProjectTitle,
   syncMaterializedSpecNodes,
 } from "./spec-expansion-project-graph.js";
+import { modelAnswerConflicts } from "./answer-model-check.js";
 import { deriveCriterionId, runPreModelContradictions } from "./spec-expansion-contradictions.js";
 import {
   buildExpandedReadinessCounts,
@@ -362,6 +363,22 @@ export class SpecExpansionStage {
           conflicts: contradictionCheck.conflicts,
           missingCells: [],
         },
+        this.now(),
+      );
+    }
+
+    // 4b. The keyword rules found nothing: one model read of the answers catches wording they do not know.
+    const modelFound = await modelAnswerConflicts({
+      stateDb: input.stateDb,
+      decisions,
+      modelGateway,
+      onFailed: (error) => this.onLog?.("warn", "spec-expansion-stage.answer_check.failed", describeError(error)),
+    });
+    const clash = modelFound[0];
+    if (clash) {
+      return persistReopenState(
+        input.stateDb,
+        { criterionId: clash.criterionIds[0]!, reason: clash.plainEnglishConflict, conflicts: modelFound, missingCells: [] },
         this.now(),
       );
     }

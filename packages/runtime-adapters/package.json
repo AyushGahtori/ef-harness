@@ -1,5 +1,6 @@
 {
   "name": "@ef-harness/runtime-adapters",
+  "license": "MIT",
   "version": "0.0.0",
   "private": true,
   "type": "module",

@@ -15,7 +15,7 @@ import { projectDataDirOf, sqlRun, type PlannedTaskRow } from "../execution/buil
 import { attemptConnection } from "../execution/build-coordinator-task.js";
 import { commandIn } from "../execution/build-coordinator-verify.js";
 import { runCodingWorker } from "../execution/coding-run.js";
-import { typeErrors } from "../execution/project-setup.js";
+import { META_PACKAGE_INSTALL, typeErrors } from "../execution/project-setup.js";
 import { rankFiles, codeFiles } from "../lanes/look.js";
 import { shellLine } from "../preview/dev-process.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
@@ -25,6 +25,8 @@ export const META_PENDING_CHANGE = "quick_change_pending";
 export const META_PENDING_FEATURE = "feature_route_pending";
 /** The last kept change, so that it can be undone. */
 const META_KEPT_CHANGE = "quick_change_kept";
+/** Set while the start check of a kept change is offered. */
+const META_START_OFFER = "quick_change_start_offer";
 const INTEGRATION = "harness/integration";
 const MAX_FILES = 5;
 const MAX_DIFF = 6_000;
@@ -38,9 +40,12 @@ export interface PendingChange {
   readonly onBuild: boolean;
   /** The branch checked out when the change was made; empty when none was. */
   readonly onto?: string;
+  /** The app has code to start and was not started. */
+  readonly startUnchecked?: boolean;
 }
 
 export const CHANGE_OFFER = "Say yes to keep it, or no to throw it away.";
+export const START_OFFER = 'Say "run the start check" to start the app on your PC now.';
 
 const checkedOut = (repo: string): string => git(repo, ["symbolic-ref", "-q", "--short", "HEAD"]).out;
 
@@ -168,7 +173,19 @@ export function keepChange(runtime: ActiveProjectRuntime): string {
   }
   rememberKept(runtime, pending);
   forget(runtime, pending);
-  return `Done. It is in your project as one commit (${pending.sha.slice(0, 8)}).`;
+  runtime.stateDb.setMeta(META_START_OFFER, pending.startUnchecked ? "1" : "");
+  const done = `Done. It is in your project as one commit (${pending.sha.slice(0, 8)}).`;
+  return pending.startUnchecked ? `${done}\nThe start check has not been run. ${START_OFFER}` : done;
+}
+
+export const startOffered = (runtime: ActiveProjectRuntime): boolean => runtime.stateDb.getMeta(META_START_OFFER) === "1";
+
+/** The start check offered after a keep, on the person's own folder. Asking for it is their yes to this one run. */
+export async function runOfferedStartCheck(runtime: ActiveProjectRuntime): Promise<string> {
+  runtime.stateDb.setMeta(META_START_OFFER, "");
+  const tree = runtime.workspaceDir;
+  if (packagesAreMissing(tree)) return "Start check: not run (the packages are not installed).";
+  return reportChecks([await startCheck(tree, path.join(projectDataDirOf(runtime), "quick-jobs"), null)], null);
 }
 
 /** A sealed attempt folder already holds an empty `node_modules` that cannot be replaced or removed, only filled. */
@@ -208,23 +225,65 @@ export interface Check {
 }
 
 /** Files that decide what starting the app runs: the start check is outside the sandbox. */
-const DECIDES_START = /(^|\/)(package\.json|[^/]*\.config\.[cm]?[jt]s|\.npmrc|scripts\/.*)$/i;
+const DECIDES_START = /(^|\/)(package\.json|[^/]*\.config\.[cm]?[jt]s|\.npmrc|\.ef\/.*|scripts\/.*)$/i;
+
+/** Starting such an app runs its own code; a folder of plain files is only served. */
+function startRunsCode(tree: string): boolean {
+  const scripts = runScriptsOf(tree);
+  return scripts.start !== null || scripts.dev !== null;
+}
+
+/**
+ * The start check runs the app's code with the person's own rights, outside the sandbox. That needs the yes they give to
+ * a build ("Start build", or /build install), which says just that.
+ */
+function noStartReason(runtime: ActiveProjectRuntime, tree: string, changed: readonly string[]): string | null {
+  if (!startRunsCode(tree)) return null;
+  if (runtime.stateDb.getMeta(META_PACKAGE_INSTALL) !== "allowed") {
+    return "you have not allowed EF to run this app, and starting it runs its code on your PC outside the sandbox";
+  }
+  return changed.some((file) => DECIDES_START.test(file))
+    ? "the change touches how the app starts, which would run on your PC before your yes"
+    : null;
+}
+
+function readPackage(tree: string): { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object; packageManager?: string } | null {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(tree, "package.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function packagesAreMissing(tree: string): boolean {
+  const pkg = readPackage(tree);
+  return Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length > 0 && entries(path.join(tree, "node_modules")).length === 0;
+}
+
+/** Boots the app once and stops it. Runs outside the sandbox: call only with the person's yes (see noStartReason). */
+async function startCheck(tree: string, stateDir: string, noStart: string | null): Promise<Check> {
+  const name = "Start check";
+  if (noStart !== null) return { name, failure: null, why: noStart };
+  if (!startRunsCode(tree) && staticRootOf(tree) === null) return { name, failure: null, why: "there is nothing to start" };
+  try {
+    const app = await createProjectAppBootPort({ worktreePath: tree, stateDir }).boot();
+    await app.stop();
+    return { name, failure: "" };
+  } catch (error) {
+    return { name, failure: (error instanceof Error ? error.message : String(error)).slice(0, 800) };
+  }
+}
 
 async function runChecks(
   tree: string,
   stateDir: string,
   run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
   /** Why the app is not started, when it must not be. */
-  noStart: string | null = null,
+  noStart: string | null,
 ): Promise<Check[]> {
   const checks: Check[] = [];
-  let pkg: { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object; packageManager?: string } | null = null;
-  try {
-    pkg = JSON.parse(fs.readFileSync(path.join(tree, "package.json"), "utf8"));
-  } catch {
-    pkg = null;
-  }
-  const missing = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length > 0 && entries(path.join(tree, "node_modules")).length === 0;
+  const pkg = readPackage(tree);
+  const missing = packagesAreMissing(tree);
   const attempt = async (name: string, has: boolean, why: string, work: () => Promise<string | null>): Promise<void> => {
     if (!has) return void checks.push({ name, failure: null, why });
     if (missing) return void checks.push({ name, failure: null, why: "the packages are not installed" });
@@ -252,18 +311,7 @@ async function runChecks(
     return result.exitCode === 0 ? "" : result.output.trim().slice(-800) || `exit ${String(result.exitCode)}`;
   });
 
-  const scripts = runScriptsOf(tree);
-  const startable = scripts.start !== null || scripts.dev !== null || staticRootOf(tree) !== null;
-  await attempt("Start check", noStart === null && startable, noStart ?? "there is nothing to start", async () => {
-    let app: Awaited<ReturnType<ReturnType<typeof createProjectAppBootPort>["boot"]>>;
-    try {
-      app = await createProjectAppBootPort({ worktreePath: tree, stateDir }).boot();
-    } catch (error) {
-      return (error instanceof Error ? error.message : String(error)).slice(0, 800);
-    }
-    await app.stop();
-    return "";
-  });
+  checks.push(missing && noStart === null ? { name: "Start check", failure: null, why: "the packages are not installed" } : await startCheck(tree, stateDir, noStart));
   return checks;
 }
 
@@ -437,19 +485,19 @@ async function change(input: QuickChangeInput): Promise<string> {
     const runIn = commandIn(sandbox, slot, attemptId);
     const jobs = path.join(dataDir, "quick-jobs");
     const changed = (await runCommandAsync("git", ["-C", repo, "diff", "--name-only", base, sha], { timeoutMs: 60_000 })).stdout.trim().split(/\r?\n/).filter(Boolean);
-    const noStart = changed.some((file) => DECIDES_START.test(file))
-      ? "the change touches how the app starts, which would run on your PC before your yes"
-      : null;
+    const noStart = noStartReason(runtime, slot, changed);
+    const unstarted = noStart !== null;
     const after = await runChecks(slot, jobs, runIn, noStart);
     let before: Check[] | null = null;
     const fault = !plan && NAMES_A_FAULT.test(words);
     if (fault || after.some((check) => check.failure)) {
       await runCommandAsync("git", ["-C", slot, "checkout", "-q", "-f", "--detach", base], { timeoutMs: 600_000 });
-      before = await runChecks(slot, jobs, runIn);
+      // The unchanged copy may hold a build EF wrote and nobody has put in the folder: the same rule.
+      before = await runChecks(slot, jobs, runIn, noStartReason(runtime, slot, []));
     }
 
     const diff = (await runCommandAsync("git", ["-C", repo, "diff", base, sha], { timeoutMs: 60_000 })).stdout.trim();
-    const pending: PendingChange = { sha, base, branch, title, onBuild, onto };
+    const pending: PendingChange = { sha, base, branch, title, onBuild, onto, ...(unstarted && !onBuild ? { startUnchecked: true } : {}) };
     runtime.stateDb.setMeta(META_PENDING_CHANGE, JSON.stringify(pending));
     keep = true;
     return [

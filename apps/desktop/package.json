@@ -1,5 +1,6 @@
 {
   "name": "@ef-harness/desktop",
+  "license": "MIT",
   "version": "0.0.0",
   "private": true,
   "description": "EF Harness desktop shell",

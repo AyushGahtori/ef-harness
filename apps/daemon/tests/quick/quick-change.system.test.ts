@@ -231,6 +231,52 @@ describe("a small change to an existing project (B14)", () => {
     expect(app.page()).toContain('label: "Store"');
   });
 
+  it("starts an app with its own code only after a yes to running it, and offers the check after keep", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    // The start script leaves a mark beside the project: present only if the app's code ran on this PC.
+    const mark = path.join(app.folder, "..", `${path.basename(app.folder)}-started`);
+    cleanup.push(mark);
+    fs.writeFileSync(path.join(app.folder, "server.js"), [
+      'import fs from "node:fs";',
+      'import http from "node:http";',
+      `fs.writeFileSync(${JSON.stringify(mark)}, "ran");`,
+      'http.createServer((q, s) => s.end("ok")).listen(Number(process.env.PORT), "127.0.0.1");',
+      "",
+    ].join("\n"));
+    fs.writeFileSync(path.join(app.folder, "package.json"), JSON.stringify({ name: "app", type: "module", packageManager: "npm@11.0.0", scripts: { test: "node test.js", start: "node server.js" } }));
+    fs.mkdirSync(path.join(app.folder, ".ef"));
+    fs.writeFileSync(path.join(app.folder, ".ef", "project.yaml"), "packageManager: npm\n");
+    app.run("add", "-A");
+    app.run("commit", "-m", "a server");
+
+    const shown = await app.say("fix the button text, it is broken: change it to Store");
+    expect(shown).toContain("Start check: not run (you have not allowed EF to run this app");
+    expect(fs.existsSync(mark)).toBe(false);
+
+    const kept = await app.say("yes");
+    expect(kept).toContain('Say "run the start check"');
+    expect(fs.existsSync(mark)).toBe(false);
+
+    expect(await app.say("run the start check")).toBe("Start check: passed.");
+    expect(fs.existsSync(mark)).toBe(true);
+    expect(await frontDesk(app.runtime, "run the start check", { classify: async () => ({ kind: "talk", targets: [] }) } as never)).not.toEqual({ kind: "start_check" });
+  });
+
+  it("starts it during the check once you have allowed EF to run the app", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    fs.writeFileSync(path.join(app.folder, "server.js"), 'import http from "node:http";\nhttp.createServer((q, s) => s.end("ok")).listen(Number(process.env.PORT), "127.0.0.1");\n');
+    fs.writeFileSync(path.join(app.folder, "package.json"), JSON.stringify({ name: "app", type: "module", packageManager: "npm@11.0.0", scripts: { test: "node test.js", start: "node server.js" } }));
+    fs.mkdirSync(path.join(app.folder, ".ef"));
+    fs.writeFileSync(path.join(app.folder, ".ef", "project.yaml"), "packageManager: npm\n");
+    app.run("add", "-A");
+    app.run("commit", "-m", "a server");
+    app.runtime.stateDb.setMeta("package_install", "allowed");
+
+    const shown = await app.say("change the button text to Store");
+    expect(shown).toContain("Start check: passed.");
+    expect(await app.say("yes")).not.toContain("start check");
+  });
+
   it("changes nothing on no", async () => {
     const app = await existing([editButton("Store")], { kind: "change", small: true });
     await app.say("change the button text to Store");

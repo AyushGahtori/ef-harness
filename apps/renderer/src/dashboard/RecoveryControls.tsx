@@ -102,6 +102,39 @@ export function EarlierVersions({ view, onCommand }: Props) {
   );
 }
 
+/** A newer EF wrote the project's data, so it cannot open here: offer the copies this EF can read. */
+export function NewerDataBanner({ view, onCommand }: Props) {
+  const projectId = view.projectInfo?.projectId ?? "";
+  const offline = view.link?.offline === true;
+  useEffect(() => {
+    if (!offline) onCommand(control("backups.newer"));
+  }, [projectId, offline, view.streamEpoch, onCommand]);
+  const state = replyOf(view, "backups.newer");
+  if (state?.newer !== true) return null;
+  const versions = (state.versions ?? []) as readonly { id: string; description: string; hasPlanFiles: boolean }[];
+  const newest = versions[0];
+  return (
+    <div className="ef-card glow-amber" role="alert" style={{ margin: "8px 14px 0", padding: "9px 13px", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <span>
+        "{String(state.title)}" was saved by a newer EF, so this copy cannot open it. Updating EF keeps everything.
+        {newest ? ` The newest copy this EF can read is "${newest.description}".` : " There is no saved copy this EF can read."}
+      </span>
+      {newest ? (
+        <ConfirmButton
+          view={view}
+          command={control("backups.restoreNewer", { target: state.target, id: newest.id })}
+          onCommand={onCommand}
+          question={`Go back to "${newest.description}"? EF's plan and history become what they were then${newest.hasPlanFiles ? ", and the plan files are written over" : ""}. The newer data is copied into the backups folder first. Your code is not changed.`}
+          confirmLabel="Restore"
+          className="ef-btn amber"
+        >
+          Restore an older copy
+        </ConfirmButton>
+      ) : null}
+    </div>
+  );
+}
+
 /** Another EF window has the project: say so, and offer to take it over. */
 export function ReadOnlyBanner({ view, onCommand }: Props) {
   const projectId = view.projectInfo?.projectId ?? "";

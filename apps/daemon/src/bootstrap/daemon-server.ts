@@ -202,7 +202,7 @@ import { ingestAttachmentsToCas } from "./m5-wiring.js";
 import { runWorkspaceScan } from "./workspace-scan.js";
 import { applyResumeOffset, deriveApprovals, parseResumeFrom, type ChatEnvelope, type ResumeFromOffset } from "../durable/chat-envelope.js";
 import { DailyBackupHelper } from "../durable/daily-backup.js";
-import { listRestorePoints, restorePoint } from "../durable/restore-point.js";
+import { isNewerData, listReadableCopies, listRestorePoints, restoreOverNewerData, restorePoint } from "../durable/restore-point.js";
 import { linksDelete, linksGet, linksPut } from "../durable/links-rpc.js";
 import { dedupableOpId, isCounterStyleOpId, OpDeduper, requestHash } from "../durable/op-dedupe.js";
 import { StartupRecovery, type ChatTurnReplay } from "../durable/recovery.js";
@@ -237,6 +237,8 @@ export interface HarnessdOptions {
   /** Probes the A/B/C/D tiers. Unset, the host probe is used. Tests inject a fake here. */
   readonly sandboxProbe?: TierAvailabilityProbe;
   readonly sandboxProbeTimeoutMs?: number;
+  /** Awaited after the pipe answers hello and before the databases are served. Tests inject a slow open here. */
+  readonly beforeDatabasesServed?: () => Promise<void>;
   readonly idleMs: number;
   /** Idle wait before the first authenticated client connects. Unset, it is idleMs. A pre-started daemon sets it so it waits for its window. */
   readonly initialIdleMs?: number;
@@ -459,7 +461,7 @@ const DEDUPED = new Set([
   "plan.approveStart",
 ]);
 /** Methods that must wait until startup recovery has registered the work it restarted. */
-const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore"]);
+const WAITS_FOR_RECOVERY = new Set([...DEDUPED, "project.open", "project.create", "build.start", "build.resume", "build.retryTask", "build.leaveOutTask", "budget.raiseAndResume", "quick.answer", "quick.undo", "plan.retry", "plan.acceptWarnings", "plan.leaveOutFeature", "plan.changeModel", "backups.restore", "backups.restoreNewer"]);
 const DEFERRED = Symbol("deferred");
 
 const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "budget.", "undo.", "brownfield.", "offer.", "humanFix.", "inbox.", "landing.", "activity.", "task.", "quick."];
@@ -678,6 +680,7 @@ export class HarnessDaemon {
     try {
       await this.startUnguarded();
     } catch (error) {
+      this.closeEarlyListener();
       this.releaseOwnLock();
       throw error;
     } finally {
@@ -690,6 +693,20 @@ export class HarnessDaemon {
   /** The step a starting daemon is in (for `startup.progress`). */
   private startupPhase = "idle";
   private startupProgress: ReturnType<typeof setInterval> | undefined;
+
+  /**
+   * Set while the pipe answers but the databases are not ready: only session.hello is served, and every other call waits
+   * here, so a half-opened database is never served (S2 step 4).
+   */
+  private startupGate: Promise<void> | null = null;
+
+  /** A start that failed after listening drops the waiting clients and gives its pipe back. */
+  private closeEarlyListener(): void {
+    if (this.startupGate === null) return;
+    for (const conn of [...this.clients]) this.drop(conn);
+    this.server?.close();
+    this.server = null;
+  }
 
   private releaseOwnLock(): void {
     try {
@@ -706,8 +723,19 @@ export class HarnessDaemon {
     this.log("info", "startup.begin", { pid: process.pid, profile: this.opts.profileDir, pipe: this.opts.pipePath });
     this.startupPhase = "acquire_lock";
     this.acquireLock();
+    // The pipe answers hello before any database work, so a slow open or migration never looks like a dead backend.
+    let openGate = (): void => {};
+    this.startupGate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    this.token = generateSessionToken();
+    this.server = net.createServer((socket) => this.onSocket(socket));
+    this.startupPhase = "listen";
+    await this.listenWithRetry();
+    writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
     this.startupPhase = "open_databases";
     writeBoot(this.opts.profileDir, this.startupPhase);
+    await this.opts.beforeDatabasesServed?.();
     // We hold the exclusive daemon lock, so a ready file whose pid is dead belongs to a daemon that crashed.
     const staleReady = removeStaleReadyFile(this.opts.profileDir);
     if (staleReady === "removed") this.log("warn", "removed ready file left by a daemon that is no longer running");
@@ -716,6 +744,14 @@ export class HarnessDaemon {
     const prepared = await runStartupProbeJob<HealedM1>({ job: "heal-m1", databasePath: m1Path }, { timeoutMs: 600_000 });
     for (const line of prepared.logs) this.log(line.level, line.message, line.fields);
     this.m1DegradedMessage = prepared.degraded;
+    // Migrations of existing data run on a worker first; the open below then finds current files. A new profile has none.
+    if (fs.existsSync(globalDatabasePath(this.opts.profileDir))) {
+      await runStartupProbeJob(
+        { job: "prepare-databases", globalPath: globalDatabasePath(this.opts.profileDir), statePath: m1Path, appVersion: this.opts.daemonVersion },
+        { timeoutMs: 600_000 },
+      );
+    }
+    if (this.stopped) return;
     let opened: OpenDatabases;
     try {
       opened = openHarnessDatabases(globalDatabasePath(this.opts.profileDir), m1Path, this.opts.daemonVersion);
@@ -874,17 +910,12 @@ export class HarnessDaemon {
       .run(String(process.pid));
     this.epoch = this.readEpoch();
     this.restoreTask();
-    this.token = generateSessionToken();
-    writeSessionToken(sessionTokenPath(this.opts.profileDir), this.token);
     // S2: reading every project and reopening the last one is slow, synchronous work. It runs only after the first
     // session.hello is answered (or after a short wait with no client); dispatch waits for it (recoveryGate).
     this.recoveryGate = new Promise<void>((resolve) => {
       this.releaseRecovery = resolve;
     }).then(() => this.reconcileAndRecover());
     setTimeout(() => this.releaseRecovery(), RECOVERY_FALLBACK_MS).unref();
-    this.server = net.createServer((socket) => this.onSocket(socket));
-    this.startupPhase = "listen";
-    await this.listenWithRetry();
     this.dailyBackupHelper?.start();
     if (this.opts.simTask && (!this.task.wasRestored() || this.task.isActive())) {
       this.task.begin(this.opts.simStepMs, () => this.publish("task.state"));
@@ -907,6 +938,13 @@ export class HarnessDaemon {
       this.deferStartupProbes = true;
       const fallback = setTimeout(() => this.scheduleStartupProbes(), STARTUP_PROBE_FALLBACK_MS);
       fallback.unref();
+    }
+    // Everything is open: the calls that waited run now, in the order they arrived.
+    this.startupGate = null;
+    openGate();
+    if (this.everAuthed) {
+      setImmediate(this.releaseRecovery);
+      this.scheduleStartupProbes();
     }
   }
 
@@ -1352,6 +1390,13 @@ export class HarnessDaemon {
       this.fail(conn, id, RPC_INVALID_REQUEST, "method required");
       return;
     }
+    if (this.startupGate !== null) {
+      const waiting = Uint8Array.from(payload);
+      void this.startupGate.then(() => {
+        if (!conn.dead && !this.stopped) this.onJson(conn, waiting);
+      });
+      return;
+    }
     try {
       // Timing: the synchronous part of a handler blocks the loop, so it is measured on its own (rpc.slow_sync).
       const startedAt = performance.now();
@@ -1624,6 +1669,7 @@ export class HarnessDaemon {
       return this.requirePipelineOrchestrator().stop();
     }
     if (method === "backups.list" || method === "backups.restore") return this.backupsRpc(method, record);
+    if (method === "backups.newer" || method === "backups.restoreNewer") return this.newerDataRpc(method, record);
     if (method === "project.writeState" || method === "project.useHere") {
       await this.requireDiscoveryController().ensureProject();
       const runtimes = this.requireProjectRuntime();
@@ -2832,6 +2878,42 @@ export class HarnessDaemon {
       throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : String(error));
     } finally {
       await runtimes.setForeground(projectId);
+    }
+  }
+
+  /**
+   * S11: `backups.newer` and `backups.restoreNewer {target, id}`, for a project a newer EF wrote. Neither opens the
+   * project first: opening is what refuses that data.
+   */
+  private async newerDataRpc(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const runtimes = this.requireProjectRuntime();
+    const broker = this.requireBundle().broker;
+    const named = method === "backups.restoreNewer" && typeof params.target === "string" ? params.target : null;
+    const projectId = [named, runtimes.newerDataProjectId(), broker.getSetting("active_project_id")].find(
+      (id): id is string =>
+        typeof id === "string" && broker.getProject(id) !== null && isNewerData(resolveProjectPaths(id, this.opts.profileDir).databasePath),
+    );
+    const record = projectId === undefined ? null : broker.getProject(projectId);
+    if (projectId === undefined || record === null) {
+      if (method === "backups.newer") return { newer: false, versions: [] };
+      throw new RpcError(RPC_INVALID_REQUEST, "No project here has data from a newer EF. Nothing was changed.");
+    }
+    const { databasePath, backupDirectory } = resolveProjectPaths(projectId, this.opts.profileDir);
+    if (method === "backups.newer") {
+      return { newer: true, target: projectId, title: record.displayName, versions: listReadableCopies(backupDirectory) };
+    }
+    if (named !== projectId) throw new RpcError(RPC_INVALID_REQUEST, "That project's data is not from a newer EF. Nothing was changed.");
+    try {
+      const done = await restoreOverNewerData({
+        dbPath: databasePath,
+        workspaceDir: record.path,
+        id: typeof params.id === "string" ? params.id : "",
+      });
+      const runtime = await runtimes.openProject({ workspaceDir: record.path });
+      runInProject(runtime.projectId, () => this.recoverProject(runtime));
+      return done;
+    } catch (error) {
+      throw new RpcError(RPC_INVALID_REQUEST, error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -4426,7 +4508,7 @@ export class HarnessDaemon {
   private touchIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
-    if (this.stopped || this.opts.idleMs <= 0) return;
+    if (this.stopped || this.opts.idleMs <= 0 || this.startupGate !== null) return;
     if (this.windowCount() === 0) {
       const exitProcess = this.opts.exitProcess;
       // Until the first window authenticates, the longer initial wait applies, so a pre-started daemon outlives a slow window.

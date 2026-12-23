@@ -6,21 +6,21 @@
       "version": "2.54.0.windows.1",
       "url": "https://github.com/git-for-windows/git/releases/download/v2.54.0.windows.1/MinGit-2.54.0-64-bit.zip",
       "stripComponents": 0,
-      "sha256": "OWNER_MUST_FILL"
+      "sha256": "04f937e1f0918b17b9be6f2294cb2bb66e96e1d9832d1c298e2de088a1d0e668"
     },
     {
       "name": "node",
       "version": "24.16.0",
       "url": "https://nodejs.org/dist/v24.16.0/node-v24.16.0-win-x64.zip",
       "stripComponents": 1,
-      "sha256": "OWNER_MUST_FILL"
+      "sha256": "edaca9bd58ec8e92037dac4e877d52f6b8f430b81c18b57e264b4e2fb111cd56"
     },
     {
       "name": "pnpm",
       "version": "10.34.9",
       "url": "https://registry.npmjs.org/pnpm/-/pnpm-10.34.9.tgz",
       "stripComponents": 1,
-      "sha256": "OWNER_MUST_FILL"
+      "sha256": "7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f"
     }
   ]
 }

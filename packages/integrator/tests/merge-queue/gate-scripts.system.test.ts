@@ -40,3 +40,35 @@ it("runs installed tools under the Windows guard, where no package manager is on
     try { rmSync(root, { recursive: true, force: true }); } catch {}
   }
 }, 180_000);
+
+it("runs a build with pre and post steps, quotes and a pipe under the guard, through npm's own script", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "ef-pm-shell-"));
+  const scripts = { prebuild: "node say.js PRE", build: 'node say.js "two words" | node upper.js', postbuild: "node say.js POST" };
+  const sealed = await checkoutAttemptFolder({
+    attemptRoot: path.join(root, "attempts"),
+    attemptId: "merge-probe2",
+    fill: async (repo) => {
+      mkdirSync(repo, { recursive: true });
+      write(repo, "package.json", `${JSON.stringify({ name: "p", private: true, version: "1.0.0", packageManager: "npm@11.0.0", scripts })}\n`);
+      write(repo, "say.js", "console.log('SAY ' + process.argv.slice(2));\n");
+      write(repo, "upper.js", "process.stdin.on('data', (d) => console.log('PIPED ' + String(d).trim().toUpperCase()));\n");
+      gitOk(repo, ["init", "--initial-branch=main"]);
+      gitOk(repo, ["add", "-A"]);
+      gitOk(repo, ["commit", "-m", "b"]);
+    },
+  });
+  const repo = sealed.worktreePath;
+  const sha = revParse(repo, "HEAD");
+  const gate = new CombinedRegressionGate({ evidenceRoot: path.join(root, "e"), isolation: new WorktreeIsolationSelector({ guard: new TierCRestrictedTokenProvider() }) });
+  try {
+    const r = await gate.run({ repo, worktree: repo, baseSha: sha, headSha: sha });
+    const build = r.steps.find((s) => s.step === "build");
+    expect(build?.trace).toContain("SAY PRE");
+    expect(build?.trace).toContain("PIPED SAY TWO WORDS");
+    expect(build?.trace).toContain("SAY POST");
+    expect(build?.ok).toBe(true);
+  } finally {
+    gate.close();
+    try { rmSync(root, { recursive: true, force: true }); } catch {}
+  }
+}, 180_000);

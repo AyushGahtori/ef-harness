@@ -180,7 +180,8 @@ export class WorkerReaderPool {
   readonly #size: number;
   readonly #searchSource: string;
   #slots: WorkerSlot[] = [];
-  #waiters: Array<(slot: WorkerSlot) => void> = [];
+  #waiters: Array<{ readonly resolve: (slot: WorkerSlot) => void; readonly reject: (error: Error) => void }> = [];
+  #replacing = 0;
   #nextId = 0;
   #closed = false;
   #opening: Promise<void> | undefined;
@@ -219,11 +220,22 @@ export class WorkerReaderPool {
       return Promise.reject(new ReaderBudgetError("WorkerReaderPool is closed."));
     }
     if (this.#opening === undefined) {
-      this.#opening = Promise.all(Array.from({ length: this.#size }, () => this.#spawn())).then((slots) => {
-        this.#slots = slots;
-      });
+      this.#opening = this.#open();
     }
     return this.#opening;
+  }
+
+  async #open(): Promise<void> {
+    const results = await Promise.allSettled(Array.from({ length: this.#size }, () => this.#spawn()));
+    const slots = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed !== undefined) {
+      // One slow start must not fail every later read: stop the workers that did start and let the next read reopen.
+      await Promise.all(slots.map((slot) => slot.worker.terminate()));
+      this.#opening = undefined;
+      throw failed.reason;
+    }
+    this.#slots = slots;
   }
 
   async query(input: ReaderQuery): Promise<unknown[]> {
@@ -278,6 +290,7 @@ export class WorkerReaderPool {
         void message;
       }
     }
+    this.#failWaiters(new ReaderBudgetError("WorkerReaderPool is closed."));
     const workers = this.#slots.map((slot) => slot.worker);
     for (const slot of this.#slots) slot.dead = true;
     for (const worker of workers) {
@@ -314,6 +327,7 @@ export class WorkerReaderPool {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
+        void worker.terminate();
         reject(new Error("Reader worker did not open the database."));
       }, 5_000);
       const onMessage = (message: WorkerResponse) => {
@@ -337,6 +351,8 @@ export class WorkerReaderPool {
       };
       worker.on("message", onMessage);
       worker.on("error", onError);
+      // An error from an idle worker must not end the backend; a query in flight reports its own.
+      worker.on("error", () => undefined);
     });
   }
 
@@ -346,8 +362,8 @@ export class WorkerReaderPool {
       free.busy = true;
       return free;
     }
-    return new Promise((resolve) => {
-      this.#waiters.push(resolve);
+    return new Promise((resolve, reject) => {
+      this.#waiters.push({ resolve, reject });
     });
   }
 
@@ -356,7 +372,7 @@ export class WorkerReaderPool {
     const waiter = this.#waiters.shift();
     if (waiter) {
       slot.busy = true;
-      waiter(slot);
+      waiter.resolve(slot);
       return;
     }
     slot.busy = false;
@@ -369,21 +385,30 @@ export class WorkerReaderPool {
       void slot.worker.terminate();
     }
     if (this.#closed) return;
+    this.#replacing += 1;
     const replacement = this.#spawn();
     void replacement.then((fresh) => {
+      this.#replacing -= 1;
       const index = this.#slots.indexOf(slot);
       if (index >= 0) this.#slots[index] = fresh;
       else this.#slots.push(fresh);
       const waiter = this.#waiters.shift();
       if (waiter && !this.#closed) {
         fresh.busy = true;
-        waiter(fresh);
+        waiter.resolve(fresh);
       }
     }).catch((error: unknown) => {
-      if (this.#closed) return;
-      const detail = error instanceof Error ? error.message : String(error);
-      if (detail.length === 0) return;
+      this.#replacing -= 1;
+      // With no worker left and none coming, waiting reads would hang for ever: fail them and reopen on the next read.
+      if (this.#closed || this.#replacing > 0 || this.#slots.some((each) => !each.dead)) return;
+      this.#slots = [];
+      this.#opening = undefined;
+      this.#failWaiters(error instanceof Error ? error : new Error(String(error)));
     });
+  }
+
+  #failWaiters(error: Error): void {
+    for (const waiter of this.#waiters.splice(0)) waiter.reject(error);
   }
 }
 

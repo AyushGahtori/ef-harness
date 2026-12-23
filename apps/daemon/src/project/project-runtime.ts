@@ -15,6 +15,7 @@ import {
   defaultHarnessDataRoot,
   ensureHarnessDataLayout,
   openProjectStateDb,
+  DatabaseVersionTooNewError,
   resolveProjectPaths,
   type SqliteConnection,
   type SqlValue,
@@ -1020,14 +1021,27 @@ export class ProjectRuntimeManager {
     };
   }
 
+  private newerProjectId: string | null = null;
+
+  /** The last project refused because a newer EF wrote its data, for the restore offer. */
+  newerDataProjectId(): string | null {
+    return this.newerProjectId;
+  }
+
   private openWritableStateDb(projectId: string): ProjectStateDb {
-    const openOnce = (): ProjectStateDb =>
-      openProjectStateDb({
-        projectId,
-        rootDir: this.profileDir,
-        appVersion: this.appVersion,
-        now: this.now,
-      });
+    const openOnce = (): ProjectStateDb => {
+      try {
+        return openProjectStateDb({
+          projectId,
+          rootDir: this.profileDir,
+          appVersion: this.appVersion,
+          now: this.now,
+        });
+      } catch (error) {
+        if (error instanceof DatabaseVersionTooNewError) this.newerProjectId = projectId;
+        throw error;
+      }
+    };
     let stateDb = openOnce();
     for (let attempt = 1; stateDb.mode === "readonly" && attempt <= 5; attempt += 1) {
       const owner = stateDb.getOwner();

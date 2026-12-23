@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { runDailyRollingBackup, type DailyRollingBackupOptions } from "@ef-harness/db";
 import { hostTierAvailabilityProbe } from "@ef-harness/sandbox";
 import { prepareM1Database } from "./databases.js";
+import { prepareDatabases } from "./prepare-databases.js";
 import { resolveCommandInvocation } from "../execution/opencode-windows.js";
 
 /**
@@ -13,6 +14,7 @@ export type StartupProbeJob =
   | { readonly job: "opencode"; readonly binaryPath: string; readonly argLists: readonly (readonly string[])[] }
   | { readonly job: "sandbox" }
   | { readonly job: "heal-m1"; readonly databasePath: string }
+  | { readonly job: "prepare-databases"; readonly globalPath: string; readonly statePath: string; readonly appVersion: string }
   | { readonly job: "daily-backup"; readonly options: Omit<DailyRollingBackupOptions, "conn" | "diskSpace"> };
 
 /** What the m1 check found, with the log lines it wrote (a worker cannot write the daemon's log). */
@@ -32,6 +34,7 @@ export interface SpawnedCommand {
 export async function runStartupProbeJobInline(job: StartupProbeJob): Promise<unknown> {
   if (job.job === "sandbox") return hostTierAvailabilityProbe()();
   if (job.job === "daily-backup") return runDailyRollingBackup(job.options);
+  if (job.job === "prepare-databases") return prepareDatabases(job.globalPath, job.statePath, job.appVersion);
   if (job.job === "heal-m1") {
     const logs: HealedM1["logs"][number][] = [];
     const { degraded } = prepareM1Database(job.databasePath, (level, message, fields) => logs.push({ level, message, fields: fields ?? {} }));

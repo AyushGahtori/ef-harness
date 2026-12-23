@@ -33,7 +33,7 @@ export class DatabaseVersionTooNewError extends Error {
 
   constructor(dbVersion: number, supportedVersion: number, backupDirectory: string) {
     super(
-      `This project's data was made by a newer EF. Nothing was changed. Update this copy of EF, then open the project again. (data version ${dbVersion}, this copy reads up to ${supportedVersion}; backups are in ${backupDirectory})`,
+      `This project's data was made by a newer EF. Nothing was changed. Update this copy of EF, then open the project again, or use "Restore an older copy" on the EF screen. (data version ${dbVersion}, this copy reads up to ${supportedVersion}; backups are in ${backupDirectory})`,
     );
     this.name = "DatabaseVersionTooNewError";
     this.dbVersion = dbVersion;

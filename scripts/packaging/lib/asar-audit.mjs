@@ -100,21 +100,29 @@ function resourcesDirFor(target) {
  */
 export function auditBundledResources(resourcesRoot) {
   const issues = [];
+  // The older NSIS build (lib/staging.mjs) ships the compiled daemon under bin/harnessd and z3 under wasm/. The
+  // Fusion bundle ships both under harnessd/app. Each tree is held to its own layout.
+  const older = fs.existsSync(path.join(resourcesRoot, "bin", "harnessd"));
+  const z3 = older ? "wasm/z3.wasm" : "harnessd/app/z3-built.wasm";
   const required = [
     "corpus/skills/m2/infer-or-ask/SKILL.md",
     "office/cozy-office-atlas.png",
     "office/floorplan-v1.tmj",
-    "harnessd/app/z3-built.wasm",
+    z3,
     "wasm/tree-sitter-typescript.wasm",
     "wasm/tree-sitter-javascript.wasm",
     "wasm/tree-sitter-tsx.wasm",
     "policy/provider-policy.json",
-    "opening-prompts.md",
-    "skills/infer-or-ask/SKILL.md",
-    "harnessd/app/harnessd-main.js",
-    "harnessd/app/web-tree-sitter.wasm",
-    "harnessd/app/grammars/tree-sitter-typescript.wasm",
-    "integrity-manifest.json",
+    ...(older
+      ? ["bin/harnessd/bootstrap/harnessd-main.js"]
+      : [
+          "opening-prompts.md",
+          "skills/infer-or-ask/SKILL.md",
+          "harnessd/app/harnessd-main.js",
+          "harnessd/app/web-tree-sitter.wasm",
+          "harnessd/app/grammars/tree-sitter-typescript.wasm",
+          "integrity-manifest.json",
+        ]),
   ];
   for (const rel of required) {
     const full = path.join(resourcesRoot, rel);
@@ -122,7 +130,7 @@ export function auditBundledResources(resourcesRoot) {
       issues.push(`missing or empty bundled resource ${rel}`);
     }
   }
-  for (const rel of ["harnessd/app/z3-built.wasm", "wasm/tree-sitter-typescript.wasm"]) {
+  for (const rel of [z3, "wasm/tree-sitter-typescript.wasm"]) {
     const full = path.join(resourcesRoot, rel);
     if (!fs.existsSync(full)) continue;
     if (!readMagic(full).equals(WASM_MAGIC)) issues.push(`${rel} is not a wasm module`);

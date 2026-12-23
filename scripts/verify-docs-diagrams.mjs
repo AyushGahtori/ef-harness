@@ -588,6 +588,8 @@ export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
   const issues = /** @type {ParityIssue[]} */ ([]);
   const bannedProvider = ["anti", "gravity"].join("");
   const needles = [...forbiddenSnippets(), ...secretNeedles(), bannedProvider];
+  // Read from this checkout, not from `root`: a scanned tree must not be able to widen its own allowance.
+  const allowed = JSON.parse(fs.readFileSync(new URL("./policy-allowed-warnings.json", import.meta.url), "utf8")).files;
 
   /**
    * @param {string} dir
@@ -606,8 +608,10 @@ export function verifyOwnerDecisionPolicy(root = defaultRoot()) {
           const providerBan = needle === bannedProvider;
           if (providerBan && !/packages|apps/.test(rel)) continue;
           const found = providerBan ? (entry) => entry.toLowerCase().includes(needle) : secretMatcher(needle);
-          if (found(text)) {
-            const lines = text.split(/\r?\n/);
+          // Blank each allowed warning once, keeping line numbers. Secrets are matched on the file as it is.
+          const scanned = providerBan ? (allowed[rel] ?? []).reduce((rest, warning) => rest.replace(warning, ""), text) : text;
+          if (found(scanned)) {
+            const lines = scanned.split(/\r?\n/);
             const line = lines.findIndex((entry) => found(entry)) + 1;
             issues.push({
               file: rel,

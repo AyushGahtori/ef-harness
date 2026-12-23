@@ -38,6 +38,7 @@ import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { typeErrors } from "./project-setup.js";
+import { staticRuleViolations } from "./rule-static-checks.js";
 import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
 import { projectDataDirOf, randomHex, sqlAll, toProjectKind } from "./build-coordinator-support.js";
@@ -120,9 +121,28 @@ export async function completionAudit(
       contractOnlyTasks(runtime.stateDb, self.loadWaveTasks(runtime.stateDb)),
     );
 
+    // The general rules that can be read off the code. A broken one blocks and goes to the repair rounds.
+    // A rule check that cannot run finds nothing: it must not take the rest of the final check down with it.
+    const violations = await staticRuleViolations({ stateDb: runtime.stateDb, repo: runtime.workspaceDir, checkout: slotPath, head: integrationSha }).catch(() => []);
+    const ruleFindings = violations.map(
+      (violation) =>
+        makeFinding({
+          code: `rule:${violation.ruleId}`,
+          kind: "layer_a",
+          severity: "high",
+          ruleId: violation.ruleId,
+          filePath: violation.file,
+          lineStart: violation.line,
+          detail: `${violation.file}:${violation.line} (rule ${violation.ruleId}): ${violation.problem}`,
+          fixCostUnits: 1n,
+        }),
+    );
+    store.saveCheck(runId, { id: "B:rules", passed: ruleFindings.length === 0, llmTokens: 0, findings: ruleFindings });
+
     store.completeRun(runId, 0);
 
     const allFindings: ConfirmedFinding[] = [
+      ...ruleFindings,
       ...journeyFindings,
       ...layerA.findings,
       ...layerBResult.findings,

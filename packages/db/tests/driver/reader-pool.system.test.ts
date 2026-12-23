@@ -106,6 +106,19 @@ describe("worker reader pool", () => {
       }),
     ).rejects.toBeInstanceOf(AttachedDatabaseForbiddenError);
   });
+
+  it("opens again on the next read after a start that failed", async () => {
+    const temp = trackTemp();
+    const location = temp.file("later.db");
+    const pool = new ReaderPool({ location, role: "telemetry", size: 2, lazy: true });
+    closers.unshift(() => pool.close());
+    const read = () => pool.query({ sql: "SELECT 1 AS n", class: "export", timeoutMs: 2_000 });
+    await expect(read()).rejects.toThrow();
+
+    const writer = openDatabase({ location, role: "telemetry" });
+    closers.unshift(() => writer.close());
+    expect(await read()).toEqual([{ n: 1 }]);
+  });
 });
 
 function trackTemp() {

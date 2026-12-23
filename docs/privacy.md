@@ -1,8 +1,10 @@
 # Privacy notice
 
+Responsible: [owner name]. Contact: [contact address]. In effect from: [date].
+
 **DRAFT for the owner. Not legal advice, not yet published.** It describes what the code does as read on 2026-12-22. It
-was not checked by watching network traffic. Who is responsible, a contact address, and the legal basis and rights
-your users have are for the owner to add.
+was not checked by watching network traffic. The name of who is responsible, the contact address, and the legal basis and
+rights your users have are for the owner to add.
 
 ## The short version
 
@@ -52,6 +54,6 @@ Data already sent to a provider must be deleted with that provider.
 
 ## For the owner before publishing
 
-1. Add your name, a contact address and the date it takes effect.
+1. Fill in [owner name], [contact address] and [date] at the top.
 2. Decide whether the free OpenCode models stay on (`OPENCODE_DISABLE_FREE_MODELS=1` turns them off).
 3. Read the current terms of each provider listed, and have the notice reviewed.

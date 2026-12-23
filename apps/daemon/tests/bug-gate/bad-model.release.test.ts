@@ -58,6 +58,10 @@ const PLANNING: ReadonlyArray<readonly [string, (request: ModelRequest) => boole
   ["writing the tasks and checks", (request) => request.role === "featurePlanner" || request.role === "planner"],
 ];
 
+/** Says how the step ended when the bad model was never reached, so a failure in a long run names its cause. */
+const askedNote = (run: GateRun, end: object): string =>
+  `the bad model was asked; ended ${JSON.stringify(end).slice(0, 600)}; roles asked: ${[...new Set(run.requests.map((request) => request.role))].join(", ")}`;
+
 const only =
   (matches: (request: ModelRequest) => boolean, bad: (request: ModelRequest) => Said): Answer =>
   (request) =>
@@ -107,7 +111,7 @@ describe.each(KINDS)("a model that %s", (_kind, bad) => {
       await answerQuestions(run);
       const answers = await settled(run);
       const end = await planEnd(run, 240_000);
-      expect(run.requests.some(matches), "the bad model was asked").toBe(true);
+      expect(run.requests.some(matches), askedNote(run, end)).toBe(true);
       expect(await settled(run)).toBe(answers);
       expectOwnFileKept(run);
 
@@ -130,7 +134,7 @@ describe.each(KINDS)("a model that %s", (_kind, bad) => {
       const from = run.events.length;
       await approveAndStart(run);
       const end = await buildEnd(run, from, 480_000);
-      expect(run.requests.some((request) => request.role === "worker"), "the bad model was asked").toBe(true);
+      expect(run.requests.some((request) => request.role === "worker"), askedNote(run, end)).toBe(true);
       expect(end.status, end.message).not.toBe("completed");
       expectPlain(end.message);
       await waitFor("a stopped state", 30_000, async () => ((await snapshot(run)).project.phase === "building" ? undefined : true));

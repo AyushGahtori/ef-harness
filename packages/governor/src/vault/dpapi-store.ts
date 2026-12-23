@@ -190,6 +190,8 @@ function Save-DpapiCipher([string]$target, [string]$overflow, [byte[]]$cipher) {
   [IO.File]::WriteAllBytes($overflow, $cipher)
   try { Write-FilePointer $target $overflow } catch {
     if (-not (Test-StoreFull $_)) { throw }
+    # A read takes an existing entry before the file, so an older one would give back the previous key.
+    if ($null -ne [EfVaultNative]::ReadCred($target)) { [EfVaultNative]::DeleteCred($target) }
   }
 }
 [Console]::Out.WriteLine('{"ready":true}')
@@ -245,8 +247,7 @@ while ($true) {
       }
       'raw' {
         $bytes = [Convert]::FromBase64String([string]$req.cipherB64)
-        [EfVaultNative]::WriteCred($target, $bytes)
-        Remove-Overflow $overflow
+        Save-DpapiCipher $target $overflow $bytes
         [Console]::Out.WriteLine(('{"id":' + $id + ',"ok":true}'))
       }
       default { throw 'bad op' }
