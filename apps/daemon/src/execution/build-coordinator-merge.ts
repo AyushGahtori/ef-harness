@@ -394,7 +394,15 @@ export async function buildMergeRequest(
         checkoutPath: slot,
         spec,
       });
-      if (run.status !== "pass") checksPass = false;
+      if (run.status !== "pass") {
+        checksPass = false;
+        self.emit([
+          {
+            type: "build.feature_refused",
+            payload: { featureId, reason: "landing_check", checkId: spec.checkId, failure: run.failure, detail: run.detail },
+          },
+        ]);
+      }
     }
     if (!(await earlierFeaturesStillPass(self, runtime, git, sandbox, featureId, earlierDone))) checksPass = false;
     // Used like a person would, and held against the cross-cutting rules. Both only report here: a shared menu or

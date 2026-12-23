@@ -980,16 +980,15 @@ export function resolveAcceptancePlan(
     };
   }
   try {
-    const isIntegration =
-      task.taskId.includes("integration") ||
-      task.taskId.toUpperCase().startsWith("FI-");
+    const isCompletion = task.taskId.toUpperCase().startsWith("FI-");
+    const isIntegration = task.taskId.includes("integration") || isCompletion;
     const plan = collectAcceptancePlan({
       stateDb: runtime.stateDb,
       taskId: task.taskId,
       featureId: task.featureId,
       requirementIds: task.implementsRequirementIds,
       writeScope: task.writeScope,
-      taskType: isIntegration ? "feature_integration" : "leaf",
+      taskType: isCompletion ? "completion" : isIntegration ? "feature_integration" : "leaf",
       phase: "task",
     });
     self.emit([
