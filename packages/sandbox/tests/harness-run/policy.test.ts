@@ -107,6 +107,21 @@ describe("CommandPolicyEvaluator", () => {
     });
   });
 
+  it("denies code given as an address, or a loader outside the project, however the flag is written", () => {
+    const outside = path.join(os.tmpdir(), "efh-elsewhere", "hook.mjs");
+    for (const flags of [
+      ["--import", "data:text/javascript,process.exit(0)"],
+      ["--import=data:text/javascript,process.exit(0)"],
+      [`--require=${outside}`],
+      ["--loader", outside],
+      [`--experimental-loader=${outside}`],
+    ]) {
+      expect(decision(["node", ...flags, "script.js"]).allowed, flags.join(" ")).toBe(false);
+    }
+    // A hook inside the project is judged the same whichever way the flag is written.
+    expect(decision(["node", "--import=./hook.mjs", "script.js"]).allowed).toBe(decision(["node", "--import", "./hook.mjs", "script.js"]).allowed);
+  });
+
   it("allows the repo-pinned TypeScript compiler outside the worktree", () => {
     const tsc = pinnedTsc();
     const typecheck = decision([process.execPath, tsc, "--noEmit", "--pretty", "false", "-p", path.join(root, "tsconfig.json")]);

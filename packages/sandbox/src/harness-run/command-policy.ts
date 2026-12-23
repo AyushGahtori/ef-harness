@@ -396,14 +396,17 @@ function nodeAllowed(argv: readonly string[], worktreePath: string, cwd: string,
       index += 2;
       continue;
     }
-    if (arg === "-r" || arg === "--require" || arg === "--import") {
-      // A file: address is judged by the file it names, not read as a relative path.
-      const named = argv[index + 1];
+    const loader = /^(-r|--require|--import|--loader|--experimental-loader)(?:=([\s\S]*))?$/.exec(arg);
+    if (loader) {
+      // A file: address is judged by the file it names, not read as a relative path. Any other address (data:, node:)
+      // carries or fetches code that is no file of the project, so it is refused.
+      const named = loader[2] ?? argv[index + 1];
       const loaded = named?.startsWith("file:") ? fileUrlPath(named) : named;
+      if (loaded !== undefined && /^[a-z][a-z0-9+.-]+:/i.test(loaded)) return false;
       if (loaded !== undefined && !loaded.startsWith("-") && !pathInside(worktreePath, cwd, loaded) && !isTrusted(loaded)) {
         return false;
       }
-      index += 2;
+      index += loader[2] === undefined ? 2 : 1;
       continue;
     }
     if (arg === "--") {
