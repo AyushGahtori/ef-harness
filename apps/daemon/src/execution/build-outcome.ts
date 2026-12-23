@@ -17,6 +17,29 @@ const STEP_WORDS: Record<BuildStep, string> = {
   final_check: "during the final check",
 };
 
+/**
+ * Every task passed but the merge check refused a feature: which feature, which step, and what to do. `refused` maps a
+ * feature to the queue trace, whose first line names the failing check (`<step or feature>:<command or script>: ...`).
+ */
+export function mergeRefusedMessage(refused: Readonly<Record<string, string>>): string {
+  const [featureId, trace] = Object.entries(refused)[0] ?? ["", ""];
+  const lines = trace.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+  const first = lines[0] ?? "no reason was reported";
+  const script = /\bfeatures\/[\w./-]+\.(?:test|spec)\.[cm]?[jt]s\b/.exec(first)?.[0];
+  const named = /^(typecheck|lint|build|migrations|static-audit|combined:budget)\b/.exec(first)?.[1];
+  const step =
+    script !== undefined
+      ? `the script ${script}`
+      : named === undefined
+        ? "the merge"
+        : ({ "static-audit": "the safety scan", "combined:budget": "the time limit" }[named] ?? `the ${named} step`);
+  // The line that says what broke, not the stack around it.
+  const error = lines.find((line) => /^(?:[A-Za-z]*Error\b|error\b)/.test(line)) ?? first;
+  const others = Object.keys(refused).length - 1;
+  const more = others > 0 ? ` (and ${String(others)} more feature${others === 1 ? "" : "s"})` : "";
+  return `All tasks passed, but ${featureId}${more} could not be added to your app: ${step} failed. ${error.slice(0, 400)} Build again to retry it (finished tasks are kept), or ask in the chat to fix this error.`;
+}
+
 /** Called when the run returns a result. */
 export function settleBuild(self: BuildCoordinator, runtime: ActiveProjectRuntime, result: BuildRunResult): BuildRunResult {
   if (result.status === "failed") {

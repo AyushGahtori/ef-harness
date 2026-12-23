@@ -146,9 +146,10 @@ export function filesForTask(
           import { existsSync, readdirSync, readFileSync } from "node:fs";
           import { stripTypeScriptTypes } from "node:module";
           import path from "node:path";
-          const tscBin = path.resolve("node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+          // The compiler's own script, run by this Node: Node refuses to start a .cmd file without a shell.
+          const tscBin = path.resolve("node_modules", "typescript", "bin", "tsc");
           if (existsSync(tscBin)) {
-            const res = spawnSync(tscBin, ["--noEmit"], { stdio: "inherit" });
+            const res = spawnSync(process.execPath, [tscBin, "--noEmit"], { stdio: "inherit" });
             process.exit(res.status ?? 1);
           }
           // Without TypeScript installed types cannot be checked, but broken syntax still has to fail.

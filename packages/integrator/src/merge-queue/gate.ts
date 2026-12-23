@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +20,7 @@ import {
   type PinnedRunRequest,
   type PinnedRunResult,
 } from "@ef-harness/verifier";
+import { CHECK_IMPORT_HOOKS } from "../check-import-hooks.js";
 import { REGRESSION_BUDGET_MS } from "./constants.js";
 import { auditDiff, auditText, gitleaksOnRange, mergeDiff, scanSecrets } from "./audit.js";
 import { applyMigrationsFromScratch, lintMigrations, readMigrationFiles } from "./migrations.js";
@@ -61,6 +62,9 @@ export class CombinedRegressionGate {
   private readonly telemetryDir: string;
   private readonly ownsTelemetryDir: boolean;
   private readonly verifier: CleanVerifierRunner;
+  /** Preloaded into every feature script. Outside the worktree, so it never lands and a check cannot change it. */
+  private readonly hooksDir: string;
+  private readonly hooksFile: string;
 
   constructor(options: CombinedRegressionGateOptions = {}) {
     this.evidenceRoot = options.evidenceRoot ?? path.join(tmpdir(), "ef-mq-evidence");
@@ -72,8 +76,17 @@ export class CombinedRegressionGate {
       this.ownsTelemetryDir = true;
     }
     const telemetryDbPath = options.telemetryDbPath ?? path.join(this.telemetryDir, "telemetry.db");
+    this.hooksDir = mkdtempSync(path.join(tmpdir(), "ef-mq-hooks-"));
+    this.hooksFile = path.join(this.hooksDir, "check-import-hooks.cjs");
+    // `require` resolves from the worktree, as in the per-task checks, so the project's own TypeScript is found.
+    writeFileSync(
+      this.hooksFile,
+      `(function (require) {${CHECK_IMPORT_HOOKS}})(require("node:module").createRequire(require("node:path").join(process.cwd(), "package.json")));\n`,
+      "utf8",
+    );
     this.harness = new HarnessRunEngine({
       telemetryDbPath,
+      trustedNodeFiles: [this.hooksFile],
       ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
       // The default pool has two slots, so a single feature's two suite scripts (journey +
       // sealed/step-3b) saturate it and every other feature serialises behind them.
@@ -132,6 +145,7 @@ export class CombinedRegressionGate {
 
   close(): void {
     this.harness.close();
+    rmSync(this.hooksDir, { recursive: true, force: true });
     if (this.ownsTelemetryDir) {
       rmSync(this.telemetryDir, { recursive: true, force: true });
     }
@@ -231,7 +245,7 @@ export class CombinedRegressionGate {
     const started = Date.now();
     const scripts = packageScripts(worktree);
     if (scripts.typecheck) {
-      return this.commandStep("typecheck", worktree, scriptCommand(worktree, "typecheck"), started);
+      return this.scriptStep("typecheck", worktree, started);
     }
     const tsconfig = path.join(worktree, "tsconfig.json");
     const sources = walk(worktree).filter((file) => SOURCE_FILE.test(file));
@@ -269,13 +283,13 @@ export class CombinedRegressionGate {
       };
     }
     if (!packageScripts(worktree).lint) return okStep("lint", "", started);
-    return this.commandStep("lint", worktree, scriptCommand(worktree, "lint"), started);
+    return this.scriptStep("lint", worktree, started);
   }
 
   private async build(worktree: string): Promise<StepOutcome> {
     const started = Date.now();
     if (!packageScripts(worktree).build) return okStep("build", "no build script", started);
-    return this.commandStep("build", worktree, scriptCommand(worktree, "build"), started);
+    return this.scriptStep("build", worktree, started);
   }
 
   private migrations(worktree: string): StepOutcome {
@@ -307,7 +321,13 @@ export class CombinedRegressionGate {
       scripts.map(async (script) => {
         const owner = featureIdFromPath(script);
         if (owner) owners.add(owner);
-        const result = await this.runCommand(worktree, [process.execPath, "--experimental-strip-types", script]);
+        const result = await this.runCommand(worktree, [
+          process.execPath,
+          "--require",
+          this.hooksFile,
+          "--experimental-strip-types",
+          script,
+        ]);
         return { script, owner, result };
       }),
     );
@@ -385,6 +405,17 @@ export class CombinedRegressionGate {
     }
   }
 
+  /** The project's own script of that name; it stops at the first part that fails. */
+  private async scriptStep(step: string, worktree: string, started: number): Promise<StepOutcome> {
+    const traces: string[] = [];
+    for (const command of scriptCommands(worktree, step)) {
+      const outcome = await this.commandStep(step, worktree, command, started);
+      if (!outcome.step.ok) return outcome;
+      traces.push(outcome.step.trace);
+    }
+    return okStep(step, traces.join("\n"), started);
+  }
+
   private async commandStep(
     step: string,
     worktree: string,
@@ -454,13 +485,45 @@ function packageScripts(worktree: string): { readonly typecheck: boolean; readon
 }
 
 /**
- * A script that only runs a file of the project is started with this Node, as Phase 0 starts it: the Windows sandbox
- * cannot reach a package manager installed in the person's own folders.
+ * A script made of `node file` and installed tools (`tsc -b && vite build`) is started with this Node, one part at a
+ * time: under the Windows guard the PATH holds only the system folder, so neither pnpm nor npm is found. Any other
+ * script still goes through pnpm.
  */
-function scriptCommand(worktree: string, name: string): readonly string[] {
+function scriptCommands(worktree: string, name: string): readonly (readonly string[])[] {
   const parsed = JSON.parse(readFileSync(path.join(worktree, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
-  const own = /^node ([\w./-]+\.(?:mjs|cjs|js))$/.exec(String(parsed.scripts?.[name] ?? ""))?.[1];
-  return own === undefined ? ["pnpm", "run", name] : [process.execPath, own];
+  const scripts = parsed.scripts ?? {};
+  const viaManager = [["pnpm", "run", name]];
+  if (scripts[`pre${name}`] !== undefined || scripts[`post${name}`] !== undefined) return viaManager;
+  const commands: (readonly string[])[] = [];
+  for (const part of String(scripts[name] ?? "").split("&&")) {
+    const words = part.trim().split(/ +/);
+    const [tool = "", ...args] = words;
+    // No quotes, variables, pipes or redirects: those need a real shell.
+    if (!words.every((word) => /^[\w.:=/@-]+$/.test(word))) return viaManager;
+    if (tool === "node" && /^[\w./-]+\.(?:mjs|cjs|js)$/.test(args[0] ?? "")) {
+      commands.push([process.execPath, ...args]);
+      continue;
+    }
+    const entry = installedBin(worktree, tool);
+    if (entry === null) return viaManager;
+    commands.push([process.execPath, entry, ...args]);
+  }
+  return commands;
+}
+
+/** The script behind `node_modules/.bin/<tool>`, for the tools whose package is known by that name. */
+function installedBin(worktree: string, tool: string): string | null {
+  if (!/^[a-z][\w-]*$/.test(tool)) return null;
+  const folder = path.join(worktree, "node_modules", tool === "tsc" ? "typescript" : tool);
+  try {
+    const { bin } = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")) as { bin?: Record<string, string> | string };
+    const relative = typeof bin === "string" ? bin : bin?.[tool];
+    if (relative === undefined) return null;
+    const file = path.join(folder, relative);
+    return existsSync(file) ? file : null;
+  } catch {
+    return null;
+  }
 }
 
 function tscBinary(): { readonly command: string; readonly prefix: readonly string[] } | null {

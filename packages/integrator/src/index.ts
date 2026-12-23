@@ -159,6 +159,7 @@ export {
   ProjectMergeQueue,
   RemoteLeaseGuard,
 } from "./merge-queue/index.js";
+export { CHECK_IMPORT_HOOKS } from "./check-import-hooks.js";
 export type {
   DrainReport,
   LandedFeature,

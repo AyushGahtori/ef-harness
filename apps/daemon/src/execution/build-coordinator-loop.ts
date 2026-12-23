@@ -40,6 +40,7 @@ import { plannedWorkerModel } from "./build-swarm-signals.js";
 import { repairPlanUnitChecks } from "./acceptance-checks.js";
 import { repairAuditFindings } from "./audit-repair.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys } from "./journey-check.js";
+import { mergeRefusedMessage } from "./build-outcome.js";
 
 /** Attempt refs whose feature has not landed stay. Everything else is residue from a landed feature. */
 function attemptRefsToKeep(
@@ -611,6 +612,8 @@ async function runClaimedBuild(
             ? "Build stopped cleanly."
             : blockingAuditFindings > 0
               ? `Build failed final audit (${blockingAuditFindings} unwaived critical/high finding(s)).`
+              : failedTaskIds.length === 0 && Object.keys(unlandedFeatures).length > 0
+              ? mergeRefusedMessage(unlandedFeatures)
               : `Build finished with ${failedTaskIds.length} failed task(s). Build again with a stronger model for them (/build L1=<model> L2=<model> L3=<model>), or ask in the chat to leave them out.`,
   };
   self.lastRunResult = summary;

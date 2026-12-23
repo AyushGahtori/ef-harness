@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ProjectStateDb, SqlValue } from "@ef-harness/db";
 import { FeaturePlanDatabase, HiddenCheckPoolStore } from "@ef-harness/planner";
 import { runUiCheck, type BrowserCheckOutcome } from "./browser-check.js";
-import { CHECK_IMPORT_HOOKS } from "./check-import-hooks.js";
+import { CHECK_IMPORT_HOOKS } from "@ef-harness/integrator";
 import {
   HarnessRunEngine,
   LocalArtifactManager,

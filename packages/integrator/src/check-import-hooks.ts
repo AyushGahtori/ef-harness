@@ -1,7 +1,8 @@
 /**
  * Generated apps are written for bundlers, and a check runs them in plain Node. This source goes in front of the check
  * driver and teaches Node, for that one process: extensionless and folder imports, a ".js" name for a ".ts" file,
- * tsconfig path aliases, TypeScript and JSX, and imports of styles, images and JSON. Nothing is written to disk.
+ * tsconfig path aliases, TypeScript and JSX, and imports of styles, images and JSON. Nothing is written into the
+ * checkout. The per-task checks put it in front of their driver; the merge gate preloads it for each feature script.
  */
 export const CHECK_IMPORT_HOOKS = String.raw`
 (function teachWebImports() {
