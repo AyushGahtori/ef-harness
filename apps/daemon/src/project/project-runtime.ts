@@ -245,6 +245,8 @@ interface InternalProjectHandle {
  * `DiscoverySessionManager`, pipeline phase, question card, and chat turn log.
  */
 export class ProjectRuntimeManager {
+  /** Set once shutdown begins: a reply cut off now stays open, and the next start answers it properly. */
+  private leavingRepliesOpen = false;
   private readonly profileDir: string;
   private readonly appVersion: string;
   private readonly now: () => number;
@@ -732,12 +734,18 @@ export class ProjectRuntimeManager {
    * exist yet, it is inserted already finished. Safe to call again with the same op id: the row is rewritten,
    * never duplicated.
    */
+  leaveOpenRepliesForNextStart(): void {
+    this.leavingRepliesOpen = true;
+  }
+
   completeAssistantTurn(opId: string, input: CompleteAssistantTurnInput): PersistedChatTurn {
     const handle = this.requireActiveHandle();
     const id = assistantTurnId(opId);
     const status = input.status ?? "complete";
     const cardJson = input.card !== undefined && input.card !== null ? JSON.stringify(input.card) : null;
     const existing = readTurnByOp(handle.stateDb, opId, "assistant");
+    // Cancelled calls fall back to canned text during shutdown; saving it would end the turn for good.
+    if (this.leavingRepliesOpen && existing?.status === "streaming") return existing;
     let metaJson: string | null;
     if (input.meta !== undefined && input.meta !== null) {
       // Live thinking was only a checkpoint; the finished turn keeps what the caller says it is.

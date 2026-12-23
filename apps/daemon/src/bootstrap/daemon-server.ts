@@ -1134,6 +1134,7 @@ export class HarnessDaemon {
     for (const conn of [...this.clients]) this.drop(conn);
     this.hostBridge.dispose();
     // Model calls still in flight (planning, discovery, any stage) are aborted first, so no run keeps planning after a stop.
+    this.projectRuntime?.leaveOpenRepliesForNextStart();
     this.modelGateway?.abortAllInFlight("daemon shutdown");
     // Every project's pipeline and build stops, not only the foreground one.
     const contexts = this.contexts;
