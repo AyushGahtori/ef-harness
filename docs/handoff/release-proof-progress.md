@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–20 completed; file 21 is running.
+Last update: files 1–30 completed; file 31 is running.
 
 ## Done
 
@@ -24,6 +24,16 @@ Last update: files 1–20 completed; file 21 is running.
 18. PASS — apps/daemon/tests/execution/layer-b-browser-audit.release.test.ts (57.2s)
 19. PASS — apps/daemon/tests/execution/m4-worker-loop-adapters-pacing.release.test.ts (148.6s)
 20. PASS — apps/daemon/tests/execution/m6-investigations-sandbox.release.test.ts (75.7s)
+21. PASS — apps/daemon/tests/execution/merge-agent.release.test.ts (264.6s)
+22. FAIL — apps/daemon/tests/execution/new-dependency-mid-task.release.test.ts (125.0s, 1 passed/1 failed)
+23. PASS — apps/daemon/tests/execution/preview-from-project-yaml.release.test.ts (55.8s)
+24. PASS — apps/daemon/tests/execution/project-setup.release.test.ts (113.5s)
+25. PASS — apps/daemon/tests/execution/sandbox-network-guard.release.test.ts (75.6s)
+26. PASS — apps/daemon/tests/execution/subscription-build.release.test.ts (79.3s)
+27. PASS — apps/daemon/tests/execution/wiring-agent.release.test.ts (46.5s)
+28. PASS — apps/daemon/tests/execution/worktree-isolation-host.release.test.ts (21.5s)
+29. PASS — apps/daemon/tests/host/host-bridge-and-gateway.release.test.ts (12.8s)
+30. PASS — apps/daemon/tests/pipeline/arch-and-plan.release.test.ts (39.9s)
 
 ## Failure groups so far
 
@@ -31,12 +41,13 @@ Last update: files 1–20 completed; file 21 is running.
 - B out of date: 0 confirmed
 - C missing service, tool, or account: 0
 - D time limit only: 0
-- Pending solo reruns: 2 files, both failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. Rerun each file alone after the sequential sweep, then update and verify the shared fixture if confirmed.
-- Not run: 132 of 152 included files (3 of 155 source files excluded as requested)
+- Pending solo reruns: 3 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. Rerun each file alone after the sequential sweep before classification.
+- Counts through 30: 27 pass, 3 fail, 0 not run so far.
+- Not run: 122 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 21, `apps/daemon/tests/execution/merge-agent.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 31, `apps/daemon/tests/pipeline/architecture-stage-deferred-scope.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
