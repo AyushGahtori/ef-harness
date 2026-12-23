@@ -1,6 +1,6 @@
 # Release proof progress
 
-Last update: files 1–40 completed; file 41 is running.
+Last update: files 1–50 completed; file 51 is running.
 
 ## Done
 
@@ -44,6 +44,16 @@ Last update: files 1–40 completed; file 41 is running.
 38. PASS — apps/daemon/tests/pipeline/offline-stream-retry.release.test.ts (15.9s)
 39. PASS — apps/daemon/tests/pipeline/pipeline-activity.release.test.ts (31.4s)
 40. PASS — apps/daemon/tests/pipeline/plan-only.release.test.ts (32.8s)
+41. PASS — apps/daemon/tests/pipeline/planning-activity.release.test.ts (21.9s)
+42. PASS — apps/daemon/tests/pipeline/planning-feature-model.fallback-policy.release.test.ts (27.7s)
+43. PASS — apps/daemon/tests/pipeline/planning-gate-repair.release.test.ts (27.4s)
+44. PASS — apps/daemon/tests/pipeline/planning-stall-cancel.release.test.ts (19.8s)
+45. PASS — apps/daemon/tests/pipeline/planning-wave-architecture.release.test.ts (20.7s)
+46. PASS — apps/daemon/tests/pipeline/spec-and-research.release.test.ts (25.0s)
+47. FAIL — apps/daemon/tests/pipeline/task-author-sessions.release.test.ts (24.0s, 2 passed/3 failed)
+48. PASS — apps/daemon/tests/pipeline/wave-architecture-duplicate-ids.release.test.ts (15.3s)
+49. PASS — apps/daemon/tests/preview/preview.release.test.ts (126.4s)
+50. PASS — apps/daemon/tests/rpc/combination-handlers.release.test.ts (10.1s)
 
 ## Failure groups so far
 
@@ -51,13 +61,13 @@ Last update: files 1–40 completed; file 41 is running.
 - B out of date: 0 confirmed
 - C missing service, tool, or account: 0
 - D time limit only: 0
-- Pending solo reruns: 3 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. Rerun each file alone after the sequential sweep before classification.
-- Counts through 40: 37 pass, 3 fail, 0 not run so far.
-- Not run: 112 of 152 included files (3 of 155 source files excluded as requested)
+- Pending solo reruns: 4 files. Files 15 and 16 failed because the fake OpenCode ACP fixture rejected `openai/gpt-6-sol` as unknown. Commit `1fb7ad25` added that model to the product catalog; the fixture still lists only older models. File 22 failed on the existing-manifest variant with `Cannot find package 'greet'` in the verification worktree; the new-project variant passed. File 47 failed three assertions about task-author model output and caching. Rerun each file alone after the sequential sweep before classification.
+- Counts through 50: 46 pass, 4 fail, 0 not run so far.
+- Not run: 102 of 152 included files (3 of 155 source files excluded as requested)
 
 ## Current work
 
-File 41, `apps/daemon/tests/pipeline/planning-activity.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
+File 51, `apps/daemon/tests/rpc/human-fix-rpc-pass.release.test.ts`, is running. The 484.8-second brownfield pass and 270.4-second build-flow pass are slow passes, not timeouts. `VaultSvc` was running when the Windows service check in file 15 executed.
 
 ## Questions for the lead
 
