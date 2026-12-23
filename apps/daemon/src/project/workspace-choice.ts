@@ -88,6 +88,14 @@ export function sameFolder(left: string, right: string): boolean {
   }
 }
 
+/** A `\\\\server\\share` address. npm and pnpm scripts cannot run in one (they start in the Windows folder instead). */
+export function isNetworkAddress(folder: string): boolean {
+  return /^\\\\(?![?.]\\)/.test(folder) || /^\/\/[^/?.]/.test(folder);
+}
+
+export const NETWORK_ADDRESS_REFUSED =
+  "EF cannot build in a network address (one that starts with \\\\). Copy the project into a folder on this PC, for example in Documents, or give the share a drive letter and open it from there.";
+
 /** Windows system directories are not a place to create a project subfolder. */
 function isSystemFolder(folder: string): boolean {
   if (process.platform !== "win32") return false;

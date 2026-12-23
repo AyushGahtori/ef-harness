@@ -124,12 +124,14 @@ export function PlanControls({ view, onCommand }: PlanControlsProps) {
         ) : (
           <>
             <p className="ef-muted-line">
-              Finished: {done.length > 0 ? done.map(stageName).join(", ") : "nothing yet"}. Next: {stageName(next)}.
+              Finished: {done.length > 0 ? done.map(stageName).join(", ") : "nothing yet"}.{view.projectInfo?.phase === "complete" ? " The app is built." : ` Next: ${stageName(next)}.`}
             </p>
             <div className="ef-setting">
-              <ActionButton view={view} command={control("resume.run")} onCommand={onCommand} disabled={busy} title={busy ? "Something is still running" : ""}>
-                Continue at {stageName(next)}
-              </ActionButton>
+              {view.projectInfo?.phase === "complete" ? null : (
+                <ActionButton view={view} command={control("resume.run")} onCommand={onCommand} disabled={busy} title={busy ? "Something is still running" : ""}>
+                  Continue at {stageName(next)}
+                </ActionButton>
+              )}
               {done.length > 0 ? (
                 <label>
                   <span>Or redo from</span>

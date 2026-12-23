@@ -51,11 +51,11 @@ function planLine(file: string): string {
   try {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
-      const row = db.prepare("SELECT value FROM meta WHERE key = 'pipeline_plan'").get() as { value?: string } | undefined;
+      const row = db.prepare("SELECT value FROM meta WHERE key = 'pipeline_plan_snapshot'").get() as { value?: string } | undefined;
       if (!row?.value) return "no plan yet";
       const plan = JSON.parse(row.value) as { status?: string; tasks?: unknown[] };
       const tasks = plan.tasks?.length ?? 0;
-      const state = plan.status === "plan_preview" || plan.status === "approved" ? "plan ready" : `plan ${String(plan.status ?? "unknown").replaceAll("_", " ")}`;
+      const state = plan.status === "ready" ? "plan ready" : `plan ${String(plan.status ?? "unknown").replaceAll("_", " ")}`;
       return tasks > 0 ? `${state}, ${String(tasks)} tasks` : state;
     } finally {
       db.close();

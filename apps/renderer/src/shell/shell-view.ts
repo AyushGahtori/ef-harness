@@ -7,6 +7,7 @@ import { CollapsibleInspectorShell } from "./inspector.js";
 import { LiveActivityPanel } from "./live-activity-panel.js";
 import { liveStageLabel } from "./live-activity-state.js";
 import { CollapsibleLeftRail } from "./left-rail.js";
+import { BUILD_LATER, PLAN_ONLY_TEXT } from "./run-status.js";
 import { FixedTopBar } from "./top-bar.js";
 import type {
   ChosenForYouEntry,
@@ -63,7 +64,8 @@ function renderProjectBar(model: ShellViewModel): ReactNode {
   const info = model.projectInfo;
   const projectTitle = info?.title ?? model.project.name;
   const workspaceDir = info?.workspaceDir ?? "";
-  const phaseLabel = info?.phase ?? model.discovery?.phase ?? model.phase;
+  const phase = info?.phase ?? model.discovery?.phase ?? model.phase;
+  const phaseLabel = phase !== "plan_preview" ? phase.replaceAll("_", " ") : model.discovery?.planOnly ? PLAN_ONLY_TEXT : "plan ready";
   const providerLabel = model.models?.activeProvider ?? "unconfigured";
 
   return h(
@@ -221,11 +223,13 @@ function renderDiscoveryWorkspace(
           h(
             "div",
             {},
-            h("strong", {}, "All planning, architecture, and task files are ready."),
+            h("strong", {}, discovery.planOnly ? PLAN_ONLY_TEXT : "All planning, architecture, and task files are ready."),
             h(
               "span",
               {},
-              ` (${String(preview.taskCount)} tasks prepared). Coding will not start without your permission.`,
+              discovery.planOnly
+                ? ` (${String(preview.taskCount)} tasks planned).`
+                : ` (${String(preview.taskCount)} tasks prepared). Coding will not start without your permission.`,
             ),
           ),
           needsSandboxOptIn
@@ -269,9 +273,9 @@ function renderDiscoveryWorkspace(
                 type: "button",
                 "data-command": "plan-approve-start",
                 disabled: model.buildStartEnabled && !needsSandboxOptIn ? undefined : true,
-                "aria-label": "Approve and Start Build",
+                "aria-label": discovery.planOnly ? BUILD_LATER : "Approve and Start Build",
               },
-              "Approve & Start Build",
+              discovery.planOnly ? BUILD_LATER : "Start build",
             ),
             h("p", { "data-start-consent": "true" }, START_CONSENT),
             h(
@@ -292,6 +296,8 @@ function renderDiscoveryWorkspace(
       : showIdleActions
         ? renderIdleDiscoveryActions(discovery)
         : null,
+    renderPlanChanges(discovery),
+    renderTakenFromText(model, discovery),
     renderChosenForYouSection(model, discovery.chosenForYou),
   );
 }
@@ -631,6 +637,74 @@ function renderQuestionCard(
   );
 }
 
+function renderPlanChanges(discovery: DiscoverySnapshotSection): ReactNode {
+  const changes = discovery.planChanges ?? [];
+  if (changes.length === 0) return null;
+  return h(
+    "section",
+    { "aria-label": "Your changes to the plan", "data-component": "plan-changes" },
+    h("strong", {}, "Your changes to the plan"),
+    h("ul", {}, ...changes.map((change) => h("li", { key: change.id }, `${change.text} (${change.state})`))),
+  );
+}
+
+/** Changed the same way as a choice made for the person: the same form, the same `discovery.answer`. */
+function renderTakenFromText(model: ShellViewModel, discovery: DiscoverySnapshotSection): ReactNode {
+  const entries = discovery.takenFromText ?? [];
+  if (entries.length === 0) return null;
+  return h(
+    "section",
+    { "aria-label": "Taken from your text", "data-component": "taken-from-text" },
+    h("strong", {}, "Taken from your text"),
+    h(
+      "ul",
+      {},
+      ...entries.map((entry) =>
+        h(
+          "li",
+          { key: entry.decisionId, "data-criterion-id": entry.criterionId },
+          h("span", {}, `${entry.criterionLabel}: ${entry.value}`),
+          h("details", {}, h("summary", {}, `From ${entry.from}: show the words`), h("blockquote", {}, entry.quote)),
+          h(
+            "button",
+            {
+              type: "button",
+              "data-command": `discovery-override:${encodeURIComponent(entry.criterionId)}`,
+              "aria-label": `Change ${entry.criterionLabel}`,
+            },
+            "Change",
+          ),
+          model.overrideCriterionId === entry.criterionId ? renderOverrideForm(model, entry) : null,
+        ),
+      ),
+    ),
+  );
+}
+
+function renderOverrideForm(model: ShellViewModel, entry: { readonly criterionId: string; readonly criterionLabel: string }): ReactNode {
+  return h(
+    "form",
+    {
+      "data-zone": "discovery-override-form",
+      "data-criterion-id": entry.criterionId,
+      "aria-label": `Change ${entry.criterionLabel}`,
+    },
+    h("input", {
+      id: "discovery-override-input",
+      type: "text",
+      "aria-label": `New answer for ${entry.criterionLabel}`,
+      placeholder: "Type your answer",
+      defaultValue: model.overrideDraft,
+    }),
+    h(
+      "button",
+      { type: "button", "data-command": `discovery-override-submit:${encodeURIComponent(entry.criterionId)}` },
+      "Save answer",
+    ),
+    h("button", { type: "button", "data-command": "discovery-override-cancel" }, "Cancel"),
+  );
+}
+
 function renderChosenForYouSection(
   model: ShellViewModel,
   entries: readonly ChosenForYouEntry[],
@@ -673,7 +747,7 @@ function renderChosenForYouSection(
                   "data-basis": entry.basis,
                 },
                 h("strong", {}, `${entry.criterionLabel}: ${entry.value}`),
-                h("span", { "data-role": "chosen-basis" }, ` [${entry.basis}]`),
+                h("span", { "data-role": "chosen-basis" }, entry.basis === "delegated" ? " (you asked EF to choose)" : " (the usual choice)"),
                 h("p", { "data-role": "chosen-rationale" }, entry.rationale),
                 entry.limits && entry.limits.length > 0
                   ? h("p", { "data-role": "chosen-limits" }, `Limits: ${entry.limits.join("; ")}`)

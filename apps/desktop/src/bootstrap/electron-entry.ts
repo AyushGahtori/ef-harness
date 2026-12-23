@@ -1,4 +1,5 @@
 
+import { sanitizePipeUser } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -38,7 +39,7 @@ function numberEnv(value: string | undefined, fallback: number): number {
 
 const root = repositoryRoot(path.dirname(fileURLToPath(import.meta.url)));
 const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
-const user = os.userInfo().username.replace(/[^A-Za-z0-9._-]/g, "_") || "user";
+const user = sanitizePipeUser(os.userInfo().username);
 const surface = process.env.EF_HARNESS_SURFACE === "m1" ? "m1" : "shell";
 const profileDir = text(process.env.EF_HARNESS_PROFILE, path.join(local, "EFHarness"));
 const viewerRoot =

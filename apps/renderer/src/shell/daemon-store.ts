@@ -408,10 +408,13 @@ export class DaemonStore {
     // Button states belong to this window, so a fresh snapshot must not clear a press still in progress.
     const actions = this.viewState?.actions ?? {};
     const link = this.viewState?.link;
+    // What a panel read for itself is not in a snapshot, and the panel does not ask twice. Each reply names its project.
+    const replies = this.viewState?.replies;
     this.viewState = cloneSnapshot(snapshot);
     this.viewState = {
       ...this.viewState,
       actions,
+      ...(replies ? { replies } : {}),
       ...(link ? { link } : {}),
       liveActivity: snapshot.liveActivity
         ? parseLiveActivity(snapshot.liveActivity, previous)
@@ -1082,6 +1085,9 @@ function cloneDiscovery(discovery: DiscoverySnapshotSection | null | undefined):
           })),
         }
       : null,
+    ...(discovery.takenFromText ? { takenFromText: discovery.takenFromText.map((entry) => ({ ...entry })) } : {}),
+    ...(discovery.planChanges ? { planChanges: discovery.planChanges.map((entry) => ({ ...entry })) } : {}),
+    ...(discovery.planOnly ? { planOnly: true } : {}),
     chosenForYou: discovery.chosenForYou.map((entry) => ({
       ...entry,
       ...(entry.limits ? { limits: [...entry.limits] } : {}),

@@ -41,14 +41,14 @@ export class BrittleLocatorError extends Error {
 }
 
 /**
- * Chromium is not installed. Surfaces `HumanStepRequired('install_playwright_chromium')`
+ * Chromium is not installed. Surfaces `HumanStepRequired` with what to do
  * instead of an opaque browser stack.
  */
 export class HumanStepRequired extends Error {
   readonly code: "install_playwright_chromium";
 
   constructor(code: "install_playwright_chromium") {
-    super(`HumanStepRequired('${code}')`);
+    super("The browser EF uses to check screens is not installed. Run npx playwright install chromium in a terminal, then try again.");
     this.name = "HumanStepRequired";
     this.code = code;
   }

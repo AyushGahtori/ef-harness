@@ -3,11 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildStampForEntry } from "../../../../packages/ipc/src/transport/build-stamp.mjs";
-import { pipePathForProfile } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
+import { pipePathForProfile, sanitizePipeUser } from "../../../../packages/ipc/src/transport/pipe-name.mjs";
 
 export function sanitizeUser(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9._-]/g, "_");
-  return cleaned.length > 0 ? cleaned : "user";
+  return sanitizePipeUser(name);
 }
 
 /** `\\.\pipe\efharness-<user>` — one pipe per Windows user. */

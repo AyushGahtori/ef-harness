@@ -1,7 +1,7 @@
 // covers: AREA-LIFE — S4, S5: one unhandled error does not stop the backend, and newer data is named as such
 import { describe, expect, it } from "vitest";
 import { GlobalSchemaVersionError } from "../../../../packages/db/src/auxiliary-dbs/errors.js";
-import { REJECTION_LIMIT_PER_MINUTE, rejectionStopsDaemon } from "../../src/bootstrap/harnessd-main.js";
+import { isFailedSpawnPipeError, REJECTION_LIMIT_PER_MINUTE, rejectionStopsDaemon } from "../../src/bootstrap/harnessd-main.js";
 
 describe("an error nobody handled", () => {
   it("does not stop the backend once, and does when there is a flood or the database is damaged", () => {
@@ -19,5 +19,13 @@ describe("data from a newer EF", () => {
   it("says to update this copy", () => {
     expect(new GlobalSchemaVersionError(4, 2).message).toContain("made by a newer EF");
     expect(new GlobalSchemaVersionError(0, 2).message).not.toContain("newer EF");
+  });
+});
+
+describe("a program that could not start", () => {
+  it("does not stop the backend through its output pipe", () => {
+    expect(isFailedSpawnPipeError(Object.assign(new Error("read ENOTCONN"), { code: "ENOTCONN", syscall: "read" }))).toBe(true);
+    expect(isFailedSpawnPipeError(new Error("read ENOTCONN"))).toBe(false);
+    expect(isFailedSpawnPipeError(Object.assign(new Error("x"), { code: "ENOENT", syscall: "read" }))).toBe(false);
   });
 });

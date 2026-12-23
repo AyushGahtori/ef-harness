@@ -129,6 +129,7 @@ export class SingleAppShell {
   private readonly opIdSalt = Math.random().toString(36).slice(2, 8);
   private tabScratch = emptyTabScratch();
   private connection: ConnectionState = "live";
+  private snapshotAnswered = false;
   private lastUpdateAtMs: number | null = null;
   private themePreference: ThemePreference;
   private focusMode: boolean;
@@ -256,11 +257,33 @@ export class SingleAppShell {
           if (event.type === "pipeline.plan_preview" && this.connection === "live") {
             this.requestPlanRpc("plan.get", {});
           }
+          // Answers read from the owner's text, plan changes and "plan only" come only with a snapshot.
+          const payload = event.payload as { status?: unknown; active?: unknown } | null | undefined;
+          if (
+            this.connection === "live" &&
+            (event.type === "pipeline.plan_preview" ||
+              (event.type === "pipeline.stage" && payload?.status === "started") ||
+              (event.type === "discovery.activity" && payload?.active === false))
+          ) {
+            this.stream.requestSnapshot();
+          }
         },
         onDisconnect: () => {
           this.connection = "reconnecting";
           this.actions.failAll("Connection lost. Check the result after it reconnects, then press again.");
           this.store.setLink({ offline: true, lastUpdateAtMs: this.lastUpdateAtMs });
+          this.refresh();
+        },
+        onSnapshotRefused: (message) => {
+          this.connection = "live";
+          this.snapshotAnswered = true;
+          // Having no project open is not a problem to report; anything else is.
+          const problem = /^No project is open/.test(message)
+            ? null
+            : /^Unknown project/.test(message)
+              ? "It was removed from EF. Open its folder again to start over."
+              : message;
+          this.store.setLink({ offline: false, lastUpdateAtMs: this.lastUpdateAtMs, problem });
           this.refresh();
         },
         onResyncRequired: () => {
@@ -269,11 +292,12 @@ export class SingleAppShell {
         },
         onSnapshot: (snapshot) => {
           this.connection = "live";
+          this.snapshotAnswered = true;
           const fromDaemon = composerLinesFromInbox(snapshot.inbox);
           if (fromDaemon.length > 0) this.chatLines = fromDaemon;
           this.store.hydrate(snapshot);
           this.lastUpdateAtMs = Date.now();
-          if (this.store.view().link?.offline) this.store.setLink({ offline: false, lastUpdateAtMs: this.lastUpdateAtMs });
+          if (this.store.view().link?.offline || this.store.view().link?.problem) this.store.setLink({ offline: false, lastUpdateAtMs: this.lastUpdateAtMs });
           if (fromDaemon.length === 0 && this.chatLines.length > 0) this.publishChat();
         },
       },
@@ -288,6 +312,13 @@ export class SingleAppShell {
     });
     this.context = new ShellLayoutContext(this);
     this.refresh();
+  }
+
+  /** Connected with no project on screen: worth asking again once harnessd has one. */
+  needsSnapshot(): boolean {
+    const view = this.store.view();
+    // Before the first answer a snapshot is already on its way.
+    return this.snapshotAnswered && this.connection === "live" && (!view.projectInfo || Boolean(view.link?.problem));
   }
 
   renderHtml(): string {
@@ -1157,7 +1188,7 @@ export class SingleAppShell {
       }
       this.planMessage =
         record.unsandboxedOptIn === true
-          ? "Unsandboxed execution enabled for this project. You can now Approve & Start Build."
+          ? "Unsandboxed execution enabled for this project. You can now Start build."
           : "Sandbox preference updated.";
       this.refresh();
       return;
@@ -1222,7 +1253,8 @@ export class SingleAppShell {
       method,
       // Unique per window load: harnessd stores op ids, so a counter that restarts with the page would collide.
       op_id: `plan-${this.opIdSalt}-${String(id)}`,
-      params: { project: this.viewModel().project.id, ...params },
+      // harnessd takes no `project` key on a discovery call; the live port names the project itself.
+      params: method.startsWith("discovery.") ? params : { project: this.viewModel().project.id, ...params },
     } as unknown as Parameters<PreloadMessagePort["postMessage"]>[0]);
     return id;
   }
@@ -1559,7 +1591,8 @@ export class SingleAppShell {
       this.refresh();
       return true;
     }
-    const prompt = `Override ${criterionId}: let me specify this choice myself.`;
+    const label = this.store.view().discovery?.chosenForYou.find((entry) => entry.criterionId === criterionId)?.criterionLabel;
+    const prompt = `Override ${label ?? "this choice"}: let me specify it myself.`;
     this.keyRpcId += 1;
     const id = this.keyRpcId;
     this.client.postMessage({

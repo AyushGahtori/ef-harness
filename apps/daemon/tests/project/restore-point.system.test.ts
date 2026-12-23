@@ -11,7 +11,7 @@ function write(dbPath: string, note: string, tasks: number): void {
   const db = new DatabaseSync(dbPath);
   db.exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)");
   db.prepare("INSERT OR REPLACE INTO meta VALUES ('note', ?)").run(note);
-  db.prepare("INSERT OR REPLACE INTO meta VALUES ('pipeline_plan', ?)").run(JSON.stringify({ status: "plan_preview", tasks: Array(tasks).fill({}) }));
+  db.prepare("INSERT OR REPLACE INTO meta VALUES ('pipeline_plan_snapshot', ?)").run(JSON.stringify({ status: "ready", tasks: Array(tasks).fill({}) }));
   db.close();
 }
 

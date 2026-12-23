@@ -319,7 +319,7 @@ class TrackedStatement implements SqliteStatement {
  */
 function explainReadOnly(error: unknown): unknown {
   if (error instanceof Error && /^attempt to write a readonly database/i.test(error.message)) {
-    error.message = `This project cannot be saved to right now: another EF window has it open, or its file is write-protected. Close the other window, then try again. (${error.message})`;
+    error.message = `This project cannot be saved to right now: another EF window has it open, or its file is read-only. Close the other window, or remove the read-only setting, then try again. (${error.message})`;
   }
   return error;
 }

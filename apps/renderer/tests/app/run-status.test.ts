@@ -24,6 +24,11 @@ describe("run status", () => {
     expect(label({ plan: rejected, projectInfo: project("research") })).toBe("Planning failed");
     expect(label({ work: { ...idle, lastBuild: "failed" }, projectInfo: project("building") })).toBe("Build failed");
     expect(label({ projectInfo: project("paused") })).toBe("Paused");
+    // /pause and /stop pressed before any build leave their flags behind; they say nothing about a plan.
+    const early = { paused: true, stopped: true, activeSessions: [] } as unknown as NonNullable<DaemonSnapshot["runtime"]>;
+    expect(label({ projectInfo: project("plan_preview"), runtime: early })).not.toBe("Paused");
+    expect(label({ projectInfo: project("discovering"), runtime: early })).toBe("Not started");
+    expect(label({ projectInfo: project("complete"), runtime: early })).toBe("Build complete");
     expect(label({ projectInfo: project("research"), work: { ...idle, planning: true } })).toBe("Planning");
     expect(label({ projectInfo: project("building"), work: { ...idle, building: true } })).toBe("Building");
     expect(label({ projectInfo: project("verifying"), work: { ...idle, building: true } })).toBe("Checking");

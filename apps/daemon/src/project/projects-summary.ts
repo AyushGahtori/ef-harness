@@ -12,6 +12,7 @@ export interface ProjectSummaryRow {
   readonly title: string;
   readonly workspaceDir: string;
   readonly status: string;
+  readonly folderMissing?: boolean;
   /** The pipeline phase, or null when the project has no `state.db` yet. */
   readonly phase: string | null;
   readonly open: boolean;
@@ -124,7 +125,20 @@ export function summarizeProjects(input: SummarizeProjectsInput): ProjectSummary
     }
     rows.push(row);
   }
+  // Asked on every read, never cached: the person can delete or move a folder at any time.
+  for (const [index, row] of rows.entries()) rows[index] = asOnDisk(row);
   return rows.sort((left, right) => (right.lastActivityAt ?? 0) - (left.lastActivityAt ?? 0));
+}
+
+/** The registry keeps paths in lower case; a person knows theirs as it is written on disk. */
+function asOnDisk(row: ProjectSummaryRow): ProjectSummaryRow {
+  try {
+    const written = fs.realpathSync.native(row.workspaceDir);
+    // Only the capitals may differ: a link or a short name stays as the project was made with it.
+    return written.toLowerCase() === row.workspaceDir.toLowerCase() ? { ...row, workspaceDir: written } : row;
+  } catch {
+    return fs.existsSync(row.workspaceDir) ? row : { ...row, folderMissing: true };
+  }
 }
 
 function emptyFacts(): StateFacts {

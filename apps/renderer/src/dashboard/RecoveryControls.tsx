@@ -5,6 +5,7 @@ import { control, replyOf } from "../shell/controls.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { START_CONSENT } from "../shell/start-consent.js";
+import { BUILD_LATER } from "../shell/run-status.js";
 
 interface Props {
   readonly view: DaemonView;
@@ -160,11 +161,11 @@ export function StartBuildButtons({ view, onCommand, disabled, label, style }: P
   return (
     <div data-start-build="true" style={{ width: "100%" }}>
       <ActionButton view={view} command="plan-approve-start" onCommand={onCommand} className="ef-btn primary-emerald" disabled={disabled} {...(style ? { style } : {})}>
-        {label}
+        {view.discovery?.planOnly ? BUILD_LATER : label}
       </ActionButton>
       {disabled ? null : (
         <>
-          <p className="ef-muted-line">{START_CONSENT}</p>
+          <p className="ef-muted-line">{view.discovery?.planOnly ? START_CONSENT.replace(/^Start build/, "Building") : START_CONSENT}</p>
           <ActionButton view={view} command="plan-approve-start-noinstall" onCommand={onCommand} title="No packages are downloaded, so the app is not type checked or tried">
             Start without installing
           </ActionButton>

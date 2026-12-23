@@ -82,6 +82,10 @@ export class ResumeController {
     if (this.pipeline.isRunning() || this.build.isRunning) {
       return { resumed: false, stage: "discovery", skippedStages: [], message: "A pipeline or build is already running." };
     }
+    // "Continue" on a finished project would send it back to "plan ready". Redoing a named stage is still allowed.
+    if (runtime.phase === "complete" && options.fromStage === undefined && !options.useContextBundle) {
+      return { resumed: false, stage: "coding", skippedStages: [], message: "This project is already built. Tell EF in the chat what to change." };
+    }
     const projectDataDir = path.dirname(runtime.stateDbPath);
     const loaded = loadCheckpoint(projectDataDir, runtime.workItemId);
     const summary = inspectResumeSummary(runtime, false);

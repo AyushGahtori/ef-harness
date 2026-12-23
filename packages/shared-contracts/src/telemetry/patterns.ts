@@ -90,7 +90,7 @@ const PATTERNS: readonly CompiledPattern[] = [
     label: SECRET_LABEL.bearerJwt,
   },
   {
-    source: String.raw`\b([a-z][a-z0-9+.-]*:\/\/)([^\/\s:@]+):([^\/\s@]{8,})@`,
+    source: String.raw`\b([a-z][a-z0-9+.-]{0,40}:\/\/)([^\/\s:@]+):([^\/\s@]{8,})@`,
     flags: "gi",
     label: SECRET_LABEL.urlBasicAuth,
     select: urlCredentials,

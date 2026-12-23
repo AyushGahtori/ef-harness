@@ -24,6 +24,7 @@ export interface DashboardProjectRow {
   readonly spentMicroUsd: number | null;
   readonly lastActivityMs: number;
   readonly paused: boolean;
+  readonly folderMissing?: boolean;
 }
 
 export interface DashboardProps {

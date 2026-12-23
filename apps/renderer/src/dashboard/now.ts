@@ -1,7 +1,7 @@
 // What the Now page says, worked out apart from how it is drawn. A value the backend did not give is left out.
 import type { ActivityItem, NeedsPermission, NeedsQuestion } from "@ef-harness/shared-contracts";
 import { formatElapsed } from "@ef-harness/shared-contracts/activity-text.js";
-import { chatQuestionWaiting, runStatus, type RunStatus } from "../shell/run-status.js";
+import { chatQuestionWaiting, PLAN_ONLY_TEXT, runStatus, type RunStatus } from "../shell/run-status.js";
 import type { DaemonView } from "../shell/types.js";
 import { boardModel, type BoardTaskCard } from "./board-cards.js";
 
@@ -65,8 +65,18 @@ export function headline(view: DaemonView, status: RunStatus = runStatus(view)):
   if (status.key === "offline") {
     return view.link?.lastUpdateAtMs == null ? "Not connected to the EF backend yet. Nothing is known about your project." : "Lost the connection to the EF backend. Trying again.";
   }
+  if (view.link?.problem) return `EF could not read this project. ${view.link.problem}`;
+  if (view.projectInfo?.folderMissing) {
+    return `The project folder is missing: ${view.projectInfo.workspaceDir}. Move it back, or remove this project under See all.`;
+  }
   if ((view.needs?.permissions.length ?? 0) > 0) return "The build is waiting for your permission.";
   if (status.key === "needs-you") return chatQuestionWaiting(view) ? "EF has a question for you in the chat." : "EF is waiting for your answer.";
+  // A long text is read in parts: say which part, and how long the text is.
+  const activity = view.discoveryActivity;
+  if (activity?.active && activity.stage === "reading_text") {
+    const label = activity.label.replace(/^thinking\s*[\u2014\u2013-]\s*/i, "");
+    return activity.detail ? `${label} (${activity.detail})` : label;
+  }
   if (status.key === "planning" || status.key === "building" || status.key === "checking" || status.key === "thinking") {
     // A build's status comes from the running build; the project's phase can lag a moment behind it.
     const phase = status.key === "building" ? "building" : status.key === "checking" ? "verifying" : (view.projectInfo?.phase ?? "");
@@ -97,7 +107,7 @@ export function nextStep(view: DaemonView, status: RunStatus): string {
   }
   switch (status.key) {
     case "plan-ready":
-      return "Your plan is ready. Review it, then start the build.";
+      return view.discovery?.planOnly ? `${PLAN_ONLY_TEXT}.` : "Your plan is ready. Review it, then start the build.";
     case "complete":
       return "The build is complete. Open Preview to try it, or Ship to merge it.";
     case "failed":

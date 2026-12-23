@@ -1,4 +1,4 @@
-import { runStatus } from "../shell/run-status.js";
+import { PLAN_ONLY_TEXT, runStatus } from "../shell/run-status.js";
 import { memo, useEffect, useMemo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { planChecks } from "./plan-checks.js";
@@ -10,6 +10,7 @@ import { parseArchitecturePayload } from "../canvas/graph/daemon-architecture-re
 import { isOpenDecisionNode } from "../canvas/categories.js";
 
 import { ErrorCard } from "./ErrorCard.js";
+import { PlanNotes } from "./PlanNotes.js";
 import type { CenterTabId } from "../shell/types.js";
 
 interface SpecPlanPanelProps {
@@ -140,6 +141,13 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                   <strong style={{ color: "var(--efd-cyan)" }}>Planning running ({plan?.stage ?? "starting"}):</strong>{" "}
                   Generating architecture, feature plans, and verification checks for "{projectTitle}"…
                 </>
+              ) : view.projectInfo?.phase === "complete" ? (
+                <strong style={{ color: "var(--efd-emerald)" }}>Built. Open Result to try the app.</strong>
+              ) : preview?.available && view.discovery?.planOnly ? (
+                <>
+                  <strong style={{ color: "var(--efd-emerald)" }}>{PLAN_ONLY_TEXT}.</strong>{" "}
+                  {`${String(taskCount)} tasks planned for "${projectTitle}".`}
+                </>
               ) : preview?.available ? (
                 <>
                   <strong style={{ color: "var(--efd-emerald)" }}>Ready to build:</strong>{" "}
@@ -152,6 +160,8 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
               )}
             </div>
           </div>
+
+          <PlanNotes view={view} onCommand={onCommand} />
 
           <div className="ef-grid-2">
             {/* Left Card: Live Plan Preview & Cost */}

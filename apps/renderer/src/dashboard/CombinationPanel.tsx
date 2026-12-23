@@ -15,6 +15,16 @@ function radarPoint(index: number, total: number, radius: number, cx: number, cy
   return [cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius];
 }
 
+// The audit call returns only once it has looked, so "auditing" is a finished check nobody has planned fixes for.
+const STATUS_WORDS: Record<string, string> = {
+  auditing: "checked",
+  planned: "fix list ready",
+  running: "fixing",
+  paused: "paused",
+  completed: "fixes done",
+  certified: "certified",
+};
+
 export const CombinationPanel = memo(function CombinationPanel({ view, onCommand }: CombinationPanelProps) {
   const [certView, setCertView] = useState(false);
   const snap = view.combination ?? null;
@@ -44,7 +54,7 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
     <div className="ef-dash-panel" data-panel="combination">
       <div className="ef-sub-bar">
         <span className={`ef-pill-badge ${snap?.status === "certified" ? "emerald" : "cyan"}`}>
-          Launch-Readiness Audit · {snap ? `Status: ${snap.status}` : "Not run yet"}
+          Launch-Readiness Audit · {snap ? `Status: ${STATUS_WORDS[snap.status] ?? snap.status}` : "Not run yet"}
         </span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <ActionButton view={view} command="combination:start" onCommand={onCommand} className="ef-btn primary-cyan">
@@ -161,6 +171,8 @@ export const CombinationPanel = memo(function CombinationPanel({ view, onCommand
                 SHA256: {cert.digestSha256.slice(0, 16)}…
               </div>
             </div>
+          ) : certView ? (
+            <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>No launch certificate yet.</p>
           ) : findings.length === 0 ? (
             <p style={{ fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0 }}>
               {cert

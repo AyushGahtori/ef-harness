@@ -41,7 +41,7 @@ const BUILTIN_PATTERNS: readonly BuiltinPattern[] = [
     "-----",
   ]),
   pattern("BEARER", ["Bearer\\s+[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{4,}"]),
-  pattern("BASIC_AUTH", ["[a-z][a-z0-9+.-]*://[^\\s/@:]{1,48}:[^\\s/@]{8,}@"]),
+  pattern("BASIC_AUTH", ["[a-z][a-z0-9+.-]{0,40}://[^\\s/@:]{1,48}:[^\\s/@]{8,}@"]),
   pattern("ASSIGNED_SECRET", [
     "(?:api[_-]?key|client[_-]?secret|access[_-]?token|password)\\s*[:=]\\s*['\"][^'\"]{12,}['\"]",
   ]),

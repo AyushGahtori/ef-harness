@@ -4,6 +4,7 @@ import { ActionButton } from "./ActionButton.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 import { boardModel, type BoardTaskCard, type LaneId, laneLabel } from "./board-cards.js";
+import { PLAN_ONLY_TEXT } from "../shell/run-status.js";
 
 interface BoardPanelProps {
   readonly view: DaemonView;
@@ -80,6 +81,8 @@ export const BoardPanel = memo(function BoardPanel({ view, onCommand, onOpenTask
           <span className={`ef-pill-badge ${doneCount > 0 ? "emerald" : ""}`}>Done: {boardMeta.cards.length > 0 ? `${doneCount}/${boardMeta.cards.length}` : "—"}</span>
         </div>
       </div>
+
+      {view.discovery?.planOnly ? <p className="ef-muted-line" role="status">{PLAN_ONLY_TEXT}.{boardMeta.cards.length > 0 ? " These are the planned tasks." : ""}</p> : null}
 
       <div>
         <div className="ef-kanban-grid" role="region" aria-label="Task Kanban Board">

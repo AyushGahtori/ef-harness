@@ -41,13 +41,14 @@ import { inspectPlace, setUpGit } from "../project/workspace-inspect.js";
 import { execGit } from "@ef-harness/git-engine";
 import { createGitSectionReader } from "./git-section.js";
 import { classifyWorkspace } from "../project/workspace-choice.js";
+import { asksPlanOnly, isPlanOnly, META_PLAN_ONLY, PLAN_ONLY_NOTED, saysOnlyPlanOnly } from "../discovery/plan-only.js";
 import { answerDocumentOffer, documentQuestionForCards, documentQuestionOpen, findUserDocuments, offerUserDocuments } from "../discovery/user-documents.js";
 import { frontDesk, isExistingUnplanned, takeRoute, type FrontDeskDeps } from "../chat/front-desk.js";
 import { META_EXISTING_CODE_SUMMARY, META_USER_DOCUMENTS, recordExistingCodeChoice } from "../discovery/discovery-existing-code.js";
 import { isPlanningResumeText } from "@ef-harness/discovery";
 import { readPersistedPlan } from "../pipeline/pipeline-plan-snapshot.js";
 import { chatPromptMessages, statusNote, parseResumeWithChange, resumeLead } from "../resume/resume-reply.js";
-import { triageMessage, type TriageInput } from "../chat/intake-triage.js";
+import { GREETING, greetingReply, triageMessage, type TriageInput } from "../chat/intake-triage.js";
 import { ResumeController, type ConnectivityStatus } from "../resume/resume-controller.js";
 import { readConnectionRouting } from "../connections/routing-settings.js";
 import type { ResumeStage } from "../resume/checkpoint-store.js";
@@ -210,10 +211,10 @@ import { RunClaimStore, type RunClaim } from "../durable/run-claims.js";
 import { writeBoot } from "../lifecycle/beacon.js";
 import { fitMessage, MESSAGE_LIMIT } from "../chat/fit-message.js";
 import { keepLongMessage, META_LONG_MESSAGES } from "../chat/long-message.js";
-import { keepAttachedFiles, META_ATTACHED_FILES } from "../chat/attached-files.js";
-import { plainError } from "./plain-error.js";
+import { FULL_LIMITS, keepAttachedFiles, META_ATTACHED_FILES, META_ATTACHED_FILES_FULL } from "../chat/attached-files.js";
+import { plainError, plainZodError } from "./plain-error.js";
 import { looksLikeCodeQuestion, lookNote } from "../lanes/look.js";
-import { planIsRevisable, revisePlan } from "../chat/plan-revision.js";
+import { HOW_TO_START, planIsRevisable, planningNote, revisePlan, START_BUILD_WORDS } from "../chat/plan-revision.js";
 import { noModelReason } from "../execution/model-ready.js";
 import { BuildBlockedError, preflightBuild } from "../execution/build-preflight.js";
 import { preflightPorts } from "../execution/build-coordinator.js";
@@ -501,6 +502,12 @@ function buildApproved(runtime: ActiveProjectRuntime): boolean {
   } catch {
     return false;
   }
+}
+
+/** Approving or building means something only when there is a plan to build. */
+function requirePlanTasks(stateDb: ProjectStateDb): void {
+  if (stateDb.writer.get("SELECT 1 AS found FROM nodes WHERE kind = 'task' AND status = 'active' LIMIT 1") !== undefined) return;
+  throw new RpcError(RPC_INVALID_REQUEST, "There is no plan to build yet. Tell EF in the chat what to build, answer its questions, and start the build when the plan is ready.");
 }
 
 /** The `path` of a folder request, absolute. */
@@ -1094,7 +1101,8 @@ export class HarnessDaemon {
       close: async () => {
         await inProject(async () => {
           await pipeline.abortAndAwait();
-          await build.stop(null, "daemon_shutdown");
+          // Closing is not stopping: a project with no build must not come back as "Stopped".
+          if (build.isRunning) await build.stop(null, "daemon_shutdown");
           steering.close();
         });
       },
@@ -1657,7 +1665,10 @@ export class HarnessDaemon {
     if (method === "project.continue") return this.projectContinueRpc(record);
     if (method === "project.setSandboxOptIn") return this.setSandboxOptInRpc(record);
     if (method === "sandbox.status") return this.sandboxStatusRpc(await this.sandboxDetector.detect());
-    if (method === "sandbox.reprobe") return this.sandboxStatusRpc(await this.sandboxDetector.reprobe());
+    if (method === "sandbox.reprobe") {
+      this.enforcingProbe = null;
+      return this.sandboxStatusRpc(await this.sandboxDetector.reprobe());
+    }
     if (method === "undo.execute") return this.undoExecuteRpc(record);
     if (method === "undo.list") return listUndoableFeatures(await this.undoRpcPort());
     if (method === "undo.preview") return this.undoPreviewRpc(record);
@@ -1822,6 +1833,7 @@ export class HarnessDaemon {
       if (!decision.allowed) {
         throw new RpcError(RPC_INVALID_REQUEST, decision.reason);
       }
+      requirePlanTasks(runtime.stateDb);
       const coordinator = this.requireBuildCoordinator();
       const words = typeof params.crew === "string" ? params.crew.split(/\s+/).filter(Boolean) : [];
       if (words.includes("allow-internet")) runtime.stateDb.setMeta(META_NETWORK_ALLOWED, "true");
@@ -2224,7 +2236,7 @@ export class HarnessDaemon {
       this.previewRunners.set(runtime.projectId, runner);
     }
     if (!runner) {
-      return { state: "idle", url: null, reason: "no web preview target configured" };
+      return { state: "idle", url: null, reason: "EF found no web app to run in this folder. If the build is not in your folder yet, put it there from the Ship tab first." };
     }
     const routePath = typeof params.path === "string" ? params.path : undefined;
     const snap = await runner.openPreview({
@@ -2492,26 +2504,40 @@ export class HarnessDaemon {
     });
   }
 
+  /** Closing a project under its own build or planning would take its records away mid-step. */
+  private requireIdleProject(projectId: string, what: "archive" | "remove"): void {
+    const context = this.contexts?.peek(projectId);
+    if (context && (context.build.isRunning || context.pipeline.isRunning())) {
+      throw new RpcError(RPC_INVALID_REQUEST, `This project is still working. Stop it first, then ${what} it.`);
+    }
+  }
+
+  /** A project put away must leave no preview running and no canvas holding its files. */
+  private async closeProjectSessions(projectId: string): Promise<void> {
+    const runner = this.previewRunners.get(projectId);
+    if (runner) {
+      await runner.quitHarness().catch(() => undefined);
+      this.previewRunners.delete(projectId);
+    }
+    const canvas = this.projectCanvasSessions.get(projectId);
+    if (canvas) {
+      await canvas.close().catch(() => undefined);
+      this.projectCanvasSessions.delete(projectId);
+    }
+  }
+
   private async archiveProjectRpc(params: Record<string, unknown>, archive: boolean): Promise<unknown> {
     const requested = typeof params.projectId === "string" && params.projectId.trim().length > 0 ? params.projectId.trim() : null;
     const projectId = requested ?? this.projectRuntime?.activeProjectId() ?? null;
     if (!projectId) throw new RpcError(RPC_INVALID_REQUEST, "projectId is required");
     const broker = this.requireBundle().broker;
+    if (archive) this.requireIdleProject(projectId, "archive");
     broker.setProjectArchived(projectId, archive);
     let closedContext = false;
     if (archive) {
       closedContext = (await this.contexts?.closeProject(projectId)) ?? false;
       this.projectRuntime?.closeProject(projectId);
-      const runner = this.previewRunners.get(projectId);
-      if (runner) {
-        await runner.quitHarness().catch(() => undefined);
-        this.previewRunners.delete(projectId);
-      }
-      const canvas = this.projectCanvasSessions.get(projectId);
-      if (canvas) {
-        await canvas.close().catch(() => undefined);
-        this.projectCanvasSessions.delete(projectId);
-      }
+      await this.closeProjectSessions(projectId);
     }
     return { projectId, archived: archive, closedContext };
   }
@@ -2520,8 +2546,10 @@ export class HarnessDaemon {
     const requested = typeof params.projectId === "string" && params.projectId.trim().length > 0 ? params.projectId.trim() : null;
     const projectId = requested ?? this.projectRuntime?.activeProjectId() ?? null;
     if (!projectId) throw new RpcError(RPC_INVALID_REQUEST, "projectId is required");
+    this.requireIdleProject(projectId, "remove");
     await this.contexts?.closeProject(projectId);
     this.projectRuntime?.closeProject(projectId);
+    await this.closeProjectSessions(projectId);
     const broker = this.requireBundle().broker;
     const removedLinks = broker.deleteEfLink({ efProjectId: projectId });
     broker.setProjectStatus(projectId, "removed");
@@ -2817,16 +2845,30 @@ export class HarnessDaemon {
   private async setSandboxOptInRpc(params: Record<string, unknown>): Promise<unknown> {
     const runtime = await this.requireDiscoveryController().ensureProject();
     if (params.allowNetwork === true || params.enabled === true) runtime.stateDb.setMeta(META_NETWORK_ALLOWED, "true");
-    const probed = await openEnforcingSelector();
+    const probed = await this.enforcingSandbox();
     return { ok: true, tier: probed.tier, provider: probed.provider, unsandboxedOptIn: runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true" };
   }
+
+  /**
+   * The probe runs registry and account lookups that hold the whole process for half a second, and every snapshot
+   * asks: it runs once, and again only on `sandbox.reprobe`.
+   */
+  private enforcingSandbox(): ReturnType<typeof openEnforcingSelector> {
+    this.enforcingProbe ??= openEnforcingSelector().catch((error: unknown) => {
+      this.enforcingProbe = null;
+      throw error;
+    });
+    return this.enforcingProbe;
+  }
+
+  private enforcingProbe: ReturnType<typeof openEnforcingSelector> | null = null;
 
   private async probeProjectSandbox(
     runtime: ActiveProjectRuntime,
   ): Promise<{ readonly tier: string; readonly provider: string | null; readonly unsandboxedOptIn: boolean }> {
     const unsandboxedOptIn = runtime.stateDb.getMeta(META_NETWORK_ALLOWED) === "true";
     try {
-      const probed = await openEnforcingSelector();
+      const probed = await this.enforcingSandbox();
       return { tier: probed.tier, provider: probed.provider, unsandboxedOptIn };
     } catch {
       return { tier: "none", provider: null, unsandboxedOptIn };
@@ -2836,6 +2878,7 @@ export class HarnessDaemon {
   private async planApproveStartRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = PlanApproveStartParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireDiscoveryController().ensureProject();
+    requirePlanTasks(runtime.stateDb);
     const orchestrator = this.requirePipelineOrchestrator();
     return orchestrator.approveStart(runtime, parsed);
   }
@@ -3117,6 +3160,9 @@ export class HarnessDaemon {
   private async buildResumeRpc(params: Record<string, unknown>): Promise<unknown> {
     const parsed = BuildResumeParamsSchema.parse(withoutOperation(params));
     const runtime = await this.requireDiscoveryController().ensureProject();
+    // Resume pressed while a pause is still winding down: carry on once it has, instead of doing nothing.
+    const coordinator = this.requireBuildCoordinator();
+    if (parsed.action === "Resume" && coordinator.isPaused && coordinator.isRunning) await coordinator.waitForIdle();
     return this.requireSteeringHandler().resumeBuild(runtime, parsed);
   }
 
@@ -3406,6 +3452,9 @@ export class HarnessDaemon {
     this.modelGateway?.setTurnPictures?.(receipts.flatMap((receipt) => (receipt.picture ? [receipt.picture] : [])).slice(0, 4));
     if (receipts.length > 0) {
       runtime.stateDb.setMeta(META_ATTACHED_FILES, keepAttachedFiles(runtime.stateDb.getMeta(META_ATTACHED_FILES), receipts));
+      // A picture has no words to read.
+      const written = receipts.filter((receipt) => !receipt.mimeType.startsWith("image/"));
+      if (written.length > 0) runtime.stateDb.setMeta(META_ATTACHED_FILES_FULL, keepAttachedFiles(runtime.stateDb.getMeta(META_ATTACHED_FILES_FULL), written, FULL_LIMITS));
     }
     const effectiveText =
       receipts.length > 0
@@ -3474,6 +3523,32 @@ export class HarnessDaemon {
         messages: controller.listChatMessages(),
         reply: revised.reply,
       };
+    }
+    if (runtime.phase === "plan_preview" && START_BUILD_WORDS.test(effectiveText)) {
+      const projectRuntime = this.requireProjectRuntime();
+      const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+      projectRuntime.completeAssistantTurn(opId, { text: HOW_TO_START, target });
+      return { accepted: true, messages: controller.listChatMessages(), ...this.chatEnvelope(runtime, HOW_TO_START, null, begun.assistant.id) };
+    }
+    // Situation 7: "only the plan" marks the project. Said on its own once planning has begun, it needs no model.
+    const revising = planIsRevisable(runtime.phase, buildApproved(runtime));
+    if (revising ? saysOnlyPlanOnly(effectiveText) : asksPlanOnly(effectiveText)) {
+      runtime.stateDb.setMeta(META_PLAN_ONLY, "1");
+      if (revising) {
+        const projectRuntime = this.requireProjectRuntime();
+        const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+        projectRuntime.completeAssistantTurn(opId, { text: PLAN_ONLY_NOTED, target });
+        return { accepted: true, messages: controller.listChatMessages(), ...this.chatEnvelope(runtime, PLAN_ONLY_NOTED, null, begun.assistant.id) };
+      }
+    }
+    // A greeting or a thank-you is not part of any description or change: no model is asked and nothing else happens.
+    if (GREETING.test(effectiveText.trim()) && !documentQuestionOpen(runtime.stateDb)) {
+      const projectRuntime = this.requireProjectRuntime();
+      const card = controller.readActiveCard();
+      const reply = greetingReply(runtime.phase, card?.questions[0]?.text ?? null, isPlanOnly(runtime.stateDb));
+      const begun = projectRuntime.beginChatTurn({ opId, text: effectiveText, target });
+      projectRuntime.completeAssistantTurn(opId, { text: reply, target });
+      return { accepted: true, messages: controller.listChatMessages(), ...this.chatEnvelope(runtime, reply, card, begun.assistant.id) };
     }
     // M6: before the interview or a feature plan uses your documents, you are asked once.
     const answering = documentQuestionOpen(runtime.stateDb);
@@ -3703,7 +3778,7 @@ export class HarnessDaemon {
           active: true,
           stage: "chat",
           label: "Thinking — Composing reply...",
-          detail: "DeepSeek assistant turn",
+          detail: "Waiting for your AI model",
           startedAt: Date.now(),
         },
       },
@@ -3716,6 +3791,7 @@ export class HarnessDaemon {
           runtime.phase === "stopped" || readPersistedPlan(runtime.stateDb).status === "rejected",
           [
             statusNote({ phase: runtime.phase, running: this.workRunning(), lastError: readPersistedPlan(runtime.stateDb).error ?? null }),
+            planningNote(runtime, this.pipelineOrchestrator?.isRunning() ?? false),
             // Look (M2): on a finished app, a question about the code is answered from its files.
             (runtime.phase === "complete" || isExistingUnplanned(runtime)) && looksLikeCodeQuestion(effectiveText) ? lookNote(runtime.workspaceDir, effectiveText) : "",
           ].filter(Boolean).join("\n\n"),
@@ -4583,7 +4659,8 @@ export class HarnessDaemon {
       return;
     }
     if (error instanceof InspectorInboxError || error instanceof ZodError) {
-      this.replyError(conn, id, RPC_INVALID_REQUEST, error.message.slice(0, 4_000));
+      const said = error instanceof ZodError ? plainZodError(error.issues) : error.message;
+      this.replyError(conn, id, RPC_INVALID_REQUEST, said.slice(0, 4_000));
       return;
     }
     this.replyError(conn, id, RPC_INTERNAL_ERROR, plainError(message).slice(0, 4_000));

@@ -82,7 +82,10 @@ describe("landing.*: the build goes into the folder", () => {
     expect(git(f.repo, "rev-parse", "HEAD")).toBe(before);
     expect(read(f.repo, "app.txt")).toBe("old\n");
     expect(read(f.repo, "notes.txt")).toBe("unrelated edit\n");
-    expect(await f.call("landing.undo")).toMatchObject({ ok: false });
+    expect(await f.call("landing.undo")).toMatchObject({ ok: false, reason: "That merge is already undone." });
+    expect(await f.call("landing.status")).toMatchObject({ canUndo: false });
+    // A commit other than the one that was checked is not merged.
+    expect(await f.call("landing.execute", { commit: "deadbeef" })).toMatchObject({ ok: false });
     // The build is still there to be landed again.
     expect(await f.call("landing.status")).toMatchObject({ unlandedCommits: 1 });
   });

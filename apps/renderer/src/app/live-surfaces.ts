@@ -203,6 +203,7 @@ export class LiveSurfaceMounter {
               : 0,
         paused: item.paused === true,
         archived: item.archived === true,
+        folderMissing: item.folderMissing === true,
       }));
     const fingerprint = JSON.stringify(rows);
     if (fingerprint === this.lastProjectsFingerprint) return;

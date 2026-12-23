@@ -343,6 +343,10 @@ export class LivePreloadPort implements PreloadMessagePort {
         this.emit({ jsonrpc: "2.0", method: "snapshot", params: { snapshot } });
       }
     }
+    if (method === "snapshot.get" && "error" in message) {
+      const error = isRecord(message.error) ? message.error : {};
+      this.emit({ jsonrpc: "2.0", method: "snapshot_refused", params: { message: String(error.message ?? "") } });
+    }
     if (method && FORWARDED_RPC_METHODS.has(method)) {
       const body = "result" in message ? message.result : "error" in message ? message.error : null;
       this.onRpcResult?.(method, body, message.id);

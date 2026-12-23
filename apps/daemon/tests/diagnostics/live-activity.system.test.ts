@@ -283,3 +283,30 @@ describe("ModelGateway live thinking", () => {
     expect(failed?.type === "model.thinking.completed" ? failed.payload.errorMessage : "").not.toContain(secret);
   });
 });
+
+describe("the activity timeline of a folder that is gone", () => {
+  it("does not make the deleted project folder again", () => {
+    const workspace = tempDir("ef-live-gone-");
+    const buffer = new LiveActivityBuffer();
+    buffer.attachProjectWorkspace("proj-gone", workspace);
+    fs.rmSync(workspace, { recursive: true, force: true });
+    buffer.applyEvent({
+      type: "artifact.file_created",
+      payload: { projectId: "proj-gone", stage: "planning", kind: "plan", filePath: path.join(workspace, "a.md"), relativePath: "a.md", label: "A", createdAt: 1 },
+    });
+    expect(fs.existsSync(workspace)).toBe(false);
+  });
+});
+
+describe("the activity timeline and git", () => {
+  it("stays out of the project's history", () => {
+    const workspace = tempDir("ef-live-git-");
+    const buffer = new LiveActivityBuffer();
+    buffer.attachProjectWorkspace("proj-git", workspace);
+    buffer.applyEvent({
+      type: "artifact.file_created",
+      payload: { projectId: "proj-git", stage: "planning", kind: "plan", filePath: path.join(workspace, "a.md"), relativePath: "a.md", label: "A", createdAt: 1 },
+    });
+    expect(fs.readFileSync(path.join(workspace, ".ef-harness", ".gitignore"), "utf8")).toContain("activity-timeline.jsonl");
+  });
+});

@@ -2,6 +2,7 @@ import { memo, useState } from "react";
 import { ActionButton } from "./ActionButton.js";
 import { StartBuildButtons } from "./RecoveryControls.js";
 import { control, replyOf } from "../shell/controls.js";
+import { PLAN_ONLY_TEXT } from "../shell/run-status.js";
 import type { DashboardCommand } from "../shell/commands.js";
 import type { DaemonView } from "../shell/types.js";
 
@@ -32,6 +33,12 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
   const startError = !previewUrl && typeof started?.reason === "string" ? started.reason : null;
   const projectId = view.projectInfo?.projectId ?? view.project.id;
   const partition = `persist:ef-preview-${projectId}`;
+  // A plan already started, building or built has no first build left to start from this page.
+  const phase = view.projectInfo?.phase ?? null;
+  const built = phase === "complete";
+  const buildStarted = built || phase === "building" || view.buildActivity?.running === true ||
+    (view.planPreview?.approved === true && view.planPreview.waitingForExplicitStart !== true);
+  const planOnly = view.discovery?.planOnly === true;
   const frameWidth = viewport === "mobile" ? "390px" : viewport === "tablet" ? "768px" : "100%";
 
   const submitFix = () => {
@@ -53,7 +60,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span className={`ef-pill-badge ${previewUrl ? "emerald" : "indigo"}`}>
             <span className={`ef-dot-live ${previewUrl ? "" : "cyan"}`} />
-            {previewUrl ? `Previewing · ${previewUrl}` : "Preview Idle · Waiting for build"}
+            {previewUrl ? `Previewing · ${previewUrl}` : built ? "Preview not running" : planOnly ? "No code will be written" : "Preview Idle · Waiting for build"}
           </span>
         </div>
 
@@ -129,7 +136,7 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-amber)" }} />
               <span style={{ width: 9, height: 9, borderRadius: 99, background: "var(--efd-emerald)" }} />
               <span style={{ fontSize: 12, color: "var(--efd-text-muted)", marginLeft: 8, fontFamily: "var(--efd-mono)" }}>
-                {previewUrl ?? "No preview URL published yet"}
+                {previewUrl ?? (planOnly ? "No app yet" : "No preview URL published yet")}
               </span>
             </div>
 
@@ -144,15 +151,17 @@ export const PreviewPanel = memo(function PreviewPanel({ view, onSendPointToFix,
               <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center", gap: 10 }}>
                 <div style={{ fontSize: 28, color: "var(--efd-cyan)" }}>▣</div>
                 <div style={{ fontSize: 15.5, fontWeight: 600, color: "var(--efd-text)" }}>
-                  No running preview server yet for {view.projectInfo?.title ?? view.project.name}
+                  {planOnly ? PLAN_ONLY_TEXT : `No running preview server yet for ${view.projectInfo?.title ?? view.project.name}`}
                 </div>
                 <p style={{ maxWidth: 440, fontSize: 12.5, color: "var(--efd-text-muted)", margin: 0, lineHeight: 1.5 }}>
-                  Press Start preview once there is an app to run.
+                  {built ? "Press Start preview to try your app." : planOnly ? "There is no app to preview until you build it." : "Press Start preview once there is an app to run."}
                 </p>
-                <p className="ef-muted-line" role="status">Preview server: {serverState ?? "not started from here"}</p>
+                {planOnly ? null : <p className="ef-muted-line" role="status">Preview server: {serverState ?? "not started from here"}</p>}
                 {startError ? <div className="ef-fix-line" role="alert">{startError}</div> : null}
                 <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                  <StartBuildButtons view={view} onCommand={onCommand} disabled={!view.planPreview?.available} label="▶ Start Build" />
+                  {buildStarted ? null : (
+                    <StartBuildButtons view={view} onCommand={onCommand} disabled={!view.planPreview?.available} label="▶ Start Build" />
+                  )}
                   <button type="button" className="ef-btn" onClick={() => setMode("devtools")}>
                     Inspect State
                   </button>

@@ -2,6 +2,8 @@
 export interface LinkState {
   readonly offline: boolean;
   readonly lastUpdateAtMs: number | null;
+  /** Connected, but harnessd could not read the project: what it said. */
+  readonly problem?: string | null;
 }
 
 export function reconnectText(lastUpdateAtMs: number | null, nowMs: number): string {

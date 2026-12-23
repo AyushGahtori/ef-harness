@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { l0Scan } from "@ef-harness/brownfield";
 import { execGit, GitSafetyScanner, inspectWorkspaceFolder } from "@ef-harness/git-engine";
-import { classifyWorkspace, refuseSubfolderIn } from "./workspace-choice.js";
+import { classifyWorkspace, isNetworkAddress, NETWORK_ADDRESS_REFUSED, refuseSubfolderIn } from "./workspace-choice.js";
 
 /**
  * What a folder the owner named is, before a project is put in it (workspace-and-git.md, "Folder states"). Read only:
@@ -18,6 +18,8 @@ export type PlaceInspection =
   | { readonly kind: "blocked"; readonly reason: string };
 
 export async function inspectPlace(folder: string, isProject: boolean): Promise<PlaceInspection> {
+  // Said before the folder is touched: a server that is off would make every later step wait.
+  if (isNetworkAddress(folder)) return blocked(NETWORK_ADDRESS_REFUSED);
   if (!fs.existsSync(folder)) return { kind: "empty" };
   if (!fs.statSync(folder).isDirectory()) return blocked("That is a file, not a folder.");
   if (isProject) return { kind: "project" };

@@ -20,6 +20,10 @@ export interface RunStatus {
   readonly tone: StatusTone;
 }
 
+/** What a project the owner asked to only plan says once the plan is finished, and what its start button says. */
+export const PLAN_ONLY_TEXT = "Plan finished. No code will be written";
+export const BUILD_LATER = "Build this plan";
+
 const PLANNING_PHASES = new Set(["spec_expansion", "research", "architecture", "planning"]);
 const BUILD_PHASES = new Set(["building", "verifying"]);
 
@@ -70,18 +74,24 @@ export function runStatus(view: DaemonView): RunStatus {
     if (view.work?.lastBuild === "failed") return { key: "failed", label: "Build failed", tone: "red" };
   }
 
-  if (phase === "paused" || view.run === "paused" || view.runtime?.paused || view.steering?.pausedBySteering) {
+  // Before the first build and after the last one there is nothing to pause or stop, so a /pause or /stop pressed then changes no status.
+  const neverBuilt = phase === "discovering" || phase === "discovery" || phase === "plan_preview";
+  const idle = neverBuilt || (phase === "complete" && !running);
+  const pausedRun = !idle && (view.run === "paused" || view.runtime?.paused);
+  if (phase === "paused" || pausedRun || (view.steering?.pausedBySteering && !idle)) {
     return { key: "paused", label: "Paused", tone: "amber" };
   }
   if (running) return running;
 
   // A phase that says work is under way while nothing runs means it was interrupted.
   const interrupted = phase !== null && (PLANNING_PHASES.has(phase) || BUILD_PHASES.has(phase));
-  if (phase === "stopped" || view.run === "stopped" || view.runtime?.stopped || interrupted) {
+  if (phase === "stopped" || (!idle && (view.run === "stopped" || view.runtime?.stopped)) || interrupted) {
     return { key: "stopped", label: "Stopped", tone: "grey" };
   }
   if (view.planPreview?.available && view.plan?.approved !== true && phase !== "complete") {
-    return { key: "plan-ready", label: "Plan ready to review", tone: "amber" };
+    return view.discovery?.planOnly
+      ? { key: "plan-ready", label: PLAN_ONLY_TEXT, tone: "green" }
+      : { key: "plan-ready", label: "Plan ready to review", tone: "amber" };
   }
   if (phase === "complete") return { key: "complete", label: "Build complete", tone: "green" };
   return { key: "not-started", label: "Not started", tone: "grey" };
@@ -96,17 +106,19 @@ export interface ProjectFacts {
   readonly lastBuild: string | null;
   readonly paused: boolean;
   readonly needsYou: number;
+  readonly folderMissing?: boolean;
 }
 
 /** The same words as `runStatus`, for a project that is not the one on screen. */
 export function projectStatus(row: ProjectFacts): { readonly label: string; readonly tone: StatusTone } {
+  if (row.folderMissing) return { label: "Folder missing", tone: "red" };
   if (!row.known) return { label: "—", tone: "grey" };
   const running = row.planning ? "Planning" : row.building ? (row.phase === "verifying" ? "Checking" : "Building") : null;
   if (row.needsYou > 0) {
     return { label: running ? `${running} · ${String(row.needsYou)} waiting for you` : "Waiting for you", tone: "amber" };
   }
   if (!running && row.lastBuild === "failed") return { label: "Build failed", tone: "red" };
-  if (row.phase === "paused" || row.paused) return { label: "Paused", tone: "amber" };
+  if (row.phase === "paused" || (row.paused && row.phase !== "plan_preview" && row.phase !== "complete")) return { label: "Paused", tone: "amber" };
   if (running) return { label: running, tone: "blue" };
   const interrupted = row.phase !== null && (PLANNING_PHASES.has(row.phase) || BUILD_PHASES.has(row.phase));
   if (row.phase === "stopped" || interrupted) return { label: "Stopped", tone: "grey" };
