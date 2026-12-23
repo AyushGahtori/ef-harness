@@ -635,6 +635,8 @@ function repriceDeepSeekReceiptJson(data: unknown, estimator: apiKeys.VersionedP
 }
 
 export class ModelGateway {
+  /** Set by the daemon: true once today's spending limit is used up, so planning and chat stop paying too. */
+  dailyLimitReached: (() => boolean) | null = null;
   private readonly callProgressListeners = new Set<() => void>();
 
   /**
@@ -2662,6 +2664,11 @@ export class ModelGateway {
 
   private reserveBudget(explicitReserve?: number): number {
     const spent = this.spentMicroUsd();
+    if (this.dailyLimitReached?.()) {
+      const error = new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
+      error.message = "Today's spending limit is used up. Raise the daily limit, or carry on tomorrow.";
+      throw error;
+    }
     if (this.capMicroUsd <= 0 || spent + this.reservedMicroUsd >= this.capMicroUsd) {
       throw new BudgetExceededError(spent, this.reservedMicroUsd, this.capMicroUsd);
     }

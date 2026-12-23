@@ -20,7 +20,7 @@ export class ProjectSafeModeError extends Error {
 }
 
 export class ReadOnlyDatabaseError extends Error {
-  constructor(message = "This project database is open read-only. The write was refused before SQLite was called.") {
+  constructor(message = "This project is open read-only because another EF window has it, so nothing was saved. Close that window, then choose \"Use it here\".") {
     super(message);
     this.name = "ReadOnlyDatabaseError";
   }
@@ -33,7 +33,7 @@ export class DatabaseVersionTooNewError extends Error {
 
   constructor(dbVersion: number, supportedVersion: number, backupDirectory: string) {
     super(
-      `Database schema version ${dbVersion} is newer than this app supports (${supportedVersion}). Restore a pre-migration backup from ${backupDirectory}.`,
+      `This project's data was made by a newer EF. Nothing was changed. Update this copy of EF, then open the project again. (data version ${dbVersion}, this copy reads up to ${supportedVersion}; backups are in ${backupDirectory})`,
     );
     this.name = "DatabaseVersionTooNewError";
     this.dbVersion = dbVersion;

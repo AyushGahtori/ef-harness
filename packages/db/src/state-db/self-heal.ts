@@ -1,7 +1,14 @@
 import fs from "node:fs";
 import { listDailyBackups, listPreMigrationBackups } from "../migrations/backup.js";
 import type { StateDbLogger } from "./types.js";
-import { integrityReportOk, openStateConnection, readIntegrityReport, type StateConnection } from "./sqlite-session.js";
+import { APP_SUPPORTED_SCHEMA_VERSION } from "./constants.js";
+import {
+  integrityReportOk,
+  openStateConnection,
+  probeUserVersion,
+  readIntegrityReport,
+  type StateConnection,
+} from "./sqlite-session.js";
 
 /**
  * Repairs a project state.db that fails its open probe, before any session opens.
@@ -28,7 +35,8 @@ const SIDECAR_SUFFIXES = ["", "-wal", "-shm", "-journal"] as const;
 export function healStateDatabase(input: StateHealInput): StateHealResult {
   const { databasePath, logger } = input;
   if (!fs.existsSync(databasePath)) return { status: "healthy" };
-  if (probeFile(databasePath)) return { status: "healthy" };
+  // S11: a file from a newer EF is not ours to judge or repair; the open that follows says to update.
+  if (madeByNewerApp(databasePath) || probeFile(databasePath)) return { status: "healthy" };
 
   const stamp = new Date(input.now).toISOString().replace(/[:.]/gu, "-");
   let keptCopy: string;
@@ -61,7 +69,7 @@ export function healStateDatabase(input: StateHealInput): StateHealResult {
   }
 
   for (const backup of newestFirst(listBackups(input.backupDirectory))) {
-    if (!probeFile(backup)) {
+    if (madeByNewerApp(backup) || !probeFile(backup)) {
       logger.warn("state.db backup failed quick_check; trying an older one", {
         event: "state_db.heal.backup_rejected",
         backup,
@@ -95,6 +103,15 @@ export function healStateDatabase(input: StateHealInput): StateHealResult {
     keptCopy,
   });
   return { status: "unrecoverable", keptCopy };
+}
+
+/** True when the file's schema version is above what this copy reads. An unreadable file answers false. */
+function madeByNewerApp(file: string): boolean {
+  try {
+    return probeUserVersion(file) > APP_SUPPORTED_SCHEMA_VERSION;
+  } catch {
+    return false;
+  }
 }
 
 /**

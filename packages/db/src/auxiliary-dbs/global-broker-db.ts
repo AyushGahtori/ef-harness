@@ -171,7 +171,13 @@ export class GlobalBrokerDb implements DbHandle {
     try {
       // An explicit integrity check before anything else reads the file. A file that fails it is repaired from the newest
       // backup that passes (the bad file is kept, never overwritten), instead of being opened as if it were fine.
-      if (fs.existsSync(layout.globalDbPath) && fs.statSync(layout.globalDbPath).size > 0 && !integrityOk(layout.globalDbPath)) {
+      // A file from a newer EF is left alone (S11): the upgrade step below refuses it and says to update.
+      if (
+        fs.existsSync(layout.globalDbPath) &&
+        fs.statSync(layout.globalDbPath).size > 0 &&
+        !madeByNewerApp(layout.globalDbPath) &&
+        !integrityOk(layout.globalDbPath)
+      ) {
         notice = restoreGlobalFromBackup(layout, logger);
       }
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1280,6 +1286,19 @@ function newestHealthyBackup(root: string): string | null {
     if (integrityOk(file)) return file;
   }
   return null;
+}
+
+function madeByNewerApp(filePath: string): boolean {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(filePath, { readOnly: true });
+    const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
+    return Number(row?.user_version ?? 0) > maxKnownSchemaVersion(productionMigrations, "global", PRODUCTION_SCHEMA_VERSION);
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
 }
 
 function integrityOk(filePath: string): boolean {

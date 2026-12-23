@@ -115,13 +115,22 @@ export function openHarnessDatabases(globalPath: string, statePath: string, appV
   const profile = path.dirname(globalPath);
   const layout = ensureHarnessDataLayout({ root: profile });
   const broker = GlobalBrokerDb.open({ root: profile });
-  const project = openProjectStateDb({
-    projectId: "m1",
-    rootDir: profile,
-    appVersion,
-    logger: silentLogger,
-  });
-  const telemetry = TelemetryDb.open({ filePath: layout.projectTelemetryPath("m1") });
+  let project: ProjectStateDb | undefined;
+  let telemetry: TelemetryDb;
+  try {
+    project = openProjectStateDb({
+      projectId: "m1",
+      rootDir: profile,
+      appVersion,
+      logger: silentLogger,
+    });
+    telemetry = TelemetryDb.open({ filePath: layout.projectTelemetryPath("m1") });
+  } catch (error) {
+    // Give the broker lock back, or the next try reports a held lock and hides why this one failed.
+    project?.close();
+    broker.close();
+    throw error;
+  }
   if (path.resolve(project.databasePath) !== path.resolve(statePath)) {
     project.close();
     broker.close();

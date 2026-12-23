@@ -1,10 +1,8 @@
 import { CodeIndexDb } from "@ef-harness/db";
 import { ModuleCardWriterV1Schema } from "@ef-harness/shared-contracts";
-import { getSharedSecretRedactor, StreamingRedactor } from "@ef-harness/shared-observability";
+import { getSharedSecretRedactor } from "@ef-harness/shared-observability";
 import type { ModuleCardStorePort } from "./ports.js";
 import type { ModuleCardCacheKey, ModuleCardWriterV1Output, StoredModuleCard } from "./types.js";
-
-const STREAM_OVERLAP = 64;
 
 export class SqliteModuleCardStore implements ModuleCardStorePort {
   constructor(private readonly dbPath: string) {}
@@ -67,8 +65,9 @@ export class SqliteModuleCardStore implements ModuleCardStorePort {
 function redactCard(card: StoredModuleCard): string {
   const normalized = normalizeCard(card);
   const parsed = ModuleCardWriterV1Schema.parse(normalized);
-  const stream = new StreamingRedactor(getSharedSecretRedactor(), STREAM_OVERLAP);
-  return `${stream.push(JSON.stringify(parsed))}${stream.flush()}`;
+  // Each string is redacted on its own. Redacting the finished JSON text could cut across quotes, and the database then
+  // refused the card (CHECK constraint failed: json_valid).
+  return JSON.stringify(getSharedSecretRedactor().redactValue(parsed));
 }
 
 function normalizeCard(card: StoredModuleCard): {

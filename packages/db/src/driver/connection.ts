@@ -95,7 +95,11 @@ class SqliteDatabase implements SqliteConnection {
 
   exec(sql: string): void {
     this.beforeExecute(sql);
-    this.backend.exec(sql);
+    try {
+      this.backend.exec(sql);
+    } catch (error) {
+      throw explainReadOnly(error);
+    }
     this.afterExecute(sql);
     if (isMutatingSql(sql)) this.emitWrite();
   }
@@ -299,7 +303,7 @@ class TrackedStatement implements SqliteStatement {
       return result;
     } catch (error) {
       this.connection.afterExecute(this.sql);
-      throw error;
+      throw explainReadOnly(error);
     }
   }
 
@@ -307,6 +311,17 @@ class TrackedStatement implements SqliteStatement {
     if (!this.connection.open) throw new ConnectionClosedError();
     if (this.#finalized) throw new StatementFinalizedError();
   }
+}
+
+/**
+ * D3: SQLite's "attempt to write a readonly database" names no cause and no way out. It is said here, where every
+ * writer goes through, so it reads the same wherever it surfaces. SQLite's own words stay at the end.
+ */
+function explainReadOnly(error: unknown): unknown {
+  if (error instanceof Error && /^attempt to write a readonly database/i.test(error.message)) {
+    error.message = `This project cannot be saved to right now: another EF window has it open, or its file is write-protected. Close the other window, then try again. (${error.message})`;
+  }
+  return error;
 }
 
 function applyConnectionPragmas(

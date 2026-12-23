@@ -125,7 +125,10 @@ async function runSteps(steps: readonly JourneyStep[], baseUrl: string, browser:
           await page!.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
           await page!.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
         } else if (step.do === "request") {
-          const response = await fetch(new URL(step.path, baseUrl), {
+          const url = new URL(step.path, baseUrl);
+          // The daemon sends this itself, outside any sandbox: only ever to the app being tried.
+          if (url.origin !== new URL(baseUrl).origin) throw new Error("the step points outside the app");
+          const response = await fetch(url, {
             method: step.method,
             ...(step.body === undefined || step.method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: step.body }),
             signal: AbortSignal.timeout(30_000),
