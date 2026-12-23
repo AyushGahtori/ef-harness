@@ -3,6 +3,7 @@
  * only talk? Talk is answered in the same call. It needs no project, writes nothing and plans nothing.
  */
 import type { ModelGateway } from "../models/model-gateway.js";
+import { failureKind } from "../pipeline/failure-kind.js";
 
 export interface TriageInput {
   readonly text: string;
@@ -37,8 +38,36 @@ const AT_CARD =
 const MAX_REPLY = 4_000;
 
 /** M1: clear small talk needs no model, and must never open a project. The whole message has to be it. */
-const GREETING = /^(?:hi|hii+|hello|hey|yo|good (?:morning|afternoon|evening)|thanks|thank you|thx)(?:\s+(?:there|all|ef))?\s*[!.,]*$/i;
+export const GREETING = /^(?:hi|hii+|hello|hey|yo|good (?:morning|afternoon|evening)|thanks|thank you|thx)(?:\s+(?:there|all|ef))?\s*[!.,]*$/i;
 const HELLO_REPLY = "Hi. Tell me what you want to build or change, or ask me a question.";
+
+/** A greeting inside a project: the real state and the next step, without a model. */
+export function greetingReply(phase: string, openQuestion: string | null): string {
+  if (openQuestion !== null) return `Hi. I am waiting for your answer: ${openQuestion}`;
+  if (phase === "plan_preview") return "Hi. The plan is ready. Press Start build, or type what you want changed.";
+  if (phase === "building" || phase === "verifying") return "Hi. The build is running. Ask me how it is going at any time.";
+  if (phase === "paused" || phase === "stopped") return "Hi. The work is paused and nothing is lost. Say /resume to go on.";
+  if (phase === "complete") return "Hi. The build is finished. Tell me what you want changed.";
+  if (phase === "discovering") return HELLO_REPLY;
+  return "Hi. I am still planning. The progress shows here.";
+}
+
+/**
+ * Why the sorting call failed, when the cause is the connection or the account: the person is told that and what to do,
+ * not that EF could not understand them. Null for anything else, such as a reply that made no sense.
+ */
+function connectionProblem(error: unknown): string | null {
+  if (!(error instanceof Error)) return null;
+  const again = "Then send your message again. Nothing was started.";
+  if (error.name === "BudgetExceededError" || error.name === "ModelUnavailableError") return `${error.message} Nothing was started.`;
+  if (error.name === "SavedProviderKeyUnavailableError") return `EF cannot read your saved AI key. Add it again in Connections. ${again}`;
+  const said = `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`;
+  if (/\b429\b|rate.?limit/i.test(said)) return `Your AI provider says there are too many requests. Wait a minute. ${again}`;
+  const kind = failureKind(said);
+  if (kind === "account") return `Your AI provider refused the request: the key is wrong or has no credit left. Check it in Connections. ${again}`;
+  if (kind === "transient") return `EF could not reach your AI connection. Check your internet and the connection. ${again}`;
+  return null;
+}
 
 export async function triageMessage(gateway: ModelGateway, input: TriageInput): Promise<Triage> {
   if (GREETING.test(input.text.trim())) return { kind: "talk", reply: HELLO_REPLY };
@@ -60,7 +89,8 @@ export async function triageMessage(gateway: ModelGateway, input: TriageInput): 
     if (parsed.kind === "talk") return reply.length > 0 ? { kind: "talk", reply } : { kind: "unknown", failed: true };
     if (parsed.kind === "build" || parsed.kind === "add" || parsed.kind === "go") return { kind: parsed.kind };
     return { kind: "unknown", failed: true };
-  } catch {
-    return { kind: "unknown", failed: true };
+  } catch (error) {
+    const reply = connectionProblem(error);
+    return reply === null ? { kind: "unknown", failed: true } : { kind: "talk", reply };
   }
 }

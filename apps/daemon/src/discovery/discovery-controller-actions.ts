@@ -211,7 +211,7 @@ export async function answer(
       active: true,
       stage: "answering",
       label: "Thinking — Saving your answer & updating decisions...",
-      detail: `Updating ${decision.fields.criterion}`,
+      detail: "Updating the plan notes",
       startedAt,
     });
     try {
@@ -245,7 +245,7 @@ export async function answer(
         active: true,
         stage: "clarify",
         label: "Thinking — Preparing your next question...",
-        detail: "Ranking next highest-leverage question",
+        detail: "Picking the question that matters most",
         startedAt,
       });
       const orchestrator = await self.tryCreateOrchestrator();
@@ -258,7 +258,7 @@ export async function answer(
 
       const snapshot = self.snapshotSectionSync();
       const clash = newAnswerClash(runtime);
-      const saved = answeredText.length > 0 ? `Saved answer for ${decision.fields.criterion}.` : `Updated ${decision.fields.criterion}.`;
+      const saved = answeredText.length > 0 ? "Saved your answer." : "Updated.";
       const assistantReply = formatActionChatReply(clash ? `${saved} ${clash}` : saved, nextCard, snapshot.readiness);
       self.projectRuntime.appendTurn({
         role: "assistant",
@@ -334,7 +334,7 @@ export async function acceptRecommended(
     active: true,
     stage: "accept_recommended",
     label: "Thinking — Applying recommended defaults...",
-    detail: "Settling low-risk open criteria",
+    detail: "Choosing the small points for you",
     startedAt,
   });
   try {
@@ -421,8 +421,8 @@ export async function autopilot(
   self.emitActivity(runtime.workItemId, {
     active: true,
     stage: "autopilot",
-    label: "Thinking — Running Autopilot on open decisions...",
-    detail: "Resolving non-critical criteria",
+    label: "Thinking — Choosing the open points for you...",
+    detail: "Leaving the important ones to you",
     startedAt,
   });
   try {
@@ -438,8 +438,8 @@ export async function autopilot(
     if (result.settledCriterionIds.length > 0 || result.halted) {
       const summary =
         result.settledCriterionIds.length > 0
-          ? `Autopilot chose defaults for ${String(result.settledCriterionIds.length)} decision(s).`
-          : `Autopilot paused for a required decision.`;
+          ? `I chose ${String(result.settledCriterionIds.length)} point${result.settledCriterionIds.length === 1 ? "" : "s"} for you.`
+          : "I stopped at a point only you can decide.";
       self.projectRuntime.appendTurn({
         role: "assistant",
         text: formatActionChatReply(summary, nextCard, snapshot.readiness),
@@ -525,11 +525,12 @@ export async function skipOrDefer(
   const nextCard = await self.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
   const snapshot = self.snapshotSectionSync();
+  // The reason names the decision by its id in brackets, which means nothing to the person.
   const statusText = deferred
-    ? `Deferred ${decision.fields.criterion}.`
+    ? "Left that question for later."
     : reason
-      ? `Skipped ${params.questionId}: ${reason}`
-      : `Skipped ${params.questionId}.`;
+      ? `Skipped for now. ${reason.replace(/\s*\([^)]*\)\s*$/, "")}.`
+      : "Skipped for now.";
   self.projectRuntime.appendTurn({
     role: "assistant",
     text: formatActionChatReply(statusText, nextCard, snapshot.readiness),
@@ -609,7 +610,7 @@ export async function rephrase(
     active: true,
     stage: "rephrase",
     label: "Thinking — Rephrasing question...",
-    detail: `Rewriting ${decision.fields.criterion} cleanly`,
+    detail: "Saying it more simply",
     startedAt,
   });
   let adjusted: Awaited<ReturnType<typeof guard.adjustAsync>>;

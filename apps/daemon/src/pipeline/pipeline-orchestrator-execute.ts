@@ -968,9 +968,10 @@ export async function executePipeline(
   });
   self.setPhaseSafe("plan_preview");
   if (approval.decision.waitingForExplicitStart) {
+    const tasks = planResult.compiledTasks.length;
     const promptText =
-      `All plan, architecture, and task files are ready (${String(planResult.compiledTasks.length)} tasks across ${String(planResult.planPreview.peakWorkers ?? 1)} max workers). ` +
-      `Coding will not start until you grant permission — review the plan in Spec / Plan and click "Approve & Start Build" (or "Start build").`;
+      `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}. ` +
+      "Nothing is built until you press Start build. Read the plan first if you like, or type a change here.";
     const turns = self.projectRuntime.listTurns();
     const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
     if (!lastAssistant || lastAssistant.text !== promptText) {

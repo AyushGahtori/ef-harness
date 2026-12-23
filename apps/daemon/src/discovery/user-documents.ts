@@ -64,6 +64,8 @@ interface Offer {
   readonly held?: string;
   /** Put once after a card answer; cards never put it again. */
   readonly asked?: boolean;
+  /** Asked a second time, after an answer that was neither yes nor no. */
+  readonly again?: boolean;
 }
 
 interface Meta {
@@ -121,9 +123,18 @@ export function answerDocumentOffer(db: Meta, message: string, usedKey: string):
     db.setMeta(META_OFFER, JSON.stringify({ ...offer, held: message }));
     return { reply: question };
   }
-  const yes = /^(?:yes|y|use them|yes please|yes,? use them)\s*[.!]*$/i.test(message.trim());
-  if (!yes && !/^(?:no|n|no thanks|don'?t use them|no,? don'?t)\s*[.!]*$/i.test(message.trim())) {
-    if (offer.held !== "") return { reply: question };
+  const yes = /^(?:(?:yes|yeah|yep|sure|ok|okay)(?:[, ]+(?:please|use (?:them|it)|go ahead))?|y|use (?:them|it)|go ahead|please do)\s*[.!]*$/i.test(message.trim());
+  if (!yes && !/^(?:no|n|nope|nah|no thanks|skip (?:them|it)|ignore (?:them|it)|don'?t use (?:them|it)|no,? (?:don'?t|skip (?:them|it)))\s*[.!]*$/i.test(message.trim())) {
+    if (offer.held !== "" && !offer.again) {
+      db.setMeta(META_OFFER, JSON.stringify({ ...offer, again: true } satisfies Offer));
+      return { reply: question };
+    }
+    if (offer.held !== "") {
+      // Asked twice: go on without the documents rather than hold the person's words for ever.
+      db.setMeta(usedKey, "");
+      db.setMeta(META_OFFER, "");
+      return { text: `${offer.held}\n\n${message}` };
+    }
     // Asked after a card: another message is not swallowed. A later message to the interview asks again and waits.
     db.setMeta(META_OFFER, JSON.stringify({ names: offer.names, text: offer.text, asked: true } satisfies Offer));
     return null;

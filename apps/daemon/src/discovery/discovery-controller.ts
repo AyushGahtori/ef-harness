@@ -312,8 +312,8 @@ export class DiscoveryController {
       this.emitActivity(runtime.workItemId, {
         active: true,
         stage: "batch_resolve",
-        label: "Thinking — Checking related criteria...",
-        detail: "Evaluating open scope criteria",
+        label: "Thinking — Seeing what you have already answered...",
+        detail: "Reading your words for answers",
         startedAt,
       });
       await this.runSilentBatchLoop(runtime, orchestrator, depth, catalogData, userTranscript, threadId);
@@ -322,8 +322,8 @@ export class DiscoveryController {
       this.emitActivity(runtime.workItemId, {
         active: true,
         stage: "corpus_activation",
-        label: "Thinking — Selecting domain packs & architecture checks...",
-        detail: "Matching domain packs and seam rules",
+        label: "Thinking — Choosing what to ask you...",
+        detail: "Matching questions to your app",
         startedAt,
       });
       await this.activateCorpusAndSeamsAndCritic(
@@ -344,7 +344,7 @@ export class DiscoveryController {
         active: true,
         stage: "clarify",
         label: "Thinking — Preparing your next question...",
-        detail: "Ranking highest-leverage open decision",
+        detail: "Picking the question that matters most",
         startedAt,
       });
       const card = await this.refreshVisibleQuestionCard(runtime, orchestrator, enrichedDepth, enrichedCatalog);
@@ -491,7 +491,8 @@ export class DiscoveryController {
         criterionLabel: entry.criterionLabel,
         decisionId: entry.decisionId,
         basis: entry.basis,
-        value: entry.chosenValue,
+        // The option's words, never its id ("no_clock_rules").
+        value: catalogData.depthCatalog.find((item) => item.criterionId === entry.criterionId)?.options.find((option) => option.id === entry.chosenValue)?.label ?? entry.chosenValue,
         rationale: entry.rationale,
         ...(limits && limits.length > 0 ? { limits: [...limits] } : {}),
       };

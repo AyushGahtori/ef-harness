@@ -179,12 +179,15 @@ export async function runProjectLocalCriticIfNeeded(
   if (runtime.stateDb.getMeta(META_PROJECT_CRITIC_HASH) === hash) {
     return;
   }
+  // A short description is a small app: a few questions of its own at most, over all its messages, and no call for more.
+  const limit = userTranscript.length < 400 ? 2 : userTranscript.length < 1_500 ? 4 : 8;
+  if (readProjectLocalQuestions(runtime.stateDb).length >= limit) return;
 
   self.emitActivity(runtime.workItemId, {
     active: true,
     stage: "project_critic",
     label: "Thinking — Generating custom architecture questions...",
-    detail: "Deep architecture critic (deepseek-flash)",
+    detail: "Looking for open points in your description",
     startedAt,
   });
   try {
@@ -264,6 +267,7 @@ export async function runProjectLocalCriticIfNeeded(
     const addedQuestions: ProjectLocalCriticQuestion[] = [];
     for (const q of parsed.questions) {
       if (
+        merged.length >= limit ||
         merged.some((item) => item.criterion_id === q.criterion_id) ||
         existingCriteriaSet.has(q.criterion_id)
       ) {

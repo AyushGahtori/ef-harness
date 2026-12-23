@@ -47,6 +47,14 @@ describe("the documents question after a card answer (M6)", () => {
     }
   });
 
+  it("asks a waiting message's question twice at most, then goes on with both messages", () => {
+    const { db } = offered();
+    expect(answerDocumentOffer(db, "build a recipe app", "used")).toHaveProperty("reply");
+    expect(answerDocumentOffer(db, "what do you mean", "used")).toHaveProperty("reply");
+    expect(answerDocumentOffer(db, "just build it", "used")).toEqual({ text: "build a recipe app\n\njust build it" });
+    expect(documentQuestionOpen(db)).toBe(false);
+  });
+
   it("does not swallow another message", () => {
     const { db } = offered();
     documentQuestionForCards(db);

@@ -143,7 +143,7 @@ export function acceptRecommendedNotice(
 ): string {
   const conflictCount = held.filter((item) => /conflict/i.test(item.badge)).length;
   if (delegatedCount > 0) {
-    return `Delegated ${String(delegatedCount)} criterion(a) using recommended defaults.`;
+    return `I chose the recommended answer for ${String(delegatedCount)} question${delegatedCount === 1 ? "" : "s"}.`;
   }
   if (conflictCount > 0) {
     return `${String(conflictCount)} conflict question(s) require your explicit choice before proceeding.`;
@@ -165,22 +165,29 @@ export function shouldInvokeClarify(
   return !questionId.startsWith("Q-PROJ-");
 }
 
+const MAX_NAMED_CHOICES = 3;
+
+/** How far the questions are, in plain words. */
+function progressLine(readiness: DiscoveryReadiness): string {
+  const known = readiness.known;
+  return known ? `${String(known.settledTotal)} of ${String(known.activeDenominator)} points are settled.` : "";
+}
+
 export function formatActionChatReply(
   summary: string,
   card: DiscoveryQuestionCard | null,
   readiness: DiscoveryReadiness,
 ): string {
-  const parts = [
-    summary,
-    `Readiness: ${readiness.canStart.headline}.`,
-  ];
+  const parts = [summary];
   const lead = card?.questions[0];
   if (lead) {
-    parts.push(`Next question: ${lead.text}`);
+    parts.push(progressLine(readiness), `Next question: ${lead.text}`);
   } else if (readiness.canStart.ready) {
-    parts.push("Discovery complete. Generating architecture and plan...");
+    parts.push("I have what I need. Now I will design the app and plan the work.");
+  } else {
+    parts.push(progressLine(readiness));
   }
-  return parts.join(" ");
+  return parts.filter((part) => part.length > 0).join(" ");
 }
 
 export function formatDiscoveryReply(
@@ -198,19 +205,22 @@ export function formatDiscoveryReply(
       .slice(0, 4);
     parts.push(`Understood from your prompt: ${coveredNames.join("; ")}.`);
   } else {
-    parts.push("Recorded your requirements for discovery.");
+    parts.push("Saved your description.");
   }
-  if (delegatedIds.length > 0) {
+  if (delegatedIds.length > MAX_NAMED_CHOICES) {
+    parts.push(`I chose plain defaults for ${String(delegatedIds.length)} smaller points. They are listed under "Chosen for you", where you can change them.`);
+  } else if (delegatedIds.length > 0) {
     parts.push(`Chosen for you (delegated): ${delegatedIds.map(nameOf).join(", ")}.`);
   }
-  parts.push(`Readiness: ${readiness.canStart.headline}.`);
   const lead = card?.questions[0];
   if (lead) {
-    parts.push(`Next question: ${lead.text}`);
+    parts.push(progressLine(readiness), `Next question: ${lead.text}`);
   } else if (readiness.canStart.ready) {
-    parts.push("All required discovery criteria are settled and ready for planning.");
+    parts.push("I have what I need. Now I will design the app and plan the work.");
+  } else {
+    parts.push(progressLine(readiness));
   }
-  return parts.join(" ");
+  return parts.filter((part) => part.length > 0).join(" ");
 }
 
 export function resolveAnswerValue(
