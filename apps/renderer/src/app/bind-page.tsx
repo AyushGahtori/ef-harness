@@ -441,6 +441,8 @@ export function bindProductPage(
       return;
     }
     if (command === "session-clear") {
+      // It removes the plan, the answers and the chat of this project, so one stray press must not do it.
+      if (!window.confirm("Clear this session? The plan, your answers and the chat of this project are removed. A copy is kept. Your own files stay.")) return;
       draftMessage = "";
       draftOverride = "";
       draftProjectWorkspace = "";
