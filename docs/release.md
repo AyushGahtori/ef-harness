@@ -10,8 +10,15 @@
       file, check it against the published SHA-512, then take its SHA-256).
 - [ ] Licence texts: a release fails while a shipped package has none. The build prints the names. Add each text,
       copied from the package's own repository, as `scripts/packaging/license-texts/<name>.txt` (`/` written as `__`).
+      Owner to review: these seven declare a licence but ship no licence file, and none was found for that licence in
+      their other published versions or repositories, so their file is the standard SPDX text (the first line says so):
+      `@npmcli/agent` 4.0.2 (ISC), `@solidjs/meta` 0.29.4 (MIT), `brotli` 1.3.3 (MIT), `dfa` 1.2.0 (MIT),
+      `lazy-val` 1.0.5 (MIT), `spdx-exceptions` 2.5.0 (CC-BY-3.0), `spdx-license-ids` 3.0.23 (CC0-1.0).
+      Holder names come from each `package.json`; no year is stated. The first line of each file names a version, so
+      check the file again when that package is updated.
 - [x] Licence for EF Harness: MIT (below).
-- [ ] Finish and publish the privacy notice ([privacy.md](privacy.md)) and terms of use.
+- [ ] Finish and publish the privacy notice ([privacy.md](privacy.md)) and terms of use
+      ([terms.md](terms.md)).
 - [ ] Code signing: the workflow builds an unsigned installer. Signing needs a certificate or signing service and more
       wiring than a secret (`scripts/packaging/lib/signing.mjs` signs only with a certificate thumbprint).
 

@@ -39,9 +39,9 @@ const MADE_UP_KEY = /example|xxxx|placeholder|your|dummy|fake|(.)\1{7,}/i;
 const SECRET_ENV = /(SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_KEY|SECRET_KEY)$/;
 const PERSONAL = /^(password|passwordHash|password_hash|ssn|cvv|cardNumber|card_number|creditCard|creditCardNumber)$/;
 /** `errors.password` is a message about a password, not one. */
-const ABOUT_A_FIELD = /^(errors?|messages?|rules?|labels?|touched|validation|fields?|schema|i18n|t|copy|text|strings|selectors|placeholders|ids)$/i;
+const ABOUT_A_FIELD = /(errors?|messages?|rules?|labels?)$|^(touched|validation|fields?|schema|i18n|t|copy|text|strings|selectors|placeholders|ids)$/i;
 const PUBLIC_ENV = /PUBLIC|^VITE_|^REACT_APP_/;
-const DEVELOPMENT_ONLY = /NODE_ENV|development|debug|isDev|production/i;
+const DEVELOPMENT_ONLY = /NODE_ENV|development|debug|isDev|isProd|production/i;
 
 /** Runs the checks of `rules` on one file's text. */
 export function checkFile(file: string, text: string, rules: ReadonlySet<string>): RuleViolation[] {
@@ -201,8 +201,9 @@ export function checkFile(file: string, text: string, rules: ReadonlySet<string>
       }
       if (ts.isIdentifier(callee) && callee.text === "fetch" && server && !boundedSomewhere && first) {
         const address = ts.isTemplateExpression(first) ? first.head.text : ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first) ? first.text : "";
-        const options = second === undefined || (ts.isObjectLiteralExpression(second) && !second.properties.some((item) => ts.isSpreadAssignment(item)));
+        const options = second === undefined || (ts.isObjectLiteralExpression(second) && !second.properties.some((item) => ts.isSpreadAssignment(item) || (item.name !== undefined && item.name.getText(source) === "next")));
         if (/^https?:\/\/[^/]/i.test(address) && !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(address) && options) {
+          // A `next: {...}` option is a cached Next.js read, not a call made for each visitor.
           add("X-10", line(node), "a server calls another service with no timeout, so it can hang. Pass `signal: AbortSignal.timeout(10000)` and handle the failure.");
         }
       }

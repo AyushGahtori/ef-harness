@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { openProjectStateDb, type ProjectStateDb } from "@ef-harness/db";
+import { attemptSiblingPaths } from "@ef-harness/sandbox";
 import { GitWorkspace } from "@ef-harness/planner";
 import { createProjectAppBootPort, runScriptsOf, staticRootOf } from "../execution/app-boot-port.js";
 import type { BuildCoordinator } from "../execution/build-coordinator.js";
@@ -27,6 +28,8 @@ export const META_PENDING_FEATURE = "feature_route_pending";
 const META_KEPT_CHANGE = "quick_change_kept";
 /** Set while the start check of a kept change is offered. */
 const META_START_OFFER = "quick_change_start_offer";
+/** Set while the tests of a kept change are offered. */
+const META_TEST_OFFER = "quick_change_test_offer";
 const INTEGRATION = "harness/integration";
 const MAX_FILES = 5;
 const MAX_DIFF = 6_000;
@@ -42,10 +45,13 @@ export interface PendingChange {
   readonly onto?: string;
   /** The app has code to start and was not started. */
   readonly startUnchecked?: boolean;
+  /** The project has tests and they were not run. */
+  readonly testsUnchecked?: boolean;
 }
 
 export const CHANGE_OFFER = "Say yes to keep it, or no to throw it away.";
 export const START_OFFER = 'Say "run the start check" to start the app on your PC now.';
+export const TEST_OFFER = 'Say "run the tests" to run them on your PC now.';
 
 const checkedOut = (repo: string): string => git(repo, ["symbolic-ref", "-q", "--short", "HEAD"]).out;
 
@@ -174,8 +180,12 @@ export function keepChange(runtime: ActiveProjectRuntime): string {
   rememberKept(runtime, pending);
   forget(runtime, pending);
   runtime.stateDb.setMeta(META_START_OFFER, pending.startUnchecked ? "1" : "");
-  const done = `Done. It is in your project as one commit (${pending.sha.slice(0, 8)}).`;
-  return pending.startUnchecked ? `${done}\nThe start check has not been run. ${START_OFFER}` : done;
+  runtime.stateDb.setMeta(META_TEST_OFFER, pending.testsUnchecked ? "1" : "");
+  return [
+    `Done. It is in your project as one commit (${pending.sha.slice(0, 8)}).`,
+    ...(pending.testsUnchecked ? [`The tests have not been run. ${TEST_OFFER}`] : []),
+    ...(pending.startUnchecked ? [`The start check has not been run. ${START_OFFER}`] : []),
+  ].join("\n");
 }
 
 export const startOffered = (runtime: ActiveProjectRuntime): boolean => runtime.stateDb.getMeta(META_START_OFFER) === "1";
@@ -186,6 +196,27 @@ export async function runOfferedStartCheck(runtime: ActiveProjectRuntime): Promi
   const tree = runtime.workspaceDir;
   if (packagesAreMissing(tree)) return "Start check: not run (the packages are not installed).";
   return reportChecks([await startCheck(tree, path.join(projectDataDirOf(runtime), "quick-jobs"), null)], null);
+}
+
+export const testsOffered = (runtime: ActiveProjectRuntime): boolean => runtime.stateDb.getMeta(META_TEST_OFFER) === "1";
+
+/** The tests offered after a keep, on the person's own folder. Asking for them is their yes to this one run. */
+export async function runOfferedTests(runtime: ActiveProjectRuntime): Promise<string> {
+  runtime.stateDb.setMeta(META_TEST_OFFER, "");
+  const tree = runtime.workspaceDir;
+  const command = testCommandOf(tree);
+  if (command === null) return "Tests: not run (this project has none).";
+  if (packagesAreMissing(tree)) return "Tests: not run (the packages are not installed).";
+  let [file, ...args] = command;
+  // npm and pnpm need the shell, which must not pick up a program of that name from the project folder.
+  if (file !== process.execPath) {
+    const line = shellLine(`${process.platform === "win32" ? "set NoDefaultCurrentDirectoryInExePath=1&& " : ""}${command.join(" ")}`);
+    [file, args] = [line.command, [...line.args]];
+  }
+  const result = await runCommandAsync(file!, args, { cwd: tree, timeoutMs: 120_000 });
+  const failure =
+    result.status === 0 ? "" : `${result.stdout}\n${result.stderr}`.trim().slice(-800) || (result.timedOut ? "it took too long" : `exit ${String(result.status)}`);
+  return reportChecks([{ name: "Tests", failure }], null);
 }
 
 /** A sealed attempt folder already holds an empty `node_modules` that cannot be replaced or removed, only filled. */
@@ -260,6 +291,39 @@ function packagesAreMissing(tree: string): boolean {
   return Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length > 0 && entries(path.join(tree, "node_modules")).length === 0;
 }
 
+/** What runs the project's tests, or null when it has none. A plain `node file` script needs no shell. */
+function testCommandOf(tree: string): readonly string[] | null {
+  const pkg = readPackage(tree);
+  const test = pkg?.scripts?.test?.trim() ?? "";
+  if (test.length === 0 || /no test specified/.test(test)) return null;
+  if (/^node\s+\S+/.test(test) && !/[&|;<>"']/.test(test)) return [process.execPath, ...test.split(/\s+/).slice(1)];
+  const manager = pkg?.packageManager?.startsWith("pnpm") || fs.existsSync(path.join(tree, "pnpm-lock.yaml")) ? "pnpm" : "npm";
+  return [manager, "run", "test"];
+}
+
+/**
+ * The tests run the code just written. Without a guard they run with the person's own rights, so they need the same yes
+ * as the start check.
+ */
+async function noTestReason(build: BuildCoordinator, runtime: ActiveProjectRuntime, tree: string): Promise<string | null> {
+  if (runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed") return null;
+  const decision = await build.sandboxChoice?.selector.resolve({
+    task: {
+      taskId: "quick",
+      attemptId: "quick",
+      projectId: runtime.projectId,
+      projectPath: tree,
+      worktreePath: tree,
+      tempPath: attemptSiblingPaths(tree).tempPath,
+      commands: [],
+    },
+    runtime: { kind: "own_loop", runtimeId: "harness-run" },
+    command: { commandId: "quick", executable: process.execPath, args: [] },
+  });
+  if (decision?.kind === "run" && decision.direct !== true) return null;
+  return "you have not allowed EF to run this app, and with no sandbox for them its tests would run its code on your PC";
+}
+
 /** Boots the app once and stops it. Runs outside the sandbox: call only with the person's yes (see noStartReason). */
 async function startCheck(tree: string, stateDir: string, noStart: string | null): Promise<Check> {
   const name = "Start check";
@@ -280,6 +344,8 @@ async function runChecks(
   run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
   /** Why the app is not started, when it must not be. */
   noStart: string | null,
+  /** Why the tests are not run, when they must not be. */
+  noTests: string | null,
 ): Promise<Check[]> {
   const checks: Check[] = [];
   const pkg = readPackage(tree);
@@ -301,15 +367,14 @@ async function runChecks(
     return (await typeErrors(tree, null, run)).replace(/\(\d+,\d+\)/g, "");
   });
 
-  const test = pkg?.scripts?.test?.trim() ?? "";
-  await attempt("Tests", test.length > 0 && !/no test specified/.test(test), "this project has none", async () => {
-    const manager = pkg?.packageManager?.startsWith("pnpm") || fs.existsSync(path.join(tree, "pnpm-lock.yaml")) ? "pnpm" : "npm";
-    // A plain `node file` script runs without a shell.
-    const direct = /^node\s+\S+/.test(test) && !/[&|;<>"']/.test(test);
-    const line = shellLine(`${manager} run test`);
-    const result = await run(direct ? [process.execPath, ...test.split(/\s+/).slice(1)] : [line.command, ...line.args]);
-    return result.exitCode === 0 ? "" : result.output.trim().slice(-800) || `exit ${String(result.exitCode)}`;
-  });
+  const test = testCommandOf(tree);
+  if (test !== null && noTests !== null) checks.push({ name: "Tests", failure: null, why: noTests });
+  else {
+    await attempt("Tests", test !== null, "this project has none", async () => {
+      const result = await run(test!);
+      return result.exitCode === 0 ? "" : result.output.trim().slice(-800) || `exit ${String(result.exitCode)}`;
+    });
+  }
 
   checks.push(missing && noStart === null ? { name: "Start check", failure: null, why: "the packages are not installed" } : await startCheck(tree, stateDir, noStart));
   return checks;
@@ -482,22 +547,25 @@ async function change(input: QuickChangeInput): Promise<string> {
     say("Running the type check, tests and start check");
     const installed = path.join(repo, "node_modules");
     if (fs.existsSync(installed)) linkPackages(installed, path.join(slot, "node_modules"));
-    const runIn = commandIn(sandbox, slot, attemptId);
+    // The guard only takes a command that names the sealed folder's own temp folder.
+    const runIn = commandIn(sandbox, slot, attemptId, attemptSiblingPaths(slot).tempPath);
+    const noTests = await noTestReason(build, runtime, slot);
     const jobs = path.join(dataDir, "quick-jobs");
     const changed = (await runCommandAsync("git", ["-C", repo, "diff", "--name-only", base, sha], { timeoutMs: 60_000 })).stdout.trim().split(/\r?\n/).filter(Boolean);
     const noStart = noStartReason(runtime, slot, changed);
     const unstarted = noStart !== null;
-    const after = await runChecks(slot, jobs, runIn, noStart);
+    const after = await runChecks(slot, jobs, runIn, noStart, noTests);
+    const untested = noTests !== null && testCommandOf(slot) !== null;
     let before: Check[] | null = null;
     const fault = !plan && NAMES_A_FAULT.test(words);
     if (fault || after.some((check) => check.failure)) {
       await runCommandAsync("git", ["-C", slot, "checkout", "-q", "-f", "--detach", base], { timeoutMs: 600_000 });
       // The unchanged copy may hold a build EF wrote and nobody has put in the folder: the same rule.
-      before = await runChecks(slot, jobs, runIn, noStartReason(runtime, slot, []));
+      before = await runChecks(slot, jobs, runIn, noStartReason(runtime, slot, []), noTests);
     }
 
     const diff = (await runCommandAsync("git", ["-C", repo, "diff", base, sha], { timeoutMs: 60_000 })).stdout.trim();
-    const pending: PendingChange = { sha, base, branch, title, onBuild, onto, ...(unstarted && !onBuild ? { startUnchecked: true } : {}) };
+    const pending: PendingChange = { sha, base, branch, title, onBuild, onto, ...(unstarted && !onBuild ? { startUnchecked: true } : {}), ...(untested && !onBuild ? { testsUnchecked: true } : {}) };
     runtime.stateDb.setMeta(META_PENDING_CHANGE, JSON.stringify(pending));
     keep = true;
     return [

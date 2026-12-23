@@ -103,6 +103,13 @@ describe("startAndAwaitDaemon across a slow boot", () => {
     expect(state.handed).toEqual([]);
   });
 
+  it("does not call a daemon ready while it is still opening its databases, and reports why such a start failed", async () => {
+    const { clock, deps } = bootingDaemon(0, { owner: 7, probe: async () => ({ pid: 7, daemonVersion: "v", starting: true }) });
+    const began = clock.t;
+    const fatal = { ts: began + 5_000, code: "NEWER_DATA", message: "This data was written by a newer EF." };
+    await expect(startAndAwaitDaemon({ ...deps, readFatal: () => (clock.t >= began + 5_000 ? (fatal as never) : null) })).rejects.toThrow(/newer EF/);
+  });
+
   it("at the deadline, a spawned daemon that is still alive keeps the lock: it goes to that pid, not released", async () => {
     const { state, deps } = bootingDaemon(Number.POSITIVE_INFINITY, { bootTimeoutMs: 20_000, owner: 4242 });
     await expect(startAndAwaitDaemon(deps)).rejects.toThrow(/did not become ready within 20000 ms/);

@@ -15,6 +15,8 @@ export interface DaemonProbe {
   readonly pid: number;
   /** Set when the pipe answers for another profile (the daemon is not used). */
   readonly servedProfile?: string;
+  /** Set while the daemon answers but is still opening its databases: its start can still fail. */
+  readonly starting?: boolean;
 }
 
 /** One short-lived `session.hello`. Null when nothing is listening, the token is missing or auth fails. */
@@ -33,7 +35,7 @@ export async function probeDaemon(config: EfPluginConfig, timeoutMs = 1_500): Pr
     const hello = client.hello;
     if (!hello) return null;
     const servedProfile = otherServedProfile(hello.profile, config.profileDir);
-    return { daemonVersion: hello.daemonVersion, pid: hello.pid ?? 0, ...(servedProfile !== null ? { servedProfile } : {}) };
+    return { daemonVersion: hello.daemonVersion, pid: hello.pid ?? 0, ...(servedProfile !== null ? { servedProfile } : {}), ...(hello.starting === true ? { starting: true } : {}) };
   } catch {
     return null;
   } finally {

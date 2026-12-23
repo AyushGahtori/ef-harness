@@ -2,7 +2,7 @@
 
 Responsible: [owner name]. Contact: [contact address]. In effect from: [date].
 
-**DRAFT for the owner. Not legal advice, not yet published.** It describes what the code does as read on 2026-12-22. It
+**DRAFT for the owner. Not legal advice, not yet published.** It describes what the code does as read on 2026-12-23. It
 was not checked by watching network traffic. The name of who is responsible, the contact address, and the legal basis and
 rights your users have are for the owner to add.
 
@@ -15,14 +15,14 @@ statistics to the makers of EF Harness. It does send data to other companies, li
 
 | When | What is sent | To whom |
 | --- | --- | --- |
-| You chat, plan or build | Your messages and answers, the plan, parts of your project's files, error output, and files or pictures you attach | The AI provider you chose: Anthropic, OpenAI, Google (Gemini), OpenRouter, DeepSeek or GitHub Copilot |
+| You chat, plan or build | Your messages and answers, the plan, parts of your project's files, error output, and files or pictures you attach | The AI provider you chose, such as Anthropic, OpenAI, Google (Gemini), OpenRouter, DeepSeek or GitHub Copilot. If you connect a command-line tool (such as Claude Code, Codex, Gemini CLI or Cursor), the company behind it |
 | You use a model on your PC (Ollama, LM Studio) | The same | A program on your PC. That program's own settings decide what it does next |
-| You use one of the free OpenCode models | The same | OpenCode (opencode.ai). The desktop app turns these on when you have not given it an OpenCode key |
+| You use an OpenCode model | The same | OpenCode (opencode.ai). This needs your own OpenCode key. Its free models without a key are off unless you set `OPENCODE_DISABLE_FREE_MODELS=0` |
 | You connect or check an account | Your key or sign-in, and requests for the list of models | That provider |
 | You save a key for your app (for example Stripe, Resend, SendGrid) | The key, to test that it works | That service |
 | EF installs your app's packages | Package names and versions | The npm registry, or the registry your settings name |
 | The app looks for models | A request for the model list | models.opencode.ai |
-| The app checks for updates | A request for the latest release | GitHub |
+| The app checks for updates or shows what is new | A request for the latest release or the release notes | GitHub |
 | A web search tool is used | The search words | A search service (Exa, Parallel or Firecrawl) |
 | You ask EF to publish your code | Your code | Your GitHub repository |
 
@@ -55,5 +55,4 @@ Data already sent to a provider must be deleted with that provider.
 ## For the owner before publishing
 
 1. Fill in [owner name], [contact address] and [date] at the top.
-2. Decide whether the free OpenCode models stay on (`OPENCODE_DISABLE_FREE_MODELS=1` turns them off).
-3. Read the current terms of each provider listed, and have the notice reviewed.
+2. Read the current terms of each provider listed, and have the notice reviewed.

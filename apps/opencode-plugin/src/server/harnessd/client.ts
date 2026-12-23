@@ -45,6 +45,8 @@ export interface CallOptions {
 export interface HostRegistrationOptions {
   readonly kind?: string;
   readonly capabilities: readonly string[];
+  /** True while the daemon is still opening its databases. */
+  readonly starting?: boolean;
 }
 
 export type HostRequestHandler = (method: string, params: unknown) => Promise<unknown>;

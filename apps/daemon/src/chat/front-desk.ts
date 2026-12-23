@@ -12,7 +12,7 @@ import { META_USER_DOCUMENTS } from "../discovery/discovery-existing-code.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { relativeFile } from "../steering/plan-added-feature.js";
 import { DEFAULT_QUESTION, type Classification } from "./classify-message.js";
-import { CHANGE_OFFER, discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runOfferedStartCheck, runQuickChange, startOffered } from "./quick-change.js";
+import { CHANGE_OFFER, discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runOfferedStartCheck, runOfferedTests, runQuickChange, startOffered, testsOffered } from "./quick-change.js";
 
 export { META_PENDING_FEATURE };
 
@@ -23,10 +23,11 @@ const EXPLICIT = /keep|build it|throw|discard/i;
 const FEATURE_OFFER = "Shall I build it on a separate copy?";
 /** Only these words, typed by the person, start an app they have not allowed EF to run. */
 const RUN_START_CHECK = /^(?:please )?run the start check\s*[.!]*$/i;
+const RUN_TESTS = /^(?:please )?run the tests\s*[.!]*$/i;
 const PROGRAM = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|html|vue|svelte)$/i;
 
 export type Route =
-  | { readonly kind: "keep" | "discard" | "stop" | "quick" | "drop_feature" | "build_feature" | "look" | "start_check" }
+  | { readonly kind: "keep" | "discard" | "stop" | "quick" | "drop_feature" | "build_feature" | "look" | "start_check" | "test_check" }
   | { readonly kind: "feature"; readonly words: string }
   | { readonly kind: "ask"; readonly question: string };
 
@@ -81,6 +82,7 @@ export async function frontDesk(runtime: ActiveProjectRuntime, text: string, dep
   const words = text.split("\n[")[0]!.trim();
   const feature = pendingFeature(runtime);
   if (RUN_START_CHECK.test(words) && startOffered(runtime)) return { kind: "start_check" };
+  if (RUN_TESTS.test(words) && testsOffered(runtime)) return { kind: "test_check" };
   if (YES.test(words) || NO.test(words)) {
     const yes = YES.test(words);
     const said = lastSaid(runtime);
@@ -172,6 +174,8 @@ export async function takeRoute(runtime: ActiveProjectRuntime, text: string, rou
       return discardChange(runtime);
     case "start_check":
       return runOfferedStartCheck(runtime);
+    case "test_check":
+      return runOfferedTests(runtime);
     case "stop":
       await deps.build.stop(runtime, "user_stop");
       return "Stopping. Nothing will be changed.";

@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { runDailyRollingBackup, type DailyRollingBackupOptions } from "@ef-harness/db";
-import { hostTierAvailabilityProbe } from "@ef-harness/sandbox";
 import { prepareM1Database } from "./databases.js";
 import { prepareDatabases } from "./prepare-databases.js";
 import { resolveCommandInvocation } from "../execution/opencode-windows.js";
@@ -13,8 +12,8 @@ import { resolveCommandInvocation } from "../execution/opencode-windows.js";
 export type StartupProbeJob =
   | { readonly job: "opencode"; readonly binaryPath: string; readonly argLists: readonly (readonly string[])[] }
   | { readonly job: "sandbox" }
-  | { readonly job: "heal-m1"; readonly databasePath: string }
-  | { readonly job: "prepare-databases"; readonly globalPath: string; readonly statePath: string; readonly appVersion: string }
+  /** `prepare` also migrates existing data. It is one job, because every worker start costs seconds on a slow disk. */
+  | { readonly job: "heal-m1"; readonly databasePath: string; readonly prepare?: { readonly globalPath: string; readonly appVersion: string } }
   | { readonly job: "daily-backup"; readonly options: Omit<DailyRollingBackupOptions, "conn" | "diskSpace"> };
 
 /** What the m1 check found, with the log lines it wrote (a worker cannot write the daemon's log). */
@@ -32,12 +31,13 @@ export interface SpawnedCommand {
 
 /** Runs one job on the calling thread: the same calls the probes made before, with the same options. */
 export async function runStartupProbeJobInline(job: StartupProbeJob): Promise<unknown> {
-  if (job.job === "sandbox") return hostTierAvailabilityProbe()();
+  // Loaded only here: it is 150 files that the database job, which every launch waits for, does not need.
+  if (job.job === "sandbox") return (await import("@ef-harness/sandbox")).hostTierAvailabilityProbe()();
   if (job.job === "daily-backup") return runDailyRollingBackup(job.options);
-  if (job.job === "prepare-databases") return prepareDatabases(job.globalPath, job.statePath, job.appVersion);
   if (job.job === "heal-m1") {
     const logs: HealedM1["logs"][number][] = [];
     const { degraded } = prepareM1Database(job.databasePath, (level, message, fields) => logs.push({ level, message, fields: fields ?? {} }));
+    if (job.prepare !== undefined) await prepareDatabases(job.prepare.globalPath, job.databasePath, job.prepare.appVersion);
     return { degraded, logs } satisfies HealedM1;
   }
   return job.argLists.map((args): SpawnedCommand => runOpenCodeCommand(job.binaryPath, args));

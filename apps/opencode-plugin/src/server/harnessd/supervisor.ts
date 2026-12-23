@@ -95,6 +95,10 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
   if (/unauthorized/i.test(message)) {
     return { code: "unknown", reason: `The backend refused this window (unauthorized). Close this window and run ef from a normal (non-admin) PowerShell: the daemon rejects a client started as administrator.` };
   }
+  // The backend refused data a newer EF wrote (global.db or EF's own records). Only an update helps.
+  if (/(made|written) by a newer EF/i.test(message)) {
+    return { code: "newer_data", reason: "This data was written by a newer EF. Nothing was changed. Update EF." };
+  }
   if (/^harnessd failed to start:/i.test(message)) {
     const detail = message.slice(0, 300);
     return /already in use/i.test(message)
@@ -122,7 +126,7 @@ export function classifyLaunchError(error: unknown, config: EfPluginConfig): { c
   return { code: "unknown", reason: message.slice(0, 200) || "unknown error" };
 }
 
-const NON_RETRYABLE: ReadonlySet<LaunchFailureCode> = new Set(["missing_node", "missing_entry", "profile_mismatch"]);
+const NON_RETRYABLE: ReadonlySet<LaunchFailureCode> = new Set(["missing_node", "missing_entry", "profile_mismatch", "newer_data"]);
 
 /** Automatic retry waits after the 1st, 2nd, 3rd and 4th failure (plan 24, item 4). */
 export const DEFAULT_RETRY_SCHEDULE_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000];

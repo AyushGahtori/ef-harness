@@ -6,7 +6,6 @@ import {
   FiveLayerContradictionChecker,
   FiveLayerContradictionEngine,
   InMemoryContradictionStore,
-  releaseSpecExpansionZ3,
   solveSchedule,
   type ArchitecturalConstraint,
   type CatalogRuleEntry,
@@ -36,21 +35,16 @@ export async function runPreModelContradictions(input: {
   readonly conflicts: readonly SpecExpansionConflict[];
   readonly report: ContradictionReport;
 }> {
-  let z3Result: ScheduleSolveResult;
-  try {
-    const claims = extractScheduleClaims(input.requirements, input.decisions);
-    z3Result = await solveSchedule(claims, {
-      disableWasm: input.disableWasm,
-      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-    });
+  const claims = extractScheduleClaims(input.requirements, input.decisions);
+  const z3Result: ScheduleSolveResult = await solveSchedule(claims, {
+    disableWasm: input.disableWasm,
+    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+  });
 
-    if (!input.disableWasm) {
-      await new FiveLayerContradictionChecker(input.stateDb)
-        .check(input.workItemId)
-        .catch(() => undefined);
-    }
-  } finally {
-    await releaseSpecExpansionZ3();
+  if (!input.disableWasm) {
+    await new FiveLayerContradictionChecker(input.stateDb)
+      .check(input.workItemId)
+      .catch(() => undefined);
   }
 
   const inbox = new MemoryContradictionInbox();

@@ -57,3 +57,14 @@ export function packageScriptLaunch(
   }
   return entry === null ? null : [process.execPath, entry, ...FLAGS[manager], ...argv.slice(1)];
 }
+
+/**
+ * A script that calls `pnpm run x` cannot find pnpm under the guard: its PATH holds Windows and Node's folder, and pnpm
+ * is usually installed in the person's own profile, which is not added because programs there can be changed without
+ * admin rights. Said in the output, since the shell's own words read like a mistake in the project.
+ */
+export function missingPnpmNote(output: string): string | null {
+  return /'pnpm(\.cmd)?' is not recognized/i.test(output)
+    ? "\nEF: pnpm cannot be called from inside another command under EF's Windows guard, because the folder it is installed in is not on the guard's PATH. This is not a fault in the code. In the script, `npm run <name>` does the same and works.\n"
+    : null;
+}

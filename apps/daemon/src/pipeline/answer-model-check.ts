@@ -50,8 +50,16 @@ export async function modelAnswerConflicts(input: {
     .update(JSON.stringify(settled.map((decision) => [decision.criterionId, answerText(decision)])))
     .digest("hex");
   const kept = readJson<{ hash?: string; conflicts?: SpecExpansionConflict[] }>(input.stateDb.getMeta(META_CHECK), {});
-  // Unchanged answers: what was found then still stands, without paying for the question again.
-  if (kept.hash === hash) return kept.conflicts ?? [];
+  /** The findings not put to the owner yet. The first is asked now, and never again. */
+  const notAsked = (conflicts: readonly SpecExpansionConflict[]): SpecExpansionConflict[] => {
+    const asked = readJson<string[]>(input.stateDb.getMeta(META_ASKED), []);
+    const open = conflicts.filter((conflict) => !asked.includes(pairKey(conflict)));
+    if (open[0]) input.stateDb.setMeta(META_ASKED, JSON.stringify([...asked, pairKey(open[0])].slice(-50)));
+    return open;
+  };
+  // Unchanged answers cost no second call. A pair already asked about is settled even when the owner's reply kept the same
+  // words; returning it again would reopen the questions on every run.
+  if (kept.hash === hash) return notAsked(kept.conflicts ?? []);
 
   let found: SpecExpansionConflict[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,13 +86,12 @@ export async function modelAnswerConflicts(input: {
         timer = setTimeout(() => reject(new Error("the answer check took too long")), input.limitMs ?? CHECK_LIMIT_MS);
       }),
     ]);
-    const asked = readJson<string[]>(input.stateDb.getMeta(META_ASKED), []);
-    found = parseFindings(response.parsed, settled).filter((conflict) => !asked.includes(pairKey(conflict)));
-    input.stateDb.setMeta(META_CHECK, JSON.stringify({ hash, conflicts: found }));
-    // Only the first is put to the owner now; the others are read again once that answer changes.
-    const first = found[0];
-    if (first) input.stateDb.setMeta(META_ASKED, JSON.stringify([...asked, pairKey(first)].slice(-50)));
+    const all = parseFindings(response.parsed, settled);
+    input.stateDb.setMeta(META_CHECK, JSON.stringify({ hash, conflicts: all }));
+    found = notAsked(all);
   } catch (error) {
+    // Stopped by the owner, not failed: the next run may check these answers after all.
+    if (error instanceof Error && /abort|cancel|stopped/i.test(`${error.name} ${error.message}`)) input.stateDb.setMeta(META_CHECK, "{}");
     input.onFailed?.(error);
   } finally {
     if (timer) clearTimeout(timer);

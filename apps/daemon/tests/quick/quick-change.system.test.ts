@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { WorktreeIsolationSelector } from "@ef-harness/sandbox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
@@ -138,7 +139,7 @@ async function existing(answers: Answer[], sorted: Record<string, unknown>, plan
   };
   const commits = () => Number(run("rev-list", "--count", "HEAD"));
   const page = () => fs.readFileSync(path.join(folder, "src", "button.js"), "utf8");
-  return { say, run, commits, page, folder, runtime, modelCalls: () => asked.length + coder.calls.length };
+  return { say, run, commits, page, folder, runtime, build, modelCalls: () => asked.length + coder.calls.length };
 }
 
 describe("a small change to an existing project (B14)", () => {
@@ -275,6 +276,47 @@ describe("a small change to an existing project (B14)", () => {
     const shown = await app.say("change the button text to Store");
     expect(shown).toContain("Start check: passed.");
     expect(await app.say("yes")).not.toContain("start check");
+  });
+
+  /** A test script that leaves a mark beside the project: present only if it ran with your own rights. */
+  async function markingTests() {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    const mark = path.join(app.folder, "..", `${path.basename(app.folder)}-tested`);
+    cleanup.push(mark);
+    fs.writeFileSync(path.join(app.folder, "test.js"), `import fs from "node:fs";\ntry { fs.writeFileSync(${JSON.stringify(mark)}, "ran"); } catch {}\n`);
+    app.run("commit", "-am", "a test that leaves a mark");
+    return { app, mark };
+  }
+  /** A PC with no sandbox at all. */
+  const unguard = (build: BuildCoordinator) => {
+    build.sandboxChoice = { selector: new WorktreeIsolationSelector(), tier: "none", provider: null, verdict: {} as never };
+  };
+
+  it("does not run the tests with no sandbox and no yes, says so, and offers them after keep", async () => {
+    const { app, mark } = await markingTests();
+    unguard(app.build);
+    const shown = await app.say("change the button text to Store");
+    expect(shown).toContain("Tests: not run (you have not allowed EF to run this app");
+    expect(fs.existsSync(mark)).toBe(false);
+    expect(await app.say("yes")).toContain('The tests have not been run. Say "run the tests"');
+    expect(fs.existsSync(mark)).toBe(false);
+    expect(await app.say("run the tests")).toBe("Tests: passed.");
+    expect(fs.existsSync(mark)).toBe(true);
+  });
+
+  it("runs the tests with no sandbox once you have allowed EF to run the app", async () => {
+    const { app, mark } = await markingTests();
+    unguard(app.build);
+    app.runtime.stateDb.setMeta("package_install", "allowed");
+    expect(await app.say("change the button text to Store")).toContain("Tests: passed.");
+    expect(fs.existsSync(mark)).toBe(true);
+    expect(await app.say("yes")).not.toContain("tests have not been run");
+  });
+
+  it.skipIf(process.platform !== "win32")("runs the tests inside the Windows guard without that yes", async () => {
+    const { app, mark } = await markingTests();
+    expect(await app.say("change the button text to Store")).toContain("Tests: passed.");
+    expect(fs.existsSync(mark)).toBe(false);
   });
 
   it("changes nothing on no", async () => {

@@ -45,6 +45,8 @@ export interface SessionHelloResult {
   readonly pid?: number;
   /** The profile folder the daemon serves (absolute). Undefined for a daemon that predates the field. */
   readonly profile?: string;
+  /** True while the daemon is still opening its databases, so its start can still fail. */
+  readonly starting?: boolean;
   readonly capabilities: {
     readonly jsonRpc: true;
     readonly binaryStreams: true;
@@ -192,6 +194,7 @@ export function readHelloResult(value: unknown): SessionHelloResult | undefined 
     features,
     ...(typeof value.pid === "number" ? { pid: value.pid } : {}),
     ...(typeof value.profile === "string" ? { profile: value.profile } : {}),
+    ...(value.starting === true ? { starting: true } : {}),
     capabilities: {
       jsonRpc: true,
       binaryStreams: true,

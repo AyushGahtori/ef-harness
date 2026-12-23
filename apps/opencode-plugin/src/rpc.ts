@@ -99,7 +99,7 @@ export type EfRpcDefinition = typeof EfRpc;
 export type BackendStateName = "idle" | "starting" | "retrying" | "ready" | "failed";
 
 /** Why a launch failed, in terms the banner can explain. */
-export type LaunchFailureCode = "missing_node" | "missing_entry" | "port_busy" | "timeout" | "spawn_failed" | "profile_mismatch" | "unknown";
+export type LaunchFailureCode = "missing_node" | "missing_entry" | "port_busy" | "timeout" | "spawn_failed" | "profile_mismatch" | "newer_data" | "unknown";
 
 export interface BackendState {
   readonly state: BackendStateName;

@@ -60,6 +60,9 @@ describe("cross-cutting rules read off the code", () => {
     ["a server calling itself", "server.js", `${EXPRESS}await fetch("http://localhost:3000/x"); await fetch("/x");`],
     ["a stack logged, a message sent", "server.js", "console.error(err.stack);\nres.status(500).json({ error: err.message });"],
     ["a stack sent only in development", "server.js", 'if (process.env.NODE_ENV !== "production") res.send(err.stack);\nres.json({ s: isDev ? err.stack : undefined });'],
+    ["a stack hidden by a module-level isProd", "server.js", "const isProd = process.env.NODE_ENV === 'production';\nfunction h(err, res) { res.status(500).json({ stack: isProd ? undefined : err.stack }); }"],
+    ["a form's message about a password", "src/a.ts", "console.log(newErrors.password, formErrors.password, validationErrors.password);"],
+    ["a cached Next.js read", "app/api/x/route.ts", 'export async function GET() { return Response.json(await (await fetch("https://api.example.com/x", { next: { revalidate: 60 } })).json()); }'],
     ["images and buttons with names", "src/A.tsx", 'export const A = () => (<><img alt="" src={a} /><img {...p} /><button aria-label="Close" /><button><Icon /></button><button>Save</button></>);'],
     ["a picture a script fills in", "index.html", '<img id="preview"><img src="" alt="x"><!-- <img src="a.png"> -->'],
   ])("leaves %s alone", (_name, file, text) => {

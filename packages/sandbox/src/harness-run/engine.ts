@@ -22,7 +22,7 @@ import { computeFailureFingerprint } from "./fingerprint.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
-import { packageScriptLaunch } from "./package-manager.js";
+import { missingPnpmNote, packageScriptLaunch } from "./package-manager.js";
 import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
@@ -295,6 +295,8 @@ export class HarnessRunEngine {
         if (providerResult.stderr.length > 0) {
           capture.onStderr(Buffer.from(providerResult.stderr, "utf8"));
         }
+        const note = resolved.guard === "C" && providerResult.exitCode !== 0 ? missingPnpmNote(`${providerResult.stdout}\n${providerResult.stderr}`) : null;
+        if (note !== null) capture.onStderr(Buffer.from(note, "utf8"));
         const timedOut = providerResult.timedOut === true;
         run = {
           exitCode: providerResult.exitCode,

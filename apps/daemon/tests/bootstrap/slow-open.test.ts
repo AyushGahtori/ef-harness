@@ -74,7 +74,9 @@ describe("a slow database open", () => {
     };
     try {
       send(1, "session.hello", { token: readSessionToken(sessionTokenPath(profileDir)), protocol: "1.1" });
-      expect((await reply(1)).result?.pid).toBe(process.pid);
+      expect((await reply(1)).result).toMatchObject({ pid: process.pid, starting: true });
+      send(3, "session.ping", {});
+      expect((await reply(3)).result).toEqual({ ok: true });
       send(2, "daemon.status", {});
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(replies.find((item) => item.id === 2)).toBeUndefined();

@@ -1,7 +1,7 @@
 # EF Harness: where things stand (23 Dec 2026)
 
-All work is on `feat/backend-plan` in `C:\Users\Ayush\Desktop\ef-wt\backend-plan`. Nothing is pushed or released.
-Your usual `ef-harness` folder does not have these changes until the branch is merged into it.
+All work is on `feat/backend-plan` and merged into your `ef-harness` folder (branch `ef-brand`), and the app is built.
+Nothing is pushed or released. The older app copy is in `backup-2026-12-23\opencode-old`.
 
 **Not yet ready to launch.** The faults found by the audit are mostly fixed in code, but no real AI account has
 yet turned an idea into a working app, and several things only you can supply are missing.
@@ -11,7 +11,7 @@ yet turned an idea into a working app, and several things only you can supply ar
 | # | Blocker | State |
 |---|---|---|
 | 1 | Retired AI models offered by default | Fixed. Model names used by the command-line tools are not confirmed |
-| 2 | Git, npm, pnpm not shipped | Told before a build; packaging can ship them. **You supply the downloads' checksums** |
+| 2 | Git, npm, pnpm not shipped | Fixed: packaging ships them, with checksums taken from the publishers |
 | 3 | New app never installed or tried | Fixed: offered, with your consent |
 | 4 | Local models and subscriptions could not code | Fixed, stand-in providers only |
 | 5 | Spending cap ignored while coding | Fixed |
@@ -20,12 +20,12 @@ yet turned an idea into a working app, and several things only you can supply ar
 | 8 | Added feature landed in a folder nothing used | Fixed: it is planned against the real code |
 | 9 | Nothing clicked through the finished app | Fixed. Untested whether a real model writes good click steps |
 | 10 | No real AI has ever built an app | **Needs you** |
-| 11 | App source is not on the branch, so no release can be built | **Needs you** |
+| 11 | App source is not on the branch, so no release can be built | Fixed: it is in `opencode/` |
 | 12 | Installer unsigned, never tried on a second PC | **Needs you** |
 | 13 | Checks failed correct code | Fixed |
 | 14 | A tiny change went through the whole interview | Fixed: quick path, asks before landing |
-| 15 | AI-written code runs with your own rights | Said plainly on screen. **Your decision** whether that is enough |
-| 16 | No licence, privacy note or terms | Drafts written. **Needs you** |
+| 15 | AI-written code runs with your own rights | Said plainly on screen; you accepted that for a preview release |
+| 16 | No licence, privacy note or terms | MIT licence added. Privacy note is a draft: **needs your name and contact**. Terms not written |
 
 ## The three plans
 
@@ -71,41 +71,30 @@ though the logs alone cannot prove it. Run `mdsched.exe` and update drivers and 
 
 ## Still unfinished (not waiting on you)
 
-- Database opening and large reads at startup still run on the main thread.
-- No "restore the newest compatible backup" button when a newer EF wrote the data.
-- Contradiction checks are keyword rules, so unusual wording is missed.
-- A quick fix still runs its start check outside the sandbox unless the change touches how the app starts.
-- Cross-cutting rules are advice only, and only where a check exists.
-- On Windows, a build script with pre/post steps, quotes, variables or pipes cannot run in the sandbox.
-- Contrast and layout of the newest cards have not been seen on screen.
+- The native crash and the once-stalled build have no proven cause (see the bug gate above).
+- The last part of opening the databases still runs on the main thread. The app connects before it, and waits.
+- The model check for contradicting answers has never been tried with a real model.
+- Six of the fourteen cross-cutting rules are still advice, because they cannot be checked mechanically without
+  false alarms.
 
 ## What only you can do
 
 | Task | What to do |
 |---|---|
-| Real AI run | Connect a paid account and build one small app |
-| Try a subscription and a local model | One build with each |
-| Windows key storage | Save an API key in EF. The vault test fails in my terminal even with the service running |
-| Installer secret scan | Install `gitleaks` |
-| Tool checksums | Fill the three values in `scripts/packaging/release-tools.json` |
-| App source on the branch | Approve adding `opencode/` (run `scripts/packaging/sync-app.mjs`) |
-| Licences | Choose EF's licence; add texts for 35 packages that ship without one |
-| Privacy note and terms | Add your name, contact and date to `docs/privacy.md`; write terms |
-| Sandbox access to npm/pnpm | Widening the sandbox's search path is a security decision |
-| Requirement limits (P2) | The plan says "about 40 / 100 / 200" without saying what counts as small or large |
-| OpenCode free models | Decide whether to turn them off (without a key, prompts can go to opencode.ai) |
-| "Antigravity" wording | Remove the name from the Connections screen, or relax the release check |
+| Real AI run | Connect a paid account and build one small app; then one with a subscription and one with a local model |
+| Privacy note and terms | Give a name and a contact address for `docs/privacy.md`; both become public |
+| Memory test | It ran at 11:35 on 23 Dec, but Windows saved no result. Run `mdsched.exe` again and note what the screen says |
+| Crash dumps | Allow Windows to save crash dumps for `node.exe` (a system setting): the next step for the native crash |
 | Own sign-in IDs and model list | R23, R27 |
 | Code signing and second PC | Buy a certificate; try the installer on a clean Windows 10 and 11 |
+| Requirement limits (P2) | The plan says "about 40 / 100 / 200" without saying what counts as small or large |
 | Old folders, `todo2` | S4 renaming and repairing `todo2` still need your OK |
 | Push and release | Your approval |
 
 ## Your test checklist
 
-1. First this branch has to be merged into your `ef-harness` folder: EF can't be started from the branch folder,
-   because the desktop app is not next to it. That folder holds uncommitted brand work, so the merge needs your yes.
-2. Close EF, rebuild (`npx tsc -b`, the daemon bundle, the plugin, then `bun run build` in
-   `ef-harness-app\packages\desktop`), start EF, open a new empty folder and describe a small app.
+1. In PowerShell, go to a new empty folder and run `ef`. Describe a small app.
+2. Press a "delete" or "restore" button once in a throwaway project, then cancel: nothing may happen.
 3. Answer the questions. Attach a PDF and a picture and check the reply uses them.
 4. During planning press **Stop**, then start planning again.
 5. Read the cost range, press **Start build**, and watch the Now page.

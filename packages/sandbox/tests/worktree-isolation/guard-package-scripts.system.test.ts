@@ -46,6 +46,7 @@ describe.skipIf(process.platform !== "win32")("package.json scripts under the Wi
         build: 'node say.js "two words" %EF_HARNESS_ATTEMPT_ID% | node upper.js && mytool',
         postbuild: "node say.js POST && node escape.js && npm run nested",
         nested: "node say.js NESTED",
+        "calls-pnpm": "pnpm run nested",
       },
     };
     const sealed = await checkoutAttemptFolder({
@@ -64,6 +65,7 @@ describe.skipIf(process.platform !== "win32")("package.json scripts under the Wi
         put("node_modules/.bin/mytool.cmd", "@echo TOOL RAN\r\n");
         // A file of the project's own with a manager's name is never started in its place.
         put("npm.cmd", "@echo FAKE MANAGER\r\n");
+        put("pnpm.cmd", "@echo FAKE MANAGER\r\n");
       },
     });
     const artifacts = new LocalArtifactManager(path.join(root, "artifacts"));
@@ -96,6 +98,18 @@ describe.skipIf(process.platform !== "win32")("package.json scripts under the Wi
         expect(result.exitCode, output).toBe(0);
         expect(fs.existsSync(outside)).toBe(false);
       }
+      // pnpm is not on the guard's PATH, and the project's own pnpm.cmd does not stand in for it.
+      const inner = await engine.executeSandboxedCommand({
+        attemptId,
+        worktreePath: sealed.worktreePath,
+        attemptTempDir: attemptSiblingPaths(sealed.worktreePath).tempPath,
+        command: ["pnpm", "run", "calls-pnpm"],
+        timeoutMs: 90_000,
+      });
+      const said = (await artifacts.readRaw(inner.artifactId)).toString("utf8");
+      expect(inner.exitCode, said).not.toBe(0);
+      expect(said).toContain("EF: pnpm cannot be called from inside another command");
+      expect(said).not.toContain("FAKE MANAGER");
     } finally {
       engine.close();
       telemetry.close();

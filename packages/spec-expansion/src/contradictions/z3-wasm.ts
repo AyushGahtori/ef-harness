@@ -33,10 +33,17 @@ export async function solveSchedule(
 ): Promise<ScheduleSolveResult> {
   const timeoutMs = clampTimeout(options.timeoutMs);
   if (options.disableWasm === true) return solveScheduleDeterministic(claims, timeoutMs);
+  // Nothing to solve must not load the module: each load commits a 2 GiB WASM memory.
+  if (claims.length === 0) return result("sat", [], "z3-wasm", timeoutMs);
   const opened = await openSession();
   return opened.solve(claims, timeoutMs);
 }
 
+/**
+ * Ends the Z3 threads and drops the loaded module. For the end of a test file or a script only: the module's 2 GiB is
+ * not given back promptly, so releasing after each check and loading again runs the machine out of commit memory.
+ * The threads do not keep a process alive, so a backend keeps one module for its whole life.
+ */
 export async function releaseSpecExpansionZ3(): Promise<void> {
   const pending = session;
   session = null;
@@ -54,7 +61,12 @@ function openSession(): Promise<WasmSession> {
       await killThreads(api.em);
     },
   }));
-  return session;
+  // A load that failed (no memory left) is tried again by the next check, not remembered for the life of the process.
+  const opening = session;
+  opening.catch(() => {
+    if (session === opening) session = null;
+  });
+  return opening;
 }
 
 async function solveWithContext(
@@ -62,7 +74,6 @@ async function solveWithContext(
   claims: readonly ScheduleClaim[],
   timeoutMs: number,
 ): Promise<ScheduleSolveResult> {
-  if (claims.length === 0) return result("sat", [], "z3-wasm", timeoutMs);
   const { Solver, Int, Bool } = new api.Context("main");
   const solver = new Solver();
   solver.set("timeout", timeoutMs);

@@ -69,6 +69,11 @@ describe("classifyLaunchError", () => {
     expect(classifyLaunchError(new Error("something odd"), base).code).toBe("unknown");
   });
 
+  it("says in plain words that a newer EF wrote the data, and does not retry", () => {
+    const refused = "harnessd failed to start: This data was made by a newer EF. Update this copy. Nothing was changed. (global.db user_version 99 is outside the supported range 1..5)";
+    expect(classifyLaunchError(new Error(refused), base)).toEqual({ code: "newer_data", reason: "This data was written by a newer EF. Nothing was changed. Update EF." });
+  });
+
   it("names a missing harnessd entry before anything else", () => {
     const missing = classifyLaunchError(new Error("anything"), config({ daemonEntry: undefined }));
     expect(missing.code).toBe("missing_entry");

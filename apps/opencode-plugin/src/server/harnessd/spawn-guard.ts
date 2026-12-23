@@ -256,7 +256,7 @@ export const isPipeInUse = (message: string): boolean => /named pipe is already 
 
 export interface StartDeps {
   readonly spawn: () => Promise<void>;
-  readonly probe: () => Promise<{ readonly pid: number; readonly daemonVersion: string } | null>;
+  readonly probe: () => Promise<{ readonly pid: number; readonly daemonVersion: string; readonly starting?: boolean } | null>;
   readonly readFatal: (sinceMs: number) => FatalStart | null;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
@@ -303,7 +303,8 @@ export async function startAndAwaitDaemon(deps: StartDeps): Promise<{ pid: numbe
   const graceMs = bootGraceMs(bootTimeoutMs);
   const ready = async (): Promise<{ pid: number; daemonVersion: string } | null> => {
     const next = await deps.probe();
-    return next !== null && deps.isWanted(next.daemonVersion) ? next : null;
+    // One that is still opening its databases can still die with a reason worth showing, so it is not ready yet.
+    return next !== null && next.starting !== true && deps.isWanted(next.daemonVersion) ? next : null;
   };
   const lock = deps.acquire();
   if (lock === null) {

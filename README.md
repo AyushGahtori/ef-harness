@@ -29,14 +29,14 @@
 - An AI connection: an API key, a supported sign-in, or a model running on your PC.
 - A published installer is built to include Git, npm and pnpm. A build from source needs them installed, with Node.js.
 
-When a release exists, it will be on the [releases page](https://github.com/ayushgahtori/ef-harness/releases). The installer is not code-signed yet, so Windows may show **Windows protected your PC**. The installed app gets its updates from that page.
+When a release exists, it will be on the [releases page](https://github.com/ayushgahtori/ef-harness/releases). The installer is not code-signed yet, so Windows may show **Windows protected your PC**. The installed app is set up to get its updates from that page.
 
 ## What is in this repository
 
 | Folder | What it is |
 | --- | --- |
 | `apps/`, `packages/` | EF Harness: the background service, the planner and the plugin |
-| `opencode/` | The desktop app, built on [OpenCode](https://github.com/anomalyco/opencode) (MIT licence). Added to a release branch by `scripts/packaging/sync-app.mjs` |
+| `opencode/` | The desktop app, built on [OpenCode](https://github.com/anomalyco/opencode) (MIT licence). Its source is copied here by `scripts/packaging/sync-app.mjs` |
 | `scripts/packaging/` | What turns both into one Windows installer |
 
 How to publish a version: [docs/release.md](docs/release.md).
@@ -45,7 +45,7 @@ How to publish a version: [docs/release.md](docs/release.md).
 
 # Architecture
 
-These documents are the design behind the app: research, architecture and a task plan live in one versioned knowledge database, AI workers build in isolated Git worktrees, and an independent verifier checks each piece before it is merged. The [roadmap](roadmap.md) says what is built in which order.
+These documents are the design behind the app: research, architecture and a task plan live in one versioned knowledge database, AI workers build in isolated Git worktrees, and an independent verifier checks each piece before it is merged. They describe the design, and not all of it is built. The [roadmap](roadmap.md) says what is planned in which order.
 
 ## The pattern in one paragraph
 
@@ -55,7 +55,7 @@ This is not a free-form “agents chatting with agents” system. A deterministi
 
 1. [architecture.md](architecture.md): the whole design on a few pages.
 2. [build-pipeline.md](build-pipeline.md): from complete information to a finished app, stage by stage.
-3. [roadmap.md](roadmap.md): what is built in which order.
+3. [roadmap.md](roadmap.md): what is planned in which order.
 4. Topic documents below, as needed.
 
 ## Documents

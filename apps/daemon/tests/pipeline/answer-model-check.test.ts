@@ -36,11 +36,22 @@ describe("model check of the settled answers", () => {
     const first = await modelAnswerConflicts({ stateDb, decisions: answers, modelGateway: model.value });
     expect(first).toHaveLength(1);
     expect(first[0]!.resolutionOptions).toEqual(["One shared list", "Each family signs in"]);
-    expect(await modelAnswerConflicts({ stateDb, decisions: answers, modelGateway: model.value })).toEqual(first);
+    expect(await modelAnswerConflicts({ stateDb, decisions: answers, modelGateway: model.value })).toEqual([]);
     expect(model.calls.count).toBe(1);
     const changed = [decision("auth", "Each family signs in"), answers[1]!];
     expect(await modelAnswerConflicts({ stateDb, decisions: changed, modelGateway: model.value })).toEqual([]);
     expect(model.calls.count).toBe(2);
+  });
+
+  it("asks about each pair it found, one at a time, and then stops", async () => {
+    const three = [...answers, decision("offline", "Works without internet")];
+    const model = gateway(async () => ({ conflicts: [found.conflicts[0], { ...found.conflicts[0], a: 2, b: 3 }] }));
+    const stateDb = store();
+    const run = () => modelAnswerConflicts({ stateDb, decisions: three, modelGateway: model.value });
+    expect(await run()).toHaveLength(2);
+    expect(await run()).toHaveLength(1);
+    expect(await run()).toEqual([]);
+    expect(model.calls.count).toBe(1);
   });
 
   it("finds nothing with no model, a model error, a slow model or an unreadable reply", async () => {

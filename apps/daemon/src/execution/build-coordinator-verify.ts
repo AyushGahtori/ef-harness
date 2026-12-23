@@ -80,11 +80,13 @@ export async function createCheckSandboxImpl(
 }
 
 /** Runs a command in the sandbox and reads its whole output back. */
-export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId: string) {
+/** `attemptTempDir`: the sealed folder's own temp folder, without which the Windows guard is not used. */
+export function commandIn(sandbox: CheckSandbox, worktreePath: string, attemptId: string, attemptTempDir?: string) {
   return async (command: readonly string[]): Promise<{ readonly exitCode: number; readonly output: string }> => {
     const raw = await sandbox.engine.executeSandboxedCommand({
       attemptId: attemptId.replace(/[^A-Za-z0-9._-]+/g, "-"),
       worktreePath,
+      ...(attemptTempDir === undefined ? {} : { attemptTempDir }),
       command: [...command],
       timeoutMs: 120_000,
       priority: "verifier",

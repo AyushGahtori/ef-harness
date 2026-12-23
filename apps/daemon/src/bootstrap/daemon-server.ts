@@ -741,16 +741,13 @@ export class HarnessDaemon {
     if (staleReady === "removed") this.log("warn", "removed ready file left by a daemon that is no longer running");
     const m1Path = stateDatabasePath(this.opts.profileDir);
     // On a worker: the check reads the whole file, and the 5 s "still starting" lines must go on meanwhile (S2).
-    const prepared = await runStartupProbeJob<HealedM1>({ job: "heal-m1", databasePath: m1Path }, { timeoutMs: 600_000 });
+    // Migrations of existing data run on that worker too; the open below then finds current files. A new profile has none.
+    const globalPath = globalDatabasePath(this.opts.profileDir);
+    const prepare = fs.existsSync(globalPath) ? { globalPath, appVersion: this.opts.daemonVersion } : undefined;
+    // Without a database file there is nothing to check, so a first launch does not wait for a worker.
+    const prepared: HealedM1 = !fs.existsSync(m1Path) && prepare === undefined ? { degraded: null, logs: [] } : await runStartupProbeJob<HealedM1>({ job: "heal-m1", databasePath: m1Path, ...(prepare === undefined ? {} : { prepare }) }, { timeoutMs: 600_000 });
     for (const line of prepared.logs) this.log(line.level, line.message, line.fields);
     this.m1DegradedMessage = prepared.degraded;
-    // Migrations of existing data run on a worker first; the open below then finds current files. A new profile has none.
-    if (fs.existsSync(globalDatabasePath(this.opts.profileDir))) {
-      await runStartupProbeJob(
-        { job: "prepare-databases", globalPath: globalDatabasePath(this.opts.profileDir), statePath: m1Path, appVersion: this.opts.daemonVersion },
-        { timeoutMs: 600_000 },
-      );
-    }
     if (this.stopped) return;
     let opened: OpenDatabases;
     try {
@@ -942,6 +939,8 @@ export class HarnessDaemon {
     // Everything is open: the calls that waited run now, in the order they arrived.
     this.startupGate = null;
     openGate();
+    // The idle wait is not armed while the gate is shut.
+    this.touchIdle();
     if (this.everAuthed) {
       setImmediate(this.releaseRecovery);
       this.scheduleStartupProbes();
@@ -1390,6 +1389,11 @@ export class HarnessDaemon {
       this.fail(conn, id, RPC_INVALID_REQUEST, "method required");
       return;
     }
+    if (this.startupGate !== null && method === "session.ping") {
+      // A heartbeat that waited would make the client drop its link in the middle of a long migration.
+      this.reply(conn, id, { ok: true });
+      return;
+    }
     if (this.startupGate !== null) {
       const waiting = Uint8Array.from(payload);
       void this.startupGate.then(() => {
@@ -1456,6 +1460,8 @@ export class HarnessDaemon {
       // The profile this daemon serves, absolute and normalized. A client compares it with its own profile before using the pipe.
       profile: path.resolve(this.opts.profileDir),
       capabilities: ["m1", "events", "diff", "build.stop", "host"],
+      // The databases are still opening, so this start can still fail. A launcher keeps waiting for the outcome.
+      ...(this.startupGate === null ? {} : { starting: true }),
     });
     this.touchIdle();
     this.scheduleStartupProbes();

@@ -231,6 +231,7 @@ const LAUNCH_HINT: Readonly<Record<LaunchFailureCode, string>> = {
   timeout: "Press Retry. If it fails again, read the backend log.",
   spawn_failed: "Press Retry.",
   profile_mismatch: "Run ef stop in a terminal, then ef.",
+  newer_data: "After updating, press Retry.",
   unknown: "Press Retry.",
 };
 
@@ -383,7 +384,7 @@ function readStopped(value: unknown): StoppedRun | null {
   return { stage: record.stage, error: typeof record.error === "string" ? record.error : null };
 }
 
-const LAUNCH_CODES: ReadonlyArray<LaunchFailureCode> = ["missing_node", "missing_entry", "port_busy", "timeout", "spawn_failed", "profile_mismatch", "unknown"];
+const LAUNCH_CODES: ReadonlyArray<LaunchFailureCode> = ["missing_node", "missing_entry", "port_busy", "timeout", "spawn_failed", "profile_mismatch", "newer_data", "unknown"];
 
 function readBackend(value: unknown): BackendState {
   const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
