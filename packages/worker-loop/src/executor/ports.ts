@@ -51,7 +51,7 @@ export interface BuiltContext {
   status: "ok";
   requestDigest: string;
   body: string;
-  zones: readonly ["kernel", "must", "should", "working_memory", "history", "tail"];
+  zones: readonly ["kernel", "must", "should", "history", "working_memory", "tail"];
   rebuiltFromContradiction: boolean;
   briefVersion: number;
   replayItems: ProviderItem[];
@@ -156,6 +156,8 @@ export interface EditToolDispatcherPort {
   strReplace(path: string, oldText: string, newText: string): Promise<EditFilesWritten>;
   searchReplace(input: string): Promise<EditFilesWritten>;
   writeNewFile(path: string, content: string): Promise<EditFilesWritten>;
+  deleteFile?(path: string): Promise<EditFilesWritten>;
+  renameFile?(from: string, to: string): Promise<EditFilesWritten>;
   replaceLines(
     path: string,
     start: number,

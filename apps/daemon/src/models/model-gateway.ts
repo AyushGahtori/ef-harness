@@ -92,7 +92,7 @@ import {
   readNewestEnabledProviderKey,
   type ConnectionKeyContext,
 } from "../connections/usage-and-keys.js";
-import { CLI_COMMAND_CATALOG, RETIRED_SUBSCRIPTION_MODELS, SUBSCRIPTION_DEFAULT_MODELS, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
+import { CLI_COMMAND_CATALOG, RETIRED_CHATGPT_MODELS, RETIRED_SUBSCRIPTION_MODELS, SUBSCRIPTION_DEFAULT_MODELS, type ReasoningEffortLevel, type SubscriptionCliId } from "../connections/cli-command-catalog.js";
 import { runCliTurn, CliTurnError } from "../connections/cli-structured-turn.js";
 import {
   NativeOAuthTurnError,
@@ -879,6 +879,7 @@ export class ModelGateway {
     options?: AdapterCallOptions,
   ): AsyncIterable<StreamEvent> {
     const reservation = this.reserveBudget();
+    let usedProvider: string | undefined;
     let redactor = options?.redactor ?? createLocalSecretRedactor();
     try {
       const roleOverride = this.roleModelsOverride[role] ?? this.settingsRoleModel(role);
@@ -967,6 +968,7 @@ export class ModelGateway {
       );
       redactor = options?.redactor ?? createLocalSecretRedactor();
       redactor.registerVaultSecret(creds.apiKey, "provider_api_key");
+      usedProvider = creds.provider;
 
       const protocolFamily = protocolForProvider(creds.provider);
       const route = routeForProvider(creds.provider);
@@ -1033,7 +1035,7 @@ export class ModelGateway {
         pricingSource: resolvedUsage.costMicroUsd !== null ? "provider_reported" : "estimated",
       });
     } catch (error) {
-      throw this.sanitizeError(error, redactor);
+      throw this.sanitizeError(error, redactor, usedProvider);
     } finally {
       this.releaseReservation(reservation);
     }
@@ -1225,7 +1227,11 @@ export class ModelGateway {
   async completeRoleTurn(role: GatewayRole, rawInput: GatewayTurnInput): Promise<GatewayTurnResult> {
     // Calls about the project (chat, discovery) are shown the pictures of the message being answered.
     const pictured = rawInput.snapshot === "project" ? withPictures(rawInput, this.turnPictures) : rawInput;
-    if (pictured !== rawInput) {
+    // The CLI, signed-in and local backends send text only: say so rather than drop the picture in silence.
+    const textOnly = pictured !== rawInput && ["cli", "oauth", "local"].includes(this.resolveConfiguredRouteForRole(role)?.kind ?? "");
+    if (textOnly) {
+      rawInput = withNote(rawInput, "[This connection cannot look at pictures, so the attached picture was not shown to you. Tell the person.]");
+    } else if (pictured !== rawInput) {
       try {
         return await this.completeRoleTurnOnce(role, pictured);
       } catch (error) {
@@ -1605,7 +1611,7 @@ export class ModelGateway {
             isRetryableGatewayStreamError(error);
           if (!canRetry) {
             if (isModelNotFound(error)) throw await this.modelUnavailable(creds, model);
-            throw this.sanitizeError(error, redactor);
+            throw this.sanitizeError(error, redactor, creds.provider);
           }
           const isTimeoutDrop = isStreamDropOrTimeoutError(error);
           const protectMaxReasoning =
@@ -2259,7 +2265,7 @@ export class ModelGateway {
         ...(parsed ? { parsed } : {}),
         usage: resolvedUsage,
         costMicroUsd: 0,
-        finishReason: "stop",
+        finishReason: res.finishReason ?? "stop",
         elapsedMs,
         ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
         promptVersion,
@@ -2403,6 +2409,8 @@ export class ModelGateway {
         reasoningTokens: cliResult.usage.reasoningTokens,
         costMicroUsd: 0,
       };
+      // Claude Code on a per-token key spends real money, so it counts against the cap.
+      const costMicroUsd = Math.round((cliResult.billedCostUsd ?? 0) * 1_000_000);
       const elapsedMs = Math.max(0, this.now() - callStartedAt);
       const parsed =
         cliResult.parsedJson && typeof cliResult.parsedJson === "object" && !Array.isArray(cliResult.parsedJson)
@@ -2417,8 +2425,8 @@ export class ModelGateway {
         outputTokens: resolvedUsage.outputTokens,
         cachedTokens: resolvedUsage.cacheReadInputTokens,
         reasoningTokens: resolvedUsage.reasoningTokens,
-        costMicroUsd: 0,
-        pricingSource: "estimated",
+        costMicroUsd,
+        pricingSource: cliResult.billedCostUsd === undefined ? "estimated" : "provider_reported",
         ...(input.feature ? { feature: input.feature } : {}),
         ...(input.taskId ? { taskId: input.taskId } : {}),
         ...(input.stage !== undefined ? { stage: input.stage } : {}),
@@ -2455,8 +2463,8 @@ export class ModelGateway {
         model: `${cliId}/${model}`,
         text: cliResult.text,
         ...(parsed ? { parsed } : {}),
-        usage: { ...resolvedUsage, costMicroUsd: 0 },
-        costMicroUsd: 0,
+        usage: { ...resolvedUsage, costMicroUsd },
+        costMicroUsd,
         finishReason: "stop",
         elapsedMs,
         ...(layoutPrefixHash ? { prefixHash: layoutPrefixHash } : {}),
@@ -2894,10 +2902,10 @@ export class ModelGateway {
     return new ModelUnavailableError(model, creds.provider, substitute);
   }
 
-  private sanitizeError(error: unknown, redactor: SecretRedactorPort): ModelGatewayError {
+  private sanitizeError(error: unknown, redactor: SecretRedactorPort, provider?: string): ModelGatewayError {
     if (error instanceof ModelGatewayError) return error;
     const rawMessage = error instanceof Error ? error.message : "The provider did not answer.";
-    const safeMessage = redactor.redact(redactChatText(rawMessage));
+    const safeMessage = providerFailureLead(error, provider) + redactor.redact(redactChatText(rawMessage));
     this.onLog?.("error", "model gateway call failed", { message: safeMessage });
     return new ModelGatewayError(safeMessage, "provider_error");
   }
@@ -2926,7 +2934,11 @@ function firstNonEmpty(...values: readonly (string | undefined)[]): string | und
 /** The model for a signed-in or local backend: a saved id that is retired gives way to the backend's default. */
 function subscriptionModel(backend: string, saved: string | undefined): string {
   const fallback = SUBSCRIPTION_DEFAULT_MODELS[backend] ?? "default";
-  return saved && !RETIRED_SUBSCRIPTION_MODELS.has(saved) ? saved : fallback;
+  const retired =
+    saved !== undefined &&
+    (RETIRED_SUBSCRIPTION_MODELS.has(saved) ||
+      ((backend === "codex" || backend === "openai") && RETIRED_CHATGPT_MODELS.has(saved)));
+  return saved && !retired ? saved : fallback;
 }
 
 function protocolForProvider(provider: ApiKeyProviderId): ProtocolFamily {
@@ -3193,6 +3205,37 @@ function isStreamDropOrTimeoutError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? "");
   return /\b(?:terminated|ECONNRESET|ETIMEDOUT|stream_stall|No tokens for|Timeout)\b/i.test(msg);
 }
+
+/** What went wrong and what to do, in front of the provider's own words. The HTTP status stays in the text. */
+export function providerFailureLead(error: unknown, provider?: string): string {
+  const { kind, httpStatus } = (error ?? {}) as { kind?: unknown; httpStatus?: unknown };
+  const who = provider ? (PROVIDER_NAMES[provider] ?? provider) : "The provider";
+  const what =
+    kind === "auth"
+      ? `${who} refused the key. Check or replace it in Connections.`
+      : kind === "billing"
+        ? `${who} says the account has no credit left. Add credit there, then retry.`
+        : kind === "usage_limit"
+          ? `${who} says the plan's usage limit is reached. Wait for it to reset or switch connection.`
+          : kind === "rate_limit"
+            ? `${who} is limiting how fast requests can be sent. Wait a minute, then retry.`
+            : kind === "overloaded"
+              ? `${who} is overloaded. Retry in a little while.`
+              : kind === "context_overflow"
+                ? `The request is too long for this model.`
+                : null;
+  if (what === null) return "";
+  return `${what}${typeof httpStatus === "number" ? ` (HTTP ${String(httpStatus)})` : ""} It said: `;
+}
+
+const PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  gemini: "Google Gemini",
+  deepseek: "DeepSeek",
+  custom: "Your custom provider",
+};
 
 function isRetryableGatewayStreamError(error: unknown): boolean {
   if (isStreamDropOrTimeoutError(error)) return true;

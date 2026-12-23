@@ -2,7 +2,19 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "./normalize.js";
 import type { BuiltContext, ContextBuildInput, ContextBuilderPort, ContextBuildResult } from "./ports.js";
 
-const ZONES = ["kernel", "must", "should", "working_memory", "history", "tail"] as const;
+// Everything that only grows comes before everything that changes each step: a provider's prompt cache
+// reuses a request up to its first changed character.
+const ZONES = ["kernel", "must", "should", "history", "working_memory", "tail"] as const;
+
+/**
+ * A worker body as the part that only grows, cut at each step, and the part that changes every turn, for
+ * providers whose cache is marked on content blocks. Null for any other text. Joined, they are the body.
+ */
+export function cacheSegments(body: string): { readonly stable: readonly string[]; readonly volatile: string } | null {
+  const end = body.lastIndexOf("\n[zone:working_memory]\n");
+  if (!body.startsWith("[zone:kernel]\n") || end < 0) return null;
+  return { stable: body.slice(0, end).split(/(?=\nstep \d+ tool=)/), volatile: body.slice(end) };
+}
 
 function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
@@ -24,10 +36,6 @@ function renderHistory(input: ContextBuildInput): string {
       `step ${step.step} tool=${step.toolCall ?? "(none)"} result=${step.resultSummary ?? ""}`,
     );
     if (step.items.length > 0) lines.push(`items ${canonicalJson(step.items)}`);
-  }
-  if (input.wipDiff) {
-    lines.push(`WIP diff from ${input.wipRef ?? "(none)"}:`);
-    lines.push(input.wipDiff);
   }
   return lines.join("\n");
 }
@@ -61,7 +69,9 @@ export class LocalSixZoneContextBuilder implements ContextBuilderPort {
       };
     }
     const history = renderHistory(input);
-    const body = `${kernel}\n${must}\n${should}\n${memory}\n${history}\n${tail}`;
+    // The diff changes every step, so it sits after the steps and not among them.
+    const wip = input.wipDiff && !input.contradiction ? `\nWIP diff from ${input.wipRef ?? "(none)"}:\n${input.wipDiff}` : "";
+    const body = `${kernel}\n${must}\n${should}\n${history}\n${memory}${wip}\n${tail}`;
     if (
       input.contextOverflow &&
       estimateTokens(body) > input.profile.contextWindow

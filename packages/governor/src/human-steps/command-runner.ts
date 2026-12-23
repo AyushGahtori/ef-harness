@@ -1,3 +1,4 @@
+import { batchCommandArgs } from "./batch-command.js";
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -154,15 +155,9 @@ function spawnFile(file: string, args: readonly string[], cwd?: string): ReturnT
   } as const;
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
     const comspec = process.env.ComSpec ?? "cmd.exe";
-    return spawn(comspec, ["/d", "/s", "/c", quoteCmd(file), ...args.map(quoteCmd)], options);
+    return spawn(comspec, batchCommandArgs(file, args), { ...options, windowsVerbatimArguments: true });
   }
   return spawn(file, args, options);
-}
-
-function quoteCmd(value: string): string {
-  if (value.length === 0) return '""';
-  if (!/[\s"&|<>^]/.test(value)) return value;
-  return `"${value.replaceAll('"', '""')}"`;
 }
 
 function clip(value: string): string {

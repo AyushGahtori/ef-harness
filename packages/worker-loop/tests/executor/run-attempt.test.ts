@@ -73,16 +73,16 @@ describe("native worker loop runAttempt", () => {
       "kernel",
       "must",
       "should",
-      "working_memory",
       "history",
+      "working_memory",
       "tail",
     ]);
     const body = fixture.model.calls[0]?.body ?? "";
     expect(body.indexOf("[zone:kernel]")).toBeLessThan(body.indexOf("[zone:must]"));
     expect(body.indexOf("[zone:must]")).toBeLessThan(body.indexOf("[zone:should]"));
-    expect(body.indexOf("[zone:should]")).toBeLessThan(body.indexOf("[zone:working_memory]"));
-    expect(body.indexOf("[zone:working_memory]")).toBeLessThan(body.indexOf("[zone:history]"));
-    expect(body.indexOf("[zone:history]")).toBeLessThan(body.indexOf("[zone:tail]"));
+    expect(body.indexOf("[zone:should]")).toBeLessThan(body.indexOf("[zone:history]"));
+    expect(body.indexOf("[zone:history]")).toBeLessThan(body.indexOf("[zone:working_memory]"));
+    expect(body.indexOf("[zone:working_memory]")).toBeLessThan(body.indexOf("[zone:tail]"));
     expect(fixture.model.calls[1]?.replayItems.map((item) => item.encryptedContent)).toContain(
       "opaque-reasoning-blob",
     );

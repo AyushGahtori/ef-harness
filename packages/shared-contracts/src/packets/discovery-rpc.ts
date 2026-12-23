@@ -285,6 +285,8 @@ export const ProjectSnapshotInfoSchema = z
     stateDbPath: pathSchema.optional(),
     turnCount: nonNegativeIntSchema.optional(),
     hasActiveCard: z.boolean().optional(),
+    /** The folder was deleted or moved after the project was made. */
+    folderMissing: z.boolean().optional(),
   })
   .strict();
 export type ProjectSnapshotInfo = z.infer<typeof ProjectSnapshotInfoSchema>;

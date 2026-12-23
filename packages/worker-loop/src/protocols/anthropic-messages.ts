@@ -1,3 +1,4 @@
+import { cacheSegments } from "../executor/context-builder.js";
 import { AnthropicBreakpointBudget, anthropicCacheControl, cachingEnabled } from "./cache-policy.js";
 import { assertRoute } from "./profiles.js";
 import { classifyProviderFailure } from "./errors.js";
@@ -10,6 +11,7 @@ import {
   type PreparedHttpRequest,
   type SseTranslator,
 } from "./transport.js";
+import { wireToolName, withOwnToolNames } from "./tool-names.js";
 import {
   assertModelTurnRequest,
   localOutputBudget,
@@ -33,12 +35,13 @@ export class AnthropicMessagesAdapter implements ModelProtocolAdapter {
     assertModelTurnRequest(request);
     assertRoute(this.protocol, request.route, ["api_key"]);
     const prepared = prepareAnthropicMessages(request, options);
-    return postProviderStream(
+    const events = postProviderStream(
       prepared,
       options,
       () =>
         new AnthropicTranslator(options.redactor, request.clientRequestId, request.idempotencyKey),
     );
+    return withOwnToolNames(events, request.tools);
   }
 }
 
@@ -70,7 +73,7 @@ export function prepareAnthropicMessages(
   const tools: Record<string, unknown>[] = request.tools
     .filter((tool) => tool.kind === "function")
     .map((tool) => ({
-      name: tool.name,
+      name: wireToolName(tool.name),
       description: tool.description,
       input_schema: tool.parameters,
     }));
@@ -85,6 +88,10 @@ export function prepareAnthropicMessages(
   }
   if (caching && breakpoints.take()) markConversationTail(body.messages as Record<string, unknown>[], control);
   if (request.temperature !== undefined && acceptsSampling(request.model)) body.temperature = request.temperature;
+  // Only ever downwards: a step asked to think little saves output tokens; other steps keep the model's default.
+  if ((request.reasoningEffort === "off" || request.reasoningEffort === "low") && acceptsEffort(request.model)) {
+    body.output_config = { effort: "low" };
+  }
   return {
     url: messagesUrl(options.baseUrl),
     headers: identityHeaders(
@@ -112,6 +119,11 @@ function acceptsSampling(model: string): boolean {
   return !/claude-(fable|mythos)|claude-(opus|sonnet|haiku)-(4-[7-9]|[5-9])/.test(model);
 }
 
+/** `output_config.effort` exists from the 4.6 Sonnet and Opus models on, and on Haiku from 5. */
+function acceptsEffort(model: string): boolean {
+  return /claude-(fable|mythos)|claude-(opus|sonnet)-(4-[6-9]|[5-9])|claude-haiku-[5-9]/.test(model);
+}
+
 /** A base that already ends in `/v1` (the provider relay's does) must not get a second one. */
 function messagesUrl(baseUrl: string): string {
   const trimmed = baseUrl.replace(/\/+$/, "");
@@ -132,6 +144,14 @@ function markConversationTail(
   const content = last.content;
   if (typeof content === "string") {
     if (content.length === 0) return;
+    // A worker body ends in a part that changes each step: a marker there would be written and never read.
+    const zoned = cacheSegments(content);
+    if (zoned) {
+      const blocks: Record<string, unknown>[] = zoned.stable.map((text) => ({ type: "text", text }));
+      blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: control };
+      messages[index] = { ...last, content: [...blocks, { type: "text", text: zoned.volatile }] };
+      return;
+    }
     messages[index] = { ...last, content: [{ type: "text", text: content, cache_control: control }] };
     return;
   }
@@ -174,7 +194,7 @@ function toAnthropicMessage(
       content.push({
         type: "tool_use",
         id: call.callId,
-        name: call.name,
+        name: wireToolName(call.name),
         input: parsed.ok ? parsed.value : { raw: call.rawArguments },
       });
     }

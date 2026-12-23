@@ -93,7 +93,8 @@ export function commandForBinary(
   }
   if (process.platform === "win32" && (lower.endsWith(".cmd") || lower.endsWith(".bat"))) {
     const comspec = process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-    return { command: comspec, args: ["/d", "/s", "/c", binaryPath, ...args] };
+    // "call" first: without it `cmd /s` strips the quotes around a path that has spaces.
+    return { command: comspec, args: ["/d", "/s", "/c", "call", binaryPath, ...args] };
   }
   return { command: binaryPath, args: [...args] };
 }

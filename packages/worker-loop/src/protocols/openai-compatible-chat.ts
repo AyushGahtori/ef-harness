@@ -1,4 +1,5 @@
-import { openAiCacheBodyFields } from "./cache-policy.js";
+import { cacheSegments } from "../executor/context-builder.js";
+import { openAiCacheBodyFields, anthropicCacheControl, cachingEnabled } from "./cache-policy.js";
 import { usdToMicroUnits } from "./currency-port.js";
 import { assertRoute } from "./profiles.js";
 import { asRecord, asString, parseJsonRecord, type SseFrame } from "./sse.js";
@@ -8,6 +9,7 @@ import {
   type PreparedHttpRequest,
   type SseTranslator,
 } from "./transport.js";
+import { wireToolName, withOwnToolNames } from "./tool-names.js";
 import {
   assertModelTurnRequest,
   localOutputBudget,
@@ -29,11 +31,11 @@ export class OpenAICompatibleChatAdapter implements ModelProtocolAdapter {
   stream(request: ModelTurnRequest, options: AdapterCallOptions): AsyncIterable<StreamEvent> {
     assertModelTurnRequest(request);
     assertRoute(this.protocol, request.route, ["api_key", "openrouter", "ollama", "lm_studio"]);
-    return postProviderStream(
+    return withOwnToolNames(postProviderStream(
       prepareOpenAICompatibleChat(request, options),
       options,
       () => new ChatTranslator(),
-    );
+    ), request.tools);
   }
 }
 
@@ -48,6 +50,10 @@ export function prepareOpenAICompatibleChat(
     },
   ];
   for (const message of request.messages) messages.push(toChatMessage(message));
+  // Claude behind OpenRouter caches only what is marked; DeepSeek, OpenAI and Gemini cache on their own.
+  if (request.route === "openrouter" && request.model.startsWith("anthropic/") && cachingEnabled(request.cache)) {
+    markForClaude(messages as Record<string, unknown>[], anthropicCacheControl(request.cache));
+  }
   const body: Record<string, unknown> = {
     model: request.model,
     stream: true,
@@ -90,7 +96,7 @@ export function prepareOpenAICompatibleChat(
       .map((tool) => ({
         type: "function",
         function: {
-          name: tool.name,
+          name: wireToolName(tool.name),
           description: tool.description,
           parameters: tool.parameters,
         },
@@ -112,6 +118,18 @@ export function prepareOpenAICompatibleChat(
     model: request.model,
     route: request.route,
   };
+}
+
+/** Two breakpoints: the end of the system prompt, and the end of what will be sent again next turn. */
+function markForClaude(messages: Record<string, unknown>[], control: Record<string, unknown>): void {
+  for (const index of new Set([0, messages.length - 1])) {
+    const message = messages[index];
+    if (!message || typeof message.content !== "string" || message.content.length === 0) continue;
+    const zoned = cacheSegments(message.content);
+    const parts: Record<string, unknown>[] = (zoned?.stable ?? [message.content]).map((text) => ({ type: "text", text }));
+    parts[parts.length - 1] = { ...parts[parts.length - 1], cache_control: control };
+    messages[index] = { ...message, content: zoned ? [...parts, { type: "text", text: zoned.volatile }] : parts };
+  }
 }
 
 function chatCompletionsUrl(baseUrl: string): string {
@@ -140,7 +158,7 @@ function toChatMessage(message: ConversationMessage): Record<string, unknown> {
       tool_calls: message.toolCalls.map((call) => ({
         id: call.callId,
         type: "function",
-        function: { name: call.name, arguments: call.rawArguments },
+        function: { name: wireToolName(call.name), arguments: call.rawArguments },
       })),
     };
   }
