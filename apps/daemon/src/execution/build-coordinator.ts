@@ -430,6 +430,8 @@ export class BuildCoordinator {
   runOptions: BuildRunOptions | null = null;
   /** Type errors of an attempt that failed them, so its retry is told. */
   readonly typeErrors = new Map<string, string>();
+  /** Per attempt: the check EF's sandbox stopped from running. */
+  readonly blockedChecks = new Map<string, string>();
   /** Merges are resolved one at a time, and a conflict two tries could not solve is not tried again. */
   mergeChain: Promise<unknown> = Promise.resolve();
   readonly failedMerges = new Set<string>();
@@ -1145,7 +1147,11 @@ export class BuildCoordinator {
     return emitCodedFiles(this, runtime, worktreePath, taskTitle, changedFiles);
   }
 
+  /** When the build last reported anything. */
+  lastEmitAt = Date.now();
+
   emit(events: readonly BuildCoordinatorEvent[]): void {
+    this.lastEmitAt = Date.now();
     if (!this.opts.onEvents || events.length === 0) return;
     this.opts.onEvents(events);
   }

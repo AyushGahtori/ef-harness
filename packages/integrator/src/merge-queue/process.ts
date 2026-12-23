@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
 
+/** A merge must not wait for ever on one command. */
+const COMMAND_LIMIT_MS = 30 * 60_000;
+
 export function spawnCaptured(
   command: string,
   args: readonly string[],
@@ -10,6 +13,7 @@ export function spawnCaptured(
       cwd,
       windowsHide: true,
       shell: false,
+      timeout: COMMAND_LIMIT_MS,
     });
     let stdout = "";
     let stderr = "";
@@ -22,6 +26,8 @@ export function spawnCaptured(
       stderr += chunk;
     });
     child.on("error", reject);
+    // A helper it started can inherit the pipes and keep "close" away long after it ended.
+    child.on("exit", () => setTimeout(() => (child.stdout.destroy(), child.stderr.destroy()), 5_000).unref());
     child.on("close", (status) => {
       resolve({ status: status ?? 1, stdout, stderr });
     });

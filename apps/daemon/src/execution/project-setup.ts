@@ -322,6 +322,8 @@ const writeLockfile: LockfileRunner = (manager, stage, storeRoot) => {
     child.stdout?.on("data", keep);
     child.stderr?.on("data", keep);
     child.on("error", reject);
+    // A helper it started can inherit the pipes and keep "close" away long after it ended.
+    child.on("exit", () => setTimeout(() => (child.stdout?.destroy(), child.stderr?.destroy()), 5_000).unref());
     child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`${manager} could not resolve the packages: ${output.trim()}`))));
   });
 };

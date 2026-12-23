@@ -333,6 +333,8 @@ function runInstall(
       resolve({ status, stderr: text });
     };
     child.on("error", (error) => finish(1, error.message));
+    // A helper it started can inherit the pipes and keep "close" away long after it ended.
+    child.on("exit", () => setTimeout(() => child.stderr?.destroy(), 5_000).unref());
     child.on("close", (code) => finish(code ?? 1, stderr));
   });
 }

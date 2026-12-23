@@ -43,6 +43,9 @@ import { repairAuditFindings } from "./audit-repair.js";
 import { behaviourReport, contractOnlyTasks, readFeatureJourneys } from "./journey-check.js";
 import { mergeRefusedMessage } from "./build-outcome.js";
 
+/** A build with no event for this long is reported as slow, and again each time it passes. */
+const QUIET_BUILD_MS = 10 * 60_000;
+
 /** Attempt refs whose feature has not landed stay. Everything else is residue from a landed feature. */
 async function attemptRefsToKeep(
   repo: string,
@@ -403,6 +406,7 @@ async function runClaimedBuild(
                     },
                   },
                 ]);
+                await pacingBridge.completeGrant({ connectionId: pacingConnectionId, grantId: admission.grantId, modelId: pacingModelId, tokensIn: 0, tokensOut: 0 }).catch(() => undefined);
                 continue;
               }
               brokerGrantId = grantResult.grantId;
@@ -417,9 +421,12 @@ async function runClaimedBuild(
                   },
                 },
               ]);
+              await pacingBridge.completeGrant({ connectionId: pacingConnectionId, grantId: admission.grantId, modelId: pacingModelId, tokensIn: 0, tokensOut: 0 }).catch(() => undefined);
               continue;
             }
           }
+          // A task refused a place earlier and given one now is no longer waiting.
+          heldTaskIds.delete(task.taskId);
           admittedTasks.push({
             task,
             grantId: admission.grantId,
@@ -431,6 +438,9 @@ async function runClaimedBuild(
       if (admittedTasks.length === 0 && running.size === 0) {
         break;
       }
+
+      // A refusal closes the thinking pool. Every task already given a place must still get in, or they all wait for ever.
+      if (running.size + admittedTasks.length > 0) governor.setThinkingBounds({ providerPacingCap: running.size + admittedTasks.length });
 
       if (admittedTasks.length > 0) {
         self.liveCapacity = {
@@ -477,7 +487,13 @@ async function runClaimedBuild(
         running.set(task.taskId, { task, done });
       }
 
-      const outcome = await Promise.race([...running.values()].map((entry) => entry.done));
+      // Tasks can be quiet for long. After a while with no event the person is told, so a stuck build does not look healthy.
+      const quietCheck = setInterval(() => {
+        const elapsedMs = Date.now() - self.lastEmitAt;
+        if (elapsedMs >= QUIET_BUILD_MS) self.emit([{ type: "pipeline.stage", payload: { projectId: runtime.projectId, workItemId: runtime.workItemId, stage: "coding", status: "slow", elapsedMs } }]);
+      }, 30_000);
+      quietCheck.unref();
+      const outcome = await Promise.race([...running.values()].map((entry) => entry.done)).finally(() => clearInterval(quietCheck));
       running.delete(outcome.taskId);
       settle(outcome);
     }
