@@ -1300,6 +1300,8 @@
 .ef-stages li.failed { color: var(--efd-rose); }
 .ef-stages li.waiting { opacity: 0.65; }
 .ef-needs { border-color: var(--efd-amber); }
+/* The buttons stand clear of the text above and below, and a note under one does not move its neighbour. */
+.ef-needs .ef-row { margin: 6px 0; align-items: flex-start; }
 .ef-need-command { display: block; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ef-workers, .ef-feed-list { list-style: none; margin: 0; padding: 0; }
 .ef-feed-list li { display: grid; grid-template-columns: auto 1.2em minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 4px 0; }
@@ -1317,7 +1319,8 @@
 .ef-error-title { color: var(--efd-rose); margin: 0 0 4px; }
 .ef-error-details { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; margin: 6px 0 0; font-size: 12px; }
 .ef-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ef-btn.danger { border-color: var(--efd-rose); color: var(--efd-rose); }
+/* Rose mixed a little towards the text colour: plain rose is just under 4.5:1 on a dark button. */
+.ef-btn.danger { border-color: var(--efd-rose); color: color-mix(in srgb, var(--efd-rose) 85%, var(--efd-text)); }
 .ef-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The live Reef, hosted in the dashboard. Office and Board are tabs of their own, so its view switcher is hidden. */

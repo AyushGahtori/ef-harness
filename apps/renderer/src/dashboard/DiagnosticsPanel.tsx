@@ -108,12 +108,12 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({ view, projectCo
                 loadLog();
               }}
             >
-              <select aria-label="Lowest level to show" value={level} onChange={(event) => setLevel(event.target.value as typeof level)}>
+              <select className="ef-input" aria-label="Lowest level to show" value={level} onChange={(event) => setLevel(event.target.value as typeof level)}>
                 <option value="info">All lines</option>
                 <option value="warn">Warnings and errors</option>
                 <option value="error">Errors only</option>
               </select>
-              <input aria-label="Search the log" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <input className="ef-input" aria-label="Search the log" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} />
               <button type="submit" className="ef-btn" disabled={offline || logAction?.status === "working"}>Show</button>
             </form>
             {logAction?.status === "failed" ? <div className="ef-fix-line" role="alert">{logAction.message}</div> : null}

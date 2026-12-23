@@ -360,6 +360,13 @@ export function bindProductPage(
     }
   });
   root.addEventListener("click", (click) => {
+    // The React dashboard runs its own buttons. Running their `data-command` here as well would skip the "are you
+    // sure" step. The path is read, not the target: React may already have replaced the pressed button.
+    const inDashboard = click.composedPath?.().some((node) => node instanceof Element && node.hasAttribute("data-ef-dashboard"));
+    if (inDashboard) {
+      paint();
+      return;
+    }
     const target = click.target instanceof Element ? click.target : click.target instanceof Node ? click.target.parentElement : null;
     if (!(target instanceof Element)) return;
     const actionTarget = target.closest("[data-command]");
