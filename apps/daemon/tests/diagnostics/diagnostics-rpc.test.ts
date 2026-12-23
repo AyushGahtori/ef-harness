@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { logTail, saveBundle, selfCheck, type DiagnosticsContext } from "../../src/diagnostics/diagnostics-rpc.js";
+import { logTail, saveBundle, selfCheck, type DiagnosticsContext, type SavedBundle, type ShownBundle } from "../../src/diagnostics/diagnostics-rpc.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -74,9 +74,9 @@ describe("diagnostics self-check", () => {
 });
 
 describe("diagnostics bundle", () => {
-  it("writes a zip to disk with the log in it and no secrets", () => {
+  it("writes a zip to disk with the log in it and no secrets", async () => {
     const ctx = context(LINES);
-    const saved = saveBundle(ctx, {});
+    const saved = (await saveBundle(ctx, {})) as SavedBundle;
     expect(fs.existsSync(saved.path)).toBe(true);
     expect(saved.files.map((file) => file.name)).toContain("daemon-logs-redacted.txt");
     expect(saved.secretCount).toBe(0);
@@ -84,5 +84,23 @@ describe("diagnostics bundle", () => {
     expect(bytes).toContain("startup.begin");
     expect(bytes).not.toContain("sk-abcdefghijklmnop");
     expect(bytes).not.toContain("daemon-token-abcdef123456");
+  });
+
+  it("shows the health check and every file before anything is written, then saves exactly that", async () => {
+    const ctx = context(LINES);
+    const probes = { minGit: { version: () => "sk-abcdefghijklmnop daemon-token-abcdef123456" } };
+    const seen = (await saveBundle(ctx, { preview: true }, probes)) as ShownBundle;
+    expect(fs.existsSync(path.join(ctx.profileDir, "diagnostics"))).toBe(false);
+    const byName = new Map(seen.files.map((file) => [file.name, file.text]));
+    expect(byName.get("self-check.json")).toContain('"Git"');
+    const all = seen.files.map((file) => file.text).join("\n");
+    expect(all).not.toContain("sk-abcdefghijklmnop");
+    expect(all).not.toContain("daemon-token-abcdef123456");
+    fs.appendFileSync(ctx.logFile, `${JSON.stringify({ ts: 9, level: "info", msg: "added.later" })}\n`);
+    const saved = (await saveBundle(ctx, { previewId: seen.previewId })) as SavedBundle;
+    const bytes = fs.readFileSync(saved.path).toString("latin1");
+    expect(bytes).toContain("self-check.json");
+    expect(bytes).not.toContain("added.later");
+    await expect(saveBundle(ctx, { previewId: "gone" })).rejects.toThrow(/preview is gone/);
   });
 });

@@ -52,6 +52,9 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
   const peakWorkers = preview?.peakWorkers ?? null;
   const estimatedCost = preview?.plannedCostLabel ?? "—";
   const wallClock = preview?.wallClockLabel ?? "—";
+  // "~45 min with 3 parallel workers vs …" is a sentence: the figure goes on top, the rest below it in small type.
+  const [timeFigure, ...timeRest] = wallClock.split(" with ");
+  const timeNote = timeRest.length > 0 ? `with ${timeRest.join(" with ")}` : "Start to finish";
   const paperworkCap = preview?.paperworkCapPercent !== null && preview?.paperworkCapPercent !== undefined
     ? `${String(preview.paperworkCapPercent)}%`
     : "—";
@@ -180,9 +183,9 @@ export const SpecPlanPanel = memo(function SpecPlanPanel({ view, onCommand, onOp
                   </div>
                 ) : null}
                 <div className="ef-kpi-card">
-                  <div className="ef-kpi-val" style={{ fontSize: wallClock.length > 8 ? 16 : 22 }}>{wallClock}</div>
+                  <div className="ef-kpi-val">{timeFigure}</div>
                   <div className="ef-kpi-label">Estimated time</div>
-                  <div className="ef-kpi-sub">Start to finish</div>
+                  <div className="ef-kpi-sub">{timeNote}</div>
                 </div>
                 <div className="ef-kpi-card">
                   <div className="ef-kpi-val">{paperworkCap}</div>

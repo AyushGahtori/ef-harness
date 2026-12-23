@@ -387,6 +387,8 @@ export interface DiagnosticsReading {
   checks?: readonly { id: string; name: string; status: "pass" | "warn" | "fail"; detail: string; fix: readonly string[] }[];
   log?: readonly { at: number | null; level: "info" | "warn" | "error"; text: string }[];
   bundlePath?: string;
+  /** What the support file would hold, shown before it is saved. */
+  preview?: { readonly id: string; readonly files: readonly { readonly name: string; readonly byteLength: number; readonly text: string }[] };
 }
 
 /** The project's spend against its cap, as harnessd reports it; null cap means none is set. */

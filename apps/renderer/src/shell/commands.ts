@@ -33,6 +33,7 @@ export type DashboardCommand =
   | "xray:scan"
   | "xray:cancel"
   | "diagnostics:check"
+  | "diagnostics:preview"
   | "diagnostics:export"
   | `diagnostics:log:${string}`
   | `projects:${string}`;

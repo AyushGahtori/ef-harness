@@ -80,7 +80,7 @@ export function UndoCard({ view, onCommand }: UndoCardProps) {
                 See what undo removes
               </ActionButton>
             ) : (
-              <span className="ef-muted-line"> · cannot be undone: {feature.reason}</span>
+              <span className="ef-muted-line"> · cannot be undone: {withNames(String(feature.reason ?? ""), names)}</span>
             )}
             {shown && chosen === feature.featureId ? (
               <div>

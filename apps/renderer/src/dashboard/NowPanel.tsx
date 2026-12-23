@@ -5,6 +5,8 @@ import type { DashboardCommand } from "../shell/commands.js";
 import type { CenterTabId, DaemonView } from "../shell/types.js";
 import { ActionButton } from "./ActionButton.js";
 import { ActivityFeed } from "./ActivityFeed.js";
+import { BuildWaitingCard } from "./BuildWaitingCard.js";
+import { QuickFixCard } from "./QuickFixCard.js";
 import { UndoCard } from "./UndoCard.js";
 import { formatMicroUsd } from "./board-cards.js";
 import { ConfirmButton } from "./ConfirmButton.js";
@@ -134,6 +136,10 @@ export function NowPanel({ view, activity, onCommand, onSelectTab, onOpenTask }:
       </ol>
 
       {problem ? <ErrorCard view={view} title="Planning stopped" message={problem} onCommand={onCommand} onSelectTab={onSelectTab} /> : null}
+
+      <BuildWaitingCard view={view} onCommand={onCommand} now={now} />
+
+      <QuickFixCard view={view} onCommand={onCommand} />
 
       {model.permissions.length + model.questions.length > 0 ? (
         <section className="ef-card ef-needs">

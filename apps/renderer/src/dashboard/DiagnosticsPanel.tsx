@@ -135,8 +135,19 @@ export const DiagnosticsPanel = memo(function DiagnosticsPanel({ view, projectCo
 
           <section className="ef-card">
             <h3 className="ef-section-title">Export for support</h3>
-            <p className="ef-muted-line">Saves a zip on this computer with: your Windows, memory and processor kind, the EF version, and the recent backend log. Keys, your user name and the computer name are removed. Your project files are not in it. Nothing is sent anywhere.</p>
-            <ActionButton view={view} command="diagnostics:export" onCommand={onCommand}>Save diagnostics bundle</ActionButton>
+            <p className="ef-muted-line">Saves a zip on this computer with: your Windows, memory and processor kind, the EF version, the result of the health check, and the recent backend log. Keys, your user name and the computer name are removed. Your project files are not in it. Nothing is sent anywhere.</p>
+            <ActionButton view={view} command="diagnostics:preview" onCommand={onCommand}>Preview support file</ActionButton>
+            {report?.preview ? (
+              <>
+                {report.preview.files.map((file) => (
+                  <details key={file.name}>
+                    <summary>{file.name} · {Math.max(1, Math.round(file.byteLength / 1024))} KB</summary>
+                    <pre className="ef-code-box" style={{ maxHeight: 220, overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{file.text}</pre>
+                  </details>
+                ))}
+                <ActionButton view={view} command="diagnostics:export" onCommand={onCommand} className="ef-btn primary">Save diagnostics bundle</ActionButton>
+              </>
+            ) : null}
             {report?.bundlePath ? <div className="ef-muted-line" style={{ overflowWrap: "anywhere" }}>Saved to {report.bundlePath}</div> : null}
           </section>
         </div>

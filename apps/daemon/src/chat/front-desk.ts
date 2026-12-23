@@ -11,9 +11,9 @@ import { META_USER_DOCUMENTS } from "../discovery/discovery-existing-code.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { relativeFile } from "../steering/plan-added-feature.js";
 import { DEFAULT_QUESTION, type Classification } from "./classify-message.js";
-import { discardChange, keepChange, pendingChange, quickChangeRunning, runQuickChange } from "./quick-change.js";
+import { discardChange, keepChange, META_PENDING_FEATURE, pendingChange, quickChangeRunning, runQuickChange } from "./quick-change.js";
 
-export const META_PENDING_FEATURE = "feature_route_pending";
+export { META_PENDING_FEATURE };
 
 const YES = /^(?:yes|y|yes please|keep(?: it)?|yes,? keep it|build it|yes,? build it)\s*[.!]*$/i;
 const NO = /^(?:no|n|no thanks|discard|throw (?:it )?away|no,? throw it away|cancel)\s*[.!]*$/i;

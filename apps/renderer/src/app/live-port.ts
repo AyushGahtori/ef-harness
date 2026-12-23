@@ -35,7 +35,7 @@ export interface FramePort {
 const UNKNOWN_PROJECT = { id: "m1", name: "EF Harness", branch: "" } as const;
 
 /** Calls that act on one project (harnessd `isProjectScoped`): an embed pinned to a project names it on each. */
-const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "activity.", "budget.", "brownfield.", "task.", "humanFix.", "undo.", "inbox.", "landing.", "combination."];
+const PROJECT_SCOPED_PREFIXES = ["chat.", "discovery.", "plan.", "build.", "preview.", "canvas.", "resume.", "dev.", "activity.", "budget.", "brownfield.", "task.", "humanFix.", "undo.", "inbox.", "landing.", "combination.", "quick."];
 const PROJECT_SCOPED_METHODS = new Set(["snapshot.get", "pipeline.stop", "backups.list", "backups.restore", "project.writeState", "project.useHere", "ship.readiness", "project.resetSession", "project.setSandboxOptIn", "diff.get"]);
 
 export function isProjectScopedMethod(method: string): boolean {

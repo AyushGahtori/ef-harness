@@ -25,10 +25,19 @@ const said = (ok: unknown, yes: string, reply: ControlReply, no: string): Outcom
 const replanned = (r: ControlReply): Outcome =>
   said(r.triggered, typeof r.model === "string" ? `Planning started again with ${r.model}.` : "Planning started again.", r, "Planning did not restart.");
 
+const firstLine = (reply: unknown): string => (typeof reply === "string" ? reply.split("\n")[0]! : "That did not work.");
+
 const read = (name: string): Control => ({ working: "Loading…", keep: name, result: () => ({ ok: true, message: "" }) });
 
 export const CONTROL_METHODS = [
   "inbox.resolve",
+  "build.waiting",
+  "build.retryTask",
+  "build.leaveOutTask",
+  "budget.raiseAndResume",
+  "quick.state",
+  "quick.answer",
+  "quick.undo",
   "models.roles.get",
   "models.roles.set",
   "planning.effort.get",
@@ -69,6 +78,31 @@ export type ControlMethod = (typeof CONTROL_METHODS)[number];
 
 export const CONTROLS: Readonly<Record<ControlMethod, Control>> = {
   "inbox.resolve": { working: "Sending…", result: (r) => said(r.resolved, "Answer sent.", r, "The answer was not accepted.") },
+  "build.waiting": read("build.waiting"),
+  "build.retryTask": {
+    working: "Starting…",
+    keep: "build.retryTask",
+    then: ["build.waiting"],
+    result: (r) => said(r.applied, r.resumed ? `Trying again with ${String(r.model)}.` : `It will use ${String(r.model)} when the build is resumed.`, r, "Nothing was changed."),
+  },
+  "build.leaveOutTask": {
+    working: "Checking…",
+    keep: "build.leaveOutTask",
+    then: ["build.waiting"],
+    result: (r) => ({ ok: true, message: r.applied ? "Left out." : "" }),
+  },
+  "budget.raiseAndResume": {
+    working: "Saving…",
+    then: ["build.waiting", "budget:refresh"],
+    result: (r) => said(r.resumed, "Cap raised. The build is going again.", r, "The cap is saved, but the build did not start."),
+  },
+  "quick.state": read("quick.state"),
+  "quick.answer": {
+    working: "Working…",
+    then: ["quick.state", "undo.list"],
+    result: (r) => said(r.ok, firstLine(r.reply), r, firstLine(r.reply)),
+  },
+  "quick.undo": { working: "Undoing…", then: ["quick.state"], result: (r) => said(r.ok, firstLine(r.reply), r, firstLine(r.reply)) },
   "models.roles.get": read("models.roles.get"),
   "models.roles.set": { working: "Saving…", keep: "models.roles.get", then: ["models.roles.get"], result: () => ({ ok: true, message: "Saved. Used from the next model call." }) },
   "planning.effort.get": read("planning.effort.get"),

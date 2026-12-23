@@ -21,6 +21,10 @@ import { shellLine } from "../preview/dev-process.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 
 export const META_PENDING_CHANGE = "quick_change_pending";
+/** A feature plan that waits for a yes (front-desk.ts). */
+export const META_PENDING_FEATURE = "feature_route_pending";
+/** The last kept change, so that it can be undone. */
+const META_KEPT_CHANGE = "quick_change_kept";
 const INTEGRATION = "harness/integration";
 const MAX_FILES = 5;
 const MAX_DIFF = 6_000;
@@ -62,6 +66,75 @@ export function discardChange(runtime: ActiveProjectRuntime): string {
   return "Thrown away. Your project is as it was.";
 }
 
+function rememberKept(runtime: ActiveProjectRuntime, pending: PendingChange): void {
+  runtime.stateDb.setMeta(META_KEPT_CHANGE, JSON.stringify(pending));
+}
+
+function readMeta<T>(runtime: ActiveProjectRuntime, key: string): T | null {
+  try {
+    const raw = runtime.stateDb.getMeta(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface QuickState {
+  /** What a yes or no would answer now: a planned feature first, as in chat. */
+  readonly waiting: { readonly kind: "change" | "feature"; readonly title: string; readonly files: readonly string[] } | null;
+  readonly kept: { readonly title: string; readonly commit: string } | null;
+}
+
+/** What EF Center shows as a card. */
+export function quickState(runtime: ActiveProjectRuntime): QuickState {
+  const feature = readMeta<{ title?: string; files?: string[] }>(runtime, META_PENDING_FEATURE);
+  const change = pendingChange(runtime);
+  const kept = readMeta<PendingChange>(runtime, META_KEPT_CHANGE);
+  let waiting: QuickState["waiting"] = null;
+  if (feature?.files) waiting = { kind: "feature", title: feature.title ?? "", files: feature.files };
+  else if (change) {
+    const files = git(runtime.workspaceDir, ["diff", "--name-only", change.base, change.sha]).out.split(/\r?\n/).filter(Boolean);
+    waiting = { kind: "change", title: change.title, files };
+  }
+  return { waiting, kept: kept ? { title: kept.title, commit: kept.sha.slice(0, 8) } : null };
+}
+
+/**
+ * Takes the last kept change out again: a revert of that one commit, and only when nothing of the person's can be lost
+ * or left half done.
+ */
+export function undoKept(runtime: ActiveProjectRuntime): { readonly undone: boolean; readonly reply: string } {
+  const no = (reply: string) => ({ undone: false, reply });
+  const kept = readMeta<PendingChange>(runtime, META_KEPT_CHANGE);
+  if (!kept) return no("There is no small fix to undo.");
+  const repo = runtime.workspaceDir;
+  const done = (reply: string) => {
+    runtime.stateDb.setMeta(META_KEPT_CHANGE, "");
+    return { undone: true, reply };
+  };
+  if (!isAncestor(repo, kept.sha, "HEAD")) {
+    // It only reached the build. It comes off while it is still the newest thing there.
+    if (git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, kept.base, kept.sha]).ok) return done("Taken out of your build again.");
+    return no("It cannot be undone safely: the project has changed around it. Nothing was changed.");
+  }
+  for (const state of ["MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD"]) {
+    if (git(repo, ["rev-parse", "-q", "--verify", state]).ok) return no("Git is in the middle of something in this folder. Finish it first. Nothing was changed.");
+  }
+  const files = git(repo, ["diff-tree", "-r", "-z", "--no-commit-id", "--name-only", kept.sha]).out.split("\0").filter(Boolean);
+  if (git(repo, ["status", "--porcelain", "--", ...files]).out !== "") {
+    return no("You have edits of your own in the same files. Commit or move them, then try again. Nothing was changed.");
+  }
+  const head = git(repo, ["rev-parse", "HEAD"]).out;
+  const identity = ["-c", "user.name=EF Harness", "-c", "user.email=foundation@ef-harness.local", "-c", "commit.gpgsign=false"];
+  if (!git(repo, [...identity, "revert", "--no-edit", kept.sha]).ok) {
+    if (git(repo, ["rev-parse", "-q", "--verify", "REVERT_HEAD"]).ok) git(repo, ["revert", "--abort"]);
+    return no("Git could not take it out cleanly, because later work builds on it or staged changes are in the way. Nothing was changed.");
+  }
+  // The build follows only if it stood exactly where the folder was.
+  git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, git(repo, ["rev-parse", "HEAD"]).out, head]);
+  return done("Undone. A new commit takes the change out again.");
+}
+
 /** Puts the waiting change in: a fast-forward only, so nothing of the person's is overwritten. */
 export function keepChange(runtime: ActiveProjectRuntime): string {
   const pending = pendingChange(runtime);
@@ -71,6 +144,7 @@ export function keepChange(runtime: ActiveProjectRuntime): string {
     if (!git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, pending.sha, pending.base]).ok) {
       return "The build has changed since I made this, so nothing was changed. Ask for the change again.";
     }
+    rememberKept(runtime, pending);
     forget(runtime, pending);
     return "Added to your build. It reaches your folder when you put the build in it.";
   }
@@ -81,6 +155,7 @@ export function keepChange(runtime: ActiveProjectRuntime): string {
   if (integration.ok && isAncestor(repo, integration.out, pending.sha)) {
     git(repo, ["update-ref", `refs/heads/${INTEGRATION}`, pending.sha, integration.out]);
   }
+  rememberKept(runtime, pending);
   forget(runtime, pending);
   return `Done. It is in your project as one commit (${pending.sha.slice(0, 8)}).`;
 }

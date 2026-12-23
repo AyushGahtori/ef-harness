@@ -1,5 +1,6 @@
 // The Diagnostics screen's backend: real self-checks, the daemon log, and a bundle that is actually written to disk.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { redactChatText } from "../chat/send-chat.js";
 import { RedactedDiagnosticsBundleExporter } from "./bundle-exporter.js";
 import { findTool } from "../execution/required-tools.js";
 import { DiagnosticsSelfCheck, type SelfCheckProbes } from "./self-check.js";
-import { DAEMON_LOG_LINE_CAP, type SelfCheckStatus } from "./types.js";
+import { DAEMON_LOG_LINE_CAP, type BundlePreview, type SelfCheckStatus } from "./types.js";
 
 export interface DiagnosticsContext {
   readonly profileDir: string;
@@ -96,15 +97,65 @@ export function logTail(
   return { file: ctx.logFile, lines: rows.slice(-limit), matched: rows.length };
 }
 
-export function saveBundle(
+/** The last support file shown, per profile: what is saved is exactly what was seen. */
+const shown = new Map<string, { readonly id: string; readonly preview: BundlePreview }>();
+
+export interface SavedBundle {
+  readonly path: string;
+  readonly files: readonly { name: string; byteLength: number }[];
+  readonly secretCount: number;
+}
+
+export interface ShownBundle {
+  readonly previewId: string;
+  readonly files: readonly { name: string; byteLength: number; text: string }[];
+  readonly secretCount: number;
+}
+
+/**
+ * `{preview: true}` shows what the support file would hold and writes nothing. `{previewId}` saves that. Without either,
+ * it is built and saved at once.
+ */
+export async function saveBundle(
   ctx: DiagnosticsContext,
   params: Record<string, unknown>,
-): { readonly path: string; readonly files: readonly { name: string; byteLength: number }[]; readonly secretCount: number } {
+  probes: Partial<SelfCheckProbes> = {},
+): Promise<SavedBundle | ShownBundle> {
+  const exporter = new RedactedDiagnosticsBundleExporter();
+  if (typeof params.previewId === "string") {
+    const last = shown.get(ctx.profileDir);
+    if (!last || last.id !== params.previewId) throw new Error("That preview is gone. Look at the support file again, then save it.");
+    return write(ctx, exporter, last.preview);
+  }
+  const preview = await buildBundle(ctx, params, exporter, probes);
+  if (params.preview !== true) return write(ctx, exporter, preview);
+  const previewId = randomUUID();
+  shown.set(ctx.profileDir, { id: previewId, preview });
+  return {
+    previewId,
+    files: preview.files.map((file) => ({ name: file.name, byteLength: file.bytes.byteLength, text: file.text.slice(-20_000) })),
+    secretCount: 0,
+  };
+}
+
+function write(ctx: DiagnosticsContext, exporter: RedactedDiagnosticsBundleExporter, preview: BundlePreview): SavedBundle {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const destination = path.join(ctx.profileDir, "diagnostics", `ef-diagnostics-${stamp}.zip`);
+  exporter.saveZip(preview, destination);
+  return { path: destination, files: preview.files.map((file) => ({ name: file.name, byteLength: file.bytes.byteLength })), secretCount: 0 };
+}
+
+async function buildBundle(
+  ctx: DiagnosticsContext,
+  params: Record<string, unknown>,
+  exporter: RedactedDiagnosticsBundleExporter,
+  probes: Partial<SelfCheckProbes>,
+): Promise<BundlePreview> {
+  const health = await selfCheck(ctx, probes);
   const canary = typeof params.canary === "string" ? params.canary : "";
   const secrets = new SecretRedactor();
   if (ctx.token) secrets.register("SECRET", ctx.token);
   if (canary) secrets.register("SECRET", canary);
-  const exporter = new RedactedDiagnosticsBundleExporter();
   const lines = readTail(ctx.logFile).map((line) => redactChatText(line));
   if (typeof params.logLine === "string") lines.push(params.logLine);
   const preview = exporter.createPreview({
@@ -117,6 +168,7 @@ export function saveBundle(
     governorTimeline: [],
     daemonLogLines: lines,
     schemaHealth: {},
+    selfCheck: health.checks.map((check) => ({ ...check, detail: redactChatText(check.detail) })),
     includeSanitizedGraph: false,
     graphNodes: [],
     redactor: {
@@ -136,16 +188,9 @@ export function saveBundle(
     secretCount += secrets.scanForSecrets(file.text).length;
     if (canary && file.text.includes(canary)) secretCount += 1;
   }
-  // A bundle that still holds a secret is never written.
+  // A bundle that still holds a secret is never shown or written.
   if (secretCount > 0) throw new Error("The bundle still held a secret after cleaning, so it was not saved.");
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const destination = path.join(ctx.profileDir, "diagnostics", `ef-diagnostics-${stamp}.zip`);
-  exporter.saveZip(preview, destination);
-  return {
-    path: destination,
-    files: preview.files.map((file) => ({ name: file.name, byteLength: file.bytes.byteLength })),
-    secretCount,
-  };
+  return preview;
 }
 
 /** The end of the log only: the file grows for as long as EF is installed. */

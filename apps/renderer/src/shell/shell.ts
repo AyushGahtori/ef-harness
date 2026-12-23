@@ -771,8 +771,18 @@ export class SingleAppShell {
       });
       return;
     }
+    if (command === "diagnostics:preview") {
+      this.runAction(command, "diagnostics.bundle", { preview: true }, "Preparing…", (body) => {
+        const reply = replyRecord(body);
+        if (typeof reply.previewId !== "string" || !Array.isArray(reply.files)) return { ok: false, message: "The support file could not be prepared." };
+        this.store.setDiagnostics({ preview: { id: reply.previewId, files: reply.files as never } });
+        this.refresh();
+        return { ok: true, message: "Nothing is saved yet." };
+      });
+      return;
+    }
     if (command === "diagnostics:export") {
-      this.runAction(command, "diagnostics.bundle", {}, "Saving…", (body) => {
+      this.runAction(command, "diagnostics.bundle", { previewId: this.store.view().diagnostics?.preview?.id }, "Saving…", (body) => {
         const path = replyRecord(body).path;
         if (typeof path !== "string" || !path) return { ok: false, message: "The bundle was not saved." };
         this.store.setDiagnostics({ bundlePath: path });

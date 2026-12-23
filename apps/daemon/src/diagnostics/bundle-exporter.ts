@@ -12,6 +12,7 @@ export const BUNDLE_FILE_ORDER = [
   "daemon-logs-redacted.txt",
   "schema-health.json",
   "graph-structure.json",
+  "self-check.json",
 ] as const;
 
 export type BundleFileName = (typeof BUNDLE_FILE_ORDER)[number];
@@ -28,6 +29,8 @@ export interface DiagnosticsBundleRequest {
   readonly governorTimeline: unknown;
   readonly daemonLogLines: readonly string[];
   readonly schemaHealth: unknown;
+  /** The health check's rows. Left out: no file for it. */
+  readonly selfCheck?: unknown;
   readonly includeSanitizedGraph: boolean;
   readonly graphNodes: readonly Readonly<Record<string, unknown>>[];
   readonly redactor: PacketSecurityRedactorPort;
@@ -62,6 +65,7 @@ export class RedactedDiagnosticsBundleExporter {
       "governor-timeline.json": scrubDiagnosticsText(stableJson(request.governorTimeline), context),
       "daemon-logs-redacted.txt": scrubDiagnosticsText(`${lines.join("\n")}\n`, context),
       "schema-health.json": scrubDiagnosticsText(stableJson(request.schemaHealth), context),
+      ...(request.selfCheck !== undefined ? { "self-check.json": scrubDiagnosticsText(stableJson(request.selfCheck), context) } : {}),
       ...(request.includeSanitizedGraph
         ? {
             "graph-structure.json": scrubDiagnosticsText(

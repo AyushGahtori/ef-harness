@@ -9,6 +9,7 @@ import { openHarnessDatabases } from "../../src/bootstrap/databases.js";
 import { globalDatabasePath, stateDatabasePath } from "../../src/bootstrap/paths.js";
 import { classifyMessage } from "../../src/chat/classify-message.js";
 import { frontDesk, takeRoute, type FrontDeskDeps } from "../../src/chat/front-desk.js";
+import { quickState, undoKept } from "../../src/chat/quick-change.js";
 import { writeConnectionRouting } from "../../src/connections/routing-settings.js";
 import { answerDocumentOffer, findUserDocuments, offerUserDocuments } from "../../src/discovery/user-documents.js";
 import { BuildCoordinator } from "../../src/execution/build-coordinator.js";
@@ -175,6 +176,40 @@ describe("a small change to an existing project (B14)", () => {
     const shown = await app.say("change the button text to Store");
     expect(shown).toContain("Tests: passed.");
     expect(fs.readFileSync(path.join(store, "index.js"), "utf8")).toBe("export default 1;\n");
+  });
+
+  it("offers the waiting change as a card, and undoes a kept one with one revert, only when safe", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    await app.say("change the button text to Store");
+    expect(quickState(app.runtime).waiting).toMatchObject({ kind: "change", files: ["src/button.js"] });
+    await app.say("yes");
+    expect(quickState(app.runtime).waiting).toBeNull();
+    expect(quickState(app.runtime).kept?.title).toContain("button text");
+
+    const file = path.join(app.folder, "src", "button.js");
+    const kept = app.page();
+    fs.writeFileSync(file, "mine\n");
+    expect(undoKept(app.runtime)).toMatchObject({ undone: false });
+    expect(app.page()).toBe("mine\n");
+    fs.writeFileSync(file, kept);
+
+    expect(undoKept(app.runtime)).toMatchObject({ undone: true });
+    expect(app.page()).toBe(PAGE);
+    expect(app.commits()).toBe(3);
+    expect(app.run("status", "--porcelain", "--untracked-files=no")).toBe("");
+    expect(quickState(app.runtime).kept).toBeNull();
+  });
+
+  it("leaves the folder clean when later work makes the undo conflict", async () => {
+    const app = await existing([editButton("Store")], { kind: "change", small: true });
+    await app.say("change the button text to Store");
+    await app.say("yes");
+    fs.writeFileSync(path.join(app.folder, "src", "button.js"), "later\n");
+    app.run("commit", "-am", "later work");
+    expect(undoKept(app.runtime)).toMatchObject({ undone: false });
+    expect(app.page()).toBe("later\n");
+    expect(app.commits()).toBe(3);
+    expect(app.run("status", "--porcelain", "--untracked-files=no")).toBe("");
   });
 
   it("changes nothing on no", async () => {
