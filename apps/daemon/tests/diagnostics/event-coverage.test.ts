@@ -28,7 +28,9 @@ function matches(text: string, pattern: RegExp): string[] {
 }
 
 const listened = matches(screens, new RegExp(`(?:type === |type !== |case )"(${EVENT})"`, "g"));
-const sent = matches(backend, new RegExp(`(?:type: |publish\\(|emit\\w*\\()"(${EVENT})"`, "g"));
+/** The names OpenAI's and Codex's own streams use (`response.failed`, `turn.failed`). */
+const PROVIDER_EVENT = /^(?:item|response|turn)\./;
+const sent = matches(backend, new RegExp(`(?:type: |publish\\(|emit\\w*\\()"(${EVENT})"`, "g")).filter((event) => !PROVIDER_EVENT.test(event));
 
 /** Sent for other clients, or already covered another way. Each needs a reason. */
 const NOT_FOR_THE_SCREENS: Readonly<Record<string, string>> = {
