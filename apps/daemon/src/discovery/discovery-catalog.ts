@@ -420,7 +420,7 @@ export const ASKED_ONLY_WHEN_RAISED: Readonly<Record<string, { readonly words: R
   "data.backup": { words: /\b(?:back(?:s|ed)?[- ]?up\w*|restore|recovery|migrat\w*)\b/i, plain: "copy_the_file" },
 };
 
-const OTHER_LANGUAGE_WORDS_RE = /\b(?:una|para|que|quiero|necesito|pour|avec|je|une|und|mit|eine|ich|uma|preciso)\b/i;
+const OTHER_LANGUAGE_WORDS_RE = /\b(?:una|voglio|vorrei|ik|een|mijn|tienda|negocio|istiyorum|para|que|quiero|necesito|pour|avec|je|une|und|mit|eine|ich|uma|preciso)\b/i;
 
 /** The words above are English. A description in another language is asked every point, as none could be noticed. */
 export function writtenInAnotherLanguage(text: string): boolean {

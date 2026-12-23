@@ -28,6 +28,7 @@ import {
   StateDbDepthDecisionStore,
   stripBasisIfOpen,
 } from "./discovery-depth-store.js";
+import { discoverySignals } from "./owner-language.js";
 import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, writtenInAnotherLanguage } from "./discovery-catalog.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
@@ -323,16 +324,19 @@ export function applyAskValueDelegation(
 ): string[] {
   if (userTranscript.trim().length === 0) return [];
   const delegated: string[] = [];
-  const requiresFullStack = FULL_STACK_SIGNAL_RE.test(userTranscript);
-  const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(userTranscript);
+  // Everything the person wrote or gave, in English where known, so a long text or another language is judged alike.
+  const signals = discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns());
+  const heard = signals.text || userTranscript;
+  const requiresFullStack = FULL_STACK_SIGNAL_RE.test(heard);
+  const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(heard);
   const mentionsAuth =
     /\b(?:auth(?:entication|orization)?|sign[- ]?up|sign[- ]?in|log[- ]?in|user account|oauth|sso|otp|password)\b/i.test(
-      userTranscript,
-    ) && !/\b(?:no login|no auth|without login)\b/i.test(userTranscript);
+      heard,
+    ) && !/\b(?:no login|no auth|without login)\b/i.test(heard);
   const mentionsPayments =
     /\b(?:payment(?:s| processing)?|stripe|checkout|buy now|purchase|billing|subscription|credit card)\b/i.test(
-      userTranscript,
-    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(userTranscript);
+      heard,
+    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(heard);
   const protectedFromAutoDefault = new Set<string>([
     "product.purpose",
     "product.audience",
@@ -358,8 +362,8 @@ export function applyAskValueDelegation(
   if (requiresFullStack) protectedFromAutoDefault.add("constraints.stack_preferences");
 
   // The words that raise a point. An option's own explanation "( ... )" is EF's text, not the person's.
-  const said = userTranscript.replace(/\([^)]*\)/g, " ");
-  const english = !writtenInAnotherLanguage(said);
+  const said = heard.replace(/\([^)]*\)/g, " ");
+  const english = signals.text ? signals.english : !writtenInAnotherLanguage(said);
   const raised = (criterionId: string): boolean => {
     const gate = ASKED_ONLY_WHEN_RAISED[criterionId];
     return gate !== undefined && (!english || gate.words.test(said));
@@ -388,7 +392,7 @@ export function applyAskValueDelegation(
       { now: self.now },
     );
     // A very short opening says too little to score the rest by.
-    const result = userTranscript.trim().length < 80 ? { defaulted: [] } : guard.reconcile(depth.stages.profile().stage);
+    const result = heard.trim().length < 80 ? { defaulted: [] } : guard.reconcile(depth.stages.profile().stage);
     for (const criterionId of result.defaulted) {
       if (!protectedFromAutoDefault.has(criterionId) && !raised(criterionId)) {
         delegated.push(criterionId);

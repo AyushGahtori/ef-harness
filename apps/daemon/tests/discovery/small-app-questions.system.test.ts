@@ -143,7 +143,7 @@ describe("the questions for a small app", () => {
 
   it("leave nothing out for a description in another language, whose words EF cannot read", () => {
     for (const text of ["todo app", "a recipe tracker", "Build me a to-do list app"]) expect(writtenInAnotherLanguage(text), text).toBe(false);
-    for (const text of ["Quiero una tienda para mi negocio", "मेरी दुकान के लिए एक ऐप", "帮我做一个记账软件"]) expect(writtenInAnotherLanguage(text), text).toBe(true);
+    for (const text of ["Quiero una tienda para mi negocio", "Voglio un sito per il mio bar", "मेरी दुकान के लिए एक ऐप", "帮我做一个记账软件"]) expect(writtenInAnotherLanguage(text), text).toBe(true);
   });
 
   it("still ask what the description raises", async () => {

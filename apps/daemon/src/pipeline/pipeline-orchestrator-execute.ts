@@ -1,3 +1,4 @@
+import { CLI_COMMAND_CATALOG, claudeBillsPerToken } from "../connections/cli-command-catalog.js";
 import type { ModelGateway } from "../models/model-gateway.js";
 /** PipelineOrchestrator: the stage-by-stage pipeline run. */
 
@@ -35,7 +36,9 @@ import {
   estimateCostMicroUsd,
   toPersistedPlanSnapshot,
 } from "./pipeline-plan-snapshot.js";
-import { readPlanChanges } from "../chat/plan-revision.js";
+import { markPlanChangesUsed, readPlanChanges } from "../chat/plan-revision.js";
+import { isPlanOnly, planFinishedText } from "../discovery/plan-only.js";
+import { writtenInAnotherLanguage } from "../discovery/discovery-catalog.js";
 import { priceCall } from "../models/model-catalog.js";
 import {
   buildArchReopenQuestionCard,
@@ -799,6 +802,8 @@ export async function executePipeline(
           .filter((node) => node.kind === "rule" && node.status === "active")
           .map((node) => `${node.id}: ${node.text}`),
         ...planChanges.map((change) => `Change the user asked for: ${change.text}`),
+        // Situation 39/40 and other languages: what the person reads in the plan is in their language.
+        ...(writtenInAnotherLanguage(self.projectRuntime.listTurns().filter((turn) => turn.role === "user").map((turn) => turn.text).join("\n")) ? ["Write every title and summary the person reads in the language of their description. Code, file names and ids stay English."] : []),
       ],
       cachedPlanning: { ...(dev.checkpoint?.stages.planning ?? {}), completedFeatures: { ...completedFeatures } },
       onFeatureCompleted: (featureId, data) => {
@@ -958,6 +963,7 @@ export async function executePipeline(
     completedAt: self.now(),
   });
   self.savePlanSnapshot(stateDb, planSummary);
+  markPlanChangesUsed(stateDb, planChanges.map((change) => change.id));
   self.onLog?.("info", "pipeline.stage.complete", {
     projectId,
     workItemId,
@@ -969,9 +975,11 @@ export async function executePipeline(
   self.setPhaseSafe("plan_preview");
   if (approval.decision.waitingForExplicitStart) {
     const tasks = planResult.compiledTasks.length;
-    const promptText =
-      `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}. ` +
-      "Nothing is built until you press Start build. Read the plan first if you like, or type a change here.";
+    const inPlan = planChanges.length > 0 ? ` It has your change${planChanges.length === 1 ? "" : "s"}: ${planChanges.map((change) => `“${change.text.slice(0, 120)}”`).join(", ")}.` : "";
+    const promptText = isPlanOnly(stateDb)
+      ? `${planFinishedText(tasks, runtime.workspaceDir)}${inPlan}`
+      : `The plan is ready: ${String(tasks)} task${tasks === 1 ? "" : "s"}.${inPlan} ` +
+        "Nothing is built until you press Start build. Read the plan first if you like, or type a change here.";
     const turns = self.projectRuntime.listTurns();
     const lastAssistant = [...turns].reverse().find((t) => t.role === "assistant");
     if (!lastAssistant || lastAssistant.text !== promptText) {
@@ -1046,9 +1054,11 @@ const COST_SPREAD = { low: 0.6, high: 1.5 };
 /** What one task costs on the model the workers will use. A subscription or a local model costs nothing here. */
 function taskCostUsd(summary: Partial<ReturnType<ModelGateway["routingSummary"]>>): number {
   const route = summary.routes?.worker;
-  if (route && ["cli", "oauth", "local"].includes(route.kind)) return 0;
-  const provider = route?.id ?? summary.activeProvider;
-  const model = route?.model ?? summary.roles?.worker;
+  // Claude Code signed in with a per-token key is the one command-line tool that bills each call.
+  const claudeKey = route?.kind === "cli" && route.id === "claude-code" && claudeBillsPerToken() === true;
+  if (route && !claudeKey && ["cli", "oauth", "local"].includes(route.kind)) return 0;
+  const provider = claudeKey ? "anthropic" : (route?.id ?? summary.activeProvider);
+  const model = claudeKey && route.model === "default" ? CLI_COMMAND_CATALOG["claude-code"].defaultModel : (route?.model ?? summary.roles?.worker);
   if (!provider || !model) return BUILD_COST_PER_TASK_USD;
   // Anthropic counts cached tokens beside the input; the others count them inside it.
   const inputTokens = provider === "anthropic" ? TASK_TOKENS.fresh : TASK_TOKENS.fresh + TASK_TOKENS.cached;

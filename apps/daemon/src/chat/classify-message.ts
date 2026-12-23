@@ -42,7 +42,7 @@ const PROMPT = [
   '"question": they ask about the project, the progress or the cost, and want nothing changed.',
   '"answer": it answers one of the open questions listed below.',
   '"talk": thanks, a greeting or agreement, with nothing to do.',
-  '"unclear": you cannot tell which of these it is. Put one short question to the person in "question".',
+  '"unclear": you cannot tell which of these it is. Put one short question to the person in "question", in the language of their message.',
   'For "change" and "add", "small" is true when it is one small, clear edit to an app that exists, such as a text, a colour, or one button that does not work. It is false when it needs planning.',
   'In "targets" put the ids of the listed tasks the message is about, and nothing when none fits.',
   'Answer with JSON only: {"kind":"change"|"add"|"undo"|"control"|"question"|"answer"|"talk"|"unclear","targets":["id"],"small":false,"question":""}',

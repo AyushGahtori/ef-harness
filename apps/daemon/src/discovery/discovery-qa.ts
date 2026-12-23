@@ -1,6 +1,7 @@
 import type { CatalogQuestion } from "@ef-harness/discovery";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import { buildCatalogPack, readProjectLocalQuestions } from "./discovery-catalog.js";
+import { takenFromText } from "./discovery-controller-text.js";
 
 /**
  * Read-only: every discovery question this project has asked, with the answer it settled on. It is the read side of
@@ -32,6 +33,8 @@ export interface DiscoveryQaEntry {
    * person wrote (their opening message), so no catalog question was put to them and the question text is the topic.
    */
   readonly source: "asked" | "message";
+  /** "Taken from your text": the file or "your message" it was read from. */
+  readonly fromText?: string;
 }
 
 export interface DiscoveryQaSection {
@@ -87,6 +90,7 @@ export async function readDiscoveryQa(port: DiscoveryQaPort): Promise<DiscoveryQ
     }
   }
 
+  const fromTexts = new Map(takenFromText(runtime, catalog).map((item) => [item.decisionId, item.from]));
   const entries: DiscoveryQaEntry[] = [];
   for (const decision of decisions) {
     const fields = decision.fields;
@@ -115,7 +119,8 @@ export async function readDiscoveryQa(port: DiscoveryQaPort): Promise<DiscoveryQ
       recommended,
       chosenForYou: fields.basis === "delegated" || fields.basis === "defaulted",
       mustAsk: question?.mustAsk === true,
-      source: fromMessage ? "message" : "asked",
+      source: fromMessage || fromTexts.has(decision.id) ? "message" : "asked",
+      ...(fromTexts.has(decision.id) ? { fromText: fromTexts.get(decision.id)! } : {}),
     });
   }
   return { entries };

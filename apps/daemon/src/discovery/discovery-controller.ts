@@ -44,6 +44,7 @@ import {
   type ProjectRuntimeManager,
 } from "../project/project-runtime.js";
 import {
+  bumpOptionsVersion,
   type CachedAnswerResult,
   type CatalogPackData,
   combinedUserTranscript,
@@ -66,6 +67,12 @@ import {
   readStringListMeta,
 } from "./discovery-catalog.js";
 import { emptySnapshotSection, toDiscoveryReadiness } from "./discovery-readiness.js";
+import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
+import { discoverySignals, englishOf } from "./owner-language.js";
+import { ownerSources } from "./owner-text.js";
+import { chosenWords, GUESS_QUESTION_ID, guessReply, isVagueIdea, makeGuess, META_GUESS, readGuess, type Guess } from "./vague-idea.js";
+import { isPlanOnly } from "./plan-only.js";
+import { planChangeStates } from "../chat/plan-revision.js";
 import {
   META_EXISTING_CODE_SUMMARY,
   markExistingCodeAsked,
@@ -261,20 +268,47 @@ export class DiscoveryController {
 
     // Before the first threaded turn is written: the first thread to speak in a project takes over the legacy turns.
     if (threadId !== null) runtime.discovery.repo.claimLegacyTurns(threadId);
-    const purposeBefore = settledPurposeText(runtime);
+    // A guess is waiting for its answer: "yes" or a number means one of its choices, anything else is their own words.
+    const guessed = readGuess(runtime.stateDb);
+    const words = guessed ? chosenWords(guessed, text) : text;
+    const purposeBefore = guessed ? null : settledPurposeText(runtime);
     const sendResult = await runtime.discovery.sendAsync({
       workItemId: runtime.workItemId,
-      text,
+      text: words,
       target,
       opId,
       threadId,
     });
+    if (guessed) this.takeGuess(runtime, guessed, words, sendResult.turnId);
+    // Another language is put into English once, for EF's own word rules.
+    const english = await englishOf(runtime.stateDb, this.modelGateway, words);
+
+    if (!guessed && english !== null && this.isFirstVagueIdea(runtime, english, folder.state.entries)) {
+      const guess = await makeGuess(this.modelGateway, words, english === words.trim());
+      const card = guess ? this.saveGuessCard(runtime, guess) : null;
+      if (guess && card) {
+        const reply = [folderAnswer.line, guessReply(guess)].filter((part): part is string => part !== null).join(" ");
+        this.projectRuntime.completeAssistantTurn(opId, { text: reply, card, meta: { kind: "discovery_turn" } });
+        const snapshot = this.snapshotSectionSync();
+        this.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
+        return {
+          accepted: true,
+          messages: this.listChatMessages(),
+          reply,
+          discovery: snapshot,
+          openingReview: snapshot.openingReview,
+          questionCard: card,
+          readiness: snapshot.readiness,
+          turnId: begun.assistant.id,
+        };
+      }
+    }
 
     const catalogData = buildCatalogPack(
       runtime.discovery.repo.listDecisions(),
       readProjectLocalQuestions(runtime.stateDb),
     );
-    const depth = this.buildDepthRuntime(runtime, catalogData, text, threadId);
+    const depth = this.buildDepthRuntime(runtime, catalogData, words, threadId);
     const userTranscript = projectUserTranscript(
       runtime.discovery.repo.listTurns(threadId === null ? { threadId: null } : { threadId }),
       runtime.discovery.repo.listTurns(),
@@ -295,7 +329,7 @@ export class DiscoveryController {
         orchestrator,
         depth,
         catalogData,
-        text,
+        words,
         sendResult.turnId,
         threadId,
       );
@@ -304,7 +338,7 @@ export class DiscoveryController {
         runtime,
         depth,
         catalogData,
-        text,
+        words,
         sendResult.turnId,
         openingReview,
       );
@@ -333,11 +367,20 @@ export class DiscoveryController {
         startedAt,
         usableTurnIds(runtime, threadId),
       );
+      // M6, M7: what the owner's own long text, files and documents already answer is not asked.
+      const read = this.connectionDown
+        ? null
+        : await settleFromOwnerText(
+            this,
+            runtime,
+            buildCatalogPack(runtime.discovery.repo.listDecisions(), readProjectLocalQuestions(runtime.stateDb)),
+            startedAt,
+          );
       const enrichedCatalog = buildCatalogPack(
         runtime.discovery.repo.listDecisions(),
         readProjectLocalQuestions(runtime.stateDb),
       );
-      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, text, threadId);
+      const enrichedDepth = this.buildDepthRuntime(runtime, enrichedCatalog, words, threadId);
       const autoDelegated = this.applyAskValueDelegation(runtime, enrichedDepth, enrichedCatalog, userTranscript, threadId);
 
       this.emitActivity(runtime.workItemId, {
@@ -370,7 +413,7 @@ export class DiscoveryController {
       const offlineLine = this.connectionDown
         ? "I could not reach your AI connection, so I have not reviewed this yet. Check your internet or the connection, then send it again."
         : null;
-      const reply = [offlineLine, folderAnswer.line, planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
+      const reply = [offlineLine, folderAnswer.line, textLine(read, snapshot.takenFromText ?? []), planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
         .filter((part): part is string => part !== null)
         .join(" ");
 
@@ -507,11 +550,17 @@ export class DiscoveryController {
     const turns = this.projectRuntime.listTurns();
     const lastTurn = turns.at(-1);
 
+    const taken = takenFromText(runtime, catalogData);
+    const changes = planChangeStates(runtime.stateDb);
+
     return {
       phase: runtime.phase,
       readiness,
       currentCard: this.readActiveCard(),
       chosenForYou,
+      ...(taken.length > 0 ? { takenFromText: taken } : {}),
+      ...(changes.length > 0 ? { planChanges: changes.map((change) => ({ ...change, text: change.text.slice(0, 300) })) } : {}),
+      ...(isPlanOnly(runtime.stateDb) ? { planOnly: true } : {}),
       autopilotState: readAutopilotState(runtime.stateDb),
       openingReview: readOpeningReviewSnapshot(runtime),
       historySummary: {
@@ -521,6 +570,66 @@ export class DiscoveryController {
         deferredCriteria,
       },
     };
+  }
+
+  /** True for the first description of an empty project that names no feature at all (situation 2). */
+  private isFirstVagueIdea(runtime: ActiveProjectRuntime, english: string, folderEntries: readonly string[] | null): boolean {
+    if (!isVagueIdea(english) || (folderEntries?.length ?? 0) > 0) return false;
+    if (runtime.discovery.repo.listTurns().filter((turn) => turn.author === "developer").length !== 1) return false;
+    return ownerSources(runtime.stateDb).length === 0;
+  }
+
+  private saveGuessCard(runtime: ActiveProjectRuntime, guess: Guess): DiscoveryQuestionCard | null {
+    const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, "product.purpose");
+    if (!decision || decision.fields.status === "settled") return null;
+    const optionsVersion = bumpOptionsVersion(runtime.stateDb, 1);
+    const card: DiscoveryQuestionCard = {
+      batchId: `batch-guess-${String(optionsVersion)}`,
+      cursor: 0,
+      status: "open",
+      questions: [
+        {
+          decisionId: decision.id,
+          questionId: GUESS_QUESTION_ID,
+          criterionId: "product.purpose",
+          text: `${guess.guess} Which is closest? You can also say it in your own words.`,
+          whyAsking: null,
+          status: "open",
+          options: guess.choices.map((label, i) => ({ id: `guess_${String(i + 1)}`, label, recommended: i === 0 })),
+          optionsVersion,
+          mustAsk: true,
+        },
+      ],
+    };
+    runtime.stateDb.setMeta(META_GUESS, JSON.stringify(guess));
+    this.projectRuntime.saveActiveCard(card);
+    return card;
+  }
+
+  /** The answer to the guess says what the product is: the person's own few words and what they picked or added. */
+  private takeGuess(runtime: ActiveProjectRuntime, guess: Guess, words: string, turnId: string): void {
+    runtime.stateDb.setMeta(META_GUESS, "");
+    this.projectRuntime.saveActiveCard(null);
+    const decision = runtime.discovery.repo.findDecisionByCriterion(runtime.workItemId, "product.purpose");
+    if (!decision) return;
+    const change = runtime.discovery.repo.allocateChangeSet({ origin: "chat", author: "developer", summary: "Answered the first guess" });
+    const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+    const value = `${guess.original.replace(/[.\s]+$/, "")}: ${words}`;
+    runtime.discovery.repo.updateDecision({
+      id: fresh.id,
+      title: fresh.title,
+      text: value,
+      fields: {
+        ...fresh.fields,
+        status: "settled",
+        basis: "explicit",
+        value,
+        evidence: [...(fresh.fields.evidence ?? []), { turnId, start: 0, end: words.length, quote: words }],
+      },
+      changeSetId: change.id,
+      rev: change.rev,
+      expectedVersion: fresh.version,
+    });
   }
 
   async tryCreateOrchestrator(): Promise<DiscoveryPromptOrchestrator | null> {

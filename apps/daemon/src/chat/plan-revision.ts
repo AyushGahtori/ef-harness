@@ -27,6 +27,9 @@ import path from "node:path";
 import { bindKnowledgeGraph, type ProjectStateDb } from "@ef-harness/db";
 import { carryFeaturePlans, clearCheckpoint, loadCheckpoint } from "../resume/checkpoint-store.js";
 import { DEFAULT_QUESTION, type Classification } from "./classify-message.js";
+import { isPlanOnly } from "../discovery/plan-only.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+import { readResumeFacts } from "../resume/resume-reply.js";
 
 /** The whole message only asks for the build to start. */
 export const START_BUILD_WORDS =
@@ -51,6 +54,46 @@ export function readPlanChanges(stateDb: ProjectStateDb): readonly { readonly id
   } catch {
     return [];
   }
+}
+
+const META_CHANGES_USED = "owner_plan_changes_used";
+
+function usedChanges(stateDb: ProjectStateDb): string[] {
+  try {
+    return JSON.parse(stateDb.getMeta(META_CHANGES_USED) || "[]") as string[];
+  } catch {
+    return [];
+  }
+}
+
+/** Called when a plan is finished, with the changes its writers were given. */
+export function markPlanChangesUsed(stateDb: ProjectStateDb, ids: readonly string[]): void {
+  if (ids.length > 0) stateDb.setMeta(META_CHANGES_USED, JSON.stringify([...new Set([...usedChanges(stateDb), ...ids])]));
+}
+
+/** A change is "waiting" until a finished plan has it. */
+export function planChangeStates(stateDb: ProjectStateDb): { readonly id: string; readonly text: string; readonly state: "waiting" | "used" }[] {
+  const used = new Set(usedChanges(stateDb));
+  return readPlanChanges(stateDb).map((change) => ({ ...change, state: used.has(change.id) ? "used" : "waiting" }));
+}
+
+/** What a question typed while EF plans is answered from. Empty outside planning. */
+export function planningNote(runtime: ActiveProjectRuntime, running: boolean): string {
+  if (!["spec_expansion", "research", "architecture", "planning", "plan_preview", "stopped"].includes(runtime.phase)) return "";
+  const facts: string[] = [];
+  try {
+    const resume = readResumeFacts(runtime, running);
+    if (runtime.phase !== "plan_preview") facts.push(`Planning step: ${resume.label}.`);
+    if (resume.totalFeatureCount > 0) facts.push(`${String(resume.cachedFeatureCount)} of ${String(resume.totalFeatureCount)} features are planned.`);
+  } catch {
+    // The state line still says the phase.
+  }
+  for (const change of planChangeStates(runtime.stateDb)) {
+    facts.push(`Change the person asked for, ${change.state === "used" ? "now in the plan" : "saved and waiting for the new plan"}: "${change.text.slice(0, 200)}".`);
+  }
+  if (isPlanOnly(runtime.stateDb)) facts.push("This project is plan only: no code is written, so do not suggest building.");
+  facts.push("Answer in the language of the person's message.");
+  return facts.join(" ");
 }
 
 export interface PlanRevisionPipeline {
@@ -113,7 +156,7 @@ export async function revisePlan(input: {
     return { reply: `I saved your change ${quoted}, but planning could not be restarted: ${cause}`, restarted: false };
   }
   return {
-    reply: `${touched}I added ${quoted} to the plan. The design, features and tasks are being made again with it; nothing is built until you press Start build.`,
+    reply: `${touched}I added ${quoted} to the plan. The design, features and tasks are being made again with it; nothing is built until you press Start build. The change shows as waiting until the new plan has it.`,
     restarted: true,
   };
 }

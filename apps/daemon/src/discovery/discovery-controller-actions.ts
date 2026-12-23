@@ -44,6 +44,16 @@ import {
   shouldReevaluateDiscoveryForAnswer,
 } from "./discovery-catalog.js";
 import { findCatalogQuestion } from "./discovery-readiness.js";
+import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
+import { englishOf } from "./owner-language.js";
+import { GUESS_QUESTION_ID, readGuess } from "./vague-idea.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+
+/** A waiting guess is answered with these words, or with the guess itself, and the interview goes on. */
+async function answerGuess(self: DiscoveryController, runtime: ActiveProjectRuntime, words: string, threadId: string | null): Promise<void> {
+  const guess = readGuess(runtime.stateDb);
+  if (guess) await self.handleUserMessage(words || guess.choices[0]!, null, `guess-${crypto.randomUUID()}`, threadId);
+}
 
 export async function answer(
   self: DiscoveryController,
@@ -61,6 +71,12 @@ export async function answer(
 
     const selectedIds = params.selectedOptionIds ?? [];
     const freeText = params.freeText?.trim() ?? "";
+    if (params.questionId === GUESS_QUESTION_ID) {
+      const guess = readGuess(runtime.stateDb);
+      const picked = selectedIds.map((id) => guess?.choices[Number(id.split("_")[1]) - 1]);
+      await answerGuess(self, runtime, [...picked, freeText].filter(Boolean).join(". "), threadId);
+      return { accepted: guess !== null, discovery: self.snapshotSectionSync(), messages: self.listChatMessages() };
+    }
     const dedupKey = [
       runtime.workItemId,
       params.questionId,
@@ -218,6 +234,7 @@ export async function answer(
       self.advanceOrCloseOpenBatch(runtime, decision.id);
       const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
       if (retriggerDiscovery) {
+        await englishOf(runtime.stateDb, self.modelGateway, freeText);
         const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
         await self.activateCorpusAndSeamsAndCritic(
           runtime,
@@ -227,6 +244,13 @@ export async function answer(
           usableTurnIds(runtime, threadId),
         );
       }
+      // Documents the owner said yes to between two cards are read before the next one; read text is not read again.
+      const read = await settleFromOwnerText(
+        self,
+        runtime,
+        buildCatalogPack(runtime.discovery.repo.listDecisions(), readProjectLocalQuestions(runtime.stateDb)),
+        startedAt,
+      );
       const catalogData = buildCatalogPack(
         runtime.discovery.repo.listDecisions(),
         readProjectLocalQuestions(runtime.stateDb),
@@ -259,7 +283,8 @@ export async function answer(
       const snapshot = self.snapshotSectionSync();
       const clash = newAnswerClash(runtime);
       const saved = answeredText.length > 0 ? "Saved your answer." : "Updated.";
-      const assistantReply = formatActionChatReply(clash ? `${saved} ${clash}` : saved, nextCard, snapshot.readiness);
+      const fromText = read && read.calls > 0 ? textLine(read, takenFromText(runtime, catalogData)) : null;
+      const assistantReply = formatActionChatReply([saved, clash, fromText].filter(Boolean).join(" "), nextCard, snapshot.readiness);
       self.projectRuntime.appendTurn({
         role: "assistant",
         text: assistantReply,
@@ -304,6 +329,7 @@ export async function acceptRecommended(
 }> {
   const runtime = await self.ensureProject();
   assertMatchingWorkItem(runtime, params.workItemId);
+  await answerGuess(self, runtime, "", params.threadId ?? null);
 
   const catalogData = buildCatalogPack(
     runtime.discovery.repo.listDecisions(),
@@ -391,6 +417,7 @@ export async function autopilot(
     self.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
     return { autopilotState: disabled, discovery: snapshot, messages: self.listChatMessages() };
   }
+  await answerGuess(self, runtime, "", params.threadId ?? null);
 
   const catalogData = buildCatalogPack(
     runtime.discovery.repo.listDecisions(),
@@ -472,6 +499,10 @@ export async function skipOrDefer(
   const runtime = await self.ensureProject();
   assertMatchingWorkItem(runtime, params.workItemId);
 
+  if (params.questionId === GUESS_QUESTION_ID) {
+    await answerGuess(self, runtime, "", params.threadId ?? null);
+    return { deferred: false, reason: null, discovery: self.snapshotSectionSync(), messages: self.listChatMessages() };
+  }
   const card = self.readActiveCard();
   const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
   const catalogData = buildCatalogPack(
@@ -554,6 +585,10 @@ export async function rephrase(
   assertMatchingWorkItem(runtime, params.workItemId);
 
   const card = self.readActiveCard();
+  // The guess is already in plain words.
+  if (params.questionId === GUESS_QUESTION_ID) {
+    return { questionId: params.questionId, rephrased: false, card, discovery: self.snapshotSectionSync() };
+  }
   const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
   const catalogData = buildCatalogPack(
     runtime.discovery.repo.listDecisions(),

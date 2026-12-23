@@ -44,6 +44,8 @@ export const PROJECT_LOCAL_CRITIC_INSTRUCTION = [
   "- Each question MUST have a DIFFERENT unique `criterion_id` (`project.<unique_topic_slug>`), never reuse the same `criterion_id` twice.",
   "- The product-brief block is the product. Do not invent a different product, and do not ask about anything already settled or explicitly excluded by negative constraints.",
   "- Each question MUST offer 2-4 concrete, mutually exclusive choices with explicit consequences.",
+  "- Write each title, question, why_it_matters, label and consequence in the language of the product brief. Ids and JSON keys stay as they are.",
+  "- Write each title, question, why_it_matters, label and consequence in the language of the product brief. Ids and JSON keys stay as they are.",
   "",
   "Return strictly ONE valid JSON object matching this closed schema (no markdown fences, no extra keys):",
   "{",

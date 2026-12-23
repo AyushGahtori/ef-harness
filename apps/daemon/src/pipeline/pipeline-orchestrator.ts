@@ -37,6 +37,7 @@ import {
 import { answerMarks, applyLookChange, lookOnlyChange, readSettledAnswers, replanNotice } from "../resume/answer-change.js";
 import type { RouteTarget } from "../connections/routing-settings.js";
 import { encodePlanBigInts, META_LEFT_OUT_FEATURES, readLeftOutFeatures } from "./pipeline-planning-inputs.js";
+import { markPlanChangesUsed, readPlanChanges } from "../chat/plan-revision.js";
 import { warningsAcceptable } from "./planning-repair.js";
 import {
   emptyPlanPreviewSection,
@@ -547,6 +548,8 @@ export class PipelineOrchestrator {
       updatedAt: this.now(),
     };
     this.savePlanSnapshot(runtime.stateDb, next);
+    markPlanChangesUsed(runtime.stateDb, readPlanChanges(runtime.stateDb).map((change) => change.id));
+    markPlanChangesUsed(runtime.stateDb, readPlanChanges(runtime.stateDb).map((change) => change.id));
     this.setPhaseSafe("plan_preview");
     this.emit([
       {
