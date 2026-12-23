@@ -235,10 +235,12 @@ export function validateDesignDocument(
 
   const openQuestionsHeading =
     kind === "plan" ? "Open questions and assumptions" : "Open questions and not in scope";
-  const outsideOpenQuestions = withoutSection(markdown, openQuestionsHeading);
+  const outsideOpenQuestions = withoutSection(markdown, openQuestionsHeading)
+    .replace(/\]\([^)]*\)/g, "]()")
+    .replace(/`[^`]*`/g, "``");
   // Match real placeholder tokens ("TBD", "TODO:", "[TODO]", "TODO -") without falsely rejecting
-  // domain terms like "TODO app" or a "TODO" status value in a to-do list product.
-  if (/\bTBD\b|\bTODO\s*[:(\[-]|\[TODO\]/i.test(outsideOpenQuestions)) {
+  // domain terms like "TODO app", hyphenated identifiers like "todo-server", or markdown task links.
+  if (/\bTBD\b|\bTODO(?:\s*[:(\[]|\s+-)|\[TODO\]/i.test(outsideOpenQuestions)) {
     problems.push("the document leaves a TODO/TBD outside the open-questions section");
   }
 

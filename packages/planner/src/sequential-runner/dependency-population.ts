@@ -134,13 +134,38 @@ export async function installStage(
   lowPriority: boolean,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (manager === "pnpm" && isPnpmStubLockfileWithDeps(stage)) {
+    throw new Error("pnpm install skipped: pnpm-lock.yaml is a stub lockfile with no locked packages");
+  }
   fs.mkdirSync(storeRoot, { recursive: true });
   const offline = await runInstall(manager, stage, storeRoot, true, lowPriority, signal);
   if (signal?.aborted) throw new InstallAbortedError();
   if (offline.status === 0) return;
+  if (/ERR_PNPM_OUTDATED_LOCKFILE|cannot install with "frozen-lockfile"/i.test(offline.stderr)) {
+    throw new Error(`${manager} install failed: ${firstLine(offline.stderr)}`);
+  }
   const online = await runInstall(manager, stage, storeRoot, false, lowPriority, signal);
   if (signal?.aborted) throw new InstallAbortedError();
   if (online.status !== 0) throw new Error(`${manager} install failed: ${firstLine(online.stderr)}`);
+}
+
+/** True when Phase 0 wrote a bare `lockfileVersion` stub while package.json lists dependencies that `--frozen-lockfile` cannot resolve. */
+function isPnpmStubLockfileWithDeps(stage: string): boolean {
+  const lockPath = path.join(stage, "pnpm-lock.yaml");
+  const pkgPath = path.join(stage, "package.json");
+  if (!fs.existsSync(lockPath) || !fs.existsSync(pkgPath)) return false;
+  const lockText = fs.readFileSync(lockPath, "utf8");
+  if (/^(?:importers|packages|dependencies|devDependencies)\s*:/m.test(lockText)) return false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
+    const count = (field: string): number =>
+      pkg[field] && typeof pkg[field] === "object" && !Array.isArray(pkg[field])
+        ? Object.keys(pkg[field] as Record<string, unknown>).length
+        : 0;
+    return count("dependencies") + count("devDependencies") + count("optionalDependencies") > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
