@@ -34,6 +34,7 @@ export function defaultCommandRunner(): CommandRunner {
         windowsHide: true,
         timeout: 15_000,
         shell: false,
+        windowsVerbatimArguments: invoked.windowsVerbatimArguments,
       });
       return {
         status: result.status,

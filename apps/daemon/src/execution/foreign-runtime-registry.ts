@@ -1,5 +1,6 @@
 import { execFile, spawn, type SpawnOptions } from "node:child_process";
 import type { GlobalBrokerDb } from "@ef-harness/db";
+import { batchCommandArgs } from "@ef-harness/governor";
 import {
   claudeCode,
   codex,
@@ -10,7 +11,7 @@ import {
 } from "@ef-harness/runtime-adapters";
 import { createWindowsCompatibleAcpSpawner, createWindowsCompatibleCommandRunner } from "./opencode-windows.js";
 import { PermissionRelay, type PermissionCard } from "./permission-relay.js";
-import { runCliTurn } from "../connections/cli-structured-turn.js";
+import { cliBillsPerToken, runCliTurn, type CliTurnResult } from "../connections/cli-structured-turn.js";
 
 export const FOREIGN_RUNTIME_KEYS = [
   "opencode",
@@ -51,6 +52,23 @@ export interface ForeignRuntimeProbeInput {
   readonly cursorSdk?: cursor.CursorRuntimeDeps["sdk"] | null;
 }
 
+export interface ReportedSpend {
+  readonly costUsd: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedTokens: number;
+}
+
+function reportCliSpend(input: ForeignRuntimeDispatchInput, result: CliTurnResult): void {
+  if (result.billedCostUsd === undefined) return;
+  input.onBilled?.({
+    costUsd: result.billedCostUsd,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    cachedTokens: result.usage.cachedInputTokens,
+  });
+}
+
 export interface ForeignRuntimeDispatchInput {
   readonly runtime: ForeignRuntimeKey;
   readonly attemptId: string;
@@ -70,14 +88,18 @@ export interface ForeignRuntimeDispatchInput {
   readonly openCodeBinaryPath: string;
   readonly openCodeJobs: opencode.WindowsJobObjectPort;
   readonly geminiOptIn?: boolean;
+  /** The owner's stored answer to "may packages be installed" for this project. */
+  readonly packageInstallAllowed?: boolean;
+  /** Money a command-line worker reports it spent on a per-token key; a plan's list price is not a bill. */
+  readonly onBilled?: (spend: ReportedSpend) => void;
   readonly onOpenCodeAdapter?: (adapter: opencode.OpenCodeRuntimeAdapter) => void;
   readonly onOpenCodeSession?: (sessionId: string, mode: "wrapped" | "stripped", pid: number) => void;
 }
 
-function resolveCliInvocation(
+export function resolveCliInvocation(
   command: string,
   args: readonly string[],
-): { readonly command: string; readonly args: string[] } {
+): ReturnType<typeof opencode.commandForBinary> {
   const invoked = opencode.commandForBinary(command, args);
   if (process.platform === "win32" && invoked.command === command) {
     const lower = command.toLowerCase();
@@ -85,7 +107,7 @@ function resolveCliInvocation(
     // invoke via ComSpec with shell: false to avoid Node DEP0190 (args with shell: true).
     if (!lower.endsWith(".exe")) {
       const comspec = process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-      return { command: comspec, args: ["/d", "/s", "/c", command, ...args] };
+      return { command: comspec, args: batchCommandArgs(command, args), windowsVerbatimArguments: true };
     }
   }
   return invoked;
@@ -101,6 +123,7 @@ function safeCliSpawn(
     ...options,
     windowsHide: true,
     shell: false,
+    windowsVerbatimArguments: invoked.windowsVerbatimArguments,
   });
   child.on("error", () => {
     // Prevent uncaught ENOENT when a CLI binary is not installed.
@@ -119,7 +142,7 @@ function readCliVersion(binary: string, args: readonly string[] = ["--version"])
       execFile(
         invoked.command,
         [...invoked.args],
-        { encoding: "utf8", timeout: 3_000, windowsHide: true, shell: false },
+        { encoding: "utf8", timeout: 3_000, windowsHide: true, shell: false, windowsVerbatimArguments: invoked.windowsVerbatimArguments },
         (error, stdout, stderr) => {
           // A non-zero exit, a missing binary, or a timeout all mean "no version", as the synchronous probe reported.
           if (error) {
@@ -356,6 +379,7 @@ export async function dispatchForeignRuntimeAttempt(
         contextCeilingTokens: 64_000,
         connection: input.connection,
         mcp: input.mcp,
+        packageInstallAllowed: input.packageInstallAllowed === true,
       }),
       new Promise<never>((_resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("session_start_timeout")), 90_000);
@@ -416,8 +440,25 @@ export async function dispatchForeignRuntimeAttempt(
       modelId: input.connection.model,
       budgetMicroUsd: 5_000_000n,
     });
-    await adapter.sendTurn(session.sessionId, input.brief);
-    await adapter.dispose();
+    try {
+      await adapter.sendTurn(session.sessionId, input.brief);
+    } finally {
+      // A turn that failed part way was still paid for.
+      const usage = await adapter.usage(session.sessionId).catch(() => null);
+      if (
+        usage?.costMicroUsd !== undefined &&
+        usage.costMicroUsd > 0 &&
+        (adapter.sessionDiagnostics(session.sessionId).childEnvHasConsoleKey || (await cliBillsPerToken("claude-code")))
+      ) {
+        input.onBilled?.({
+          costUsd: usage.costMicroUsd / 1_000_000,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cachedTokens: usage.cachedInputTokens,
+        });
+      }
+      await adapter.dispose();
+    }
     return { sessionId: session.sessionId, mode: "wrapped", pid: 0 };
   }
 
@@ -463,6 +504,7 @@ export async function dispatchForeignRuntimeAttempt(
       envOverrides: input.connection.apiKey ? { GH_TOKEN: input.connection.apiKey } : undefined,
       extraSecrets: input.connection.apiKey ? [input.connection.apiKey] : undefined,
     });
+    reportCliSpend(input, result);
     return { sessionId: result.runId, mode: "wrapped", pid: 0 };
   }
 
@@ -477,5 +519,6 @@ export async function dispatchForeignRuntimeAttempt(
     envOverrides: input.connection.apiKey ? { CURSOR_API_KEY: input.connection.apiKey } : undefined,
     extraSecrets: input.connection.apiKey ? [input.connection.apiKey] : undefined,
   });
+  reportCliSpend(input, result);
   return { sessionId: result.runId, mode: "wrapped", pid: 0 };
 }

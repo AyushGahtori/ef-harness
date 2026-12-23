@@ -77,6 +77,8 @@ export interface NativeWorkerDriverInput {
   readonly attemptNumber: number;
   readonly epoch: number;
   readonly baseCommitSha: string;
+  /** What a local server keeps of a prompt, when less than the model could. */
+  readonly contextWindow?: number;
   readonly title: string;
   readonly brief: string;
   readonly writeScope: readonly string[];
@@ -689,7 +691,10 @@ export async function runNativeWorkerLoopAttempt(
     id: input.model,
     provider: input.provider,
     family: input.provider,
-    contextWindow: findModel(input.provider, input.model)?.contextWindow ?? (input.provider === "deepseek" ? 1_048_576 : 128_000),
+    contextWindow: Math.min(
+      findModel(input.provider, input.model)?.contextWindow ?? (input.provider === "deepseek" ? 1_048_576 : 128_000),
+      input.contextWindow ?? Number.MAX_SAFE_INTEGER,
+    ),
     maxOutputTokens: modelOutputLimit(input.provider, input.model, outputCeilingForProvider(input.provider)),
     editFormat,
     supportsParallelToolCalls: false,

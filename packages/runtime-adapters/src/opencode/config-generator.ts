@@ -65,6 +65,8 @@ export interface GenerateConfigInput {
   readonly userConfig?: unknown;
   readonly repoConfig?: unknown;
   readonly preservePaths?: readonly string[];
+  /** The owner allowed package installs for this project. When not, the install commands are refused outright. */
+  readonly packageInstallAllowed?: boolean;
 }
 
 const PERSONAL_CONFIG_TAIL = path.join(".config", "opencode");
@@ -198,6 +200,20 @@ export const RM_OUTSIDE_ASK_RULES = OUTSIDE_TARGETS.flatMap((target) => [`rm * $
 /** Any ".." path segment, asked again after the worktree allow so a traversal out of the worktree still asks. */
 export const RM_TRAVERSAL_ASK_RULES = ["rm * **..**", "Remove-Item * **..**"] as const;
 export const SHELL_DENY_RULES = ["git config --global**"] as const;
+/**
+ * Refused, not asked, while the owner has not allowed installs: a question would hold the agent until it times out.
+ * The task brief tells the agent what to do instead.
+ */
+export const INSTALL_DENY_RULES = [
+  ...["npm", "pnpm", "yarn", "bun"].flatMap((manager) => [
+    ...["install", "add", "ci", "update", "upgrade"].map((verb) => `${manager} ${verb}**`),
+    `${manager} i`,
+    `${manager} i **`,
+  ]),
+  "yarn",
+  "pip install**",
+  "pip3 install**",
+] as const;
 
 /**
  * A pattern that starts with a leading any-directory glob is also written without it: the binary may evaluate a
@@ -236,7 +252,7 @@ function fileScopeRules(action: "edit" | "write", worktreeGlob: string, stripped
 }
 
 /** The generated permission list for one agent session. */
-export function permissionRulesFor(worktreePath: string, stripped: boolean): OpenCodeV2PermissionRule[] {
+export function permissionRulesFor(worktreePath: string, stripped: boolean, packageInstallAllowed = false): OpenCodeV2PermissionRule[] {
   const worktreeGlob = worktreeGlobOf(worktreePath);
   return [
     { action: "shell", resource: "*", effect: "allow" },
@@ -247,6 +263,7 @@ export function permissionRulesFor(worktreePath: string, stripped: boolean): Ope
     { action: "shell", resource: `Remove-Item * ${worktreeGlob}/**`, effect: "allow" },
     ...RM_TRAVERSAL_ASK_RULES.map((resource): OpenCodeV2PermissionRule => ({ action: "shell", resource, effect: "ask" })),
     ...SHELL_DENY_RULES.map((resource): OpenCodeV2PermissionRule => ({ action: "shell", resource, effect: "deny" })),
+    ...(packageInstallAllowed ? [] : INSTALL_DENY_RULES).map((resource): OpenCodeV2PermissionRule => ({ action: "shell", resource, effect: "deny" })),
     { action: "webfetch", resource: "*", effect: "deny" },
     { action: "websearch", resource: "*", effect: "deny" },
     { action: "external_directory", resource: "*", effect: "deny" },
@@ -311,7 +328,7 @@ export class OpenCodeConfigGenerator {
       compaction: { auto: false },
       tools,
       // OpenCode reads native rules from `permissions`; the singular `permission` array is dropped by the fork normalizer.
-      permissions: permissionRulesFor(input.worktreePath, input.mode === "stripped"),
+      permissions: permissionRulesFor(input.worktreePath, input.mode === "stripped", input.packageInstallAllowed === true),
       mcp: {
         "ef-harness": {
           type: "remote",

@@ -83,7 +83,8 @@ export async function wireSharedFiles(
       self.emit([{ type: "build.wiring_started", payload: { files, attempt, needs: wanted.length } }]);
       const brief = [wiringBrief(files, wanted, problem), decisionSection(runtime.stateDb, owner.featureId)].filter(Boolean).join("\n\n");
       recordMergeAttempt(self, runtime.stateDb, owner.taskId, attemptId, slot, base);
-      await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files });
+      // Adding a link or a route is a plain edit: the strongest model is kept for a second try.
+      await runMergeWorker(self, runtime, git, { owner, attemptId, slot, ours: base, brief, files, level: attempt === 1 ? "L2" : "L3" });
 
       const resolved = await snapshot(slot);
       problem = await judgeWiring(slot, handedOver, resolved, before, wanted);
@@ -375,6 +376,8 @@ export async function runMergeWorker(
     readonly ours: string;
     readonly brief: string;
     readonly files: readonly string[];
+    /** How hard the job is; a merge joins two people's work, the hardest level. */
+    readonly level?: "L2" | "L3";
     /** What this job is, when it is not a merge. */
     readonly title?: string;
     readonly handoffId?: string;
@@ -402,8 +405,7 @@ export async function runMergeWorker(
     if (!result.ok) throw new Error(result.summary);
     return;
   }
-  // Joining two people's work is the hardest level of task.
-  const task: PlannedTaskRow = { ...input.owner, level: "L3" };
+  const task: PlannedTaskRow = { ...input.owner, level: input.level ?? "L3" };
   const { target, workerEffort, driver } = await attemptConnection(self, runtime, input.attemptId, task, 1);
   if (target.kind === "none") {
     pauseForModel(self, runtime, target.reason);
@@ -425,7 +427,7 @@ export async function runMergeWorker(
     brief: input.brief,
     writeScope: input.files,
     requirements: [],
-    level: "L3",
+    level: task.level,
     ...(workerEffort !== undefined ? { reasoningEffort: workerEffort } : {}),
   });
   if (run.stop?.scope === "build") pauseForModel(self, runtime, run.stop.message);

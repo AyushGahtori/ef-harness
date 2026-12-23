@@ -1,6 +1,6 @@
 /** BuildCoordinator: one task attempt, from brief to verified candidate. */
 
-import { checkoutForChecks } from "./project-setup.js";
+import { checkoutForChecks, META_PACKAGE_INSTALL } from "./project-setup.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { decisionSection } from "../pipeline/owner-answers.js";
 import { stackOverviewOf } from "./stack-overview.js";
@@ -25,7 +25,7 @@ import {
 } from "../models/task-model-policy.js";
 import { acp as runtimeAcp } from "@ef-harness/runtime-adapters";
 import { dispatchForeignRuntimeAttempt } from "./foreign-runtime-registry.js";
-import { codingEndpoint, runCodingWorker } from "./coding-run.js";
+import { codingEndpoint, runCodingWorker, recordReportedSpend } from "./coding-run.js";
 import { taskModelOverride } from "./held-tasks.js";
 import { connectionName, resolveCodingConnection } from "./coding-connection.js";
 import { codingStop, pauseForModel, type CodingStop } from "./coding-failures.js";
@@ -406,6 +406,9 @@ export async function runSingleTask(
         openCodeBinaryPath: probe.binaryPath,
         openCodeJobs: self.jobs,
         ...(options.geminiOptIn !== undefined ? { geminiOptIn: options.geminiOptIn } : {}),
+        packageInstallAllowed: runtime.stateDb.getMeta(META_PACKAGE_INSTALL) === "allowed",
+        onBilled: (spend) =>
+          recordReportedSpend(runtime, { featureId: task.featureId, taskId: task.taskId, tool: String(probe.activeRuntime), model: connection.model, at: self.now() }, spend),
         onOpenCodeAdapter: (created) => {
           adapterRef.current = created;
           self.activeAdapters.add(created);
@@ -702,19 +705,7 @@ export async function runSingleTask(
     // Red-before-green: a candidate may only be accepted when the same check is genuinely red on
     // the untouched base commit. The base runs in its own immutable slot, which is always released.
     if (plan.checks.length > 0) {
-      let baseSlot = "";
-      let verdict: Awaited<ReturnType<typeof proveRedBeforeGreen>>;
-      try {
-        baseSlot = await checkoutForChecks(self, runtime, git, baseCommitSha, `base-${task.taskId}-${attemptId}`);
-        verdict = await proveRedBeforeGreen({
-          checks: plan.checks,
-          runner: sandbox.runner,
-          baseCheckoutPath: baseSlot,
-          attemptId,
-        });
-      } finally {
-        if (baseSlot.length > 0) git.removeSlot(baseSlot);
-      }
+      const verdict = await proveRedOnce(self, runtime, git, sandbox.runner, plan.checks, baseCommitSha, task.taskId, attemptId);
       if (!verdict.ok) {
         const detail = `${verdict.reason}: ${verdict.detail}`;
         self.recordInboxFinding(
@@ -925,6 +916,31 @@ export async function runSingleTask(
     }
     slotToken?.release();
     governor.releaseThinking(task.taskId);
+  }
+}
+
+/** Red-before-green on the base. A second attempt from the same files with the same checks already has the answer. */
+export async function proveRedOnce(
+  self: BuildCoordinator,
+  runtime: ActiveProjectRuntime,
+  git: GitWorkspace,
+  runner: Parameters<typeof proveRedBeforeGreen>[0]["runner"],
+  checks: readonly AcceptanceCheckSpec[],
+  baseCommitSha: string,
+  taskId: string,
+  attemptId: string,
+): ReturnType<typeof proveRedBeforeGreen> {
+  const baseFiles = (await execGit(["-C", runtime.workspaceDir, "rev-parse", `${baseCommitSha}^{tree}`])).stdout.trim();
+  const proof = `${baseFiles}\n${JSON.stringify(checks)}`;
+  const proven = baseFiles === "" ? undefined : self.redProofs.get(proof);
+  if (proven !== undefined) return proven;
+  const baseSlot = await checkoutForChecks(self, runtime, git, baseCommitSha, `base-${taskId}-${attemptId}`);
+  try {
+    const verdict = await proveRedBeforeGreen({ checks, runner, baseCheckoutPath: baseSlot, attemptId });
+    if (verdict.ok && baseFiles !== "") self.redProofs.set(proof, verdict);
+    return verdict;
+  } finally {
+    git.removeSlot(baseSlot);
   }
 }
 

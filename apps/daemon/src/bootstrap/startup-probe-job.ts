@@ -50,6 +50,7 @@ function runOpenCodeCommand(binaryPath: string, args: readonly string[]): Spawne
     windowsHide: true,
     timeout: 15_000,
     shell: false,
+    windowsVerbatimArguments: invoked.windowsVerbatimArguments,
   });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }

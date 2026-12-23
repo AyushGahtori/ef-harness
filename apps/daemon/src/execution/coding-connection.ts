@@ -12,6 +12,7 @@ import { readRoleModels } from "../models/role-model-settings.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
 import type { BuildCoordinator } from "./build-coordinator.js";
 import { readBuildCrew } from "./build-crew.js";
+import { ollamaContextTokens, ollamaTooSmall } from "./ollama-context.js";
 
 export type LocalServerId = "ollama" | "lmstudio";
 
@@ -26,9 +27,10 @@ export const APP_CURRENT_MODEL = "opencode:app/current";
 export type CodingConnection =
   | { readonly kind: "key"; readonly provider: string; readonly apiKey: string; readonly model?: string; readonly upstream?: string }
   | { readonly kind: "app"; readonly model: string }
-  | { readonly kind: "local"; readonly server: LocalServerId; readonly baseUrl: string; readonly model: string }
+  | { readonly kind: "local"; readonly server: LocalServerId; readonly baseUrl: string; readonly model: string; readonly contextTokens?: number }
   | { readonly kind: "subscription"; readonly id: string; readonly model: string }
-  | { readonly kind: "none"; readonly reason: string };
+  /** `refused` marks a model that is there but cannot do the work, so its reason is the one to show. */
+  | { readonly kind: "none"; readonly reason: string; readonly refused?: boolean };
 
 const NOTHING =
   "No AI connection can write code. Open Connections and add an API key, choose a signed-in subscription or a local model, or start Ollama or LM Studio.";
@@ -62,7 +64,11 @@ async function localConnection(self: BuildCoordinator, server: LocalServerId, wa
   // A server that also holds an embedding model must not be asked to write code with it.
   const model = wanted && wanted !== "default" ? wanted : listed.find((id) => !/embed/i.test(id));
   if (!model) return { kind: "none", reason: `${serverName(server)} has no model loaded. Load one, then try again.` };
-  return { kind: "local", server, baseUrl: self.opts.localModelUrls?.[server] ?? LOCAL_SERVER_URLS[server], model };
+  const baseUrl = self.opts.localModelUrls?.[server] ?? LOCAL_SERVER_URLS[server];
+  const tokens = server === "ollama" ? await ollamaContextTokens(baseUrl, model) : null;
+  const tooSmall = ollamaTooSmall(model, tokens);
+  if (tooSmall !== null) return { kind: "none", reason: tooSmall, refused: true };
+  return { kind: "local", server, baseUrl, model, ...(tokens === null ? {} : { contextTokens: tokens }) };
 }
 
 async function savedKey(
@@ -127,11 +133,13 @@ export async function resolveCodingConnection(
     const named = [...levels, ...roles].find((model) => parseOpenCodeHostModel(model) !== null);
     return { kind: "app", model: named ?? APP_CURRENT_MODEL };
   }
+  let refused: CodingConnection | null = null;
   for (const server of ["ollama", "lmstudio"] as const) {
     const found = await localConnection(self, server);
     if (found.kind === "local") return found;
+    if (found.kind === "none" && found.refused) refused = found;
   }
-  return { kind: "none", reason: NOTHING };
+  return refused ?? { kind: "none", reason: NOTHING };
 }
 
 export interface TextAnswer {

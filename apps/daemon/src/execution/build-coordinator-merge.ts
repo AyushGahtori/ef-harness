@@ -1,7 +1,8 @@
 /** BuildCoordinator: integration branches, leaf commits and feature landing. */
 
 import { checkoutForChecks, mergeWorktreePackages } from "./project-setup.js";
-import { composeAttemptBase, landingOrder } from "./attempt-base.js";
+import { composeAttemptBase, git as harnessGit, landingOrder } from "./attempt-base.js";
+import { BuildBlockedError } from "./build-preflight.js";
 import { composeWithMergeAgent } from "./merge-agent.js";
 import { createBuildAuditRunner } from "./audit-blocking.js";
 import { execGit } from "./git-exec.js";
@@ -507,7 +508,54 @@ export async function diffPaths(
     .filter((line) => line.length > 0);
 }
 
-/** Guarantees the workspace exists, has a commit, and has a `harness/integration` branch. */
+const INTEGRATION_REF = "refs/heads/harness/integration";
+/** Repository setting naming the user's branch `harness/integration` belongs to. */
+const BASE_BRANCH_KEY = "harness.basebranch";
+
+/** The user's branch checked out in the folder; null when detached or on a branch EF made. */
+async function checkedOutBranch(repo: string): Promise<string | null> {
+  const head = await harnessGit(repo, ["symbolic-ref", "-q", "--short", "HEAD"]);
+  return head.status === 0 && head.out !== "" && !head.out.startsWith("harness/") ? head.out : null;
+}
+
+/**
+ * Brings the commits the user made on the base branch into `harness/integration`, so the next build starts from them.
+ * Fast-forward or merge only, and only the ref moves: the user's branch, index and files are never touched.
+ */
+async function catchUpWithBaseBranch(self: BuildCoordinator, repo: string): Promise<void> {
+  const branch = await checkedOutBranch(repo);
+  if (branch === null) return;
+  const recorded = (await harnessGit(repo, ["config", "--get", BASE_BRANCH_KEY])).out;
+  // Another branch of the user's is left alone. A recorded branch that is gone was renamed: this one takes its place.
+  if (recorded !== "" && recorded !== branch && (await harnessGit(repo, ["rev-parse", "--verify", "-q", `refs/heads/${recorded}`])).status === 0) return;
+  if (recorded !== branch) await harnessGit(repo, ["config", BASE_BRANCH_KEY, branch]);
+
+  const head = (await harnessGit(repo, ["rev-parse", "HEAD"])).out;
+  const built = (await harnessGit(repo, ["rev-parse", INTEGRATION_REF])).out;
+  if ((await harnessGit(repo, ["merge-base", "--is-ancestor", head, built])).status === 0) return;
+  let next = head;
+  if ((await harnessGit(repo, ["merge-base", "--is-ancestor", built, head])).status !== 0) {
+    const tree = await harnessGit(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", built, head]);
+    const [treeSha = "", ...conflicts] = tree.out.split(/\r?\n/).filter((line) => line !== "");
+    if (tree.status !== 0) {
+      const named = conflicts.slice(0, 8).join(", ") + (conflicts.length > 8 ? ` and ${String(conflicts.length - 8)} more` : "");
+      throw new BuildBlockedError(
+        "fix_git",
+        tree.status === 1
+          ? `Your new commits on ${branch} and the work from the last build change the same lines in: ${named}. To fix it, run "git merge harness/integration" in your folder, fix those files, commit, then start the build again`
+          : `Your branch ${branch} no longer shares history with the last build, so EF cannot combine them. If you do not need the last build, run "git branch -D harness/integration", then start the build again`,
+      );
+    }
+    const commit = await harnessGit(repo, ["commit-tree", treeSha, "-p", built, "-p", head, "-m", `Bring in new commits from ${branch}`]);
+    if (commit.status !== 0) throw new BuildBlockedError("fix_git", `Git could not combine your new commits on ${branch} with the last build. Check the repository with "git status", then start the build again`);
+    next = commit.out;
+  }
+  const moved = await harnessGit(repo, ["update-ref", INTEGRATION_REF, next, built]);
+  if (moved.status !== 0) throw new BuildBlockedError("fix_git", "harness/integration changed while EF was reading it. Start the build again");
+  self.emit([{ type: "build.task_debug", payload: { integrationCaughtUp: { branch, from: built, to: next } } }]);
+}
+
+/** Guarantees the workspace exists, has a commit, and has a `harness/integration` branch holding the user's commits. */
 export async function ensureIntegrationBranch(
   self: BuildCoordinator,
   repoPath: string,
@@ -528,6 +576,7 @@ export async function ensureIntegrationBranch(
       },
     ]);
   }
+  await catchUpWithBaseBranch(self, repoPath);
 }
 
 /** Later harness commits need an author on a computer that has none set. */
@@ -572,6 +621,8 @@ export async function ensureGitIntegrationRepo(
   const hasIntegration = await execGit(["rev-parse", "--verify", "refs/heads/harness/integration"], { cwd: repoPath });
   if (hasIntegration.status !== 0) {
     await execGit(["branch", "harness/integration", "HEAD"], { cwd: repoPath });
+    const branch = await checkedOutBranch(repoPath);
+    if (branch !== null) await harnessGit(repoPath, ["config", BASE_BRANCH_KEY, branch]);
   }
   // The workspace itself is never switched to `harness/integration`: that would mutate the
   // developer's checkout. Phase 0 runs in an attached integration worktree instead (see

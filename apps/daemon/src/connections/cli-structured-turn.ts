@@ -8,6 +8,7 @@ import {
   CLI_COMMAND_CATALOG,
   buildRefreshedEnvPath,
   buildSafeSpawnCommand,
+  noteClaudeAuthStatus,
   resolveCliBinary,
   type ReasoningEffortLevel,
   type SubscriptionCliId,
@@ -561,6 +562,7 @@ async function executeSingleAttempt(
         env,
         shell: false,
         windowsHide: true,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         stdio: ["pipe", "pipe", "pipe"],
       });
 
@@ -905,11 +907,13 @@ async function billsPerToken(binary: string, effectivePath: string, overrides: R
     execFile(
       invocation.command,
       invocation.args,
-      { env: { ...process.env, PATH: effectivePath, Path: effectivePath, ...(overrides ?? {}) }, windowsHide: true, timeout: 10_000 },
+      { env: { ...process.env, PATH: effectivePath, Path: effectivePath, ...(overrides ?? {}) }, windowsHide: true, timeout: 10_000, windowsVerbatimArguments: invocation.windowsVerbatimArguments },
       (_error, stdout) => resolve(String(stdout)),
     ).stdin?.end();
   });
-  const perToken = /"authMethod"\s*:\s*"(?:api_key|api_key_helper|third_party)"/.test(output);
+  const perToken = /claude/i.test(path.basename(binary))
+    ? noteClaudeAuthStatus(output)
+    : /"authMethod"\s*:\s*"(?:api_key|api_key_helper|third_party)"/.test(output);
   billingByBinary.set(key, { perToken, at: Date.now() });
   return perToken;
 }
@@ -979,4 +983,11 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
   } finally {
     release();
   }
+}
+
+/** Whether this signed-in command-line tool bills each call, for a worker that runs outside `runCliTurn`. */
+export async function cliBillsPerToken(cliId: SubscriptionCliId): Promise<boolean> {
+  const effectivePath = await buildRefreshedEnvPath();
+  const binary = await resolveCliBinary(CLI_COMMAND_CATALOG[cliId].binaries, effectivePath);
+  return binary !== null && billsPerToken(binary, effectivePath, undefined);
 }

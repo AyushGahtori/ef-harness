@@ -1,3 +1,4 @@
+import type { proveRedBeforeGreen } from "./acceptance-checks.js";
 import type { BuildCrew } from "./build-crew.js";
 import { prepareProject } from "./project-setup.js";
 import { credentialProblem } from "./required-tools.js";
@@ -435,6 +436,10 @@ export class BuildCoordinator {
   /** Merges are resolved one at a time, and a conflict two tries could not solve is not tried again. */
   mergeChain: Promise<unknown> = Promise.resolve();
   readonly failedMerges = new Set<string>();
+  /** Final check answers by the question asked: an unchanged part is not sent to the model again. */
+  readonly auditAnswers = new Map<string, unknown>();
+  /** Base commits (by their files) whose checks were already seen to fail: a second attempt does not run them again. */
+  readonly redProofs = new Map<string, Extract<Awaited<ReturnType<typeof proveRedBeforeGreen>>, { ok: true }>>();
   lastProbe: RuntimeProbeRecord | null = null;
   relayState: { readonly provider: string; readonly relay: ProviderRelay } | null = null;
   private pacingBridge: DaemonAllowancePacingBridge | null = null;

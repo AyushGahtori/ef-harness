@@ -65,6 +65,8 @@ export interface StartSessionSpec {
   readonly preservePaths?: readonly string[];
   /** Selects the idle budget for this session's turns. */
   readonly reasoningEffort?: string;
+  /** The owner allowed package installs for this project; absent means not allowed. */
+  readonly packageInstallAllowed?: boolean;
 }
 
 export interface UsageTotals {

@@ -13,6 +13,7 @@ export * as admission from "./admission/index.js";
 export * as capacityPools from "./capacity-pools/index.js";
 export * as vault from "./vault/index.js";
 export * as humanSteps from "./human-steps/index.js";
+export { batchCommandArgs } from "./human-steps/batch-command.js";
 
 export {
   DiskHeadroomGuard,

@@ -217,6 +217,12 @@ function taskPacket(spec: StartSessionSpec): string {
     "",
     `WRITE SCOPE (only these paths may be written): ${scope.length > 0 ? scope.join(", ") : "(none)"}`,
   ];
+  if (spec.packageInstallAllowed !== true) {
+    lines.push(
+      "",
+      "PACKAGES: the owner has not allowed installs, so npm, pnpm, yarn and pip install commands are refused. Use the packages already installed and what the language provides. If one is truly needed, add it to package.json and say so: the owner is asked before it is installed.",
+    );
+  }
   if (spec.mustChecklist.length > 0) {
     lines.push("", "MUST CHECKLIST:");
     for (const item of spec.mustChecklist) lines.push(`- ${item}`);
@@ -451,6 +457,7 @@ export class OpenCodeRuntimeAdapter {
       ...(spec.userConfig !== undefined ? { userConfig: spec.userConfig } : {}),
       ...(spec.repoConfig !== undefined ? { repoConfig: spec.repoConfig } : {}),
       ...(spec.preservePaths !== undefined ? { preservePaths: spec.preservePaths } : {}),
+      ...(spec.packageInstallAllowed !== undefined ? { packageInstallAllowed: spec.packageInstallAllowed } : {}),
     });
     let mounted: SkillMountResult | null = null;
     let connection: AcpConnection | null = null;

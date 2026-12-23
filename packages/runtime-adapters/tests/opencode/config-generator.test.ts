@@ -208,3 +208,23 @@ describe("shell rule table: one test per rule", () => {
     expect(effectOf("Remove-Item -Recurse -Force ..\\x")).toBe("ask");
   });
 });
+
+describe("package installs follow the owner's consent", () => {
+  const commands = ["npm install", "npm install left-pad", "npm i left-pad", "npm ci", "pnpm add zod", "yarn", "pip install requests"];
+  // Only the rules are built from the path; nothing is written there.
+  const worktree = path.join(os.tmpdir(), "oc149-consent", "wt");
+  const effects = (installsAllowed: boolean): string[] => {
+    const rules = permissionRulesFor(worktree, false, installsAllowed);
+    return commands.map((command) => evaluatePermission(rules, "shell", command));
+  };
+
+  it("refuses them outright without consent, so no question waits for an answer", () => {
+    expect(effects(false)).toEqual(commands.map(() => "deny"));
+    const rules = permissionRulesFor(worktree, false);
+    for (const command of ["npm test", "npm run build", "npm init -y"]) expect(evaluatePermission(rules, "shell", command)).toBe("allow");
+  });
+
+  it("allows them with consent", () => {
+    expect(effects(true)).toEqual(commands.map(() => "allow"));
+  });
+});

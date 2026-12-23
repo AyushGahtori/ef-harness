@@ -4,6 +4,8 @@
  * stays whole, and every value is inside quotes, so `&`, `|`, `<`, `>` and `^` in one never start a second command.
  */
 export function batchCommandArgs(file: string, args: readonly string[]): string[] {
-  const line = [file, ...args].map((value) => `"${value.replaceAll('"', '""')}"`).join(" ");
+  const quote = (value: string): string => `"${value.replaceAll('"', '""')}"`;
+  // A bare name ("codex") stays unquoted: quoted and found on the PATH, a batch file reads its own folder wrongly.
+  const line = [/^[\w.-]+$/.test(file) ? file : quote(file), ...args.map(quote)].join(" ");
   return ["/d", "/s", "/c", `"${line}"`];
 }

@@ -107,9 +107,12 @@ async function runClaimedBuild(
   self.modelSubstitutes.clear();
   self.retryCandidates.clear();
   self.journeyResults.clear();
+  self.auditAnswers.clear();
+  self.redProofs.clear();
   self.opts.projectRuntime.setPhase("building");
 
-  await self.ensureGitIntegrationRepo(runtime.workspaceDir);
+  // Before the first setup, so it too starts from the commits the user made since the last build.
+  await self.ensureIntegrationBranch(runtime.workspaceDir);
   const projectData = projectDataDirOf(runtime);
   // Warm dependency pool sized to the agent slot cap. The startup sweep keeps accepted attempt branches still in the ledger.
   const git = new GitWorkspace(runtime.workspaceDir, path.join(projectData, "slots"), {

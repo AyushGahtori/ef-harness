@@ -10,6 +10,9 @@ import { APP_CURRENT_MODEL, connectionName, localModels, textModelFetch, type Co
 import { codingStop, type CodingStop } from "./coding-failures.js";
 import { runNativeWorkerLoopAttempt, type NativeWorkerDriverInput } from "./native-worker-driver.js";
 import { parseOpenCodeHostModel } from "../models/task-model-policy.js";
+import { insertUsageReceipts } from "../connections/usage-and-keys.js";
+import { GATEWAY_PRICE_TABLE_VERSION } from "../models/model-gateway.js";
+import type { ReportedSpend } from "./foreign-runtime-registry.js";
 
 /** A port nothing listens on: the call is answered by `fetchImpl`, never sent. */
 const NO_ENDPOINT = "http://127.0.0.1:9/v1";
@@ -21,6 +24,8 @@ export interface CodingDriver {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly fetchImpl?: typeof fetch;
+  /** What a local server keeps of a prompt: the worker trims its context to fit. */
+  readonly contextWindow?: number;
   /** False where the spend is recorded elsewhere or cannot be known. */
   readonly recordSpend: boolean;
   /** The error a text-only model answered with, which the stream itself cannot carry. */
@@ -89,6 +94,7 @@ export async function codingEndpoint(
         baseUrl: target.baseUrl,
         // A local server asks for none; the worker's adapter wants some text there.
         apiKey: "no-key-needed-by-a-local-server",
+        ...(target.contextTokens === undefined ? {} : { contextWindow: target.contextTokens }),
         recordSpend: true,
         failure,
         replaceModel: async (refused) => {
@@ -188,6 +194,49 @@ async function askGateway(self: BuildCoordinator, attempt: Attempt, ask: TextAsk
   return { text: result.text, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens };
 }
 
+/** Records what a command-line worker reports it cost, so it counts against the spending caps like any other call. */
+export function recordReportedSpend(
+  runtime: ActiveProjectRuntime,
+  call: { readonly featureId: string; readonly taskId: string; readonly tool: string; readonly model: string; readonly at: number },
+  spend: ReportedSpend,
+): void {
+  if (!runtime.telemetryDb) return;
+  try {
+    insertUsageReceipts(runtime.telemetryDb, [
+      {
+        timestamp: call.at,
+        project: runtime.projectId,
+        feature: call.featureId,
+        taskId: call.taskId,
+        role: "worker",
+        connection: call.tool,
+        model: call.model,
+        phase: "coding",
+        currency: "micro_usd",
+        inputTokens: spend.inputTokens,
+        cachedTokens: spend.cachedTokens,
+        outputTokens: spend.outputTokens,
+        reasoningTokens: 0,
+        costMicroUsd: Math.round(spend.costUsd * 1_000_000),
+        windowDeltaPpm: 0,
+        premiumRequests: 0,
+        tokPerSec: 0,
+        gpuMs: 0,
+        pricingSource: "provider_reported",
+        priceTableVersion: GATEWAY_PRICE_TABLE_VERSION,
+        provider: call.tool,
+        kModel: call.model,
+        windowKind: "5h",
+        allowanceUsedPpm: 0,
+        resetAt: 0,
+        stage: "worker",
+      },
+    ]);
+  } catch {
+    // Non-fatal: a telemetry write must not fail a task that was coded.
+  }
+}
+
 type WorkerInput = Omit<NativeWorkerDriverInput, "stateDb" | "telemetryDb" | "provider" | "model" | "baseUrl" | "apiKey" | "fetchImpl">;
 
 export async function runCodingWorker(
@@ -209,6 +258,7 @@ export async function runCodingWorker(
       baseUrl: driver.baseUrl,
       apiKey: driver.apiKey,
       ...(driver.fetchImpl ? { fetchImpl: driver.fetchImpl } : {}),
+      ...(driver.contextWindow === undefined ? {} : { contextWindow: driver.contextWindow }),
       now: self.now,
       spendAllowed: () => self.checkProjectSpendCap(runtime).allowed && self.checkGlobalDailySpendCap(self.now()).allowed,
       ...(driver.replaceModel ? { replaceModel: driver.replaceModel } : {}),

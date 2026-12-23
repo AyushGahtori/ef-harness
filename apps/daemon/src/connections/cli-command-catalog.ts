@@ -1,3 +1,4 @@
+import { batchCommandArgs } from "@ef-harness/governor";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -502,7 +503,7 @@ export const SUBSCRIPTION_CLI_IDS: readonly SubscriptionCliId[] = [
 function execAsync(
   command: string,
   args: readonly string[],
-  options: { readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv } = {},
+  options: { readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv; readonly windowsVerbatimArguments?: boolean } = {},
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   return new Promise((resolve) => {
     try {
@@ -514,6 +515,7 @@ function execAsync(
           timeout: options.timeoutMs ?? 4_000,
           windowsHide: true,
           shell: false,
+          windowsVerbatimArguments: options.windowsVerbatimArguments === true,
           env: options.env ?? process.env,
         },
         (error, stdout, stderr) => {
@@ -607,20 +609,31 @@ export async function resolveCliBinary(
   return null;
 }
 
+let claudePerToken: boolean | undefined;
+
+/** Reads how `claude auth status` says it is signed in: a per-token key spends real money, a plan does not. */
+export function noteClaudeAuthStatus(output: string): boolean {
+  claudePerToken = /"authMethod"\s*:\s*"(?:api_key|api_key_helper|third_party)"/.test(output);
+  return claudePerToken;
+}
+
+/** Undefined until `claude auth status` has been read in this run. */
+export const claudeBillsPerToken = (): boolean | undefined => claudePerToken;
+
 /**
  * Builds a Node `spawn` / `execFile` invocation safe against Windows `.cmd` shims & Node DEP0190 (W2).
  */
 export function buildSafeSpawnCommand(
   resolvedBinary: string,
   args: readonly string[],
-): { readonly command: string; readonly args: string[] } {
+): { readonly command: string; readonly args: string[]; readonly windowsVerbatimArguments: boolean } {
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedBinary)) {
     const comspec =
       process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-    // "call" first: without it `cmd /s` strips the quotes around a path that has spaces.
-    return { command: comspec, args: ["/d", "/s", "/c", "call", resolvedBinary, ...args] };
+    // The line is quoted here, so it must be spawned as it is: a folder with spaces stays one path.
+    return { command: comspec, args: batchCommandArgs(resolvedBinary, args), windowsVerbatimArguments: true };
   }
-  return { command: resolvedBinary, args: [...args] };
+  return { command: resolvedBinary, args: [...args], windowsVerbatimArguments: false };
 }
 
 /** Why builds cannot use this install, or nothing when they can (or the version is unreadable). */
@@ -721,9 +734,9 @@ export async function probeSubscriptionCli(
   const authInv = runAuthProbe && spec.authStatusArgs ? buildSafeSpawnCommand(resolved, spec.authStatusArgs) : null;
   const listModelsInv = id === "cursor" ? buildSafeSpawnCommand(resolved, ["--list-models"]) : null;
   const [verRes, authRes, listModelsRes] = await Promise.all([
-    execAsync(verInv.command, verInv.args, { timeoutMs: 10_000, env }),
-    authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 10_000, env }) : Promise.resolve(null),
-    listModelsInv ? execAsync(listModelsInv.command, listModelsInv.args, { timeoutMs: 8_000, env }) : Promise.resolve(null),
+    execAsync(verInv.command, verInv.args, { timeoutMs: 10_000, env, windowsVerbatimArguments: verInv.windowsVerbatimArguments }),
+    authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 10_000, env, windowsVerbatimArguments: authInv.windowsVerbatimArguments }) : Promise.resolve(null),
+    listModelsInv ? execAsync(listModelsInv.command, listModelsInv.args, { timeoutMs: 8_000, env, windowsVerbatimArguments: listModelsInv.windowsVerbatimArguments }) : Promise.resolve(null),
   ]);
   const verRaw = `${verRes.stdout}\n${verRes.stderr}`.trim();
   const isStubShim =
@@ -763,6 +776,7 @@ export async function probeSubscriptionCli(
   let authDetail = signedIn ? "Authenticated via EF vault / OAuth." : "Installed. Sign in to activate.";
 
   if (authRes) {
+    if (id === "claude-code" && authRes.exitCode === 0) noteClaudeAuthStatus(authRes.stdout);
     const out = `${authRes.stdout}\n${authRes.stderr}`.trim();
     const lower = out.toLowerCase();
     const explicitlyLoggedOut =
