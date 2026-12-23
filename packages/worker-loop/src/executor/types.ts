@@ -49,6 +49,8 @@ export const EDIT_TOOL_NAMES = [
   "search_replace",
   "write_new_file",
   "replace_lines",
+  "delete_file",
+  "rename_file",
 ] as const;
 export const KERNEL_TOOL_NAMES = [
   "harness.run",

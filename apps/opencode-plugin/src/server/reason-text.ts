@@ -16,6 +16,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   import_failed: "The code could not be loaded. Try again, or choose a stronger model.",
   path_missing: "A file it should have written is missing. Try again.",
   candidate_failed: "The code did not pass its check. Try again, or choose a stronger model.",
+  check_blocked_by_sandbox: "Its check could not run because the safety limits on this PC blocked it, so the feature was not added. Build again.",
   no_ai_connection: "There is no AI connection that can write code. Add one in Connections, then resume.",
   spending_cap_reached: "The spending cap is reached. Raise it, then resume.",
   global_daily_spend_cap_exceeded: "Today's spending limit is reached. Raise it, or resume tomorrow.",
@@ -47,4 +48,20 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
 
 export function reasonSentence(code: string): string {
   return REASON_TEXT[code] ?? `${code.replaceAll("_", " ")}.`;
+}
+
+/** Faults of the PC or the folder, which Node and Git report in their own codes. */
+const PC_FAULTS: readonly (readonly [RegExp, string])[] = [
+  [/dubious ownership|safe\.directory/i, "Git does not trust this folder: it is on a network or USB drive, or belongs to another Windows user. Copy the project into a folder on this PC, for example in Documents, and open that one."],
+  [/ENOSPC|SQLITE_FULL|no space left|disk is full/i, "The disk is full. Free some space, then try again."],
+  [/ENAMETOOLONG|file ?name too long/i, "The folder path is too long for Windows. Use a shorter one, for example C:\\Projects\\my-app."],
+  [/EBUSY/, "A file is in use by another program, often antivirus or OneDrive. Wait a moment or close that program, then try again."],
+  [/EACCES|EPERM|EROFS|permission denied/i, "EF cannot write there. The folder may be read-only or protected, or antivirus is blocking it. Pick a folder you can write to, for example in Documents."],
+];
+
+/** An error as a person can act on it. The original stays after it, short, for a support report. */
+export function plainFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const found = PC_FAULTS.find(([pattern]) => pattern.test(message));
+  return found ? `${found[1]} (${message.split("\n")[0]!.slice(0, 160)})` : message;
 }

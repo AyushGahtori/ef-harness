@@ -245,8 +245,7 @@ export const BUILTIN_CRITERIA: Readonly<Record<string, BuiltinCriterionDef>> = {
   "data.entities": {
     questionId: "Q-CORE-ENTITIES",
     label: "Saved items and sample data",
-    questionText:
-      "Besides the sample records, should users be able to add or edit their own entries?",
+    questionText: "Should people be able to add and change their own entries?",
     whyAsking: "Determines whether create and edit forms are needed in addition to browsing.",
     riskTier: "medium",
     reworkCost: "moderate",
@@ -259,8 +258,8 @@ export const BUILTIN_CRITERIA: Readonly<Record<string, BuiltinCriterionDef>> = {
     priority: 6,
     stageApplicability: { prototype: true, mvp: true, production: true },
     options: [
-      { id: "sample_plus_add", label: "Preload sample items and allow adding more" },
-      { id: "sample_only", label: "Start with preloaded sample items only" },
+      { id: "sample_plus_add", label: "Yes, they add and change entries, with a few examples to start" },
+      { id: "sample_only", label: "No, they only look at the examples" },
     ],
     recommendations: [
       {

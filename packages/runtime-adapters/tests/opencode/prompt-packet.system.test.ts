@@ -72,6 +72,8 @@ describe("first prompt carries the task packet", () => {
     expect(first).toContain("src/index.ts");
     expect(first).toContain("greet returns a greeting string");
     expect(first).toContain("no extra files");
+    // Without the owner's consent the agent is told what to do instead of installing.
+    expect(first).toContain("the owner has not allowed installs");
     expect(first).toContain("Implement the brief now using your write tool.");
     // Later turns stay lean: no duplicate packet.
     await adapter.sendTurn(started.sessionId, "follow up");

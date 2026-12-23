@@ -259,8 +259,8 @@ export function filesForTask(
       };
     case "P0.8": {
       const plugin = createDevOnlyJsxSourceTagPlugin({ mode: "development" });
-      const sample = "export function PreviewButton() {\n  return <button>Preview</button>;\n}\n";
-      const transformed = plugin.transform?.(sample, "src/preview/PreviewButton.tsx");
+      const sample = "export function PreviewLabel() {\n  return <span>Preview</span>;\n}\n";
+      const transformed = plugin.transform?.(sample, "src/preview/PreviewLabel.tsx");
       const tagged = transformed && typeof transformed === "object" ? transformed.code : sample;
       return {
         "plugins/jsx-source-tag/index.ts": script(`
@@ -281,7 +281,7 @@ export function filesForTask(
         `),
         "src/preview/server.ts":
           "export function preview(): { readonly route: \"/preview\" } {\n  return { route: \"/preview\" };\n}\n",
-        "src/preview/PreviewButton.tsx": tagged,
+        "src/preview/PreviewLabel.tsx": tagged,
       };
     }
     case "P0.B1":

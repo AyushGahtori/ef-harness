@@ -388,8 +388,24 @@ async function spawnDaemon(config: EfPluginConfig, log: PluginLog): Promise<void
   }
 }
 
+/** A PowerShell single-quoted string. PowerShell also reads the curly quotes as a quote, so each one is doubled too. */
 function psQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  return `'${value.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+}
+
+/** The one-time script that starts `command` outside this process's job. */
+export function outsideJobScript(command: string, args: readonly string[], env: NodeJS.ProcessEnv): string {
+  const lines: string[] = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    lines.push(`$env:${key} = ${psQuote(value)}`);
+  }
+  const argList = args.map((arg) => (/\s|"/.test(arg) ? psQuote(`"${arg.replaceAll('"', '\\"')}"`) : psQuote(arg))).join(", ");
+  lines.push(`Start-Process -FilePath ${psQuote(command)}${args.length > 0 ? ` -ArgumentList ${argList}` : ""} -WindowStyle Hidden`);
+  lines.push("Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue");
+  // The byte order mark is needed: Windows PowerShell reads a script without one in the old Windows code page, which
+  // garbles every path under a user name with non-English letters.
+  return `\ufeff${lines.join("\r\n")}\r\n`;
 }
 
 /** A start with no progress for this long is stuck (S2). The daemon reports every 5 s. */
@@ -418,15 +434,7 @@ export function stuckBoot(
  */
 function launchOutsideJob(command: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
   const file = path.join(os.tmpdir(), `ef-harnessd-launch-${process.pid}-${crypto.randomBytes(4).toString("hex")}.ps1`);
-  const lines: string[] = [];
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-    lines.push(`$env:${key} = ${psQuote(value)}`);
-  }
-  const argList = args.map((arg) => (/\s|"/.test(arg) ? psQuote(`"${arg.replaceAll('"', '\\"')}"`) : psQuote(arg))).join(", ");
-  lines.push(`Start-Process -FilePath ${psQuote(command)}${args.length > 0 ? ` -ArgumentList ${argList}` : ""} -WindowStyle Hidden`);
-  lines.push("Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue");
-  fs.writeFileSync(file, `${lines.join("\r\n")}\r\n`, "utf8");
+  fs.writeFileSync(file, outsideJobScript(command, args, env), "utf8");
   return new Promise((resolve, reject) => {
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], {
       windowsHide: true,

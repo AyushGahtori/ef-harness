@@ -126,7 +126,7 @@ describe("DiscoveryController end-to-end RPCs", () => {
     });
 
     const promptText =
-      "Build Horse Tinder for horse owners to browse Buttercup and Duke in a browser. Choose the stack and local storage yourself.";
+      "Build Horse Tinder for horse owners to browse Buttercup and Duke in a browser, with undo. Choose the stack and local storage yourself.";
 
     const batchResolveCalls: string[][] = [];
     const promptHandler = (request: ModelCompletionRequest): string => {

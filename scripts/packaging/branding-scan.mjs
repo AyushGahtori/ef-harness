@@ -74,7 +74,9 @@ const RUNTIME_ID_LITERALS = new Set(["opencode", "opencode-acp"]);
 const KEPT_OPENCODE_LITERAL = "Agent file edits are limited to the worktree by OpenCode permission rules and the harness write-scope check.";
 const JS_IDENT_RE = /[A-Za-z0-9_$]/;
 // OpenCode as the separate coding tool EF can run (brand plan section 6): its name and how to install it.
-const CODING_TOOL_LINE_RE = /displayName: "OpenCode CLI"|brew install opencode/;
+const CODING_TOOL_LINE_RE = /displayName: "OpenCode CLI"|brew install opencode|Builds need OpenCode \$\{/;
+// A label that itself says it is the separate tool.
+const CODING_TOOL_LABEL_RE = /OpenCode \(coding tool\)/;
 
 /** Returns the string literal enclosing `index` on this line, or null when the index is in code. */
 function enclosingStringLiteral(line, index) {
@@ -117,6 +119,7 @@ function isAllowedScriptOccurrence(line, match, index, filePath) {
   if (ATTRIBUTION_FILE_RE.test(filePath)) return true;
   if (ATTRIBUTION_LINE_RE.test(line)) return true;
   if (filePath.endsWith("cli-command-catalog.ts") && CODING_TOOL_LINE_RE.test(line)) return true;
+  if (CODING_TOOL_LABEL_RE.test(line)) return true;
   const token = surroundingToken(line, index, index + match.length);
   if (token.toLowerCase().startsWith("opencode://")) return false;
   const literal = enclosingStringLiteral(line, index);
@@ -273,7 +276,8 @@ export function runBrandingScan(options = {}) {
   let scannedFiles = 0;
   for (const dir of roots) {
     const res = scanDirectoryForBranding(dir, {
-      skipDirs: new Set([".git", "node_modules", ".pnpm", ".cache", "coverage"]),
+      // Tests are never shipped.
+      skipDirs: new Set([".git", "node_modules", ".pnpm", ".cache", "coverage", "__tests__"]),
     });
     scannedFiles += res.scannedFiles;
     for (const v of res.violations) {

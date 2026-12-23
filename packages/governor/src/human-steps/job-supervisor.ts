@@ -1,3 +1,4 @@
+import { batchCommandArgs } from "./batch-command.js";
 import { spawn } from "node:child_process";
 import path from "node:path";
 
@@ -55,7 +56,7 @@ function spawnCommand(file: string, args: readonly string[], cwd?: string): Retu
   const options = { windowsHide: true, shell: false, ...(cwd === undefined ? {} : { cwd }) };
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
     const comspec = process.env.ComSpec ?? "cmd.exe";
-    return spawn(comspec, ["/d", "/s", "/c", file, ...args], options);
+    return spawn(comspec, batchCommandArgs(file, args), { ...options, windowsVerbatimArguments: true });
   }
   return spawn(file, args, options);
 }

@@ -217,6 +217,12 @@ function taskPacket(spec: StartSessionSpec): string {
     "",
     `WRITE SCOPE (only these paths may be written): ${scope.length > 0 ? scope.join(", ") : "(none)"}`,
   ];
+  if (spec.packageInstallAllowed !== true) {
+    lines.push(
+      "",
+      "PACKAGES: the owner has not allowed installs, so npm, pnpm, yarn and pip install commands are refused. Use the packages already installed and what the language provides. If one is truly needed, add it to package.json and say so: the owner is asked before it is installed.",
+    );
+  }
   if (spec.mustChecklist.length > 0) {
     lines.push("", "MUST CHECKLIST:");
     for (const item of spec.mustChecklist) lines.push(`- ${item}`);
@@ -451,9 +457,11 @@ export class OpenCodeRuntimeAdapter {
       ...(spec.userConfig !== undefined ? { userConfig: spec.userConfig } : {}),
       ...(spec.repoConfig !== undefined ? { repoConfig: spec.repoConfig } : {}),
       ...(spec.preservePaths !== undefined ? { preservePaths: spec.preservePaths } : {}),
+      ...(spec.packageInstallAllowed !== undefined ? { packageInstallAllowed: spec.packageInstallAllowed } : {}),
     });
     let mounted: SkillMountResult | null = null;
     let connection: AcpConnection | null = null;
+    const jobKeys = new Set<string>([spec.attemptId]);
     try {
       mounted = this.skillMounter.mount({
         worktreePath: spec.worktreePath,
@@ -480,6 +488,7 @@ export class OpenCodeRuntimeAdapter {
         childEnv,
         skills: mounted,
       });
+      jobKeys.add(session.nativeSessionId);
       if (connection.pid !== undefined) this.jobs.attach(session.nativeSessionId, connection.pid);
       const initialized = await connection.request("initialize", {
         protocolVersion: 1,
@@ -508,6 +517,7 @@ export class OpenCodeRuntimeAdapter {
       }
       await this.pinModel(connection, nativeSessionId, pinned);
       session.nativeSessionId = nativeSessionId;
+      jobKeys.add(nativeSessionId);
       if (connection.pid !== undefined) this.jobs.attach(nativeSessionId, connection.pid);
       this.sessions.set(nativeSessionId, session);
       this.checkpoints.save({
@@ -541,6 +551,9 @@ export class OpenCodeRuntimeAdapter {
         environment: childEnv,
       };
     } catch (error) {
+      // Closing ends only the process that was started. Behind a .cmd launcher that is the shell, and the tool itself
+      // would stay, holding the folder.
+      for (const key of jobKeys) await this.jobs.terminateTree(key).catch(() => undefined);
       connection?.close();
       if (mounted) this.skillMounter.cleanup(mounted);
       fs.rmSync(generated.configPath, { force: true });

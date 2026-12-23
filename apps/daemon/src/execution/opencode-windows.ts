@@ -11,24 +11,8 @@ import { opencode } from "@ef-harness/runtime-adapters";
 export function resolveCommandInvocation(
   binaryPath: string,
   args: readonly string[],
-): { readonly command: string; readonly args: readonly string[] } {
-  if (process.platform === "win32" && isBatchScript(binaryPath)) {
-    const comspec = process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-    return {
-      command: comspec,
-      args: ["/d", "/s", "/c", binaryPath, ...args],
-    };
-  }
-  if (isNodeScript(binaryPath)) {
-    return {
-      command: process.execPath,
-      args: [binaryPath, ...args],
-    };
-  }
-  return {
-    command: binaryPath,
-    args: [...args],
-  };
+): ReturnType<typeof opencode.commandForBinary> {
+  return opencode.commandForBinary(binaryPath, args);
 }
 
 export function createWindowsCompatibleCommandRunner(): opencode.CommandRunner {
@@ -40,6 +24,7 @@ export function createWindowsCompatibleCommandRunner(): opencode.CommandRunner {
         windowsHide: true,
         timeout: 15_000,
         shell: false,
+        windowsVerbatimArguments: invoked.windowsVerbatimArguments,
       });
       return {
         status: result.status,
@@ -59,17 +44,8 @@ export function createWindowsCompatibleAcpSpawner(): (request: opencode.AcpSpawn
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       shell: false,
+      windowsVerbatimArguments: invoked.windowsVerbatimArguments,
     });
     return new opencode.AcpConnection(child);
   };
-}
-
-function isBatchScript(binaryPath: string): boolean {
-  const lower = binaryPath.toLowerCase();
-  return lower.endsWith(".cmd") || lower.endsWith(".bat");
-}
-
-function isNodeScript(binaryPath: string): boolean {
-  const lower = binaryPath.toLowerCase();
-  return lower.endsWith(".mjs") || lower.endsWith(".cjs") || lower.endsWith(".js");
 }

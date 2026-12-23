@@ -776,14 +776,10 @@ export function buildCheckCommand(spec: AcceptanceCheckSpec, checkoutPath?: stri
     !spec.exportName &&
     /\.(?:test|spec)\.(?:ts|tsx|js|mjs|cjs|jsx)$/i.test(spec.entryPoint)
   ) {
-    const vitestBin = path.join(
-      checkoutPath,
-      "node_modules",
-      ".bin",
-      process.platform === "win32" ? "vitest.cmd" : "vitest",
-    );
+    // The package's own script, not the `.bin` shim: Node cannot start a `.cmd` without a shell.
+    const vitestBin = path.join(checkoutPath, "node_modules", "vitest", "vitest.mjs");
     if (fs.existsSync(vitestBin)) {
-      return [vitestBin, "run", spec.entryPoint, "--reporter=json"];
+      return [process.execPath, vitestBin, "run", spec.entryPoint, "--reporter=json"];
     }
   }
   return [process.execPath, "-e", buildDriverSource(spec, checkoutPath)];
@@ -937,8 +933,11 @@ export function createSandboxCheckRunner(input: {
           stdout = "";
         }
       }
+      // A check that needed to run without the guard says so.
+      const noted = (detail: string | null): string | null =>
+        result.unguarded === undefined ? detail : [`ran outside the sandbox, which had blocked it (${result.unguarded})`, detail].filter(Boolean).join(": ");
       const oracle = parseOracle(stdout);
-      const isVitestCommand = command.some((part) => /vitest(?:\.cmd|\.exe)?$/i.test(part));
+      const isVitestCommand = command.some((part) => /vitest(?:\.mjs|\.cmd|\.exe)?$/i.test(part));
       if (request.spec.legacy === true || (isVitestCommand && oracle.status === null)) {
         const reported = parseReporterStatuses(stdout);
         const reporterOk = reported === null || reported.every((status) => status === "pass");
@@ -953,9 +952,9 @@ export function createSandboxCheckRunner(input: {
           stderr: result.stderrSummary,
           tier: result.tier,
           provider,
-          unsandboxedOptIn: false,
+          unsandboxedOptIn: result.unguarded !== undefined,
           artifactId: result.artifactId,
-          detail: pass ? null : result.hint,
+          detail: noted(pass ? null : result.hint),
         };
       }
       if (oracle.status === "pass") {
@@ -969,9 +968,9 @@ export function createSandboxCheckRunner(input: {
           stderr: result.stderrSummary,
           tier: result.tier,
           provider,
-          unsandboxedOptIn: false,
+          unsandboxedOptIn: result.unguarded !== undefined,
           artifactId: result.artifactId,
-          detail: oracle.detail,
+          detail: noted(oracle.detail),
         };
       }
       const failure =
@@ -988,9 +987,9 @@ export function createSandboxCheckRunner(input: {
         stderr: result.stderrSummary,
         tier: result.tier,
         provider,
-        unsandboxedOptIn: false,
+        unsandboxedOptIn: result.unguarded !== undefined,
         artifactId: result.artifactId,
-        detail: oracle.detail ?? result.hint,
+        detail: noted(oracle.detail ?? result.hint),
       };
     },
   };
@@ -1010,6 +1009,8 @@ export function createCheckSandbox(input: {
   /** Already probed isolation. It is always attached; this replaces the default probe. */
   readonly isolation?: IsolationResolver;
   readonly tierProvider?: string | null;
+  /** See HarnessRunEngineDeps: only when the person has allowed the project's code to run with their rights. */
+  readonly unguardedFallback?: boolean;
 }): CheckSandbox {
   const artifactRoot = path.join(input.dataDir, "check-artifacts");
   fs.mkdirSync(artifactRoot, { recursive: true });
@@ -1032,6 +1033,7 @@ export function createCheckSandbox(input: {
     ...(telemetryDbPath ? { telemetryDbPath } : {}),
     ...(process.platform === "win32" ? { jobs: new NestedCommandJobManager() } : {}),
     isolation,
+    unguardedFallback: input.unguardedFallback === true,
   });
   return {
     engine,

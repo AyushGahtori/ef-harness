@@ -68,3 +68,26 @@ export function missingPnpmNote(output: string): string | null {
     ? "\nEF: pnpm cannot be called from inside another command under EF's Windows guard, because the folder it is installed in is not on the guard's PATH. This is not a fault in the code. In the script, `npm run <name>` does the same and works.\n"
     : null;
 }
+
+/** Programs of the person's own that the guard's PATH leaves out. A name that is not here is read as the project's fault. */
+const HOST_PROGRAMS = "git|node|npm|npx|pnpm|yarn|corepack|bun|deno|python|python3|py|pip|go|cargo|rustc|java|mvn|gradle|dotnet|make|docker|bash|sh|pwsh|powershell";
+
+const GUARD_BLOCKS: readonly RegExp[] = [
+  // Installed packages are read-only under the guard: a tool that keeps a cache among them cannot.
+  /\b(EPERM|EACCES)\b[^\n]*node_modules/,
+  // A guarded process cannot start another one with its output piped back to it (test workers, esbuild).
+  /\bspawn(Sync)?\b[^\n]*\b(EPERM|EACCES)\b/,
+  new RegExp(`'(${HOST_PROGRAMS})(\\.exe|\\.cmd)?' is not recognized as`, "i"),
+  new RegExp(`\\bspawn(Sync)? (${HOST_PROGRAMS})(\\.exe|\\.cmd)? ENOENT`, "i"),
+];
+
+/**
+ * The line of a failed command's output that shows the guard stopped it, or null. Such a failure says nothing about the
+ * code: it is reported as not run.
+ */
+export function guardBlockReason(output: string): string | null {
+  for (const line of output.split(/\r?\n/)) {
+    if (GUARD_BLOCKS.some((pattern) => pattern.test(line))) return line.trim().slice(0, 300);
+  }
+  return null;
+}

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { batchCommandArgs } from "@ef-harness/governor";
 
 /**
  * Where the installer puts the bundled ef-cli, in the order the resolver checks it: the resources root first (the NSIS
@@ -86,14 +87,15 @@ export function resolveOpenCodeBinaryPath(
 export function commandForBinary(
   binaryPath: string,
   args: readonly string[],
-): { readonly command: string; readonly args: string[] } {
+): { readonly command: string; readonly args: string[]; readonly windowsVerbatimArguments: boolean } {
   const lower = binaryPath.toLowerCase();
   if (lower.endsWith(".mjs") || lower.endsWith(".cjs") || lower.endsWith(".js")) {
-    return { command: process.execPath, args: [binaryPath, ...args] };
+    return { command: process.execPath, args: [binaryPath, ...args], windowsVerbatimArguments: false };
   }
   if (process.platform === "win32" && (lower.endsWith(".cmd") || lower.endsWith(".bat"))) {
     const comspec = process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-    return { command: comspec, args: ["/d", "/s", "/c", binaryPath, ...args] };
+    // The line is quoted here, so it must be spawned as it is: a folder with spaces stays one path.
+    return { command: comspec, args: batchCommandArgs(binaryPath, args), windowsVerbatimArguments: true };
   }
-  return { command: binaryPath, args: [...args] };
+  return { command: binaryPath, args: [...args], windowsVerbatimArguments: false };
 }

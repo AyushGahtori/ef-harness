@@ -44,6 +44,16 @@ import {
   shouldReevaluateDiscoveryForAnswer,
 } from "./discovery-catalog.js";
 import { findCatalogQuestion } from "./discovery-readiness.js";
+import { settleFromOwnerText, takenFromText, textLine } from "./discovery-controller-text.js";
+import { englishOf } from "./owner-language.js";
+import { GUESS_QUESTION_ID, readGuess } from "./vague-idea.js";
+import type { ActiveProjectRuntime } from "../project/project-runtime.js";
+
+/** A waiting guess is answered with these words, or with the guess itself, and the interview goes on. */
+async function answerGuess(self: DiscoveryController, runtime: ActiveProjectRuntime, words: string, threadId: string | null): Promise<void> {
+  const guess = readGuess(runtime.stateDb);
+  if (guess) await self.handleUserMessage(words || guess.choices[0]!, null, `guess-${crypto.randomUUID()}`, threadId);
+}
 
 export async function answer(
   self: DiscoveryController,
@@ -61,6 +71,12 @@ export async function answer(
 
     const selectedIds = params.selectedOptionIds ?? [];
     const freeText = params.freeText?.trim() ?? "";
+    if (params.questionId === GUESS_QUESTION_ID) {
+      const guess = readGuess(runtime.stateDb);
+      const picked = selectedIds.map((id) => guess?.choices[Number(id.split("_")[1]) - 1]);
+      await answerGuess(self, runtime, [...picked, freeText].filter(Boolean).join(". "), threadId);
+      return { accepted: guess !== null, discovery: self.snapshotSectionSync(), messages: self.listChatMessages() };
+    }
     const dedupKey = [
       runtime.workItemId,
       params.questionId,
@@ -211,13 +227,14 @@ export async function answer(
       active: true,
       stage: "answering",
       label: "Thinking — Saving your answer & updating decisions...",
-      detail: `Updating ${decision.fields.criterion}`,
+      detail: "Updating the plan notes",
       startedAt,
     });
     try {
       self.advanceOrCloseOpenBatch(runtime, decision.id);
       const retriggerDiscovery = shouldReevaluateDiscoveryForAnswer(freeText);
       if (retriggerDiscovery) {
+        await englishOf(runtime.stateDb, self.modelGateway, freeText);
         const userTranscript = combinedUserTranscript(runtime.discovery.repo.listTurns({ threadId }));
         await self.activateCorpusAndSeamsAndCritic(
           runtime,
@@ -227,6 +244,13 @@ export async function answer(
           usableTurnIds(runtime, threadId),
         );
       }
+      // Documents the owner said yes to between two cards are read before the next one; read text is not read again.
+      const read = await settleFromOwnerText(
+        self,
+        runtime,
+        buildCatalogPack(runtime.discovery.repo.listDecisions(), readProjectLocalQuestions(runtime.stateDb)),
+        startedAt,
+      );
       const catalogData = buildCatalogPack(
         runtime.discovery.repo.listDecisions(),
         readProjectLocalQuestions(runtime.stateDb),
@@ -245,7 +269,7 @@ export async function answer(
         active: true,
         stage: "clarify",
         label: "Thinking — Preparing your next question...",
-        detail: "Ranking next highest-leverage question",
+        detail: "Picking the question that matters most",
         startedAt,
       });
       const orchestrator = await self.tryCreateOrchestrator();
@@ -258,8 +282,9 @@ export async function answer(
 
       const snapshot = self.snapshotSectionSync();
       const clash = newAnswerClash(runtime);
-      const saved = answeredText.length > 0 ? `Saved answer for ${decision.fields.criterion}.` : `Updated ${decision.fields.criterion}.`;
-      const assistantReply = formatActionChatReply(clash ? `${saved} ${clash}` : saved, nextCard, snapshot.readiness);
+      const saved = answeredText.length > 0 ? "Saved your answer." : "Updated.";
+      const fromText = read && read.calls > 0 ? textLine(read, takenFromText(runtime, catalogData)) : null;
+      const assistantReply = formatActionChatReply([saved, clash, fromText].filter(Boolean).join(" "), nextCard, snapshot.readiness);
       self.projectRuntime.appendTurn({
         role: "assistant",
         text: assistantReply,
@@ -304,6 +329,7 @@ export async function acceptRecommended(
 }> {
   const runtime = await self.ensureProject();
   assertMatchingWorkItem(runtime, params.workItemId);
+  await answerGuess(self, runtime, "", params.threadId ?? null);
 
   const catalogData = buildCatalogPack(
     runtime.discovery.repo.listDecisions(),
@@ -334,7 +360,7 @@ export async function acceptRecommended(
     active: true,
     stage: "accept_recommended",
     label: "Thinking — Applying recommended defaults...",
-    detail: "Settling low-risk open criteria",
+    detail: "Choosing the small points for you",
     startedAt,
   });
   try {
@@ -391,6 +417,7 @@ export async function autopilot(
     self.emitDiscoveryUpdates(runtime.workItemId, snapshot, false);
     return { autopilotState: disabled, discovery: snapshot, messages: self.listChatMessages() };
   }
+  await answerGuess(self, runtime, "", params.threadId ?? null);
 
   const catalogData = buildCatalogPack(
     runtime.discovery.repo.listDecisions(),
@@ -421,8 +448,8 @@ export async function autopilot(
   self.emitActivity(runtime.workItemId, {
     active: true,
     stage: "autopilot",
-    label: "Thinking — Running Autopilot on open decisions...",
-    detail: "Resolving non-critical criteria",
+    label: "Thinking — Choosing the open points for you...",
+    detail: "Leaving the important ones to you",
     startedAt,
   });
   try {
@@ -438,8 +465,8 @@ export async function autopilot(
     if (result.settledCriterionIds.length > 0 || result.halted) {
       const summary =
         result.settledCriterionIds.length > 0
-          ? `Autopilot chose defaults for ${String(result.settledCriterionIds.length)} decision(s).`
-          : `Autopilot paused for a required decision.`;
+          ? `I chose ${String(result.settledCriterionIds.length)} point${result.settledCriterionIds.length === 1 ? "" : "s"} for you.`
+          : "I stopped at a point only you can decide.";
       self.projectRuntime.appendTurn({
         role: "assistant",
         text: formatActionChatReply(summary, nextCard, snapshot.readiness),
@@ -472,6 +499,10 @@ export async function skipOrDefer(
   const runtime = await self.ensureProject();
   assertMatchingWorkItem(runtime, params.workItemId);
 
+  if (params.questionId === GUESS_QUESTION_ID) {
+    await answerGuess(self, runtime, "", params.threadId ?? null);
+    return { deferred: false, reason: null, discovery: self.snapshotSectionSync(), messages: self.listChatMessages() };
+  }
   const card = self.readActiveCard();
   const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
   const catalogData = buildCatalogPack(
@@ -525,11 +556,12 @@ export async function skipOrDefer(
   const nextCard = await self.refreshVisibleQuestionCard(runtime, orchestrator, depth, catalogData);
 
   const snapshot = self.snapshotSectionSync();
+  // The reason names the decision by its id in brackets, which means nothing to the person.
   const statusText = deferred
-    ? `Deferred ${decision.fields.criterion}.`
+    ? "Left that question for later."
     : reason
-      ? `Skipped ${params.questionId}: ${reason}`
-      : `Skipped ${params.questionId}.`;
+      ? `Skipped for now. ${reason.replace(/\s*\([^)]*\)\s*$/, "")}.`
+      : "Skipped for now.";
   self.projectRuntime.appendTurn({
     role: "assistant",
     text: formatActionChatReply(statusText, nextCard, snapshot.readiness),
@@ -553,6 +585,10 @@ export async function rephrase(
   assertMatchingWorkItem(runtime, params.workItemId);
 
   const card = self.readActiveCard();
+  // The guess is already in plain words.
+  if (params.questionId === GUESS_QUESTION_ID) {
+    return { questionId: params.questionId, rephrased: false, card, discovery: self.snapshotSectionSync() };
+  }
   const decision = self.resolveDecisionForQuestion(runtime, card, params.questionId);
   const catalogData = buildCatalogPack(
     runtime.discovery.repo.listDecisions(),
@@ -609,7 +645,7 @@ export async function rephrase(
     active: true,
     stage: "rephrase",
     label: "Thinking — Rephrasing question...",
-    detail: `Rewriting ${decision.fields.criterion} cleanly`,
+    detail: "Saying it more simply",
     startedAt,
   });
   let adjusted: Awaited<ReturnType<typeof guard.adjustAsync>>;

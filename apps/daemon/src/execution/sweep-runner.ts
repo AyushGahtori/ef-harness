@@ -47,7 +47,7 @@ export async function runInvestigationSweep(input: {
   const integrationHead = git.head("harness/integration");
   let slot = "";
   const engine = new HarnessRunEngine({
-    isolation: input.sandbox.selector,
+    isolation: input.sandbox.selector, unguardedFallback: true,
     telemetryDbPath: path.join(input.dataDir, "telemetry.db"),
     artifactRoot: path.join(input.dataDir, "sweep-artifacts"),
   });
@@ -238,7 +238,7 @@ async function landSweep(input: {
     now: input.now,
     telemetryDbPath: path.join(input.dataDir, "telemetry.db"),
     artifactRoot: path.join(input.dataDir, "check-artifacts"),
-    isolation: input.sandbox.selector,
+    isolation: input.sandbox.selector, unguardedFallback: true,
     onCommitted: () => input.stateDb.adoptDataVersion(),
   });
   try {

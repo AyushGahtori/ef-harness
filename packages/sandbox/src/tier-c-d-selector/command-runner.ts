@@ -13,6 +13,8 @@ export interface CommandRunOptions {
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   readonly cwd?: string;
+  /** The child's whole environment. Defaults to this process's own. */
+  readonly env?: NodeJS.ProcessEnv;
   /** Run through the platform shell. Windows .cmd and .bat files need this to start. */
   readonly shell?: boolean;
   /** Stdout and stderr are each cut at this many characters. Defaults to 256 KiB. */
@@ -91,6 +93,7 @@ export function spawnCommand(
     const limit = options.maxOutputChars ?? OUTPUT_CAP;
     const child: ChildProcess = port.spawn(command, args, {
       cwd: options.cwd,
+      ...(options.env ? { env: options.env } : {}),
       shell: options.shell === true,
       windowsHide: true,
       // Own process group on POSIX so a timeout can signal every descendant.

@@ -51,6 +51,8 @@ export interface CombinedRegressionGateOptions {
   readonly evidenceRoot?: string;
   /** Pre-probed host selector. Isolation is always attached. */
   readonly isolation?: IsolationResolver;
+  /** See HarnessRunEngineDeps: only when the person has allowed the project's code to run with their rights. */
+  readonly unguardedFallback?: boolean;
 }
 
 /** Proof logs a journey writes at its worktree root (for example `proof-F-Menu.log`). */
@@ -86,6 +88,7 @@ export class CombinedRegressionGate {
     );
     this.harness = new HarnessRunEngine({
       telemetryDbPath,
+      unguardedFallback: options.unguardedFallback === true,
       trustedNodeFiles: [this.hooksFile],
       ...(options.artifactRoot ? { artifactRoot: options.artifactRoot } : {}),
       // The default pool has two slots, so a single feature's two suite scripts (journey +

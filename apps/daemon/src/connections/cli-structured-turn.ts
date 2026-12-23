@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,6 +8,7 @@ import {
   CLI_COMMAND_CATALOG,
   buildRefreshedEnvPath,
   buildSafeSpawnCommand,
+  noteClaudeAuthStatus,
   resolveCliBinary,
   type ReasoningEffortLevel,
   type SubscriptionCliId,
@@ -78,6 +79,10 @@ export interface CliTurnResult {
   readonly exitCode: number;
   readonly elapsedMs: number;
   readonly usage: CliTurnUsage;
+  /** What the CLI says the turn cost at list price, whoever pays it. */
+  readonly listCostUsd?: number;
+  /** Set when the CLI is signed in with a key billed per token, so the turn counts against the project's cap. */
+  readonly billedCostUsd?: number;
 }
 
 export class CliTurnError extends Error {
@@ -179,6 +184,14 @@ export function classifyCliFailure(input: {
   const combined = `${input.stderr}\n${input.stdout}`;
   const lower = combined.toLowerCase();
 
+  if (/antigravity/.test(lower)) {
+    return {
+      failureClass: "auth_required",
+      hint: `Google no longer lets personal Google accounts (also AI Pro and Ultra) use ${input.cliDisplayName}. Sign in to it with a Gemini API key or a Code Assist seat, or pick another connection.`,
+      retryAfterMs: null,
+    };
+  }
+
   if (input.interactiveHang) {
     return {
       failureClass: "interactive_prompt_hang",
@@ -225,13 +238,20 @@ export function classifyCliFailure(input: {
     };
   }
   if (
-    /subscription_sharing_usage_limit_exceeded|quota exceeded|weekly (?:limit|cap)|usage limit reached|insufficient[_ ]quota|out of (?:credits|premium requests)|plan limit/.test(
+    /subscription_sharing_usage_limit_exceeded|quota exceeded|weekly (?:limit|cap)|usage limit reached|insufficient[_ ]quota|out of (?:credits|premium requests)|plan limit|credit balance is too low|hit your (?:[a-z-]+ )?limit/.test(
       lower,
     )
   ) {
     return {
       failureClass: "quota_exhausted",
       hint: `${input.cliDisplayName} hit its subscription plan allowance limit. Work is safely paused — switch to another subscription/API in EF Center → Connections or wait for reset.`,
+      retryAfterMs: null,
+    };
+  }
+  if (/model[^\n]{0,80}(?:not found|does not exist|not supported|not available|deprecated|retired)|(?:unknown|invalid) model/.test(lower)) {
+    return {
+      failureClass: "nonzero_exit_crash",
+      hint: `${input.cliDisplayName} does not serve this model. Pick another model for it in EF Center → Connections.`,
       retryAfterMs: null,
     };
   }
@@ -258,6 +278,12 @@ function parseStreamJsonLine(line: string): {
   readonly textDelta?: string;
   readonly thinkingDelta?: string;
   readonly finalResult?: string;
+  /** What the CLI says the turn cost at list price (Claude Code). */
+  readonly costUsd?: number;
+  /** The CLI said the turn failed. */
+  readonly failure?: string;
+  /** An error event a CLI may recover from; it only counts when no answer follows. */
+  readonly warning?: string;
   readonly usage?: Partial<CliTurnUsage>;
 } | null {
   const trimmed = line.trim();
@@ -283,6 +309,61 @@ function parseStreamJsonLine(line: string): {
     : undefined;
 
   const type = typeof obj.type === "string" ? obj.type.toLowerCase() : "";
+
+  const errorText = (value: unknown): string => {
+    if (typeof value === "string") return value;
+    const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+    const data = record.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : {};
+    const text = record.message ?? data.message ?? record.type ?? record.name;
+    return typeof text === "string" ? text : "";
+  };
+  // Claude Code `is_error`, Gemini `status: "error"`, Codex `turn.failed`.
+  if (type === "turn.failed" || (type === "result" && (obj.is_error === true || obj.status === "error"))) {
+    const detail = errorText(obj.error) || (typeof obj.result === "string" ? obj.result : "") || String(obj.subtype ?? "");
+    return { failure: detail || "the turn failed", ...(usage ? { usage } : {}) };
+  }
+  if (type === "error") {
+    const detail = errorText(obj.error) || errorText(obj);
+    return obj.severity === "warning" ? null : { warning: detail };
+  }
+
+  // Claude Code and Cursor repeat the prompt as a `user` event, Gemini as a `user` message.
+  const sender = obj.message && typeof obj.message === "object" ? (obj.message as Record<string, unknown>).role : undefined;
+  if (type === "user" || type === "system" || obj.role === "user" || sender === "user") return usage ? { usage } : null;
+
+  // Gemini CLI `message` events.
+  if (type === "message" && obj.role === "assistant" && typeof obj.content === "string") {
+    return { textDelta: obj.content, ...(usage ? { usage } : {}) };
+  }
+
+  // OpenCode `--format json`: the answer and its token counts sit under `part`.
+  if (obj.part && typeof obj.part === "object") {
+    const part = obj.part as Record<string, unknown>;
+    if (typeof part.text === "string") {
+      return type === "reasoning" ? { thinkingDelta: part.text } : { textDelta: part.text };
+    }
+    const tokens = part.tokens as Record<string, unknown> | undefined;
+    if (tokens) {
+      const cache = tokens.cache as Record<string, unknown> | undefined;
+      return {
+        usage: {
+          inputTokens: Number(tokens.input ?? 0) || 0,
+          outputTokens: Number(tokens.output ?? 0) || 0,
+          reasoningTokens: Number(tokens.reasoning ?? 0) || 0,
+          cachedInputTokens: Number(cache?.read ?? 0) || 0,
+        },
+      };
+    }
+  }
+
+  if (type === "result" && typeof obj.total_cost_usd === "number" && typeof obj.result === "string") {
+    return { finalResult: obj.result, costUsd: obj.total_cost_usd, ...(usage ? { usage } : {}) };
+  }
+
+  // With `--json-schema`, Claude Code puts the object in `structured_output`.
+  if (type === "result" && obj.structured_output && typeof obj.structured_output === "object") {
+    return { finalResult: JSON.stringify(obj.structured_output), ...(usage ? { usage } : {}) };
+  }
 
   // Final result envelopes (Claude Code `result`, Cursor `result`, Gemini `response`)
   if (type === "result" && typeof obj.result === "string") {
@@ -342,6 +423,21 @@ function parseStreamJsonLine(line: string): {
   return usage ? { usage } : null;
 }
 
+/** True when stdout is only JSON events, so printing it back would not be an answer. */
+function isEventStream(stdout: string): boolean {
+  const lines = stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  return (
+    lines.length > 0 &&
+    lines.every((line) => {
+      try {
+        return typeof (JSON.parse(line) as { type?: unknown }).type === "string";
+      } catch {
+        return false;
+      }
+    })
+  );
+}
+
 /**
  * Extracts a JSON object/array from raw CLI text (handles plain JSON, fenced ```json blocks,
  * or prose wrapping a JSON object).
@@ -395,8 +491,9 @@ async function executeSingleAttempt(
   const model = request.model && request.model.trim().length > 0 ? request.model.trim() : spec.defaultModel;
   const effort: ReasoningEffortLevel = request.effort ?? "high";
   const cwd = request.cwd && fs.existsSync(request.cwd) ? request.cwd : process.cwd();
-  const timeoutMs = request.timeoutMs ?? (request.mode === "worker" ? 300_000 : 120_000);
-  const stallTimeoutMs = request.stallTimeoutMs ?? (request.mode === "worker" ? 180_000 : 95_000);
+  // Most CLIs print nothing while the model is still writing, and a long document takes minutes at high effort.
+  const timeoutMs = request.timeoutMs ?? (request.mode === "worker" ? 900_000 : 600_000);
+  const stallTimeoutMs = request.stallTimeoutMs ?? 300_000;
 
   // Optional schema file for CLIs that accept `--output-schema <file>` (e.g., Codex CLI)
   let tempSchemaFile: string | undefined;
@@ -465,6 +562,7 @@ async function executeSingleAttempt(
         env,
         shell: false,
         windowsHide: true,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         stdio: ["pipe", "pipe", "pipe"],
       });
 
@@ -475,6 +573,9 @@ async function executeSingleAttempt(
       let lineBuf = "";
       let collectedDeltas = "";
       let finalEnvelopeText: string | null = null;
+      let listCostUsd = 0;
+      let failureText: string | null = null;
+      let warningText: string | null = null;
       let usage: CliTurnUsage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cachedInputTokens: 0 };
       let lastActivityAt = Date.now();
       let lastProgressEmitAt = Date.now();
@@ -613,6 +714,9 @@ async function executeSingleAttempt(
             cachedInputTokens: Math.max(usage.cachedInputTokens, parsed.usage.cachedInputTokens ?? 0),
           };
         }
+        if (parsed.costUsd !== undefined) listCostUsd = parsed.costUsd;
+        if (parsed.failure !== undefined) failureText = parsed.failure;
+        if (parsed.warning) warningText = parsed.warning;
         if (parsed.finalResult !== undefined) {
           finalEnvelopeText = parsed.finalResult;
         }
@@ -696,19 +800,34 @@ async function executeSingleAttempt(
 
         const exitCode = code ?? 1;
         const elapsedMs = Date.now() - startedAt;
-        if (exitCode !== 0) {
+        // Resolve final clean answer text
+        const cleanStdout = stripAnsiAndRedact(rawStdout, request.extraSecrets).trim();
+        let text = (finalEnvelopeText ?? collectedDeltas).trim();
+        if (text.length === 0 && failureText === null) {
+          // Handle single JSON envelope (`--output-format json`) if present
+          const single = parseStreamJsonLine(cleanStdout);
+          failureText = single?.failure ?? null;
+          listCostUsd = single?.costUsd ?? listCostUsd;
+          const events = isEventStream(cleanStdout);
+          text = (single?.finalResult ?? single?.textDelta ?? (events || failureText !== null ? "" : cleanStdout)).trim();
+          if (text.length === 0 && failureText === null && events) failureText = warningText ?? "it sent no answer";
+        }
+        const said = failureText ?? (exitCode !== 0 ? warningText : null);
+        if (exitCode !== 0 || failureText !== null) {
           const classified = classifyCliFailure({
             exitCode,
-            stdout: rawStdout,
+            // The CLI's own words when it gave them: the transcript may quote "401" or "rate limit" from the work itself.
+            stdout: said ?? rawStdout,
             stderr: rawStderr,
             timedOut,
             interactiveHang,
             cliDisplayName: spec.displayName,
             loginCmd: [spec.loginCommand.bin, ...spec.loginCommand.args].join(" "),
           });
+          const words = said === null ? "" : ` It said: ${stripAnsiAndRedact(said, request.extraSecrets).slice(0, 200)}`;
           failWith(
             new CliTurnError({
-              message: `${spec.displayName} failed (exit ${String(exitCode)}): ${classified.hint}`,
+              message: `${spec.displayName} failed${exitCode === 0 ? "" : ` (exit ${String(exitCode)})`}: ${classified.hint}${words}`,
               failureClass: classified.failureClass,
               hint: classified.hint,
               runId,
@@ -717,15 +836,6 @@ async function executeSingleAttempt(
             }),
           );
           return;
-        }
-
-        // Resolve final clean answer text
-        const cleanStdout = stripAnsiAndRedact(rawStdout, request.extraSecrets).trim();
-        let text = (finalEnvelopeText ?? collectedDeltas).trim();
-        if (text.length === 0) {
-          // Handle single JSON envelope (`--output-format json`) if present
-          const single = parseStreamJsonLine(cleanStdout);
-          text = (single?.finalResult ?? single?.textDelta ?? cleanStdout).trim();
         }
 
         let parsedJson: unknown = null;
@@ -762,6 +872,7 @@ async function executeSingleAttempt(
           exitCode: 0,
           elapsedMs,
           usage,
+          ...(listCostUsd > 0 ? { listCostUsd } : {}),
         });
       });
 
@@ -782,6 +893,29 @@ async function executeSingleAttempt(
       }
     }
   }
+}
+
+const billingByBinary = new Map<string, { readonly perToken: boolean; readonly at: number }>();
+
+/** `claude auth status` names how it is signed in; a failed read counts as a plan. */
+async function billsPerToken(binary: string, effectivePath: string, overrides: Readonly<Record<string, string>> | undefined): Promise<boolean> {
+  const key = `${binary}\n${JSON.stringify(overrides ?? {})}`;
+  const known = billingByBinary.get(key);
+  if (known && Date.now() - known.at < 5 * 60_000) return known.perToken;
+  const invocation = buildSafeSpawnCommand(binary, ["auth", "status"]);
+  const output = await new Promise<string>((resolve) => {
+    execFile(
+      invocation.command,
+      invocation.args,
+      { env: { ...process.env, PATH: effectivePath, Path: effectivePath, ...(overrides ?? {}) }, windowsHide: true, timeout: 10_000, windowsVerbatimArguments: invocation.windowsVerbatimArguments },
+      (_error, stdout) => resolve(String(stdout)),
+    ).stdin?.end();
+  });
+  const perToken = /claude/i.test(path.basename(binary))
+    ? noteClaudeAuthStatus(output)
+    : /"authMethod"\s*:\s*"(?:api_key|api_key_helper|third_party)"/.test(output);
+  billingByBinary.set(key, { perToken, at: Date.now() });
+  return perToken;
 }
 
 /**
@@ -816,7 +950,10 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
 
     for (;;) {
       try {
-        return await executeSingleAttempt(request, resolvedBinary, effectivePath, compatFallback);
+        const result = await executeSingleAttempt(request, resolvedBinary, effectivePath, compatFallback);
+        // A plan sign-in also gets a list-price figure, which is not a bill: ask how the CLI is signed in.
+        const billed = result.listCostUsd !== undefined && (await billsPerToken(resolvedBinary, effectivePath, request.envOverrides));
+        return billed ? { ...result, billedCostUsd: result.listCostUsd! } : result;
       } catch (error) {
         if (!(error instanceof CliTurnError)) throw error;
 
@@ -846,4 +983,11 @@ export async function runCliTurn(request: CliTurnRequest): Promise<CliTurnResult
   } finally {
     release();
   }
+}
+
+/** Whether this signed-in command-line tool bills each call, for a worker that runs outside `runCliTurn`. */
+export async function cliBillsPerToken(cliId: SubscriptionCliId): Promise<boolean> {
+  const effectivePath = await buildRefreshedEnvPath();
+  const binary = await resolveCliBinary(CLI_COMMAND_CATALOG[cliId].binaries, effectivePath);
+  return binary !== null && billsPerToken(binary, effectivePath, undefined);
 }

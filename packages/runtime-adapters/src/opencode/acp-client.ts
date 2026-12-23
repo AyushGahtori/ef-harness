@@ -36,6 +36,7 @@ export class LocalGenericAcpClient {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       shell: false,
+      windowsVerbatimArguments: invoked.windowsVerbatimArguments,
     });
     return new AcpConnection(child);
   }

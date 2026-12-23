@@ -57,8 +57,7 @@ function sortedNeeds(needs: readonly IntegratorWiringNeed[]): IntegratorWiringNe
   });
 }
 
-function assertLeafBoundaries(leaves: readonly LeafCommitInput[]): void {
-  const shared = [...UI_SHARED_FILES, ...BACKEND_SHARED_FILES];
+function assertLeafBoundaries(leaves: readonly LeafCommitInput[], shared: readonly string[]): void {
   for (const leaf of leaves) {
     for (const scope of leaf.writeScope) {
       for (const file of shared) {
@@ -168,7 +167,9 @@ export class AggregatedWiringTaskBuilder {
   constructor(private readonly render: WiringRender = NO_FILES) {}
 
   build(featureId: string, leaves: readonly LeafCommitInput[]): AggregatedWiringTask {
-    assertLeafBoundaries(leaves);
+    // Shared files are kept from leaves only where a wiring step here writes them. The product writes none: a task whose
+    // own job is such a file (a health route, the router) must be able to land it.
+    assertLeafBoundaries(leaves, this.render === NO_FILES ? [] : [...UI_SHARED_FILES, ...BACKEND_SHARED_FILES]);
     const needs = leaves.flatMap((leaf) => leaf.wiringNeeds);
     return assemble(featureId, leaves, needs, this.render);
   }

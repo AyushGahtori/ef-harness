@@ -26,7 +26,7 @@ export class UndoDataRetentionDialog {
       : [];
     const lines = [
       `Undo ${inventory.featureId} ${inventory.title}`.trim(),
-      `Remove   ${filesToRemove.length} files${routesToRemove.length ? ` · routes ${routesToRemove.join(", ")}` : ""}${testsToRemove.length ? ` · tests ${testsToRemove.join(", ")}` : ""}`,
+      `Remove   ${filesToRemove.length} ${filesToRemove.length === 1 ? "file" : "files"}${routesToRemove.length ? ` · routes ${routesToRemove.join(", ")}` : ""}${testsToRemove.length ? ` · tests ${testsToRemove.join(", ")}` : ""}`,
     ];
     if (sharedHelpers.length === 0 && sharedTables.length === 0) {
       lines.push("Keep     no shared helpers");

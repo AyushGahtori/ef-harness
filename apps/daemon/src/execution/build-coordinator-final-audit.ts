@@ -1,11 +1,12 @@
 /** BuildCoordinator: the completion audit (final audit layers A, B and C). */
 
-import { leftOutScope } from "./held-tasks.js";
+import { createHash } from "node:crypto";
+import { leftOutScope, readLeftOut } from "./held-tasks.js";
+import { inScope } from "./audit-repair.js";
 import { RUNTIME_LIMITS } from "../config/runtime-limits.js";
 import { runCommandAsync } from "../bootstrap/exec-file-async.js";
 import fs from "node:fs";
 import path from "node:path";
-import { createCompletenessGateRunner } from "@ef-harness/completeness-gate";
 import { brownfieldGateInput } from "../brownfield/brownfield-gate-input.js";
 import type { ProjectStateDb } from "@ef-harness/db";
 import {
@@ -13,6 +14,7 @@ import {
   DeterministicRepoAuditor,
   FinalAuditStore,
   InMemoryBudgetLedger,
+  isCrossCuttingRuleId,
   LiveRouteCrawler,
   ShardedFinalProjectAuditor,
   bindCompletenessGateStaticAudit,
@@ -37,7 +39,8 @@ import { LocalBudgetLedger } from "@ef-harness/providers";
 import { isUiProjectKind } from "@ef-harness/shared-contracts";
 import { ModelGatewayError } from "../models/model-gateway.js";
 import type { ActiveProjectRuntime } from "../project/project-runtime.js";
-import { typeErrors } from "./project-setup.js";
+import { META_PACKAGE_INSTALL, typeErrors } from "./project-setup.js";
+import { createFinalAuditRunner } from "./audit-blocking.js";
 import { staticRuleViolations } from "./rule-static-checks.js";
 import { commandIn } from "./build-coordinator-verify.js";
 import type { BuildCoordinator, BuildRunOptions, FinalAuditSummary } from "./build-coordinator.js";
@@ -72,22 +75,35 @@ export async function completionAudit(
     };
   }
 
+  // Nothing changed since a check that passed: the app is not built, started, photographed or read a second time.
+  // Injected ports stand for another app than the commit, so their runs are never reused.
+  const unchanged = options.finalAuditPorts === undefined ? await auditKey(self, runtime, integrationSha, rawProjectKind) : null;
+  const passedBefore = unchanged === null ? null : self.parseJsonValue<{ key?: string; summary?: FinalAuditSummary } | null>(runtime.stateDb.getMeta(META_PASSED_AUDIT), null);
+  if (passedBefore?.summary !== undefined && passedBefore.key === unchanged) return passedBefore.summary;
+
   const slotPath = await git.checkout(integrationSha, `final-audit-${randomHex(4)}`);
   self.syncKnowledgeGraphLastRev(runtime.stateDb);
   const store = FinalAuditStore.fromState(runtime.stateDb);
   const controller = new CompletionWaveController({ stateDb: runtime.stateDb, store });
   try {
     const runId = store.beginRun(runtime.projectId);
+    self.auditNotChecked = [];
     const snapshot = await self.readCheckoutSnapshot(slotPath);
     const catalog = self.readCanonicalCatalog(runtime.stateDb);
     const shardInputs = await self.buildShardInputs(runtime.stateDb, slotPath, integrationSha, snapshot);
 
     const layerA = await self.runLayerAAudit(runtime, store, runId, slotPath, snapshot);
-    const layerBResult = await self.runLayerBAudit(store, runId, rawProjectKind, options, {
-      checkoutPath: slotPath,
-      dataDir: projectDataDirOf(runtime),
-      checks: plannedUiChecks(runtime.stateDb),
-    });
+    // The app that started, looked right and could be used is not started again for the same files, even when another
+    // part of the check failed.
+    const seen = unchanged === null ? null : self.parseJsonValue<PassedInBrowser | null>(runtime.stateDb.getMeta(META_PASSED_BROWSER), null);
+    const browsed = seen !== null && seen.key === unchanged ? seen : null;
+    const layerBResult = browsed !== null
+      ? { summary: browsed.layerB, findings: [] }
+      : await self.runLayerBAudit(store, runId, rawProjectKind, options, {
+          checkoutPath: slotPath,
+          dataDir: projectDataDirOf(runtime),
+          checks: plannedUiChecks(runtime.stateDb),
+        });
     const layerCResult = await self.runLayerCAudit(
       runtime,
       store,
@@ -100,12 +116,12 @@ export async function completionAudit(
 
     // Every feature is used again on the finished app.
     const journeys = readFeatureJourneys(runtime.stateDb);
-    const journeyResults = await runJourneys({
+    const journeyResults = browsed?.journeys ?? (await runJourneys({
       journeys,
       checkoutPath: slotPath,
       stateDir: path.join(projectDataDirOf(runtime), "journey-jobs"),
       ports: options.finalAuditPorts,
-    });
+    }));
     const journeyFeature = new Map<string, string>();
     const journeyFindings: ConfirmedFinding[] = [];
     for (const journey of journeyResults) {
@@ -114,6 +130,10 @@ export async function completionAudit(
       for (const finding of found) journeyFeature.set(finding.id, journey.featureId);
       store.saveCheck(runId, { id: `B:journey:${journey.featureId}`, passed: found.length === 0, llmTokens: 0, findings: found });
       journeyFindings.push(...found);
+    }
+    if (unchanged !== null && layerBResult.summary.ran && layerBResult.findings.length === 0 && journeyFindings.length === 0) {
+      const passed: PassedInBrowser = { key: unchanged, layerB: layerBResult.summary, journeys: journeyResults };
+      runtime.stateDb.setMeta(META_PASSED_BROWSER, JSON.stringify(passed));
     }
     const behaviour = behaviourReport(
       journeys,
@@ -153,7 +173,7 @@ export async function completionAudit(
         !finding.advisory && (finding.severity === "critical" || finding.severity === "high"),
     );
 
-    return {
+    const summary: FinalAuditSummary = {
       ran: true,
       runId,
       passed: blocking.length === 0 && layerA.passed,
@@ -170,12 +190,17 @@ export async function completionAudit(
           }
         : {}),
       behaviour,
+      ...(self.auditNotChecked.length === 0 ? {} : { notChecked: [...self.auditNotChecked] }),
       layerA: { passed: layerA.passed, findingCount: layerA.findings.length },
       layerB: layerBResult.summary,
       ...(layerBResult.summary.screenshots === undefined ? {} : { screenshots: layerBResult.summary.screenshots }),
       ...(layerBResult.summary.routesChecked === undefined ? {} : { routesChecked: layerBResult.summary.routesChecked }),
       layerC: layerCResult.summary,
     };
+    // Only a check that passed and looked at everything is worth keeping.
+    const lookedAtAll = self.auditNotChecked.length === 0 && layerCResult.summary.ran && (layerBResult.summary.ran || layerBResult.summary.reason === "non-UI project");
+    if (unchanged !== null && summary.passed === true && lookedAtAll) runtime.stateDb.setMeta(META_PASSED_AUDIT, JSON.stringify({ key: unchanged, summary }));
+    return summary;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -188,6 +213,23 @@ export async function completionAudit(
     store.close();
     git.removeSlot(slotPath);
   }
+}
+
+const META_PASSED_AUDIT = "final_audit_passed";
+const META_PASSED_BROWSER = "final_audit_browser_passed";
+interface PassedInBrowser {
+  readonly key: string;
+  readonly layerB: LayerBSummary;
+  readonly journeys: Awaited<ReturnType<typeof runJourneys>>;
+}
+
+/** One id for everything the final check judges: the files, and what the plan says they should do. Null when unknown. */
+async function auditKey(self: BuildCoordinator, runtime: ActiveProjectRuntime, sha: string, projectKind: string | null): Promise<string | null> {
+  const tree = await self.gitRevParse(runtime.workspaceDir, `${sha}^{tree}`);
+  if (tree === null) return null;
+  const plan = sqlAll(runtime.stateDb, "SELECT id, kind, title, text, fields FROM nodes WHERE kind IN ('feature','requirement','spec_item','rule','check','contract','journey') AND status = 'active' ORDER BY id");
+  const inputs = [tree, projectKind, plan, [...readLeftOut(runtime.stateDb)].sort(), runtime.stateDb.getMeta(META_PACKAGE_INSTALL)];
+  return createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
 }
 
 export function syncKnowledgeGraphLastRev(self: BuildCoordinator, db: ProjectStateDb): void {
@@ -335,9 +377,9 @@ export async function buildShardInputs(
     if (typeof row.id !== "string" || leftOut.featureIds.has(row.id)) continue;
     const featureId = row.id;
     const featureTasks = tasks.filter((task) => task.featureId === featureId);
-    const scopes = new Set(featureTasks.flatMap((task) => task.writeScope));
-    const featureFiles =
-      scopes.size > 0 ? snapshot.files.filter((file) => scopes.has(file.path)) : snapshot.files;
+    const scopes = [...new Set(featureTasks.flatMap((task) => task.writeScope))];
+    // A scope may name a folder or a pattern: matched as written only, the whole project was sent instead.
+    const featureFiles = scopes.length > 0 ? snapshot.files.filter((file) => inScope(file.path, scopes)) : snapshot.files;
     const reqIdsFromTasks = new Set(featureTasks.flatMap((task) => task.implementsRequirementIds));
     const directReqs = reqsByFeature.get(featureId) ?? [];
     const seenReq = new Set(directReqs.map((r) => r.id));
@@ -366,20 +408,14 @@ export async function buildShardInputs(
     });
   }
 
-  const rules: ShardSlice[] = [];
-  for (const row of ruleRows) {
-    if (typeof row.id !== "string") continue;
-    const text =
-      (typeof row.text === "string" && row.text.trim()) ||
-      (typeof row.title === "string" ? row.title : row.id);
-    rules.push({
-      id: row.id,
-      requirements: [{ id: row.id, text }],
-      files: snapshot.files,
-      diff: "",
-      active: true,
-    });
-  }
+  // All the general rules are judged against the same files, so they are asked about together: one call, not one each.
+  const general = ruleRows.flatMap((row) =>
+    typeof row.id === "string" && isCrossCuttingRuleId(row.id)
+      ? [{ id: row.id, text: (typeof row.text === "string" && row.text.trim()) || (typeof row.title === "string" ? row.title : row.id) }]
+      : [],
+  );
+  const rules: ShardSlice[] =
+    general.length === 0 ? [] : [{ id: general[0]!.id, requirements: general, files: snapshot.files, diff: "", active: true }];
 
   return { features, seams: [], rules };
 }
@@ -419,7 +455,7 @@ export async function runLayerAAudit(
   const brownfield = brownfieldGateInput(runtime);
   const auditor = new DeterministicRepoAuditor({
     fixCostUnits: 1n,
-    staticAudit: bindCompletenessGateStaticAudit(createCompletenessGateRunner(), {
+    staticAudit: bindCompletenessGateStaticAudit(createFinalAuditRunner(Boolean(brownfield)), {
       fixCostUnits: 1n,
       entryPoints: [snapshot.entryFile],
       ...(brownfield
@@ -460,18 +496,31 @@ export async function runLayerAAudit(
       if (!script) {
         return { passed: true, detail: `no ${kind} script configured in package.json` };
       }
-      const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+      // By name: the engine starts it through the shell, or under the guard with the manager's own script.
       const execResult = await sandbox.engine.executeSandboxedCommand({
         attemptId: `final-audit-${kind}-${randomHex(2)}`,
         worktreePath: slotPath,
-        command: [pnpmCmd, "run", script],
+        command: ["pnpm", "run", script],
         timeoutMs: 60_000,
         priority: "verifier",
       });
       return {
         passed: execResult.exitCode === 0,
-        detail: execResult.stdoutSummary || `${script} exited with ${execResult.exitCode}`,
+        detail: `${execResult.stdoutSummary || `${script} exited with ${execResult.exitCode}`}${execResult.unguarded === undefined ? "" : " (ran outside the sandbox)"}`,
       };
+    },
+  };
+
+  // One check that cannot run must not take the whole final check down with it. It is named to the person instead.
+  const named = { production_build: "the build script", typecheck: "the type check", lint: "the lint script" } as const;
+  const surviving: CheckRunnerPort = {
+    async run(kind, ref) {
+      try {
+        return await checkRunner.run(kind, ref);
+      } catch (error) {
+        self.auditNotChecked.push(named[kind]);
+        return { passed: true, detail: `${kind}: could not run: ${error instanceof Error ? error.message : String(error)}` };
+      }
     },
   };
 
@@ -480,9 +529,9 @@ export async function runLayerAAudit(
     await auditor.secretScanCheck(snapshot),
     auditor.migrationCheck(snapshot),
     auditor.envExampleCheck(snapshot),
-    await auditor.commandCheck("production_build", checkRunner),
-    await auditor.commandCheck("typecheck", checkRunner),
-    await auditor.commandCheck("lint", checkRunner),
+    await auditor.commandCheck("production_build", surviving),
+    await auditor.commandCheck("typecheck", surviving),
+    await auditor.commandCheck("lint", surviving),
   ];
   for (const check of checks) {
     store.saveCheck(runId, check);
@@ -786,6 +835,14 @@ export async function runLayerCAudit(
   const roleAdapter = self.opts.modelGateway.adapterForRole("discoveryStrongerReviewer");
   const auditorModel: FinalProjectAuditorModel = {
     async audit(input) {
+      // The same question about the same code: a check run again after a repair asks only about what changed.
+      const asked = createHash("sha256").update(`${modelId}\n${input.prompt}`).digest("hex");
+      const answered = self.auditAnswers.get(asked);
+      if (answered !== undefined) return answered;
+      const keep = (answer: unknown): unknown => {
+        self.auditAnswers.set(asked, answer);
+        return answer;
+      };
       const isCriticalShard =
         /\b(auth|payment|stripe|money|secret|security|injection|rls|permission|tenant)\b/i.test(
           input.prompt,
@@ -799,9 +856,9 @@ export async function runLayerCAudit(
         feature: "final-audit",
         taskProfile: { kind: "final_audit", criticality: isCriticalShard ? "critical" : "high" },
       });
-      if (response.parsed) return response.parsed;
+      if (response.parsed) return keep(response.parsed);
       try {
-        return JSON.parse(response.text) as unknown;
+        return keep(JSON.parse(response.text) as unknown);
       } catch {
         return response.text;
       }

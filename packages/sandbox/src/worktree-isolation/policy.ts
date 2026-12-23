@@ -34,7 +34,8 @@ const READABLE_SECRETS = "Files readable by your user account, including secrets
 const NETWORK_NOT_LIMITED = "Network access is not limited.";
 
 const GUARD_PROTECTS = [
-  "Builds and tests run at low integrity: writes and deletes outside the worktree are blocked by Windows.",
+  "EF runs commands in a sandbox where it can; some build tools only work outside it.",
+  "Inside it, Windows blocks writes and deletes outside the worktree.",
 ];
 
 const GUARD_NOT_PROTECTED = [

@@ -65,6 +65,10 @@ describe("the whole path", () => {
       const built = await buildEnd(run, from, 700_000);
       expect(built.failedTaskIds, built.message).toEqual([]);
       expect(built.status, built.detail + run.events.slice(from).filter((event) => /merge|land|audit|wiring/.test(event.type)).map((event) => `\n${event.type} ${JSON.stringify(event.payload).slice(0, 500)}`).join("")).toBe("completed");
+      // "Completed" must mean the finished app was checked, not that the check fell over.
+      const ended = run.events.slice(from).filter((event) => event.type === "build.completed").at(-1)?.payload as { finalAudit?: { ran?: boolean; reason?: string; notChecked?: string[] } };
+      expect(ended.finalAudit?.ran, ended.finalAudit?.reason).toBe(true);
+      expect(ended.finalAudit?.notChecked ?? []).toEqual([]);
       await waitFor("the finished state", 30_000, async () => ((await snapshot(run)).project.phase === "complete" ? true : undefined));
 
       // The finished result: every step's code and the wiring are committed, and the person's file is as it was.

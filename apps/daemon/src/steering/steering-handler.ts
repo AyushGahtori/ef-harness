@@ -493,7 +493,7 @@ export class SteeringHandler {
         this.stoppedBySteering.set(runtime.projectId, true);
         void this.opts.buildCoordinator.stop(runtime, `steering:${req.messageId}`);
         this.placeGlobalHold(runtime.stateDb, "user_pause", req.messageId);
-        replies.push("Build stop requested immediately; active workers terminated and WIP preserved.");
+        replies.push("I am stopping the build now. Work done so far is kept.");
         return { ok: true, detail: "stopped" };
       },
       pause: (req) => {
@@ -501,7 +501,7 @@ export class SteeringHandler {
         this.pausedBySteering.set(runtime.projectId, true);
         void this.opts.buildCoordinator.pauseAll(runtime, `steering:${req.messageId}`);
         this.placeGlobalHold(runtime.stateDb, "user_pause", req.messageId);
-        replies.push("Build paused immediately; running workers parked cleanly.");
+        replies.push("The build is paused. Work done so far is kept. Say /resume to go on.");
         return { ok: true, detail: "paused" };
       },
     };
@@ -807,7 +807,7 @@ export class SteeringHandler {
     const item = numbered ? open.find((entry) => entry.number === Number(numbered[1])) : open.length === 1 ? open[0] : undefined;
     if (item === undefined) return open.length === 0 ? "No question is waiting for an answer, so nothing was changed." : formatQuestions(open);
     answerQuestion(db, item.id, numbered ? numbered[2]! : text, this.now());
-    return `Answered inbox item ${item.id} (${item.question}).`;
+    return `Saved your answer to: ${item.question}`;
   }
 
   private addFeatureToScope(

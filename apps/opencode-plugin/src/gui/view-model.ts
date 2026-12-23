@@ -341,7 +341,7 @@ export function budgetBanner(budget: BudgetStatus): BannerItem | undefined {
     id: "budget",
     tone: "danger",
     title: "Parked: the budget is used up",
-    detail: `${cause} Add budget, switch model, or wait for reset.`,
+    detail: `${cause} Add budget, switch model, or wait for reset. The limits are in EF Center, under Models & Budget.`,
     action: "budget",
   };
 }

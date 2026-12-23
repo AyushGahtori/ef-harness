@@ -80,6 +80,24 @@ describe("classifyLaunchError", () => {
     expect(missing.reason).toContain("harnessd-main.js");
   });
 
+  it("never asks the owner of an installed app to install Node, and names antivirus", () => {
+    const bundled = "C:/Users/x/AppData/Local/Programs/app/resources/harnessd/node.exe";
+    const missing = classifyLaunchError(new Error(`spawn ${bundled} ENOENT`), config({ nodePath: bundled }));
+    expect(missing.code).toBe("missing_entry");
+    expect(missing.reason).toMatch(/antivirus/i);
+    expect(missing.reason).not.toContain("Install Node.js");
+  });
+
+  it("says that antivirus or a Windows rule blocked the start", () => {
+    const blocked = classifyLaunchError(new Error("Start-Process : This command cannot be run due to the error: Operation did not complete successfully because the file contains a virus"), base);
+    expect(blocked.code).toBe("spawn_failed");
+    expect(blocked.reason).toMatch(/^Antivirus or a Windows rule is blocking/);
+  });
+
+  it("says a full disk in plain words when the backend cannot start", () => {
+    expect(classifyLaunchError(new Error("harnessd failed to start: ENOSPC: no space left on device, write"), base).reason).toMatch(/^The disk is full/);
+  });
+
   it("says which node path was missing, in plain words", () => {
     expect(classifyLaunchError(new Error("spawn C:/x/node.exe ENOENT"), config({ nodePath: "C:/x/node.exe" })).reason).toContain("C:/x/node.exe");
   });

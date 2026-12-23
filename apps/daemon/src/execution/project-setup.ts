@@ -364,6 +364,20 @@ async function commitToIntegration(repo: string, files: ReadonlyMap<string, stri
   if (moved.status !== 0) throw new Error(`git update-ref failed: ${moved.stderr}`);
 }
 
+/** The compiler names errors in source and settings files only, so a change to none of them cannot add one. */
+const COMPILED = /\.(?:[cm]?[jt]sx?|json)$/i;
+/** Files that already type checked clean while EF was running, by their git tree: the same files, the same answer. */
+const cleanTrees = new Set<string>();
+
+/** The git tree of a checkout with nothing uncommitted in it, or null. */
+async function committedTree(tree: string): Promise<string | null> {
+  const status = await execGit(["-C", tree, "status", "--porcelain"]);
+  if (status.status !== 0 || status.stdout.trim() !== "") return null;
+  const found = await execGit(["-C", tree, "rev-parse", "--show-prefix", "HEAD^{tree}"]);
+  const [prefix, id] = found.stdout.split(/\r?\n/);
+  return found.status === 0 && prefix === "" && id ? id : null;
+}
+
 /**
  * The type errors of `tree` that are in `files` (null: all of them), or "". A tree with no installed TypeScript or no
  * tsconfig.json has nothing to check.
@@ -373,10 +387,16 @@ export async function typeErrors(
   files: readonly string[] | null,
   run: (command: readonly string[]) => Promise<{ readonly exitCode: number; readonly output: string }>,
 ): Promise<string> {
+  if (files !== null && !files.some((file) => COMPILED.test(file))) return "";
   const compiler = path.join(tree, "node_modules", "typescript", "bin", "tsc");
   if (!fs.existsSync(compiler) || !fs.existsSync(path.join(tree, "tsconfig.json"))) return "";
+  const id = await committedTree(tree);
+  if (id !== null && cleanTrees.has(id)) return "";
   const result = await run([process.execPath, compiler, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"]);
-  if (result.exitCode === 0) return "";
+  if (result.exitCode === 0) {
+    if (id !== null) cleanTrees.add(id);
+    return "";
+  }
   const wanted = files === null ? null : new Set(files.map((file) => file.replaceAll("\\", "/")));
   const errors = result.output.split(/\r?\n/).filter((line) => {
     const found = /^(.+?)\(\d+,\d+\): error TS\d+/.exec(line);

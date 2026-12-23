@@ -8,6 +8,7 @@ function parseArgs(argv) {
   let outputRoot = path.join(repoRoot(), "node_modules", ".cache", "ef-harness-packaging", "fusion-resources");
   let nodeBin;
   let toolsDir;
+  let appDir;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--release") mode = "release";
@@ -18,17 +19,20 @@ function parseArgs(argv) {
     } else if (arg === "--node-bin" && argv[i + 1]) {
       nodeBin = path.resolve(argv[i + 1]);
       i += 1;
+    } else if (arg === "--app" && argv[i + 1]) {
+      appDir = path.resolve(argv[i + 1]);
+      i += 1;
     } else if (arg === "--tools-dir" && argv[i + 1]) {
       toolsDir = path.resolve(argv[i + 1]);
       i += 1;
     }
   }
-  return { mode, outputRoot, nodeBin, toolsDir };
+  return { mode, outputRoot, nodeBin, toolsDir, appDir };
 }
 
 async function main() {
-  const { mode, outputRoot, nodeBin, toolsDir } = parseArgs(process.argv.slice(2));
-  const staged = await stageFusionResources(outputRoot, { mode, nodeBin, toolsDir });
+  const { mode, outputRoot, nodeBin, toolsDir, appDir } = parseArgs(process.argv.slice(2));
+  const staged = await stageFusionResources(outputRoot, { mode, nodeBin, toolsDir, appDir });
   console.log(
     JSON.stringify(
       {

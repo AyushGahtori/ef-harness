@@ -52,6 +52,10 @@ export function prepareGemini(
   if (request.maxOutputTokens !== undefined)
     generationConfig.maxOutputTokens = request.maxOutputTokens;
   if (request.temperature !== undefined) generationConfig.temperature = request.temperature;
+  // Flash-Lite already thinks less than this by default, so it is left alone.
+  if ((request.reasoningEffort === "off" || request.reasoningEffort === "low") && /^gemini-3[\w.]*-(pro|flash)(?!-lite)/.test(request.model)) {
+    generationConfig.thinkingConfig = { thinkingLevel: "low" };
+  }
   if (request.responseSchema) {
     generationConfig.responseMimeType = "application/json";
     generationConfig.responseSchema = request.responseSchema;
@@ -68,7 +72,8 @@ export function prepareGemini(
     .map((tool) => ({
       name: tool.name,
       description: tool.description,
-      parameters: tool.parameters,
+      // An object with no properties is refused; a tool that takes nothing declares no parameters.
+      ...(takesNothing(tool.parameters) ? {} : { parameters: tool.parameters }),
     }));
   if (functions.length > 0) body.tools = [{ functionDeclarations: functions }];
   const headers =
@@ -95,6 +100,11 @@ export function prepareGemini(
     model: request.model,
     route: request.route,
   };
+}
+
+function takesNothing(schema: Readonly<Record<string, unknown>>): boolean {
+  const properties = schema.properties;
+  return !!properties && typeof properties === "object" && Object.keys(properties).length === 0;
 }
 
 function geminiStreamUrl(baseUrl: string, model: string): string {

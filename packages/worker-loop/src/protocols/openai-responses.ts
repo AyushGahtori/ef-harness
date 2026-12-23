@@ -11,6 +11,7 @@ import {
   type PreparedHttpRequest,
   type SseTranslator,
 } from "./transport.js";
+import { wireToolName, withOwnToolNames } from "./tool-names.js";
 import {
   assertModelTurnRequest,
   exemptReplayItems,
@@ -37,7 +38,7 @@ export class OpenAIResponsesAdapter implements ModelProtocolAdapter {
     assertModelTurnRequest(request);
     assertRoute(this.protocol, request.route, ["api_key", "siwc"]);
     const prepared = prepareOpenAIResponses(request, options);
-    return postProviderStream(
+    const events = postProviderStream(
       prepared,
       options,
       () =>
@@ -47,6 +48,7 @@ export class OpenAIResponsesAdapter implements ModelProtocolAdapter {
           request.idempotencyKey,
         ),
     );
+    return withOwnToolNames(events, request.tools);
   }
 
   async probeEncryptedReasoning(
@@ -156,7 +158,7 @@ function appendResponsesMessage(
         target.push({
           type: "function_call",
           call_id: call.callId,
-          name: call.name,
+          name: wireToolName(call.name),
           arguments: call.rawArguments,
         });
       }
@@ -182,14 +184,14 @@ function appendResponsesMessage(
 
 function toResponsesTool(tool: ToolDefinition): Record<string, unknown> {
   if (tool.kind === "custom") {
-    return { type: "custom", name: tool.name, description: tool.description };
+    return { type: "custom", name: wireToolName(tool.name), description: tool.description };
   }
   if (tool.kind === "hosted") {
     return { type: tool.hostedType ?? tool.name };
   }
   return {
     type: "function",
-    name: tool.name,
+    name: wireToolName(tool.name),
     description: tool.description,
     parameters: tool.parameters,
   };

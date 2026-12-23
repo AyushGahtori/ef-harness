@@ -482,6 +482,19 @@ export function stageLauncherShims(resourcesRoot) {
 }
 
 /**
+ * The app clone's licence notice. The named clone wins; without one, the copy of the app kept in this repository
+ * (opencode/, what a release builds from), then a sibling clone.
+ *
+ * @param {string} [appDir]
+ */
+export function forkLicenseSourcePath(appDir) {
+  const notice = (app) => path.resolve(app, "packages", "desktop", "resources", "THIRD_PARTY_LICENSES.md");
+  if (appDir) return notice(appDir);
+  const own = notice(path.join(repoRoot(), "opencode"));
+  return fs.existsSync(own) ? own : notice(path.join(repoRoot(), "..", "ef-harness-app"));
+}
+
+/**
  * Copies the verified third-party license notice into the staged resources root.
  *
  * The notice is authored once, by the fork kit (F8), in the fork clone at packages/desktop/resources/. electron-builder
@@ -502,10 +515,6 @@ export function stageThirdPartyLicenses(resourcesRoot, sourcePath = forkLicenseS
   const licensePath = path.join(resourcesRoot, "THIRD_PARTY_LICENSES.md");
   fs.copyFileSync(sourcePath, licensePath);
   return licensePath;
-}
-
-function forkLicenseSourcePath() {
-  return path.resolve(repoRoot(), "..", "ef-harness-app", "packages", "desktop", "resources", "THIRD_PARTY_LICENSES.md");
 }
 
 /**
@@ -571,7 +580,7 @@ export function stageDaemonWasm(resourcesRoot, harnessdRoot) {
  * Stages the full Fusion bundle `resources/` tree ready for the OpenCode v2.4.5 fork.
  *
  * @param {string} resourcesRoot
- * @param {{ mode?: 'unsigned-dev' | 'release', nodeBin?: string, nsisIncludePath?: string, toolsDir?: string }} [options]
+ * @param {{ mode?: 'unsigned-dev' | 'release', nodeBin?: string, nsisIncludePath?: string, toolsDir?: string, appDir?: string }} [options]
  */
 export async function stageFusionResources(resourcesRoot, options = {}) {
   const mode = options.mode ?? "unsigned-dev";
@@ -598,7 +607,7 @@ export async function stageFusionResources(resourcesRoot, options = {}) {
   const { rendererRoot } = stageEfRenderer(resourcesRoot);
   const { pluginRoot } = stageFusionPlugin(resourcesRoot);
   // The verified F8 notice (same bytes electron-builder ships via extraResources) goes in before the manifest is written.
-  const licensePath = stageThirdPartyLicenses(resourcesRoot);
+  const licensePath = stageThirdPartyLicenses(resourcesRoot, forkLicenseSourcePath(options.appDir));
   stageDiscoveryPromptAssets(resourcesRoot);
   const launcherInfo = stageLauncherShims(resourcesRoot);
   const manifest = writeIntegrityManifest(resourcesRoot, { mode });

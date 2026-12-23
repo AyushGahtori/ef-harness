@@ -381,6 +381,57 @@ export const FULL_STACK_SIGNAL_RE =
 export const B2B_MULTI_TENANT_SIGNAL_RE =
   /\b(?:team|org|organization|workspace|tenant|multi[- ]?tenant|b2b|enterprise|company account|saas)\b/i;
 
+export const MONEY_SIGNAL_RE =
+  /\b(?:pay(?:s|ing|ments?)?|paid|price[sd]?|pricing|money|sell(?:s|ing|er)?|sales?|shop|store|orders?|checkout|invoic\w*|billing|subscri\w*|expenses?|budget|costs?|cart|buy\w*|donat\w*|fees?|wallet|refunds?)\b/i;
+
+/**
+ * Points that only need the person when their words raise them. With none of these words the plain default is chosen and
+ * listed under "Chosen for you", where it can be changed. A to-do list is not asked about customer spaces or time zones.
+ */
+export const ASKED_ONLY_WHEN_RAISED: Readonly<Record<string, { readonly words: RegExp; readonly plain?: string }>> = {
+  "tenancy.model": { words: B2B_MULTI_TENANT_SIGNAL_RE },
+  "time.jobs_and_zones": {
+    words: /\b(?:schedul\w*|remind\w*|deadlines?|due|cut-?offs?|time ?zones?|calendar|appointments?|book(?:ing|ings)?|daily|weekly|monthly|cron|notif\w*|expir\w*|recurring|timers?|alarms?|shifts?)\b/i,
+    plain: "no_clock_rules",
+  },
+  "audit.history": {
+    words: /\b(?:history|audit\w*|undo|versions?|approv\w*|complian\w*|restore|revisions?|track changes)\b/i,
+    plain: "no_history",
+  },
+  "integrations.external": {
+    words: /\b(?:integrat\w*|apis?|google|slack|e-?mails?|sms|texts?|whatsapp|stripe|paypal|payments?|sync\w*|webhooks?|third[- ]party|openai|firebase|supabase|maps?|weather|calendar)\b/i,
+  },
+  "privacy.class": {
+    words: /\b(?:names?|e-?mails?|phones?|address\w*|health|medical|patients?|students?|child\w*|kids?|personal|customers?|clients?|members?|guests?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|gdpr|hipaa|passwords?|profiles?)\b/i,
+    plain: "no_personal_data",
+  },
+  "deploy.target": {
+    words: /\b(?:host\w*|deploy\w*|online|cloud|domain|public|website|server|vercel|netlify|internet|anyone|everyone|customers?|visitors?)\b/i,
+  },
+  "actors.roles": {
+    words: /\b(?:admins?|owners?|staff|managers?|roles?|permissions?|customers?|clients?|members?|teams?|employees?|sign[- ]?(?:up|in)|log[- ]?in|accounts?|users)\b/i,
+  },
+  "constraints.deadline_budget": { words: MONEY_SIGNAL_RE },
+  "data.storage.engine": { words: /\b(?:database|sqlite|postgres\w*|mysql|mongo\w*|firebase|supabase|sql)\b/i },
+  "data.concurrency": {
+    words: /\b(?:same time|concurren\w*|collaborat\w*|multiple users|multi[- ]?user|shared?|teams?|staff|book(?:ing|ings)?|inventory|stock|tickets?|seats?)\b/i,
+    plain: "last_save_wins",
+  },
+  "data.backup": { words: /\b(?:back(?:s|ed)?[- ]?up\w*|restore|recovery|migrat\w*)\b/i, plain: "copy_the_file" },
+};
+
+const OTHER_LANGUAGE_WORDS_RE = /\b(?:una|voglio|vorrei|ik|een|mijn|tienda|negocio|istiyorum|para|que|quiero|necesito|pour|avec|je|une|und|mit|eine|ich|uma|preciso)\b/i;
+
+/** The words above are English. A description in another language is asked every point, as none could be noticed. */
+export function writtenInAnotherLanguage(text: string): boolean {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  const otherScript = letters.filter((letter) => !/[A-Za-z]/.test(letter)).length;
+  return otherScript > letters.length * 0.2 || OTHER_LANGUAGE_WORDS_RE.test(text);
+}
+
+/** The same point under two names: the built-in question is asked, not both. */
+const SAME_POINT: Readonly<Record<string, string>> = { "delivery.platforms": "delivery.platform" };
+
 export function shouldReevaluateDiscoveryForAnswer(freeText: string): boolean {
   const trimmed = freeText.trim();
   if (trimmed.length >= 60) return true;
@@ -464,6 +515,7 @@ export function selectHighSignalCorpusQuestions(
     if (!packSet.has(pack)) continue;
     const primaryCriterion = q.criteria[0];
     if (!primaryCriterion || seenCriteria.has(primaryCriterion)) continue;
+    if (seenCriteria.has(SAME_POINT[primaryCriterion] ?? "")) continue;
     if (
       denyPayments &&
       (pack === "payments" || /^(?:payments|billing|subscription)\b/i.test(primaryCriterion))

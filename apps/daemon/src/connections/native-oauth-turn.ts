@@ -30,6 +30,8 @@ export interface NativeTurnResult {
   readonly text: string;
   readonly parsedJson?: unknown;
   readonly model: string;
+  /** Set when the output limit ran out before the answer was complete. */
+  readonly finishReason?: "length";
   readonly usage: {
     readonly inputTokens: number;
     readonly outputTokens: number;
@@ -68,6 +70,70 @@ interface CachedCopilotSession {
 
 let cachedCopilotSession: CachedCopilotSession | null = null;
 let cachedCopilotModels: { readonly models: readonly string[]; readonly fetchedAtMs: number } | null = null;
+
+/** A request that never got an answer: the network, or a server that is not there. */
+async function post(who: string, hint: string, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, method: "POST" });
+  } catch (err) {
+    if (init.signal?.aborted) throw err;
+    throw new NativeOAuthTurnError(`Could not reach ${who}: ${err instanceof Error ? err.message : String(err)}`, "network_error", hint);
+  }
+}
+
+/** A connection lost after the answer began. Half an answer is never returned as a whole one. */
+function cutOff(who: string): NativeOAuthTurnError {
+  return new NativeOAuthTurnError(`The connection to ${who} dropped in the middle of the answer.`, "network_error", "Check your network, then retry.");
+}
+
+async function readBody<T>(who: string, read: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    if (signal?.aborted || err instanceof NativeOAuthTurnError) throw err;
+    throw cutOff(who);
+  }
+}
+
+/** Calls `onData` for each `data:` line of a server-sent event stream, as it arrives. */
+async function readSseData(res: Response, onData: (data: string) => void): Promise<void> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const take = (line: string): void => {
+    const data = line.startsWith("data:") ? line.slice(5).trim() : "";
+    if (data) onData(data);
+  };
+  if (!res.body) buffer = await res.text();
+  else {
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) take(line);
+    }
+    buffer += decoder.decode();
+  }
+  for (const line of buffer.split(/\r?\n/)) take(line);
+}
+
+function parseEvent<T>(data: string): T | null {
+  if (data === "[DONE]") return null;
+  try {
+    return JSON.parse(data) as T;
+  } catch {
+    return null; // keepalive or comment line
+  }
+}
+
+/** A finished call with nothing in it is a failure the person should hear about, not an empty answer. */
+function requireAnswer(who: string, text: string, truncated: boolean): void {
+  if (text.length > 0) return;
+  throw new NativeOAuthTurnError(
+    truncated ? `${who} used up its output limit before writing an answer.` : `${who} sent an empty answer.`,
+    "model_unsupported",
+    "Retry, or pick another model on this connection in EF Center → Connections.",
+  );
+}
 
 function createVault(ctx: ConnectionKeyContext): WindowsDpapiSecretsVault {
   return new WindowsDpapiSecretsVault({
@@ -281,8 +347,7 @@ export async function runGitHubCopilotTurn(
     if (includeEffort && mappedEffort) {
       body.reasoning_effort = mappedEffort;
     }
-    return fetch(`${apiBaseUrl}/chat/completions`, {
-      method: "POST",
+    return post("GitHub Copilot", "Check your internet connection and retry.", `${apiBaseUrl}/chat/completions`, {
       headers: {
         Authorization: `Bearer ${sessionToken}`,
         "Content-Type": "application/json",
@@ -339,9 +404,9 @@ export async function runGitHubCopilotTurn(
     );
   }
 
-  const data = (await res.json()) as {
+  const data = (await readBody("GitHub Copilot", () => res.json(), input.signal)) as {
     model?: string;
-    choices?: Array<{ message?: { content?: unknown } }>;
+    choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown } }>;
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
@@ -359,12 +424,15 @@ export async function runGitHubCopilotTurn(
             .join("")
             .trim()
         : "";
-  if (text.length > 0) input.onDelta?.(text);
+  const truncated = data.choices?.[0]?.finish_reason === "length";
+  requireAnswer("GitHub Copilot", text, truncated);
+  input.onDelta?.(text);
 
   const extracted = input.expectJson ? extractJsonFromCliText(text) : null;
   const parsedJson = extracted && extracted.ok ? extracted.value : undefined;
   return {
     text,
+    ...(truncated ? { finishReason: "length" as const } : {}),
     ...(parsedJson !== undefined ? { parsedJson } : {}),
     model: typeof data.model === "string" && data.model.length > 0 ? data.model : model,
     usage: {
@@ -461,8 +529,7 @@ export async function runOpenAiSiwcTurn(
     body.reasoning = { effort: input.effort === "max" ? "high" : input.effort };
   }
 
-  const res = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
+  const res = await post("ChatGPT", "Check your internet connection and retry.", "https://api.openai.com/v1/responses", {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
@@ -497,56 +564,73 @@ export async function runOpenAiSiwcTurn(
     );
   }
 
-  const rawSse = await res.text();
   const chunks: string[] = [];
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
   let reasoningTokens = 0;
+  let finished = false;
+  let truncated = false;
+  let refused: string | null = null;
 
-  for (const line of rawSse.split(/\r?\n/)) {
-    if (!line.startsWith("data:")) continue;
-    const dataStr = line.slice(5).trim();
-    if (!dataStr || dataStr === "[DONE]") continue;
-    try {
-      const evt = JSON.parse(dataStr) as {
-        type?: string;
-        delta?: string;
-        response?: {
-          output_text?: string;
-          usage?: {
-            input_tokens?: number;
-            output_tokens?: number;
-            input_tokens_details?: { cached_tokens?: number };
-            output_tokens_details?: { reasoning_tokens?: number };
-          };
+  await readBody("ChatGPT", () => readSseData(res, (data) => {
+    const evt = parseEvent<{
+      type?: string;
+      delta?: string;
+      message?: string;
+      code?: string;
+      response?: {
+        output_text?: string;
+        error?: { code?: string; message?: string } | null;
+        incomplete_details?: { reason?: string } | null;
+        usage?: {
+          input_tokens?: number;
+          output_tokens?: number;
+          input_tokens_details?: { cached_tokens?: number };
+          output_tokens_details?: { reasoning_tokens?: number };
         };
       };
-      if (evt.type === "response.output_text.delta" && typeof evt.delta === "string") {
-        chunks.push(evt.delta);
-        input.onDelta?.(evt.delta);
-      } else if (evt.type === "response.completed" && evt.response) {
-        if (chunks.length === 0 && typeof evt.response.output_text === "string") {
-          chunks.push(evt.response.output_text);
-        }
-        const u = evt.response.usage;
-        if (u) {
-          inputTokens = u.input_tokens ?? inputTokens;
-          outputTokens = u.output_tokens ?? outputTokens;
-          cachedInputTokens = u.input_tokens_details?.cached_tokens ?? cachedInputTokens;
-          reasoningTokens = u.output_tokens_details?.reasoning_tokens ?? reasoningTokens;
-        }
+    }>(data);
+    if (!evt) return;
+    if (evt.type === "response.output_text.delta" && typeof evt.delta === "string") {
+      chunks.push(evt.delta);
+      input.onDelta?.(evt.delta);
+    } else if (evt.type === "response.failed" || evt.type === "error") {
+      const error = evt.response?.error ?? evt;
+      refused = `${error.code ?? ""} ${error.message ?? ""}`.trim() || "the request failed";
+    } else if ((evt.type === "response.completed" || evt.type === "response.incomplete") && evt.response) {
+      finished = true;
+      truncated = evt.type === "response.incomplete";
+      if (chunks.length === 0 && typeof evt.response.output_text === "string") {
+        chunks.push(evt.response.output_text);
       }
-    } catch {
-      // Ignore non-JSON SSE keepalive lines
+      const u = evt.response.usage;
+      if (u) {
+        inputTokens = u.input_tokens ?? inputTokens;
+        outputTokens = u.output_tokens ?? outputTokens;
+        cachedInputTokens = u.input_tokens_details?.cached_tokens ?? cachedInputTokens;
+        reasoningTokens = u.output_tokens_details?.reasoning_tokens ?? reasoningTokens;
+      }
     }
+  }), input.signal);
+
+  if (refused !== null) {
+    const limited = /rate_limit|usage_limit|quota/i.test(refused);
+    throw new NativeOAuthTurnError(
+      `ChatGPT could not answer: ${String(refused).slice(0, 220)}`,
+      limited ? "quota_exceeded" : "model_unsupported",
+      limited ? "Wait for your ChatGPT allowance to reset or switch backend in EF Center → Connections." : "Retry, or pick another model on the ChatGPT card in EF Center → Connections.",
+    );
   }
+  if (!finished) throw cutOff("ChatGPT");
 
   const text = chunks.join("").trim();
+  requireAnswer("ChatGPT", text, truncated);
   const extracted = input.expectJson ? extractJsonFromCliText(text) : null;
   const parsedJson = extracted && extracted.ok ? extracted.value : undefined;
   return {
     text,
+    ...(truncated ? { finishReason: "length" as const } : {}),
     ...(parsedJson !== undefined ? { parsedJson } : {}),
     model,
     usage: { inputTokens, outputTokens, cachedInputTokens, reasoningTokens },
@@ -554,55 +638,147 @@ export async function runOpenAiSiwcTurn(
   };
 }
 
+const LOCAL_RUNTIMES = {
+  ollama: { name: "Ollama", baseUrl: "http://127.0.0.1:11434" },
+  lmstudio: { name: "LM Studio", baseUrl: "http://127.0.0.1:1234" },
+} as const;
+
+function notRunning(name: string, baseUrl: string): string {
+  return `Make sure ${name} is running on this computer (${baseUrl}), then retry.`;
+}
+
+/** The first installed model that can chat, for a connection saved without a model. */
+async function firstLocalModel(name: string, baseUrl: string, signal: AbortSignal | undefined): Promise<string> {
+  let ids: string[] = [];
+  try {
+    const res = await fetch(`${baseUrl}/v1/models`, signal ? { signal } : {});
+    const data = (await res.json()) as { data?: Array<{ id?: unknown }> | null };
+    ids = (data.data ?? []).map((m) => (typeof m.id === "string" ? m.id : "")).filter((id) => id.length > 0);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new NativeOAuthTurnError(`${name} is not answering at ${baseUrl}.`, "network_error", notRunning(name, baseUrl));
+  }
+  const model = ids.find((id) => !/embed/i.test(id));
+  if (!model) {
+    throw new NativeOAuthTurnError(
+      `${name} is running but has no chat model.`,
+      "model_unsupported",
+      name === "Ollama" ? "Download one first, for example: ollama pull qwen3-coder" : "Load a model in LM Studio first.",
+    );
+  }
+  return model;
+}
+
+/**
+ * Ollama keeps only as much of a prompt as its context length holds and says nothing about the rest.
+ * On most computers that default is 4,096 tokens, so an answer to half the question is caught here.
+ */
+async function assertOllamaContextFits(model: string, promptChars: number, signal: AbortSignal | undefined): Promise<void> {
+  let window = 0;
+  try {
+    const timeout = AbortSignal.timeout(2_000);
+    const res = await fetch(`${LOCAL_RUNTIMES.ollama.baseUrl}/api/ps`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    const data = (await res.json()) as { models?: Array<{ name?: unknown; context_length?: unknown }> | null };
+    const loaded = (data.models ?? []).find((m) => m.name === model || m.name === `${model}:latest`);
+    window = typeof loaded?.context_length === "number" ? loaded.context_length : 0;
+  } catch {
+    return; // An older Ollama without this answer: nothing to compare against.
+  }
+  const needed = Math.ceil(promptChars / 4);
+  if (window > 0 && needed > window) {
+    throw new NativeOAuthTurnError(
+      `Ollama gave ${model} room for ${String(window)} tokens, but this step needs about ${String(needed)}. It would have read only part of the request.`,
+      "model_unsupported",
+      "Raise the context length in Ollama's settings (or set OLLAMA_CONTEXT_LENGTH) to 32000 or more, restart Ollama, then retry.",
+    );
+  }
+}
+
 export async function runLocalRuntimeTurn(
   runtimeId: "ollama" | "lmstudio",
   input: NativeTurnInput,
 ): Promise<NativeTurnResult> {
   const startedAt = Date.now();
-  const baseUrl = runtimeId === "ollama" ? "http://127.0.0.1:11434" : "http://127.0.0.1:1234";
-  const model = input.model && input.model !== "default" ? input.model : "llama3";
-  let res: Response;
-  try {
-    res = await fetch(`${baseUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        model,
-        messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
-        stream: false,
-      }),
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
-  } catch (err) {
-    throw new NativeOAuthTurnError(
-      `Local runtime ${runtimeId} (${baseUrl}) is unreachable: ${err instanceof Error ? err.message : String(err)}`,
-      "network_error",
-      `Make sure ${runtimeId === "ollama" ? "Ollama" : "LM Studio"} is running locally, then retry.`,
-    );
-  }
+  const { name, baseUrl } = LOCAL_RUNTIMES[runtimeId];
+  const model = input.model && input.model !== "default" ? input.model : await firstLocalModel(name, baseUrl, input.signal);
+  // Streamed: a slow computer can take longer than the request timeout to finish a whole answer.
+  const res = await post(name, notRunning(name, baseUrl), `${baseUrl}/v1/chat/completions`, {
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({
+      model,
+      messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
+      stream: true,
+      stream_options: { include_usage: true },
+    }),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
+    const tooLong = /context (length|size|window)|too (long|many tokens)/i.test(errText);
     throw new NativeOAuthTurnError(
-      `Local runtime ${runtimeId} returned HTTP ${String(res.status)}: ${errText.slice(0, 200)}`,
+      `${name} returned HTTP ${String(res.status)}: ${errText.slice(0, 200)}`,
       "model_unsupported",
-      `Verify model "${model}" is pulled/loaded in ${runtimeId === "ollama" ? "Ollama" : "LM Studio"}.`,
+      tooLong
+        ? `Load "${model}" with a longer context (32000 tokens or more), or pick a model that has one.`
+        : `Check that the model "${model}" is downloaded and loaded in ${name}.`,
     );
   }
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: unknown } }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
+
+  interface Reply {
+    readonly error?: { readonly message?: string } | string;
+    readonly choices?: Array<{ finish_reason?: string | null; delta?: { content?: unknown }; message?: { content?: unknown } }>;
+    readonly usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  }
+  const chunks: string[] = [];
+  let finishReason: string | null = null;
+  let usage: Reply["usage"] = null;
+  let failed: string | null = null;
+  const take = (reply: Reply): void => {
+    if (reply.error) failed = typeof reply.error === "string" ? reply.error : (reply.error.message ?? "the request failed");
+    const choice = reply.choices?.[0];
+    const content = choice?.delta?.content ?? choice?.message?.content;
+    if (typeof content === "string" && content.length > 0) {
+      chunks.push(content);
+      input.onDelta?.(content);
+    }
+    if (choice?.finish_reason) finishReason = choice.finish_reason;
+    if (reply.usage) usage = reply.usage;
   };
-  const text = typeof data.choices?.[0]?.message?.content === "string" ? data.choices[0].message.content.trim() : "";
-  if (text.length > 0) input.onDelta?.(text);
+  const streamed = (res.headers?.get("content-type") ?? "").includes("event-stream");
+  await readBody(
+    name,
+    async () => {
+      if (!streamed) return take((await res.json()) as Reply);
+      let done = false;
+      await readSseData(res, (data) => {
+        if (data === "[DONE]") done = true;
+        const reply = parseEvent<Reply>(data);
+        if (reply) take(reply);
+      });
+      if (!done && finishReason === null && failed === null) throw cutOff(name);
+    },
+    input.signal,
+  );
+  if (failed !== null) {
+    throw new NativeOAuthTurnError(`${name} could not answer: ${String(failed).slice(0, 200)}`, "model_unsupported", `Check the model "${model}" in ${name}, then retry.`);
+  }
+  const text = chunks.join("").trim();
+  if (runtimeId === "ollama") {
+    await assertOllamaContextFits(model, input.messages.reduce((sum, m) => sum + m.content.length, 0), input.signal);
+  }
+  const truncated = (finishReason as string | null) === "length";
+  requireAnswer(name, text, truncated);
   const extracted = input.expectJson ? extractJsonFromCliText(text) : null;
   const parsedJson = extracted && extracted.ok ? extracted.value : undefined;
+  const counted = usage as Reply["usage"];
   return {
     text,
+    ...(truncated ? { finishReason: "length" as const } : {}),
     ...(parsedJson !== undefined ? { parsedJson } : {}),
     model,
     usage: {
-      inputTokens: data.usage?.prompt_tokens ?? 0,
-      outputTokens: data.usage?.completion_tokens ?? 0,
+      inputTokens: counted?.prompt_tokens ?? 0,
+      outputTokens: counted?.completion_tokens ?? 0,
       cachedInputTokens: 0,
       reasoningTokens: 0,
     },

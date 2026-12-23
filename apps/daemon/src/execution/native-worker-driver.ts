@@ -67,6 +67,8 @@ export interface NativeWorkerDriverInput {
   readonly telemetryDb?: TelemetryDb;
   readonly git: GitWorkspace;
   readonly sandboxEngine: HarnessRunEngine;
+  /** Why the model's own `run` tool is refused, when it must be. Its edits still work. */
+  readonly runRefused?: string;
   readonly sandboxArtifacts?: { readonly readRaw: (id: string) => Promise<Buffer> };
   readonly worktreePath: string;
   readonly taskId: string;
@@ -75,6 +77,8 @@ export interface NativeWorkerDriverInput {
   readonly attemptNumber: number;
   readonly epoch: number;
   readonly baseCommitSha: string;
+  /** What a local server keeps of a prompt, when less than the model could. */
+  readonly contextWindow?: number;
   readonly title: string;
   readonly brief: string;
   readonly writeScope: readonly string[];
@@ -230,7 +234,8 @@ function buildToolDefinitions(allowedNames: readonly string[]): ToolDefinition[]
     } else if (name === "search_replace") {
       defs.push({
         name,
-        description: "Apply SEARCH/REPLACE blocks to files within the task write scope.",
+        description:
+          "Apply SEARCH/REPLACE blocks to files within the task write scope. Each block is: the file path on its own line, then '<<<<<<< SEARCH', the exact old lines, '=======', the new lines, '>>>>>>> REPLACE'.",
         kind: "function",
         parameters: {
           type: "object",
@@ -266,10 +271,24 @@ function buildToolDefinitions(allowedNames: readonly string[]): ToolDefinition[]
           required: ["path", "start", "end", "content", "range_hash"],
         },
       });
+    } else if (name === "delete_file") {
+      defs.push({
+        name,
+        description: "Delete a file within the task write scope.",
+        kind: "function",
+        parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      });
+    } else if (name === "rename_file") {
+      defs.push({
+        name,
+        description: "Move or rename a file. Both paths must be within the task write scope.",
+        kind: "function",
+        parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] },
+      });
     } else if (name === "harness.run") {
       defs.push({
         name,
-        description: "Run a command inside the sandboxed worktree.",
+        description: "Run a command in the worktree.",
         kind: "function",
         parameters: {
           type: "object",
@@ -672,7 +691,10 @@ export async function runNativeWorkerLoopAttempt(
     id: input.model,
     provider: input.provider,
     family: input.provider,
-    contextWindow: findModel(input.provider, input.model)?.contextWindow ?? (input.provider === "deepseek" ? 1_048_576 : 128_000),
+    contextWindow: Math.min(
+      findModel(input.provider, input.model)?.contextWindow ?? (input.provider === "deepseek" ? 1_048_576 : 128_000),
+      input.contextWindow ?? Number.MAX_SAFE_INTEGER,
+    ),
     maxOutputTokens: modelOutputLimit(input.provider, input.model, outputCeilingForProvider(input.provider)),
     editFormat,
     supportsParallelToolCalls: false,
@@ -939,9 +961,17 @@ export async function runNativeWorkerLoopAttempt(
       replaceLines: async (relPath, start, end, text, rangeHash) => ({
         filesWritten: [...(await editDispatcher.replaceLines(relPath, start, end, text, rangeHash)).filesWritten],
       }),
+      deleteFile: async (relPath) => ({ filesWritten: [...(await editDispatcher.deleteFile(relPath)).filesDeleted] }),
+      renameFile: async (from, to) => {
+        const moved = await editDispatcher.renameFile(from, to);
+        return { filesWritten: [...moved.filesDeleted, ...moved.filesWritten] };
+      },
     },
     runner: {
       async run(command) {
+        if (input.runRefused !== undefined) {
+          return makeToolBody({ ok: false, summary: "refused", output: input.runRefused });
+        }
         const res = await input.sandboxEngine.executeSandboxedCommand({
           attemptId: input.attemptId,
           projectId: input.featureId,
@@ -965,7 +995,10 @@ export async function runNativeWorkerLoopAttempt(
           }
           return makeToolBody({
             ok: res.exitCode === 0 && !res.timedOut,
-            summary: `exit ${String(res.exitCode)}`,
+            summary:
+              res.guardBlock === undefined
+                ? `exit ${String(res.exitCode)}`
+                : "not run: EF's sandbox blocked it. This is not a fault in the code; do not change code for it",
             output,
             artifactId: res.artifactId,
           });

@@ -28,6 +28,7 @@ import {
   selectActiveSeams,
   selectHighSignalCorpusQuestions,
 } from "./discovery-catalog.js";
+import { discoverySignals } from "./owner-language.js";
 
 export async function activateCorpusAndSeamsAndCritic(
   self: DiscoveryController,
@@ -40,7 +41,9 @@ export async function activateCorpusAndSeamsAndCritic(
   const trimmed = userTranscript.trim();
   if (trimmed.length === 0) return;
 
-  const negativeConstraints = extractNegativeConstraints(trimmed);
+  // What the word rules read: the whole of the owner's text too, in English. The critic reads the person's own words.
+  const heard = discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns()).text || trimmed;
+  const negativeConstraints = extractNegativeConstraints(heard);
   if (negativeConstraints.length > 0) {
     runtime.stateDb.setMeta(META_NEGATIVE_CONSTRAINTS, JSON.stringify(negativeConstraints));
     self.applyNegativeConstraintsToOpenDecisions(runtime, negativeConstraints);
@@ -51,14 +54,14 @@ export async function activateCorpusAndSeamsAndCritic(
     const existingDecisions = runtime.discovery.repo.listDecisions();
     const existingCriteria = new Set(existingDecisions.map((d) => d.fields.criterion));
     const activatedPacks = resolveActivatedPackIds(
-      trimmed,
+      heard,
       existingDecisions,
       openingReview,
       negativeConstraints,
     );
     runtime.stateDb.setMeta(META_ACTIVE_CORPUS_PACKS, JSON.stringify(activatedPacks));
 
-    const activeSeams = selectActiveSeams(corpus.seams, activatedPacks, trimmed);
+    const activeSeams = selectActiveSeams(corpus.seams, activatedPacks, heard);
     runtime.stateDb.setMeta(
       META_ACTIVE_SEAMS,
       JSON.stringify(
@@ -75,7 +78,7 @@ export async function activateCorpusAndSeamsAndCritic(
       activatedPacks,
       existingCriteria,
       negativeConstraints,
-      trimmed,
+      heard,
       existingDecisions,
       8,
     );
@@ -179,12 +182,15 @@ export async function runProjectLocalCriticIfNeeded(
   if (runtime.stateDb.getMeta(META_PROJECT_CRITIC_HASH) === hash) {
     return;
   }
+  // A short description is a small app: a few questions of its own at most, over all its messages, and no call for more.
+  const limit = userTranscript.length < 400 ? 2 : userTranscript.length < 1_500 ? 4 : 8;
+  if (readProjectLocalQuestions(runtime.stateDb).length >= limit) return;
 
   self.emitActivity(runtime.workItemId, {
     active: true,
     stage: "project_critic",
     label: "Thinking — Generating custom architecture questions...",
-    detail: "Deep architecture critic (deepseek-flash)",
+    detail: "Looking for open points in your description",
     startedAt,
   });
   try {
@@ -264,6 +270,7 @@ export async function runProjectLocalCriticIfNeeded(
     const addedQuestions: ProjectLocalCriticQuestion[] = [];
     for (const q of parsed.questions) {
       if (
+        merged.length >= limit ||
         merged.some((item) => item.criterion_id === q.criterion_id) ||
         existingCriteriaSet.has(q.criterion_id)
       ) {

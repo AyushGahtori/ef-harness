@@ -28,7 +28,8 @@ import {
   StateDbDepthDecisionStore,
   stripBasisIfOpen,
 } from "./discovery-depth-store.js";
-import { B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE } from "./discovery-catalog.js";
+import { discoverySignals } from "./owner-language.js";
+import { ASKED_ONLY_WHEN_RAISED, B2B_MULTI_TENANT_SIGNAL_RE, FULL_STACK_SIGNAL_RE, MONEY_SIGNAL_RE, writtenInAnotherLanguage } from "./discovery-catalog.js";
 import { DELEGATED_CONTRADICTION_RULES } from "./discovery-readiness.js";
 
 export async function verifyThroughEntailmentGate(
@@ -311,6 +312,8 @@ export function reconcileDelegatedDefaultsFromText(
   }
 }
 
+const ROUTINE_SCOPE = "Routine convention default";
+
 export function applyAskValueDelegation(
   self: DiscoveryController,
   runtime: ActiveProjectRuntime,
@@ -319,18 +322,21 @@ export function applyAskValueDelegation(
   userTranscript: string,
   threadId: string | null,
 ): string[] {
-  if (userTranscript.trim().length < 80) return [];
+  if (userTranscript.trim().length === 0) return [];
   const delegated: string[] = [];
-  const requiresFullStack = FULL_STACK_SIGNAL_RE.test(userTranscript);
-  const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(userTranscript);
+  // Everything the person wrote or gave, in English where known, so a long text or another language is judged alike.
+  const signals = discoverySignals(runtime.stateDb, runtime.discovery.repo.listTurns());
+  const heard = signals.text || userTranscript;
+  const requiresFullStack = FULL_STACK_SIGNAL_RE.test(heard);
+  const isMultiTenantB2B = B2B_MULTI_TENANT_SIGNAL_RE.test(heard);
   const mentionsAuth =
     /\b(?:auth(?:entication|orization)?|sign[- ]?up|sign[- ]?in|log[- ]?in|user account|oauth|sso|otp|password)\b/i.test(
-      userTranscript,
-    ) && !/\b(?:no login|no auth|without login)\b/i.test(userTranscript);
+      heard,
+    ) && !/\b(?:no login|no auth|without login)\b/i.test(heard);
   const mentionsPayments =
     /\b(?:payment(?:s| processing)?|stripe|checkout|buy now|purchase|billing|subscription|credit card)\b/i.test(
-      userTranscript,
-    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(userTranscript);
+      heard,
+    ) && !/\b(?:no payments?|no billing|free and local only)\b/i.test(heard);
   const protectedFromAutoDefault = new Set<string>([
     "product.purpose",
     "product.audience",
@@ -355,6 +361,22 @@ export function applyAskValueDelegation(
   }
   if (requiresFullStack) protectedFromAutoDefault.add("constraints.stack_preferences");
 
+  // The words that raise a point. An option's own explanation "( ... )" is EF's text, not the person's.
+  const said = heard.replace(/\([^)]*\)/g, " ");
+  const english = signals.text ? signals.english : !writtenInAnotherLanguage(said);
+  const raised = (criterionId: string): boolean => {
+    const gate = ASKED_ONLY_WHEN_RAISED[criterionId];
+    return gate !== undefined && (!english || gate.words.test(said));
+  };
+
+  // A default chosen before the person raised the point is put back to them.
+  for (const decision of runtime.discovery.repo.listDecisions()) {
+    if (decision.fields.status !== "settled" || decision.fields.basis !== "delegated") continue;
+    const wasNoMoney = decision.fields.value === "no_money" && MONEY_SIGNAL_RE.test(said);
+    if (decision.fields.delegation?.scope !== ROUTINE_SCOPE || !(raised(decision.fields.criterion) || wasNoMoney)) continue;
+    reopen(runtime, decision, `Ask ${decision.fields.criterion}; a later message raised it`);
+  }
+
   // Run AskValueInterrogationGuard to score impact x uncertainty on eligible non-must-ask items.
   try {
     const store = new StateDbDepthDecisionStore(
@@ -369,9 +391,10 @@ export function applyAskValueDelegation(
       new CatalogIndex(catalogData.depthCatalog),
       { now: self.now },
     );
-    const result = guard.reconcile(depth.stages.profile().stage);
+    // A very short opening says too little to score the rest by.
+    const result = heard.trim().length < 80 ? { defaulted: [] } : guard.reconcile(depth.stages.profile().stage);
     for (const criterionId of result.defaulted) {
-      if (!protectedFromAutoDefault.has(criterionId)) {
+      if (!protectedFromAutoDefault.has(criterionId) && !raised(criterionId)) {
         delegated.push(criterionId);
         continue;
       }
@@ -379,24 +402,7 @@ export function applyAskValueDelegation(
         .listDecisions()
         .find((item) => item.fields.criterion === criterionId);
       if (!decision) continue;
-      const change = runtime.discovery.repo.allocateChangeSet({
-        origin: "chat",
-        author: "discovery",
-        summary: `Keep ${criterionId} open; the prompt contradicts an automatic default`,
-      });
-      const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
-      const fields = { ...fresh.fields, status: "open" as const };
-      delete (fields as { value?: unknown }).value;
-      delete (fields as { basis?: unknown }).basis;
-      runtime.discovery.repo.updateDecision({
-        id: fresh.id,
-        title: fresh.title,
-        text: fresh.text,
-        fields,
-        changeSetId: change.id,
-        rev: change.rev,
-        expectedVersion: fresh.version,
-      });
+      reopen(runtime, decision, `Keep ${criterionId} open; the prompt contradicts an automatic default`);
     }
   } catch (error) {
     self.onLog?.("warn", "discovery.ask_value.failed", {
@@ -409,6 +415,7 @@ export function applyAskValueDelegation(
     "product.stage",
     "ui.theme",
     "infra.hosting",
+    "data.entities",
     "data.persistence",
     "data.money_storage",
     "data.ownership",
@@ -418,10 +425,12 @@ export function applyAskValueDelegation(
   for (const decision of runtime.discovery.repo.listDecisions()) {
     const criterionId = decision.fields.criterion;
     if (protectedFromAutoDefault.has(criterionId)) continue;
-    if (!routineIds.has(criterionId)) continue;
+    const onlyWhenRaised = ASKED_ONLY_WHEN_RAISED[criterionId];
+    if (onlyWhenRaised ? raised(criterionId) : !routineIds.has(criterionId)) continue;
     if (decision.fields.status === "settled" || decision.fields.status === "conflict") continue;
     const entry = catalogData.depthCatalog.find((item) => item.criterionId === criterionId);
     const bypassMustAskForRoutineConvention =
+      onlyWhenRaised !== undefined ||
       criterionId === "data.money_storage" ||
       criterionId === "data.ownership" ||
       (criterionId === "auth.tenant_isolation" && !isMultiTenantB2B);
@@ -433,19 +442,41 @@ export function applyAskValueDelegation(
       continue;
     const rec = depth.stages.recommendationFor(criterionId);
     if (rec.kind !== "option") continue;
+    // Where the usual recommendation would add work nobody asked for, the plain choice is taken instead.
+    const plain = criterionId === "data.money_storage" && english && !MONEY_SIGNAL_RE.test(said) ? "no_money" : onlyWhenRaised?.plain;
+    const usePlain = plain !== undefined && entry.options.some((option) => option.id === plain);
     self.applyDelegatedSettlement(
       runtime,
       decision,
-      rec.optionId,
-      `${rec.rationale} (Routine default chosen for you — click Override anytime.)`,
+      usePlain ? plain : rec.optionId,
+      usePlain ? "Your description does not mention this, so nothing is added for it." : `${rec.rationale} (Chosen for you. You can change it at any time.)`,
       depth.stages.profile().stage,
       {
-        scope: "Routine convention default",
-        limits: ["local_mvp_default"],
+        scope: ROUTINE_SCOPE,
+        limits: [],
         turn: runtime.discovery.repo.listTurns({ threadId }).at(-1)?.id ?? "turn-0001",
       },
     );
     if (!delegated.includes(criterionId)) delegated.push(criterionId);
   }
   return delegated;
+}
+
+/** Puts a decision back to the person. */
+function reopen(runtime: ActiveProjectRuntime, decision: DecisionRecord, summary: string): void {
+  const change = runtime.discovery.repo.allocateChangeSet({ origin: "chat", author: "discovery", summary });
+  const fresh = runtime.discovery.repo.getDecision(decision.id) ?? decision;
+  const fields = { ...fresh.fields, status: "open" as const };
+  delete (fields as { value?: unknown }).value;
+  delete (fields as { basis?: unknown }).basis;
+  delete (fields as { delegation?: unknown }).delegation;
+  runtime.discovery.repo.updateDecision({
+    id: fresh.id,
+    title: fresh.title,
+    text: fresh.text,
+    fields,
+    changeSetId: change.id,
+    rev: change.rev,
+    expectedVersion: fresh.version,
+  });
 }

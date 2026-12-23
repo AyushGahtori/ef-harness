@@ -91,6 +91,18 @@ describe("a change typed before the build", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it("a typed order to build changes nothing and says which button does it", async () => {
+    const retry = vi.spyOn(PipelineOrchestrator.prototype, "retry").mockResolvedValue({ started: true, status: "running" });
+    const { profile, workspace } = await seed("plan_preview");
+    const client = await boot(profile, workspace);
+
+    for (const text of ["build it", "ok, start building", "go ahead"]) {
+      const result = (await client.request("chat.send", { text })) as { reply: string };
+      expect(result.reply, text).toContain("Press Start build");
+    }
+    expect(retry).not.toHaveBeenCalled();
+  });
+
   it("pipeline.stop answers when nothing is running", async () => {
     const { profile, workspace } = await seed("plan_preview");
     const client = await boot(profile, workspace);

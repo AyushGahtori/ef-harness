@@ -3,6 +3,8 @@ import { ContextBuildError } from "./types.js";
 
 const READ_TOOLS = new Set(["read_file", "read"]);
 const EDIT_TOOLS = new Set([
+  "delete_file",
+  "rename_file",
   "edit",
   "str_replace",
   "apply_patch",

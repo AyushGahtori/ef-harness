@@ -41,7 +41,7 @@ describe("fusion staging, integrity manifest, and asar-audit (release)", () => {
 
     // THIRD_PARTY_LICENSES.md comes from staging itself (the verified F8 notice from the fork clone), so the audit below
     // checks the staged tree the product produces. The packing config must still ship the same file to the packed app.
-    const forkRoot = path.resolve(repoRoot(), "..", "ef-harness-app");
+    const forkRoot = path.join(repoRoot(), "opencode");
     const packConfig = path.join(forkRoot, "packages", "desktop", "electron-builder.config.ts");
     expect(fs.readFileSync(packConfig, "utf8")).toMatch(/from: "resources\/"[^\n]*"THIRD_PARTY_LICENSES\.md"/);
 

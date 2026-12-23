@@ -18,7 +18,7 @@ const DONE = new Set(["ACCEPTED", "MERGED_TO_FEATURE"]);
 type Finding = NonNullable<FinalAuditSummary["blockingFindings"]>[number];
 
 const clean = (scope: string): string => scope.replaceAll("\\", "/").replace(/^\.\//, "").replace(/[*?{[].*$/, "").replace(/\/+$/, "");
-const inScope = (file: string, scopes: readonly string[]): boolean =>
+export const inScope = (file: string, scopes: readonly string[]): boolean =>
   scopes.some((scope) => file === clean(scope) || clean(scope) === "" || file.startsWith(`${clean(scope)}/`));
 
 export async function repairAuditFindings(

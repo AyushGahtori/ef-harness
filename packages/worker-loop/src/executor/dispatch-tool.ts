@@ -42,7 +42,9 @@ export async function dispatchTool(
     call.name === "str_replace" ||
     call.name === "search_replace" ||
     call.name === "write_new_file" ||
-    call.name === "replace_lines"
+    call.name === "replace_lines" ||
+    call.name === "delete_file" ||
+    call.name === "rename_file"
   ) {
     const written = await applyEdit(surface.edits, call);
     return toolBody({
@@ -93,6 +95,11 @@ async function applyEdit(
     return edits.searchReplace(stringField(args, "blocks") ?? content);
   }
   if (call.name === "write_new_file") return edits.writeNewFile(path, content);
+  if (call.name === "delete_file" && edits.deleteFile) return edits.deleteFile(path);
+  if (call.name === "rename_file" && edits.renameFile) {
+    return edits.renameFile(stringField(args, "from") ?? path, stringField(args, "to") ?? "");
+  }
+  if (call.name !== "replace_lines") throw new Error(`${call.name} is not available in this run`);
   const start = numberField(args, "start") ?? 1;
   const end = numberField(args, "end") ?? start;
   const rangeHash = stringField(args, "range_hash") ?? stringField(args, "rangeHash") ?? "";

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import {
   AmbiguousEditMatchError,
   EditStuckEscalation,
@@ -140,6 +141,40 @@ export class EditToolDispatcher {
     const planned = new Map<string, PlannedFile>();
     this.planAdd(planned, filePath, content);
     return this.commit(planned);
+  }
+
+  /** `rm` is not on the command allowlist, so this is how a task removes a file of its own. */
+  deleteFile(filePath: string): EditApplySuccess {
+    const resolved = this.resolveExistingFile(filePath);
+    fs.rmSync(resolved.absolutePath);
+    return { filesWritten: [], filesDeleted: [resolved.relativePath] };
+  }
+
+  /** A move inside the write scope, byte for byte, so it works for images and other binary files too. */
+  renameFile(fromPath: string, toPath: string): EditApplySuccess {
+    const source = this.resolveExistingFile(fromPath);
+    const destination = this.resolveInScope(toPath);
+    // On Windows a change of letter case names the same file, which is a rename and not a collision.
+    const sameFile = destination.relativePath.toLowerCase() === source.relativePath.toLowerCase();
+    if (!sameFile && fs.existsSync(destination.absolutePath)) {
+      throw new FileAlreadyExistsError(this.modelProfile.editFormat, destination.relativePath);
+    }
+    fs.mkdirSync(path.dirname(destination.absolutePath), { recursive: true });
+    // resolveInScope answers with the name on disk for an existing path, so a case change uses the requested name.
+    const target = sameFile ? path.resolve(path.dirname(source.absolutePath), path.basename(toPath)) : destination.absolutePath;
+    fs.renameSync(source.absolutePath, target);
+    return {
+      filesWritten: [sameFile ? toPath.replaceAll("\\", "/") : destination.relativePath],
+      filesDeleted: [source.relativePath],
+    };
+  }
+
+  private resolveExistingFile(filePath: string): ResolvedEditPath {
+    const resolved = this.resolveInScope(filePath);
+    if (!fs.existsSync(resolved.absolutePath) || !fs.statSync(resolved.absolutePath).isFile()) {
+      throw new FileNotFoundForEditError(resolved.relativePath);
+    }
+    return resolved;
   }
 
   replaceLines(

@@ -84,7 +84,9 @@ function buildOutsideJobScript(command: string, args: readonly string[], env: No
   const argumentList = args.length > 0 ? ` -ArgumentList ${argList}` : "";
   lines.push(`Start-Process -FilePath ${psQuote(command)}${argumentList} -WindowStyle Hidden`);
   lines.push("Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue");
-  fs.writeFileSync(file, `${lines.join("\r\n")}\r\n`, "utf8");
+  // The byte order mark is needed: Windows PowerShell reads a script without one in the old Windows code page, which
+  // garbles every path under a user name with non-English letters.
+  fs.writeFileSync(file, `\ufeff${lines.join("\r\n")}\r\n`, "utf8");
   return file;
 }
 
@@ -142,7 +144,8 @@ function launchOutsideJobAsync(command: string, args: readonly string[], env: No
 }
 
 function psQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  // PowerShell also reads the curly quotes as a quote, so each one is doubled too.
+  return `'${value.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
 }
 
 function delay(ms: number): Promise<void> {

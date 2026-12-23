@@ -129,8 +129,6 @@ function isFalsePositiveFinding(
   jsFiles: readonly WorkspaceFile[],
   fileTextByPath: ReadonlyMap<string, string>,
 ): boolean {
-  if (ADVISORY_UNTIL_PLANNED.has(finding.ruleId)) return true;
-
   // Greenfield builds do not populate a canonical name registry; flagging every PORT / route / table is pure noise.
   if (finding.ruleId === "check10.unregistered-name" && input.registry.names.length === 0) {
     return true;
@@ -380,12 +378,31 @@ function scanTautologicalTestFile(file: ChangedFile): StaticAuditFinding[] {
   return [];
 }
 
+/**
+ * Rules that compare a file with one task's plan: which names and fixed data it may add, what it may touch, who uses its
+ * exports. Each
+ * task was held to them before it was merged. The finished app is no one task, so there they would call every file EF or
+ * a worker made for the first time a fault. A project that existed before EF has a list of its names, and keeps that rule.
+ */
+const NEEDS_A_TASK = /^check(6\.hardcoded-records|7\.protected-path|9\.|11\.out-of-scope)/;
+const NEEDS_KNOWN_NAMES = /^check10\./;
+
+/** The static audit of the finished app. */
+export function createFinalAuditRunner(knownNames: boolean): CompletenessGateRunner {
+  return auditRunner((ruleId) => NEEDS_A_TASK.test(ruleId) || (!knownNames && NEEDS_KNOWN_NAMES.test(ruleId)));
+}
+
 /** The one static audit every build step uses: the task gate, the clean verifier and the feature landing. */
 export function createBuildAuditRunner(): CompletenessGateRunner {
+  return auditRunner((ruleId) => ADVISORY_UNTIL_PLANNED.has(ruleId));
+}
+
+/** The gate without the dropped rules and its known false alarms, plus the dead controls and empty tests it misses. */
+function auditRunner(dropped: (ruleId: string) => boolean): CompletenessGateRunner {
   const runner = createCompletenessGateRunner();
-  const auditLeaf = runner.runLeafStaticAudit.bind(runner);
-  runner.runLeafStaticAudit = (input) => {
-    const report = auditLeaf(input);
+  const leaf = runner.runLeafStaticAudit.bind(runner);
+  const feature = runner.runFeatureStaticAudit.bind(runner);
+  const review = (input: LeafAuditInput, report: ReturnType<typeof leaf>): ReturnType<typeof leaf> => {
     const jsFiles = allWorkspaceJs(input);
     const fileTextByPath = new Map<string, string>();
     for (const wf of input.workspaceFiles ?? []) {
@@ -394,17 +411,17 @@ export function createBuildAuditRunner(): CompletenessGateRunner {
     for (const cf of input.files) {
       if (cf.status !== "deleted") fileTextByPath.set(cf.path.replaceAll("\\", "/"), cf.afterText ?? "");
     }
-
-    const filtered = report.findings.filter(
-      (finding) => !isFalsePositiveFinding(finding, input, jsFiles, fileTextByPath),
-    );
+    const kept = report.findings.filter((finding) => !dropped(finding.ruleId) && !isFalsePositiveFinding(finding, input, jsFiles, fileTextByPath));
     const extra: StaticAuditFinding[] = [
       ...input.files.flatMap(scanEmptyDomListeners),
       ...scanUnwiredHtmlButtons(input.files, jsFiles),
       ...input.files.flatMap(scanTautologicalTestFile),
     ];
-    const findings = [...filtered, ...extra];
+    if (kept.length === report.findings.length && extra.length === 0) return report;
+    const findings = [...kept, ...extra];
     return { ...report, findings, passed: !findings.some((finding) => finding.severity === "hard") };
   };
+  runner.runLeafStaticAudit = (input) => review(input, leaf(input));
+  runner.runFeatureStaticAudit = (input) => review(input, feature(input));
   return runner;
 }

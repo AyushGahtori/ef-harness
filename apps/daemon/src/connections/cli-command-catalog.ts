@@ -1,3 +1,4 @@
+import { batchCommandArgs } from "@ef-harness/governor";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -37,14 +38,29 @@ export const RETIRED_SUBSCRIPTION_MODELS: ReadonlySet<string> = new Set([
   "deepseek-reasoner",
 ]);
 
+/**
+ * Ids OpenAI no longer serves to a ChatGPT sign-in (Codex CLI and "Sign in with ChatGPT"). Kept
+ * apart from the set above because Cursor and Copilot still serve some of them.
+ */
+export const RETIRED_CHATGPT_MODELS: ReadonlySet<string> = new Set([
+  "gpt-5.2",
+  "gpt-5.3-codex",
+  "gpt-5.3-codex-spark",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "gpt-5.5",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+]);
+
 /** What each signed-in backend uses when nothing (or a retired id) is saved. Local runtimes pick their own. */
 export const SUBSCRIPTION_DEFAULT_MODELS: Readonly<Record<string, string>> = {
   cursor: "auto",
-  codex: "gpt-5.3-codex",
+  codex: "gpt-6.2-sol",
   copilot: "claude-sonnet-5.6",
   gemini: "gemini-3.8-flash",
   "claude-code": "claude-sonnet-5-6",
-  opencode: "deepseek-v4-pro",
+  opencode: "deepseek/deepseek-v4-pro",
   openai: "gpt-6.2-sol",
 };
 
@@ -142,6 +158,12 @@ function mapClaudeEffort(effort?: ReasoningEffortLevel): string | null {
   return effort;
 }
 
+/** `opencode run --model` wants `provider/model`; anything else would stop the run before it starts. */
+function openCodeModelRef(model: string | undefined): string | undefined {
+  if (model === undefined || model.includes("/")) return model;
+  return model.startsWith("deepseek") ? `deepseek/${model}` : undefined;
+}
+
 export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandSpec>> = {
   cursor: {
     id: "cursor",
@@ -225,8 +247,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       args: ["login"],
       note: "Opens OpenAI ChatGPT sign-in in your browser using your ChatGPT Plus / Pro subscription.",
     },
-    defaultModel: "gpt-5.3-codex",
-    models: ["gpt-6.2-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.4", "gpt-5.3-codex"],
+    defaultModel: "gpt-6.2-sol",
+    models: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"],
     supportedEfforts: ["off", "low", "medium", "high", "max"],
     defaultMaxConcurrency: 2,
     install: {
@@ -317,7 +339,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     displayName: "Gemini CLI",
     provider: "gemini",
     billingKind: "plan_allowance",
-    billingLabel: "Gemini CLI Daily Quota (Opt-In)",
+    billingLabel: "Gemini CLI Quota (Opt-In)",
     authMode: "opt_in_cli",
     requiresOptIn: true,
     policyNotice:
@@ -327,7 +349,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     loginCommand: {
       bin: "gemini",
       args: [],
-      note: "Starts unmodified Gemini CLI in your terminal so you can complete Sign in with Google directly inside Gemini CLI.",
+      note: "Starts Gemini CLI in your terminal so you can sign in inside it. Personal Google accounts (also AI Pro and Ultra) can no longer use it.",
     },
     defaultModel: "gemini-3.8-flash",
     models: ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"],
@@ -340,7 +362,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       steps: [
         "Acknowledge the Google Gemini CLI policy toggle first.",
         "Install Gemini CLI (`npm install -g @google/gemini-cli`).",
-        "Click Open Login Terminal (`gemini`) and finish Sign in with Google inside Gemini CLI, then exit.",
+        "Click Open Login Terminal (`gemini`) and sign in with a Gemini API key or a Code Assist Standard or Enterprise seat, then exit.",
         "Click Verify & Test Turn — EF Harness drives your local `gemini` binary over official headless/ACP mode.",
       ],
       docsUrl: "https://geminicli.com/docs/get-started/authentication/",
@@ -354,7 +376,7 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       return args;
     },
     buildWorkerArgs({ model, compatFallback }) {
-      const args = ["-p", "", "--yolo"];
+      const args = ["-p", "", "--approval-mode", "yolo"];
       if (!compatFallback) args.push("--output-format", "stream-json");
       if (model) args.push("--model", model);
       return args;
@@ -434,8 +456,8 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
       args: ["auth", "login"],
       note: "Uses your connected EF Harness API keys automatically.",
     },
-    defaultModel: "deepseek-v4-pro",
-    models: ["deepseek-v4-pro", "deepseek-flash"],
+    defaultModel: "deepseek/deepseek-v4-pro",
+    models: ["deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"],
     supportedEfforts: ["off", "low", "high", "max"],
     defaultMaxConcurrency: 4,
     install: {
@@ -453,14 +475,16 @@ export const CLI_COMMAND_CATALOG: Readonly<Record<SubscriptionCliId, CliCommandS
     buildStructuredArgs({ model, effort, compatFallback }) {
       const args = ["run"];
       if (!compatFallback) args.push("--format", "json");
-      if (model) args.push("--model", model);
+      const ref = openCodeModelRef(model);
+      if (ref) args.push("--model", ref);
       if (effort && effort !== "off" && !compatFallback) args.push("--variant", effort);
       return args;
     },
     buildWorkerArgs({ model, effort, compatFallback }) {
       const args = ["run"];
       if (!compatFallback) args.push("--format", "json");
-      if (model) args.push("--model", model);
+      const ref = openCodeModelRef(model);
+      if (ref) args.push("--model", ref);
       if (effort && effort !== "off" && !compatFallback) args.push("--variant", effort);
       return args;
     },
@@ -479,7 +503,7 @@ export const SUBSCRIPTION_CLI_IDS: readonly SubscriptionCliId[] = [
 function execAsync(
   command: string,
   args: readonly string[],
-  options: { readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv } = {},
+  options: { readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv; readonly windowsVerbatimArguments?: boolean } = {},
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   return new Promise((resolve) => {
     try {
@@ -491,6 +515,7 @@ function execAsync(
           timeout: options.timeoutMs ?? 4_000,
           windowsHide: true,
           shell: false,
+          windowsVerbatimArguments: options.windowsVerbatimArguments === true,
           env: options.env ?? process.env,
         },
         (error, stdout, stderr) => {
@@ -584,19 +609,31 @@ export async function resolveCliBinary(
   return null;
 }
 
+let claudePerToken: boolean | undefined;
+
+/** Reads how `claude auth status` says it is signed in: a per-token key spends real money, a plan does not. */
+export function noteClaudeAuthStatus(output: string): boolean {
+  claudePerToken = /"authMethod"\s*:\s*"(?:api_key|api_key_helper|third_party)"/.test(output);
+  return claudePerToken;
+}
+
+/** Undefined until `claude auth status` has been read in this run. */
+export const claudeBillsPerToken = (): boolean | undefined => claudePerToken;
+
 /**
  * Builds a Node `spawn` / `execFile` invocation safe against Windows `.cmd` shims & Node DEP0190 (W2).
  */
 export function buildSafeSpawnCommand(
   resolvedBinary: string,
   args: readonly string[],
-): { readonly command: string; readonly args: string[] } {
+): { readonly command: string; readonly args: string[]; readonly windowsVerbatimArguments: boolean } {
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedBinary)) {
     const comspec =
       process.env.ComSpec && process.env.ComSpec.trim().length > 0 ? process.env.ComSpec : "cmd.exe";
-    return { command: comspec, args: ["/d", "/s", "/c", resolvedBinary, ...args] };
+    // The line is quoted here, so it must be spawned as it is: a folder with spaces stays one path.
+    return { command: comspec, args: batchCommandArgs(resolvedBinary, args), windowsVerbatimArguments: true };
   }
-  return { command: resolvedBinary, args: [...args] };
+  return { command: resolvedBinary, args: [...args], windowsVerbatimArguments: false };
 }
 
 /** Why builds cannot use this install, or nothing when they can (or the version is unreadable). */
@@ -697,9 +734,9 @@ export async function probeSubscriptionCli(
   const authInv = runAuthProbe && spec.authStatusArgs ? buildSafeSpawnCommand(resolved, spec.authStatusArgs) : null;
   const listModelsInv = id === "cursor" ? buildSafeSpawnCommand(resolved, ["--list-models"]) : null;
   const [verRes, authRes, listModelsRes] = await Promise.all([
-    execAsync(verInv.command, verInv.args, { timeoutMs: 10_000, env }),
-    authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 10_000, env }) : Promise.resolve(null),
-    listModelsInv ? execAsync(listModelsInv.command, listModelsInv.args, { timeoutMs: 8_000, env }) : Promise.resolve(null),
+    execAsync(verInv.command, verInv.args, { timeoutMs: 10_000, env, windowsVerbatimArguments: verInv.windowsVerbatimArguments }),
+    authInv ? execAsync(authInv.command, authInv.args, { timeoutMs: 10_000, env, windowsVerbatimArguments: authInv.windowsVerbatimArguments }) : Promise.resolve(null),
+    listModelsInv ? execAsync(listModelsInv.command, listModelsInv.args, { timeoutMs: 8_000, env, windowsVerbatimArguments: listModelsInv.windowsVerbatimArguments }) : Promise.resolve(null),
   ]);
   const verRaw = `${verRes.stdout}\n${verRes.stderr}`.trim();
   const isStubShim =
@@ -739,6 +776,7 @@ export async function probeSubscriptionCli(
   let authDetail = signedIn ? "Authenticated via EF vault / OAuth." : "Installed. Sign in to activate.";
 
   if (authRes) {
+    if (id === "claude-code" && authRes.exitCode === 0) noteClaudeAuthStatus(authRes.stdout);
     const out = `${authRes.stdout}\n${authRes.stderr}`.trim();
     const lower = out.toLowerCase();
     const explicitlyLoggedOut =

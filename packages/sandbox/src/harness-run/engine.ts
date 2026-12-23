@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createProcessRunner } from "../tier-c-d-selector/command-runner.js";
-import type { IsolationResolver as IsolationTierSelector } from "../worktree-isolation/selector.js";
+import { sealedTempPathOf, type IsolationResolver as IsolationTierSelector } from "../worktree-isolation/selector.js";
 import type { CommandSpec, SandboxLaunchSpec, SandboxTierProvider } from "../tier-c-d-selector/types.js";
 import { LocalArtifactManager } from "./artifacts.js";
 import { CommandOutputCapture } from "./capture.js";
@@ -16,13 +16,13 @@ import {
 } from "./constants.js";
 import { resolveContainedCwd, resolveInsideWorktree } from "./cwd.js";
 import { MemoryDenialLogger } from "./denial-log.js";
-import { markNodeModulesReadOnly } from "./env.js";
+import { buildScrubbedEnv, markNodeModulesReadOnly } from "./env.js";
 import { CommandDeniedError, CommandLaunchError, CwdEscapeDeniedError, SandboxTierHoldError } from "./errors.js";
 import { computeFailureFingerprint } from "./fingerprint.js";
 import { WarmExecutionPool } from "./pool.js";
 import { StreamingSecretRedactor } from "./redactor.js";
 import { serverRejectionHint } from "./server-hint.js";
-import { missingPnpmNote, packageScriptLaunch } from "./package-manager.js";
+import { guardBlockReason, missingPnpmNote, packageScriptLaunch } from "./package-manager.js";
 import { OutputSummarizer } from "./summarizer.js";
 import { InMemoryLocalTracer, TelemetryDb } from "./telemetry.js";
 import type {
@@ -49,6 +49,12 @@ export interface HarnessRunEngineDeps {
   readonly telemetry?: TelemetrySink;
   readonly artifactRoot?: string;
   readonly telemetryDbPath?: string;
+  /**
+   * A command the Windows guard stopped is run once more without it, in the same folder, under the same command policy
+   * and time limit, with a scrubbed environment. Only for code that holds the person's consent to run the project's
+   * code with their own rights. It is set here and nowhere else: no request, project file or model can turn it on.
+   */
+  readonly unguardedFallback?: boolean;
 }
 
 function commandTextOf(command: string | readonly string[]): string {
@@ -70,12 +76,16 @@ export class HarnessRunEngine {
   private readonly ownsTelemetry: boolean;
   private readonly pool: WarmExecutionPool | null;
   private readonly isolation: IsolationTierSelector | null;
+  private readonly unguardedFallback: boolean;
+  /** Commands the guard stopped, per attempt and folder, with the line that showed it. */
+  private readonly stopped = new Map<string, string>();
 
   constructor(deps: HarnessRunEngineDeps = {}) {
     this.policy = new CommandPolicyEvaluator(deps.trustedNodeFiles);
     this.pool = deps.selector === undefined ? new WarmExecutionPool() : null;
     this.selector = deps.selector ?? this.pool ?? new WarmExecutionPool();
     this.isolation = deps.isolation ?? null;
+    this.unguardedFallback = deps.unguardedFallback === true;
     this.artifacts =
       deps.artifacts ??
       new LocalArtifactManager(
@@ -144,9 +154,12 @@ export class HarnessRunEngine {
   }
 
   private async run(
-    request: SandboxedCommandRequest,
+    input: SandboxedCommandRequest,
     bind: (binding: { tier: SandboxTier; mode: SandboxedCommandResult["mode"] }) => void,
   ): Promise<SandboxedCommandResult> {
+    // A sealed attempt folder always runs with its own temp folder, which is what puts it under the guard.
+    const sealedTemp = sealedTempPathOf(input.worktreePath);
+    const request = sealedTemp === null ? input : { ...input, attemptTempDir: sealedTemp };
     const started = performance.now();
     const commandId = randomBytes(8).toString("hex");
     const text = commandTextOf(request.command);
@@ -200,6 +213,7 @@ export class HarnessRunEngine {
     let reportedTier: SandboxTier;
     let reportedMode = slot.mode;
     let reportedGuard: "C" | "none" | undefined;
+    let ranUnguarded: string | undefined;
     try {
       const resolved = await this.resolveIsolation(request, commandId, segments);
       markNodeModulesReadOnly(request.worktreePath);
@@ -230,6 +244,11 @@ export class HarnessRunEngine {
           // From the command as the policy checked it: the guard's PATH has no npm.cmd or pnpm.cmd.
           const argv = packageScriptLaunch(decision.segments[0]?.argv ?? [], request.worktreePath);
           if (argv !== null && firstSegment !== undefined) firstSegment = { ...firstSegment, argv };
+          // The guard's PATH has no `node`; this is the Node the engine itself runs on.
+          const [file, ...args] = firstSegment?.argv ?? [];
+          if (firstSegment !== undefined && /^node(\.exe)?$/i.test(file ?? "")) {
+            firstSegment = { ...firstSegment, argv: [process.execPath, ...args] };
+          }
         }
         const signalPart = request.signal !== undefined ? { signal: request.signal } : {};
         const commandSpec: CommandSpec = useShell
@@ -253,7 +272,27 @@ export class HarnessRunEngine {
           readonly stderr: string;
           readonly timedOut?: boolean;
         };
-        if (resolved.direct === true) {
+        let unguarded: string | undefined;
+        const stoppedKey = JSON.stringify([request.attemptId, request.worktreePath, request.command]);
+        const knownStop = this.unguardedFallback && resolved.guard === "C" ? this.stopped.get(stoppedKey) : undefined;
+        // The command as the policy checked it, on the host: a scrubbed environment and its own temp folder.
+        const runWithoutGuard = async (reason: string): Promise<typeof providerResult> => {
+          unguarded = reason;
+          console.warn(`[harness] ran without the sandbox, which had blocked it: attempt ${safeId(request.attemptId)}, ${safeCommand.slice(0, 200)} (${reason})`);
+          const direct = segments[0];
+          const env = buildScrubbedEnv(process.env, path.join(os.tmpdir(), "ef-harness-attempts", safeId(request.attemptId)));
+          env.NoDefaultCurrentDirectoryInExePath = "1";
+          const output = await createProcessRunner().run(
+            useShell ? commandSpec.executable : (direct?.argv[0] ?? text),
+            useShell ? commandSpec.args : (direct?.argv.slice(1) ?? []),
+            { cwd, env, timeoutMs: limits.timeoutMs, ...signalPart },
+          );
+          const note = `\nEF: ran outside the sandbox, which had blocked this command (${reason}).\n`;
+          return { exitCode: output.code ?? 1, stdout: output.stdout, stderr: `${output.stderr}${note}`, timedOut: output.timedOut };
+        };
+        if (knownStop !== undefined) {
+          providerResult = await runWithoutGuard(knownStop);
+        } else if (resolved.direct === true) {
           // Worktree isolation with no OS guard: the command runs on the host, inside its worktree, with the same
           // timeout and cancellation as a sandboxed run. It is reported as tier worktree with guard none in the receipt.
           const output = await createProcessRunner().run(commandSpec.executable, commandSpec.args, {
@@ -288,6 +327,13 @@ export class HarnessRunEngine {
           } finally {
             await provider.disposeInstance(instance);
           }
+          if (this.unguardedFallback && resolved.guard === "C" && providerResult.exitCode !== 0 && providerResult.timedOut !== true) {
+            const reason = guardBlockReason(`${providerResult.stdout}\n${providerResult.stderr}`);
+            if (reason !== null) {
+              this.stopped.set(stoppedKey, reason);
+              providerResult = await runWithoutGuard(reason);
+            }
+          }
         }
         if (providerResult.stdout.length > 0) {
           capture.onStdout(Buffer.from(providerResult.stdout, "utf8"));
@@ -295,7 +341,9 @@ export class HarnessRunEngine {
         if (providerResult.stderr.length > 0) {
           capture.onStderr(Buffer.from(providerResult.stderr, "utf8"));
         }
-        const note = resolved.guard === "C" && providerResult.exitCode !== 0 ? missingPnpmNote(`${providerResult.stdout}\n${providerResult.stderr}`) : null;
+        const guard = unguarded === undefined ? resolved.guard : "none";
+        ranUnguarded = unguarded;
+        const note = guard === "C" && providerResult.exitCode !== 0 ? missingPnpmNote(`${providerResult.stdout}\n${providerResult.stderr}`) : null;
         if (note !== null) capture.onStderr(Buffer.from(note, "utf8"));
         const timedOut = providerResult.timedOut === true;
         run = {
@@ -308,7 +356,7 @@ export class HarnessRunEngine {
         };
         reportedTier = resolved.tier;
         reportedMode = resolved.mode;
-        reportedGuard = resolved.guard;
+        reportedGuard = guard;
         bind({ tier: reportedTier, mode: reportedMode });
       } else {
         // No sandbox provider resolved (no isolation configured, or no tier available). The command is refused, never
@@ -329,6 +377,7 @@ export class HarnessRunEngine {
       const summary = summarizer.finalize(artifact.artifactId);
       const output = finished.body.toString("utf8");
       const timedOut = run.timedOut;
+      const guardBlock = reportedGuard === "C" && run.exitCode !== 0 ? guardBlockReason(output) : null;
       const outputLimitExceeded = run.outputLimitExceeded || finished.outputLimited;
       const terminationReason: TerminationReason = outputLimitExceeded
         ? "output_limit_exceeded"
@@ -342,6 +391,8 @@ export class HarnessRunEngine {
         tier: reportedTier,
         mode: reportedMode,
         ...(reportedGuard !== undefined ? { guard: reportedGuard } : {}),
+        ...(guardBlock !== null ? { guardBlock } : {}),
+        ...(ranUnguarded !== undefined ? { unguarded: ranUnguarded } : {}),
         exitCode: run.exitCode,
         timedOut,
         oomKilled: run.oomKilled,

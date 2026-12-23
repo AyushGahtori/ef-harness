@@ -10,6 +10,7 @@ import type { ReadyLandFlow } from "./ready-land-flow.js";
 import type { ShipFlow } from "./ship-flow.js";
 import type { XrayFlow } from "./xray-flow.js";
 import type { EfTurns, TurnOutcome } from "./turn.js";
+import { plainFailure } from "./reason-text.js";
 
 export interface CommandInvocation {
   readonly sessionID: string;
@@ -105,7 +106,7 @@ export function registerCommands(editor: CommandEditor, host: CommandHost): void
           outcome = typeof result === "string" ? { text: result } : result;
         } catch (error) {
           host.log("command.failed", { name, error: String(error) });
-          outcome = { text: `/${name} did not work: ${error instanceof Error ? error.message : String(error)}` };
+          outcome = { text: `/${name} did not work: ${plainFailure(error)}` };
         }
         await host.speak(sessionID, outcome);
       },

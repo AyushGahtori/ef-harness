@@ -68,7 +68,8 @@ describe("Connections Hub — CLI catalog, failure classification, redaction & r
     const cmdWrap = buildSafeSpawnCommand("C:\\Users\\Dev\\AppData\\Roaming\\npm\\codex.cmd", ["--version"]);
     if (process.platform === "win32") {
       expect(cmdWrap.command.toLowerCase()).toContain("cmd");
-      expect(cmdWrap.args).toContain("C:\\Users\\Dev\\AppData\\Roaming\\npm\\codex.cmd");
+      expect(cmdWrap.args.at(-1)).toBe('""C:\\Users\\Dev\\AppData\\Roaming\\npm\\codex.cmd" "--version""');
+      expect(cmdWrap.windowsVerbatimArguments).toBe(true);
     }
   });
 

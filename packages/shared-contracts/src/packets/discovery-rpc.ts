@@ -260,6 +260,28 @@ export const DiscoveryHistorySummarySchema = z
   .strict();
 export type DiscoveryHistorySummary = z.infer<typeof DiscoveryHistorySummarySchema>;
 
+/** An answer read out of the owner's long text or documents. Changed like any other, by `discovery.answer`. */
+export const TakenFromTextEntrySchema = z
+  .object({
+    criterionId: idSchema,
+    criterionLabel: shortTextSchema,
+    decisionId: idSchema,
+    value: shortTextSchema,
+    from: shortTextSchema,
+    quote: noteSchema,
+  })
+  .strict();
+export type TakenFromTextEntry = z.infer<typeof TakenFromTextEntrySchema>;
+
+/** A change asked for while planning: waiting until a finished plan has it. */
+export const PlanChangeEntrySchema = z
+  .object({
+    id: idSchema,
+    text: noteSchema,
+    state: z.enum(["waiting", "used"]),
+  })
+  .strict();
+
 /** Snapshot section for `sections.discovery`. */
 export const DiscoverySnapshotSectionSchema = z
   .object({
@@ -267,6 +289,10 @@ export const DiscoverySnapshotSectionSchema = z
     readiness: DiscoveryReadinessSchema,
     currentCard: DiscoveryQuestionCardSchema.nullable(),
     chosenForYou: z.array(ChosenForYouEntrySchema),
+    takenFromText: z.array(TakenFromTextEntrySchema).optional(),
+    planChanges: z.array(PlanChangeEntrySchema).optional(),
+    /** The owner asked for a plan and no code, and has not started a build. */
+    planOnly: z.boolean().optional(),
     autopilotState: AutopilotStateSchema,
     openingReview: OpeningReviewSnapshotSchema.nullable(),
     historySummary: DiscoveryHistorySummarySchema,
@@ -285,6 +311,8 @@ export const ProjectSnapshotInfoSchema = z
     stateDbPath: pathSchema.optional(),
     turnCount: nonNegativeIntSchema.optional(),
     hasActiveCard: z.boolean().optional(),
+    /** The folder was deleted or moved after the project was made. */
+    folderMissing: z.boolean().optional(),
   })
   .strict();
 export type ProjectSnapshotInfo = z.infer<typeof ProjectSnapshotInfoSchema>;

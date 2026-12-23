@@ -462,3 +462,40 @@ describe("EditToolDispatcher", () => {
     expect(updated).not.toMatch(/(?<!\r)\n/);
   });
 });
+
+describe("delete_file and rename_file (the only way a task removes or moves a file)", () => {
+  it("deletes and moves files inside the write scope, byte for byte", () => {
+    const root = tempWorktree();
+    writeFile(root, "src/old.ts", "export const a = 1;\n");
+    fs.writeFileSync(path.join(root, "src/logo.png"), Buffer.from([137, 80, 0, 1, 255]));
+    const { edit } = harness({ root, editFormat: "search_replace", writeScope: ["src/**"] });
+
+    expect(edit.renameFile("src/logo.png", "src/assets/logo.png").filesWritten).toEqual(["src/assets/logo.png"]);
+    expect([...fs.readFileSync(path.join(root, "src/assets/logo.png"))]).toEqual([137, 80, 0, 1, 255]);
+    expect(edit.deleteFile("src/old.ts").filesDeleted).toEqual(["src/old.ts"]);
+    expect(fs.existsSync(path.join(root, "src/old.ts"))).toBe(false);
+  });
+
+  it("renames a file that only changes letter case", () => {
+    const root = tempWorktree();
+    writeFile(root, "src/button.tsx", "x\n");
+    const { edit } = harness({ root, editFormat: "str_replace" });
+    edit.renameFile("src/button.tsx", "src/Button.tsx");
+    expect(fs.readdirSync(path.join(root, "src"))).toEqual(["Button.tsx"]);
+  });
+
+  it("refuses paths outside the write scope and never replaces another file", () => {
+    const root = tempWorktree();
+    writeFile(root, "src/a.ts", "a\n");
+    writeFile(root, "src/b.ts", "b\n");
+    writeFile(root, "other/keep.ts", "keep\n");
+    const { edit } = harness({ root, editFormat: "search_replace", writeScope: ["src/**"] });
+
+    expect(() => edit.deleteFile("other/keep.ts")).toThrow(WriteScopeDeniedError);
+    expect(() => edit.renameFile("src/a.ts", "other/a.ts")).toThrow(WriteScopeDeniedError);
+    expect(() => edit.renameFile("src/a.ts", "src/b.ts")).toThrow(FileAlreadyExistsError);
+    expect(() => edit.deleteFile("../outside.ts")).toThrow(PathEscapeDeniedError);
+    expect(readFile(root, "src/b.ts")).toBe("b\n");
+    expect(readFile(root, "other/keep.ts")).toBe("keep\n");
+  });
+});
