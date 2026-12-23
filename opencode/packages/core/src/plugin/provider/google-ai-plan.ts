@@ -84,6 +84,8 @@ const decodeMetadata = Schema.decodeUnknownOption(Metadata)
 export const GoogleAIPlanPlugin = define({
   id: "opencode.provider.google-ai-plan",
   effect: Effect.fn(function* (ctx) {
+    // EF Harness: the app and CLI set this, because the sign-in uses OpenCode's own Google client. "0" allows it again.
+    if (["1", "true"].includes(process.env.OPENCODE_DISABLE_GOOGLE_AI_PLAN?.toLowerCase() ?? "")) return
     if (!(yield* Flag.enabled("google_ai_plan"))) return
     const http = yield* HttpClient.HttpClient
     const integrations = yield* Integration.Service

@@ -24,6 +24,8 @@ export function configureApplication() {
   process.env.OPENCODE_DISABLE_EMBEDDED_WEB_UI = "true"
   // EF Harness: prompts go only to a connection the person added. "0" turns OpenCode's free models back on.
   process.env.OPENCODE_DISABLE_FREE_MODELS ??= "1"
+  // EF Harness: no "Sign in with Google (AI Ultra)", which borrows OpenCode's Google client. "0" offers it again.
+  process.env.OPENCODE_DISABLE_GOOGLE_AI_PLAN ??= "1"
 
   app.setName(APP_NAME)
   app.setAppUserModelId(APP_USER_MODEL_ID)

@@ -14,6 +14,7 @@ import { GoogleAIPlanPlugin } from "@opencode/core/plugin/provider/google-ai-pla
 import { expect } from "bun:test"
 import { Effect, Schedule } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { withEnv } from "../fixture/env"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
@@ -221,6 +222,20 @@ it.effect("stays off unless its flag is on", () =>
     expect(yield* integrations.get(integrationID)).toBeUndefined()
   }),
 )
+
+// EF Harness: the app and CLI default this to "1".
+for (const [value, offered] of [
+  ["1", false],
+  ["0", true],
+] as const)
+  it.effect(`${offered ? "offers" : "hides"} the sign-in with OPENCODE_DISABLE_GOOGLE_AI_PLAN=${value}`, () =>
+    withEnv({ OPENCODE_DISABLE_GOOGLE_AI_PLAN: value }, () =>
+      Effect.gen(function* () {
+        const test = yield* fixture
+        expect((yield* test.integrations.get(integrationID)) !== undefined).toBe(offered)
+      }),
+    ),
+  )
 
 const context = {
   sessionID: Session.ID.make("ses_google"),
