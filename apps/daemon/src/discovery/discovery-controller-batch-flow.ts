@@ -72,6 +72,7 @@ export async function runOpeningStep(
         errorMessage: message,
         stack: error instanceof Error ? error.stack : undefined,
       }) ?? null;
+    self.connectionDown = /fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN/i.test(message);
     self.onLog?.("error", "discovery.opening_review.failed", {
       turnId,
       errorMessage: message,
@@ -328,6 +329,7 @@ export async function runSilentBatchLoop(
   transcript: string,
   threadId: string | null,
 ): Promise<void> {
+  if (self.connectionDown) return;
   const attemptedQuestions = new Set<string>();
   const turns: DiscoveryTurn[] = runtime.discovery.repo.listTurns({ threadId }).map((turn) => ({
     id: turn.id,
@@ -576,6 +578,7 @@ export async function refreshVisibleQuestionCard(
     if (
       index === 0 &&
       orchestrator &&
+      !self.connectionDown &&
       catalogQuestion &&
       primaryState &&
       shouldInvokeClarify(snap.questionId, true, true, true, true)

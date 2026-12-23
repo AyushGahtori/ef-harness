@@ -163,6 +163,8 @@ export async function runProjectLocalCriticIfNeeded(
   startedAt = self.now(),
   sourceTurnIds: readonly string[] = [],
 ): Promise<void> {
+  // Not recorded as tried: the next message, once connected, runs it.
+  if (self.connectionDown) return;
   const plan = readPersistedPlan(runtime.stateDb);
   if (plan.status === "rejected" || plan.status === "ready") return;
   const decisions = runtime.discovery.repo.listDecisions();

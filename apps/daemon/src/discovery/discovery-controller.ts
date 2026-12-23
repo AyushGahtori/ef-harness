@@ -289,6 +289,7 @@ export class DiscoveryController {
         detail: "Extracting settled criteria and evidence",
         startedAt,
       });
+      this.connectionDown = false;
       const openingReview = await this.runOpeningStep(
         runtime,
         orchestrator,
@@ -366,7 +367,10 @@ export class DiscoveryController {
         state: readExistingCodeSnapshot(runtime).state,
       });
       if (folderQuestion !== null) markExistingCodeAsked(runtime);
-      const reply = [folderAnswer.line, planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
+      const offlineLine = this.connectionDown
+        ? "I could not reach your AI connection, so I have not reviewed this yet. Check your internet or the connection, then send it again."
+        : null;
+      const reply = [offlineLine, folderAnswer.line, planningLine, base, newAnswerClash(runtime), folderQuestion, askWhichProduct ? WHICH_PRODUCT_QUESTION : null]
         .filter((part): part is string => part !== null)
         .join(" ");
 
@@ -531,6 +535,9 @@ export class DiscoveryController {
       return null;
     }
   }
+
+  /** The last message's first model call could not connect: its later steps are not tried either. */
+  connectionDown = false;
 
   private runOpeningStep(
     runtime: ActiveProjectRuntime,

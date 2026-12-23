@@ -23,7 +23,8 @@ describe("Fusion Phase 6 & M3 continuity against real harnessd", () => {
       tokenPath: daemon.tokenPath,
       clientName: "continuity-live",
       opIdInParams: true,
-      requestTimeoutMs: 30_000,
+      // The provider is real and the key is not: where it cannot be reached, one step is tried three times (~45 s).
+      requestTimeoutMs: 120_000,
     });
     await client.start();
     const created = (await client.request("project.create", { workspaceDir, title: "Continuity Live" })) as {
